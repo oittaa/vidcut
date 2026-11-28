@@ -2819,7 +2819,7 @@ fn track_kept(
     p: &Project,
     span: Option<(i64, i64)>,
     what: &str,
-    heard: fn(&crate::model::Track) -> bool,
+    heard: impl Fn(&crate::model::Track) -> bool,
 ) -> Option<String> {
     let (a, b) = span.unwrap_or((0, p.end()));
     let named: Vec<String> = p
@@ -2861,7 +2861,7 @@ pub fn unheard_track_equalizer(p: &Project, span: Option<(i64, i64)>) -> Option<
 
 pub fn unheard_track_leveler(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
     track_kept(p, span, "The Dialogue Leveler of a track", |t| {
-        t.dialogue_leveler.is_some_and(|l| l.heard())
+        t.dialogue_leveler.is_some_and(|l| l.heard()) && crate::leveler::fits(p, t.format)
     })
 }
 

@@ -346,11 +346,11 @@ impl Leveler {
         }
     }
 
-    fn energy(&self) -> Option<f64> {
+    fn energy(&self, sounding: bool) -> Option<f64> {
         let (sum, frames) = self
             .pulled
             .chunks_exact(self.channels)
-            .filter(|frame| frame.iter().any(|v| *v != 0.0))
+            .filter(|frame| !sounding || frame.iter().any(|v| *v != 0.0))
             .fold((0.0, 0usize), |(sum, frames), frame| {
                 let mid = frame.iter().map(|v| f64::from(*v)).sum::<f64>() / frame.len() as f64;
                 (sum + mid * mid, frames + 1)
@@ -359,7 +359,8 @@ impl Leveler {
     }
 
     fn step(&mut self) -> f32 {
-        if let Some(energy) = self.energy() {
+        let sounding = matches!(self.rule, Rule::Track(_));
+        if let Some(energy) = self.energy(sounding) {
             match &mut self.rule {
                 Rule::Clip(c) => c.step(energy, &self.settings, &self.reach, &mut self.levels),
                 Rule::Track(t) => t.step(energy, &self.settings, &self.reach, &mut self.levels),

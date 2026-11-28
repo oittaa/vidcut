@@ -2396,7 +2396,8 @@ pub struct Track {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_isolation: Option<VoiceIsolation>,
     /// The Dialogue Leveler of an audio track, on the mix of its clips,
-    /// before its Dynamics. It runs on a project of one or two channels.
+    /// before its Dynamics. It runs on a track of one or two channels, in a
+    /// project of one or two channels.
     /// Left out when the track has none, as a new track: then it is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dialogue_leveler: Option<DialogueLeveler>,

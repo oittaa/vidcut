@@ -107,7 +107,7 @@ pub struct Bus {
     pub into: Option<usize>,
     /// The Dialogue Leveler of its track. It runs on the whole mix, across
     /// the edges and gaps of the clips. Left out when it is not heard, and
-    /// on a project of more than two channels.
+    /// on a track or a project of more than two channels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leveler: Option<crate::model::DialogueLeveler>,
     /// The Dynamics of its track. Left out when they are not heard.
