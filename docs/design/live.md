@@ -387,6 +387,7 @@ The bar and the Jobs button:
   - The release sends one `comp.set` with the box and the `frame` of the playhead. The release of the handle also sends `pattern_handle`.
   - Each box is where `Pattern::shown_at` puts it on the frame. The cross is at the box of the path (`Marked`).
     - On the Select Time of a `point` pattern, the cross and the box can be at two places. The drag of the cross changes the path.
+    - Where the path has no box on the frame, the pattern has one place. There, the box follows a drag of the cross.
     - There, the release of an edge also sends `pattern_handle`. Thus the box, and the start of a track from Select Time, show the drag.
     - The dashed line to the offset point starts at the cross, because nodes follow Tracked Center plus the offsets.
   - A press on a box picks its pattern in the Inspector (`pattern_picked`).

@@ -1910,7 +1910,8 @@ impl Workspace {
                 let held = (self.effects_page.boxed.as_ref())
                     .filter(|b| b.clip == clip.id && b.node == *name && b.pattern == k);
                 let own = pattern.from_own(at);
-                let area = match held.filter(|b| !own || b.edge != Edge::Middle) {
+                let single = pattern.path.is_none() || pattern.area_at(frame).is_none();
+                let area = match held.filter(|b| !own || single || b.edge != Edge::Middle) {
                     Some(b) => b.area,
                     None => match pattern.shown_at(at, frame) {
                         Some(a) => a,
@@ -1919,7 +1920,7 @@ impl Workspace {
                 };
                 let crossed = match held {
                     Some(b) if b.edge == Edge::Middle => b.area,
-                    _ if pattern.path.is_none() => area,
+                    _ if single => area,
                     _ => pattern.area_at(frame).unwrap_or(area),
                 };
                 let half = [area.size[0] / 2.0, area.size[1] / 2.0];
