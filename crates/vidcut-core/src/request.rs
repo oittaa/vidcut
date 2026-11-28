@@ -1424,8 +1424,8 @@ pub enum Request {
     /// their times, trimmed to the part it shows. Inner track n goes on the
     /// track of the compound clip's part of its kind plus n. Where a clip is in the way, a new
     /// track goes in, and that clip and the tracks above it move up. One made
-    /// here brings its clips back whole. One from another editor (deviation
-    /// X9) brings them from its file: a picture block its pictures, and a
+    /// here brings its clips back whole. One from another editor brings them
+    /// from its file: a picture block its pictures, and a
     /// sound block its sound. The picture settings and the effects of the
     /// compound clip itself are dropped, and a warning says so. Its speed
     /// goes to the clips it holds.
@@ -1448,7 +1448,7 @@ pub enum Request {
     /// Ripple Delete Silence: cut the silent parts out of `clips` and close the
     /// gaps, as one undo step. `dry_run` reports the parts without cutting (the
     /// red stripes, `removed`). `parts` cuts a list of them instead, edited
-    /// as the stripes are (deviation X48): the dry run's `removed` with
+    /// as the stripes are: the dry run's `removed` with
     /// parts left out to keep them and `start` or `end` moved to trim them.
     /// Returns the parts `removed`, their `frames`, and the number of
     /// `cross_fades` made.
@@ -6899,7 +6899,7 @@ pub struct ReframeBox {
     pub size: [f64; 2],
 }
 
-/// What Ripple Delete Silence counts as silence (deviation X47).
+/// What Ripple Delete Silence counts as silence.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Detect {
@@ -7285,7 +7285,7 @@ pub enum NormalizeMode {
     TencentVideo,
 }
 
-/// Where `timeline.import` puts the timeline (deviation X9).
+/// Where `timeline.import` puts the timeline.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportMode {

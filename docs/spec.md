@@ -1000,7 +1000,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 - Some functions use this edit point instead of the exact playhead frame.
 - After a time without input, the marker bobs.
 - Then the edit that it selected flashes green. It flashes red if the clip there has no media past its edge.
-- vidcut shows the colors without the motion (deviation X15).
+- vidcut shows the colors without the motion.
 
 ### 7.2 Edit functions
 - **Smart Insert** (F9 in the Edit page; p. 697):
@@ -6083,7 +6083,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - vidcut: `clip.set` sets `dialogue_leveler`.
     - On a clip with none, `{"on": true}` gives the values of the first switch-on.
     - Another change on a clip with none starts from the switch on, the first preset, no process and 0 dB.
-  - vidcut: `clip.set` refuses an Output Gain outside the range. A clip with more than two channels takes the Dialogue Leveler too ([X24](deviations.md#x24-some-effects-use-a-known-method-and-come-close-to-resolve)).
+  - vidcut: `clip.set` refuses an Output Gain outside the range. A clip with more than two channels takes the Dialogue Leveler too.
 - **Compressor** (pp. 3946–3947):
   - The Dynamics of a track have a Compressor module, with a switch (p. 3946).
   - Its values (pp. 3946–3947):
