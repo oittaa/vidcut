@@ -68,7 +68,7 @@ fn name(m: Model) -> &'static str {
     }
 }
 
-const FORMS: [(bool, Option<Hdr>); 2] = [(true, None), (true, Some(Hdr::Pq))];
+const FORMS: [Option<Hdr>; 2] = [None, Some(Hdr::Pq)];
 
 fn upscalers() -> Vec<Upscaler> {
     models()
@@ -163,6 +163,10 @@ fn main() {
                 println!("{file}: 1920x1080 RGB48LE");
             }
         }
+        return;
+    }
+    if args.get(1).is_some_and(|a| a == "float") {
+        vidcut_av::hdr_check::check_float(&vidcut_core::dirs::models()).expect("float check");
         return;
     }
     let only = args.get(1).map(String::as_str);

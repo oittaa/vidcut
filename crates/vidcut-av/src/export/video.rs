@@ -111,21 +111,22 @@ enum Fed {
     Frame(frame::Video),
 }
 
-pub type Form = (bool, Option<Hdr>);
+pub(crate) type Form = (crate::screen::held::Depth, Option<Hdr>);
 
-const PLAIN: Form = (false, None);
+const PLAIN: Form = (crate::screen::held::Depth::Eight, None);
 
 fn form_of(f: &frame::Video) -> Form {
     (
-        crate::screen::held::deep(f),
+        crate::screen::held::Depth::of(f),
         crate::color::Source::of(f).hdr,
     )
 }
 
 fn upscale_form(upscaler: Upscaler, timeline: Option<Hdr>) -> Form {
+    use crate::screen::held::Depth;
     match upscaler {
-        Upscaler::AiSlow => (true, None),
-        _ => (true, timeline),
+        Upscaler::AiSlow => (Depth::Sixteen, None),
+        _ => (Depth::Sixteen, timeline),
     }
 }
 
@@ -3681,7 +3682,7 @@ impl VideoFrames {
         let reading = self.open[s].pictures.reading(self.maker.reading());
         let scaled = self.scaled_pair(s, layer, reading)?;
         let kernel = crate::screen::kernel((!upscale.is_off()).then_some(upscale.sharpness));
-        let form = (true, self.timeline);
+        let form = (crate::screen::held::Depth::Float, self.timeline);
         let start = Instant::now();
         let src = &mut self.open[s];
         let rotation = src.reader.rotation();
@@ -3884,7 +3885,12 @@ impl VideoFrames {
         };
         let (w, h, _) = self.maker.out();
         let kernel = crate::screen::kernel((!upscale.is_off()).then_some(upscale.sharpness));
-        let look = Look::whole(placed, (w, h), kernel, (true, self.timeline));
+        let look = Look::whole(
+            placed,
+            (w, h),
+            kernel,
+            (crate::screen::held::Depth::Float, self.timeline),
+        );
         let aim = self.aim(s, placed, upscale);
         let timeline = self.timeline;
         let src = &mut self.open[s];
@@ -4006,7 +4012,11 @@ impl VideoFrames {
         }
         let (w, h) = self.made_size();
         let size = (w, h);
-        let look = Look::fitted(size, crate::screen::kernel(None), (true, self.timeline));
+        let look = Look::fitted(
+            size,
+            crate::screen::kernel(None),
+            (crate::screen::held::Depth::Float, self.timeline),
+        );
         let frames = retime == Retime::Macos;
         let made_reading = self.maker.reading();
         let colors = self.drawn_in;
@@ -4138,7 +4148,7 @@ impl VideoFrames {
                 {
                     let rotation = src.reader.rotation();
                     let kernel = crate::screen::kernel(None);
-                    let form = (true, timeline);
+                    let form = (crate::screen::held::Depth::Sixteen, timeline);
                     let look = Look::rounded((b.width(), b.height()), kernel, form)
                         .with_alpha(alpha_mode, true);
                     let around = (&frame, (None, None));
@@ -4398,23 +4408,27 @@ mod tests {
 
     use super::{fill_black, staying, upscale_form};
     use crate::ffmpeg::{format::Pixel, frame};
+    use crate::screen::held::Depth;
 
     #[test]
     fn ai_fast_upscales_in_the_timeline_colors_at_16_bits() {
         assert_eq!(
             upscale_form(Upscaler::AiFast, Some(Hdr::Pq)),
-            (true, Some(Hdr::Pq))
+            (Depth::Sixteen, Some(Hdr::Pq))
         );
     }
 
     #[test]
     fn the_macos_scaler_upscales_an_sdr_timeline_at_16_bits() {
-        assert_eq!(upscale_form(Upscaler::Macos, None), (true, None));
+        assert_eq!(upscale_form(Upscaler::Macos, None), (Depth::Sixteen, None));
     }
 
     #[test]
     fn ai_slow_upscales_sdr_at_16_bits() {
-        assert_eq!(upscale_form(Upscaler::AiSlow, Some(Hdr::Pq)), (true, None));
+        assert_eq!(
+            upscale_form(Upscaler::AiSlow, Some(Hdr::Pq)),
+            (Depth::Sixteen, None)
+        );
     }
 
     const fn secs(s: u64) -> Duration {

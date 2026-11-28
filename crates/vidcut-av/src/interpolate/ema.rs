@@ -547,6 +547,7 @@ fn centered((w, h): (u32, u32), step: u32) -> ((u32, u32), (u32, u32)) {
 }
 
 struct Turn {
+    img_raw: View,
     img: View,
     small: Option<(View, Deep)>,
     full: Deep,
@@ -609,6 +610,7 @@ impl Pair {
         })?;
         let turns = (0..2)
             .map(|_| Turn {
+                img_raw: tensor(gpu, 2, ph, pw, 3),
                 img: tensor(gpu, 2, ph, pw, 3),
                 small: (ds < 1.0).then(|| {
                     (
@@ -640,8 +642,26 @@ impl Pair {
         size: (u32, u32),
     ) {
         for (i, turn) in self.turns.iter().enumerate() {
-            o.load_turned(a, size, self.pad, true, i == 1, &turn.img.frame(0));
-            o.load_turned(b, size, self.pad, true, i == 1, &turn.img.frame(1));
+            o.load_turned(
+                a,
+                size,
+                self.pad,
+                true,
+                i == 1,
+                false,
+                &turn.img_raw.frame(0),
+            );
+            o.load_turned(
+                b,
+                size,
+                self.pad,
+                true,
+                i == 1,
+                false,
+                &turn.img_raw.frame(1),
+            );
+            o.load_turned(a, size, self.pad, true, i == 1, true, &turn.img.frame(0));
+            o.load_turned(b, size, self.pad, true, i == 1, true, &turn.img.frame(1));
             if let Some((img, _)) = &turn.small {
                 o.scaled(&turn.img, img, img.w as f32 / turn.img.w as f32, 1.0, 0);
             }
@@ -686,6 +706,7 @@ impl Pair {
             }
             let inputs = Inputs {
                 img: &turn.img,
+                raw: &turn.img_raw,
                 shallow: &w.shallow,
                 deep: &turn.full,
                 flow,
@@ -707,6 +728,7 @@ impl Pair {
 
 struct Inputs<'a> {
     img: &'a View,
+    raw: &'a View,
     shallow: &'a [Shallow; 2],
     deep: &'a Deep,
     flow: &'a View,
@@ -912,8 +934,8 @@ impl Ema {
         o.warp_at(&img0, &fl.part(0, 2), &d0.part(6, 3), a);
         o.warp_at(&img1, &fl.part(2, 2), &d0.part(9, 3), a);
         let warped = band.warped.shaped(1, hb, w, 6);
-        o.warp_at(&img0, &fl.part(0, 2), &warped.part(0, 3), a);
-        o.warp_at(&img1, &fl.part(2, 2), &warped.part(3, 3), a);
+        o.warp_at(&i.raw.frame(0), &fl.part(0, 2), &warped.part(0, 3), a);
+        o.warp_at(&i.raw.frame(1), &fl.part(2, 2), &warped.part(3, 3), a);
         o.copy(&i.mask.rows(a, hb), &d0.part(12, 1), 1.0, 0.0, Act::None);
         o.copy(&fl, &d0.part(13, 4), 1.0, 0.0, Act::None);
         o.warp_at(&sh[0].af[0], &fl.part(0, 2), &d0.part(17, a0), a);

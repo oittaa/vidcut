@@ -87,13 +87,37 @@ impl Held {
     }
 }
 
+pub(crate) const RGB48: usize = 6;
+pub(crate) const RGBAF32: usize = 16;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Depth {
+    Eight,
+    Sixteen,
+    Float,
+}
+
+impl Depth {
+    pub(crate) fn from_pixel(pixel: ffmpeg::format::Pixel) -> Self {
+        match pixel {
+            ffmpeg::format::Pixel::RGB48LE => Self::Sixteen,
+            ffmpeg::format::Pixel::RGBAF32LE => Self::Float,
+            _ => Self::Eight,
+        }
+    }
+
+    pub(crate) fn of(f: &frame::Video) -> Self {
+        Self::from_pixel(f.format())
+    }
+}
+
 pub(crate) fn picture(
     held: Held,
     (w, h): (u32, u32),
     pts: Option<i64>,
-    (deep, hdr): (bool, Option<Hdr>),
+    (depth, hdr): (Depth, Option<Hdr>),
 ) -> Result<frame::Video> {
-    let (pixel, bytes) = rgb_pixel(deep);
+    let (pixel, bytes) = rgb_pixel(depth);
     let mut f = frame::Video::empty();
     // SAFETY: fresh `f` takes one zeroed row at no stride.
     unsafe {
@@ -116,12 +140,11 @@ pub(crate) fn picture(
     Ok(f)
 }
 
-pub(crate) const RGB48: usize = 6;
-
-pub(crate) fn rgb_pixel(deep: bool) -> (ffmpeg::format::Pixel, usize) {
-    match deep {
-        true => (ffmpeg::format::Pixel::RGB48LE, RGB48),
-        false => (ffmpeg::format::Pixel::RGB24, 3),
+pub(crate) fn rgb_pixel(depth: Depth) -> (ffmpeg::format::Pixel, usize) {
+    match depth {
+        Depth::Eight => (ffmpeg::format::Pixel::RGB24, 3),
+        Depth::Sixteen => (ffmpeg::format::Pixel::RGB48LE, RGB48),
+        Depth::Float => (ffmpeg::format::Pixel::RGBAF32LE, RGBAF32),
     }
 }
 
@@ -130,6 +153,21 @@ pub(crate) fn eight(rgb: &[u8]) -> Vec<u8> {
         .0
         .iter()
         .map(|c| ((u32::from(u16::from_le_bytes(*c)) + 128) / 257) as u8)
+        .collect()
+}
+
+pub(crate) fn eight_floats(rgba: &[u8]) -> Vec<u8> {
+    rgba.as_chunks::<4>()
+        .0
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|px| {
+            [0, 1, 2].map(|c| {
+                let v = f32::from_le_bytes(px[c]);
+                (v.clamp(0.0, 1.0) * 255.0).round() as u8
+            })
+        })
         .collect()
 }
 
@@ -147,11 +185,15 @@ pub(crate) fn tag(f: &mut frame::Video, hdr: Option<Hdr>) {
 }
 
 pub(crate) fn deep(f: &frame::Video) -> bool {
-    f.format() == ffmpeg::format::Pixel::RGB48LE
+    Depth::of(f) == Depth::Sixteen
+}
+
+pub(crate) fn is_float(f: &frame::Video) -> bool {
+    Depth::of(f) == Depth::Float
 }
 
 fn bytes(f: &frame::Video) -> usize {
-    f.width() as usize * f.height() as usize * rgb_pixel(deep(f)).1
+    f.width() as usize * f.height() as usize * rgb_pixel(Depth::of(f)).1
 }
 
 pub(crate) fn of(f: &frame::Video) -> Option<&Held> {
@@ -232,7 +274,7 @@ fn share(f: &frame::Video, held: &Held) -> Result<frame::Video> {
 
 pub(crate) fn in_memory(f: &frame::Video) -> Result<frame::Video> {
     let rgb = rgb(f)?;
-    let (pixel, size) = rgb_pixel(deep(f));
+    let (pixel, size) = rgb_pixel(Depth::of(f));
     let mut out = crate::buffers::unpacked(pixel, (f.width(), f.height()), size, &rgb);
     // SAFETY: both frames are valid.
     let ret = unsafe { ffi::av_frame_copy_props(out.as_mut_ptr(), f.as_ptr()) };
@@ -262,7 +304,7 @@ pub(crate) fn small_luma(
         .checked(|| {
             gpu.held.luma(
                 (&gpu.device, &gpu.queue),
-                (held.buffer(), deep(f)),
+                (held.buffer(), Depth::of(f)),
                 size,
                 (ow, oh),
             )
@@ -271,11 +313,18 @@ pub(crate) fn small_luma(
     Held::new(small, (&gpu.device, &gpu.queue), gpu.id).read(ow as usize * oh as usize)
 }
 
+fn float_texture(encoded: &wgpu::Texture) -> bool {
+    encoded.format() == wgpu::TextureFormat::Rgba32Float
+}
+
 fn sixteen_bit(encoded: &wgpu::Texture) -> bool {
     encoded.format() == wgpu::TextureFormat::Rgba16Uint
 }
 
 fn packed_words(encoded: &wgpu::Texture) -> u64 {
+    if float_texture(encoded) {
+        return u64::from(encoded.width()) * u64::from(encoded.height()) * 4;
+    }
     let per_word = if sixteen_bit(encoded) { 2 } else { 4 };
     (u64::from(encoded.width()) * u64::from(encoded.height()) * 3).div_ceil(per_word)
 }
@@ -284,10 +333,13 @@ pub(super) struct Pipes {
     pub(super) deep: wgpu::TextureFormat,
     pack: wgpu::ComputePipeline,
     pack16: wgpu::ComputePipeline,
+    pack_f32: wgpu::ComputePipeline,
     unpack: wgpu::ComputePipeline,
     unpack16: wgpu::ComputePipeline,
+    unpack_f32: wgpu::ComputePipeline,
     luma: wgpu::ComputePipeline,
     luma16: wgpu::ComputePipeline,
+    luma_f32: wgpu::ComputePipeline,
 }
 
 impl Pipes {
@@ -322,10 +374,13 @@ impl Pipes {
             deep,
             pack: made("pack"),
             pack16: made("pack16"),
+            pack_f32: made("pack_f32"),
             unpack: made("unpack"),
             unpack16: made("unpack16"),
+            unpack_f32: made("unpack_f32"),
             luma: made("luma"),
             luma16: made("luma16"),
+            luma_f32: made("luma_f32"),
         }
     }
 
@@ -354,29 +409,39 @@ impl Pipes {
         encoded: &wgpu::Texture,
         buffer: &wgpu::Buffer,
     ) {
-        let words = packed_words(encoded);
         let view = encoded.create_view(&Default::default());
+        let pipeline = self.packer(encoded);
+        let (b_tex, b_buf) = if float_texture(encoded) {
+            (7, 8)
+        } else {
+            (0, 1)
+        };
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("vidcut rgb"),
-            layout: &self.packer(encoded).get_bind_group_layout(0),
+            layout: &pipeline.get_bind_group_layout(0),
             entries: &[
                 wgpu::BindGroupEntry {
-                    binding: 0,
+                    binding: b_tex,
                     resource: wgpu::BindingResource::TextureView(&view),
                 },
                 wgpu::BindGroupEntry {
-                    binding: 1,
+                    binding: b_buf,
                     resource: buffer.as_entire_binding(),
                 },
             ],
         });
-        let groups = words.div_ceil(256) as u32;
-        let across = groups.clamp(1, 65535);
+        let (x, y) = if float_texture(encoded) {
+            (encoded.width().div_ceil(16), encoded.height().div_ceil(16))
+        } else {
+            let groups = packed_words(encoded).div_ceil(256) as u32;
+            let across = groups.clamp(1, 65535);
+            (across, groups.div_ceil(across))
+        };
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(self.packer(encoded));
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &bind, &[]);
-            pass.dispatch_workgroups(across, groups.div_ceil(across), 1);
+            pass.dispatch_workgroups(x, y, 1);
         }
     }
 
@@ -386,24 +451,31 @@ impl Pipes {
         encoder: &mut wgpu::CommandEncoder,
         rgb: &wgpu::Buffer,
         picture: &wgpu::Texture,
+        depth: Depth,
     ) {
         let view = picture.create_view(&Default::default());
+        let pipeline = self.unpacker(depth);
+        let (b_buf, b_tex) = match depth {
+            Depth::Float => (9, 10),
+            Depth::Sixteen => (2, 6),
+            Depth::Eight => (2, 3),
+        };
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("vidcut rgb"),
-            layout: &self.unpacker(picture).get_bind_group_layout(0),
+            layout: &pipeline.get_bind_group_layout(0),
             entries: &[
                 wgpu::BindGroupEntry {
-                    binding: 2,
+                    binding: b_buf,
                     resource: rgb.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
-                    binding: if picture.format() == self.deep { 6 } else { 3 },
+                    binding: b_tex,
                     resource: wgpu::BindingResource::TextureView(&view),
                 },
             ],
         });
         let mut pass = encoder.begin_compute_pass(&Default::default());
-        pass.set_pipeline(self.unpacker(picture));
+        pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &bind, &[]);
         pass.dispatch_workgroups(
             picture.width().div_ceil(16),
@@ -413,29 +485,35 @@ impl Pipes {
     }
 
     fn packer(&self, encoded: &wgpu::Texture) -> &wgpu::ComputePipeline {
-        if sixteen_bit(encoded) {
+        if float_texture(encoded) {
+            &self.pack_f32
+        } else if sixteen_bit(encoded) {
             &self.pack16
         } else {
             &self.pack
         }
     }
 
-    fn unpacker(&self, picture: &wgpu::Texture) -> &wgpu::ComputePipeline {
-        if picture.format() == self.deep {
-            &self.unpack16
-        } else {
-            &self.unpack
+    fn unpacker(&self, depth: Depth) -> &wgpu::ComputePipeline {
+        match depth {
+            Depth::Float => &self.unpack_f32,
+            Depth::Sixteen => &self.unpack16,
+            Depth::Eight => &self.unpack,
         }
     }
 
-    fn lumas(&self, deep: bool) -> &wgpu::ComputePipeline {
-        if deep { &self.luma16 } else { &self.luma }
+    fn lumas(&self, depth: Depth) -> &wgpu::ComputePipeline {
+        match depth {
+            Depth::Float => &self.luma_f32,
+            Depth::Sixteen => &self.luma16,
+            Depth::Eight => &self.luma,
+        }
     }
 
     fn luma(
         &self,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
-        (rgb, deep): (&wgpu::Buffer, bool),
+        (rgb, depth): (&wgpu::Buffer, Depth),
         (w, h): (u32, u32),
         (ow, oh): (u32, u32),
     ) -> wgpu::Buffer {
@@ -453,12 +531,14 @@ impl Pipes {
             mapped_at_creation: false,
         });
         queue.write_buffer(&sizes, 0, &[w, h, ow, oh].map(u32::to_le_bytes).concat());
+        let pipeline = self.lumas(depth);
+        let b_rgb = if depth == Depth::Float { 9 } else { 2 };
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("vidcut rgb"),
-            layout: &self.lumas(deep).get_bind_group_layout(0),
+            layout: &pipeline.get_bind_group_layout(0),
             entries: &[
                 wgpu::BindGroupEntry {
-                    binding: 2,
+                    binding: b_rgb,
                     resource: rgb.as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
@@ -474,7 +554,7 @@ impl Pipes {
         let mut encoder = device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(self.lumas(deep));
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &bind, &[]);
             pass.dispatch_workgroups(words.div_ceil(64) as u32, 1, 1);
         }
@@ -487,7 +567,7 @@ impl Pipes {
 mod tests {
     use vidcut_core::model::Hdr;
 
-    use super::{eight, rgb_pixel, tag};
+    use super::{Depth, eight, rgb_pixel, tag};
     use crate::ffmpeg::format::Pixel;
     use crate::ffmpeg::frame;
     use crate::ffmpeg::util::color::{Primaries, TransferCharacteristic};
@@ -519,11 +599,16 @@ mod tests {
 
     #[test]
     fn a_16_bit_picture_is_rgb48_at_6_bytes_a_pixel() {
-        assert_eq!(rgb_pixel(true), (Pixel::RGB48LE, 6));
+        assert_eq!(rgb_pixel(Depth::Sixteen), (Pixel::RGB48LE, 6));
     }
 
     #[test]
     fn an_8_bit_picture_is_rgb24_at_3_bytes_a_pixel() {
-        assert_eq!(rgb_pixel(false), (Pixel::RGB24, 3));
+        assert_eq!(rgb_pixel(Depth::Eight), (Pixel::RGB24, 3));
+    }
+
+    #[test]
+    fn a_float_picture_is_rgbaf32_at_16_bytes_a_pixel() {
+        assert_eq!(rgb_pixel(Depth::Float), (Pixel::RGBAF32LE, 16));
     }
 }

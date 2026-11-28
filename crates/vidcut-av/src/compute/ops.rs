@@ -1562,59 +1562,59 @@ const FINISH: &str = r#"
 @group(0) @binding(2) var<storage, read> w1: array<f32>;
 @group(0) @binding(3) var<storage, read> mask: array<f32>;
 @group(0) @binding(4) var<storage, read> res: array<f32>;
-@group(0) @binding(5) var<storage, read_write> dst: array<u32>;
+@group(0) @binding(5) var<storage, read_write> dst: array<vec4<f32>>;
 
-fn value(p: u32, ch: u32) -> f32 {
-    let h = u(2u); let w = u(3u);
+fn value(q: u32, ch: u32) -> f32 {
     let b0 = u(1u); let s0 = u(4u); let a0 = u(5u);
     let b1 = u(7u); let s1 = u(10u); let a1 = u(11u);
     let bm = u(13u); let sm = u(16u); let am = u(17u);
     let br = u(19u); let sr = u(22u); let ar = u(23u);
-    let top = u(25u); let left = u(26u); let ow = u(27u); let refine = u(29u);
-    let y = p / ow + top;
-    let x = p % ow + left;
-    let q = y * w + x;
+    let refine = u(29u);
     let m = 1.0 / (1.0 + exp(-mask[bm + q * sm + am]));
     var v = w0[b0 + q * s0 + a0 + ch] * m + w1[b1 + q * s1 + a1 + ch] * (1.0 - m);
     if (refine == 1u) {
         v += res[br + q * sr + ar + ch] * 2.0 - 1.0;
     }
-    return clamp(v, 0.0, 1.0);
+    return v;
 }
 
 @compute @workgroup_size(256)
 fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {
-    let words = u(28u);
+    let ow = u(27u);
+    let oh = u(30u);
     let i = gid(wg, nw) * 256u + li;
-    if (i >= words) {
+    if (i >= ow * oh) {
         return;
     }
-    let total = u(27u) * u(30u) * 3u;
-    var out = 0u;
-    for (var j = 0u; j < 2u; j++) {
-        let at = i * 2u + j;
-        if (at < total) {
-            let v = u32(round(value(at / 3u, at % 3u) * 65535.0));
-            out |= v << (16u * j);
-        }
-    }
-    dst[i] = out;
+    let w = u(3u);
+    let top = u(25u);
+    let left = u(26u);
+    let y = i / ow + top;
+    let x = i % ow + left;
+    let q = y * w + x;
+    dst[i] = vec4<f32>(value(q, 0u), value(q, 1u), value(q, 2u), 1.0);
 }
 "#;
 
 const LOAD: &str = r#"
-@group(0) @binding(1) var<storage, read> rgb: array<u32>;
+@group(0) @binding(1) var<storage, read> rgb: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> dst: array<f32>;
 
-fn level(i: u32) -> f32 {
-    return f32((rgb[i / 2u] >> (16u * (i % 2u))) & 65535u) / 65535.0;
+fn compress(v: f32) -> f32 {
+    if (v > 1.0) {
+        return 1.0 + 0.5 * (v - 1.0) / (0.5 + (v - 1.0));
+    }
+    if (v < 0.0) {
+        return 0.5 * v / (0.5 - v);
+    }
+    return v;
 }
 
 @compute @workgroup_size(256)
 fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {
     let ob = u(1u); let h = u(2u); let w = u(3u); let ostr = u(4u); let oat = u(5u);
     let sw = u(7u); let sh = u(8u); let top = u(9u); let left = u(10u); let edge = u(11u);
-    let flip = u(12u);
+    let flip = u(12u); let compressed = u(13u);
     let i = gid(wg, nw) * 256u + li;
     if (i >= h * w * 3u) {
         return;
@@ -1629,16 +1629,18 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
     }
     let yy = i32(y) - i32(top);
     let xx = i32(x) - i32(left);
-    let at = px;
     var v = 0.0;
     if (edge == 1u) {
         let cy = u32(clamp(yy, 0, i32(sh) - 1));
         let cx = u32(clamp(xx, 0, i32(sw) - 1));
-        v = level((cy * sw + cx) * 3u + ch);
+        v = rgb[cy * sw + cx][ch];
     } else if (yy >= 0 && xx >= 0 && yy < i32(sh) && xx < i32(sw)) {
-        v = level((u32(yy) * sw + u32(xx)) * 3u + ch);
+        v = rgb[u32(yy) * sw + u32(xx)][ch];
     }
-    dst[ob + at * ostr + oat + ch] = v;
+    if (compressed == 1u) {
+        v = compress(v);
+    }
+    dst[ob + px * ostr + oat + ch] = v;
 }
 "#;
 
@@ -1663,42 +1665,40 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
     let ch = i % 3u;
     let q = i / 3u;
     let m = 1.0 / (1.0 + exp(-mask[bm + q * sm + am]));
-    let v = w0[b0 + q * s0 + a0 + ch] * m + w1[b1 + q * s1 + a1 + ch] * (1.0 - m) + res[br + q * sr + ar + ch] * 2.0 - 1.0;
-    dst[bd + q * sd + ad + ch] = clamp(v, 0.0, 1.0);
+    let base = w0[b0 + q * s0 + a0 + ch] * m + w1[b1 + q * s1 + a1 + ch] * (1.0 - m);
+    let delta = res[br + q * sr + ar + ch] * 2.0 - 1.0;
+    let over = max(max(0.0 - base, base - 1.0), 0.0);
+    let keep = 1.0 - smoothstep(0.0, 0.25, over);
+    dst[bd + q * sd + ad + ch] = base + delta * keep;
 }
 "#;
 
 const STORE: &str = r#"
 @group(0) @binding(1) var<storage, read> src: array<f32>;
-@group(0) @binding(2) var<storage, read_write> dst: array<u32>;
+@group(0) @binding(2) var<storage, read_write> dst: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> other: array<f32>;
 
 @compute @workgroup_size(256)
 fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {
     let ib = u(1u); let w = u(3u); let istr = u(4u); let iat = u(5u);
-    let top = u(7u); let left = u(8u); let ow = u(9u); let oh = u(10u); let words = u(11u);
+    let top = u(7u); let left = u(8u); let ow = u(9u); let oh = u(10u);
     let two = u(12u); let h = u(2u);
     let i = gid(wg, nw) * 256u + li;
-    if (i >= words) {
+    if (i >= ow * oh) {
         return;
     }
-    let total = ow * oh * 3u;
-    var out = 0u;
-    for (var j = 0u; j < 2u; j++) {
-        let at = i * 2u + j;
-        if (at < total) {
-            let p = at / 3u;
-            let y = p / ow + top;
-            let x = p % ow + left;
-            var v = clamp(src[ib + (y * w + x) * istr + iat + at % 3u], 0.0, 1.0);
-            if (two == 1u) {
-                let f = clamp(other[(((h - 1u - y) * w) + (w - 1u - x)) * istr + iat + at % 3u], 0.0, 1.0);
-                v = (v + f) / 2.0;
-            }
-            out |= u32(round(v * 65535.0)) << (16u * j);
-        }
+    let y = i / ow + top;
+    let x = i % ow + left;
+    let at = ib + (y * w + x) * istr + iat;
+    var rgb = vec3<f32>(src[at], src[at + 1u], src[at + 2u]);
+    if (two == 1u) {
+        let fy = h - 1u - y;
+        let fx = w - 1u - x;
+        let ot = (fy * w + fx) * istr + iat;
+        let f = vec3<f32>(other[ot], other[ot + 1u], other[ot + 2u]);
+        rgb = (rgb + f) * 0.5;
     }
-    dst[i] = out;
+    dst[i] = vec4<f32>(rgb, 1.0);
 }
 "#;
 
@@ -2324,9 +2324,10 @@ impl Ops<'_, '_> {
         (sw, sh): (u32, u32),
         pad: (u32, u32),
         edge: bool,
+        compressed: bool,
         dst: &View,
     ) {
-        self.load_turned(rgb, (sw, sh), pad, edge, false, dst);
+        self.load_turned(rgb, (sw, sh), pad, edge, false, compressed, dst);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2337,12 +2338,21 @@ impl Ops<'_, '_> {
         pad: (u32, u32),
         edge: bool,
         turned: bool,
+        compressed: bool,
         dst: &View,
     ) {
         let p = words(&[
             &[1],
             &dst.words(),
-            &[sw, sh, pad.0, pad.1, u32::from(edge), u32::from(turned)],
+            &[
+                sw,
+                sh,
+                pad.0,
+                pad.1,
+                u32::from(edge),
+                u32::from(turned),
+                u32::from(compressed),
+            ],
         ]);
         let param = self.gpu.uniform(&p);
         let items = dst.h as u64 * dst.w as u64 * 3;
@@ -2373,11 +2383,11 @@ impl Ops<'_, '_> {
         (ow, oh): (u32, u32),
         out: &wgpu::Buffer,
     ) {
-        let n = (ow * oh * 3).div_ceil(2);
+        let pixels = ow * oh;
         let p = words(&[
             &[1],
             &src.words(),
-            &[top, left, ow, oh, n, u32::from(turned.is_some())],
+            &[top, left, ow, oh, pixels, u32::from(turned.is_some())],
         ]);
         let param = self.gpu.uniform(&p);
         let other = turned.map_or(&src.buf, |t| &t.buf);
@@ -2386,7 +2396,7 @@ impl Ops<'_, '_> {
             &self.k.store,
             param,
             &[&src.buf, out, other],
-            groups(u64::from(n)),
+            groups(u64::from(pixels)),
         );
     }
 
@@ -2421,7 +2431,7 @@ impl Ops<'_, '_> {
         (ow, oh): (u32, u32),
         out: &wgpu::Buffer,
     ) {
-        let n = (ow * oh * 3).div_ceil(2);
+        let pixels = ow * oh;
         let r = res.cloned().unwrap_or_else(|| mask.clone());
         let p = words(&[
             &[1],
@@ -2429,7 +2439,7 @@ impl Ops<'_, '_> {
             &w1.words(),
             &mask.words(),
             &r.words(),
-            &[top, left, ow, n, u32::from(res.is_some()), oh],
+            &[top, left, ow, pixels, u32::from(res.is_some()), oh],
         ]);
         let param = self.gpu.uniform(&p);
         self.gpu.dispatch(
@@ -2437,7 +2447,7 @@ impl Ops<'_, '_> {
             &self.k.finish,
             param,
             &[&w0.buf, &w1.buf, &mask.buf, &r.buf, out],
-            groups(u64::from(n)),
+            groups(u64::from(pixels)),
         );
     }
 }

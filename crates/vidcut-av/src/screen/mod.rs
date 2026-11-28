@@ -905,8 +905,10 @@ fn shown_from_gpu(takes: &Takes) -> Vec<Kind> {
     .collect()
 }
 
+type PlanesKey = (Layout, u32, u32, bool, bool, Option<(u32, u32, bool)>);
+
 struct Planes {
-    key: (Layout, u32, u32, bool, bool, Option<(u32, u32)>),
+    key: PlanesKey,
     y: wgpu::Texture,
     u: wgpu::Texture,
     v: wgpu::Texture,
@@ -3536,7 +3538,9 @@ impl Slot {
         let (cw, ch) = chroma_size(layout, w, h);
         let wide = gpu.can.wide && sixteen(layout);
         let alpha = picture.alpha_plane();
-        let matte = picture.matte().map(|m| (m.width(), m.height()));
+        let matte = picture
+            .matte()
+            .map(|m| (m.width(), m.height(), held::is_float(m.frame())));
         let key = (layout, w, h, wide, alpha, matte);
         if self.planes.as_ref().is_none_or(|p| p.key != key) {
             self.written = None;
@@ -3573,7 +3577,16 @@ impl Slot {
             };
             let make = |size: (u32, u32), format| made(size, format, wgpu::TextureUsages::empty());
             let a = |plain| match matte {
-                Some(size) => made(size, gpu.held.deep, wgpu::TextureUsages::STORAGE_BINDING),
+                Some((mw, mh, true)) => made(
+                    (mw, mh),
+                    wgpu::TextureFormat::Rgba32Float,
+                    wgpu::TextureUsages::STORAGE_BINDING,
+                ),
+                Some((mw, mh, false)) => made(
+                    (mw, mh),
+                    gpu.held.deep,
+                    wgpu::TextureUsages::STORAGE_BINDING,
+                ),
                 None => make(if alpha { (w, h) } else { (1, 1) }, plain),
             };
             self.planes = Some(match layout {
@@ -3621,7 +3634,11 @@ impl Slot {
                 }
                 Layout::Rgbaf32 => Planes {
                     key,
-                    y: make((w, h), wgpu::TextureFormat::Rgba32Float),
+                    y: made(
+                        (w, h),
+                        wgpu::TextureFormat::Rgba32Float,
+                        wgpu::TextureUsages::STORAGE_BINDING,
+                    ),
                     u: make((1, 1), one),
                     v: make((1, 1), one),
                     a: a(wgpu::TextureFormat::R8Unorm),
@@ -3647,7 +3664,9 @@ impl Slot {
     fn write_planes(&mut self, gpu: &Gpu, picture: &Picture, encoder: &mut wgpu::CommandEncoder) {
         let (w, h) = (picture.width(), picture.height());
         let layout = picture.layout();
-        if matches!(layout, Layout::Rgb | Layout::Rgb48) {
+        if matches!(layout, Layout::Rgb | Layout::Rgb48)
+            || (layout == Layout::Rgbaf32 && held::of(picture.frame()).is_some())
+        {
             return self.write_rgb(gpu, picture.frame(), false, encoder);
         }
         let (cw, ch) = chroma_size(layout, w, h);
@@ -3782,15 +3801,13 @@ impl Slot {
         if !matte {
             self.held_shared = lent.is_some();
         }
+        let depth = held::Depth::of(frame);
         let source = match lent {
             Some(buffer) => buffer,
             None => {
                 let bytes = match found {
                     Some(_) => held::rgb(frame),
-                    None => Ok(crate::buffers::packed(
-                        frame,
-                        held::rgb_pixel(held::deep(frame)).1,
-                    )),
+                    None => Ok(crate::buffers::packed(frame, held::rgb_pixel(depth).1)),
                 };
                 let mut bytes = match bytes {
                     Ok(bytes) => bytes,
@@ -3819,7 +3836,7 @@ impl Slot {
         };
         let planes = self.planes.as_ref().expect("made for it");
         let plane = if matte { &planes.a } else { &planes.y };
-        gpu.held.unpack(&gpu.device, encoder, &source, plane);
+        gpu.held.unpack(&gpu.device, encoder, &source, plane, depth);
     }
 }
 

@@ -148,6 +148,7 @@ struct Level {
 }
 
 pub(super) struct Pair {
+    pub(super) img_raw: View,
     pub(super) img: View,
     pub(super) feat: View,
     head: (View, View),
@@ -179,6 +180,7 @@ impl Rife {
             });
         }
         Pair {
+            img_raw: tensor(gpu, 2, h, w, 3),
             img: tensor(gpu, 2, h, w, 3),
             feat: tensor(gpu, 2, h, w, 4),
             head: (
@@ -240,6 +242,16 @@ impl Rife {
             o.warp(&img0, &p.flow.part(0, 2), &p.warped.part(0, 3));
             o.warp(&img1, &p.flow.part(2, 2), &p.warped.part(3, 3));
         }
+        o.warp(
+            &p.img_raw.frame(0),
+            &p.flow.part(0, 2),
+            &p.warped.part(0, 3),
+        );
+        o.warp(
+            &p.img_raw.frame(1),
+            &p.flow.part(2, 2),
+            &p.warped.part(3, 3),
+        );
     }
 
     pub(super) fn finish(&self, o: &mut Ops, p: &Pair, size: (u32, u32), out: &wgpu::Buffer) {
