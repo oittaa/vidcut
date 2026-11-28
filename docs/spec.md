@@ -987,7 +987,6 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 - Some functions use this edit point instead of the exact playhead frame.
 - After a time without input, the marker bobs.
 - Then the edit that it selected flashes green. It flashes red if the clip there has no media past its edge.
-- vidcut shows the colors without the motion (deviation X15).
 
 ### 7.2 Edit functions
 - **Smart Insert** (F9 in the Edit page; p. 697):
