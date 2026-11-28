@@ -564,6 +564,7 @@ const BOX_CONTROL: f32 = 18.0;
 const SWATCH: f32 = 20.0;
 const SWATCH_GAP: f32 = 4.0;
 const RING: f32 = 3.0;
+const EDGE_GLOW: f32 = 0.68;
 
 mod icon {
     pub use egui_phosphor::regular::{
@@ -1115,7 +1116,7 @@ impl Workspace {
                 &layout.upper,
                 &upper_scale,
                 (edits_on, drawn),
-                5.0,
+                6.0,
             );
             paint::playhead(
                 &painter,
@@ -1208,7 +1209,7 @@ impl Workspace {
                 &layout.lower,
                 &lower_scale,
                 (edits_on, drawn),
-                10.0,
+                12.0,
             );
             if let Some(e) = self.timeline.edit
                 && self.timeline.transition == Some((e.track, e.at))
@@ -4613,46 +4614,69 @@ impl Workspace {
             (Side::Audio, _) | (_, None) => (true, true),
             (_, Some(t)) => ops::filmstrip::extends(p, t, at),
         };
-        let tint = |ok: bool| {
-            if stopped || !ok {
-                (
-                    Color32::from_rgb(200, 40, 40),
-                    Color32::from_rgb(240, 70, 70),
-                )
-            } else {
-                (
-                    Color32::from_rgb(20, 150, 20),
-                    Color32::from_rgb(60, 230, 60),
-                )
-            }
+        let tint = |ok: bool| match stopped || !ok {
+            true => Color32::from_rgb(240, 70, 70),
+            false => Color32::from_rgb(60, 230, 60),
         };
-        let shade = |side: f32, ok: bool| {
-            let (_, light) = tint(ok);
+        let span = |a: f32, b: f32| a.min(b)..=a.max(b);
+        let shade = |side: f32, color: Color32| {
             let steps = reach.round().max(1.0) as usize;
             for i in 0..steps {
                 let fade = 1.0 - i as f32 / steps as f32;
-                let a = x + side * (1.0 + i as f32);
-                let b = a + side;
+                let a = x + side * (2.0 + i as f32);
                 painter.rect_filled(
-                    Rect::from_x_y_ranges(a.min(b)..=a.max(b), y),
+                    Rect::from_x_y_ranges(span(a, a + side), y),
                     0.0,
-                    light.gamma_multiply(glow * fade),
+                    color.gamma_multiply(EDGE_GLOW * glow * fade),
                 );
             }
+        };
+        let k = (reach / 12.0).clamp(0.5, 1.0);
+        let (bar, serif, thick) = (3.0 * k, 9.5 * k, 3.0 * k);
+        let bracket = |side: f32| {
+            let near = x + side * 0.5;
+            let inner = |len: f32| span(near, near + side * len);
+            let outer = |len: f32| span(near - side, near + side * (len + 1.0));
+            let top = |grow: f32| y.min..=y.min + thick + grow;
+            let bottom = |grow: f32| y.max - thick - grow..=y.max;
+            [
+                (
+                    Rect::from_x_y_ranges(inner(bar), y),
+                    Rect::from_x_y_ranges(outer(bar), y),
+                ),
+                (
+                    Rect::from_x_y_ranges(inner(serif), top(0.0)),
+                    Rect::from_x_y_ranges(outer(serif), top(1.0)),
+                ),
+                (
+                    Rect::from_x_y_ranges(inner(serif), bottom(0.0)),
+                    Rect::from_x_y_ranges(outer(serif), bottom(1.0)),
+                ),
+            ]
         };
         let (out_side, in_side) = match e.side {
             Side::Out => (true, false),
             Side::In => (false, true),
             Side::Both | Side::Audio => (true, true),
         };
-        if out_side {
-            shade(-1.0, out_ok);
+        let sides: Vec<(f32, Color32)> = [(out_side, -1.0, out_ok), (in_side, 1.0, in_ok)]
+            .into_iter()
+            .filter(|(on, ..)| *on)
+            .map(|(_, side, ok)| (side, tint(ok)))
+            .collect();
+        for &(side, color) in &sides {
+            shade(side, color);
         }
-        if in_side {
-            shade(1.0, in_ok);
+        for &(side, _) in &sides {
+            for (_, outline) in bracket(side) {
+                painter.rect_filled(outline, 0.0, Color32::from_black_alpha(150));
+            }
         }
-        let (core, _) = tint(if e.side == Side::In { in_ok } else { out_ok });
-        painter.rect_filled(Rect::from_x_y_ranges((x - 1.0)..=(x + 1.0), y), 0.0, core);
+        for &(side, color) in &sides {
+            for (fill, _) in bracket(side) {
+                painter.rect_filled(fill, 0.0, color);
+            }
+        }
     }
 
     pub(crate) fn select_transition(&mut self, track: TrackRef, at: i64) {

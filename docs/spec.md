@@ -1302,9 +1302,9 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - The pointer just left or right of the edit selects one side (a resize).
   - Ctrl+click on an edit adds it to the selection. Ctrl+click on a selected edit takes it out.
   - V selects the edit nearest the playhead. U cycles through both, incoming and outgoing.
-  - In both timelines, each selected edit is a solid line on the cut. A glow is on its selected side, or on both sides.
-  - The glow pulses about once a second.
-  - The glow is green where that side has media to trim into, and red where it has none.
+  - In both timelines, each selected side of an edit has a bracket on the cut: ] on the outgoing side, [ on the incoming side.
+  - A glow is behind each bracket. The glow pulses about once a second.
+  - The bracket and its glow are green where that side has media to trim into, and red where it has none.
 - **Several selected edits** (Edit page, pp. 1079–1080):
   - The Trim Editor shows the edit clicked last.
   - When Ctrl+click takes that edit out, the Trim Editor closes. The other edits stay selected.
