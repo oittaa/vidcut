@@ -866,7 +866,9 @@ impl Lane {
                         },
                         _ => None,
                     };
-                    self.leveler = leveler.as_deref().map(|l| Leveler::new(*l, rate, channels));
+                    self.leveler = leveler
+                        .as_deref()
+                        .map(|l| Leveler::clip(*l, rate, channels));
                     self.denoiser = noise_reduction
                         .as_deref()
                         .map(|n| Denoiser::new(*n, rate, channels));
@@ -1096,7 +1098,7 @@ impl Mixed {
             lanes: bus.lanes.clone(),
             into: bus.into,
             top: 0,
-            leveler: bus.leveler.map(|l| Leveler::new(l, rate, channels)),
+            leveler: bus.leveler.map(|l| Leveler::track(l, rate, channels)),
             dynamics: bus
                 .dynamics
                 .map(|d| (d, Dynamics::track(&d, rate, channels))),
@@ -1118,14 +1120,14 @@ impl Mixed {
             && self.filter.as_ref().map(Filter::settings) == bus.equalizer.as_ref()
     }
 
-    fn restart_leveler(&mut self, rate: u32, channels: u16) {
+    fn restart_leveler(&mut self) {
         if let Some(leveler) = self.leveler.as_mut() {
-            *leveler = Leveler::new(leveler.settings(), rate, channels);
+            leveler.restart();
         }
     }
 
     fn clear(&mut self, rate: u32, channels: u16) {
-        self.restart_leveler(rate, channels);
+        self.restart_leveler();
         if let Some((settings, dynamics)) = self.dynamics.as_mut() {
             *dynamics = Dynamics::track(settings, rate, channels);
         }
@@ -1356,7 +1358,7 @@ impl AudioMix {
             self.clear_buses();
         }
         for bus in &mut self.buses {
-            bus.restart_leveler(self.rate, self.channels);
+            bus.restart_leveler();
         }
     }
 

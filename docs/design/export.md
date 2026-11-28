@@ -501,6 +501,7 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - `Dynamics::clip` runs after the equalizer and before the gain and the Pan. It adds no delay.
   - Each channel gets the same gain, from the highest peak of the channels.
 - A piece has the `leveler` of its clip when the switch and a process of its Dialogue Leveler are on.
+  - `Leveler::clip` makes it with the rule of a clip. That rule follows the level of the speech before.
   - `Leveler` reads ahead of the piece, as `Isolator` does, so the look ahead adds no delay.
   - It gets the sound after Voice Isolation, and the equalizer gets the sound after it.
   - At the start of a piece that does not continue the one before, a new `Leveler` starts with no history.
@@ -522,9 +523,13 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - The lanes of a bus get the peaks of its top bus, after its fader, for the meters.
   - A seek clears the Dynamics and the filters. A new plan at the same sample keeps the state of a bus that did not change.
 - A bus has the `leveler` of its track when the switch and a process are on, in a project of one or two channels.
+  - `Leveler::track` makes it with the rule of a track (`leveler::track`).
+  - That rule cuts and lifts by fixed levels in dBFS. Its lift waits for a time of speech, and its Reduce Background for a quiet time.
+  - Two `Detector` values find the speech, one for the lift and one for Reduce Background.
   - Its `Leveler` reads ahead through `Feed::gather`, so the look ahead adds no delay.
   - It runs on across clip edges and gaps. A frame of digital silence does not change its measure.
-  - A seek and a new plan start it again (`Mixed::restart_leveler`).
+  - A seek and a new plan start it again (`Mixed::restart_leveler`, `Leveler::restart`).
+  - At its start, Reduce Background is already at its full depth.
   - Why: the `Leveler` holds the sound that it read ahead, and the lanes go back to the sample of the plan.
 - `Curve` gives the biquad stages of a clip equalizer and of a track equalizer (`equalizer::track`). `Filter` and `response_db` take either.
 - A track at the bottom of its fader (`fader_silent`) keeps its lanes, and its pieces are `silent`. `AudioMix` gives such a piece no sound.

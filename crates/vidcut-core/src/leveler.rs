@@ -5,6 +5,8 @@ use crate::error::{Error, Result};
 use crate::model::{DialogueLeveler, LevelerPreset};
 use crate::request::DialogueLevelerSet;
 
+mod track;
+
 pub const OUTPUT_DB: RangeInclusive<f64> = 0.0..=6.0;
 pub const TRACK_CHANNELS: u16 = 2;
 const SWITCHED_ON_GAIN_DB: f64 = 2.0;
@@ -133,21 +135,133 @@ fn reach(preset: LevelerPreset) -> Reach {
 }
 
 #[derive(Debug, Clone)]
+struct Detector {
+    over_db: f64,
+    hold: u32,
+    floor: f64,
+    held: u32,
+}
+
+impl Detector {
+    fn new(over_db: f64, hold: u32) -> Self {
+        Self {
+            over_db,
+            hold,
+            floor: GATE_DB,
+            held: 0,
+        }
+    }
+
+    fn step(&mut self, short: f64) -> bool {
+        self.floor = short.min(self.floor + FLOOR_RISE_DB);
+        if short > (self.floor + self.over_db).max(GATE_DB) {
+            self.held = self.hold;
+        } else {
+            self.held = self.held.saturating_sub(1);
+        }
+        self.held > 0
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Levels {
+    cut: f64,
+    lift: f64,
+    quiet: f64,
+}
+
+impl Levels {
+    fn gain_db(&self, settings: &DialogueLeveler) -> f64 {
+        let output = if settings.reduce_loud {
+            settings.output_gain_db
+        } else {
+            0.0
+        };
+        output - self.cut + self.lift - self.quiet
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Clip {
+    energy: [f64; WINDOW_HOPS],
+    slot: usize,
+    speech: Detector,
+    reference: Option<f64>,
+    loud_held: u32,
+    shorts: VecDeque<f64>,
+}
+
+impl Clip {
+    fn new() -> Self {
+        Self {
+            energy: [0.0; WINDOW_HOPS],
+            slot: 0,
+            speech: Detector::new(OVER_FLOOR_DB, SPEECH_HOLD_HOPS),
+            reference: None,
+            loud_held: 0,
+            shorts: VecDeque::new(),
+        }
+    }
+
+    fn step(&mut self, energy: f64, settings: &DialogueLeveler, reach: &Reach, l: &mut Levels) {
+        self.energy[self.slot] = energy;
+        self.slot = (self.slot + 1) % WINDOW_HOPS;
+        let mean = self.energy.iter().sum::<f64>() / WINDOW_HOPS as f64;
+        let short = 10.0 * mean.max(1e-12).log10();
+        self.shorts.push_back(short);
+        let due = match self.shorts.len() > AHEAD_HOPS {
+            true => self.shorts.pop_front().unwrap_or(short),
+            false => short,
+        };
+        let reference = self
+            .reference
+            .map_or(due, |r| due.max(r - REFERENCE_FALL_DB));
+        self.reference = Some(reference);
+        let speech = self.speech.step(short);
+        if speech && reference - short < LOUD_WITHIN_DB {
+            self.loud_held = SPEECH_HOLD_HOPS;
+        } else {
+            self.loud_held = self.loud_held.saturating_sub(1);
+        }
+        let want_cut = if self.loud_held > 0 && settings.reduce_loud {
+            reach.cut_db
+        } else {
+            0.0
+        };
+        l.cut = if want_cut > l.cut {
+            want_cut.min(l.cut + CUT_FALL_DB)
+        } else {
+            l.cut + (want_cut - l.cut) * CUT_RELEASE
+        };
+        let want_lift = if speech && settings.lift_soft {
+            ((reference - due - LIFT_DEAD_DB) * reach.lift_share).clamp(0.0, reach.lift_db)
+        } else {
+            0.0
+        };
+        l.lift += (want_lift - l.lift) * LIFT_SMOOTHING;
+        let want_quiet = if !speech && settings.background_reduction {
+            reach.quiet_db
+        } else {
+            0.0
+        };
+        l.quiet += (want_quiet - l.quiet) * QUIET_SMOOTHING;
+    }
+}
+
+#[derive(Debug, Clone)]
+enum Rule {
+    Clip(Clip),
+    Track(track::Track),
+}
+
+#[derive(Debug, Clone)]
 pub struct Leveler {
     settings: DialogueLeveler,
     reach: Reach,
     channels: usize,
     hop: usize,
-    energy: [f64; WINDOW_HOPS],
-    slot: usize,
-    floor: f64,
-    reference: Option<f64>,
-    held: u32,
-    loud_held: u32,
-    shorts: VecDeque<f64>,
-    cut: f64,
-    lift: f64,
-    quiet: f64,
+    rule: Rule,
+    levels: Levels,
     last_gain: f32,
     delayed: VecDeque<f32>,
     pulled: Vec<f32>,
@@ -159,34 +273,70 @@ fn to_gain(db: f64) -> f32 {
 }
 
 impl Leveler {
-    pub fn new(settings: DialogueLeveler, rate: u32, channels: u16) -> Self {
-        Self {
+    pub fn clip(settings: DialogueLeveler, rate: u32, channels: u16) -> Self {
+        Self::with(
             settings,
-            reach: reach(settings.preset),
+            rate,
+            channels,
+            reach(settings.preset),
+            Rule::Clip(Clip::new()),
+        )
+    }
+
+    pub fn track(settings: DialogueLeveler, rate: u32, channels: u16) -> Self {
+        let rule = Rule::Track(track::Track::new());
+        Self::with(
+            settings,
+            rate,
+            channels,
+            track::reach(settings.preset),
+            rule,
+        )
+    }
+
+    fn with(settings: DialogueLeveler, rate: u32, channels: u16, reach: Reach, rule: Rule) -> Self {
+        let mut l = Self {
+            settings,
+            reach,
             channels: usize::from(channels).max(1),
             hop: (rate / HOPS_PER_SECOND).max(1) as usize,
-            energy: [0.0; WINDOW_HOPS],
-            slot: 0,
-            floor: GATE_DB,
-            reference: None,
-            held: 0,
-            loud_held: 0,
-            shorts: VecDeque::new(),
-            cut: 0.0,
-            lift: 0.0,
-            quiet: 0.0,
+            rule,
+            levels: Levels::default(),
             last_gain: 1.0,
             delayed: VecDeque::new(),
             pulled: Vec::new(),
             ready: VecDeque::new(),
-        }
+        };
+        l.restart();
+        l
+    }
+
+    pub fn restart(&mut self) {
+        (self.rule, self.levels) = match self.rule {
+            Rule::Clip(_) => (Rule::Clip(Clip::new()), Levels::default()),
+            Rule::Track(_) => (
+                Rule::Track(track::Track::new()),
+                track::start(&self.settings, &self.reach),
+            ),
+        };
+        self.last_gain = 1.0;
+        self.delayed.clear();
+        self.pulled.clear();
+        self.ready.clear();
     }
 
     pub fn settings(&self) -> DialogueLeveler {
         self.settings
     }
 
-    fn level(&mut self) -> Option<f64> {
+    fn ahead(&self) -> usize {
+        match self.rule {
+            Rule::Clip(_) => AHEAD_HOPS,
+            Rule::Track(_) => track::AHEAD_HOPS,
+        }
+    }
+
+    fn energy(&self) -> Option<f64> {
         let (sum, frames) = self
             .pulled
             .chunks_exact(self.channels)
@@ -195,73 +345,17 @@ impl Leveler {
                 let mid = frame.iter().map(|v| f64::from(*v)).sum::<f64>() / frame.len() as f64;
                 (sum + mid * mid, frames + 1)
             });
-        if frames == 0 {
-            return None;
-        }
-        self.energy[self.slot] = sum / frames as f64;
-        self.slot = (self.slot + 1) % WINDOW_HOPS;
-        let mean = self.energy.iter().sum::<f64>() / WINDOW_HOPS as f64;
-        Some(10.0 * mean.max(1e-12).log10())
+        (frames > 0).then(|| sum / frames as f64)
     }
 
     fn step(&mut self) -> f32 {
-        let Some(short) = self.level() else {
-            return self.gain();
-        };
-        self.shorts.push_back(short);
-        let due = match self.shorts.len() > AHEAD_HOPS {
-            true => self.shorts.pop_front().unwrap_or(short),
-            false => short,
-        };
-        let reference = self
-            .reference
-            .map_or(due, |r| due.max(r - REFERENCE_FALL_DB));
-        self.reference = Some(reference);
-        self.floor = short.min(self.floor + FLOOR_RISE_DB);
-        if short > (self.floor + OVER_FLOOR_DB).max(GATE_DB) {
-            self.held = SPEECH_HOLD_HOPS;
-        } else {
-            self.held = self.held.saturating_sub(1);
+        if let Some(energy) = self.energy() {
+            match &mut self.rule {
+                Rule::Clip(c) => c.step(energy, &self.settings, &self.reach, &mut self.levels),
+                Rule::Track(t) => t.step(energy, &self.settings, &self.reach, &mut self.levels),
+            }
         }
-        let speech = self.held > 0;
-        if speech && reference - short < LOUD_WITHIN_DB {
-            self.loud_held = SPEECH_HOLD_HOPS;
-        } else {
-            self.loud_held = self.loud_held.saturating_sub(1);
-        }
-        let reach = self.reach;
-        let want_cut = if self.loud_held > 0 && self.settings.reduce_loud {
-            reach.cut_db
-        } else {
-            0.0
-        };
-        self.cut = if want_cut > self.cut {
-            want_cut.min(self.cut + CUT_FALL_DB)
-        } else {
-            self.cut + (want_cut - self.cut) * CUT_RELEASE
-        };
-        let want_lift = if speech && self.settings.lift_soft {
-            ((reference - due - LIFT_DEAD_DB) * reach.lift_share).clamp(0.0, reach.lift_db)
-        } else {
-            0.0
-        };
-        self.lift += (want_lift - self.lift) * LIFT_SMOOTHING;
-        let want_quiet = if !speech && self.settings.background_reduction {
-            reach.quiet_db
-        } else {
-            0.0
-        };
-        self.quiet += (want_quiet - self.quiet) * QUIET_SMOOTHING;
-        self.gain()
-    }
-
-    fn gain(&self) -> f32 {
-        let output = if self.settings.reduce_loud {
-            self.settings.output_gain_db
-        } else {
-            0.0
-        };
-        to_gain(output - self.cut + self.lift - self.quiet)
+        to_gain(self.levels.gain_db(&self.settings))
     }
 
     pub fn read<E>(
@@ -271,13 +365,14 @@ impl Leveler {
         mut pull: impl FnMut(usize, &mut Vec<f32>) -> std::result::Result<(), E>,
     ) -> std::result::Result<(), E> {
         let ch = self.channels;
+        let ahead = self.ahead();
         while self.ready.len() < n * ch {
             self.pulled.clear();
             pull(self.hop, &mut self.pulled)?;
             self.pulled.resize(self.hop * ch, 0.0);
             let gain = self.step();
             self.delayed.extend(self.pulled.iter().copied());
-            if self.delayed.len() > AHEAD_HOPS * self.hop * ch {
+            if self.delayed.len() > ahead * self.hop * ch {
                 let from = self.last_gain;
                 for frame in 0..self.hop {
                     let g = from + (gain - from) * (frame + 1) as f32 / self.hop as f32;
@@ -321,7 +416,7 @@ mod tests {
 
     fn run(settings: DialogueLeveler, seconds: f64, loud: usize, quiet: f32) -> Vec<f32> {
         let frames = (seconds * f64::from(RATE)) as usize;
-        let mut l = Leveler::new(settings, RATE, 1);
+        let mut l = Leveler::clip(settings, RATE, 1);
         let mut at = 0;
         let mut out = Vec::new();
         let source = |n: usize, o: &mut Vec<f32>| -> std::result::Result<(), ()> {
