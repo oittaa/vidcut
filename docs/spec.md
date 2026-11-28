@@ -5819,7 +5819,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - It has no preset menu and no A and B buttons.
     - The controls are gray while the switch is off.
     - A drag on Output Gain makes one change when it stops.
-  - vidcut: the Dialogue Leveler of a track uses the same stage as the Dialogue Leveler of a clip.
+  - vidcut: the Dialogue Leveler of a track uses the same stage as the Dialogue Leveler of a clip ([X155](deviations.md#x155-the-dialogue-leveler-follows-the-levels-with-its-own-rules)).
   - vidcut: that stage leaves frames of digital silence out of its measure. Thus a gap of digital silence keeps its state.
   - vidcut: the leveler of a track works on the mix of its clips, after their ducking and with their fades. The order against the ducking is not measured.
   - vidcut: the playback starts the track Dialogue Leveler again at each seek and at each change of the project.
