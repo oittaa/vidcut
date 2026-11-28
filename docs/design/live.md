@@ -108,6 +108,12 @@ Ducking:
 - Alt+D turns ducking on or off for the track of the selected clip (`Workspace::toggle_duck`).
 - Before a change that needs the speech detector, the GUI asks to download it (`Workspace::duck`).
 
+Dialogue Leveler of a track:
+
+- `Workspace::leveler_controls` puts the FX row with the slot "Dial Lev" on each strip of the Mixer. A project of more than two channels has no slot.
+- The dot of the slot sends `track.set` with `dialogue_leveler` and `on`. Controls opens the window (`Workspace::track_leveler_window`).
+- Each change in the window is one `track.set`, thus one undo step. Output Gain goes when its drag ends.
+
 Solo:
 
 - `solo_look` draws the Solo button of a Mixer strip and of a track header on the Audio page. It is green with `solo`, and blue with `solo_safe`.
