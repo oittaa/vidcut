@@ -4,6 +4,7 @@ pub mod fades;
 pub mod geometry;
 pub mod gesture;
 pub mod paint;
+pub mod smart;
 pub mod tools;
 
 use std::collections::HashSet;
@@ -299,6 +300,7 @@ pub struct TimelineView {
     pub key_menu: Option<(bool, String, i64)>,
     pub scrub_sent: Option<i64>,
     pub swipe: Option<(f64, Instant)>,
+    pub smart: smart::Idle,
     pub marker_dialog: Option<MarkerDialog>,
     pub duration_dialog: Option<String>,
     pub speed_dialog: Option<SpeedDialog>,
@@ -368,6 +370,7 @@ impl Default for TimelineView {
             key_menu: None,
             scrub_sent: None,
             swipe: None,
+            smart: smart::Idle::default(),
             marker_dialog: None,
             duration_dialog: None,
             speed_dialog: None,
@@ -1019,7 +1022,10 @@ impl Workspace {
             ..assets
         };
         let look = self.look();
-        let smart = (end > 0).then(|| ops::nearest_edit(drawn, playhead));
+        let smart = (end > 0).then(|| {
+            let at = ops::nearest_edit(drawn, playhead);
+            self.timeline.smart.smart(ui.ctx(), drawn, at, playhead)
+        });
         let chosen = match self.timeline.options.linked_selection {
             true => ops::linked::with_ties(drawn, &self.snap.selection.clips),
             false => self.snap.selection.clips.clone(),
@@ -1046,7 +1052,14 @@ impl Workspace {
             .collect();
         if !audio_page {
             let painter = ui.painter_at(upper_rect);
-            paint::ruler(&painter, upper_ruler, &upper_scale, drawn, smart, true);
+            paint::ruler(
+                &painter,
+                upper_ruler,
+                &upper_scale,
+                drawn,
+                smart.as_ref(),
+                true,
+            );
             paint::cache_line(&painter, upper_ruler, &upper_scale, cache_line);
             for row in &layout.upper.rows {
                 if let Some(s) = drawn.subtitle_track(&row.track) {
@@ -1092,6 +1105,9 @@ impl Workspace {
             self.paint_silence(&painter, &layout.upper, &upper_scale, drawn);
             if let Some(m) = &marks {
                 paint::marks(&painter, &layout.upper, &upper_scale, drawn, m);
+            }
+            if let Some(s) = &smart {
+                smart::flash(&painter, &layout.upper, &upper_scale, s);
             }
             self.paint_edit_selection(
                 ui.ctx(),
@@ -1143,7 +1159,7 @@ impl Workspace {
                 lower_ruler,
                 &lower_scale,
                 drawn,
-                smart,
+                smart.as_ref(),
                 false,
             );
             paint::cache_line(&ruler_painter, lower_ruler, &lower_scale, cache_line);
@@ -1182,6 +1198,9 @@ impl Workspace {
                     placed_on(t),
                     &layout.lower.bands,
                 );
+            }
+            if let Some(s) = &smart {
+                smart::flash(&painter, &layout.lower, &lower_scale, s);
             }
             self.paint_edit_selection(
                 ui.ctx(),

@@ -84,7 +84,9 @@ Redraws:
   - `Workspace::glided_playhead` runs it on to the moment of drawing.
   - `Workspace::glide_repaint` asks for the next redraw when the timeline moves a physical pixel. It does not ask while the window is minimized or covered.
 - Why: in whole frames, the timeline jumps a frame's width at a time. Vsync puts each redraw on a refresh, so the steps are even.
-- When playback stops, nothing redraws on its own.
+- When playback stops, nothing redraws on its own. The Smart Indicator is the exception (`smart::Idle`):
+  - After a time without input, it bobs. Then its edit flashes.
+  - It asks for redraws only while it moves. It asks for none while the window is minimized or covered.
 
 Requests:
 

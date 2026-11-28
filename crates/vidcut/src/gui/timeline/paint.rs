@@ -7,7 +7,6 @@ use eframe::egui::{
 };
 use vidcut_av::waveform::Waveform;
 use vidcut_core::model::{Clip, Effects, Media, Project, Speed, Track, Transition};
-use vidcut_core::ops;
 use vidcut_core::otio::transitions;
 use vidcut_core::render_cache::Part;
 use vidcut_core::time::Rational;
@@ -171,7 +170,7 @@ pub fn ruler(
     rect: Rect,
     scale: &Scale,
     p: &Project,
-    smart: Option<i64>,
+    smart: Option<&super::smart::Smart>,
     compact: bool,
 ) {
     painter.rect_filled(rect, CornerRadius::ZERO, theme::colors().panel_dark);
@@ -241,22 +240,8 @@ pub fn ruler(
             painter.circle_filled(pos2(x, top - 3.0), 1.5, marker_color(&k.color));
         }
     }
-    if let Some(e) = smart {
-        let x = scale.xf(e);
-        let color = if ops::edit_has_handles(p, e) {
-            theme::colors().ok
-        } else {
-            theme::colors().error
-        };
-        painter.add(egui::Shape::convex_polygon(
-            vec![
-                pos2(x, rect.bottom()),
-                pos2(x - 5.0, rect.bottom() - 7.0),
-                pos2(x + 5.0, rect.bottom() - 7.0),
-            ],
-            color,
-            Stroke::NONE,
-        ));
+    if let Some(s) = smart {
+        super::smart::mark(painter, scale.xf(s.at), rect.bottom(), s);
     }
 }
 
