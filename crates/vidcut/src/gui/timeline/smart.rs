@@ -89,20 +89,37 @@ fn motion(t: f64) -> (f32, f32) {
 }
 
 pub fn mark(painter: &Painter, x: f32, bottom: f32, compact: bool, s: &Smart) {
-    let (w, h, width, rise) = match compact {
-        true => (4.5, 5.0, 2.0, 4.0),
-        false => (5.5, 6.0, 2.25, 6.0),
+    let (w, h, shoulder, cut, bar, rise) = match compact {
+        true => (5.5, 11.0, 5.0, 1.5, 2.0, 3.0),
+        false => (7.0, 14.0, 6.0, 2.0, 2.5, 4.0),
     };
-    let tip = bottom - 2.0 - rise * s.lift;
-    let v = vec![pos2(x - w, tip - h), pos2(x, tip), pos2(x + w, tip - h)];
+    let x = x.round();
+    let tip = (bottom - 1.0 - rise * s.lift).round();
+    let top = tip - h;
+    let pin = vec![
+        pos2(x, tip),
+        pos2(x - w, tip - shoulder),
+        pos2(x - w, top + cut),
+        pos2(x - w + cut, top),
+        pos2(x + w - cut, top),
+        pos2(x + w, top + cut),
+        pos2(x + w, tip - shoulder),
+    ];
+    let c = theme::colors();
     let color = s.color();
-    let gap = Stroke::new(width + 3.0, theme::colors().panel_dark);
-    painter.add(egui::Shape::line(v.clone(), gap));
+    let halo = Stroke::new(4.5, c.panel_dark);
+    painter.add(egui::Shape::closed_line(pin.clone(), halo));
     if s.flash > 0.0 {
-        let glow = Stroke::new(width + 4.0, color.gamma_multiply(0.4 * s.flash));
-        painter.add(egui::Shape::line(v.clone(), glow));
+        let glow = Stroke::new(9.0, color.gamma_multiply(0.45 * s.flash));
+        painter.add(egui::Shape::closed_line(pin.clone(), glow));
     }
-    painter.add(egui::Shape::line(v, Stroke::new(width, color)));
+    let edge = Stroke::new(1.5, c.text);
+    painter.add(egui::Shape::convex_polygon(pin, color, edge));
+    if !s.ok {
+        let y = top + (h - shoulder) * 0.5 + 1.0;
+        let ends = [pos2(x - w + 3.0, y), pos2(x + w - 3.0, y)];
+        painter.line_segment(ends, Stroke::new(bar, c.panel_dark));
+    }
 }
 
 pub fn flash(painter: &Painter, rows: &Rows, scale: &Scale, s: &Smart) {
