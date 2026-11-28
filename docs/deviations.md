@@ -1397,24 +1397,16 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - The [spec](spec.md#9-audio-pp-642-649650-743744-771-773-778779) gives what the renders show.
   - The scripting API sets an Output Gain outside 0 to 6 dB to the nearest limit.
   - It does not work on a track with more than two channels (p. 775).
-  - The Dialogue Leveler of a track gives other levels than the Dialogue Leveler of a clip with the same values.
-  - On a track, Reduce Loud Dialogue does not lower the quiet lines of the spoken test clip. On a clip, it lowers them by 1.6 to 1.7 dB.
 - **vidcut:**
   - It does not separate dialogue from other sound. A part that is 10 dB above the lowest recent level is dialogue.
   - Background Reduction lowers all the sound between lines. The amount is 1.2 to 5 dB for each preset.
   - On the spoken test clip with Allow Wider Dynamics, each line is within 1.3 dB of Resolve's level. With the other presets, a line is up to 5.1 dB away.
-  - The Dialogue Leveler of a track uses the same stage as the Dialogue Leveler of a clip. Thus Reduce Loud Dialogue lowers the quiet lines on a track too.
-  - The spoken test clip on a track, with Allow Wider Dynamics, against the track Dialogue Leveler of Resolve:
-    - With the three processes, a line is up to 4.7 dB away, and a gap is up to 4.2 dB away.
-    - With Reduce Loud Dialogue, a line is up to 2.1 dB away. With Lift Soft Dialogue, a line is up to 2.4 dB away.
-    - With Reduce Background, a gap is up to 3.4 dB away.
-  - An OTIO export keeps it in vidcut's own metadata. The export gives the note `dialogue_leveler_kept`, or `track_dialogue_leveler_kept` for a track.
+  - An OTIO export keeps it in vidcut's own metadata. The export gives the note `dialogue_leveler_kept`.
   - `clip.set` refuses an Output Gain outside 0 to 6 dB.
   - It works on a clip with any number of channels.
 - **Why:**
   - The player runs the same code as the export. Level rules with a short look ahead run in real time.
   - Background Reduction in the renders was uneven. A fixed amount is predictable.
-  - One stage gives a clip and a track the same sound. The renders of one file give no rule for the levels of a track.
   - A value outside the range is an error in the script. A refusal shows the error.
   - A track of vidcut has no channel type. Thus a clip with many channels gets what the user asks for.
 
