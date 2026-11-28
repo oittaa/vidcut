@@ -4242,7 +4242,7 @@ fn bus_for(
         leveler: t
             .dialogue_leveler
             .filter(crate::model::DialogueLeveler::heard)
-            .filter(|_| p.settings.channels <= crate::leveler::TRACK_CHANNELS),
+            .filter(|_| crate::leveler::fits(p, t.format)),
         dynamics: t.dynamics.filter(crate::model::TrackDynamics::heard),
         equalizer: t.equalizer.clone().filter(|e| e.heard()),
         pan: t.heard_pan(),

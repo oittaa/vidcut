@@ -6026,7 +6026,8 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - An OTIO export writes no key for it.
   - Undo and redo cover a switch-on and a change of a process.
   - vidcut: `track.set` sets `dialogue_leveler` with the rules of `clip.set`. null takes it off.
-  - vidcut: `track.set` refuses a Dialogue Leveler in a project of more than two channels. Each track of vidcut has the channels of the project.
+  - vidcut: `track.set` refuses a Dialogue Leveler on a track of more than two channels, and in a project of more than two channels.
+  - vidcut: a track that changes to a type of more than two channels keeps its Dialogue Leveler, but it is not heard (not measured).
   - vidcut: the strip of a track in the Mixer has the row FX with the slot "Dial Lev". The dot switches the leveler on or off.
   - vidcut: Controls opens the Dialogue Leveler window of the track. `gui.show` with `dialogue_leveler` and a `track` opens it too.
     - The window has the switch, Mode, the three processes and Output Gain with a Reset button. Close is at the bottom.

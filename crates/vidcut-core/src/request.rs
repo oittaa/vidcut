@@ -1811,7 +1811,7 @@ pub enum Request {
         /// Dynamics: each field given replaces its own, and null takes it
         /// off with its settings. `{"on": true}` turns it on, and
         /// `{"on": false}` turns it off and keeps its settings. It needs a
-        /// project of one or two channels.
+        /// track and a project of one or two channels.
         #[serde(
             default,
             deserialize_with = "given",

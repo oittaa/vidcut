@@ -531,7 +531,8 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - `Dynamics::track` runs the Expander or Gate, the Compressor and the Limiter in this order, then Make Up. Each module has its own detector.
   - The lanes of a bus get the peaks of its top bus, after its fader, for the meters.
   - A seek clears the Dynamics and the filters. A new plan at the same sample keeps the state of a bus that did not change.
-- A bus has the `leveler` of its track when the switch and a process are on, in a project of one or two channels.
+- A bus has the `leveler` of its track when the switch and a process are on.
+  - `leveler::fits` keeps it only where the track and the project have one or two channels.
   - `Leveler::track` makes it with the rule of a track (`leveler::track`).
   - That rule cuts and lifts by fixed levels in dBFS. Its lift waits for a time of speech, and its Reduce Background for a quiet time.
   - Two `Detector` values find the speech, one for the lift and one for Reduce Background.

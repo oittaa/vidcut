@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::ops::RangeInclusive;
 
 use crate::error::{Error, Result};
-use crate::model::{DialogueLeveler, LevelerPreset};
+use crate::model::{DialogueLeveler, LevelerPreset, TrackFormat};
 use crate::request::DialogueLevelerSet;
 
 mod track;
@@ -91,14 +91,24 @@ pub fn patched(old: Option<DialogueLeveler>, set: &DialogueLevelerSet) -> Result
     Ok(l)
 }
 
-pub fn on_track(p: &crate::model::Project) -> Result<()> {
-    if p.settings.channels <= TRACK_CHANNELS {
-        return Ok(());
+pub fn fits(p: &crate::model::Project, format: TrackFormat) -> bool {
+    p.settings.channels <= TRACK_CHANNELS && format.channels() <= usize::from(TRACK_CHANNELS)
+}
+
+pub fn on_track(p: &crate::model::Project, format: TrackFormat) -> Result<()> {
+    if format.channels() > usize::from(TRACK_CHANNELS) {
+        return Err(Error::invalid(format!(
+            "the Dialogue Leveler needs a track of 1 or 2 channels, not {}",
+            format.channels()
+        )));
     }
-    Err(Error::invalid(format!(
-        "the Dialogue Leveler of a track needs a project of 1 or 2 channels, not {}",
-        p.settings.channels
-    )))
+    if p.settings.channels > TRACK_CHANNELS {
+        return Err(Error::invalid(format!(
+            "the Dialogue Leveler of a track needs a project of 1 or 2 channels, not {}",
+            p.settings.channels
+        )));
+    }
+    Ok(())
 }
 
 pub fn problem(l: &DialogueLeveler) -> Option<String> {
