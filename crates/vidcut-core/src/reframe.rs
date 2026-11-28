@@ -82,8 +82,17 @@ impl Shape {
         (f.anchor[i] - 0.5) * self.size[i]
     }
 
+    fn framed(&self, i: usize, v: f64) -> f64 {
+        0.5 + (v - 0.5) * self.size[i]
+    }
+
+    fn placed(&self, i: usize, v: f64) -> f64 {
+        0.5 + (v - 0.5) / self.size[i].max(ROOM)
+    }
+
     fn at(&self, f: &Frame, spot: [f64; 2]) -> [f64; 2] {
-        let off = [0, 1].map(|i| (spot[i] - f.now[i] - self.lean(f, i)) * self.pixels[i]);
+        let off =
+            [0, 1].map(|i| (spot[i] - self.framed(i, f.now[i]) - self.lean(f, i)) * self.pixels[i]);
         let off = crate::place::turned(off, -f.turn);
         [0, 1].map(|i| {
             let e = off[i] / self.pixels[i] + self.grown(f, i) * (f.anchor[i] - 0.5);
@@ -102,7 +111,7 @@ impl Shape {
         });
         let off = crate::place::turned(off, f.turn);
         [0, 1].map(|i| {
-            let at = 0.5 - self.lean(f, i) - off[i] / self.pixels[i];
+            let at = self.placed(i, 0.5 - self.lean(f, i) - off[i] / self.pixels[i]);
             at.clamp(0.5 - Picture::REACH, 0.5 + Picture::REACH)
         })
     }
@@ -281,7 +290,7 @@ pub fn moved(frames: &[Frame], shape: &Shape, rules: &Rules) -> Moved {
     let unit = LONG / shape.pixels[0].max(shape.pixels[1]).max(1.0);
     let pixels: Vec<[f64; 2]> = places
         .iter()
-        .map(|p| [0, 1].map(|i| p[i] * shape.pixels[i] * unit))
+        .map(|p| [0, 1].map(|i| shape.framed(i, p[i]) * shape.pixels[i] * unit))
         .collect();
     let jumps = (0..frames.len()).map(|t| {
         t > 0

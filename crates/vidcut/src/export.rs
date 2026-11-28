@@ -291,17 +291,6 @@ pub fn timeline(
         summary["bytes"] = json!(items.iter().map(|i| i.bytes).sum::<u64>());
     }
     let mut notes = subtitle_notes(&subtitles);
-    let far = otio::out_of_reach(p, span);
-    if !far.is_empty() {
-        notes.push(json!({
-            "code": "pictures_out_of_reach",
-            "message": format!(
-                "{}: moved more than 4 picture widths or heights, further than other \
-                 editors' Transform goes; there they stop at 4",
-                far.join(", ")
-            ),
-        }));
-    }
     if let Some(message) = otio::unheard_isolation(p, span) {
         notes.push(json!({ "code": "voice_isolation_kept", "message": message }));
     }

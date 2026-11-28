@@ -909,13 +909,7 @@ impl Field {
 
     fn suffix(self) -> &'static str {
         match self {
-            Field::Zoom
-            | Field::ZoomX
-            | Field::ZoomY
-            | Field::LinkedZoomY
-            | Field::StartZoom
-            | Field::EndZoom
-            | Field::Opacity => "%",
+            Field::StartZoom | Field::EndZoom | Field::Opacity => "%",
             Field::Rotation => "°",
             _ => "",
         }
@@ -923,11 +917,8 @@ impl Field {
 
     fn speed(self) -> f64 {
         match self {
-            Field::Zoom
-            | Field::ZoomX
-            | Field::ZoomY
-            | Field::LinkedZoomY
-            | Field::Rotation
+            Field::Zoom | Field::ZoomX | Field::ZoomY | Field::LinkedZoomY => 0.005,
+            Field::Rotation
             | Field::StartZoom
             | Field::EndZoom
             | Field::Softness
@@ -939,12 +930,8 @@ impl Field {
 
     fn usual(self) -> f64 {
         match self {
-            Field::Zoom
-            | Field::ZoomX
-            | Field::ZoomY
-            | Field::LinkedZoomY
-            | Field::EndZoom
-            | Field::Opacity => 100.0,
+            Field::Zoom | Field::ZoomX | Field::ZoomY | Field::LinkedZoomY => 1.0,
+            Field::EndZoom | Field::Opacity => 100.0,
             Field::StartZoom => 100.0 / DynamicZoom::default().start.size,
             _ => 0.0,
         }
@@ -991,8 +978,8 @@ impl Field {
         let [cw, ch] = s.crop;
         let b = self.zoom_box(&p.dynamic_zoom.unwrap_or_default());
         match self {
-            Field::Zoom | Field::ZoomX => zx * 100.0,
-            Field::ZoomY | Field::LinkedZoomY => zy * 100.0,
+            Field::Zoom | Field::ZoomX => zx,
+            Field::ZoomY | Field::LinkedZoomY => zy,
             Field::X => (x - 0.5) * w,
             Field::Y => (0.5 - y) * h,
             Field::Rotation => p.turn(),
@@ -1046,7 +1033,7 @@ impl Field {
         let (box_reach, box_size) = (DynamicZoom::REACH, DynamicZoom::SIZE);
         match self {
             Field::Zoom | Field::ZoomX | Field::ZoomY | Field::LinkedZoomY => {
-                Picture::ZOOM.0 * 100.0..=Picture::ZOOM.1 * 100.0
+                Picture::ZOOM.0..=Picture::ZOOM.1
             }
             Field::X => -reach * w..=reach * w,
             Field::Y => -reach * h..=reach * h,
@@ -1089,7 +1076,7 @@ impl Field {
             .unwrap_or_else(|| p.pivot());
         let ([x, y], [zx, zy], [ax, ay]) = (place, scale, pivot);
         let ([w, h], [fw, fh]) = (s.frame, s.mapped);
-        let zoom = |v: f64| (v / 100.0).clamp(Picture::ZOOM.0, Picture::ZOOM.1);
+        let zoom = |v: f64| v.clamp(Picture::ZOOM.0, Picture::ZOOM.1);
         let at = |v: f64| v.clamp(0.5 - Picture::REACH, 0.5 + Picture::REACH);
         let box_at = |v: f64| v.clamp(-DynamicZoom::REACH, DynamicZoom::REACH);
         let mut out = p.clone();
@@ -1193,7 +1180,14 @@ impl Key {
 
     fn decimals(self) -> (usize, usize) {
         match self {
-            Key::Picture(Field::Pitch | Field::Yaw) => (0, 3),
+            Key::Picture(
+                Field::Pitch
+                | Field::Yaw
+                | Field::Zoom
+                | Field::ZoomX
+                | Field::ZoomY
+                | Field::LinkedZoomY,
+            ) => (3, 3),
             Key::Picture(_) => (0, 2),
             Key::Effect(..) | Key::Node(..) | Key::Shading(..) | Key::Center(_) => (3, 3),
             Key::Volume | Key::Pan => (1, 1),

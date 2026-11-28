@@ -4601,10 +4601,12 @@ impl Title {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Picture {
     /// Where the middle of the whole picture goes before the zoom and the
-    /// rotation, `[x, y]` as fractions of the frame from its top left, each
-    /// from -3.5 to 4.5. With an anchor away from the middle, the zoom and
-    /// the rotation then move the middle about the anchor. Usual: `[0.5,
-    /// 0.5]`. With `position_keys`, the place at a frame is that curve.
+    /// rotation, `[x, y]`, each from -3.5 to 4.5. `[0.5, 0.5]` is the middle
+    /// of the frame. Each 1 from there moves the picture by its own width or
+    /// height as its scaling maps it, before the zoom, with Y down. Thus a
+    /// narrower picture moves less. With an anchor away from the middle, the
+    /// zoom and the rotation then move the middle about the anchor. Usual:
+    /// `[0.5, 0.5]`. With `position_keys`, the place at a frame is that curve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<[f64; 2]>,
     /// Position keyframes, one for X and Y (decision D75). `value` is X.

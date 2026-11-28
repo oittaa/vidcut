@@ -2243,7 +2243,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Its values are Zoom (width and height, linked or not), Position X and Y, and Rotation Angle about the anchor point.
   - Its other values are Pitch, Yaw, and Flip Horizontal and Vertical.
   - vidcut: a title has handles of its own ([§8.14](#814-titles-pp-762764-11761178)).
-  - vidcut: the Inspector shows lengths in pixels, zoom in percent and rotation in degrees (X17).
+  - vidcut: the Inspector shows Position X and Y in timeline pixels, Zoom as a factor and Rotation in degrees.
+  - vidcut: Anchor X and Y are pixels of the mapped picture from its middle, with Y up.
   - vidcut: the zoom and the rotation work about the anchor point, and a cross marks it in the viewer (D92).
   - vidcut: Pitch and Yaw are in the Inspector, and the viewer does not set them (D93, X18).
   - Details: D75.
@@ -2263,6 +2264,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut: the right-click menu of the clip has Dynamic Zoom and Reset Dynamic Zoom.
   - vidcut: the Dynamic Zoom rows of the Inspector are Off or On, the start box, the end box, the Ease, Show Boxes and Swap.
     - Each box has a Zoom, an X and a Y: Start Zoom, Start X and Start Y, and End Zoom, End X and End Y.
+    - The Zoom of a box is in percent. Its X and Y are where the middle of the picture is at the start or at the end.
+    - X and Y are pixels of the mapped picture from the middle of the clip, with Y up. A new Zoom of a box keeps the middle of the picture in place.
     - Off takes the Dynamic Zoom off the clip. A value typed while it is off turns it on.
     - Show Boxes shows the start box and the end box in the viewer, as Alt+T does. On also shows them.
     - If the playhead is not on a selected clip, Show Boxes and On move it to the first frame of the first selected clip.
@@ -8418,7 +8421,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - A right-click on the button sets Linear, Ease In, Ease Out or Ease In and Out.
     - The Reset of one value removes its keyframes and puts the usual value back.
       - Zoom, Position and Anchor Point each have X and Y on one row with one Reset.
-      - That Reset removes all the keyframes of the row. X and Y go back to 0, or to 100% on Zoom. The Reset of Zoom also turns the link on.
+      - That Reset removes all the keyframes of the row. X and Y go back to 0, or to 1 on Zoom. The Reset of Zoom also turns the link on.
     - The Reset of Transform, Crop or Composite removes the keyframes of that section.
     - A clip with any keyframes shows a mark on its timeline bar.
     - Flips, the composite mode and Dynamic Zoom have no keyframes.
@@ -9251,7 +9254,7 @@ These rules are for a project that scales a picture to fit.
   - The map uses the size of the media file. A proxy or an upscale does not change it.
   - Stretch fills the frame on each axis, also on pixels that are not square.
   - The crop, the anchor point and the Dynamic Zoom boxes are in fractions of the mapped picture.
-  - Position X and Y are in frame pixels (X17). Thus a new scaling keeps the place of a moved picture.
+  - Position X and Y move the picture by its mapped size, as above. Thus a new scaling also moves a moved picture.
   - Bypass re-encode copies no frame of a clip with another map than the fit.
 
 ### The limit for a thin bar

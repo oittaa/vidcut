@@ -77,8 +77,8 @@ pub fn framing(faces: &[Found], fit: [f64; 4], [w, h]: [f64; 2], zoom: f64) -> F
     let ([x0, y0], [x1, y1]) = ([low(0), low(1)], [high(2), high(3)]);
     let zoom = zoom.min(1.0 / ((x1 - x0).max(y1 - y0) * ROOM)).max(1.0);
     let place = |lo: f64, hi: f64, size: f64| {
-        let limit = ((zoom - 1.0) / 2.0 * size).min(Picture::REACH);
-        0.5 + (zoom * (0.5 - (lo + hi) / 2.0)).clamp(-limit, limit)
+        let limit = ((zoom - 1.0) / 2.0).min(Picture::REACH);
+        0.5 + (zoom * (0.5 - (lo + hi) / 2.0) / size).clamp(-limit, limit)
     };
     Framing {
         zoom,

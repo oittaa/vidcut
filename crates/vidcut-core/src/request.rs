@@ -3015,8 +3015,10 @@ pub enum Request {
     PictureSet {
         clips: OneOrMany<ClipRef>,
         /// Where the middle of the whole picture goes before the zoom and
-        /// the rotation, `[x, y]` as fractions of the frame from its top
-        /// left, each from -3.5 to 4.5, or `[]` for the middle.
+        /// the rotation, `[x, y]`, each from -3.5 to 4.5, or `[]` for the
+        /// middle of the frame, `[0.5, 0.5]`. Each 1 from there moves the
+        /// picture by its own width or height as its scaling maps it, before
+        /// the zoom, with Y down.
         #[serde(default)]
         position: Option<Vec<f64>>,
         /// How much larger it is drawn about its anchor, from 0 to 100: one
@@ -6946,7 +6948,8 @@ pub enum KeyParam {
     Volume,
     /// The pan of a clip's sound, from -100 to 100.
     Pan,
-    /// Position X and Y, one keyframe for both, as fractions of the frame.
+    /// Position X and Y, one keyframe for both: on a clip, as `position`
+    /// of `picture.set`; on a title, as fractions of the frame.
     Position,
     /// Zoom X and Y, one keyframe for both. One number in `value` sets both.
     Zoom,
