@@ -92,18 +92,6 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - With Auto, mixed phone, camera and screen footage comes out correctly without color settings. The HDR video of a phone stays HDR.
   - The working space of Resolve's color management is not known. A straight line in the code values is what Resolve does without color management.
 
-## X15. The Smart Indicator holds still
-
-- **Resolve:**
-  - After a few idle seconds, the Smart Indicator moves up and down on the ruler.
-  - The edit point strobes green, or red when a clip reaches its start or end frame (p. 696).
-- **vidcut:**
-  - The indicator is green. It is red where a clip at the edit shows the first or last frame of its media.
-  - It does not move or strobe.
-- **Why:**
-  - An idle animation repaints the window all the time. On a laptop, this costs CPU time and battery.
-  - The color gives the same information.
-
 ## X17. Image sequences are asked for, not guessed
 
 - **Resolve:**
