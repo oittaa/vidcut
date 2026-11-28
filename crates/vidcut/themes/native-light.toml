@@ -1,5 +1,4 @@
-# Native Light: Native in light mode, whatever the computer is set to
-# (deviation X22).
+# Native Light: Native in light mode, whatever the computer is set to.
 
 title = "Native Light"
 light = true

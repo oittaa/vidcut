@@ -70,7 +70,7 @@ flowchart TD
 
 ## Subjects
 
-- `motion.find` gives a Tracker node of a clip a pattern with a motion path for each thing of one `Subject` ([model](model.md#motion-paths), [deviation X167](../deviations.md#x167-vidcut-finds-the-faces-and-the-text-of-a-clip)).
+- `motion.find` gives a Tracker node of a clip a pattern with a motion path for each thing of one `Subject` ([model](model.md#motion-paths)).
   - `Subject::Face` is a face. `Subject::Text` is a line or a block of text. `Subject::Person` is a person. `Subject::Vehicle` is a vehicle.
   - `Subject::ALL` lists the subjects.
   - The subjects differ in two places only: `subjects::Net` holds the model of each, and `Join::of` holds the rules of its paths.
@@ -354,8 +354,9 @@ flowchart TD
 
 - `picture.reframe` finds the point or the thing to follow on each frame, and the core decides the move ([spec](../spec.md#830-smart-reframe-pp-735-771772-815-920-956957-1208)).
 - `editor::reframe_plans` gives the plan of each clip. `editor::reframe_looks` gives the measurements that a GUI runs first.
-  - `reframe_frames` gives each frame of the clip: its keyframe position (`Clip::key_at`) and the frame of the file that it shows.
-    - It also gives the time of the source of each frame (`Pace::exact`).
+  - `reframe_frames` gives each frame of the clip: its keyframe position (`Clip::key_at`), a frame of the file and a time of the source (`Pace::exact`).
+    - The frames of the file and the times of the source go evenly from the first frame of the clip to its last frame.
+    - Why evenly: Resolve analyzes a retimed clip as at 100 %, and spreads that move over the clip. A Freeze Frame or a speed ramp does not change it.
     - It also gives the zoom, the anchor point, the rotation, the box of the Dynamic Zoom (`DynamicZoom::at`) and the position of each frame.
   - `reframe_shape` gives the size of the picture in the frame, by the scaling of the clip (`place::mapped`), and the flips.
 - Without `reference` and `subject`, `Env::salience` finds the point that stands out most on each frame ([saliency](#saliency)). `reframe::salient` takes the point of each frame.

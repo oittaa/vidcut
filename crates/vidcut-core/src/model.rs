@@ -39,6 +39,7 @@ pub struct Project {
     pub stills: Vec<Still>,
     pub shared_nodes: Vec<SharedNode>,
     pub albums: Vec<Album>,
+    pub color_groups: Vec<ColorGroup>,
     pub memories: Vec<Memory>,
 }
 
@@ -104,6 +105,10 @@ pub struct ProjectFile {
     /// The still albums of the Gallery, in the order they were made. A
     /// project has one or more.
     pub albums: Vec<Album>,
+    /// The color groups of the Color page, in the order they were made.
+    /// Left out while there are none.
+    #[serde(default)]
+    pub color_groups: Vec<ColorGroup>,
     /// The memories of the Gallery, in the order of their slots. Left out
     /// while there are none.
     #[serde(default)]
@@ -141,6 +146,8 @@ struct ProjectOut<'a> {
     #[serde(skip_serializing_if = "<[SharedNode]>::is_empty")]
     shared_nodes: &'a [SharedNode],
     albums: &'a [Album],
+    #[serde(skip_serializing_if = "<[ColorGroup]>::is_empty")]
+    color_groups: &'a [ColorGroup],
     #[serde(skip_serializing_if = "<[Memory]>::is_empty")]
     memories: &'a [Memory],
 }
@@ -177,6 +184,7 @@ impl Serialize for Project {
             stills: &self.stills,
             shared_nodes: &self.shared_nodes,
             albums: &self.albums,
+            color_groups: &self.color_groups,
             memories: &self.memories,
         }
         .serialize(s)
@@ -207,6 +215,7 @@ impl From<ProjectFile> for Project {
             stills: f.stills,
             shared_nodes: f.shared_nodes,
             albums: f.albums,
+            color_groups: f.color_groups,
             memories: f.memories,
         };
         p.check_out();
@@ -329,6 +338,45 @@ pub struct Album {
     pub name: String,
 }
 
+/// A color group of the Color page: clips that share a Pre-Clip and a
+/// Post-Clip grade. The picture of each clip in the group goes through the
+/// Pre-Clip grade, then each node stack layer of its clip grade, then the
+/// Post-Clip grade.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ColorGroup {
+    /// `cg<N>`, never reused.
+    pub id: String,
+    pub name: String,
+    /// The Pre-Clip grade. Its keyframes count in the frames of each clip,
+    /// as those of a clip grade do. Left out at its usual value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre: Option<Grade>,
+    /// The Post-Clip grade. Its keyframes count in the frames of each clip.
+    /// Left out at its usual value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post: Option<Grade>,
+}
+
+impl ColorGroup {
+    pub fn grade(&self, side: crate::request::GroupGrade) -> Option<&Grade> {
+        match side {
+            crate::request::GroupGrade::Pre => self.pre.as_ref(),
+            crate::request::GroupGrade::Post => self.post.as_ref(),
+        }
+    }
+
+    pub fn grade_mut(&mut self, side: crate::request::GroupGrade) -> &mut Option<Grade> {
+        match side {
+            crate::request::GroupGrade::Pre => &mut self.pre,
+            crate::request::GroupGrade::Post => &mut self.post,
+        }
+    }
+
+    pub fn acts(&self) -> bool {
+        self.pre.is_some() || self.post.is_some()
+    }
+}
+
 /// A still of the Gallery: a picture of a frame of a timeline, and the
 /// grades of the clip that the Color page graded on that frame.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -350,7 +398,8 @@ pub struct Still {
     /// number of the still ID. Generators, titles and adjustment clips do
     /// not count.
     pub shot: usize,
-    /// The number of node stack layers of the project at the grab.
+    /// The number of node stack layers of its clip grade: those of the
+    /// project at the grab, or 1 for a grade of a color group.
     pub layers: usize,
     /// The frames of the clip, counted as the keyframes of its grade are.
     pub source: StillSource,
@@ -385,7 +434,8 @@ pub struct Memory {
     pub frame: i64,
     /// The frames of the clip, counted as the keyframes of its grade are.
     pub source: StillSource,
-    /// The number of node stack layers of the project at the grab.
+    /// The number of node stack layers of its clip grade: those of the
+    /// project at the grab, or 1 for a grade of a color group.
     pub layers: usize,
     /// The whole grade of the clip: each node stack layer, with its
     /// keyframes. Left out at its usual value.
@@ -1805,7 +1855,7 @@ pub struct MediaInfo {
     pub audio: Vec<AudioInfo>,
     /// Where the file's own clock starts: a camera's start timecode, a sound
     /// recorder's time of day. Timeline interchange counts source positions
-    /// from it (deviation X9).
+    /// from it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timecode: Option<StartTimecode>,
 }
@@ -2444,7 +2494,7 @@ fn is_on(v: &bool) -> bool {
     *v
 }
 
-/// What makes a ducking source active (deviation X69).
+/// What makes a ducking source active.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DuckDetect {
@@ -2457,7 +2507,7 @@ pub enum DuckDetect {
 }
 
 /// A transition another editor put on an edit point, which vidcut keeps
-/// while it fits there, shown as a cut (deviation X9). `otio::transitions`
+/// while it fits there, shown as a cut. `otio::transitions`
 /// places and writes them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Transition {
@@ -2700,7 +2750,7 @@ impl SmoothMode {
 }
 
 /// How a Smooth Cut makes each frame from the outgoing and the incoming
-/// picture (deviation X99).
+/// picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SmoothProcess {
@@ -2928,6 +2978,9 @@ pub struct Clip {
     /// offset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linked_at: Option<i64>,
+    /// The id of its color group (`cg1`). Left out when it is in none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_group: Option<String>,
 }
 
 /// The motion path of a pattern of a tracker: where its thing is on the
@@ -3437,8 +3490,8 @@ pub struct Speed {
     /// parts a split or trim leaves show the frames they showed.
     #[serde(default, skip_serializing_if = "is_zero_frames")]
     pub skip: i64,
-    /// The OTIO time effect as read from another editor's file (deviation
-    /// X9), written back while the clip keeps the speed that it gives.
+    /// The OTIO time effect as read from another editor's file, written back
+    /// while the clip keeps the speed that it gives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effect: Option<Kept>,
 }
@@ -3644,7 +3697,7 @@ pub enum Generator {
     /// A white box over the middle half of the width and the height, on black.
     Window,
     /// A generator, a title or a clip with no media from another editor's
-    /// file that vidcut doesn't draw (deviation X9): a block that plays as a
+    /// file that vidcut doesn't draw: a block that plays as a
     /// gap. On an audio track, a clip with no media stands for its sound
     /// (`video` false).
     Carried {
@@ -4696,6 +4749,11 @@ pub struct Picture {
     /// values with no correction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stabilization: Option<Stabilization>,
+    /// The Pre-Clip grade of the color group of the clip, before its
+    /// effects. Only a render plan has it, from the group: a clip leaves it
+    /// out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_clip_grade: Option<Grade>,
 }
 
 /// The stabilization of a clip's picture.
@@ -6464,7 +6522,7 @@ pub struct Tracker {
     pub adaptive_mode: Option<AdaptiveMode>,
     /// The most that the picture of a `point` pattern can change on a frame
     /// for `best_match` to take it again, from 0 to 1. At 0 it takes no
-    /// change, and at 1 it takes each. Usual: 0.5.
+    /// change, and at 1 it takes each. Usual: 0.1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub match_tolerance: Option<f64>,
     /// The values of Find of the tracker. `motion.find` takes each value
@@ -6472,6 +6530,12 @@ pub struct Tracker {
     /// usual values.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub find: Option<FindValues>,
+    /// How many patterns the tracker has made, also the ones deleted
+    /// since. A new pattern takes the next number in its name, and its
+    /// place follows the count. Left out while it is the number of
+    /// patterns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made: Option<u32>,
 }
 
 /// How a track takes the picture of a `point` pattern again.
@@ -6510,20 +6574,20 @@ pub enum PatternKind {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PatternChannel {
-    /// The channel in which the box has the most contrast on the first
-    /// frame of the track.
-    #[default]
-    Auto,
     /// The red channel.
     Red,
     /// The green channel.
     Green,
     /// The blue channel.
     Blue,
-    /// 0.2126 red, 0.7152 green and 0.0722 blue.
-    Luminance,
     /// The alpha channel.
     Alpha,
+    /// 0.2126 red, 0.7152 green and 0.0722 blue.
+    #[default]
+    Luminance,
+    /// The channel in which the box has the most contrast on the first
+    /// frame of the track.
+    Auto,
 }
 
 /// The values of Find of a tracker, as `motion.find` takes them. A value
@@ -6634,7 +6698,8 @@ pub enum ReferenceTime {
 /// box is. A field left out is at its usual value.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Pattern {
-    /// Its name in the list of the tracker, for example `Pattern 1`.
+    /// Its name in the list of the tracker, for example `Pattern 1`. A new
+    /// pattern takes the number of the patterns that the tracker has made.
     pub name: String,
     /// Off, the track buttons of the effects page pass over the pattern.
     /// `motion.track` still tracks it. Usual: on.
@@ -6646,7 +6711,10 @@ pub struct Pattern {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<MotionPath>,
     /// The middle of its own box, `[x, y]` as fractions of the picture from
-    /// its bottom left, each from -10 to 10. Usual: `[0.25, 0.75]`.
+    /// its bottom left, each from -10 to 10. A new pattern of a tracker is
+    /// at `[0.25, 0.75]`, `[0.75, 0.75]`, `[0.25, 0.25]` or `[0.75, 0.25]`
+    /// for the first four patterns that it makes, and then at `[0.5, 0.5]`.
+    /// Usual: `[0.25, 0.75]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub center: Option<[f64; 2]>,
     /// The width of its own box, as a fraction of the width of the picture,
@@ -6659,7 +6727,7 @@ pub struct Pattern {
     pub height: Option<f64>,
     /// How far the point that a node follows is from the middle of the
     /// pattern, `[x, y]` as fractions of the width and the height of the
-    /// picture, up. Each from -10 to 10. Usual: `[0, 0]`.
+    /// picture, up. Each from -1000000 to 1000000. Usual: `[0, 0]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<[f64; 2]>,
     /// How a track follows it. Usual: `model`.
@@ -6675,7 +6743,7 @@ pub struct Pattern {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search_height: Option<f64>,
     /// The channel in which a track of a `point` pattern looks. Usual:
-    /// `auto`.
+    /// `luminance`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<PatternChannel>,
 }
@@ -9691,7 +9759,7 @@ pub struct OpenCompound {
 }
 
 /// Clip effects another editor applied, which vidcut keeps without showing
-/// or playing them (deviation X9): the OTIO effects of a clip's picture or
+/// or playing them: the OTIO effects of a clip's picture or
 /// of its sound. `otio::effects` reads, cuts and writes them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Effects {
@@ -10970,6 +11038,7 @@ impl Cue {
             render_cache: ClipCache::Auto,
             link: None,
             linked_at: None,
+            color_group: None,
         }
     }
 
@@ -11020,6 +11089,7 @@ pub struct NextIds {
     pub still: u64,
     pub shared: u64,
     pub album: u64,
+    pub color_group: u64,
 }
 
 fn first_id() -> u64 {
@@ -11053,6 +11123,7 @@ impl Project {
                 still: 1,
                 shared: 1,
                 album: 2,
+                color_group: 1,
             },
             bins: Vec::new(),
             groups: Vec::new(),
@@ -11064,6 +11135,7 @@ impl Project {
                 id: "a1".into(),
                 name: "Stills 1".into(),
             }],
+            color_groups: Vec::new(),
             memories: Vec::new(),
         }
     }
@@ -11900,6 +11972,20 @@ impl Project {
 
     pub fn album(&self, id: &str) -> Option<&Album> {
         self.albums.iter().find(|a| a.id == id)
+    }
+
+    pub fn alloc_color_group_id(&mut self) -> String {
+        let id = format!("cg{}", self.next_id.color_group);
+        self.next_id.color_group += 1;
+        id
+    }
+
+    pub fn color_group(&self, id: &str) -> Option<&ColorGroup> {
+        self.color_groups.iter().find(|g| g.id == id)
+    }
+
+    pub fn color_group_mut(&mut self, id: &str) -> Option<&mut ColorGroup> {
+        self.color_groups.iter_mut().find(|g| g.id == id)
     }
 
     pub fn memory(&self, slot: char) -> Option<&Memory> {
