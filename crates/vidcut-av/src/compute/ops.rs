@@ -1600,21 +1600,11 @@ const LOAD: &str = r#"
 @group(0) @binding(1) var<storage, read> rgb: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> dst: array<f32>;
 
-fn compress(v: f32) -> f32 {
-    if (v > 1.0) {
-        return 1.0 + 0.5 * (v - 1.0) / (0.5 + (v - 1.0));
-    }
-    if (v < 0.0) {
-        return 0.5 * v / (0.5 - v);
-    }
-    return v;
-}
-
 @compute @workgroup_size(256)
 fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {
     let ob = u(1u); let h = u(2u); let w = u(3u); let ostr = u(4u); let oat = u(5u);
     let sw = u(7u); let sh = u(8u); let top = u(9u); let left = u(10u); let edge = u(11u);
-    let flip = u(12u); let compressed = u(13u);
+    let flip = u(12u); let clamped = u(13u);
     let i = gid(wg, nw) * 256u + li;
     if (i >= h * w * 3u) {
         return;
@@ -1637,8 +1627,8 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
     } else if (yy >= 0 && xx >= 0 && yy < i32(sh) && xx < i32(sw)) {
         v = rgb[u32(yy) * sw + u32(xx)][ch];
     }
-    if (compressed == 1u) {
-        v = compress(v);
+    if (clamped == 1u) {
+        v = clamp(v, 0.0, 1.0);
     }
     dst[ob + px * ostr + oat + ch] = v;
 }
@@ -1665,11 +1655,14 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
     let ch = i % 3u;
     let q = i / 3u;
     let m = 1.0 / (1.0 + exp(-mask[bm + q * sm + am]));
+    var in_range = true;
+    for (var c = 0u; c < 3u; c++) {
+        let bv = w0[b0 + q * s0 + a0 + c] * m + w1[b1 + q * s1 + a1 + c] * (1.0 - m);
+        in_range = in_range && bv >= 0.0 && bv <= 1.0;
+    }
     let base = w0[b0 + q * s0 + a0 + ch] * m + w1[b1 + q * s1 + a1 + ch] * (1.0 - m);
     let delta = res[br + q * sr + ar + ch] * 2.0 - 1.0;
-    let over = max(max(0.0 - base, base - 1.0), 0.0);
-    let keep = 1.0 - smoothstep(0.0, 0.25, over);
-    dst[bd + q * sd + ad + ch] = base + delta * keep;
+    dst[bd + q * sd + ad + ch] = base + delta * select(0.0, 1.0, in_range);
 }
 "#;
 
@@ -2324,10 +2317,10 @@ impl Ops<'_, '_> {
         (sw, sh): (u32, u32),
         pad: (u32, u32),
         edge: bool,
-        compressed: bool,
+        clamped: bool,
         dst: &View,
     ) {
-        self.load_turned(rgb, (sw, sh), pad, edge, false, compressed, dst);
+        self.load_turned(rgb, (sw, sh), pad, edge, false, clamped, dst);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2338,7 +2331,7 @@ impl Ops<'_, '_> {
         pad: (u32, u32),
         edge: bool,
         turned: bool,
-        compressed: bool,
+        clamped: bool,
         dst: &View,
     ) {
         let p = words(&[
@@ -2351,7 +2344,7 @@ impl Ops<'_, '_> {
                 pad.1,
                 u32::from(edge),
                 u32::from(turned),
-                u32::from(compressed),
+                u32::from(clamped),
             ],
         ]);
         let param = self.gpu.uniform(&p);

@@ -281,7 +281,7 @@ The scaler of macOS (`macos`):
 
 - `interpolate::between` takes two RGB pictures on the GPU and a weight. It gives an RGB picture on the GPU.
 - The pictures are 32-bit float RGB in the timeline color space (`Form`, `Depth`). The kernels read and write 32-bit float pixels (`Ops`).
-  - Flow and mask layers compress values outside 0..1, then warp and blend the full-range float pixels (`Ops::predict`). EMA-VFI fades its residual out outside 0..1 (`PREDICT`).
+  - Flow and mask layers clamp their input to 0..1, then warp and blend the full-range float pixels (`Ops::predict`). EMA-VFI applies its residual only inside 0..1 (`PREDICT`).
 - It runs on the shared off-screen device (`compute::Gpu`), with the GPU layers of vidcut ([GPU layers](#gpu-layers)).
   - Its kernels and memory go when the last `interpolate::User` goes.
 - The last pair stays on the GPU with its features. Why: the frames between one pair share them.
