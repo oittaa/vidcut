@@ -17,7 +17,8 @@ const STRIP: f32 = 16.0;
 const SHOT_MARGIN: f32 = 4.0;
 const ROW_SHOT: Vec2 = vec2(46.0, 22.0);
 pub(super) const SHOT_HEIGHT: f32 = SHOT_BOX.y - STRIP - SHOT_MARGIN;
-const MARGIN: Vec2 = vec2(40.0, 40.0);
+const MARGIN: Vec2 = vec2(58.0, 40.0);
+const EDGE: f32 = 20.0;
 const KNOT: f32 = 5.0;
 const PORT: f32 = KNOT * 3.0;
 const ZOOMS: (f32, f32) = (0.3, 3.0);
@@ -397,8 +398,8 @@ fn inlet_at<K>(r: Rect, t: &Tile<K>, slot: usize) -> Option<(Pos2, Side)> {
 
 fn edge_at(rect: Rect, edge: Edge) -> Pos2 {
     match edge {
-        Edge::Left => pos2(rect.left() + MARGIN.x / 2.0, rect.center().y),
-        Edge::Right => pos2(rect.right() - MARGIN.x / 2.0, rect.center().y),
+        Edge::Left => pos2(rect.left() + EDGE, rect.center().y),
+        Edge::Right => pos2(rect.right() - EDGE, rect.center().y),
     }
 }
 

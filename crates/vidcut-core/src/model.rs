@@ -1855,7 +1855,7 @@ pub struct MediaInfo {
     pub audio: Vec<AudioInfo>,
     /// Where the file's own clock starts: a camera's start timecode, a sound
     /// recorder's time of day. Timeline interchange counts source positions
-    /// from it (deviation X9).
+    /// from it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timecode: Option<StartTimecode>,
 }
@@ -2499,7 +2499,7 @@ fn is_on(v: &bool) -> bool {
     *v
 }
 
-/// What makes a ducking source active (deviation X69).
+/// What makes a ducking source active.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DuckDetect {
@@ -2512,7 +2512,7 @@ pub enum DuckDetect {
 }
 
 /// A transition another editor put on an edit point, which vidcut keeps
-/// while it fits there, shown as a cut (deviation X9). `otio::transitions`
+/// while it fits there, shown as a cut. `otio::transitions`
 /// places and writes them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Transition {
@@ -2755,7 +2755,7 @@ impl SmoothMode {
 }
 
 /// How a Smooth Cut makes each frame from the outgoing and the incoming
-/// picture (deviation X99).
+/// picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SmoothProcess {
@@ -3495,8 +3495,8 @@ pub struct Speed {
     /// parts a split or trim leaves show the frames they showed.
     #[serde(default, skip_serializing_if = "is_zero_frames")]
     pub skip: i64,
-    /// The OTIO time effect as read from another editor's file (deviation
-    /// X9), written back while the clip keeps the speed that it gives.
+    /// The OTIO time effect as read from another editor's file, written back
+    /// while the clip keeps the speed that it gives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effect: Option<Kept>,
 }
@@ -3702,7 +3702,7 @@ pub enum Generator {
     /// A white box over the middle half of the width and the height, on black.
     Window,
     /// A generator, a title or a clip with no media from another editor's
-    /// file that vidcut doesn't draw (deviation X9): a block that plays as a
+    /// file that vidcut doesn't draw: a block that plays as a
     /// gap. On an audio track, a clip with no media stands for its sound
     /// (`video` false).
     Carried {
@@ -9764,7 +9764,7 @@ pub struct OpenCompound {
 }
 
 /// Clip effects another editor applied, which vidcut keeps without showing
-/// or playing them (deviation X9): the OTIO effects of a clip's picture or
+/// or playing them: the OTIO effects of a clip's picture or
 /// of its sound. `otio::effects` reads, cuts and writes them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Effects {
