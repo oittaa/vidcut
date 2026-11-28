@@ -146,8 +146,19 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("gallery.album.add", &["name"]),
     ("gallery.album.rename", &["album", "name"]),
     ("gallery.album.remove", &["album"]),
+    ("color_group.add", &["clips"]),
+    ("color_group.assign", &["group", "clips"]),
+    ("color_group.unassign", &["clips"]),
+    ("color_group.rename", &["group", "name"]),
+    ("color_group.remove", &["group"]),
+    ("color_group.collapse", &["clips"]),
     ("gallery.apply", &["still", "clips"]),
     ("gallery.append", &["still", "clips"]),
+    ("gallery.label", &["still", "label"]),
+    ("gallery.memory.load", &["memory", "clips"]),
+    ("gallery.memory.apply", &["memory", "clips"]),
+    ("gallery.memory.copy", &["still", "memory"]),
+    ("gallery.memory.clear", &["memory"]),
     ("effects.add", &["clips", "kind"]),
     ("comp.add", &["clip", "tool"]),
     ("comp.set", &["clip", "node"]),
@@ -277,6 +288,14 @@ const GROUPS: &[(&str, &str)] = &[
         "Stills of the Color page: pictures of frames, with their grades",
     ),
     ("gallery.album", "The still albums of the Gallery"),
+    (
+        "color_group",
+        "Color groups: clips that share a Pre-Clip and a Post-Clip grade",
+    ),
+    (
+        "gallery.memory",
+        "The memories of the Gallery: stills in slots A to Z",
+    ),
     ("generators", "Pictures made with no file"),
     (
         "grade",
@@ -452,7 +471,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("media.set", "vidcut media set m1 m2 --color teal"),
     (
         "clip.set",
-        "vidcut clip set c4 --color pink\n  vidcut clip set c4 --color \"\"\n  vidcut clip set c4 --voice-isolation 75 --download\n  vidcut clip set c4 --voice-isolation-on false\n  vidcut clip set c4 --pan -50\n  vidcut clip set c4 --equalizer '{\"bands\":[{\"band\":2,\"gain\":-6}]}'\n  vidcut clip set c4 --dialogue-leveler '{\"lift_soft\":true}'",
+        "vidcut clip set c4 --color pink\n  vidcut clip set c4 --color \"\"\n  vidcut clip set c4 --voice-isolation 75 --download\n  vidcut clip set c4 --voice-isolation-on false\n  vidcut clip set c4 --pan -50\n  vidcut clip set c4 --equalizer '{\"bands\":[{\"band\":2,\"gain\":-6}]}'\n  vidcut clip set c4 --dialogue-leveler '{\"lift_soft\":true}'\n  vidcut clip set c4 --channel 2",
     ),
     (
         "keyframes.add",
@@ -516,7 +535,8 @@ const EXAMPLES: &[(&str, &str)] = &[
          vidcut track set A1 --equalizer '{\"type\":\"fire\",\"bands\":[{\"band\":3,\"gain\":4}]}'\n  \
          vidcut track set A1 --dynamics '{\"compressor\":{\"on\":true,\"ratio\":3},\"makeup_db\":2}'\n  \
          vidcut track set A1 --pan -50\n  \
-         vidcut track set A1 --pan-on false",
+         vidcut track set A1 --pan-on false\n  \
+         vidcut track set A1 --format 5.1",
     ),
     (
         "titles.add",

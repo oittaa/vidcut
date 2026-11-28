@@ -910,7 +910,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - Playback does not write the cache. Only the background render writes it ([D98](spec.md#12-decisions-on-gaps-and-contradictions)).
   - The render cache is outside the cache dir. It does not count in the limit of the disk cache. No preference deletes old files. Delete Render Cache removes them.
   - Preferences hold the codec, the background render, its time and the kinds of User mode. They are the settings of this computer.
-  - The codecs are the ProRes and DNxHR grades, HEVC and AV1, and Automatic. There is no uncompressed format.
+  - The codecs are Uncompressed 16-bit Float, the ProRes and DNxHR grades, HEVC and AV1, and Automatic. There is no Uncompressed 10-bit format.
   - Smart finds the media that are slow to decode by the decoder and by the proxy rules, not by a list of formats:
     - with GPU decoding on, media of a codec with long groups of pictures that the GPU does not decode
     - media that the proxy rules pick (spec D41), while the original plays
@@ -946,8 +946,8 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - Uncompressed 10-bit, Uncompressed 16-bit Float, ProRes 4444, ProRes 4444 XQ and DNxHR 444 keep the alpha channel of a cached clip (p. 201).
   - Thus Resolve can cache a clip with an alpha channel at the clip level in these formats.
 - **vidcut:**
-  - Only ProRes 4444 and ProRes 4444 XQ keep the alpha channel. Media with an alpha channel is at the clip level only with these codecs ([spec D98](spec.md#12-decisions-on-gaps-and-contradictions)).
-  - DNxHR 444 keeps no alpha channel. vidcut has no uncompressed codec ([X103](#x103-the-render-cache-is-made-in-the-background)).
+  - Only Uncompressed 16-bit Float, ProRes 4444 and ProRes 4444 XQ keep the alpha channel. Media with an alpha channel is at the clip level only with these codecs ([spec D98](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - DNxHR 444 keeps no alpha channel. vidcut has no Uncompressed 10-bit codec ([X103](#x103-the-render-cache-is-made-in-the-background)).
   - At the timeline level, the cache holds the frame after the tracks mix. The frame looks the same.
   - The name of such a frame comes from all its layers, not from its time (`Cache::keys`). Thus its cache stays while its layers stay the same.
   - A change on another track at the time of the frame renders it again. A move of the clip renders it again where other frames are under the clip.
@@ -1382,7 +1382,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - The [spec](spec.md#9-audio-pp-642-649650-743744-771-773-778779) gives both laws.
   - The scripting API takes a Pan outside −100 to 100, and sets the nearest limit.
 - **vidcut:**
-  - A track has no channel type. Each clip uses the law of a stereo track.
+  - Each clip uses the law of a stereo track, also on a track of another type.
   - A mix of one channel has no sides. The Pan does not change it.
   - A mix of three channels or more applies the Pan to its first two channels.
   - `clip.set` refuses a Pan outside −100 to 100.
@@ -1408,7 +1408,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - The player runs the same code as the export. Level rules with a short look ahead run in real time.
   - Background Reduction in the renders was uneven. A fixed amount is predictable.
   - A value outside the range is an error in the script. A refusal shows the error.
-  - A track of vidcut has no channel type. Thus a clip with many channels gets what the user asks for.
+  - The leveler of vidcut is on the clip. Thus the channels of the track do not limit it, and a clip with many channels gets what the user asks for.
 
 ## X156. The Compressor is on a clip
 
@@ -1517,3 +1517,22 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - The pixels are those of a frame 1080 pixels on its short side.
 - **Why:**
   - The owner chose the published UNISAL model. A published model cannot give the move of the model of Resolve.
+
+## X177. ProRes 4444 and DNxHR 444 render cache files hold only 0..1
+
+- **Resolve:**
+  - The render cache formats ProRes 4444, ProRes 4444 XQ and DNxHR 444 keep the values below 0 and above 1 (pp. 201, 203).
+  - Measured in Resolve Studio 21.2, with gray ramps from -0.1 to 2.0:
+    - A cache file holds each value v as E = PQ(0.01 × |v|^2.4). Thus v goes through gamma 2.4, with 1.0 at 100 nits, and then through the SMPTE ST 2084 curve.
+    - In DNxHR 444, one unit of E is 2628 codes of 12 bits for a v above 0. For a v below 0, it is 876 codes.
+    - The steps of ProRes 4444 and ProRes 4444 XQ are half of the steps of DNxHR 444.
+    - In DNxHR 444, one code is a step of 0.0016 near 1.0 and 0.0029 near 2.0.
+- **vidcut:**
+  - These three cache formats cut the values to 0..1.
+  - In 0..1, they keep the full 10-bit precision: 876 codes, with a step of 0.0011.
+  - The cache format Uncompressed 16-bit Float keeps all values.
+  - Exports do not read the render cache. Thus an export keeps all values.
+- **Why:**
+  - The FFmpeg encoders prores_ks, prores_aw and dnxhd take only 10-bit input.
+  - At 10 bits, the curve of Resolve gives 0..1 only 334 codes, in place of 876. One code near 1.0 is then a step of 0.0063.
+  - When these FFmpeg encoders take 12-bit input, the cache keeps the values outside 0..1 with the curve of Resolve ([todo](todo/float-cache-and-ai.md)).
