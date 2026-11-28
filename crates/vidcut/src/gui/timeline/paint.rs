@@ -6,7 +6,7 @@ use eframe::egui::{
     vec2,
 };
 use vidcut_av::waveform::Waveform;
-use vidcut_core::model::{Clip, Effects, Media, Project, Speed, Track, Transition};
+use vidcut_core::model::{Clip, Media, Project, Speed, Track, Transition};
 use vidcut_core::ops;
 use vidcut_core::otio::transitions;
 use vidcut_core::render_cache::Part;
@@ -464,7 +464,7 @@ fn sound(
     if look.status
         && let Some(e) = c.audio.as_ref().and_then(|a| a.effects.as_ref())
     {
-        effects_badge(&ap, audio, e);
+        effects_badge(&ap, audio, &e.names());
     }
     if look.status
         && !c.video
@@ -654,11 +654,8 @@ fn clip(
             Color32::from_white_alpha(200),
         );
     }
-    if look.status
-        && has_picture
-        && let Some(e) = &c.effects
-    {
-        effects_badge(&painter, video, e);
+    if look.status && has_picture {
+        effects_badge(&painter, video, &picture_effects(c));
     }
     if look.status
         && has_picture
@@ -851,13 +848,25 @@ fn fade_handles(painter: &Painter, band: Rect, scale: &Scale, c: &Clip) {
     }
 }
 
-fn effects_badge(painter: &Painter, band: Rect, effects: &Effects) {
+fn picture_effects(c: &Clip) -> Vec<String> {
+    let own = c.picture.iter().flat_map(|p| &p.effects);
+    let kept = c.effects.iter().flat_map(|e| e.names());
+    let mut names: Vec<String> = Vec::new();
+    for n in own.map(|e| e.kind().name().to_string()).chain(kept) {
+        if !names.contains(&n) {
+            names.push(n);
+        }
+    }
+    names
+}
+
+fn effects_badge(painter: &Painter, band: Rect, names: &[String]) {
     let right = band.right().min(painter.clip_rect().right());
     let room = right - band.left().max(painter.clip_rect().left()) - 40.0;
-    if room < 16.0 || band.height() < 13.0 {
+    if names.is_empty() || room < 16.0 || band.height() < 13.0 {
         return;
     }
-    let names = format!("fx {}", effects.names().join(", "));
+    let names = format!("fx {}", names.join(", "));
     let fits = (room / 5.5) as usize;
     let text = if fits >= 6 {
         elide(&names, fits)

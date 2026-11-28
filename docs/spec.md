@@ -2302,6 +2302,10 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut: on the Effects page, Shift+Space opens the Select Tool window, and Effects Search does not open.
   - A generator takes no effect. A drag on the Cut page, a drag on the Edit page and the scripting API add none.
   - vidcut: `effects.add` refuses a generator. A drag of a card onto a generator does nothing, and the double-click and Add to Selected Clips skip it.
+- **Timeline badge** (pp. 1279, 4006):
+  - A clip with a Fusion composition or an audio plugin shows a badge on the timeline.
+  - vidcut: a clip with effects shows an fx badge with their names, at the bottom right of its picture.
+  - vidcut: its own effects come first. The effects carried from another editor follow them (X9).
 - **Inspector** (vidcut, X70):
   - The Inspector shows the effects of the first selected clip, after its Upscale section. A change applies to that clip only.
   - Each effect is a section with an on/off box, Move Up, Move Down, Reset and Delete.
