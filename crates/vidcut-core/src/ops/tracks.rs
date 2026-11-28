@@ -123,6 +123,7 @@ pub struct TrackProps {
     pub volume_db: Option<f64>,
     pub voice_isolation: Option<f64>,
     pub voice_isolation_on: Option<bool>,
+    pub dialogue_leveler: Option<Option<crate::request::DialogueLevelerSet>>,
     pub duck: Option<Option<crate::model::Duck>>,
     pub dynamics: Option<Option<Box<crate::request::TrackDynamicsSet>>>,
     pub equalizer: Option<Option<crate::request::TrackEqualizerSet>>,
@@ -152,6 +153,14 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
     if let Some(Some(set)) = &props.equalizer {
         crate::equalizer::track::check(set)?;
     }
+    if let Some(Some(set)) = &props.dialogue_leveler {
+        crate::leveler::check(set)?;
+        let format = props
+            .format
+            .or_else(|| p.track(id).map(|t| t.format))
+            .unwrap_or_default();
+        crate::leveler::on_track(p, format)?;
+    }
     let t = p
         .track_mut(id)
         .ok_or_else(|| Error::not_found(format!("no track {id}")))?;
@@ -166,6 +175,7 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
         || props.volume_db.is_some()
         || props.voice_isolation.is_some()
         || props.voice_isolation_on.is_some()
+        || props.dialogue_leveler.is_some()
         || props.duck.is_some()
         || props.dynamics.is_some()
         || props.equalizer.is_some()
@@ -197,6 +207,12 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
         props.voice_isolation_on,
         props.voice_isolation,
     );
+    if let Some(change) = &props.dialogue_leveler {
+        t.dialogue_leveler = change
+            .as_ref()
+            .map(|set| crate::leveler::patched(t.dialogue_leveler, set))
+            .transpose()?;
+    }
     if let Some(d) = &props.duck {
         t.duck = d.clone();
     }

@@ -4,7 +4,8 @@
 - Convert to Linked Group for a stereo track.
 - Audio track layers, Range mode and sample editing.
 - Elastic Wave.
-- The Mixer strip of a track: arm, inserts and the Dialogue Leveler.
+- The Mixer strip of a track: arm and inserts.
+- The Inspector of an audio track, with the Dialogue Leveler of the track.
 - Buses, sends and VCAs.
 - Presets and Sidechain of the track equalizer and Dynamics.
 - Automation of the fader, the pan, the mute and the effects.

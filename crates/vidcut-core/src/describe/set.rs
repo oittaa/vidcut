@@ -759,6 +759,7 @@ impl Words<'_> {
                     "solo_safe": t.solo_safe,
                     "volume_db": t.volume_db,
                     "voice_isolation": t.voice_isolation,
+                    "dialogue_leveler": t.dialogue_leveler,
                     "video_enabled": t.video_enabled,
                     "name": t.name,
                     "duck": t.duck,
@@ -792,6 +793,9 @@ impl Words<'_> {
         });
         s.put("video_enabled", "Video", &raw, |t| {
             t["video_enabled"].clone()
+        });
+        s.put("dialogue_leveler", "Dialogue Leveler", &raw, |t| {
+            t["dialogue_leveler"].clone()
         });
         s.put("dynamics", "Dynamics", &raw, |t| t["dynamics"].clone());
         s.put("equalizer", "Equalizer", &raw, |t| t["equalizer"].clone());

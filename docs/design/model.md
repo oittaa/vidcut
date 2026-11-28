@@ -50,7 +50,7 @@ classDiagram
     id, name
     kind: Video or Audio
     locked, muted, solo, volume_db
-    video_enabled, voice_isolation, duck
+    video_enabled, voice_isolation, dialogue_leveler, duck
     equalizer, pan, pan_on, render_cache
     format
   }
@@ -878,6 +878,15 @@ Writing:
 - `dynamics::problem` is the check that `validate::violations` and the import of an OTIO file share.
 - An OTIO file carries the `TrackDynamics` in the `vidcut` metadata of its track.
 - [export](export.md#sound) tells how they play.
+
+## Track Dialogue Leveler
+
+- An audio track can carry a `DialogueLeveler`, as a clip can. A track with none has it off.
+- `track.set` takes a `DialogueLevelerSet`. Its fields replace their own (`leveler::patched`).
+- `leveler::on_track` refuses it on a track or in a project of more than `TRACK_CHANNELS` channels. `leveler::fits` is the same test for the plan and the strip.
+- `leveler::problem` is the check that `validate::violations` and the import of an OTIO file share.
+- An OTIO file carries the `DialogueLeveler` in the `vidcut` metadata of its track. `otio::unheard_track_leveler` gives the note of the export.
+- [export](export.md#sound) tells how it plays.
 
 ## Looks
 

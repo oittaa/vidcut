@@ -1116,6 +1116,9 @@ fn export_with(
         if let Some(v) = t.voice_isolation {
             meta["voice_isolation"] = json!(v);
         }
+        if let Some(l) = &t.dialogue_leveler {
+            meta["dialogue_leveler"] = json!(l);
+        }
         if let Some(d) = &t.duck {
             meta["duck"] = json!(d);
         }
@@ -1746,6 +1749,7 @@ pub struct ImportedTrack {
     pub solo_safe: bool,
     pub volume_db: f64,
     pub voice_isolation: Option<crate::model::VoiceIsolation>,
+    pub dialogue_leveler: Option<crate::model::DialogueLeveler>,
     pub duck: Option<crate::model::Duck>,
     pub dynamics: Option<crate::model::TrackDynamics>,
     pub equalizer: Option<crate::model::TrackEqualizer>,
@@ -1779,6 +1783,9 @@ impl ImportedTrack {
             voice_isolation: serde_json::from_value(meta["voice_isolation"].clone())
                 .ok()
                 .filter(|_| audio),
+            dialogue_leveler: serde_json::from_value(meta["dialogue_leveler"].clone())
+                .ok()
+                .filter(|l| audio && crate::leveler::problem(l).is_none()),
             duck: serde_json::from_value(meta["duck"].clone())
                 .ok()
                 .filter(|_| audio),
@@ -2812,7 +2819,7 @@ fn track_kept(
     p: &Project,
     span: Option<(i64, i64)>,
     what: &str,
-    heard: fn(&crate::model::Track) -> bool,
+    heard: impl Fn(&crate::model::Track) -> bool,
 ) -> Option<String> {
     let (a, b) = span.unwrap_or((0, p.end()));
     let named: Vec<String> = p
@@ -2849,6 +2856,12 @@ pub fn unheard_track_dynamics(p: &Project, span: Option<(i64, i64)>) -> Option<S
 pub fn unheard_track_equalizer(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
     track_kept(p, span, "The track equalizer", |t| {
         t.equalizer.as_ref().is_some_and(|e| e.heard())
+    })
+}
+
+pub fn unheard_track_leveler(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
+    track_kept(p, span, "The Dialogue Leveler of a track", |t| {
+        t.dialogue_leveler.is_some_and(|l| l.heard()) && crate::leveler::fits(p, t.format)
     })
 }
 

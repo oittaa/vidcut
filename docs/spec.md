@@ -26,7 +26,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - editing and trimming, speed changes and speed keyframes (D48)
 - transitions: Cross Dissolve, Dip to Color, Edge Wipe, Smooth Cut, Push and Slide, fades to and from black, audio cross fades (§8.11)
 - clip/track audio levels and waveforms
-- the Equalizer and the Dialogue Leveler of a clip (§9)
+- the Equalizer of a clip, and the Dialogue Leveler of a clip or a track (§9)
 - volume keyframes of a clip (§9, D81)
 - keyframes of Transform, Crop and Composite (§8.15, D75)
 - Voice Isolation, on a clip or a track (§9)
@@ -57,7 +57,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - angle switches ([todo](todo/sync-bin.md)), Live Overwrite
 - Replay, voiceover
 - AI tools other than Create Subtitles from Audio and Voice Isolation: the other voice and dialogue tools
-- Mixer FX other than the Ducker, guides
+- Mixer FX other than the Ducker and the Dialogue Leveler, guides
 - interchange formats: DRT, AAF, XML
 
 ## 2. Layout (pp. 636–637)
@@ -5686,7 +5686,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - vidcut: the menu of the Mixer has the Exclusive Solo switch. The switch stays between runs, and `gui.timeline` sets it.
   - vidcut: `track.set` takes `solo_safe`, and `exclusive` with `solo`.
   - vidcut: an OTIO export keeps Solo Safe in vidcut's own track metadata. While a track is soloed, the export gives the note `solo_safe_kept`.
-  - FX other than the Ducker: out.
+  - FX other than the Ducker and the Dialogue Leveler: out.
 - **Voice Isolation** (p. 774):
   - It has a switch and an Amount from 0 to 100.
   - The first switch-on of a clip gives Amount 100.
@@ -6126,6 +6126,52 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - On a clip with none, `{"on": true}` gives the values of the first switch-on.
     - Another change on a clip with none starts from the switch on, the first preset, no process and 0 dB.
   - vidcut: `clip.set` refuses an Output Gain outside the range. A clip with more than two channels takes the Dialogue Leveler too.
+- **Track Dialogue Leveler** (p. 775):
+  - Each audio track of one or two channels has a Dialogue Leveler. A 5.1 track has none.
+  - It has the controls of the Dialogue Leveler of a clip: the switch, Mode, the three processes and Output Gain.
+  - The Fairlight page shows it in two places:
+    - The Track FX row of the Mixer strip has the slot "Dial Lev". Its text is gray and italic while the leveler is off, and orange while it is on.
+    - On hover, the slot shows a dot and the button Controls. The tooltip of the dot is Enable, or Disable while the leveler is on.
+    - Controls opens a window. It has a preset menu, A and B buttons, the switch, Mode, three switches and an Output Gain knob.
+    - The Inspector of the track shows the same controls only while the switch is on.
+    - The window and the Inspector show the same values. A change in one shows in the other at once.
+  - Output Gain goes from 0 to 6 dB. Its reset arrow sets 2.0 dB. It is not gray while Reduce Loud Dialogue is off.
+  - The first switch-on gives the values of the first switch-on of a clip. The dot of the strip and the switch of the Inspector give the same values.
+  - The leveler works on the mix of the clips of the track. It acts before the Dynamics, the equalizer and the fader.
+  - Its state continues across clip edges and gaps. A clip edge and 2 s of digital silence do not start it again.
+  - With the same values, its levels are not the levels of the Dialogue Leveler of a clip.
+  - The changes of the three processes add in dB.
+  - Reduce Loud Dialogue follows the level of the last 0.5 s, 0.15 s ahead of the sound. The order of loud and quiet lines does not change it.
+  - With Allow Wider Dynamics, Reduce Loud Dialogue lowers:
+    - A part at −26 dBFS or louder by 3 dB.
+    - A part at −30 dBFS by about 2.8 dB, and a part at −34 dBFS by about 0.8 dB.
+    - A part at −38 dBFS or quieter by 0 dB. Thus Output Gain raises a quiet line by its full value.
+  - Lift Soft Dialogue raises a line only from about 0.8 s after the start of the speech.
+  - Before that time and between the lines, Lift Soft Dialogue raises the sound by about 0.4 dB.
+  - With Allow Wider Dynamics, Lift Soft Dialogue does not raise a line at −30 dBFS or louder.
+  - Its lift is larger on a quieter line, up to 4.3 dB. Below −46 dBFS the lift is smaller again.
+  - Reduce Background lowers the sound by about 5.3 dB. It starts about 1.2 s after the end of the speech.
+  - It stops at the start of the next line. Thus a gap of 0.5 s or shorter keeps its level.
+  - At the start of the track, Reduce Background is already on.
+  - A clip Dialogue Leveler acts first, then the track Dialogue Leveler. Values above full scale go from one to the other.
+  - An OTIO export writes no key for it.
+  - Undo and redo cover a switch-on and a change of a process.
+  - vidcut: `track.set` sets `dialogue_leveler` with the rules of `clip.set`. null takes it off.
+  - vidcut: `track.set` refuses a Dialogue Leveler on a track of more than two channels, and in a project of more than two channels.
+  - vidcut: a track that changes to a type of more than two channels keeps its Dialogue Leveler, but it is not heard (not measured).
+  - vidcut: the Inspector does not show an audio track. Thus it has no Dialogue Leveler of a track.
+  - vidcut: the strip of a track in the Mixer has the row FX with the slot "Dial Lev". The dot switches the leveler on or off.
+  - vidcut: Controls opens the Dialogue Leveler window of the track. `gui.show` with `dialogue_leveler` and a `track` opens it too.
+    - The window has the switch, Mode, the three processes and Output Gain with a Reset button. Close is at the bottom.
+    - It has no preset menu and no A and B buttons.
+    - The controls are gray while the switch is off.
+    - A drag on Output Gain makes one change when it stops.
+  - vidcut: the Dialogue Leveler of a track has the rules above, not the rules of the Dialogue Leveler of a clip.
+  - vidcut: with another preset, a track takes the largest changes of that preset from the table of the clip.
+  - vidcut: the leveler of a track leaves frames of digital silence out of its measure. Thus a gap of digital silence keeps its state.
+  - vidcut: the leveler of a track works on the mix of its clips, after their ducking and with their fades. The order against the ducking is not measured.
+  - vidcut: the playback starts the track Dialogue Leveler again at each seek and at each change of the project.
+  - vidcut: an OTIO file keeps the track Dialogue Leveler in the metadata of vidcut. Its export tells that other editors do not hear it.
 - **Compressor** (pp. 3946–3947):
   - The Dynamics of a track have a Compressor module, with a switch (p. 3946).
   - Its values (pp. 3946–3947):

@@ -1770,9 +1770,9 @@ pub enum Request {
         force: bool,
     },
     /// Track header toggles (lock, mute, video on or off, render cache), the track type and the mixer
-    /// (solo, volume in dB, Voice Isolation, ducking, Dynamics, equalizer, pan). Only an audio track
-    /// takes the sound settings and a type. A subtitle track (`S1`) takes `locked`, `name`, `shown`,
-    /// `destination`, `language`, and `style` or a `look`.
+    /// (solo, volume in dB, Voice Isolation, Dialogue Leveler, ducking, Dynamics, equalizer, pan).
+    /// Only an audio track takes the sound settings and a type. A subtitle track (`S1`) takes
+    /// `locked`, `name`, `shown`, `destination`, `language`, and `style` or a `look`.
     #[serde(rename = "track.set")]
     TrackSet {
         track: String,
@@ -1807,6 +1807,17 @@ pub enum Request {
         /// back. The first time on, the Amount is 100.
         #[serde(default)]
         voice_isolation_on: Option<bool>,
+        /// The Dialogue Leveler, on the mix of the track's clips, before its
+        /// Dynamics: each field given replaces its own, and null takes it
+        /// off with its settings. `{"on": true}` turns it on, and
+        /// `{"on": false}` turns it off and keeps its settings. It needs a
+        /// track and a project of one or two channels.
+        #[serde(
+            default,
+            deserialize_with = "given",
+            skip_serializing_if = "Option::is_none"
+        )]
+        dialogue_leveler: Option<Option<DialogueLevelerSet>>,
         /// Ducking: the track dips by its Duck Amount where any of its
         /// sources is active, by speech or by sound level. Each field given
         /// replaces its own; null takes it off with its settings. `{}`
@@ -5789,7 +5800,8 @@ pub enum Request {
     #[serde(rename = "gui.show")]
     GuiShow {
         panel: GuiPanel,
-        /// The track of the `equalizer`, `dynamics` or `pan` window.
+        /// The track of the `equalizer`, `dynamics`, `pan` or
+        /// `dialogue_leveler` window.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         track: Option<String>,
     },
@@ -7659,6 +7671,9 @@ pub enum GuiPanel {
     /// The Pan window of a track with sound: the switch and Left/Right of
     /// its pan.
     Pan,
+    /// The Dialogue Leveler window of a track with sound: the switch,
+    /// Mode, the three processes and Output Gain.
+    DialogueLeveler,
     /// The meter panel at the top of the Audio page: a meter for each audio
     /// track and for the mix, and the viewer.
     Meters,
@@ -9081,8 +9096,9 @@ pub struct DuckSet {
     pub threshold_db: Option<f64>,
 }
 
-/// A change to a clip's Dialogue Leveler: each field given replaces its own,
-/// and the rest stay as they are. A clip has none until it gets a change.
+/// A change to the Dialogue Leveler of a clip or a track: each field given
+/// replaces its own, and the rest stay as they are. A clip or a track has
+/// none until it gets a change.
 /// With `on` true, a new one has the preset `allow_wider_dynamics`, its three
 /// processes on and an output gain of 2, as the Inspector's switch gives.
 /// Else a new one has that preset, its three processes off and an output

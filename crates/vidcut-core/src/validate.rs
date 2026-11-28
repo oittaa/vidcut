@@ -177,6 +177,13 @@ pub fn violations(p: &Project) -> Vec<String> {
             v.push(format!("track {}: {why}", t.id));
         }
         if let Some(why) = t
+            .dialogue_leveler
+            .as_ref()
+            .and_then(crate::leveler::problem)
+        {
+            v.push(format!("track {}: {why}", t.id));
+        }
+        if let Some(why) = t
             .equalizer
             .as_ref()
             .and_then(crate::equalizer::track::problem)

@@ -2395,6 +2395,12 @@ pub struct Track {
     /// their own. Left out, it is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_isolation: Option<VoiceIsolation>,
+    /// The Dialogue Leveler of an audio track, on the mix of its clips,
+    /// before its Dynamics. It runs on a track of one or two channels, in a
+    /// project of one or two channels.
+    /// Left out when the track has none, as a new track: then it is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialogue_leveler: Option<DialogueLeveler>,
     /// Ducking: an audio track dips where its sources are active (decision
     /// D76). Left out when the track has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -12037,6 +12043,7 @@ impl Track {
             solo_safe: false,
             volume_db: 0.0,
             voice_isolation: None,
+            dialogue_leveler: None,
             duck: None,
             dynamics: None,
             equalizer: None,

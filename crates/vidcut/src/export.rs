@@ -323,6 +323,9 @@ pub fn timeline(
     if let Some(message) = otio::unheard_track_equalizer(p, span) {
         notes.push(json!({ "code": "track_equalizer_kept", "message": message }));
     }
+    if let Some(message) = otio::unheard_track_leveler(p, span) {
+        notes.push(json!({ "code": "track_dialogue_leveler_kept", "message": message }));
+    }
     if let Some(message) = otio::unheard_track_pan(p, span) {
         notes.push(json!({ "code": "track_pan_kept", "message": message }));
     }
