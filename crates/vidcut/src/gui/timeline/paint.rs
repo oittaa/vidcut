@@ -241,7 +241,7 @@ pub fn ruler(
         }
     }
     if let Some(s) = smart {
-        super::smart::mark(painter, scale.xf(s.at), rect.bottom(), compact, s);
+        super::smart::mark(painter, scale.xf(s.at), rect.bottom(), s);
     }
 }
 
