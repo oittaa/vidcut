@@ -7,7 +7,6 @@ use eframe::egui::{
 };
 use vidcut_av::waveform::Waveform;
 use vidcut_core::model::{Clip, Media, Project, Speed, Track, Transition};
-use vidcut_core::ops;
 use vidcut_core::otio::transitions;
 use vidcut_core::render_cache::Part;
 use vidcut_core::time::Rational;
@@ -94,6 +93,19 @@ pub fn marker_color(name: &str) -> Color32 {
     }
 }
 
+fn darker(c: Color32, k: f32) -> Color32 {
+    let f = |v: u8| (v as f32 * k).round() as u8;
+    Color32::from_rgb(f(c.r()), f(c.g()), f(c.b()))
+}
+
+fn ink_on(fill: Color32) -> Color32 {
+    let luma = 0.299 * fill.r() as f32 + 0.587 * fill.g() as f32 + 0.114 * fill.b() as f32;
+    match luma > 140.0 {
+        true => Color32::from_gray(16),
+        false => Color32::WHITE,
+    }
+}
+
 fn step(scale: &Scale, fps: f64, min_px: f64) -> f64 {
     let px_per_s = scale.ppf * fps;
     for s in [
@@ -125,29 +137,49 @@ fn step(scale: &Scale, fps: f64, min_px: f64) -> f64 {
 const CACHE_LINE: f32 = 3.0;
 const TO_CACHE: Color32 = Color32::from_rgb(225, 60, 60);
 const CACHED: Color32 = Color32::from_rgb(60, 130, 235);
+const HATCH: f32 = 5.0;
+const HATCH_UNDER: f32 = 0.35;
 
 pub fn cache_line(painter: &Painter, rect: Rect, scale: &Scale, line: &[Part]) {
     let band = egui::Rangef::new(rect.bottom() - CACHE_LINE, rect.bottom());
     let (a, b) = scale.visible(rect.left(), rect.right());
-    let fill = |from: i64, to: i64, color: Color32| {
+    let span = |from: i64, to: i64| {
         let x0 = scale.xf(from).max(rect.left());
         let x1 = scale.xf(to).min(rect.right());
-        if x1 > x0 {
-            painter.rect_filled(
-                Rect::from_x_y_ranges(x0..=x1, band),
-                CornerRadius::ZERO,
-                color,
-            );
-        }
+        (x1 > x0).then(|| Rect::from_x_y_ranges(x0..=x1, band))
     };
     for p in line
         .iter()
         .filter(|p| p.start < b && p.start + p.frames > a)
     {
-        fill(p.start, p.start + p.frames, TO_CACHE);
-        for &(from, to) in &p.cached {
-            fill(from, to, CACHED);
+        if let Some(r) = span(p.start, p.start + p.frames) {
+            hatch(painter, r, scale.xf(0));
         }
+        for &(from, to) in &p.cached {
+            if let Some(r) = span(from, to) {
+                painter.rect_filled(r, CornerRadius::ZERO, CACHED);
+            }
+        }
+    }
+}
+
+fn hatch(painter: &Painter, r: Rect, phase: f32) {
+    painter.rect_filled(r, CornerRadius::ZERO, TO_CACHE.gamma_multiply(HATCH_UNDER));
+    let clipped = painter.with_clip_rect(r);
+    let h = r.height();
+    let mut k = phase + ((r.left() - h - phase) / HATCH).floor() * HATCH;
+    while k < r.right() {
+        clipped.add(egui::Shape::convex_polygon(
+            vec![
+                pos2(k, r.bottom()),
+                pos2(k + 2.0, r.bottom()),
+                pos2(k + 2.0 + h, r.top()),
+                pos2(k + h, r.top()),
+            ],
+            TO_CACHE,
+            Stroke::NONE,
+        ));
+        k += HATCH;
     }
 }
 
@@ -171,7 +203,7 @@ pub fn ruler(
     rect: Rect,
     scale: &Scale,
     p: &Project,
-    smart: Option<i64>,
+    smart: Option<&super::smart::Smart>,
     compact: bool,
 ) {
     painter.rect_filled(rect, CornerRadius::ZERO, theme::colors().panel_dark);
@@ -199,13 +231,14 @@ pub fn ruler(
         }
         t += s;
     }
+    let colors = theme::colors();
     if p.marks.mark_in.is_some() || p.marks.mark_out.is_some() {
         let x0 = scale.xf(p.marks.mark_in.unwrap_or(0));
         let x1 = scale.xf(p.marks.mark_out.unwrap_or(p.end()));
         painter.rect_filled(
             Rect::from_x_y_ranges(x0..=x1, (rect.bottom() - 6.0)..=rect.bottom()),
             CornerRadius::ZERO,
-            Color32::from_rgb(170, 170, 180),
+            colors.text_dim.gamma_multiply(0.8),
         );
         for (x, left) in [
             (p.marks.mark_in.map(|_| x0), true),
@@ -216,47 +249,42 @@ pub fn ruler(
                 let top = rect.bottom() - super::geometry::MARK_BAND;
                 painter.add(egui::Shape::convex_polygon(
                     vec![pos2(x, top), pos2(x + w, top), pos2(x, rect.bottom())],
-                    Color32::WHITE,
-                    Stroke::NONE,
+                    colors.text,
+                    Stroke::new(1.5, colors.panel_dark),
                 ));
             }
         }
     }
+    let (w, h, shoulder, tip, dot) = match compact {
+        true => (4.0, 11.0, 5.5, 1.5, 1.4),
+        false => (5.0, 14.0, 7.0, 2.0, 1.7),
+    };
+    let base = rect.bottom();
     for k in &p.markers {
         let x = scale.xf(k.at);
         if x < rect.left() - 6.0 || x > rect.right() + 6.0 {
             continue;
         }
-        let top = rect.bottom() - if compact { 8.0 } else { 11.0 };
+        let color = marker_color(&k.color);
+        let flag = vec![
+            pos2(x - w, base - h),
+            pos2(x + w, base - h),
+            pos2(x + w, base - shoulder),
+            pos2(x, base - tip),
+            pos2(x - w, base - shoulder),
+        ];
         painter.add(egui::Shape::convex_polygon(
-            vec![
-                pos2(x - 5.0, top),
-                pos2(x + 5.0, top),
-                pos2(x, rect.bottom() - 1.0),
-            ],
-            marker_color(&k.color),
-            Stroke::NONE,
+            flag,
+            color,
+            Stroke::new(1.0, darker(color, 0.55)),
         ));
         if !k.note.is_empty() {
-            painter.circle_filled(pos2(x, top - 3.0), 1.5, marker_color(&k.color));
+            let y = base - h + (h - shoulder) * 0.65;
+            painter.circle_filled(pos2(x, y), dot, Color32::from_white_alpha(240));
         }
     }
-    if let Some(e) = smart {
-        let x = scale.xf(e);
-        let color = if ops::edit_has_handles(p, e) {
-            theme::colors().ok
-        } else {
-            theme::colors().error
-        };
-        painter.add(egui::Shape::convex_polygon(
-            vec![
-                pos2(x, rect.bottom()),
-                pos2(x - 5.0, rect.bottom() - 7.0),
-                pos2(x + 5.0, rect.bottom() - 7.0),
-            ],
-            color,
-            Stroke::NONE,
-        ));
+    if let Some(s) = smart {
+        super::smart::mark(painter, scale.xf(s.at), rect.bottom(), s);
     }
 }
 
@@ -643,16 +671,18 @@ fn clip(
     if look.durations && width > 70.0 && video.height() > 30.0 {
         let f = fps.as_f64().round().max(1.0) as i64;
         let text = format!("{}:{:02}", c.duration / f, c.duration % f);
-        painter.text(
-            pos2(
-                x0.max(painter.clip_rect().left()) + 4.0,
-                video.bottom() - 2.0,
-            ),
-            Align2::LEFT_BOTTOM,
-            text,
-            FontId::monospace(10.0),
-            Color32::from_white_alpha(200),
+        let colors = theme::colors();
+        let galley = painter.layout_no_wrap(text, FontId::monospace(10.0), colors.text);
+        let at = pos2(
+            x0.max(painter.clip_rect().left()) + 4.0,
+            video.bottom() - 3.0 - galley.size().y,
         );
+        painter.rect_filled(
+            Rect::from_min_size(at, galley.size()).expand2(vec2(3.0, 1.0)),
+            CornerRadius::same(3),
+            colors.panel_dark.gamma_multiply(0.92),
+        );
+        painter.galley(at, galley, colors.text);
     }
     if look.status && has_picture {
         effects_badge(&painter, video, &picture_effects(c));
@@ -880,12 +910,23 @@ fn effects_badge(painter: &Painter, band: Rect, names: &[String]) {
 
 fn speed_badge(painter: &Painter, band: Rect, speed: &Speed) {
     let right = band.right().min(painter.clip_rect().right());
-    if right - band.left().max(painter.clip_rect().left()) < 40.0 || band.height() < 13.0 {
+    if right - band.left().max(painter.clip_rect().left()) < 40.0 || band.height() < 17.0 {
         return;
     }
-    tag(painter, speed.label(), |size| {
-        pos2(right - size.x - 4.0, band.top() + 2.0)
-    });
+    let accent = theme::colors().accent;
+    let ink = ink_on(accent);
+    let galley = painter.layout_no_wrap(speed.label(), FontId::proportional(10.0), ink);
+    let pill = Rect::from_min_max(
+        pos2(right - 11.0 - galley.size().x, band.top() + 3.0),
+        pos2(right - 3.0, band.top() + 16.0),
+    );
+    painter.rect_filled(
+        pill.expand(1.0),
+        CornerRadius::same(4),
+        Color32::from_black_alpha(120),
+    );
+    painter.rect_filled(pill, CornerRadius::same(3), accent);
+    painter.galley(pill.center() - galley.size() / 2.0, galley, ink);
 }
 
 fn speed_marks(
