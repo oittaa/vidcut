@@ -3770,6 +3770,9 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
     - The box of the first pattern has no handle at the top left. A press there starts a selection.
   - A drag of an edge resizes the box from its middle (p. 1783).
   - The middle of the box is a point of the path. On a frame of the path, a drag of this point changes the path on that frame only.
+    - In one read, a drag of the middle moved Tracked Center, not the box. A track from the frame of the box then started from the old box.
+    - vidcut: on the Select Time of a Point pattern, the cross in the middle shows Tracked Center. After a drag of the handle, it is away from the box.
+    - vidcut: there, a drag of the cross changes the path. A drag of an edge resizes the box, as the handle moves it.
   - Before the path and after it, the drag changes the first or the last frame of the path. It adds no frame to the path.
   - The search area of a Point pattern is a dashed box around its box. It shows when the pointer is over the box (pp. 1783, 2842).
     - A drag of an edge of the search area, or Search Width and Search Height in the Inspector, change its size (p. 2847).
@@ -3832,7 +3835,7 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
   - In one read, the confidence bar next to it is green during the whole track.
   - vidcut: the flipbook and the confidence bar are not built yet.
 - A click on a tracked path in the viewer selects the path. The toolbar of the viewer then shows the tools of a polyline: Insert and Modify, Modify Only, Smooth, Linear, Delete Points and others.
-  - A drag of a point of the path on a tracked frame changes that frame only. Two reads show it.
+  - In one read, a drag of a point of the path on a tracked frame changes that frame only.
   - In one read, Insert and Modify adds a point with no frame and no key. A drag of that point changes each frame of the gap that it is in.
   - vidcut: the path tools of the viewer are not built yet.
 - X Offset and Y Offset move the point that other nodes follow away from the middle of the pattern (p. 1789).

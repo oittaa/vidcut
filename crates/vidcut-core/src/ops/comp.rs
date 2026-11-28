@@ -810,14 +810,7 @@ pub fn set(
         return Err(locked(name));
     }
     let mut change = change.clone();
-    let boxed = change.pattern_center.is_some()
-        || change.pattern_width.is_some()
-        || change.pattern_height.is_some();
-    if change.pattern_handle && !boxed {
-        return Err(Error::usage(
-            "pattern_handle moves the box: give pattern_center, pattern_width or pattern_height",
-        ));
-    }
+    handle_checked(p, id, name, &change, frame)?;
     trimmed(p, id, name, &mut change, frame)?;
     moved_path(p, id, name, &mut change, frame)?;
     left_point(p, id, name, &mut change, frame)?;
@@ -848,6 +841,42 @@ pub fn set(
         unhooked(c, name, pattern);
     }
     tidied(p, id)?;
+    Ok(())
+}
+
+fn handle_checked(
+    p: &Project,
+    id: &str,
+    name: &str,
+    change: &NodeChange,
+    frame: Option<i64>,
+) -> Result<()> {
+    if !change.pattern_handle {
+        return Ok(());
+    }
+    let boxed = change.pattern_center.is_some()
+        || change.pattern_width.is_some()
+        || change.pattern_height.is_some();
+    if !boxed {
+        return Err(Error::usage(
+            "pattern_handle moves the box: give pattern_center, pattern_width or pattern_height",
+        ));
+    }
+    if frame.is_none() {
+        return Err(Error::usage(
+            "pattern_handle needs frame: it becomes the Select Time of the pattern",
+        ));
+    }
+    let k = change.pattern.unwrap_or(1);
+    let kind = p
+        .clip(id)
+        .and_then(|c| super::motion::pattern_of(c, name, k).ok())
+        .map(Pattern::kind);
+    if kind.is_some_and(|x| x != PatternKind::Point) {
+        return Err(Error::invalid(format!(
+            "pattern {k} of {name} has no handle: only a point pattern has one"
+        )));
+    }
     Ok(())
 }
 

@@ -8413,9 +8413,9 @@ pub struct NodeChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pattern_height: Option<f64>,
     /// On, `pattern_center`, `pattern_width` and `pattern_height` move the
-    /// own box of the pattern, as a drag of its handle does, also on a
-    /// frame of its path. The path stays. The Select Time of the pattern
-    /// becomes `frame`.
+    /// own box of a `point` pattern, as a drag of its handle does, also on
+    /// a frame of its path. The path stays. The request must give `frame`.
+    /// The Select Time of the pattern becomes `frame`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pattern_handle: bool,
     /// How far the point that a node follows is from the middle of the
