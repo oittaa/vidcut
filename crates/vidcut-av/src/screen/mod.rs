@@ -3128,6 +3128,9 @@ impl Slot {
             return;
         }
         self.last_shared = false;
+        if picture.gpu().is_some() {
+            self.held_shared = false;
+        }
         match picture.gpu() {
             None => {
                 if !written.is_some_and(|w| same_data(&w, picture)) {
@@ -3669,6 +3672,7 @@ impl Slot {
         {
             return self.write_rgb(gpu, picture.frame(), false, encoder);
         }
+        self.held_shared = false;
         let (cw, ch) = chroma_size(layout, w, h);
         let wide = gpu.can.wide && sixteen(layout);
         let planes = self.planes.as_ref().expect("made for it");

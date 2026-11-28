@@ -205,7 +205,7 @@ The AI upscalers share one path in the reader:
 - The run gives each picture once, and keeps the last one for a change of size.
 - A picture of AI Fast or AI Slow stays on the GPU as RGB (`held::Held`). The export draws it there (`Layout::Rgb`, `Layout::Rgb48`).
 - AI Fast takes and gives 16-bit RGB in the timeline color space (`upscale_form`). AI Slow takes and gives 16-bit SDR RGB. The scaler of macOS takes 16-bit 4:4:4 VideoToolbox frames (P416) in the timeline color space.
-  - The models of vidcut refuse 8-bit pictures. Retime Process takes 16 bits too.
+  - The AI upscalers refuse 8-bit pictures.
   - Why: 16 bits keep HDR pictures. In the test of `hdr_check`, AI Fast and AI Slow came nearer to the real frames with 16 bits than with 8 bits.
 - The reader drops a run for a frame that the run does not give (`RUN_JUMP`).
 - `upscale::report` tells what the upscaler makes now and its last work. The stats panel shows it (`UpscaleStats`).
@@ -281,7 +281,7 @@ The scaler of macOS (`macos`):
 
 - `interpolate::between` takes two RGB pictures on the GPU and a weight. It gives an RGB picture on the GPU.
 - The pictures are 32-bit float RGB in the timeline color space (`Form`, `Depth`). The kernels read and write 32-bit float pixels (`Ops`).
-  - Flow and mask layers compress values outside 0..1, then warp and blend the full-range float pixels (`Ops::predict`).
+  - Flow and mask layers compress values outside 0..1, then warp and blend the full-range float pixels (`Ops::predict`). EMA-VFI fades its residual out outside 0..1 (`PREDICT`).
 - It runs on the shared off-screen device (`compute::Gpu`), with the GPU layers of vidcut ([GPU layers](#gpu-layers)).
   - Its kernels and memory go when the last `interpolate::User` goes.
 - The last pair stays on the GPU with its features. Why: the frames between one pair share them.

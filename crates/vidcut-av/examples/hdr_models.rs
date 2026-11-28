@@ -179,7 +179,9 @@ fn main() {
         _ => retimes(),
     };
     let dir = vidcut_core::dirs::models();
-    println!("pipes: PQ or HLG and SDR, at 16 bits; references drawn at 1920x1080");
+    println!(
+        "pipes: PQ or HLG and SDR (16-bit for Upscale, 32-bit float for Retime); references drawn at 1920x1080"
+    );
     println!(
         "dE: mean dE ITP (BT.2124), lower is better; PSNR in dB on code values, higher is better"
     );
