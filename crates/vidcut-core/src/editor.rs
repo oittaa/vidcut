@@ -5055,6 +5055,7 @@ fn mutate(
             volume_db: None,
             voice_isolation: None,
             voice_isolation_on: None,
+            dialogue_leveler: None,
             duck: None,
             dynamics: None,
             equalizer: None,
@@ -5114,6 +5115,7 @@ fn mutate(
             volume_db,
             voice_isolation,
             voice_isolation_on,
+            dialogue_leveler,
             duck,
             dynamics,
             equalizer,
@@ -5149,6 +5151,7 @@ fn mutate(
                 volume_db: *volume_db,
                 voice_isolation,
                 voice_isolation_on: *voice_isolation_on,
+                dialogue_leveler: dialogue_leveler.clone(),
                 duck,
                 dynamics: dynamics.clone(),
                 equalizer: equalizer.clone(),
@@ -8741,6 +8744,7 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
                 track.video_enabled = s.video_enabled;
                 track.render_cache = s.render_cache;
                 track.name = s.name.clone();
+                track.dialogue_leveler = s.dialogue_leveler;
                 track.duck = s.duck.clone();
                 track.dynamics = s.dynamics;
                 track.equalizer = s.equalizer.clone();

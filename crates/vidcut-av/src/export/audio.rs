@@ -1082,12 +1082,12 @@ struct Mixed {
     lanes: Vec<usize>,
     into: Option<usize>,
     top: usize,
+    leveler: Option<Leveler>,
     dynamics: Option<(TrackDynamics, Dynamics)>,
     filter: Option<Filter<TrackEqualizer>>,
     pan: f64,
     channels: usize,
     gain: f32,
-    sum: Vec<f32>,
 }
 
 impl Mixed {
@@ -1096,6 +1096,7 @@ impl Mixed {
             lanes: bus.lanes.clone(),
             into: bus.into,
             top: 0,
+            leveler: bus.leveler.map(|l| Leveler::new(l, rate, channels)),
             dynamics: bus
                 .dynamics
                 .map(|d| (d, Dynamics::track(&d, rate, channels))),
@@ -1106,18 +1107,25 @@ impl Mixed {
             pan: bus.pan,
             channels: usize::from(channels),
             gain: decibels(bus.gain_db),
-            sum: Vec::new(),
         }
     }
 
     fn same(&self, bus: &Bus) -> bool {
         self.lanes == bus.lanes
             && self.into == bus.into
+            && self.leveler.as_ref().map(Leveler::settings) == bus.leveler
             && self.dynamics.as_ref().map(|d| &d.0) == bus.dynamics.as_ref()
             && self.filter.as_ref().map(Filter::settings) == bus.equalizer.as_ref()
     }
 
+    fn restart_leveler(&mut self, rate: u32, channels: u16) {
+        if let Some(leveler) = self.leveler.as_mut() {
+            *leveler = Leveler::new(leveler.settings(), rate, channels);
+        }
+    }
+
     fn clear(&mut self, rate: u32, channels: u16) {
+        self.restart_leveler(rate, channels);
         if let Some((settings, dynamics)) = self.dynamics.as_mut() {
             *dynamics = Dynamics::track(settings, rate, channels);
         }
@@ -1126,26 +1134,75 @@ impl Mixed {
         }
     }
 
-    fn process(&mut self, trim: f32) {
+    fn process(&mut self, sum: &mut [f32], trim: f32) {
         if let Some((_, dynamics)) = self.dynamics.as_mut() {
-            dynamics.run(&mut self.sum);
+            dynamics.run(sum);
         }
         if let Some(filter) = self.filter.as_mut() {
-            filter.run(&mut self.sum);
+            filter.run(sum);
         }
         if self.channels >= 2 && self.pan != 0.0 {
             let (left, right) = vidcut_core::render::pan_gains(self.pan);
-            for frame in self.sum.chunks_exact_mut(self.channels) {
+            for frame in sum.chunks_exact_mut(self.channels) {
                 frame[0] *= left;
                 frame[1] *= right;
             }
         }
         let gain = self.gain * trim;
         if gain != 1.0 {
-            for s in &mut self.sum {
+            for s in sum.iter_mut() {
                 *s *= gain;
             }
         }
+    }
+}
+
+struct Feed<'a> {
+    lanes: &'a mut [Lane],
+    buses: &'a mut [Mixed],
+    bus_of: &'a [Option<usize>],
+    trims: &'a [f32],
+    rate: u32,
+    channels: u16,
+}
+
+impl Feed<'_> {
+    fn gather(&mut self, b: usize, n: usize, sum: &mut Vec<f32>) -> Result<()> {
+        sum.clear();
+        sum.resize(n * usize::from(self.channels), 0.0);
+        for (lane, bus) in self.lanes.iter_mut().zip(self.bus_of) {
+            if *bus == Some(b) {
+                lane.mix_into(sum, self.rate, self.channels)?;
+            }
+        }
+        for c in b + 1..self.buses.len() {
+            if self.buses[c].into == Some(b) {
+                let inner = self.pull(c, n)?;
+                for (o, s) in sum.iter_mut().zip(&inner) {
+                    *o += *s;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn pull(&mut self, b: usize, n: usize) -> Result<Vec<f32>> {
+        let mut sum = Vec::new();
+        match self.buses[b].leveler.take() {
+            Some(mut leveler) => {
+                let read = leveler.read(n, &mut sum, |hop, part| self.gather(b, hop, part));
+                self.buses[b].leveler = Some(leveler);
+                read?;
+            }
+            None => self.gather(b, n, &mut sum)?,
+        }
+        let trim = if self.buses[b].top == b {
+            self.trims[b]
+        } else {
+            1.0
+        };
+        self.buses[b].process(&mut sum, trim);
+        Ok(sum)
     }
 }
 
@@ -1298,21 +1355,22 @@ impl AudioMix {
         if at != Some(sample) {
             self.clear_buses();
         }
+        for bus in &mut self.buses {
+            bus.restart_leveler(self.rate, self.channels);
+        }
     }
 
     fn mix(&mut self, n: usize, mut peaks: Option<&mut [f32]>) -> Result<Vec<f32>> {
         let ch = usize::from(self.channels);
         let mut out = vec![0.0f32; n * ch];
         let mut lane_out = vec![0.0f32; if peaks.is_some() { n * ch } else { 0 }];
-        for bus in &mut self.buses {
-            bus.sum.clear();
-            bus.sum.resize(n * ch, 0.0);
-        }
         for (i, lane) in self.lanes.iter_mut().enumerate() {
-            match (self.bus_of.get(i).copied().flatten(), peaks.as_deref_mut()) {
-                (Some(b), _) => lane.mix_into(&mut self.buses[b].sum, self.rate, self.channels)?,
-                (None, None) => lane.mix_into(&mut out, self.rate, self.channels)?,
-                (None, Some(peaks)) => {
+            if self.bus_of.get(i).copied().flatten().is_some() {
+                continue;
+            }
+            match peaks.as_deref_mut() {
+                None => lane.mix_into(&mut out, self.rate, self.channels)?,
+                Some(peaks) => {
                     lane_out.fill(0.0);
                     lane.mix_into(&mut lane_out, self.rate, self.channels)?;
                     add_peaked(&lane_out, &mut out, &mut peaks[i * ch..(i + 1) * ch]);
@@ -1326,18 +1384,20 @@ impl AudioMix {
             }
         }
         let mut tops = vec![0.0f32; self.buses.len() * ch];
-        for b in (0..self.buses.len()).rev() {
-            let (before, rest) = self.buses.split_at_mut(b);
-            let bus = &mut rest[0];
-            bus.process(if bus.top == b { trims[b] } else { 1.0 });
-            match bus.into.and_then(|up| before.get_mut(up)) {
-                Some(up) => {
-                    for (o, s) in up.sum.iter_mut().zip(&bus.sum) {
-                        *o += *s;
-                    }
-                }
-                None => add_peaked(&bus.sum, &mut out, &mut tops[b * ch..(b + 1) * ch]),
+        let mut feed = Feed {
+            lanes: &mut self.lanes,
+            buses: &mut self.buses,
+            bus_of: &self.bus_of,
+            trims: &trims,
+            rate: self.rate,
+            channels: self.channels,
+        };
+        for b in 0..feed.buses.len() {
+            if feed.buses[b].into.is_some_and(|up| up < b) {
+                continue;
             }
+            let sum = feed.pull(b, n)?;
+            add_peaked(&sum, &mut out, &mut tops[b * ch..(b + 1) * ch]);
         }
         if let Some(peaks) = peaks {
             for bus in &self.buses {

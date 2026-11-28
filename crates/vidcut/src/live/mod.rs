@@ -98,6 +98,7 @@ pub enum GuiChange {
     Equalizer(String),
     Dynamics(String),
     Pan(String),
+    Leveler(String),
     Close(GuiPanel),
     Page(Page),
     Grade(GradeLevel),
@@ -3740,6 +3741,13 @@ impl Live {
             } => match track {
                 Some(t) => self.gui_change(vec![GuiChange::Pan(t)], |s| json!(s)),
                 None => Step::Now(Err(Error::usage("give the track of the pan"))),
+            },
+            Request::GuiShow {
+                panel: GuiPanel::DialogueLeveler,
+                track,
+            } => match track {
+                Some(t) => self.gui_change(vec![GuiChange::Leveler(t)], |s| json!(s)),
+                None => Step::Now(Err(Error::usage("give the track of the Dialogue Leveler"))),
             },
             Request::GuiShow { panel, .. } => {
                 self.gui_change(vec![GuiChange::Show(panel)], |s| json!(s))

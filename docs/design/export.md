@@ -507,18 +507,25 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
 - A piece has the `equalizer` of its clip when it changes the sound.
   - `Filter` runs the bands one after the other on each channel, before the gain and the Pan.
   - Each band is one biquad filter. The player and the export use the same `AudioMix`, so they give the same sound.
-- Each audio track gets a `Bus` in the plan (`render::flatten_lanes`). It names the lanes of the track, its Dynamics, its equalizer, its pan and its fader.
+- Each audio track gets a `Bus` in the plan (`render::flatten_lanes`). It names the lanes of the track, its Dialogue Leveler, its Dynamics, its equalizer, its pan and its fader.
   - A piece carries only the gain of its clip. The fader of its track is the `gain_db` of the bus.
   - The inner tracks of a compound clip get the track that holds it as their `host` (`Inner`).
   - The bus of an inner track goes `into` the bus of its host. `render::bus_for` makes the bus of a host before the buses that go into it.
   - A piece is `silent` when a fader in its chain of hosts is at the bottom (`fader_silent`).
-  - `AudioMix::bused` mixes the lanes of each bus apart. `Mixed::process` runs the `Dynamics`, then the `Filter`, then the pan, then the fader on that mix.
+  - `AudioMix::bused` mixes the lanes of each bus apart. The `Leveler` of the bus runs first.
+  - Then `Mixed::process` runs the `Dynamics`, the `Filter`, the pan and the fader on that mix.
   - The pan of a bus is the pan of its track as heard (`Track::heard_pan`). `AudioMix::bused` gives it to each lane of the bus too.
-  - The buses run from the last to the first. Thus each bus gets the mixes of its inner tracks before it runs. A bus with no host goes into the mix of the plan.
+  - `Feed::pull` gives the mix of a bus. `Feed::gather` mixes the lanes of the bus and pulls each bus that goes `into` it.
+  - A bus with no host goes into the mix of the plan.
   - Why: the Dynamics are not linear. They must hear the mix of the track, after the faders of its inner tracks.
   - `Dynamics::track` runs the Expander or Gate, the Compressor and the Limiter in this order, then Make Up. Each module has its own detector.
   - The lanes of a bus get the peaks of its top bus, after its fader, for the meters.
   - A seek clears the Dynamics and the filters. A new plan at the same sample keeps the state of a bus that did not change.
+- A bus has the `leveler` of its track when the switch and a process are on, in a project of one or two channels.
+  - Its `Leveler` reads ahead through `Feed::gather`, so the look ahead adds no delay.
+  - It runs on across clip edges and gaps. A frame of digital silence does not change its measure.
+  - A seek and a new plan start it again (`Mixed::restart_leveler`).
+  - Why: the `Leveler` holds the sound that it read ahead, and the lanes go back to the sample of the plan.
 - `Curve` gives the biquad stages of a clip equalizer and of a track equalizer (`equalizer::track`). `Filter` and `response_db` take either.
 - A track at the bottom of its fader (`fader_silent`) keeps its lanes, and its pieces are `silent`. `AudioMix` gives such a piece no sound.
   - Each lane names the timeline track at the top of its chain of hosts (`LaneTrack`). A fader preview of that track goes to all its lanes.

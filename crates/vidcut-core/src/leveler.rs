@@ -6,6 +6,7 @@ use crate::model::{DialogueLeveler, LevelerPreset};
 use crate::request::DialogueLevelerSet;
 
 pub const OUTPUT_DB: RangeInclusive<f64> = 0.0..=6.0;
+pub const TRACK_CHANNELS: u16 = 2;
 const SWITCHED_ON_GAIN_DB: f64 = 2.0;
 pub const PRESETS: [LevelerPreset; 4] = [
     LevelerPreset::AllowWiderDynamics,
@@ -48,7 +49,7 @@ pub fn first() -> DialogueLeveler {
     }
 }
 
-fn switched_on() -> DialogueLeveler {
+pub fn switched_on() -> DialogueLeveler {
     DialogueLeveler {
         reduce_loud: true,
         lift_soft: true,
@@ -86,6 +87,16 @@ pub fn patched(old: Option<DialogueLeveler>, set: &DialogueLevelerSet) -> Result
     l.background_reduction = set.background_reduction.unwrap_or(l.background_reduction);
     l.output_gain_db = set.output_gain_db.unwrap_or(l.output_gain_db);
     Ok(l)
+}
+
+pub fn on_track(p: &crate::model::Project) -> Result<()> {
+    if p.settings.channels <= TRACK_CHANNELS {
+        return Ok(());
+    }
+    Err(Error::invalid(format!(
+        "the Dialogue Leveler of a track needs a project of 1 or 2 channels, not {}",
+        p.settings.channels
+    )))
 }
 
 pub fn problem(l: &DialogueLeveler) -> Option<String> {
@@ -175,31 +186,28 @@ impl Leveler {
         self.settings
     }
 
-    fn level(&mut self) -> f64 {
-        let frames = (self.pulled.len() / self.channels).max(1);
-        let sum: f64 = self
+    fn level(&mut self) -> Option<f64> {
+        let (sum, frames) = self
             .pulled
             .chunks_exact(self.channels)
-            .map(|frame| {
+            .filter(|frame| frame.iter().any(|v| *v != 0.0))
+            .fold((0.0, 0usize), |(sum, frames), frame| {
                 let mid = frame.iter().map(|v| f64::from(*v)).sum::<f64>() / frame.len() as f64;
-                mid * mid
-            })
-            .sum();
+                (sum + mid * mid, frames + 1)
+            });
+        if frames == 0 {
+            return None;
+        }
         self.energy[self.slot] = sum / frames as f64;
         self.slot = (self.slot + 1) % WINDOW_HOPS;
         let mean = self.energy.iter().sum::<f64>() / WINDOW_HOPS as f64;
-        10.0 * mean.max(1e-12).log10()
+        Some(10.0 * mean.max(1e-12).log10())
     }
 
     fn step(&mut self) -> f32 {
-        let short = self.level();
-        self.floor = short.min(self.floor + FLOOR_RISE_DB);
-        if short > (self.floor + OVER_FLOOR_DB).max(GATE_DB) {
-            self.held = SPEECH_HOLD_HOPS;
-        } else {
-            self.held = self.held.saturating_sub(1);
-        }
-        let speech = self.held > 0;
+        let Some(short) = self.level() else {
+            return self.gain();
+        };
         self.shorts.push_back(short);
         let due = match self.shorts.len() > AHEAD_HOPS {
             true => self.shorts.pop_front().unwrap_or(short),
@@ -209,6 +217,13 @@ impl Leveler {
             .reference
             .map_or(due, |r| due.max(r - REFERENCE_FALL_DB));
         self.reference = Some(reference);
+        self.floor = short.min(self.floor + FLOOR_RISE_DB);
+        if short > (self.floor + OVER_FLOOR_DB).max(GATE_DB) {
+            self.held = SPEECH_HOLD_HOPS;
+        } else {
+            self.held = self.held.saturating_sub(1);
+        }
+        let speech = self.held > 0;
         if speech && reference - short < LOUD_WITHIN_DB {
             self.loud_held = SPEECH_HOLD_HOPS;
         } else {
@@ -237,6 +252,10 @@ impl Leveler {
             0.0
         };
         self.quiet += (want_quiet - self.quiet) * QUIET_SMOOTHING;
+        self.gain()
+    }
+
+    fn gain(&self) -> f32 {
         let output = if self.settings.reduce_loud {
             self.settings.output_gain_db
         } else {

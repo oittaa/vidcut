@@ -150,6 +150,7 @@ pub struct Workspace {
     )>,
     pub(super) ducking: super::ducking::DuckingUi,
     pub(super) track_dynamics: super::track_dynamics::TrackDynamicsUi,
+    pub(super) track_leveler: super::track_leveler::TrackLevelerUi,
     pub(super) track_equalizer: super::track_equalizer::TrackEqualizerUi,
     pub(super) track_pan: super::track_pan::TrackPanUi,
     pub(super) transcription: super::transcription::TranscriptionUi,
@@ -289,6 +290,7 @@ impl Workspace {
             models_asking: None,
             ducking: Default::default(),
             track_dynamics: Default::default(),
+            track_leveler: Default::default(),
             track_equalizer: Default::default(),
             track_pan: Default::default(),
             transcription: Default::default(),
@@ -373,7 +375,11 @@ impl Workspace {
             }
             GuiPanel::SelectTool => self.open_select_tool(),
             GuiPanel::EffectsSearch => self.open_effects_search(),
-            GuiPanel::Equalizer | GuiPanel::Dynamics | GuiPanel::Pan | GuiPanel::Meters => {}
+            GuiPanel::Equalizer
+            | GuiPanel::Dynamics
+            | GuiPanel::Pan
+            | GuiPanel::DialogueLeveler
+            | GuiPanel::Meters => {}
         }
     }
 
@@ -413,6 +419,7 @@ impl Workspace {
                 live::GuiChange::Equalizer(track) => self.open_track_equalizer(&track)?,
                 live::GuiChange::Dynamics(track) => self.open_track_dynamics(&track)?,
                 live::GuiChange::Pan(track) => self.open_track_pan(&track)?,
+                live::GuiChange::Leveler(track) => self.open_track_leveler(&track)?,
                 live::GuiChange::Close(panel) => self.close_panel(panel),
                 live::GuiChange::Page(Page::Effects | Page::Color | Page::Export | Page::Audio)
                     if self.project().is_none() =>
@@ -521,6 +528,7 @@ impl Workspace {
             GuiPanel::Equalizer => self.close_track_equalizer(),
             GuiPanel::Dynamics => self.close_track_dynamics(),
             GuiPanel::Pan => self.close_track_pan(),
+            GuiPanel::DialogueLeveler => self.close_track_leveler(),
             GuiPanel::Meters => {}
         }
     }
@@ -582,6 +590,7 @@ impl Workspace {
             (GuiPanel::Equalizer, self.track_equalizer_open()),
             (GuiPanel::Dynamics, self.track_dynamics_open()),
             (GuiPanel::Pan, self.track_pan_open()),
+            (GuiPanel::DialogueLeveler, self.track_leveler_open()),
             (GuiPanel::Meters, audio.is_some_and(|a| a.meters)),
         ];
         let (edit, edits) = self.selected_edit_points();
@@ -2428,6 +2437,7 @@ impl Workspace {
         self.track_dynamics_window(&ctx);
         self.track_equalizer_window(&ctx);
         self.track_pan_window(&ctx);
+        self.track_leveler_window(&ctx);
         self.transcription_window(&ctx);
         self.clip_info_window(&ctx);
         self.cache_manager_window(&ctx);

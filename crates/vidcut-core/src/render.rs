@@ -94,8 +94,8 @@ fn colors_in(p: &Project, plan: &RenderPlan) -> Option<Hdr> {
 }
 
 /// The mix of a track: its own lanes and the buses of the tracks inside its
-/// compound clips. The mix goes through the track's Dynamics, its
-/// equalizer, its pan and its fader, in that order.
+/// compound clips. The mix goes through the track's Dialogue Leveler, its
+/// Dynamics, its equalizer, its pan and its fader, in that order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Bus {
     /// The lanes of the plan's `audio` that it mixes: its track's own.
@@ -105,6 +105,11 @@ pub struct Bus {
     /// goes to the plan's mix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub into: Option<usize>,
+    /// The Dialogue Leveler of its track. It runs on the whole mix, across
+    /// the edges and gaps of the clips. Left out when it is not heard, and
+    /// on a project of more than two channels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leveler: Option<crate::model::DialogueLeveler>,
     /// The Dynamics of its track. Left out when they are not heard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dynamics: Option<crate::model::TrackDynamics>,
@@ -4169,6 +4174,10 @@ fn bus_for(
     buses.push(Bus {
         lanes: Vec::new(),
         into,
+        leveler: t
+            .dialogue_leveler
+            .filter(crate::model::DialogueLeveler::heard)
+            .filter(|_| p.settings.channels <= crate::leveler::TRACK_CHANNELS),
         dynamics: t.dynamics.filter(crate::model::TrackDynamics::heard),
         equalizer: t.equalizer.clone().filter(|e| e.heard()),
         pan: t.heard_pan(),
@@ -4496,6 +4505,7 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
         t.solo_safe = false;
         t.volume_db = 0.0;
         t.voice_isolation = None;
+        t.dialogue_leveler = None;
         t.duck = None;
         t.dynamics = None;
         t.equalizer = None;
