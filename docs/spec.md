@@ -2435,24 +2435,24 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - On an effect that is on, Reset puts back the usual values and leaves it on.
   - On an effect that is off, Reset does nothing.
   - The effects of a clip work in their order, from the top.
-- **Onscreen controls** (pp. 622, 766, 771, 815, 3492):
+- **Onscreen controls** (pp. 622, 766, 771, 815, 1212, 3074–3075, 3492):
   - Some effects have controls in the viewer. The Effects Overlay mode of the viewer shows them.
   - The Tools row of the Cut page has Effects Overlay, with Open FX Overlay and Fusion Overlay (pp. 766, 771).
   - The Transform Mode menu of the Edit page has OpenFX Overlay and Fusion Overlay (p. 815).
-  - A pick of an effect with controls in the Inspector puts the viewer in Open FX Overlay (p. 3492).
+  - On the Edit and Color pages, a pick of an effect with controls in the Inspector puts the viewer in Open FX Overlay (p. 3492).
   - Usually an effect sets this mode when it opens (p. 622).
-  - Shift+` turns the current viewer overlay off and on (pp. 622, 1212, 3074).
+  - Shift+` turns the current viewer overlay off and on (pp. 622, 1212, 3074–3075).
   - vidcut: the Tools row has Effects Overlay. It is lit while the handles show. `gui.show` with `effects_overlay` shows them too.
-  - vidcut: the handles are on the selected clip at the playhead, as for Transform.
+  - vidcut: the handles are on the selected clip at the playhead, as for Transform (not measured).
   - vidcut: an effect that is on and has a point has a handle on it: a cross in a circle (not measured).
     - Mosaic Blur has one on Position. Vignette has one on Center in Advanced mode.
     - The other effects have no point, and no handle (not measured).
     - An effect that is off has no handle (not measured).
   - vidcut: a drag on a handle moves the point with the pointer. Shift, Alt and Ctrl do not change it (not measured).
     - On release, the drag sends one `effects.set`, as the Inspector does. Thus one undo undoes it.
-    - On an effect with keyframes, the drag puts a keyframe at the playhead, as the Inspector does.
-    - The point stops at the end of its range.
-  - vidcut: a pick of an effect with a handle in the Inspector shows the handles. A new effect with a handle shows them too.
+    - On an effect with keyframes, the drag puts a keyframe at the playhead, as the Inspector does (not measured).
+    - The point stops at the end of its range (not measured).
+  - vidcut: a pick of an effect with a handle in the Inspector shows the handles. A new effect with a handle shows them too (not measured on the Cut page).
   - vidcut: Shift+` hides the handles of the current tool of the viewer, and shows them again.
   - vidcut has no Fusion Overlay. The handles of a title show without it ([§8.14](#814-titles-pp-762764-11761178)).
 - **Blend** (p. 3526):
