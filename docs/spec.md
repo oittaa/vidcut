@@ -5685,7 +5685,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Collapse Group Grades, Add into Current Group, Add into a New Group, Remove from Group and Groups.
   - It has no Apply Grade. The menu of another thumbnail has Apply Grade and no group items.
   - Groups has a row for each group, with Assign to Group, Load, Rename, Delete and Versions. The row of the current group has a tick.
-  - Collapse Group Grades is grey on a clip in no group.
+  - Collapse Group Grades is grey on a clip in no group. Remove from Group is active there.
   - Group members show a link icon under the thumbnail.
   - With one layer, the modes are Group Pre Clip, Clip, Group Post Clip and Timeline. With two, Clip is Clip - L1 and Clip - L2.
   - The Group Name dialog proposes the name of the newest group, with its last number one higher: H3 after H2.
@@ -5728,8 +5728,9 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Add into Current Group does the same with the current group. It is grey when there is no current group.
   - The current group is the group of the last clip at the playhead that had one. Load makes a group current.
   - `gui.page` with `group` makes a group current. `gui.state` gives the current group as `color_group`.
-  - `color_group.unassign` takes clips out of their group. It is grey on a clip in no group.
+  - `color_group.unassign` takes clips out of their group.
     - Remove from Group sends it for the selected clips and the clip at the playhead that are in a group.
+    - Remove from Group is active on a clip in no group, as measured. With no target clip in a group, it sends nothing (not measured).
   - `color_group.rename` renames a group. `color_group.remove` deletes a group after the "Delete Clip Group?" prompt. The clips keep their clip grades.
   - `color_group.collapse` makes layer 1 of each clip: the Pre-Clip nodes, the nodes of layer 1, then the Post-Clip nodes. Each clip leaves its group.
     - Collapse Group Grades sends it for the selected clips and the clip at the playhead that are in a group.

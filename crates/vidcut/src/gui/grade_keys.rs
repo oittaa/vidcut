@@ -362,6 +362,9 @@ impl Workspace {
     }
 
     pub(super) fn add_grade_key(&mut self, kind: GradeKeyKind) {
+        if self.grade_key_cmd_why(KeyCmd::Add).is_some() {
+            return;
+        }
         let Some((of, _, g)) = self.grade_shown() else {
             return;
         };

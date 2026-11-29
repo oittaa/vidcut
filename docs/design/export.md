@@ -1323,7 +1323,8 @@ Clips that share a Pre-Clip and a Post-Clip grade ([spec §8.33](../spec.md#833-
   - `proposed_name` gives the name of a new group: the name of the last group made, with its number one higher. A name with no number gets " 1".
   - `remove` takes the group out of each clip, also in the other timelines and in the compound clips.
   - `collapse` joins the Pre-Clip grade, layer 1 of the clip and the Post-Clip grade with `ops::grade::appended`. The other layers stay.
-- `GradeOf::Group` names a group grade by a clip of the group and a `GroupGrade`. Each grade request takes `group` for it.
+- `GradeOf::Group` names a group grade by a clip of the group and a `GroupGrade`. The grade requests take `group` for it.
+  - `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.remove` take no `group`, because a group grade has no keyframes.
   - Thus `ops::grade::stored` and `store` give and take a group grade as they do a clip grade.
   - `ops::grade::key_frame` gives no frame for a group grade. Thus an edit there adds no keyframe, also with Auto-Keyframe.
   - `grades_of` gives each group once, also when the request names several clips of it.
