@@ -1627,8 +1627,84 @@ fn add_peaked(from: &[f32], into: &mut [f32], peaks: &mut [f32]) {
 
 #[cfg(test)]
 mod tests {
-    use super::sample_format;
+    use std::path::Path;
+
+    use vidcut_core::model::{Compressor, TrackDynamics};
+    use vidcut_core::render::{AudioPiece, Bus, PanLaw, SidechainMix};
+
+    use super::{AudioMix, sample_format};
     use crate::ffmpeg::ffi;
+
+    const RATE: u32 = 48_000;
+
+    fn wav(path: &Path, channels: u16, value: f32) {
+        let data = RATE * u32::from(channels) * 2;
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&channels.to_le_bytes());
+        b.extend_from_slice(&RATE.to_le_bytes());
+        b.extend_from_slice(&(RATE * u32::from(channels) * 2).to_le_bytes());
+        b.extend_from_slice(&(channels * 2).to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&data.to_le_bytes());
+        let sample = ((value * 32768.0) as i16).to_le_bytes();
+        for _ in 0..RATE * u32::from(channels) {
+            b.extend_from_slice(&sample);
+        }
+        std::fs::write(path, b).unwrap();
+    }
+
+    fn piece(path: &Path) -> AudioPiece {
+        serde_json::from_value(serde_json::json!({
+            "kind": "source",
+            "media": "m",
+            "path": path,
+            "stream": 0,
+            "origin": 0.0,
+            "source_sample": 0,
+            "samples": RATE,
+            "gain_db": 0.0,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_mono_sidechain_source_keys_the_compressor_at_its_own_level() {
+        let dir = tempfile::tempdir().unwrap();
+        let (target, key) = (dir.path().join("target.wav"), dir.path().join("key.wav"));
+        wav(&target, 2, 0.25);
+        wav(&key, 1, 0.5);
+        let base = vidcut_core::dynamics::first();
+        let dynamics = TrackDynamics {
+            compressor: Compressor {
+                on: true,
+                threshold_db: -30.0,
+                ratio: 4.0,
+                ..base.compressor
+            },
+            ..base
+        };
+        let bus = Bus {
+            lanes: vec![0],
+            into: None,
+            leveler: None,
+            dynamics: Some(dynamics),
+            key: Some(SidechainMix::of_lanes(vec![vec![piece(&key)]])),
+            equalizer: None,
+            pan: 0.0,
+            law: PanLaw::Stereo,
+            gain_db: 0.0,
+        };
+        let mut mix = AudioMix::new(&[vec![piece(&target)]], RATE, 2, 0).bused(&[bus]);
+        let out = mix.read(RATE as usize).unwrap();
+        let gain = 20.0 * f64::from(out[out.len() - 1] / 0.25).log10();
+        assert_eq!((gain * 1000.0).round() / 1000.0, -17.985);
+    }
 
     #[test]
     fn a_sample_format_past_the_list_is_refused() {

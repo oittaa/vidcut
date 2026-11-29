@@ -541,6 +541,7 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - A bus whose Compressor has a `Sidechain` gets a `SidechainMix` as its `key` (`render::sidechain_of`).
   - The `SidechainMix` holds the lanes and buses of the source track and of the tracks of its compound clips.
   - Its first bus is that of the source track, with no mute, solo, fader, pan, ducking or effects. The other buses keep theirs.
+  - That first bus has the stereo law at the center (`SidechainMix::of_lanes`). Thus each channel of a mono source passes at 0 dB.
   - `Mixed::process` reads the `SidechainMix` through an `AudioMix` of its own. `Dynamics::run_keyed` gives that mix only to the detector of the Compressor.
   - The `SidechainMix` seeks with its bus (`Mixed::seek_key`).
   - A track inside a compound clip has its `Sidechain` off in the plan, as its ducking is.

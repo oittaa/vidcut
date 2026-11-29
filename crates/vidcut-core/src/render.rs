@@ -139,9 +139,30 @@ pub struct SidechainMix {
     /// clips, after the volume of their clips.
     pub audio: Vec<Vec<AudioPiece>>,
     /// The buses of those lanes. The first is that of the source track, with
-    /// none of its mute, fader, pan or effects. The others are those of the
-    /// tracks of its compound clips, as in the plan.
+    /// none of its mute, fader, pan, pan law or effects: each channel passes
+    /// at 0 dB. The others are those of the tracks of its compound clips, as
+    /// in the plan.
     pub buses: Vec<Bus>,
+}
+
+impl SidechainMix {
+    pub fn of_lanes(audio: Vec<Vec<AudioPiece>>) -> Self {
+        let lanes = (0..audio.len()).collect();
+        Self {
+            audio,
+            buses: vec![Bus {
+                lanes,
+                into: None,
+                leveler: None,
+                dynamics: None,
+                key: None,
+                equalizer: None,
+                pan: 0.0,
+                law: PanLaw::Stereo,
+                gain_db: 0.0,
+            }],
+        }
+    }
 }
 
 /// A ducked track's lanes, and the sounds that dip them.
@@ -4393,24 +4414,10 @@ fn sidechain_of(
     source: &str,
     span: (i64, i64),
 ) -> Result<SidechainMix> {
-    let mut key = SidechainMix {
-        audio: Vec::new(),
-        buses: Vec::new(),
-    };
+    let mut key = SidechainMix::of_lanes(Vec::new());
     let Some(si) = p.track_index(source) else {
         return Ok(key);
     };
-    key.buses.push(Bus {
-        lanes: Vec::new(),
-        into: None,
-        leveler: None,
-        dynamics: None,
-        key: None,
-        equalizer: None,
-        pan: 0.0,
-        law: PanLaw::of(p.tracks[si].format),
-        gain_db: 0.0,
-    });
     let mut bus_of = vec![None; p.tracks.len()];
     bus_of[si] = Some(0);
     let quiet = |i: usize| within.and_then(|w| w.get(i)).is_some_and(|n| n.quiet);
