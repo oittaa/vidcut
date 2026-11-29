@@ -53,7 +53,7 @@ pub fn coding_name(coding: Option<Hdr>) -> &'static str {
 
 fn upscale_depth(u: Upscaler) -> crate::screen::held::Depth {
     match u {
-        Upscaler::AiFast => crate::screen::held::Depth::Float,
+        Upscaler::AiFast | Upscaler::AiSlow => crate::screen::held::Depth::Float,
         _ => crate::screen::held::Depth::Sixteen,
     }
 }
@@ -79,7 +79,7 @@ pub fn run(
             true => Vec::new(),
             false => draw_all(&mut drawn, &source, &clip.path, SMALL, (0, form))?,
         };
-        let small_float = match upscalers.contains(&Upscaler::AiFast) {
+        let small_float = match upscalers.iter().any(|&u| upscale_depth(u) == Depth::Float) {
             true => draw_all(
                 &mut drawn,
                 &source,
@@ -104,8 +104,10 @@ pub fn run(
             crate::upscale::get_ready(dir, u, false)?;
             let made = match u {
                 Upscaler::Macos => by_macos(&mut drawn, &source, &clip.path, form)?,
-                Upscaler::AiFast => upscaled(u, &small_float, Depth::Float)?,
-                _ => upscaled(u, &small, Depth::Sixteen)?,
+                _ => match upscale_depth(u) {
+                    Depth::Float => upscaled(u, &small_float, Depth::Float)?,
+                    d => upscaled(u, &small, d)?,
+                },
             };
             rows.push(Row {
                 clip: clip.name.clone(),
@@ -200,7 +202,10 @@ pub fn pictures(
         .iter()
         .map(|f| rgb_picture(&mut drawn, f, path, SMALL, (0, form)))
         .collect::<Result<Vec<_>>>()?;
-    let small_float = match upscalers.contains(&Upscaler::AiFast) {
+    let small_float = match upscalers
+        .iter()
+        .any(|&u| upscale_depth(u) == crate::screen::held::Depth::Float)
+    {
         true => source
             .iter()
             .map(|f| {
@@ -228,8 +233,12 @@ pub fn pictures(
         crate::upscale::get_ready(dir, u, false)?;
         let mut made = match u {
             Upscaler::Macos => by_macos(&mut drawn, &source, path, form)?,
-            Upscaler::AiFast => upscaled(u, &small_float, crate::screen::held::Depth::Float)?,
-            _ => upscaled(u, &small, crate::screen::held::Depth::Sixteen)?,
+            _ => match upscale_depth(u) {
+                crate::screen::held::Depth::Float => {
+                    upscaled(u, &small_float, crate::screen::held::Depth::Float)?
+                }
+                d => upscaled(u, &small, d)?,
+            },
         };
         out.push((crate::upscale::name(u).into(), made.swap_remove(k)));
     }
@@ -974,59 +983,69 @@ pub fn check_float(dir: &Path) -> Result<()> {
             "float upscale check expected RGBAF32LE held pictures".into(),
         ));
     }
-    crate::upscale::get_ready(dir, Upscaler::AiFast, false)?;
-    let scale_model = crate::upscale::name(Upscaler::AiFast);
-    let upscaled_out = upscaled_pictures_at(Upscaler::AiFast, small_size, size, &chunk, false)?;
-    let first_held = match &upscaled_out[0] {
-        Picture::Held(h) => h.clone(),
-        Picture::Frame(_) => {
-            return Err(Error::Invalid(
-                "unexpected VideoToolbox frame from AI Fast".into(),
-            ));
+    for (u, short_label, exr_name) in [
+        (Upscaler::AiFast, "AI Fast (NanoVSR)", "float-nanovsr-check"),
+        (
+            Upscaler::AiSlow,
+            "AI Slow (FlashVSR+)",
+            "float-flashvsr-check",
+        ),
+    ] {
+        crate::upscale::get_ready(dir, u, false)?;
+        let scale_model = crate::upscale::name(u);
+        let upscaled_out = upscaled_pictures_at(u, small_size, size, &chunk, false)?;
+        let first_held = match &upscaled_out[0] {
+            Picture::Held(h) => h.clone(),
+            Picture::Frame(_) => {
+                return Err(Error::Invalid(format!(
+                    "unexpected VideoToolbox frame from {scale_model}"
+                )));
+            }
+        };
+        let mut first_px = None;
+        for (idx, pic) in upscaled_out.into_iter().enumerate() {
+            let px = read_floats(pic, size)?;
+            check_finite(&px, &format!("{scale_model} frame {idx}"))?;
+            if idx == 0 {
+                first_px = Some(px);
+            }
         }
-    };
-    let mut first_px = None;
-    for (idx, pic) in upscaled_out.into_iter().enumerate() {
-        let px = read_floats(pic, size)?;
-        check_finite(&px, &format!("{scale_model} frame {idx}"))?;
-        if idx == 0 {
-            first_px = Some(px);
+        let scale_px =
+            first_px.ok_or_else(|| Error::Invalid(format!("missing {scale_model} frame 0")))?;
+        let (u_min, u_max) = check_finite(&scale_px, scale_model)?;
+        let mut scale_bands = [0.0_f32; 4];
+        for b in 0..4 {
+            scale_bands[b] = region_stats(
+                &scale_px,
+                size,
+                16..240,
+                (b as u32 * 64 + 16)..(b as u32 * 64 + 48),
+            )
+            .1;
+            if (scale_bands[b] - LEVELS[b]).abs() > 1e-2 {
+                return Err(Error::Invalid(format!(
+                    "{scale_model} static band {} mean {:.4} drifted from {:.4}",
+                    LEVELS[b], scale_bands[b], LEVELS[b]
+                )));
+            }
         }
+        println!(
+            "  {:<19} static 64->256 min={:.4} max={:.4} bands=[{:.4}, {:.4}, {:.4}, {:.4}]",
+            short_label,
+            u_min,
+            u_max,
+            scale_bands[0],
+            scale_bands[1],
+            scale_bands[2],
+            scale_bands[3]
+        );
+        let exr_scale_f = picture(first_held, size, None, (Depth::Float, None))?;
+        let exr_scale_bands = round_trip_exr(&exr_scale_f, size, &LEVELS, exr_name)?;
+        println!(
+            "  OpenEXR round-trip ({short_label}) bands=[{:.4}, {:.4}, {:.4}, {:.4}]",
+            exr_scale_bands[0], exr_scale_bands[1], exr_scale_bands[2], exr_scale_bands[3]
+        );
     }
-    let scale_px = first_px.ok_or_else(|| Error::Invalid("missing AI Fast frame 0".into()))?;
-    let (u_min, u_max) = check_finite(&scale_px, scale_model)?;
-    let mut scale_bands = [0.0_f32; 4];
-    for b in 0..4 {
-        scale_bands[b] = region_stats(
-            &scale_px,
-            size,
-            16..240,
-            (b as u32 * 64 + 16)..(b as u32 * 64 + 48),
-        )
-        .1;
-        if (scale_bands[b] - LEVELS[b]).abs() > 1e-2 {
-            return Err(Error::Invalid(format!(
-                "{scale_model} static band {} mean {:.4} drifted from {:.4}",
-                LEVELS[b], scale_bands[b], LEVELS[b]
-            )));
-        }
-    }
-    println!(
-        "  {:<18} static 64->256 min={:.4} max={:.4} bands=[{:.4}, {:.4}, {:.4}, {:.4}]",
-        "AI Fast (NanoVSR)",
-        u_min,
-        u_max,
-        scale_bands[0],
-        scale_bands[1],
-        scale_bands[2],
-        scale_bands[3]
-    );
-    let exr_scale_f = picture(first_held, size, None, (Depth::Float, None))?;
-    let exr_scale_bands = round_trip_exr(&exr_scale_f, size, &LEVELS, "float-nanovsr-check")?;
-    println!(
-        "  OpenEXR round-trip (NanoVSR) bands=[{:.4}, {:.4}, {:.4}, {:.4}]",
-        exr_scale_bands[0], exr_scale_bands[1], exr_scale_bands[2], exr_scale_bands[3]
-    );
 
     check_float_clips(dir)
 }
@@ -1217,6 +1236,7 @@ fn check_float_clips(dir: &Path) -> Result<()> {
 
     let mut tested = 0usize;
     crate::upscale::get_ready(dir, Upscaler::AiFast, false)?;
+    crate::upscale::get_ready(dir, Upscaler::AiSlow, false)?;
     for (name, path, start, coding, to_bt709) in specs {
         if !path.exists() {
             println!("  {name:<18} skipped (missing {})", path.display());
@@ -1382,32 +1402,46 @@ fn check_float_clips(dir: &Path) -> Result<()> {
             score_linear_hdr(name, label, size, &scored, to_bt709, gamut_709_to_2020)
         };
         score_upscale("Classic (Upscale)", &classic_px);
-        let run_nanovsr = |label: &str, small: &[frame::Video]| -> Result<LinearEval> {
-            let pics = upscaled_pictures_at(Upscaler::AiFast, small_size, size, small, false)?;
-            let px = pics
-                .into_iter()
-                .enumerate()
-                .map(|(idx, p)| {
-                    let v = read_floats(p, size)?;
-                    check_finite(&v, &format!("{name} {label} frame {idx}"))?;
-                    Ok(v)
-                })
-                .collect::<Result<Vec<_>>>()?;
-            Ok(score_upscale(label, &px))
-        };
-        let scale_full = run_nanovsr("AI Fast (NanoVSR 5.4M)", &small_full)?;
-        let scale_clamp = run_nanovsr("AI Fast (NanoVSR 0..1)", &small_clamp)?;
-        if scale_full.n_hi1 > 0
-            && (scale_full.total_rmse >= scale_clamp.total_rmse
-                || scale_full.hi1_rmse >= scale_clamp.hi1_rmse)
-        {
-            return Err(Error::Invalid(format!(
-                "{name} AI Fast (NanoVSR 5.4M): float rmse/hi>1 ({:.4}/{:.4}) did not beat clamped 0..1 ({:.4}/{:.4})",
-                scale_full.total_rmse,
-                scale_full.hi1_rmse,
-                scale_clamp.total_rmse,
-                scale_clamp.hi1_rmse
-            )));
+        let run_upscaler =
+            |u: Upscaler, label: &str, small: &[frame::Video]| -> Result<LinearEval> {
+                let pics = upscaled_pictures_at(u, small_size, size, small, false)?;
+                let px = pics
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, p)| {
+                        let v = read_floats(p, size)?;
+                        check_finite(&v, &format!("{name} {label} frame {idx}"))?;
+                        Ok(v)
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(score_upscale(label, &px))
+            };
+        for (u, full_label, clamp_label) in [
+            (
+                Upscaler::AiFast,
+                "AI Fast (NanoVSR 5.4M)",
+                "AI Fast (NanoVSR 0..1)",
+            ),
+            (
+                Upscaler::AiSlow,
+                "AI Slow (FlashVSR+)",
+                "AI Slow (FlashVSR 0..1)",
+            ),
+        ] {
+            let scale_full = run_upscaler(u, full_label, &small_full)?;
+            let scale_clamp = run_upscaler(u, clamp_label, &small_clamp)?;
+            if scale_full.n_hi1 > 0
+                && (scale_full.total_rmse >= scale_clamp.total_rmse
+                    || scale_full.hi1_rmse >= scale_clamp.hi1_rmse)
+            {
+                return Err(Error::Invalid(format!(
+                    "{name} {full_label}: float rmse/hi>1 ({:.4}/{:.4}) did not beat clamped 0..1 ({:.4}/{:.4})",
+                    scale_full.total_rmse,
+                    scale_full.hi1_rmse,
+                    scale_clamp.total_rmse,
+                    scale_clamp.hi1_rmse
+                )));
+            }
         }
     }
     if tested == 0 {

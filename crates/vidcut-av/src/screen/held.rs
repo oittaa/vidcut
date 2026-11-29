@@ -148,14 +148,6 @@ pub(crate) fn rgb_pixel(depth: Depth) -> (ffmpeg::format::Pixel, usize) {
     }
 }
 
-pub(crate) fn eight(rgb: &[u8]) -> Vec<u8> {
-    rgb.as_chunks::<2>()
-        .0
-        .iter()
-        .map(|c| ((u32::from(u16::from_le_bytes(*c)) + 128) / 257) as u8)
-        .collect()
-}
-
 pub(crate) fn eight_floats(rgba: &[u8]) -> Vec<u8> {
     rgba.as_chunks::<4>()
         .0
@@ -182,10 +174,6 @@ pub(crate) fn tag(f: &mut frame::Video, hdr: Option<Hdr>) {
     f.set_color_space(Space::RGB);
     f.set_color_primaries(primaries);
     f.set_color_transfer_characteristic(transfer);
-}
-
-pub(crate) fn deep(f: &frame::Video) -> bool {
-    Depth::of(f) == Depth::Sixteen
 }
 
 pub(crate) fn is_float(f: &frame::Video) -> bool {
@@ -567,7 +555,7 @@ impl Pipes {
 mod tests {
     use vidcut_core::model::Hdr;
 
-    use super::{Depth, eight, rgb_pixel, tag};
+    use super::{Depth, rgb_pixel, tag};
     use crate::ffmpeg::format::Pixel;
     use crate::ffmpeg::frame;
     use crate::ffmpeg::util::color::{Primaries, TransferCharacteristic};
@@ -590,11 +578,6 @@ mod tests {
             f.color_transfer_characteristic(),
             TransferCharacteristic::ARIB_STD_B67
         );
-    }
-
-    #[test]
-    fn sixteen_bit_white_middle_and_black_become_255_128_and_0() {
-        assert_eq!(eight(&[0xFF, 0xFF, 0x80, 0x80, 0x00, 0x00]), [255, 128, 0]);
     }
 
     #[test]

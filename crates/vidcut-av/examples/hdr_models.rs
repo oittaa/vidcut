@@ -189,7 +189,7 @@ fn main() {
     };
     let dir = vidcut_core::dirs::models();
     println!(
-        "pipes: PQ or HLG and SDR (32-bit float for AI Fast and Retime, 16-bit for AI Slow and macOS); references drawn at 1920x1080"
+        "pipes: PQ or HLG and SDR (32-bit float for AI Fast, AI Slow and Retime, 16-bit for macOS); references drawn at 1920x1080"
     );
     println!(
         "dE: mean dE ITP (BT.2124), lower is better; PSNR in dB on code values, higher is better"
