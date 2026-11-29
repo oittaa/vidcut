@@ -235,6 +235,8 @@ flowchart TD
 - `motion.track` tracks a pattern of a Tracker node ([spec](../spec.md#the-tracker)).
 - `ops::motion::start` gives the box to follow: the box of the pattern on the first frame of the track (`Pattern::area_at`).
   - Without a box of its path there, it is the own box of the pattern (`Pattern::own`).
+  - A pattern that `Pattern::leads` gives its own box, and the frame of its Select Time (`Start::select`).
+  - Then `Follow::from` is that frame of the file, unless the track starts there.
   - The frames of a track are frames of the file (`Frames::file`), from the In to the Out of the clip.
   - A `length` keeps the track within that many frames of the composition on each side (`Start::reach`).
 - `render::node_input` gives the picture that the track reads: the composition up to the input of the Tracker (`Composition::cut_at`).
@@ -263,10 +265,17 @@ flowchart TD
     - A place where the picture has almost no variance scores 0 (`FLAT`). Why: the correlation divides by that variance, and rounding then gives false high scores.
     - When no place scores above 0, the pattern keeps its last place.
   - `Point::adapt` takes the pattern again for `every_frame`, and for `best_match` when it differs from the first pattern by at most the Match Tolerance (`Patch::like`).
+  - With `Follow::from`, `walked` first cuts the pattern from that frame. One `Point::step` on the first frame of the track gives the start.
+    - Why: the search area of that step is the area around the dragged box where the spec looks ([spec](../spec.md#the-tracker)).
   - The box keeps its size. The cache key has `point::NAME` and the values of the `Pointed`.
 - The result is a `Tracked`: its first frame and one box for each frame.
+  - `ops::motion::tracked` writes it into the path, and turns off `Pattern.placed`.
+  - With `PathCenter::TrackCenter`, it first moves each box (`appended`). The move is the old path on Select Time, minus the own box.
+    - Without `Start::select`, the move is the old path on the first frame, minus the first box.
+    - Thus the new part continues the old path. With no old path, nothing moves.
   - A cancelled track gives the boxes that it found, with `whole` off.
   - `AvEnv::track` keeps a whole track in the disk cache. The key has `tracking::name`, the digest of the plan and the `Follow`.
+    - The key has the first frame, the frames, the box, the ways and `Follow::from`. Thus two Select Times give two tracks.
   - A cancelled track goes to no store. Its job hands it to the edit after the job (`Msg::Measured`, `AvEnv::with_tracks`). Thus a new track of the same frames runs again.
 - `motion::followed` makes the samples: the box of the pattern, moved and scaled with the box of the track.
 - `ops::motion::tracked` stores the samples, and the pattern gets the path (`Pattern.path`).

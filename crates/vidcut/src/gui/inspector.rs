@@ -20,7 +20,7 @@ use vidcut_core::model::{
     FastNoise, FillMethod, FilmGrain, FindModel, FindValues, GaussianBlur, Generator, Glow,
     GlowAlpha, GlowFraming, GlowOutput, Gradient, GradientRepeat, GradientStop, GradientType,
     GrainComposite, GrainPreset, JoinStyle, Keyframe, Mask, MaskChannel, Merge, MergeEdges,
-    MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, Pattern, PatternChannel,
+    MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel,
     PatternKind, Picture, PictureTool, PivotType, Project, ReferenceTime, Retime, ShadingElement,
     Sharpen, Speed, SubPixel, Subject, TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge,
     TrackerOperation, Upscaler, Vignette, VignetteMode, VignetteShape, ZoomBox,
@@ -2899,6 +2899,18 @@ impl Workspace {
                 }
             });
             ui.end_row();
+            let centers = (
+                &PathCenter::ALL[..],
+                PathCenter::label as fn(PathCenter) -> &'static str,
+            );
+            let center = (t.path_center(), PathCenter::default());
+            choice_row(
+                ui,
+                (slot, "Path Center", "path_center"),
+                center,
+                centers,
+                acts,
+            );
             for (k, pattern) in t.patterns.iter().enumerate() {
                 label(ui, if k == 0 { "Patterns" } else { "" }, false);
                 ui.horizontal(|ui| {

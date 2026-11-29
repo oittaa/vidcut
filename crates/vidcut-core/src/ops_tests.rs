@@ -781,3 +781,28 @@ fn resetting_the_transform_puts_the_anchor_back_in_the_middle() {
     let got = f.ok(req("picture.get", json!({"clip": "c1"})));
     assert_eq!(got.result["anchor"], json!([0.5, 0.5]));
 }
+
+#[test]
+fn a_delete_of_a_path_keeps_the_value_of_its_frame() {
+    let mut f = fixture();
+    let clip = f.append("m1", 0, 100);
+    f.ok(req("comp.add", json!({"clip": clip, "tool": "tracker"})));
+    let add = json!({"clip": clip, "node": "Tracker1", "frame": 20, "add_point": true});
+    f.ok(req("comp.set", add));
+    let samples = json!([
+        {"frame": 50, "center": [0.450465, 0.549863], "size": [0.08, 0.1]},
+        {"frame": 60, "center": [0.500465, 0.599863], "size": [0.08, 0.1]},
+        {"frame": 70, "center": [0.550465, 0.649863], "size": [0.08, 0.1]},
+    ]);
+    let path = json!({"clip": clip, "node": "Tracker1", "pattern": 2, "samples": samples});
+    f.ok(req("motion.set", path));
+    let delete =
+        json!({"clip": clip, "node": "Tracker1", "frame": 60, "pattern": 2, "pattern_trim": "all"});
+    f.ok(req("comp.set", delete));
+    let c = f.editor.project().clip(&clip).unwrap();
+    let comp = c.picture.as_ref().and_then(|x| x.composition.as_ref());
+    let node = comp.unwrap().node("Tracker1").unwrap();
+    let p = &node.tool.tracker().unwrap().patterns[1];
+    let middle = p.middle().map(|v| (v * 1e6).round() / 1e6);
+    assert_eq!((middle, p.path.is_none()), ([0.500465, 0.400137], true));
+}

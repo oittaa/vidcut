@@ -6533,6 +6533,9 @@ pub struct Tracker {
     /// change, and at 1 it takes each. Usual: 0.1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub match_tolerance: Option<f64>,
+    /// Where a track puts the new part of a path. Usual: `pattern_center`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_center: Option<PathCenter>,
     /// The values of Find of the tracker. `motion.find` takes each value
     /// that its request leaves out from them. Usual: none, which gives the
     /// usual values.
@@ -6561,6 +6564,21 @@ pub enum AdaptiveMode {
     /// As `every_frame`, but it keeps the last picture when the new one
     /// differs from the first by more than `match_tolerance`.
     BestMatch,
+}
+
+/// Where a track of a tracker puts the new part of a path.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PathCenter {
+    /// Where the track finds the pattern.
+    #[default]
+    PatternCenter,
+    /// The new part continues the old path, and it moves as the found
+    /// pattern moves. It starts from the old path on `select_time` of a
+    /// `placed` pattern, else on the first frame of the track. The jump of
+    /// a start on another frame than `select_time` is added. With no old
+    /// path, as `pattern_center`.
+    TrackCenter,
 }
 
 /// The way a track follows a pattern.
@@ -6756,11 +6774,24 @@ pub struct Pattern {
     pub channel: Option<PatternChannel>,
     /// The frame of the composition where its box was set last: the frame
     /// of `add_pattern` or `add_point`, or of the last move of its box with
-    /// `pattern_handle`. A track of a `point` pattern that starts on this
-    /// frame starts from its own box, also where it has a path. From
-    /// -1000000 to 1000000. Usual: 0.
+    /// `pattern_handle`. From -1000000 to 1000000. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub select_time: Option<i64>,
+    /// On, its own box was set after its last track: by `add_pattern`,
+    /// `add_point` or a move with `pattern_handle`. A track turns it off.
+    /// While it is on, a `point` pattern shows its own box on each frame.
+    /// A track of it then starts from its own box on `select_time`. On
+    /// another frame, it starts where the picture of the own box on
+    /// `select_time` matches best, in the search area around the own box.
+    /// Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub placed: bool,
+    /// The Tracked Center of a pattern with no path, `[x, y]` as fractions
+    /// of the picture from its bottom left, each from -10 to 10. A move
+    /// with `pattern_handle` leaves it where it was. A node follows the own
+    /// box, not this point. Left out while it is the middle of the own box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tracked_center: Option<[f64; 2]>,
 }
 
 /// The pattern of a tracker that the center of a node follows.

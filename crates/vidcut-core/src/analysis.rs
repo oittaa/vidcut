@@ -199,6 +199,7 @@ pub struct Follow {
     pub backward: bool,
     pub forward: bool,
     pub point: Option<Pointed>,
+    pub from: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

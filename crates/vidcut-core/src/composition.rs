@@ -6,8 +6,8 @@ use crate::model::{
     BlurFilter, BorderLevel, Clip, Composition, Connect, EffectKind, EffectType, EffectValue,
     FastNoise, GradientRepeat, GradientStop, GradientType, ImageFormat, JoinStyle, Mask,
     MaskChannel, Merge, MergeEdges, MergeOperator, MotionPath, Node, NoiseColoring, PaintMode,
-    Pattern, PatternChannel, PatternKind, PivotType, Project, ReferenceTime, ShadingElement,
-    SubPixel, TextPlus, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation,
+    PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Project, ReferenceTime,
+    ShadingElement, SubPixel, TextPlus, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation,
 };
 use crate::motion::Area;
 use crate::render::FileClock;
@@ -219,6 +219,8 @@ impl Pattern {
             search_height: None,
             channel: None,
             select_time: None,
+            placed: false,
+            tracked_center: None,
         }
     }
 
@@ -254,15 +256,25 @@ impl Pattern {
         self.select_time.unwrap_or(0)
     }
 
-    pub fn from_own(&self, at: i64) -> bool {
-        self.kind() == PatternKind::Point && at == self.selected()
+    pub fn leads(&self) -> bool {
+        self.kind() == PatternKind::Point && self.placed
     }
 
-    pub fn shown_at(&self, at: i64, file: f64) -> Option<Area> {
-        if self.from_own(at) {
+    pub fn shown_at(&self, file: f64) -> Option<Area> {
+        if self.leads() {
             return Some(self.own());
         }
         self.area_at(file)
+    }
+
+    pub fn tracked_at(&self, file: f64) -> Option<Area> {
+        let Some([x, y]) = self.tracked_center.filter(|_| self.path.is_none()) else {
+            return self.area_at(file);
+        };
+        Some(Area {
+            center: [x, 1.0 - y],
+            ..self.own()
+        })
     }
 
     pub fn wide(&self) -> f64 {
@@ -356,6 +368,10 @@ impl Tracker {
         self.match_tolerance.unwrap_or(Self::TOLERANCE)
     }
 
+    pub fn path_center(&self) -> PathCenter {
+        self.path_center.unwrap_or_default()
+    }
+
     pub const PIVOT: [f64; 2] = [0.5, 0.5];
     pub const TIMES: (f64, f64) = (-1e6, 1e6);
     pub const MOST_POINTS: u32 = 1000;
@@ -383,6 +399,7 @@ impl Tracker {
             fade_frames: None,
             adaptive_mode: None,
             match_tolerance: None,
+            path_center: None,
             find: None,
             made: None,
         }
@@ -1337,6 +1354,17 @@ impl TrackerMerge {
 
     pub fn sums(self) -> bool {
         matches!(self, TrackerMerge::FgOverBg | TrackerMerge::BgOverFg)
+    }
+}
+
+impl PathCenter {
+    pub const ALL: [PathCenter; 2] = [PathCenter::PatternCenter, PathCenter::TrackCenter];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PathCenter::PatternCenter => "Pattern Center",
+            PathCenter::TrackCenter => "Track Center (Append)",
+        }
     }
 }
 

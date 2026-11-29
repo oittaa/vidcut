@@ -337,7 +337,7 @@ One render writes all outputs:
 - A piece at another speed steps through its source by `render::Pace`. Each section of the speed is a piece of its own (`Clip::runs`).
   - Over an ease, each frame is a piece of its own (`Pace::steady`).
 
-Retimed frames ([deviation X21](../deviations.md#x21-slow-motion-uses-ai-by-default)):
+Retimed frames ([deviation X20](../deviations.md#x20-slow-motion-uses-ai-by-default)):
 
 - `render::retime_of` gives each source piece its Retime Process (`Retime`): the clip's own, or the project's (`ClipRetime`, `ProjectRetime`).
   - Auto gives an SDR clip slower than 100% the AI of this computer (`Retime::ai_here`), and Nearest to the other clips.
@@ -354,7 +354,7 @@ Retimed frames ([deviation X21](../deviations.md#x21-slow-motion-uses-ai-by-defa
   - Only the small picture comes down. Why: the test does not need the whole frame.
   - A frame in memory gets its small picture from FFmpeg's scaler (`analysis::small_luma`).
 - With an AI upscaler, the upscaler enlarges the two frames of the pair first (`scaled_pair`). The frame is then made from the two enlarged pictures.
-  - Why: Upscale works on the source, before the retime ([deviation X21](../deviations.md#x21-slow-motion-uses-ai-by-default)).
+  - Why: Upscale works on the source, before the retime ([deviation X20](../deviations.md#x20-slow-motion-uses-ai-by-default)).
   - The `Source` keeps the last two enlarged pictures (`Source::ai_picture`). Thus the later picture of one pair is the earlier picture of the next.
 - An AI upscaler takes the colors of a picture with no alpha in them. Why: its model has three channels.
   - The draw enlarges the alpha of the source frame to the size of the enlarged picture (`Matte`). This occurs at each speed (`VideoFrames::shown`).

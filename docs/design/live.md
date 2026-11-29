@@ -393,13 +393,17 @@ The bar and the Jobs button:
   - A drag of the cross in the middle moves the box of the path on that frame. A drag of an edge resizes the box from its middle (`Boxed`, `Edge`).
   - A `point` pattern has a handle at the top left of its box (`handle_of`). A drag of it moves the box, as the cross does.
   - The release sends one `comp.set` with the box and the `frame` of the playhead. The release of the handle also sends `pattern_handle`.
-  - Each box is where `Pattern::shown_at` puts it on the frame. The cross is at the box of the path (`Marked`).
-    - On the Select Time of a `point` pattern, the cross and the box can be at two places. The drag of the cross changes the path.
-    - Where the path has no box on the frame, the pattern has one place. There, the box follows a drag of the cross.
-    - There, the release of an edge also sends `pattern_handle`. Thus the box, and the start of a track from Select Time, show the drag.
-    - The dashed line to the offset point starts at the cross, because nodes follow Tracked Center plus the offsets.
+  - Each box is where `Pattern::shown_at` puts it on the frame. The cross is at Tracked Center (`Pattern::tracked_at`, `Marked`).
+    - While `Pattern::leads`, the cross and the box can be at two places on each frame of the path. The drag of the cross changes the path.
+    - Where the path has no box on the frame, the box follows a drag of the cross.
+    - While `Pattern::leads`, the release of an edge also sends `pattern_handle`. Thus the box and the start of a track show the drag.
+    - The dashed line to the offset point starts at the cross. On a pattern with no path, it starts at the own box.
+    - Why: nodes follow the box of the path, or the own box, plus the offsets. A drag of the point moves the offsets from there.
   - A press on a box picks its pattern in the Inspector (`pattern_picked`).
   - A pattern with an offset has a dashed line to the point that masks follow.
+  - Move Offsets in the transport row shows when a Tracker is selected (`EffectsPage::move_offsets`).
+    - While it is on, each pattern shows its offset point, also with no offset. A press near the point takes it before the boxes.
+    - The release sends one `comp.set` with `pattern_offset`.
 
 **View state.**
 
@@ -419,7 +423,7 @@ The bar and the Jobs button:
 - `Plan::shared` is for a drag (`Gesture::Edits`). The ripple trims on one track share the amount, and the other trims get all of it.
 - Several trims go as one `apply`. Thus one undo step takes them back.
 
-**Track rows** ([deviation X13](../deviations.md#x13-the-lower-timeline-keeps-its-height-and-its-tracks-scroll)).
+**Track rows** ([deviation X12](../deviations.md#x12-the-lower-timeline-keeps-its-height-and-its-tracks-scroll)).
 
 - `Rows::layout` lays out the rows of the lower timeline from the bottom, and shrinks them to fit, down to a minimum.
 - When they still overflow, the wheel (`scroll_rows`) and the scrollbar (`row_scrollbar`) lift them (`TimelineView::rows_lift`, `Rows::overflow`).
@@ -912,7 +916,7 @@ The bar and the Jobs button:
 - Another `Lru` keeps the tiles that did not decode (`FAILED_KEPT`). A tile that leaves it is tried once more when it shows again.
 - All workers share one `Lru` of the blocks that they read from disk (`Blocks`, `BLOCKS_KEPT`). A worker that writes a block removes it from this `Lru`.
 
-**Imports** ([deviation X15](../deviations.md#x15-files-and-folders-dropped-on-the-window-go-into-the-open-bin)).
+**Imports** ([deviation X14](../deviations.md#x14-files-and-folders-dropped-on-the-window-go-into-the-open-bin)).
 
 - Import Media, Import Media Folder and dropped files each queue a `Pick`. `Workspace::import_window` takes the picks in order.
 - The paths of a drop gather until a frame brings no more. Why: winit sends each file as its own event, and a split run of numbered images would ask twice.

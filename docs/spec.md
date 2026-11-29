@@ -78,7 +78,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - A Titles tab shows the title kinds in the place of the Media Pool (p. 762).
   - An Effects tab shows the video effects in the place of the Media Pool (p. 765, §8.16).
   - The Effects tab also has a Generators page (p. 766, §8.17).
-  - The Inspector button is at the top right of the UI toolbar (§8.15). vidcut has an Inspector tab beside the Titles tab instead (deviation X17).
+  - The Inspector button is at the top right of the UI toolbar (§8.15). vidcut has an Inspector tab beside the Titles tab instead (deviation X16).
   - A Keyframes tab sits beside the Inspector.
   - The Timeline menu opens that tab.
   - `gui.show keyframes` opens that tab.
@@ -290,7 +290,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
     - Clips dragged from the file system go into the Media Pool, or into a bin in the Bin list (p. 364).
     - For the Cut page, the manual says macOS only (p. 372).
     - Folders dragged into the Bin list come in as bins (p. 365).
-    - vidcut takes files and folders dropped anywhere on its window into the open bin (deviation X15).
+    - vidcut takes files and folders dropped anywhere on its window into the open bin (deviation X14).
     - It brings in the files as Import Media does, and each folder as Import Media Folder does.
   - In a project made without a format, the first video sets the format without a question (D37).
 - **Stills and image sequences** (pp. 114, 366, 1194):
@@ -502,7 +502,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
     - Invert: b + (c − b) × (1 − α).
   - A ProRes 4444 with alpha and no tags is Straight.
   - vidcut reads the alpha channel of each file as Straight until `media.set` changes it.
-- **Upscale** (pp. 288, 432–433; deviation [X19](deviations.md#x19-upscale-is-on-or-off-with-ai-by-default)):
+- **Upscale** (pp. 288, 432–433; deviation [X18](deviations.md#x18-upscale-is-on-or-off-with-ai-by-default)):
   - Upscale enlarges the pictures of a media item with a better upscaler before they are fitted.
   - It is a setting of the media item. Thus it applies to every clip of that item (p. 433).
   - Right-click the media in the pool, or use the Upscale section of the Inspector. That section acts on the media of the selected clips.
@@ -519,7 +519,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
     - Classic has a Sharpness of Low, Medium or High, which selects the upscaler.
   - The first time that a change needs an AI upscaler, vidcut asks to download its weights.
   - AI takes the picture in the timeline color space (§13). In an SDR timeline, HDR media is tone-mapped first.
-  - In an HDR timeline, AI Slow refuses HDR media, and the Inspector shows a warning (X22).
+  - In an HDR timeline, AI Slow refuses HDR media, and the Inspector shows a warning (X21).
   - vidcut refuses a picture when the picture needs enlarging and the upscaler cannot take it.
     - The viewer and an export use one rule and one message. The message names the file and the reason.
     - An export refuses before it starts. The viewer shows the same message over its picture.
@@ -1543,7 +1543,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Details: D50.
 - **Cut** (p. 759): the edit nearest the playhead becomes a cut again.
 - **Smooth Cut** (p. 759):
-  - The button puts a 0.2-second Smooth Cut centered on the edit nearest the playhead (deviation X23).
+  - The button puts a 0.2-second Smooth Cut centered on the edit nearest the playhead (deviation X22).
   - Its Mode is Better, its Process is AI and its Ease is None.
   - Where the sounds of the clips meet at that edit, a Cross Fade 0 dB of the same length goes on the sound too.
 - **A selected dissolve** (pp. 759, 761):
@@ -1657,7 +1657,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - It has a card for Edge Wipe under Wipe, and cards for Push and Slide under Motion.
   - The Edge Wipe of the card has the Angle 0. It comes in from the bottom.
   - The Push of the card is Push Left. The Slide of the card is Left-Right, In. The Smooth Cut of the card is the Smooth Cut of the button.
-  - A drag of a card onto an edit of a video track adds that transition there, one second long. A Smooth Cut is 0.2 seconds long (X23).
+  - A drag of a card onto an edit of a video track adds that transition there, one second long. A Smooth Cut is 0.2 seconds long (X22).
     - Left of the edit, it ends on the edit. Right of the edit, it starts on it. On the edit, it is centered.
     - The length is shortened to the media ([gotchas](gotchas.md#resolves-edits)).
   - A drag of a card onto a transition changes its type. The length stays.
@@ -1823,7 +1823,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - the characters per line (42), and one or two lines
     - the frames between subtitles (0)
   - A muted track is not heard.
-  - Details: D62; deviation X12.
+  - Details: D62; deviation X11.
 - **Local speech models** (vidcut):
   - Every build has Create Subtitles from Audio. `subtitles.transcribe` runs transcribe.cpp on this computer.
   - It runs on the GPU, unless GPU acceleration is off.
@@ -1866,7 +1866,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - It hears the tracks ticked in its dialog. By default, these are the tracks that playback hears.
   - It aligns where Silero VAD hears speech with where the cues show.
   - It finds one offset, up to 60 s in either direction. Where a speed change from 0.95 to 1.05 fits better, it also finds that speed.
-  - Also match words reads the words of the speech with Parakeet Ultra, as Create Subtitles from Audio does (X12).
+  - Also match words reads the words of the speech with Parakeet Ultra, as Create Subtitles from Audio does (X11).
   - Find shows a preview: the offset, or one offset for each section, the speed and how many cues move.
   - Under Details, Find shows how clear the peak was. With words, Details also shows which cues matched.
   - For the matched cues, it shows their errors after the offset of the speech and after the correction.
@@ -2020,7 +2020,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - `markers.list` with `media` lists them. `markers.move`, `markers.set` and `markers.remove` take their ids.
   - On the timeline, Delete takes the words out of every unlocked track (`edit.ripple_delete_words`, D63).
     - With Ripple On, the gap closes. With it off, a gap is left (`lift`).
-    - The edges move to the quiet points around the words (`quiet`, X20).
+    - The edges move to the quiet points around the words (`quiet`, X19).
   - On the timeline, Cut takes the selected words out of every unlocked track and leaves a gap (`edit.cut` with `range`).
   - Copy on the timeline also keeps the selected words for Paste (`edit.copy` with `range`).
   - Paste puts them in at the first selected word, else at the playhead (`edit.paste`).
@@ -2049,7 +2049,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - First, Previous, Next and Last go to the differences.
     - The project keeps the words that it took. They stay when their transcript is removed.
   - `analyze.words`, `media.leave_out`, `media.words.set`, `edit.ripple_delete_words`, `edit.cut`, `edit.copy` and `edit.paste` do the same by request.
-  - Details: D63, D73; deviations X14 and X20.
+  - Details: D63, D73; deviations X13 and X19.
 
 ### 8.14 Titles (pp. 762–764, 1176–1178)
 
@@ -2129,7 +2129,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - Markup in the text styles words separately (D65).
     - The B, I, U, Overline, Strike, Super, Sub, Color, Size, Font and Plain buttons of the Title section put this markup around the selected words. Plain takes it off.
     - The X and Y of a title are frame pixels from the bottom left, with Y up.
-    - A scroll has its own motion and line spacing (X11; [gotchas](gotchas.md#resolves-renders)).
+    - A scroll has its own motion and line spacing (X10; [gotchas](gotchas.md#resolves-renders)).
   - Details: D65. In OTIO files: D67.
 - **How they play:** a title shows over the tracks below it, or over black where there are none. Details: D65.
 - **Clip stages** (p. 763):
@@ -2265,7 +2265,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut: the Inspector shows Position X and Y in timeline pixels, Zoom as a factor and Rotation in degrees.
   - vidcut: Anchor X and Y are pixels of the mapped picture from its middle, with Y up.
   - vidcut: the zoom and the rotation work about the anchor point, and a cross marks it in the viewer (D92).
-  - vidcut: Pitch and Yaw are in the Inspector, and the viewer does not set them (D93, X18).
+  - vidcut: Pitch and Yaw are in the Inspector, and the viewer does not set them (D93, X17).
   - Details: D75.
 - **Crop** (p. 768):
   - A handle on each side crops that side.
@@ -2332,7 +2332,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Cropping has Left, Right, Top and Bottom in pixels, Softness, and Retain Image Position.
   - Dynamic Zoom has Ease and Swap.
   - Retime and Scaling has Retime Process, Motion Estimation, Scaling and Resize Filter (pp. 739–740).
-  - vidcut: Retime Process is in its Speed section, with AI models in the place of Optical Flow (X21).
+  - vidcut: Retime Process is in its Speed section, with AI models in the place of Optical Flow (X20).
     - Its values are Project Settings, the default, Nearest, Frame Blend, AI Fast and AI Slow. On macOS, they are Project Settings, Nearest, Frame Blend and AI.
     - `clip.set` sets it too. The Change Clip Speed window also sets it ([§8.6](#86-trimming-pp-693-716-718-726732)).
     - AI Fast (RIFE 4.25) and AI Slow (EMA-VFI) are AI models on the GPU. Each makes the frame from the motion between the two source frames.
@@ -2343,7 +2343,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - An export on another system refuses AI. An export on macOS refuses AI Fast and AI Slow.
     - Between two source frames with a shot change, the frame is the nearer source frame.
     - On OTIO import, Optical Flow with modes 0 to 4 reads as the AI of this computer: AI on macOS and AI Fast elsewhere.
-  - vidcut: the project's Retime Process is in Project Settings. Its default is Auto, not Nearest (X21).
+  - vidcut: the project's Retime Process is in Project Settings. Its default is Auto, not Nearest (X20).
     - Its values are Auto, Nearest, Frame Blend, AI Fast and AI Slow. On macOS, they are Auto, Nearest, Frame Blend and AI.
     - Auto gives slow motion the AI of the computer that plays or exports: AI on macOS, AI Fast elsewhere.
     - Auto gives Nearest to clips at 100% or faster, and to frozen and backward clips.
@@ -2351,7 +2351,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut: Scaling is in a Scaling group after Composite ([input scaling](#input-scaling-pp-292293)).
   - The Audio panel opens in Clip mode when the user selects an audio clip (p. 742).
   - The Audio panel has Volume, Pan, Pitch, Equalizer, Voice Isolation, Dialogue Leveler and Music Remixer (p. 743).
-  - vidcut: an Inspector tab in the place of the Media Pool (X17).
+  - vidcut: an Inspector tab in the place of the Media Pool (X16).
     - It shows the Title section of a title and the Subtitle section of a subtitle. Other clips get the picture, Speed, Audio, Equalizer and Dialogue Leveler sections.
     - Of the Title, Subtitle and Subtitle Track sections, one shows at a time. Another selection puts its changes in first. A field that is not valid then loses its change.
     - With nothing selected that it can show, it shows one line.
@@ -2413,7 +2413,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut: a clip with effects shows an fx badge with their names, at the bottom right of its picture.
   - vidcut: its own effects come first. The effects carried from another editor follow them (X3).
   - vidcut: the sound of a clip shows an fx badge at its bottom right. It names only the effects carried from another editor.
-- **Inspector** (vidcut, X17):
+- **Inspector** (vidcut, X16):
   - The Inspector shows the effects of the first selected clip, after its Upscale section. A change applies to that clip only.
   - Each effect is a section with an on/off box, Move Up, Move Down, Reset and Delete.
   - An effect that is off stays on the clip and does nothing.
@@ -2443,8 +2443,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Zoom X and Zoom Y multiply the sigma by √(Zoom X × Zoom Y), in both directions.
   - Across and down are the directions of the frame. A rotated clip thus blurs across the frame, not across the clip.
   - It also blurs the alpha. Over a lower track, the edge of a smaller picture fades into that track.
-  - Reflect and Wrap-Around match a blur of one pass. Black and Replicate do not ([X24](deviations.md#x24-some-effects-use-a-known-method-and-come-close-to-resolve)).
-  - A portrait timeline gives a sigma 3% smaller than the rule ([X24](deviations.md#x24-some-effects-use-a-known-method-and-come-close-to-resolve)).
+  - Reflect and Wrap-Around match a blur of one pass. Black and Replicate do not ([X23](deviations.md#x23-some-effects-use-a-known-method-and-come-close-to-resolve)).
+  - A portrait timeline gives a sigma 3% smaller than the rule ([X23](deviations.md#x23-some-effects-use-a-known-method-and-come-close-to-resolve)).
 - **Mosaic Blur** (p. 3538). Its values and their defaults:
   - Pixel Frequency goes from 0.1 to 4000 and is 100.
   - Smooth Strength goes from 0 to 1 and is 0.
@@ -2585,8 +2585,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 - **Glow in vidcut:**
   - With Use Alpha on, the alpha of the output is the larger of `a` and the brightest color of the output. Thus the tracks below show around a smaller picture ([gotchas](gotchas.md#resolves-renders)).
     - The colors are those of Resolve. Thus over black, vidcut gives the same picture.
-  - Up to a Spread of 0.1, Resolve's blur has steps of 8 pixels with no known rule. vidcut uses the plain curve, with the coarse grid only at a large sigma ([X24](deviations.md#x24-some-effects-use-a-known-method-and-come-close-to-resolve)).
-  - vidcut makes the Atmosphere noise itself. It has the statistics of Resolve's noise at the defaults, not its pattern ([X24](deviations.md#x24-some-effects-use-a-known-method-and-come-close-to-resolve)).
+  - Up to a Spread of 0.1, Resolve's blur has steps of 8 pixels with no known rule. vidcut uses the plain curve, with the coarse grid only at a large sigma ([X23](deviations.md#x23-some-effects-use-a-known-method-and-come-close-to-resolve)).
+  - vidcut makes the Atmosphere noise itself. It has the statistics of Resolve's noise at the defaults, not its pattern ([X23](deviations.md#x23-some-effects-use-a-known-method-and-come-close-to-resolve)).
     - The noise has one layer of Perlin noise for each octave, with 7 octaves. Detail is the gain from one octave to the next.
     - Its size is proportional to Scale × the height of the picture on the frame. Its middle is the middle of the frame.
     - Follow FX Tracker changes nothing.
@@ -2649,7 +2649,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - A change of Texture, Grain Size, Grain Aspect Ratio or Animate On Every Refresh gives a new pattern.
 - **Film Grain in vidcut:**
   - vidcut has no Optimized Mode, as the Inspector of Resolve has none.
-  - vidcut makes the noise itself. It has the spectrum and the statistics of Resolve's noise, not its pattern ([X24](deviations.md#x24-some-effects-use-a-known-method-and-come-close-to-resolve)).
+  - vidcut makes the noise itself. It has the spectrum and the statistics of Resolve's noise, not its pattern ([X23](deviations.md#x23-some-effects-use-a-known-method-and-come-close-to-resolve)).
     - One picture of noise comes from an inverse Fourier transform at the size of the canvas. Each frame reads it at another random shift.
     - A cubic curve on the noise gives the kurtosis.
   - Symmetry is a table of measured curves, with a step of 0.02 to 0.06. Each curve is a cubic near the middle and a straight line on each side.
@@ -3884,16 +3884,15 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
 - The viewer shows the box of each pattern of a selected Tracker (p. 1783).
   - The box of a Point pattern has a small handle at the top left. A drag of it moves the box, with a zoomed view (pp. 1783–1784).
     - The path does not change. Tracked Center does not change.
-    - On the frame of the drag, the box shows at the dragged place.
-    - In one read, the box also shows at the dragged place on other frames of the path, until the next track.
-    - On a pattern with no path, Tracked Center stays at the place where Add made the pattern. Two reads show it.
-    - vidcut: a pattern with no path is where its own box is. Thus a node that follows it moves with the handle.
+    - Until the next track, the box shows at the dragged place on each frame. After a track, the box follows the path, also on Select Time.
+    - On a pattern with no path, Tracked Center stays at the place where Add made the pattern.
+    - The Offset position of that pattern follows the dragged place on each frame. Thus a node that follows it moves with the handle.
     - The box of the first pattern has no handle at the top left. A press there starts a selection.
   - A drag of an edge resizes the box from its middle (p. 1783).
   - The middle of the box is a point of the path. On a frame of the path, a drag of this point changes the path on that frame only.
-    - In one read, a drag of the middle moved Tracked Center, not the box. A track from the frame of the box then started from the old box.
-    - vidcut: on the Select Time of a Point pattern, the cross in the middle shows Tracked Center. After a drag of the handle, it is away from the box.
-    - vidcut: there, a drag of the cross changes the path. A drag of an edge resizes the box, as the handle moves it.
+    - After a drag of the handle, the cross of Tracked Center stays on the path, away from the box.
+    - A drag of that cross changes Tracked Center on that frame only. The box does not move.
+    - vidcut: until the next track, a drag of an edge resizes the box, as the handle moves it.
   - Before the path and after it, the drag changes the first or the last frame of the path. It adds no frame to the path.
   - The search area of a Point pattern is a dashed box around its box. It shows when the pointer is over the box (pp. 1783, 2842).
     - A drag of an edge of the search area, or Search Width and Search Height in the Inspector, change its size (p. 2847).
@@ -3925,6 +3924,7 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
   - Track Fwd Then Reverse tracks forward from the playhead to the end of the render range. Then it tracks backward from the playhead to the start.
   - The second row has Track Reverse One Frame, Stop Tracking and Track Forward One Frame.
   - A One Frame button tracks one frame from the playhead. Then the playhead is on that frame.
+    - In one read, the first frame of a One Frame track got a key. In another read, it got no key.
   - The render range is from the In to the Out. A track stops at its end (p. 1785).
     - Track Forward from a frame after the render range renders no frame. A window says "Render did not complete".
     - After that, the Tracker does not track again ([gotchas](gotchas.md#resolves-fusion-page)).
@@ -3937,32 +3937,61 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
   - While a track runs, the Node Editor takes no work (p. 1784).
   - A track of a Point pattern that starts on its Select Time starts at its box. This is also so where the path has another place on that frame.
     - The frames before the start keep the old path. The frames after it follow the picture in the box.
-    - In one read, a track started 10 frames after Select Time. Its first frame is the box plus (0.0375, 0.0225). 0.0375 is (Search Width − Pattern Width) / 2.
-    - vidcut: a track that starts on another frame starts from the path on that frame. Where there is no path, it starts from the box.
+  - After a drag of the handle, a track that starts on another frame starts at the best match of the pattern of Select Time.
+    - The track looks for it around the dragged place. On each side, the area reaches (Search Width − Pattern Width) / 2 and (Search Height − Pattern Height) / 2.
+    - Where the picture moved less than that, the start is the dragged place plus the move of the picture in the box. Reads on two clips show it.
+    - Where the picture moved more, the start is the best match inside the area. It is not the move cut at the edge of the area.
+    - On flat gray, the start is the dragged place.
+    - The old path does not change the start. A start after a delete of the path is the same.
+  - vidcut: with no drag of the handle since the last track, a track starts from the path on its first frame. Where there is no path, it starts from the box.
   - Path Center has Pattern Center (default) and Track Center (Append).
-    - In one read, a track with Track Center (Append) from Select Time continues the old path. The drag of the box does not move the path.
-    - vidcut: Path Center is not built yet.
+    - Track Center (Append) moves the new part of the path, so that it continues the old path. Two reads show the rules below.
+    - From Select Time, the first frame keeps the old value. The drag of the box does not move the path.
+    - From a later frame, the first frame is the old value on Select Time, plus the jump of the start from the dragged place.
+    - On a Select Time after the end of the old path, the first frame is the last value of the old path.
+    - With no old path, the track gives the path of Pattern Center.
+    - vidcut: with no drag of the handle since the last track, the first frame keeps the old value on that frame.
 - The Tracker looks at the picture on its input, with the nodes before it (p. 1784). It tracks on each frame of the file.
 - The trim buttons take off the tracking data of the selected patterns (p. 2844):
   - Trim to Start takes off the data before the playhead.
   - The Delete button takes off all of it.
+    - Then Tracked Center on each frame is the value of the path on the frame of the delete. Two reads show it.
   - Trim to End takes off the data after the playhead.
   - vidcut: the trim buttons are in the Trim row under the track buttons. They act on the picked pattern.
 - When a track ends, its path is connected to the pattern (p. 1785).
-  - In one read, a gap between two tracks is linear between the keys at its ends. vidcut gives a linear gap too.
+  - A gap between two tracks is linear between the keys at its ends. Three reads show it. vidcut gives a linear gap too.
+  - The time ruler has ticks on the tracked frames only.
 - The right pattern display of the Inspector is a flipbook (p. 1785). It shows the pattern on each tracked frame, with the frame number.
   - Its buttons are Frame back, Play/Stop, Frame forward, Loop and Clear.
-  - In one read, it plays the tracked frames at about 19 frames per second. It keeps the pictures of tracks that Undo took away. After the project opens again, it is empty.
-  - In one read, the confidence bar next to it is green during the whole track.
+  - Play plays the kept images once, in the order of their frames. With Loop on, Play starts at the first image, and the first image comes after the last.
+  - Frame back and Frame forward step one image. The flipbook does not change the time of the composition.
+  - It keeps the images of tracks that Undo took away, and of paths that Delete took away. A new track of a frame replaces its image.
+  - Clear takes away the images. One image with no number stays on the display, and Play then does nothing.
+  - The rate of Play is not known. The reads gave 26.5 to 26.7 images per second on 30 fps, and 26.6 and 19.0 on 24 fps.
+  - After the project opens again, the flipbook is black, Loop is off and Play does nothing.
+    - The paths, Select Time and the patterns with no path stay.
+    - In one read, the left pattern display was then black. In another read, it showed the pattern of Select Time.
+- The confidence bar next to the flipbook shows how well each tracked frame matches the pattern.
+  - It is green only. Its height changes with the match. It is lower where the pattern changes or something covers it.
+  - In one read, the bar was empty while the pattern was gone. In another read, the track found a match on each frame, and the bar was never empty.
+  - Play shows the bar of the last tracked frame on each image. After the project opens again, the bar is empty.
   - vidcut: the flipbook and the confidence bar are not built yet.
 - A click on a tracked path in the viewer selects the path. The toolbar of the viewer then shows the tools of a polyline: Insert and Modify, Modify Only, Smooth, Linear, Delete Points and others.
-  - In one read, a drag of a point of the path on a tracked frame changes that frame only.
-  - In one read, Insert and Modify adds a point with no frame and no key. A drag of that point changes each frame of the gap that it is in.
+  - Modify Only is lit first. Three reads show the rules below.
+  - On a tracked part, a click adds nothing. A drag moves only the nearest frame point, by the move of the pointer. The frames next to it do not change.
+  - In a gap, a click with Insert and Modify adds a point with no frame, no key and no tick. A drag of that point changes each frame of the gap.
+    - The keys at the ends of the gap stay. In two reads, the frames of the gap move at a constant speed along the two lines through the new point.
+  - Undo takes back each drag.
   - vidcut: the path tools of the viewer are not built yet.
 - X Offset and Y Offset move the point that other nodes follow away from the middle of the pattern (p. 1789).
   - The viewer shows a dashed line from the middle of the pattern to that point (p. 1789).
   - The output Offset position of a pattern is Tracked Center plus the offsets.
-  - The button "Allow moving the positioner offsets" of the viewer toolbar lets a drag move that point. In one read, the drag puts a key on X Offset, which had keys, and changes the plain Y Offset, which had none.
+  - The button "Allow moving the positioner offsets" of the viewer toolbar lets a drag move that point. The point goes to the pointer.
+    - An offset with keys gets a key on the frame of the drag. An offset with no keys changes on each frame. Three reads show it.
+    - The drag does not change Tracked Center, the box or Select Time.
+    - With the button not lit, a drag never changes the offsets. It takes what is under the pointer: Tracked Center, an edge of the box or nothing.
+    - vidcut: the button is Move Offsets in the transport row of the Effects page. While it is on, the offset point shows also with no offset.
+    - vidcut: the offsets have no keys yet. Thus a drag changes them on each frame.
 - A right-click on the Center of a mask has Connect To (pp. 1789, 1804). Its menu names each Tracker, and each pattern as "IntelliTrack 1: Offset position".
   - The Center then follows that point.
   - Remove (vidcut: Disconnect) leaves the Center at the point that it shows on that frame.
@@ -5742,9 +5771,9 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Hold: 150 ms.
     - Recovery Time: 750 ms.
   - A graph shows the level of the source against the ducking.
-  - vidcut: `track.set` with `duck`, and the strip of the track in the Mixer. Alt+D turns it on or off (X16).
+  - vidcut: `track.set` with `duck`, and the strip of the track in the Mixer. Alt+D turns it on or off (X15).
   - vidcut gives every track the timing of a mono track ([gotchas](gotchas.md#resolves-renders)).
-  - vidcut adds Detect: Speech, the default, or Sound level (X16).
+  - vidcut adds Detect: Speech, the default, or Sound level (X15).
   - The curve, the timing and the limits are in D76.
   - vidcut: the Ducking window draws the graph above its controls. `analyze.ducking` gives its numbers.
     - The graph shows the seconds around the playhead, with the playhead at the center. It needs no playback.
@@ -6252,7 +6281,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The scripting API can add the effect, but it cannot read or set its values.
   - At its default values, the effect lowers dialogue by 0.3 to 6.0 dB. Quiet dialogue loses the most.
   - At its default values, it lowers the noise between lines by about 0.4 dB.
-  - vidcut: the Noise Reduction row of the Audio section and `clip.set` set `noise_reduction` ([X24](deviations.md#x24-some-effects-use-a-known-method-and-come-close-to-resolve)).
+  - vidcut: the Noise Reduction row of the Audio section and `clip.set` set `noise_reduction` ([X23](deviations.md#x23-some-effects-use-a-known-method-and-come-close-to-resolve)).
 - **Volume keyframes** (pp. 1109, 1111–1113, 1251, 1255):
   - An Alt-click on the overlay makes a keyframe (pp. 1109, 1112). Two keyframes or more change the level over time (p. 1112).
   - Keyframes of the Inspector's Volume also show on the overlay (p. 1111).
@@ -6429,7 +6458,7 @@ The Audio page follows the Fairlight page of the manual.
     - Straight writes straight colors in a TIFF and in ProRes 4444 and 4444 XQ ([gotchas](gotchas.md#resolves-renders)).
     - OpenEXR takes only Premultiplied. An export refuses Straight with it, and the Export page lists only Premultiplied. Why: the OpenEXR format takes premultiplied colors, so another program reads a straight file wrongly.
     - An export refuses `video.alpha` in another format. It does not change a setting without a word.
-    - DNxHR 444 has no alpha ([X29](deviations.md#x29-dnxhr-444-exports-without-alpha)).
+    - DNxHR 444 has no alpha ([X28](deviations.md#x28-dnxhr-444-exports-without-alpha)).
     - With it off, the export composites over black, and the file has no alpha channel.
     - With it on, what shows nothing is transparent: a gap, a bar beside a picture, and a dip to black.
     - With it on, a composite mode mixes with the layers below as far as they show. Over nothing, the color stays as it is.
@@ -6868,7 +6897,7 @@ The Audio page follows the Fairlight page of the manual.
 - The table gives the default keys. The Keyboard Customization window (p. 121), `keys.set`, `keys.reset` and `keys.use` change them.
 - File > Keyboard Customization… opens that window.
   - An action can have several keys, or no key.
-  - A key belongs to one action. vidcut refuses a key that another action uses, and names that action (X28).
+  - A key belongs to one action. vidcut refuses a key that another action uses, and names that action (X27).
   - A key file can give one key to two actions of one level. The import keeps the key on both, as Resolve does.
     - The row of each such action has a warning mark (p. 125). Its tooltip names the other actions.
     - A click on the mark selects that key on the on-screen keyboard. The Active Key list then shows all its actions (p. 125).
@@ -7015,7 +7044,7 @@ The Audio page follows the Fairlight page of the manual.
 | V / U | Select nearest edit / cycle edit side |
 | , / . (Shift: 1 s)† | Trim the selected edits a frame |
 | D | Disable / enable clip video |
-| Alt+D | Ducking of the selected clip's track on or off (X16) |
+| Alt+D | Ducking of the selected clip's track on or off (X15) |
 | Ctrl+D | Change clip or dissolve duration |
 | R† | Change clip speed (D48) |
 | T / Shift+T | Transform / Crop handles on the selected clip, on or off (§8.15) |
@@ -7029,7 +7058,7 @@ The Audio page follows the Fairlight page of the manual.
 | Shift+S | Audio scrubbing on/off |
 | Alt+wheel | Zoom the lower timeline |
 | Ctrl+wheel | Move along the timeline |
-| Wheel over the lower timeline's tracks | Scroll them, when they do not fit (X13) |
+| Wheel over the lower timeline's tracks | Scroll them, when they do not fit (X12) |
 | Ctrl+Z or ` / Ctrl+Shift+Z | Undo / redo |
 | Ctrl+I | Import media |
 | Shift+Ctrl+N | New bin |
@@ -7461,7 +7490,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - Without ripple, the clip keeps its length. With ripple, it keeps its source, and later clips follow.
   - Each frame shows the source frame in which its stretch of the source starts.
   - Backward, it shows the bottom of the stretch, as Resolve shows it.
-  - This is Retime Process at Nearest. The other processes make the frames between the source frames (deviation X21).
+  - This is Retime Process at Nearest. The other processes make the frames between the source frames (deviation X20).
   - Sound keeps its pitch, and plays reversed when backward. A freeze is silent.
   - Edits count frames through the speed.
   - **A speed under 0.01%, or 0.** These rules are for a clip with no speed keyframes. `speed.set` follows them:
@@ -8066,7 +8095,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - A clip that fades in or out above the title fades over it.
     - Subtitles go over the title.
   - The lines of a scroll wrap at title safe, and align left, in the middle or right. By default they align left, 1% of the picture width in from its left edge.
-  - They rise at a steady speed (X11). At the first frame of the clip, they are just below the picture. At its last frame, they are just above it.
+  - They rise at a steady speed (X10). At the first frame of the clip, they are just below the picture. At its last frame, they are just above it.
   - A dissolve at the edge of a title fades it in or out, as Resolve does.
   - The title is drawn through all of the frames of the dissolve, at the level of the dissolve, on both sides of its edge.
   - The opacity of the clip's Composite fades the whole title (§8.14).
@@ -8297,7 +8326,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - the name of the shown clip, and the name of the open bin
     - a notice, and the line of the Trim Editor
   - When even the items that stay do not fit, they are cut off at the edge of the panel.
-- **D73. Speakers** (§8.13; pp. 997–1001; deviation X14).
+- **D73. Speakers** (§8.13; pp. 997–1001; deviation X13).
   - The manual's Speaker Detection numbers speakers, and remembers their voices across the clips of a project.
   - It does not say how a word gets its speaker, or how many speakers there can be.
   - vidcut numbers the speakers for each run. It uses one of these:
@@ -8311,7 +8340,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - With the language on Auto, MOSS is used when the speech model reports English or Chinese. Else Sortformer is used.
   - If MOSS is not downloaded, `download` downloads it. Without `download`, the run stops and says so.
   - If MOSS fails, the run stops with its error. The error points to Sortformer under Speakers By.
-  - Create Subtitles from Audio over In–Out hears only that part (deviation X12).
+  - Create Subtitles from Audio over In–Out hears only that part (deviation X11).
   - Speakers By, under Advanced (`speaker_model`), selects one of the two models on this computer instead.
   - Its Automatic also names that model.
   - A kept transcript is used again only when the selected model told its speakers.
@@ -8618,7 +8647,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - **In an OTIO file**, the Dynamic Zoom is in the `vidcut` metadata of the clip and in Resolve's Dynamic Zoom effect.
     - An import reads Resolve's effect when its center and its scale each have exactly two keys.
     - Otherwise the effect stays on the clip unplayed (X3), with Transform, Cropping and Retime and Scaling.
-- **D76. Ducking** (§9; pp. 744, 778–779; deviation X16; [gotchas](gotchas.md#resolves-renders)).
+- **D76. Ducking** (§9; pp. 744, 778–779; deviation X15; [gotchas](gotchas.md#resolves-renders)).
   - The manual gives the controls and their defaults. It does not give the gain curve, the threshold or the limits.
   - **Resolve's gain:**
     - The dip is the Duck Amount exactly.
@@ -8664,12 +8693,12 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - The gain stays at −A dB until e + Hold.
     - Recovery: gain = −A × (1 + cos(π t / T)) / 2 dB. T is the Recovery Time, and t is the time from e + Hold.
     - Where the curves of two active parts meet, the lower gain applies. Thus a gap of up to Hold + Lookahead keeps the full dip.
-    - The gain is computed for each sample, with no grid (X16).
+    - The gain is computed for each sample, with no grid (X15).
   - **Both:**
     - With several sources, a part is active where any source is active.
     - Every channel of the track gets the same gain ([gotchas](gotchas.md#resolves-renders)).
     - The preview and the export hear the same samples. The loudness gain of an export comes after the ducking.
-  - **What is active** (X16):
+  - **What is active** (X15):
     - Speech: a source is active where Silero VAD hears speech in its own sound, as for Ripple Delete Silence (§9).
     - The rule has the defaults of Silero: a probability of 0.5, speech longer than 0.25 s, and pauses of 0.1 s or more.
     - Sound level: a source is active where its peak, after its clip gain and fader, is at or above the Threshold.
@@ -8690,7 +8719,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - `track.set` refuses a value that is not a finite number, and changes no value.
     - The project file keeps only the values that are not the usual ones.
   - **Sources:**
-    - A new ducking has every other audio track as its sources (X16).
+    - A new ducking has every other audio track as its sources (X15).
     - A source is an audio track. A track cannot duck under itself.
     - When a track is removed, it leaves the sources. The other sources follow their new numbers.
   - Each change is one undo step.
@@ -8851,7 +8880,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - Every keyframe of the clip then moves by the same dB. Each stops at −100 and +30 dB.
   - `from_db` and `gain_db` of the result give the highest keyframe before and after.
   - Reason: Normalize changes the volume of a clip. The curve keeps its shape, and its loudest part gets the volume that a flat clip would get.
-- **D84. The volume curve in the measurements** (§9; deviation X16).
+- **D84. The volume curve in the measurements** (§9; deviation X15).
   - The manual does not tell what these measurements do with keyframes.
   - These take the volume of the curve at each frame, as the mix plays it:
     - ducking by sound level (D76)
@@ -8933,7 +8962,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - Resolve imports its own file with anchor point keys and gives the same keys.
     - An import reads these keys only without Bezier handles.
   - `picture.set` takes `anchor`. `picture.clear` with `transform` puts it back in the middle.
-- **D93. Pitch and yaw** (§8.15; pp. 735, 767; deviation X18).
+- **D93. Pitch and yaw** (§8.15; pp. 735, 767; deviation X17).
   - The manual lists Pitch and Yaw with the other Transform values (pp. 735, 767).
   - It does not give their units or the order in which they work.
   - The range, the order and the lean come from Resolve's stills and OTIO files ([gotchas](gotchas.md#resolves-otio-files)).
@@ -8948,11 +8977,11 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - With no rotation, yaw keeps vertical edges vertical.
   - With no rotation, pitch keeps horizontal edges horizontal.
   - The viewer and the export use the same map.
-  - The Inspector sets them. The viewer handles do not set them (X18).
+  - The Inspector sets them. The viewer handles do not set them (X17).
   - `picture.set` takes `pitch` and `yaw`. `picture.clear` with `transform` puts both back to 0.
   - An import reads `transformationPitch` and `transformationYaw`. An export writes them back.
   - Each can have keyframes (D75). Their keys have the form of the keys of the rotation, in the units of the plain value.
-- **D98. Render cache** (deviations X25 and X26; the render cache pages, pp. 143–144 and 199–206, are outside the Cut page).
+- **D98. Render cache** (deviations X24 and X25; the render cache pages, pp. 143–144 and 199–206, are outside the Cut page).
   - The render cache keeps on disk the frames that are slow to make. The viewer plays them from there. Exports do not use it.
   - The project has a mode (`render_cache`): Off, Smart or User. A new project has Off, as in Resolve.
     - Playback > Render Cache sets it. `project.set` with `render_cache` also sets it.
@@ -8973,14 +9002,14 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - Smart renders each part of the timeline that has one of these:
     - a clip set to On
     - a checked effect
-    - media that are slow to decode (X25)
+    - media that are slow to decode (X24)
     - a speed change
-    - a Retime Process other than Nearest (X25)
-    - AI Upscale (X25)
+    - a Retime Process other than Nearest (X24)
+    - AI Upscale (X24)
     - a transition
     - an opacity below 100%, or keyframes of the opacity
     - a composite mode other than Normal
-    - a part where frames drop steadily during play (X25)
+    - a part where frames drop steadily during play (X24)
   - Smart marks a part where frames drop steadily:
     - The timeline plays forward, at normal speed.
     - Frames drop in each second of a stretch of at least 5 s. In each of these seconds, a quarter of the frames or more come late or are skipped.
@@ -9010,7 +9039,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - A move, a split, a trim or an edit on another track keeps it.
     - Without a Retime Process or a checked effect, it holds the picture at the size of the media, or of its proxy with proxies on. Effects and Transform come after it.
     - With AI Upscale, it holds the enlarged picture, at the size that the upscaler makes. A change of the zoom or of the timeline size can change that size. Then the clip renders again.
-    - Media with an alpha channel is at the clip level only with Uncompressed 16-bit Float, ProRes 4444 or 4444 XQ (p. 201, X26). Its file then keeps the alpha channel.
+    - Media with an alpha channel is at the clip level only with Uncompressed 16-bit Float, ProRes 4444 or 4444 XQ (p. 201, X25). Its file then keeps the alpha channel.
       - With an Alpha Mode of None, it counts as media with no alpha channel.
       - With an Alpha Mode of Premultiplied, it stays at the timeline level. Why: a file keeps straight alpha, which cannot hold a color at an alpha of 0. An integer file also cannot hold a color above its alpha.
       - With a checked effect, or with a Retime Process while it plays forward, it stays at the timeline level. Why: its file holds only the colors of the placed clip.
@@ -9022,7 +9051,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - Activity is an edit, a play, a seek, a scrub, the preview of a change, or a job.
     - Each activity stops the render at once. The render continues later.
     - It renders from the playhead forward, then from the start of the timeline.
-    - Where the memory keeps the frames that played before the playhead, it starts at the first of them (X25).
+    - Where the memory keeps the frames that played before the playhead, it starts at the first of them (X24).
     - With proxies off, it draws a frame that the memory keeps. It does not make that frame again.
     - At the clip level, it makes these frames again:
       - a frame of a placed clip with a Retime Process
@@ -9030,7 +9059,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
       - a frame of a Smooth Cut
     - A frame of a Smooth Cut comes from two clips. Thus it is not a frame of one clip.
     - `render_cache.background` turns it off. Then the cache keeps what it has, and renders nothing new.
-  - The codec of the cache files is a preference of this computer (X25). Proxies and Render Cache > Advanced > Codec sets it. `render_cache.codec` also sets it.
+  - The codec of the cache files is a preference of this computer (X24). Proxies and Render Cache > Advanced > Codec sets it. `render_cache.codec` also sets it.
     - It is Automatic, unless set. With proxies on, Automatic takes the codec of proxies. With proxies off, it takes ProRes 422 HQ, HEVC or AV1 ([playback](design/playback.md#the-render-cache)).
     - The other choices:
       - Uncompressed 16-bit Float
@@ -9048,7 +9077,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - Proxies and Render Cache > Advanced > Folder sets a folder for the render cache only (`playback_files.render_cache`).
     - Outside the cache dir, the files do not count in the limit of the disk cache. Delete Render Cache removes them.
     - Outside the cache dir, the render stops when the disk of the folder has less than 10% free. `cache.status` then gives the error. In the cache dir, the limit of the disk cache keeps that space free.
-  - Playback does not write the cache (X25).
+  - Playback does not write the cache (X24).
   - Playback > Delete Render Cache has three choices:
     - All empties the cache. It removes the cache files and leaves any other file in the folder.
     - Unused keeps only the frames of the open timeline.
@@ -9092,7 +9121,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
 The manual gives the order in which each picture is processed, on each page, as a chart (Ch. 144, p. 3407). vidcut keeps this order for the stages that it has.
 
 - A different order is a deviation, as for any other behavior.
-- [design](design/README.md#picture-order) gives the order of the code. [Deviation X22](deviations.md#x22-in-an-hdr-timeline-ai-slow-works-before-the-conversion) tells where it is different.
+- [design](design/README.md#picture-order) gives the order of the code. [Deviation X21](deviations.md#x21-in-an-hdr-timeline-ai-slow-works-before-the-conversion) tells where it is different.
 
 Resolve converts each clip into full-range, uncompressed 32-bit float data when it reads it (p. 222). All stages then work on that data.
 
