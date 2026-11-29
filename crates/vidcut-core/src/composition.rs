@@ -222,6 +222,7 @@ impl Pattern {
             select_time: None,
             placed: false,
             tracked_center: None,
+            keys: Vec::new(),
         }
     }
 
@@ -1850,6 +1851,7 @@ impl Tool {
                         .iter()
                         .map(|p| Pattern {
                             offset: None,
+                            keys: Vec::new(),
                             ..p.clone()
                         })
                         .collect(),
@@ -2215,19 +2217,22 @@ impl Composition {
     }
 
     pub fn sampled(&self, at: f64, frame: f64) -> Composition {
-        let mut nodes: Vec<Node> = self.nodes.iter().map(|n| n.sampled(at)).collect();
-        for n in &mut nodes {
-            let to = n.connect.as_ref().and_then(|c| self.pattern(c));
-            if let Some(to) = to.and_then(|p| p.offset_position_at(frame)) {
-                n.write_point(EffectValue::Center, to);
-            }
-        }
-        Composition {
-            nodes,
+        let mut out = Composition {
+            nodes: self.nodes.iter().map(|n| n.sampled(at)).collect(),
             loop_play: self.loop_play,
             ping_pong: self.ping_pong,
             start: self.start,
+        };
+        let followed: Vec<Option<[f64; 2]>> = (out.nodes.iter())
+            .map(|n| n.connect.as_ref().and_then(|c| out.pattern(c)))
+            .map(|p| p.and_then(|p| p.offset_position_at(frame)))
+            .collect();
+        for (n, to) in out.nodes.iter_mut().zip(followed) {
+            if let Some(to) = to {
+                n.write_point(EffectValue::Center, to);
+            }
         }
+        out
     }
 
     pub fn shows(&self) -> bool {

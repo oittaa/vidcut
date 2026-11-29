@@ -4017,6 +4017,7 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
   - A Point pattern has Pattern Width, Pattern Height, Search Width and Search Height in the Inspector. An IntelliTrack pattern has none of them.
     - Their sliders go from 0.001 to 0.5. A search area smaller than the box stays.
     - Search Width and Search Height have keyframes. Pattern Width and Pattern Height have none.
+    - vidcut: a track looks in the search area of the frame where it starts. This is not measured yet ([todo](todo/motion-tracking.md)).
     - A typed value outside the slider is not measured. A typed Pattern Width of 1000000 crashes Resolve ([gotchas](gotchas.md#resolves-fusion-page)).
   - X Offset and Y Offset of a pattern have keyframes and no limit. A typed 1000000 and -1000000 stay.
     - vidcut: each offset is from -1000000 to 1000000.
@@ -4135,7 +4136,6 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
     - The drag does not change Tracked Center, the box or Select Time.
     - With the button not lit, a drag never changes the offsets. It takes what is under the pointer: Tracked Center, an edge of the box or nothing.
     - vidcut: the button is Move Offsets in the transport row of the Effects page. While it is on, the offset point shows also with no offset.
-    - vidcut: the offsets have no keys yet. Thus a drag changes them on each frame.
 - A right-click on the Center of a mask has Connect To (pp. 1789, 1804). Its menu names each Tracker, and each pattern as "IntelliTrack 1: Offset position".
   - The Center then follows that point.
   - Remove (vidcut: Disconnect) leaves the Center at the point that it shows on that frame.

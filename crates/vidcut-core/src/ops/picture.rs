@@ -1035,6 +1035,14 @@ fn tracker_checked(t: &Tracker) -> Result<Tracker> {
 }
 
 fn pattern_checked(p: &Pattern) -> Result<Pattern> {
+    let keys = keys_checked(p, "pattern", plain_pattern_checked)?;
+    Ok(Pattern {
+        keys,
+        ..plain_pattern_checked(p)?
+    })
+}
+
+fn plain_pattern_checked(p: &Pattern) -> Result<Pattern> {
     let name = p.name.trim().to_string();
     if name.is_empty() {
         return Err(Error::invalid("a pattern of a tracker has a name"));
