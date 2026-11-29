@@ -9,12 +9,12 @@ use crate::model::{
     Border, CellShape, Clip, ClipScaling, CompositeMode, Composition, Crop, DynamicZoom, Effect,
     EffectKeys, EffectKind, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod,
     FindValues, FitCharacters, GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput,
-    GradientRepeat, GradientStop, GradientType, GrainComposite, ImageFormat, Mask, MaskChannel,
-    Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter,
-    Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Project, ReferenceTime,
-    ShadingElement, Sharpen, Stabilization, Stabilizing, SubPixel, TextLayout, TextPlus, Tool,
-    TrackKind, Tracker, TrackerMerge, TrackerOperation, Vignette, VignetteMode, VignetteShape,
-    WindowMethod, ZoomBox,
+    GradientRepeat, GradientStop, GradientType, GrainComposite, ImageFormat, InterpolationSpace,
+    Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring,
+    PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType,
+    Project, ReferenceTime, ShadingElement, Sharpen, Stabilization, Stabilizing, SubPixel,
+    TextLayout, TextPlus, Tool, TrackKind, Tracker, TrackerMerge, TrackerOperation, Vignette,
+    VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use crate::request::{DynamicZoomSet, NodeInput, StabilizationSet};
 
@@ -692,6 +692,9 @@ fn background_checked(b: &Background) -> Result<Background> {
         start: b.start.filter(|p| *p != Background::START),
         end: b.end.filter(|p| *p != Background::END),
         stops,
+        interpolation_space: b
+            .interpolation_space
+            .filter(|s| *s != InterpolationSpace::default()),
         offset: b.offset.filter(|v| *v != 0.0),
         repeat: b.repeat.filter(|r| *r != GradientRepeat::default()),
         sub_pixel: b.sub_pixel.filter(|s| *s != SubPixel::default()),
@@ -752,6 +755,9 @@ fn noise_checked(f: &FastNoise) -> Result<FastNoise> {
         color1: f.color1.filter(|c| *c != FastNoise::COLOR1),
         color2: f.color2.filter(|c| *c != FastNoise::COLOR2),
         stops,
+        interpolation_space: f
+            .interpolation_space
+            .filter(|s| *s != InterpolationSpace::default()),
         offset: f.offset.filter(|v| *v != 0.0),
         repeat: f.repeat.filter(|r| *r != GradientRepeat::default()),
         sub_pixel: f.sub_pixel.filter(|s| *s != SubPixel::default()),

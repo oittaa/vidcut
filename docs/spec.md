@@ -3698,10 +3698,15 @@ The Color tab (pp. 2358–2360):
   - vidcut: the bar has no menu and no keyframes yet ([todo](todo/generator-nodes.md)).
 - Interpolation Space sets the colors between the stops (p. 2359): RGB, HLS, HSV or LAB. Usual: RGB.
   - HLS and HSV turn the hue the shorter way. Thus red to blue goes through magenta.
+  - Two hues half a turn apart turn the way of rising hue. Thus red to cyan goes through yellow and green.
+    - vidcut: cyan to red also turns the way of rising hue (not measured).
+  - A gray stop has the hue of red. Thus in HSV, gray to blue goes through magenta.
   - HLS blends L and S in a straight line. HSV blends V and S in a straight line.
   - LAB blends in CIE L\*a\*b\* with the D65 white. The values go to XYZ as linear values with the Rec. 709 primaries, with no gamma.
+  - LAB uses the cube root for all values, also near black. Thus black to a color gives that color × k³, where k is the part of the way.
   - LAB can give values below 0.
-  - vidcut: not yet ([todo](todo/generator-nodes.md)).
+  - The alpha blends in a straight line.
+  - The row is after the gradient bar. `comp.set` sets it with `interpolation_space`.
 - Offset moves the gradient along its line (p. 2359). Usual: 0.
   - The place along the line less Offset gives the color. Thus with Offset 0.25, the place 0.5 shows the color of 0.25.
 - Repeat sets what shows past the start and the end (p. 2360). Usual: Once.
@@ -3784,7 +3789,6 @@ The Color tab (p. 2366):
 - Gradient: the level of the noise picks a color on a gradient bar.
   - The bar, Interpolation Space, Offset, Repeat and Sub-Pixel are as on the Background. There are no Start and End rows.
   - Offset and Repeat act on the level: the level less Offset gives the color. Sub-Pixel averages the colors of N x N levels in each pixel.
-  - vidcut: Interpolation Space is not built yet ([todo](todo/generator-nodes.md)).
   - Gradient Type: Uni, Linear, Reflect, Square, Cross, Radial or Angle. Usual: Uni.
   - With the usual bar, a level above 1 shows the color of the end stop.
 

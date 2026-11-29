@@ -2179,6 +2179,7 @@ struct Painting {
     line: vec4<f32>,
     how: vec4<f32>,
     more: vec4<f32>,
+    space: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> painting: Painting;
@@ -2193,7 +2194,118 @@ fn paint_color(i: i32) -> vec4<f32> {
     return vec4<f32>(paint_stops[k + 1], paint_stops[k + 2], paint_stops[k + 3], paint_stops[k + 4]);
 }
 
-fn paint_ramp(t: f32, n: i32) -> vec4<f32> {
+const LAB_WHITE = vec3<f32>(0.95047, 1.0, 1.08883);
+const HALF_TURN_NEAR: f32 = 0.0001;
+const RGB_TO_XYZ = mat3x3<f32>(
+    vec3<f32>(0.4124564, 0.2126729, 0.0193339),
+    vec3<f32>(0.3575761, 0.7151522, 0.1191920),
+    vec3<f32>(0.1804375, 0.0721750, 0.9503041),
+);
+const XYZ_TO_RGB = mat3x3<f32>(
+    vec3<f32>(3.2404542, -0.9692660, 0.0556434),
+    vec3<f32>(-1.5371385, 1.8760108, -0.2040259),
+    vec3<f32>(-0.4985314, 0.0415560, 1.0572252),
+);
+
+fn space_hue(c: vec3<f32>) -> vec3<f32> {
+    let top = max(c.r, max(c.g, c.b));
+    let low = min(c.r, min(c.g, c.b));
+    let w = top - low;
+    var h = 0.0;
+    if w > 0.0 {
+        if top == c.r {
+            h = (c.g - c.b) / w;
+            h = h - 6.0 * floor(h / 6.0);
+        } else if top == c.g {
+            h = (c.b - c.r) / w + 2.0;
+        } else {
+            h = (c.r - c.g) / w + 4.0;
+        }
+    }
+    return vec3<f32>(h / 6.0, top, low);
+}
+
+fn space_from_hue(h: f32, c: f32, m: f32) -> vec3<f32> {
+    let h6 = (h - floor(h)) * 6.0;
+    let x = c * (1.0 - abs(h6 - 2.0 * floor(h6 * 0.5) - 1.0));
+    var rgb = vec3<f32>(c, 0.0, x);
+    switch u32(h6) {
+        case 0u: { rgb = vec3<f32>(c, x, 0.0); }
+        case 1u: { rgb = vec3<f32>(x, c, 0.0); }
+        case 2u: { rgb = vec3<f32>(0.0, c, x); }
+        case 3u: { rgb = vec3<f32>(0.0, x, c); }
+        case 4u: { rgb = vec3<f32>(x, 0.0, c); }
+        default: {}
+    }
+    return rgb + m;
+}
+
+fn lab_f(t: f32) -> f32 {
+    return sign(t) * pow(abs(t), 1.0 / 3.0);
+}
+
+fn into_space(c: vec3<f32>, space: i32) -> vec3<f32> {
+    switch space {
+        case 1: {
+            let h = space_hue(c);
+            let l = (h.y + h.z) * 0.5;
+            let room = 1.0 - abs(2.0 * l - 1.0);
+            return vec3<f32>(h.x, l, select(0.0, (h.y - h.z) / room, room != 0.0));
+        }
+        case 2: {
+            let h = space_hue(c);
+            return vec3<f32>(h.x, select(0.0, (h.y - h.z) / h.y, h.y != 0.0), h.y);
+        }
+        case 3: {
+            let xyz = (RGB_TO_XYZ * c) / LAB_WHITE;
+            let f = vec3<f32>(lab_f(xyz.x), lab_f(xyz.y), lab_f(xyz.z));
+            return vec3<f32>(116.0 * f.y - 16.0, 500.0 * (f.x - f.y), 200.0 * (f.y - f.z));
+        }
+        default: {
+            return c;
+        }
+    }
+}
+
+fn out_of_space(v: vec3<f32>, space: i32) -> vec3<f32> {
+    switch space {
+        case 1: {
+            let c = (1.0 - abs(2.0 * v.y - 1.0)) * v.z;
+            return space_from_hue(v.x, c, v.y - c * 0.5);
+        }
+        case 2: {
+            let c = v.z * v.y;
+            return space_from_hue(v.x, c, v.z - c);
+        }
+        case 3: {
+            let fy = (v.x + 16.0) / 116.0;
+            let f = vec3<f32>(fy + v.y / 500.0, fy, fy - v.z / 200.0);
+            return XYZ_TO_RGB * (f * f * f * LAB_WHITE);
+        }
+        default: {
+            return v;
+        }
+    }
+}
+
+fn space_mix(a: vec4<f32>, b: vec4<f32>, k: f32, space: i32) -> vec4<f32> {
+    if space == 0 {
+        return mix(a, b, k);
+    }
+    let p = into_space(a.rgb, space);
+    let q = into_space(b.rgb, space);
+    var m = mix(p, q, k);
+    if space == 1 || space == 2 {
+        let d = q.x - p.x;
+        let near = d - floor(d + 0.5);
+        let turn = select(near, 0.5, abs(abs(near) - 0.5) < HALF_TURN_NEAR);
+        let h = p.x + turn * k;
+        m.x = h - floor(h);
+    }
+    return vec4<f32>(out_of_space(m, space), mix(a.a, b.a, k));
+}
+
+fn paint_ramp(t: f32, n: i32, space: i32) -> vec4<f32> {
     if t <= paint_place(0) {
         return paint_color(0);
     }
@@ -2202,7 +2314,7 @@ fn paint_ramp(t: f32, n: i32) -> vec4<f32> {
         if t <= after {
             let before = paint_place(i - 1);
             let k = select(0.0, (t - before) / (after - before), after > before);
-            return mix(paint_color(i - 1), paint_color(i), k);
+            return space_mix(paint_color(i - 1), paint_color(i), k, space);
         }
     }
     return paint_color(n - 1);
@@ -2277,7 +2389,7 @@ fn fs_background(in: Out) -> @location(0) vec4<f32> {
                 for (var i = 0; i < n; i++) {
                     let at = in.position.xy + vec2<f32>(f32(i), -f32(j)) / f32(n);
                     let t = gradient_repeat(paint_along(at) - painting.more.x, i32(painting.how.z));
-                    sum += paint_ramp(t, i32(painting.how.w));
+                    sum += paint_ramp(t, i32(painting.how.w), i32(painting.space.x));
                 }
             }
             color = sum / f32(n * n);
@@ -2365,7 +2477,8 @@ fn fs_noise(in: Out) -> @location(0) vec4<f32> {
         for (var i = 0; i < n; i++) {
             let at = in.position.xy + vec2<f32>(f32(i), -f32(j)) / f32(n);
             let v = noise_at(at, detail, base) - noising.ramp.x;
-            sum += paint_ramp(gradient_repeat(v, i32(noising.ramp.y)), i32(noising.more.w));
+            let t = gradient_repeat(v, i32(noising.ramp.y));
+            sum += paint_ramp(t, i32(noising.more.w), i32(noising.ramp.w));
         }
     }
     return sum / f32(n * n);

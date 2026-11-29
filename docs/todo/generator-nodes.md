@@ -1,7 +1,7 @@
 # Generator nodes
 
 - The Plasma, Day Sky and Mandelbrot tools.
-- Interpolation Space of the Background and Fast Noise gradients.
+- Measure HSV and HLS from cyan to red and from blue to yellow, half a turn apart (script section I2).
 - Keyframes on the stops of the Background gradient.
 - The noise function and the Seethe Rate of Resolve in Fast Noise.
 - A picture on a map input of Fast Noise.

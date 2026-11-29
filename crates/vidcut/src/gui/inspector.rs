@@ -19,12 +19,12 @@ use vidcut_core::model::{
     Composition, Connect, DynamicZoom, Ease, EbuLevel, Effect, EffectKind, EffectType, EffectValue,
     FastNoise, FillMethod, FilmGrain, FilterMethod, FindModel, FindValues, FitCharacters,
     GaussianBlur, Generator, Glow, GlowAlpha, GlowFraming, GlowOutput, Gradient, GradientRepeat,
-    GradientStop, GradientType, GrainComposite, GrainPreset, JoinStyle, Keyframe, Mask,
-    MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode,
-    PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Project,
-    ReferenceTime, Retime, ShadingElement, Sharpen, Speed, SubPixel, Subject, TextLayout, TextPlus,
-    Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, Upscaler, Vignette,
-    VignetteMode, VignetteShape, WindowMethod, ZoomBox,
+    GradientStop, GradientType, GrainComposite, GrainPreset, InterpolationSpace, JoinStyle,
+    Keyframe, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring,
+    PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType,
+    Project, ReferenceTime, Retime, ShadingElement, Sharpen, Speed, SubPixel, Subject, TextLayout,
+    TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, Upscaler,
+    Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use vidcut_core::ops::picture::{cleared, effect_checked, has_picture};
 use vidcut_core::place::{crop_unit, mapped};
@@ -1957,7 +1957,7 @@ fn channels_folded(tool: &Tool, mut params: Value) -> Value {
 fn gradient_rows(
     ui: &mut egui::Ui,
     (slot, name): (usize, &str),
-    (colors, set): (&[GradientStop], bool),
+    (colors, set, space): (&[GradientStop], bool, InterpolationSpace),
     acts: &mut Vec<Act>,
 ) {
     let id = ui.make_persistent_id(("inspector-gradient", slot, name));
@@ -1985,7 +1985,11 @@ fn gradient_rows(
         let x = bar.left() + k as f32 * width / columns as f32;
         let column =
             egui::Rect::from_x_y_ranges(x..=x + width / columns as f32 + 0.5, bar.y_range());
-        painter.rect_filled(column, 0.0, shown_color(Background::color_at(&stops, t)));
+        painter.rect_filled(
+            column,
+            0.0,
+            shown_color(Background::color_at(&stops, t, space)),
+        );
     }
     let x_of = |s: &GradientStop| bar.left() + s.position as f32 * width;
     for (k, s) in stops.iter().enumerate() {
@@ -2030,7 +2034,7 @@ fn gradient_rows(
                 let mut more = stops.clone();
                 more.push(GradientStop {
                     position: t,
-                    color: Background::color_at(&stops, t),
+                    color: Background::color_at(&stops, t, space),
                 });
                 let (more, k) = stops_sorted(more, stops.len());
                 ui.data_mut(|d| d.insert_temp(picked_id, k));
@@ -2085,18 +2089,23 @@ fn gradient_rows(
         acts.push(node_set(slot, "stops", json!(Background::STOPS_USUAL)));
     }
     ui.end_row();
-    let Some(stop) = stops.get(picked) else {
-        return;
-    };
-    let now = stop.color;
-    label(ui, "Stop Color", false);
-    let mut rgba = now.map(|v| v as f32);
-    if ui.color_edit_button_rgba_unmultiplied(&mut rgba).changed() {
-        let mut next = stops.clone();
-        next[picked].color = rgba.map(f64::from);
-        acts.push(node_set(slot, "stops", json!(next)));
+    if let Some(stop) = stops.get(picked) {
+        label(ui, "Stop Color", false);
+        let mut rgba = stop.color.map(|v| v as f32);
+        if ui.color_edit_button_rgba_unmultiplied(&mut rgba).changed() {
+            let mut next = stops.clone();
+            next[picked].color = rgba.map(f64::from);
+            acts.push(node_set(slot, "stops", json!(next)));
+        }
+        ui.end_row();
     }
-    ui.end_row();
+    let spaces = (
+        &InterpolationSpace::ALL[..],
+        InterpolationSpace::label as fn(InterpolationSpace) -> &'static str,
+    );
+    let now = (space, InterpolationSpace::default());
+    let row = (slot, "Interpolation Space", "interpolation_space");
+    choice_row(ui, row, now, spaces, acts);
 }
 
 fn background_rows(
@@ -2146,7 +2155,7 @@ fn background_rows(
         );
         value(ui, acts, V::Start, "Start");
         value(ui, acts, V::End, "End");
-        let stops = (b.colors(), !b.stops.is_empty());
+        let stops = (b.colors(), !b.stops.is_empty(), b.space());
         gradient_rows(ui, (slot, &n.name), stops, acts);
         value(ui, acts, V::Offset, "Offset");
         let repeats = (
@@ -2218,7 +2227,7 @@ fn noise_rows(
             }
         }
         NoiseColoring::Gradient => {
-            let stops = (f.colors(), !f.stops.is_empty());
+            let stops = (f.colors(), !f.stops.is_empty(), f.space());
             gradient_rows(ui, (slot, &n.name), stops, acts);
             value(ui, acts, V::Offset, "Offset");
             let repeats = (
