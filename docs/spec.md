@@ -4146,7 +4146,9 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
   - In a gap, a click with Insert and Modify adds a point with no frame, no key and no tick. A drag of that point changes each frame of the gap.
     - The keys at the ends of the gap stay. In two reads, the frames of the gap move at a constant speed along the two lines through the new point.
   - Undo takes back each drag.
-  - vidcut: the path tools of the viewer are not built yet.
+  - vidcut: the toolbar shows only Insert and Modify and Modify Only ([todo](todo/motion-tracking.md)).
+  - vidcut: with Modify Only, a drag on a gap moves nothing. This is not measured yet ([todo](todo/motion-tracking.md)).
+  - vidcut: a new key or a new track in a gap takes away the added points of that gap. This is not measured yet ([todo](todo/motion-tracking.md)).
 - X Offset and Y Offset move the point that other nodes follow away from the middle of the pattern (p. 1789).
   - The viewer shows a dashed line from the middle of the pattern to that point (p. 1789).
   - The output Offset position of a pattern is Tracked Center plus the offsets.

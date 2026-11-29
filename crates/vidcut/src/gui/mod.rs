@@ -76,6 +76,7 @@ mod track_dynamics;
 mod track_equalizer;
 mod track_leveler;
 mod track_pan;
+mod tracker_paths;
 mod transcription;
 mod transition_browser;
 mod trim_strips;

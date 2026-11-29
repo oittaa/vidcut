@@ -447,6 +447,8 @@ impl Workspace {
                 live::GuiChange::EditJob(job) => self.set_edit_job(job)?,
                 live::GuiChange::Nodes(nodes, active) => self.pick_nodes(nodes, active)?,
                 live::GuiChange::Element(e) => self.effects_page.element = e,
+                live::GuiChange::Path(k) => self.pick_path(k)?,
+                live::GuiChange::PathTool(tool) => self.effects_page.path_tool = tool,
                 live::GuiChange::GradeNodes(nodes, current) => {
                     self.pick_grade_nodes(nodes, current)?
                 }
@@ -624,6 +626,8 @@ impl Workspace {
             nodes: self.effects_page.nodes.clone(),
             node: self.effects_page.picked().map(str::to_owned),
             element: self.effects_page.element,
+            path: self.picked_path(),
+            path_tool: self.effects_page.path_tool,
             grade_nodes: match page {
                 Page::Color => self.effects_page.picked_grade().to_vec(),
                 Page::Effects | Page::Cut | Page::Export | Page::Audio => Vec::new(),

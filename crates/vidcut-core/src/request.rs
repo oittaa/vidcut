@@ -14,7 +14,7 @@ use crate::model::{
     FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade, GradeKeyKind,
     GradeWindow, GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset, Handle,
     InterpolationSpace, JoinStyle, LowerThirdLine, MaskChannel, MergeEdges, MergeOperator, Node,
-    NoiseColoring, PaintMode, PathCenter, PathSample, PatternChannel, PictureTool,
+    NoiseColoring, PaintMode, PathBend, PathCenter, PathSample, PatternChannel, PictureTool,
     PictureTransition, PivotType, Place, ReferenceTime, Stabilization, StabilizeMode, Stabilizing,
     SubPixel, Subject, SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle,
     ToolType, TrackClip, TrackWay, TrackerMerge, TrackerOperation, VignetteMode, VignetteShape,
@@ -4747,7 +4747,7 @@ pub enum Request {
         /// `center`, `size` and `rotation` of the area on it.
         #[serde(default)]
         at: Option<TimeSpec>,
-        /// Each path also gives every sample.
+        /// Each path also gives every sample, and its `bends` when it has them.
         #[serde(default)]
         samples: bool,
     },
@@ -4773,8 +4773,9 @@ pub enum Request {
         samples: Vec<PathSample>,
     },
     /// Change the motion path of a pattern of the tracker `node` of a clip.
-    /// `clear` works first, then `samples`. A pattern without a path gets
-    /// one. `comp.set` renames the pattern.
+    /// `clear` works first, then `samples`, then `bends`. A pattern without a
+    /// path gets one. A bend stays while its two samples are next to each
+    /// other on the path. `comp.set` renames the pattern.
     #[serde(rename = "motion.set")]
     MotionSet {
         clip: ClipRef,
@@ -4791,6 +4792,11 @@ pub enum Request {
         /// across that part.
         #[serde(default)]
         clear: Option<[i64; 2]>,
+        /// All the points of the path with no frame, in the order of the
+        /// path. They take the place of the bends that the path has. `[]`
+        /// removes them.
+        #[serde(default)]
+        bends: Option<Vec<PathBend>>,
     },
     /// Take the motion paths off patterns of the tracker `node` of a clip:
     /// `patterns`, or each pattern with a path. Each pattern stays, and goes
@@ -5956,6 +5962,15 @@ pub enum Request {
         /// from 1 to 8. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         element: Option<u8>,
+        /// Select the motion path of this pattern of the active `tracker`
+        /// in the viewer, from 1. `0` selects none. Left out, no path is
+        /// selected.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<u32>,
+        /// What a click or a drag on the selected motion path does. Left
+        /// out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path_tool: Option<PathTool>,
     },
     /// The node editor of the shown page. Each value left out stays.
     /// Answers what `gui.state` does.
@@ -7815,6 +7830,19 @@ pub enum PoolMode {
     /// `clip_color` and `online_status`, they go under a heading for each
     /// value.
     Metadata,
+}
+
+/// What a click or a drag on the selected motion path in the viewer does.
+/// On a part that a track found, a drag moves the nearest frame and no
+/// other frame. A drag of a bend moves the bend.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PathTool {
+    /// A click or a drag on a gap adds a bend there.
+    InsertAndModify,
+    /// A drag moves a point of the path and adds no bend.
+    #[default]
+    ModifyOnly,
 }
 
 /// What `gui.screenshot` captures.

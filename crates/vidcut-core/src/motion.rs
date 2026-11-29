@@ -2,9 +2,11 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 
 use crate::analysis::{Detections, Found, Look, Tracked};
-use crate::model::{FindValues, MotionPath, PathSample, Subject};
+use crate::model::{FindValues, MotionPath, PathBend, PathSample, Subject};
 
 pub const SAMPLES_KEPT: usize = 1_000_000;
+pub const BENDS_KEPT: usize = 10_000;
+pub const TRACKS_KEPT: usize = 10_000;
 pub const REACH: f64 = 10.0;
 pub const TURN: f64 = 100_000.0;
 
@@ -88,11 +90,134 @@ impl MotionPath {
         let (a, b) = (&s[next - 1], &s[next]);
         let t = (frame - a.frame as f64) / (b.frame - a.frame) as f64;
         let mix = |x: f64, y: f64| x + (y - x) * t;
+        let center = match self.bent(a.frame, b.frame) {
+            true => along(&self.gap_points(a, b), t),
+            false => [mix(a.center[0], b.center[0]), mix(a.center[1], b.center[1])],
+        };
         Some(Area {
-            center: [mix(a.center[0], b.center[0]), mix(a.center[1], b.center[1])],
+            center,
             size: [mix(a.size[0], b.size[0]), mix(a.size[1], b.size[1])],
             rotation: mix(a.rotation, b.rotation),
         })
+    }
+
+    fn bent(&self, after: i64, before: i64) -> bool {
+        (self.bends.iter()).any(|b| b.after == after && b.before == before)
+    }
+
+    pub fn gap_points(&self, a: &PathSample, b: &PathSample) -> Vec<[f64; 2]> {
+        let bends = (self.bends.iter())
+            .filter(|x| x.after == a.frame && x.before == b.frame)
+            .map(|x| x.center);
+        std::iter::once(a.center)
+            .chain(bends)
+            .chain(std::iter::once(b.center))
+            .collect()
+    }
+
+    pub fn in_track(&self, frame: i64) -> bool {
+        let i = self.tracks.partition_point(|t| t[1] < frame);
+        self.tracks.get(i).is_some_and(|t| t[0] <= frame)
+    }
+
+    fn has_sample(&self, frame: i64) -> bool {
+        (self.samples)
+            .binary_search_by_key(&frame, |s| s.frame)
+            .is_ok()
+    }
+
+    pub fn is_gap(&self, after: i64, before: i64) -> bool {
+        let s = &self.samples;
+        let i = s.partition_point(|x| x.frame < after);
+        let ends = (s.get(i).map(|x| x.frame), s.get(i + 1).map(|x| x.frame));
+        before - after >= 2 && ends == (Some(after), Some(before)) && !self.in_track(after + 1)
+    }
+
+    pub fn points(&self) -> Vec<i64> {
+        let tracked = self.tracks.iter().flat_map(|t| t[0]..=t[1]);
+        let mut frames: Vec<i64> = self
+            .samples
+            .iter()
+            .map(|s| s.frame)
+            .chain(tracked)
+            .collect();
+        frames.sort_unstable();
+        frames.dedup();
+        frames
+    }
+
+    pub fn pins(&self, frames: &[i64]) -> Vec<PathSample> {
+        let open = |f: &&i64| self.in_track(**f) && !self.has_sample(**f);
+        let pinned = frames.iter().filter(open);
+        pinned
+            .filter_map(|f| Some(sampled(*f, &self.area_at(*f as f64)?)))
+            .collect()
+    }
+
+    pub fn moved(&self, frame: i64, center: [f64; 2]) -> Vec<PathSample> {
+        let Some(area) = self.area_at(frame as f64) else {
+            return Vec::new();
+        };
+        let mut out = self.pins(&[frame.saturating_sub(1), frame.saturating_add(1)]);
+        out.push(sampled(frame, &Area { center, ..area }));
+        out.sort_by_key(|s| s.frame);
+        out
+    }
+
+    pub fn clear_tracks(&mut self, (first, last): (i64, i64)) {
+        let tracks = std::mem::take(&mut self.tracks);
+        let cut = |[a, b]: [i64; 2]| {
+            let left = (a < first).then(|| [a, b.min(first - 1)]);
+            let right = (b > last).then(|| [a.max(last + 1), b]);
+            left.into_iter().chain(right)
+        };
+        self.tracks = tracks.into_iter().flat_map(cut).collect();
+    }
+
+    pub fn add_track(&mut self, [first, last]: [i64; 2]) {
+        let mut tracks = std::mem::take(&mut self.tracks);
+        tracks.push([first, last]);
+        tracks.sort_unstable();
+        for t in tracks {
+            match self.tracks.last_mut() {
+                Some(l) if t[0] <= l[1] + 1 => l[1] = l[1].max(t[1]),
+                _ => self.tracks.push(t),
+            }
+        }
+    }
+
+    pub fn tidy(&mut self) {
+        let Some((first, last)) = self.span() else {
+            return;
+        };
+        let tracks = std::mem::take(&mut self.tracks);
+        let inside = |[a, b]: [i64; 2]| Some([a.max(first), b.min(last)]).filter(|t| t[0] <= t[1]);
+        self.tracks = tracks.into_iter().filter_map(inside).collect();
+        let bends = std::mem::take(&mut self.bends);
+        self.bends = bends
+            .into_iter()
+            .filter(|b| self.is_gap(b.after, b.before))
+            .collect();
+    }
+
+    pub fn ends(&self) -> Vec<i64> {
+        let tracks = self.tracks.iter().flat_map(|t| [t[0], t[1]]);
+        let bends = self.bends.iter().flat_map(|b| [b.after, b.before]);
+        let mut frames: Vec<i64> = tracks.chain(bends).collect();
+        frames.sort_unstable();
+        frames.dedup();
+        frames
+    }
+
+    pub fn shift_parts(&mut self, by: i64) {
+        for t in &mut self.tracks {
+            t[0] += by;
+            t[1] += by;
+        }
+        for b in &mut self.bends {
+            b.after += by;
+            b.before += by;
+        }
     }
 
     pub fn held_at(&self, frame: f64) -> Option<Area> {
@@ -123,8 +248,95 @@ impl MotionPath {
             subject: self.subject,
             tracked: self.tracked,
             samples: std::sync::Arc::new(at.into_iter().collect()),
+            tracks: Vec::new(),
+            bends: Vec::new(),
         }
     }
+}
+
+fn sampled(frame: i64, a: &Area) -> PathSample {
+    PathSample {
+        frame,
+        center: a.center,
+        size: a.size,
+        rotation: a.rotation,
+    }
+}
+
+pub fn along(points: &[[f64; 2]], t: f64) -> [f64; 2] {
+    let lengths: Vec<f64> = (points.windows(2))
+        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+        .collect();
+    let total: f64 = lengths.iter().sum();
+    let (Some(first), Some(last)) = (points.first(), points.last()) else {
+        return [0.0; 2];
+    };
+    if total <= 0.0 {
+        return *first;
+    }
+    let mut left = t.clamp(0.0, 1.0) * total;
+    for (w, length) in points.windows(2).zip(&lengths) {
+        if left <= *length && *length > 0.0 {
+            let u = left / length;
+            return [0, 1].map(|i| w[0][i] + (w[1][i] - w[0][i]) * u);
+        }
+        left -= length;
+    }
+    *last
+}
+
+pub fn parts_problem(path: &MotionPath) -> Option<String> {
+    if path.tracks.len() > TRACKS_KEPT {
+        return Some(format!(
+            "a motion path has {TRACKS_KEPT} tracked parts at most, not {}",
+            path.tracks.len()
+        ));
+    }
+    if let Some(t) = path.tracks.iter().find(|t| t[0] > t[1]) {
+        return Some(format!(
+            "a tracked part is two frames of the file in order, not {} then {}",
+            t[0], t[1]
+        ));
+    }
+    if let Some(w) = path.tracks.windows(2).find(|w| w[0][1] + 1 >= w[1][0]) {
+        return Some(format!(
+            "the tracked parts of a motion path go in order with frames between them: {} then {}",
+            w[0][1], w[1][0]
+        ));
+    }
+    let ends = path.tracks.iter().flat_map(|t| [t[0], t[1]]);
+    if let Some(f) = ends.into_iter().find(|f| !path.has_sample(*f)) {
+        return Some(format!(
+            "frame {f} ends a tracked part of the path and has no sample"
+        ));
+    }
+    if path.bends.len() > BENDS_KEPT {
+        return Some(format!(
+            "a motion path has {BENDS_KEPT} bends at most, not {}",
+            path.bends.len()
+        ));
+    }
+    if let Some(w) = path.bends.windows(2).find(|w| w[0].after > w[1].after) {
+        return Some(format!(
+            "the bends of a motion path go in the order of their gaps: {} then {}",
+            w[0].after, w[1].after
+        ));
+    }
+    let place = |b: &&PathBend| !b.center.iter().all(|x| x.is_finite() && x.abs() <= REACH);
+    if let Some(b) = path.bends.iter().find(place) {
+        return Some(format!(
+            "the center of the bend after source frame {} is two fractions from -{REACH} to {REACH}",
+            b.after
+        ));
+    }
+    let lost = path.bends.iter().find(|b| !path.is_gap(b.after, b.before));
+    lost.map(|b| {
+        format!(
+            "source frames {} and {} are not the ends of a gap of the path: a bend goes between \
+             two samples with no point of the path between them",
+            b.after, b.before
+        )
+    })
 }
 
 pub fn samples_problem(samples: &[PathSample]) -> Option<String> {
@@ -557,6 +769,18 @@ fn off(a: &PathSample, b: &PathSample, s: &PathSample) -> f64 {
     side(0).max(side(1)).max(turn)
 }
 
+pub fn simplified_between(samples: &[PathSample], kept: &[i64]) -> Vec<PathSample> {
+    let last = samples.len().saturating_sub(1);
+    let cuts = (0..samples.len())
+        .filter(|i| *i == 0 || *i == last || kept.binary_search(&samples[*i].frame).is_ok());
+    let cuts: Vec<usize> = cuts.collect();
+    let mut out: Vec<PathSample> = samples.iter().take(1).copied().collect();
+    for w in cuts.windows(2) {
+        out.extend(simplified(&samples[w[0]..=w[1]]).into_iter().skip(1));
+    }
+    out
+}
+
 pub fn simplified(samples: &[PathSample]) -> Vec<PathSample> {
     if samples.len() < 3 {
         return samples.to_vec();
@@ -578,4 +802,131 @@ pub fn simplified(samples: &[PathSample]) -> Vec<PathSample> {
     }
     let kept = samples.iter().zip(&keep).filter(|(_, k)| **k);
     kept.map(|(s, _)| *s).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use crate::model::{MotionPath, PathBend, PathSample};
+
+    fn sample(frame: i64, center: [f64; 2]) -> PathSample {
+        PathSample {
+            frame,
+            center,
+            size: [0.1, 0.1],
+            rotation: 0.0,
+        }
+    }
+
+    fn bent(bends: &[(i64, i64, [f64; 2])]) -> MotionPath {
+        MotionPath {
+            subject: None,
+            tracked: false,
+            samples: Arc::new(vec![
+                sample(0, [0.0, 0.0]),
+                sample(10, [0.6, 0.0]),
+                sample(20, [0.6, 0.5]),
+            ]),
+            tracks: Vec::new(),
+            bends: (bends.iter())
+                .map(|&(after, before, center)| PathBend {
+                    after,
+                    before,
+                    center,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn the_middle_goes_at_an_even_speed_along_the_bends() {
+        let path = bent(&[(0, 10, [0.3, 0.4])]);
+        let at = |f: f64| {
+            path.area_at(f)
+                .unwrap()
+                .center
+                .map(|v| (v * 1e6).round() / 1e6)
+        };
+        assert_eq!((at(2.0), at(5.0)), ([0.12, 0.16], [0.3, 0.4]));
+    }
+
+    #[test]
+    fn walking_lines_stops_at_the_share_of_their_length() {
+        let points = [[0.0, 0.0], [0.3, 0.0], [0.3, 0.4]];
+        let got = super::along(&points, 0.5).map(|v| (v * 1e6).round() / 1e6);
+        assert_eq!(got, [0.3, 0.05]);
+    }
+
+    #[test]
+    fn a_bend_over_a_sample_is_refused() {
+        let path = bent(&[(0, 20, [0.3, 0.4])]);
+        assert_eq!(
+            super::parts_problem(&path).unwrap(),
+            "source frames 0 and 20 are not the ends of a gap of the path: a bend goes between \
+             two samples with no point of the path between them"
+        );
+    }
+
+    fn tracked(tracks: &[[i64; 2]]) -> MotionPath {
+        MotionPath {
+            tracks: tracks.to_vec(),
+            bends: Vec::new(),
+            ..bent(&[])
+        }
+    }
+
+    #[test]
+    fn a_tracked_part_is_no_gap() {
+        let path = tracked(&[[0, 10]]);
+        assert_eq!((path.is_gap(0, 10), path.is_gap(10, 20)), (false, true));
+    }
+
+    #[test]
+    fn a_drag_of_a_tracked_frame_pins_the_frames_next_to_it() {
+        let path = tracked(&[[0, 10]]);
+        let moved = path.moved(5, [0.3, 0.2]);
+        let got: Vec<(i64, [f64; 2])> = (moved.iter())
+            .map(|s| (s.frame, s.center.map(|v| (v * 1e6).round() / 1e6)))
+            .collect();
+        assert_eq!(got, [(4, [0.24, 0.0]), (5, [0.3, 0.2]), (6, [0.36, 0.0])]);
+    }
+
+    #[test]
+    fn a_drag_in_a_gap_pins_nothing() {
+        let path = tracked(&[]);
+        let frames: Vec<i64> = path.moved(5, [0.3, 0.2]).iter().map(|s| s.frame).collect();
+        assert_eq!(frames, [5]);
+    }
+
+    #[test]
+    fn a_new_track_joins_the_part_it_touches() {
+        let mut path = tracked(&[[0, 10], [30, 40]]);
+        path.add_track([11, 20]);
+        assert_eq!(path.tracks, [[0, 20], [30, 40]]);
+    }
+
+    #[test]
+    fn a_clear_cuts_a_tracked_part_in_two() {
+        let mut path = tracked(&[[0, 20]]);
+        path.clear_tracks((5, 8));
+        assert_eq!(path.tracks, [[0, 4], [9, 20]]);
+    }
+
+    #[test]
+    fn simplifying_keeps_the_given_frames() {
+        let line: Vec<PathSample> = (0..5).map(|f| sample(f, [f as f64 * 0.1, 0.0])).collect();
+        let kept: Vec<i64> = (super::simplified_between(&line, &[2]).iter())
+            .map(|s| s.frame)
+            .collect();
+        assert_eq!(kept, [0, 2, 4]);
+    }
+
+    #[test]
+    fn a_tidy_keeps_only_the_bends_of_gaps() {
+        let mut path = bent(&[(0, 10, [0.3, 0.4]), (0, 20, [0.1, 0.1])]);
+        path.tidy();
+        let kept: Vec<(i64, i64)> = path.bends.iter().map(|b| (b.after, b.before)).collect();
+        assert_eq!(kept, [(0, 10)]);
+    }
 }

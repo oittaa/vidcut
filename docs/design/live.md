@@ -404,6 +404,14 @@ The bar and the Jobs button:
   - Move Offsets in the transport row shows when a Tracker is selected (`EffectsPage::move_offsets`).
     - While it is on, each pattern shows its offset point, also with no offset. A press near the point takes it before the boxes.
     - The release sends one `comp.set` with `pattern_offset`.
+- The viewer draws the path of each pattern of a selected Tracker (`Workspace::tracker_paths`).
+  - A click on a path selects it (`EffectsPage::path_pick`). A click on nothing ends the selection. `gui.nodes` with `path` also selects it.
+  - The selected path shows its tracked parts in red and its gaps in white. Its bends are squares. The frame point nearest to the pointer is a white dot.
+  - Insert and Modify and Modify Only show in the transport row while a path is selected (`EffectsPage::path_tool`).
+  - A drag of a bend moves it. A drag on a tracked part moves the nearest frame (`Bending`).
+  - With Insert and Modify, a click or a drag on a gap adds a bend there. A drag near a sample at the end of a gap moves that sample.
+  - The release sends one `motion.set`: all the bends, or the moved frame and the tracked frames next to it (`MotionPath::moved`).
+    - Why: then no other tracked frame moves, and one undo step takes the drag back.
 
 **View state.**
 

@@ -6360,11 +6360,13 @@ fn mutate(
             pattern,
             samples,
             clear,
+            bends,
         } => {
             let id = resolve_clip(p, clip, playhead)?;
             let change = ops::motion::PathChange {
                 samples: samples.as_deref(),
                 clear: *clear,
+                bends: bends.as_deref(),
             };
             ops::motion::set(p, &id, (node, pattern.unwrap_or(1)), change)?;
             Value::Null
