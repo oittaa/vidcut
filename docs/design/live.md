@@ -410,6 +410,9 @@ The bar and the Jobs button:
   - Insert and Modify and Modify Only show in the transport row while a path is selected (`EffectsPage::path_tool`).
   - A drag of a bend moves it. A drag on a tracked part moves the nearest frame (`Bending`).
   - With Insert and Modify, a click or a drag on a gap adds a bend there. A drag near a sample at the end of a gap moves that sample.
+  - A click on a bend selects it, and Ctrl+click adds it or takes it out (`EffectsPage::path_points`). A white square shows a selected bend.
+  - Delete and the Delete Points button send one `motion.set` with the other bends (`Workspace::delete_path_points`).
+    - With no bend selected, Delete takes away the selected nodes.
   - The release sends one `motion.set`: all the bends, or the moved frame and the tracked frames next to it (`MotionPath::moved`).
     - Why: then no other tracked frame moves, and one undo step takes the drag back.
 

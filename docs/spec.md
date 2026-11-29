@@ -4146,7 +4146,12 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
   - In a gap, a click with Insert and Modify adds a point with no frame, no key and no tick. A drag of that point changes each frame of the gap.
     - The keys at the ends of the gap stay. In two reads, the frames of the gap move at a constant speed along the two lines through the new point.
   - Undo takes back each drag.
-  - vidcut: the toolbar shows only Insert and Modify and Modify Only ([todo](todo/motion-tracking.md)).
+  - A click on a point of a polyline selects it. Command-click adds a point to the selection or takes it out (p. 1736).
+  - Delete, Backspace and the Delete Point button take away the selected points (p. 1737). This also works with Modify Only (p. 1735).
+  - Shift-I selects Insert and Modify, and Shift-M selects Modify Only (pp. 1734–1735).
+  - vidcut: the toolbar shows only Insert and Modify, Modify Only and Delete Points ([todo](todo/motion-tracking.md)).
+  - vidcut: only the added points can be selected. What Delete does to a frame point is not measured ([todo](todo/motion-tracking.md)).
+  - vidcut: the tools have no keys. Shift+I goes to the In point. Which of the two a path gets is not measured ([todo](todo/motion-tracking.md)).
   - vidcut: with Modify Only, a drag on a gap moves nothing. This is not measured yet ([todo](todo/motion-tracking.md)).
   - vidcut: a new key or a new track in a gap takes away the added points of that gap. This is not measured yet ([todo](todo/motion-tracking.md)).
 - X Offset and Y Offset move the point that other nodes follow away from the middle of the pattern (p. 1789).

@@ -163,6 +163,7 @@ pub(super) struct EffectsPage {
     boxed: Option<Boxed>,
     move_offsets: bool,
     pub(super) path_pick: Option<super::tracker_paths::PathPick>,
+    pub(super) path_points: Vec<usize>,
     pub(super) path_tool: vidcut_core::request::PathTool,
     pub(super) bending: Option<super::tracker_paths::Bending>,
     graph: NodeView<String>,
@@ -217,6 +218,7 @@ impl Default for EffectsPage {
             boxed: None,
             move_offsets: false,
             path_pick: None,
+            path_points: Vec::new(),
             path_tool: Default::default(),
             bending: None,
             graph: NodeView::default(),
@@ -3124,7 +3126,7 @@ impl Workspace {
         if mine.struck(Action::RenameNode) {
             self.start_rename();
         }
-        if fired.struck(Action::Delete) {
+        if fired.struck(Action::Delete) && !self.delete_path_points() {
             self.delete_nodes(self.effects_page.nodes.clone());
         }
         if fired.struck(Action::Copy) {

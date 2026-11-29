@@ -11,7 +11,9 @@
 - The outputs Perspective Position, Steady and Unsteady of the Tracker.
 - The pattern names, Enlarge on Drag and the search scale on the Options tab of the Tracker.
 - The flipbook and the confidence bar of a Point pattern. Measure the rate of Play first.
-- The other tools of a selected path in the viewer, for example Smooth, Linear and Delete Points, and their keys.
+- The other tools of a selected path in the viewer, for example Smooth and Linear.
+- Measure the keys of the path tools on the Fusion page: Shift-I is also Go to In.
+- Measure what Delete does to a frame point of a selected path.
 - Measure a drag on a gap of a selected path with Modify Only.
 - Measure what a new key or a new track in a gap does to the points added there.
 - Measure whether a drag of an edge of a Point box sets Select Time on a frame of its path after a track.

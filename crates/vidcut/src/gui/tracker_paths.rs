@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Stroke, vec2};
 use serde_json::json;
-use vidcut_core::model::{Clip, Composition, MotionPath};
+use vidcut_core::model::{Clip, Composition, MotionPath, PathBend};
 use vidcut_core::motion;
 use vidcut_core::request::PathTool;
 
@@ -117,9 +117,16 @@ struct Hit {
 }
 
 impl Workspace {
+    fn set_path_pick(&mut self, pick: Option<PathPick>) {
+        if self.effects_page.path_pick != pick {
+            self.effects_page.path_points.clear();
+        }
+        self.effects_page.path_pick = pick;
+    }
+
     pub(super) fn pick_path(&mut self, k: u32) -> Result<(), String> {
         if k == 0 {
-            self.effects_page.path_pick = None;
+            self.set_path_pick(None);
             return Ok(());
         }
         let p = self.project_shared().ok_or("Open a project first")?;
@@ -136,11 +143,11 @@ impl Workspace {
         if pattern.is_none_or(|x| x.path.is_none()) {
             return Err(format!("pattern {k} of {node} has no motion path"));
         }
-        self.effects_page.path_pick = Some(PathPick {
+        self.set_path_pick(Some(PathPick {
             clip: clip.id.clone(),
             node,
             pattern: k as usize - 1,
-        });
+        }));
         Ok(())
     }
 
@@ -213,9 +220,13 @@ impl Workspace {
             if !on {
                 continue;
             }
-            for b in &path.bends {
+            for (i, b) in path.bends.iter().enumerate() {
                 let r = Rect::from_center_size(screen(b.center), vec2(2.0 * BEND, 2.0 * BEND));
-                painter.rect_filled(r, CornerRadius::ZERO, PICKED);
+                let color = match self.effects_page.path_points.contains(&i) {
+                    true => Color32::WHITE,
+                    false => PICKED,
+                };
+                painter.rect_filled(r, CornerRadius::ZERO, color);
             }
             let near = hover.and_then(|h| Some((h, nearest_point(path, h, &screen)?.1)));
             if let Some((_, at)) = near.filter(|(h, at)| at.distance(*h) <= SHOWN) {
@@ -254,13 +265,25 @@ impl Workspace {
             && let Some(press) = ui.input(|i| i.pointer.interact_pos())
         {
             match hit_at(press) {
+                Some(Hit { bend: Some(i), .. }) => {
+                    let more = ui.input(|i| i.modifiers.command);
+                    let points = &mut self.effects_page.path_points;
+                    match points.iter().position(|p| *p == i) {
+                        Some(at) if more => {
+                            points.remove(at);
+                        }
+                        None if more => points.push(i),
+                        _ => *points = vec![i],
+                    }
+                }
                 Some(hit) if picked.as_ref() == Some(&hit.pick) => {
+                    self.effects_page.path_points.clear();
                     if let Some(params) = self.inserted(&hit, place(press)) {
                         self.send("motion.set", params);
                     }
                 }
-                Some(hit) => self.effects_page.path_pick = Some(hit.pick),
-                None => self.effects_page.path_pick = None,
+                Some(hit) => self.set_path_pick(Some(hit.pick)),
+                None => self.set_path_pick(None),
             }
         }
         if resp.drag_started_by(egui::PointerButton::Primary)
@@ -268,7 +291,7 @@ impl Workspace {
             && let Some(hit) = hit_at(press)
         {
             if picked.as_ref() != Some(&hit.pick) {
-                self.effects_page.path_pick = Some(hit.pick);
+                self.set_path_pick(Some(hit.pick));
                 return;
             }
             let start = place(press);
@@ -277,6 +300,7 @@ impl Workspace {
                 (None, Some(s)) => self.grabbed(&hit.path, s, press, &screen).or_else(|| {
                     let mut path = hit.path.clone();
                     let i = self.bend_into(&mut path, s, start)?;
+                    self.effects_page.path_points.clear();
                     Some((Moving::Bend(i, start), path))
                 }),
                 (None, None) => None,
@@ -336,7 +360,7 @@ impl Workspace {
         if !s.gap || self.effects_page.path_tool != PathTool::InsertAndModify {
             return None;
         }
-        let bend = vidcut_core::model::PathBend {
+        let bend = PathBend {
             after: s.after,
             before: s.before,
             center: at,
@@ -355,6 +379,43 @@ impl Workspace {
             "pattern": hit.pick.pattern + 1,
             "bends": path.bends,
         }))
+    }
+
+    pub(super) fn delete_path_points(&mut self) -> bool {
+        if self.effects_page.path_points.is_empty() || self.picked_path().is_none() {
+            return false;
+        }
+        let gone = std::mem::take(&mut self.effects_page.path_points);
+        let (Some(pick), Some(p)) = (self.effects_page.path_pick.clone(), self.project_shared())
+        else {
+            return false;
+        };
+        let Some(clip) = p.clip(&pick.clip) else {
+            return false;
+        };
+        let comp = super::effects_page::stored_composition(clip);
+        if comp.node(&pick.node).is_some_and(|n| n.locked) {
+            return true;
+        }
+        let paths = self.shown_paths(clip, &comp);
+        let Some((_, path)) = paths.into_iter().find(|(k, _)| *k == pick) else {
+            return false;
+        };
+        let bends: Vec<PathBend> = (path.bends.iter().enumerate())
+            .filter(|(i, _)| !gone.contains(i))
+            .map(|(_, b)| *b)
+            .collect();
+        if bends.len() == path.bends.len() {
+            return false;
+        }
+        let params = json!({
+            "clip": pick.clip,
+            "node": pick.node,
+            "pattern": pick.pattern + 1,
+            "bends": bends,
+        });
+        self.send("motion.set", params);
+        true
     }
 
     pub(super) fn path_tools(&mut self, ui: &mut egui::Ui, clip: &Clip) {
@@ -379,6 +440,16 @@ impl Workspace {
             if ui.selectable_label(on, label).on_hover_text(name).clicked() {
                 self.effects_page.path_tool = tool;
             }
+        }
+        let any = !self.effects_page.path_points.is_empty() && self.picked_path().is_some();
+        let label = RichText::new(egui_phosphor::regular::TRASH).size(16.0);
+        let delete = egui::Button::selectable(false, label);
+        if (ui.add_enabled(any, delete))
+            .on_hover_text("Delete Points")
+            .on_disabled_hover_text("Delete Points")
+            .clicked()
+        {
+            self.delete_path_points();
         }
     }
 }
