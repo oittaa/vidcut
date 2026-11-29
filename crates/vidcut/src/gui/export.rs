@@ -519,6 +519,8 @@ fn fit_codecs(s: &mut ExportSettings) {
             }
             v.mastering_display = None;
             v.max_cll = None;
+            v.hdr_values = Default::default();
+            v.manual_hdr = Default::default();
         }
     }
     if s.container.image_sequence() {
@@ -2892,6 +2894,8 @@ fn new_video(c: Container) -> VideoSettings {
         hdr_metadata: Default::default(),
         mastering_display: None,
         max_cll: None,
+        hdr_values: Default::default(),
+        manual_hdr: Default::default(),
         alpha: false,
         alpha_mode: Default::default(),
         filename_digits: None,
@@ -3268,6 +3272,105 @@ pub(super) fn video_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, size: (u
         });
 }
 
+fn automatic_hdr_rows(ui: &mut egui::Ui, v: &mut VideoSettings, picked: &Value, drops: &[&str]) {
+    use vidcut_core::export::HdrMetadata as M;
+    let kind = |m: M| match m {
+        M::Auto => "auto",
+        M::Static => "HDR10 only",
+        M::Hdr10plus => "HDR10 + HDR10+",
+        M::DolbyVision => "HDR10 + Dolby Vision",
+        M::All => "HDR10 + HDR10+ + DV",
+        M::None => "none",
+    };
+    let auto = auto_label(picked, "metadata", |m| {
+        serde_json::from_value::<M>(m.clone())
+            .ok()
+            .map(|m| kind(m).to_string())
+    });
+    let label = |m: M| match m {
+        M::Auto => auto.clone(),
+        m => kind(m).to_string(),
+    };
+    super::dialog::row(ui, "Include", |ui| {
+        egui::ComboBox::from_id_salt("export-hdr-metadata")
+            .selected_text(label(v.hdr_metadata))
+            .show_ui(ui, |ui| {
+                for m in [
+                    M::Auto,
+                    M::Static,
+                    M::Hdr10plus,
+                    M::DolbyVision,
+                    M::All,
+                    M::None,
+                ] {
+                    ui.selectable_value(&mut v.hdr_metadata, m, label(m));
+                }
+            });
+    });
+    for line in drops {
+        super::dialog::row(ui, "", |ui| ui.label(dim(*line)));
+    }
+}
+
+fn manual_hdr_rows(ui: &mut egui::Ui, m: &mut vidcut_core::export::ManualHdr) {
+    use vidcut_core::export::{
+        LIGHT_LEVELS, MASTERING_BLACKS, MASTERING_PEAKS, MasteringPrimaries as P,
+    };
+    super::dialog::row(ui, "Embed HDR10 Metadata", |ui| {
+        ui.add(egui::Checkbox::without_text(&mut m.embed))
+    });
+    if !m.embed {
+        return;
+    }
+    let mut primaries = m.primaries();
+    super::dialog::row(ui, "Primaries", |ui| {
+        super::dialog::switch(ui, |ui| {
+            ui.selectable_value(&mut primaries, P::Output, "Output Colors");
+            ui.selectable_value(&mut primaries, P::P3, "P3 D65");
+        })
+    });
+    if primaries != m.primaries() {
+        m.primaries = Some(primaries);
+    }
+    let nits = " cd/m²";
+    let whole =
+        |ui: &mut egui::Ui, label: &str, value: u32, range: std::ops::RangeInclusive<u32>| {
+            let mut n = value;
+            let changed = super::dialog::row(ui, label, |ui| {
+                ui.add(egui::DragValue::new(&mut n).range(range).suffix(nits))
+                    .changed()
+            });
+            changed.then_some(n)
+        };
+    if let Some(n) = whole(ui, "Max Luminance", m.max_nits(), MASTERING_PEAKS) {
+        m.max_nits = Some(n);
+    }
+    let mut least = m.min_nits();
+    let changed = super::dialog::row(ui, "Min Luminance", |ui| {
+        ui.add(
+            egui::DragValue::new(&mut least)
+                .range(MASTERING_BLACKS)
+                .speed(0.0001)
+                .fixed_decimals(4)
+                .suffix(nits),
+        )
+        .changed()
+    });
+    if changed {
+        m.min_nits = Some(least);
+    }
+    if let Some(n) = whole(ui, "MaxCLL", m.max_cll(), LIGHT_LEVELS) {
+        m.max_cll = Some(n);
+        if m.max_fall() > n {
+            m.max_fall = Some(n);
+        }
+    }
+    let fall = *LIGHT_LEVELS.start()..=m.max_cll();
+    if let Some(n) = whole(ui, "MaxFALL", m.max_fall(), fall) {
+        m.max_fall = Some(n);
+    }
+}
+
 fn video_advanced(
     ui: &mut egui::Ui,
     v: &mut VideoSettings,
@@ -3301,42 +3404,25 @@ fn video_advanced(
             v.bit_depth = None;
         }
         if v.hdr != HdrMode::Sdr && v.image_bits().is_none() {
-            use vidcut_core::export::HdrMetadata as M;
-            let kind = |m: M| match m {
-                M::Auto => "auto",
-                M::Static => "HDR10 only",
-                M::Hdr10plus => "HDR10 + HDR10+",
-                M::DolbyVision => "HDR10 + Dolby Vision",
-                M::All => "HDR10 + HDR10+ + DV",
-                M::None => "none",
-            };
-            let auto = auto_label(picked, "metadata", |m| {
-                serde_json::from_value::<M>(m.clone())
-                    .ok()
-                    .map(|m| kind(m).to_string())
-            });
-            let label = |m: M| match m {
-                M::Auto => auto.clone(),
-                m => kind(m).to_string(),
-            };
+            use vidcut_core::export::{HdrMetadata as M, HdrValues};
+            let mut values = v.hdr_values;
             super::dialog::row(ui, "HDR Metadata", |ui| {
-                egui::ComboBox::from_id_salt("export-hdr-metadata")
-                    .selected_text(label(v.hdr_metadata))
-                    .show_ui(ui, |ui| {
-                        for m in [
-                            M::Auto,
-                            M::Static,
-                            M::Hdr10plus,
-                            M::DolbyVision,
-                            M::All,
-                            M::None,
-                        ] {
-                            ui.selectable_value(&mut v.hdr_metadata, m, label(m));
-                        }
-                    });
+                super::dialog::switch(ui, |ui| {
+                    ui.selectable_value(&mut values, HdrValues::Automatic, "Automatic");
+                    ui.selectable_value(&mut values, HdrValues::Manual, "Manual");
+                })
             });
-            for line in drops {
-                super::dialog::row(ui, "", |ui| ui.label(dim(*line)));
+            if values != v.hdr_values {
+                v.hdr_values = values;
+                v.hdr_metadata = M::Auto;
+                v.mastering_display = None;
+                v.max_cll = None;
+                v.manual_hdr = Default::default();
+            }
+            if values == HdrValues::Manual {
+                manual_hdr_rows(ui, &mut v.manual_hdr);
+            } else {
+                automatic_hdr_rows(ui, v, picked, drops);
             }
         }
     } else if v.hdr.transfer().is_some() {

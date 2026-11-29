@@ -363,6 +363,8 @@ mod tests {
             hdr_metadata: Default::default(),
             mastering_display: None,
             max_cll: None,
+            hdr_values: Default::default(),
+            manual_hdr: Default::default(),
             alpha: false,
             alpha_mode: Default::default(),
             filename_digits: None,

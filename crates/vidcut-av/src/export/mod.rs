@@ -352,6 +352,9 @@ pub fn choose_metadata(
     mut meta: impl FnMut(&VideoPiece) -> PieceMeta,
 ) -> Option<MetadataChoice> {
     let v = settings.video.as_ref()?;
+    if v.hdr_values == vidcut_core::export::HdrValues::Manual {
+        return Some(metadata::choose_manual(v));
+    }
     if plan.changes_light() {
         return Some(metadata::choose_graded(v));
     }

@@ -94,15 +94,17 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - A wrong guess turns a slideshow into a blink, or a render into thousands of stills.
   - A flag keeps scripts predictable.
 
-## X6. HDR metadata comes from the sources
+## X6. HDR metadata comes from the sources by default
 
 - **Resolve:**
-  - An HDR export carries the metadata of the grading setup: the Mastering Display and the HDR10 metadata (p. 4117).
-  - It also carries Dolby Vision and HDR10+ from the grade (pp. 151, 259–260).
-  - Resolve Studio measures MaxCLL and MaxFALL (p. 282).
+  - An HDR export carries the metadata of the grading setup, with the Embed HDR10 Metadata box on (p. 4117).
+  - The mastering display follows the output color space and the HDR mastering peak. MaxCLL and MaxFALL are 1000 and 400.
+  - HDR10+ comes only from Resolve's own analysis of each shot (pp. 259–260).
 - **vidcut:**
-  - An export carries what its sources tell, or measures it from their frames ([D46](spec.md#12-decisions-on-gaps-and-contradictions)).
-  - With a grade or a LUT, an export measures MaxCLL and MaxFALL on its own frames. It takes nothing from the sources.
+  - HDR Metadata is Automatic by default ([D46](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - Automatic carries what the sources tell, or measures it from their frames.
+  - With a grade or a LUT, Automatic measures MaxCLL and MaxFALL on the frames of the export. It takes nothing from the sources.
+  - Manual writes typed values with Resolve's defaults.
 - **Why:**
   - Phone, camera and graded HDR footage looks on TVs as its sources do.
   - This needs no setup by a colorist.

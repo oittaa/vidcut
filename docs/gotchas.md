@@ -706,6 +706,9 @@ These facts come from measurements in Resolve Studio 21.1.1 and 21.1.2, through 
 
 These facts come from measurements in Resolve Studio 21.2, by hand and through its scripting API.
 
+- **The field "HDR mastering is for" drops a decimal point.**
+  - 123.4, then Tab, shows 1234.
+  - vidcut does not copy this fault. A typed 123.4 gives 123 cd/m².
 - **The Keyframe button of a locked node on the Fusion page adds a key with the value 0.**
   - A Blur with Blur Size 5 was locked. A click on the Keyframe button of Blur Size added a key, and Blur Size showed 0.
   - One undo took back both. The same click after an unlock added a key at 5.
@@ -1151,6 +1154,13 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - An offset of 40 moves it 39 pixels, and an offset of 2 moves it 1 pixel.
   - A negative X offset moves it by the value that the Inspector shows, within 0.1 pixel.
   - vidcut does not copy this fault (`shade`). The shadow moves by the value that the Inspector shows, to the left and to the right.
+- **After an HDR10+ analysis, the `clli` box of an MP4 from Resolve does not match its SEI.**
+  - The SEI holds MaxCLL 1000 and MaxFALL 400 in every render with static metadata.
+  - Without an analysis, the `clli` box holds the same values.
+  - After Analyze All Shots, the box holds MaxCLL 6508 with an HDR10+ target max of 6507, and 10000 with 10000.
+  - Its MaxFALL is 27, 1161 and 529. The HDR report gives a Max FALL of 26.150, 1133.297 and 522.285 for the same pictures.
+  - Thus one file gives two sets of light levels. A player can read either.
+  - vidcut does not copy this fault. The SEI and the boxes of an export hold the same values (`set_on_encoder`).
 
 ## Resolve's key files
 
