@@ -118,7 +118,11 @@ impl Workspace {
             painter.rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
             painter.hline(rect.x_range(), rect.center().y, Stroke::new(1.0, c.line));
             let color = if eq.on { c.selection } else { c.text_dim };
-            let points = curve(&eq, p.settings.sample_rate, rect.shrink(1.0), GRAPH_DB);
+            let bands = TrackEqualizer {
+                gain_db: 0.0,
+                ..eq.clone()
+            };
+            let points = curve(&bands, p.settings.sample_rate, rect.shrink(1.0), GRAPH_DB);
             painter.add(Shape::line(points, Stroke::new(1.0, color)));
             let r = r.on_hover_text("Click To Bypass, Double-Click To Open");
             if r.double_clicked() {
@@ -179,7 +183,9 @@ impl Workspace {
                 held |= value_row_if(ui, on, "Gain", &mut eq.gain_db, GAIN, 1, " dB");
             });
             ui.add_enabled_ui(eq.on, |ui| {
+                let gain = std::mem::take(&mut eq.gain_db);
                 held |= graph(ui, &mut eq, rate, GAIN, GRAPH_DB);
+                eq.gain_db = gain;
                 let of = eq.r#type;
                 let takes = move |kind: EqKind| takes_q(kind, of);
                 egui::Grid::new("track-equalizer-bands")

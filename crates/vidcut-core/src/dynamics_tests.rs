@@ -200,3 +200,24 @@ fn the_equalizer_gain_adds_at_all_frequencies() {
     let at = |freq| (equalizer::response_db(&eq, freq, RATE) * 1e6).round() / 1e6;
     assert_eq!([at(100.0), at(10_000.0)], [12.4, 12.4]);
 }
+
+#[test]
+fn a_new_track_equalizer_has_the_type_fire() {
+    let mut f = three_audio_tracks();
+    f.ok(req("track.set", json!({ "track": "A1", "equalizer": {} })));
+    let t = f.editor.project().track("A1").unwrap();
+    assert_eq!(t.equalizer.as_ref().unwrap().r#type, EqType::Fire);
+}
+
+#[test]
+fn a_typed_band_gain_past_20_db_goes_to_20_db() {
+    let mut f = three_audio_tracks();
+    let bands = json!([{ "band": 2, "gain": 99 }, { "band": 3, "gain": -20.5 }]);
+    f.ok(req(
+        "track.set",
+        json!({ "track": "A1", "equalizer": { "bands": bands } }),
+    ));
+    let t = f.editor.project().track("A1").unwrap();
+    let eq = t.equalizer.as_ref().unwrap();
+    assert_eq!((eq.bands[1].gain, eq.bands[2].gain), (20.0, -20.0));
+}

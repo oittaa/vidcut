@@ -9991,8 +9991,8 @@ pub struct TrackEqualizer {
     pub gain_db: f64,
 }
 
-/// The response curve of a track equalizer: `earth`, the usual one, or one
-/// of three classic mixing desks.
+/// The response curve of a track equalizer: `earth`, the native one, or one
+/// of three classic mixing desks. A new track equalizer has `fire`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EqType {

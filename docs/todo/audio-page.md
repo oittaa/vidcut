@@ -12,7 +12,6 @@
 - Listen of the Sidechain: playback plays the Source alone, and the render does not change.
 - The Sidechain meter of the Dynamics window.
 - User presets of the Dynamics window: save, load and delete.
-- Measure the range of the Gain fader of the track equalizer. vidcut uses −20 to 20 dB.
 - Automation of the fader, the pan, the mute and the effects.
 - Measure the Pan law of a track of three channels or more. vidcut applies the stereo law to its first two channels.
 - The audio effects of the Effects Library.

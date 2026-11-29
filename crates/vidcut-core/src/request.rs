@@ -9441,7 +9441,7 @@ pub struct EqBandSet {
 }
 
 /// A change to a track's equalizer: each field given replaces its own, and
-/// the rest stay as they are. A new one is flat, of the `earth` type, and
+/// the rest stay as they are. A new one is flat, of the `fire` type, and
 /// on unless `on` is false. Band 1 is a `hi_pass` at 70 Hz and band 6 a
 /// `lo_pass` at 22000 Hz, both off, with slopes of 12 dB per octave. Band 2
 /// is a `lo_shelf` at 118 Hz, bands 3 and 4 are `bell` filters at 240 and
@@ -9473,7 +9473,8 @@ pub struct TrackEqualizerSet {
     /// 12, 18 or 24.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lo_pass_slope: Option<u32>,
-    /// The Gain after the bands, in dB, from -20 to 20.
+    /// The Gain after the bands, in dB, from -20 to 20. A value past an
+    /// end goes to that end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gain_db: Option<f64>,
 }

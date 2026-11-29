@@ -706,6 +706,9 @@ These facts come from measurements in Resolve Studio 21.1.1 and 21.1.2, through 
 
 These facts come from measurements in Resolve Studio 21.2, by hand and through its scripting API.
 
+- **Reset of the track equalizer puts band 2 at 119 Hz.**
+  - A new track has band 2 at 118 Hz. Reset gives the other values of a new track.
+  - vidcut does not copy this fault. Reset gives the values of a new track.
 - **The Ratio field of the Dynamics refuses a plain number.**
   - It takes "4:1" and shows "4.0:1". It refuses "4" and "4.0", and the ratio stays 2.0:1.
   - vidcut takes both forms ([spec §9](spec.md#9-audio-pp-642-649650-743744-771-773-778779)).

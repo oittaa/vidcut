@@ -5876,7 +5876,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The manual says that the small graph bypasses the equalizer, and opens its window with a double click (p. 3949).
   - The equalizer comes after the FX and the Dynamics, and before the pan and the fader (p. 3938).
   - The window has a switch, a reset button, the Equalizer Type, a preset menu and a Gain fader after the bands (p. 3950).
-  - The Equalizer Type is Earth, the native curve and the default, or Air, Ice or Fire, the curves of three classic desks (p. 3950).
+  - The manual names the Equalizer Type Earth, the native curve, as the default. Air, Ice and Fire are the curves of three classic desks (p. 3950).
   - The graph has a numbered handle for each band that is on. A drag on a handle changes its frequency and gain (p. 3950).
   - Bands 1 and 6 are off by default (p. 3951):
     - Band 1 has Low Shelf, Bell, High Shelf and High Pass. Band 6 has Low Pass, Low Shelf, Bell and High Shelf.
@@ -5892,9 +5892,13 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The window shows a frequency of 1000 Hz or more in kHz, with one decimal. Thus 1223 Hz shows as 1.2K.
     - The ranges are L 30 to 399 Hz, ML 100 to 1500 Hz, MH 450 to 8000 Hz and H 1400 to 22000 Hz.
     - A typed frequency goes from 20 to 22000 Hz. Outside the range of its band, it moves the band to the range that holds it.
-    - A typed gain or Q outside its range goes to the nearest limit.
+    - A typed gain or Q outside its range goes to the nearest limit. Thus a gain of 99 gives +20.0, −20.5 gives −20.0, and 12.4 stays.
     - Earth, Air and Ice show no Q for a shelf. Fire shows it. A Notch shows no gain and no Q.
     - The strip of a track shows FX, DY and EQ in this order.
+    - A new track has the Type Fire. Three reads in new projects agree, one after a fresh start. No project setting or preference changes it.
+    - The Gain fader goes from −20.0 to +20.0 dB, with one decimal. Its default is 0.0.
+    - The readout of the Gain fader takes no typed value. A drag sets it. The graph does not show the Gain.
+    - Reset gives the Type Fire and the bands of a new track, but band 2 at 119 Hz ([gotchas](gotchas.md#resolves-edits)).
   - The preset menu lists six presets and no presets of the user. Each preset sets the Type Earth, the switch on, the Gain and each band.
   - The presets have these values. A frequency is in Hz, as the window shows it. Bands 1 and 6 have the slope 12:
 
@@ -5941,7 +5945,8 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
       - The slopes 6 and 18 add one filter of the first order.
     - The Gain fader of the window adds its gain at all frequencies.
   - An OTIO export writes no track equalizer. Its tracks have only `Locked`, `SoloOn`, `Audio Type` and `Channels`.
-  - vidcut: the bands start at the values of the Fairlight page. A new Bell has the Q 16/15, and a new shelf has 7/3. The window shows 1.1 and 2.3.
+  - vidcut: the Type and the bands start at the values of the Fairlight page. A new Bell has the Q 16/15, and a new shelf has 7/3. The window shows 1.1 and 2.3.
+  - vidcut: Reset gives the values of a new track, with band 2 at 118 Hz.
   - vidcut: `track.set` sets `equalizer`. A track starts with none. `{}` turns on a flat one, and null takes it off with the usual values.
   - vidcut: the strip of a track in the Mixer has a small graph of the curve. A click on it switches the equalizer on or off.
   - vidcut: a double click on the small graph opens the Equalizer window. Its first click also switches the equalizer.
@@ -5954,7 +5959,8 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Reset and Close are at the bottom of the window.
   - vidcut: `equalizer.preset` applies a preset before the other fields. The Preset menu shows the matching preset, Default or Custom.
   - vidcut: a preset gives a Bell the step of its shown Q. A shelf gets the Q of a new shelf, and a frequency is the shown value.
-  - vidcut: `equalizer.gain_db` is the Gain fader, from −20 to 20 dB. The range is not measured.
+  - vidcut: `equalizer.gain_db` is the Gain fader, from −20 to 20 dB. The window also takes a typed Gain. The graph does not show it.
+  - vidcut: a band gain or a Gain past an end of −20 to 20 dB goes to that end. A value that is not a finite number is refused.
   - vidcut uses the filters above and the rule from a Q to its step (`track::stepped`):
     - A request or a typed value keeps the Q of its step, (n − 10) / 15, at most 10.3.
     - Step 21 shows 0.7 ([gotchas](gotchas.md#resolves-edits)).

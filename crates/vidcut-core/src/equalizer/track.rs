@@ -156,7 +156,7 @@ pub fn takes_slope(kind: EqKind, of: EqType) -> bool {
 pub fn first() -> TrackEqualizer {
     TrackEqualizer {
         on: true,
-        r#type: EqType::Earth,
+        r#type: EqType::Fire,
         bands: std::array::from_fn(|i| EqBand {
             on: (1..BANDS - 1).contains(&i),
             kind: FIRST_KIND[i],
@@ -326,7 +326,7 @@ fn checked_band(i: usize, kind: Option<EqKind>, set: &EqBandSet) -> Result<()> {
         in_range("frequency", v, &FREQUENCY)?;
     }
     if let Some(v) = set.gain {
-        in_range("gain", v, &GAIN)?;
+        limited_gain(v)?;
     }
     if let Some(v) = set.q {
         in_range("Q", v, &Q)?;
@@ -350,9 +350,17 @@ pub fn check(set: &TrackEqualizerSet) -> Result<()> {
     checked_slope("hi_pass_slope", set.hi_pass_slope)?;
     checked_slope("lo_pass_slope", set.lo_pass_slope)?;
     if let Some(v) = set.gain_db {
-        in_range("gain", v, &GAIN)?;
+        limited_gain(v)?;
     }
     Ok(())
+}
+
+pub fn limited_gain(v: f64) -> Result<f64> {
+    if v.is_finite() {
+        Ok(v.clamp(*GAIN.start(), *GAIN.end()))
+    } else {
+        Err(Error::invalid("an equalizer gain is a finite number"))
+    }
 }
 
 pub fn patched(old: Option<&TrackEqualizer>, set: &TrackEqualizerSet) -> Result<TrackEqualizer> {
@@ -362,7 +370,7 @@ pub fn patched(old: Option<&TrackEqualizer>, set: &TrackEqualizerSet) -> Result<
         eq = preset(p);
     }
     if let Some(v) = set.gain_db {
-        eq.gain_db = v;
+        eq.gain_db = limited_gain(v)?;
     }
     if let Some(on) = set.on {
         eq.on = on;
@@ -388,7 +396,7 @@ pub fn patched(old: Option<&TrackEqualizer>, set: &TrackEqualizerSet) -> Result<
             band.freq = v;
         }
         if let Some(v) = b.gain {
-            band.gain = v;
+            band.gain = limited_gain(v)?;
         }
         if let Some(v) = b.q {
             band.q = stepped(v);
@@ -423,6 +431,15 @@ pub fn problem(eq: &TrackEqualizer) -> Option<String> {
 }
 
 impl TrackEqualizer {
+    pub fn clamped(mut self) -> Self {
+        let limit = |v: f64| v.clamp(*GAIN.start(), *GAIN.end());
+        self.gain_db = limit(self.gain_db);
+        for band in &mut self.bands {
+            band.gain = limit(band.gain);
+        }
+        self
+    }
+
     pub fn heard(&self) -> bool {
         self.on && (self.gain_db != 0.0 || self.bands.iter().any(EqBand::changes_sound))
     }
