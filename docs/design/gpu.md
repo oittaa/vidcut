@@ -205,10 +205,10 @@ The AI upscalers share one path in the reader:
 - A picture has a key (`PictureId`). It comes from a run of the upscaler (`Session`, `upscale::Run`), which starts at `upscale::first_frame`.
 - A run takes frames in order. It reads them from the reader's queue, or with a second `VideoReader` (`Source::seek_ahead`).
 - The run gives each picture once, and keeps the last one for a change of size.
-- A picture of AI Fast or AI Slow stays on the GPU as RGB (`held::Held`). The export draws it there (`Layout::Rgb`, `Layout::Rgb48`).
-- AI Fast takes and gives 16-bit RGB in the timeline color space (`upscale_form`). AI Slow takes and gives 16-bit SDR RGB. The scaler of macOS takes 16-bit 4:4:4 VideoToolbox frames (P416) in the timeline color space.
+- A picture of AI Fast or AI Slow stays on the GPU as RGB (`held::Held`). The export draws it there (`Layout::Rgb`, `Layout::Rgb48`, `Layout::Rgbaf32`).
+- AI Fast takes and gives 32-bit float RGB in the timeline color space (`upscale_form`). AI Slow takes and gives 16-bit SDR RGB. The scaler of macOS takes 16-bit 4:4:4 VideoToolbox frames (P416) in the timeline color space.
   - The AI upscalers refuse 8-bit pictures.
-  - Why: 16 bits keep HDR pictures. In the test of `hdr_check`, AI Fast and AI Slow came nearer to the real frames with 16 bits than with 8 bits.
+  - Why: 32-bit float keeps values outside 0..1 and HDR pictures. In the test of `hdr_check`, AI Fast and AI Slow came nearer to the real frames with 16 bits than with 8 bits.
 - The reader drops a run for a frame that the run does not give (`RUN_JUMP`).
 - `upscale::report` tells what the upscaler makes now and its last work. The stats panel shows it (`UpscaleStats`).
 - Each kept picture tells its own upscaler and sizes (`Origin`, [playback](playback.md#the-engine)).
@@ -240,6 +240,7 @@ GPU memory:
 AI Fast (`nanovsr`):
 
 - NanoVSR 5.4M in WGSL shaders on the shared off-screen device.
+- It reads and writes 32-bit float RGB (`Depth::Float`). `PACK` clamps the model input to 0..1, and `last_shader` applies the residual to the 0..1 part of the bilinear base.
 - It works in chunks on a fixed grid of the file's frames (`nanovsr::FRAMES`). Thus the viewer and an export get the same pictures.
 - It gives the asked frame first. A thread (`vidcut-upscale-rest`) makes the rest of the chunk.
   - Why: the viewer shows the frame after about half the work.

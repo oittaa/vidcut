@@ -170,8 +170,17 @@ fn main() {
         return;
     }
     let only = args.get(1).map(String::as_str);
-    let upscalers = match only {
-        Some("retime") => Vec::new(),
+    let which = args.get(2).map(String::as_str);
+    let upscalers = match (only, which) {
+        (Some("retime"), _) => Vec::new(),
+        (Some("scale"), Some("fast")) => upscalers()
+            .into_iter()
+            .filter(|&u| u == Upscaler::AiFast)
+            .collect(),
+        (Some("scale"), Some("slow")) => upscalers()
+            .into_iter()
+            .filter(|&u| u == Upscaler::AiSlow)
+            .collect(),
         _ => upscalers(),
     };
     let retimes = match only {
@@ -180,7 +189,7 @@ fn main() {
     };
     let dir = vidcut_core::dirs::models();
     println!(
-        "pipes: PQ or HLG and SDR (16-bit for Upscale, 32-bit float for Retime); references drawn at 1920x1080"
+        "pipes: PQ or HLG and SDR (32-bit float for AI Fast and Retime, 16-bit for AI Slow and macOS); references drawn at 1920x1080"
     );
     println!(
         "dE: mean dE ITP (BT.2124), lower is better; PSNR in dB on code values, higher is better"
