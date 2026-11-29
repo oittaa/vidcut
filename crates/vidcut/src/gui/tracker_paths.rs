@@ -286,7 +286,19 @@ impl Workspace {
         {
             match hit_at(press) {
                 Some(Hit { point: Some(i), .. }) => {
-                    let more = ui.input(|i| i.modifiers.command);
+                    let more = ui.input(|i| {
+                        (i.events.iter().rev())
+                            .find_map(|e| match e {
+                                egui::Event::PointerButton {
+                                    button: egui::PointerButton::Primary,
+                                    pressed: false,
+                                    modifiers,
+                                    ..
+                                } => Some(modifiers.command),
+                                _ => None,
+                            })
+                            .unwrap_or(i.modifiers.command)
+                    });
                     let points = &mut self.effects_page.path_points;
                     match points.iter().position(|p| *p == i) {
                         Some(at) if more => {
