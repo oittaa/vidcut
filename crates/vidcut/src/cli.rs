@@ -530,6 +530,7 @@ const EXAMPLES: &[(&str, &str)] = &[
          vidcut track set A3 --solo-safe true\n  vidcut track set A1 --voice-isolation 75\n  \
          vidcut track set A2 --duck '{}' --download\n  \
          vidcut track set A2 --duck '{\"sources\":[\"A1\"],\"amount_db\":6,\"detect\":\"level\"}'\n  \
+         vidcut track set A2 --duck '{\"all_other_tracks\":true}'\n  \
          vidcut track set A2 --duck '{\"on\":false}'\n  \
          vidcut track set A2 --duck null\n  \
          vidcut track set A1 --equalizer '{\"type\":\"fire\",\"bands\":[{\"band\":3,\"gain\":4}]}'\n  \

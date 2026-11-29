@@ -1131,11 +1131,15 @@ fn ducking(f: &mut Fields, before: &[Value], duck: &Value) {
     if !duck.is_object() {
         return;
     }
-    if let Some(sources) = duck["sources"].as_array() {
-        let names = |a: &[Value]| match a {
-            [] => Shown::of("none"),
-            a => Shown::of(a.iter().map(raw).collect::<Vec<_>>().join(", ")),
-        };
+    let names = |a: &[Value]| match a {
+        [] => Shown::of("none"),
+        a => Shown::of(a.iter().map(raw).collect::<Vec<_>>().join(", ")),
+    };
+    let new = match duck["sources"].as_array() {
+        Some(a) => Some(names(a)),
+        None => (duck["all_other_tracks"] == true).then(|| Shown::of("all other tracks")),
+    };
+    if let Some(new) = new {
         let old = before
             .iter()
             .map(|d| {
@@ -1144,7 +1148,7 @@ fn ducking(f: &mut Fields, before: &[Value], duck: &Value) {
                     .map_or_else(|| Shown::of("usual"), |a| names(a))
             })
             .collect();
-        f.shown("Sources", old, names(sources));
+        f.shown("Sources", old, new);
     }
     let fields: [(&str, &str, Show, Value); 7] = [
         ("amount_db", "Duck Amount", &level, json!(AMOUNT_DB)),

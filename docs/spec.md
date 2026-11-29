@@ -8803,7 +8803,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - A gap of 100 ms between two sources keeps the full dip, with a Hold of 150 ms.
     - The render has no delay. The source and the target stay aligned with the timeline.
     - A typed value past a limit becomes that limit. For example, a Duck Level of 25 becomes 18, and a Hold of −5 becomes 0.
-    - On a timeline with two audio tracks, Source 1 of a new Ducker is the other track. With three tracks, Source 1 is empty.
+    - On a timeline with two audio tracks, Source 1 of a new Ducker is the other track. With three or four tracks, Source 1 is empty.
     - On a mono target track, the gain follows the rule of Sound level below.
   - **A stereo target track in Resolve** ([gotchas](gotchas.md#resolves-renders)):
     - Rise Time, Hold and Recovery Time act at half their values.
@@ -8865,12 +8865,14 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - `track.set` refuses a value that is not a finite number, and changes no value.
     - The project file keeps only the values that are not the usual ones.
   - **Sources:**
-    - A new ducking has every other audio track as its sources (X13).
+    - A new ducking has the other audio track as its source when the timeline has two audio tracks. With more, it has no source, as in Resolve.
+    - All Other Tracks, at the top of the sources menu, makes every other audio track a source (`all_other_tracks`).
     - A source is an audio track. A track cannot duck under itself.
     - When a track is removed, it leaves the sources. The other sources follow their new numbers.
   - Each change is one undo step.
   - **Mixer:**
     - The strip of each track has Ducking, its sources (Under …) and its Amount.
+    - The sources menu has All Other Tracks, then a box for each other audio track.
     - Advanced opens the Ducking window: Detect, Threshold, Lookahead, Rise Time, Hold and Recovery Time.
   - **OpenTimelineIO:**
     - Resolve leaves the Ducker out of its OTIO export. Its tracks hold only the audio type, the lock and the solo.
