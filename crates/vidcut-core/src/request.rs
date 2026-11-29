@@ -1823,8 +1823,10 @@ pub enum Request {
         /// Ducking: the track dips by its Duck Amount where any of its
         /// sources is active, by speech or by sound level. Each field given
         /// replaces its own; null takes it off with its settings. `{}`
-        /// turns it on with the usual values, under every other audio
-        /// track. Sources not measured yet are measured first.
+        /// turns it on with the usual values. Its source is the other audio
+        /// track when there is only one; else it has none.
+        /// `all_other_tracks` makes every other audio track a source.
+        /// Sources not measured yet are measured first.
         #[serde(
             default,
             deserialize_with = "given",
@@ -5923,6 +5925,16 @@ pub enum Request {
     /// Close a window `gui.show` opens. Answers what `gui.state` does.
     #[serde(rename = "gui.close")]
     GuiClose { panel: GuiPanel },
+    /// Toggle On/Off of View > Viewer Overlay, as the `viewer_overlay` key
+    /// does. `on: false` hides the handles of the viewer's tool and keeps
+    /// the tool: its button dims, and `gui.state` gives it as
+    /// `hidden_overlay`. `on: true` shows the handles again. Left out, it
+    /// hides them or shows them. Answers what `gui.state` does.
+    #[serde(rename = "gui.viewer_overlay")]
+    GuiViewerOverlay {
+        #[serde(default)]
+        on: Option<bool>,
+    },
     /// Show a page of the window: `cut`; `effects`, the node editor of
     /// the composition of the topmost clip at the playhead; `color`, the
     /// primary correction of that clip or of the timeline; `audio`, the
@@ -6074,8 +6086,9 @@ pub enum Request {
     /// the In), the
     /// grade of the color page, its node stack `layer` and its nodes
     /// selected (`grade_nodes`), the edit points selected, the target track, the timeline's zoom and
-    /// Timeline Options, the windows open, and the selected `jobs` of the
-    /// render queue with `job_details`.
+    /// Timeline Options, the windows open, the viewer tool that
+    /// `gui.viewer_overlay` hid (`hidden_overlay`), and the selected `jobs`
+    /// of the render queue with `job_details`.
     #[serde(rename = "gui.state")]
     GuiState {},
     /// What an edit takes from the source. The two icons at the left of the edit buttons.
@@ -8283,7 +8296,8 @@ pub struct NodeChange {
     /// On, the values of the node do not change until it is unlocked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locked: Option<bool>,
-    /// How much of a `blur`, an `effect` or a `merge` shows, from 0 to 1.
+    /// How much of a `blur`, an `effect`, a `merge` or a `tracker` shows,
+    /// from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blend: Option<f64>,
     /// On, with a mask on its effect mask, a tool works on the full picture,
@@ -9221,10 +9235,11 @@ impl DynamicZoomSet {
 }
 
 /// A change to a track's ducking: each field given replaces its own, and
-/// the rest stay as they are. A new one is on, under every other audio
-/// track, at the usual values: Duck Amount 2.7 dB, Lookahead 15 ms,
-/// Rise Time 10 ms, Hold 150 ms, Recovery Time 750 ms, by speech, and from
-/// -40.5 dBFS by level. A value past an end of its range is set to that end.
+/// the rest stay as they are. A new one is on, at the usual values: Duck
+/// Amount 2.7 dB, Lookahead 15 ms, Rise Time 10 ms, Hold 150 ms, Recovery
+/// Time 750 ms, by speech, and from -40.5 dBFS by level. Its source is the
+/// other audio track when there is only one; else it has none. A value past
+/// an end of its range is set to that end.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DuckSet {
@@ -9234,6 +9249,9 @@ pub struct DuckSet {
     /// The audio tracks whose sound dips it (`A2`), never its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sources: Option<Vec<String>>,
+    /// True: its sources are every other audio track. Not with `sources`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all_other_tracks: bool,
     /// The Duck Amount: how far it dips, in dB, from 0 to 18.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub amount_db: Option<f64>,
@@ -9878,6 +9896,7 @@ impl Request {
                 | Self::GuiQuit {}
                 | Self::GuiShow { .. }
                 | Self::GuiClose { .. }
+                | Self::GuiViewerOverlay { .. }
                 | Self::GuiPage { .. }
                 | Self::GuiNodes { .. }
                 | Self::GuiGradeNodes { .. }
@@ -10489,6 +10508,13 @@ mod tests {
                 audio_only: None,
             }
         );
+    }
+
+    #[test]
+    fn viewer_overlay_with_no_field_toggles() {
+        let request =
+            Request::from_parts("gui.viewer_overlay", Some(serde_json::json!({}))).unwrap();
+        assert_eq!(request, Request::GuiViewerOverlay { on: None });
     }
 
     #[test]

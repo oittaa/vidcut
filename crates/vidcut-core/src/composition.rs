@@ -1822,6 +1822,7 @@ impl Tool {
             Tool::Blur(_)
                 | Tool::Effect(_)
                 | Tool::Merge(_)
+                | Tool::Tracker(_)
                 | Tool::TextPlus(_)
                 | Tool::Background(_)
                 | Tool::FastNoise(_)

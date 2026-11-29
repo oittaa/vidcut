@@ -149,3 +149,49 @@ fn a_ducker_value_that_is_not_a_number_is_refused() {
     assert!(crate::duck::limited("hold_ms", f64::NAN, crate::duck::HOLD).is_err());
     assert!(crate::duck::limited("hold_ms", f64::INFINITY, crate::duck::HOLD).is_err());
 }
+
+fn sources_of_new(audio_tracks: usize, duck: serde_json::Value) -> Vec<String> {
+    let mut f = Fixture::new(&[(10.0, true)]);
+    f.append("m1", 0, 100);
+    for _ in 1..audio_tracks {
+        f.ok(json!({"method": "track.add", "params": {"kind": "audio"}}));
+    }
+    f.ok(json!({"method": "track.set", "params": {"track": "A2", "duck": duck}}));
+    f.editor
+        .project()
+        .track("A2")
+        .unwrap()
+        .duck
+        .clone()
+        .unwrap()
+        .sources
+}
+
+#[test]
+fn a_new_ducking_with_one_other_audio_track_ducks_under_it() {
+    assert_eq!(sources_of_new(2, json!({"detect": "level"})), ["A1"]);
+}
+
+#[test]
+fn a_new_ducking_with_two_other_audio_tracks_has_no_sources() {
+    assert!(sources_of_new(3, json!({"detect": "level"})).is_empty());
+}
+
+#[test]
+fn all_other_tracks_makes_every_other_audio_track_a_source() {
+    let set = json!({"all_other_tracks": true, "detect": "level"});
+    assert_eq!(sources_of_new(3, set), ["A1", "A3"]);
+}
+
+#[test]
+fn all_other_tracks_with_sources_is_refused() {
+    let mut f = Fixture::new(&[(10.0, true)]);
+    f.append("m1", 0, 100);
+    f.ok(json!({"method": "track.add", "params": {"kind": "audio"}}));
+    let duck = json!({"all_other_tracks": true, "sources": ["A1"]});
+    let e = f.err(json!({"method": "track.set", "params": {"track": "A2", "duck": duck}}));
+    assert_eq!(
+        e.message,
+        "duck takes sources or all_other_tracks, not both"
+    );
+}

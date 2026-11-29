@@ -867,7 +867,7 @@ Writing:
 
 - A track can carry a `Duck` ([spec D76](../spec.md#12-decisions-on-gaps-and-contradictions)). It holds `on`, its `sources` by track id, the Duck Amount, the four times, `detect` (`DuckDetect`) and `threshold_db`.
 - Each value is left out at its usual value. `on` is written only when it is off.
-- `track.set` takes a `DuckSet`. Its fields replace their own (`duck::patched`). A new `Duck` takes `duck::default_sources`.
+- `track.set` takes a `DuckSet`. Its fields replace their own (`duck::patched`). A new `Duck` takes `duck::default_sources`. `all_other_tracks` sets `duck::other_tracks`.
 - `duck::checked` is the check that `track.set`, `validate::violations` and the import of an OTIO file share.
 - `duck::patched` sets a value past an end of its range to that end (`duck::limited`). A value that is not a finite number is refused.
 - An import sets the values of a `Duck` in the same way (`Duck::clamped`).

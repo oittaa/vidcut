@@ -33,7 +33,7 @@ use vidcut_core::validate::{GAIN, PAN};
 
 use super::dialog;
 use super::isolation::{Isolate, heard};
-use super::placing::{changed, ease_label, mode_label, target};
+use super::placing::{Overlay, changed, ease_label, mode_label, target};
 use super::theme;
 use super::timeline::SpeedDialog;
 use super::timeline::tools::landing;
@@ -3195,6 +3195,7 @@ impl Workspace {
             }
             let moved = operation_rows(ui, (slot, &clip.id, &node.name), (t, at), acts);
             go = go.or(moved);
+            node_value(ui, i, (slot, node), (EffectValue::Blend, "Blend"), acts);
             let multiply = (slot, "Multiply by Mask", node.multiply_by_mask, false);
             check(ui, multiply, "multiply_by_mask", acts);
             if comp.mask_picture(node).is_some() {
@@ -6917,7 +6918,8 @@ impl Workspace {
     }
 
     fn show_boxes(&mut self, chosen: &[Chosen]) {
-        self.timeline.picture_grab.tool = Some(PictureTool::DynamicZoom);
+        let boxes = Overlay::Tool(PictureTool::DynamicZoom);
+        self.timeline.picture_grab.show(boxes);
         let Some(p) = self.project_shared() else {
             return;
         };

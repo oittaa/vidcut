@@ -853,6 +853,11 @@ pub fn describe_at(
         }
         "gui.show" => format!("Show {}", d.text("panel")),
         "gui.close" => format!("Close {}", d.text("panel")),
+        "gui.viewer_overlay" => match params["on"].as_bool() {
+            Some(true) => "Viewer overlay on".into(),
+            Some(false) => "Viewer overlay off".into(),
+            None => "Viewer overlay on or off".into(),
+        },
         "gui.page" => format!("Show the {} page", d.text("page")),
         "gui.nodes" => match d.list("nodes") {
             n if n.is_empty() => "Select no nodes".into(),
