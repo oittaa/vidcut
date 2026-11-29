@@ -17,13 +17,14 @@ use vidcut_core::model::{
     AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping,
     BlurFilter, Border, BorderLevel, CellShape, Clip, ClipRetime, ClipScaling, CompositeMode,
     Composition, Connect, DynamicZoom, Ease, EbuLevel, Effect, EffectKind, EffectType, EffectValue,
-    FastNoise, FillMethod, FilmGrain, FindModel, FindValues, GaussianBlur, Generator, Glow,
-    GlowAlpha, GlowFraming, GlowOutput, Gradient, GradientRepeat, GradientStop, GradientType,
+    FastNoise, FillMethod, FilmGrain, FilterMethod, FindModel, FindValues, GaussianBlur, Generator,
+    Glow, GlowAlpha, GlowFraming, GlowOutput, Gradient, GradientRepeat, GradientStop, GradientType,
     GrainComposite, GrainPreset, JoinStyle, Keyframe, Mask, MaskChannel, Merge, MergeEdges,
     MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel,
     PatternKind, Picture, PictureTool, PivotType, Project, ReferenceTime, Retime, ShadingElement,
     Sharpen, Speed, SubPixel, Subject, TextLayout, TextPlus, Tool, ToolType, TrackKind, Tracker,
-    TrackerMerge, TrackerOperation, Upscaler, Vignette, VignetteMode, VignetteShape, ZoomBox,
+    TrackerMerge, TrackerOperation, Upscaler, Vignette, VignetteMode, VignetteShape, WindowMethod,
+    ZoomBox,
 };
 use vidcut_core::ops::picture::{cleared, effect_checked, has_picture};
 use vidcut_core::place::{crop_unit, mapped};
@@ -2373,6 +2374,7 @@ fn node_rows(
             );
             let edge = (m.edges(), MergeEdges::default());
             choice_row(ui, (slot, "Edges", "edges"), edge, edges, acts);
+            filter_rows(ui, slot, m, acts);
             let invert = (slot, "Invert Transform", m.invert_transform, false);
             check(ui, invert, "invert_transform", acts);
         }
@@ -2501,6 +2503,35 @@ fn picture_mask_rows(ui: &mut egui::Ui, slot: usize, n: &Node, acts: &mut Vec<Ac
     ui.end_row();
 }
 
+fn filter_rows(ui: &mut egui::Ui, slot: usize, m: &Merge, acts: &mut Vec<Act>) {
+    let filters = (
+        &FilterMethod::ALL[..],
+        FilterMethod::label as fn(FilterMethod) -> &'static str,
+    );
+    let filter = (m.filter(), FilterMethod::default());
+    choice_row(
+        ui,
+        (slot, "Filter Method", "filter_method"),
+        filter,
+        filters,
+        acts,
+    );
+    if m.filter().windowed() {
+        let windows = (
+            &WindowMethod::ALL[..],
+            WindowMethod::label as fn(WindowMethod) -> &'static str,
+        );
+        let window = (m.window(), WindowMethod::default());
+        choice_row(
+            ui,
+            (slot, "Window Method", "window_method"),
+            window,
+            windows,
+            acts,
+        );
+    }
+}
+
 fn tracker_edge_label(e: MergeEdges) -> &'static str {
     match e {
         MergeEdges::Canvas => "Black",
@@ -2554,6 +2585,7 @@ fn operation_rows(
             acts.push(node_set(slot, "subtractive_additive", json!(v)));
         }
     }
+    filter_rows(ui, slot, &m, acts);
     let edges = (
         &MergeEdges::ALL[..],
         tracker_edge_label as fn(MergeEdges) -> &'static str,

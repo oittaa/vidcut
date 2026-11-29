@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use crate::error::ErrorCode;
+use crate::model::{FilterMethod, WindowMethod};
 use crate::test_support::{Fixture, row};
 
 fn fixture() -> Fixture {
@@ -896,4 +897,53 @@ fn a_delete_of_a_path_keeps_the_value_of_its_frame() {
     let p = &node.tool.tracker().unwrap().patterns[1];
     let middle = p.middle().map(|v| (v * 1e6).round() / 1e6);
     assert_eq!((middle, p.path.is_none()), ([0.500465, 0.400137], true));
+}
+
+fn merge_of(f: &Fixture, clip: &str, node: &str) -> crate::model::Merge {
+    let c = f.editor.project().clip(clip).unwrap();
+    let comp = c.picture.as_ref().and_then(|x| x.composition.as_ref());
+    let tool = &comp.unwrap().node(node).unwrap().tool;
+    match tool {
+        crate::model::Tool::Merge(m) => m.clone(),
+        crate::model::Tool::Tracker(t) => t.merging(),
+        _ => panic!("{node} has no merge"),
+    }
+}
+
+#[test]
+fn a_merge_keeps_the_filter_and_the_window_it_is_given() {
+    let mut f = fixture();
+    let clip = f.append("m1", 0, 100);
+    f.ok(req("comp.add", json!({"clip": clip, "tool": "merge"})));
+    let set =
+        json!({"clip": clip, "node": "Merge1", "filter_method": "sinc", "window_method": "kaiser"});
+    f.ok(req("comp.set", set));
+    let m = merge_of(&f, &clip, "Merge1");
+    assert_eq!(
+        (m.filter_method, m.window_method),
+        (Some(FilterMethod::Sinc), Some(WindowMethod::Kaiser))
+    );
+}
+
+#[test]
+fn a_linear_filter_leaves_the_merge_at_its_usual_filter() {
+    let mut f = fixture();
+    let clip = f.append("m1", 0, 100);
+    f.ok(req("comp.add", json!({"clip": clip, "tool": "merge"})));
+    let set = json!({"clip": clip, "node": "Merge1", "filter_method": "linear"});
+    f.ok(req("comp.set", set));
+    assert_eq!(merge_of(&f, &clip, "Merge1").filter_method, None);
+}
+
+#[test]
+fn a_tracker_reads_its_moved_picture_with_its_own_filter() {
+    let mut f = fixture();
+    let clip = f.append("m1", 0, 100);
+    f.ok(req("comp.add", json!({"clip": clip, "tool": "tracker"})));
+    let set = json!({"clip": clip, "node": "Tracker1", "filter_method": "catmull_rom"});
+    f.ok(req("comp.set", set));
+    assert_eq!(
+        merge_of(&f, &clip, "Tracker1").filter(),
+        FilterMethod::CatmullRom
+    );
 }

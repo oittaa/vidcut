@@ -6473,6 +6473,13 @@ pub struct Tracker {
     /// `canvas`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edges: Option<MergeEdges>,
+    /// How a `match_move` reads the moved picture between its pixels, as on
+    /// a `merge`. Usual: `linear`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter_method: Option<FilterMethod>,
+    /// The window of a `sinc` or a `bessel` filter. Usual: `hanning`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_method: Option<WindowMethod>,
     /// The math that puts one picture of a `match_move` on the other, as on
     /// a `merge`. Only `fg_over_bg` and `bg_over_fg` take it. Usual: `normal`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6821,8 +6828,9 @@ pub struct Connect {
 /// A merge of the picture on the `foreground` of its node over the
 /// picture on its `input`, the background. The result has the size of the
 /// background. First the foreground is flipped, sized, turned and moved,
-/// about its middle, and filtered linearly. A field left out is at its
-/// usual value. Its numbers can have keyframes, in the `keys` of its node.
+/// about its middle, and read with its `filter_method`. A field left out is
+/// at its usual value. Its numbers can have keyframes, in the `keys` of its
+/// node.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Merge {
     /// Where the middle of the foreground goes, `[x, y]` as fractions of
@@ -6850,6 +6858,12 @@ pub struct Merge {
     /// What lies around the foreground. Usual: `canvas`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edges: Option<MergeEdges>,
+    /// How the foreground is read between its pixels. Usual: `linear`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter_method: Option<FilterMethod>,
+    /// The window of a `sinc` or a `bessel` filter. Usual: `hanning`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_method: Option<WindowMethod>,
     /// The math that puts the foreground on the background. Usual: `normal`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apply_mode: Option<ApplyMode>,
@@ -7191,7 +7205,8 @@ pub struct TextPlus {
     /// -1000000 to 1000000. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_spacing: Option<f64>,
-    /// The point of the text that goes on `center`, down, from -1 to 1. At
+    /// The point of the text that goes on `center`, down, from -1000000 to
+    /// 1000000. At
     /// -1 the top of the block, which is one em less the descent of the font
     /// above the first baseline. At 1 the last baseline. In between, a
     /// straight blend; 0 is the middle. In a text box, where the lines lie
@@ -7199,7 +7214,8 @@ pub struct TextPlus {
     /// its bottom. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vertical_anchor: Option<f64>,
-    /// The point of each line that goes on `center`, across, from -1 to 1.
+    /// The point of each line that goes on `center`, across, from -1000000
+    /// to 1000000.
     /// At -1 the start of the line, at 1 the end of its last character's
     /// advance, 0 the middle. In a text box, where each line lies across the
     /// box: -1 its start on the left side, 1 its end on the right side.
@@ -7207,12 +7223,13 @@ pub struct TextPlus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub horizontal_anchor: Option<f64>,
     /// In a `text_box`, how far the lines spread down to fill the box, from
-    /// 0 to 1. At 1 the block is as high as the box. Usual: 0.
+    /// -1000000 to 1000000. At 1 the block is as high as the box. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vertical_justify: Option<f64>,
     /// In a `text_box`, how far each line spreads across to fill the box,
-    /// from 0 to 1. The spaces of the line take the room. The last line of
-    /// each paragraph does not spread. Usual: 0.
+    /// from -1000000 to 1000000. At 1 the line is as wide as the box. The
+    /// spaces of the line take the room. Below 0 it does not spread. The
+    /// last line of each paragraph does not spread. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub horizontal_justify: Option<f64>,
     /// How the lines lie. Usual: `point`.
@@ -7234,11 +7251,11 @@ pub struct TextPlus {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clip_to_box: bool,
     /// Where the text goes, `[x, y]` as fractions of the picture from its
-    /// bottom left, each from -10 to 10. Usual: `[0.5, 0.5]`.
+    /// bottom left, each from -1000000 to 1000000. Usual: `[0.5, 0.5]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub center: Option<[f64; 2]>,
-    /// How large the laid out text is, about `center`, from 0 to 1000000.
-    /// Usual: 1.
+    /// How large the laid out text is, about `center`, from -1000000 to
+    /// 1000000. Below 0 the text also turns half a turn. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_size: Option<f64>,
     /// Degrees the text is turned counterclockwise about `center`. Usual: 0.
@@ -7270,7 +7287,8 @@ pub struct ShadingElement {
     /// for element 4, else `text_fill`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appearance: Option<Appearance>,
-    /// Its color, `[r, g, b]`, each from 0. Usual: `[1, 0, 0]` for element 2,
+    /// Its color, `[r, g, b]`, each from -1000000 to 1000000. Usual:
+    /// `[1, 0, 0]` for element 2,
     /// `[0, 0, 0]` for element 3, `[0, 0, 1]` for element 4, else `[1, 1, 1]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<[f64; 3]>,
@@ -7396,6 +7414,55 @@ pub enum MergeEdges {
     Duplicate,
     /// The foreground again, in a grid, each other copy mirrored.
     Mirror,
+}
+
+/// How a `merge` or the `match_move` of a `tracker` reads the moved
+/// picture between its pixels. Each filter but `nearest_neighbor` weighs
+/// the pixels near the point by a kernel of their distance d, in pixels of
+/// the picture, across and down. The weights add up to 1. Where the picture
+/// gets smaller by a factor, the kernel gets wider by that factor.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterMethod {
+    /// The pixel under the point, also where the picture gets smaller.
+    NearestNeighbor,
+    /// 1 for d under 0.5, and 0.5 at 0.5.
+    Box,
+    /// 1 - d, out to 1.
+    #[default]
+    Linear,
+    /// The quadratic B-spline, out to 1.5.
+    Quadratic,
+    /// The cubic B-spline, out to 2. It is soft.
+    Cubic,
+    /// The Catmull-Rom spline, out to 2.
+    CatmullRom,
+    /// exp(-2 d²), out to 2.5.
+    Gaussian,
+    /// The Mitchell-Netravali cubic with B and C at 1/3, out to 2.
+    Mitchell,
+    /// sinc(d) × sinc(d / 3), out to 3.
+    Lanczos,
+    /// sinc(d) × the window of `window_method`, out to 4.
+    Sinc,
+    /// 2 J1(π d) / (π d) × the window of `window_method`, out to 3.2383.
+    Bessel,
+}
+
+/// The window of a `sinc` or a `bessel` filter. t is d over the reach of
+/// the filter.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowMethod {
+    /// 0.5 + 0.5 cos(π t).
+    #[default]
+    Hanning,
+    /// 0.54 + 0.46 cos(π t).
+    Hamming,
+    /// 0.42 + 0.5 cos(π t) + 0.08 cos(2π t).
+    Blackman,
+    /// I0(6.5 √(1 - t²)) / I0(6.5).
+    Kaiser,
 }
 
 /// The math of a `merge`. F and B are the colors of the foreground and the

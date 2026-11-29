@@ -2652,6 +2652,8 @@ mod tests {
                                 operation: None,
                                 merge: None,
                                 edges: None,
+                                filter_method: None,
+                                window_method: None,
                                 apply_mode: None,
                                 operator: None,
                                 subtractive_additive: None,

@@ -810,15 +810,15 @@ fn text_slot(t: &mut TextPlus, value: EffectValue) -> Slot<'_> {
     use EffectValue as V;
     Some(match value {
         V::Size => (t.size.get_or_insert(TextPlus::SIZE), Mask::SIZES),
-        V::Tracking => (t.tracking.get_or_insert(1.0), TextPlus::SPACINGS),
-        V::LineSpacing => (t.line_spacing.get_or_insert(1.0), TextPlus::SPACINGS),
-        V::VerticalAnchor => (t.vertical_anchor.get_or_insert(0.0), TextPlus::ANCHORS),
-        V::HorizontalAnchor => (t.horizontal_anchor.get_or_insert(0.0), TextPlus::ANCHORS),
-        V::VerticalJustify => (t.vertical_justify.get_or_insert(0.0), TextPlus::JUSTIFIES),
-        V::HorizontalJustify => (t.horizontal_justify.get_or_insert(0.0), TextPlus::JUSTIFIES),
+        V::Tracking => (t.tracking.get_or_insert(1.0), TextPlus::VALUES),
+        V::LineSpacing => (t.line_spacing.get_or_insert(1.0), TextPlus::VALUES),
+        V::VerticalAnchor => (t.vertical_anchor.get_or_insert(0.0), TextPlus::VALUES),
+        V::HorizontalAnchor => (t.horizontal_anchor.get_or_insert(0.0), TextPlus::VALUES),
+        V::VerticalJustify => (t.vertical_justify.get_or_insert(0.0), TextPlus::VALUES),
+        V::HorizontalJustify => (t.horizontal_justify.get_or_insert(0.0), TextPlus::VALUES),
         V::Width => (t.width.get_or_insert(TextPlus::BOX), Mask::SIZES),
         V::Height => (t.height.get_or_insert(TextPlus::BOX), Mask::SIZES),
-        V::LayoutSize => (t.layout_size.get_or_insert(1.0), Mask::SIZES),
+        V::LayoutSize => (t.layout_size.get_or_insert(1.0), TextPlus::VALUES),
         V::Angle => (t.angle.get_or_insert(0.0), Mask::TURNS),
         _ => return None,
     })
@@ -1037,9 +1037,11 @@ fn node_point(tool: &mut Tool, value: EffectValue) -> Point<'_> {
     if value != EffectValue::Center {
         return None;
     }
+    if let Tool::TextPlus(t) = tool {
+        return Some((t.center.get_or_insert(Mask::MIDDLE), TextPlus::VALUES));
+    }
     let center = match tool {
         Tool::Merge(m) => &mut m.center,
-        Tool::TextPlus(t) => &mut t.center,
         Tool::FastNoise(f) => &mut f.center,
         t => &mut t.mask_mut()?.center,
     };

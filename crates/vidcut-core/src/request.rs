@@ -10,14 +10,14 @@ use crate::looks::{LookKind, SubtitleLook, TitleLook};
 use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, BackgroundFill, BlendMode, BlurClipping, BlurFilter,
     Border, BorderLevel, CellShape, CompositeMode, Connect, DuckDetect, DynamicZoom, Ease,
-    EbuLevel, EffectType, EffectValue, FillMethod, FindModel, FindValues, GeneratorKind, GlowAlpha,
-    GlowFraming, GlowOutput, Grade, GradeKeyKind, GradeWindow, GradientRepeat, GradientStop,
-    GradientType, GrainComposite, GrainPreset, Handle, JoinStyle, LowerThirdLine, MaskChannel,
-    MergeEdges, MergeOperator, Node, NoiseColoring, PaintMode, PathCenter, PathSample,
-    PatternChannel, PictureTool, PictureTransition, PivotType, Place, ReferenceTime, Stabilization,
-    StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle, TextLayout, TitleAlign,
-    TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay, TrackerMerge,
-    TrackerOperation, VignetteMode, VignetteShape, WindowKind, ZoomBox,
+    EbuLevel, EffectType, EffectValue, FillMethod, FilterMethod, FindModel, FindValues,
+    GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade, GradeKeyKind, GradeWindow,
+    GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset, Handle, JoinStyle,
+    LowerThirdLine, MaskChannel, MergeEdges, MergeOperator, Node, NoiseColoring, PaintMode,
+    PathCenter, PathSample, PatternChannel, PictureTool, PictureTransition, PivotType, Place,
+    ReferenceTime, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle,
+    TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay,
+    TrackerMerge, TrackerOperation, VignetteMode, VignetteShape, WindowKind, WindowMethod, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -8259,6 +8259,13 @@ pub struct NodeChange {
     /// picture of a tracker.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edges: Option<MergeEdges>,
+    /// How a merge reads its foreground between its pixels, or a tracker
+    /// its moved picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter_method: Option<FilterMethod>,
+    /// The window of a `sinc` or a `bessel` filter of a merge or a tracker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_method: Option<WindowMethod>,
     /// The math that a merge or a tracker puts its foreground on its
     /// background with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -8332,11 +8339,11 @@ pub struct NodeChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub horizontal_anchor: Option<f64>,
     /// How far the lines of a `text_plus` in a text box spread down to
-    /// fill the box, from 0 to 1.
+    /// fill the box, from -1000000 to 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vertical_justify: Option<f64>,
     /// How far each line of a `text_plus` in a text box spreads across to
-    /// fill the box, from 0 to 1.
+    /// fill the box, from -1000000 to 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub horizontal_justify: Option<f64>,
     /// How the lines of a `text_plus` lie.
@@ -8350,7 +8357,7 @@ pub struct NodeChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip_to_box: Option<bool>,
     /// How large the laid out text of a `text_plus` is, about its center,
-    /// from 0 to 1000000.
+    /// from -1000000 to 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_size: Option<f64>,
     /// The shading element of a `text_plus` that `color`, `opacity` and the
@@ -8952,8 +8959,8 @@ pub struct KindChange {
     /// The middle of a Vignette's shape, in `advanced`, `[x, y]` as fractions
     /// of the picture from its bottom left, each from -1000000 to 1000000.
     /// The middle of a mask node, where a merge puts the middle of its
-    /// foreground, or where a `text_plus` puts its text, the same way, each
-    /// from -10 to 10.
+    /// foreground, the same way, each from -10 to 10. Where a `text_plus`
+    /// puts its text, each from -1000000 to 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub center: Option<Vec<f64>>,
     /// How much of the picture shows through a Vignette's color, in
@@ -8961,7 +8968,8 @@ pub struct KindChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transparency: Option<f64>,
     /// The color around a Vignette's shape, `[r, g, b]` in code values. The
-    /// color of a shading element of a `text_plus`, `[r, g, b]`, each from 0.
+    /// color of a shading element of a `text_plus`, `[r, g, b]`, each from
+    /// -1000000 to 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<Vec<f64>>,
     /// How strong a Sharpen's detail of the brightness is, from 1 (no change)
