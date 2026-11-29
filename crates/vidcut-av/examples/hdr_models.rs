@@ -97,15 +97,24 @@ fn one_speed(k: usize, form: usize) {
     let dir = vidcut_core::dirs::models();
     let mb = |b: Option<u64>| b.map_or("n/a".into(), |b| format!("{:.0}", b as f64 / 1048576.0));
     match speed(clip, 30, (model, FORMS[form]), &dir) {
-        Ok(s) => println!(
-            "{:<32} {:<5} {:>8.1} {:>9} {:>9} {:>3}",
-            name(model),
-            pipe,
-            s.per_frame.as_secs_f64() * 1e3,
-            mb(s.resident),
-            mb(s.peak),
-            s.frames
-        ),
+        Ok(s) => {
+            println!(
+                "{:<32} {:<5} {:>8.1} {:>9} {:>9} {:>3}",
+                name(model),
+                pipe,
+                s.per_frame.as_secs_f64() * 1e3,
+                mb(s.resident),
+                mb(s.peak),
+                s.frames
+            );
+            if !s.flow.is_zero() {
+                let flow = s.flow.as_secs_f64() * 1e3;
+                println!(
+                    "{:<32} {:<5} {flow:>8.1}",
+                    "  of it, the optical flow", pipe
+                );
+            }
+        }
         Err(e) => println!("{:<32} {:<5} error: {e}", name(model), pipe),
     }
 }
@@ -120,6 +129,7 @@ fn speeds() {
     println!("resident MB: GPU memory the model keeps after a pass, outputs freed");
     println!("peak MB: highest GPU memory during the timed pass, with all its outputs held");
     println!("both above the level before the model first ran; Vulkan and DX12 only");
+    println!("of it, the optical flow: the part of ms/frame in the flow session of macOS");
     println!(
         "{:<32} {:<5} {:>8} {:>9} {:>9} {:>3}",
         "model", "pipe", "ms/frame", "resident", "peak", "n"
@@ -173,7 +183,8 @@ fn main() {
         return;
     }
     if args.get(1).is_some_and(|a| a == "macos") {
-        if let Err(e) = vidcut_av::hdr_check::check_macos(&vidcut_core::dirs::models()) {
+        let dir = vidcut_core::dirs::models();
+        if let Err(e) = vidcut_av::hdr_check::check_macos(&dir, &clips()[0]) {
             println!("FAIL: {e}");
             std::process::exit(1);
         }
@@ -202,9 +213,7 @@ fn main() {
         _ => retimes(),
     };
     let dir = vidcut_core::dirs::models();
-    println!(
-        "pipes: PQ or HLG and SDR (32-bit float, 16-bit for the retime of macOS); references drawn at 1920x1080"
-    );
+    println!("pipes: PQ or HLG and SDR, in 32-bit float; references drawn at 1920x1080");
     println!(
         "dE: mean dE ITP (BT.2124), lower is better; PSNR in dB on code values, higher is better"
     );

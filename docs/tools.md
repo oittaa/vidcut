@@ -220,7 +220,7 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
 
 **The AI models and HDR:** `cargo run --release -p vidcut-av --example hdr_models` (`hdr_check`).
 
-- It runs each AI model through two pipes: PQ or HLG, and SDR. AI Fast, AI Slow, the scaler of macOS and Retime Process use 32-bit float RGB.
+- It runs each AI model through two pipes: PQ or HLG, and SDR. Each model uses 32-bit float RGB.
 - Upscale makes 1920×1080 from 480×270. It compares the result with the real frame, and with Classic.
 - Retime Process makes the frame half way between two frames. It compares it with the real frame between them, and with Frame Blend.
   - It leaves out pairs with a shot change.
@@ -236,14 +236,23 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
 - `hdr_models share` checks that the viewer's device reads an AI picture from GPU memory, with one 3840×2160 float picture (`check_sharing`).
   - It compares the values on the viewer's device with the values drawn.
   - It compares the time with the copy through memory.
-- `hdr_models macos` checks that the scaler of macOS keeps float values outside 0..1, with synthetic bands (`check_macos`).
-  - It scales from 480×270 and from 640×360 to 1920×1080. From 640×360, the Lanczos filter makes the picture smaller.
+- `hdr_models macos` checks that the scaler and the frame rate conversion of macOS keep float values outside 0..1 (`check_macos`).
+  - It scales synthetic bands from 480×270 and from 640×360 to 1920×1080. From 640×360, the Lanczos filter makes the picture smaller.
   - It checks that an edge in the picture stays in its place.
+  - The frame rate conversion makes a frame between two still pictures. The bands must keep their values.
+  - It makes frames of a real clip, hdr10plus-croatia-av1, with its code values times 2.0. Thus its highlights are above 1.0.
+    - It makes every other frame from the two frames next to it, and compares it with the real frame.
+    - It gives the error of the samples outside 0..1, and the share of the pixels with such samples.
+    - It compares the frame rate conversion with the plain mix of the parts outside 0..1.
+    - The plain mix adds the parts outside 0..1 of the two frames at the same pixel, by their distance in time. It adds them to the made frame of the frames clamped to 0..1.
+    - With the optical flow, the error outside 0..1 must not be more than with the plain mix.
+  - A diagnostic line gives the optical flow over two bars that move 120 pixels, and the made frame there. It does not fail.
+    - The red of each bar is above 1.0. Green and blue have a texture of blocks in 0..1, on the bars and on the background.
 - `hdr_models speeds` measures each model in a process of its own: the time per frame and the GPU memory, on Vulkan and DX12 only.
+  - For the frame rate conversion of macOS, a second line gives the part of the time in the session of the optical flow.
   - Other work on the GPU makes the times longer. `nvidia-smi` shows it on NVIDIA.
 - `hdr_models pictures DIR` writes one frame of each upscaler as 1920×1080 RGB48 files.
 - On macOS, it tests the AI of macOS only.
-  - The frame rate conversion of macOS takes the VideoToolbox frames of an export (`surface_picture`). They are P416 in each pipe.
 - The clips are in `tests/media-manifest.toml`. `scripts/fetch-test-media.sh NAME` gets each one.
 
 **The viewer's picture:** `vidcut frame render --at TIME --out F.png --viewer` draws a frame of the timeline as the viewer draws it, with no window.
@@ -266,7 +275,13 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
 
 - It builds vidcut and makes its clips with `make_fixture`. It needs no clicks.
 - On macOS, the clip that the scaler enlarges works in both. Elsewhere, both refuse it.
-- `VIDCUT` gives another build of vidcut.
+- `VIDCUT` gives another build of vidcut. Without it, the script runs vidcut through `cargo run`, so it follows `CARGO_TARGET_DIR`.
+
+**The macOS retime in an export:** `scripts/mac-retime-check.sh` exports 15 frames at half speed, with the frame rate conversion of macOS.
+
+- It builds vidcut and makes its clip with `make_fixture`. It needs no clicks.
+- It passes when the export ends and the conversion made frames between the source frames.
+- It prints the formats of the pictures and of the optical flow in the export.
 
 **Debugging:**
 

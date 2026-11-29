@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -106,6 +105,16 @@ pub fn inspect(dir: &Path, r: Retime, download: bool) -> Result<()> {
 
 pub fn macos_formats() -> Result<Vec<String>> {
     macos::formats()
+}
+
+pub(crate) fn macos_flow(
+    region: (std::ops::Range<u32>, std::ops::Range<u32>),
+) -> Result<(String, [[f32; 2]; 2])> {
+    macos::flow(region)
+}
+
+pub(crate) fn macos_flow_spent() -> Duration {
+    macos::flow_spent()
 }
 
 pub fn check<'a>(
@@ -454,23 +463,6 @@ fn dump(name: &str, size: (u32, u32), rgb: &[u8]) -> Result<()> {
     )
 }
 
-pub(crate) fn blank(size: (u32, u32)) -> Result<frame::Video> {
-    macos::blank(size)
-}
-
-pub(crate) fn between_frames(
-    key: &(PathBuf, u64, i64, i64),
-    a: &frame::Video,
-    b: &frame::Video,
-    size: (u32, u32),
-    t: f64,
-) -> Result<frame::Video> {
-    let clock = Instant::now();
-    let made = macos::between_frames(key, a, b, size, t)?;
-    made_in(Retime::Macos, size, t, clock);
-    Ok(made)
-}
-
 fn made_in(retime: Retime, size: (u32, u32), at: f64, clock: Instant) {
     report_lock().made = Some(Made {
         retime,
@@ -516,17 +508,16 @@ fn between_in(
             name(r)
         )));
     }
-    if r == Retime::Macos {
-        return Err(Error::Invalid(format!(
-            "{} takes VideoToolbox frames",
-            name(r)
-        )));
-    }
-    let pair = (held::held(a)?.buffer(), held::held(b)?.buffer());
-    let made = Picture::Held(with_engine(|e| {
-        e.hold((slot, r), key, pair, size)?;
-        e.frame((slot, r), t as f32)
-    })?);
+    let made = Picture::Held(match r {
+        Retime::Macos => macos::between(key, (held::held(a)?, held::held(b)?), size, t)?,
+        _ => {
+            let pair = (held::held(a)?.buffer(), held::held(b)?.buffer());
+            with_engine(|e| {
+                e.hold((slot, r), key, pair, size)?;
+                e.frame((slot, r), t as f32)
+            })?
+        }
+    });
     made_in(r, size, t, clock);
     if std::env::var_os("VIDCUT_INTERPOLATE_DUMP").is_some() {
         let n = DUMPED.fetch_add(1, Ordering::Relaxed);
@@ -541,10 +532,8 @@ fn between_in(
             size,
             &held::eight_floats(&held::rgb(b)?),
         )?;
-        let out = match &made {
-            Picture::Held(h) => Cow::Owned(held::eight_floats(&h.read(rgb_bytes(size) as usize)?)),
-            Picture::Frame(_) => Cow::Borrowed(&[][..]),
-        };
+        let Picture::Held(h) = &made;
+        let out = held::eight_floats(&h.read(rgb_bytes(size) as usize)?);
         dump(
             &format!("{name}-out-{t:.4}-{}", r.title().replace(' ', "")),
             size,

@@ -298,14 +298,23 @@ The scaler of macOS (`macos`):
 On macOS (`interpolate::macos`):
 
 - The frame rate conversion of macOS makes the frame, in a `VTFrameProcessor` session.
-- Its buffers are RGhA when it lists RGhA (`HALF_FIRST`). Thus 16-bit and HDR pictures keep their depth ([gotchas](../gotchas.md#operating-systems-and-libraries)).
-- The draw puts each frame of the pair into a VideoToolbox frame (`Source::frame_of`).
-  - The frame is 16-bit 4:4:4 (P416), in the timeline color space.
-  - It is sized and placed as the RGB pair of the other processes is ([export](export.md#which-source-frame)).
-  - They come from the VideoToolbox pools of vidcut's own (`interpolate::blank`, `Surfaces`). Thus frames that the CPU decoded take this path too.
-  - Why: a Mac has unified memory. A copy of a picture through the CPU only costs time.
-- The made frame stays a VideoToolbox frame (`interpolate::between_frames`).
-- The next frame between the same pair uses the pair that the session has (`SequentialReferencesUnchanged`).
+- A second session makes the optical flow of each pair (`VTOpticalFlowConfiguration`). The conversion and a shader use that flow.
+  - Every pair goes through both sessions, also a pair with no values outside 0..1. The conversion uses that flow and makes no flow of its own. Thus the flow session adds only a small part of the time.
+  - `Session` owns both sessions. `Flow` holds the flow session and its buffers.
+- It runs on the shared off-screen device (`compute::Gpu`). The GPU starts before the sessions.
+  - A session ends when a later step fails (`Started`). Thus an error leaves no session open.
+- It takes the two 32-bit float RGB pictures on the GPU, as the other processes do. A shader writes each one into an RGhA buffer, clamped to 0..1 (`surface::fill`).
+- Its buffers are RGhA when both sessions list RGhA (`HALF_FIRST`). Thus 16-bit and HDR pictures keep their depth ([gotchas](../gotchas.md#operating-systems-and-libraries)).
+  - When they list only BGRA or NV12, a pixel transfer converts each RGhA buffer to that format, and the made frame back (`Halves`).
+- The flow buffers have the format and the size that the flow session asks for (`flow_buffers`).
+- A shader makes the result 32-bit float RGB (`rest.wgsl`). It adds the parts outside 0..1 of the two pictures to the made picture.
+  - It moves each part along the flow to the position of the frame. The flow at each pixel of the frame gives the way back to each picture.
+  - The documents of macOS do not give the unit of a flow value. vidcut reads it as a count of pixels of the flow buffer.
+  - Thus the shader scales each vector by the size of the frame over the size of the flow buffer. A diagnostic line of a check gives the flow ([tools](../tools.md)).
+  - It mixes the two parts. Each part has the weight of its distance in time.
+  - A part gets a lower weight where its picture, clamped to 0..1, differs from the made picture. Thus where one picture hides a place, the other picture gives the value.
+  - A value outside 0..1 that moves more than its own width can stay clamped to 0..1 in the made frame. Why: the flow at its new place does not point to it.
+- The next frame between the same pair uses the pair and the flow that the session has (`SequentialReferencesUnchanged`).
 
 `interpolate::report` tells the last frame that a process made. The stats panel shows it (`RetimeStats`).
 
