@@ -6553,7 +6553,10 @@ The Audio page follows the Fairlight page of the manual.
   - The Quick Export TikTok item has no resolution menu while no account is signed in.
   - Then the item shows "Sign in to publish directly to TikTok" and a Sign In button.
   - The item shows the timeline size, not 720p or 1080p. This is so on timelines of 1920×1080, 1080×1920, 1280×720 and 3840×2160.
-  - Not measured: the file of the Quick Export TikTok item, and a timeline that is not 16:9 or 9:16.
+  - The file of the Quick Export TikTok item has the timeline size: 1920×1080 and 1080×1920 on those timelines.
+    - It is H.264 High, yuv420p, at the frame rate of the timeline, with AAC at 48 kHz in stereo at 320 kb/s.
+    - Export asks for the path of the file. With no account signed in, nothing is uploaded.
+  - Not measured: a timeline that is not 16:9 or 9:16.
 - **In vidcut:**
   - The Quick Export row is AV1, H.264 Master, H.265 Master, ProRes 422 HQ, YouTube, Vimeo and TikTok.
   - The Deliver page has the presets TikTok 720p and TikTok 1080p. Their names are tiktok-720p and tiktok-1080p.
@@ -6562,7 +6565,7 @@ The Audio page follows the Fairlight page of the manual.
   - Under a custom size, the Resolution row of the Deliver page has Use Vertical Resolution.
     - It is on when the height is more than the width.
     - A click on it changes the places of the width and the height.
-  - The Quick Export TikTok item is the preset tiktok. It has no menu. Its file has the size of the timeline, as the item of Resolve shows.
+  - The Quick Export TikTok item is the preset tiktok. It has no menu. Its file has the size of the timeline, as in Resolve.
   - vidcut has no HyperDeck, Presentations, Dropbox or Replay preset, and it does not upload.
   - In a running GUI, an export is a job ([design/export.md](design/export.md#the-guis-exports)). No progress dialog opens.
   - Jobs shows the progress of each job, and can cancel it ([design/live.md](design/live.md#jobs)).
