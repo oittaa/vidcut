@@ -14,6 +14,7 @@ use super::grade::{
 
 pub const POLYGON_LEAST: usize = 3;
 pub const POLYGON_MOST: usize = 128;
+pub const MATRICES_KEPT: usize = 1_000_000;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WindowChange {
@@ -284,6 +285,12 @@ pub(super) fn checked(w: &GradeWindow) -> Result<()> {
 fn track_checked(t: &WindowTrack) -> Result<()> {
     if t.matrices.is_empty() {
         return Err(Error::invalid("a track has at least one matrix"));
+    }
+    if t.matrices.len() > MATRICES_KEPT {
+        return Err(Error::invalid(format!(
+            "a track has {MATRICES_KEPT} matrices at most, not {}",
+            t.matrices.len()
+        )));
     }
     if t.matrices.iter().flatten().any(|v| !v.is_finite()) {
         return Err(Error::invalid("each matrix of a track takes nine numbers"));

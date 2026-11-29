@@ -871,6 +871,7 @@ Writing:
   - `comp.set` with `pattern_trim` takes samples off the path. With no sample left, the pattern has no path.
   - A path keeps one sample at least.
 - A Tracker has at most `Tracker::PATTERNS_KEPT` patterns. A path has at most `SAMPLES_KEPT` samples, `TRACKS_KEPT` parts and `BENDS_KEPT` bends.
+- The track of a grade window (`WindowTrack`) has at most `MATRICES_KEPT` matrices. `ops::grade::checked` refuses a longer list.
 - `motion::samples_problem` is the check that the requests, `ops::paste`, `ops::picture::checked` and `validate::violations` share. `motion::parts_problem` checks the parts and the bends in the same places.
 - An OTIO file keeps the paths in the `Picture` of the `vidcut` metadata of the video item, on the same frames of the file.
   - An import reads the picture back only when `ops::picture::checked` accepts it (`our_picture`).

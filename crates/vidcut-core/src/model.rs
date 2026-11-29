@@ -5581,7 +5581,8 @@ pub struct WindowTrack {
     /// moves a place of the window to its place on that frame. A place is
     /// in pixels of the timeline, x to the right and y up from the place of
     /// a window at `pan` 50 and `tilt` 50. A frame before `first` takes the
-    /// first matrix, and a frame after the last takes the last.
+    /// first matrix, and a frame after the last takes the last. From 1 to
+    /// 1000000 matrices.
     pub matrices: Arc<Vec<[f64; 9]>>,
 }
 
