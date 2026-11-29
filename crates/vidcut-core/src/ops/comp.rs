@@ -1165,6 +1165,7 @@ fn trimmed(
             let to = super::motion::PathChange {
                 clear: Some(span),
                 samples: Some(edge).filter(|e| !e.is_empty()),
+                ..Default::default()
             };
             super::motion::set(p, id, (name, k), to)?;
             Ok(false)

@@ -1504,6 +1504,7 @@ impl Workspace {
         self.section_window(ui.ctx());
         self.silence_window(ui.ctx());
         self.normalize_window(ui.ctx());
+        self.bus_format_window(ui.ctx());
         self.batch_fades_window(ui.ctx());
         self.compressor_window(ui.ctx());
         self.noise_window(ui.ctx());

@@ -16,16 +16,16 @@ use vidcut_core::keyframes::PictureValue;
 use vidcut_core::model::{
     AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping,
     BlurFilter, Border, BorderLevel, CellShape, CircleShape, Clip, ClipRetime, ClipScaling,
-    CompositeMode, Composition, Connect, DaySky, DynamicZoom, Ease, EbuLevel, Effect, EffectKind,
-    EffectType, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod, FindModel, FindValues,
-    FitCharacters, GaussianBlur, Generator, Glow, GlowAlpha, GlowFraming, GlowOutput, Gradient,
-    GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset, InterpolationSpace,
-    JoinStyle, Keyframe, Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Merge, MergeEdges,
-    MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel,
-    PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaOperation, Project, ReferenceTime,
-    Retime, ShadingElement, Sharpen, Speed, SubPixel, Subject, TextLayout, TextPlus, Tool,
-    ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, Upscaler, Vignette, VignetteMode,
-    VignetteShape, WindowMethod, ZoomBox,
+    ColorSpaceTransform, CompositeMode, Composition, Connect, DaySky, DynamicZoom, Ease, EbuLevel,
+    Effect, EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod,
+    FindModel, FindValues, FitCharacters, GaussianBlur, Generator, Glow, GlowAlpha, GlowFraming,
+    GlowOutput, Gradient, GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset,
+    InterpolationSpace, JoinStyle, Keyframe, Mandelbrot, MandelbrotGradient, Mask, MaskChannel,
+    Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter,
+    Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaOperation,
+    Project, ReferenceTime, Retime, ShadingElement, Sharpen, Speed, SubPixel, Subject, TextLayout,
+    TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, TransformGamma,
+    TransformSpace, Upscaler, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use vidcut_core::ops::picture::{cleared, effect_checked, has_picture};
 use vidcut_core::place::{crop_unit, mapped};
@@ -3362,6 +3362,7 @@ impl Workspace {
             }
             let moved = operation_rows(ui, (slot, &clip.id, &node.name), (t, at), acts);
             go = go.or(moved);
+            node_value(ui, i, (slot, node), (EffectValue::Blend, "Blend"), acts);
             let multiply = (slot, "Multiply by Mask", node.multiply_by_mask, false);
             check(ui, multiply, "multiply_by_mask", acts);
             if comp.mask_picture(node).is_some() {
@@ -5481,7 +5482,62 @@ fn effect_main(ui: &mut egui::Ui, i: &Inspector, (n, e): (usize, &Effect), acts:
         EffectKind::FilmGrain(g) => grain_main(ui, i, (n, e, g), acts),
         EffectKind::Vignette(v) => vignette_main(ui, i, (n, e, v), acts),
         EffectKind::Sharpen(_) => sharpen_main(ui, i, (n, e), acts),
+        EffectKind::ColorSpaceTransform(t) => transform_main(ui, (n, t), acts),
     }
+}
+
+fn transform_main(ui: &mut egui::Ui, (n, t): (usize, &ColorSpaceTransform), acts: &mut Vec<Act>) {
+    let spaces = (
+        &TransformSpace::ALL[..],
+        TransformSpace::title as fn(_) -> _,
+    );
+    let gammas = (
+        &TransformGamma::ALL[..],
+        TransformGamma::title as fn(_) -> _,
+    );
+    let shown = (n, "input_color_space", "Input Color Space");
+    transform_menu(ui, shown, (t.input_space(), spaces), acts);
+    let shown = (n, "input_gamma", "Input Gamma");
+    transform_menu(ui, shown, (t.input_curve(), gammas), acts);
+    let shown = (n, "output_color_space", "Output Color Space");
+    transform_menu(ui, shown, (t.output_space(), spaces), acts);
+    let shown = (n, "output_gamma", "Output Gamma");
+    transform_menu(ui, shown, (t.output_curve(), gammas), acts);
+    label(ui, "", false);
+    if ui.button("Swap").clicked() {
+        let swapped = json!({
+            "input_color_space": t.output_space(),
+            "input_gamma": t.output_curve(),
+            "output_color_space": t.input_space(),
+            "output_gamma": t.input_curve(),
+        });
+        acts.push(Act::EffectSet(n, swapped));
+    }
+    ui.end_row();
+}
+
+type Menu<'a, T> = (T, (&'a [T], fn(T) -> &'static str));
+
+fn transform_menu<T: Copy + PartialEq + Default + serde::Serialize>(
+    ui: &mut egui::Ui,
+    (n, key, text): (usize, &str, &str),
+    (now, (all, title)): Menu<'_, T>,
+    acts: &mut Vec<Act>,
+) {
+    label(ui, text, now != T::default());
+    egui::ComboBox::from_id_salt(("inspector-transform", key, n))
+        .selected_text(title(now))
+        .show_ui(ui, |ui| {
+            for &v in all {
+                if ui.selectable_label(v == now, title(v)).clicked() && v != now {
+                    acts.push(Act::EffectSet(n, json!({ key: v })));
+                }
+            }
+        });
+    if reset(ui, now != T::default()) {
+        acts.push(Act::EffectSet(n, json!({ key: T::default() })));
+    }
+    ui.end_row();
 }
 
 fn effect_folds(ui: &mut egui::Ui, i: &Inspector, (n, e): (usize, &Effect), acts: &mut Vec<Act>) {
@@ -5492,6 +5548,7 @@ fn effect_folds(ui: &mut egui::Ui, i: &Inspector, (n, e): (usize, &Effect), acts
         EffectKind::FilmGrain(g) => grain_folds(ui, i, (n, e, g), acts),
         EffectKind::Vignette(_) => {}
         EffectKind::Sharpen(_) => sharpen_folds(ui, i, (n, e), acts),
+        EffectKind::ColorSpaceTransform(_) => {}
     }
 }
 

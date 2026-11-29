@@ -1,6 +1,7 @@
 use serde::Serialize;
 
 use super::{HdrMetadata, HdrValues, ManualHdr, MasteringPrimaries, VideoCodec, VideoSettings};
+use crate::color_spaces::{BT709, BT2020, D65, P3};
 use crate::error::{Error, Result};
 use crate::model::{DolbyVision, Hdr, LightLevel, MasteringDisplay};
 use crate::render::VideoPiece;
@@ -38,11 +39,6 @@ pub struct MetadataChoice {
     pub values: HdrValues,
     pub why: Vec<String>,
 }
-
-const BT709: [[f64; 2]; 3] = [[0.64, 0.33], [0.30, 0.60], [0.15, 0.06]];
-const P3: [[f64; 2]; 3] = [[0.68, 0.32], [0.265, 0.69], [0.15, 0.06]];
-const BT2020: [[f64; 2]; 3] = [[0.708, 0.292], [0.170, 0.797], [0.131, 0.046]];
-const D65: [f64; 2] = [0.3127, 0.3290];
 
 const SDR_WHITE: u32 = 203;
 

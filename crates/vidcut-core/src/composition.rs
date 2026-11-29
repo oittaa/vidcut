@@ -2028,6 +2028,7 @@ impl Tool {
                 EffectType::FilmGrain => "FilmGrain",
                 EffectType::Vignette => "Vignette",
                 EffectType::Sharpen => "Sharpen",
+                EffectType::ColorSpaceTransform => "ColorSpaceTransform",
             },
             Tool::Ellipse(_) => "Ellipse",
             Tool::Rectangle(_) => "Rectangle",
@@ -2073,6 +2074,7 @@ impl Tool {
             Tool::Blur(_)
                 | Tool::Effect(_)
                 | Tool::Merge(_)
+                | Tool::Tracker(_)
                 | Tool::TextPlus(_)
                 | Tool::Background(_)
                 | Tool::FastNoise(_)
@@ -2275,6 +2277,7 @@ impl EffectType {
             EffectKind::FilmGrain(_) => EffectType::FilmGrain,
             EffectKind::Vignette(_) => EffectType::Vignette,
             EffectKind::Sharpen(_) => EffectType::Sharpen,
+            EffectKind::ColorSpaceTransform(_) => EffectType::ColorSpaceTransform,
         }
     }
 }

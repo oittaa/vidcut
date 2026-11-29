@@ -1,15 +1,17 @@
+use crate::color_spaces::{self, Curve, Matrix};
 use crate::composition::Corner;
 use crate::effect_keys::Keyed;
 use crate::keyframes::PictureValue;
 use crate::model::{
     ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping, BlurFilter, Border,
-    CellShape, CircleShape, CompositeMode, Composition, DaySky, Effect, EffectKind, EffectType,
-    EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod, Glow, GlowAlpha, GlowFraming,
-    GlowOutput, Grade, GradientRepeat, GradientStop, GradientType, InterpolationSpace, JoinStyle,
-    Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Media, Merge, MergeEdges, MergeOperator,
-    MosaicBlur, Node, NoiseColoring, PaintMode, Pattern, Picture, PivotType, Plasma,
-    PlasmaOperation, ReferenceTime, Scaling, ShadingElement, Sharpen, TextPlus, Tool, Tracker,
-    TrackerMerge, TrackerOperation, VideoInfo, Vignette, VignetteMode, VignetteShape, WindowMethod,
+    CellShape, CircleShape, ColorSpaceTransform, CompositeMode, Composition, DaySky, Effect,
+    EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod, Glow,
+    GlowAlpha, GlowFraming, GlowOutput, Grade, GradientRepeat, GradientStop, GradientType,
+    InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Media, Merge,
+    MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, Pattern, Picture,
+    PivotType, Plasma, PlasmaOperation, ReferenceTime, Scaling, ShadingElement, Sharpen, TextPlus,
+    Tool, Tracker, TrackerMerge, TrackerOperation, VideoInfo, Vignette, VignetteMode,
+    VignetteShape, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::{Moving, Placed};
@@ -406,6 +408,7 @@ pub enum Work {
     Grain(Box<Graining>),
     Vignette(Shading),
     Sharpen(Sharpening),
+    Convert(Converting),
     Grade {
         graded: Box<crate::grade::Graded>,
         back: [f64; 8],
@@ -921,6 +924,30 @@ impl Shading {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Converting {
+    pub input: Curve,
+    pub output: Curve,
+    pub matrix: Matrix,
+}
+
+impl Converting {
+    fn of(t: &ColorSpaceTransform) -> Self {
+        Self {
+            input: t.input_curve().curve(),
+            output: t.output_curve().curve(),
+            matrix: color_spaces::between(
+                t.input_space().primaries(),
+                t.output_space().primaries(),
+            ),
+        }
+    }
+
+    fn still(&self) -> bool {
+        self.input == self.output && self.matrix == color_spaces::IDENTITY
+    }
+}
+
 impl Working {
     fn of(e: &Effect, on: &OnFrame) -> Option<Self> {
         if !e.on || e.mixed() <= 0.0 {
@@ -949,6 +976,13 @@ impl Working {
                     return None;
                 }
                 Work::Sharpen(sharpening)
+            }
+            EffectKind::ColorSpaceTransform(t) => {
+                let converting = Converting::of(t);
+                if converting.still() && e.use_alpha {
+                    return None;
+                }
+                Work::Convert(converting)
             }
         };
         Some(Self {
@@ -1908,37 +1942,45 @@ pub fn composed(
                 let picture = fore.unwrap_or(b);
                 let last = [regs.read(b), f.is_some_and(|f| regs.read(f))];
                 let mut to = regs.taken();
+                let partner = match merge {
+                    TrackerMerge::BgOverFg => Some(b),
+                    TrackerMerge::FgOnly => fore,
+                    _ => None,
+                }
+                .filter(|_| !shaped.is_empty() || mix != 1.0);
+                let (inner, outer) = match partner {
+                    Some(p) => ((Masks::default(), 1.0), Some((p, shaped))),
+                    None => ((shaped, mix), None),
+                };
                 match merge {
-                    TrackerMerge::BgOverFg => {
-                        stages.push(Stage {
-                            op: Op::Merge(moved(redo, false, Masks::default(), 1.0)),
-                            from: vec![picture, b],
-                            to,
-                        });
-                        if !shaped.is_empty() || mix != 1.0 {
-                            let out = regs.taken();
-                            let kept = Merging {
-                                replaces: true,
-                                ..Merging::of(&Merge::default(), mix, (w, h), shaped)
-                            };
-                            stages.push(Stage {
-                                op: Op::Merge(kept),
-                                from: vec![b, to],
-                                to: out,
-                            });
-                            regs.freed(to, true);
-                            to = out;
-                        }
-                    }
+                    TrackerMerge::BgOverFg => stages.push(Stage {
+                        op: Op::Merge(moved(redo, false, inner.0, inner.1)),
+                        from: vec![picture, b],
+                        to,
+                    }),
                     _ => {
                         let lookup = if fore.is_some() { undo } else { redo };
                         let replaces = merge != TrackerMerge::FgOverBg;
                         stages.push(Stage {
-                            op: Op::Merge(moved(lookup, replaces, shaped, mix)),
+                            op: Op::Merge(moved(lookup, replaces, inner.0, inner.1)),
                             from: vec![b, picture],
                             to,
                         });
                     }
+                }
+                if let Some((p, shaped)) = outer {
+                    let out = regs.taken();
+                    let kept = Merging {
+                        replaces: true,
+                        ..Merging::of(&Merge::default(), mix, (w, h), shaped)
+                    };
+                    stages.push(Stage {
+                        op: Op::Merge(kept),
+                        from: vec![p, to],
+                        to: out,
+                    });
+                    regs.freed(to, true);
+                    to = out;
                 }
                 regs.freed(b, last[0] && f != Some(b));
                 if let Some(f) = f {

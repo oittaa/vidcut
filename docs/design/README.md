@@ -68,7 +68,7 @@ flowchart TD
   between["A frame between two pictures<br>VideoFrames::retimed_frame"]
   earlier["An earlier source frame<br>VideoFrames::reversed_frame"]
   place["The picture is placed<br>Screen::draw"]
-  fx["The effects and the grade work on it<br>fs_blur, fs_mosaic, fs_vignette, fs_sharpen, fs_grade"]
+  fx["The effects and the grade work on it<br>fs_blur, fs_mosaic, fs_vignette, fs_sharpen, fs_color_transform, fs_grade"]
   mix["The layers are on the canvas<br>Screen::draw"]
   graded["The timeline grade, then the burned subtitles<br>fs_grade, fs_title"]
   looked["The output LUT<br>fs_lut"]
@@ -132,7 +132,7 @@ A clip skips each step that it does not use. The steps run in this order:
   - The correction of a stabilization goes into the same map from the frame to the source (`Placed::steadied`, [analysis](analysis.md#stabilization)). Thus the picture is sampled once.
   - A transition's two sides, and each clip placed over another, are layers of the same draw.
   - A title is a layer of the same draw, as a generator is ([export](export.md#titles)). Burned subtitles are draws in that same pass (`fs_title`).
-  - A clip with effects is placed into a picture of its own first. The effects work on it there (`fs_blur`, `fs_mosaic`, `fs_vignette`, `fs_sharpen`, [export](export.md#effects)).
+  - A clip with effects is placed into a picture of its own first. The effects work on it there (`fs_blur`, `fs_mosaic`, `fs_vignette`, `fs_sharpen`, `fs_color_transform`, [export](export.md#effects)).
   - The grade of a clip works on that picture after its effects (`fs_grade`, [export](export.md#the-grade)).
   - For a clip in a color group, the Pre-Clip grade works before its effects. The Post-Clip grade is the last part of its grade ([export](export.md#color-groups)).
   - An adjustment clip (`VideoPiece::Adjustment`, `Blurred::adjust`) copies the composited canvas below, runs its composition, placement, effects and grade in order, and mixes back over the canvas.

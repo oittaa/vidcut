@@ -246,7 +246,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("player.audio_scrubbing", &["on"]),
     ("player.loop", &["on"]),
     ("player.bounds", &["from", "to"]),
-    ("mixer.preview", &["track", "volume_db"]),
+    ("mixer.preview", &["strip", "volume_db"]),
     ("gui.show", &["panel"]),
     ("gui.close", &["panel"]),
     ("gui.viewer_overlay", &["on"]),
@@ -279,7 +279,7 @@ const GROUPS: &[(&str, &str)] = &[
     ("edit", "Edit the timeline"),
     (
         "effects",
-        "Effects on clips' pictures, in their order: Gaussian Blur, Mosaic Blur, Glow, Film Grain, Vignette, Sharpen",
+        "Effects on clips' pictures, in their order: Gaussian Blur, Mosaic Blur, Glow, Film Grain, Vignette, Sharpen, Color Space Transform",
     ),
     ("encoders", "Hardware encoders that work here"),
     (
@@ -546,11 +546,12 @@ const EXAMPLES: &[(&str, &str)] = &[
          vidcut track set A1 --pan -50\n  \
          vidcut track set A1 --pan-on false\n  \
          vidcut track set A1 --format 5.1\n  \
-         vidcut track set A2 --outputs '[\"B1\",\"B2\"]'",
+         vidcut track set A2 --outputs B1,B2\n  \
+         vidcut track set A2 --outputs ''",
     ),
     (
         "bus.set",
-        "vidcut bus add stereo --name Music\n  vidcut bus set B2 --volume-db -6 --outputs '[\"B1\"]'\n  \
+        "vidcut bus add stereo --name Music\n  vidcut bus set B2 --volume-db -6 --outputs B1\n  \
          vidcut bus set B2 --muted true",
     ),
     (
@@ -816,7 +817,10 @@ const EXAMPLES: &[(&str, &str)] = &[
         "keys.import",
         "vidcut keys import \"My Keys.txt\"\n  vidcut keys import \"My Keys.txt\" --name Laptop",
     ),
-    ("mixer.preview", "vidcut mixer preview A1 -12"),
+    (
+        "mixer.preview",
+        "vidcut mixer preview A1 -12\n  vidcut mixer preview B2 -6",
+    ),
     ("mcp", "claude mcp add vidcut -- vidcut mcp -p talk.vidcut"),
 ];
 
@@ -1433,7 +1437,7 @@ fn value(m: &ArgMatches, p: &Param) -> Result<Option<Value>> {
                 .map(|v| json!(v.copied().collect::<Vec<_>>())),
             _ => m
                 .get_many::<String>(id)
-                .map(|v| json!(v.cloned().collect::<Vec<_>>())),
+                .map(|v| json!(v.filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>())),
         },
         Kind::Json => match m.get_one::<String>(id) {
             Some(text) => Some(read_json_arg(text)?),
@@ -1570,6 +1574,38 @@ mod tests {
         let mut out = Vec::new();
         unexplained(&command(), &mut out);
         assert_eq!(out, Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_command_line_is_valid() {
+        command().debug_assert();
+    }
+
+    #[test]
+    fn mixer_preview_takes_a_bus_as_its_strip() {
+        let cli = Cli::try_parse_from(["vidcut", "mixer", "preview", "B2", "-6"]).unwrap();
+        let Some(Action::Run(env)) = cli.action().unwrap() else {
+            panic!("mixer preview runs a request");
+        };
+        assert_eq!(
+            env.request,
+            Request::MixerPreview {
+                strip: "B2".into(),
+                volume_db: -6.0,
+            }
+        );
+    }
+
+    #[test]
+    fn an_empty_list_value_gives_an_empty_list() {
+        let cli = Cli::try_parse_from(["vidcut", "track", "set", "A1", "--outputs", ""]).unwrap();
+        let Some(Action::Run(env)) = cli.action().unwrap() else {
+            panic!("a track command runs a request");
+        };
+        let Request::TrackSet { outputs, .. } = env.request else {
+            panic!("track set is a track.set request");
+        };
+        assert_eq!(outputs, Some(Vec::<String>::new()));
     }
 
     #[test]

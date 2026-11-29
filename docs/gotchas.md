@@ -126,6 +126,11 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
   - The coefficient is a fixed 0.7071. The center mix level does not change it.
   - Thus `Resampler::new` sets a matrix of 1 for each side (`swr_set_matrix`).
   - A mix of three channels or more keeps the default matrix.
+- **FFmpeg's matrix builder touches more of the matrix than its header tells** (9.0.1, `swr_build_matrix2`).
+  - It reads and writes each value up to 63 × the stride + 63, for all layouts.
+  - The header tells only of the output channels × the stride.
+  - A matrix of that size causes a crash now and then.
+  - Thus `downmix` gives it a matrix of 64 × 64 values, with a stride of 64.
 - **FFmpeg's `buffer` source takes the frame it is given** (`av_buffersrc_add_frame`, which ffmpeg-next's `Source::add` calls).
   - It moves the buffers out of the frame, and leaves the frame empty.
   - Thus `hw::run_graph` gives the graph of a turn a reference of its own (`av_frame_ref`).
@@ -953,10 +958,10 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - In the Bus Format window, Remove of a bus in use takes it from the tracks that output to it.
   - One undo brings back the bus, with its format, its own outputs and its pan. The tracks do not get their output to it back.
   - In two timelines, a track that output only to that bus stayed with no output. A render after the undo did not have its sound.
-  - vidcut does not copy this fault. The undo of `bus.remove` gives back the outputs of the tracks ([spec §9.2](spec.md#92-buses-pp-3802-3810-3813-3930-3938-4124)).
+  - vidcut does not copy this fault. The undo of `bus.remove` gives back the outputs of the tracks ([spec §9.2](spec.md#92-buses-pp-3802-3810-3812-3813-3930-3938-3960-4124)).
 - **The rename of a bus is not an undo step.**
   - In the Bus Format window, a new name stayed through five undos.
-  - vidcut: a rename with `bus.set` is an undo step, as each edit is ([spec §9.2](spec.md#92-buses-pp-3802-3810-3813-3930-3938-4124)).
+  - vidcut: a rename with `bus.set` is an undo step, as each edit is ([spec §9.2](spec.md#92-buses-pp-3802-3810-3812-3813-3930-3938-3960-4124)).
 - **The control of a Mosaic Blur Position does not move with the Zoom and Position of the clip.**
   - Open FX Overlay draws the asterisk where the point is at Zoom 1 and Position 0. The Zoom scales its size only.
   - The mosaic works after Zoom and Position ([spec §8.16](spec.md#816-effects-pp-765-3526-3536)). Thus on a moved clip, the asterisk is away from the grid.

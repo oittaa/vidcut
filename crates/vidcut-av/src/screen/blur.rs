@@ -1,3 +1,4 @@
+use vidcut_core::color_spaces;
 use vidcut_core::grade::{
     Graded, Grading, HALF_KNOTS, Key, KeyFold, LOG_KNOTS, LogCurve, Masking, Pass as GradePass,
     Qualifying, THUMBNAIL_GRAY, TONE_EPS, TONE_SIZE, Tap, key_blur_spread, tone_filter,
@@ -13,9 +14,9 @@ use vidcut_core::model::{
     QUALIFIER_LUMA, QUALIFIER_SAT_SCALE,
 };
 use vidcut_core::place::{
-    Blurring, Boxing, Escaping, Figure, GlowSpread, Glowing, GrainTile, Graining, Inking, Level,
-    Making, Masks, Merging, Noising, Op, Outline, Painting, Picturing, Placing, Program, Rippling,
-    Shading, Shaping, Sharpening, Skying, Softening, Tiling, Work, Working,
+    Blurring, Boxing, Converting, Escaping, Figure, GlowSpread, Glowing, GrainTile, Graining,
+    Inking, Level, Making, Masks, Merging, Noising, Op, Outline, Painting, Picturing, Placing,
+    Program, Rippling, Shading, Shaping, Sharpening, Skying, Softening, Tiling, Work, Working,
 };
 use vidcut_core::window_key::{
     CURVE_SAMPLE, FAR_OUTSIDE, Keying, Outline as WindowOutline, Shaped, texel_map,
@@ -108,6 +109,7 @@ pub(super) struct Pipes {
     vignette: wgpu::RenderPipeline,
     sharpen_taken: wgpu::RenderPipeline,
     sharpen: wgpu::RenderPipeline,
+    color_transform: wgpu::RenderPipeline,
     glow_mask: wgpu::RenderPipeline,
     glow_cells: wgpu::RenderPipeline,
     glow: wgpu::RenderPipeline,
@@ -234,6 +236,7 @@ impl Pipes {
             vignette: pipeline(&of(&reading), "fs_vignette"),
             sharpen_taken: pipeline(&plain, "fs_sharpen_taken"),
             sharpen: pipeline(&of(&reading), "fs_sharpen"),
+            color_transform: pipeline(&plain, "fs_color_transform"),
             glow_mask: pipeline(&plain, "fs_glow_mask"),
             glow_cells: pipeline(&plain, "fs_glow_cells"),
             glow: pipeline(&plain, "fs_glow"),
@@ -295,6 +298,10 @@ fn steps<'a>(pipes: &'a Pipes, effect: &Working) -> Vec<Step<'a>> {
         Work::Sharpen(sharpening) => vec![Step {
             pipeline: &pipes.sharpen,
             params: sharpen_bytes(sharpening, effect),
+        }],
+        Work::Convert(converting) => vec![Step {
+            pipeline: &pipes.color_transform,
+            params: convert_bytes(converting, effect),
         }],
         Work::Glow(_) | Work::Grain(_) | Work::Grade { .. } => Vec::new(),
     }
@@ -1266,6 +1273,28 @@ fn vignette_bytes(shading: &Shading, effect: &Working) -> Vec<u8> {
 
 fn sharpen_bytes(sharpening: &Sharpening, effect: &Working) -> Vec<u8> {
     float_bytes(&[effect.blend, flag(sharpening.colors()), 0.0, 0.0])
+}
+
+fn convert_bytes(converting: &Converting, effect: &Working) -> Vec<u8> {
+    let (into, inward) = converting.input.shader();
+    let (onto, outward) = converting.output.shader();
+    let mut out = Vec::new();
+    let same = u32::from(converting.matrix == color_spaces::IDENTITY);
+    for v in [into, onto, same, 0] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend(float_bytes(&[
+        effect.blend,
+        flag(effect.use_alpha),
+        0.0,
+        0.0,
+    ]));
+    out.extend(float_bytes(&inward));
+    out.extend(float_bytes(&outward));
+    for row in converting.matrix {
+        out.extend(float_bytes(&[row[0], row[1], row[2], 0.0]));
+    }
+    out
 }
 
 pub(super) struct Texture {

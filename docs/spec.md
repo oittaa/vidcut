@@ -2403,9 +2403,10 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - On the Cut page, a double-click on an effect adds it to the selected clip.
   - With several selected clips, only the first selected clip gets it.
   - The Effects panel of the Inspector has the values of the effects.
-  - vidcut: the Effects tab has four groups:
+  - vidcut: the Effects tab has five groups:
     - Blur has Gaussian Blur and Mosaic Blur.
     - Light has Glow.
+    - Color has Color Space Transform.
     - Film Emulation has Film Grain and Vignette.
     - Sharpen has Sharpen.
   - vidcut does not have the other effects ([todo](todo/effects-library.md)).
@@ -2803,6 +2804,46 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - A picture with fewer pixels than the frame is the full-size Sharpen, scaled down.
     - vidcut draws a frame with a Sharpen at the frame size, then scales the whole frame down once.
     - vidcut: the same holds for a Sharpen on an adjustment clip, a compound clip and a retimed clip (not measured).
+- **Color Space Transform** (pp. 3543–3544). Its values:
+  - It does the color transforms of a LUT with math, and it does not clip (p. 3543).
+  - Four menus set Input Color Space, Input Gamma, Output Color Space and Output Gamma (p. 3543).
+  - The Swap button reverses the conversion of the color space and the gamma (p. 3543).
+  - Tone Mapping Method has None, Clip, Simple, Luminance Mapping, DaVinci and Saturation Preserving (p. 3543). None does no tone mapping.
+  - Gamut Mapping Method has None, Saturation Compression and Clip (p. 3544). None does no gamut mapping.
+  - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation (p. 3544).
+  - The manual does not give the items of the four menus, their order or the defaults.
+- **How the color space transform works in vidcut** (not measured):
+  - It decodes the Input Gamma to linear light. A 3 × 3 matrix changes the primaries. Then it encodes the Output Gamma.
+  - The matrix is the RGB to CIE XYZ matrix of the input, then the XYZ to RGB matrix of the output.
+  - It does no white point adaptation. All the color spaces have a D65 white.
+    - Blackmagic Wide Gamut is the exception. Its paper gives the white x 0.312717, y 0.3290312.
+  - With the same input and output, the picture does not change.
+  - Nothing stops the colors at 0 or 1.
+  - The alpha does not change. Use Alpha on: it works on the premultiplied colors. Off: it works on the colors without their alpha.
+  - A curve gives full range code values: 0 to 1 is 0 to 1023 of 10 bits.
+  - Each camera curve and each gamut is that of its maker's paper:
+    - ARRI LogC3 at EI 800, ARRI LogC4, ARRI Wide Gamut 3 and 4: the papers of ARRI.
+    - Apple Log: the Apple Log Profile White Paper.
+    - Blackmagic Film Generation 5 and Blackmagic Wide Gamut: the Generation 5 Color Science paper of Blackmagic Design.
+    - Canon Log, Canon Log 2 and Canon Log 3: the v1.2 formulas of Canon. Their input is the linear light / 0.9.
+    - Cinema Gamut: the primaries of Canon.
+    - DaVinci Intermediate and DaVinci Wide Gamut: the paper of Blackmagic Design.
+    - DJI D-Log and D-Gamut: the white paper of DJI.
+    - Fujifilm F-Log and F-Log2: the data sheets of Fujifilm. F-Gamut has the BT.2020 primaries.
+    - Nikon N-Log: the specification of Nikon. N-Gamut has the BT.2020 primaries.
+    - Panasonic V-Log and V-Gamut: the reference of Panasonic.
+    - RED Log3G10 and REDWideGamutRGB: the IPP2 paper of RED, version 3.
+    - Sony S-Log3, S-Gamut3 and S-Gamut3.Cine: the technical summary of Sony.
+  - sRGB is the curve of IEC 61966-2-1. Rec.709 is the camera curve of ITU-R BT.709. Gamma 2.2, 2.4 and 2.6 are pure powers.
+  - sRGB, Rec.709 and the pure powers mirror below 0. Below its start, Apple Log gives 0. N-Log takes the signed cube root.
+- **Color Space Transform in vidcut:**
+  - The menus have the spaces of `TransformSpace` and the gammas of `TransformGamma`. Their names and order are vidcut's (not measured).
+  - The defaults are Rec.709 and Gamma 2.4 for the input and for the output (not measured). The new effect thus changes nothing.
+  - Tone mapping and gamut mapping are always None. vidcut does not have the other methods and Advanced ([todo](todo/color-space-transform.md)).
+  - vidcut does not have the ST 2084, HLG, ACES, P3-D60, DCI-P3 and XYZ items ([todo](todo/color-space-transform.md)).
+  - Swap sets the input to the output and the output to the input, in one undo step.
+  - The menus take no keyframes (not measured).
+  - `effects.set` takes `input_color_space`, `input_gamma`, `output_color_space` and `output_gamma`.
 - **Keyframes of effect values** (pp. 747, 1250–1251):
   - Each group of an applied effect in the Effects panel of the Inspector has a Keyframe button with Previous and Next buttons (p. 747).
   - The button adds or removes a keyframe at the playhead, on each parameter of the group (p. 747).
@@ -4266,13 +4307,27 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
   - In one read, the bar was empty while the pattern was gone. In another read, the track found a match on each frame, and the bar was never empty.
   - Play shows the bar of the last tracked frame on each image. After the project opens again, the bar is empty.
   - vidcut: the flipbook and the confidence bar are not built yet.
-- A click on a tracked path in the viewer selects the path. The toolbar of the viewer then shows the tools of a polyline: Insert and Modify, Modify Only, Smooth, Linear, Delete Points and others.
+- A click on a tracked part of a path in the viewer selects the path. In one read, two clicks on a gap did not select it.
+  - The toolbar of the viewer then shows the tools of a polyline. Among them are Insert and Modify, Modify Only, Smooth, Linear, Delete Points and Show Key Points.
   - Modify Only is lit first. Three reads show the rules below.
   - On a tracked part, a click adds nothing. A drag moves only the nearest frame point, by the move of the pointer. The frames next to it do not change.
   - In a gap, a click with Insert and Modify adds a point with no frame, no key and no tick. A drag of that point changes each frame of the gap.
-    - The keys at the ends of the gap stay. In two reads, the frames of the gap move at a constant speed along the two lines through the new point.
+    - The keys at the ends of the gap stay.
+    - In four reads, the frames of the gap move at a constant speed along the lines through the added points. The reads had one or two added points.
+    - The lengths of these lines are in fractions of the width and of the height.
+    - An added point shows only with Show Key Points on.
+  - In one read, a drag with Modify Only on the line between two added points moved nothing.
   - Undo takes back each drag.
-  - vidcut: the path tools of the viewer are not built yet.
+  - A click on a point of a polyline selects it. Command-click adds a point to the selection or takes it out (p. 1736). A selected point is yellow.
+  - Delete, Backspace and the Delete Point button take away the selected points (p. 1738). This also works with Modify Only (p. 1735).
+    - In one read, Delete took away the key of a frame point inside a tracked part. That frame then had the midpoint of the frames next to it.
+    - The ticks of the time ruler did not change. Undo put the key back.
+  - With the key focus in the viewer, Shift-I selects Insert and Modify, and Shift-M selects Modify Only (p. 1735). In one read, the playhead stayed.
+  - In one read, a new track over all of a gap kept the two added points of the gap. They then were between the end of the gap and the frame before it.
+  - vidcut: the toolbar shows only Insert and Modify, Modify Only and Delete Points. The added points of a selected path always show ([todo](todo/motion-tracking.md)).
+  - vidcut: only the added points and the frame points inside a tracked part can be selected. What Delete does to the other frame points is not measured ([todo](todo/motion-tracking.md)).
+  - vidcut: Shift+I and Shift+M select the tools while a path is selected. The pointer can be anywhere on the page.
+  - vidcut: a new key or a new track in a gap takes away the added points of that gap. The rule of the reads is not known yet ([todo](todo/motion-tracking.md)).
 - X Offset and Y Offset move the point that other nodes follow away from the middle of the pattern (p. 1789).
   - The viewer shows a dashed line from the middle of the pattern to that point (p. 1789).
   - The output Offset position of a pattern is Tracked Center plus the offsets.
@@ -4324,6 +4379,12 @@ The Operation of the Tracker (pp. 2848–2854):
   - Apply Mode, Operator and Subtractive/Additive show only with FG Over BG and BG Over FG. They act as on a [Merge](#the-merge) (p. 2849).
   - With nothing on the Foreground input, FG Only and FG Over BG give the background. The background does not move.
   - vidcut: BG Over FG then also gives the background.
+- Blend on the Settings tab mixes the output of Match Move with a picture that comes in. Its row takes keyframes.
+  - In one read with FG Over BG and Blend 0.5, the output was the mean of the merged picture and the background.
+  - In one read with FG Only and Blend 0.5, the output was the mean of the moved foreground and the foreground as it comes in. This was so also where the moved foreground was clear.
+  - With None, the output is the background, also with Blend 0.5.
+  - vidcut: BG Only and BG Over FG mix with the background. This is not measured ([todo](todo/motion-tracking.md)).
+  - vidcut: with FG Only, the masks also mix with the foreground. This is not measured ([todo](todo/motion-tracking.md)).
 - Edges sets what lies around the moved picture (p. 2852). The menu has Black, Wrap, Duplicate and Mirror. The default is Black.
   - Black leaves it clear. Wrap fills it from the other side, and Duplicate repeats the edge pixel. Mirror fills it with the mirrored picture.
   - The Edges act on the moved picture of each Merge choice. With Wrap or Mirror, the foreground of FG Over BG covers the whole frame.
@@ -6759,7 +6820,7 @@ The Audio page follows the Fairlight page of the manual.
   - A click on the header makes the track the target of the edit functions (not measured).
   - Its right-click menu has Add Audio Track, Remove Track and Change Track Type to (§6).
 
-### 9.2 Buses (pp. 3802, 3810, 3813, 3930, 3938, 4124)
+### 9.2 Buses (pp. 3802, 3810, 3812, 3813, 3930, 3938, 3960, 4124)
 
 - **Buses** (pp. 3802, 3810):
   - Each timeline has its own buses. A new timeline has one bus, Bus 1. Each audio track outputs to Bus 1 (p. 3802).
@@ -6780,6 +6841,27 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: a compound clip that is open shows the buses of a new timeline. The bus requests refuse to change them.
   - The project file keeps the buses with their timeline. Each bus request is one undo step, also a rename.
   - The undo of `bus.remove` also gives back the outputs of the tracks to that bus ([gotchas](gotchas.md#resolves-edits)).
+- **The Bus Format window** (p. 3810):
+  - Fairlight > Bus Format opens the window. vidcut: Audio > Bus Format.
+  - The list has the columns Name, Format, Channels and Color, with a row for each bus. A click selects a row. Ctrl+Click and Shift+Click select more rows.
+  - A double-click on a name gives a text field. A click on a format opens the menu of the formats and selects the row.
+  - Below the list are Add Bus, the Used text, Duplicate, Remove and OK. The Used text shows the buses and the channels.
+  - The manual gives the window OK and Cancel. The window has no Cancel.
+  - Each change applies at once, also with the window open. OK closes the window.
+  - Add Bus, Remove, Duplicate and a change of the format are one undo step each. A Remove of several rows is one step.
+  - A rename is not an undo step ([gotchas](gotchas.md#resolves-edits)). vidcut: a rename is one undo step.
+  - After Add Bus and Duplicate, no row is selected.
+  - Remove stays grey while Bus 1 is selected.
+  - Remove of a bus in use asks first: "Remove Selected Bus?", with Cancel and Remove.
+  - vidcut: the window sends `bus.add`, `bus.remove` and `bus.set` for its changes.
+  - vidcut: the window has no Color, Duplicate, selection of several rows and question before Remove yet ([todo](todo/audio-page.md)).
+- **The Mixer** (pp. 3930, 3812, 3960):
+  - With buses, the Mixer has the strips of the tracks at the left and the strips of the buses at the right (p. 3930).
+  - vidcut: a bus strip has the name, the fader, the mute, the format and the Bus Outputs. It has no meter yet ([todo](todo/audio-page.md)).
+  - The Bus Outputs of a strip have a plus button. It opens a menu of the buses. A pick adds the bus as an output (p. 3812). Ctrl+Click picks more buses (p. 3960).
+  - vidcut: the menu has a box for each bus. A click on a box adds the bus or removes it. The menu of a bus does not list that bus.
+  - `mixer.preview` plays the fader of a strip while it moves. Its `strip` is a track or a bus. `bus.set` keeps the level of a bus.
+  - vidcut: a compound clip that is open shows no bus strips and no Bus Outputs.
 - **Bus Outputs** (pp. 3802, 3813):
   - An audio track outputs to 10 buses at most (p. 3802).
   - `track.set` with `outputs` sets them, and `track.list` gives them.
@@ -6834,6 +6916,8 @@ The Audio page follows the Fairlight page of the manual.
   - The Output Tracks keep their count when another timeline opens. On a timeline with only Bus 1, each becomes Bus 1 (5 cases).
   - In one case, a row of Bus 2 stayed Bus 2 on another timeline with a Bus 2.
   - vidcut: `export` refuses an Output Track whose bus is not in the timeline.
+  - vidcut: the Export page has a row for each Output Track, with the bus menu, the channels, the plus button and the minus button. A new row is Bus 1 (not measured).
+  - vidcut: a WAV, MP3, FLAC, M4A or Ogg file has no plus button. A switch to one of them keeps the first Output Track only.
   - An OTIO export of Resolve has no buses and no outputs.
   - vidcut: an OTIO export keeps the buses in the vidcut metadata of the timeline, and the outputs of each track in its own track metadata. A track that does not output to Bus 1 alone gives the note `bus_outputs_kept`.
 

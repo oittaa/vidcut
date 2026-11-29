@@ -14,11 +14,12 @@ use crate::model::{
     FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade, GradeKeyKind,
     GradeWindow, GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset, Handle,
     InterpolationSpace, JoinStyle, LowerThirdLine, MandelbrotGradient, MaskChannel, MergeEdges,
-    MergeOperator, Node, NoiseColoring, PaintMode, PathCenter, PathSample, PatternChannel,
-    PictureTool, PictureTransition, PivotType, Place, PlasmaOperation, ReferenceTime,
-    Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle, TextLayout,
-    TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay, TrackerMerge,
-    TrackerOperation, VignetteMode, VignetteShape, WindowKind, WindowMethod, ZoomBox,
+    MergeOperator, Node, NoiseColoring, PaintMode, PathBend, PathCenter, PathSample,
+    PatternChannel, PictureTool, PictureTransition, PivotType, Place, PlasmaOperation,
+    ReferenceTime, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle,
+    TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay,
+    TrackerMerge, TrackerOperation, TransformGamma, TransformSpace, VignetteMode, VignetteShape,
+    WindowKind, WindowMethod, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -4747,7 +4748,7 @@ pub enum Request {
         /// `center`, `size` and `rotation` of the area on it.
         #[serde(default)]
         at: Option<TimeSpec>,
-        /// Each path also gives every sample.
+        /// Each path also gives every sample, and its `bends` when it has them.
         #[serde(default)]
         samples: bool,
     },
@@ -4773,8 +4774,9 @@ pub enum Request {
         samples: Vec<PathSample>,
     },
     /// Change the motion path of a pattern of the tracker `node` of a clip.
-    /// `clear` works first, then `samples`. A pattern without a path gets
-    /// one. `comp.set` renames the pattern.
+    /// `clear` works first, then `remove`, then `samples`, then `bends`. A
+    /// pattern without a path gets one. A bend stays while its two samples are
+    /// next to each other on the path. `comp.set` renames the pattern.
     #[serde(rename = "motion.set")]
     MotionSet {
         clip: ClipRef,
@@ -4791,6 +4793,16 @@ pub enum Request {
         /// across that part.
         #[serde(default)]
         clear: Option<[i64; 2]>,
+        /// Frames of the file whose keys go. Each tracked frame next to one of
+        /// them keeps its place. Thus a frame inside a tracked part then lies
+        /// halfway between the frames next to it, and stays in the part.
+        #[serde(default)]
+        remove: Option<Vec<i64>>,
+        /// All the points of the path with no frame, in the order of the
+        /// path. They take the place of the bends that the path has. `[]`
+        /// removes them.
+        #[serde(default)]
+        bends: Option<Vec<PathBend>>,
     },
     /// Take the motion paths off patterns of the tracker `node` of a clip:
     /// `patterns`, or each pattern with a path. Each pattern stays, and goes
@@ -5696,13 +5708,19 @@ pub enum Request {
         #[serde(default)]
         on: Option<bool>,
     },
-    /// Hear `track`'s fader at `volume_db` in the timeline preview at once,
-    /// without changing the project: what the Mixer's fader does while it is
-    /// dragged; `track.set` keeps a level. `live: false` in the result:
-    /// nothing plays the timeline now. A track with no sound in the
-    /// timeline's mix (muted, left out by solo, or empty) is an error.
+    /// Hear the fader of a Mixer strip at `volume_db` in the timeline
+    /// preview at once, without changing the project: what the Mixer's
+    /// fader does while it is dragged; `track.set` and `bus.set` keep a
+    /// level. `live: false` in the result: nothing plays the timeline now.
+    /// A track with no sound in the timeline's mix (muted, left out by
+    /// solo, or empty) is an error, and so is a bus that the timeline does
+    /// not have.
     #[serde(rename = "mixer.preview")]
-    MixerPreview { track: String, volume_db: f64 },
+    MixerPreview {
+        /// The strip: an audio track (`A1`) or a bus (`B2`).
+        strip: String,
+        volume_db: f64,
+    },
     /// The loudness meter of the mix (ITU-R BS.1770-4, as
     /// `analyze.loudness`): what the timeline plays, before the monitoring
     /// mute. Loudness is in LUFS, and null where there is no level (-70
@@ -5956,6 +5974,15 @@ pub enum Request {
         /// from 1 to 8. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         element: Option<u8>,
+        /// Select the motion path of this pattern of the active `tracker`
+        /// in the viewer, from 1. `0` selects none. Left out, no path is
+        /// selected.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<u32>,
+        /// What a click or a drag on the selected motion path does. Left
+        /// out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path_tool: Option<PathTool>,
     },
     /// The node editor of the shown page. Each value left out stays.
     /// Answers what `gui.state` does.
@@ -7661,6 +7688,9 @@ pub enum GuiPanel {
     Jobs,
     /// The Mixer: track faders, mute, solo and meters.
     Mixer,
+    /// The Bus Format window: the buses of the open timeline. Each change
+    /// in it applies at once.
+    BusFormat,
     /// Application preferences.
     Preferences,
     /// Keyboard Customization: the keys of each action.
@@ -7815,6 +7845,19 @@ pub enum PoolMode {
     /// `clip_color` and `online_status`, they go under a heading for each
     /// value.
     Metadata,
+}
+
+/// What a click or a drag on the selected motion path in the viewer does.
+/// On a part that a track found, a drag moves the nearest frame and no
+/// other frame. A drag of a bend moves the bend.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PathTool {
+    /// A click or a drag on a gap adds a bend there.
+    InsertAndModify,
+    /// A drag moves a point of the path and adds no bend.
+    #[default]
+    ModifyOnly,
 }
 
 /// What `gui.screenshot` captures.
@@ -8241,7 +8284,8 @@ pub struct NodeChange {
     /// On, the values of the node do not change until it is unlocked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locked: Option<bool>,
-    /// How much of a `blur`, an `effect` or a `merge` shows, from 0 to 1.
+    /// How much of a `blur`, an `effect`, a `merge` or a `tracker` shows,
+    /// from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blend: Option<f64>,
     /// On, with a mask on its effect mask, a tool works on the full picture,
@@ -9213,6 +9257,20 @@ pub struct KindChange {
     /// How strong a Sharpen's detail of the colors is, from 1 to 5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sharpen_chroma: Option<f64>,
+    /// The primaries of the picture that comes in to a Color Space
+    /// Transform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_color_space: Option<TransformSpace>,
+    /// The curve of the picture that comes in to a Color Space Transform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_gamma: Option<TransformGamma>,
+    /// The primaries of the picture that goes out of a Color Space
+    /// Transform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_color_space: Option<TransformSpace>,
+    /// The curve of the picture that goes out of a Color Space Transform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_gamma: Option<TransformGamma>,
 }
 
 /// A change to a clip's Dynamic Zoom: each field given replaces its own,
