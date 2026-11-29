@@ -1,4 +1,4 @@
-use eframe::egui;
+use eframe::egui::{self, vec2};
 use serde_json::{Value, json};
 use vidcut_core::model::{BUS_CHANNELS_MOST, BUSES_MOST, Bus, TrackFormat};
 use vidcut_core::ops::buses::next_name;
@@ -10,6 +10,8 @@ use super::workspace::Workspace;
 const WIDTH: f32 = 460.0;
 
 const LIST_HEIGHT: f32 = 300.0;
+
+const NAME_WIDTH: f32 = 200.0;
 
 #[derive(Debug, Clone, PartialEq)]
 struct Row {
@@ -111,7 +113,7 @@ impl Workspace {
         }
     }
 
-    fn open_bus_format(&mut self) {
+    pub(super) fn open_bus_format(&mut self) {
         if let Some(p) = self.project_shared() {
             self.mixer.bus_format = Some(BusFormat::of(&p.buses()));
         }
@@ -150,9 +152,9 @@ impl Workspace {
                                     if ui.selectable_label(on, (i + 1).to_string()).clicked() {
                                         d.selected = Some(i);
                                     }
-                                    let name = egui::TextEdit::singleline(&mut r.name)
-                                        .desired_width(200.0);
-                                    if ui.add(name).gained_focus() {
+                                    let name = egui::TextEdit::singleline(&mut r.name);
+                                    let size = vec2(NAME_WIDTH, ui.spacing().interact_size.y);
+                                    if ui.add_sized(size, name).gained_focus() {
                                         d.selected = Some(i);
                                     }
                                     format_menu(ui, i, &mut r.format);

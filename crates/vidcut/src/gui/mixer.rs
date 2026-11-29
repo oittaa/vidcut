@@ -479,7 +479,7 @@ impl Workspace {
             if self.mixer.dragging.get(&t.id) != Some(&value) {
                 self.send(
                     "mixer.preview",
-                    json!({ "track": t.id, "volume_db": value }),
+                    json!({ "strip": t.id, "volume_db": value }),
                 );
             }
             self.mixer.dragging.insert(t.id.clone(), value);
@@ -655,7 +655,8 @@ impl Workspace {
             self.send(f.method(), f.params("volume_db", json!(0.0)));
         } else if r.dragged() || r.changed() {
             if r.dragged() && self.mixer.dragging.get(&key) != Some(&value) {
-                self.send("mixer.preview", f.params("volume_db", json!(value)));
+                let strip = json!({ "strip": f.id(), "volume_db": value });
+                self.send("mixer.preview", strip);
             }
             self.mixer.dragging.insert(key.clone(), value);
         }

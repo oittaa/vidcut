@@ -5697,7 +5697,7 @@ pub enum Request {
         #[serde(default)]
         on: Option<bool>,
     },
-    /// Hear the fader of `track` or of `bus` at `volume_db` in the timeline
+    /// Hear the fader of a Mixer strip at `volume_db` in the timeline
     /// preview at once, without changing the project: what the Mixer's
     /// fader does while it is dragged; `track.set` and `bus.set` keep a
     /// level. `live: false` in the result: nothing plays the timeline now.
@@ -5706,12 +5706,8 @@ pub enum Request {
     /// not have.
     #[serde(rename = "mixer.preview")]
     MixerPreview {
-        /// An audio track (`A1`). Give `track` or `bus`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        track: Option<String>,
-        /// A bus (`B2`). Give `track` or `bus`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        bus: Option<String>,
+        /// The strip: an audio track (`A1`) or a bus (`B2`).
+        strip: String,
         volume_db: f64,
     },
     /// The loudness meter of the mix (ITU-R BS.1770-4, as
@@ -7659,6 +7655,9 @@ pub enum GuiPanel {
     Jobs,
     /// The Mixer: track faders, mute, solo and meters.
     Mixer,
+    /// The Bus Format window: the buses of the open timeline, which OK
+    /// changes at once (`bus.format`).
+    BusFormat,
     /// Application preferences.
     Preferences,
     /// Keyboard Customization: the keys of each action.
