@@ -5788,11 +5788,13 @@ pub enum Request {
     /// viewer's `transform`, `crop` or `dynamic_zoom` handles on the selected
     /// clip (the topmost clip at the playhead when none is selected), the
     /// viewer's `color_tool` (the switch, Auto Color and Reset of the Auto
-    /// Color tool of node 1), the viewer's `smart_reframe` box (the
-    /// `reference` that Reframe sends), `tools`, the viewer's row of
-    /// Transform, Crop, Dynamic Zoom, Color, Smart Reframe and their
-    /// buttons, `title_text` (the text of the selected title, or of the
-    /// topmost title at the playhead, to edit in place in the viewer),
+    /// Color tool of node 1), the viewer's `effects_overlay` (a handle on
+    /// the point of each effect of the selected clip), the viewer's
+    /// `smart_reframe` box (the `reference` that Reframe sends), `tools`,
+    /// the viewer's row of Transform, Crop, Dynamic Zoom, Color, Effects
+    /// Overlay, Smart Reframe and their buttons, `title_text` (the text of
+    /// the selected title, or of the topmost title at the playhead, to edit
+    /// in place in the viewer),
     /// `select_tool` (a tool to add on the effects page), `equalizer` (the
     /// Equalizer window of `track`), `dynamics` (the Dynamics window of
     /// `track`), `pan` (the Pan window of `track`), or `meters` (the meter
@@ -7651,8 +7653,13 @@ pub enum GuiPanel {
     /// The viewer's Smart Reframe box: the box on the frame that Reframe
     /// sends as the `reference` of `picture.reframe`.
     SmartReframe,
-    /// The viewer's Tools row: Transform, Crop, Dynamic Zoom, Color and
-    /// Smart Reframe, the flips, Swap, the ease, Auto Color and Reset.
+    /// The viewer's effect handles on the selected clip: a handle on the
+    /// point of each effect that is on and has one. A drag on a handle sends
+    /// `effects.set` with that point.
+    EffectsOverlay,
+    /// The viewer's Tools row: Transform, Crop, Dynamic Zoom, Color, Effects
+    /// Overlay and Smart Reframe, the flips, Swap, the ease, Auto Color and
+    /// Reset.
     Tools,
     /// The text of a title, to edit in place in the viewer, with a caret at
     /// its end: the first selected title at the playhead, else the topmost
