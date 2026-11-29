@@ -2222,6 +2222,7 @@ impl Workspace {
                 (GradePalette::Primaries, "Primaries"),
                 (GradePalette::Qualifier, "Qualifier"),
                 (GradePalette::Window, "Window"),
+                (GradePalette::MagicMask, "Magic Mask"),
                 (GradePalette::Key, "Key"),
             ] {
                 if ui.selectable_label(palette == p, text).clicked() && palette != p {
@@ -2325,6 +2326,10 @@ impl Workspace {
             }
             GradePalette::Window => {
                 window_acts = self.window_body(ui, &grade, (&of, n, frame));
+                None
+            }
+            GradePalette::MagicMask => {
+                self.magic_mask_body(ui, &grade, (&of, n, frame));
                 None
             }
             GradePalette::Primaries => primaries_body(ui, (&g, mode), &mut changes),
@@ -3114,7 +3119,7 @@ impl Workspace {
                 self.send("grade.paste", params(&of, "clips", json!({ "node": n })));
             }
         }
-        if struck(Action::DeleteNode) && !self.delete_window_points() {
+        if struck(Action::DeleteNode) && !self.delete_window_points() && !self.delete_mask_click() {
             let picked: Vec<u32> = (self.effects_page.picked_grade().iter())
                 .copied()
                 .filter(|n| g.node(*n).is_some())

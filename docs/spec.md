@@ -4332,7 +4332,7 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
 - `grade.set`, `grade.clear` and `grade.printer` take `node`, the number of a corrector. Without it, they change node 1.
 - `grade.printer` takes `points`: 1 for a full point, 0.5 for a half point and 0.25 for a quarter point.
 - `gui.page` with `grade` selects Clip or Timeline on the Color page.
-- `gui.page` with `palette` selects the Primaries, the Window or the Key palette. With `primaries`, it selects Wheels, Bars or Log.
+- `gui.page` with `palette` selects the Primaries, Qualifier, Window, Magic Mask or Key palette. With `primaries`, it selects Wheels, Bars or Log.
 - `gui.page` with `window` selects the current window of the Window palette.
 - `gui.state` gives the `grade`, the `palette`, the `primaries` mode and the `window`.
 
@@ -4663,7 +4663,7 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - vidcut: the Key palette keeps the height of the Primaries palette.
   - vidcut: a typed value outside the range goes to the nearest end.
   - vidcut: the resets work the same. Reset in the Key palette resets the Key Input and the Key Output, and keeps the Key Input Invert.
-  - vidcut: `grade.clear` with `node` and `palette` resets one palette of the node: `primaries`, `window` or `key`.
+  - vidcut: `grade.clear` with `node` and `palette` resets one palette of the node: `primaries`, `qualifier`, `window`, `magic_mask` or `key`.
   - vidcut: `grade.set` with `key_gain`, `key_offset` and `key_invert`. It refuses a value outside the range.
   - vidcut: the key out acts in serial nodes and in the mixers in the same way.
   - vidcut: each keyframe of a corrector holds its Key Output. A change goes to a keyframe as the values do.
@@ -5480,6 +5480,17 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The mask of a node is the union of its subjects (p. 3296).
   - In one node, the Magic Mask and a qualifier key give their intersection. The Magic Mask and a window also do (p. 3289).
   - The mask has hard edges. It does not make the soft edges of hair (pp. 3292, 3297).
+  - The palette has a toolbar, the Click list and the mask controls. When it is empty, it asks for a click in the viewer (p. 3285).
+  - The toolbar has these tracking controls, from left to right (p. 3285):
+    - Go To Reference Frame and Go To First Frame of Tracked Area.
+    - Track One Frame Reverse, Track Reverse, Stop Tracking, Track Forward and Reverse, Track Forward and Track One Frame Forward.
+    - Go To Last Frame of Tracked Area.
+  - Track Forward tracks from the current frame to the end of the clip. Track Reverse tracks to its start. Track Forward and Reverse does both (p. 3285).
+  - Track One Frame Forward and Track One Frame Reverse track one frame and stop (p. 3285).
+  - Two click tools are at the right of the toolbar. The plus eyedropper adds an area, and the minus eyedropper removes an area (p. 3286).
+  - Positive clicks are blue, and negative clicks are red. A drag moves a click (p. 3282).
+  - The Click list selects, turns on and off, and deletes each click (p. 3282).
+  - The bar of each click shows its tracked frames in blue. A mark shows its reference frame (pp. 3283, 3286).
 - vidcut:
   - The Magic Mask is a part of a corrector of the grade of a clip ([design](design/analysis.md#subject-masks)).
   - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality or one click. `grade.mask.clear` deletes one click or all of them.
@@ -5512,7 +5523,24 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - `grade.clear` of a node, or of all nodes with `keep_nodes`, also deletes the Magic Mask.
   - Only a corrector of the grade of a clip has a Magic Mask. Each click is from 0 to 1 across and down the frame.
   - A click on a frame outside the clip, for example after a split, makes no mask. An export skips it.
-  - The palette, Smart Refine, Matte Finesse and the paint brushes come later ([todo](todo/subject-masks.md)).
+  - The Magic Mask palette of the Color page is between Window and Key. `gui.page` with `palette` `magic_mask` selects it.
+    - Its toolbar has the tracking controls in the order of the manual, the two click tools, Invert Mask and Quality.
+    - The layout, the look of the clicks and the rules below that are marked "not measured" wait for a run ([todo](todo/subject-masks.md)).
+  - A click in the viewer sends `grade.mask.click`. The plus tool makes a positive click, and the minus tool a negative click.
+    - The plus tool is on when the palette opens (not measured).
+  - The viewer shows the clicks of the frame at the playhead: blue, red, or gray when off. A click shows only on its own frame (not measured).
+    - A click on a dot selects it. A drag of a dot sends `grade.mask.set` with its new place. Delete deletes the selected click.
+  - The Click list has a row for each click: its switch, its color, its number, its subject, its bar and a delete button.
+    - A pick of a row selects the click and moves the playhead to its frame (not measured).
+  - A track button sends `grade.mask.track` from the frame of the clicks that the frame at the playhead comes from (not measured).
+    - That frame is the frame at the playhead when it has clicks. Else it is the frame of the clicks of its track.
+    - Track One Frame tracks up to the next frame, and the playhead moves to that frame (not measured).
+    - Stop Tracking cancels the job of the track (`jobs.cancel`).
+    - Go To Reference Frame goes to that frame of the clicks. With no such frame, it goes to the frame of the first click.
+    - Go To First Frame of Tracked Area and Go To Last Frame of Tracked Area go to the ends of the track from that frame.
+  - Invert Mask and Quality send `grade.mask.set`. They act after the first click.
+  - Reset in the palette sends `grade.clear` with `palette` `magic_mask`. It deletes the Magic Mask of the node (not measured).
+  - Mask Overlay, Smart Refine, Matte Finesse and the paint tools come later ([todo](todo/subject-masks.md)).
 
 ### 8.30 Smart Reframe (pp. 735, 771–772, 815, 920, 956–957, 1208)
 

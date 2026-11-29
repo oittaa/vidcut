@@ -578,7 +578,7 @@ The bar and the Jobs button:
 **The Color page** (`Workspace::primaries_panel`).
 
 - The palette shows the current node of the grade of the clip at the playhead. During a drag, it shows the dragged grade (`Graded`).
-  - Primaries, Qualifier, Window and Key at the top select the palette (`GradePalette`). The Key palette draws the Key Input (`key_input`), the Key Output (`key_output`) and the Qualifier row (`qualifier_key`) of the node.
+  - Primaries, Qualifier, Window, Magic Mask and Key at the top select the palette (`GradePalette`). The Key palette draws the Key Input (`key_input`), the Key Output (`key_output`) and the Qualifier row (`qualifier_key`) of the node.
   - The Qualifier palette draws the HSL values of the node (`qualifier_body`).
   - The palette and the mode of the Primaries palette (`PrimariesView`) are in `EffectsPage`. A click sends `gui.page` with `palette` or `primaries`.
   - A change in the Key palette changes the `key` of the node in the dragged grade. The sent `grade.set` has `key_gain`, `key_offset` or `key_invert`.
@@ -601,6 +601,7 @@ The bar and the Jobs button:
   - While the current curve is on and has no points, a click adds a point. `Drawing` then keeps the curve open until a click on its first point.
   - A drag from a new point pulls its handles out (`Grip::Pull`). Alt and a drag on a corner do the same.
   - A drag of a Bezier handle turns the opposite handle with it (`turned_with`). With Alt, the opposite handle stays.
+- With the Magic Mask palette open, the viewer draws the clicks of the current node (`Workspace::mask_controls`, [analysis](analysis.md#subject-masks)).
 - The Node Editor of the grade is at the right of the viewer (`Workspace::grade_nodes_panel`).
   - A corrector is a tile with its number, and a mixer is a tile with its kind. The Source and the Output are tiles at the left and the right edge (`Port`, `Edge`).
   - A corrector has an RGB input and a key input at its left (`Inlet`). It has an RGB output and a key output at its right (`Outlet`).

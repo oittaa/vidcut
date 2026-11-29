@@ -41,6 +41,7 @@ mod look_tiles;
 mod looks;
 mod loudness;
 mod luts;
+mod magic_mask;
 mod mixer;
 mod node_editor;
 mod noise;
