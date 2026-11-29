@@ -7477,15 +7477,20 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - The defaults are a peak of 4000 cd/m², a least luminance of 0.0001 cd/m², MaxCLL 1000 and MaxFALL 400.
     - The peak takes 100 to 10000 cd/m², and the least luminance 0.0001 to 5 cd/m².
     - MaxCLL takes 1 to 10000 cd/m². MaxFALL takes 1 to MaxCLL.
+    - A typed value past an end of its range goes to that end, and a MaxFALL above MaxCLL counts as MaxCLL.
+    - A whole value takes the nearest whole number. A value that is not a finite number is refused.
     - The SEI of the stream and the boxes of the file hold the same values ([gotchas](gotchas.md#resolves-renders)).
     - A grade or a LUT does not change the values.
-    - HLG and SDR output get none.
+    - HLG and SDR output get none. HLG output is not measured ([todo](todo/hdr-metadata-more.md)).
     - Manual writes no HDR10+ and no Dolby Vision.
   - **Resolve's export** (renders of Resolve Studio 21.2):
     - Static metadata comes only with the Embed HDR10 Metadata box on (p. 4117). With the box off, the file has none.
     - Export HDR10 Metadata alone writes nothing into the file, and no file next to it.
     - The primaries follow the output color space. Rec.2100 ST2084 gives BT.2020, and P3-D65 ST2084 gives P3.
     - The peak is 4000 cd/m², or the value of "HDR mastering is for". The least luminance is 0.0001 cd/m².
+    - That field sets a typed value past an end to that end. Thus 99999 gives 10000, and 1 and 0 give 100.
+    - The field also drops a decimal point. Thus 123.4 gives 1234 ([gotchas](gotchas.md#resolves-edits)).
+    - Each render was PQ output. Resolve with an HLG output is not measured.
     - "1000 nits" in the name of an output color space does not change the peak.
     - The SEI holds MaxCLL 1000 and MaxFALL 400, also after an analysis.
     - The HDR10+ of a source never reaches a render.

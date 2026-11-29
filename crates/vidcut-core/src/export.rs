@@ -347,19 +347,73 @@ pub struct ManualHdr {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primaries: Option<MasteringPrimaries>,
     /// The peak luminance of the mastering display in cd/m², from 100 to
-    /// 10000. Unset: 4000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// 10000. A value past an end goes to that end. Unset: 4000.
+    #[serde(
+        default,
+        deserialize_with = "typed_peak",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub max_nits: Option<u32>,
     /// The least luminance of the mastering display in cd/m², from 0.0001
-    /// to 5. Unset: 0.0001.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// to 5. A value past an end goes to that end. Unset: 0.0001.
+    #[serde(
+        default,
+        deserialize_with = "typed_black",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub min_nits: Option<f64>,
-    /// MaxCLL in cd/m², from 1 to 10000. Unset: 1000.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// MaxCLL in cd/m², from 1 to 10000. A value past an end goes to that
+    /// end. Unset: 1000.
+    #[serde(
+        default,
+        deserialize_with = "typed_light",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub max_cll: Option<u32>,
-    /// MaxFALL in cd/m², from 1 to MaxCLL. Unset: 400.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// MaxFALL in cd/m², from 1 to 10000. A value past an end goes to that
+    /// end, and a value above MaxCLL counts as MaxCLL. Unset: 400.
+    #[serde(
+        default,
+        deserialize_with = "typed_light",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub max_fall: Option<u32>,
+}
+
+fn typed<'de, D: serde::Deserializer<'de>>(
+    d: D,
+    range: std::ops::RangeInclusive<f64>,
+) -> std::result::Result<Option<f64>, D::Error> {
+    match Option::<f64>::deserialize(d)? {
+        Some(v) if !v.is_finite() => {
+            Err(serde::de::Error::custom("a luminance is a finite number"))
+        }
+        v => Ok(v.map(|v| v.clamp(*range.start(), *range.end()))),
+    }
+}
+
+fn whole(range: &std::ops::RangeInclusive<u32>) -> std::ops::RangeInclusive<f64> {
+    f64::from(*range.start())..=f64::from(*range.end())
+}
+
+fn typed_peak<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<u32>, D::Error> {
+    let v = typed(d, whole(&MASTERING_PEAKS))?;
+    Ok(v.map(|v| v.round() as u32))
+}
+
+fn typed_black<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<f64>, D::Error> {
+    typed(d, MASTERING_BLACKS)
+}
+
+fn typed_light<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<u32>, D::Error> {
+    let v = typed(d, whole(&LIGHT_LEVELS))?;
+    Ok(v.map(|v| v.round() as u32))
 }
 
 impl ManualHdr {
@@ -389,7 +443,7 @@ impl ManualHdr {
     }
 
     pub fn max_fall(&self) -> u32 {
-        self.max_fall.unwrap_or(Self::MAX_FALL)
+        self.max_fall.unwrap_or(Self::MAX_FALL).min(self.max_cll())
     }
 }
 
@@ -1359,32 +1413,6 @@ fn validate_manual_hdr(v: &VideoSettings) -> Result<()> {
              not from hdr_metadata, mastering_display or max_cll",
         ));
     }
-    let outside = |name: &str,
-                   value: &dyn std::fmt::Display,
-                   low: &dyn std::fmt::Display,
-                   high: &dyn std::fmt::Display| {
-        Err(Error::usage(format!(
-            "video.manual_hdr.{name} {value} is outside {low}..{high}"
-        )))
-    };
-    let fall = *LIGHT_LEVELS.start()..=m.max_cll();
-    for (name, n, r) in [
-        ("max_nits", m.max_nits(), &MASTERING_PEAKS),
-        ("max_cll", m.max_cll(), &LIGHT_LEVELS),
-        ("max_fall", m.max_fall(), &fall),
-    ] {
-        if !r.contains(&n) {
-            return outside(name, &n, r.start(), r.end());
-        }
-    }
-    if !MASTERING_BLACKS.contains(&m.min_nits()) {
-        return outside(
-            "min_nits",
-            &m.min_nits(),
-            MASTERING_BLACKS.start(),
-            MASTERING_BLACKS.end(),
-        );
-    }
     Ok(())
 }
 
@@ -1659,16 +1687,31 @@ mod tests {
     }
 
     #[test]
-    fn a_manual_peak_above_10000_nits_is_refused() {
+    fn a_typed_peak_past_an_end_goes_to_that_end() {
+        let peak = |typed: serde_json::Value| {
+            let m: ManualHdr =
+                serde_json::from_value(serde_json::json!({ "max_nits": typed })).unwrap();
+            m.max_nits()
+        };
+        assert_eq!(
+            [peak(99999.into()), peak(1.into()), peak(0.into())],
+            [10000, 100, 100]
+        );
+    }
+
+    #[test]
+    fn a_max_fall_above_max_cll_counts_as_max_cll() {
         let m = ManualHdr {
-            max_nits: Some(20_000),
+            max_cll: Some(300),
             ..ManualHdr::default()
         };
-        let e = validate(&manual_hdr(HdrValues::Manual, m)).unwrap_err();
-        assert_eq!(
-            e.to_string(),
-            "video.manual_hdr.max_nits 20000 is outside 100..10000"
-        );
+        assert_eq!(m.max_fall(), 300);
+    }
+
+    #[test]
+    fn a_least_luminance_that_is_not_finite_is_refused() {
+        let e = toml::from_str::<ManualHdr>("min_nits = inf").unwrap_err();
+        assert_eq!(e.message(), "a luminance is a finite number");
     }
 
     #[test]
