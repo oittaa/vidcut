@@ -2470,7 +2470,11 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - The manual names a Blur Alpha box. The Inspector does not show it.
 - **How the blur works:**
   - It is a Gaussian curve, sampled at each pixel, across the frame and then down it. A Strength of 0 gives the picture as it comes in.
-  - Its sigma is 0.05625 × Strength² × the timeline width in pixels.
+  - Its sigma is 0.075 × Strength² × √(width × height). The width and the height are those of the picture on the frame, after its fit and its Zoom.
+    - A 1920×1080 picture that fills its frame thus has a sigma of 0.05625 × Strength² × 1920.
+    - Measured in Resolve 21.2, at Strength 0.4, with a picture that fills the frame: on 6 timelines, the sigma is within 0.11% of this rule.
+    - The timelines are 1920×1080, 1080×1920, 1080×1080, 1080×1350, 720×1280 and 2160×3840.
+    - Not measured: a picture that does not fill the frame. Mosaic Blur and Glow follow the picture on the frame in the same way.
   - A channel value multiplies the sigma of that channel in that direction. A value of 0 gives no blur.
   - The resolution of the source does not change the sigma.
   - It works on the code values of the timeline, with no conversion to linear light.
@@ -2479,7 +2483,6 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Across and down are the directions of the frame. A rotated clip thus blurs across the frame, not across the clip.
   - It also blurs the alpha. Over a lower track, the edge of a smaller picture fades into that track.
   - Reflect and Wrap-Around match a blur of one pass. Black and Replicate do not ([X20](deviations.md#x20-some-effects-use-a-known-method-and-come-close-to-resolve)).
-  - A portrait timeline gives a sigma 3% smaller than the rule ([X20](deviations.md#x20-some-effects-use-a-known-method-and-come-close-to-resolve)).
 - **Mosaic Blur** (p. 3538). Its values and their defaults:
   - Pixel Frequency goes from 0.1 to 4000 and is 100.
   - Smooth Strength goes from 0 to 1 and is 0.
@@ -3220,7 +3223,7 @@ The sizes of the tools follow the clip's own picture, W × H pixels. On a 16:9 p
   - Lock X/Y: on. Off, Y Blur Size sets the blur down. Blur Size: 1, from 0 to 1000000.
   - Clipping Mode: Frame. Frame and Domain repeat the edge pixels. None takes clear black beyond the edges.
   - Red, Green, Blue and Alpha: on. Blend: 1.
-- Gaussian Blur: the sigma is 0.075 × Strength² × √(W × H). On a 16:9 picture, this is the sigma of the clip effect at Zoom 1. A tool also has Blur Alpha: on.
+- Gaussian Blur: the sigma is 0.075 × Strength² × √(W × H). The clip effect has the same rule, with the picture on the frame. A tool also has Blur Alpha: on.
 - Mosaic Blur: a cell is √(W × H) / 50 at Pixel Frequency 100.
 - Glow: the spread follows √(W × H).
 - Vignette: the shape follows the picture's frame, W and H.

@@ -863,12 +863,11 @@ The effects of a picture ([spec §8.16](../spec.md#816-effects-pp-765-3526-3536)
 - Each `place::Working` holds the blend, Use Alpha and the `place::Work` of its kind.
   - An effect that is off, or at a blend of 0, is left out (`Working::of`).
 - `place::OnFrame` holds what an effect takes from the placement at the frame:
-  - The width of the canvas, multiplied by √|Zoom X × Zoom Y| of the picture and of each compound clip around it.
   - The size of the picture on the frame: its mapped size, multiplied by each Zoom X and each Zoom Y.
   - The middle of the picture on the frame, through the levels. A Dynamic Zoom box does not move it.
   - The rotation of the picture (`OnFrame.turn`).
 - `place::Blurring` holds the sigma of each channel across and down, in pixels of the canvas, and the border.
-  - The sigma is that of `GaussianBlur::spreads` at that width.
+  - The sigma is that of `GaussianBlur::spreads` for the size of the picture on the frame.
   - A blur with no sigma and Use Alpha on is left out.
 - `place::Tiling` holds the grid of a Mosaic Blur.
   - That is the cell shape, the size of a cell, the step between columns, the origin and the size of the box.

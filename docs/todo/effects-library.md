@@ -1,5 +1,6 @@
 # Effects library
 
+- Measure Gaussian Blur on a 16:9 picture in a 1080×1920 timeline. One older read gave 9.46 px, and the rule gives 9.72 px.
 - Reverb.
 - Favorites.
 - Hover Scrub Preview of transitions, effects and generators.
