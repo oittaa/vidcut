@@ -78,6 +78,7 @@ mod imp {
     use crate::screen::held::Held;
 
     const WHAT: &str = "the frame rate conversion of macOS";
+    const WHAT_FLOW: &str = "macOS's optical flow";
 
     fn available() -> bool {
         AnyClass::get(c"VTFrameRateConversionConfiguration").is_some()
@@ -183,10 +184,14 @@ mod imp {
                 )
             };
             let format = format_in(&frc_formats, &HALF, WHAT)?;
-            let _ = format_in(&flow_formats, &HALF, WHAT)?;
+            let _ = format_in(&flow_formats, &HALF, WHAT_FLOW)?;
             let sources = merged_pool(size, format, &flow_from, &frc_from, WHAT)?;
-            let flows =
-                pool_from_attributes(size, kCVPixelFormatType_TwoComponent16Half, &flow_to, WHAT)?;
+            let flows = pool_from_attributes(
+                size,
+                kCVPixelFormatType_TwoComponent16Half,
+                &flow_to,
+                WHAT_FLOW,
+            )?;
             let outputs = pool(size, format, &frc_to, WHAT)?;
             // SAFETY: new processors of the frame processor class.
             let flow_processor = unsafe { VTFrameProcessor::new() };
@@ -196,7 +201,7 @@ mod imp {
                 flow_processor
                     .startSessionWithConfiguration_error(ProtocolObject::from_ref(&*flow_config))
             }
-            .map_err(|e| failed(WHAT, e))?;
+            .map_err(|e| failed(WHAT_FLOW, e))?;
             // SAFETY: new processor and live configuration.
             if let Err(e) = unsafe {
                 processor
@@ -239,8 +244,8 @@ mod imp {
             next: &VTFrameProcessorFrame,
             mode: Mode,
         ) -> Result<Retained<VTFrameProcessorOpticalFlow>> {
-            let fwd = buffer(&self.flows, WHAT)?;
-            let bwd = buffer(&self.flows, WHAT)?;
+            let fwd = buffer(&self.flows, WHAT_FLOW)?;
+            let bwd = buffer(&self.flows, WHAT_FLOW)?;
             // SAFETY: live buffers made from the optical flow configuration's attributes.
             let flow = unsafe {
                 VTFrameProcessorOpticalFlow::initWithForwardFlow_backwardFlow(
@@ -249,7 +254,7 @@ mod imp {
                     &bwd,
                 )
             }
-            .ok_or_else(|| Error::Invalid(format!("{WHAT} refused flow buffers")))?;
+            .ok_or_else(|| Error::Invalid(format!("{WHAT_FLOW} refused flow buffers")))?;
             let flow_mode = match mode {
                 Mode::Sequential => FlowMode::Sequential,
                 _ => FlowMode::Random,
@@ -264,13 +269,13 @@ mod imp {
                     &flow,
                 )
             }
-            .ok_or_else(|| Error::Invalid(format!("{WHAT} refused optical flow inputs")))?;
+            .ok_or_else(|| Error::Invalid(format!("{WHAT_FLOW} refused optical flow inputs")))?;
             // SAFETY: a started session and live parameters.
             unsafe {
                 self.flow_processor
                     .processWithParameters_error(ProtocolObject::from_ref(&*parameters))
             }
-            .map_err(|e| failed(WHAT, e))?;
+            .map_err(|e| failed(WHAT_FLOW, e))?;
             Ok(flow)
         }
 
@@ -385,6 +390,38 @@ mod imp {
     pub(super) fn release() {
         *session() = None;
     }
+
+    #[cfg(test)]
+    pub(super) fn can_start_baseline((w, h): (u32, u32)) -> bool {
+        if !available() {
+            return false;
+        }
+        // SAFETY: an initializer of plain values; it gives nil for what it can't take.
+        let Some(config) = (unsafe {
+            VTFrameRateConversionConfiguration::initWithFrameWidth_frameHeight_usePrecomputedFlow_qualityPrioritization_revision(
+                VTFrameRateConversionConfiguration::alloc(),
+                w as isize,
+                h as isize,
+                false,
+                VTFrameRateConversionConfigurationQualityPrioritization::Quality,
+                VTFrameRateConversionConfiguration::defaultRevision(),
+            )
+        }) else {
+            return false;
+        };
+        // SAFETY: a new processor and a live configuration.
+        let processor = unsafe { VTFrameProcessor::new() };
+        // SAFETY: a new processor and a live configuration.
+        let started = unsafe {
+            processor.startSessionWithConfiguration_error(ProtocolObject::from_ref(&*config))
+        }
+        .is_ok();
+        if started {
+            // SAFETY: the session that just started above.
+            unsafe { processor.endSession() };
+        }
+        started
+    }
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -420,11 +457,11 @@ mod tests {
 
     #[test]
     fn macos_retime_keeps_float_values() {
-        if super::ready().is_err() {
+        let size = (256_u32, 256_u32);
+        if !super::imp::can_start_baseline(size) {
             return;
         }
         const LEVELS: [f32; 4] = [-0.25, 0.5, 4.0, 16.0];
-        let size = (256_u32, 256_u32);
         let mut drawn = None;
         let path = PathBuf::from("macos-retime-test");
         let up = |drawn: &mut _, f: &frame::Video| {

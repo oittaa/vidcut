@@ -485,9 +485,7 @@ mod tests {
     use super::{Gpu, clamp_to_texture, on_float_texture, warp_float_retime};
 
     fn gpu() -> Option<Gpu> {
-        Gpu::start("test", 0)
-            .or_else(|_| Gpu::start_soft("test", 0))
-            .ok()
+        Gpu::start_test("test").ok()
     }
 
     fn f32_to_f16(v: f32) -> u16 {
