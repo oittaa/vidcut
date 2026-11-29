@@ -3356,7 +3356,8 @@ pub enum Request {
     /// does, and the nodes and their links stay. With `node` or
     /// `keep_nodes`, the keyframes stay, and the values go back where
     /// `grade.set` changes them. The palette `primaries` keeps the Auto
-    /// Color tool of the corrector. Each acts on one node stack layer.
+    /// Color tool of the corrector. The palette `magic_mask` deletes the
+    /// Magic Mask of the node. Each acts on one node stack layer.
     #[serde(rename = "grade.clear")]
     GradeClear {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6414,6 +6415,9 @@ pub enum GradePalette {
     Key,
     /// The HSL qualifier of the corrector.
     Qualifier,
+    /// The Magic Mask of the corrector: its clicks, their tracks, Invert
+    /// Mask and Quality.
+    MagicMask,
 }
 
 /// How the Primaries palette shows the values of a corrector.
