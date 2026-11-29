@@ -269,7 +269,13 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
 
 - It builds vidcut and makes its clips with `make_fixture`. It needs no clicks.
 - On macOS, the clip that the scaler enlarges works in both. Elsewhere, both refuse it.
-- `VIDCUT` gives another build of vidcut.
+- `VIDCUT` gives another build of vidcut. Without it, the script runs vidcut through `cargo run`, so it follows `CARGO_TARGET_DIR`.
+
+**The macOS retime in an export:** `scripts/mac-retime-check.sh` exports 15 frames at half speed, with the frame rate conversion of macOS.
+
+- It builds vidcut and makes its clip with `make_fixture`. It needs no clicks.
+- It passes when the export ends and the conversion made frames between the source frames.
+- It prints the formats of the pictures and of the optical flow in the export.
 
 **Debugging:**
 
