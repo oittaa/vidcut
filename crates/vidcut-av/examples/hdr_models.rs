@@ -183,7 +183,8 @@ fn main() {
         return;
     }
     if args.get(1).is_some_and(|a| a == "macos") {
-        if let Err(e) = vidcut_av::hdr_check::check_macos(&vidcut_core::dirs::models()) {
+        let dir = vidcut_core::dirs::models();
+        if let Err(e) = vidcut_av::hdr_check::check_macos(&dir, &clips()[0]) {
             println!("FAIL: {e}");
             std::process::exit(1);
         }

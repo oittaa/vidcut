@@ -308,11 +308,14 @@ On macOS (`interpolate::macos`):
 - A shader makes the result 32-bit float RGB (`rest.wgsl`). It adds the parts outside 0..1 of the two pictures to the made picture.
   - It moves each part along the flow to the position of the frame. The flow at each pixel of the frame gives the way back to each picture.
   - The documents of macOS do not give the unit of a flow value. vidcut reads it as a count of pixels of the flow buffer.
-  - Thus the shader scales each vector by the size of the frame over the size of the flow buffer. A check measures the flow ([tools](../tools.md)).
+  - Thus the shader scales each vector by the size of the frame over the size of the flow buffer. A diagnostic line of a check gives the flow ([tools](../tools.md)).
   - It mixes the two parts. Each part has the weight of its distance in time.
   - A part gets a lower weight where its picture, clamped to 0..1, differs from the made picture. Thus where one picture hides a place, the other picture gives the value.
   - A value outside 0..1 that moves more than its own width can stay clamped to 0..1 in the made frame. Why: the flow at its new place does not point to it.
 - The next frame between the same pair uses the pair and the flow that the session has (`SequentialReferencesUnchanged`).
+- A session can also run without the flow session (`Flowing`). Only the check of a real clip uses it ([tools](../tools.md)).
+  - Then the conversion makes its own flow. The shader mixes the parts outside 0..1 at the same pixel, by their distance in time.
+  - Thus the check compares the moved parts with the plain mix.
 
 `interpolate::report` tells the last frame that a process made. The stats panel shows it (`RetimeStats`).
 

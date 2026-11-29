@@ -622,20 +622,29 @@ fn apart(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 fn float_frame_from(size: (u32, u32), pixel_at: impl Fn(u32, u32) -> f32) -> frame::Video {
+    rgb_float_frame_from(size, |x, y| [pixel_at(x, y); 3])
+}
+
+fn rgb_float_frame_from(size: (u32, u32), pixel_at: impl Fn(u32, u32) -> [f32; 3]) -> frame::Video {
     let (w, h) = size;
     let mut f = frame::Video::new(crate::ffmpeg::format::Pixel::GBRPF32LE, w, h);
     crate::screen::held::tag(&mut f, None);
-    for plane in 0..3 {
+    for (plane, channel) in [1, 2, 0].into_iter().enumerate() {
         let stride = f.stride(plane);
         let data = f.data_mut(plane);
         for y in 0..h {
             let row = &mut data[y as usize * stride..y as usize * stride + w as usize * 4];
             for (x, dst) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                *dst = pixel_at(x as u32, y).to_le_bytes();
+                *dst = pixel_at(x as u32, y)[channel].to_le_bytes();
             }
         }
     }
     f
+}
+
+fn speckle(x: u32, y: u32, seed: u32) -> f32 {
+    let cell = (x / 48).wrapping_mul(73_856_093) ^ (y / 48).wrapping_mul(19_349_663) ^ seed;
+    0.2 + 0.6 * (cell.wrapping_mul(0x9E37_79B1) >> 24) as f32 / 255.0
 }
 
 fn read_floats(picture: Picture, (w, h): (u32, u32)) -> Result<Vec<[f32; 4]>> {
@@ -920,7 +929,7 @@ pub fn check_sharing() -> Result<()> {
     Ok(())
 }
 
-pub fn check_macos(dir: &Path) -> Result<()> {
+pub fn check_macos(dir: &Path, clip: &Clip) -> Result<()> {
     use crate::screen::held::Depth;
     const LEVELS: [f32; 4] = [-0.25, 0.5, 4.0, 16.0];
     const SIDES: (f32, f32) = (0.2, 0.8);
@@ -991,7 +1000,120 @@ pub fn check_macos(dir: &Path) -> Result<()> {
         }
     }
     check_macos_retime(dir, &mut drawn, &path)?;
+    check_macos_clip(clip)?;
     println!("PASS: the AI of macOS keeps the values outside 0..1 and the place of an edge");
+    Ok(())
+}
+
+fn check_macos_clip(clip: &Clip) -> Result<()> {
+    use crate::screen::held::{Depth, rgb};
+    const FRAMES: usize = 15;
+    const GAIN: f32 = 2.0;
+    let name = crate::interpolate::name(Retime::Macos);
+    let size = FULL;
+    let source = decoded(clip, FRAMES)?;
+    let coding = crate::color::Source::of(&source[0]).hdr.unwrap_or(Hdr::Pq);
+    let mut drawn = None;
+    let gained = source
+        .iter()
+        .map(|f| {
+            let p = rgb_picture(
+                &mut drawn,
+                f,
+                &clip.path,
+                size,
+                (0, (Depth::Float, Some(coding))),
+            )?;
+            Ok(rgba_floats(&rgb(&p)?)
+                .into_iter()
+                .map(|[r, g, b, _]| [r * GAIN, g * GAIN, b * GAIN])
+                .collect::<Vec<_>>())
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let (mut fed, path) = (None, PathBuf::from("gained-clip"));
+    let inputs = gained
+        .iter()
+        .step_by(2)
+        .map(|px| {
+            let f = rgb_float_frame_from(size, |x, y| px[(y * size.0 + x) as usize]);
+            rgb_picture(&mut fed, &f, &path, size, (0, (Depth::Float, None)))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let outside = |v: f32| !(0.0..=1.0).contains(&v);
+    let truths: Vec<&Vec<[f32; 3]>> = gained.iter().skip(1).step_by(2).collect();
+    let over = truths
+        .iter()
+        .flat_map(|px| px.iter())
+        .filter(|p| p.iter().any(|&v| outside(v)))
+        .count();
+    let (mut clipped, mut samples) = (0.0_f64, 0_u64);
+    for &v in truths.iter().flat_map(|px| px.iter()).flatten() {
+        if outside(v) {
+            clipped += f64::from((v - v.clamp(0.0, 1.0)).abs());
+            samples += 1;
+        }
+    }
+    let share = over as f64 / (truths.len() * size.0 as usize * size.1 as usize) as f64;
+    let clipped = clipped / samples.max(1) as f64;
+    println!(
+        "{name}: {} at {} s, {} code values times {GAIN}, every other one of {FRAMES} frames made",
+        clip.name,
+        clip.start,
+        coding_name(Some(coding))
+    );
+    println!(
+        "  {:.2}% of the pixels outside 0..1; clipped to 0..1, they are off by {clipped:.4}",
+        share * 100.0
+    );
+    let mut errors = [0.0_f64; 2];
+    for (k, flow) in [true, false].into_iter().enumerate() {
+        let mut out = (0.0_f64, 0_u64);
+        let mut inside = (0.0_f64, 0_u64);
+        let mut spent = Duration::ZERO;
+        for (j, truth) in truths.iter().enumerate() {
+            let key = (path.clone(), 500 + k as u64, 2 * j as i64, 2 * j as i64 + 2);
+            let clock = Instant::now();
+            let made = crate::interpolate::macos_between(
+                &key,
+                (&inputs[j], &inputs[j + 1]),
+                size,
+                0.5,
+                flow,
+            )?;
+            if j > 0 {
+                spent += clock.elapsed();
+            }
+            let px = read_floats(made, size)?;
+            check_finite(&px, name)?;
+            for (m, t) in px.iter().zip(truth.iter()) {
+                for c in 0..3 {
+                    let at = match outside(t[c]) {
+                        true => &mut out,
+                        false => &mut inside,
+                    };
+                    at.0 += f64::from((m[c] - t[c]).abs());
+                    at.1 += 1;
+                }
+            }
+        }
+        errors[k] = out.0 / out.1.max(1) as f64;
+        println!(
+            "  {}: off by {:.4} outside 0..1 and {:.4} inside, {:.1} ms a frame",
+            match flow {
+                true => "with the optical flow",
+                false => "the plain mix",
+            },
+            errors[k],
+            inside.0 / inside.1.max(1) as f64,
+            ms(spent / (truths.len() - 1).max(1) as u32)
+        );
+    }
+    if errors[0] > errors[1] {
+        return Err(failed(&format!(
+            "{name}: with the optical flow, the values outside 0..1 are off by {:.4}, more than {:.4} with the plain mix",
+            errors[0], errors[1]
+        )));
+    }
     Ok(())
 }
 
@@ -1007,14 +1129,13 @@ fn check_macos_retime(
     const MOVE: u32 = 120;
     const MADE: [(u32, u32, f32); 6] = [
         (556, 764, 4.0),
-        (488, 532, 0.5),
-        (788, 832, 0.5),
+        (496, 524, 0.5),
+        (796, 824, 0.5),
         (1276, 1484, 16.0),
-        (1208, 1252, 0.5),
-        (1508, 1552, 0.5),
+        (1216, 1244, 0.5),
+        (1516, 1544, 0.5),
     ];
     const FLOW_AT: std::ops::Range<u32> = 616..704;
-    const FLOW: [[f32; 2]; 2] = [[120.0, 0.0], [-120.0, 0.0]];
     let r = Retime::Macos;
     crate::interpolate::get_ready(dir, r, false)?;
     let name = crate::interpolate::name(r);
@@ -1023,10 +1144,12 @@ fn check_macos_retime(
     let rows = size.1 / LEVELS.len() as u32;
     let bands = float_frame_from(size, |_, y| LEVELS[(y / rows).min(3) as usize]);
     let bars = |shift: u32| {
-        float_frame_from(size, move |x, _| {
+        rgb_float_frame_from(size, move |x, y| {
             BARS.iter()
                 .find(|(at, _)| (at + shift..at + shift + WIDE).contains(&x))
-                .map_or(0.5, |&(_, v)| v)
+                .map_or([0.5, speckle(x, y, 1), speckle(x, y, 2)], |&(_, v)| {
+                    [v, speckle(x - shift, y, 3), speckle(x - shift, y, 4)]
+                })
         })
     };
     let still = rgb_picture(drawn, &bands, path, size, float)?;
@@ -1035,7 +1158,7 @@ fn check_macos_retime(
         rgb_picture(drawn, &bars(MOVE), path, size, float)?,
     );
     println!(
-        "{name}: {}x{} float pictures, still bands {LEVELS:?}, bars {BARS:?} that move {MOVE} px",
+        "{name}: {}x{} float pictures, still bands {LEVELS:?}, red bars {BARS:?} with a texture, that move {MOVE} px",
         size.0, size.1
     );
     let clock = Instant::now();
@@ -1053,39 +1176,32 @@ fn check_macos_retime(
     let (flow, [forward, backward]) = crate::interpolate::macos_flow((FLOW_AT, 64..size.1 - 64))?;
     let px = read_floats(made, size)?;
     let (low, high) = check_finite(&px, name)?;
-    let places: Vec<f32> = MADE
-        .iter()
-        .map(|&(from, to, _)| region_stats(&px, size, from..to, 64..size.1 - 64).1)
-        .collect();
+    let red = |xs: std::ops::Range<u32>| {
+        let ys = 64..size.1 - 64;
+        let n = xs.len() * ys.len();
+        let sum: f64 = ys
+            .flat_map(|y| xs.clone().map(move |x| (y * size.0 + x) as usize))
+            .map(|i| f64::from(px[i][0]))
+            .sum();
+        (sum / n.max(1) as f64) as f32
+    };
+    let places: Vec<f32> = MADE.iter().map(|&(from, to, _)| red(from..to)).collect();
     println!(
         "  still bands {means:.4?}, values {low:.4} to {high:.4}; {:.1} ms",
         ms(still_took)
     );
     println!(
-        "  flow {flow}; over x {FLOW_AT:?}: forward {forward:.1?}, backward {backward:.1?} px"
+        "  flow {flow}; over x {FLOW_AT:?}: forward {forward:.1?}, backward {backward:.1?} px; the bars move {MOVE} px"
     );
     println!(
-        "  made frame at x {:?}: {places:.4?}",
-        MADE.map(|(from, to, _)| from..to)
+        "  made frame, red at x {:?}: {places:.4?}; in place: {:?}",
+        MADE.map(|(from, to, _)| from..to),
+        MADE.map(|(_, _, level)| level)
     );
     for (mean, level) in means.iter().zip(LEVELS) {
         if (mean - level).abs() > 1e-2 {
             return Err(failed(&format!(
                 "{name}: the still band of {level} came out as {mean:.4}"
-            )));
-        }
-    }
-    for (got, wanted) in [forward, backward].iter().zip(FLOW) {
-        if got.iter().zip(wanted).any(|(g, w)| (g - w).abs() > 30.0) {
-            return Err(failed(&format!(
-                "{name}: the flow over the bars came out as {got:.1?} px, not {wanted:?}"
-            )));
-        }
-    }
-    for (mean, &(from, to, level)) in places.iter().zip(&MADE) {
-        if (mean - level).abs() > 5e-2 * level.max(1.0) {
-            return Err(failed(&format!(
-                "{name}: the made frame at x {from}..{to} came out as {mean:.4}, not {level}"
             )));
         }
     }

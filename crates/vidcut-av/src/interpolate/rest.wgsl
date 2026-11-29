@@ -1,4 +1,4 @@
-struct P { w: u32, h: u32, count: u32, t: f32, fw: u32, fh: u32 }
+struct P { w: u32, h: u32, count: u32, t: f32, fw: u32, fh: u32, warp: u32 }
 @group(0) @binding(0) var<uniform> p: P;
 @group(0) @binding(1) var made: texture_2d<f32>;
 @group(0) @binding(2) var forward: texture_2d<f32>;
@@ -51,13 +51,19 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nwg: vec3
     let at = vec2<u32>(i % p.w, i / p.w);
     let here = vec2<f32>(at);
     let t = p.t;
-    let ahead = moved(forward, here);
-    let back = moved(backward, here);
-    let sa = sample(false, here + (t * t) * back - (t * (1.0 - t)) * ahead);
-    let sb = sample(true, here + ((1.0 - t) * (1.0 - t)) * ahead - (t * (1.0 - t)) * back);
     let m = inside(textureLoad(made, at, 0).rgb);
-    let wa = (1.0 - t) / (distance(inside(sa), m) + 1e-3);
-    let wb = t / (distance(inside(sb), m) + 1e-3);
+    var sa = pixel(false, at.x, at.y);
+    var sb = pixel(true, at.x, at.y);
+    var wa = 1.0 - t;
+    var wb = t;
+    if (p.warp != 0u) {
+        let ahead = moved(forward, here);
+        let back = moved(backward, here);
+        sa = sample(false, here + (t * t) * back - (t * (1.0 - t)) * ahead);
+        sb = sample(true, here + ((1.0 - t) * (1.0 - t)) * ahead - (t * (1.0 - t)) * back);
+        wa = wa / (distance(inside(sa), m) + 1e-3);
+        wb = wb / (distance(inside(sb), m) + 1e-3);
+    }
     let over = (wa * (sa - inside(sa)) + wb * (sb - inside(sb))) / (wa + wb);
     out[i] = vec4<f32>(m + over, 1.0);
 }

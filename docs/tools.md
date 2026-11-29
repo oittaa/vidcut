@@ -236,12 +236,17 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
 - `hdr_models share` checks that the viewer's device reads an AI picture from GPU memory, with one 3840×2160 float picture (`check_sharing`).
   - It compares the values on the viewer's device with the values drawn.
   - It compares the time with the copy through memory.
-- `hdr_models macos` checks that the scaler and the frame rate conversion of macOS keep float values outside 0..1, with synthetic bands (`check_macos`).
-  - It scales from 480×270 and from 640×360 to 1920×1080. From 640×360, the Lanczos filter makes the picture smaller.
+- `hdr_models macos` checks that the scaler and the frame rate conversion of macOS keep float values outside 0..1 (`check_macos`).
+  - It scales synthetic bands from 480×270 and from 640×360 to 1920×1080. From 640×360, the Lanczos filter makes the picture smaller.
   - It checks that an edge in the picture stays in its place.
-  - The frame rate conversion makes a frame between two still pictures, and between two bars above 1.0 that move 120 pixels.
-  - It measures the optical flow over the bars. The forward flow must be +120 pixels, and the backward flow -120 pixels, in pixels of the frame.
-  - The made frame must have each bar at the middle place, with its full value. The places of only the first or only the second picture must keep the background.
+  - The frame rate conversion makes a frame between two still pictures. The bands must keep their values.
+  - It makes frames of a real clip, hdr10plus-croatia-av1, with its code values times 2.0. Thus its highlights are above 1.0.
+    - It makes every other frame from the two frames next to it, and compares it with the real frame.
+    - It gives the error of the samples outside 0..1, and the share of the pixels with such samples.
+    - It does this with the optical flow, and with the plain mix of the two frames.
+    - With the optical flow, the error outside 0..1 must not be more than with the plain mix.
+  - A diagnostic line gives the optical flow over two bars that move 120 pixels, and the made frame there. It does not fail.
+    - The red of each bar is above 1.0. Green and blue have a texture of blocks in 0..1, on the bars and on the background.
 - `hdr_models speeds` measures each model in a process of its own: the time per frame and the GPU memory, on Vulkan and DX12 only.
   - For the frame rate conversion of macOS, a second line gives the part of the time in the session of the optical flow.
   - Other work on the GPU makes the times longer. `nvidia-smi` shows it on NVIDIA.

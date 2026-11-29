@@ -117,6 +117,17 @@ pub(crate) fn macos_flow_spent() -> Duration {
     macos::flow_spent()
 }
 
+pub(crate) fn macos_between(
+    key: &(PathBuf, u64, i64, i64),
+    (a, b): (&frame::Video, &frame::Video),
+    size: (u32, u32),
+    t: f64,
+    flow: bool,
+) -> Result<Picture> {
+    let pair = (held::held(a)?, held::held(b)?);
+    Ok(Picture::Held(macos::between(key, pair, size, t, flow)?))
+}
+
 pub fn check<'a>(
     p: &Project,
     plans: impl IntoIterator<Item = &'a RenderPlan>,
@@ -509,7 +520,7 @@ fn between_in(
         )));
     }
     let made = Picture::Held(match r {
-        Retime::Macos => macos::between(key, (held::held(a)?, held::held(b)?), size, t)?,
+        Retime::Macos => macos::between(key, (held::held(a)?, held::held(b)?), size, t, true)?,
         _ => {
             let pair = (held::held(a)?.buffer(), held::held(b)?.buffer());
             with_engine(|e| {
