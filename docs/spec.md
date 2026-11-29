@@ -5348,7 +5348,38 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
   - vidcut: an added, removed or converted window changes the window list of each keyframe.
   - vidcut: the Window palette and the viewer show the windows of the keyframe that a change goes to.
 
-Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.window.convert`, `grade.window.copy` and `grade.window.paste`.
+- **Tracking** (pp. 3307–3315):
+  - The manual:
+    - The Tracker palette in Window mode tracks the windows of the current node. Pan, Tilt, Zoom, Rotate and Perspective 3D set what a track finds (p. 3313).
+    - A new track overwrites the earlier tracking data of the window (p. 3309).
+    - The tracking data is separate from the window values. A change of the window offsets it from the tracked path (p. 3309).
+    - On a frame with no tracking data, the window stays where it was at the first or the last tracked frame (p. 3310).
+    - Copy Track Data and Paste Track Data work between windows of one node. A paste keeps the shape of the window (p. 3311).
+  - Measured on a 1920 × 1080 timeline, with circles, linear windows and a polygon:
+    - A track holds a 3 × 3 matrix for each tracked frame. The matrix of the first tracked frame is the identity.
+    - The matrix moves a place on the first tracked frame to its place on that frame.
+    - A place is in pixels of the timeline, with x to the right and y up from the pixel (960, 540).
+    - The key of a tracked circle or linear window is its own key at the place that the inverse of the matrix gives.
+      - This fits each circle to 0.0005, also with Perspective 3D. It fits a linear window that pans, tilts and turns exactly.
+      - Thus a zoom scales the softness with the shape. The palette keeps its Size and Soft values.
+    - With Perspective 3D, the edges of a linear window are in the same place. Near its corners, its ramp is steeper than that rule gives. This is not solved.
+    - The corners of a polygon move by the matrix, and then go to whole pixels. One read fits this, with Perspective 3D, on frame 47.
+    - The palette values do not change on the tracked frames. A track adds no keyframe.
+    - Copy Track Data and Paste Track Data copy all matrices.
+  - vidcut: `track` of a window holds one matrix for each frame from `first` on. `grade.window.track.set` puts a track on a window.
+    - `grade.window.track.clear` takes the track off, as Reset Track Data on Active Window.
+    - The window values act on the place of the window before the track. Thus a change of the window offsets it from the tracked path.
+    - The track counts source frames, as the keyframes do. Thus it stays on its content through trims, slips and splits.
+    - A frame before the first matrix takes the first matrix. A frame after the last matrix takes the last matrix.
+    - The pixel (960, 540) is the place of a window at Pan 50 and Tilt 50. vidcut uses that place on each timeline size (not measured).
+    - A curve and a gradient window take the rule of the circle (not measured).
+    - The keyframes of a corrector hold no track. A tracked window keeps its track between its keyframes and after them.
+    - `grade.window.copy` copies no track. A window that takes a paste keeps its track (not measured).
+    - `grade.get` shows each track. `grade.window.track.set` with that track on another window does Copy Track Data and Paste Track Data.
+    - A copy of a node to another clip moves the frames of its tracks as it moves its keyframes (not measured).
+    - The Tracker palette and the outline of a tracked window in the viewer are not there yet ([todo](todo/window-tracking.md)).
+
+Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.window.convert`, `grade.window.copy`, `grade.window.paste`, `grade.window.track.set` and `grade.window.track.clear`.
 
 ### 8.24 Adjustment clips (pp. 1145, 1154, 3375–3376)
 

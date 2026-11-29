@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Album, ApplyKeys, Clip, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool, Memory, Project,
-    Still, StillSource, TrackKind,
+    Album, ApplyKeys, Clip, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool, GradeWindow,
+    Memory, Project, Still, StillSource, TrackKind,
 };
 use crate::request::{GradeLevel, GroupGrade};
 
@@ -416,7 +416,10 @@ fn fixed(d: &mut GradeNode, k: Option<GradeKey>) {
                 **c = k.values;
                 d.key_input = k.key_input;
                 d.qualifier = k.qualifier;
-                d.windows = k.windows;
+                let tracks: Vec<_> = d.windows.iter().map(|w| w.track.clone()).collect();
+                d.windows = (k.windows.into_iter().zip(tracks))
+                    .map(|(w, track)| GradeWindow { track, ..w })
+                    .collect();
             }
             GradeTool::KeyMixer { mix } => *mix = k.mix,
             _ => {}
@@ -445,6 +448,9 @@ fn shift(keys: ApplyKeys, from: &StillSource, to: &StillSource, fps: f64) -> Opt
 }
 
 fn placed(g: &mut Grade, from: &StillSource, to: &StillSource, by: Option<i64>) {
+    if let Some(by) = by {
+        grade::shift_tracks(nodes_mut(g).flat_map(|d| &mut d.windows), by);
+    }
     for d in nodes_mut(g).filter(|d| !d.keys.is_empty()) {
         let Some(by) = by else {
             held(d, from.at);

@@ -1085,6 +1085,10 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
     - A `Clear` pass sets the channel of an input with no link to 0.
   - A corrector whose picture no node reads gives only its key. It gets no `Correct` pass, except in `Graded::tapped`, where its thumbnail shows its picture.
   - `Keying::shaped` gives each window in pixels of the timeline frame, in the order of the join ([spec §8.23](../spec.md#823-windows-pp-32653279)). `fs_window_key` makes the key, with the Key Output.
+  - `track_on` gives the matrix of a tracked window in pixels of the timeline frame, with y down.
+    - `Shaped::track` holds its inverse. `window_moved` maps each pixel with it before `window_one` and `window_curve` read the pixel.
+    - Why: the key of a tracked window is its own key at the place that the inverse of the matrix gives ([spec §8.23](../spec.md#823-windows-pp-32653279)).
+    - A polygon has the identity as `Shaped::track`. `moved` moves its corners before they go to whole pixels. Why: the measured polygon fits this.
   - A curve goes to the GPU as two closed paths of lines: the inner and the outer path (`flattened`, `mitred`).
   - A curve with dragged softness points gets each path from its own points: the curve points with their moves (`inner`, `outer`).
     - `flatten_into` halves each Bezier segment until its handles are within `FLAT_ERROR` pixel of the chord, `FLAT_DEPTH` times at most.
@@ -1196,6 +1200,7 @@ The keyframes of a grade (`GradeKey`, the `grade.keys` requests, the Keyframes p
   - The values of a corrector are its `Corrector` values, its `KeyInput`, its `Qualifier`, its `KeyOutput` and its windows.
   - The values of a Key Mixer are a `KeyMix` for each input and its `KeyOutput`.
   - The window list of each keyframe has the shapes of the window list of the node. `ops::grade::checked` refuses other lists.
+  - The windows of a keyframe have no track (`GradeWindow::untracked`), and `ops::grade::checked` refuses one. Why: the track is separate from the window values.
   - The mix list of each keyframe has one `KeyMix` for each input of the node. `ops::grade::checked` refuses other lists.
   - A keyframe of a clip grade is on a source frame, as a `Keyframe` of an effect is. A keyframe of the timeline grade is on a timeline frame.
   - `ops::grade::checked` refuses keyframes on the other mixers, frames out of order, two keyframes on one frame, and a `start` or `end` past `LAST_PROFILE`.
@@ -1223,6 +1228,7 @@ The keyframes of a grade (`GradeKey`, the `grade.keys` requests, the Keyframes p
   - `VideoFrames::grading_from` gives an export the timeline frame of its first frame. Each drawn frame then sets the timeline grade of its own frame.
   - `frame.render` and the storyboard give `Finish` the timeline grade of their frame.
   - `Grade::at` also keeps only the maps of a Magic Mask on its frame (`Grade::is_masked`).
+  - `Grade::at` also keeps only the matrix of each window track on its frame (`WindowTrack::held`, `Grade::is_tracked`).
 - `ops::grade_keys` changes the keyframes for `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.remove`.
   - `at` is a timeline time. On a clip, `Clip::content_at` gives its source frame (`ops::grade::frame_of`).
   - A new keyframe takes the values of the node on its frame, and the `start` and `end` of `Settings::dynamics_profile` (`GradeNode::key_here`).

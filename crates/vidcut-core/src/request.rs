@@ -19,7 +19,7 @@ use crate::model::{
     ReferenceTime, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle,
     TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay,
     TrackerMerge, TrackerOperation, TransformGamma, TransformSpace, VignetteMode, VignetteShape,
-    WindowKind, WindowMethod, ZoomBox,
+    WindowKind, WindowMethod, WindowTrack, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -4045,8 +4045,8 @@ pub enum Request {
     },
     /// Copy a window of a corrector of the grade of a clip, or with
     /// `timeline` of the timeline grade (Copy Window in the Window
-    /// palette). Returns it as `settings`, ready for `grade.window.paste`.
-    /// The GUI also keeps it on its clipboard.
+    /// palette). Returns it as `settings`, with no track, ready for
+    /// `grade.window.paste`. The GUI also keeps it on its clipboard.
     #[serde(rename = "grade.window.copy")]
     GradeWindowCopy {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4073,8 +4073,9 @@ pub enum Request {
     /// Paste a copied window into a corrector of the grade of a clip, or
     /// with `timeline` of the timeline grade (Paste Window and Paste
     /// Append Window). Onto a window of the same shape, that window takes
-    /// the copy; its name and whether it is on stay. Else, or with
-    /// `append`, the copy goes last in the window list, on, with no name.
+    /// the copy; its name, its track and whether it is on stay. Else, or
+    /// with `append`, the copy goes last in the window list, on, with no
+    /// name and no track.
     /// Returns the `window` number that took it. Default: the GUI's
     /// clipboard.
     #[serde(rename = "grade.window.paste")]
@@ -4125,6 +4126,45 @@ pub enum Request {
         /// in place of its clip grade. Not with `timeline` or `layer`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         group: Option<GroupGrade>,
+        /// The number of the corrector, from 1.
+        node: u32,
+        /// The number of the window in the window list, from 0.
+        window: usize,
+    },
+    /// Put a track on a window of a corrector of the grade of a clip, or
+    /// with `timeline` of the timeline grade. The key of the window then
+    /// moves with it. The new track takes the place of the old one. The
+    /// window values stay. `grade.get` shows the track of each window.
+    #[serde(rename = "grade.window.track.set")]
+    GradeWindowTrackSet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// The timeline grade of the open timeline, in place of a clip.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        timeline: bool,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        /// The number of the corrector, from 1.
+        node: u32,
+        /// The number of the window in the window list, from 0.
+        window: usize,
+        track: WindowTrack,
+    },
+    /// Take the track off a window of a corrector of the grade of a clip,
+    /// or with `timeline` of the timeline grade. The window values stay.
+    #[serde(rename = "grade.window.track.clear")]
+    GradeWindowTrackClear {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// The timeline grade of the open timeline, in place of a clip.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        timeline: bool,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
         /// The number of the corrector, from 1.
         node: u32,
         /// The number of the window in the window list, from 0.

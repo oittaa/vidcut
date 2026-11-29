@@ -144,6 +144,8 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("grade.window.convert", &["window", "clip"]),
     ("grade.window.copy", &["window", "clip"]),
     ("grade.window.paste", &["clip"]),
+    ("grade.window.track.set", &["window", "clip"]),
+    ("grade.window.track.clear", &["window", "clip"]),
     ("gallery.remove", &["stills"]),
     ("gallery.move", &["album", "stills"]),
     ("gallery.album.add", &["name"]),
@@ -319,6 +321,10 @@ const GROUPS: &[(&str, &str)] = &[
         "Shared nodes: correctors with copies in clip grades",
     ),
     ("grade.window", "Windows of the correctors of a grade"),
+    (
+        "grade.window.track",
+        "Tracks of windows: where the picture under a window moves",
+    ),
     (
         "gui",
         "The running GUI: its window, command log, screenshots, panels, target track and timeline view",

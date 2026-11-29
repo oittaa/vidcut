@@ -3175,7 +3175,8 @@ struct WindowKeying {
 @group(0) @binding(0) var<uniform> window_keying: WindowKeying;
 @group(0) @binding(3) var<storage, read> window_cells: array<f32>;
 
-const WINDOW_CELLS: u32 = 16u;
+const WINDOW_CELLS: u32 = 23u;
+const WINDOW_TRACK: u32 = 14u;
 const WINDOW_INVERT: u32 = 1u;
 const WINDOW_MASK: u32 = 2u;
 const WINDOW_STARTS: u32 = 4u;
@@ -3188,6 +3189,17 @@ fn window_join(a: f32, b: f32) -> f32 {
 
 fn window_cell(b: u32, k: u32) -> f32 {
     return window_cells[b + k];
+}
+
+fn window_row(b: u32, r: u32, f: vec3<f32>) -> f32 {
+    let k = b + WINDOW_TRACK + 3u * r;
+    return dot(vec3<f32>(window_cells[k], window_cells[k + 1u], window_cells[k + 2u]), f);
+}
+
+fn window_moved(b: u32, q: vec2<f32>) -> vec2<f32> {
+    let f = vec3<f32>(q, 1.0);
+    let z = max(window_row(b, 2u, f), 1e-6);
+    return vec2<f32>(window_row(b, 0u, f), window_row(b, 1u, f)) / z;
 }
 
 fn window_point(i: u32) -> vec2<f32> {
@@ -3311,7 +3323,8 @@ fn fs_window_curves(in: Out) -> @location(0) vec4<f32> {
     let count = u32(window_keying.map0.w);
     let start = u32(window_keying.map1.w);
     for (var i = 0u; i < count; i++) {
-        out[i] = window_curve(start + i * WINDOW_CELLS, q);
+        let b = start + i * WINDOW_CELLS;
+        out[i] = window_curve(b, window_moved(b, q));
     }
     return out;
 }
@@ -3344,7 +3357,7 @@ fn fs_window_key(in: Out) -> @location(0) vec4<f32> {
         if u32(window_cell(b, 0u)) == 4u && channel >= 0 {
             w = blurred[channel];
         } else {
-            w = window_one(b, q);
+            w = window_one(b, window_moved(b, q));
         }
         if (flags & WINDOW_INVERT) != 0u {
             w = 1.0 - w;

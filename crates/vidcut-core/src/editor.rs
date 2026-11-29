@@ -6140,6 +6140,29 @@ fn mutate(
             ops::grade_windows::remove(p, &of, *node, *window)?;
             Value::Null
         }
+        Request::GradeWindowTrackSet {
+            clip,
+            timeline,
+            layer,
+            node,
+            window,
+            track,
+        } => {
+            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
+            ops::grade_windows::track(p, &of, (*node, *window), Some(track))?;
+            Value::Null
+        }
+        Request::GradeWindowTrackClear {
+            clip,
+            timeline,
+            layer,
+            node,
+            window,
+        } => {
+            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
+            ops::grade_windows::track(p, &of, (*node, *window), None)?;
+            Value::Null
+        }
         Request::GradeWindowConvert {
             clip,
             timeline,

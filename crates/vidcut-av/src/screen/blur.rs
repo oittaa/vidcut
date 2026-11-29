@@ -78,7 +78,9 @@ const CURVE_CHANNELS: usize = 4;
 
 const NO_CHANNEL: f64 = -1.0;
 
-const WINDOW_CELLS: usize = 16;
+const WINDOW_CELLS: usize = 23;
+
+const WINDOW_TRACK: usize = 14;
 
 const WINDOW_INVERT: u32 = 1;
 
@@ -2175,6 +2177,7 @@ fn window_cells(shaped: &[&Shaped], channel: &dyn Fn(usize) -> f64) -> (Vec<f64>
         };
         c[0] = kind;
         c[7..7 + shape.len()].copy_from_slice(&shape);
+        c[WINDOW_TRACK..].copy_from_slice(&s.track);
         cells.extend(c);
     }
     let start = points.len() as f64;
