@@ -513,9 +513,9 @@ impl Run {
         }
     }
 
-    pub fn top(&self, k: i64, picture: f64, tall: f64) -> f64 {
-        let t = ((self.at + k) as f64 + 0.5) / self.of.max(1) as f64;
-        picture - t * (picture + tall)
+    pub fn top(&self, k: i64, picture: f64, (lift, travel): (f64, f64)) -> f64 {
+        let t = ((self.at + k) as f64 + 1.0) / self.of.max(1) as f64;
+        picture + lift - t * travel
     }
 
     pub fn share(&self) -> f64 {

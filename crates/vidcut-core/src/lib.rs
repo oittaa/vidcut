@@ -96,6 +96,8 @@ mod proxy_tests;
 #[cfg(test)]
 mod relink_tests;
 #[cfg(test)]
+mod scroll_tests;
+#[cfg(test)]
 mod speakers_tests;
 #[cfg(test)]
 mod subtitle_style_tests;

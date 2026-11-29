@@ -106,7 +106,7 @@ fn moves(
             let by = match boxes {
                 Some((a, b)) => [(b[0] - a[0]) as i32, (b[1] - a[1]) as i32],
                 None if to.moves() => {
-                    let top = run.top(0, h, f64::from(p.height)) + f64::from(p.lift);
+                    let top = run.top(0, h, (f64::from(p.lift), f64::from(p.travel)));
                     [((x - x0) * w).round() as i32, top.round() as i32 - p.top]
                 }
                 None => [
@@ -205,7 +205,7 @@ fn places(pictures: &TitlePictures, (t, (_, h), _): &Key, run: Option<Run>) -> V
         .filter_map(|(p, b)| Some((p.as_ref()?, b.part)))
         .map(|(p, part)| match run.filter(|_| part != TitlePart::Shape) {
             Some(run) => {
-                let top = run.top(0, f64::from(*h), f64::from(p.height)) + f64::from(p.lift);
+                let top = run.top(0, f64::from(*h), (f64::from(p.lift), f64::from(p.travel)));
                 [p.left, top.round() as i32]
             }
             None => [p.left, p.top],
@@ -316,6 +316,7 @@ fn drawn((t, (width, height), timeline): &Key) -> TitlePictures {
                     width: sprite.width,
                     height: sprite.height,
                     lift: sprite.lift,
+                    travel: sprite.travel,
                     frame: (*width, *height),
                     float: sprite.float,
                     rgba: sprite.premultiplied(),

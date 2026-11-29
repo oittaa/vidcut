@@ -260,6 +260,7 @@ fn painted_of(key: &Key) -> TitlePictures {
                 width: s.width,
                 height: s.height,
                 lift: s.lift,
+                travel: s.travel,
                 frame: (w, h),
                 float: s.float,
                 rgba: s.premultiplied(),
