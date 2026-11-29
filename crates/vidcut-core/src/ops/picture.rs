@@ -1964,3 +1964,28 @@ pub fn violation(p: &Project, ti: usize, c: &Clip) -> Option<String> {
         .err()
         .map(|e| format!("{}: {}", c.id, e.message))
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::model::TextPlus;
+
+    #[test]
+    fn a_text_anchor_past_the_end_of_its_slider_is_kept() {
+        let t = TextPlus {
+            horizontal_anchor: Some(2.0),
+            ..TextPlus::default()
+        };
+        let checked = super::text_checked(&t).map(|t| t.horizontal_anchor);
+        assert_eq!(checked.ok(), Some(Some(2.0)));
+    }
+
+    #[test]
+    fn a_text_layout_size_below_zero_is_kept() {
+        let t = TextPlus {
+            layout_size: Some(-1.0),
+            ..TextPlus::default()
+        };
+        let checked = super::text_checked(&t).map(|t| t.layout_size);
+        assert_eq!(checked.ok(), Some(Some(-1.0)));
+    }
+}
