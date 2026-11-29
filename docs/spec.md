@@ -3475,6 +3475,7 @@ The size and the place of the text, with S the Size:
 - V Anchor sets the point of the block that goes on Center: −1 the top, 0 the middle, 1 the last baseline. A value between gives a straight blend.
 - H Anchor sets the point of each line that goes on Center: −1 its start, 0 its middle, 1 its end.
   - The start is the origin of the first glyph. The end is the end of the advance of the last glyph.
+  - vidcut: for a right-to-left line, −1 also puts the left end of the line on Center. (not measured)
 - Center is in fractions of the picture, from its bottom left. Y goes up.
 - The Size of the layout scales the laid out text about Center. Angle turns it counterclockwise about Center.
 - The text is drawn at its exact place, with no step to whole pixels.
@@ -3497,6 +3498,8 @@ The layouts (p. 2387):
   - H Anchor 1 puts the end of each line on the right side. V Anchor 1 puts the bottom of the block on the bottom of the box.
   - The last line of each paragraph does not spread.
   - A word wider than the box keeps a line of its own. The spaces at a break are not drawn.
+  - A line breaks only at a space. Thus a text with no space, for example Chinese, stays one line.
+  - At a Line Spacing other than 1, the block still goes from the first ascent to the last descent.
   - H Justify does not close the spaces of a line wider than the box.
   - The Size and the Angle of the layout scale and turn the box with the text.
   - Clip to Text Box cuts off the text outside the box.

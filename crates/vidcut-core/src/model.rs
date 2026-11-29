@@ -7189,12 +7189,16 @@ pub struct TextPlus {
     /// The point of the text that goes on `center`, down, from -1 to 1. At
     /// -1 the top of the block, which is one em less the descent of the font
     /// above the first baseline. At 1 the last baseline. In between, a
-    /// straight blend; 0 is the middle. Usual: 0.
+    /// straight blend; 0 is the middle. In a text box, where the lines lie
+    /// down the box: -1 the first ascent on its top, 1 the last descent on
+    /// its bottom. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vertical_anchor: Option<f64>,
     /// The point of each line that goes on `center`, across, from -1 to 1.
     /// At -1 the start of the line, at 1 the end of its last character's
-    /// advance, 0 the middle. Usual: 0.
+    /// advance, 0 the middle. In a text box, where each line lies across the
+    /// box: -1 its start on the left side, 1 its end on the right side.
+    /// Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub horizontal_anchor: Option<f64>,
     /// In a `text_box`, how far the lines spread down to fill the box, from

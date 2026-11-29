@@ -8312,11 +8312,13 @@ pub struct NodeChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_spacing: Option<f64>,
     /// The point of the text of a `text_plus` that goes on its center, down:
-    /// -1 the top of the block, 0 its middle, 1 the last baseline.
+    /// -1 the top of the block, 0 its middle, 1 the last baseline. In a text
+    /// box, where the lines lie down the box: -1 at its top, 1 at its bottom.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vertical_anchor: Option<f64>,
     /// The point of each line of a `text_plus` that goes on its center,
-    /// across: -1 its start, 0 its middle, 1 its end.
+    /// across: -1 its start, 0 its middle, 1 its end. In a text box, where
+    /// each line lies across the box: -1 at its left side, 1 at its right.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub horizontal_anchor: Option<f64>,
     /// How far the lines of a `text_plus` in a text box spread down to

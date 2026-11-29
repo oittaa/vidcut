@@ -212,6 +212,7 @@ struct Cell {
     blank: bool,
 }
 
+#[derive(Clone)]
 struct Shaped {
     cell: Cell,
     nudge: f64,
@@ -219,13 +220,15 @@ struct Shaped {
     key: cosmic_text::CacheKey,
 }
 
+fn lowest(cells: &[Cell]) -> f64 {
+    cells.iter().map(|c| c.pen).reduce(f64::min).unwrap_or(0.0)
+}
+
 fn width(cells: &[Cell], track: f64) -> f64 {
-    let Some(first) = cells.first() else {
+    let Some(reach) = cells.iter().map(|c| c.pen + c.advance).reduce(f64::max) else {
         return 0.0;
     };
-    (cells.iter().enumerate())
-        .map(|(k, c)| c.pen - first.pen + c.advance + k as f64 * track)
-        .fold(0.0, f64::max)
+    reach - lowest(cells) + (cells.len() - 1) as f64 * track
 }
 
 fn broken(cells: &[Cell], room: Option<f64>, track: f64) -> Vec<Range<usize>> {
@@ -290,7 +293,7 @@ fn box_baselines(
 
 fn laid(shaped: &[Shaped], track: f64, extra: Option<f64>) -> Line {
     let cells: Vec<Cell> = shaped.iter().map(|g| g.cell).collect();
-    let base = cells.first().map_or(0.0, |c| c.pen);
+    let base = lowest(&cells);
     let mut xs: Vec<f64> = (shaped.iter().enumerate())
         .map(|(k, g)| g.cell.pen - base + g.nudge + k as f64 * track)
         .collect();
@@ -531,10 +534,12 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
     buffer.shape_until_scroll(&mut f.system, false);
     let mut paragraphs: Vec<Vec<Shaped>> =
         (0..buffer.lines.len().max(1)).map(|_| Vec::new()).collect();
+    let mut backward = vec![false; paragraphs.len()];
     for run in buffer.layout_runs() {
         let Some(own) = paragraphs.get_mut(run.line_i) else {
             continue;
         };
+        backward[run.line_i] = run.rtl;
         for g in run.glyphs {
             let typed = run.text.get(g.start..g.end).unwrap_or_default();
             own.push(Shaped {
@@ -553,15 +558,18 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
     let frame = [box_w * w, box_h * h];
     let room = (boxed && key.wrap).then_some(frame[0]);
     let mut lines: Vec<Line> = Vec::new();
-    for shaped in &paragraphs {
+    for (shaped, &back) in paragraphs.iter().zip(&backward) {
         let cells: Vec<Cell> = shaped.iter().map(|g| g.cell).collect();
         let cut = broken(&cells, room, track);
         let last = cut.len() - 1;
         for (j, r) in cut.into_iter().enumerate() {
-            let part = &shaped[r];
+            let mut part = shaped[r].to_vec();
+            if back {
+                part.reverse();
+            }
             let cells: Vec<Cell> = part.iter().map(|g| g.cell).collect();
             let extra = (boxed && j < last).then(|| (frame[0] - width(&cells, track)) * spread_x);
-            lines.push(laid(part, track, extra));
+            lines.push(laid(&part, track, extra));
         }
     }
     let count = lines.len();
@@ -705,7 +713,7 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cell, box_baselines, broken, spread};
+    use super::{Cell, box_baselines, broken, spread, width};
 
     fn cells(text: &str) -> Vec<Cell> {
         let mut pen = 0.0;
@@ -722,6 +730,25 @@ mod tests {
                 cell
             })
             .collect()
+    }
+
+    fn backward(text: &str) -> Vec<Cell> {
+        let mut out = cells(text);
+        out.reverse();
+        out
+    }
+
+    #[test]
+    fn a_right_to_left_line_is_as_wide_as_all_of_its_glyphs() {
+        assert_eq!(width(&backward("HH HH"), 5.0), 65.0);
+    }
+
+    #[test]
+    fn a_right_to_left_paragraph_breaks_at_its_spaces() {
+        assert_eq!(
+            broken(&backward("HH HH HH"), Some(45.0), 0.0),
+            vec![0..5, 6..8]
+        );
     }
 
     #[test]
