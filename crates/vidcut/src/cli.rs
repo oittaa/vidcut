@@ -249,6 +249,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("mixer.preview", &["track", "volume_db"]),
     ("gui.show", &["panel"]),
     ("gui.close", &["panel"]),
+    ("gui.viewer_overlay", &["on"]),
     ("gui.page", &["page"]),
     ("gui.nodes", &["nodes"]),
     ("gui.grade_nodes", &["nodes"]),

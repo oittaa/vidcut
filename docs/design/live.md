@@ -545,8 +545,11 @@ The bar and the Jobs button:
 
 - T, Shift+T, Alt+T, the clip menu, the Tools row (`Workspace::picture_tools_row`) and `gui.show` set the viewer's tool (`placing::Grab`).
   - The Tools row has Transform, Crop, Dynamic Zoom, Color, Effects Overlay and Smart Reframe.
-  - Shift+` puts the current tool away and brings it back.
-    - `Workspace::toggle_overlay` keeps the tool that it put away.
+  - `Grab::show` sets the tool. Only one tool shows at a time.
+  - Shift+`, View > Viewer Overlay > Toggle On/Off and `gui.viewer_overlay` call `Workspace::viewer_overlay`.
+    - `Grab::hide` keeps the tool that it hides (`Grab::hidden`). `overlay_button` draws the button of that tool lit and dim.
+    - `Grab::show` ends the hidden tool. `gui.close` of the hidden tool ends it too (`Grab::forget_hidden`).
+  - `Workspace::viewer_overlay_menu` is View > Viewer Overlay.
 - `Guides::overlay` builds the framing and safe-area guides in egui, not `Screen::draw`. Thus an export leaves them out ([gotchas](../gotchas.md#resolves-edits)).
 - `viewer.guides` changes `ViewerPrefs`. The snapshot carries `guides` and `show_upscale`.
 - `viewer.scopes` changes `ViewerPrefs` too, and the snapshot carries `scopes`.
