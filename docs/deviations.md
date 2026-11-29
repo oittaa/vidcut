@@ -495,15 +495,6 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - Resolve puts a mono clip on a stereo track by default. Thus the law of a stereo track is what most clips get.
   - A value outside the range is an error in the script. A refusal shows the error.
 
-## X31. A compound clip refuses a clip on a locked track
-
-- **Resolve:** ([spec §8.18](spec.md#818-compound-clips-pp-10521054-1126))
-  - A selected item on a locked track stays out, and the other items go in.
-- **vidcut:**
-  - A clip on a locked track refuses the request.
-- **Why:**
-  - A locked track must not change. A selection that goes in only partly is a surprise. A refusal shows the lock.
-
 ## X32. ProRes 4444 and DNxHR 444 render cache files hold only 0..1
 
 - **Resolve:**

@@ -1032,6 +1032,7 @@ Import:
 - It looks for the media of a compound clip in the same way.
 - `edit.decompose` first takes the media that the compound clip already plays (`otio::same_media`: by path, then by a file name that no other of them has).
 - `ops::compound::nest` stores one `Compound` in `Project::compounds` and puts picture and sound blocks that refer to it by `Clip::compound`.
+  - `compound::nestable` leaves out the clips on locked tracks. The GUI uses it to grey New Compound Clip.
   - `with_sound` and `build` give the two blocks one link group. Every placement across timelines shares one canonical source of tracks, markers and format.
   - `stack_for` builds and memoizes an OTIO `Stack` on export from `Project::compound_tracks`. It keeps foreign metadata or offline contents in `Compound::kept_otio`.
   - `Compound::tracks` holds all tracks together. `picture_tracks` takes the video tracks, and `sound_tracks` takes the audio tracks.

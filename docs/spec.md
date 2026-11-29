@@ -2950,7 +2950,12 @@ The Cut page chapters do not tell about compound clips. The Edit page has them (
   - A dissolve to a clip that is not selected is removed.
   - Subtitle items stay out. Passing a subtitle item with other items leaves it on its subtitle track, and a subtitle alone makes no compound clip.
     - vidcut: `edit.compound` takes clip ids only, so a subtitle cue id is refused.
-- **Locked tracks:** a selected item on a locked track stays out, and the other items go in.
+- **Locked tracks** (measured in Resolve Studio 21.2):
+  - A selected item on a locked track stays outside the compound clip, whole. The other selected items go in.
+  - This is so on a locked video, audio and subtitle track, by the menu and by the scripting call.
+  - Select All (Ctrl+A) also selects the items on a locked track.
+  - With only items on locked tracks selected, New Compound Clip is grey. The scripting call changes nothing.
+  - vidcut: `edit.compound` refuses clips that are all on locked tracks, with a message.
 - **In and Out marks:** the scripting call does not use them. It takes whole items.
 - **The window:**
   - New Compound Clip opens a window with Start Timecode and Name, and Cancel and Create (p. 1052).

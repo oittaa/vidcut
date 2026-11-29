@@ -148,17 +148,22 @@ pub fn nest(
     start_tc: i64,
 ) -> Result<Nested> {
     checked_bin(p, bin)?;
-    let ids: HashSet<String> = linked::with_ties(p, ids).into_iter().collect();
     if ids.is_empty() {
         return Err(Error::usage("name the clips to make a compound clip of"));
     }
-    for ti in 0..p.tracks.len() {
-        if holds(&p.tracks[ti], &ids) {
-            unlocked(p, ti)?;
-        }
+    let ids = nestable(p, ids);
+    if ids.is_empty() {
+        return Err(Error::invalid("the clips are on locked tracks"));
     }
     let span = span_of(p, &ids);
     build(p, &ids, span, name, bin, start_tc)
+}
+
+pub fn nestable(p: &Project, ids: &[String]) -> HashSet<String> {
+    linked::with_ties(p, ids)
+        .into_iter()
+        .filter(|id| p.find_clip(id).is_some_and(|(ti, _)| !p.tracks[ti].locked))
+        .collect()
 }
 
 fn checked_bin(p: &Project, bin: &str) -> Result<()> {
@@ -1325,6 +1330,32 @@ mod tests {
             f.track("A1"),
             vec![crate::test_support::row("c7", 0, 10, 0)]
         );
+    }
+
+    #[test]
+    fn a_new_compound_clip_leaves_a_clip_on_a_locked_track_out_whole() {
+        let mut f = Fixture::new(&[(8.0, false)]);
+        let a = f.append("m1", 0, 100);
+        f.ok(req("track.add", json!({"kind": "video"})));
+        let b = f.append_on("m1", "V2", 0, 150);
+        f.ok(req("track.set", json!({"track": "V2", "locked": true})));
+        let hosts = nest(&mut f, &[&a, &b]);
+        assert_eq!(
+            (f.v1(), f.track("V2")),
+            (
+                vec![crate::test_support::row(&hosts[0], 0, 100, 0)],
+                vec![crate::test_support::row(&b, 0, 150, 0)]
+            )
+        );
+    }
+
+    #[test]
+    fn a_new_compound_clip_of_only_locked_clips_is_refused() {
+        let mut f = Fixture::new(&[(8.0, false)]);
+        let a = f.append("m1", 0, 100);
+        f.ok(req("track.set", json!({"track": "V1", "locked": true})));
+        let e = f.err(req("edit.compound", json!({"clips": [a]})));
+        assert_eq!(e.message, "the clips are on locked tracks");
     }
 
     #[test]

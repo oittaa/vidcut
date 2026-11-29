@@ -3596,7 +3596,13 @@ impl Workspace {
             None => {}
         }
         ui.separator();
-        if ui.button("New Compound Clip…").clicked() {
+        let nestable = self
+            .project()
+            .is_some_and(|p| !vidcut_core::ops::compound::nestable(p, &clips).is_empty());
+        if ui
+            .add_enabled(nestable, egui::Button::new("New Compound Clip…"))
+            .clicked()
+        {
             let (fps, drop) = self.new_compound_rate();
             self.new_compound = Some(NewCompound::new(clips.clone(), fps, drop));
             ui.close();
