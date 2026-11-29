@@ -8241,7 +8241,8 @@ pub struct NodeChange {
     /// On, the values of the node do not change until it is unlocked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locked: Option<bool>,
-    /// How much of a `blur`, an `effect` or a `merge` shows, from 0 to 1.
+    /// How much of a `blur`, an `effect`, a `merge` or a `tracker` shows,
+    /// from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blend: Option<f64>,
     /// On, with a mask on its effect mask, a tool works on the full picture,

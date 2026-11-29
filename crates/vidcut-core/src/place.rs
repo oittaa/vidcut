@@ -1730,37 +1730,45 @@ pub fn composed(
                 let picture = fore.unwrap_or(b);
                 let last = [regs.read(b), f.is_some_and(|f| regs.read(f))];
                 let mut to = regs.taken();
+                let partner = match merge {
+                    TrackerMerge::BgOverFg => Some(b),
+                    TrackerMerge::FgOnly => fore,
+                    _ => None,
+                }
+                .filter(|_| !shaped.is_empty() || mix != 1.0);
+                let (inner, outer) = match partner {
+                    Some(p) => ((Masks::default(), 1.0), Some((p, shaped))),
+                    None => ((shaped, mix), None),
+                };
                 match merge {
-                    TrackerMerge::BgOverFg => {
-                        stages.push(Stage {
-                            op: Op::Merge(moved(redo, false, Masks::default(), 1.0)),
-                            from: vec![picture, b],
-                            to,
-                        });
-                        if !shaped.is_empty() || mix != 1.0 {
-                            let out = regs.taken();
-                            let kept = Merging {
-                                replaces: true,
-                                ..Merging::of(&Merge::default(), mix, (w, h), shaped)
-                            };
-                            stages.push(Stage {
-                                op: Op::Merge(kept),
-                                from: vec![b, to],
-                                to: out,
-                            });
-                            regs.freed(to, true);
-                            to = out;
-                        }
-                    }
+                    TrackerMerge::BgOverFg => stages.push(Stage {
+                        op: Op::Merge(moved(redo, false, inner.0, inner.1)),
+                        from: vec![picture, b],
+                        to,
+                    }),
                     _ => {
                         let lookup = if fore.is_some() { undo } else { redo };
                         let replaces = merge != TrackerMerge::FgOverBg;
                         stages.push(Stage {
-                            op: Op::Merge(moved(lookup, replaces, shaped, mix)),
+                            op: Op::Merge(moved(lookup, replaces, inner.0, inner.1)),
                             from: vec![b, picture],
                             to,
                         });
                     }
+                }
+                if let Some((p, shaped)) = outer {
+                    let out = regs.taken();
+                    let kept = Merging {
+                        replaces: true,
+                        ..Merging::of(&Merge::default(), mix, (w, h), shaped)
+                    };
+                    stages.push(Stage {
+                        op: Op::Merge(kept),
+                        from: vec![p, to],
+                        to: out,
+                    });
+                    regs.freed(to, true);
+                    to = out;
                 }
                 regs.freed(b, last[0] && f != Some(b));
                 if let Some(f) = f {

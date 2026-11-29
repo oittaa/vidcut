@@ -3196,6 +3196,7 @@ impl Workspace {
             }
             let moved = operation_rows(ui, (slot, &clip.id, &node.name), (t, at), acts);
             go = go.or(moved);
+            node_value(ui, i, (slot, node), (EffectValue::Blend, "Blend"), acts);
             let multiply = (slot, "Multiply by Mask", node.multiply_by_mask, false);
             check(ui, multiply, "multiply_by_mask", acts);
             if comp.mask_picture(node).is_some() {

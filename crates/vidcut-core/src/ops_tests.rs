@@ -947,3 +947,25 @@ fn a_tracker_reads_its_moved_picture_with_its_own_filter() {
         FilterMethod::CatmullRom
     );
 }
+
+#[test]
+fn the_blend_of_a_tracker_with_fg_only_mixes_with_the_foreground() {
+    let mut f = fixture();
+    let clip = f.append("m1", 0, 100);
+    let tracker = json!({"clip": clip, "tool": "tracker", "after": "MediaIn1"});
+    f.ok(req("comp.add", tracker));
+    f.ok(req("comp.add", json!({"clip": clip, "tool": "background"})));
+    let fore =
+        json!({"clip": clip, "node": "Tracker1", "input": "foreground", "from": "Background1"});
+    f.ok(req("comp.connect", fore));
+    let set = json!({"clip": clip, "node": "Tracker1", "operation": "match_move",
+        "merge": "fg_only", "blend": 0.5});
+    f.ok(req("comp.set", set));
+    let c = f.editor.project().clip(&clip).unwrap();
+    let comp = c.picture.as_ref().and_then(|x| x.composition.as_ref());
+    let program = crate::place::composed(comp.unwrap(), (1920.0, 1080.0), (0, 0.0), &[]);
+    let merges: Vec<&crate::place::Stage> = (program.stages.iter())
+        .filter(|s| matches!(s.op, crate::place::Op::Merge(_)))
+        .collect();
+    assert_eq!((merges.len(), merges[1].from[0]), (2, merges[0].from[1]));
+}
