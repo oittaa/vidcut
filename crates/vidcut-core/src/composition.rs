@@ -7,8 +7,8 @@ use crate::model::{
     FastNoise, FilterMethod, GradientRepeat, GradientStop, GradientType, ImageFormat, JoinStyle,
     Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MotionPath, Node, NoiseColoring,
     PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Project, ReferenceTime,
-    ShadingElement, SubPixel, TextPlus, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation,
-    WindowMethod,
+    ShadingElement, SubPixel, TextLayout, TextPlus, Tool, ToolType, Tracker, TrackerMerge,
+    TrackerOperation, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::FileClock;
@@ -934,6 +934,8 @@ impl TextPlus {
     pub const STYLE: &str = "Bold";
     pub const SPACINGS: (f64, f64) = (-1e6, 1e6);
     pub const ANCHORS: (f64, f64) = (-1.0, 1.0);
+    pub const JUSTIFIES: (f64, f64) = (0.0, 1.0);
+    pub const BOX: f64 = 0.5;
 
     pub fn scale(&self) -> f64 {
         self.size.unwrap_or(Self::SIZE)
@@ -963,6 +965,22 @@ impl TextPlus {
         self.layout_size.unwrap_or(1.0)
     }
 
+    pub fn justifies(&self) -> [f64; 2] {
+        [self.horizontal_justify, self.vertical_justify].map(|j| j.unwrap_or(0.0))
+    }
+
+    pub fn arrangement(&self) -> TextLayout {
+        self.layout_type.unwrap_or_default()
+    }
+
+    pub fn boxed(&self) -> [f64; 2] {
+        [self.width, self.height].map(|v| v.unwrap_or(Self::BOX))
+    }
+
+    pub fn wraps(&self) -> bool {
+        self.wrap_to_box.unwrap_or(true)
+    }
+
     pub fn turn(&self) -> f64 {
         self.angle.unwrap_or(0.0)
     }
@@ -990,6 +1008,17 @@ impl TextPlus {
             .collect();
         on.sort_by(|a, b| (a.rank().total_cmp(&b.rank())).then(b.element.cmp(&a.element)));
         on
+    }
+}
+
+impl TextLayout {
+    pub const ALL: [TextLayout; 2] = [TextLayout::Point, TextLayout::TextBox];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TextLayout::Point => "Point",
+            TextLayout::TextBox => "Text Box",
+        }
     }
 }
 

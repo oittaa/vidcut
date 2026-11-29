@@ -22,8 +22,9 @@ use vidcut_core::model::{
     GrainComposite, GrainPreset, JoinStyle, Keyframe, Mask, MaskChannel, Merge, MergeEdges,
     MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel,
     PatternKind, Picture, PictureTool, PivotType, Project, ReferenceTime, Retime, ShadingElement,
-    Sharpen, Speed, SubPixel, Subject, TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge,
-    TrackerOperation, Upscaler, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
+    Sharpen, Speed, SubPixel, Subject, TextLayout, TextPlus, Tool, ToolType, TrackKind, Tracker,
+    TrackerMerge, TrackerOperation, Upscaler, Vignette, VignetteMode, VignetteShape, WindowMethod,
+    ZoomBox,
 };
 use vidcut_core::ops::picture::{cleared, effect_checked, has_picture};
 use vidcut_core::place::{crop_unit, mapped};
@@ -1239,6 +1240,8 @@ fn node_speed(v: EffectValue) -> f64 {
         | EffectValue::Tracking
         | EffectValue::LineSpacing
         | EffectValue::LayoutSize
+        | EffectValue::VerticalJustify
+        | EffectValue::HorizontalJustify
         | EffectValue::ShadingOffset
         | EffectValue::ExtendHorizontal
         | EffectValue::ExtendVertical
@@ -1640,6 +1643,26 @@ fn ink_row(ui: &mut egui::Ui, slot: usize, s: &ShadingElement, acts: &mut Vec<Ac
         acts.push(element_set(slot, s.element, "color", json!(s.usual_ink())));
     }
     ui.end_row();
+}
+
+fn text_layout_rows(ui: &mut egui::Ui, (slot, t): (usize, &TextPlus), acts: &mut Vec<Act>) {
+    let layouts = (
+        &TextLayout::ALL[..],
+        TextLayout::label as fn(TextLayout) -> &'static str,
+    );
+    let now = (t.arrangement(), TextLayout::default());
+    choice_row(ui, (slot, "Layout Type", "layout_type"), now, layouts, acts);
+    if t.arrangement() != TextLayout::TextBox {
+        return;
+    }
+    check(
+        ui,
+        (slot, "Wrap to Text Box", t.wraps(), true),
+        "wrap_to_box",
+        acts,
+    );
+    let clip = (slot, "Clip to Text Box", t.clip_to_box, false);
+    check(ui, clip, "clip_to_box", acts);
 }
 
 fn element_row(ui: &mut egui::Ui, now: u8, t: &TextPlus, acts: &mut Vec<Act>) {
@@ -2278,9 +2301,16 @@ fn node_rows(
             value(ui, acts, V::Tracking, "Tracking");
             value(ui, acts, V::LineSpacing, "Line Spacing");
             value(ui, acts, V::VerticalAnchor, "V Anchor");
+            value(ui, acts, V::VerticalJustify, "V Justify");
             value(ui, acts, V::HorizontalAnchor, "H Anchor");
+            value(ui, acts, V::HorizontalJustify, "H Justify");
+            text_layout_rows(ui, (slot, t), acts);
             center_row(ui, i, (slot, n), sight, acts);
             value(ui, acts, V::LayoutSize, "Layout Size");
+            if t.arrangement() == TextLayout::TextBox {
+                value(ui, acts, V::Width, "Width");
+                value(ui, acts, V::Height, "Height");
+            }
             value(ui, acts, V::Angle, "Angle");
             value(ui, acts, V::Blend, "Blend");
             shading_rows(ui, i, (slot, n, t, element), acts);
@@ -5945,11 +5975,18 @@ impl Workspace {
     }
 
     fn settle_effects(&mut self, chosen: &[Chosen]) {
+        let added = self.settled_effects(chosen);
+        if added.is_some_and(super::effect_overlay::has_point) {
+            self.show_effects_overlay();
+        }
+    }
+
+    fn settled_effects<'a>(&mut self, chosen: &'a [Chosen]) -> Option<&'a Effect> {
         let i = &mut self.inspector;
         let seen = i.effects_seen.take();
         let [c] = chosen else {
             i.effect_picked = None;
-            return;
+            return None;
         };
         let now = &c.stored.effects;
         let first = (!now.is_empty()).then_some(0);
@@ -5959,20 +5996,22 @@ impl Workspace {
                 i.effect_picked = first;
                 i.effect_shut = false;
                 i.effects_seen = Some((c.id.clone(), now.clone()));
-                return;
+                return None;
             }
         };
         let changed = (0..was.len().max(now.len())).find(|&k| was.get(k) != now.get(k));
         let Some(k) = changed else {
             i.effects_seen = Some((c.id.clone(), was));
-            return;
+            return None;
         };
         let picked = i.effect_picked.filter(|&p| p < was.len());
+        let mut added = None;
         match now.len().cmp(&was.len()) {
             std::cmp::Ordering::Greater => {
                 i.tab = Tab::Effects;
                 i.effect_picked = Some(k);
                 i.effect_shut = false;
+                added = now.get(k);
             }
             std::cmp::Ordering::Less => match picked {
                 Some(p) if p == k => {
@@ -5995,6 +6034,7 @@ impl Workspace {
             i.effect_picked = first;
         }
         i.effects_seen = Some((c.id.clone(), now.clone()));
+        added
     }
 
     fn send_effect(&mut self, method: &str, chosen: &[Chosen], n: usize, mut params: Value) {
@@ -7017,6 +7057,14 @@ impl Workspace {
                 let i = &mut self.inspector;
                 i.effect_shut = i.effect_picked == Some(n) && !i.effect_shut;
                 i.effect_picked = Some(n);
+                let shut = i.effect_shut;
+                let pointed = chosen
+                    .first()
+                    .and_then(|c| c.stored.effects.get(n))
+                    .is_some_and(super::effect_overlay::has_point);
+                if pointed && !shut {
+                    self.show_effects_overlay();
+                }
             }
             Act::Tab(tab) => self.inspector.tab = tab,
             Act::Tint(effect, from, to) => {

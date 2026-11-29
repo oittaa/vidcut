@@ -2254,6 +2254,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The right-click menu of the clip has Transform, Crop, Reset Transform and Reset Crop.
     - Dynamic Zoom has no switch.
     - The Color tool comes after them ([§8.25](#825-auto-color-pp-117-771-31283129)).
+    - Effects Overlay comes after Color. It shows the handles of the effects of the selected clip ([§8.16](#816-effects-pp-765-3526-3536)).
 - **Transform** (p. 767):
   - A drag inside the box of the clip moves it.
   - A drag on a corner resizes it in proportion. A drag on a side stretches or squeezes it in one direction.
@@ -2434,6 +2435,26 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - On an effect that is on, Reset puts back the usual values and leaves it on.
   - On an effect that is off, Reset does nothing.
   - The effects of a clip work in their order, from the top.
+- **Onscreen controls** (pp. 622, 766, 771, 815, 3492):
+  - Some effects have controls in the viewer. The Effects Overlay mode of the viewer shows them.
+  - The Tools row of the Cut page has Effects Overlay, with Open FX Overlay and Fusion Overlay (pp. 766, 771).
+  - The Transform Mode menu of the Edit page has OpenFX Overlay and Fusion Overlay (p. 815).
+  - A pick of an effect with controls in the Inspector puts the viewer in Open FX Overlay (p. 3492).
+  - Usually an effect sets this mode when it opens (p. 622).
+  - Shift+` turns the current viewer overlay off and on (pp. 622, 1212, 3074).
+  - vidcut: the Tools row has Effects Overlay. It is lit while the handles show. `gui.show` with `effects_overlay` shows them too.
+  - vidcut: the handles are on the selected clip at the playhead, as for Transform.
+  - vidcut: an effect that is on and has a point has a handle on it: a cross in a circle (not measured).
+    - Mosaic Blur has one on Position. Vignette has one on Center in Advanced mode.
+    - The other effects have no point, and no handle (not measured).
+    - An effect that is off has no handle (not measured).
+  - vidcut: a drag on a handle moves the point with the pointer. Shift, Alt and Ctrl do not change it (not measured).
+    - On release, the drag sends one `effects.set`, as the Inspector does. Thus one undo undoes it.
+    - On an effect with keyframes, the drag puts a keyframe at the playhead, as the Inspector does.
+    - The point stops at the end of its range.
+  - vidcut: a pick of an effect with a handle in the Inspector shows the handles. A new effect with a handle shows them too.
+  - vidcut: Shift+` hides the handles of the current tool of the viewer, and shows them again.
+  - vidcut has no Fusion Overlay. The handles of a title show without it ([§8.14](#814-titles-pp-762764-11761178)).
 - **Blend** (p. 3526):
   - Each effect has a Blend value under Global Blend, at the bottom of its values. It mixes the effect with the picture that comes in.
   - Blend goes from 0 to 1 and is 1.000 by default. The picture on p. 3526 shows 0.000.
@@ -3472,8 +3493,9 @@ The values of a new Text+ node:
   - vidcut: without Open Sans, the usual sans-serif font of the system.
   - vidcut: the face is found by the words of its name: the weight, Italic or Oblique, and the width.
 - Color: white.
-- Size: 0.08. Tracking: 1. Line Spacing: 1. V Anchor: 0. H Anchor: 0.
+- Size: 0.08. Tracking: 1. Line Spacing: 1. V Anchor: 0. V Justify: 0. H Anchor: 0. H Justify: 0.
 - Layout: Point. Center: (0.5, 0.5). Size: 1. Angle: 0.
+- Text Box: Width 0.5, Height 0.5, Wrap to Text Box on, Clip to Text Box off.
 
 The controls:
 
@@ -3481,7 +3503,8 @@ The controls:
 - Two menus set the family and the face of the font (p. 2383).
 - Color sets the fill color of the text (p. 2383). It is the color of shading element 1.
 - The size is relative to the width of the picture (p. 2383).
-- The Text tab has Tracking, Line Spacing, V Anchor and H Anchor (pp. 2383–2384). The Layout tab has Center, Size and Angle (p. 2387).
+- The Text tab has Tracking, Line Spacing, V Anchor, V Justify, H Anchor and H Justify (pp. 2383–2384).
+- The Layout tab has Type, Center, Size and Angle (p. 2387). A Text Box also has Wrap to Text Box, Clip to Text Box, Width and Height.
 
 The size and the place of the text, with S the Size:
 
@@ -3492,9 +3515,34 @@ The size and the place of the text, with S the Size:
 - V Anchor sets the point of the block that goes on Center: −1 the top, 0 the middle, 1 the last baseline. A value between gives a straight blend.
 - H Anchor sets the point of each line that goes on Center: −1 its start, 0 its middle, 1 its end.
   - The start is the origin of the first glyph. The end is the end of the advance of the last glyph.
+  - vidcut: for a right-to-left line, −1 also puts the left end of the line on Center. (not measured)
 - Center is in fractions of the picture, from its bottom left. Y goes up.
 - The Size of the layout scales the laid out text about Center. Angle turns it counterclockwise about Center.
 - The text is drawn at its exact place, with no step to whole pixels.
+
+The layouts (p. 2387):
+
+- The Type menu of the Layout tab has Point, Text Box, Circle and Path. The manual calls Text Box "Frame".
+  - vidcut has Point and Text Box ([todo](todo/title-nodes.md)).
+- Point: the anchors put the text on Center, as above. H Justify changes nothing.
+  - vidcut: V Justify changes nothing either. (not measured)
+- Text Box: the text lies in a box of Width × W by Height × H, about Center.
+  - Wrap to Text Box breaks a line at a space where the next word does not fit in the width of the box.
+  - H Anchor sets where each line lies across the box: −1 its start on the left side, 0 its middle on the middle.
+  - H Justify spreads each line toward the width of the box. The spaces take the room, and the letters of a word keep their places. At 0.5, a line spreads half of the way.
+  - The last line does not spread. It keeps the place that H Anchor gives it.
+  - The block goes from the hhea ascent of the first line to the hhea descent of the last line.
+  - V Anchor sets where the block lies down the box: −1 its top on the top of the box, 0 its middle on the middle.
+  - V Justify spreads the lines down. At 1, the descent of the last line is on the bottom of the box.
+- vidcut, for the Text Box (not measured):
+  - H Anchor 1 puts the end of each line on the right side. V Anchor 1 puts the bottom of the block on the bottom of the box.
+  - The last line of each paragraph does not spread.
+  - A word wider than the box keeps a line of its own. The spaces at a break are not drawn.
+  - A line breaks only at a space. Thus a text with no space, for example Chinese, stays one line.
+  - At a Line Spacing other than 1, the block still goes from the first ascent to the last descent.
+  - H Justify does not close the spaces of a line wider than the box.
+  - The Size and the Angle of the layout scale and turn the box with the text.
+  - Clip to Text Box cuts off the text outside the box.
 
 The shading elements:
 
@@ -7172,6 +7220,7 @@ The Audio page follows the Fairlight page of the manual.
 | Ctrl+D | Change clip or dissolve duration |
 | R† | Change clip speed (D48) |
 | T / Shift+T | Transform / Crop handles on the selected clip, on or off (§8.15) |
+| Shift+` | The handles of the viewer's tool, off or on (§8.16) |
 | Wheel / Alt+wheel over the picture, with T's handles | Zoom / turn it (§8.15) |
 | Enter | Edit the selected subtitle (§8.12) |
 | N | Snapping on/off |

@@ -543,7 +543,10 @@ The bar and the Jobs button:
 
 **Pictures.**
 
-- T, Shift+T, Alt+T, the clip menu, the Tools row (`Workspace::picture_tools_row`) and `gui.show` set the viewer's tool (`placing::Grab`). The Tools row has Transform, Crop, Dynamic Zoom and Color.
+- T, Shift+T, Alt+T, the clip menu, the Tools row (`Workspace::picture_tools_row`) and `gui.show` set the viewer's tool (`placing::Grab`).
+  - The Tools row has Transform, Crop, Dynamic Zoom, Color, Effects Overlay and Smart Reframe.
+  - Shift+` puts the current tool away and brings it back.
+    - `Workspace::toggle_overlay` keeps the tool that it put away.
 - `Guides::overlay` builds the framing and safe-area guides in egui, not `Screen::draw`. Thus an export leaves them out ([gotchas](../gotchas.md#resolves-edits)).
 - `viewer.guides` changes `ViewerPrefs`. The snapshot carries `guides` and `show_upscale`.
 - `viewer.scopes` changes `ViewerPrefs` too, and the snapshot carries `scopes`.
@@ -561,6 +564,10 @@ The bar and the Jobs button:
 - A drag, or a run of wheel notches (`Wheeled`, `Workspace::settle_picture_wheel`), ends in one `picture.set`.
 - The dragged picture goes to the core with `Handle::preview_pictures`. After it, the sent picture goes there until the project has it (`tools::landing`).
 - The boxes of a Dynamic Zoom are the picture placed with the start box and with the end box (`Shown::ends`). Thus they stay in place while the clip plays.
+- `Workspace::effect_controls` draws a handle on the point of each effect (`OnFrame::point_of`).
+  - `placing::effect_frame` builds the map as the render does. On an adjustment clip, `Placed::for_effects` takes the transform of the clip away first. Thus the handle is where the effect works.
+  - A drag maps the pointer back to a value (`OnFrame::place_of`). It ends in one `effects.set` (`Workspace::land_effect`).
+  - The dragged picture goes to the core as it is (`Workspace::effect_wanted`), as the picture of a path does.
 
 **The Color page** (`Workspace::primaries_panel`).
 

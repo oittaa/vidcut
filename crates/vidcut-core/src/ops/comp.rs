@@ -618,6 +618,13 @@ fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
             given(&mut left.line_spacing, &mut t.line_spacing);
             given(&mut left.vertical_anchor, &mut t.vertical_anchor);
             given(&mut left.horizontal_anchor, &mut t.horizontal_anchor);
+            given(&mut left.vertical_justify, &mut t.vertical_justify);
+            given(&mut left.horizontal_justify, &mut t.horizontal_justify);
+            given(&mut left.layout_type, &mut t.layout_type);
+            given(&mut left.width, &mut t.width);
+            given(&mut left.height, &mut t.height);
+            given(&mut left.wrap_to_box, &mut t.wrap_to_box);
+            taken(&mut left.clip_to_box, &mut t.clip_to_box);
             given(&mut left.layout_size, &mut t.layout_size);
             given(&mut left.angle, &mut t.angle);
             shading_applied(t.element_mut(element_of(&mut left)?), &mut left)?;

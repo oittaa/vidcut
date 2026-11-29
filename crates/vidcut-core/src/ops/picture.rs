@@ -12,8 +12,8 @@ use crate::model::{
     GradientStop, GradientType, GrainComposite, ImageFormat, Mask, MaskChannel, Merge, MergeEdges,
     MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel,
     PatternKind, Picture, PictureTool, PivotType, Project, ReferenceTime, ShadingElement, Sharpen,
-    Stabilization, Stabilizing, SubPixel, TextPlus, Tool, TrackKind, Tracker, TrackerMerge,
-    TrackerOperation, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
+    Stabilization, Stabilizing, SubPixel, TextLayout, TextPlus, Tool, TrackKind, Tracker,
+    TrackerMerge, TrackerOperation, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use crate::request::{DynamicZoomSet, NodeInput, StabilizationSet};
 
@@ -859,6 +859,18 @@ fn text_checked(t: &TextPlus) -> Result<TextPlus> {
         let why = format!("a text's {what} anchor is from -1 to 1");
         within(v, TextPlus::ANCHORS, &why)?;
     }
+    let justifies = [
+        ("vertical", t.vertical_justify),
+        ("horizontal", t.horizontal_justify),
+    ];
+    for (what, v) in justifies {
+        let why = format!("a text's {what} justify is from 0 to 1");
+        within(v, TextPlus::JUSTIFIES, &why)?;
+    }
+    for (what, v) in [("width", t.width), ("height", t.height)] {
+        let why = format!("a text box's {what} is from 0 to 1000000");
+        within(v, Mask::SIZES, &why)?;
+    }
     within(
         t.layout_size,
         Mask::SIZES,
@@ -890,6 +902,12 @@ fn text_checked(t: &TextPlus) -> Result<TextPlus> {
         line_spacing: t.line_spacing.filter(|v| *v != 1.0),
         vertical_anchor: t.vertical_anchor.filter(|v| *v != 0.0),
         horizontal_anchor: t.horizontal_anchor.filter(|v| *v != 0.0),
+        vertical_justify: t.vertical_justify.filter(|v| *v != 0.0),
+        horizontal_justify: t.horizontal_justify.filter(|v| *v != 0.0),
+        layout_type: t.layout_type.filter(|l| *l != TextLayout::Point),
+        width: t.width.filter(|v| *v != TextPlus::BOX),
+        height: t.height.filter(|v| *v != TextPlus::BOX),
+        wrap_to_box: t.wrap_to_box.filter(|on| !on),
         center: t.center.filter(|c| *c != Mask::MIDDLE),
         layout_size: t.layout_size.filter(|v| *v != 1.0),
         angle: t.angle.filter(|v| *v != 0.0),

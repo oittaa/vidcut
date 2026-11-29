@@ -161,6 +161,7 @@ actions! {
     Transform "transform",
     Crop "crop",
     DynamicZoom "dynamic_zoom",
+    ViewerOverlay "viewer_overlay",
     VoiceIsolation "voice_isolation",
     Ducking "ducking",
     ChangeDuration "change_duration",
@@ -1346,6 +1347,13 @@ pub const SHORTCUTS: &[Shortcut] = &[
              a red end box. Drag inside a box to move it and a corner to resize it; Shift \
              keeps a move to one axis. The clip zooms and pans from the start box to the end box.",
         ),
+    ),
+    own(
+        Clips,
+        Action::ViewerOverlay,
+        &["Shift+`"],
+        "Viewer handles off or on",
+        Some("Hides the handles of the viewer's tool, or shows them again."),
     ),
     pointer(
         Clips,
