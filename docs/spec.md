@@ -3270,6 +3270,9 @@ This section follows the Fusion page.
   - Text+: it draws text on a clear picture (pp. 2381–2390). See [The Text+ tool](#the-text-tool).
   - Background: it makes a picture of one color or of blended colors (pp. 2357–2360). See [The Background tool](#the-background-tool).
   - Fast Noise: it makes a picture of Perlin noise (pp. 2363–2366). See [The Fast Noise tool](#the-fast-noise-tool).
+  - Plasma: it makes bands of color in rings about four circles (pp. 2379–2380). See [The Plasma tool](#the-plasma-tool).
+  - Mandelbrot: it makes a picture of the Mandelbrot set (pp. 2366–2368). See [The Mandelbrot tool](#the-mandelbrot-tool).
+  - Day Sky: it makes the light of a clear sky by day (pp. 2360–2363). See [The Day Sky tool](#the-day-sky-tool).
   - The six kinds of clip effect (§8.16), with their own values. Each is a Resolve FX in the Fusion page.
 - Masks: Ellipse (p. 2472), Polygon (p. 2480) and Rectangle (p. 2490).
   - A mask on the effect mask input of a tool limits the tool to the inside of the mask (p. 1403).
@@ -3854,11 +3857,134 @@ vidcut makes the noise with a widely used method, fractal Perlin noise:
 - The Noise Brightness Map multiplies the level after Brightness is added (not measured).
 - The level is not clamped. Past the ends of a gradient, the colors of its end stops go on.
 
+#### The Plasma tool
+
+- The Plasma tool makes bands of color in rings about four circles (p. 2379).
+- Its one input is an Effect Mask (p. 2379).
+- The picture holds the colors as they are. The colors are not multiplied by the alpha.
+
+The Circles tab (p. 2380):
+
+- Scale changes the size of the whole pattern. Usual: 1.0. It takes 0 to 1000000.
+- Operation joins the values of the circles: Add, Subtract, Multiply, Divide, Maximum, Minimum or Difference. Usual: Add.
+- Each of the four circles has Circle Type, Circle Center and Circle Scale.
+  - Circle Type is a switch: None, Type 1 or Type 2.
+  - Usual: circle 1 is Type 1 at (0.33, 0.67). Circles 2, 3 and 4 are Type 2 at (0.67, 0.67), (0.67, 0.33) and (0.33, 0.33).
+  - Circle Scale: usual 1.0. It takes 0 to 1000000.
+- vidcut: the rows have the number of the circle in their labels, for example Circle 2 Scale.
+
+The Color tab (p. 2380):
+
+- Phase moves the colors of all four channels. Usual: 0.
+- Red Phase, Green Phase, Blue Phase and Alpha Phase move the colors of one channel. Usual: 0.0625, 0.1875, 0.3125 and 0.4375.
+- The phases take -1000000 to 1000000.
+
+The values (measured):
+
+- u is the distance of a pixel from the middle of a circle, divided by the width × Scale × Circle Scale.
+  - The middle of a circle at (x, y) is at the pixel x × width − 1 from the left. Pixels count from 0.
+  - It is at the pixel (1 − y) × height from the top.
+  - vidcut: a Scale × Circle Scale below 0.0000001 counts as 0.0000001.
+- Type 1 gives 6.25 × (√(u² + a²) − a), with a = 0.0000502.
+- Type 2 gives 0.351556 × (1 + sin(33.684211 × (√(u² + b²) − b))), with b = 0.0125. The sine takes radians.
+- Operation joins the values c of the circles that are not None, from circle 1 to circle 4. The joined value v starts at 0.
+  - Add: v + c. Subtract: v − c. Multiply: v × c. Minimum: the smaller of v and c. Difference: |v − c|.
+  - Maximum: the larger of v and the fractional part of c.
+  - Divide: 1 ÷ (nⁿ × the product of the values), where n is the number of these circles.
+    - At the middle of a Type 1 circle, its value is 0. A Resolve render still gives a finite color there, which the formula does not give.
+    - vidcut: where nⁿ × the product is below 1e-37 in size, v is 0. Thus the pixel stays finite. Its color differs from Resolve.
+- Each channel is 0.5 + 0.5 × cos(2π × (v + Phase + the phase of the channel)).
+
+#### The Mandelbrot tool
+
+- The Mandelbrot tool makes a picture of the Mandelbrot set (p. 2366).
+- Its one input is an Effect Mask (p. 2366).
+
+The Generate tab (p. 2367):
+
+- X Position and Y Position: the point of the plane at the middle of the picture. Usual: −0.5 and 0. X Position takes −3 to 2, and Y Position takes −2.1 to 2.1.
+- Zoom: usual 1. It takes 1 to 1000000.
+- Escape Limit: a point leaves the set at this distance from 0. Usual: 16. It takes 2 to 1000000.
+- Iterations: the most steps of a point. Usual: 256. It takes 1 to 1000000.
+- Rotation: usual 0, in degrees.
+
+The Color tab (pp. 2367–2368):
+
+- Grad Method: Continuous Potential or Iterations. Usual: Continuous Potential.
+- Gradient Curve: usual 0.125. It takes 0 to 1.
+- Red, Green, Blue and Alpha Phase: usual 0. Red, Green, Blue and Alpha Repetitions: usual 1.
+
+The values (measured):
+
+- One pixel is 5 ÷ (the width × 1.25^(Zoom − 1)) in the plane. Thus the scale follows the width.
+- The pixel in column i and row j from the top is (i − width ÷ 2, j + 1 − height ÷ 2) pixels from the middle. Pixels count from 0.
+  - Rotation turns this offset (dx, dy) to (dx × cos r − dy × sin r, dx × sin r + dy × cos r).
+  - X Position and Y Position are then added. Thus Y in the plane grows down the picture.
+- The steps of a point c: z starts at 0, and each step makes z² + c.
+  - The point leaves the set at the first step k where |z| ≥ Escape Limit. It leaves only when k ≤ Iterations − 2.
+  - A point that does not leave is 0 in all four channels.
+- Continuous Potential gives a level t from G = ln|z| ÷ 2^k at the step k.
+  - With g = Gradient Curve, v = (1 − G^g) ÷ g. At g = 0, v = −ln G.
+  - t = (v − the lowest v) ÷ (the highest v − the lowest v), over all the points of the picture that leave the set.
+  - Thus a change of X Position changes the colors of a point.
+  - vidcut: when all these points have the same v, t is 0 (not measured).
+- Iterations gives t = floor((Iterations − 1) × x^p) ÷ (Iterations − 1), with x = (k + 1) ÷ (Iterations − 1).
+  - p is 1 − Gradient Curve. At Gradient Curve 1, p is a little more than 0. Thus the points that leave give (Iterations − 2) ÷ (Iterations − 1).
+  - vidcut: p is 0.000001 or more.
+  - At Iterations 10000, the renders give these levels to within 0.00002. Gradient Curve 1 gives 0.99989 to each point that leaves.
+- Each channel is the fractional part of Repetitions × t + Phase. A whole number above 0 gives 1.
+
+#### The Day Sky tool
+
+- The Day Sky tool makes the light of a clear sky by day, from a model of the sky (p. 2360).
+- Its one input is an Effect Mask (p. 2361).
+- The tool list names it DaySky.
+
+The Controls tab (pp. 2361–2362):
+
+- Latitude 41.38, Longitude 2.15, Day 1, Month January, Time 12.0 and Turbidity 0.0. Day and Month are menus.
+- Latitude, Longitude, Time, Turbidity and Exposure take 0 to 1000000.
+- Do Tone Mapping: usual on. Exposure: usual 0.72. The Exposure row shows only with Do Tone Mapping on.
+
+The Advanced tab (pp. 2362–2363):
+
+- Horizon Brightness, Horizon Luminance Gradient, Circumsolar Region Intensity, Circumsolar Region Width and Backscattered Light. Each is 1.0.
+- Each of them takes 0 to 1000000.
+
+The values (measured):
+
+- The picture is the sky model of Preetham, Shirley and Smits ("A Practical Analytic Model for Daylight", 1999), with the turbidity T.
+- Each pixel looks in one direction. Rows and columns count from 0 at the top left.
+  - The angle θ from the zenith is 90° × (row + 1) ÷ (height + 1).
+  - The azimuth is 360° × column ÷ width, from the south toward the east. Thus the left edge looks south.
+- The place of the sun:
+  - The day J counts from 1 on 1 January. February has 28 days.
+  - The solar time t is Time + 0.170 sin(4π(J − 80) ÷ 373) − 0.129 sin(2π(J − 8) ÷ 355) + (M − Longitude) ÷ 15.
+  - M is 15 × floor(Longitude ÷ 15). Thus a larger Longitude makes the solar time earlier.
+  - The declination δ is 0.4093 sin(2π(J − 81) ÷ 368). The latitude l is Latitude.
+  - The sun is at 90° − asin(sin l sin δ − cos l cos δ cos(πt ÷ 12)) from the zenith.
+  - Its azimuth from the south is atan2(−cos δ sin(πt ÷ 12), −cos l sin δ − sin l cos δ cos(πt ÷ 12)).
+  - The paper has + cos l sin δ in the azimuth. The renders follow the true place of the sun.
+- T = 2 + 4 × Turbidity. The renders at Turbidity 0, 0.25, 0.5, 0.75 and 1 give it to within 0.003.
+  - Above 1, Resolve gives a sky with no sun ([gotchas](gotchas.md#resolves-fusion-page)). Turbidity 1.001 is above 1. vidcut keeps T = 2 + 4 × Turbidity.
+- The luminance Y and the chromaticities x and y each are the zenith value × F(θ, γ) ÷ F(0, θs).
+  - F(θ, γ) = (1 + A e^(B ÷ cos θ)) × (1 + C e^(Dγ) + E cos² γ). γ is the angle to the sun, and θs is the angle of the sun from the zenith.
+  - A to E and the three zenith values come from T and θs, as in the paper.
+- The sRGB matrix (D65) gives R, G and B from X, Y and Z. The renders agree with this model to 0.2 percent.
+- Where Y is below 0, X and Z are 0. A Horizon Brightness of 2 gives such a Y near the horizon.
+- Each Advanced value multiplies one of A to E, for Y, x and y alike. The renders agree to 0.8 percent.
+  - Horizon Brightness multiplies A, and Horizon Luminance Gradient multiplies B.
+  - Circumsolar Region Intensity multiplies C, and Circumsolar Region Width multiplies D.
+  - Backscattered Light multiplies E.
+- Do Tone Mapping multiplies each pixel by k ÷ (1 + k × Y). k is Exposure ÷ the log mean of Y in the picture, exp(mean(ln Y)).
+  - The render at Turbidity 0 agrees to 0.0014.
+  - vidcut: a Y below 0.000001 counts as 0.000001 in the mean (not measured).
+
 #### Edits
 
 - Add a tool with a node selected: the tool goes after it, in its picture's way (p. 1385). With no node selected, it joins nothing.
-- Add a Text+, a Background or a Fast Noise with a node selected: a new Merge goes after that node. The new tool joins the Foreground of the Merge. The Merge is then the selected node. One undo takes both away.
-  - With a mask selected, no Merge comes. The Text+, the Background or the Fast Noise joins nothing.
+- Add a Text+ or a generator with a node selected: a new Merge goes after that node. The new tool joins the Foreground of the Merge. The Merge is then the selected node. One undo takes both away.
+  - With a mask selected, no Merge comes. The Text+ or the generator joins nothing.
   - vidcut: a Media In added with a node selected does the same.
 - Add a mask with a tool selected: the mask goes on its effect mask. With a mask selected, the new mask goes after it. The first mask then goes into the new mask's effect mask.
 - Delete a node (Delete or Backspace, p. 1390): the nodes on each side join. The node before it becomes the selected node. The masks of a deleted tool stay, joined to nothing.

@@ -770,6 +770,10 @@ Writing:
     - `ImageFormat` holds Auto Resolution and the size in pixels.
   - `Tool::FastNoise` holds a `FastNoise`: its noise values, its `NoiseColoring`, its two colors, its gradient stops and its `ImageFormat`.
     - Its node has two more mask inputs, `NodeInput::DetailMap` and `NodeInput::BrightnessMap`. `Composition::masks_on` gives the masks on any mask input.
+  - `Tool::Plasma` holds a `Plasma`: its Scale, its `PlasmaOperation`, four `PlasmaCircle`s, its phases and its `ImageFormat`.
+    - It keeps the circles only when one of them is not at its usual values (`Plasma::circles_usual`).
+  - `Tool::Mandelbrot` holds a `Mandelbrot`: its place in the plane, its Zoom, its limits, its Rotation, its `MandelbrotGradient`, its color values and its `ImageFormat`.
+  - `Tool::DaySky` holds a `DaySky`: the place on the earth, the date, the time and the turbidity. It also holds the tone mapping, the values of the Advanced tab and its `ImageFormat`.
   - `Tool::inputs` lists the inputs of each tool (`NodeInput`). `Tool::gives_picture` tells whether a tool gives a picture, and `Tool::feeds` whether it fits an input. Each check of a join reads them. Thus a new tool sets its inputs in one place.
   - `Tool::takes_from` adds one case: the effect mask of a tool takes a picture too (`Tool::takes_picture_mask`). `Node.mask_channel`, `Node.mask_range` and `Node.mask_clip` then make the mask from it.
   - A `Pattern` has a name, its own box, an offset and its motion path ([motion paths](#motion-paths)). On a frame, its box comes from its path (`Pattern::area_at`).

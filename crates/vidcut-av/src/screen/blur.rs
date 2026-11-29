@@ -5,18 +5,18 @@ use vidcut_core::grade::{
 };
 use vidcut_core::lru::{ByBytes, Lru};
 use vidcut_core::model::{
-    ApplyMode, BackgroundFill, FilterMethod, GradientRepeat, GradientStop, GradientType,
-    InterpolationSpace, JoinStyle, MaskChannel, MergeEdges, MergeOperator, NoiseColoring,
-    PaintMode, WindowMethod,
+    ApplyMode, BackgroundFill, CircleShape, FilterMethod, GradientRepeat, GradientStop,
+    GradientType, InterpolationSpace, JoinStyle, MandelbrotGradient, MaskChannel, MergeEdges,
+    MergeOperator, NoiseColoring, PaintMode, PlasmaOperation, WindowMethod,
 };
 use vidcut_core::model::{
     BlendMode, GlowOutput, KeyOutput, QUALIFIER_CHROMA, QUALIFIER_LUM_MIDDLE, QUALIFIER_LUM_SCALE,
     QUALIFIER_LUMA, QUALIFIER_SAT_SCALE,
 };
 use vidcut_core::place::{
-    Blurring, Boxing, Converting, Figure, GlowSpread, Glowing, GrainTile, Graining, Inking, Level,
-    Making, Masks, Merging, Noising, Op, Outline, Painting, Picturing, Placing, Program, Shading,
-    Shaping, Sharpening, Softening, Tiling, Work, Working,
+    Blurring, Boxing, Converting, Escaping, Figure, GlowSpread, Glowing, GrainTile, Graining,
+    Inking, Level, Making, Masks, Merging, Noising, Op, Outline, Painting, Picturing, Placing,
+    Program, Rippling, Shading, Shaping, Sharpening, Skying, Softening, Tiling, Work, Working,
 };
 use vidcut_core::window_key::{
     CURVE_SAMPLE, FAR_OUTSIDE, Keying, Outline as WindowOutline, Shaped, texel_map,
@@ -123,6 +123,14 @@ pub(super) struct Pipes {
     merge: wgpu::RenderPipeline,
     background: wgpu::RenderPipeline,
     noise: wgpu::RenderPipeline,
+    plasma: wgpu::RenderPipeline,
+    mandelbrot_level: wgpu::RenderPipeline,
+    mandelbrot: wgpu::RenderPipeline,
+    escape_span: wgpu::ComputePipeline,
+    day_sky: wgpu::RenderPipeline,
+    sky_tone: wgpu::RenderPipeline,
+    sky_light: wgpu::ComputePipeline,
+    sky_light_sum: wgpu::ComputePipeline,
     grade: wgpu::RenderPipeline,
     grade_stats: wgpu::RenderPipeline,
     grade_coef: wgpu::RenderPipeline,
@@ -212,6 +220,16 @@ impl Pipes {
             })
         };
         let plain = of(&layout);
+        let computing = |entry: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: None,
+                module: shader,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
         Self {
             blur: pipeline(&plain, "fs_blur"),
             mosaic: pipeline(&plain, "fs_mosaic"),
@@ -232,6 +250,14 @@ impl Pipes {
             merge: pipeline(&plain, "fs_merge"),
             background: pipeline(&of(&reading), "fs_background"),
             noise: pipeline(&of(&reading), "fs_noise"),
+            plasma: pipeline(&plain, "fs_plasma"),
+            mandelbrot_level: pipeline(&plain, "fs_mandelbrot_level"),
+            mandelbrot: pipeline(&of(&reading), "fs_mandelbrot"),
+            escape_span: computing("cs_escape_span"),
+            day_sky: pipeline(&plain, "fs_day_sky"),
+            sky_tone: pipeline(&of(&reading), "fs_sky_tone"),
+            sky_light: computing("cs_sky_light"),
+            sky_light_sum: computing("cs_sky_light_sum"),
             grade: pipeline(&plain, "fs_grade"),
             grade_stats: pipeline(&plain, "fs_grade_stats"),
             grade_coef: pipeline(&plain, "fs_grade_coef"),
@@ -584,6 +610,128 @@ fn noise_bytes(n: &Noising) -> Vec<u8> {
     float_bytes(&floats)
 }
 
+fn ripple_bytes(r: &Rippling) -> Vec<u8> {
+    let mut floats: Vec<f64> = (r.rings.iter())
+        .flat_map(|g| {
+            let [x, y] = g.middle;
+            [x, y, g.size, place_of(&CircleShape::ALL, &g.shape)]
+        })
+        .collect();
+    floats.extend(r.phases);
+    floats.extend([place_of(&PlasmaOperation::ALL, &r.operation), 0.0, 0.0, 0.0]);
+    float_bytes(&floats)
+}
+
+fn sky_bytes(s: &Skying, (w, h): (u32, u32)) -> Vec<u8> {
+    let mut floats: Vec<f64> = Vec::new();
+    for (row, zenith) in s.perez.iter().zip(s.zenith) {
+        floats.extend(row);
+        floats.extend([zenith, 0.0, 0.0]);
+    }
+    floats.extend([
+        s.sun[0],
+        s.sun[1],
+        s.exposure.unwrap_or(0.0),
+        0.0,
+        f64::from(w),
+        f64::from(h),
+        0.0,
+        0.0,
+    ]);
+    float_bytes(&floats)
+}
+
+fn escape_bytes(e: &Escaping) -> Vec<u8> {
+    let [mx, my] = e.middle;
+    let [px, py] = e.place;
+    let mut floats = vec![
+        mx,
+        my,
+        px,
+        py,
+        e.unit,
+        e.turn,
+        e.limit,
+        e.steps,
+        place_of(&MandelbrotGradient::ALL, &e.method),
+        e.curve,
+        0.0,
+        0.0,
+    ];
+    floats.extend(e.repeats);
+    floats.extend(e.phases);
+    float_bytes(&floats)
+}
+
+fn frame_bind(
+    gpu: &Gpu,
+    pipeline: &wgpu::ComputePipeline,
+    (frame, buffer): (Option<&Texture>, &wgpu::Buffer),
+) -> wgpu::BindGroup {
+    let mut entries = vec![wgpu::BindGroupEntry {
+        binding: 4,
+        resource: buffer.as_entire_binding(),
+    }];
+    entries.extend(frame.map(|t| wgpu::BindGroupEntry {
+        binding: 1,
+        resource: wgpu::BindingResource::TextureView(&t.view),
+    }));
+    gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("vidcut frame sum"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &entries,
+    })
+}
+
+fn frame_groups(frame: &Texture) -> (u32, u32) {
+    let size = frame.texture.size();
+    (size.width.div_ceil(16), size.height.div_ceil(16))
+}
+
+fn escape_span(gpu: &Gpu, levels: &Texture, encoder: &mut wgpu::CommandEncoder) -> wgpu::Buffer {
+    let span = crate::compute::buffer_with(
+        &gpu.device,
+        "vidcut escape span",
+        &crate::compute::words(&[u32::MAX, 0]),
+        wgpu::BufferUsages::STORAGE,
+    );
+    let pipeline = &gpu.blur().escape_span;
+    let bind = frame_bind(gpu, pipeline, (Some(levels), &span));
+    let (across, down) = frame_groups(levels);
+    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+        label: Some("vidcut escape span"),
+        timestamp_writes: None,
+    });
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, &bind, &[]);
+    pass.dispatch_workgroups(across, down, 1);
+    span
+}
+
+fn sky_light(gpu: &Gpu, sky: &Texture, encoder: &mut wgpu::CommandEncoder) -> wgpu::Buffer {
+    let (across, down) = frame_groups(sky);
+    let light = crate::compute::buffer(
+        &gpu.device,
+        "vidcut sky light",
+        4 * (1 + across as usize * down as usize),
+        wgpu::BufferUsages::STORAGE,
+    );
+    let pipes = gpu.blur();
+    let each = frame_bind(gpu, &pipes.sky_light, (Some(sky), &light));
+    let all = frame_bind(gpu, &pipes.sky_light_sum, (None, &light));
+    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+        label: Some("vidcut sky light"),
+        timestamp_writes: None,
+    });
+    pass.set_pipeline(&pipes.sky_light);
+    pass.set_bind_group(0, &each, &[]);
+    pass.dispatch_workgroups(across, down, 1);
+    pass.set_pipeline(&pipes.sky_light_sum);
+    pass.set_bind_group(0, &all, &[]);
+    pass.dispatch_workgroups(1, 1, 1);
+    light
+}
+
 fn stops_buffer(gpu: &Gpu, stops: &[GradientStop]) -> wgpu::Buffer {
     let floats: Vec<f64> = (stops.iter())
         .flat_map(|s| std::iter::once(s.position).chain(s.color))
@@ -609,6 +757,53 @@ fn made_into(
                 gpu,
                 (&gpu.blur().background, &bytes),
                 views,
+                &to.view,
+                encoder,
+            );
+        }
+        Making::DaySky(s) => {
+            let bytes = sky_bytes(s, (size.width, size.height));
+            let sky = (&gpu.blur().day_sky, &bytes[..]);
+            if s.exposure.is_none() {
+                draw_step(gpu, sky, Views::same(&spare.view), &to.view, encoder);
+            } else {
+                draw_step(gpu, sky, Views::same(&to.view), &spare.view, encoder);
+                let light = sky_light(gpu, spare, encoder);
+                let views = Views {
+                    cells: Some(&light),
+                    ..Views::same(&spare.view)
+                };
+                draw_step(
+                    gpu,
+                    (&gpu.blur().sky_tone, &bytes),
+                    views,
+                    &to.view,
+                    encoder,
+                );
+            }
+        }
+        Making::Mandelbrot(e) => {
+            let bytes = escape_bytes(e);
+            let level = (&gpu.blur().mandelbrot_level, &bytes[..]);
+            draw_step(gpu, level, Views::same(&to.view), &spare.view, encoder);
+            let span = escape_span(gpu, spare, encoder);
+            let views = Views {
+                cells: Some(&span),
+                ..Views::same(&spare.view)
+            };
+            draw_step(
+                gpu,
+                (&gpu.blur().mandelbrot, &bytes),
+                views,
+                &to.view,
+                encoder,
+            );
+        }
+        Making::Plasma(r) => {
+            draw_step(
+                gpu,
+                (&gpu.blur().plasma, &ripple_bytes(r)),
+                Views::same(&spare.view),
                 &to.view,
                 encoder,
             );

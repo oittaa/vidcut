@@ -6631,6 +6631,14 @@ pub enum Tool {
     /// crops it. Masks on its `detail_map` and `brightness_map` set its
     /// detail and its level at each pixel.
     FastNoise(FastNoise),
+    /// Bands of color in rings about up to four circles. Its `effect_mask`
+    /// crops it.
+    Plasma(Plasma),
+    /// The Mandelbrot set. Its `effect_mask` crops it.
+    Mandelbrot(Mandelbrot),
+    /// The light of a clear sky by day, at a place, a date and an hour. Its
+    /// `effect_mask` crops it.
+    DaySky(DaySky),
 }
 
 /// The patterns of a tracker and what it does with its pictures. A field
@@ -7209,6 +7217,235 @@ pub enum InterpolationSpace {
     /// CIE L*a*b* with the D65 white blends in straight lines. The colors
     /// go to XYZ as linear values with the Rec. 709 primaries.
     Lab,
+}
+
+/// The picture of a `plasma` node. Each circle gives a value v at each
+/// pixel, and `circle_operation` joins the values of the circles into one
+/// value. Each channel is then `(1 + cos(2π × (v + phase + its own
+/// phase))) / 2`.
+/// A field left out is at its usual value. Its numbers can have keyframes,
+/// in the `keys` of its node.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Plasma {
+    /// The size of all rings: 2 makes them twice as wide. From 0 to
+    /// 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+    /// How the values of the circles join. Usual: `add`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circle_operation: Option<PlasmaOperation>,
+    /// The four circles, from circle 1 to circle 4.
+    #[serde(default, skip_serializing_if = "Plasma::circles_usual")]
+    pub circles: [PlasmaCircle; 4],
+    /// Added to the phase of each channel, from -1000000 to 1000000.
+    /// Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<f64>,
+    /// The phase of red, from -1000000 to 1000000. Usual: 0.0625.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub red_phase: Option<f64>,
+    /// The phase of green, from -1000000 to 1000000. Usual: 0.1875.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub green_phase: Option<f64>,
+    /// The phase of blue, from -1000000 to 1000000. Usual: 0.3125.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blue_phase: Option<f64>,
+    /// The phase of the alpha, from -1000000 to 1000000. Usual: 0.4375.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha_phase: Option<f64>,
+    /// The size of the picture.
+    #[serde(default, skip_serializing_if = "ImageFormat::is_usual")]
+    pub image: ImageFormat,
+}
+
+/// The picture of a `mandelbrot` node: the points of the plane that stay
+/// near 0 when z × z + the point is taken again and again from z = 0. A
+/// point that leaves gets a level from its steps, and each channel gets a
+/// color from the level. A field left out is at its usual value. Its
+/// numbers can have keyframes, in the `keys` of its node.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Mandelbrot {
+    /// The point of the plane at the middle of the picture across, from -3
+    /// to 2. Usual: -0.5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_position: Option<f64>,
+    /// The point of the plane at the middle of the picture up, from -2.1 to
+    /// 2.1. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_position: Option<f64>,
+    /// How large the set shows, from 1 to 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f64>,
+    /// A point leaves the set when its distance from 0 is this or more, from
+    /// 2 to 1000000. Usual: 16.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escape_limit: Option<f64>,
+    /// The most steps of a point, from 1 to 1000000. Usual: 256.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iterations: Option<f64>,
+    /// Turns the set counterclockwise about the middle of the picture, in
+    /// degrees, from -1000000 to 1000000. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<f64>,
+    /// How the steps of a point become its level. Usual:
+    /// `continuous_potential`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient_method: Option<MandelbrotGradient>,
+    /// How wide the blend from the set to the outside is, from 0 to 1. Usual:
+    /// 0.125.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient_curve: Option<f64>,
+    /// How many times red repeats over the levels, from -1000000 to
+    /// 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub red_repetitions: Option<f64>,
+    /// How many times green repeats over the levels, as `red_repetitions`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub green_repetitions: Option<f64>,
+    /// How many times blue repeats over the levels, as `red_repetitions`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blue_repetitions: Option<f64>,
+    /// How many times the alpha repeats over the levels, as
+    /// `red_repetitions`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha_repetitions: Option<f64>,
+    /// Moves red along the levels, from -1000000 to 1000000. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub red_phase: Option<f64>,
+    /// Moves green along the levels, as `red_phase`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub green_phase: Option<f64>,
+    /// Moves blue along the levels, as `red_phase`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blue_phase: Option<f64>,
+    /// Moves the alpha along the levels, as `red_phase`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha_phase: Option<f64>,
+    /// The size of the picture.
+    #[serde(default, skip_serializing_if = "ImageFormat::is_usual")]
+    pub image: ImageFormat,
+}
+
+/// The picture of a `day_sky` node: the whole sky. The left edge looks south
+/// and a quarter of the width looks east. The top looks up and the bottom
+/// looks at the horizon. The light is not clamped without `tone_mapping`. A field left out is at its usual
+/// value. Its numbers can have keyframes, in the `keys` of its node.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DaySky {
+    /// The latitude of the place, in degrees north, from 0 to 1000000.
+    /// Usual: 41.38.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latitude: Option<f64>,
+    /// The longitude of the place, in degrees, from 0 to 1000000. Usual:
+    /// 2.15.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub longitude: Option<f64>,
+    /// The day of the month, from 1 to 31. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day: Option<u8>,
+    /// The month, from 1 (January) to 12. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub month: Option<u8>,
+    /// The hour of the day, from 0 to 1000000. Usual: 12.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<f64>,
+    /// How hazy the air is: 0 is clear and 1 is hazy. From 0 to 1000000.
+    /// Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turbidity: Option<f64>,
+    /// On, a tone map brings the light into 0 to 1. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub tone_mapping: bool,
+    /// With `tone_mapping`, the mean light of the picture before the tone
+    /// map, from 0 to 1000000. Usual: 0.72.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exposure: Option<f64>,
+    /// Multiplies the light near the horizon, from 0 to 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizon_brightness: Option<f64>,
+    /// Multiplies how fast the light changes toward the horizon, from 0 to
+    /// 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizon_luminance: Option<f64>,
+    /// Multiplies the light near the sun, from 0 to 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circumsolar_intensity: Option<f64>,
+    /// Multiplies the width of the light near the sun, from 0 to 1000000.
+    /// Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circumsolar_width: Option<f64>,
+    /// Multiplies the backscattered light, from 0 to 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backscattered_light: Option<f64>,
+    /// The size of the picture.
+    #[serde(default, skip_serializing_if = "ImageFormat::is_usual")]
+    pub image: ImageFormat,
+}
+
+/// How the steps of a point of a `mandelbrot` become its level.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MandelbrotGradient {
+    /// A smooth level from the steps and from the distance at the last step.
+    /// The outside blends into the set.
+    #[default]
+    ContinuousPotential,
+    /// A level from the steps alone. Each step gives a band of one level.
+    Iterations,
+}
+
+/// A circle of a `plasma`. A field left out is at its usual value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PlasmaCircle {
+    /// The form of its rings. Usual: `type1` on circle 1 and `type2` on
+    /// the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<CircleShape>,
+    /// Its middle, `[x, y]` as fractions of the picture from its bottom
+    /// left, each from -10 to 10. Usual: `[0.33, 0.67]`, `[0.67, 0.67]`,
+    /// `[0.67, 0.33]` and `[0.33, 0.33]` on circles 1 to 4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub center: Option<[f64; 2]>,
+    /// The size of its rings: 2 makes them twice as wide. From 0 to
+    /// 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+}
+
+/// The form of the rings of a circle of a `plasma`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CircleShape {
+    /// The circle gives no value. It is not in `circle_operation`.
+    None,
+    /// Rings of the same width all the way out.
+    Type1,
+    /// Rings that get wider and narrower again, with dark blue at the middle
+    /// with the usual phases.
+    Type2,
+}
+
+/// How a `plasma` joins the values of its circles. The circles join in
+/// turn, from circle 1 to circle 4. A circle
+/// with the shape `none` is not in it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlasmaOperation {
+    /// The value plus the value of the circle.
+    #[default]
+    Add,
+    /// The value less the value of the circle.
+    Subtract,
+    /// The value times the value of the circle.
+    Multiply,
+    /// The value divided by the value of the circle.
+    Divide,
+    /// The larger of the two values.
+    Maximum,
+    /// The smaller of the two values.
+    Minimum,
+    /// The size of the difference between the two values.
+    Difference,
 }
 
 /// What a gradient shows when its `offset` moves it past its start and its
@@ -7813,6 +8050,9 @@ pub enum ToolType {
     TextPlus,
     Background,
     FastNoise,
+    Plasma,
+    Mandelbrot,
+    DaySky,
     MediaIn,
     MediaOut,
 }
@@ -8074,11 +8314,17 @@ pub struct EffectKeys {
 /// colors, from `top_left_red` to `bottom_right_alpha`, and `start`, `end`
 /// and `offset` of its gradient. A `fast_noise` has `center`, `detail`,
 /// `brightness`, `contrast`, `scale`, `y_scale`, `angle`, `seethe`,
-/// `seethe_rate` and the four channels of `color1` and `color2`. A title has
-/// the values of its shadow and its background, from `shadow_offset` to
-/// `background_opacity`. `shadow_offset` and `background_center` are points.
-/// A pattern of a `tracker` has `x_offset` and `y_offset`, and a `point`
-/// pattern also `search_width` and `search_height`.
+/// `seethe_rate` and the four channels of `color1` and `color2`. A `plasma`
+/// has `scale`, `phase`, `red_phase`, `green_phase`, `blue_phase`,
+/// `alpha_phase`, and `circle1_center` to `circle4_scale`. A `mandelbrot`
+/// has `x_position`, `y_position`, `zoom`, `escape_limit`, `iterations`,
+/// `rotation`, `gradient_curve`, and the four phases and repetitions. A
+/// `day_sky` has `latitude`, `longitude`, `time`, `turbidity`, `exposure`
+/// and the five values of its Advanced rows. A title has the values of its
+/// shadow and its background, from `shadow_offset` to `background_opacity`.
+/// `shadow_offset` and `background_center` are points. A pattern of a
+/// `tracker` has `x_offset` and `y_offset`, and a `point` pattern also
+/// `search_width` and `search_height`.
 /// `freeze` of a Film Grain is a curve from 0 to 1. Freeze is on where the
 /// curve is 0.5 or more.
 #[derive(
@@ -8225,6 +8471,39 @@ pub enum EffectValue {
     Color2Green,
     Color2Blue,
     Color2Alpha,
+    Phase,
+    RedPhase,
+    GreenPhase,
+    BluePhase,
+    AlphaPhase,
+    Circle1Center,
+    Circle1Scale,
+    Circle2Center,
+    Circle2Scale,
+    Circle3Center,
+    Circle3Scale,
+    Circle4Center,
+    Circle4Scale,
+    XPosition,
+    YPosition,
+    Zoom,
+    EscapeLimit,
+    Iterations,
+    GradientCurve,
+    RedRepetitions,
+    GreenRepetitions,
+    BlueRepetitions,
+    AlphaRepetitions,
+    Latitude,
+    Longitude,
+    Time,
+    Turbidity,
+    Exposure,
+    HorizonBrightness,
+    HorizonLuminance,
+    CircumsolarIntensity,
+    CircumsolarWidth,
+    BackscatteredLight,
     ShadowOffset,
     ShadowBlur,
     ShadowOpacity,
