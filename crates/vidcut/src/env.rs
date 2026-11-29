@@ -144,6 +144,8 @@ fn loud_key(plan: &RenderPlan) -> String {
         "audio": plan.audio,
         "ducking": plan.ducking,
         "strips": plan.strips,
+        "buses": plan.buses,
+        "bus": plan.bus,
         "frames": plan.frames,
         "fps": plan.fps,
         "sample_rate": plan.sample_rate,

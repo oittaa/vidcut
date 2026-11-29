@@ -8988,10 +8988,14 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
         let buses = p.buses().len();
         for s in &t.tracks {
             if let Some(track) = p.track_mut(&s.id) {
-                track.outputs = (s.outputs.iter())
-                    .filter(|o| crate::model::Bus::index(o).is_some_and(|i| i < buses))
-                    .cloned()
-                    .collect();
+                let mut outputs: Vec<String> = Vec::new();
+                for o in &s.outputs {
+                    let known = crate::model::Bus::index(o).is_some_and(|i| i < buses);
+                    if known && !outputs.contains(o) && outputs.len() < crate::model::OUTPUTS_MOST {
+                        outputs.push(o.clone());
+                    }
+                }
+                track.outputs = outputs;
             }
         }
         crate::duck::tidy(p);

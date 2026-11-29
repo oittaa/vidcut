@@ -164,7 +164,7 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
         let t = p
             .track(id)
             .ok_or_else(|| Error::not_found(format!("no track {id}")))?;
-        crate::leveler::on_track(p.mix_format(t), props.format.unwrap_or(t.format))?;
+        crate::leveler::on_track(props.format.unwrap_or(t.format))?;
     }
     let t = p
         .track_mut(id)

@@ -183,23 +183,128 @@ fn bits(mask: u64) -> Vec<u64> {
         .collect()
 }
 
+fn downmix_to(from: &[u64], to: u64) -> Option<Vec<Vec<f64>>> {
+    // SAFETY: the layout is a plain struct that `av_channel_layout_from_mask` fills.
+    unsafe {
+        let mut out: ffi::AVChannelLayout = std::mem::zeroed();
+        ffi::av_channel_layout_from_mask(&mut out, to);
+        let columns = downmix(from, &out);
+        ffi::av_channel_layout_uninit(&mut out);
+        columns
+    }
+}
+
+const HALF: f64 = std::f64::consts::FRAC_1_SQRT_2;
+const PAN_STEP: usize = 64;
+const FRONT: u64 = ffi::AV_CH_FRONT_LEFT | ffi::AV_CH_FRONT_RIGHT;
+const SIDES: u64 = ffi::AV_CH_SIDE_LEFT | ffi::AV_CH_SIDE_RIGHT;
+const BACKS: u64 = ffi::AV_CH_BACK_LEFT | ffi::AV_CH_BACK_RIGHT;
+const LEFTS: u64 = ffi::AV_CH_FRONT_LEFT | ffi::AV_CH_SIDE_LEFT | ffi::AV_CH_BACK_LEFT;
+
+fn surround(mask: u64) -> u64 {
+    if mask & BACKS == BACKS {
+        BACKS
+    } else if mask & SIDES == SIDES {
+        SIDES
+    } else {
+        0
+    }
+}
+
+fn sides(mask: u64) -> u64 {
+    if mask & BACKS == BACKS && mask & SIDES == SIDES {
+        SIDES
+    } else {
+        0
+    }
+}
+
+fn half_of(pair: u64, speaker: u64) -> u64 {
+    let low = pair.isolate_lowest_one();
+    if speaker & LEFTS != 0 {
+        low
+    } else {
+        pair & !low
+    }
+}
+
+fn placed(from: u64, to: u64, fold: f64) -> Option<Vec<f32>> {
+    if from == to {
+        return None;
+    }
+    let (c, lfe, bc) = (
+        ffi::AV_CH_FRONT_CENTER,
+        ffi::AV_CH_LOW_FREQUENCY,
+        ffi::AV_CH_BACK_CENTER,
+    );
+    let (ins, outs) = (bits(from), bits(to));
+    let mut m = vec![0.0f32; ins.len() * outs.len()];
+    let mut other = Vec::new();
+    {
+        let mut put = |i: usize, speakers: u64, w: f64| {
+            for (o, _) in outs.iter().enumerate().filter(|(_, s)| **s & speakers != 0) {
+                m[o * ins.len() + i] += w as f32;
+            }
+        };
+        for (i, &s) in ins.iter().enumerate() {
+            let pair = |p: u64| half_of(p, s);
+            if to == c {
+                if s != lfe {
+                    put(i, c, 1.0);
+                }
+            } else if s == lfe || s & FRONT != 0 || (s == c && to & c != 0) {
+                put(i, s, 1.0);
+            } else if s == c {
+                put(i, FRONT, HALF);
+            } else if s & surround(from) != 0 {
+                match surround(to) {
+                    0 => put(i, pair(FRONT), fold),
+                    t => put(i, pair(t), 1.0),
+                }
+            } else if s & sides(from) != 0 {
+                match (sides(to), surround(to)) {
+                    (0, 0) => put(i, pair(FRONT), fold),
+                    (0, t) => {
+                        put(i, pair(FRONT), HALF);
+                        put(i, pair(t), HALF);
+                    }
+                    (t, _) => put(i, pair(t), 1.0),
+                }
+            } else if s == bc && to & bc == 0 {
+                match surround(to) {
+                    0 => put(i, FRONT, HALF),
+                    t => put(i, t, HALF),
+                }
+            } else if to & s != 0 {
+                put(i, s, 1.0);
+            } else {
+                other.push(i);
+            }
+        }
+    }
+    if !other.is_empty()
+        && let Some(columns) = downmix_to(&ins, to)
+    {
+        for i in other {
+            for (o, w) in columns[i].iter().enumerate() {
+                m[o * ins.len() + i] += *w as f32;
+            }
+        }
+    }
+    Some(m)
+}
+
 fn conversion(from: u64, to: u64) -> Option<Vec<f32>> {
     if from == to {
         return None;
     }
     let (ins, outs) = (from.count_ones() as usize, to.count_ones() as usize);
-    if from == ffi::AV_CH_FRONT_CENTER && to == ffi::AV_CH_FRONT_LEFT | ffi::AV_CH_FRONT_RIGHT {
+    if from == ffi::AV_CH_FRONT_CENTER && to == FRONT {
         return Some(MONO_TO_STEREO.iter().map(|&w| w as f32).collect());
     }
-    let (from, to) = (bits(from), bits(to));
-    // SAFETY: the layout is a plain struct that `av_channel_layout_from_mask` fills.
-    let columns = unsafe {
-        let mut out: ffi::AVChannelLayout = std::mem::zeroed();
-        ffi::av_channel_layout_from_mask(&mut out, to.iter().fold(0, |m, s| m | s));
-        let columns = downmix(&from, &out);
-        ffi::av_channel_layout_uninit(&mut out);
-        columns
-    };
+    let from = bits(from);
+    let columns = downmix_to(&from, to);
+    let to = bits(to);
     let mut m = vec![0.0f32; outs * ins];
     match columns {
         Some(columns) => {
@@ -1144,7 +1249,6 @@ impl Lane {
                 } else {
                     10f32.powf(*gain_db as f32 / 20.0) * trim
                 };
-                const PAN_STEP: usize = 64;
                 let (track_pan, law) = (self.track_pan, self.track_law);
                 let flat_sides =
                     (ch >= 2 && pan_keyed.is_none()).then(|| law.clip_gains(*pan, track_pan));
@@ -1203,6 +1307,27 @@ impl Lane {
             }
         }
         Ok(())
+    }
+
+    fn pan_at(&self, sample: i64) -> Option<f64> {
+        let mut left = sample;
+        if left < 0 {
+            return None;
+        }
+        for piece in &self.pieces {
+            let n = piece.samples();
+            if left < n {
+                return match piece {
+                    AudioPiece::Source { pan, pan_keyed, .. } => Some(match pan_keyed {
+                        Some(k) => k.pan_at(k.at + left as f64),
+                        None => *pan,
+                    }),
+                    _ => None,
+                };
+            }
+            left -= n;
+        }
+        None
     }
 }
 
@@ -1303,10 +1428,41 @@ fn plays_on(piece: &AudioPiece, next: &AudioPiece) -> bool {
     }
 }
 
+enum Placing {
+    Matrix(Option<Vec<f32>>),
+    Panned,
+}
+
+struct Fed {
+    to: usize,
+    placing: Placing,
+    sides: bool,
+    channels: usize,
+}
+
+impl Fed {
+    fn new(to: usize, from: u64, into: u64) -> Self {
+        let c = ffi::AV_CH_FRONT_CENTER;
+        let placing = match from == c && into & FRONT == FRONT && into & c == 0 {
+            true => Placing::Panned,
+            false => Placing::Matrix(placed(from, into, 1.0)),
+        };
+        Self {
+            to,
+            placing,
+            sides: from.count_ones() >= 2 && into.count_ones() >= 2,
+            channels: into.count_ones() as usize,
+        }
+    }
+}
+
 struct Mixed {
     lanes: Vec<usize>,
     into: Option<usize>,
-    outputs: Vec<(usize, Option<Vec<f32>>)>,
+    outputs: Vec<Fed>,
+    up: Option<Fed>,
+    routed: bool,
+    at: i64,
     top: usize,
     leveler: Option<Leveler>,
     dynamics: Option<(TrackDynamics, Dynamics)>,
@@ -1326,6 +1482,9 @@ impl Mixed {
             lanes: bus.lanes.clone(),
             into: bus.into,
             outputs: Vec::new(),
+            up: None,
+            routed: false,
+            at: 0,
             top: 0,
             leveler: bus.leveler.map(|l| Leveler::track(l, rate, channels)),
             dynamics: bus.dynamics.clone().map(|d| {
@@ -1392,7 +1551,7 @@ impl Mixed {
             filter.run(sum);
         }
         let (left, right) = self.law.track_gains(self.pan);
-        if self.channels >= 2 && (left, right) != (1.0, 1.0) {
+        if !self.routed && self.channels >= 2 && (left, right) != (1.0, 1.0) {
             for frame in sum.chunks_exact_mut(self.channels) {
                 frame[0] *= left;
                 frame[1] *= right;
@@ -1405,6 +1564,39 @@ impl Mixed {
             }
         }
         Ok(())
+    }
+}
+
+fn feed_into(sum: &[f32], strip: &Mixed, fed: &Fed, pans: &[f64], into: &mut [f32]) {
+    let ch = strip.channels;
+    match &fed.placing {
+        Placing::Panned => {
+            let blocks = sum
+                .chunks(PAN_STEP)
+                .zip(into.chunks_mut(PAN_STEP * fed.channels));
+            for (k, (block, out)) in blocks.enumerate() {
+                let at = strip.pan + pans.get(k).copied().unwrap_or(0.0);
+                let (left, right) = strip.law.db(at);
+                let (left, right) = (decibels(left), decibels(right));
+                for (s, frame) in block.iter().zip(out.chunks_exact_mut(fed.channels)) {
+                    frame[0] += s * left;
+                    frame[1] += s * right;
+                }
+            }
+        }
+        Placing::Matrix(m) => {
+            let (left, right) = strip.law.track_gains(strip.pan);
+            if fed.sides && (left, right) != (1.0, 1.0) {
+                let mut panned = sum.to_vec();
+                for frame in panned.chunks_exact_mut(ch) {
+                    frame[0] *= left;
+                    frame[1] *= right;
+                }
+                add_converted(&panned, ch, into, fed.channels, m.as_deref());
+            } else {
+                add_converted(sum, ch, into, fed.channels, m.as_deref());
+            }
+        }
     }
 }
 
@@ -1428,16 +1620,39 @@ impl Feed<'_> {
         }
         for c in b + 1..self.strips.len() {
             if self.strips[c].into == Some(b) {
-                let inner = self.pull(c, n)?;
-                for (o, s) in sum.iter_mut().zip(&inner) {
-                    *o += *s;
+                let (inner, pans) = self.pull(c, n)?;
+                let strip = &self.strips[c];
+                match &strip.up {
+                    Some(fed) => feed_into(&inner, strip, fed, &pans, sum),
+                    None => {
+                        for (o, s) in sum.iter_mut().zip(&inner) {
+                            *o += *s;
+                        }
+                    }
                 }
             }
         }
         Ok(())
     }
 
-    fn pull(&mut self, b: usize, n: usize) -> Result<Vec<f32>> {
+    fn pans(&self, b: usize, n: usize) -> Vec<f64> {
+        let strip = &self.strips[b];
+        if !strip.routed || strip.channels != 1 {
+            return Vec::new();
+        }
+        (0..n.div_ceil(PAN_STEP))
+            .map(|k| {
+                let at = strip.at + (k * PAN_STEP) as i64;
+                (strip.lanes.iter())
+                    .find_map(|&l| self.lanes.get(l)?.pan_at(at))
+                    .unwrap_or(0.0)
+            })
+            .collect()
+    }
+
+    fn pull(&mut self, b: usize, n: usize) -> Result<(Vec<f32>, Vec<f64>)> {
+        let pans = self.pans(b, n);
+        self.strips[b].at += n as i64;
         let mut sum = Vec::new();
         match self.strips[b].leveler.take() {
             Some(mut leveler) => {
@@ -1453,7 +1668,7 @@ impl Feed<'_> {
             1.0
         };
         self.strips[b].process(&mut sum, trim)?;
-        Ok(sum)
+        Ok((sum, pans))
     }
 }
 
@@ -1545,7 +1760,7 @@ impl AudioMix {
         for (k, b) in buses.iter().enumerate() {
             self.buses[k].outputs = (b.outputs.iter())
                 .filter(|&&t| t < buses.len() && t != k)
-                .map(|&t| (t, conversion(self.buses[k].mask, self.buses[t].mask)))
+                .map(|&t| (t, placed(self.buses[k].mask, self.buses[t].mask, HALF)))
                 .collect();
         }
         let targets: Vec<Vec<usize>> = (self.buses.iter())
@@ -1612,16 +1827,23 @@ impl AudioMix {
                 },
             )
             .collect();
+        let routed = !self.buses.is_empty();
         for (m, b) in self.strips.iter_mut().zip(strips) {
+            m.routed = routed;
             m.outputs = (b.outputs.iter())
-                .filter_map(|&k| Some((k, conversion(m.mask, self.buses.get(k)?.mask))))
+                .filter_map(|&k| Some(Fed::new(k, m.mask, self.buses.get(k)?.mask)))
                 .collect();
         }
         for i in 0..self.strips.len() {
-            self.strips[i].top = match self.strips[i].into {
-                Some(up) if up < i => self.strips[up].top,
-                _ => i,
+            let (top, up) = match self.strips[i].into {
+                Some(h) if h < i => {
+                    let fed = Fed::new(h, self.strips[i].mask, self.strips[h].mask);
+                    (self.strips[h].top, routed.then_some(fed))
+                }
+                _ => (i, None),
             };
+            self.strips[i].top = top;
+            self.strips[i].up = up;
         }
         self.strip_of = vec![None; self.lanes.len()];
         for (i, bus) in self.strips.iter().enumerate() {
@@ -1684,6 +1906,7 @@ impl AudioMix {
         }
         for bus in &mut self.strips {
             bus.seek_key(sample);
+            bus.at = sample;
         }
         self.clear_strips();
     }
@@ -1714,6 +1937,7 @@ impl AudioMix {
         }
         for bus in &mut self.strips {
             bus.seek_key(sample);
+            bus.at = sample;
         }
         if at != Some(sample) {
             self.clear_strips();
@@ -1762,17 +1986,16 @@ impl AudioMix {
             if feed.strips[b].into.is_some_and(|up| up < b) {
                 continue;
             }
-            let sum = feed.pull(b, n)?;
+            let (sum, pans) = feed.pull(b, n)?;
             let peaks = &mut tops[b * ch..(b + 1) * ch];
             if sums.is_empty() {
                 add_peaked(&sum, &mut out, peaks);
                 continue;
             }
-            let width = feed.strips[b].channels;
-            peaked(&sum, width, peaks);
-            for (k, m) in &feed.strips[b].outputs {
-                let into = self.buses[*k].channels;
-                add_converted(&sum, width, &mut sums[*k], into, m.as_deref());
+            let strip = &feed.strips[b];
+            peaked(&sum, strip.channels, peaks);
+            for fed in &strip.outputs {
+                feed_into(&sum, strip, fed, &pans, &mut sums[fed.to]);
             }
         }
         if !sums.is_empty() {
@@ -1830,7 +2053,7 @@ mod tests {
     use vidcut_core::model::{Compressor, TrackDynamics, TrackFormat};
     use vidcut_core::render::{AudioPiece, BusMix, PanLaw, SidechainMix, Strip};
 
-    use super::{AudioMix, conversion, mask_of, sample_format};
+    use super::{AudioMix, HALF, mask_of, placed, sample_format};
     use crate::ffmpeg::ffi;
 
     const RATE: u32 = 48_000;
@@ -1915,7 +2138,7 @@ mod tests {
             key: None,
             equalizer: None,
             pan: 0.0,
-            law: PanLaw::Stereo,
+            law: PanLaw::of(format),
             gain_db: 0.0,
             format: Some(format),
             outputs,
@@ -1973,7 +2196,46 @@ mod tests {
             bus(TrackFormat::Mono, 0.0, false, vec![0]),
         ];
         let heard = last_frame(&source, routed(TrackFormat::Mono, vec![1]), &buses, 0);
-        assert_eq!(heard, [0.5, 0.5]);
+        assert_eq!(heard, [0.3536, 0.3536]);
+    }
+
+    #[test]
+    fn a_mono_track_pans_into_a_stereo_bus_with_the_mono_law() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("s.wav");
+        wav(&source, 1, 0.5);
+        let buses = [bus(TrackFormat::Stereo, 0.0, false, vec![])];
+        let strip = Strip {
+            pan: -50.0,
+            ..routed(TrackFormat::Mono, vec![0])
+        };
+        assert_eq!(last_frame(&source, strip, &buses, 0), [0.4775, 0.1285]);
+    }
+
+    #[test]
+    fn the_pan_of_a_mono_track_does_not_act_on_a_mono_bus() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("s.wav");
+        wav(&source, 1, 0.5);
+        let buses = [bus(TrackFormat::Mono, 0.0, false, vec![])];
+        let strip = Strip {
+            pan: -50.0,
+            ..routed(TrackFormat::Mono, vec![0])
+        };
+        assert_eq!(last_frame(&source, strip, &buses, 0), [0.5, 0.5]);
+    }
+
+    #[test]
+    fn the_pan_of_a_stereo_track_acts_on_a_five_one_bus() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("s.wav");
+        wav(&source, 2, 0.25);
+        let buses = [bus(TrackFormat::FiveOne, 0.0, false, vec![])];
+        let strip = Strip {
+            pan: -50.0,
+            ..routed(TrackFormat::Stereo, vec![0])
+        };
+        assert_eq!(last_frame(&source, strip, &buses, 0), [0.3741, 0.1253]);
     }
 
     #[test]
@@ -1989,13 +2251,67 @@ mod tests {
         assert_eq!(heard, [0.25, 0.25]);
     }
 
+    fn thousandths(from: TrackFormat, to: TrackFormat, fold: f64) -> Vec<Vec<i32>> {
+        let m = placed(mask_of(from), mask_of(to), fold).unwrap();
+        let ins = mask_of(from).count_ones() as usize;
+        (m.chunks(ins))
+            .map(|row| row.iter().map(|w| (w * 1000.0).round() as i32).collect())
+            .collect()
+    }
+
     #[test]
     fn a_five_one_bus_folds_down_into_a_stereo_bus() {
-        let m = conversion(mask_of(TrackFormat::FiveOne), mask_of(TrackFormat::Stereo)).unwrap();
-        let thousandths: Vec<i32> = m.iter().map(|w| (w * 1000.0).round() as i32).collect();
         assert_eq!(
-            thousandths,
-            [1000, 0, 707, 0, 707, 0, 0, 1000, 707, 0, 0, 707]
+            thousandths(TrackFormat::FiveOne, TrackFormat::Stereo, HALF),
+            [[1000, 0, 707, 0, 707, 0], [0, 1000, 707, 0, 0, 707]]
+        );
+    }
+
+    #[test]
+    fn a_five_one_track_keeps_its_surrounds_whole_in_a_stereo_bus() {
+        assert_eq!(
+            thousandths(TrackFormat::FiveOne, TrackFormat::Stereo, 1.0),
+            [[1000, 0, 707, 0, 1000, 0], [0, 1000, 707, 0, 0, 1000]]
+        );
+    }
+
+    #[test]
+    fn a_stereo_track_adds_both_sides_into_a_mono_bus() {
+        assert_eq!(
+            thousandths(TrackFormat::Stereo, TrackFormat::Mono, 1.0),
+            [[1000, 1000]]
+        );
+    }
+
+    #[test]
+    fn a_five_one_track_goes_to_the_backs_of_a_seven_one_bus() {
+        assert_eq!(
+            thousandths(TrackFormat::FiveOne, TrackFormat::SevenOne, 1.0),
+            [
+                [1000, 0, 0, 0, 0, 0],
+                [0, 1000, 0, 0, 0, 0],
+                [0, 0, 1000, 0, 0, 0],
+                [0, 0, 0, 1000, 0, 0],
+                [0, 0, 0, 0, 1000, 0],
+                [0, 0, 0, 0, 0, 1000],
+                [0, 0, 0, 0, 0, 0],
+                [0, 0, 0, 0, 0, 0],
+            ]
+        );
+    }
+
+    #[test]
+    fn the_sides_of_a_seven_one_track_split_into_a_five_one_bus() {
+        assert_eq!(
+            thousandths(TrackFormat::SevenOne, TrackFormat::FiveOne, 1.0),
+            [
+                [1000, 0, 0, 0, 0, 0, 707, 0],
+                [0, 1000, 0, 0, 0, 0, 0, 707],
+                [0, 0, 1000, 0, 0, 0, 0, 0],
+                [0, 0, 0, 1000, 0, 0, 0, 0],
+                [0, 0, 0, 0, 1000, 0, 707, 0],
+                [0, 0, 0, 0, 0, 1000, 0, 707],
+            ]
         );
     }
 

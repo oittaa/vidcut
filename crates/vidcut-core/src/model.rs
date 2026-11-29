@@ -2258,8 +2258,14 @@ pub struct Bus {
 }
 
 pub const OUTPUTS_MOST: usize = 10;
+pub const BUSES_MOST: usize = 256;
+pub const BUS_CHANNELS_MOST: usize = 512;
 
 impl Bus {
+    pub fn first() -> Self {
+        Self::new(1, TrackFormat::Stereo)
+    }
+
     pub fn new(number: usize, format: TrackFormat) -> Self {
         Self {
             name: format!("Bus {number}"),
@@ -11704,10 +11710,6 @@ impl Project {
             .map_or_else(|| self.settings.first_hour(), |t| t.start_tc)
     }
 
-    pub fn first_bus(&self) -> Bus {
-        Bus::new(1, TrackFormat::of_mix(self.settings.channels))
-    }
-
     pub fn buses(&self) -> Cow<'_, [Bus]> {
         let own = match self.compound_path.is_empty() {
             true => self.timeline().and_then(|t| t.buses.as_deref()),
@@ -11715,24 +11717,8 @@ impl Project {
         };
         match own {
             Some(b) => Cow::Borrowed(b),
-            None => Cow::Owned(vec![self.first_bus()]),
+            None => Cow::Owned(vec![Bus::first()]),
         }
-    }
-
-    pub fn mix_format(&self, t: &Track) -> TrackFormat {
-        let buses = self.buses();
-        let first = [Bus::id(0)];
-        let outputs = match self.compound_path.is_empty() {
-            true => t.outputs.as_slice(),
-            false => &first,
-        };
-        let mut widest: Option<TrackFormat> = None;
-        for b in (outputs.iter()).filter_map(|o| buses.get(Bus::index(o)?)) {
-            if widest.is_none_or(|w| b.format.channels() > w.channels()) {
-                widest = Some(b.format);
-            }
-        }
-        widest.unwrap_or(buses[0].format)
     }
 
     pub fn buses_mut(&mut self) -> crate::error::Result<&mut Vec<Bus>> {
@@ -11741,11 +11727,10 @@ impl Project {
                 "close the open compound clip first: the buses are the timeline's",
             ));
         }
-        let first = self.first_bus();
         let t = self.timeline_mut().ok_or_else(|| {
             crate::error::Error::invalid("the project has no timeline: make one with timeline.new")
         })?;
-        Ok(t.buses.get_or_insert_with(|| vec![first]))
+        Ok(t.buses.get_or_insert_with(|| vec![Bus::first()]))
     }
 
     pub fn timeline_grade(&self) -> Option<&Grade> {

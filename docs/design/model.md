@@ -186,11 +186,11 @@ Timelines (spec §3):
   - The file and the history hold each timeline and compound with its contents (`Project::whole_timeline`, `Project::sheets`, `Project::take_sheets`). Thus a diff names the sheet that changed.
 - `TimelineSettings` (`own`) gives a timeline its own frame rate, size, drop-frame, color space and `Scaling`. Without it, the timeline uses the project's.
 - `Timeline::buses` holds the buses of a timeline (`Bus`): a name, a `TrackFormat`, a fader, a mute and the buses that it outputs to.
-  - Without them, the timeline has one bus: `Project::first_bus`, with the channels of the project. `Project::buses_mut` writes that bus into the timeline before the first change.
-  - Why: the default follows `project.set` with `channels` until the user changes a bus.
+  - Without them, the timeline has one bus: `Bus::first`, a stereo Bus 1. `Project::buses_mut` writes that bus into the timeline before the first change.
   - A bus has no id of its own. Its id is its place (`Bus::id`, `B1` first). `ops::buses::remove` renumbers the outputs that come after it.
   - `Track::outputs` names the buses of an audio track. A video track keeps `B1`.
   - `ops::buses::problem` refuses an output to a missing bus, a repeated output, more than `OUTPUTS_MOST` outputs and a loop (`ops::buses::order`).
+  - It also refuses an adaptive bus, more than `BUSES_MOST` buses and more than `BUS_CHANNELS_MOST` channels.
   - While a compound clip is open, `Project::buses` gives the default bus, and `Project::buses_mut` refuses.
   - `Project::fps`, `width`, `height`, `start_tc` and `counts_drop_frame` give the values of the open timeline. `Settings` holds the project's own values.
   - `Project::flat_settings` gives `Settings` with the format of the open timeline. The export, the render cache and ducking use it.

@@ -1,7 +1,9 @@
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
-use crate::model::{Bus, OUTPUTS_MOST, Project, TrackFormat, TrackKind};
+use crate::model::{
+    BUS_CHANNELS_MOST, BUSES_MOST, Bus, OUTPUTS_MOST, Project, TrackFormat, TrackKind,
+};
 
 pub fn list(p: &Project) -> Value {
     let buses = p.buses();
@@ -25,15 +27,24 @@ pub fn list(p: &Project) -> Value {
     json!(rows)
 }
 
-pub fn add(p: &mut Project, format: TrackFormat, name: Option<&str>) -> Result<String> {
+pub fn add(p: &mut Project, format: Option<TrackFormat>, name: Option<&str>) -> Result<String> {
     let name = name.map(checked_name).transpose()?;
-    let buses = p.buses_mut()?;
-    let mut bus = Bus::new(buses.len() + 1, format);
+    let mut buses = p.buses().into_owned();
+    let mut number = buses.len() + 1;
+    while buses.iter().any(|b| b.name == format!("Bus {number}")) {
+        number += 1;
+    }
+    let mut bus = Bus::new(number, format.unwrap_or(TrackFormat::Stereo));
     if let Some(name) = name {
         bus.name = name;
     }
     buses.push(bus);
-    Ok(Bus::id(buses.len() - 1))
+    if let Some(why) = problem(&buses) {
+        return Err(Error::invalid(why));
+    }
+    let id = Bus::id(buses.len() - 1);
+    *p.buses_mut()? = buses;
+    Ok(id)
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -80,10 +91,8 @@ pub fn set(p: &mut Project, id: &str, props: &BusProps) -> Result<()> {
 pub fn remove(p: &mut Project, id: &str) -> Result<()> {
     let buses = p.buses_mut()?;
     let gone = index_in(buses, id)?;
-    if buses.len() == 1 {
-        return Err(Error::invalid(format!(
-            "{id} is the last bus of the timeline"
-        )));
+    if gone == 0 {
+        return Err(Error::invalid(format!("{id} cannot be removed")));
     }
     buses.remove(gone);
     for b in buses.iter_mut() {
@@ -165,10 +174,22 @@ pub fn problem(buses: &[Bus]) -> Option<String> {
     if buses.is_empty() {
         return Some("a timeline has one bus at least".into());
     }
+    if buses.len() > BUSES_MOST {
+        return Some(format!("{} buses, more than {BUSES_MOST}", buses.len()));
+    }
+    let channels: usize = buses.iter().map(|b| b.format.channels()).sum();
+    if channels > BUS_CHANNELS_MOST {
+        return Some(format!(
+            "the buses have {channels} channels, more than {BUS_CHANNELS_MOST}"
+        ));
+    }
     for (i, b) in buses.iter().enumerate() {
         let id = Bus::id(i);
         if b.name.trim().is_empty() {
             return Some(format!("bus {id} has no name"));
+        }
+        if matches!(b.format, TrackFormat::Adaptive(_)) {
+            return Some(format!("bus {id} cannot be {}", b.format));
         }
         if !crate::validate::FADER.contains(&b.volume_db) {
             return Some(format!(

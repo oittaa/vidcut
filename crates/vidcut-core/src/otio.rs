@@ -2867,8 +2867,7 @@ pub fn unheard_track_equalizer(p: &Project, span: Option<(i64, i64)>) -> Option<
 
 pub fn unheard_track_leveler(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
     track_kept(p, span, "The Dialogue Leveler of a track", |t| {
-        t.dialogue_leveler.is_some_and(|l| l.heard())
-            && crate::leveler::fits(p.mix_format(t), t.format)
+        t.dialogue_leveler.is_some_and(|l| l.heard()) && crate::leveler::fits(t.format)
     })
 }
 

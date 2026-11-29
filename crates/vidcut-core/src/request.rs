@@ -1812,7 +1812,7 @@ pub enum Request {
         /// Dynamics: each field given replaces its own, and null takes it
         /// off with its settings. `{"on": true}` turns it on, and
         /// `{"on": false}` turns it off and keeps its settings. It needs a
-        /// track and a project of one or two channels.
+        /// track of one or two channels.
         #[serde(
             default,
             deserialize_with = "given",
@@ -1928,13 +1928,16 @@ pub enum Request {
     /// tracks that output to it.
     #[serde(rename = "bus.list")]
     BusList {},
-    /// Add Bus: add a bus after the others. Left out, the name is Bus and
-    /// the number of the bus. Returns the id of the bus as `bus`. No track
-    /// outputs to it yet.
+    /// Add Bus: add a bus after the others, at most 256 buses with 512
+    /// channels in all. Left out, the name is Bus and the next number that
+    /// no bus has. Returns the id of the bus as `bus`. No track outputs to
+    /// it yet.
     #[serde(rename = "bus.add")]
     BusAdd {
-        /// Its channels, as the type of an audio track.
-        format: crate::model::TrackFormat,
+        /// Its channels, as the type of an audio track, not adaptive. Left
+        /// out, stereo.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<crate::model::TrackFormat>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
@@ -1964,7 +1967,7 @@ pub enum Request {
     },
     /// Delete Bus: remove a bus of the open timeline. The tracks and buses
     /// that output to it lose that output. The buses after it are
-    /// renumbered. The last bus stays.
+    /// renumbered. `B1` cannot be removed.
     #[serde(rename = "bus.remove")]
     BusRemove {
         /// The id of the bus (`B1`).

@@ -548,21 +548,25 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - A strip with no host goes to the buses of its track. In a mix with no buses, such as a `SidechainMix`, it goes into the mix of the plan.
   - Why: the Dynamics are not linear. They must hear the mix of the track, after the faders of its inner tracks.
 - The plan holds the buses of the timeline (`BusMix`), `B1` first, and the index of the bus that is its sound (`RenderPlan::bus`).
-  - `Project::buses` gives the buses of the open timeline. A timeline with none of its own has one: `Project::first_bus`, with the channels of the project.
+  - `Project::buses` gives the buses of the open timeline. A timeline with none of its own has one: `Bus::first`, a stereo Bus 1.
   - `render::planned_buses` gives each bus its format, its fader, `silent` for a mute, and its outputs.
   - Each strip of a timeline track gets the `outputs` of its track. A track with no outputs gets no strip and no lanes.
-  - The `format` of a strip is the widest bus of its track (`Project::mix_format`). Its lanes convert each source to that layout (`Resampler::heard_in`), and the strip runs in it.
-  - `AudioMix::arrange` gives each strip a matrix to each of its buses (`conversion`). The matrix comes from `swr_build_matrix2`. A mono mix goes to the two sides of a stereo bus at its full level.
-  - `AudioMix::through_buses` adds the buses in the order of their outputs (`render::bus_order`). Each bus applies its fader and then adds its sound to its outputs.
-  - The sound of the plan is its bus, converted to the channels of the mix.
-  - Why: a track mixes in the format of its bus. Thus the channels of an export do not change how the tracks sound in the bus.
+  - The `format` of a strip is the format of its track. Its lanes convert each source to that layout (`Resampler::heard_in`), and the strip runs in it.
+  - `AudioMix::arrange` gives each strip a `Fed` for each of its buses, and for the strip that it goes `into`.
+  - A `Fed` holds a matrix from `placed`. `placed` puts each speaker of the strip on the speakers of the bus, by the rules of the spec.
+  - The pan of a strip acts in `feed_into`, on each `Fed`. Thus the pan does not act on a mono bus.
+  - A mono strip into a bus with L and R but no C is `Placing::Panned`. Its gains come from the mono law at the pan of the track plus the pan of the clip.
+  - `Feed::pans` gives that clip pan from the lanes (`Lane::pan_at`), at the output sample of the strip (`Mixed::at`). Thus the look ahead of the leveler does not move the pan.
+  - `AudioMix::through_buses` adds the buses in the order of their outputs (`render::bus_order`). Each bus applies its fader and then adds its sound to its outputs, with `placed` at the fold of a bus.
+  - The sound of the plan is its bus, converted to the channels of the mix (`conversion`). That matrix comes from `swr_build_matrix2`.
+  - Why: a track mixes in its own format. Thus the channels of a bus or an export do not change the Dynamics, the equalizer and the leveler of a track.
   - The export takes `audio.bus` as the bus of its plans. Left out, `audio.channels` is the channels of that bus.
-  - `sound_plan` sends each track to one bus of the project's channels. Thus the buses do not change what a transcription hears.
+  - `sound_plan` sends each track to Bus 1. `AudioMix::bused` mixes its strips with no buses, in the channels of the plan. Thus the buses do not change what a transcription hears.
   - `Dynamics::track` runs the Expander or Gate, the Compressor and the Limiter in this order, then Make Up. Each module has its own detector.
   - The lanes of a strip get the peaks of its top strip, after its fader, for the meters.
   - A seek clears the Dynamics and the filters. A new plan at the same sample keeps the state of a strip that did not change.
 - A strip has the `leveler` of its track when the switch and a process are on.
-  - `leveler::fits` keeps it only where the track and its widest bus have one or two channels.
+  - `leveler::fits` keeps it only where the track has one or two channels.
   - `Leveler::track` makes it with the rule of a track (`leveler::track`).
   - That rule cuts and lifts by fixed levels in dBFS. Its lift waits for a time of speech, and its Reduce Background for a quiet time.
   - Two `Detector` values find the speech, one for the lift and one for Reduce Background.

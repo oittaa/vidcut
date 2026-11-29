@@ -10,11 +10,12 @@
 - Several Output Tracks in one export.
 - Bus Sends: ten more outputs of a track, each with a level and a pan.
 - VCAs.
-- The solo and the color of a bus.
+- The color of a bus, and Duplicate of the Bus Format window.
+- The pan of a bus that outputs to another bus.
+- The pan of a Mono track into a bus with a C: left, right, front and back.
+- Timeline Track and All Timeline Tracks as an Output Track.
 - Count the layers of buses that output to buses: six at most.
-- Measure the buses of a new timeline, Add Bus and Delete Bus, also of the last bus.
-- Measure a track with no Bus Outputs, and the bus that playback plays.
-- Measure the mix of a track that outputs to buses of other formats, and the conversions between buses.
+- Measure Add Bus after a Delete Bus, and the formats of three and four channels in a bus.
 - Measure a bus as the Source of the Sidechain. vidcut lists only audio tracks.
 - Measure the Sidechain with Dynamics, an equalizer or ducking on the Source track. vidcut takes the Source before them.
 - Listen of the Sidechain: the bus Listen, the Bus Send of the track and the monitor source Sidechain. The render does not change.

@@ -25,7 +25,7 @@ fn outputs(f: &Fixture, track: &str) -> Vec<String> {
 }
 
 #[test]
-fn a_new_timeline_has_one_bus_with_the_channels_of_the_project() {
+fn a_new_timeline_has_one_stereo_bus() {
     let mut f = with_sound();
     let list = f.ok(req("bus.list", json!({}))).result;
     assert_eq!(
@@ -35,6 +35,46 @@ fn a_new_timeline_has_one_bus_with_the_channels_of_the_project() {
             "volume_db": 0.0, "muted": false, "outputs": [], "tracks": ["A1"],
         }])
     );
+}
+
+#[test]
+fn bus_1_is_stereo_also_in_a_project_of_six_channels() {
+    let f = with_sound();
+    let mut p = f.editor.project().clone();
+    p.settings.channels = 6;
+    assert_eq!(p.buses()[0].format, TrackFormat::Stereo);
+}
+
+#[test]
+fn an_added_bus_is_stereo() {
+    let mut f = with_sound();
+    f.ok(req("bus.add", json!({})));
+    assert_eq!(names(&mut f)[1], "\"B2\" \"Bus 2\" \"stereo\"");
+}
+
+#[test]
+fn an_added_bus_skips_a_name_that_a_bus_has() {
+    let mut f = with_sound();
+    f.ok(req("bus.add", json!({"name": "Bus 3"})));
+    f.ok(req("bus.add", json!({})));
+    assert_eq!(names(&mut f)[2], "\"B3\" \"Bus 4\" \"stereo\"");
+}
+
+#[test]
+fn a_bus_has_no_adaptive_format() {
+    let mut f = with_sound();
+    let e = f.err(req("bus.add", json!({"format": "adaptive_4"})));
+    assert_eq!(e.message, "bus B2 cannot be adaptive_4");
+}
+
+#[test]
+fn the_buses_have_512_channels_at_most() {
+    let mut f = with_sound();
+    for _ in 0..63 {
+        f.ok(req("bus.add", json!({"format": "7.1"})));
+    }
+    let e = f.err(req("bus.add", json!({"format": "7.1"})));
+    assert_eq!(e.message, "the buses have 514 channels, more than 512");
 }
 
 #[test]
@@ -75,10 +115,11 @@ fn removing_a_bus_takes_it_out_of_the_outputs() {
 }
 
 #[test]
-fn the_last_bus_stays() {
+fn bus_1_cannot_be_removed() {
     let mut f = with_sound();
+    f.ok(req("bus.add", json!({})));
     let e = f.err(req("bus.remove", json!({"bus": "B1"})));
-    assert_eq!(e.message, "B1 is the last bus of the timeline");
+    assert_eq!(e.message, "B1 cannot be removed");
 }
 
 #[test]
@@ -115,7 +156,7 @@ fn a_track_with_no_outputs_is_not_in_the_plan() {
 }
 
 #[test]
-fn a_track_mixes_in_its_widest_bus() {
+fn a_track_mixes_in_its_own_format() {
     let mut f = with_sound();
     f.ok(req("bus.add", json!({"format": "5.1"})));
     f.ok(req(
@@ -126,7 +167,7 @@ fn a_track_mixes_in_its_widest_bus() {
     let s = &plan.strips[0];
     assert_eq!(
         (s.format, s.outputs.clone()),
-        (Some(TrackFormat::FiveOne), vec![0, 1])
+        (Some(TrackFormat::Stereo), vec![0, 1])
     );
 }
 
@@ -147,18 +188,16 @@ fn the_plan_holds_the_fader_and_mute_of_each_bus() {
 }
 
 #[test]
-fn the_dialogue_leveler_needs_buses_of_two_channels_at_most() {
+fn a_stereo_track_keeps_its_dialogue_leveler_in_a_five_one_bus() {
     let mut f = with_sound();
     f.ok(req("bus.add", json!({"format": "5.1"})));
     f.ok(req("track.set", json!({"track": "A1", "outputs": ["B2"]})));
-    let e = f.err(req(
+    f.ok(req(
         "track.set",
         json!({"track": "A1", "dialogue_leveler": {"on": true}}),
     ));
-    assert_eq!(
-        e.message,
-        "the Dialogue Leveler of a track needs buses of 1 or 2 channels, not 6"
-    );
+    let plan = crate::render::flatten(f.editor.project(), 0, 50).unwrap();
+    assert!(plan.strips[0].leveler.is_some());
 }
 
 #[test]

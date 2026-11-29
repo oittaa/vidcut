@@ -4462,8 +4462,7 @@ fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Resu
             });
         }
         if audio.len() > first_lane {
-            let mix = Some(p.mix_format(root));
-            let b = strip_for(p, within, (ti, mix), &mut strips, &mut strip_of);
+            let b = strip_for(p, within, (ti, true), &mut strips, &mut strip_of);
             strips[b].lanes.extend(first_lane..audio.len());
         }
     }
@@ -4533,7 +4532,7 @@ fn sidechain_of(
         let first = key.audio.len();
         key.audio.extend(track_lanes(p, within, ti, below, span)?);
         if key.audio.len() > first {
-            let b = strip_for(p, within, (ti, None), &mut key.strips, &mut strip_of);
+            let b = strip_for(p, within, (ti, false), &mut key.strips, &mut strip_of);
             key.strips[b].lanes.extend(first..key.audio.len());
         }
     }
@@ -4554,7 +4553,7 @@ fn hosts(within: Option<&Within>, ti: usize) -> Vec<usize> {
 fn strip_for(
     p: &Project,
     within: Option<&Within>,
-    (ti, mix): (usize, Option<TrackFormat>),
+    (ti, own): (usize, bool),
     strips: &mut Vec<Strip>,
     strip_of: &mut [Option<usize>],
 ) -> usize {
@@ -4564,16 +4563,15 @@ fn strip_for(
     let into = within
         .and_then(|w| w.get(ti))
         .and_then(|i| i.host)
-        .map(|h| strip_for(p, within, (h, mix), strips, strip_of));
+        .map(|h| strip_for(p, within, (h, own), strips, strip_of));
     let t = &p.tracks[ti];
-    let channels = mix.unwrap_or_else(|| TrackFormat::of_mix(p.settings.channels));
     strips.push(Strip {
         lanes: Vec::new(),
         into,
         leveler: t
             .dialogue_leveler
             .filter(crate::model::DialogueLeveler::heard)
-            .filter(|_| crate::leveler::fits(channels, t.format)),
+            .filter(|_| crate::leveler::fits(t.format)),
         dynamics: t
             .dynamics
             .clone()
@@ -4583,7 +4581,7 @@ fn strip_for(
         pan: t.heard_pan(),
         law: PanLaw::of(t.format),
         gain_db: t.volume_db,
-        format: mix,
+        format: own.then_some(t.format),
         outputs: Vec::new(),
     });
     strip_of[ti] = Some(strips.len() - 1);
