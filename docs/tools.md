@@ -243,7 +243,8 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
   - It makes frames of a real clip, hdr10plus-croatia-av1, with its code values times 2.0. Thus its highlights are above 1.0.
     - It makes every other frame from the two frames next to it, and compares it with the real frame.
     - It gives the error of the samples outside 0..1, and the share of the pixels with such samples.
-    - It does this with the optical flow, and with the plain mix of the two frames.
+    - It compares the frame rate conversion with the plain mix of the parts outside 0..1.
+    - The plain mix adds the parts outside 0..1 of the two frames at the same pixel, by their distance in time. It adds them to the made frame of the frames clamped to 0..1.
     - With the optical flow, the error outside 0..1 must not be more than with the plain mix.
   - A diagnostic line gives the optical flow over two bars that move 120 pixels, and the made frame there. It does not fail.
     - The red of each bar is above 1.0. Green and blue have a texture of blocks in 0..1, on the bars and on the background.

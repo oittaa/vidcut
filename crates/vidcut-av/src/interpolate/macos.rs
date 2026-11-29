@@ -19,14 +19,8 @@ pub(super) fn formats() -> Result<Vec<String>> {
     imp::formats()
 }
 
-pub(super) fn between(
-    key: &Key,
-    (a, b): (&Held, &Held),
-    size: (u32, u32),
-    t: f64,
-    flow: bool,
-) -> Result<Held> {
-    imp::between(key, (a, b), size, t, flow)
+pub(super) fn between(key: &Key, (a, b): (&Held, &Held), size: (u32, u32), t: f64) -> Result<Held> {
+    imp::between(key, (a, b), size, t)
 }
 
 pub(super) fn flow(region: Region) -> Result<(String, [[f32; 2]; 2])> {
@@ -62,7 +56,6 @@ mod imp {
         _pair: (&Held, &Held),
         _size: (u32, u32),
         _t: f64,
-        _flow: bool,
     ) -> Result<Held> {
         Err(Error::Invalid(NEEDS.into()))
     }
@@ -149,17 +142,14 @@ mod imp {
             }
     }
 
-    fn configuration(
-        size: (u32, u32),
-        flow: bool,
-    ) -> Result<Retained<VTFrameRateConversionConfiguration>> {
+    fn configuration(size: (u32, u32)) -> Result<Retained<VTFrameRateConversionConfiguration>> {
         // SAFETY: an initializer of plain values; it gives nil for what it can't take.
         unsafe {
             VTFrameRateConversionConfiguration::initWithFrameWidth_frameHeight_usePrecomputedFlow_qualityPrioritization_revision(
                 VTFrameRateConversionConfiguration::alloc(),
                 size.0 as isize,
                 size.1 as isize,
-                flow,
+                true,
                 VTFrameRateConversionConfigurationQualityPrioritization::Quality,
                 VTFrameRateConversionConfiguration::defaultRevision(),
             )
@@ -185,7 +175,7 @@ mod imp {
         if !available() {
             return Err(Error::Invalid(NEEDS.into()));
         }
-        let config = configuration((1920, 1080), true)?;
+        let config = configuration((1920, 1080))?;
         // SAFETY: a property of a live configuration.
         let list = unsafe { config.frameSupportedPixelFormats() };
         Ok(numbers(&list).into_iter().map(fourcc).collect())
@@ -279,13 +269,13 @@ mod imp {
         }
     }
 
-    struct Flowing {
+    struct Flow {
         processor: Started,
         pool: CFRetained<CVPixelBufferPool>,
         format: Format,
     }
 
-    impl Flowing {
+    impl Flow {
         fn run(
             &self,
             (source, next): (&VTFrameProcessorFrame, &VTFrameProcessorFrame),
@@ -332,7 +322,7 @@ mod imp {
         key: Key,
         source: Retained<VTFrameProcessorFrame>,
         next: Retained<VTFrameProcessorFrame>,
-        flow: Option<Retained<VTFrameProcessorOpticalFlow>>,
+        flow: Retained<VTFrameProcessorOpticalFlow>,
     }
 
     struct Halves {
@@ -342,8 +332,8 @@ mod imp {
 
     struct Session {
         pair: Option<Pair>,
-        processor: Started,
-        flowing: Option<Flowing>,
+        conversion: Started,
+        flow: Flow,
         sources: CFRetained<CVPixelBufferPool>,
         outputs: CFRetained<CVPixelBufferPool>,
         gpu: crate::compute::Gpu,
@@ -363,62 +353,36 @@ mod imp {
     }
 
     impl Session {
-        fn open(size: (u32, u32), flow: bool) -> Result<Self> {
+        fn open(size: (u32, u32)) -> Result<Self> {
             if !available() {
                 return Err(Error::Invalid(NEEDS.into()));
             }
-            let config = configuration(size, flow)?;
-            let flow_config = flow.then(|| flow_configuration(size)).transpose()?;
-            // SAFETY: properties of a live configuration.
-            let (formats, from, to) = unsafe {
+            let config = configuration(size)?;
+            let flow_config = flow_configuration(size)?;
+            // SAFETY: properties of live configurations.
+            let (formats, from, to, flow_formats, flow_from, flow_to) = unsafe {
                 (
                     config.frameSupportedPixelFormats(),
                     config.sourcePixelBufferAttributes(),
                     config.destinationPixelBufferAttributes(),
+                    flow_config.frameSupportedPixelFormats(),
+                    flow_config.sourcePixelBufferAttributes(),
+                    flow_config.destinationPixelBufferAttributes(),
                 )
             };
-            let (format, sources) = match &flow_config {
-                None => {
-                    let format = format_in(&formats, &HALF_FIRST, WHAT)?;
-                    (format, pool(size, format, &from, WHAT)?)
-                }
-                Some(f) => {
-                    // SAFETY: properties of a live configuration.
-                    let (takes, flow_from) = unsafe {
-                        (
-                            f.frameSupportedPixelFormats(),
-                            f.sourcePixelBufferAttributes(),
-                        )
-                    };
-                    let flow_takes = numbers(&takes);
-                    let both: Vec<u32> = HALF_FIRST
-                        .into_iter()
-                        .filter(|f| flow_takes.contains(f))
-                        .collect();
-                    let format = match both.is_empty() {
-                        true => format_in(&takes, &HALF_FIRST, FLOW)?,
-                        false => format_in(&formats, &both, WHAT)?,
-                    };
-                    (
-                        format,
-                        pool(size, format, &merged(&from, &flow_from), WHAT)?,
-                    )
-                }
+            let flow_takes = numbers(&flow_formats);
+            let both: Vec<u32> = HALF_FIRST
+                .into_iter()
+                .filter(|f| flow_takes.contains(f))
+                .collect();
+            let format = match both.is_empty() {
+                true => format_in(&flow_formats, &HALF_FIRST, FLOW)?,
+                false => format_in(&formats, &both, WHAT)?,
             };
+            let sources = pool(size, format, &merged(&from, &flow_from), WHAT)?;
             let outputs = pool(size, format, &to, WHAT)?;
-            let flows = flow_config
-                .map(|f| -> Result<_> {
-                    // SAFETY: a property of a live configuration.
-                    let flow_to = unsafe { f.destinationPixelBufferAttributes() };
-                    let (format, at) = flow_buffers(size, &flow_to)?;
-                    Ok((f, pool(at, format.0, &flow_to, FLOW)?, format, at))
-                })
-                .transpose()?;
-            let told = flows
-                .as_ref()
-                .map_or("no flow".into(), |(_, _, format, at)| {
-                    format!("flow {}x{} as {}", at.0, at.1, fourcc(format.0))
-                });
+            let (flow_format, flow_size) = flow_buffers(size, &flow_to)?;
+            let flows = pool(flow_size, flow_format.0, &flow_to, FLOW)?;
             let gpu = crate::compute::Gpu::start(WHAT, 0).map_err(Error::Invalid)?;
             let halves = match format == RGHA {
                 true => None,
@@ -427,28 +391,27 @@ mod imp {
                     pool: pool(size, RGHA, &NSDictionary::new(), WHAT)?,
                 }),
             };
-            let flowing = flows
-                .map(|(f, pool, format, _)| -> Result<_> {
-                    Ok(Flowing {
-                        processor: Started::new(ProtocolObject::from_ref(&*f), FLOW)?,
-                        pool,
-                        format,
-                    })
-                })
-                .transpose()?;
-            let processor = Started::new(ProtocolObject::from_ref(&*config), WHAT)?;
+            let flow = Flow {
+                processor: Started::new(ProtocolObject::from_ref(&*flow_config), FLOW)?,
+                pool: flows,
+                format: flow_format,
+            };
+            let conversion = Started::new(ProtocolObject::from_ref(&*config), WHAT)?;
             crate::interpolate::runs_on("macOS".into());
             crate::debug!(
                 "interpolate",
-                "macOS: {}x{}, pictures as {}, {told}",
+                "macOS: {}x{}, pictures as {}, flow {}x{} as {}",
                 size.0,
                 size.1,
-                fourcc(format)
+                fourcc(format),
+                flow_size.0,
+                flow_size.1,
+                fourcc(flow_format.0)
             );
             Ok(Self {
                 pair: None,
-                processor,
-                flowing,
+                conversion,
+                flow,
                 sources,
                 outputs,
                 gpu,
@@ -490,15 +453,9 @@ mod imp {
             if mode != Mode::SequentialReferencesUnchanged {
                 let source = self.frame(a, time(key.2, 1))?;
                 let next = self.frame(b, time(key.3, 1))?;
-                let flow = match &self.flowing {
-                    None => None,
-                    Some(f) => {
-                        let started = Instant::now();
-                        let flow = f.run((&source, &next), mode)?;
-                        flowed = started.elapsed();
-                        Some(flow)
-                    }
-                };
+                let started = Instant::now();
+                let flow = self.flow.run((&source, &next), mode)?;
+                flowed = started.elapsed();
                 self.flow_spent += flowed;
                 self.pair = Some(Pair {
                     key: key.clone(),
@@ -521,7 +478,7 @@ mod imp {
                     VTFrameRateConversionParameters::alloc(),
                     &pair.source,
                     &pair.next,
-                    pair.flow.as_deref(),
+                    Some(&pair.flow),
                     &phases,
                     mode,
                     &destinations,
@@ -531,7 +488,7 @@ mod imp {
             let wrote = clock.elapsed();
             // SAFETY: a started session and live parameters.
             unsafe {
-                self.processor
+                self.conversion
                     .0
                     .processWithParameters_error(ProtocolObject::from_ref(&*parameters))
             }
@@ -567,38 +524,27 @@ mod imp {
         ) -> Result<wgpu::Buffer> {
             let gpu = &self.gpu;
             let pair = self.pair.as_ref().expect("a pair");
-            let flows = match (&pair.flow, &self.flowing) {
-                (Some(flow), Some(f)) => {
-                    // SAFETY: the live flow of the pair.
-                    let both = unsafe { [flow.forwardFlow(), flow.backwardFlow()] };
-                    Some((both, (f.format.1, f.format.2)))
-                }
-                _ => None,
-            };
-            let (made, flows) = crate::compute::checked(&gpu.device, WHAT, || {
-                let made = imported(gpu, made, Use::Read, WHAT)?;
-                let flows = match &flows {
-                    None => None,
-                    Some(([forward, backward], format)) => Some([
-                        imported_as(gpu, forward, *format, Use::Read, FLOW)?,
-                        imported_as(gpu, backward, *format, Use::Read, FLOW)?,
-                    ]),
-                };
-                Ok((made, flows))
+            // SAFETY: the live flow of the pair.
+            let (forward, backward) =
+                unsafe { (pair.flow.forwardFlow(), pair.flow.backwardFlow()) };
+            let (_, mtl, format) = self.flow.format;
+            let [made, forward, backward] = crate::compute::checked(&gpu.device, WHAT, || {
+                Ok([
+                    imported(gpu, made, Use::Read, WHAT)?,
+                    imported_as(gpu, &forward, (mtl, format), Use::Read, FLOW)?,
+                    imported_as(gpu, &backward, (mtl, format), Use::Read, FLOW)?,
+                ])
             })?;
-            let view = |t: &wgpu::Texture| t.create_view(&Default::default());
+            let (fw, fh) = (forward.width(), forward.height());
+            let views = [&made, &forward, &backward].map(|t| t.create_view(&Default::default()));
             let (w, h) = self.size;
-            let (warp, (fw, fh), views) = match &flows {
-                None => (0, (w, h), [view(&made), view(&made), view(&made)]),
-                Some([f, b]) => (1, (f.width(), f.height()), [view(&made), view(f), view(b)]),
-            };
             let count = w * h;
             let out = gpu.buffer(count as usize * crate::screen::held::RGBAF32);
             let pipe = gpu.pipe("retime rest", || include_str!("rest.wgsl").into());
             let mut encoder = gpu.device.create_command_encoder(&Default::default());
             {
                 let mut pass = encoder.begin_compute_pass(&Default::default());
-                let p = gpu.uniform(&[w, h, count, (t as f32).to_bits(), fw, fh, warp]);
+                let p = gpu.uniform(&[w, h, count, (t as f32).to_bits(), fw, fh]);
                 let resources = vec![
                     wgpu::BindingResource::TextureView(&views[0]),
                     wgpu::BindingResource::TextureView(&views[1]),
@@ -690,34 +636,30 @@ mod imp {
         (a, b): (&Held, &Held),
         size: (u32, u32),
         t: f64,
-        flow: bool,
     ) -> Result<Held> {
         let mut slot = session();
-        if slot
-            .as_ref()
-            .is_none_or(|s| s.size != size || s.flowing.is_some() != flow)
-        {
+        if slot.as_ref().is_none_or(|s| s.size != size) {
             *slot = None;
-            *slot = Some(Session::open(size, flow)?);
+            *slot = Some(Session::open(size)?);
         }
         slot.as_mut().expect("a session").between(key, (a, b), t)
     }
 
     pub(super) fn flow(region: Region) -> Result<(String, [[f32; 2]; 2])> {
         let slot = session();
-        let (s, flow, flowing) = slot
+        let (s, pair) = slot
             .as_ref()
-            .and_then(|s| Some((s, s.pair.as_ref()?.flow.as_ref()?, s.flowing.as_ref()?)))
-            .ok_or_else(|| Error::Invalid(format!("{FLOW}: no flow of a pair of frames yet")))?;
+            .and_then(|s| Some((s, s.pair.as_ref()?)))
+            .ok_or_else(|| Error::Invalid(format!("{FLOW}: no pair of frames yet")))?;
         // SAFETY: the live flow of the pair.
-        let (forward, backward) = unsafe { (flow.forwardFlow(), flow.backwardFlow()) };
+        let (forward, backward) = unsafe { (pair.flow.forwardFlow(), pair.flow.backwardFlow()) };
         let told = format!(
             "{}x{} as {}",
             CVPixelBufferGetWidth(&forward),
             CVPixelBufferGetHeight(&forward),
-            fourcc(flowing.format.0)
+            fourcc(s.flow.format.0)
         );
-        let format = flowing.format.2;
+        let format = s.flow.format.2;
         Ok((
             told,
             [

@@ -299,6 +299,8 @@ On macOS (`interpolate::macos`):
 
 - The frame rate conversion of macOS makes the frame, in a `VTFrameProcessor` session.
 - A second session makes the optical flow of each pair (`VTOpticalFlowConfiguration`). The conversion and a shader use that flow.
+  - Every pair goes through both sessions, also a pair with no values outside 0..1. The conversion uses that flow and makes no flow of its own. Thus the flow session adds only a small part of the time.
+  - `Session` owns both sessions. `Flow` holds the flow session and its buffers.
 - It runs on the shared off-screen device (`compute::Gpu`). The GPU starts before the sessions.
   - A session ends when a later step fails (`Started`). Thus an error leaves no session open.
 - It takes the two 32-bit float RGB pictures on the GPU, as the other processes do. A shader writes each one into an RGhA buffer, clamped to 0..1 (`surface::fill`).
@@ -313,9 +315,6 @@ On macOS (`interpolate::macos`):
   - A part gets a lower weight where its picture, clamped to 0..1, differs from the made picture. Thus where one picture hides a place, the other picture gives the value.
   - A value outside 0..1 that moves more than its own width can stay clamped to 0..1 in the made frame. Why: the flow at its new place does not point to it.
 - The next frame between the same pair uses the pair and the flow that the session has (`SequentialReferencesUnchanged`).
-- A session can also run without the flow session (`Flowing`). Only the check of a real clip uses it ([tools](../tools.md)).
-  - Then the conversion makes its own flow. The shader mixes the parts outside 0..1 at the same pixel, by their distance in time.
-  - Thus the check compares the moved parts with the plain mix.
 
 `interpolate::report` tells the last frame that a process made. The stats panel shows it (`RetimeStats`).
 

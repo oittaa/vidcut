@@ -1030,18 +1030,30 @@ fn check_macos_clip(clip: &Clip) -> Result<()> {
                 .collect::<Vec<_>>())
         })
         .collect::<Result<Vec<_>>>()?;
-    let (mut fed, path) = (None, PathBuf::from("gained-clip"));
-    let inputs = gained
+    let path = PathBuf::from("gained-clip");
+    let mut fed = None;
+    let mut held = |px: &[[f32; 3]], keep: fn(f32) -> f32| {
+        let f = rgb_float_frame_from(size, |x, y| px[(y * size.0 + x) as usize].map(keep));
+        rgb_picture(&mut fed, &f, &path, size, (0, (Depth::Float, None)))
+    };
+    let ends: Vec<&[[f32; 3]]> = gained.iter().step_by(2).map(Vec::as_slice).collect();
+    let inputs = ends
         .iter()
-        .step_by(2)
-        .map(|px| {
-            let f = rgb_float_frame_from(size, |x, y| px[(y * size.0 + x) as usize]);
-            rgb_picture(&mut fed, &f, &path, size, (0, (Depth::Float, None)))
-        })
+        .map(|px| held(px, |v| v))
+        .collect::<Result<Vec<_>>>()?;
+    let clamped = ends
+        .iter()
+        .map(|px| held(px, |v| v.clamp(0.0, 1.0)))
         .collect::<Result<Vec<_>>>()?;
     let outside = |v: f32| !(0.0..=1.0).contains(&v);
-    let truths: Vec<&Vec<[f32; 3]>> = gained.iter().skip(1).step_by(2).collect();
-    let over = truths
+    let over = |v: f32| v - v.clamp(0.0, 1.0);
+    let truths: Vec<&[[f32; 3]]> = gained
+        .iter()
+        .skip(1)
+        .step_by(2)
+        .map(Vec::as_slice)
+        .collect();
+    let pixels = truths
         .iter()
         .flat_map(|px| px.iter())
         .filter(|p| p.iter().any(|&v| outside(v)))
@@ -1049,12 +1061,11 @@ fn check_macos_clip(clip: &Clip) -> Result<()> {
     let (mut clipped, mut samples) = (0.0_f64, 0_u64);
     for &v in truths.iter().flat_map(|px| px.iter()).flatten() {
         if outside(v) {
-            clipped += f64::from((v - v.clamp(0.0, 1.0)).abs());
+            clipped += f64::from(over(v).abs());
             samples += 1;
         }
     }
-    let share = over as f64 / (truths.len() * size.0 as usize * size.1 as usize) as f64;
-    let clipped = clipped / samples.max(1) as f64;
+    let share = pixels as f64 / (truths.len() * size.0 as usize * size.1 as usize) as f64;
     println!(
         "{name}: {} at {} s, {} code values times {GAIN}, every other one of {FRAMES} frames made",
         clip.name,
@@ -1062,56 +1073,57 @@ fn check_macos_clip(clip: &Clip) -> Result<()> {
         coding_name(Some(coding))
     );
     println!(
-        "  {:.2}% of the pixels outside 0..1; clipped to 0..1, they are off by {clipped:.4}",
-        share * 100.0
+        "  {:.2}% of the pixels outside 0..1; clipped to 0..1, they are off by {:.4}",
+        share * 100.0,
+        clipped / samples.max(1) as f64
     );
-    let mut errors = [0.0_f64; 2];
-    for (k, flow) in [true, false].into_iter().enumerate() {
-        let mut out = (0.0_f64, 0_u64);
-        let mut inside = (0.0_f64, 0_u64);
-        let mut spent = Duration::ZERO;
-        for (j, truth) in truths.iter().enumerate() {
-            let key = (path.clone(), 500 + k as u64, 2 * j as i64, 2 * j as i64 + 2);
-            let clock = Instant::now();
-            let made = crate::interpolate::macos_between(
-                &key,
-                (&inputs[j], &inputs[j + 1]),
+    let mut sums = [[(0.0_f64, 0_u64); 2]; 2];
+    let mut spent = Duration::ZERO;
+    for (j, truth) in truths.iter().enumerate() {
+        let made = |pictures: &[frame::Video], id: u64| {
+            let key = (path.clone(), id, 2 * j as i64, 2 * j as i64 + 2);
+            let (a, b) = (&pictures[j], &pictures[j + 1]);
+            read_floats(
+                crate::interpolate::between(Retime::Macos, &key, a, b, size, 0.5)?,
                 size,
-                0.5,
-                flow,
-            )?;
-            if j > 0 {
-                spent += clock.elapsed();
-            }
-            let px = read_floats(made, size)?;
-            check_finite(&px, name)?;
-            for (m, t) in px.iter().zip(truth.iter()) {
-                for c in 0..3 {
-                    let at = match outside(t[c]) {
-                        true => &mut out,
-                        false => &mut inside,
-                    };
-                    at.0 += f64::from((m[c] - t[c]).abs());
-                    at.1 += 1;
+            )
+        };
+        let clock = Instant::now();
+        let moved = made(&inputs, 500)?;
+        if j > 0 {
+            spent += clock.elapsed();
+        }
+        let still = made(&clamped, 501)?;
+        check_finite(&moved, name)?;
+        let (a, b) = (ends[j], ends[j + 1]);
+        for (i, t) in truth.iter().enumerate() {
+            for c in 0..3 {
+                let plain = still[i][c] + 0.5 * (over(a[i][c]) + over(b[i][c]));
+                let at = usize::from(!outside(t[c]));
+                for (rule, v) in [moved[i][c], plain].into_iter().enumerate() {
+                    sums[rule][at].0 += f64::from((v - t[c]).abs());
+                    sums[rule][at].1 += 1;
                 }
             }
         }
-        errors[k] = out.0 / out.1.max(1) as f64;
-        println!(
-            "  {}: off by {:.4} outside 0..1 and {:.4} inside, {:.1} ms a frame",
-            match flow {
-                true => "with the optical flow",
-                false => "the plain mix",
-            },
-            errors[k],
-            inside.0 / inside.1.max(1) as f64,
-            ms(spent / (truths.len() - 1).max(1) as u32)
-        );
     }
-    if errors[0] > errors[1] {
+    let mean = |(sum, n): (f64, u64)| sum / n.max(1) as f64;
+    println!(
+        "  with the optical flow: off by {:.4} outside 0..1 and {:.4} inside, {:.1} ms a frame",
+        mean(sums[0][0]),
+        mean(sums[0][1]),
+        ms(spent / (truths.len() - 1).max(1) as u32)
+    );
+    println!(
+        "  the plain mix at the same pixel: off by {:.4} outside 0..1 and {:.4} inside",
+        mean(sums[1][0]),
+        mean(sums[1][1])
+    );
+    if mean(sums[0][0]) > mean(sums[1][0]) {
         return Err(failed(&format!(
             "{name}: with the optical flow, the values outside 0..1 are off by {:.4}, more than {:.4} with the plain mix",
-            errors[0], errors[1]
+            mean(sums[0][0]),
+            mean(sums[1][0])
         )));
     }
     Ok(())
