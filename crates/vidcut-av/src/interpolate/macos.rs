@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use crate::error::Result;
-use crate::ffmpeg::frame;
+use crate::screen::held::Held;
 
 type Key = (PathBuf, u64, i64, i64);
 
@@ -15,18 +15,8 @@ pub(super) fn formats() -> Result<Vec<String>> {
     imp::formats()
 }
 
-pub(super) fn between_frames(
-    key: &Key,
-    a: &frame::Video,
-    b: &frame::Video,
-    size: (u32, u32),
-    t: f64,
-) -> Result<frame::Video> {
-    imp::between_frames(key, a, b, size, t)
-}
-
-pub(super) fn blank(size: (u32, u32)) -> Result<frame::Video> {
-    imp::blank(size)
+pub(super) fn between(key: &Key, (a, b): (&Held, &Held), size: (u32, u32), t: f64) -> Result<Held> {
+    imp::between(key, (a, b), size, t)
 }
 
 pub(super) fn release() {
@@ -37,6 +27,7 @@ pub(super) fn release() {
 mod imp {
     use super::{Key, NEEDS};
     use crate::error::{Error, Result};
+    use crate::screen::held::Held;
 
     pub(super) fn ready() -> Result<()> {
         Err(Error::Invalid(NEEDS.into()))
@@ -46,17 +37,12 @@ mod imp {
         Err(Error::Invalid(NEEDS.into()))
     }
 
-    pub(super) fn between_frames(
+    pub(super) fn between(
         _key: &Key,
-        _a: &crate::ffmpeg::frame::Video,
-        _b: &crate::ffmpeg::frame::Video,
+        _pair: (&Held, &Held),
         _size: (u32, u32),
         _t: f64,
-    ) -> Result<crate::ffmpeg::frame::Video> {
-        Err(Error::Invalid(NEEDS.into()))
-    }
-
-    pub(super) fn blank(_size: (u32, u32)) -> Result<crate::ffmpeg::frame::Video> {
+    ) -> Result<Held> {
         Err(Error::Invalid(NEEDS.into()))
     }
 
@@ -73,7 +59,7 @@ mod imp {
     use objc2_core_foundation::CFRetained;
     use objc2_core_media::CMTime;
     use objc2_core_video::{CVPixelBuffer, CVPixelBufferPool};
-    use objc2_foundation::{NSArray, NSNumber};
+    use objc2_foundation::{NSArray, NSDictionary, NSNumber};
     use objc2_video_toolbox::{
         VTFrameProcessor, VTFrameProcessorFrame, VTFrameRateConversionConfiguration,
         VTFrameRateConversionConfigurationQualityPrioritization, VTFrameRateConversionParameters,
@@ -81,12 +67,13 @@ mod imp {
     };
 
     use super::{Key, NEEDS};
+    use crate::color::Matrix;
     use crate::error::{Error, Result};
-    use crate::ffmpeg::frame::Video;
     use crate::frame_processor::{
-        Frames, HALF_FIRST, Surfaces, Transfer, buffer, failed, format_in, fourcc, frame, numbers,
-        pixels, pool,
+        HALF_FIRST, RGHA, Transfer, buffer, failed, format_in, fourcc, frame, numbers, pool,
     };
+    use crate::screen::held::Held;
+    use crate::surface::{Use, fill, imported};
 
     const WHAT: &str = "the frame rate conversion of macOS";
 
@@ -131,22 +118,25 @@ mod imp {
         next: Retained<VTFrameProcessorFrame>,
     }
 
+    struct Halves {
+        transfer: Transfer,
+        pool: CFRetained<CVPixelBufferPool>,
+    }
+
     struct Session {
         processor: Retained<VTFrameProcessor>,
         sources: CFRetained<CVPixelBufferPool>,
         outputs: CFRetained<CVPixelBufferPool>,
-        transfer: Transfer,
+        gpu: crate::compute::Gpu,
+        halves: Option<Halves>,
         size: (u32, u32),
         pair: Option<Pair>,
-        frames: Frames,
     }
 
     // SAFETY: the session sits behind a mutex, so one thread at a time uses it.
     unsafe impl Send for Session {}
 
     static SESSION: Mutex<Option<Session>> = Mutex::new(None);
-
-    static SURFACES: Mutex<Option<Surfaces>> = Mutex::new(None);
 
     fn time(value: i64, scale: i32) -> CMTime {
         // SAFETY: a time of plain values.
@@ -183,6 +173,14 @@ mod imp {
             let format = format_in(&formats, &HALF_FIRST, WHAT)?;
             let sources = pool(size, format, &from, WHAT)?;
             let outputs = pool(size, format, &to, WHAT)?;
+            let gpu = crate::compute::Gpu::start(WHAT, 0).map_err(Error::Invalid)?;
+            let halves = match format == RGHA {
+                true => None,
+                false => Some(Halves {
+                    transfer: Transfer::new(WHAT)?,
+                    pool: pool(size, RGHA, &NSDictionary::new(), WHAT)?,
+                }),
+            };
             // SAFETY: a new processor of the frame processor class.
             let processor = unsafe { VTFrameProcessor::new() };
             // SAFETY: a new processor and a live configuration.
@@ -202,25 +200,31 @@ mod imp {
                 processor,
                 sources,
                 outputs,
-                transfer: Transfer::new(WHAT)?,
+                gpu,
+                halves,
                 size,
                 pair: None,
-                frames: Frames::default(),
             })
         }
 
-        fn frame(&mut self, f: &Video, at: CMTime) -> Result<Retained<VTFrameProcessorFrame>> {
+        fn frame(&self, from: &Held, at: CMTime) -> Result<Retained<VTFrameProcessorFrame>> {
             let picture = buffer(&self.sources, WHAT)?;
-            let matrix = crate::color::colors_of(f).matrix;
-            self.transfer
-                .run(pixels(f, WHAT)?, &picture, matrix, WHAT)?;
+            let source = (from.buffer(), self.size);
+            match &self.halves {
+                None => fill(&self.gpu, source, &picture, WHAT)?,
+                Some(h) => {
+                    let half = buffer(&h.pool, WHAT)?;
+                    fill(&self.gpu, source, &half, WHAT)?;
+                    h.transfer.run(&half, &picture, Matrix::Bt709, WHAT)?;
+                }
+            }
             frame(&picture, at, WHAT)
         }
 
         fn make(
             &mut self,
             key: &Key,
-            (a, b): (&Video, &Video),
+            (a, b): (&Held, &Held),
             t: f64,
         ) -> Result<(CFRetained<CVPixelBuffer>, [f64; 2])> {
             let mode = match &self.pair {
@@ -276,13 +280,56 @@ mod imp {
             ))
         }
 
-        fn between_frames(&mut self, key: &Key, a: &Video, b: &Video, t: f64) -> Result<Video> {
+        fn between(&mut self, key: &Key, (a, b): (&Held, &Held), t: f64) -> Result<Held> {
             let (made, [wrote, processed]) = self.make(key, (a, b), t)?;
             let clock = std::time::Instant::now();
-            let out = self
-                .frames
-                .made(&self.transfer, &made, b, self.size, WHAT)?;
+            let made = match &self.halves {
+                None => made,
+                Some(h) => {
+                    let half = buffer(&h.pool, WHAT)?;
+                    h.transfer.run(&made, &half, Matrix::Bt709, WHAT)?;
+                    half
+                }
+            };
+            let out = self.rest(&made, (a, b), t)?;
             told(wrote, processed, clock);
+            Ok(Held::new(
+                out,
+                (&self.gpu.device, &self.gpu.queue),
+                self.gpu.id,
+            ))
+        }
+
+        fn rest(
+            &self,
+            made: &CVPixelBuffer,
+            (a, b): (&Held, &Held),
+            t: f64,
+        ) -> Result<wgpu::Buffer> {
+            let gpu = &self.gpu;
+            let made = crate::compute::checked(&gpu.device, WHAT, || {
+                imported(gpu, made, Use::Read, WHAT)
+            })?;
+            let view = made.create_view(&Default::default());
+            let (w, h) = self.size;
+            let count = w * h;
+            let out = gpu.buffer(count as usize * crate::screen::held::RGBAF32);
+            let pipe = gpu.pipe("retime rest", || include_str!("rest.wgsl").into());
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_compute_pass(&Default::default());
+                let p = gpu.uniform(&[w, h, count, (t as f32).to_bits()]);
+                let resources = vec![
+                    wgpu::BindingResource::TextureView(&view),
+                    a.buffer().as_entire_binding(),
+                    b.buffer().as_entire_binding(),
+                    out.as_entire_binding(),
+                ];
+                gpu.dispatch_bound(&mut pass, &pipe, p, resources, count.div_ceil(256));
+            }
+            gpu.flush();
+            let done = gpu.queue.submit([encoder.finish()]);
+            gpu.wait_for(done)?;
             Ok(out)
         }
     }
@@ -306,33 +353,21 @@ mod imp {
         SESSION.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) fn between_frames(
+    pub(super) fn between(
         key: &Key,
-        a: &Video,
-        b: &Video,
+        (a, b): (&Held, &Held),
         size: (u32, u32),
         t: f64,
-    ) -> Result<Video> {
+    ) -> Result<Held> {
         let mut slot = session();
         if slot.as_ref().is_none_or(|s| s.size != size) {
             *slot = None;
             *slot = Some(Session::open(size)?);
         }
-        slot.as_mut()
-            .expect("a session")
-            .between_frames(key, a, b, t)
-    }
-
-    pub(super) fn blank(size: (u32, u32)) -> Result<Video> {
-        let mut slot = SURFACES.lock().unwrap_or_else(PoisonError::into_inner);
-        if slot.is_none() {
-            *slot = Some(Surfaces::new(WHAT)?);
-        }
-        slot.as_mut().expect("surfaces").fresh(size, WHAT)
+        slot.as_mut().expect("a session").between(key, (a, b), t)
     }
 
     pub(super) fn release() {
         *session() = None;
-        *SURFACES.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 }

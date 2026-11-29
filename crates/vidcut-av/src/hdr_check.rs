@@ -8,7 +8,7 @@ use vidcut_core::model::{Hdr, Retime, Sharpness, Upscaler};
 
 use crate::decode::{Input, Reading, VideoReader};
 use crate::error::{Error, Result};
-use crate::export::video::{rgb_picture, surface_picture};
+use crate::export::video::rgb_picture;
 use crate::ffmpeg::frame;
 use crate::upscale::{Out, Picture};
 
@@ -128,29 +128,10 @@ pub fn run(
             FULL,
             (0, (Depth::Float, coding)),
         )?;
-        let frames = match retimes.contains(&Retime::Macos) {
-            true => source
-                .iter()
-                .map(|f| surface_picture(&mut drawn, f, &clip.path, FULL, form))
-                .collect::<Result<Vec<_>>>()?,
-            false => Vec::new(),
-        };
-        let mut made_by = |r: Retime| {
+        let made_by = |r: Retime| {
             pairs
                 .iter()
-                .map(|&i| match r == Retime::Macos && !frames.is_empty() {
-                    true => {
-                        let made = between_frames(clip, &frames, i)?;
-                        bytes(&rgb_picture(
-                            &mut drawn,
-                            &made,
-                            &clip.path,
-                            FULL,
-                            (0, (Depth::Sixteen, coding)),
-                        )?)
-                    }
-                    false => read(between(r, clip, &retime_refs, i)?, Depth::Float),
-                })
+                .map(|&i| read(between(r, clip, &retime_refs, i)?, Depth::Float))
                 .collect::<Result<Vec<_>>>()
         };
         let blend = made_by(Retime::FrameBlend)?;
@@ -298,16 +279,12 @@ fn bytes(f: &frame::Video) -> Result<Vec<u8>> {
 
 fn read(picture: Picture, depth: crate::screen::held::Depth) -> Result<Vec<u8>> {
     use crate::screen::held::{Depth, RGB48, RGBAF32};
-    match picture {
-        Picture::Held(h) => match depth {
-            Depth::Eight => Err(Error::Invalid("an 8-bit picture in a 16-bit pipe".into())),
-            Depth::Sixteen => h.read(FULL.0 as usize * FULL.1 as usize * RGB48),
-            Depth::Float => Ok(rgb48_of_floats(
-                &h.read(FULL.0 as usize * FULL.1 as usize * RGBAF32)?,
-            )),
-        },
-        Picture::Frame(_) => Err(Error::Invalid(
-            "a model gave a VideoToolbox frame for RGB input".into(),
+    let Picture::Held(h) = picture;
+    match depth {
+        Depth::Eight => Err(Error::Invalid("an 8-bit picture in a 16-bit pipe".into())),
+        Depth::Sixteen => h.read(FULL.0 as usize * FULL.1 as usize * RGB48),
+        Depth::Float => Ok(rgb48_of_floats(
+            &h.read(FULL.0 as usize * FULL.1 as usize * RGBAF32)?,
         )),
     }
 }
@@ -385,11 +362,6 @@ fn between(r: Retime, clip: &Clip, refs: &[frame::Video], i: usize) -> Result<Pi
     crate::interpolate::between(r, &key, &refs[i], &refs[i + 2], FULL, 0.5)
 }
 
-fn between_frames(clip: &Clip, frames: &[frame::Video], i: usize) -> Result<frame::Video> {
-    let key = (clip.path.clone(), i as u64, i as i64, i as i64 + 2);
-    crate::interpolate::between_frames(&key, &frames[i], &frames[i + 2], FULL, 0.5)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Model {
     Upscaler(Upscaler),
@@ -442,13 +414,9 @@ pub fn speed(
         Model::Upscaler(_) => SMALL,
         Model::Retime(_) => FULL,
     };
-    let framed = model == Model::Retime(Retime::Macos);
     let inputs = source
         .iter()
-        .map(|f| match framed {
-            true => surface_picture(&mut drawn, f, &clip.path, size, form),
-            false => rgb_picture(&mut drawn, f, &clip.path, size, (0, form)),
-        })
+        .map(|f| rgb_picture(&mut drawn, f, &clip.path, size, (0, form)))
         .collect::<Result<Vec<_>>>()?;
     let pairs: Vec<usize> = (0..count.saturating_sub(2)).step_by(2).collect();
     let once = || -> Result<(Vec<Picture>, usize)> {
@@ -461,10 +429,7 @@ pub fn speed(
                 crate::interpolate::get_ready(dir, r, false)?;
                 let made = pairs
                     .iter()
-                    .map(|&i| match framed {
-                        true => between_frames(clip, &inputs, i).map(Picture::Frame),
-                        false => between(r, clip, &inputs, i),
-                    })
+                    .map(|&i| between(r, clip, &inputs, i))
                     .collect::<Result<Vec<_>>>()?;
                 Ok((made, pairs.len()))
             }
@@ -670,16 +635,8 @@ fn float_frame_from(size: (u32, u32), pixel_at: impl Fn(u32, u32) -> f32) -> fra
 }
 
 fn read_floats(picture: Picture, (w, h): (u32, u32)) -> Result<Vec<[f32; 4]>> {
-    let raw = match picture {
-        Picture::Held(h_buf) => {
-            h_buf.read(w as usize * h as usize * crate::screen::held::RGBAF32)?
-        }
-        Picture::Frame(_) => {
-            return Err(Error::Invalid(
-                "a model gave a VideoToolbox frame for float RGB input".into(),
-            ));
-        }
-    };
+    let Picture::Held(held) = picture;
+    let raw = held.read(w as usize * h as usize * crate::screen::held::RGBAF32)?;
     Ok(rgba_floats(&raw))
 }
 
@@ -1029,7 +986,80 @@ pub fn check_macos(dir: &Path) -> Result<()> {
             )));
         }
     }
-    println!("PASS: {name} keeps the values outside 0..1 and the place of an edge");
+    check_macos_retime(dir, &mut drawn, &path)?;
+    println!("PASS: the AI of macOS keeps the values outside 0..1 and the place of an edge");
+    Ok(())
+}
+
+fn check_macos_retime(
+    dir: &Path,
+    drawn: &mut Option<crate::export::video::Single>,
+    path: &Path,
+) -> Result<()> {
+    use crate::screen::held::Depth;
+    const LEVELS: [f32; 4] = [-0.25, 0.5, 4.0, 16.0];
+    const BARS: [(u32, f32); 2] = [(480, 4.0), (1200, -0.25)];
+    const WIDE: u32 = 240;
+    const MOVE: u32 = 120;
+    let r = Retime::Macos;
+    crate::interpolate::get_ready(dir, r, false)?;
+    let name = crate::interpolate::name(r);
+    let size = FULL;
+    let float = (0, (Depth::Float, None));
+    let rows = size.1 / LEVELS.len() as u32;
+    let bands = float_frame_from(size, |_, y| LEVELS[(y / rows).min(3) as usize]);
+    let bars = |shift: u32| {
+        float_frame_from(size, move |x, _| {
+            BARS.iter()
+                .find(|(at, _)| (at + shift..at + shift + WIDE).contains(&x))
+                .map_or(0.5, |&(_, v)| v)
+        })
+    };
+    let still = rgb_picture(drawn, &bands, path, size, float)?;
+    let (a, b) = (
+        rgb_picture(drawn, &bars(0), path, size, float)?,
+        rgb_picture(drawn, &bars(MOVE), path, size, float)?,
+    );
+    println!(
+        "{name}: {}x{} float pictures, still bands {LEVELS:?}, bars {BARS:?} that move {MOVE} px",
+        size.0, size.1
+    );
+    let clock = Instant::now();
+    let key = (path.to_path_buf(), 400, 0, 1);
+    let made = crate::interpolate::between(r, &key, &still, &still, size, 0.5)?;
+    let still_took = clock.elapsed();
+    let px = read_floats(made, size)?;
+    check_finite(&px, name)?;
+    let ys = |b: u32| (b * rows + rows / 4)..(b * rows + rows * 3 / 4);
+    let means: Vec<f32> = (0..LEVELS.len() as u32)
+        .map(|b| region_stats(&px, size, 64..size.0 - 64, ys(b)).1)
+        .collect();
+    let key = (path.to_path_buf(), 401, 0, 1);
+    let made = crate::interpolate::between(r, &key, &a, &b, size, 0.5)?;
+    let px = read_floats(made, size)?;
+    let (low, high) = check_finite(&px, name)?;
+    let overlap: Vec<f32> = BARS
+        .iter()
+        .map(|&(at, _)| region_stats(&px, size, at + MOVE + 16..at + WIDE - 16, 64..size.1 - 64).1)
+        .collect();
+    println!(
+        "  still bands {means:.4?}; moving bars where both are {overlap:.4?}, values {low:.4} to {high:.4}; {:.1} ms",
+        ms(still_took)
+    );
+    for (mean, level) in means.iter().zip(LEVELS) {
+        if (mean - level).abs() > 1e-2 {
+            return Err(failed(&format!(
+                "{name}: the still band of {level} came out as {mean:.4}"
+            )));
+        }
+    }
+    for (mean, &(_, level)) in overlap.iter().zip(&BARS) {
+        if (mean - level).abs() > 5e-2 {
+            return Err(failed(&format!(
+                "{name}: the moving bar of {level} came out as {mean:.4}"
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -1142,9 +1172,8 @@ pub fn check_float(dir: &Path) -> Result<()> {
                 size,
                 0.5,
             )?;
-            if let Picture::Held(h) = held_out {
-                exr_frame = Some(picture(h, size, None, (Depth::Float, None))?);
-            }
+            let Picture::Held(h) = held_out;
+            exr_frame = Some(picture(h, size, None, (Depth::Float, None))?);
         }
     }
 
@@ -1184,14 +1213,8 @@ pub fn check_float(dir: &Path) -> Result<()> {
         crate::upscale::get_ready(dir, u, false)?;
         let scale_model = crate::upscale::name(u);
         let upscaled_out = upscaled_pictures_at(u, small_size, size, &chunk)?;
-        let first_held = match &upscaled_out[0] {
-            Picture::Held(h) => h.clone(),
-            Picture::Frame(_) => {
-                return Err(Error::Invalid(format!(
-                    "unexpected VideoToolbox frame from {scale_model}"
-                )));
-            }
-        };
+        let Picture::Held(first_held) = &upscaled_out[0];
+        let first_held = first_held.clone();
         let mut first_px = None;
         for (idx, pic) in upscaled_out.into_iter().enumerate() {
             let px = read_floats(pic, size)?;

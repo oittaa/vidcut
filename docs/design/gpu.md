@@ -298,13 +298,12 @@ The scaler of macOS (`macos`):
 On macOS (`interpolate::macos`):
 
 - The frame rate conversion of macOS makes the frame, in a `VTFrameProcessor` session.
+- It runs on the shared off-screen device (`compute::Gpu`). The GPU starts before the session. Thus a GPU that fails leaves no session open.
+- It takes the two 32-bit float RGB pictures on the GPU, as the other processes do. A shader writes each one into an RGhA buffer, clamped to 0..1 (`surface::fill`).
 - Its buffers are RGhA when it lists RGhA (`HALF_FIRST`). Thus 16-bit and HDR pictures keep their depth ([gotchas](../gotchas.md#operating-systems-and-libraries)).
-- The draw puts each frame of the pair into a VideoToolbox frame (`Source::frame_of`).
-  - The frame is 16-bit 4:4:4 (P416), in the timeline color space.
-  - It is sized and placed as the RGB pair of the other processes is ([export](export.md#which-source-frame)).
-  - They come from the VideoToolbox pools of vidcut's own (`interpolate::blank`, `Surfaces`). Thus frames that the CPU decoded take this path too.
-  - Why: a Mac has unified memory. A copy of a picture through the CPU only costs time.
-- The made frame stays a VideoToolbox frame (`interpolate::between_frames`).
+  - When it lists only BGRA or NV12, a pixel transfer converts each RGhA buffer to that format, and the made frame back (`Halves`).
+- A shader makes the result 32-bit float RGB (`rest.wgsl`). It adds the parts outside 0..1 of the two pictures, mixed at the position of the frame.
+  - The conversion gives no motion. Thus a value outside 0..1 that moves fades from its first place to its second place.
 - The next frame between the same pair uses the pair that the session has (`SequentialReferencesUnchanged`).
 
 `interpolate::report` tells the last frame that a process made. The stats panel shows it (`RetimeStats`).

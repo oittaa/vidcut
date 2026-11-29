@@ -152,9 +152,10 @@ mod tests {
     }
 
     #[test]
-    fn the_shaders_of_the_macos_scaler_compile() {
+    fn the_shaders_of_the_ai_of_macos_compile() {
         compiles(&super::shader(include_str!("fix_textures.wgsl")));
         compiles(include_str!("fix_rest.wgsl"));
         compiles(include_str!("../surface_fill.wgsl"));
+        compiles(include_str!("../interpolate/rest.wgsl"));
     }
 }
