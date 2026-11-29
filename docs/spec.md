@@ -6704,7 +6704,7 @@ The Audio page follows the Fairlight page of the manual.
   - In one case, a row of Bus 2 stayed Bus 2 on another timeline with a Bus 2.
   - vidcut: `export` refuses an Output Track whose bus is not in the timeline.
   - vidcut: the Export page has a row for each Output Track, with the bus menu, the channels, the plus button and the minus button. A new row is Bus 1 (not measured).
-  - vidcut: a WAV, MP3, FLAC, M4A or Ogg file has no plus button.
+  - vidcut: a WAV, MP3, FLAC, M4A or Ogg file has no plus button. A switch to one of them keeps the first Output Track only.
   - An OTIO export of Resolve has no buses and no outputs.
   - vidcut: an OTIO export keeps the buses in the vidcut metadata of the timeline, and the outputs of each track in its own track metadata. A track that does not output to Bus 1 alone gives the note `bus_outputs_kept`.
 

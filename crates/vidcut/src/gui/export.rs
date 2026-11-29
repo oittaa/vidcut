@@ -528,6 +528,9 @@ fn fit_codecs(s: &mut ExportSettings) {
         s.audio = None;
     }
     if let Some(a) = &mut s.audio {
+        if s.container.audio_only() {
+            a.tracks.truncate(1);
+        }
         let ok = audio_codecs(s.container);
         if !ok.contains(&a.codec) {
             a.codec = ok[0];
@@ -3778,6 +3781,21 @@ pub(super) fn plan_and_command(ui: &mut egui::Ui, d: &mut Render, project: Optio
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    #[test]
+    fn an_audio_only_file_keeps_the_first_output_track() {
+        let mut s: vidcut_core::export::ExportSettings = serde_json::from_value(json!({
+            "container": "wav",
+            "audio": {"codec": "pcm_s24", "tracks": [{"bus": "B2"}, {"bus": "B3"}]},
+        }))
+        .unwrap();
+        super::fit_codecs(&mut s);
+        let tracks = s.audio.unwrap().tracks;
+        assert_eq!(
+            tracks.iter().map(|t| t.bus.as_str()).collect::<Vec<_>>(),
+            ["B2"]
+        );
+    }
 
     #[test]
     fn a_job_bar_taller_than_it_is_wide_still_sweeps() {
