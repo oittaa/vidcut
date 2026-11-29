@@ -5834,8 +5834,13 @@ fn mutate(
             ops::grade::paste(p, &of, *node, settings)?;
             Value::Null
         }
-        Request::GradeShare { clip, layer, node } => {
-            let of = grade_of(p, clip, (false, *layer, None), playhead)?;
+        Request::GradeShare {
+            clip,
+            layer,
+            group,
+            node,
+        } => {
+            let of = grade_of(p, clip, (false, *layer, *group), playhead)?;
             json!({ "shared": ops::shared::share(p, &of, *node)? })
         }
         Request::GradeUnshare { clip, layer, node } => {
@@ -5846,10 +5851,11 @@ fn mutate(
         Request::GradeSharedAdd {
             clip,
             layer,
+            group,
             node,
             shared,
         } => {
-            let of = grade_of(p, clip, (false, *layer, None), playhead)?;
+            let of = grade_of(p, clip, (false, *layer, *group), playhead)?;
             json!({ "node": ops::shared::add(p, &of, *node, *shared)? })
         }
         Request::GradeSharedDelete { shared } => {
@@ -5949,13 +5955,12 @@ fn mutate(
             clip,
             timeline,
             layer,
-            group,
             node,
             at,
             kind,
             edl,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
+            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
             if *edl {
                 if of != ops::grade::GradeOf::Timeline {
                     return Err(Error::usage(
@@ -5975,7 +5980,6 @@ fn mutate(
             clip,
             timeline,
             layer,
-            group,
             node,
             frames,
             at,
@@ -5983,7 +5987,7 @@ fn mutate(
             start,
             end,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
+            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
             let pick = key_pick(p, frames, at, playhead)?;
             let change = ops::grade_keys::KindChange {
                 kind: *kind,
@@ -5997,14 +6001,13 @@ fn mutate(
             clip,
             timeline,
             layer,
-            group,
             node,
             frames,
             at,
             by,
             to,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
+            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
             let pick = key_pick(p, frames, at, playhead)?;
             let to = to.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
             ops::grade_keys::shift(p, &of, *node, &pick, (*by, to))?;
@@ -6014,13 +6017,12 @@ fn mutate(
             clip,
             timeline,
             layer,
-            group,
             node,
             frames,
             at,
             edl,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
+            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
             if *edl {
                 if frames.is_some() || at.is_some() {
                     return Err(Error::usage("`edl` takes no `frames` or `at`"));

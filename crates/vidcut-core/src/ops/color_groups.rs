@@ -89,7 +89,8 @@ pub fn proposed_name(p: &Project) -> String {
     let next = (newest[lead.len()..].parse::<u64>().ok()).and_then(|n| n.checked_add(1));
     let (lead, from) = match next {
         Some(n) => (lead.to_string(), n),
-        None => ("Group ".to_string(), 1),
+        None if newest.is_empty() => ("Group ".to_string(), 1),
+        None => (format!("{newest} "), 1),
     };
     (from..)
         .map(|n| format!("{lead}{n}"))

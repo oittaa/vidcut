@@ -7,7 +7,7 @@ use crate::window_key::{
 };
 
 use super::grade::{
-    GradeOf, auto_keyed, changed_node, edited, frame_of, no_node, stored, unlocked,
+    GradeOf, auto_keyed, changed_node, edited, key_frame, no_node, stored, unlocked,
 };
 
 pub const POLYGON_LEAST: usize = 3;
@@ -303,7 +303,7 @@ pub fn set(
     if *c == WindowChange::default() {
         return Err(Error::usage("give a value to change"));
     }
-    let frame = at.map(|t| frame_of(p, of, t)).transpose()?;
+    let frame = key_frame(p, of, at)?;
     let profile = p.settings.dynamics_profile;
     edited(p, of, |g| {
         keyed(g, (n, i), (frame, profile), |w| changed(w, c))
@@ -316,7 +316,7 @@ pub fn copy(
     (n, i): (u32, usize),
     at: Option<i64>,
 ) -> Result<GradeWindow> {
-    let frame = at.map(|t| frame_of(p, of, t)).transpose()?;
+    let frame = key_frame(p, of, at)?;
     let g = stored(p, of)?;
     let d = g.node(n).ok_or_else(|| no_node(n))?;
     if d.tool.is_mixer() {
@@ -342,7 +342,7 @@ pub fn paste(
     at: Option<i64>,
 ) -> Result<usize> {
     checked(copied)?;
-    let frame = at.map(|t| frame_of(p, of, t)).transpose()?;
+    let frame = key_frame(p, of, at)?;
     let profile = p.settings.dynamics_profile;
     let mut made = 0;
     edited(p, of, |g| {

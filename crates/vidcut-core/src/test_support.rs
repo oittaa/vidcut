@@ -241,6 +241,10 @@ impl Env for FakeEnv {
         Ok(Arc::default())
     }
 
+    fn still(&self, _plan: &RenderPlan, _dry_run: bool) -> Result<String> {
+        Ok("still.exr".into())
+    }
+
     fn loudness(&self, plan: &RenderPlan) -> Result<Loudness> {
         let gains: Vec<f64> = plan
             .audio

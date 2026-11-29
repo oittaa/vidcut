@@ -576,6 +576,13 @@ fn no_timeline() -> Error {
     Error::invalid("the project has no timeline: make one with timeline.new")
 }
 
+pub fn key_frame(p: &Project, of: &GradeOf, at: Option<i64>) -> Result<Option<i64>> {
+    match (of, at) {
+        (GradeOf::Group(..), _) | (_, None) => Ok(None),
+        (_, Some(t)) => frame_of(p, of, t).map(Some),
+    }
+}
+
 pub fn frame_of(p: &Project, of: &GradeOf, at: i64) -> Result<i64> {
     match of.clip() {
         None => Ok(at),
@@ -651,7 +658,10 @@ pub(super) fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> 
             whole(p, id)?;
             let gid = super::color_groups::of_clip(p, id)?.id.clone();
             let mut own = grade.layer(1, frame);
-            own.unshared();
+            super::shared::current(p, &mut own);
+            if own.every_node().any(|d| !d.keys.is_empty()) {
+                return Err(Error::invalid("a group grade has no keyframes"));
+            }
             let own = (!own.is_usual(frame)).then_some(own);
             let g = p.color_group_mut(&gid).expect("found above");
             *g.grade_mut(*side) = own;
@@ -717,7 +727,7 @@ pub(super) fn edited(
     let before = g.clone();
     edit(&mut g)?;
     marked(&mut g);
-    super::shared::took(p, &before, &mut g);
+    super::shared::took(p, &before, &mut g)?;
     store(p, of, &g)
 }
 
@@ -848,7 +858,7 @@ pub fn set(
         || node_change.changes_qualifier()
         || node_change.changes_mix();
     for one in of {
-        let frame = at.map(|t| frame_of(p, one, t)).transpose()?;
+        let frame = key_frame(p, one, at)?;
         edited(p, one, |g| {
             if keyed {
                 auto_keyed(g, n, frame, profile);
@@ -955,7 +965,7 @@ pub fn clear(
     let size = p.frame_size();
     let profile = p.settings.dynamics_profile;
     for one in of {
-        let frame = at.map(|t| frame_of(p, one, t)).transpose()?;
+        let frame = key_frame(p, one, at)?;
         edited(p, one, |g| match (n, keep_nodes) {
             (Some(n), _) => {
                 auto_keyed(g, n, frame, profile);
@@ -1061,7 +1071,7 @@ pub fn printer(
     }
     let profile = p.settings.dynamics_profile;
     for one in of {
-        let frame = at.map(|t| frame_of(p, one, t)).transpose()?;
+        let frame = key_frame(p, one, at)?;
         edited(p, one, |g| {
             auto_keyed(g, n, frame, profile);
             changed(g, n, frame, |c| Corrector {
@@ -1079,7 +1089,7 @@ pub fn auto_color(
     (n, at): (u32, Option<i64>),
     result: AutoResult,
 ) -> Result<()> {
-    let frame = at.map(|t| frame_of(p, of, t)).transpose()?;
+    let frame = key_frame(p, of, at)?;
     let profile = p.settings.dynamics_profile;
     edited(p, of, |g| {
         auto_keyed(g, n, frame, profile);
@@ -1112,7 +1122,7 @@ pub fn auto_color_removed(
         _ => return Err(Error::usage("`auto_color` needs `node` and no `palette`")),
     };
     for one in of {
-        let frame = at.map(|t| frame_of(p, one, t)).transpose()?;
+        let frame = key_frame(p, one, at)?;
         edited(p, one, |g| {
             let mut had = false;
             changed(g, n, frame, |c| {

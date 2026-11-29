@@ -11,20 +11,17 @@ fn found(p: &Project, number: u64) -> Result<&SharedNode> {
         .ok_or_else(|| Error::not_found(format!("no shared node {number}")))
 }
 
-fn clip_only(of: &GradeOf) -> Result<()> {
+fn not_timeline(of: &GradeOf) -> Result<()> {
     match of {
         GradeOf::Timeline => Err(Error::invalid(
-            "a shared node is in clip grades, not in the timeline grade",
+            "a shared node is in clip and group grades, not in the timeline grade",
         )),
-        GradeOf::Group(..) => Err(Error::invalid(
-            "a shared node is in clip grades, not in a group grade",
-        )),
-        GradeOf::Clip(..) => Ok(()),
+        GradeOf::Clip(..) | GradeOf::Group(..) => Ok(()),
     }
 }
 
 pub fn share(p: &mut Project, of: &GradeOf, n: u32) -> Result<u64> {
-    clip_only(of)?;
+    not_timeline(of)?;
     let g = grade::stored(p, of)?;
     let d = g.node(n).ok_or_else(|| grade::no_node(n))?;
     if d.tool.is_mixer() {
@@ -63,7 +60,7 @@ pub fn unshare(p: &mut Project, of: &GradeOf, n: u32) -> Result<()> {
 }
 
 pub fn add(p: &mut Project, of: &GradeOf, after: u32, number: u64) -> Result<u32> {
-    clip_only(of)?;
+    not_timeline(of)?;
     let part = found(p, number)?.node.clone();
     let added = grade::add(p, of, GradeAdd::Serial, (Some(after), None), None)?;
     let made = (added["node"].as_u64())
@@ -96,7 +93,7 @@ pub fn remove(p: &mut Project, number: u64) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn took(p: &mut Project, was: &Grade, now: &mut Grade) {
+pub(super) fn took(p: &mut Project, was: &Grade, now: &mut Grade) -> Result<()> {
     let had = |n: u64| was.every_node().any(|d| d.shared == Some(n));
     let changes: Vec<(usize, GradeNode)> = (now.every_node())
         .filter_map(|d| {
@@ -107,13 +104,29 @@ pub(super) fn took(p: &mut Project, was: &Grade, now: &mut Grade) {
         })
         .collect();
     if changes.is_empty() {
-        return;
+        return Ok(());
+    }
+    if let Some((i, _)) = (changes.iter())
+        .find(|(i, part)| !part.keys.is_empty() && in_group(p, p.shared_nodes[*i].number))
+    {
+        let n = p.shared_nodes[*i].number;
+        return Err(Error::invalid(format!(
+            "shared node {n} has a copy in a group grade: it has no keyframes"
+        )));
     }
     for (i, part) in changes {
         p.shared_nodes[i].node = part;
     }
     synced(p);
     current(p, now);
+    Ok(())
+}
+
+fn in_group(p: &Project, n: u64) -> bool {
+    (p.color_groups.iter())
+        .flat_map(|g| [g.pre.as_ref(), g.post.as_ref()])
+        .flatten()
+        .any(|g| g.every_node().any(|d| d.shared == Some(n)))
 }
 
 pub(super) fn current(p: &Project, g: &mut Grade) {
@@ -184,6 +197,14 @@ fn each_copy(
     for i in 0..p.compounds.len() {
         if any(&p.compounds[i].tracks) {
             fixed(&mut p.compounds[i].tracks, &pick, &mut fix);
+        }
+    }
+    for g in p.color_groups.iter_mut() {
+        for grade in [g.pre.as_mut(), g.post.as_mut()].into_iter().flatten() {
+            grade
+                .every_node_mut()
+                .filter(|d| pick(d))
+                .for_each(&mut fix);
         }
     }
 }

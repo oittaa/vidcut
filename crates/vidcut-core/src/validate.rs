@@ -523,8 +523,8 @@ fn color_groups(p: &Project, v: &mut Vec<String>) {
                     g.id
                 ));
             }
-            if grade.every_node().any(|d| d.shared.is_some()) {
-                v.push(format!("the {which} grade of {} has a shared node", g.id));
+            if grade.every_node().any(|d| !d.keys.is_empty()) {
+                v.push(format!("the {which} grade of {} has keyframes", g.id));
             }
         }
     }
@@ -662,15 +662,23 @@ fn shared(p: &Project, v: &mut Vec<String>) {
         }
     }
     let part = |n: u64| (p.shared_nodes.iter()).find(|s| s.number == n);
-    let clips = (p.tracks.iter()).flat_map(|t| &t.clips);
-    for c in clips {
-        let g = c.picture.as_ref().and_then(|x| x.grade.as_ref());
-        for d in g.into_iter().flat_map(crate::model::Grade::every_node) {
+    let clips = (p.tracks.iter()).flat_map(|t| &t.clips).filter_map(|c| {
+        let g = c.picture.as_ref()?.grade.as_ref()?;
+        Some(("clip", c.id.as_str(), g))
+    });
+    let groups = (p.color_groups.iter()).flat_map(|g| {
+        [g.pre.as_ref(), g.post.as_ref()]
+            .into_iter()
+            .flatten()
+            .map(move |x| ("color group", g.id.as_str(), x))
+    });
+    for (kind, id, g) in clips.chain(groups) {
+        for d in g.every_node() {
             let Some(n) = d.shared else { continue };
             match part(n) {
-                None => v.push(format!("clip {} has a copy of no shared node {n}", c.id)),
+                None => v.push(format!("{kind} {id} has a copy of no shared node {n}")),
                 Some(s) if s.node != d.shared_part() => {
-                    v.push(format!("clip {} has an old copy of shared node {n}", c.id));
+                    v.push(format!("{kind} {id} has an old copy of shared node {n}"));
                 }
                 Some(_) => {}
             }

@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Album, ApplyKeys, Clip, Grade, GradeNode, GradeTool, Memory, Project, Still, StillSource,
-    TrackKind,
+    Album, ApplyKeys, Clip, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool, Memory, Project,
+    Still, StillSource, TrackKind,
 };
 use crate::request::{GradeLevel, GroupGrade};
 
@@ -395,8 +395,21 @@ fn nodes_mut(g: &mut Grade) -> impl Iterator<Item = &mut GradeNode> {
 }
 
 fn held(d: &mut GradeNode, frame: i64) {
-    if let Some(i) = d.changed_key(frame) {
-        let k = d.keys[i].clone();
+    let k = d.changed_key(frame).map(|i| d.keys[i].clone());
+    fixed(d, k);
+}
+
+fn frozen(p: &Project, mut g: Grade, frame: i64) -> Grade {
+    let profile = p.settings.dynamics_profile;
+    for d in nodes_mut(&mut g).filter(|d| d.shared.is_none() && !d.keys.is_empty()) {
+        let k = d.key_here(frame, GradeKeyKind::Static, profile);
+        fixed(d, Some(k));
+    }
+    g
+}
+
+fn fixed(d: &mut GradeNode, k: Option<GradeKey>) {
+    if let Some(k) = k {
         d.key = k.key;
         match &mut d.tool {
             GradeTool::Corrector(c) => {
@@ -486,7 +499,7 @@ fn given(
         return Err(Error::usage("give the clips that get the grade"));
     }
     if let Some(side) = level.group() {
-        return to_group(p, (clip_grade, source), (side, clips), (keys, at));
+        return to_group(p, (clip_grade, source), (side, clips));
     }
     let g = clip_grade.unwrap_or_else(|| Grade::usual(p.frame_size()));
     let fps = p.fps().as_f64();
@@ -504,22 +517,15 @@ fn to_group(
     p: &mut Project,
     (clip_grade, source): (Option<Grade>, StillSource),
     (side, clips): (GroupGrade, &[String]),
-    (keys, at): (ApplyKeys, Option<i64>),
 ) -> Result<()> {
     let size = p.frame_size();
     let g = (clip_grade.as_ref()).map_or_else(|| Grade::usual(size), |g| g.layer(1, size));
-    let (fps, n) = (p.fps().as_f64(), usize::from(p.settings.preserve_nodes));
+    let g = frozen(p, g, source.at);
+    let n = usize::from(p.settings.preserve_nodes);
     for of in super::color_groups::grades_of(p, clips, side)? {
-        let Some(clip) = of.clip() else {
-            continue;
-        };
-        let to = target(p, clip, keys, at)?;
-        let mut placed_grade = g.clone();
-        let by = shift(keys, &source, &to, fps);
-        placed(&mut placed_grade, &source, &to, by);
         let kept = match n {
-            0 => placed_grade,
-            n => grade::preserved(&placed_grade, &grade::stored(p, &of)?, (n, 1), size)?,
+            0 => g.clone(),
+            n => grade::preserved(&g, &grade::stored(p, &of)?, (n, 1), size)?,
         };
         grade::store(p, &of, &kept)?;
     }
@@ -559,7 +565,8 @@ pub fn append(p: &mut Project, id: &str, to: &[GradeOf]) -> Result<()> {
             }
             GradeOf::Group(..) => {
                 let g = still.grade.as_ref();
-                g.map_or_else(|| Grade::usual(size), |g| g.layer(1, size))
+                let g = g.map_or_else(|| Grade::usual(size), |g| g.layer(1, size));
+                frozen(p, g, still.source.at)
             }
             GradeOf::Timeline => {
                 let g = (still.timeline_grade.clone()).unwrap_or_else(|| Grade::usual(size));

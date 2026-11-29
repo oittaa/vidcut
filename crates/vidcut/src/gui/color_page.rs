@@ -1211,7 +1211,7 @@ fn shared_name(s: &SharedNode) -> String {
 
 fn node_menu(
     ui: &mut Ui,
-    (d, shared): (&GradeNode, Option<&[SharedNode]>),
+    (d, shared, group): (&GradeNode, Option<&[SharedNode]>, bool),
     keys: &Bindings,
     act: &mut Option<NodeAct>,
 ) {
@@ -1261,7 +1261,7 @@ fn node_menu(
             let lock = egui::Button::selectable(d.locked, "Lock Node");
             pick(ui, true, lock, NodeAct::Lock);
             if let Some(list) = shared {
-                shared_menu(ui, (d, list), &mut pick);
+                shared_menu(ui, (d, list, group), &mut pick);
             }
             let off = egui::Button::selectable(!d.on, "Disable Node");
             pick(ui, true, off, NodeAct::Toggle);
@@ -1323,16 +1323,26 @@ fn node_menu(
 
 fn shared_menu(
     ui: &mut Ui,
-    (d, list): (&GradeNode, &[SharedNode]),
+    (d, list, group): (&GradeNode, &[SharedNode], bool),
     pick: &mut impl FnMut(&mut Ui, bool, egui::Button, NodeAct),
 ) {
-    if d.shared.is_none() {
-        let save = egui::Button::new("Save as Shared Node");
-        pick(ui, true, save, NodeAct::Share);
+    match d.shared {
+        None => {
+            let save = egui::Button::new("Save as Shared Node");
+            pick(ui, true, save, NodeAct::Share);
+            if !group {
+                return;
+            }
+        }
+        Some(_) if !group => {
+            let convert = egui::Button::new("Convert to Corrector");
+            pick(ui, true, convert, NodeAct::Unshare);
+        }
+        Some(_) => {}
+    }
+    if list.is_empty() {
         return;
     }
-    let convert = egui::Button::new("Convert to Corrector");
-    pick(ui, true, convert, NodeAct::Unshare);
     ui.menu_button("Delete Shared Node", |ui| {
         for s in list {
             let item = egui::Button::new(shared_name(s));
@@ -3495,7 +3505,8 @@ impl Workspace {
         };
         let mut node_act: Option<(NodeAct, u32)> = None;
         let mut field_act: Option<FieldAct> = None;
-        let shared_nodes = (self.project_shared()).filter(|_| matches!(of, GradeOf::Clip(..)));
+        let shared_nodes = (self.project_shared()).filter(|_| !matches!(of, GradeOf::Timeline));
+        let group = matches!(of, GradeOf::Group(..));
         let menu = |ui: &mut Ui, p: &Port| {
             let Port::Node(n) = *p else {
                 return;
@@ -3505,7 +3516,7 @@ impl Workspace {
             };
             let mut act = None;
             let shared = shared_nodes.as_ref().map(|p| p.shared_nodes.as_slice());
-            node_menu(ui, (d, shared), &self.snap.bindings, &mut act);
+            node_menu(ui, (d, shared, group), &self.snap.bindings, &mut act);
             if let Some(a) = act {
                 node_act = Some((a, n));
             }

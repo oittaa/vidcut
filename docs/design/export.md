@@ -987,6 +987,8 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - Why: a copied clip, grade or still brings its copies. The copies then follow the shared node.
   - `synced` writes only to the tracks that hold such a copy. Thus a request that changes no copy copies no track.
   - The timeline grade has no copies: `ops::grade::store` and the import of a timeline unlink them (`Grade::unshared`).
+  - A group grade holds copies. `each_copy` also walks `ColorGroup::pre` and `ColorGroup::post`.
+  - A group grade has no keyframes. Thus `took` refuses a keyframe on a shared node with a copy in a group grade (`in_group`).
   - `grade.cleanup` sets the place of each node (`cleanup`, `spread`). The column comes from its longest path from the source. The row comes from the nodes that take its picture.
   - With an `area`, `filled` then stretches the columns and the rows to fill it. The nodes never come closer than in the grid.
   - `grade.swap` and `grade.paste` change the settings of correctors, not the tree. A copied keyframe keeps its distance from the start of its clip (`start_of`).
@@ -1314,17 +1316,19 @@ Clips that share a Pre-Clip and a Post-Clip grade ([spec §8.33](../spec.md#833-
 - `Project::color_groups` holds each `ColorGroup`, in the order in which they were made. `Clip::color_group` names the group of a clip.
   - `ColorGroup::pre` and `ColorGroup::post` hold the two grades. Each has one layer.
   - `NextIds::color_group` gives the next ID. Thus an ID is not used again.
-  - `validate` refuses a group with no name, and a group grade with layers or a Magic Mask.
-  - `validate` also refuses a clip whose group is not in the project, and a group grade with a copy of a shared node.
-  - `ops::grade::store` takes the copies of shared nodes out of a group grade, as it does for the timeline grade.
+  - `validate` refuses a group with no name, and a group grade with layers, keyframes or a Magic Mask.
+  - `validate` also refuses a clip whose group is not in the project, and a copy in a group grade that differs from its shared node.
+  - `ops::grade::store` refuses a group grade with keyframes. It first gives each copy the settings of its shared node (`ops::shared::current`).
 - `ops::color_groups` holds the edits: `add`, `assign`, `unassign`, `rename`, `remove`, `collapse` and `get`.
-  - `proposed_name` gives the name of a new group: the name of the last group made, with its number one higher.
+  - `proposed_name` gives the name of a new group: the name of the last group made, with its number one higher. A name with no number gets " 1".
   - `remove` takes the group out of each clip, also in the other timelines and in the compound clips.
   - `collapse` joins the Pre-Clip grade, layer 1 of the clip and the Post-Clip grade with `ops::grade::appended`. The other layers stay.
 - `GradeOf::Group` names a group grade by a clip of the group and a `GroupGrade`. Each grade request takes `group` for it.
-  - Thus `ops::grade::stored` and `store` give and take a group grade as they do a clip grade. The keyframes count in the frames of the clip.
+  - Thus `ops::grade::stored` and `store` give and take a group grade as they do a clip grade.
+  - `ops::grade::key_frame` gives no frame for a group grade. Thus an edit there adds no keyframe, also with Auto-Keyframe.
   - `grades_of` gives each group once, also when the request names several clips of it.
-  - `ops::gallery::apply` in a group mode places the keyframes for that clip, and keeps the first nodes with `preserved`, as in the Clip mode.
+  - `ops::gallery::apply` and `append` in a group mode give each corrector its values at the grabbed frame (`frozen`). They then remove its keyframes.
+  - `apply` keeps the first nodes with `preserved`, as in the Clip mode.
 - The render:
   - `around` joins grades into one `Grade`, in order. The first grade is its base, and the others are its layers. `Grade::stacked` then runs them in order.
   - `render::grouped` changes each clip of a group that has a grade, before the plan (`graded`):
@@ -1343,6 +1347,7 @@ Clips that share a Pre-Clip and a Post-Clip grade ([spec §8.33](../spec.md#833-
   - `ColorGroups` holds the current group, the Group Name dialog and the Delete prompt (`color_group_windows`).
   - `Workspace::keep_color_group` makes the group of a new clip at the playhead current. `gui.page` with `group` sets it, as Load does.
   - `group_items` draws the group items in the menu of the thumbnail at the playhead. `Workspace::group_act` sends their requests.
+  - Collapse Group Grades and Remove from Group send each target clip that is in a group.
 
 ## Compositions
 
