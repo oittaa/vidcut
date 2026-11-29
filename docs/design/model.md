@@ -767,6 +767,10 @@ Writing:
     - `ImageFormat` holds Auto Resolution and the size in pixels.
   - `Tool::FastNoise` holds a `FastNoise`: its noise values, its `NoiseColoring`, its two colors, its gradient stops and its `ImageFormat`.
     - Its node has two more mask inputs, `NodeInput::DetailMap` and `NodeInput::BrightnessMap`. `Composition::masks_on` gives the masks on any mask input.
+  - `Tool::Plasma` holds a `Plasma`: its Scale, its `PlasmaOperation`, four `PlasmaCircle`s, its phases and its `ImageFormat`.
+    - It keeps the circles only when one of them is not at its usual values (`Plasma::circles_usual`).
+  - `Tool::Mandelbrot` holds a `Mandelbrot`: its place in the plane, its Zoom, its limits, its Rotation, its `MandelbrotGradient`, its color values and its `ImageFormat`.
+  - `Tool::DaySky` holds a `DaySky`: the place on the earth, the date, the time and the turbidity. It also holds the tone mapping, the values of the Advanced tab and its `ImageFormat`.
   - `Tool::inputs` lists the inputs of each tool (`NodeInput`). `Tool::gives_picture` tells whether a tool gives a picture, and `Tool::feeds` whether it fits an input. Each check of a join reads them. Thus a new tool sets its inputs in one place.
   - `Tool::takes_from` adds one case: the effect mask of a tool takes a picture too (`Tool::takes_picture_mask`). `Node.mask_channel`, `Node.mask_range` and `Node.mask_clip` then make the mask from it.
   - A `Pattern` has a name, its own box, an offset and its motion path ([motion paths](#motion-paths)). On a frame, its box comes from its path (`Pattern::area_at`).
@@ -834,6 +838,13 @@ Writing:
     - Between the first and the last new sample, the path keeps only the new samples. Outside them, it keeps its old samples.
     - Thus a second find adds the new things, and a kept pattern follows its thing on the frames of the new find.
   - A path that `motion.track` made has `tracked`. A later track of the same pattern writes its samples again.
+  - `MotionPath.tracks` holds the parts that a track found. Each frame in them is a point of the path, and each end of a part has a sample.
+    - Why: a path keeps fewer samples than a track finds. The parts tell a tracked frame from a frame of a gap.
+    - `MotionPath::add_track` joins a new part to the parts that it touches.
+    - `motion.track` keeps the samples that `motion::simplified_between` keeps. It keeps the ends of each part and of each gap with bends.
+  - `MotionPath.bends` holds points with no frame. A bend is in a gap: two samples next to each other, with frames between them and no tracked frame (`MotionPath::is_gap`).
+    - On the frames of a gap with bends, the box goes at an even speed along the lines through them (`motion::along`). The size and the turn go in a line.
+    - `MotionPath::tidy` takes away the bends of a gap that an edit closed, and the tracked frames outside the path.
 - A `PathSample` holds the `frame` of the file, the `center` and the `size` of the box as fractions of the source picture, and the `rotation`.
   - The `frame` goes at the frame rate of the file. It counts from the frame where `source_in` counts from. `FileClock::file` takes a source frame to it.
   - Why: a thing is at one place on a picture of the file, at any speed that plays that picture. A track and a find look at each frame of the file.
@@ -845,17 +856,19 @@ Writing:
   - On a path with `tracked`, it gives the first or the last sample outside the samples (`MotionPath::held_at`). Other paths use `area_at`.
   - Why: a tracked window holds its first and its last place. A Magic Mask stroke ends where its thing goes off the picture.
 - A path is not keyframes. Why: a new path must not remove the keyframes that the user set.
-- `MotionPath` compares its samples by their place in memory first. Its debug text gives only the count of its samples ([export](export.md#placed-pictures)).
+- `MotionPath` compares its samples by their place in memory first. Its debug text gives only the counts of its samples, parts and bends ([export](export.md#placed-pictures)).
 - `ops::motion` holds the edits: `motion.add`, `motion.set`, `motion.remove`, `motion.find` and `motion.track`. `motion.list` reads the patterns and their paths.
   - Each request names the clip and the Tracker node. `motion.set` and `motion.track` also name the pattern, from 1.
   - `motion.add` adds a pattern with a path. `motion.remove` takes the path off a pattern, and the pattern goes back to its own box.
   - `motion.set` removes a range of samples first (`motion::clear`). Then it puts the new samples on their frames (`motion::put`). A pattern without a path gets one.
+    - Before the removal, a tracked frame next to the range gets a sample at its place (`MotionPath::pins`). The range also cuts the parts (`MotionPath::clear_tracks`).
+    - Then `bends` takes the place of all the bends of the path.
   - `comp.set` with a box and a `frame` changes the path of the pattern on that frame. Off the path, it changes the first or the last sample.
     - It also puts the samples next to that frame on the path, at their places. Why: then no other frame of the path moves.
   - `comp.set` with `pattern_trim` takes samples off the path. With no sample left, the pattern has no path.
   - A path keeps one sample at least.
-- A Tracker has at most `Tracker::PATTERNS_KEPT` patterns, and a path has at most `SAMPLES_KEPT` samples.
-- `motion::samples_problem` is the check that the requests, `ops::paste`, `ops::picture::checked` and `validate::violations` share.
+- A Tracker has at most `Tracker::PATTERNS_KEPT` patterns. A path has at most `SAMPLES_KEPT` samples, `TRACKS_KEPT` parts and `BENDS_KEPT` bends.
+- `motion::samples_problem` is the check that the requests, `ops::paste`, `ops::picture::checked` and `validate::violations` share. `motion::parts_problem` checks the parts and the bends in the same places.
 - An OTIO file keeps the paths in the `Picture` of the `vidcut` metadata of the video item, on the same frames of the file.
   - An import reads the picture back only when `ops::picture::checked` accepts it (`our_picture`).
   - An import at another frame rate keeps the samples as they are. Why: the frames of a file do not change with the frame rate of the timeline.
@@ -864,7 +877,7 @@ Writing:
 
 - A track can carry a `Duck` ([spec D76](../spec.md#12-decisions-on-gaps-and-contradictions)). It holds `on`, its `sources` by track id, the Duck Amount, the four times, `detect` (`DuckDetect`) and `threshold_db`.
 - Each value is left out at its usual value. `on` is written only when it is off.
-- `track.set` takes a `DuckSet`. Its fields replace their own (`duck::patched`). A new `Duck` takes `duck::default_sources`.
+- `track.set` takes a `DuckSet`. Its fields replace their own (`duck::patched`). A new `Duck` takes `duck::default_sources`. `all_other_tracks` sets `duck::other_tracks`.
 - `duck::checked` is the check that `track.set`, `validate::violations` and the import of an OTIO file share.
 - `duck::patched` sets a value past an end of its range to that end (`duck::limited`). A value that is not a finite number is refused.
 - An import sets the values of a `Duck` in the same way (`Duck::clamped`).

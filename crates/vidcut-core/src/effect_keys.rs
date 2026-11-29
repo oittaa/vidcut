@@ -6,9 +6,10 @@ use crate::keyframes::{
     scale_channel, split_channel, value_at, value_paired,
 };
 use crate::model::{
-    Background, Blur, Clip, Ease, Effect, EffectKeys, EffectKind, EffectValue, FastNoise,
-    FilmGrain, GaussianBlur, Glow, Keyframe, Mask, Merge, MosaicBlur, Node, Pattern, PatternKind,
-    Picture, ShadingElement, Sharpen, TextPlus, Title, TitleShadow, Tool, Vignette,
+    Background, Blur, Clip, DaySky, Ease, Effect, EffectKeys, EffectKind, EffectValue, FastNoise,
+    FilmGrain, GaussianBlur, Glow, Keyframe, Mandelbrot, Mask, Merge, MosaicBlur, Node, Pattern,
+    PatternKind, Picture, Plasma, ShadingElement, Sharpen, TextPlus, Title, TitleShadow, Tool,
+    Vignette,
 };
 
 type Range = (f64, f64);
@@ -245,6 +246,7 @@ fn slot(kind: &mut EffectKind, value: EffectValue) -> Slot<'_> {
         EffectKind::FilmGrain(g) => grain_slot(g, value),
         EffectKind::Vignette(v) => vignette_slot(v, value),
         EffectKind::Sharpen(s) => sharpen_slot(s, value),
+        EffectKind::ColorSpaceTransform(_) => None,
     }
 }
 
@@ -262,7 +264,7 @@ fn point_slot(kind: &mut EffectKind, value: EffectValue) -> Point<'_> {
 }
 
 impl EffectValue {
-    pub const ALL: [EffectValue; 150] = [
+    pub const ALL: [EffectValue; 183] = [
         EffectValue::Blend,
         EffectValue::Strength,
         EffectValue::VerticalStrength,
@@ -402,6 +404,39 @@ impl EffectValue {
         EffectValue::Color2Green,
         EffectValue::Color2Blue,
         EffectValue::Color2Alpha,
+        EffectValue::Phase,
+        EffectValue::RedPhase,
+        EffectValue::GreenPhase,
+        EffectValue::BluePhase,
+        EffectValue::AlphaPhase,
+        EffectValue::Circle1Center,
+        EffectValue::Circle1Scale,
+        EffectValue::Circle2Center,
+        EffectValue::Circle2Scale,
+        EffectValue::Circle3Center,
+        EffectValue::Circle3Scale,
+        EffectValue::Circle4Center,
+        EffectValue::Circle4Scale,
+        EffectValue::XPosition,
+        EffectValue::YPosition,
+        EffectValue::Zoom,
+        EffectValue::EscapeLimit,
+        EffectValue::Iterations,
+        EffectValue::GradientCurve,
+        EffectValue::RedRepetitions,
+        EffectValue::GreenRepetitions,
+        EffectValue::BlueRepetitions,
+        EffectValue::AlphaRepetitions,
+        EffectValue::Latitude,
+        EffectValue::Longitude,
+        EffectValue::Time,
+        EffectValue::Turbidity,
+        EffectValue::Exposure,
+        EffectValue::HorizonBrightness,
+        EffectValue::HorizonLuminance,
+        EffectValue::CircumsolarIntensity,
+        EffectValue::CircumsolarWidth,
+        EffectValue::BackscatteredLight,
         EffectValue::ShadowOffset,
         EffectValue::ShadowBlur,
         EffectValue::ShadowOpacity,
@@ -436,6 +471,10 @@ impl EffectValue {
                 | EffectValue::End
                 | EffectValue::ShadowOffset
                 | EffectValue::BackgroundCenter
+                | EffectValue::Circle1Center
+                | EffectValue::Circle2Center
+                | EffectValue::Circle3Center
+                | EffectValue::Circle4Center
         )
     }
 }
@@ -1009,6 +1048,79 @@ fn noise_slot(f: &mut FastNoise, value: EffectValue) -> Slot<'_> {
     })
 }
 
+fn plasma_slot(p: &mut Plasma, value: EffectValue) -> Slot<'_> {
+    use EffectValue as V;
+    let [r, g, b, a] = Plasma::CHANNEL_PHASES;
+    Some(match value {
+        V::Scale => (p.scale.get_or_insert(Plasma::SCALE), Plasma::SCALES),
+        V::Phase => (p.phase.get_or_insert(0.0), Plasma::PHASES),
+        V::RedPhase => (p.red_phase.get_or_insert(r), Plasma::PHASES),
+        V::GreenPhase => (p.green_phase.get_or_insert(g), Plasma::PHASES),
+        V::BluePhase => (p.blue_phase.get_or_insert(b), Plasma::PHASES),
+        V::AlphaPhase => (p.alpha_phase.get_or_insert(a), Plasma::PHASES),
+        v => {
+            let (i, false) = Plasma::circle_of(v)? else {
+                return None;
+            };
+            let scale = p.circles[i].scale.get_or_insert(Plasma::SCALE);
+            (scale, Plasma::SCALES)
+        }
+    })
+}
+
+fn sky_slot(s: &mut DaySky, value: EffectValue) -> Slot<'_> {
+    use EffectValue as V;
+    let (slot, usual, range) = match value {
+        V::Latitude => (&mut s.latitude, DaySky::LATITUDE, DaySky::VALUES),
+        V::Longitude => (&mut s.longitude, DaySky::LONGITUDE, DaySky::VALUES),
+        V::Time => (&mut s.time, DaySky::TIME, DaySky::VALUES),
+        V::Turbidity => (&mut s.turbidity, DaySky::TURBIDITY, DaySky::VALUES),
+        V::Exposure => (&mut s.exposure, DaySky::EXPOSURE, DaySky::VALUES),
+        V::HorizonBrightness => (&mut s.horizon_brightness, DaySky::ONE, DaySky::VALUES),
+        V::HorizonLuminance => (&mut s.horizon_luminance, DaySky::ONE, DaySky::VALUES),
+        V::CircumsolarIntensity => (&mut s.circumsolar_intensity, DaySky::ONE, DaySky::VALUES),
+        V::CircumsolarWidth => (&mut s.circumsolar_width, DaySky::ONE, DaySky::VALUES),
+        V::BackscatteredLight => (&mut s.backscattered_light, DaySky::ONE, DaySky::VALUES),
+        _ => return None,
+    };
+    Some((slot.get_or_insert(usual), range))
+}
+
+fn mandelbrot_slot(m: &mut Mandelbrot, value: EffectValue) -> Slot<'_> {
+    use EffectValue as V;
+    let (slot, usual, range) = match value {
+        V::XPosition => (
+            &mut m.x_position,
+            Mandelbrot::X_POSITION,
+            Mandelbrot::X_POSITIONS,
+        ),
+        V::YPosition => (&mut m.y_position, 0.0, Mandelbrot::Y_POSITIONS),
+        V::Zoom => (&mut m.zoom, 1.0, Mandelbrot::ZOOMS),
+        V::EscapeLimit => (
+            &mut m.escape_limit,
+            Mandelbrot::ESCAPE_LIMIT,
+            Mandelbrot::ESCAPE_LIMITS,
+        ),
+        V::Iterations => (
+            &mut m.iterations,
+            Mandelbrot::ITERATIONS,
+            Mandelbrot::ITERATION_RANGE,
+        ),
+        V::Rotation => (&mut m.rotation, 0.0, Mandelbrot::TURNS),
+        V::GradientCurve => (&mut m.gradient_curve, Mandelbrot::CURVE, Mandelbrot::CURVES),
+        V::RedRepetitions => (&mut m.red_repetitions, 1.0, Mandelbrot::REPEATS),
+        V::GreenRepetitions => (&mut m.green_repetitions, 1.0, Mandelbrot::REPEATS),
+        V::BlueRepetitions => (&mut m.blue_repetitions, 1.0, Mandelbrot::REPEATS),
+        V::AlphaRepetitions => (&mut m.alpha_repetitions, 1.0, Mandelbrot::REPEATS),
+        V::RedPhase => (&mut m.red_phase, 0.0, Mandelbrot::REPEATS),
+        V::GreenPhase => (&mut m.green_phase, 0.0, Mandelbrot::REPEATS),
+        V::BluePhase => (&mut m.blue_phase, 0.0, Mandelbrot::REPEATS),
+        V::AlphaPhase => (&mut m.alpha_phase, 0.0, Mandelbrot::REPEATS),
+        _ => return None,
+    };
+    Some((slot.get_or_insert(usual), range))
+}
+
 fn node_slot(tool: &mut Tool, value: EffectValue) -> Slot<'_> {
     match tool {
         Tool::Blur(b) => blur_slot(b, value),
@@ -1017,6 +1129,9 @@ fn node_slot(tool: &mut Tool, value: EffectValue) -> Slot<'_> {
         Tool::TextPlus(t) => text_slot(t, value),
         Tool::Background(b) => background_slot(b, value),
         Tool::FastNoise(f) => noise_slot(f, value),
+        Tool::Plasma(p) => plasma_slot(p, value),
+        Tool::Mandelbrot(m) => mandelbrot_slot(m, value),
+        Tool::DaySky(s) => sky_slot(s, value),
         t if t.is_mask() => mask_slot(t, value),
         _ => None,
     }
@@ -1033,6 +1148,13 @@ fn node_point(tool: &mut Tool, value: EffectValue) -> Point<'_> {
             _ => return None,
         };
         return Some((end.get_or_insert(usual), Mask::PLACES));
+    }
+    if let Tool::Plasma(p) = tool {
+        let (i, true) = Plasma::circle_of(value)? else {
+            return None;
+        };
+        let center = p.circles[i].center.get_or_insert(Plasma::CENTERS[i]);
+        return Some((center, Mask::PLACES));
     }
     if value != EffectValue::Center {
         return None;

@@ -7,7 +7,7 @@ use vidcut_core::model::{Clip, Effect, EffectValue, Picture, Project, TrackKind}
 use vidcut_core::ops::picture::has_picture;
 use vidcut_core::place::OnFrame;
 
-use super::placing::{effect_frame, topmost};
+use super::placing::{Overlay, effect_frame, overlay_button, topmost};
 use super::timeline::tools::landing;
 use super::workspace::Workspace;
 
@@ -117,14 +117,13 @@ impl Workspace {
     }
 
     pub(super) fn show_effects_overlay(&mut self) {
-        let g = &mut self.timeline.picture_grab;
-        (g.tool, g.color, g.reframe, g.effects) = (None, false, false, true);
+        self.timeline.picture_grab.show(Overlay::Effects);
     }
 
     pub(super) fn effects_overlay_button(&mut self, ui: &mut egui::Ui, found: bool) {
         let lit = self.effects_overlay_shown();
-        let b = egui::Button::selectable(lit, "Effects Overlay");
-        if ui.add_enabled(found || lit, b).clicked() {
+        let dim = self.timeline.picture_grab.hidden() == Some(Overlay::Effects);
+        if overlay_button(ui, "Effects Overlay", (lit, dim), found).clicked() {
             self.show_effects_overlay();
         }
     }

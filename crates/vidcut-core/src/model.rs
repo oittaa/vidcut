@@ -3077,7 +3077,7 @@ pub struct Clip {
 /// place: before its first sample and after its last, the area is where that
 /// sample puts it. Another path lasts from its first sample to its last:
 /// before and after them it has no area. Between two samples the area moves
-/// in a straight line.
+/// in a straight line, or along its `bends` at an even speed.
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 pub struct MotionPath {
     /// The kind of thing that `motion.find` found for this path. Left out on
@@ -3091,6 +3091,16 @@ pub struct MotionPath {
     /// The area on frames of the file: at least one sample, one for a
     /// frame, in the order of the frames.
     pub samples: Arc<Vec<PathSample>>,
+    /// The parts of the path that `motion.track` found, each its first and
+    /// its last frame of the file, in the order of the frames. Each frame in
+    /// them is a point of the path, and each end has a sample. Left out when
+    /// it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tracks: Vec<[i64; 2]>,
+    /// Points with no frame in the gaps between the points of the path, in
+    /// the order of the path. Left out when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bends: Vec<PathBend>,
 }
 
 impl PartialEq for MotionPath {
@@ -3098,6 +3108,8 @@ impl PartialEq for MotionPath {
         self.subject == other.subject
             && self.tracked == other.tracked
             && (Arc::ptr_eq(&self.samples, &other.samples) || self.samples == other.samples)
+            && self.tracks == other.tracks
+            && self.bends == other.bends
     }
 }
 
@@ -3107,6 +3119,8 @@ impl std::fmt::Debug for MotionPath {
             .field("subject", &self.subject)
             .field("tracked", &self.tracked)
             .field("samples", &self.samples.len())
+            .field("tracks", &self.tracks.len())
+            .field("bends", &self.bends.len())
             .finish()
     }
 }
@@ -3231,6 +3245,23 @@ impl FindModel {
             Self::Fast
         }
     }
+}
+
+/// A point of a motion path with no frame, in a gap between two points of
+/// the path. The points are the samples and the frames that a track found.
+/// The middle of the area on the frames of the
+/// gap goes at an even speed along the lines from the first sample through
+/// the bends of the gap to the second sample. The size and the turn of the
+/// area change in a straight line.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PathBend {
+    /// The frame of the sample at the start of the gap.
+    pub after: i64,
+    /// The frame of the sample at the end of the gap.
+    pub before: i64,
+    /// The point, `[x, y]` as fractions of the source picture from its top
+    /// left, each from -10 to 10.
+    pub center: [f64; 2],
 }
 
 /// The area of a motion path on one frame of the clip's file.
@@ -6451,8 +6482,9 @@ pub struct Node {
     /// and the `motion` requests refuse the node. Usual: off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
-    /// How much of a `blur`, an `effect` or a `merge` shows, from 0 (the
-    /// picture on its `input`) to 1 (all of the tool). Usual: 1.
+    /// How much of a `blur`, an `effect`, a `merge` or a `tracker` shows,
+    /// from 0 (the picture on its `input`) to 1 (all of the tool). A
+    /// `tracker` with `fg_only` mixes with its `foreground`. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blend: Option<f64>,
     /// Off, a Gaussian Blur `effect` does not blur the alpha. Usual: on.
@@ -6537,6 +6569,14 @@ pub enum Tool {
     /// crops it. Masks on its `detail_map` and `brightness_map` set its
     /// detail and its level at each pixel.
     FastNoise(FastNoise),
+    /// Bands of color in rings about up to four circles. Its `effect_mask`
+    /// crops it.
+    Plasma(Plasma),
+    /// The Mandelbrot set. Its `effect_mask` crops it.
+    Mandelbrot(Mandelbrot),
+    /// The light of a clear sky by day, at a place, a date and an hour. Its
+    /// `effect_mask` crops it.
+    DaySky(DaySky),
 }
 
 /// The patterns of a tracker and what it does with its pictures. A field
@@ -7115,6 +7155,235 @@ pub enum InterpolationSpace {
     /// CIE L*a*b* with the D65 white blends in straight lines. The colors
     /// go to XYZ as linear values with the Rec. 709 primaries.
     Lab,
+}
+
+/// The picture of a `plasma` node. Each circle gives a value v at each
+/// pixel, and `circle_operation` joins the values of the circles into one
+/// value. Each channel is then `(1 + cos(2π × (v + phase + its own
+/// phase))) / 2`.
+/// A field left out is at its usual value. Its numbers can have keyframes,
+/// in the `keys` of its node.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Plasma {
+    /// The size of all rings: 2 makes them twice as wide. From 0 to
+    /// 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+    /// How the values of the circles join. Usual: `add`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circle_operation: Option<PlasmaOperation>,
+    /// The four circles, from circle 1 to circle 4.
+    #[serde(default, skip_serializing_if = "Plasma::circles_usual")]
+    pub circles: [PlasmaCircle; 4],
+    /// Added to the phase of each channel, from -1000000 to 1000000.
+    /// Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<f64>,
+    /// The phase of red, from -1000000 to 1000000. Usual: 0.0625.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub red_phase: Option<f64>,
+    /// The phase of green, from -1000000 to 1000000. Usual: 0.1875.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub green_phase: Option<f64>,
+    /// The phase of blue, from -1000000 to 1000000. Usual: 0.3125.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blue_phase: Option<f64>,
+    /// The phase of the alpha, from -1000000 to 1000000. Usual: 0.4375.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha_phase: Option<f64>,
+    /// The size of the picture.
+    #[serde(default, skip_serializing_if = "ImageFormat::is_usual")]
+    pub image: ImageFormat,
+}
+
+/// The picture of a `mandelbrot` node: the points of the plane that stay
+/// near 0 when z × z + the point is taken again and again from z = 0. A
+/// point that leaves gets a level from its steps, and each channel gets a
+/// color from the level. A field left out is at its usual value. Its
+/// numbers can have keyframes, in the `keys` of its node.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Mandelbrot {
+    /// The point of the plane at the middle of the picture across, from -3
+    /// to 2. Usual: -0.5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_position: Option<f64>,
+    /// The point of the plane at the middle of the picture up, from -2.1 to
+    /// 2.1. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_position: Option<f64>,
+    /// How large the set shows, from 1 to 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f64>,
+    /// A point leaves the set when its distance from 0 is this or more, from
+    /// 2 to 1000000. Usual: 16.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escape_limit: Option<f64>,
+    /// The most steps of a point, from 1 to 1000000. Usual: 256.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iterations: Option<f64>,
+    /// Turns the set counterclockwise about the middle of the picture, in
+    /// degrees, from -1000000 to 1000000. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<f64>,
+    /// How the steps of a point become its level. Usual:
+    /// `continuous_potential`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient_method: Option<MandelbrotGradient>,
+    /// How wide the blend from the set to the outside is, from 0 to 1. Usual:
+    /// 0.125.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient_curve: Option<f64>,
+    /// How many times red repeats over the levels, from -1000000 to
+    /// 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub red_repetitions: Option<f64>,
+    /// How many times green repeats over the levels, as `red_repetitions`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub green_repetitions: Option<f64>,
+    /// How many times blue repeats over the levels, as `red_repetitions`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blue_repetitions: Option<f64>,
+    /// How many times the alpha repeats over the levels, as
+    /// `red_repetitions`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha_repetitions: Option<f64>,
+    /// Moves red along the levels, from -1000000 to 1000000. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub red_phase: Option<f64>,
+    /// Moves green along the levels, as `red_phase`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub green_phase: Option<f64>,
+    /// Moves blue along the levels, as `red_phase`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blue_phase: Option<f64>,
+    /// Moves the alpha along the levels, as `red_phase`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha_phase: Option<f64>,
+    /// The size of the picture.
+    #[serde(default, skip_serializing_if = "ImageFormat::is_usual")]
+    pub image: ImageFormat,
+}
+
+/// The picture of a `day_sky` node: the whole sky. The left edge looks south
+/// and a quarter of the width looks east. The top looks up and the bottom
+/// looks at the horizon. The light is not clamped without `tone_mapping`. A field left out is at its usual
+/// value. Its numbers can have keyframes, in the `keys` of its node.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DaySky {
+    /// The latitude of the place, in degrees north, from 0 to 1000000.
+    /// Usual: 41.38.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latitude: Option<f64>,
+    /// The longitude of the place, in degrees, from 0 to 1000000. Usual:
+    /// 2.15.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub longitude: Option<f64>,
+    /// The day of the month, from 1 to 31. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day: Option<u8>,
+    /// The month, from 1 (January) to 12. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub month: Option<u8>,
+    /// The hour of the day, from 0 to 1000000. Usual: 12.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<f64>,
+    /// How hazy the air is: 0 is clear and 1 is hazy. From 0 to 1000000.
+    /// Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turbidity: Option<f64>,
+    /// On, a tone map brings the light into 0 to 1. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub tone_mapping: bool,
+    /// With `tone_mapping`, the mean light of the picture before the tone
+    /// map, from 0 to 1000000. Usual: 0.72.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exposure: Option<f64>,
+    /// Multiplies the light near the horizon, from 0 to 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizon_brightness: Option<f64>,
+    /// Multiplies how fast the light changes toward the horizon, from 0 to
+    /// 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizon_luminance: Option<f64>,
+    /// Multiplies the light near the sun, from 0 to 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circumsolar_intensity: Option<f64>,
+    /// Multiplies the width of the light near the sun, from 0 to 1000000.
+    /// Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circumsolar_width: Option<f64>,
+    /// Multiplies the backscattered light, from 0 to 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backscattered_light: Option<f64>,
+    /// The size of the picture.
+    #[serde(default, skip_serializing_if = "ImageFormat::is_usual")]
+    pub image: ImageFormat,
+}
+
+/// How the steps of a point of a `mandelbrot` become its level.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MandelbrotGradient {
+    /// A smooth level from the steps and from the distance at the last step.
+    /// The outside blends into the set.
+    #[default]
+    ContinuousPotential,
+    /// A level from the steps alone. Each step gives a band of one level.
+    Iterations,
+}
+
+/// A circle of a `plasma`. A field left out is at its usual value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PlasmaCircle {
+    /// The form of its rings. Usual: `type1` on circle 1 and `type2` on
+    /// the others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<CircleShape>,
+    /// Its middle, `[x, y]` as fractions of the picture from its bottom
+    /// left, each from -10 to 10. Usual: `[0.33, 0.67]`, `[0.67, 0.67]`,
+    /// `[0.67, 0.33]` and `[0.33, 0.33]` on circles 1 to 4.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub center: Option<[f64; 2]>,
+    /// The size of its rings: 2 makes them twice as wide. From 0 to
+    /// 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+}
+
+/// The form of the rings of a circle of a `plasma`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CircleShape {
+    /// The circle gives no value. It is not in `circle_operation`.
+    None,
+    /// Rings of the same width all the way out.
+    Type1,
+    /// Rings that get wider and narrower again, with dark blue at the middle
+    /// with the usual phases.
+    Type2,
+}
+
+/// How a `plasma` joins the values of its circles. The circles join in
+/// turn, from circle 1 to circle 4. A circle
+/// with the shape `none` is not in it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlasmaOperation {
+    /// The value plus the value of the circle.
+    #[default]
+    Add,
+    /// The value less the value of the circle.
+    Subtract,
+    /// The value times the value of the circle.
+    Multiply,
+    /// The value divided by the value of the circle.
+    Divide,
+    /// The larger of the two values.
+    Maximum,
+    /// The smaller of the two values.
+    Minimum,
+    /// The size of the difference between the two values.
+    Difference,
 }
 
 /// What a gradient shows when its `offset` moves it past its start and its
@@ -7719,6 +7988,9 @@ pub enum ToolType {
     TextPlus,
     Background,
     FastNoise,
+    Plasma,
+    Mandelbrot,
+    DaySky,
     MediaIn,
     MediaOut,
 }
@@ -7980,11 +8252,17 @@ pub struct EffectKeys {
 /// colors, from `top_left_red` to `bottom_right_alpha`, and `start`, `end`
 /// and `offset` of its gradient. A `fast_noise` has `center`, `detail`,
 /// `brightness`, `contrast`, `scale`, `y_scale`, `angle`, `seethe`,
-/// `seethe_rate` and the four channels of `color1` and `color2`. A title has
-/// the values of its shadow and its background, from `shadow_offset` to
-/// `background_opacity`. `shadow_offset` and `background_center` are points.
-/// A pattern of a `tracker` has `x_offset` and `y_offset`, and a `point`
-/// pattern also `search_width` and `search_height`.
+/// `seethe_rate` and the four channels of `color1` and `color2`. A `plasma`
+/// has `scale`, `phase`, `red_phase`, `green_phase`, `blue_phase`,
+/// `alpha_phase`, and `circle1_center` to `circle4_scale`. A `mandelbrot`
+/// has `x_position`, `y_position`, `zoom`, `escape_limit`, `iterations`,
+/// `rotation`, `gradient_curve`, and the four phases and repetitions. A
+/// `day_sky` has `latitude`, `longitude`, `time`, `turbidity`, `exposure`
+/// and the five values of its Advanced rows. A title has the values of its
+/// shadow and its background, from `shadow_offset` to `background_opacity`.
+/// `shadow_offset` and `background_center` are points. A pattern of a
+/// `tracker` has `x_offset` and `y_offset`, and a `point` pattern also
+/// `search_width` and `search_height`.
 /// `freeze` of a Film Grain is a curve from 0 to 1. Freeze is on where the
 /// curve is 0.5 or more.
 #[derive(
@@ -8131,6 +8409,39 @@ pub enum EffectValue {
     Color2Green,
     Color2Blue,
     Color2Alpha,
+    Phase,
+    RedPhase,
+    GreenPhase,
+    BluePhase,
+    AlphaPhase,
+    Circle1Center,
+    Circle1Scale,
+    Circle2Center,
+    Circle2Scale,
+    Circle3Center,
+    Circle3Scale,
+    Circle4Center,
+    Circle4Scale,
+    XPosition,
+    YPosition,
+    Zoom,
+    EscapeLimit,
+    Iterations,
+    GradientCurve,
+    RedRepetitions,
+    GreenRepetitions,
+    BlueRepetitions,
+    AlphaRepetitions,
+    Latitude,
+    Longitude,
+    Time,
+    Turbidity,
+    Exposure,
+    HorizonBrightness,
+    HorizonLuminance,
+    CircumsolarIntensity,
+    CircumsolarWidth,
+    BackscatteredLight,
     ShadowOffset,
     ShadowBlur,
     ShadowOpacity,
@@ -8160,6 +8471,8 @@ pub enum EffectKind {
     Vignette(Vignette),
     /// Makes the detail of the picture stronger.
     Sharpen(Sharpen),
+    /// Takes the picture from one color space and gamma to another.
+    ColorSpaceTransform(ColorSpaceTransform),
 }
 
 /// The effects there are.
@@ -8172,6 +8485,7 @@ pub enum EffectType {
     FilmGrain,
     Vignette,
     Sharpen,
+    ColorSpaceTransform,
 }
 
 /// A Gaussian blur. Its spread (the sigma of its curve) is 0.075 × the
@@ -8339,6 +8653,202 @@ pub struct Sharpen {
     /// change it. At 1 the colors keep their detail. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sharpen_chroma: Option<f64>,
+}
+
+/// A color space transform. It decodes `input_gamma` to linear light,
+/// changes the primaries of `input_color_space` to those of
+/// `output_color_space` through CIE XYZ, and encodes `output_gamma`. It does
+/// no white point adaptation. Each camera curve and gamut is that of its
+/// maker's own paper. Nothing stops the colors at 0 or 1, and the alpha does
+/// not change. It works on the code values, after the transform and the crop.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ColorSpaceTransform {
+    /// The primaries of the picture that comes in. Usual: `rec709`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_color_space: Option<TransformSpace>,
+    /// The curve of the picture that comes in. Usual: `gamma24`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_gamma: Option<TransformGamma>,
+    /// The primaries of the picture that goes out. Usual: `rec709`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_color_space: Option<TransformSpace>,
+    /// The curve of the picture that goes out. Usual: `gamma24`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_gamma: Option<TransformGamma>,
+}
+
+/// The primaries of a color space transform. Each has a D65 white.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransformSpace {
+    /// ITU-R BT.709, as HD video is.
+    #[default]
+    Rec709,
+    /// ITU-R BT.2020. Fujifilm F-Gamut and Nikon N-Gamut are the same.
+    Rec2020,
+    /// P3 with a D65 white.
+    P3D65,
+    /// ARRI Wide Gamut 3, of ALEXA cameras with LogC3.
+    ArriWideGamut3,
+    /// ARRI Wide Gamut 4, of ALEXA 35 cameras with LogC4.
+    ArriWideGamut4,
+    /// Blackmagic Wide Gamut (Generation 5). Its white is 0.312717,
+    /// 0.3290312.
+    BlackmagicWideGamut,
+    /// Canon Cinema Gamut.
+    CanonCinemaGamut,
+    /// DaVinci Wide Gamut.
+    #[serde(rename = "davinci_wide_gamut")]
+    DaVinciWideGamut,
+    /// DJI D-Gamut.
+    DjiDGamut,
+    /// Panasonic V-Gamut.
+    PanasonicVGamut,
+    /// REDWideGamutRGB.
+    RedWideGamutRgb,
+    /// Sony S-Gamut3.
+    SonySGamut3,
+    /// Sony S-Gamut3.Cine.
+    SonySGamut3Cine,
+}
+
+impl TransformSpace {
+    pub const ALL: [TransformSpace; 13] = [
+        Self::Rec709,
+        Self::Rec2020,
+        Self::P3D65,
+        Self::ArriWideGamut3,
+        Self::ArriWideGamut4,
+        Self::BlackmagicWideGamut,
+        Self::CanonCinemaGamut,
+        Self::DaVinciWideGamut,
+        Self::DjiDGamut,
+        Self::PanasonicVGamut,
+        Self::RedWideGamutRgb,
+        Self::SonySGamut3,
+        Self::SonySGamut3Cine,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Rec709 => "Rec.709",
+            Self::Rec2020 => "Rec.2020",
+            Self::P3D65 => "P3-D65",
+            Self::ArriWideGamut3 => "ARRI Wide Gamut 3",
+            Self::ArriWideGamut4 => "ARRI Wide Gamut 4",
+            Self::BlackmagicWideGamut => "Blackmagic Wide Gamut",
+            Self::CanonCinemaGamut => "Canon Cinema Gamut",
+            Self::DaVinciWideGamut => "DaVinci Wide Gamut",
+            Self::DjiDGamut => "DJI D-Gamut",
+            Self::PanasonicVGamut => "Panasonic V-Gamut",
+            Self::RedWideGamutRgb => "RED Wide Gamut RGB",
+            Self::SonySGamut3 => "Sony S-Gamut3",
+            Self::SonySGamut3Cine => "Sony S-Gamut3.Cine",
+        }
+    }
+}
+
+/// The curve of a color space transform, from linear light to code values.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransformGamma {
+    /// Linear light: no curve.
+    Linear,
+    /// A pure power of 1 / 2.2. It mirrors below 0.
+    Gamma22,
+    /// A pure power of 1 / 2.4, as the BT.1886 display is. It mirrors below
+    /// 0.
+    #[default]
+    Gamma24,
+    /// A pure power of 1 / 2.6. It mirrors below 0.
+    Gamma26,
+    /// The sRGB curve of IEC 61966-2-1. It mirrors below 0.
+    Srgb,
+    /// The camera curve of ITU-R BT.709. It mirrors below 0.
+    Rec709,
+    /// ARRI LogC3, at EI 800.
+    ArriLogC3,
+    /// ARRI LogC4.
+    ArriLogC4,
+    /// Apple Log.
+    AppleLog,
+    /// Blackmagic Film Generation 5.
+    BlackmagicFilmGen5,
+    /// Canon Log.
+    CanonLog,
+    /// Canon Log 2.
+    CanonLog2,
+    /// Canon Log 3.
+    CanonLog3,
+    /// DaVinci Intermediate.
+    #[serde(rename = "davinci_intermediate")]
+    DaVinciIntermediate,
+    /// DJI D-Log.
+    DjiDLog,
+    /// Fujifilm F-Log.
+    FujifilmFLog,
+    /// Fujifilm F-Log2.
+    FujifilmFLog2,
+    /// Nikon N-Log.
+    NikonNLog,
+    /// Panasonic V-Log.
+    PanasonicVLog,
+    /// RED Log3G10.
+    RedLog3G10,
+    /// Sony S-Log3.
+    SonySLog3,
+}
+
+impl TransformGamma {
+    pub const ALL: [TransformGamma; 21] = [
+        Self::Linear,
+        Self::Gamma22,
+        Self::Gamma24,
+        Self::Gamma26,
+        Self::Srgb,
+        Self::Rec709,
+        Self::ArriLogC3,
+        Self::ArriLogC4,
+        Self::AppleLog,
+        Self::BlackmagicFilmGen5,
+        Self::CanonLog,
+        Self::CanonLog2,
+        Self::CanonLog3,
+        Self::DaVinciIntermediate,
+        Self::DjiDLog,
+        Self::FujifilmFLog,
+        Self::FujifilmFLog2,
+        Self::NikonNLog,
+        Self::PanasonicVLog,
+        Self::RedLog3G10,
+        Self::SonySLog3,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Linear => "Linear",
+            Self::Gamma22 => "Gamma 2.2",
+            Self::Gamma24 => "Gamma 2.4",
+            Self::Gamma26 => "Gamma 2.6",
+            Self::Srgb => "sRGB",
+            Self::Rec709 => "Rec.709",
+            Self::ArriLogC3 => "ARRI LogC3",
+            Self::ArriLogC4 => "ARRI LogC4",
+            Self::AppleLog => "Apple Log",
+            Self::BlackmagicFilmGen5 => "Blackmagic Film Gen 5",
+            Self::CanonLog => "Canon Log",
+            Self::CanonLog2 => "Canon Log 2",
+            Self::CanonLog3 => "Canon Log 3",
+            Self::DaVinciIntermediate => "DaVinci Intermediate",
+            Self::DjiDLog => "DJI D-Log",
+            Self::FujifilmFLog => "Fujifilm F-Log",
+            Self::FujifilmFLog2 => "Fujifilm F-Log2",
+            Self::NikonNLog => "Nikon N-Log",
+            Self::PanasonicVLog => "Panasonic V-Log",
+            Self::RedLog3G10 => "RED Log3G10",
+            Self::SonySLog3 => "Sony S-Log3",
+        }
+    }
 }
 
 /// Which values of a vignette work.
@@ -8947,13 +9457,14 @@ impl GrainPreset {
 }
 
 impl EffectType {
-    pub const ALL: [EffectType; 6] = [
+    pub const ALL: [EffectType; 7] = [
         EffectType::GaussianBlur,
         EffectType::MosaicBlur,
         EffectType::Glow,
         EffectType::FilmGrain,
         EffectType::Vignette,
         EffectType::Sharpen,
+        EffectType::ColorSpaceTransform,
     ];
 
     pub fn name(self) -> &'static str {
@@ -8964,6 +9475,7 @@ impl EffectType {
             Self::FilmGrain => "Film Grain",
             Self::Vignette => "Vignette",
             Self::Sharpen => "Sharpen",
+            Self::ColorSpaceTransform => "Color Space Transform",
         }
     }
 
@@ -8975,6 +9487,9 @@ impl EffectType {
             Self::FilmGrain => EffectKind::FilmGrain(Box::default()),
             Self::Vignette => EffectKind::Vignette(Vignette::default()),
             Self::Sharpen => EffectKind::Sharpen(Sharpen::default()),
+            Self::ColorSpaceTransform => {
+                EffectKind::ColorSpaceTransform(ColorSpaceTransform::default())
+            }
         };
         Effect {
             on: true,
@@ -9427,6 +9942,24 @@ impl Sharpen {
 
     pub fn chroma(&self) -> f64 {
         self.sharpen_chroma.unwrap_or(Self::GAIN)
+    }
+}
+
+impl ColorSpaceTransform {
+    pub fn input_space(&self) -> TransformSpace {
+        self.input_color_space.unwrap_or_default()
+    }
+
+    pub fn input_curve(&self) -> TransformGamma {
+        self.input_gamma.unwrap_or_default()
+    }
+
+    pub fn output_space(&self) -> TransformSpace {
+        self.output_color_space.unwrap_or_default()
+    }
+
+    pub fn output_curve(&self) -> TransformGamma {
+        self.output_gamma.unwrap_or_default()
     }
 }
 

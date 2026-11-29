@@ -6,11 +6,12 @@
 - Elastic Wave.
 - The Mixer strip of a track: arm and inserts.
 - The Inspector of an audio track, with the Dialogue Leveler of the track.
-- The Bus Format window, the bus strips of the Mixer and the Bus Outputs of a track header.
-- The Output Tracks of the Export page, with the Normalize switch of each track.
+- The Bus Assign window, and the Bus Outputs of a track header on the Audio page.
+- The Normalize switch of each Output Track on the Export page.
 - Bus Sends: ten more outputs of a track, each with a level and a pan.
 - VCAs.
 - The color of a bus, and Duplicate of the Bus Format window.
+- The Bus Format window: a selection of several rows, and the question before Remove of a bus in use.
 - The pan of a bus that outputs to another bus.
 - The pan of a Mono track into a bus with a C. Measure more places first: only 50L, 100L and 100B are known.
 - Timeline Track and All Timeline Tracks as an Output Track.
@@ -38,4 +39,3 @@
 - The Pitch and the Music Remixer of a clip in the Inspector.
 - Measure the Ducker by Sound level with a Hold other than 150 ms. Measure it with a Rise Time that is not a multiple of 10 ms.
 - Measure the Ducker when a source starts again during the Hold or the recovery.
-- A new Ducker has the other track as Source 1 on a timeline with two audio tracks. With three tracks, Source 1 is empty.

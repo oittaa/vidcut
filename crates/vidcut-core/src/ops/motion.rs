@@ -6,8 +6,8 @@ use crate::composition::Frames;
 use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::model::{
-    Clip, FindValues, MotionPath, PathCenter, PathSample, Pattern, PatternKind, Project, Subject,
-    Tracker,
+    Clip, FindValues, MotionPath, PathBend, PathCenter, PathSample, Pattern, PatternKind, Project,
+    Subject, Tracker,
 };
 use crate::motion::{self, Area};
 use crate::render::FileClock;
@@ -18,6 +18,8 @@ use super::locate;
 pub struct PathChange<'a> {
     pub samples: Option<&'a [PathSample]>,
     pub clear: Option<[i64; 2]>,
+    pub remove: Option<&'a [i64]>,
+    pub bends: Option<&'a [PathBend]>,
 }
 
 pub fn takes(c: &Clip) -> bool {
@@ -133,6 +135,8 @@ pub fn add(
             subject: None,
             tracked: false,
             samples: Arc::new(samples.to_vec()),
+            tracks: Vec::new(),
+            bends: Vec::new(),
         }),
         ..Pattern::new(name)
     });
@@ -141,7 +145,9 @@ pub fn add(
 
 pub fn set(p: &mut Project, id: &str, (tracker, k): (&str, u32), change: PathChange) -> Result<()> {
     if change == PathChange::default() {
-        return Err(Error::usage("motion.set needs samples or a range to clear"));
+        return Err(Error::usage(
+            "motion.set needs samples, bends, frames to remove or a range to clear",
+        ));
     }
     if let Some([first, last]) = change.clear
         && first > last
@@ -158,9 +164,23 @@ pub fn set(p: &mut Project, id: &str, (tracker, k): (&str, u32), change: PathCha
         return Err(Error::invalid(why));
     }
     let pattern = pattern_mut(clip_of(p, id)?, tracker, k)?;
-    let mut samples = (pattern.path.as_ref()).map_or_else(Vec::new, |m| m.samples.to_vec());
+    let mut path = pattern.path.clone().unwrap_or(MotionPath {
+        subject: None,
+        tracked: false,
+        samples: Arc::default(),
+        tracks: Vec::new(),
+        bends: Vec::new(),
+    });
+    let mut samples = path.samples.to_vec();
     if let Some([first, last]) = change.clear {
+        let pins = path.pins(&[first.saturating_sub(1), last.saturating_add(1)]);
         motion::clear(&mut samples, (first, last));
+        samples = motion::put(&samples, &pins);
+        path.clear_tracks((first, last));
+    }
+    if let Some(frames) = change.remove {
+        path.samples = Arc::new(samples);
+        samples = path.without(frames);
     }
     if let Some(new) = change.samples {
         samples = motion::put(&samples, new);
@@ -174,16 +194,15 @@ pub fn set(p: &mut Project, id: &str, (tracker, k): (&str, u32), change: PathCha
     if let Some(why) = motion::samples_problem(&samples) {
         return Err(Error::invalid(why));
     }
-    match pattern.path.as_mut() {
-        Some(m) => m.samples = Arc::new(samples),
-        None => {
-            pattern.path = Some(MotionPath {
-                subject: None,
-                tracked: false,
-                samples: Arc::new(samples),
-            });
-        }
+    path.samples = Arc::new(samples);
+    path.tidy();
+    if let Some(bends) = change.bends {
+        path.bends = bends.to_vec();
     }
+    if let Some(why) = motion::parts_problem(&path) {
+        return Err(Error::invalid(why));
+    }
+    pattern.path = Some(path);
     Ok(())
 }
 
@@ -225,6 +244,7 @@ pub fn shift(c: &mut Clip, by: i64) {
         for s in Arc::make_mut(&mut m.samples) {
             s.frame += by;
         }
+        m.shift_parts(by);
     }
 }
 
@@ -255,6 +275,12 @@ fn shown(k: usize, pattern: &Pattern, at: Option<i64>, samples: bool) -> Value {
     }
     if samples && let Some(m) = &pattern.path {
         v["samples"] = json!(m.samples);
+        if !m.tracks.is_empty() {
+            v["tracks"] = json!(m.tracks);
+        }
+        if !m.bends.is_empty() {
+            v["bends"] = json!(m.bends);
+        }
     }
     v
 }
@@ -298,7 +324,8 @@ pub fn violation(c: &Clip) -> Option<String> {
             c.id
         ));
     }
-    let why = paths(c).find_map(|m| motion::samples_problem(&m.samples));
+    let why = paths(c)
+        .find_map(|m| motion::samples_problem(&m.samples).or_else(|| motion::parts_problem(m)));
     why.map(|why| format!("{}: {why}", c.id))
 }
 
@@ -481,9 +508,9 @@ pub fn tracked(
     if append {
         appended(pattern, &mut samples, start);
     }
+    let frames = samples.iter().map(|s| s.frame);
+    let covered = frames.clone().min().zip(frames.max());
     if let Some(old) = &pattern.path {
-        let frames = samples.iter().map(|s| s.frame);
-        let covered = frames.clone().min().zip(frames.max());
         let stays = |s: &&PathSample| covered.is_none_or(|(a, b)| s.frame < a || s.frame > b);
         let edges = covered.into_iter().flat_map(|(a, b)| [a - 1, b + 1]);
         let pinned: Vec<PathSample> = edges
@@ -494,15 +521,23 @@ pub fn tracked(
         samples.extend(pinned);
         samples.sort_by_key(|s| s.frame);
     }
-    let samples = motion::simplified(&samples);
+    let mut path = MotionPath {
+        subject: None,
+        tracked: true,
+        samples: Arc::default(),
+        tracks: (pattern.path.as_ref()).map_or_else(Vec::new, |m| m.tracks.clone()),
+        bends: (pattern.path.as_ref()).map_or_else(Vec::new, |m| m.bends.clone()),
+    };
+    if let Some((first, last)) = covered {
+        path.add_track([first, last]);
+    }
+    let samples = motion::simplified_between(&samples, &path.ends());
     if let Some(why) = motion::samples_problem(&samples) {
         return Err(Error::invalid(why));
     }
-    pattern.path = Some(MotionPath {
-        subject: None,
-        tracked: true,
-        samples: Arc::new(samples),
-    });
+    path.samples = Arc::new(samples);
+    path.tidy();
+    pattern.path = Some(path);
     pattern.placed = false;
     pattern.tracked_center = None;
     let mut v = shown(k as usize - 1, pattern, None, false);
@@ -526,7 +561,10 @@ pub fn found(
         };
         let stays = old.iter().find(same).copied();
         match stays.and_then(|i| t.patterns[i].path.as_mut()) {
-            Some(m) => m.samples = Arc::new(merged(&m.samples, &track.samples)),
+            Some(m) => {
+                m.samples = Arc::new(merged(&m.samples, &track.samples));
+                m.tidy();
+            }
             None => fresh.push(track),
         }
     }
@@ -552,6 +590,8 @@ pub fn found(
                 subject: Some(subject),
                 tracked: false,
                 samples: Arc::new(track.samples),
+                tracks: Vec::new(),
+                bends: Vec::new(),
             }),
             ..Pattern::new(name)
         });
@@ -591,10 +631,47 @@ mod tests {
                 sample(40, [0.864783, 0.615513]),
                 sample(59, [0.812494, 0.628607]),
             ]),
+            tracks: Vec::new(),
+            bends: Vec::new(),
         });
         let mut found = vec![sample(60, [0.773941, 0.635253])];
         super::appended(&pattern, &mut found, (60, Some(40)));
         let rounded = found[0].center.map(|v| (v * 1e6).round() / 1e6);
         assert_eq!(rounded, [0.805054, 0.632806]);
+    }
+
+    #[test]
+    fn a_removed_sample_keeps_its_frame_in_the_tracked_part() {
+        let mut f = crate::test_support::Fixture::new(&[(10.0, true)]);
+        let clip = f.append("m1", 0, 100);
+        let add = serde_json::json!({"clip": clip, "tool": "tracker"});
+        f.ok(serde_json::json!({"method": "comp.add", "params": add}));
+        let mut p = f.editor.project().clone();
+        let pattern = super::pattern_mut(super::clip_of(&mut p, &clip).unwrap(), "Tracker1", 1);
+        let pattern = pattern.unwrap();
+        pattern.path = Some(MotionPath {
+            subject: None,
+            tracked: true,
+            samples: Arc::new(vec![
+                sample(3, [0.204888, 0.72288]),
+                sample(4, [0.206483, 0.714568]),
+                sample(5, [0.208103, 0.7063]),
+            ]),
+            tracks: vec![[3, 5]],
+            bends: Vec::new(),
+        });
+        let change = super::PathChange {
+            remove: Some(&[4]),
+            ..Default::default()
+        };
+        super::set(&mut p, &clip, ("Tracker1", 1), change).unwrap();
+        let pattern = super::pattern_mut(super::clip_of(&mut p, &clip).unwrap(), "Tracker1", 1);
+        let path = pattern.unwrap().path.clone().unwrap();
+        let frames: Vec<i64> = path.samples.iter().map(|s| s.frame).collect();
+        let center = path.area_at(4.0).unwrap().center;
+        assert_eq!(
+            (frames, path.tracks, center.map(|v| (v * 1e7).round() / 1e7)),
+            (vec![3, 5], vec![[3, 5]], [0.2064955, 0.71459])
+        );
     }
 }

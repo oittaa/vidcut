@@ -104,12 +104,19 @@ impl Duck {
     }
 }
 
-pub fn default_sources(p: &Project, target: &str) -> Vec<String> {
+pub fn other_tracks(p: &Project, target: &str) -> Vec<String> {
     p.tracks
         .iter()
         .filter(|t| t.id != target && t.has_sound())
         .map(|t| t.id.clone())
         .collect()
+}
+
+pub fn default_sources(p: &Project, target: &str) -> Vec<String> {
+    match other_tracks(p, target) {
+        one if one.len() == 1 => one,
+        _ => Vec::new(),
+    }
 }
 
 fn unless_usual(v: f64, usual: f64) -> Option<f64> {
@@ -128,13 +135,21 @@ pub fn patched(p: &Project, target: &str, set: &DuckSet) -> Result<Duck> {
     let t = p
         .track(target)
         .ok_or_else(|| Error::not_found(format!("no track {target}")))?;
+    if set.all_other_tracks && set.sources.is_some() {
+        return Err(Error::invalid(
+            "duck takes sources or all_other_tracks, not both",
+        ));
+    }
     let mut d = match &t.duck {
         Some(d) => d.clone(),
-        None if set.sources.is_some() => Duck::new(Vec::new()),
+        None if set.sources.is_some() || set.all_other_tracks => Duck::new(Vec::new()),
         None => Duck::new(default_sources(p, target)),
     };
     if let Some(on) = set.on {
         d.on = on;
+    }
+    if set.all_other_tracks {
+        d.sources = other_tracks(p, target);
     }
     if let Some(sources) = &set.sources {
         d.sources = Vec::new();

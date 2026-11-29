@@ -907,6 +907,11 @@ The effects of a picture ([spec §8.16](../spec.md#816-effects-pp-765-3526-3536)
   - The fit of the picture sets its size (`OnFrame.fit`). Thus a Zoom and a Pan do not change the shape.
 - `place::Sharpening` holds the gain of each band of a Sharpen, for the brightness and for the colors.
   - A Sharpen with all gains at 0 and Use Alpha on is no work at all (`Sharpening::still`).
+- `place::Converting` holds the two curves and the matrix of a Color Space Transform.
+  - `color_spaces::Curve` gives each curve as a kind and eight numbers (`Curve::shader`). One kind serves all the curves of one form.
+  - `color_spaces::between` makes the matrix through CIE XYZ, from the primaries of `TransformSpace::primaries`.
+  - The same input and output with Use Alpha on is no work at all (`Converting::still`).
+  - `color_spaces` also has the primaries and the matrices of the scopes and the HDR metadata. Thus each set of primaries is in one place.
 
 The draw:
 
@@ -958,6 +963,10 @@ The draw:
   - `Blurred` keeps the buffers (`sharpen::Planes`) until the size changes. Each frame makes the planes again, so there is no cache to keep up to date.
   - The color planes are made only when a color gain is not 0. At a Sharpen Chroma of 1 the color gains are 0 (`Sharpening`).
 - `fs_sharpen` adds the changes to the colors. Each change is for the output, so the colors need no second conversion.
+- `fs_color_transform` does a Color Space Transform in one pass.
+  - `curve_decoded` gives the linear light of a code value. `curve_encoded` gives the code value of the linear light.
+  - Each switches on the kind of the curve. The kinds are a power, a power with a linear toe, and four forms with a log.
+  - With the same color space in and out, it skips the matrix. Why: a code value far above 1 can decode past the range of a 32-bit float, and 0 × infinity is NaN.
 - A canvas with fewer pixels than the frame draws a frame with a Sharpen whole, at the frame size (`place::whole_frame`, `Working::at_frame_size`).
   - A second `Screen` draws the layers, the compound clips, the adjustment clips and the timeline grade at the frame size (`Screen::draw_whole`).
   - `Blurred::scaled` then scales that picture onto the canvas once. The subtitles and the output LUT come after it.
@@ -1400,6 +1409,7 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - BG Only reads the background through the map, and FG Only reads the foreground through the inverse map. Their `Merging.replaces` is on: the result is the moved picture, not a sum.
   - Why: the masks of the spec limit where the moved picture replaces the background. In BG Only and FG Only, a clear part of the moved picture stays clear there.
   - BG Over FG gives two stages. The first puts the background, through the map, over the foreground. With masks or a Blend, a second `Op::Merge` with `Merging.replaces` puts that result into the background.
+  - FG Only with masks or a Blend also gives two stages. The second puts the moved foreground into the foreground as it comes in.
   - With nothing on the Foreground input, FG Only, FG Over BG and BG Over FG give the register of the background.
   - A path gives the reference frame on frames of the file. `Composition::start` makes a Custom Time of the composition into a frame of the file.
 - A Text+ gives one `Op::Text` for each shading element that is on, back to front. The `Inking` of the op holds the text and the element.
@@ -1414,6 +1424,25 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
 - A Fast Noise gives an `Op::Make` with a `place::Noising`. It holds the center in pixels, the noise cells for each pixel and the turn. It also holds the depth of Seethe at the frame, the levels and the colors.
   - For its gradient, it holds the interpolation space, the offset, the repeat and the samples.
   - A mask on a map input first gives a white `Painting` through `place::masked`, in its own register. The `from` of the `Op::Make` holds these registers.
+  - `place::masked` then adds the masks and the Blend.
+- A Plasma gives an `Op::Make` with a `place::Rippling`. Each `place::Ring` holds the middle of a circle in pixels, its shape and its size.
+  - The size is 1 ÷ (the width × Scale × Circle Scale). Thus the distance in pixels times the size gives u ([spec](../spec.md#the-plasma-tool)).
+  - The phases hold Phase plus the phase of each channel. `fs_plasma` joins the values of the rings by the operation.
+  - `place::masked` then adds the masks and the Blend.
+- A Mandelbrot gives an `Op::Make` with a `place::Escaping`. It holds the middle of the frame in pixels, the place in the plane and the size of one pixel in the plane.
+  - It also holds the turn, the escape limit, the iterations, the gradient method and the color values.
+  - `Escaping::ACROSS` and `Escaping::ZOOM_STEP` give the size of one pixel from the width and the Zoom.
+  - `fs_mandelbrot_level` steps the point of each pixel until it leaves the set. It writes the level of the point and a flag into the spare texture.
+  - `escape_band` finds the band of the Iterations method by a test of logarithms. Thus 32-bit floats give the same floor as exact numbers.
+  - `cs_escape_span` finds the lowest and the highest level with atomics. Order-preserving bits of the floats go into a storage buffer.
+  - `fs_mandelbrot` scales the levels of Continuous Potential to 0..1 and gives the colors ([spec](../spec.md#the-mandelbrot-tool)).
+  - `place::masked` then adds the masks and the Blend.
+- A Day Sky gives an `Op::Make` with a `place::Skying`. `Skying::of` finds the place of the sun from the latitude, the longitude, the date and the time.
+  - It also holds the values of the sky model for the luminance and the two chromaticities, and the exposure of the tone mapping.
+  - `Skying::HAZE_LEAST` and `Skying::HAZE_SPAN` give the turbidity of the model from the Turbidity.
+  - `fs_day_sky` gives each pixel a direction of view and writes the light of the sky ([spec](../spec.md#the-day-sky-tool)).
+  - With tone mapping, the light goes to the spare texture first. `cs_sky_light` adds the logarithms of the light in each block of 16 × 16 pixels.
+  - `cs_sky_light_sum` adds the sums of the blocks. `fs_sky_tone` then divides by the count of pixels and applies the tone map.
   - `place::masked` then adds the masks and the Blend.
 - `Working.masks` holds the masks of a tool, a `place::Masks`. Its shapes come from `Composition::masks_of`. A mask with `pass_through` is left out. `Merging.masks` holds the masks of a Merge in the same way.
   - A picture on the effect mask of a tool gives `Masks.picture`, a `place::Picturing`: the register of that picture, its Channel, its range and its Clip.

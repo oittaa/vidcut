@@ -14,6 +14,8 @@ use vidcut_core::place::{
     mapped_rect, window_back,
 };
 use vidcut_core::render::{Placed, Run, VideoPiece};
+use vidcut_core::request::GuiPanel;
+use vidcut_core::shortcuts::Action;
 
 use super::timeline::tools::landing;
 use super::window_overlay::Framing;
@@ -32,6 +34,7 @@ const NOTCH_ZOOM: f64 = 1.1;
 const STILL: Duration = Duration::from_millis(400);
 const TOOL_DOT: f32 = 3.0;
 const TOOL_DOT_ON: Color32 = Color32::from_rgb(230, 50, 50);
+const DIMMED: f32 = 0.45;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Side {
@@ -126,11 +129,27 @@ struct Wheeled {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Overlay {
+pub(super) enum Overlay {
     Tool(PictureTool),
     Color,
     Reframe,
     Effects,
+}
+
+impl Overlay {
+    pub(super) fn panel(self) -> Option<GuiPanel> {
+        match self {
+            Self::Tool(PictureTool::Transform) => Some(GuiPanel::Transform),
+            Self::Tool(PictureTool::Crop) => Some(GuiPanel::Crop),
+            Self::Tool(PictureTool::DynamicZoom) => Some(GuiPanel::DynamicZoom),
+            Self::Tool(
+                PictureTool::Composite | PictureTool::Composition | PictureTool::Stabilization,
+            ) => None,
+            Self::Color => Some(GuiPanel::ColorTool),
+            Self::Reframe => Some(GuiPanel::SmartReframe),
+            Self::Effects => Some(GuiPanel::EffectsOverlay),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -161,6 +180,60 @@ impl Grab {
     pub(super) fn cancel_landing(&mut self) {
         self.landing = None;
     }
+
+    pub(super) fn shown(&self) -> Option<Overlay> {
+        match self.tool {
+            Some(t) => Some(Overlay::Tool(t)),
+            None if self.color => Some(Overlay::Color),
+            None if self.reframe => Some(Overlay::Reframe),
+            None if self.effects => Some(Overlay::Effects),
+            None => None,
+        }
+    }
+
+    pub(super) fn hidden(&self) -> Option<Overlay> {
+        self.put_away
+    }
+
+    pub(super) fn show(&mut self, o: Overlay) {
+        let tool = match o {
+            Overlay::Tool(t) => Some(t),
+            Overlay::Color | Overlay::Reframe | Overlay::Effects => None,
+        };
+        (self.tool, self.color) = (tool, o == Overlay::Color);
+        (self.reframe, self.effects) = (o == Overlay::Reframe, o == Overlay::Effects);
+        self.put_away = None;
+    }
+
+    fn hide(&mut self) {
+        let Some(o) = self.shown() else {
+            return;
+        };
+        (self.tool, self.color, self.reframe, self.effects) = (None, false, false, false);
+        self.put_away = Some(o);
+    }
+
+    pub(super) fn forget_hidden(&mut self, panel: GuiPanel) {
+        if self.put_away.and_then(Overlay::panel) == Some(panel) {
+            self.put_away = None;
+        }
+    }
+}
+
+pub(super) fn overlay_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    (lit, dim): (bool, bool),
+    found: bool,
+) -> egui::Response {
+    ui.scope(|ui| {
+        if dim {
+            ui.multiply_opacity(DIMMED);
+        }
+        let b = egui::Button::selectable(lit || dim, label);
+        ui.add_enabled(found || lit || dim, b)
+    })
+    .inner
 }
 
 fn slopes(back: &[f64; 8], [x, y]: [f64; 2]) -> [f64; 2] {
@@ -934,43 +1007,63 @@ impl Workspace {
     }
 
     pub(super) fn show_picture_tool(&mut self, tool: PictureTool) {
-        let g = &mut self.timeline.picture_grab;
-        (g.tool, g.color, g.reframe, g.effects) = (Some(tool), false, false, false);
+        self.timeline.picture_grab.show(Overlay::Tool(tool));
         self.select_shown();
     }
 
     pub(super) fn show_color_tool(&mut self) {
-        let g = &mut self.timeline.picture_grab;
-        (g.tool, g.color, g.reframe, g.effects) = (None, true, false, false);
+        self.timeline.picture_grab.show(Overlay::Color);
         self.select_shown();
     }
 
-    fn overlay(&self) -> Option<Overlay> {
-        let g = &self.timeline.picture_grab;
-        match g.tool {
-            Some(t) => Some(Overlay::Tool(t)),
-            None if g.color => Some(Overlay::Color),
-            None if g.reframe => Some(Overlay::Reframe),
-            None if g.effects => Some(Overlay::Effects),
-            None => None,
+    fn show_overlay(&mut self, o: Overlay) {
+        match o {
+            Overlay::Tool(t) => self.show_picture_tool(t),
+            Overlay::Color => self.show_color_tool(),
+            Overlay::Reframe => self.show_reframe_tool(),
+            Overlay::Effects => self.show_effects_overlay(),
         }
     }
 
-    pub(super) fn toggle_overlay(&mut self) {
-        let Some(o) = self.overlay() else {
-            match self.timeline.picture_grab.put_away.take() {
-                Some(Overlay::Tool(t)) => self.show_picture_tool(t),
-                Some(Overlay::Color) => self.show_color_tool(),
-                Some(Overlay::Reframe) => self.show_reframe_tool(),
-                Some(Overlay::Effects) => self.show_effects_overlay(),
-                None => {}
+    pub(super) fn viewer_overlay(&mut self, on: Option<bool>) {
+        let g = &self.timeline.picture_grab;
+        match (g.shown(), g.hidden(), on) {
+            (Some(_), _, None | Some(false)) => {
+                self.end_picture_wheel();
+                self.timeline.picture_grab.hide();
             }
-            return;
-        };
-        self.end_picture_wheel();
-        let g = &mut self.timeline.picture_grab;
-        (g.tool, g.color, g.reframe, g.effects) = (None, false, false, false);
-        g.put_away = Some(o);
+            (None, Some(o), None | Some(true)) => self.show_overlay(o),
+            _ => {}
+        }
+    }
+
+    pub(super) fn viewer_overlay_menu(&mut self, ui: &mut egui::Ui) {
+        let g = &self.timeline.picture_grab;
+        let mode = g.shown().or(g.hidden());
+        let key = self.snap.bindings.first(Action::ViewerOverlay);
+        let toggle = egui::Button::new("Toggle On/Off").shortcut_text(key.unwrap_or_default());
+        if ui.add_enabled(mode.is_some(), toggle).clicked() {
+            self.viewer_overlay(None);
+            ui.close();
+        }
+        ui.separator();
+        let found = self.tools_clip().is_some();
+        for (label, o) in [
+            ("Transform", Overlay::Tool(PictureTool::Transform)),
+            ("Crop", Overlay::Tool(PictureTool::Crop)),
+            ("Dynamic Zoom", Overlay::Tool(PictureTool::DynamicZoom)),
+            ("Effects Overlay", Overlay::Effects),
+            (super::reframe::NAME, Overlay::Reframe),
+        ] {
+            let on = mode == Some(o);
+            if ui
+                .add_enabled(found || on, egui::Button::selectable(on, label))
+                .clicked()
+            {
+                self.show_overlay(o);
+                ui.close();
+            }
+        }
     }
 
     pub(super) fn select_shown(&mut self) {
@@ -1002,14 +1095,15 @@ impl Workspace {
         let tool = self.timeline.picture_grab.tool;
         let clip = self.tools_clip();
         let found = clip.is_some();
+        let hidden = self.timeline.picture_grab.hidden();
         for (label, t) in [
             ("Transform", PictureTool::Transform),
             ("Crop", PictureTool::Crop),
             ("Dynamic Zoom", PictureTool::DynamicZoom),
         ] {
             let lit = tool == Some(t);
-            let b = egui::Button::selectable(lit, label);
-            if ui.add_enabled(found || lit, b).clicked() {
+            let dim = hidden == Some(Overlay::Tool(t));
+            if overlay_button(ui, label, (lit, dim), found).clicked() {
                 self.picture_tool(t);
             }
         }
@@ -1100,7 +1194,8 @@ impl Workspace {
     fn color_tool_button(&mut self, ui: &mut egui::Ui, graded: bool, kept: Option<&AutoColor>) {
         let g = &self.timeline.picture_grab;
         let lit = g.color && g.tool.is_none();
-        let r = ui.add_enabled(graded || lit, egui::Button::selectable(lit, "Color"));
+        let dim = g.hidden() == Some(Overlay::Color);
+        let r = overlay_button(ui, "Color", (lit, dim), graded);
         if let Some(a) = kept {
             let at = r.rect.right_top() + vec2(-2.0 * TOOL_DOT, 2.0 * TOOL_DOT);
             let dot = match a.on {
@@ -1788,5 +1883,57 @@ mod tests {
         let drag = (pos2(480.0, 170.0), pos2(524.0, 222.0));
         let p = moved(Hold::Turn, drag, (true, false));
         assert_eq!(p.rotation, Some(-42.51));
+    }
+
+    #[test]
+    fn a_shown_tool_turns_the_other_tools_off() {
+        let mut g = Grab::default();
+        g.show(Overlay::Color);
+        g.show(Overlay::Tool(PictureTool::DynamicZoom));
+        let flags = (g.tool, g.color, g.reframe, g.effects);
+        assert_eq!(flags, (Some(PictureTool::DynamicZoom), false, false, false));
+    }
+
+    #[test]
+    fn hiding_keeps_the_tool() {
+        let mut g = Grab::default();
+        g.show(Overlay::Tool(PictureTool::Crop));
+        g.hide();
+        let kept = Some(Overlay::Tool(PictureTool::Crop));
+        assert_eq!((g.shown(), g.hidden()), (None, kept));
+    }
+
+    #[test]
+    fn hiding_with_no_tool_keeps_nothing() {
+        let mut g = Grab::default();
+        g.hide();
+        assert_eq!((g.shown(), g.hidden()), (None, None));
+    }
+
+    #[test]
+    fn a_shown_tool_ends_the_hidden_one() {
+        let mut g = Grab::default();
+        g.show(Overlay::Effects);
+        g.hide();
+        g.show(Overlay::Color);
+        assert_eq!((g.shown(), g.hidden()), (Some(Overlay::Color), None));
+    }
+
+    #[test]
+    fn closing_the_hidden_tool_forgets_it() {
+        let mut g = Grab::default();
+        g.show(Overlay::Reframe);
+        g.hide();
+        g.forget_hidden(GuiPanel::SmartReframe);
+        assert_eq!(g.hidden(), None);
+    }
+
+    #[test]
+    fn closing_another_tool_keeps_the_hidden_one() {
+        let mut g = Grab::default();
+        g.show(Overlay::Tool(PictureTool::Transform));
+        g.hide();
+        g.forget_hidden(GuiPanel::Crop);
+        assert_eq!(g.hidden(), Some(Overlay::Tool(PictureTool::Transform)));
     }
 }

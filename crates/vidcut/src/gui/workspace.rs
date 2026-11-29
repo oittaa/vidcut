@@ -15,6 +15,7 @@ pub use super::timeline::{EditSel, Side, TrackRef};
 pub use super::viewer::{TwoUp, TwoUpCell, TwoUpMode};
 
 use super::effect_browser::EffectsTab;
+use super::placing::Overlay;
 use super::shortcuts::Fired;
 use super::shuttle::Jkl;
 use super::theme::{self, Deco};
@@ -337,6 +338,7 @@ impl Workspace {
             GuiPanel::QuickExport => self.open_quick_export(ctx),
             GuiPanel::Jobs => self.export.show_jobs = true,
             GuiPanel::Mixer => self.show_mixer = true,
+            GuiPanel::BusFormat => self.open_bus_format(),
             GuiPanel::KeyframeTray => self.key_tray = true,
             GuiPanel::Preferences => self.open_preferences(ctx),
             GuiPanel::KeyboardCustomization => self.preferences.keys_open = true,
@@ -424,6 +426,7 @@ impl Workspace {
                 live::GuiChange::Pan(track) => self.open_track_pan(&track)?,
                 live::GuiChange::Leveler(track) => self.open_track_leveler(&track)?,
                 live::GuiChange::Close(panel) => self.close_panel(panel),
+                live::GuiChange::ViewerOverlay(on) => self.viewer_overlay(on),
                 live::GuiChange::Page(Page::Effects | Page::Color | Page::Export | Page::Audio)
                     if self.project().is_none() =>
                 {
@@ -445,6 +448,8 @@ impl Workspace {
                 live::GuiChange::EditJob(job) => self.set_edit_job(job)?,
                 live::GuiChange::Nodes(nodes, active) => self.pick_nodes(nodes, active)?,
                 live::GuiChange::Element(e) => self.effects_page.element = e,
+                live::GuiChange::Path(k) => self.pick_path(k)?,
+                live::GuiChange::PathTool(tool) => self.effects_page.path_tool = tool,
                 live::GuiChange::GradeNodes(nodes, current) => {
                     self.pick_grade_nodes(nodes, current)?
                 }
@@ -468,6 +473,7 @@ impl Workspace {
 
     pub fn close_panel(&mut self, panel: vidcut_core::request::GuiPanel) {
         use vidcut_core::request::GuiPanel;
+        self.timeline.picture_grab.forget_hidden(panel);
         if self.effects_page.page == Page::Audio
             && let Some(on) = self.audio_page.panel(panel)
         {
@@ -478,6 +484,7 @@ impl Workspace {
             GuiPanel::QuickExport => self.export.close_quick(),
             GuiPanel::Jobs => self.export.show_jobs = false,
             GuiPanel::Mixer => self.show_mixer = false,
+            GuiPanel::BusFormat => self.mixer.bus_format = None,
             GuiPanel::KeyframeTray => self.key_tray = false,
             GuiPanel::Preferences => self.preferences.open = false,
             GuiPanel::KeyboardCustomization => self.preferences.keys_open = false,
@@ -551,6 +558,7 @@ impl Workspace {
             (GuiPanel::QuickExport, quick),
             (GuiPanel::Jobs, self.export.show_jobs),
             (GuiPanel::Mixer, audio.map_or(self.show_mixer, |a| a.mixer)),
+            (GuiPanel::BusFormat, self.mixer.bus_format.is_some()),
             (GuiPanel::KeyframeTray, self.key_tray),
             (GuiPanel::Preferences, self.preferences.open),
             (GuiPanel::KeyboardCustomization, self.preferences.keys_open),
@@ -621,6 +629,8 @@ impl Workspace {
             nodes: self.effects_page.nodes.clone(),
             node: self.effects_page.picked().map(str::to_owned),
             element: self.effects_page.element,
+            path: self.picked_path(),
+            path_tool: self.effects_page.path_tool,
             grade_nodes: match page {
                 Page::Color => self.effects_page.picked_grade().to_vec(),
                 Page::Effects | Page::Cut | Page::Export | Page::Audio => Vec::new(),
@@ -649,6 +659,7 @@ impl Workspace {
                 .into_iter()
                 .filter_map(|(panel, open)| open.then_some(panel))
                 .collect(),
+            hidden_overlay: (self.timeline.picture_grab.hidden()).and_then(Overlay::panel),
             jobs: self.export.selected.clone(),
             job_details: self.export.job_details,
             clips: !self.export.hide_clips,
@@ -1388,6 +1399,7 @@ impl Workspace {
                 self.create_subclip_button(ui);
             });
             ui.menu_button("View", |ui| {
+                ui.menu_button("Viewer Overlay", |ui| self.viewer_overlay_menu(ui));
                 ui.menu_button("Safe Area", |ui| self.safe_area_menu(ui));
                 ui.menu_button("Scopes", |ui| self.scopes_menu(ui));
                 let mut on = self.snap.show_upscale;
@@ -1398,6 +1410,7 @@ impl Workspace {
             });
             ui.menu_button("Playback", |ui| self.playback_menu(ui));
             ui.menu_button("Color", |ui| self.color_menu(ui));
+            ui.menu_button("Audio", |ui| self.audio_menu(ui));
             ui.separator();
             self.bar_buttons(ui);
         });
@@ -1965,7 +1978,7 @@ impl Workspace {
             }
         }
         if fired.pressed(Action::ViewerOverlay) {
-            self.toggle_overlay();
+            self.viewer_overlay(None);
         }
         if fired.pressed(Action::Split) {
             self.split_at_playhead();

@@ -240,6 +240,8 @@ actions! {
     SourceEnd "source_end",
     ClipIn "clip_in",
     ClipOut "clip_out",
+    InsertAndModify "insert_and_modify",
+    ModifyOnly "modify_only",
     Undo "undo",
     Redo "redo",
     Import "import",
@@ -267,7 +269,9 @@ impl Action {
             | Action::SourceStart
             | Action::SourceEnd
             | Action::ClipIn
-            | Action::ClipOut => Panel::Effects,
+            | Action::ClipOut
+            | Action::InsertAndModify
+            | Action::ModifyOnly => Panel::Effects,
             Action::AddSerialNode
             | Action::AddNodeBefore
             | Action::AddParallelNode
@@ -1785,7 +1789,26 @@ pub const SHORTCUTS: &[Shortcut] = &[
         "Out of the clip",
         None,
     ),
-    same(Nodes, Action::Delete, "Delete the selected nodes", None),
+    own(
+        Nodes,
+        Action::InsertAndModify,
+        &["Shift+I"],
+        "Insert and Modify",
+        Some("A click on a gap of the selected path adds a point."),
+    ),
+    own(
+        Nodes,
+        Action::ModifyOnly,
+        &["Shift+M"],
+        "Modify Only",
+        Some("A click on the selected path adds no point."),
+    ),
+    same(
+        Nodes,
+        Action::Delete,
+        "Delete the selected nodes",
+        Some("With points of a path selected, it deletes only those points."),
+    ),
     same(Nodes, Action::Copy, "Copy the selected nodes", None),
     same(Nodes, Action::Cut, "Cut the selected nodes", None),
     same(

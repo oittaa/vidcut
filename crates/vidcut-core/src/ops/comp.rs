@@ -4,8 +4,9 @@ use crate::composition::{Corner, Frames, cleaned};
 use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::model::{
-    Background, Composition, Connect, Ease, EffectValue, FastNoise, ImageFormat, MotionPath, Node,
-    PathSample, Pattern, PatternKind, Project, ShadingElement, Tool, ToolType,
+    Background, Composition, Connect, DaySky, Ease, EffectValue, FastNoise, ImageFormat,
+    Mandelbrot, MotionPath, Node, PathSample, Pattern, PatternKind, Plasma, Project,
+    ShadingElement, Tool, ToolType,
 };
 use crate::request::{NodeChange, NodeInput, PatternTrim};
 
@@ -632,6 +633,9 @@ fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
         }
         Tool::Background(b) => background_applied(b, &mut left),
         Tool::FastNoise(f) => noise_applied(f, &mut left)?,
+        Tool::Plasma(p) => plasma_applied(p, &mut left),
+        Tool::Mandelbrot(m) => mandelbrot_applied(m, &mut left),
+        Tool::DaySky(s) => sky_applied(s, &mut left),
         Tool::MediaIn | Tool::MediaOut => {}
     }
     if left != NodeChange::default() {
@@ -708,6 +712,84 @@ fn noise_applied(f: &mut FastNoise, left: &mut NodeChange) -> Result<()> {
     given(&mut left.sub_pixel, &mut f.sub_pixel);
     image_applied(&mut f.image, left);
     Ok(())
+}
+
+fn plasma_applied(p: &mut Plasma, left: &mut NodeChange) {
+    let changes = [
+        (
+            &mut left.circle1_shape,
+            &mut left.circle1_center,
+            &mut left.circle1_scale,
+        ),
+        (
+            &mut left.circle2_shape,
+            &mut left.circle2_center,
+            &mut left.circle2_scale,
+        ),
+        (
+            &mut left.circle3_shape,
+            &mut left.circle3_center,
+            &mut left.circle3_scale,
+        ),
+        (
+            &mut left.circle4_shape,
+            &mut left.circle4_center,
+            &mut left.circle4_scale,
+        ),
+    ];
+    for (c, (shape, center, scale)) in p.circles.iter_mut().zip(changes) {
+        given(shape, &mut c.shape);
+        given(center, &mut c.center);
+        given(scale, &mut c.scale);
+    }
+    given(&mut left.scale, &mut p.scale);
+    given(&mut left.circle_operation, &mut p.circle_operation);
+    given(&mut left.phase, &mut p.phase);
+    given(&mut left.red_phase, &mut p.red_phase);
+    given(&mut left.green_phase, &mut p.green_phase);
+    given(&mut left.blue_phase, &mut p.blue_phase);
+    given(&mut left.alpha_phase, &mut p.alpha_phase);
+    image_applied(&mut p.image, left);
+}
+
+fn mandelbrot_applied(m: &mut Mandelbrot, left: &mut NodeChange) {
+    given(&mut left.x_position, &mut m.x_position);
+    given(&mut left.y_position, &mut m.y_position);
+    given(&mut left.zoom, &mut m.zoom);
+    given(&mut left.escape_limit, &mut m.escape_limit);
+    given(&mut left.iterations, &mut m.iterations);
+    given(&mut left.values.rotation, &mut m.rotation);
+    given(&mut left.gradient_method, &mut m.gradient_method);
+    given(&mut left.gradient_curve, &mut m.gradient_curve);
+    given(&mut left.red_repetitions, &mut m.red_repetitions);
+    given(&mut left.green_repetitions, &mut m.green_repetitions);
+    given(&mut left.blue_repetitions, &mut m.blue_repetitions);
+    given(&mut left.alpha_repetitions, &mut m.alpha_repetitions);
+    given(&mut left.red_phase, &mut m.red_phase);
+    given(&mut left.green_phase, &mut m.green_phase);
+    given(&mut left.blue_phase, &mut m.blue_phase);
+    given(&mut left.alpha_phase, &mut m.alpha_phase);
+    image_applied(&mut m.image, left);
+}
+
+fn sky_applied(s: &mut DaySky, left: &mut NodeChange) {
+    given(&mut left.latitude, &mut s.latitude);
+    given(&mut left.longitude, &mut s.longitude);
+    given(&mut left.time, &mut s.time);
+    given(&mut left.turbidity, &mut s.turbidity);
+    given(&mut left.exposure, &mut s.exposure);
+    given(&mut left.horizon_brightness, &mut s.horizon_brightness);
+    given(&mut left.horizon_luminance, &mut s.horizon_luminance);
+    given(
+        &mut left.circumsolar_intensity,
+        &mut s.circumsolar_intensity,
+    );
+    given(&mut left.circumsolar_width, &mut s.circumsolar_width);
+    given(&mut left.backscattered_light, &mut s.backscattered_light);
+    given(&mut left.day, &mut s.day);
+    given(&mut left.month, &mut s.month);
+    taken(&mut left.tone_mapping, &mut s.tone_mapping);
+    image_applied(&mut s.image, left);
 }
 
 fn element_of(change: &mut NodeChange) -> Result<u8> {
@@ -1083,6 +1165,7 @@ fn trimmed(
             let to = super::motion::PathChange {
                 clear: Some(span),
                 samples: Some(edge).filter(|e| !e.is_empty()),
+                ..Default::default()
             };
             super::motion::set(p, id, (name, k), to)?;
             Ok(false)

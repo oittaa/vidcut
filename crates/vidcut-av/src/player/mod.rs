@@ -198,6 +198,7 @@ pub(crate) struct Control {
     epoch: u64,
     epoch_at: Instant,
     pub trims: Vec<f64>,
+    pub bus_faders: Vec<Option<f64>>,
     pub trims_gen: u64,
     pub muted: bool,
     scrubbing: bool,
@@ -294,6 +295,7 @@ pub(crate) struct AudioSnap {
     pub plan_gen: u64,
     pub mode: Mode,
     pub trims: Vec<f64>,
+    pub bus_faders: Vec<Option<f64>>,
     pub trims_gen: u64,
     pub muted: bool,
     pub scrub: Option<(i64, u64)>,
@@ -669,6 +671,7 @@ impl Shared {
             plan_gen: ctl.plan_gen,
             mode: ctl.mode,
             trims: ctl.trims.clone(),
+            bus_faders: ctl.bus_faders.clone(),
             trims_gen: ctl.trims_gen,
             muted: ctl.muted,
             scrub: ctl.scrub,
@@ -802,6 +805,7 @@ impl Player {
                 epoch: 0,
                 epoch_at: Instant::now(),
                 trims: Vec::new(),
+                bus_faders: Vec::new(),
                 trims_gen: 0,
                 muted: false,
                 scrubbing: config.audio_scrubbing,
@@ -1043,6 +1047,16 @@ impl Player {
                 ctl.trims.resize(lane + 1, 0.0);
             }
             ctl.trims[lane] = db;
+            ctl.trims_gen += 1;
+        });
+    }
+
+    pub fn set_bus_fader(&self, bus: usize, db: f64) {
+        self.shared.change(false, |ctl, _, _| {
+            if ctl.bus_faders.len() <= bus {
+                ctl.bus_faders.resize(bus + 1, None);
+            }
+            ctl.bus_faders[bus] = Some(db);
             ctl.trims_gen += 1;
         });
     }
@@ -1353,6 +1367,7 @@ fn replace_plan(ctl: &mut Control, plan: Plan) {
     ctl.plan_gen += 1;
     ctl.error = None;
     ctl.trims.clear();
+    ctl.bus_faders.clear();
     ctl.trims_gen += 1;
 }
 

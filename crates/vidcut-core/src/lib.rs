@@ -2,6 +2,7 @@ pub mod analysis;
 pub mod auto_color;
 pub mod catalog;
 pub mod change;
+pub mod color_spaces;
 pub mod composition;
 pub mod compressor;
 pub mod cube;

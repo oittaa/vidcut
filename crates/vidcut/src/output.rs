@@ -1607,9 +1607,9 @@ fn live(method: &str, r: &Response) -> Option<()> {
         "gui.quit" | "gui.window" | "gui.trim_editor" | "gui.dynamic_trim" => {
             println!("ok {method}")
         }
-        "gui.state" | "gui.show" | "gui.close" | "gui.target" | "gui.timeline" | "gui.page"
-        | "gui.nodes" | "gui.grade_nodes" | "gui.node_view" | "gui.gallery" | "gui.viewers"
-        | "gui.page_time" => {
+        "gui.state" | "gui.show" | "gui.close" | "gui.viewer_overlay" | "gui.target"
+        | "gui.timeline" | "gui.page" | "gui.nodes" | "gui.grade_nodes" | "gui.node_view"
+        | "gui.gallery" | "gui.viewers" | "gui.page_time" => {
             let t = &v["timeline"];
             let nodes: Vec<&str> = v["nodes"]
                 .as_array()
@@ -1715,6 +1715,8 @@ fn live(method: &str, r: &Response) -> Option<()> {
                     windows.join(" ")
                 }
             );
+            let hidden = v["hidden_overlay"].as_str();
+            println!("hidden overlay {}", hidden.unwrap_or("-"));
         }
         "pool.set" => println!(
             "pool: bin {:?}, sorted by {}{}, {} view{}",

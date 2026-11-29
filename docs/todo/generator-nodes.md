@@ -1,6 +1,5 @@
 # Generator nodes
 
-- The Plasma, Day Sky and Mandelbrot tools.
 - Keyframes on the stops of the Background gradient.
 - Measure the pixel places of Start and End of a Linear gradient (script section G1).
 - The noise function of Resolve in Fast Noise.
