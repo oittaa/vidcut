@@ -414,6 +414,19 @@ The bar and the Jobs button:
   - Move Offsets in the transport row shows when a Tracker is selected (`EffectsPage::move_offsets`).
     - While it is on, each pattern shows its offset point, also with no offset. A press near the point takes it before the boxes.
     - The release sends one `comp.set` with `pattern_offset`.
+- The viewer draws the path of each pattern of a selected Tracker (`Workspace::tracker_paths`).
+  - A click on a tracked part of a path selects the path (`EffectsPage::path_pick`). A click on a gap does not. A click on nothing ends the selection. `gui.nodes` with `path` also selects it.
+  - The selected path shows its tracked parts in red and its gaps in white. Its bends are squares. The frame point nearest to the pointer is a white dot.
+  - Insert and Modify and Modify Only show in the transport row while a path is selected (`EffectsPage::path_tool`). Shift+I and Shift+M pick them then.
+  - A drag of a bend moves it. A drag on a tracked part moves the nearest frame (`Bending`).
+  - With Insert and Modify, a click or a drag on a gap adds a bend there. A drag near a sample at the end of a gap moves that sample.
+  - A click on a bend or on a frame point inside a tracked part selects it (`PathPoint`, `MotionPath::inner_point`). Ctrl+click adds it or takes it out (`EffectsPage::path_points`). A yellow square shows a selected point.
+  - The selection keeps the path that it is on (`EffectsPage::path_points_on`). Any change of that path, for example an undo, clears the selection.
+  - Delete and the Delete Points button send one `motion.set` (`Workspace::delete_path_points`). It has the other bends, and the frames of the selected frame points in `remove`.
+    - Why: `remove` takes away a key, and the frames next to it keep their places (`MotionPath::without`). `clear` cuts the tracked part, which makes a gap.
+    - With no point selected, Delete takes away the selected nodes.
+  - The release sends one `motion.set`: all the bends, or the moved frame and the tracked frames next to it (`MotionPath::moved`).
+    - Why: then no other tracked frame moves, and one undo step takes the drag back.
 
 **View state.**
 

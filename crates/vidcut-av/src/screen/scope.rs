@@ -1,3 +1,4 @@
+use vidcut_core::color_spaces::{BT709, D65};
 use vidcut_core::generators::pq_code;
 use vidcut_core::model::Hdr;
 use vidcut_core::preferences::{
@@ -5,9 +6,7 @@ use vidcut_core::preferences::{
 };
 
 use super::{Gpu, TARGET, Target, begin, make_target};
-use crate::color::{
-    Colors, D65, Matrix, bt709_primaries, shader_colors, timeline_from_xyz, timeline_to_xyz,
-};
+use crate::color::{Colors, Matrix, shader_colors, timeline_from_xyz, timeline_to_xyz};
 
 pub const SMALLEST: u32 = 16;
 
@@ -366,8 +365,8 @@ fn wave_ticks(locus: &[[f64; 2]], white: [f64; 2], side: f64) -> Vec<[f64; 2]> {
 
 fn curve_points(prefs: Scopes, size: (u32, u32)) -> Vec<[f64; 2]> {
     let rect = plot_rect(size);
-    let gamut = bt709_primaries().map(|(x, y)| [x, y]);
-    let white = [D65.0, D65.1];
+    let gamut = BT709;
+    let white = D65;
     let place = |p: &[f64; 2]| on_chart(rect, chart_xy(prefs, *p));
     let locus: Vec<[f64; 2]> = LOCUS.iter().map(place).collect();
     let ticks = wave_ticks(&locus, place(&white), rect[2] - rect[0]);
@@ -422,12 +421,12 @@ fn chart_marks(prefs: Scopes, size: (u32, u32)) -> Vec<Mark> {
         ..shifted(up.to_string(), top, [1.0, 0.5], [UP_SHIFT, 0.0])
     });
     let name = GAMUT_NAME;
-    let gamut = bt709_primaries();
-    let green = on_chart(rect, chart_xy(prefs, [gamut[1].0, gamut[1].1]));
+    let gamut = BT709;
+    let green = on_chart(rect, chart_xy(prefs, gamut[1]));
     let beside = [green[0] - LABEL_GAP, green[1]];
     marks.push(mark(name.to_string(), beside, [1.0, 0.5]));
-    let coordinates = |(x, y): (f64, f64)| {
-        let [u, v] = chart_xy(prefs, [x, y]);
+    let coordinates = |xy: [f64; 2]| {
+        let [u, v] = chart_xy(prefs, xy);
         format!("{u:.4}, {v:.4}")
     };
     let text = format!(
