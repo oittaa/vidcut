@@ -1078,7 +1078,10 @@ fn plain_pattern_checked(p: &Pattern) -> Result<Pattern> {
         ));
     }
     let path = p.path.as_ref();
-    if let Some(why) = path.and_then(|m| crate::motion::samples_problem(&m.samples)) {
+    let problem = |m: &crate::model::MotionPath| {
+        crate::motion::samples_problem(&m.samples).or_else(|| crate::motion::parts_problem(m))
+    };
+    if let Some(why) = path.and_then(problem) {
         return Err(Error::invalid(format!("{name}: {why}")));
     }
     Ok(Pattern {

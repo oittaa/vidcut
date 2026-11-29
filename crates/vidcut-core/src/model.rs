@@ -3077,7 +3077,7 @@ pub struct Clip {
 /// place: before its first sample and after its last, the area is where that
 /// sample puts it. Another path lasts from its first sample to its last:
 /// before and after them it has no area. Between two samples the area moves
-/// in a straight line.
+/// in a straight line, or along its `bends` at an even speed.
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 pub struct MotionPath {
     /// The kind of thing that `motion.find` found for this path. Left out on
@@ -3091,6 +3091,16 @@ pub struct MotionPath {
     /// The area on frames of the file: at least one sample, one for a
     /// frame, in the order of the frames.
     pub samples: Arc<Vec<PathSample>>,
+    /// The parts of the path that `motion.track` found, each its first and
+    /// its last frame of the file, in the order of the frames. Each frame in
+    /// them is a point of the path, and each end has a sample. Left out when
+    /// it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tracks: Vec<[i64; 2]>,
+    /// Points with no frame in the gaps between the points of the path, in
+    /// the order of the path. Left out when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bends: Vec<PathBend>,
 }
 
 impl PartialEq for MotionPath {
@@ -3098,6 +3108,8 @@ impl PartialEq for MotionPath {
         self.subject == other.subject
             && self.tracked == other.tracked
             && (Arc::ptr_eq(&self.samples, &other.samples) || self.samples == other.samples)
+            && self.tracks == other.tracks
+            && self.bends == other.bends
     }
 }
 
@@ -3107,6 +3119,8 @@ impl std::fmt::Debug for MotionPath {
             .field("subject", &self.subject)
             .field("tracked", &self.tracked)
             .field("samples", &self.samples.len())
+            .field("tracks", &self.tracks.len())
+            .field("bends", &self.bends.len())
             .finish()
     }
 }
@@ -3231,6 +3245,23 @@ impl FindModel {
             Self::Fast
         }
     }
+}
+
+/// A point of a motion path with no frame, in a gap between two points of
+/// the path. The points are the samples and the frames that a track found.
+/// The middle of the area on the frames of the
+/// gap goes at an even speed along the lines from the first sample through
+/// the bends of the gap to the second sample. The size and the turn of the
+/// area change in a straight line.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PathBend {
+    /// The frame of the sample at the start of the gap.
+    pub after: i64,
+    /// The frame of the sample at the end of the gap.
+    pub before: i64,
+    /// The point, `[x, y]` as fractions of the source picture from its top
+    /// left, each from -10 to 10.
+    pub center: [f64; 2],
 }
 
 /// The area of a motion path on one frame of the clip's file.

@@ -4140,13 +4140,27 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
   - In one read, the bar was empty while the pattern was gone. In another read, the track found a match on each frame, and the bar was never empty.
   - Play shows the bar of the last tracked frame on each image. After the project opens again, the bar is empty.
   - vidcut: the flipbook and the confidence bar are not built yet.
-- A click on a tracked path in the viewer selects the path. The toolbar of the viewer then shows the tools of a polyline: Insert and Modify, Modify Only, Smooth, Linear, Delete Points and others.
+- A click on a tracked part of a path in the viewer selects the path. In one read, two clicks on a gap did not select it.
+  - The toolbar of the viewer then shows the tools of a polyline. Among them are Insert and Modify, Modify Only, Smooth, Linear, Delete Points and Show Key Points.
   - Modify Only is lit first. Three reads show the rules below.
   - On a tracked part, a click adds nothing. A drag moves only the nearest frame point, by the move of the pointer. The frames next to it do not change.
   - In a gap, a click with Insert and Modify adds a point with no frame, no key and no tick. A drag of that point changes each frame of the gap.
-    - The keys at the ends of the gap stay. In two reads, the frames of the gap move at a constant speed along the two lines through the new point.
+    - The keys at the ends of the gap stay.
+    - In four reads, the frames of the gap move at a constant speed along the lines through the added points. The reads had one or two added points.
+    - The lengths of these lines are in fractions of the width and of the height.
+    - An added point shows only with Show Key Points on.
+  - In one read, a drag with Modify Only on the line between two added points moved nothing.
   - Undo takes back each drag.
-  - vidcut: the path tools of the viewer are not built yet.
+  - A click on a point of a polyline selects it. Command-click adds a point to the selection or takes it out (p. 1736). A selected point is yellow.
+  - Delete, Backspace and the Delete Point button take away the selected points (p. 1738). This also works with Modify Only (p. 1735).
+    - In one read, Delete took away the key of a frame point inside a tracked part. That frame then had the midpoint of the frames next to it.
+    - The ticks of the time ruler did not change. Undo put the key back.
+  - With the key focus in the viewer, Shift-I selects Insert and Modify, and Shift-M selects Modify Only (p. 1735). In one read, the playhead stayed.
+  - In one read, a new track over all of a gap kept the two added points of the gap. They then were between the end of the gap and the frame before it.
+  - vidcut: the toolbar shows only Insert and Modify, Modify Only and Delete Points. The added points of a selected path always show ([todo](todo/motion-tracking.md)).
+  - vidcut: only the added points and the frame points inside a tracked part can be selected. What Delete does to the other frame points is not measured ([todo](todo/motion-tracking.md)).
+  - vidcut: Shift+I and Shift+M select the tools while a path is selected. The pointer can be anywhere on the page.
+  - vidcut: a new key or a new track in a gap takes away the added points of that gap. The rule of the reads is not known yet ([todo](todo/motion-tracking.md)).
 - X Offset and Y Offset move the point that other nodes follow away from the middle of the pattern (p. 1789).
   - The viewer shows a dashed line from the middle of the pattern to that point (p. 1789).
   - The output Offset position of a pattern is Tracked Center plus the offsets.
