@@ -565,7 +565,7 @@ The bar and the Jobs button:
 - The dragged picture goes to the core with `Handle::preview_pictures`. After it, the sent picture goes there until the project has it (`tools::landing`).
 - The boxes of a Dynamic Zoom are the picture placed with the start box and with the end box (`Shown::ends`). Thus they stay in place while the clip plays.
 - `Workspace::effect_controls` draws a handle on the point of each effect (`OnFrame::point_of`).
-  - The render puts the point of the effect on the frame with the same map. Thus the handle is where the effect works.
+  - `placing::effect_frame` builds the map as the render does. On an adjustment clip, `Placed::for_effects` takes the transform of the clip away first. Thus the handle is where the effect works.
   - A drag maps the pointer back to a value (`OnFrame::place_of`). It ends in one `effects.set` (`Workspace::land_effect`).
   - The dragged picture goes to the core as it is (`Workspace::effect_wanted`), as the picture of a path does.
 

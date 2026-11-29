@@ -517,8 +517,10 @@ pub(super) fn effect_frame(p: &Project, c: &Clip, shown: Picture, at: i64) -> On
         pre_clip_grade: None,
         ..shown
     };
-    let placed = [Placed::at(c, bare, run, at)];
-    Placing::over(&placed, (w, h), (fit, pixels), extent).on
+    let placed = Placed::at(c, bare, run, at);
+    let worked = placed.for_effects();
+    let one = std::slice::from_ref(&*worked);
+    Placing::over(one, (w, h), (fit, pixels), extent).on
 }
 
 fn shape_of(p: &Project, c: &Clip, shown: Picture, picture: Rect, at: i64) -> Option<Shown> {

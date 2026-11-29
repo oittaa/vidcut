@@ -313,6 +313,26 @@ mod tests {
     }
 
     #[test]
+    fn an_adjustment_clip_puts_the_handle_where_its_transform_does_not_reach() {
+        let mut c = clip();
+        (c.adjustment, c.media) = (true, String::new());
+        let mut e = EffectType::MosaicBlur.made();
+        e.kind = EffectKind::MosaicBlur(MosaicBlur::default());
+        e.write_point(EffectValue::Position, [0.75, 0.5]);
+        let shown = Picture {
+            zoom: Some([2.0, 2.0]),
+            position: Some([0.75, 0.5]),
+            effects: vec![e],
+            ..Picture::default()
+        };
+        let on = effect_frame(&Project::new(Settings::default()), &c, shown.clone(), 0);
+        assert_eq!(
+            on.point_of(&shown.effects[0].kind),
+            Some((EffectValue::Position, [1440.0, 540.0]))
+        );
+    }
+
+    #[test]
     fn an_effect_that_is_off_has_no_handle() {
         let mut e = advanced();
         e.on = false;

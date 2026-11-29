@@ -2435,13 +2435,13 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - On an effect that is on, Reset puts back the usual values and leaves it on.
   - On an effect that is off, Reset does nothing.
   - The effects of a clip work in their order, from the top.
-- **Onscreen controls** (pp. 622, 766, 771, 815, 3491):
+- **Onscreen controls** (pp. 622, 766, 771, 815, 3492):
   - Some effects have controls in the viewer. The Effects Overlay mode of the viewer shows them.
   - The Tools row of the Cut page has Effects Overlay, with Open FX Overlay and Fusion Overlay (pp. 766, 771).
   - The Transform Mode menu of the Edit page has OpenFX Overlay and Fusion Overlay (p. 815).
-  - A pick of an effect with controls in the Inspector puts the viewer in Open FX Overlay (p. 3491).
+  - A pick of an effect with controls in the Inspector puts the viewer in Open FX Overlay (p. 3492).
   - Usually an effect sets this mode when it opens (p. 622).
-  - Shift+` turns the current viewer overlay off and on (pp. 622, 1211, 3074).
+  - Shift+` turns the current viewer overlay off and on (pp. 622, 1212, 3074).
   - vidcut: the Tools row has Effects Overlay. It is lit while the handles show. `gui.show` with `effects_overlay` shows them too.
   - vidcut: the handles are on the selected clip at the playhead, as for Transform.
   - vidcut: an effect that is on and has a point has a handle on it: a cross in a circle (not measured).
