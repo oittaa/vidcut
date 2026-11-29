@@ -246,7 +246,6 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - The Ducker follows the level of its sources (pp. 778–779). A fixed threshold makes a source active ([D76](spec.md#12-decisions-on-gaps-and-contradictions)).
   - The gain moves in blocks of 10 ms from the start of the timeline. It changes in steps of 16 samples.
   - A new Ducker on a timeline with two audio tracks has the other track as Source 1. With three tracks, Source 1 is empty.
-  - A typed Recovery Time of 2000 ms becomes 1000 ms.
 - **vidcut:**
   - Detect selects Speech, the default, or Sound level.
   - Speech: a source is active where Silero VAD hears speech in it.
@@ -254,12 +253,11 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - Sound level: a source is active where its peak is at or above the Threshold. The gain follows Resolve's rule (D76).
   - The Threshold is −40.5 dBFS by default. It is under Advanced.
   - A new ducking has every other audio track as its sources.
-  - `track.set` refuses a value outside its range.
 - **Why:**
   - Room noise, breaths, bumps and music on a dialogue track are louder than a fixed threshold. A speech detector tells speech apart from them.
   - Sound level keeps the behavior of the Ducker, for sound effects and music as sources.
   - Speech has one fall shape for every Rise Time. It is easier to predict.
-  - The usual mix ducks music under every other track. A value that changes without a word is a different setting than the one asked for.
+  - The usual mix ducks music under every other track.
 
 ## X17. The Inspector is a tab beside the Media tab
 

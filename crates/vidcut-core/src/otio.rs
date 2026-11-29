@@ -1767,7 +1767,8 @@ impl ImportedTrack {
                 .filter(|l| audio && crate::leveler::problem(l).is_none()),
             duck: serde_json::from_value(meta["duck"].clone())
                 .ok()
-                .filter(|_| audio),
+                .filter(|_| audio)
+                .map(crate::model::Duck::clamped),
             dynamics: serde_json::from_value(meta["dynamics"].clone())
                 .ok()
                 .filter(|d| audio && crate::dynamics::problem(d).is_none()),

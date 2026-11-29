@@ -850,6 +850,8 @@ Writing:
 - Each value is left out at its usual value. `on` is written only when it is off.
 - `track.set` takes a `DuckSet`. Its fields replace their own (`duck::patched`). A new `Duck` takes `duck::default_sources`.
 - `duck::checked` is the check that `track.set`, `validate::violations` and the import of an OTIO file share.
+- `duck::patched` sets a value past an end of its range to that end (`duck::limited`). A value that is not a finite number is refused.
+- An import sets the values of a `Duck` in the same way (`Duck::clamped`).
 - `ops::remove_track` renumbers the tracks. Then `duck::renamed` moves the sources to the new ids, and drops the removed track.
 - An OTIO file carries the `Duck` in the `vidcut` metadata of its track. An import drops the sources that its tracks do not have (`duck::tidy`).
 - [export](export.md#sound) tells how the ducking plays.

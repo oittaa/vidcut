@@ -74,6 +74,21 @@ impl Duck {
         self.threshold_db.unwrap_or(THRESHOLD_DB)
     }
 
+    pub fn clamped(self) -> Self {
+        let limit = |v: Option<f64>, range: RangeInclusive<f64>, usual: f64| {
+            v.and_then(|v| unless_usual(v.clamp(*range.start(), *range.end()), usual))
+        };
+        Self {
+            amount_db: limit(self.amount_db, AMOUNT, AMOUNT_DB),
+            lookahead_ms: limit(self.lookahead_ms, LOOKAHEAD, LOOKAHEAD_MS),
+            rise_ms: limit(self.rise_ms, RISE, RISE_MS),
+            hold_ms: limit(self.hold_ms, HOLD, HOLD_MS),
+            recovery_ms: limit(self.recovery_ms, RECOVERY, RECOVERY_MS),
+            threshold_db: limit(self.threshold_db, THRESHOLD, THRESHOLD_DB),
+            ..self
+        }
+    }
+
     pub fn shown(&self) -> serde_json::Value {
         serde_json::json!({
             "on": self.on,
@@ -101,6 +116,14 @@ fn unless_usual(v: f64, usual: f64) -> Option<f64> {
     (v != usual).then_some(v)
 }
 
+pub fn limited(name: &str, v: f64, range: RangeInclusive<f64>) -> Result<f64> {
+    if v.is_finite() {
+        Ok(v.clamp(*range.start(), *range.end()))
+    } else {
+        Err(Error::invalid(format!("duck {name} is a finite number")))
+    }
+}
+
 pub fn patched(p: &Project, target: &str, set: &DuckSet) -> Result<Duck> {
     let t = p
         .track(target)
@@ -122,25 +145,25 @@ pub fn patched(p: &Project, target: &str, set: &DuckSet) -> Result<Duck> {
         }
     }
     if let Some(v) = set.amount_db {
-        d.amount_db = unless_usual(v, AMOUNT_DB);
+        d.amount_db = unless_usual(limited("amount_db", v, AMOUNT)?, AMOUNT_DB);
     }
     if let Some(v) = set.lookahead_ms {
-        d.lookahead_ms = unless_usual(v, LOOKAHEAD_MS);
+        d.lookahead_ms = unless_usual(limited("lookahead_ms", v, LOOKAHEAD)?, LOOKAHEAD_MS);
     }
     if let Some(v) = set.rise_ms {
-        d.rise_ms = unless_usual(v, RISE_MS);
+        d.rise_ms = unless_usual(limited("rise_ms", v, RISE)?, RISE_MS);
     }
     if let Some(v) = set.hold_ms {
-        d.hold_ms = unless_usual(v, HOLD_MS);
+        d.hold_ms = unless_usual(limited("hold_ms", v, HOLD)?, HOLD_MS);
     }
     if let Some(v) = set.recovery_ms {
-        d.recovery_ms = unless_usual(v, RECOVERY_MS);
+        d.recovery_ms = unless_usual(limited("recovery_ms", v, RECOVERY)?, RECOVERY_MS);
     }
     if let Some(v) = set.detect {
         d.detect = (v != DuckDetect::default()).then_some(v);
     }
     if let Some(v) = set.threshold_db {
-        d.threshold_db = unless_usual(v, THRESHOLD_DB);
+        d.threshold_db = unless_usual(limited("threshold_db", v, THRESHOLD)?, THRESHOLD_DB);
     }
     checked(p, target, &d)?;
     Ok(d)

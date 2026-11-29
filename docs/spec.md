@@ -8627,7 +8627,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - A source of 50 ms gives the full dip. Its recovery is the same as after a long source.
     - A gap of 100 ms between two sources keeps the full dip, with a Hold of 150 ms.
     - The render has no delay. The source and the target stay aligned with the timeline.
-    - The Recovery Time is 1000 ms at most. A typed value above 1000 becomes 1000.
+    - A typed value past a limit becomes that limit. For example, a Duck Level of 25 becomes 18, and a Hold of −5 becomes 0.
     - On a timeline with two audio tracks, Source 1 of a new Ducker is the other track. With three tracks, Source 1 is empty.
     - On a mono target track, the gain follows the rule of Sound level below.
   - **A stereo target track in Resolve** ([gotchas](gotchas.md#resolves-renders)):
@@ -8686,7 +8686,8 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - Hold: 0 to 1000 ms.
     - Recovery Time: 0 to 1000 ms.
     - Threshold: −96 to 0 dBFS.
-    - `track.set` refuses a value outside its range, and changes no value (X16).
+    - A value past an end of its range goes to that end, as in Resolve. The GUI, `track.set` and an OTIO import do this.
+    - `track.set` refuses a value that is not a finite number, and changes no value.
     - The project file keeps only the values that are not the usual ones.
   - **Sources:**
     - A new ducking has every other audio track as its sources (X16).

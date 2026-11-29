@@ -1,4 +1,8 @@
+use serde_json::json;
+
+use crate::model::Duck;
 use crate::render::{Dip, DipGrid};
+use crate::test_support::Fixture;
 
 fn dip(lookahead_ms: f64, rise_ms: f64, grid: Option<DipGrid>) -> Dip {
     let ms = |v: f64| v * 48.0;
@@ -78,4 +82,70 @@ fn ducking_by_speech_keeps_its_smooth_curve() {
     let d = dip(15.0, 10.0, None);
     assert!(near(&d, 95_040, -5.0));
     assert!(near(&d, 95_280, -10.0));
+}
+
+fn ducked(set: serde_json::Value) -> Duck {
+    let mut f = Fixture::new(&[(10.0, true)]);
+    f.append("m1", 0, 100);
+    f.ok(json!({"method": "track.add", "params": {"kind": "audio"}}));
+    let mut duck = json!({"sources": ["A1"], "detect": "level"});
+    duck.as_object_mut()
+        .unwrap()
+        .extend(set.as_object().unwrap().clone());
+    f.ok(json!({"method": "track.set", "params": {"track": "A2", "duck": duck}}));
+    f.editor
+        .project()
+        .track("A2")
+        .unwrap()
+        .duck
+        .clone()
+        .unwrap()
+}
+
+#[test]
+fn a_typed_ducker_value_above_its_range_goes_to_the_top() {
+    let d = ducked(json!({
+        "amount_db": 25.0, "lookahead_ms": 800.0, "rise_ms": 1500.0,
+        "hold_ms": 1500.0, "recovery_ms": 1500.0, "threshold_db": 6.0,
+    }));
+    assert_eq!(d.amount(), 18.0);
+    assert_eq!(d.lookahead(), 500.0);
+    assert_eq!(d.rise(), 1000.0);
+    assert_eq!(d.hold(), 1000.0);
+    assert_eq!(d.recovery(), 1000.0);
+    assert_eq!(d.threshold(), 0.0);
+}
+
+#[test]
+fn a_typed_ducker_value_below_its_range_goes_to_the_bottom() {
+    let d = ducked(json!({
+        "amount_db": -5.0, "lookahead_ms": -5.0, "rise_ms": -5.0,
+        "hold_ms": -5.0, "recovery_ms": -5.0, "threshold_db": -120.0,
+    }));
+    assert_eq!(d.amount(), 0.0);
+    assert_eq!(d.lookahead(), 0.0);
+    assert_eq!(d.rise(), 0.0);
+    assert_eq!(d.hold(), 0.0);
+    assert_eq!(d.recovery(), 0.0);
+    assert_eq!(d.threshold(), -96.0);
+}
+
+#[test]
+fn an_imported_ducking_takes_its_values_to_their_limits() {
+    let d = Duck {
+        amount_db: Some(25.0),
+        recovery_ms: Some(1500.0),
+        hold_ms: Some(-5.0),
+        ..Duck::new(vec!["A1".into()])
+    }
+    .clamped();
+    assert_eq!(d.amount_db, Some(18.0));
+    assert_eq!(d.recovery_ms, Some(1000.0));
+    assert_eq!(d.hold_ms, Some(0.0));
+}
+
+#[test]
+fn a_ducker_value_that_is_not_a_number_is_refused() {
+    assert!(crate::duck::limited("hold_ms", f64::NAN, crate::duck::HOLD).is_err());
+    assert!(crate::duck::limited("hold_ms", f64::INFINITY, crate::duck::HOLD).is_err());
 }

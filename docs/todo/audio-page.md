@@ -20,4 +20,3 @@
 - Measure the Ducker by Sound level with a Hold other than 150 ms. Measure it with a Rise Time that is not a multiple of 10 ms.
 - Measure the Ducker when a source starts again during the Hold or the recovery.
 - A new Ducker has the other track as Source 1 on a timeline with two audio tracks. With three tracks, Source 1 is empty.
-- A typed Ducker value past a limit goes to the limit. For example, a Recovery Time of 2000 ms becomes 1000 ms.
