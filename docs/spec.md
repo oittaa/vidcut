@@ -915,7 +915,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - A Stereo track plays channels 1 and 2 of a 5.1, 7.1 or four-channel clip, one to each side.
   - vidcut: a clip of one channel plays at its full level on each side, on a track of each type but mono. A mono track gives −3 dB on each side at Pan 0 (§9, Clip pan).
   - vidcut: a channel of the track that the clip does not fill is silent (not measured).
-  - vidcut: a track of three channels or more mixes into the channels of the project as a file with its channels does (not measured).
+  - vidcut: a track of three channels or more goes to each of its buses by the rules of §9.2.
   - vidcut: an Adaptive track of more than 24 channels mixes its first 24 channels. FFmpeg has no layout of more channels (not measured).
 - **Sound tracks of a file:**
   - A file has a sound track for each audio stream of one to four channels.
@@ -6485,7 +6485,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - An OTIO export writes no key for it.
   - Undo and redo cover a switch-on and a change of a process.
   - vidcut: `track.set` sets `dialogue_leveler` with the rules of `clip.set`. null takes it off.
-  - vidcut: `track.set` refuses a Dialogue Leveler on a track of more than two channels, and in a project of more than two channels.
+  - vidcut: `track.set` refuses a Dialogue Leveler on a track of more than two channels.
   - vidcut: a track that changes to a type of more than two channels keeps its Dialogue Leveler, but it is not heard (not measured).
   - vidcut: the Inspector does not show an audio track. Thus it has no Dialogue Leveler of a track.
   - vidcut: the strip of a track in the Mixer has the row FX with the slot "Dial Lev". The dot switches the leveler on or off.
@@ -6622,6 +6622,71 @@ The Audio page follows the Fairlight page of the manual.
   - The fader value is the fader of the Mixer, in dB. A drag up or right raises it. A typed value sets it (not measured).
   - A click on the header makes the track the target of the edit functions (not measured).
   - Its right-click menu has Add Audio Track, Remove Track and Change Track Type to (§6).
+
+### 9.2 Buses (pp. 3802, 3810, 3813, 3930, 3938, 4124)
+
+- **Buses** (pp. 3802, 3810):
+  - Each timeline has its own buses. A new timeline has one bus, Bus 1. Each audio track outputs to Bus 1 (p. 3802).
+  - Bus 1 of a new timeline is Stereo. This is also true in a timeline that has only 5.1 tracks.
+  - A bus has a name and a format. The formats are the types of an audio track (§6), but not Adaptive.
+  - The Bus Format window shows the buses and their channels as "Used: 1/256 (2/512)".
+  - vidcut: a timeline has 256 buses at most, with 512 channels in all (not measured).
+  - `bus.list` gives the buses of the open timeline. For each bus, it gives the id (`B1`, `B2`, …), the name, the format, the fader and the mute. It also gives the outputs and the tracks that output to the bus.
+  - `bus.add` (Add Bus, p. 3810) adds a bus after the others. The bus is Stereo. `format` gives another format.
+  - The name of the new bus is Bus and a number.
+  - vidcut: the number is the count of the buses with the new bus. When a bus has that name, the number goes up until no bus has it (not measured).
+  - `bus.set` changes the name, the format, the fader, the mute and the outputs of a bus. A name of 80 characters stays whole.
+  - `bus.remove` (Delete Bus, p. 3938) removes a bus. The tracks and the buses that output to it lose that output.
+  - A track that output only to the removed bus then has no output. It does not go to Bus 1.
+  - The other buses keep their names. The buses after the removed bus get new ids.
+  - Bus 1 cannot be removed.
+  - A bus has a mute. It has no solo.
+  - vidcut: a compound clip that is open shows the buses of a new timeline. The bus requests refuse to change them.
+  - The project file keeps the buses with their timeline. Each bus request is one undo step, also a rename.
+  - The undo of `bus.remove` also gives back the outputs of the tracks to that bus ([gotchas](gotchas.md#resolves-edits)).
+- **Bus Outputs** (pp. 3802, 3813):
+  - An audio track outputs to 10 buses at most (p. 3802).
+  - `track.set` with `outputs` sets them, and `track.list` gives them.
+  - A track with no outputs is not heard.
+  - A track inside a compound clip goes to the track that holds the clip. Its own outputs have no effect.
+- **Bus to bus** (pp. 3802, 3930):
+  - A bus outputs to other buses. It does not output to itself, also not through other buses.
+  - The manual permits six layers of buses. vidcut does not count the layers yet ([todo](todo/audio-page.md)).
+- **The mix:**
+  - The fader of a bus is in dB, from -100 to +10. -100 is the bottom of the fader: the bus is silent. Mute silences the bus.
+  - The fader of a bus applies after the mix of its inputs. It also applies to the sound that the bus sends to other buses.
+  - A muted bus sends no sound to other buses.
+  - vidcut: a track mixes in its own format. Its sound then goes to each bus in the format of that bus.
+  - The outputs of a track add in phase. A track that goes to a bus directly and through another bus is 6.02 dB louder there.
+  - A track goes into a bus of another format as follows:
+    - A Mono track goes to the C of a bus that has a C, at 0 dB.
+    - A Mono track goes to L and R of a Stereo bus with the mono pan law. At the center, each side is −3 dB.
+    - The pan of a Mono track has no effect on a Mono bus.
+    - In a 5.1 or a 7.1 bus, a Mono track at 50L gives L and C at −3 dB each. At 100L, it gives L only. At 100B, it gives Ls and Rs at −3 dB each.
+    - vidcut does not pan a Mono track into a bus with a C yet. It gives the C only ([todo](todo/audio-page.md)).
+    - A Stereo track goes to L and R of a wider bus. Its pan acts there with the stereo pan law. It does not act on a Mono bus.
+    - A Mono bus gets each channel of a track at 0 dB, except the LFE.
+    - A bus without a C gets the C of a track at −3 dB on L and on R. A bus without an LFE does not get the LFE.
+    - A bus without surrounds gets the surrounds of a track at 0 dB, on L and on R.
+    - A 7.1 track has sides (channels 5 and 6) and surrounds (channels 7 and 8).
+    - A 5.1 bus gets the surrounds of a 7.1 track on Ls and Rs at 0 dB. It gets each side at −3 dB on the front and on the surround of that side.
+    - A 7.1 bus gets the surrounds of a 5.1 track on channels 7 and 8. Channels 5 and 6 get nothing.
+  - A Stereo bus goes into Stereo, Mono and 5.1 buses as a Stereo track does. A Mono bus goes into a Stereo bus as a Mono track does.
+  - A 5.1 bus goes into a Stereo bus as a 5.1 track does, but its surrounds go at −3 dB, not at 0 dB.
+  - vidcut: the other pairs of buses follow the rules of the tracks, with the surrounds of a bus at −3 dB (not measured).
+  - vidcut: a channel of an Adaptive track that these rules do not cover follows the downmix of FFmpeg.
+  - A bus that outputs to another bus has a pan. It acts on what goes to a Stereo or a 5.1 bus. vidcut has no bus pan yet ([todo](todo/audio-page.md)).
+  - The Dialogue Leveler of a track needs a track of one or two channels (§9).
+  - The monitor label of the toolbar shows the name of Bus 1, as "Main -> Auto".
+  - vidcut: playback plays Bus 1 (not measured).
+  - A transcription hears the tracks, not a bus. Thus the outputs and the buses do not change what it hears.
+- **Export** (p. 4124):
+  - Output Track 1 chooses the bus that the export renders. `audio.bus` gives it. Left out, it is Bus 1.
+  - The manual gives an Output Track of several channels a channel field with a slider (p. 4124). An Output Track of a QuickTime file with Linear PCM has no channel field.
+  - Left out, `audio.channels` is the channels of the bus.
+  - vidcut: other channels give the downmix of FFmpeg. A Mono bus goes to both channels of a stereo file at 0 dB (not measured).
+  - An OTIO export of Resolve has no buses and no outputs.
+  - vidcut: an OTIO export keeps the buses in the vidcut metadata of the timeline, and the outputs of each track in its own track metadata. A track that does not output to Bus 1 alone gives the note `bus_outputs_kept`.
 
 ## 10. Quick Export (Ch. 39, pp. 788–790, 4095–4096, 4104–4109)
 

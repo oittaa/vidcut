@@ -1813,7 +1813,7 @@ pub enum Request {
         /// Dynamics: each field given replaces its own, and null takes it
         /// off with its settings. `{"on": true}` turns it on, and
         /// `{"on": false}` turns it off and keeps its settings. It needs a
-        /// track and a project of one or two channels.
+        /// track of one or two channels.
         #[serde(
             default,
             deserialize_with = "given",
@@ -1866,6 +1866,11 @@ pub enum Request {
         /// many as it has.
         #[serde(default)]
         format: Option<crate::model::TrackFormat>,
+        /// Bus Outputs: the buses of the open timeline that an audio track
+        /// outputs to (`B1`), at most 10. An empty list outputs to none,
+        /// and the track is not heard.
+        #[serde(default)]
+        outputs: Option<Vec<String>>,
         /// Download what this computer doesn't have yet: Voice Isolation's
         /// model, or the speech detector of ducking by speech, each checked
         /// against its SHA-256. Without it, a missing file is an error that
@@ -1918,6 +1923,56 @@ pub enum Request {
         /// style replaces the track's. Not with `style`.
         #[serde(default)]
         look: Option<String>,
+    },
+    /// The buses of the open timeline, `B1` first: each with its id, name,
+    /// format, channels, fader, mute, the buses it outputs to and the audio
+    /// tracks that output to it.
+    #[serde(rename = "bus.list")]
+    BusList {},
+    /// Add Bus: add a bus after the others, at most 256 buses with 512
+    /// channels in all. Left out, the name is Bus and the next number that
+    /// no bus has. Returns the id of the bus as `bus`. No track outputs to
+    /// it yet.
+    #[serde(rename = "bus.add")]
+    BusAdd {
+        /// Its channels, as the type of an audio track, not adaptive. Left
+        /// out, stereo.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<crate::model::TrackFormat>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// Change a bus of the open timeline: its name, its format, its fader,
+    /// its mute, and the buses it outputs to.
+    #[serde(rename = "bus.set")]
+    BusSet {
+        /// The id of the bus (`B1`).
+        bus: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// Its channels, as the type of an audio track.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<crate::model::TrackFormat>,
+        /// The fader, in dB, from -100 to 10. -100 stands for the fader's
+        /// bottom, minus infinity: the bus is silent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        volume_db: Option<f64>,
+        /// The bus is silent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        muted: Option<bool>,
+        /// The buses it outputs to (`B2`), at most 10, never itself. A bus
+        /// may not reach itself through other buses. An empty list outputs
+        /// to none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outputs: Option<Vec<String>>,
+    },
+    /// Delete Bus: remove a bus of the open timeline. The tracks and buses
+    /// that output to it lose that output. The buses after it are
+    /// renumbered. `B1` cannot be removed.
+    #[serde(rename = "bus.remove")]
+    BusRemove {
+        /// The id of the bus (`B1`).
+        bus: String,
     },
     /// Enable/disable video (D), mute, gain (dB, -100..30), pan, equalizer, Dialogue Leveler, compressor, Noise Reduction,
     /// fades, name, Clip Color, Voice Isolation, Retime Process and Render Cache. The sound settings of a picture clip go to
@@ -9854,6 +9909,7 @@ impl Request {
                     | Self::ProjectSummary {}
                     | Self::ProjectCreate { .. }
                     | Self::TrackList {}
+                    | Self::BusList {}
                     | Self::BinsList {}
                     | Self::MarksGet {}
                     | Self::KeyframesList { .. }

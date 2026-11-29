@@ -185,7 +185,9 @@ fn plan(p: &Project, piece: &VideoPiece) -> Option<(RenderPlan, i64)> {
                 }],
                 audio: Vec::new(),
                 ducking: Vec::new(),
+                strips: Vec::new(),
                 buses: Vec::new(),
+                bus: 0,
                 range: (0, 1),
                 name: "still".into(),
                 colors: vidcut_core::render::timeline_colors(p),
@@ -194,7 +196,7 @@ fn plan(p: &Project, piece: &VideoPiece) -> Option<(RenderPlan, i64)> {
         ),
     };
     plan.audio.clear();
-    plan.buses.clear();
+    plan.strips.clear();
     Some((plan, frame))
 }
 

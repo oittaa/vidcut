@@ -657,7 +657,7 @@ impl Workspace {
             let on = super::isolation::Isolate::Track(t.id.clone());
             let amount = t.voice_isolation.filter(|v| v.on).map(|v| v.amount);
             self.isolation_controls(ui, on, amount, "Voice Isolation");
-            self.leveler_controls(ui, p, t);
+            self.leveler_controls(ui, t);
             self.ducking_controls(ui, p, t);
             self.dynamics_controls(ui, t);
             self.equalizer_controls(ui, p, t);

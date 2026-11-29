@@ -481,9 +481,7 @@ pub fn mix_loudness(
     let rate = plan.sample_rate;
     let total = plan.samples();
     let channels = channels.max(1);
-    let mut mix = AudioMix::new(&plan.audio, rate, channels, declick_ms)
-        .ducked(&plan.ducking)
-        .bused(&plan.buses);
+    let mut mix = AudioMix::planned(plan, rate, channels, declick_ms);
     let mut meter = Meter::new(rate, loudness_weights(channels));
     let ch = usize::from(channels);
     let mut done = 0i64;
