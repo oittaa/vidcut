@@ -1823,8 +1823,10 @@ pub enum Request {
         /// Ducking: the track dips by its Duck Amount where any of its
         /// sources is active, by speech or by sound level. Each field given
         /// replaces its own; null takes it off with its settings. `{}`
-        /// turns it on with the usual values, under every other audio
-        /// track. Sources not measured yet are measured first.
+        /// turns it on with the usual values. Its source is the other audio
+        /// track when there is only one; else it has none.
+        /// `all_other_tracks` makes every other audio track a source.
+        /// Sources not measured yet are measured first.
         #[serde(
             default,
             deserialize_with = "given",
@@ -9177,10 +9179,11 @@ impl DynamicZoomSet {
 }
 
 /// A change to a track's ducking: each field given replaces its own, and
-/// the rest stay as they are. A new one is on, under every other audio
-/// track, at the usual values: Duck Amount 2.7 dB, Lookahead 15 ms,
-/// Rise Time 10 ms, Hold 150 ms, Recovery Time 750 ms, by speech, and from
-/// -40.5 dBFS by level. A value past an end of its range is set to that end.
+/// the rest stay as they are. A new one is on, at the usual values: Duck
+/// Amount 2.7 dB, Lookahead 15 ms, Rise Time 10 ms, Hold 150 ms, Recovery
+/// Time 750 ms, by speech, and from -40.5 dBFS by level. Its source is the
+/// other audio track when there is only one; else it has none. A value past
+/// an end of its range is set to that end.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DuckSet {
@@ -9190,6 +9193,9 @@ pub struct DuckSet {
     /// The audio tracks whose sound dips it (`A2`), never its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sources: Option<Vec<String>>,
+    /// True: its sources are every other audio track. Not with `sources`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub all_other_tracks: bool,
     /// The Duck Amount: how far it dips, in dB, from 0 to 18.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub amount_db: Option<f64>,

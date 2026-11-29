@@ -263,6 +263,14 @@ impl Workspace {
             return;
         };
         ui.menu_button(sources_label(p, d), |ui| {
+            let all = duck::other_tracks(p, &t.id);
+            if ui
+                .add_enabled(all != d.sources, egui::Button::new("All Other Tracks"))
+                .clicked()
+            {
+                self.duck(&t.id, json!({ "all_other_tracks": true }));
+            }
+            ui.separator();
             for x in p.tracks.iter().filter(|x| x.id != t.id && x.has_sound()) {
                 let mut under = d.sources.contains(&x.id);
                 if ui.checkbox(&mut under, named(p, &x.id)).clicked() {
