@@ -4198,6 +4198,12 @@ The Operation of the Tracker (pp. 2848–2854):
   - Apply Mode, Operator and Subtractive/Additive show only with FG Over BG and BG Over FG. They act as on a [Merge](#the-merge) (p. 2849).
   - With nothing on the Foreground input, FG Only and FG Over BG give the background. The background does not move.
   - vidcut: BG Over FG then also gives the background.
+- Blend on the Settings tab mixes the output of Match Move with a picture that comes in. Its row takes keyframes.
+  - In one read with FG Over BG and Blend 0.5, the output was the mean of the merged picture and the background.
+  - In one read with FG Only and Blend 0.5, the output was the mean of the moved foreground and the foreground as it comes in. This was so also where the moved foreground was clear.
+  - With None, the output is the background, also with Blend 0.5.
+  - vidcut: BG Only and BG Over FG mix with the background. This is not measured ([todo](todo/motion-tracking.md)).
+  - vidcut: with FG Only, the masks also mix with the foreground. This is not measured ([todo](todo/motion-tracking.md)).
 - Edges sets what lies around the moved picture (p. 2852). The menu has Black, Wrap, Duplicate and Mirror. The default is Black.
   - Black leaves it clear. Wrap fills it from the other side, and Duplicate repeats the edge pixel. Mirror fills it with the mirrored picture.
   - The Edges act on the moved picture of each Merge choice. With Wrap or Mirror, the foreground of FG Over BG covers the whole frame.
