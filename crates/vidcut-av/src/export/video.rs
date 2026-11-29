@@ -1946,7 +1946,6 @@ pub struct VideoFrames {
     sources: Vec<super::SourceNote>,
     out: (format::Pixel, Option<Hdr>),
     timeline: Option<Hdr>,
-    drawn_in: Option<Hdr>,
     titled: Lru<crate::player::titles::Placing, (frame::Video, [i32; 2]), TITLES_KEPT>,
     subtitles: crate::player::Subtitles,
     timeline_height: u32,
@@ -2381,7 +2380,6 @@ impl VideoFrames {
             sources: Vec::new(),
             out: (pixel, target),
             timeline: None,
-            drawn_in: None,
             titled: Lru::new(),
             subtitles: Default::default(),
             timeline_height: height,
@@ -2442,10 +2440,9 @@ impl VideoFrames {
         self.drawer.as_ref().and_then(Drawer::through_memory)
     }
 
-    pub fn with_timeline(mut self, timeline: Option<Hdr>) -> Result<Self> {
+    pub fn with_timeline(mut self, timeline: Option<Hdr>) -> Self {
         self.timeline = timeline;
-        self.drawn_in = timeline;
-        Ok(self)
+        self
     }
 
     pub fn with_output_lut(mut self, path: Option<&Path>) -> Result<Self> {
@@ -2497,11 +2494,6 @@ impl VideoFrames {
     fn made_size(&self) -> (u32, u32) {
         let (w, h, _) = self.maker.out();
         self.whole.unwrap_or((w, h))
-    }
-
-    pub fn drawing_in(mut self, colors: Option<Hdr>) -> Self {
-        self.drawn_in = colors;
-        self
     }
 
     pub fn with_burn(
@@ -3111,7 +3103,7 @@ impl VideoFrames {
     }
 
     fn generated_frame(&mut self, pattern: Pattern) -> Result<frame::Video> {
-        let colors = self.drawn_in;
+        let colors = self.timeline;
         let mut out = match (pattern, colors) {
             (Pattern::SolidColor(color), None) => frame_ref(self.colored(color))?,
             _ => {
@@ -3130,7 +3122,7 @@ impl VideoFrames {
     fn title_frame(&mut self, shown: &ShownTitle) -> Result<(frame::Video, Placed)> {
         let (w, h) = self.made_size();
         let (placing, moved) =
-            crate::player::titles::laid(shown, (w, h), self.timeline_height, self.drawn_in);
+            crate::player::titles::laid(shown, (w, h), self.timeline_height, self.timeline);
         if !self.titled.contains(&placing) {
             let made = crate::player::titles::frame(&placing);
             self.titled.insert(placing.clone(), made);
@@ -3953,7 +3945,6 @@ impl VideoFrames {
             let mut reader = VideoFrames::new(pieces, self.fps, w, h, pixel, self.timeline)
                 .writing_alpha(Some(AlphaOut::Premultiplied));
             reader.timeline = self.timeline;
-            reader.drawn_in = self.drawn_in;
             reader.decoder = self.decoder.clone();
             let side = FlatSide {
                 pieces: pieces.clone(),
@@ -4009,7 +4000,7 @@ impl VideoFrames {
         let look = Look::fitted(size, crate::screen::kernel(None), (true, self.timeline));
         let frames = retime == Retime::Macos;
         let made_reading = self.maker.reading();
-        let colors = self.drawn_in;
+        let colors = self.timeline;
         let drawn_flat = look.clone().with_alpha(AlphaMode::Premultiplied, false);
         let mut picture =
             |side: Side, flat: Option<&frame::Video>| -> Result<(frame::Video, Option<i64>, u64)> {

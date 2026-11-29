@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
-use vidcut_core::model::Retime;
+use vidcut_core::model::{Hdr, Retime};
 use vidcut_core::render::{Image, Placed, RenderPlan, Run, VideoPiece};
 use vidcut_core::time::Rational;
 
@@ -17,7 +17,7 @@ type Pos = (i64, Option<Keyed>);
 
 type Keyed = Arc<[(Option<i64>, Option<Run>, u64)]>;
 
-type Layer = (Arc<str>, Pos, u32, Option<(u64, Retime)>);
+type Layer = (Arc<str>, Pos, u32, Option<(u64, Retime, Option<Hdr>)>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Fill {
@@ -204,7 +204,7 @@ impl Plan {
                 let weight = ramp.map_or(0, |r| r.weight(k));
                 let smoothed = smooth
                     .zip(*ramp)
-                    .map(|(s, r)| (s.at(&r, k).to_bits(), s.retime));
+                    .map(|(s, r)| (s.at(&r, k).to_bits(), s.retime, self.plan.colors));
                 (key.clone(), pos(l), weight, smoothed)
             })
             .collect();

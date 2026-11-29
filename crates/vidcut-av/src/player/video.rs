@@ -673,7 +673,7 @@ impl Decoder {
 
     fn new_reader(&mut self, p: &RenderPlan) -> VideoFrames {
         let frames = VideoFrames::new(&[], p.fps, p.width, p.height, format::Pixel::YUV420P, None)
-            .drawing_in(p.colors);
+            .with_timeline(p.colors);
         if !self.hardware {
             crate::debug!(
                 "player",
