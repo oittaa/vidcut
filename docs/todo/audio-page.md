@@ -9,6 +9,7 @@
 - Buses, sends and VCAs.
 - Presets and Sidechain of the track equalizer and Dynamics.
 - Automation of the fader, the pan, the mute and the effects.
+- Measure the Pan law of a track of three channels or more. vidcut applies the stereo law to its first two channels.
 - The audio effects of the Effects Library.
 - VST and AU plugins.
 - Bus meters and Loudness History.

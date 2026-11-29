@@ -7,7 +7,7 @@ use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::generators::{Axis, CENTER, checked_center};
 use crate::keyframes::{
-    PictureValue, checked, checked_handle, checked_pan, ease_mark, ease_of, put_pair, reshape,
+    PictureValue, checked, checked_handle, clamped_pan, ease_mark, ease_of, put_pair, reshape,
 };
 use crate::model::{
     Clip, ClipAudio, Ease, Effect, EffectValue, Generator, Gradient, Handle, Keyframe,
@@ -212,7 +212,7 @@ impl Number {
     fn checked(self, value: f64) -> Result<f64> {
         match self {
             Self::Volume => checked(value),
-            Self::Pan => checked_pan(value),
+            Self::Pan => Ok(clamped_pan(value)),
             Self::Center(_) => checked_center(value),
             Self::Effect(_) | Self::Title(_) if value.is_finite() => Ok(value),
             Self::Effect(_) | Self::Title(_) => {
@@ -1895,14 +1895,15 @@ mod tests {
     }
 
     #[test]
-    fn pan_keyframes_refuse_values_outside_range() {
+    fn a_pan_keyframe_past_the_edge_goes_to_the_edge() {
         let mut f = Fixture::new(&[(10.0, true)]);
         f.append("m1", 0, 100);
-        let got = f.err(req(
+        f.ok(req(
             "keyframes.add",
-            json!({"clips": "c1", "param": "pan", "at": 0, "value": 120.0}),
+            json!({"clips": "c2", "param": "pan", "at": 0, "value": 120.0}),
         ));
-        assert!(got.message.contains("-100..100"), "{}", got.message);
+        let clip = f.editor.project().clip("c2").expect("a clip");
+        assert_eq!(clip.pan_at(0.0), Some(100.0));
     }
 
     #[test]

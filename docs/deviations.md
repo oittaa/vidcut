@@ -480,15 +480,6 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
 - **Why:**
   - The FFmpeg encoder `dnxhd` cannot write alpha.
 
-## X30. The Pan refuses a value outside its range
-
-- **Resolve:**
-  - The scripting API takes a Pan outside −100 to 100, and sets the nearest limit ([spec](spec.md#9-audio-pp-642-649650-743744-771-773-778779), Clip pan).
-- **vidcut:**
-  - `clip.set` and `track.set` refuse a Pan outside −100 to 100.
-- **Why:**
-  - A value outside the range is an error in the script. A refusal shows the error.
-
 ## X31. A compound clip refuses a clip on a locked track
 
 - **Resolve:** ([spec §8.18](spec.md#818-compound-clips-pp-10521054-1126))

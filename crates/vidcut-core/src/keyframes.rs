@@ -344,6 +344,10 @@ pub fn checked(value: f64) -> crate::error::Result<f64> {
     }
 }
 
+pub fn clamped_pan(value: f64) -> f64 {
+    value.clamp(*PAN.start(), *PAN.end())
+}
+
 pub fn checked_pan(value: f64) -> crate::error::Result<f64> {
     if PAN.contains(&value) {
         Ok(value)

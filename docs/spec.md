@@ -5881,7 +5881,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - vidcut: the switch off keeps the pan, and the sound plays as at 0.
   - vidcut: a mono track pans by the law of a mono track. A track of another type pans by the law of a stereo track (not measured).
   - vidcut: the pan of a clip adds to the pan of its track. A sum past 100 plays as at 100.
-  - vidcut: `track.set` refuses a pan outside −100 to 100, as `clip.set` does.
+  - vidcut: `track.set` sets a pan past −100 or 100 to that limit, as `clip.set` does.
   - vidcut: the strip of a track in the Mixer has a Pan indicator. A drag moves the pan, and a double click opens the Pan window.
   - vidcut: a single click on the indicator does nothing.
   - vidcut: `gui.show` with `pan` and a `track` opens the Pan window of that track.
@@ -5985,6 +5985,8 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
 - **Clip pan** (pp. 743, 3909):
   - The Pan of a clip goes from −100 to 100. Its default is 0.
   - The scripting API takes a value outside the range, and sets the nearest limit. It keeps decimals.
+    - 150 reads back 100, −150 reads −100, and ±100.5 reads ±100. 37.25 stays 37.25.
+    - This is the same on a mono clip and on a stereo clip.
   - A switch (`AudioPanEnabled` in the scripting API) turns the Pan off. Off, the sound does not change.
   - On a stereo track, each channel stays on its own side. The Pan changes only the gain of each side.
   - S is the size of the Pan divided by 100:
@@ -6042,7 +6044,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - vidcut: a mix of one channel has no sides. The Pan does not change it.
   - vidcut: a mix of three channels or more applies the Pan to its first two channels.
   - vidcut: a source of one channel plays at its full level on each side of a stereo mix.
-  - vidcut: `clip.set` refuses a Pan outside the range ([X30](deviations.md#x30-the-pan-refuses-a-value-outside-its-range)).
+  - vidcut: `clip.set`, `keyframes.*` and an OTIO import set a Pan past −100 or 100 to that limit. The clip keeps the limit.
 - **Clip equalizer** (pp. 743, 745–746, 3950–3952):
   - The Equalizer of a clip has six bands, a switch for all the bands and a reset button (p. 745).
   - The switch turns the equalizer off and on, and keeps the values (p. 745).
