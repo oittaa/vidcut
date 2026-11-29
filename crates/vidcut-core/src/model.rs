@@ -347,12 +347,12 @@ pub struct ColorGroup {
     /// `cg<N>`, never reused.
     pub id: String,
     pub name: String,
-    /// The Pre-Clip grade. Its keyframes count in the frames of each clip,
-    /// as those of a clip grade do. Left out at its usual value.
+    /// The Pre-Clip grade. It has no keyframes. Left out at its usual
+    /// value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre: Option<Grade>,
-    /// The Post-Clip grade. Its keyframes count in the frames of each clip.
-    /// Left out at its usual value.
+    /// The Post-Clip grade. It has no keyframes. Left out at its usual
+    /// value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post: Option<Grade>,
 }
@@ -463,8 +463,8 @@ pub struct StillSource {
     pub origin: f64,
 }
 
-/// A shared node: a corrector that has copies in clip grades. A change of
-/// one copy goes to each copy.
+/// A shared node: a corrector that has copies in clip grades and group
+/// grades. A change of one copy goes to each copy.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SharedNode {
     /// 1 and up, never reused.

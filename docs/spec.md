@@ -4671,7 +4671,8 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - Convert to Corrector, in the menu of a copy, makes that copy a usual corrector (p. 3375).
   - The Delete Shared Node submenu of a copy lists the shared nodes. Each copy of the deleted node stays in its grade, with no effect (p. 3375).
   - A deleted shared node leaves the Add Node submenu (p. 3375).
-  - vidcut: `grade.share` makes a corrector of a clip grade a shared node. `shared_nodes` in the project keeps its settings, with a number from 1.
+  - Measured: Delete Shared Node leaves each copy a plain node, with no label, badge, lock or tools. The grade of the copy is lost.
+  - vidcut: `grade.share` makes a corrector of a clip grade or a group grade a shared node. `shared_nodes` in the project keeps its settings, with a number from 1.
   - vidcut: each copy holds that number in `shared`. The settings of a copy are all but its links, its place and its Magic Mask.
   - vidcut: thus its keyframes, windows, label, lock and on state go to each copy (not measured).
   - vidcut: a change of a copy changes the shared node. After each request, each copy takes the settings of its shared node. One undo step undoes the change in each copy.
@@ -4679,10 +4680,11 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - vidcut: `grade.shared.add` adds a copy after a node, as Add Serial does (not measured). The Add Node submenu sends it.
   - vidcut: a shared node with no label shows as Shared Node and its number (not measured).
   - vidcut: `grade.unshare` makes a copy a usual corrector. It keeps its settings, and it is unlocked (not measured).
-  - vidcut: `grade.shared.delete` deletes a shared node. Each copy becomes a corrector with no change, and keeps its links, place and label (not measured).
+  - vidcut: `grade.shared.delete` deletes a shared node. Each copy becomes a corrector with no change, as measured.
+  - vidcut: the copy keeps its links, its place and a label that the user gave (not measured).
   - vidcut: a copy of no shared node becomes a usual corrector that keeps its settings (not measured).
   - vidcut: the timeline grade has no copies. A copy that goes into it becomes a usual corrector. So does a copy in an imported timeline (not measured).
-  - vidcut: the grades of a color group have no copies either. The Node Editor shows no shared node items in their modes (not measured).
+  - vidcut: a group grade holds copies, as measured ([§8.33](#833-color-groups-pp-33763381-3400)).
 
 Requests: `grade.add`, `grade.remove`, `grade.connect`, `grade.input.remove`, `grade.swap`, `grade.copy`, `grade.paste`, `grade.cleanup`, `gui.grade_nodes` and `gui.node_view`.
 `grade.share`, `grade.unshare`, `grade.shared.add` and `grade.shared.delete` work on shared nodes. `grade.set` with `on`, `place`, `mixer`, `mode`, `label`, `key_gain`, `key_offset` and `key_invert` changes a node.
@@ -5697,37 +5699,63 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Collapse Group Grades, Add into Current Group, Add into a New Group, Remove from Group and Groups.
   - It has no Apply Grade. The menu of another thumbnail has Apply Grade and no group items.
   - Groups has a row for each group, with Assign to Group, Load, Rename, Delete and Versions. The row of the current group has a tick.
-  - Collapse Group Grades is grey on a clip in no group.
+  - Collapse Group Grades is grey on a clip in no group. Remove from Group is active there.
   - Group members show a link icon under the thumbnail.
   - With one layer, the modes are Group Pre Clip, Clip, Group Post Clip and Timeline. With two, Clip is Clip - L1 and Clip - L2.
-  - The Group Name dialog proposes the name of the last group made, with its number one higher: H3 after H2.
-  - Remove from Group acts only on the clip whose menu is open. The other selected clips stay in the group.
+  - The Group Name dialog proposes the name of the newest group, with its last number one higher: H3 after H2.
+    - A name that a group has gets the next number: K6 after K5 and K4, in that order.
+    - The newest group is the last one made. A renamed group keeps its place: C6 after V1 and W1, with W1 renamed to C5.
+    - After a name with no number at its end, it proposes that name and " 1". Examples: Look 1, Sky Blue 1, then Sky Blue 2, and Day 3a 1.
+    - The leading zeros go: S10 after S09, T8 after T007 and U100 after U0099.
+    - With no group, also after a delete of the last one, it proposes Group 1.
+  - Add into a New Group, Assign to Group and Add into Current Group act on each selected clip.
+  - Collapse Group Grades acts on each selected clip, also on clips of two groups. Each selected clip leaves its group.
+  - Remove from Group takes each selected clip out of its group.
+  - The clips that are not selected stay in their groups. Each group stays, also with no clips.
   - Add into Current Group on a clip in no group puts it in the group of the last clip at the playhead that had one.
   - Assign to Group takes a clip out of its old group. The old group stays, also when it is empty.
   - Delete asks "Delete Clip Group?" with Cancel and Delete. The clips leave the group and keep their clip grades.
-  - Collapse Group Grades in the mode Clip - L1 makes layer 1: the Pre-Clip nodes, the clip nodes, then the Post-Clip nodes. The other layers stay.
+  - Collapse Group Grades makes layer 1: the Pre-Clip nodes, the clip nodes, then the Post-Clip nodes. The other layers stay.
+    - From Clip - L2 or Clip - L3, the mode stays. From a group mode, the mode becomes Clip - L1.
   - After a collapse, the group keeps its grades and its other clips.
   - Grab Still in the mode Group Pre Clip gives a still with only the Pre-Clip grade. Its picture shows the whole look.
   - Apply Grade of a still in a group mode replaces that grade of the group. The clip grade stays.
   - Apply Grade of a still in the Clip mode replaces only the clip grade.
+  - Apply Grade of a still with two layers in a group mode gives layer 1 to the group grade. The clip layers stay.
+  - A group grade has no keyframes:
+    - Add Keyframe at two frames adds no keyframe. The header of the Keyframes panel is dim ([gotchas](gotchas.md#resolves-edits)).
+    - A typed value is the same on each frame of each clip of the group.
+    - Apply Grade of a still with keyframes gives each node the value of the still at its grabbed frame, with no keyframes.
+    - This holds with Source Timecode and Start Frames, and for one or two selected clips.
+  - A Magic Mask in a group node is an empty tool. So is the Magic Mask of a still applied in a group mode ([gotchas](gotchas.md#resolves-edits)).
+  - Shared nodes in a group grade:
+    - The menu of a group node has Save as Shared Node, Lock Node and the Delete Shared Node submenu. It has no Convert to Corrector.
+    - Add Node lists the shared nodes. A copy in a group grade has the badge and the lock.
+    - A change of the copy goes to each copy. A change of another copy, with its lock, goes to it.
+    - Apply Grade of a still with a copy, in a group mode, gives a linked copy.
   - Undo works on each clip and each mode alone. Some group items are not undo steps ([gotchas](gotchas.md#resolves-edits)).
   - Each timeline keeps its own mode of the Node Editor.
 - vidcut:
   - `color_group.add` makes a group of clips and gives its ID (`cg1`). Add into a New Group opens the Group Name dialog for it.
-    - The dialog proposes the name of the last group made, with its number one higher. A request with no `name` gets the same name.
-    - After a name with no number at its end, the proposed name is Group 1. A name that is in use gets the next number (not measured).
+    - The dialog proposes the name of the newest group, as measured. A request with no `name` gets the same name.
   - `color_group.assign` puts clips in a group. A clip leaves its old group. Assign to Group sends it for the selected clips and the clip at the playhead.
   - Add into Current Group does the same with the current group. It is grey when there is no current group.
   - The current group is the group of the last clip at the playhead that had one. Load makes a group current.
   - `gui.page` with `group` makes a group current. `gui.state` gives the current group as `color_group`.
-  - `color_group.unassign` takes clips out of their group. Remove from Group sends it for the clip at the playhead. It is grey on a clip in no group.
+  - `color_group.unassign` takes clips out of their group.
+    - Remove from Group sends it for the selected clips and the clip at the playhead that are in a group.
+    - Remove from Group is active on a clip in no group, as measured. With no target clip in a group, it sends nothing (not measured).
   - `color_group.rename` renames a group. `color_group.remove` deletes a group after the "Delete Clip Group?" prompt. The clips keep their clip grades.
   - `color_group.collapse` makes layer 1 of each clip: the Pre-Clip nodes, the nodes of layer 1, then the Post-Clip nodes. Each clip leaves its group.
+    - Collapse Group Grades sends it for the selected clips and the clip at the playhead that are in a group.
   - `color_group.get` gives each group with its clips.
   - A pasted clip keeps its color group. When the project has no such group, the clip comes in with no group (not measured).
   - The grade requests take `group`, `pre` or `post`. They then change that grade of the group of the clip.
-    - A group grade has one layer. It takes no Magic Mask.
-    - Its keyframes count in the frames of each clip, as the keyframes of a clip grade do (not measured).
+    - A group grade has one layer and no keyframes. `grade.keys.*` take no `group`, and `at` adds no keyframe there.
+    - In the group modes, the keyframe items are grey, and the Keyframes panel is dim.
+    - A group grade takes no Magic Mask. The Magic Mask requests refuse a group grade, with a message.
+    - It holds copies of shared nodes. `grade.share` and `grade.shared.add` take `group`. The node menu has no Convert to Corrector there.
+    - A shared node with a copy in a group grade takes no keyframes. A copy with keyframes does not go into a group grade (not measured).
   - A clip in a group gets the Pre-Clip grade, its effects, the clip grade with each layer, then the Post-Clip grade ([§13](#13-order-of-operations-pp-287296-3407)).
   - The Node Editor of a clip in a group has the modes Group Pre Clip and Group Post Clip.
     - The switch, the dots and Switch to Node Layer have them.
@@ -5736,7 +5764,8 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The thumbnails of the clips of the current group show a link icon before the name.
   - `gallery.grab` with `grade` `pre_clip` or `post_clip` keeps only that grade of the group. Grab Still does it in these modes.
   - `gallery.apply` and `gallery.append` in these modes change that grade of the group of each clip.
-    - Apply Grade places the keyframes and keeps the first nodes, as in the Clip mode. The frames are those of the first given clip of each group (not measured).
+    - Each corrector gets the values of the still at its grabbed frame, with no keyframes. Apply Grade keeps the first nodes, as in the Clip mode.
+    - A still with a Magic Mask is refused whole in these modes. The empty tool of the measurement is not copied.
   - An OTIO file keeps the groups, their grades and the group of each clip in the metadata of vidcut.
   - Each group edit is one undo step. vidcut has one undo history for all clips and modes ([todo](todo/color-gallery.md)).
   - Group versions, the Grouped filter, a mode for each timeline and Ripple Node Changes to Current Group come later ([todo](todo/color-gallery.md)).

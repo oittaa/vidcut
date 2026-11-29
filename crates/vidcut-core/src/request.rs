@@ -3261,7 +3261,8 @@ pub enum Request {
     /// keyframe, the node's own values change: they act as a static
     /// keyframe at the start. A static keyframe and a dynamic keyframe right after it change
     /// together: the values that change in one go to the other. Without
-    /// `at`, or a playhead, that is an error.
+    /// `at`, or a playhead, that is an error. A group grade has no
+    /// keyframes: its values are the same on each frame of each clip.
     #[serde(rename = "grade.set")]
     GradeSet {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3588,10 +3589,11 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         settings: Option<CopiedNode>,
     },
-    /// Make a corrector of the grade of a clip a shared node (Save as
-    /// Shared Node), and lock it. A change of a copy of a shared node goes
-    /// to each copy: all its settings but its links, its place and its
-    /// Magic Mask. Returns the `shared` number of the new shared node.
+    /// Make a corrector of the grade of a clip, or of a group grade, a
+    /// shared node (Save as Shared Node), and lock it. A change of a copy of
+    /// a shared node goes to each copy, in clip grades and in group grades:
+    /// all its settings but its links, its place and its Magic Mask.
+    /// Returns the `shared` number of the new shared node.
     #[serde(rename = "grade.share")]
     GradeShare {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3600,6 +3602,10 @@ pub enum Request {
         /// `node_stack_layers` count. Left out: layer 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         layer: Option<usize>,
+        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
+        /// in place of its clip grade. Not with `layer`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<GroupGrade>,
         node: u32,
     },
     /// Make a copy of a shared node in the grade of a clip a usual
@@ -3615,9 +3621,9 @@ pub enum Request {
         layer: Option<usize>,
         node: u32,
     },
-    /// Add a copy of shared node `shared` to the grade of a clip, after
-    /// `node`, as `grade.add` with `serial` does. Returns the `node` number
-    /// of the copy.
+    /// Add a copy of shared node `shared` to the grade of a clip, or to a
+    /// group grade, after `node`, as `grade.add` with `serial` does. Returns
+    /// the `node` number of the copy.
     #[serde(rename = "grade.shared.add")]
     GradeSharedAdd {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3626,6 +3632,10 @@ pub enum Request {
         /// `node_stack_layers` count. Left out: layer 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         layer: Option<usize>,
+        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
+        /// in place of its clip grade. Not with `layer`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<GroupGrade>,
         node: u32,
         shared: u64,
     },
@@ -3745,10 +3755,6 @@ pub enum Request {
         /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
         /// The number of the corrector or the key mixer, from 1. Left out:
         /// each corrector and each key mixer.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3782,10 +3788,6 @@ pub enum Request {
         /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
         /// The frames of the keyframes: source frames on a clip, timeline
@@ -3820,10 +3822,6 @@ pub enum Request {
         /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
         /// The frames of the keyframes: source frames on a clip, timeline
@@ -3854,10 +3852,6 @@ pub enum Request {
         /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         layer: Option<usize>,
-        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `timeline` or `layer`.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        group: Option<GroupGrade>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
         /// The frames of the keyframes: source frames on a clip, timeline
@@ -4294,8 +4288,9 @@ pub enum Request {
     /// the whole clip grade of each clip. `keyframes` places its keyframes.
     /// The project's `preserve_nodes` keeps the first nodes of each clip.
     /// With `pre_clip` or `post_clip`, layer 1 of the clip grade of the
-    /// still replaces that grade of the color group of each clip, in the
-    /// same way. With the `timeline` grade, the timeline grade of the still
+    /// still replaces that grade of the color group of each clip, with no
+    /// keyframes: each corrector keeps the values of the grabbed frame.
+    /// With the `timeline` grade, the timeline grade of the still
     /// replaces the timeline grade of the open timeline. A timeline grade
     /// with keyframes is refused.
     #[serde(rename = "gallery.apply")]
@@ -4326,7 +4321,8 @@ pub enum Request {
     /// picture out. With the `clip` grade, the nodes of the same node stack
     /// layer of the clip grade of the still go to clips. With `pre_clip` or
     /// `post_clip`, the nodes of layer 1 go to that grade of the color
-    /// group of each clip. With the `timeline` grade, the nodes of the
+    /// group of each clip, with the values of the grabbed frame and no
+    /// keyframes. With the `timeline` grade, the nodes of the
     /// timeline grade of the still go to the timeline grade of the open
     /// timeline. The keyframes of a clip grade keep their frames. A
     /// timeline grade with keyframes is refused.
@@ -4357,8 +4353,9 @@ pub enum Request {
     ColorGroupAdd {
         clips: OneOrMany<ClipRef>,
         /// Left out: the name of the newest group with its last number one
-        /// higher, as H3 after H2. With no such number: Group 1. A name
-        /// that a group has gets the next number.
+        /// higher, as H3 after H2 and T8 after T007. With no number at its
+        /// end: that name, a space and 1, as Look 1 after Look. With no
+        /// group: Group 1. A name that a group has gets the next number.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },

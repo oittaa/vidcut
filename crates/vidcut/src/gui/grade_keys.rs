@@ -310,6 +310,9 @@ impl Workspace {
         let Some((of, _, g)) = self.grade_shown() else {
             return Some(self.no_grade());
         };
+        if matches!(of, GradeOf::Group(..)) {
+            return Some("A group grade has no keyframes");
+        }
         let Some(span) = self.project().and_then(|p| Span::of(p, &of)) else {
             return Some(self.no_grade());
         };
@@ -359,6 +362,9 @@ impl Workspace {
     }
 
     pub(super) fn add_grade_key(&mut self, kind: GradeKeyKind) {
+        if self.grade_key_cmd_why(KeyCmd::Add).is_some() {
+            return;
+        }
         let Some((of, _, g)) = self.grade_shown() else {
             return;
         };
@@ -398,6 +404,10 @@ impl Workspace {
             return;
         };
         self.settle_grade(&of, &g);
+        if matches!(of, GradeOf::Group(..)) {
+            ui.add_enabled_ui(false, |ui| ui.strong("Keyframes"));
+            return;
+        }
         let Some(span) = self.project().and_then(|p| Span::of(p, &of)) else {
             return;
         };

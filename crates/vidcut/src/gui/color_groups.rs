@@ -59,7 +59,7 @@ pub(super) fn group_items(
         GroupAct::AddCurrent,
     );
     pick(ui, true, "Add into a New Group", GroupAct::AddNew);
-    pick(ui, grouped, "Remove from Group", GroupAct::Remove);
+    pick(ui, true, "Remove from Group", GroupAct::Remove);
     ui.add_enabled_ui(!p.color_groups.is_empty(), |ui| {
         ui.menu_button("Groups", |ui| {
             for g in &p.color_groups {
@@ -103,13 +103,22 @@ impl Workspace {
         Ok(())
     }
 
-    pub(super) fn group_act(&mut self, act: GroupAct, (clip, clips): (String, Vec<String>)) {
+    pub(super) fn group_act(&mut self, act: GroupAct, clips: Vec<String>) {
         let Some(p) = self.project_shared() else {
             return;
         };
+        let grouped: Vec<&String> = (clips.iter())
+            .filter(|id| {
+                (p.clip(id).and_then(|c| c.color_group.as_deref()))
+                    .is_some_and(|g| p.color_group(g).is_some())
+            })
+            .collect();
+        if grouped.is_empty() && matches!(act, GroupAct::Collapse | GroupAct::Remove) {
+            return;
+        }
         match act {
-            GroupAct::Collapse => self.send("color_group.collapse", json!({ "clips": [clip] })),
-            GroupAct::Remove => self.send("color_group.unassign", json!({ "clips": [clip] })),
+            GroupAct::Collapse => self.send("color_group.collapse", json!({ "clips": grouped })),
+            GroupAct::Remove => self.send("color_group.unassign", json!({ "clips": grouped })),
             GroupAct::AddCurrent => {
                 if let Some(group) = self.current_color_group() {
                     self.send(

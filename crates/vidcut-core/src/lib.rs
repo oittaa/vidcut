@@ -76,6 +76,8 @@ mod analysis_tests;
 #[cfg(test)]
 mod animated_subtitles_tests;
 #[cfg(test)]
+mod color_groups_tests;
+#[cfg(test)]
 mod cue_speakers_tests;
 #[cfg(test)]
 mod duck_tests;

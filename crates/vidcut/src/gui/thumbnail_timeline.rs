@@ -236,7 +236,7 @@ impl Workspace {
             let clips = takers(&from);
             json!({ "from": from, "clips": clips })
         });
-        let grouping = grouping.map(|(act, clip)| (act, (clip, takers(""))));
+        let grouping = grouping.map(|(act, _)| (act, takers("")));
         self.export.strip = Some(strip);
         if let Some(params) = apply {
             self.send("grade.apply", params);
