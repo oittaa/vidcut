@@ -767,6 +767,97 @@ fn a_pitch_of_zero_leaves_the_picture_usual() {
     assert_eq!(f.editor.project().clip("c1").unwrap().picture, None);
 }
 
+fn tracked_pattern(f: &Fixture, clip: &str, k: usize) -> crate::model::Pattern {
+    let c = f.editor.project().clip(clip).unwrap();
+    let comp = c.picture.as_ref().and_then(|x| x.composition.as_ref());
+    let node = comp.unwrap().node("Tracker1").unwrap();
+    node.tool.tracker().unwrap().patterns[k].clone()
+}
+
+#[test]
+fn an_offset_with_keys_takes_a_key_on_the_frame_of_a_change() {
+    use crate::effect_keys::Keyed;
+    let mut f = fixture();
+    let clip = f.append("m1", 0, 100);
+    f.ok(req("comp.add", json!({"clip": clip, "tool": "tracker"})));
+    let key =
+        json!({"clip": clip, "node": "Tracker1", "pattern": 1, "frame": 10, "value": "x_offset"});
+    f.ok(req("comp.key", key));
+    let set = json!({"clip": clip, "node": "Tracker1", "frame": 30, "pattern": 1, "pattern_offset": [0.2, 0.0]});
+    f.ok(req("comp.set", set));
+    let p = tracked_pattern(&f, &clip, 0);
+    let frames: Vec<i64> = p
+        .keys_of(crate::model::EffectValue::XOffset)
+        .iter()
+        .map(|k| k.frame)
+        .collect();
+    assert_eq!(
+        (frames, p.shift(), p.adopted(20.0).shift()),
+        (vec![10, 30], [0.0, 0.0], [0.1, 0.0])
+    );
+}
+
+#[test]
+fn a_mask_that_follows_a_pattern_takes_the_keyed_offset_of_the_frame() {
+    let mut f = fixture();
+    let clip = f.append("m1", 0, 100);
+    f.ok(req("comp.add", json!({"clip": clip, "tool": "tracker"})));
+    f.ok(req("comp.add", json!({"clip": clip, "tool": "ellipse"})));
+    let follow =
+        json!({"clip": clip, "node": "Ellipse1", "connect": {"tracker": "Tracker1", "pattern": 1}});
+    f.ok(req("comp.set", follow));
+    for (frame, y) in [(0, 0.0), (40, 0.2)] {
+        let key = json!({"clip": clip, "node": "Tracker1", "pattern": 1, "frame": frame, "value": "y_offset"});
+        f.ok(req("comp.key", key));
+        let set = json!({"clip": clip, "node": "Tracker1", "frame": frame, "pattern": 1, "pattern_offset": [0.0, y]});
+        f.ok(req("comp.set", set));
+    }
+    let c = f.editor.project().clip(&clip).unwrap();
+    let comp = c
+        .picture
+        .as_ref()
+        .and_then(|x| x.composition.as_ref())
+        .unwrap();
+    let shown = comp.sampled(10.0, 10.0);
+    let center = shown.node("Ellipse1").unwrap().tool.mask().unwrap().center;
+    let center = center.map(|c| c.map(|v| (v * 1e6).round() / 1e6));
+    assert_eq!(center, Some([0.25, 0.8]));
+}
+
+#[test]
+fn only_a_point_pattern_has_a_search_width_to_key() {
+    let mut f = fixture();
+    let clip = f.append("m1", 0, 100);
+    f.ok(req("comp.add", json!({"clip": clip, "tool": "tracker"})));
+    let key = json!({"clip": clip, "node": "Tracker1", "pattern": 1, "frame": 5, "value": "search_width"});
+    let e = f.err(req("comp.key", key));
+    assert_eq!(
+        e.message,
+        "pattern 1 of Tracker1 (Tracker) has no search width"
+    );
+}
+
+#[test]
+fn a_search_width_with_keys_goes_in_a_line_between_them() {
+    use crate::effect_keys::Keyed;
+    let mut f = fixture();
+    let clip = f.append("m1", 0, 100);
+    f.ok(req("comp.add", json!({"clip": clip, "tool": "tracker"})));
+    f.ok(req(
+        "comp.set",
+        json!({"clip": clip, "node": "Tracker1", "frame": 0, "add_point": true}),
+    ));
+    for (frame, w) in [(0, 0.1), (20, 0.3)] {
+        let key = json!({"clip": clip, "node": "Tracker1", "pattern": 2, "frame": frame, "value": "search_width"});
+        f.ok(req("comp.key", key));
+        let set = json!({"clip": clip, "node": "Tracker1", "frame": frame, "pattern": 2, "search_width": w});
+        f.ok(req("comp.set", set));
+    }
+    let p = tracked_pattern(&f, &clip, 1);
+    let w = (p.adopted(5.0).search()[0] * 1e6).round() / 1e6;
+    assert_eq!(w, 0.15);
+}
+
 #[test]
 fn resetting_the_transform_puts_the_anchor_back_in_the_middle() {
     let mut f = three_clips();

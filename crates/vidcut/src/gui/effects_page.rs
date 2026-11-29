@@ -1913,6 +1913,7 @@ impl Workspace {
                 continue;
             };
             for (k, pattern) in t.patterns.iter().enumerate() {
+                let pattern = &pattern.adopted(at as f64);
                 let held = (self.effects_page.boxed.as_ref())
                     .filter(|b| b.clip == clip.id && b.node == *name && b.pattern == k);
                 let own = pattern.leads();

@@ -6796,6 +6796,11 @@ pub struct Pattern {
     /// box, not this point. Left out while it is the middle of the own box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tracked_center: Option<[f64; 2]>,
+    /// The keyframes of its `x_offset` and `y_offset`, and of the
+    /// `search_width` and `search_height` of a `point` pattern, on frames of
+    /// the composition. Left out when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<EffectKeys>,
 }
 
 /// The pattern of a tracker that the center of a node follows.
@@ -7727,6 +7732,8 @@ pub struct EffectKeys {
 /// `seethe_rate` and the four channels of `color1` and `color2`. A title has
 /// the values of its shadow and its background, from `shadow_offset` to
 /// `background_opacity`. `shadow_offset` and `background_center` are points.
+/// A pattern of a `tracker` has `x_offset` and `y_offset`, and a `point`
+/// pattern also `search_width` and `search_height`.
 /// `freeze` of a Film Grain is a curve from 0 to 1. Freeze is on where the
 /// curve is 0.5 or more.
 #[derive(
@@ -7880,6 +7887,8 @@ pub enum EffectValue {
     BackgroundCornerRadius,
     BackgroundCenter,
     BackgroundOpacity,
+    SearchWidth,
+    SearchHeight,
 }
 
 /// What an effect does, with its own values.

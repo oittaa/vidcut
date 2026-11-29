@@ -772,6 +772,8 @@ Writing:
     - `Tracker.path_center` tells where a track puts the new part of a path (`PathCenter`, [analysis](analysis.md#tracks)).
     - Why: a track from Select Time starts from the box of the last handle drag, also where the path has a box. The viewer and the track take the same box.
     - The `AdaptiveMode` and the Match Tolerance of the `Tracker` act on its `point` patterns.
+    - A `Pattern` has its own keyframes (`Pattern.keys`): its offsets, and the search area of a `point` pattern. `comp.set` and `comp.key` reach them with `pattern`.
+    - `Node::sampled` samples them with the node. A track takes the search area on its first frame.
   - The Center of a node can follow a pattern of a Tracker of the same composition (`Node.connect`, a `Connect`).
     - `Composition::sampled` writes the value of each connected Center on a frame: the middle of the pattern plus its offset (`Pattern::offset_position_at`). Thus each tool reads its Center in one way.
     - With `size`, a mask also takes the box of the pattern as its picture. Only a mask takes `size`.
@@ -803,7 +805,8 @@ Writing:
   - Why: the names in the request are then those of the model. Each name has one field, and thus one text in the schema and in `--help`.
 - `ops::picture::composition_checked` checks the names, the joins, the loops and each node (`ops::picture::node_checked`). It is part of `ops::picture::checked`.
 - The keyframes of a node are in its `keys`, one `EffectKeys` for each `EffectValue` with keyframes.
-  - The trait `effect_keys::Keyed` holds the keyframe work of an `Effect`, a `Node` and a `Title`: read, write, sample, split, hold, scale, retime and retarget.
+  - The trait `effect_keys::Keyed` holds the keyframe work: read, write, sample, split, hold, scale, retime and retarget.
+  - An `Effect`, a `Node`, a `ShadingElement`, a `Pattern` and a `Title` have it.
   - An `Effect` and a `Node` give only the slots of their values (`Keyed::read_point`, `Keyed::write`). Why: then one copy of the keyframe work serves both.
   - The functions of `Picture` that work on keyframes do not change the keys of the nodes. Why: the keys are on frames of the file, and a trim or a speed change keeps those frames.
 - `picture.clear` of all the tools keeps the composition. `PictureTool::Composition` takes it off.

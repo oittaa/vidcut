@@ -4628,7 +4628,8 @@ pub enum Request {
     },
     /// The Keyframe button of one value of a node of a clip's composition,
     /// or of all its values without `value`. With `element`, the values are
-    /// those of that shading element of a `text_plus`. With a keyframe on
+    /// those of that shading element of a `text_plus`. With `pattern`, they
+    /// are those of that pattern of a `tracker`, from 1. With a keyframe on
     /// `frame`, it removes the keyframes of those values on that frame.
     /// Without one, it puts a keyframe on `frame` on each of those values.
     /// With `ease`, it only gives the keyframes on `frame` that ease. A
@@ -4640,6 +4641,8 @@ pub enum Request {
         node: String,
         #[serde(default)]
         element: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pattern: Option<u32>,
         #[serde(default)]
         frame: Option<i64>,
         #[serde(default)]

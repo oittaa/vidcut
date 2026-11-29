@@ -2647,6 +2647,7 @@ mod tests {
                                     select_time: None,
                                     placed: false,
                                     tracked_center: None,
+                                    keys: Vec::new(),
                                 }],
                                 operation: None,
                                 merge: None,

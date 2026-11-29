@@ -749,22 +749,28 @@ type Probe = (Node, Vec<EffectValue>, Vec<EffectValue>);
 
 fn named_values(n: &Node, change: &NodeChange) -> Result<(Vec<EffectValue>, Vec<EffectValue>)> {
     let k = element_of(&mut change.clone())?;
+    let i = change.pattern.unwrap_or(1).saturating_sub(1) as usize;
     let probe = |fill: f64| -> Result<Probe> {
         let mut probe = n.clone();
         let values = probed(&mut probe, fill);
         let parts = match &mut probe.tool {
             Tool::TextPlus(t) => probed(t.element_mut(k), fill),
+            Tool::Tracker(t) => (t.patterns.get_mut(i)).map_or_else(Vec::new, |p| probed(p, fill)),
             _ => Vec::new(),
         };
         Ok((applied(&probe, change)?, values, parts))
     };
     let (off, values, parts) = probe(0.0)?;
     let (on, _, _) = probe(1.0)?;
-    let shaded = match (&off.tool, &on.tool) {
+    let parted = match (&off.tool, &on.tool) {
         (Tool::TextPlus(a), Tool::TextPlus(b)) => named(parts, (&a.element(k), &b.element(k))),
+        (Tool::Tracker(a), Tool::Tracker(b)) => match (a.patterns.get(i), b.patterns.get(i)) {
+            (Some(a), Some(b)) => named(parts, (a, b)),
+            _ => Vec::new(),
+        },
         _ => Vec::new(),
     };
-    Ok((named(values, (&off, &on)), shaded))
+    Ok((named(values, (&off, &on)), parted))
 }
 
 fn keyed_into<K: Keyed>(
@@ -831,11 +837,20 @@ pub fn set(
     if let (Tool::Tracker(was), Tool::Tracker(t)) = (&n.tool, &mut next.tool) {
         selected(t, was, change, (pattern, frame, cleared));
     }
-    let (named, shaded) = named_values(n, change)?;
+    let (named, parted) = named_values(n, change)?;
     keyed_into(&*n, &mut next, &named, (name, frame))?;
-    if let (Tool::TextPlus(was), Tool::TextPlus(now)) = (&n.tool, &mut next.tool) {
-        let k = change.element.unwrap_or(1);
-        keyed_into(&was.element(k), now.element_mut(k), &shaded, (name, frame))?;
+    match (&n.tool, &mut next.tool) {
+        (Tool::TextPlus(was), Tool::TextPlus(now)) => {
+            let k = change.element.unwrap_or(1);
+            keyed_into(&was.element(k), now.element_mut(k), &parted, (name, frame))?;
+        }
+        (Tool::Tracker(was), Tool::Tracker(now)) if was.patterns.len() == now.patterns.len() => {
+            let i = pattern.saturating_sub(1) as usize;
+            if let (Some(w), Some(p)) = (was.patterns.get(i), now.patterns.get_mut(i)) {
+                keyed_into(w, p, &parted, (name, frame))?;
+            }
+        }
+        _ => {}
     }
     *n = node_checked(&next)?;
     if change.remove_pattern {
@@ -996,7 +1011,7 @@ fn left_point(
     let at = Frames::of(p, c).file(frame) as f64;
     let to = comp
         .and_then(|x| x.pattern(k))
-        .and_then(|t| t.offset_position_at(at));
+        .and_then(|t| t.adopted(frame as f64).offset_position_at(at));
     if let Some([x, y]) = to {
         change.values.center = Some(vec![x, y]);
     }
@@ -1158,10 +1173,16 @@ pub(super) fn sample_of(frame: i64, a: &crate::motion::Area) -> PathSample {
     }
 }
 
+pub enum KeyPart {
+    Node,
+    Element(u8),
+    Pattern(u32),
+}
+
 pub fn key(
     p: &mut Project,
     id: &str,
-    (name, element): (&str, Option<u8>),
+    (name, part): (&str, KeyPart),
     frame: i64,
     (value, ease): (Option<EffectValue>, Option<Ease>),
 ) -> Result<Value> {
@@ -1177,9 +1198,9 @@ pub fn key(
         return Err(reference_locked(name));
     }
     let label = n.tool.label().to_string();
-    let keyed = match element {
-        None => toggled(n, (name, &label), frame, (value, ease))?,
-        Some(k) => {
+    let keyed = match part {
+        KeyPart::Node => toggled(n, (name, &label), frame, (value, ease))?,
+        KeyPart::Element(k) => {
             let Tool::TextPlus(t) = &mut n.tool else {
                 return Err(Error::invalid(format!(
                     "{name} ({label}) has no shading elements"
@@ -1191,11 +1212,25 @@ pub fn key(
             let what = format!("{name}'s shading element {k}");
             toggled(t.element_mut(k), (&what, &label), frame, (value, ease))?
         }
+        KeyPart::Pattern(k) => {
+            let Tool::Tracker(t) = &mut n.tool else {
+                return Err(Error::invalid(format!("{name} ({label}) has no patterns")));
+            };
+            let count = t.patterns.len();
+            let i = (k as usize).checked_sub(1).filter(|i| *i < count);
+            let Some(i) = i else {
+                return Err(super::motion::no_pattern(name, k, count));
+            };
+            let what = format!("pattern {k} of {name}");
+            toggled(&mut t.patterns[i], (&what, &label), frame, (value, ease))?
+        }
     };
     *n = node_checked(n)?;
     let mut answer = json!({ "clip": id, "node": name, "frame": frame, "keyed": keyed });
-    if let Some(k) = element {
-        answer["element"] = json!(k);
+    match part {
+        KeyPart::Node => {}
+        KeyPart::Element(k) => answer["element"] = json!(k),
+        KeyPart::Pattern(k) => answer["pattern"] = json!(k),
     }
     Ok(answer)
 }
