@@ -7512,23 +7512,54 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - A request for two passes from an encoder that makes one is an error.
   - x264, x265, VP9 and SVT-AV1 encode the range twice. SVT-AV1 does this from FFmpeg 8.1 (libavcodec 62.24.100). NVENC makes two passes in one encode.
   - SVT-AV1 always makes a fast first pass. Thus it refuses `video.first_pass` `full`.
-- **D46. HDR metadata follows the footage** (§10; deviation X6).
-  - With no grade and no LUT, an export carries what its sources give (`video.hdr_metadata` `auto`).
-  - PQ output gets the widest mastering display of the pictures shown.
-  - It also gets their highest MaxCLL and MaxFALL, measured where a source gives none.
-  - SDR pictures count as BT.709 at 203 cd/m². HDR pictures without a display count as BT.2020 at 1000 cd/m².
-  - HLG and SDR output get none.
-  - Each frame keeps its HDR10+ and Dolby Vision where its transfer stays:
-    - HDR10+ (PQ only) when any picture has it. For the other pictures, it is made from measured light.
-    - Dolby Vision when every picture has it, in one profile.
-  - A grade or a LUT changes the light of the picture. Thus the metadata of the sources is wrong for the frames of the export.
-  - With a clip grade, a timeline grade, an input LUT or an output LUT in the export, the export takes nothing from the sources:
-    - A mastering display and light levels that the user gives stay as given.
-    - Without given light levels, PQ output gets the MaxCLL and MaxFALL of its own frames.
-    - A first pass draws the frames as the encode does, and measures them. The encode then writes these values.
-    - The export has no HDR10+ and no Dolby Vision.
-    - When the user asks for HDR10+ or Dolby Vision, the report and the Export page name what the export drops.
-  - The report of the export tells where each value comes from: given, from the sources, or measured.
+- **D46. HDR metadata follows the footage, or typed values** (§10; deviation X6).
+  - HDR Metadata (`video.hdr_values`) is Automatic or Manual. Automatic is the default.
+  - **Automatic:**
+    - With no grade and no LUT, an export carries what its sources give (`video.hdr_metadata` `auto`).
+    - PQ output gets the widest mastering display of the pictures shown.
+    - It also gets their highest MaxCLL and MaxFALL, measured where a source gives none.
+    - SDR pictures count as BT.709 at 203 cd/m². HDR pictures without a display count as BT.2020 at 1000 cd/m².
+    - HLG and SDR output get none.
+    - Each frame keeps its HDR10+ and Dolby Vision where its transfer stays:
+      - HDR10+ (PQ only) when any picture has it. For the other pictures, it is made from measured light.
+      - Dolby Vision when every picture has it, in one profile.
+    - A grade or a LUT changes the light of the picture. Thus the metadata of the sources is wrong for the frames of the export.
+    - With a clip grade, a timeline grade, an input LUT or an output LUT in the export, the export takes nothing from the sources:
+      - A mastering display and light levels that the user gives stay as given.
+      - Without given light levels, PQ output gets the MaxCLL and MaxFALL of its own frames.
+      - A first pass draws the frames as the encode does, and measures them. The encode then writes these values.
+      - The export has no HDR10+ and no Dolby Vision.
+      - When the user asks for HDR10+ or Dolby Vision, the report and the Export page name what the export drops.
+  - **Manual** writes the typed values of `video.manual_hdr`, as the grading setup of Resolve does:
+    - With Embed HDR10 Metadata on, PQ output gets a mastering display, MaxCLL and MaxFALL.
+    - With Embed HDR10 Metadata off, the export has no HDR metadata. Off is the default, as in Resolve.
+    - The mastering display has the primaries of the output colors and a D65 white. The primaries of an HDR output are BT.2020.
+    - The primaries can also be P3 with a D65 white.
+    - The defaults are a peak of 4000 cd/m², a least luminance of 0.0001 cd/m², MaxCLL 1000 and MaxFALL 400.
+    - The peak takes 100 to 10000 cd/m², and the least luminance 0.0001 to 5 cd/m².
+    - MaxCLL takes 1 to 10000 cd/m². MaxFALL takes 1 to MaxCLL.
+    - A typed value past an end of its range goes to that end, and a MaxFALL above MaxCLL counts as MaxCLL.
+    - A whole value takes the nearest whole number. A value that is not a finite number is refused.
+    - The SEI of the stream and the boxes of the file hold the same values ([gotchas](gotchas.md#resolves-renders)).
+    - A grade or a LUT does not change the values.
+    - HLG and SDR output get none. HLG output is not measured ([todo](todo/hdr-metadata-more.md)).
+    - Manual writes no HDR10+ and no Dolby Vision.
+  - **Resolve's export** (renders of Resolve Studio 21.2):
+    - Static metadata comes only with the Embed HDR10 Metadata box on (p. 4117). With the box off, the file has none.
+    - Export HDR10 Metadata alone writes nothing into the file, and no file next to it.
+    - The primaries follow the output color space. Rec.2100 ST2084 gives BT.2020, and P3-D65 ST2084 gives P3.
+    - The peak is 4000 cd/m², or the value of "HDR mastering is for". The least luminance is 0.0001 cd/m².
+    - That field sets a typed value past an end to that end. Thus 99999 gives 10000, and 1 and 0 give 100.
+    - The field also drops a decimal point. Thus 123.4 gives 1234 ([gotchas](gotchas.md#resolves-edits)).
+    - Each render was PQ output. Resolve with an HLG output is not measured.
+    - "1000 nits" in the name of an output color space does not change the peak.
+    - The SEI holds MaxCLL 1000 and MaxFALL 400, also after an analysis.
+    - The HDR10+ of a source never reaches a render.
+    - HDR10+ comes only from Analyze All Shots, with one set of values for each shot (pp. 259–260).
+    - With Dolby Vision on and analyzed, an H.265 MP4 has no RPU and no Dolby Vision box.
+    - Dolby Vision only sets the mastering display to the item of the Dolby Vision display list.
+    - 4000-nit P3 then gives 4000 and 0.005 cd/m², 1000-nit P3 gives 1000 and 0.0001, and 4000-nit BT.2020 gives 4000 and 0.005.
+  - The report of the export tells where each value comes from: given, from the sources, measured, or manual.
 - **D47. Drop-frame timecode** (§4.3).
   - At 29.97, 59.94 and 119.88 fps, record timecode can count drop-frame, as Resolve's project settings offer.
   - Resolve refuses it at other rates, also at 23.976, 47.952 and 95.904.

@@ -94,12 +94,14 @@ Colors:
   - SDR takes 10 bits only from the encoder that an 8-bit export starts with. Why: vidcut does not move to a slower encoder for 10 bits.
   - DNxHR HQ in 10 bits becomes HQX (`ColorChoice::apply`).
 - `export::choose_metadata` picks the HDR metadata, by the rules of `vidcut_core::export` (spec D46). With an SDR timeline, each picture counts as SDR.
+- With `HdrValues::Manual`, `metadata::choose_manual` gives the values of `ManualHdr`. It looks at no source and no grade. Why: the user typed these values.
+- `MetadataChoice::apply` writes each choice as given values with `HdrValues::Automatic`. Thus the encoder reads one form.
 - With a grade or a LUT in the plan (`RenderPlan::changes_light`), `metadata::choose_graded` takes nothing from the sources. Why: a grade or a LUT changes the light of the picture.
   - A grade counts only when it has keyframes or `Graded::of` gives passes (`Grade::is_active`). The grades inside compound clips count too.
   - It keeps the mastering display and the light that the user gives. The report says this.
   - Without given light, the choice says that the output frames give it (`metadata::FROM_OUTPUT`). The plan shows this.
   - An asked HDR10+ or Dolby Vision gets a line that says that the grade drops it (`metadata::GRADED_DROPS`).
-  - The report, the job details and a line beside the metadata menu of the Export page show that line (`graded_drops`).
+  - The report, the job details and a line under the Include menu of the Export page show that line (`graded_drops`).
 - Before the export, `export::choose_colors` measures the light of those output frames (`export::output_light`).
   - `output_light` draws each frame as the encode does (`frames_of`). It uses the same decoder, draw, grades, LUTs and burned subtitles.
   - It uses the sizes of the export and the pixel format of the first encoder (`encode::resolve_video`).
@@ -160,6 +162,7 @@ The plan:
 **HDR metadata:**
 
 - Static values go to the encoder and to the container. x265 repeats them at each keyframe.
+  - FFmpeg copies the side data of the encoder (`set_on_encoder`) into the boxes of the file. Thus the SEI and the boxes hold the same values.
 - `hdr` puts HDR10+ into each HEVC or AV1 frame. Why: the FFmpeg encoders do not do this.
 - vidcut keeps Dolby Vision from a source of profile 8 or 10, with compatibility 1 in PQ or 4 in HLG.
   - It writes profile 8, or profile 10 in AV1. Only libx265 and libsvtav1 write it.
