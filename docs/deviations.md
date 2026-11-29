@@ -284,7 +284,6 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - The rules of these effects are not public, or the renders do not show them.
   - The measurements are in Resolve Studio 21.1.2. The noise of a Glow is also measured in 21.2.
   - Gaussian Blur: Border Type sets what the blur takes from beyond the edges of the frame (p. 3536).
-  - Gaussian Blur: the sigma follows the width of the timeline ([spec §8.16](spec.md#816-effects-pp-765-3526-3536)). Timelines of 1920×1080, 1920×1440 and 3840×2160 fit this rule within 0.1%.
   - Glow: Atmosphere multiplies the glow by a noise (p. 3590).
   - Film Grain: the renders show the spectrum and the statistics of the noise (p. 3559).
   - Dialogue Leveler: it finds dialogue with its own analysis (pp. 774–775).
@@ -292,7 +291,6 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
 - **vidcut:** each effect uses a known method. The result is close to the renders, but it is not the same.
   - Gaussian Blur, Black border: black and clear pixels beyond the edge. Next to a white edge at Strength 1, Resolve gives 0.06 at the edge. One blur pass gives 0.27.
   - Gaussian Blur, Replicate border: the edge pixels, repeated. Resolve gives 0.64 at the edge. One blur pass gives 0.75.
-  - Gaussian Blur on a portrait timeline: the width rule. On a 1080×1920 timeline at Strength 0.4, the sigma is 9.72 pixels. Resolve's sigma is 9.46, 3% less.
   - Glow up to a Spread of 0.1: the plain Gaussian curve. Resolve's blur has steps of 8 pixels. The largest difference is 0.0099, and the rms difference is about 0.0002.
   - Glow, Atmosphere: vidcut's own noise, with the statistics of the renders. The pattern is not the same.
   - Film Grain: vidcut's own noise, with the spectrum and the statistics of the renders. The pattern is not the same.

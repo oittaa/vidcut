@@ -863,12 +863,11 @@ The effects of a picture ([spec §8.16](../spec.md#816-effects-pp-765-3526-3536)
 - Each `place::Working` holds the blend, Use Alpha and the `place::Work` of its kind.
   - An effect that is off, or at a blend of 0, is left out (`Working::of`).
 - `place::OnFrame` holds what an effect takes from the placement at the frame:
-  - The width of the canvas, multiplied by √|Zoom X × Zoom Y| of the picture and of each compound clip around it.
   - The size of the picture on the frame: its mapped size, multiplied by each Zoom X and each Zoom Y.
   - The middle of the picture on the frame, through the levels. A Dynamic Zoom box does not move it.
   - The rotation of the picture (`OnFrame.turn`).
 - `place::Blurring` holds the sigma of each channel across and down, in pixels of the canvas, and the border.
-  - The sigma is that of `GaussianBlur::spreads` at that width.
+  - The sigma is that of `GaussianBlur::spreads` for the size of the picture on the frame.
   - A blur with no sigma and Use Alpha on is left out.
 - `place::Tiling` holds the grid of a Mosaic Blur.
   - That is the cell shape, the size of a cell, the step between columns, the origin and the size of the box.
@@ -1429,6 +1428,8 @@ The draw:
   - `letters_into` draws an `Op::Text`. It clears the register and copies the text into it.
     - `burn::inked` lays out the text on the CPU and draws one shading element, with premultiplied colors. It gives only the part of the picture that the element covers.
     - It shapes each paragraph as one line. In a Text Box with Wrap, it then breaks the paragraph into lines at its spaces. Why: the tracking adds to the width of a line, and the shaper does not know it.
+    - On a Circle, the lines are laid out as for Point. Then a `Ring` turns each glyph about Center to its place on the circle.
+    - A border on a Circle bends along the circle. `dense` cuts its edge into short steps first, so that each step bends.
     - A fill fills the outlines of the glyphs or the boxes. An outline strokes them. Outside Only takes the fill away from the stroke.
     - The texture of the element stays in `Letters`, keyed by `burn::Lettering`. The key holds the text, the font, the values of the text and of the element, and the size of the picture. Thus a still text is laid out once.
     - The softness is a blur stage of the program, so the GPU blurs the element.

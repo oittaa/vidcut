@@ -7230,8 +7230,8 @@ pub struct TextPlus {
     /// How the lines lie. Usual: `point`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_type: Option<TextLayout>,
-    /// The width of the `text_box`, as a part of the width of the picture,
-    /// from 0 to 1000000. Usual: 0.5.
+    /// The width of the `text_box`, or the diameter of the `circle`, as a
+    /// part of the width of the picture, from 0 to 1000000. Usual: 0.5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<f64>,
     /// The height of the `text_box`, as a part of the height of the
@@ -7245,6 +7245,9 @@ pub struct TextPlus {
     /// On, a `text_box` cuts off the text outside it. Usual: off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clip_to_box: bool,
+    /// How the characters fit along the `circle`. Usual: `spacing`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit_characters: Option<FitCharacters>,
     /// Where the text goes, `[x, y]` as fractions of the picture from its
     /// bottom left, each from -1000000 to 1000000. Usual: `[0.5, 0.5]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7350,6 +7353,32 @@ pub enum TextLayout {
     /// side, 1 the bottom or the right side. There the block goes from the
     /// ascent of the first line to the descent of the last line.
     TextBox,
+    /// The lines run clockwise along a circle about `center`, of `width`.
+    /// Each character stands upright on the circle. The text is laid out as
+    /// for `point`, with its anchor at the top of the circle. The vertical
+    /// anchor sets how far out the lines lie: at 1 the last baseline is on
+    /// the circle.
+    Circle,
+}
+
+/// How the characters of a `text_plus` fit along its `circle`. A character
+/// on the circle is narrower at its baseline than at the circle when its
+/// baseline is inside the circle.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FitCharacters {
+    /// The advances go along the circle. The characters keep their size.
+    None,
+    /// The advances go along the baseline of each line. Thus the characters
+    /// do not overlap at their baselines.
+    #[default]
+    Spacing,
+    /// The advances go along the circle. Each character is narrower or
+    /// wider by the radius of its baseline over the radius of the circle.
+    HorizontalSize,
+    /// As `horizontal_size`, but the character is also lower or higher,
+    /// about its baseline.
+    Size,
 }
 
 /// What a shading element of a `text_plus` draws.
@@ -8028,10 +8057,11 @@ pub enum EffectType {
     Sharpen,
 }
 
-/// A Gaussian blur. Its spread (the sigma of its curve) is 0.05625 × the
-/// strength² × the frame's width, times the zoom of the picture and of the
-/// compound clips around it. A channel value multiplies it for that channel
-/// and that way. It works on the code values, across and down the frame.
+/// A Gaussian blur. Its spread (the sigma of its curve) is 0.075 × the
+/// strength² × √(width × height) of the picture on the frame, after its fit
+/// and its zoom, times the zoom of the compound clips around it. A channel
+/// value multiplies it for that channel and that way. It works on the code
+/// values, across and down the frame.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct GaussianBlur {
     /// How strong the blur is, from 0 (none) to 1; with `split`, across.
@@ -8864,7 +8894,7 @@ impl GaussianBlur {
     pub const STRENGTH: f64 = 0.4;
     pub const STRENGTHS: (f64, f64) = (0.0, 1.0);
     pub const CHANNELS: (f64, f64) = (0.0, 2.0);
-    pub const SPREAD: f64 = 0.05625;
+    pub const SPREAD: f64 = 0.075;
     pub const SAME: [f64; 4] = [1.0; 4];
 
     pub fn across(&self) -> f64 {
@@ -8891,8 +8921,9 @@ impl GaussianBlur {
         self.border.unwrap_or_default()
     }
 
-    pub fn spreads(&self, width: f64) -> ([f64; 4], [f64; 4]) {
-        let of = |s: f64, k: [f64; 4]| k.map(|k| Self::SPREAD * s * s * width * k);
+    pub fn spreads(&self, [w, h]: [f64; 2]) -> ([f64; 4], [f64; 4]) {
+        let side = (w * h).sqrt();
+        let of = |s: f64, k: [f64; 4]| k.map(|k| Self::SPREAD * s * s * side * k);
         (
             of(self.across(), self.across_channels()),
             of(self.down(), self.down_channels()),

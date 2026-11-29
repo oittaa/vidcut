@@ -17,14 +17,14 @@ use vidcut_core::model::{
     AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping,
     BlurFilter, Border, BorderLevel, CellShape, Clip, ClipRetime, ClipScaling, CompositeMode,
     Composition, Connect, DynamicZoom, Ease, EbuLevel, Effect, EffectKind, EffectType, EffectValue,
-    FastNoise, FillMethod, FilmGrain, FilterMethod, FindModel, FindValues, GaussianBlur, Generator,
-    Glow, GlowAlpha, GlowFraming, GlowOutput, Gradient, GradientRepeat, GradientStop, GradientType,
-    GrainComposite, GrainPreset, JoinStyle, Keyframe, Mask, MaskChannel, Merge, MergeEdges,
-    MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel,
-    PatternKind, Picture, PictureTool, PivotType, Project, ReferenceTime, Retime, ShadingElement,
-    Sharpen, Speed, SubPixel, Subject, TextLayout, TextPlus, Tool, ToolType, TrackKind, Tracker,
-    TrackerMerge, TrackerOperation, Upscaler, Vignette, VignetteMode, VignetteShape, WindowMethod,
-    ZoomBox,
+    FastNoise, FillMethod, FilmGrain, FilterMethod, FindModel, FindValues, FitCharacters,
+    GaussianBlur, Generator, Glow, GlowAlpha, GlowFraming, GlowOutput, Gradient, GradientRepeat,
+    GradientStop, GradientType, GrainComposite, GrainPreset, JoinStyle, Keyframe, Mask,
+    MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode,
+    PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Project,
+    ReferenceTime, Retime, ShadingElement, Sharpen, Speed, SubPixel, Subject, TextLayout, TextPlus,
+    Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, Upscaler, Vignette,
+    VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use vidcut_core::ops::picture::{cleared, effect_checked, has_picture};
 use vidcut_core::place::{crop_unit, mapped};
@@ -1652,6 +1652,20 @@ fn text_layout_rows(ui: &mut egui::Ui, (slot, t): (usize, &TextPlus), acts: &mut
     );
     let now = (t.arrangement(), TextLayout::default());
     choice_row(ui, (slot, "Layout Type", "layout_type"), now, layouts, acts);
+    if t.arrangement() == TextLayout::Circle {
+        let fits = (
+            &FitCharacters::ALL[..],
+            FitCharacters::label as fn(FitCharacters) -> &'static str,
+        );
+        let now = (t.fit(), FitCharacters::default());
+        choice_row(
+            ui,
+            (slot, "Fit Characters", "fit_characters"),
+            now,
+            fits,
+            acts,
+        );
+    }
     if t.arrangement() != TextLayout::TextBox {
         return;
     }
@@ -2307,8 +2321,10 @@ fn node_rows(
             text_layout_rows(ui, (slot, t), acts);
             center_row(ui, i, (slot, n), sight, acts);
             value(ui, acts, V::LayoutSize, "Layout Size");
-            if t.arrangement() == TextLayout::TextBox {
+            if t.arrangement() != TextLayout::Point {
                 value(ui, acts, V::Width, "Width");
+            }
+            if t.arrangement() == TextLayout::TextBox {
                 value(ui, acts, V::Height, "Height");
             }
             value(ui, acts, V::Angle, "Angle");
