@@ -53,7 +53,7 @@ pub fn coding_name(coding: Option<Hdr>) -> &'static str {
 
 fn upscale_depth(u: Upscaler) -> crate::screen::held::Depth {
     match u {
-        Upscaler::AiFast | Upscaler::AiSlow => crate::screen::held::Depth::Float,
+        Upscaler::AiFast | Upscaler::AiSlow | Upscaler::Macos => crate::screen::held::Depth::Float,
         _ => crate::screen::held::Depth::Sixteen,
     }
 }
@@ -102,12 +102,9 @@ pub fn run(
         };
         for &u in upscalers {
             crate::upscale::get_ready(dir, u, false)?;
-            let made = match u {
-                Upscaler::Macos => by_macos(&mut drawn, &source, &clip.path, form)?,
-                _ => match upscale_depth(u) {
-                    Depth::Float => upscaled(u, &small_float, Depth::Float)?,
-                    d => upscaled(u, &small, d)?,
-                },
+            let made = match upscale_depth(u) {
+                Depth::Float => upscaled(u, &small_float, Depth::Float)?,
+                d => upscaled(u, &small, d)?,
             };
             rows.push(Row {
                 clip: clip.name.clone(),
@@ -228,14 +225,11 @@ pub fn pictures(
     let mut out = vec![("truth".into(), truth), ("classic".into(), classic)];
     for &u in upscalers {
         crate::upscale::get_ready(dir, u, false)?;
-        let mut made = match u {
-            Upscaler::Macos => by_macos(&mut drawn, &source, path, form)?,
-            _ => match upscale_depth(u) {
-                crate::screen::held::Depth::Float => {
-                    upscaled(u, &small_float, crate::screen::held::Depth::Float)?
-                }
-                d => upscaled(u, &small, d)?,
-            },
+        let mut made = match upscale_depth(u) {
+            crate::screen::held::Depth::Float => {
+                upscaled(u, &small_float, crate::screen::held::Depth::Float)?
+            }
+            d => upscaled(u, &small, d)?,
         };
         out.push((crate::upscale::name(u).into(), made.swap_remove(k)));
     }
@@ -327,44 +321,19 @@ fn put(out: &mut [Option<Picture>], outs: Vec<Out>) {
     }
 }
 
-fn by_macos(
-    drawn: &mut Option<crate::export::video::Single>,
-    source: &[frame::Video],
-    path: &Path,
-    form: crate::export::video::Form,
-) -> Result<Vec<Vec<u8>>> {
-    let small = source
-        .iter()
-        .map(|f| surface_picture(drawn, f, path, SMALL, form))
-        .collect::<Result<Vec<_>>>()?;
-    upscaled_pictures(Upscaler::Macos, &small, true)?
-        .into_iter()
-        .map(|p| match p {
-            Picture::Frame(f) => bytes(&rgb_picture(
-                drawn,
-                &f,
-                path,
-                FULL,
-                (0, (crate::screen::held::Depth::Sixteen, form.1)),
-            )?),
-            p => read(p, crate::screen::held::Depth::Sixteen),
-        })
-        .collect()
-}
-
 fn upscaled(
     u: Upscaler,
     small: &[frame::Video],
     depth: crate::screen::held::Depth,
 ) -> Result<Vec<Vec<u8>>> {
-    upscaled_pictures(u, small, false)?
+    upscaled_pictures(u, small)?
         .into_iter()
         .map(|p| read(p, depth))
         .collect()
 }
 
-fn upscaled_pictures(u: Upscaler, small: &[frame::Video], frames: bool) -> Result<Vec<Picture>> {
-    upscaled_pictures_at(u, SMALL, FULL, small, frames)
+fn upscaled_pictures(u: Upscaler, small: &[frame::Video]) -> Result<Vec<Picture>> {
+    upscaled_pictures_at(u, SMALL, FULL, small)
 }
 
 fn upscaled_pictures_at(
@@ -372,7 +341,6 @@ fn upscaled_pictures_at(
     from: (u32, u32),
     to: (u32, u32),
     small: &[frame::Video],
-    frames: bool,
 ) -> Result<Vec<Picture>> {
     let name = crate::upscale::name(u);
     let made = crate::upscale::made_size(u, from, to);
@@ -394,10 +362,7 @@ fn upscaled_pictures_at(
         let mut run = crate::upscale::open(u, from, made, first as i64, sink)?;
         let mut outs = Vec::new();
         for (i, f) in small.iter().enumerate().take(last + 1).skip(first) {
-            outs.extend(match frames {
-                true => run.push_frame(i as i64, f)?,
-                false => run.push(i as i64, Some(i as i64), f)?,
-            });
+            outs.extend(run.push(i as i64, Some(i as i64), f)?);
         }
         outs.extend(run.finish()?);
         put(&mut out, outs);
@@ -477,10 +442,7 @@ pub fn speed(
         Model::Upscaler(_) => SMALL,
         Model::Retime(_) => FULL,
     };
-    let framed = matches!(
-        model,
-        Model::Upscaler(Upscaler::Macos) | Model::Retime(Retime::Macos)
-    );
+    let framed = model == Model::Retime(Retime::Macos);
     let inputs = source
         .iter()
         .map(|f| match framed {
@@ -493,7 +455,7 @@ pub fn speed(
         match model {
             Model::Upscaler(u) => {
                 crate::upscale::get_ready(dir, u, false)?;
-                Ok((upscaled_pictures(u, &inputs, framed)?, inputs.len()))
+                Ok((upscaled_pictures(u, &inputs)?, inputs.len()))
             }
             Model::Retime(r) => {
                 crate::interpolate::get_ready(dir, r, false)?;
@@ -997,6 +959,80 @@ pub fn check_sharing() -> Result<()> {
     Ok(())
 }
 
+pub fn check_macos(dir: &Path) -> Result<()> {
+    use crate::screen::held::Depth;
+    const LEVELS: [f32; 4] = [-0.25, 0.5, 4.0, 16.0];
+    const SIDES: (f32, f32) = (0.2, 0.8);
+    const FRAMES: usize = 30;
+    crate::upscale::get_ready(dir, Upscaler::Macos, false)?;
+    let name = crate::upscale::name(Upscaler::Macos);
+    let big = FULL;
+    println!(
+        "{name}: {FRAMES} float frames to {}x{}, bands {LEVELS:?}, the 0.5 band split {SIDES:?}",
+        big.0, big.1
+    );
+    let mut drawn = None;
+    let path = PathBuf::from("synthetic-float");
+    for small in [SMALL, (640, 360)] {
+        let rows = small.1 / LEVELS.len() as u32;
+        let bands = float_frame_from(small, |x, y| match (y / rows).min(3) {
+            1 if x < small.0 / 2 => SIDES.0,
+            1 => SIDES.1,
+            b => LEVELS[b as usize],
+        });
+        let picture = rgb_picture(&mut drawn, &bands, &path, small, (0, (Depth::Float, None)))?;
+        let frames = (0..FRAMES)
+            .map(|_| crate::export::video::frame_ref(&picture))
+            .collect::<Result<Vec<_>>>()?;
+        let clock = Instant::now();
+        let made = upscaled_pictures_at(Upscaler::Macos, small, big, &frames)?;
+        let per_frame = clock.elapsed() / FRAMES as u32;
+        let last = made.into_iter().last().ok_or_else(|| failed("no frame"))?;
+        let px = read_floats(last, big)?;
+        let (low, high) = check_finite(&px, name)?;
+        let band = big.1 / LEVELS.len() as u32;
+        let ys = |b: u32| (b * band + band / 4)..(b * band + band * 3 / 4);
+        let mid = big.0 / 2;
+        let means: Vec<f32> = (0..LEVELS.len() as u32)
+            .map(|b| region_stats(&px, big, 64..big.0 - 64, ys(b)).1)
+            .collect();
+        let left = region_stats(&px, big, 64..mid - 64, ys(1)).1;
+        let right = region_stats(&px, big, mid + 64..big.0 - 64, ys(1)).1;
+        let row = (band + band / 2) * big.0;
+        let edge = (0..big.0)
+            .find(|&x| px[(row + x) as usize][1] >= 0.5)
+            .unwrap_or(0);
+        println!(
+            "  from {}x{}: bands {means:.4?}, sides [{left:.4}, {right:.4}], edge at x {edge} of {mid}, values {low:.4} to {high:.4}, {:.1} ms a frame",
+            small.0,
+            small.1,
+            ms(per_frame)
+        );
+        for (b, (mean, level)) in means.iter().zip(LEVELS).enumerate() {
+            if b != 1 && (mean - level).abs() > 1e-2 {
+                return Err(failed(&format!(
+                    "from {}x{}, the band of {level} came out as {mean:.4}",
+                    small.0, small.1
+                )));
+            }
+        }
+        if (left - SIDES.0).abs() > 1e-2 || (right - SIDES.1).abs() > 1e-2 {
+            return Err(failed(&format!(
+                "from {}x{}, the sides {SIDES:?} came out as [{left:.4}, {right:.4}]",
+                small.0, small.1
+            )));
+        }
+        if edge.abs_diff(mid) > 2 {
+            return Err(failed(&format!(
+                "from {}x{}, the edge moved from x {mid} to x {edge}",
+                small.0, small.1
+            )));
+        }
+    }
+    println!("PASS: {name} keeps the values outside 0..1 and the place of an edge");
+    Ok(())
+}
+
 pub fn check_float(dir: &Path) -> Result<()> {
     use crate::screen::held::{Depth, is_float, picture};
     const LEVELS: [f32; 4] = [-0.25, 0.5, 4.0, 16.0];
@@ -1147,7 +1183,7 @@ pub fn check_float(dir: &Path) -> Result<()> {
     ] {
         crate::upscale::get_ready(dir, u, false)?;
         let scale_model = crate::upscale::name(u);
-        let upscaled_out = upscaled_pictures_at(u, small_size, size, &chunk, false)?;
+        let upscaled_out = upscaled_pictures_at(u, small_size, size, &chunk)?;
         let first_held = match &upscaled_out[0] {
             Picture::Held(h) => h.clone(),
             Picture::Frame(_) => {
@@ -1558,7 +1594,7 @@ fn check_float_clips(dir: &Path) -> Result<()> {
         score_upscale("Classic (Upscale)", &classic_px);
         let run_upscaler =
             |u: Upscaler, label: &str, small: &[frame::Video]| -> Result<LinearEval> {
-                let pics = upscaled_pictures_at(u, small_size, size, small, false)?;
+                let pics = upscaled_pictures_at(u, small_size, size, small)?;
                 let px = pics
                     .into_iter()
                     .enumerate()

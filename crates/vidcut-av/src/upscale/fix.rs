@@ -78,63 +78,83 @@ const WHAT: &str = "the color fix of the scaler of macOS";
 #[cfg(target_os = "macos")]
 pub(crate) fn on_buffers(
     gpu: &Gpu,
-    (source, made, out): (
+    (source, made, fixed): (
         &objc2_core_video::CVPixelBuffer,
         &objc2_core_video::CVPixelBuffer,
         &objc2_core_video::CVPixelBuffer,
     ),
-) -> crate::error::Result<()> {
-    let [source, made, out] = crate::compute::checked(&gpu.device, WHAT, || {
+    from: (&wgpu::Buffer, (u32, u32)),
+    to: (u32, u32),
+) -> crate::error::Result<wgpu::Buffer> {
+    use crate::surface::{Use, imported};
+    let [source, made, fixed] = crate::compute::checked(&gpu.device, WHAT, || {
         Ok([
-            imported(gpu, source, false)?,
-            imported(gpu, made, false)?,
-            imported(gpu, out, true)?,
+            imported(gpu, source, Use::Read, WHAT)?,
+            imported(gpu, made, Use::Read, WHAT)?,
+            imported(gpu, fixed, Use::Both, WHAT)?,
         ])
     })?;
     let (w, h) = (made.width(), made.height());
     let bytes = u64::from(w * h * 3 * 4);
     let (a, b) = gpu.scratch(bytes, bytes);
+    let out = gpu.buffer(to.0 as usize * to.1 as usize * crate::screen::held::RGBAF32);
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     {
         let mut pass = encoder.begin_compute_pass(&Default::default());
         let pictures = Pictures::Textures {
             source: &source,
             made: &made,
-            out: &out,
+            out: &fixed,
         };
         run(gpu, &mut pass, &pictures, (&a, &b), (w, h));
+        rest(gpu, &mut pass, (&fixed, &a), from, to, &out);
     }
     gpu.flush();
     let done = gpu.queue.submit([encoder.finish()]);
-    gpu.wait_for(done)
+    gpu.wait_for(done)?;
+    Ok(out)
 }
 
 #[cfg(target_os = "macos")]
-fn imported(
+fn rest(
     gpu: &Gpu,
-    buffer: &objc2_core_video::CVPixelBuffer,
-    write: bool,
-) -> crate::error::Result<wgpu::Texture> {
-    use objc2_metal::{MTLPixelFormat, MTLTextureUsage};
-    let surface = objc2_core_video::CVPixelBufferGetIOSurface(Some(buffer)).ok_or_else(|| {
-        crate::error::Error::Invalid(format!("{WHAT}: a picture buffer without an IOSurface"))
-    })?;
-    let uses = match write {
-        true => (
-            MTLTextureUsage::ShaderWrite,
-            wgpu::TextureUsages::STORAGE_BINDING,
-            wgpu::TextureUses::STORAGE_WRITE_ONLY,
-        ),
-        false => (
-            MTLTextureUsage::ShaderRead,
-            wgpu::TextureUsages::TEXTURE_BINDING,
-            wgpu::TextureUses::RESOURCE,
-        ),
-    };
-    let half = (
-        0,
-        MTLPixelFormat::RGBA16Float,
-        wgpu::TextureFormat::Rgba16Float,
-    );
-    crate::metal::imported(&gpu.device, &surface, half, uses, WHAT)
+    pass: &mut wgpu::ComputePass,
+    (fixed, across): (&wgpu::Texture, &wgpu::Buffer),
+    (source, (sw, sh)): (&wgpu::Buffer, (u32, u32)),
+    (w, h): (u32, u32),
+    out: &wgpu::Buffer,
+) {
+    let pipe = gpu.pipe("fix rest", || include_str!("fix_rest.wgsl").into());
+    let view = fixed.create_view(&Default::default());
+    let (fw, fh) = (fixed.width(), fixed.height());
+    for (stage, count) in [(0, w * fh), (1, w * h)] {
+        let p = gpu.uniform(&[sw, sh, w, h, fw, fh, stage, count]);
+        let resources = vec![
+            source.as_entire_binding(),
+            wgpu::BindingResource::TextureView(&view),
+            across.as_entire_binding(),
+            out.as_entire_binding(),
+        ];
+        gpu.dispatch_bound(pass, &pipe, p, resources, count.div_ceil(256));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    fn compiles(source: &str) {
+        let module = naga::front::wgsl::parse_str(source).unwrap();
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap();
+    }
+
+    #[test]
+    fn the_shaders_of_the_macos_scaler_compile() {
+        compiles(&super::shader(include_str!("fix_textures.wgsl")));
+        compiles(include_str!("fix_rest.wgsl"));
+        compiles(include_str!("../surface_fill.wgsl"));
+    }
 }

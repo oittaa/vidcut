@@ -104,8 +104,6 @@ In the viewer, exports, proxies and thumbnails:
 - A layer keeps the picture that its planes hold: from memory, from NVDEC, or brought down. A redraw of the same picture copies nothing.
 - A Direct3D 11 texture of the viewer keeps the picture that it holds (`D3d11Shared`). A redraw of the same picture does not fill it again.
 - A layer that brings its picture down brings down only its own frame (`alone_copied_down`).
-- Lanczos on Metal scales the output of the scaler of macOS to the size that it shows at (`lanczos::sized`).
-  - Why Lanczos: the scaler of VideoToolbox keeps less detail.
 
 The draw:
 
@@ -206,8 +204,8 @@ The AI upscalers share one path in the reader:
 - A picture has a key (`PictureId`). It comes from a run of the upscaler (`Session`, `upscale::Run`), which starts at `upscale::first_frame`.
 - A run takes frames in order. It reads them from the reader's queue, or with a second `VideoReader` (`Source::seek_ahead`).
 - The run gives each picture once, and keeps the last one for a change of size.
-- A picture of AI Fast or AI Slow stays on the GPU as RGB (`held::Held`). The export draws it there (`Layout::Rgb`, `Layout::Rgb48`, `Layout::Rgbaf32`).
-- AI Fast takes and gives 32-bit float RGB in the timeline color space (`upscale_form`). AI Slow takes and gives 32-bit float SDR RGB. The scaler of macOS takes 16-bit 4:4:4 VideoToolbox frames (P416) in the timeline color space.
+- A picture of AI Fast, AI Slow or the scaler of macOS stays on the GPU as RGB (`held::Held`). The export draws it there (`Layout::Rgb`, `Layout::Rgb48`, `Layout::Rgbaf32`).
+- AI Fast and the scaler of macOS take and give 32-bit float RGB in the timeline color space (`upscale_form`). AI Slow takes and gives 32-bit float SDR RGB.
   - The AI upscalers refuse 8-bit pictures.
   - Why: 32-bit float keeps values outside 0..1 and HDR pictures. In the test of `hdr_check`, AI Fast and AI Slow came nearer to the real frames with 16 bits than with 8 bits.
 - The reader drops a run for a frame that the run does not give (`RUN_JUMP`).
@@ -266,18 +264,20 @@ AI Slow (`flashvsr`):
 The scaler of macOS (`macos`):
 
 - It is a `VTFrameProcessor` session with a `VTSuperResolutionScalerConfiguration`, on macOS 26 and later.
-- Its own buffers are RGhA (`HALF`, [gotchas](../gotchas.md#operating-systems-and-libraries)). Their IOSurfaces are also Metal textures.
+- Its own buffers are RGhA (`HALF`, [gotchas](../gotchas.md#operating-systems-and-libraries)). Their IOSurfaces are also textures of the off-screen device (`surface::imported`).
+- It runs on the shared off-screen device (`compute::Gpu`). The GPU starts before the session. Thus a GPU that fails leaves no session open.
+- It takes the 32-bit float RGB picture on the GPU (`Run::push`). A shader writes it into an RGhA buffer, clamped to 0..1 (`surface::fill`).
 - After the scaler, the color fix of AI Slow runs on these buffers on the GPU, with no copy (`fix::on_buffers`).
   - The two upscalers use one shader for the fix. It reads packed buffers for AI Slow and textures for the scaler (`fix::Pictures`).
+- A Lanczos filter then makes the picture at the size that it shows at, as 32-bit float RGB (`fix_rest.wgsl`).
+  - Why Lanczos: it keeps more detail than a bilinear filter when it makes a picture smaller.
+  - It adds the part outside 0..1 of the bilinear-scaled source, as AI Fast does.
+  - The color fix and the Lanczos filter run in one submission.
 - It takes pictures up to `macos::MOST`.
 - `macos::needed` and `macos::get_ready` let macOS download its models.
-- The draw puts each frame into a VideoToolbox frame in the timeline color space, upright (`shown_frame`). It reaches the scaler on the GPU (`Run::push_frame`).
-  - The frame is P416, as for Retime Process. Why: Upscale gets the picture in full color ([spec §13](../spec.md#13-order-of-operations-pp-287296-3407)).
-- The drawn frames come from a few VideoToolbox pools of vidcut's own, one for each size (`Surfaces`).
-  - In an SDR timeline, the draw tone-maps an HDR frame. It deinterlaces an interlaced frame.
-- It enlarges only by the factors of macOS. Then Lanczos makes the picture at the size that it shows at (`upscale::made_size`).
+- It enlarges only by the factors of macOS (`upscale::made_size`).
   - Why: a picture of 4 times the source fills the cache of the viewer.
-- Its buffers lose the color labels of the transfers. Why: with labels, it makes less detail.
+- vidcut puts no color labels on its buffers. Why: with labels, it makes less detail.
 - AI Fast and AI Slow are off on macOS (`upscale::off_here`).
   - Why: macOS has its own AI scaler. Auto takes it there, so a project moves between systems ([X18](../deviations.md#x18-upscale-is-on-or-off-with-ai-by-default)).
 
@@ -515,9 +515,9 @@ When they draw:
 - `crates/vidcut-av/src/gpus.rs`
 - `crates/vidcut-av/src/hw/`
 - `crates/vidcut-av/src/cuda/`
-- `crates/vidcut-av/src/lanczos.rs`
 - `crates/vidcut-av/src/screen/`
 - `crates/vidcut-av/src/metal.rs`
+- `crates/vidcut-av/src/surface.rs`
 - `crates/vidcut-av/src/upscale/`
 - `crates/vidcut-av/src/interpolate/`
 - `crates/vidcut-av/src/route.rs`
