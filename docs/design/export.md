@@ -1014,6 +1014,7 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - `grade.apply` puts a whole clip grade in other clips (`ops::grade::apply`). The keyframes keep their source frames, because a clip grade keeps its keyframes on source frames.
   - `grade.ripple` (`ops::ripple::ripple`) compares the JSON of two `CopiedNode` values, part by part. Why: one comparison covers each setting of a corrector, also a new one.
     - A part that only one side has goes whole. Why: a part at its usual value is left out of the JSON, and a part of it could be incomplete.
+    - A Custom curve of one channel goes whole (`WHOLE_LISTS`). Why: the points of two curves do not mix into a valid curve.
     - Each target then takes the changed parts on a copy of its own settings, and `grade.paste` stores it.
     - `on_keys` puts the same parts on each keyframe of the target. A keyframe leaves out a part at its usual value, so `on_keys` adds that part first.
     - When the keyframes of the source changed, they go whole, and `on_keys` does nothing.

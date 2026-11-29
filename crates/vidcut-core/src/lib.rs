@@ -5,6 +5,7 @@ pub mod change;
 pub mod composition;
 pub mod compressor;
 pub mod cube;
+pub mod curves;
 pub mod describe;
 pub mod dirs;
 pub mod disk_cache;

@@ -439,6 +439,7 @@ impl Workspace {
                     self.effects_page.window_name = None;
                 }
                 live::GuiChange::Primaries(view) => self.effects_page.primaries = view,
+                live::GuiChange::Curve(edit) => self.effects_page.curve = edit,
                 live::GuiChange::Window(w) => self.effects_page.window = w,
                 live::GuiChange::QueueJobs(jobs) => self.select_queue_jobs(jobs)?,
                 live::GuiChange::JobDetails(on) => self.export.job_details = on,
@@ -614,6 +615,7 @@ impl Workspace {
             layer: self.shown_layer(),
             palette: self.effects_page.palette,
             primaries: self.effects_page.primaries,
+            curve: self.effects_page.curve,
             window: self.effects_page.window,
             clip: match (page, self.shown_level()) {
                 (Page::Effects, _) => self.effects_clip(),

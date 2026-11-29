@@ -5905,6 +5905,10 @@ pub enum Request {
         /// How the Primaries palette shows the values. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         primaries: Option<PrimariesView>,
+        /// The Custom curve that the Curves palette edits. Left out, it
+        /// stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        curve: Option<CurveEdit>,
         /// The window that the Window palette shows, from 0. Left out, it
         /// stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6220,6 +6224,15 @@ pub struct GradeChange {
     /// Where the Log Highlight range starts, below 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub high_range: Option<f64>,
+    /// The Custom curves of red, green, blue and luma. Each curve is a list
+    /// of points `[input, output]`, from 0 to 1, with inputs that go up. A
+    /// curve has 2 points at least: the black point and the white point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curves: Option<crate::model::CustomCurves>,
+    /// The Intensity of each Custom curve, red, green, blue and luma, from 0
+    /// to 100. 100 for the whole curve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curve_intensity: Option<[f64; 4]>,
     /// The Auto Color tool of the corrector changes the picture (true), or
     /// keeps its values and does nothing (false). The corrector needs the
     /// tool (`grade.auto_color` with `tool`).
@@ -6386,6 +6399,26 @@ pub enum GradePalette {
     Key,
     /// The HSL qualifier of the corrector.
     Qualifier,
+    /// The Custom curves of the corrector and their Intensity.
+    Curves,
+}
+
+/// The Custom curve that the Curves palette edits.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CurveEdit {
+    /// The gang is on: an edit changes the curves of luma, red, green and
+    /// blue together.
+    #[default]
+    All,
+    /// The gang is off, and the luma curve changes alone.
+    Luma,
+    /// The gang is off, and the red curve changes alone.
+    Red,
+    /// The gang is off, and the green curve changes alone.
+    Green,
+    /// The gang is off, and the blue curve changes alone.
+    Blue,
 }
 
 /// How the Primaries palette shows the values of a corrector.

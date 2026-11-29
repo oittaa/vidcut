@@ -6210,9 +6210,9 @@ pub const SPLIT_OUTPUTS: u8 = 3;
 
 pub const COMBINER_INPUTS: usize = 3;
 
-/// A primary correction: the numbers of the Primaries palette. Each value
-/// keeps its own channel order, `[red, green, blue]`, with the master
-/// last where it has one.
+/// A primary correction: the numbers of the Primaries palette and the
+/// Curves palette. Each value keeps its own channel order, `[red, green,
+/// blue]`, with the master or the luma last where it has one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Corrector {
     /// Lift of red, green, blue and the master. Usual: 0.
@@ -6258,6 +6258,14 @@ pub struct Corrector {
     /// Where the Highlight range of the Log mode starts, below 1. Usual:
     /// 0.55.
     pub high_range: f64,
+    /// The Custom curves of red, green, blue and luma. Each curve is a list
+    /// of points `[input, output]`, from 0 to 1, in the order of their
+    /// inputs. The first point is the black point and the last point is the
+    /// white point. Usual: `[0, 0]` and `[1, 1]`.
+    pub curves: CustomCurves,
+    /// The Intensity of each Custom curve, red, green, blue and luma, from 0
+    /// (no change) to 100 (the whole curve). Usual: 100.
+    pub curve_intensity: [f64; 4],
     /// The Auto Color tool of the node or viewer Tools. Left out until
     /// Auto Color runs on this corrector, and after its reset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6299,10 +6307,18 @@ impl Default for Corrector {
             log_highlight: [0.0; 3],
             low_range: 0.333,
             high_range: 0.55,
+            curves: std::array::from_fn(|_| NEUTRAL_CURVE.to_vec()),
+            curve_intensity: [FULL_INTENSITY; 4],
             auto_color: None,
         }
     }
 }
+
+pub type CustomCurves = [Vec<[f64; 2]>; 4];
+
+pub const NEUTRAL_CURVE: [[f64; 2]; 2] = [[0.0, 0.0], [1.0, 1.0]];
+
+pub const FULL_INTENSITY: f64 = 100.0;
 
 impl Corrector {
     pub fn is_usual(&self) -> bool {

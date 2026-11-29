@@ -4326,9 +4326,9 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
 - `grade.set`, `grade.clear` and `grade.printer` take `node`, the number of a corrector. Without it, they change node 1.
 - `grade.printer` takes `points`: 1 for a full point, 0.5 for a half point and 0.25 for a quarter point.
 - `gui.page` with `grade` selects Clip or Timeline on the Color page.
-- `gui.page` with `palette` selects the Primaries, the Window or the Key palette. With `primaries`, it selects Wheels, Bars or Log.
+- `gui.page` with `palette` selects the Primaries, the Curves, the Qualifier, the Window or the Key palette. With `primaries`, it selects Wheels, Bars or Log.
 - `gui.page` with `window` selects the current window of the Window palette.
-- `gui.state` gives the `grade`, the `palette`, the `primaries` mode and the `window`.
+- `gui.state` gives the `grade`, the `palette`, the `primaries` mode, the `curve` and the `window`.
 
 ### 8.21 Color page nodes (pp. 3385–3399, 3409–3415)
 
@@ -4597,6 +4597,7 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - vidcut: `grade.ripple` gives the changes of a corrector to the corrector of the same number in the grades of other clips. It is one undo step.
     - A change is a setting that differs from `before`, the settings that `grade.copy` gave before the change.
     - A part at its usual value before or after the change goes whole, as a new window does.
+    - A changed Custom curve of one channel goes whole (not measured).
     - The qualifier, the key output and the key input go the same way (not measured).
     - The values on each keyframe of a target take the changes too.
     - The key output, the key input, the qualifier and the windows on each keyframe do the same (not measured).
@@ -4657,7 +4658,7 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - vidcut: the Key palette keeps the height of the Primaries palette.
   - vidcut: a typed value outside the range goes to the nearest end.
   - vidcut: the resets work the same. Reset in the Key palette resets the Key Input and the Key Output, and keeps the Key Input Invert.
-  - vidcut: `grade.clear` with `node` and `palette` resets one palette of the node: `primaries`, `window` or `key`.
+  - vidcut: `grade.clear` with `node` and `palette` resets one palette of the node: `primaries`, `curves`, `window` or `key`.
   - vidcut: `grade.set` with `key_gain`, `key_offset` and `key_invert`. It refuses a value outside the range.
   - vidcut: the key out acts in serial nodes and in the mixers in the same way.
   - vidcut: each keyframe of a corrector holds its Key Output. A change goes to a keyframe as the values do.
@@ -5919,6 +5920,52 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - An OTIO file keeps the groups, their grades and the group of each clip in the metadata of vidcut.
   - Each group edit is one undo step. vidcut has one undo history for all clips and modes ([todo](todo/color-gallery.md)).
   - Group versions, the Grouped filter, a mode for each timeline and Ripple Node Changes to Current Group come later ([todo](todo/color-gallery.md)).
+
+### 8.34 Curves palette (pp. 3189–3208)
+
+- **The manual**:
+  - The Curves palette changes the color and the contrast with curves. It has the Custom curves and six Hue and Sat curves (pp. 3189–3190, 3204).
+  - The seven mode buttons are Custom, Hue vs. Hue, Hue vs. Sat, Hue vs. Lum, Lum vs. Sat, Sat vs. Sat and Sat vs. Lum (p. 3204).
+  - A click on a curve adds a point at the pointer. The curve then goes through the new point (p. 3190).
+  - A Shift-click adds a point and does not change the curve (p. 3190).
+  - An Option-drag of a point of a Custom curve snaps the point to the neutral diagonal (p. 3190).
+  - A right-click on a point removes it (p. 3191).
+  - A point changes the part of the curve between its two neighbors (p. 3191).
+  - The Curves palette is aware of the color space with Resolve Color Management or ACES (p. 3190).
+- **Custom curves** (pp. 3193–3198):
+  - The Custom curves change the Y, R, G and B channels. All four curves are in one editor (p. 3193).
+  - The horizontal axis is the input, from black at the left to white at the right. The vertical axis is the output (p. 3194).
+  - The neutral curve is a diagonal from the black point at the lower left to the white point at the upper right (p. 3193).
+  - The black point and the white point are points of the curve (p. 3194).
+    - A drag of the black point up or to the right is a lift. A drag of the white point down or to the left is a gain (p. 3195).
+  - The curves are ganged by default. A change then acts on Y, R, G and B together (p. 3196).
+  - A click on the edit button of a channel turns the gang off. The Gang button turns it on again (pp. 3196–3197).
+  - With the gang off, the Y curve changes the luma alone (p. 3197).
+  - The text puts the Gang button at the left of the edit buttons (p. 3197). The caption of the picture puts it at the right (p. 3196).
+  - Each channel has an Intensity slider. 100, the default, gives the whole curve. 0 gives no change (p. 3197).
+  - The reset button at the right of the Intensity slider of a channel resets the curve of that channel (p. 3191).
+  - Reset Custom Curve at the upper right of the palette resets all the curves (p. 3191).
+  - The option menu has Editable Splines, Default Anchors and Copy to Red, Green and Blue (pp. 3195–3197).
+  - The YSFX sliders turn each channel over by an amount (p. 3198).
+  - The Soft Clip controls clip and compress the highlights and the shadows of each channel (pp. 3198–3201).
+- **Stored values**:
+  - Each Custom curve is a list of points. Each point is input and output, from 0 to 1023.
+  - A curve made in the window starts with the points (−1024, −1024) and (0, 0), and ends with (1023, 1023).
+- vidcut:
+  - Curves after Primaries at the top of the palette selects the Curves palette. It has the Custom mode.
+  - The Y, R, G and B buttons select the curve to change, and turn the gang off. The link button turns the gang on.
+  - With the gang on, an edit gives the four curves the same points (not measured).
+  - A click adds a point, and a drag moves it. A drag on an empty place adds a point and moves it.
+  - A point moves only between its neighbors. The black point and the white point move too.
+  - A right-click does not remove the black point or the white point. A click outside them adds no point (not measured).
+  - Alt and a drag put the point on the diagonal. Shift and a click add a point on the curve. A right-click removes a point.
+  - Each channel has its Intensity and a reset button for its curve. A double-click on the name of the Intensity sets it to 100.
+  - Reset in the palette resets the curves and the Intensity values. Reset in the Primaries palette keeps them.
+  - Each keyframe of a corrector holds its curves. Two curves with the same number of points blend point by point. Else the curve changes on the frame of the next keyframe (not measured).
+  - The node shows a Curves badge when a curve or an Intensity is not at its usual value (not measured).
+  - The Hue and Sat curves, the YSFX sliders, Soft Clip, Editable Splines, Default Anchors and the Copy items come later ([todo](todo/color-page.md)).
+
+Requests: `grade.set` with `curves` and `curve_intensity`. `grade.clear` with `palette` `curves`. `gui.page` with `curve` selects the curve that the palette changes, and `gui.state` gives it.
 
 ## 9. Audio (pp. 642, 649–650, 743–744, 771, 773, 778–779)
 
