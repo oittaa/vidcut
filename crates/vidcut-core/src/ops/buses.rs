@@ -39,7 +39,7 @@ pub fn add(p: &mut Project, format: Option<TrackFormat>, name: Option<&str>) -> 
     Ok(id)
 }
 
-pub fn free_number(numbers: &[usize]) -> usize {
+fn free_number(numbers: &[usize]) -> usize {
     (1..).find(|n| !numbers.contains(n)).unwrap_or(1)
 }
 

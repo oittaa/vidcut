@@ -107,6 +107,20 @@ fn an_added_bus_gets_the_next_number() {
 }
 
 #[test]
+fn added_buses_fill_the_free_numbers_from_the_lowest() {
+    let mut f = with_sound();
+    for _ in 0..3 {
+        f.ok(req("bus.add", json!({})));
+    }
+    f.ok(req("bus.remove", json!({"bus": "B2"})));
+    f.ok(req("bus.remove", json!({"bus": "B3"})));
+    f.ok(req("bus.add", json!({})));
+    f.ok(req("bus.add", json!({})));
+    let ids: Vec<String> = names(&mut f).iter().map(|n| n[..4].to_string()).collect();
+    assert_eq!(ids, ["\"B1\"", "\"B4\"", "\"B2\"", "\"B3\""]);
+}
+
+#[test]
 fn removing_a_bus_keeps_the_numbers_of_the_others() {
     let mut f = with_sound();
     f.ok(req("bus.add", json!({"format": "stereo"})));
