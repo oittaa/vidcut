@@ -10,10 +10,10 @@ use crate::model::{
     EffectKeys, EffectKind, EffectValue, FastNoise, FillMethod, FilmGrain, FindValues,
     GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput, GradientRepeat, GradientStop,
     GradientType, GrainComposite, ImageFormat, Mask, MaskChannel, Merge, MergeEdges, MergeOperator,
-    MosaicBlur, Node, NoiseColoring, PaintMode, Pattern, PatternChannel, PatternKind, Picture,
-    PictureTool, PivotType, Project, ReferenceTime, ShadingElement, Sharpen, Stabilization,
-    Stabilizing, SubPixel, TextPlus, Tool, TrackKind, Tracker, TrackerMerge, TrackerOperation,
-    Vignette, VignetteMode, VignetteShape, ZoomBox,
+    MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind,
+    Picture, PictureTool, PivotType, Project, ReferenceTime, ShadingElement, Sharpen,
+    Stabilization, Stabilizing, SubPixel, TextPlus, Tool, TrackKind, Tracker, TrackerMerge,
+    TrackerOperation, Vignette, VignetteMode, VignetteShape, ZoomBox,
 };
 use crate::request::{DynamicZoomSet, NodeInput, StabilizationSet};
 
@@ -1016,6 +1016,7 @@ fn tracker_checked(t: &Tracker) -> Result<Tracker> {
         fade_frames: t.fade_frames.filter(|v| *v != Tracker::FADE),
         adaptive_mode: t.adaptive_mode.filter(|a| *a != AdaptiveMode::default()),
         match_tolerance: t.match_tolerance.filter(|v| *v != Tracker::TOLERANCE),
+        path_center: t.path_center.filter(|c| *c != PathCenter::default()),
         find: t.find.filter(|f| *f != FindValues::default()),
         made: t.made.filter(|m| *m as usize > t.patterns.len()),
         ..t.clone()
@@ -1029,6 +1030,10 @@ fn pattern_checked(p: &Pattern) -> Result<Pattern> {
     }
     for v in p.center.into_iter().flatten() {
         let why = "a pattern's center is two fractions, each from -10 to 10";
+        within(Some(v), Pattern::PLACES, why)?;
+    }
+    for v in p.tracked_center.into_iter().flatten() {
+        let why = "a pattern's tracked center is two fractions, each from -10 to 10";
         within(Some(v), Pattern::PLACES, why)?;
     }
     for v in p.offset.into_iter().flatten() {
@@ -1062,6 +1067,9 @@ fn pattern_checked(p: &Pattern) -> Result<Pattern> {
         search_height: p.search_height.filter(|v| *v != Pattern::SEARCH),
         channel: p.channel.filter(|c| *c != PatternChannel::default()),
         select_time: p.select_time.filter(|f| *f != 0),
+        tracked_center: p
+            .tracked_center
+            .filter(|c| p.path.is_none() && *c != p.middle()),
         ..p.clone()
     })
 }

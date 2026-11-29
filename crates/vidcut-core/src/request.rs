@@ -13,11 +13,11 @@ use crate::model::{
     EbuLevel, EffectType, EffectValue, FillMethod, FindModel, FindValues, GeneratorKind, GlowAlpha,
     GlowFraming, GlowOutput, Grade, GradeKeyKind, GradeWindow, GradientRepeat, GradientStop,
     GradientType, GrainComposite, GrainPreset, Handle, JoinStyle, LowerThirdLine, MaskChannel,
-    MergeEdges, MergeOperator, Node, NoiseColoring, PaintMode, PathSample, PatternChannel,
-    PictureTool, PictureTransition, PivotType, Place, ReferenceTime, Stabilization, StabilizeMode,
-    Stabilizing, SubPixel, Subject, SubtitleStyle, TitleAlign, TitleAnchor, TitleKind, TitleStyle,
-    ToolType, TrackClip, TrackWay, TrackerMerge, TrackerOperation, VignetteMode, VignetteShape,
-    WindowKind, ZoomBox,
+    MergeEdges, MergeOperator, Node, NoiseColoring, PaintMode, PathCenter, PathSample,
+    PatternChannel, PictureTool, PictureTransition, PivotType, Place, ReferenceTime, Stabilization,
+    StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle, TitleAlign, TitleAnchor,
+    TitleKind, TitleStyle, ToolType, TrackClip, TrackWay, TrackerMerge, TrackerOperation,
+    VignetteMode, VignetteShape, WindowKind, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -8524,6 +8524,9 @@ pub struct NodeChange {
     /// for `best_match` to take it again, from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub match_tolerance: Option<f64>,
+    /// Where a track of a tracker puts the new part of a path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_center: Option<PathCenter>,
     /// The values of Find of a tracker, in place of those it has, as
     /// `{"subject": "person", "start": 0.6}`. `motion.find` takes each value
     /// that its request leaves out from them. `{}` gives the usual values.
@@ -8532,7 +8535,8 @@ pub struct NodeChange {
     /// Take the tracked samples of the pattern off: `start` takes those
     /// before `frame`, `end` those after `frame`, and `all` takes each.
     /// The box on `frame` stays as it was. With no sample left, the pattern
-    /// has no path, and it goes back to its own box.
+    /// has no path, and it goes back to its own box. `all` with `frame`
+    /// first moves the middle of the own box to the path on `frame`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pattern_trim: Option<PatternTrim>,
     /// How the colors of a `background` fill its picture.

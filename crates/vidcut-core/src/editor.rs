@@ -6372,7 +6372,8 @@ fn mutate(
                     follow.frames.1 >= ends.1,
                 ),
             );
-            let mut out = ops::motion::tracked(p, &id, (node, k), samples)?;
+            let begun = (start.frame, start.select);
+            let mut out = ops::motion::tracked(p, &id, (node, k), samples, begun)?;
             out["clip"] = json!(id);
             out["score"] = json!(score);
             out["backward"] = json!(stops.0);
@@ -9220,6 +9221,9 @@ fn track_start(
         backward: way.backward(),
         forward: way.forward(),
         point: start.point,
+        from: (start.select)
+            .filter(|s| *s != start.frame)
+            .map(|s| s - start.base),
     };
     Ok((media, start, plan, follow))
 }
@@ -10288,6 +10292,7 @@ fn reframe_reference(
         backward: true,
         forward: true,
         point: None,
+        from: None,
     };
     let plan = Box::new(crate::render::own_picture(p, &c.id)?);
     Ok(Follows::Reference { plan, follow, base })

@@ -393,13 +393,17 @@ The bar and the Jobs button:
   - A drag of the cross in the middle moves the box of the path on that frame. A drag of an edge resizes the box from its middle (`Boxed`, `Edge`).
   - A `point` pattern has a handle at the top left of its box (`handle_of`). A drag of it moves the box, as the cross does.
   - The release sends one `comp.set` with the box and the `frame` of the playhead. The release of the handle also sends `pattern_handle`.
-  - Each box is where `Pattern::shown_at` puts it on the frame. The cross is at the box of the path (`Marked`).
-    - On the Select Time of a `point` pattern, the cross and the box can be at two places. The drag of the cross changes the path.
-    - Where the path has no box on the frame, the pattern has one place. There, the box follows a drag of the cross.
-    - There, the release of an edge also sends `pattern_handle`. Thus the box, and the start of a track from Select Time, show the drag.
-    - The dashed line to the offset point starts at the cross, because nodes follow Tracked Center plus the offsets.
+  - Each box is where `Pattern::shown_at` puts it on the frame. The cross is at Tracked Center (`Pattern::tracked_at`, `Marked`).
+    - While `Pattern::leads`, the cross and the box can be at two places on each frame of the path. The drag of the cross changes the path.
+    - Where the path has no box on the frame, the box follows a drag of the cross.
+    - While `Pattern::leads`, the release of an edge also sends `pattern_handle`. Thus the box and the start of a track show the drag.
+    - The dashed line to the offset point starts at the cross. On a pattern with no path, it starts at the own box.
+    - Why: nodes follow the box of the path, or the own box, plus the offsets. A drag of the point moves the offsets from there.
   - A press on a box picks its pattern in the Inspector (`pattern_picked`).
   - A pattern with an offset has a dashed line to the point that masks follow.
+  - Move Offsets in the transport row shows when a Tracker is selected (`EffectsPage::move_offsets`).
+    - While it is on, each pattern shows its offset point, also with no offset. A press near the point takes it before the boxes.
+    - The release sends one `comp.set` with `pattern_offset`.
 
 **View state.**
 

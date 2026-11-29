@@ -1191,11 +1191,17 @@ These facts come from measurements in Resolve Studio 21.2, by hand.
   - Then Track Forward from frame 20 fails too. The Console says "MediaOut1 cannot get Parameter for Input at time 20".
   - The names of the Tracker and of MediaOut1 are red. A new Tracker tracks.
   - vidcut keeps no state of a failed track. A start outside the In and the Out gets an error, and the Tracker stays as it was ([spec §8.19](spec.md#the-tracker)).
-- **After a typed time, the viewer can draw a pattern box at the place of an earlier frame.**
-  - After the times 45, 50 and 90, the box stayed at the place of frame 45.
-  - Two times, the time 25 came after 90. One time the box was at the place of frame 25, and one time at the place of frame 90.
-  - The Inspector shows the values of the current frame each time.
+- **The viewer draws a pattern box at its place on the last frame that rendered.**
+  - On a frame from the cache, the box stays where it was drawn last. Only a frame that renders again moves it.
+  - Example: after the times 41 and 40, the box on 40 was at the place of 41.
+  - A drag of an edge of such a box sets the pattern at the old place.
+  - The Inspector shows the values of the current frame. After a key repeat, it can be one frame late.
   - vidcut draws each box at its place on the current frame.
+- **Undo of a track does not give back the start of the next track.**
+  - After an undo, the box shows on the path again, and Select Time stays.
+  - But the next track starts near the last place of the undone track, with the pattern of the undone track. Four reads show it.
+  - A drag of the handle again gives the correct start.
+  - vidcut: Undo gives back the box and the pattern. The next track starts as if the undone track did not occur ([spec §8.19](spec.md#the-tracker)).
 - **A typed Pattern Width of 1000000 crashes Resolve.**
   - The slider of Pattern Width goes from 0.001 to 0.5. The field keeps a typed 1000000.
   - About 5 seconds later, Resolve 21.2.0.0006 crashes. The project has the state of its last automatic save.

@@ -85,8 +85,9 @@ impl AvEnv {
         }
         let area = follow.area.map(|v| (v * 1e5).round() as i64);
         let picture = serde_json::to_vec(plan).unwrap_or_default();
+        let from = follow.from.map(|f| format!("-from{f}")).unwrap_or_default();
         let key = format!(
-            "{}-{}-{}-{}-{}-{}-{}-{}-{}-{}{}",
+            "{}-{}-{}-{}-{}-{}-{}-{}-{}-{}{}{from}",
             vidcut_av::tracking::name(follow.point.as_ref()),
             vidcut_core::fingerprint::digest(&picture),
             follow.at,

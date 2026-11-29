@@ -766,7 +766,10 @@ Writing:
     - `Tracker::push_pattern` and `Tracker::remove_pattern` keep the count. Each op that adds or removes a pattern uses them.
     - `Tracker.made` is left out while it is the number of patterns.
     - `Pattern.select_time` is the frame of the composition where its own box was set last. `comp.set` sets it on an add, and on a move with `pattern_handle`.
-    - `Pattern::from_own` is true for a `point` pattern on its Select Time. There, `Pattern::shown_at` gives its own box, else the box of its path.
+    - `Pattern.placed` is on while the own box is newer than the last track. An add and a move with `pattern_handle` turn it on. A track and the removal of the path turn it off.
+    - `Pattern::leads` is true for a `point` pattern with `placed`. Then `Pattern::shown_at` gives its own box on each frame, else the box of its path.
+    - `Pattern.tracked_center` keeps Tracked Center of a pattern with no path after a move with `pattern_handle`. `Pattern::tracked_at` gives it. Nodes follow the own box.
+    - `Tracker.path_center` tells where a track puts the new part of a path (`PathCenter`, [analysis](analysis.md#tracks)).
     - Why: a track from Select Time starts from the box of the last handle drag, also where the path has a box. The viewer and the track take the same box.
     - The `AdaptiveMode` and the Match Tolerance of the `Tracker` act on its `point` patterns.
   - The Center of a node can follow a pattern of a Tracker of the same composition (`Node.connect`, a `Connect`).

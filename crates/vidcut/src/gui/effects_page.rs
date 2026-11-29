@@ -161,6 +161,7 @@ pub(super) struct EffectsPage {
     pub(super) grade_spot: Option<[f64; 2]>,
     pub(super) grade_keys: super::grade_keys::GradeKeys,
     boxed: Option<Boxed>,
+    move_offsets: bool,
     graph: NodeView<String>,
     asked: Vec<(Answer, Then)>,
     renaming: Option<Renaming>,
@@ -211,6 +212,7 @@ impl Default for EffectsPage {
             grade_spot: None,
             grade_keys: Default::default(),
             boxed: None,
+            move_offsets: false,
             graph: NodeView::default(),
             asked: Vec::new(),
             renaming: None,
@@ -350,6 +352,7 @@ struct Boxed {
     edge: Edge,
     area: Area,
     search: Option<[f64; 2]>,
+    offset: Option<[f64; 2]>,
     grab: [f64; 2],
     handle: bool,
     sent: Option<(u64, Instant)>,
@@ -363,6 +366,7 @@ struct Marked {
     middle: Pos2,
     crossed: Area,
     own: bool,
+    together: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1902,6 +1906,8 @@ impl Workspace {
         let mut spots: Vec<Marked> = Vec::new();
         let mut handles: Vec<(String, usize, Rect, Area)> = Vec::new();
         let mut searches: Vec<(String, usize, Rect, Area, [f64; 2])> = Vec::new();
+        let mut offsets: Vec<(String, usize, Pos2, Area, [f64; 2])> = Vec::new();
+        let moving = self.effects_page.move_offsets;
         for name in &self.effects_page.nodes {
             let Some(t) = comp.node(name).and_then(|n| n.tool.tracker()) else {
                 continue;
@@ -1909,19 +1915,20 @@ impl Workspace {
             for (k, pattern) in t.patterns.iter().enumerate() {
                 let held = (self.effects_page.boxed.as_ref())
                     .filter(|b| b.clip == clip.id && b.node == *name && b.pattern == k);
-                let own = pattern.from_own(at);
-                let single = pattern.path.is_none() || pattern.area_at(frame).is_none();
-                let area = match held.filter(|b| !own || single || b.edge != Edge::Middle) {
+                let own = pattern.leads();
+                let tracked = pattern.tracked_at(frame);
+                let together = pattern.path.is_none() || tracked.is_none();
+                let moved = held.filter(|b| b.offset.is_none());
+                let area = match moved.filter(|b| !own || together || b.edge != Edge::Middle) {
                     Some(b) => b.area,
-                    None => match pattern.shown_at(at, frame) {
+                    None => match pattern.shown_at(frame) {
                         Some(a) => a,
                         None => continue,
                     },
                 };
-                let crossed = match held {
+                let crossed = match moved {
                     Some(b) if b.edge == Edge::Middle => b.area,
-                    _ if single => area,
-                    _ => pattern.area_at(frame).unwrap_or(area),
+                    _ => tracked.unwrap_or(area),
                 };
                 let half = [area.size[0] / 2.0, area.size[1] / 2.0];
                 let r = Rect::from_min_max(
@@ -1977,13 +1984,21 @@ impl Workspace {
                         searches.push((name.clone(), k, outer, area, search));
                     }
                 }
-                let [x, y] = pattern.shift();
-                if x != 0.0 || y != 0.0 {
-                    let to = screen([crossed.center[0] + x, crossed.center[1] - y]);
-                    let line = [c, to];
+                let followed = match pattern.path {
+                    None => area,
+                    Some(_) => crossed,
+                };
+                let shift = held.and_then(|b| b.offset);
+                let [x, y] = shift.unwrap_or_else(|| pattern.shift());
+                let to = screen([followed.center[0] + x, followed.center[1] - y]);
+                if x != 0.0 || y != 0.0 || moving {
+                    let line = [screen(followed.center), to];
                     let stroke = Stroke::new(1.0, color);
                     painter.extend(egui::Shape::dashed_line(&line, stroke, DASH, DASH));
                     painter.circle_stroke(to, HANDLE, stroke);
+                }
+                if moving {
+                    offsets.push((name.clone(), k, to, followed, [x, y]));
                 }
                 spots.push(Marked {
                     node: name.clone(),
@@ -1993,6 +2008,7 @@ impl Workspace {
                     middle: c,
                     crossed,
                     own,
+                    together,
                 });
             }
         }
@@ -2002,27 +2018,47 @@ impl Workspace {
         {
             let open = |name: &String| !comp.node(name).is_some_and(|n| n.locked);
             let grip = |r: &Rect| r.expand(2.0).contains(press).then_some(Edge::Handle);
-            let hit = handles
+            let near = |to: &Pos2| to.distance(press) <= GRIP;
+            let hit = offsets
                 .iter()
                 .rev()
-                .filter(|(name, ..)| open(name))
-                .find_map(|(name, k, r, area)| Some((name, *k, grip(r)?, *area, None, true)));
+                .filter(|(name, _, to, ..)| open(name) && near(to))
+                .map(|(name, k, _, area, s)| (name, *k, Edge::Middle, *area, None, false, Some(*s)))
+                .next();
+            let hit = hit.or_else(|| {
+                let mut found = handles.iter().rev().filter(|(name, ..)| open(name));
+                found.find_map(|(name, k, r, area)| {
+                    Some((name, *k, grip(r)?, *area, None, true, None))
+                })
+            });
             let hit = hit.or_else(|| {
                 let mut found = spots.iter().rev().filter(|s| open(&s.node));
                 found.find_map(|s| {
                     let edge = edge_at(s.rect, s.middle, press)?;
                     let middle = edge == Edge::Middle;
-                    let area = if middle { s.crossed } else { s.area };
-                    Some((&s.node, s.pattern, edge, area, None, s.own && !middle))
+                    let area = if middle && !s.together {
+                        s.crossed
+                    } else {
+                        s.area
+                    };
+                    Some((&s.node, s.pattern, edge, area, None, s.own && !middle, None))
                 })
             });
             let hit = hit.or_else(|| {
                 let mut found = searches.iter().rev().filter(|(name, ..)| open(name));
                 found.find_map(|(name, k, r, area, s)| {
-                    Some((name, *k, search_edge(*r, press)?, *area, Some(*s), false))
+                    Some((
+                        name,
+                        *k,
+                        search_edge(*r, press)?,
+                        *area,
+                        Some(*s),
+                        false,
+                        None,
+                    ))
                 })
             });
-            if let Some((name, k, edge, area, search, handle)) = hit {
+            if let Some((name, k, edge, area, search, handle, offset)) = hit {
                 let start = place(press);
                 let corner = [
                     area.center[0] - area.size[0] / 2.0,
@@ -2035,6 +2071,7 @@ impl Workspace {
                     edge,
                     area,
                     search,
+                    offset,
                     grab: [start[0] - corner[0], start[1] - corner[1]],
                     handle,
                     sent: None,
@@ -2053,15 +2090,29 @@ impl Workspace {
         if resp.dragged()
             && let Some(to) = ui.input(|i| i.pointer.interact_pos())
         {
-            match b.search {
-                Some(s) => b.search = Some(searched_to(b, s, place(to))),
-                None => b.area = boxed_to(b, place(to)),
+            let to = place(to);
+            match (b.offset, b.search) {
+                (Some(_), _) => {
+                    b.offset = Some([to[0] - b.area.center[0], b.area.center[1] - to[1]]);
+                }
+                (None, Some(s)) => b.search = Some(searched_to(b, s, to)),
+                (None, None) => b.area = boxed_to(b, to),
             }
         }
         if !resp.drag_stopped() {
             return;
         }
         b.sent = Some((rev, Instant::now()));
+        if let Some(o) = b.offset {
+            let params = json!({
+                "clip": clip.id,
+                "node": b.node,
+                "pattern": b.pattern + 1,
+                "pattern_offset": o,
+            });
+            self.send("comp.set", params);
+            return;
+        }
         if let Some([w, h]) = b.search {
             let params = json!({
                 "clip": clip.id,
@@ -2810,6 +2861,18 @@ impl Workspace {
                 if let Some(mut params) = looped {
                     params["clip"] = json!(c.id);
                     self.send("comp.loop", params);
+                }
+                let tracker = |n: &String| comp.node(n).is_some_and(|n| n.tool.tracker().is_some());
+                if self.effects_page.nodes.iter().any(tracker) {
+                    let on = self.effects_page.move_offsets;
+                    let glyph = big(egui_phosphor::regular::ARROWS_OUT_CARDINAL);
+                    if ui
+                        .selectable_label(on, glyph)
+                        .on_hover_text("Move Offsets")
+                        .clicked()
+                    {
+                        self.effects_page.move_offsets = !on;
+                    }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let mut n = self.page_at();

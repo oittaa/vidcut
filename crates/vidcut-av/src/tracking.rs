@@ -437,7 +437,19 @@ fn walked<P, F: Follower<P>>(
     let size = (walk.size)(&first);
     let (w, h) = (size.0 as f64, size.1 as f64);
     let [cx, cy, bw, bh] = follow.area.map(f64::from);
-    let area = clipped([cx * w, cy * h, bw * w, bh * h], size);
+    let mut area = clipped([cx * w, cy * h, bw * w, bh * h], size);
+    let from = follow
+        .from
+        .filter(|f| *f != at && (0..reader.plan.frames).contains(f));
+    if let Some(f) = from
+        && let Some(then) = reader
+            .part((f, f + 1), walk.seen)?
+            .and_then(|mut p| p.pop())
+    {
+        let moved = start(&then, area).next(&first)?;
+        let [x, y] = moved.center.map(f64::from);
+        area = clipped([x * w, y * h, area[2], area[3]], size);
+    }
     let ahead = if follow.forward { hi - at - 1 } else { 0 };
     let behind = if follow.backward { at - lo } else { 0 };
     let shown = Shown {
