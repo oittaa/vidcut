@@ -762,6 +762,8 @@ Writing:
   - `Tool::Background` holds a `Background`: its `BackgroundFill`, its four colors, its gradient and its `ImageFormat`.
     - `Corner` names a color and its four `EffectValue`s. Each channel of each color can have keyframes, as Start, End and Offset can.
     - A `GradientStop` is a color at a place on the gradient. `Background::color_at` gives the color between two stops. The gradient bar of the Inspector uses it.
+    - `InterpolationSpace::blend` mixes two stops in RGB, HLS, HSV or LAB. `fs_background` and `fs_noise` do the same math in `space_mix`.
+  - A hue difference within `InterpolationSpace::HALF_TURN_NEAR` of half a turn is half a turn of rising hue. Thus the CPU and the GPU turn the same way.
     - `ImageFormat` holds Auto Resolution and the size in pixels.
   - `Tool::FastNoise` holds a `FastNoise`: its noise values, its `NoiseColoring`, its two colors, its gradient stops and its `ImageFormat`.
     - Its node has two more mask inputs, `NodeInput::DetailMap` and `NodeInput::BrightnessMap`. `Composition::masks_on` gives the masks on any mask input.

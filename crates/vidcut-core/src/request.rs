@@ -13,12 +13,12 @@ use crate::model::{
     EbuLevel, EffectType, EffectValue, FillMethod, FilterMethod, FindModel, FindValues,
     FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade, GradeKeyKind,
     GradeWindow, GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset, Handle,
-    JoinStyle, LowerThirdLine, MaskChannel, MergeEdges, MergeOperator, Node, NoiseColoring,
-    PaintMode, PathCenter, PathSample, PatternChannel, PictureTool, PictureTransition, PivotType,
-    Place, ReferenceTime, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject,
-    SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip,
-    TrackWay, TrackerMerge, TrackerOperation, VignetteMode, VignetteShape, WindowKind,
-    WindowMethod, ZoomBox,
+    InterpolationSpace, JoinStyle, LowerThirdLine, MaskChannel, MergeEdges, MergeOperator, Node,
+    NoiseColoring, PaintMode, PathCenter, PathSample, PatternChannel, PictureTool,
+    PictureTransition, PivotType, Place, ReferenceTime, Stabilization, StabilizeMode, Stabilizing,
+    SubPixel, Subject, SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle,
+    ToolType, TrackClip, TrackWay, TrackerMerge, TrackerOperation, VignetteMode, VignetteShape,
+    WindowKind, WindowMethod, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -5861,7 +5861,7 @@ pub enum Request {
     /// clip (the topmost clip at the playhead when none is selected), the
     /// viewer's `color_tool` (the switch, Auto Color and Reset of the Auto
     /// Color tool of node 1), the viewer's `effects_overlay` (a handle on
-    /// the point of each effect of the selected clip), the viewer's
+    /// the point of the effect that the Inspector picked), the viewer's
     /// `smart_reframe` box (the `reference` that Reframe sends), `tools`,
     /// the viewer's row of Transform, Crop, Dynamic Zoom, Color, Effects
     /// Overlay, Smart Reframe and their buttons, `title_text` (the text of
@@ -7728,9 +7728,10 @@ pub enum GuiPanel {
     /// The viewer's Smart Reframe box: the box on the frame that Reframe
     /// sends as the `reference` of `picture.reframe`.
     SmartReframe,
-    /// The viewer's effect handles on the selected clip: a handle on the
-    /// point of each effect that is on and has one. A drag on a handle sends
-    /// `effects.set` with that point.
+    /// The viewer's effect handle: a handle on the point of the effect that
+    /// the Inspector picked, when it is on and has one. The clip is the one
+    /// selected clip, or the topmost clip at the playhead when none is
+    /// selected. A drag on the handle sends `effects.set` with that point.
     EffectsOverlay,
     /// The viewer's Tools row: Transform, Crop, Dynamic Zoom, Color, Effects
     /// Overlay and Smart Reframe, the flips, Swap, the ease, Auto Color and
@@ -8680,6 +8681,10 @@ pub struct NodeChange {
     /// 2 to 64 stops. They replace all the stops.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stops: Option<Vec<GradientStop>>,
+    /// How the gradient of a `background` or a `fast_noise` blends the
+    /// colors between two stops.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interpolation_space: Option<InterpolationSpace>,
     /// What the gradient of a `background` or a `fast_noise` shows past
     /// its ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]

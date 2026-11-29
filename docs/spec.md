@@ -2254,7 +2254,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The right-click menu of the clip has Transform, Crop, Reset Transform and Reset Crop.
     - Dynamic Zoom has no switch.
     - The Color tool comes after them ([§8.25](#825-auto-color-pp-117-771-31283129)).
-    - Effects Overlay comes after Color. It shows the handles of the effects of the selected clip ([§8.16](#816-effects-pp-765-3526-3536)).
+    - Effects Overlay comes after Color. It shows the handle of the selected effect of the Inspector's clip ([§8.16](#816-effects-pp-765-3526-3536)).
 - **Transform** (p. 767):
   - A drag inside the box of the clip moves it.
   - A drag on a corner resizes it in proportion. A drag on a side stretches or squeezes it in one direction.
@@ -2467,19 +2467,18 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The Tools row has Transform, Crop, Dynamic Zoom, Composite, Speed, Stabilization, Lens Correction, Color, Audio and Effects Overlay.
     - A click on Effects Overlay lights it. A row comes under it: a switch, and Open FX Overlay and Fusion Overlay as two parts of one switch.
     - A second click on Effects Overlay leaves it lit. The switch off hides the controls.
-  - vidcut: the Tools row has Effects Overlay. It is lit while the handles show. `gui.show` with `effects_overlay` shows them too.
-    - A second click hides the handles. In Resolve, a second click leaves Effects Overlay lit.
-  - vidcut: the handles are on the selected clip at the playhead, as for Transform. This is not the measured rule of the clip.
-  - vidcut: each effect that is on and has a point has a handle on it: a cross in a circle.
-    - Resolve shows one control only, on the selected effect: the measured asterisk.
-    - Mosaic Blur has one on Position. Vignette has one on Center in Advanced mode. The other effects have none, as measured.
+  - vidcut: the Tools row has Effects Overlay. A click shows the handles, and a second click leaves them. `gui.show` with `effects_overlay` shows them too.
+  - vidcut: the handle is on the selected effect of the Inspector. On a clip that the Inspector has not shown, it is on the first effect (not measured).
+  - vidcut: the handle is on the clip of the Inspector, by the measured rule.
+  - vidcut: the handle is the measured asterisk, in points. The Zoom of the clip scales it.
+    - Mosaic Blur has one on Position. Vignette has one on Center in Advanced mode. The other effects have none.
     - The Mosaic Blur handle is on the grid, after Zoom and Position. The Vignette handle is on the shape, which does not follow them.
+    - Whether the size follows the zoom of the viewer is not measured. Whether the asterisk turns with the Rotation of the clip is not measured.
   - vidcut: a drag on a handle moves the point with the pointer. Shift, Alt and Ctrl do not change it (not measured).
     - On release, the drag sends one `effects.set`, as the Inspector does. Thus one undo undoes it.
     - On an effect with keyframes, the drag puts a keyframe at the playhead, as the Inspector does (not measured).
     - The point stops at the end of its range (not measured).
-  - vidcut: a pick of an effect with a handle in the Inspector shows the handles. A new effect with a handle shows them too.
-    - Resolve 21.2 does not change the mode for a pick or a new effect.
+  - vidcut: a new effect and a pick of an effect do not change the tool of the viewer, as measured.
   - vidcut: Shift+` hides the handles of the current tool of the viewer, and shows them again.
   - vidcut has no Fusion Overlay. The handles of a title show without it ([§8.14](#814-titles-pp-762764-11761178)).
 - **Blend** (p. 3526):
@@ -3377,11 +3376,17 @@ The transform of the foreground (pp. 2213, 2218):
   - Cubic: the cubic B-spline, out to 2. Catmull-Rom: the Catmull-Rom spline, out to 2.
   - Gaussian: exp(−2d²), out to 2.5. Mitchell: the Mitchell-Netravali cubic with B and C at 1/3, out to 2.
   - Lanczos: sinc(d) × sinc(d / 3), out to 3.
-  - Sinc: sinc(d) × the window, out to 4. Bessel: 2 J1(πd) / (πd) × the window, out to 3.2383.
-  - Reads at the sizes 8 and 0.25 give each kernel but Bessel to 5 decimals.
+  - Sinc: sinc(d) × the window, out to 4.
+  - Bessel: 2 J1(πd) / (πd) × the window. R is 3.2383, the third zero of this function. The window has R as its reach.
+    - Bessel reads the pixels with d over −R and up to R + 1. Here d is positive to the right and up.
+    - Where the kernel gets wider by a factor w, these limits are −wR and wR + 1. The weight is the kernel at d / w.
+    - Past R, the window keeps its formula. Hanning, Hamming and Blackman go on as cosines. Kaiser stays at 1 / I0(6.5).
+  - Reads at the sizes 8 and 0.25 give each kernel to 5 decimals.
+  - Reads at Size 1, with moves of 0.25 and 0.125 pixel, give Sinc and Bessel to 5 decimals.
   - Catmull-Rom, Mitchell, Lanczos, Sinc and Bessel have negative parts. Next to an edge, the alpha of the read can then be below 0. Clamp Coverage then counts it as 0.
-  - vidcut: Bessel is the closest kernel of this form. It is up to 0.0055 away from the reads ([todo](todo/title-nodes.md)).
-  - vidcut: with a turn, the kernel stays on the axes of the foreground. This is not measured yet ([todo](todo/title-nodes.md)).
+  - With a turn, the reads do not fit a kernel on the axes of the foreground. At Size 0.5 and Angle 45, Box and Linear give the same picture.
+  - vidcut: with a turn, the kernel stays on the axes of the foreground. The rule of the reads is not known yet ([todo](todo/title-nodes.md)).
+  - At Size 1, Bessel also makes an axis with no move softer. In the reads, the next row gets 0.105 of the value of the row.
   - vidcut: a foreground with no move also goes through the filter. Quadratic, Cubic, Gaussian, Mitchell and Bessel then make it softer. This is not measured yet ([todo](todo/title-nodes.md)).
   - vidcut: a kernel reads 64 pixels of the foreground at most, across and down. A wider kernel reads every second pixel or fewer. Sinc gets there below the Size 0.125 ([todo](todo/title-nodes.md)).
 - Window Method: Hanning. It shows only with Sinc and Bessel. It has Hanning, Hamming, Blackman and Kaiser (p. 2217). t is d over the reach of the filter:
@@ -3693,10 +3698,15 @@ The Color tab (pp. 2358–2360):
   - vidcut: the bar has no menu and no keyframes yet ([todo](todo/generator-nodes.md)).
 - Interpolation Space sets the colors between the stops (p. 2359): RGB, HLS, HSV or LAB. Usual: RGB.
   - HLS and HSV turn the hue the shorter way. Thus red to blue goes through magenta.
+  - Two hues half a turn apart turn the way of rising hue. Thus red to cyan goes through yellow and green.
+    - vidcut: cyan to red also turns the way of rising hue (not measured).
+  - A gray stop has the hue of red. Thus in HSV, gray to blue goes through magenta.
   - HLS blends L and S in a straight line. HSV blends V and S in a straight line.
   - LAB blends in CIE L\*a\*b\* with the D65 white. The values go to XYZ as linear values with the Rec. 709 primaries, with no gamma.
+  - LAB uses the cube root for all values, also near black. Thus black to a color gives that color × k³, where k is the part of the way.
   - LAB can give values below 0.
-  - vidcut: not yet ([todo](todo/generator-nodes.md)).
+  - The alpha blends in a straight line.
+  - The row is after the gradient bar. `comp.set` sets it with `interpolation_space`.
 - Offset moves the gradient along its line (p. 2359). Usual: 0.
   - The place along the line less Offset gives the color. Thus with Offset 0.25, the place 0.5 shows the color of 0.25.
 - Repeat sets what shows past the start and the end (p. 2360). Usual: Once.
@@ -3779,7 +3789,6 @@ The Color tab (p. 2366):
 - Gradient: the level of the noise picks a color on a gradient bar.
   - The bar, Interpolation Space, Offset, Repeat and Sub-Pixel are as on the Background. There are no Start and End rows.
   - Offset and Repeat act on the level: the level less Offset gives the color. Sub-Pixel averages the colors of N x N levels in each pixel.
-  - vidcut: Interpolation Space is not built yet ([todo](todo/generator-nodes.md)).
   - Gradient Type: Uni, Linear, Reflect, Square, Cross, Radial or Angle. Usual: Uni.
   - With the usual bar, a level above 1 shows the color of the end stop.
 
@@ -4182,9 +4191,9 @@ The Operation of the Tracker (pp. 2848–2854):
 - Edges sets what lies around the moved picture (p. 2852). The menu has Black, Wrap, Duplicate and Mirror. The default is Black.
   - Black leaves it clear. Wrap fills it from the other side, and Duplicate repeats the edge pixel. Mirror fills it with the mirrored picture.
   - The Edges act on the moved picture of each Merge choice. With Wrap or Mirror, the foreground of FG Over BG covers the whole frame.
-- Filter Method: Linear (p. 2852). The menu has the same filters as the Filter Method of a [Merge](#the-merge). The manual does not list Nearest Neighbor.
+- Filter Method: Linear (p. 2852). The menu has the 11 filters of the Filter Method of a [Merge](#the-merge), in the same order. The manual does not list Nearest Neighbor.
+  - Window Method shows under Filter Method with Sinc and Bessel. It has the 4 windows of a Merge, and its default is Hanning.
   - vidcut: it reads the moved picture with the kernels of a Merge. This is not measured yet ([todo](todo/motion-tracking.md)).
-  - vidcut: Window Method shows with Sinc and Bessel, as on a Merge. This is not measured yet ([todo](todo/motion-tracking.md)).
   - vidcut: Flatten Transform is not built yet ([todo](todo/motion-tracking.md)).
 - Reference Time sets the reference place of each pattern (pp. 2853–2854). The default is Start Time.
   - Start Time: the place on the first frame of the path of that pattern. End Time: the place on the last frame of its path.

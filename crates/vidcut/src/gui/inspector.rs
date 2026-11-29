@@ -19,12 +19,12 @@ use vidcut_core::model::{
     Composition, Connect, DynamicZoom, Ease, EbuLevel, Effect, EffectKind, EffectType, EffectValue,
     FastNoise, FillMethod, FilmGrain, FilterMethod, FindModel, FindValues, FitCharacters,
     GaussianBlur, Generator, Glow, GlowAlpha, GlowFraming, GlowOutput, Gradient, GradientRepeat,
-    GradientStop, GradientType, GrainComposite, GrainPreset, JoinStyle, Keyframe, Mask,
-    MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode,
-    PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Project,
-    ReferenceTime, Retime, ShadingElement, Sharpen, Speed, SubPixel, Subject, TextLayout, TextPlus,
-    Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, Upscaler, Vignette,
-    VignetteMode, VignetteShape, WindowMethod, ZoomBox,
+    GradientStop, GradientType, GrainComposite, GrainPreset, InterpolationSpace, JoinStyle,
+    Keyframe, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring,
+    PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType,
+    Project, ReferenceTime, Retime, ShadingElement, Sharpen, Speed, SubPixel, Subject, TextLayout,
+    TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, Upscaler,
+    Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use vidcut_core::ops::picture::{cleared, effect_checked, has_picture};
 use vidcut_core::place::{crop_unit, mapped};
@@ -1957,7 +1957,7 @@ fn channels_folded(tool: &Tool, mut params: Value) -> Value {
 fn gradient_rows(
     ui: &mut egui::Ui,
     (slot, name): (usize, &str),
-    (colors, set): (&[GradientStop], bool),
+    (colors, set, space): (&[GradientStop], bool, InterpolationSpace),
     acts: &mut Vec<Act>,
 ) {
     let id = ui.make_persistent_id(("inspector-gradient", slot, name));
@@ -1985,7 +1985,11 @@ fn gradient_rows(
         let x = bar.left() + k as f32 * width / columns as f32;
         let column =
             egui::Rect::from_x_y_ranges(x..=x + width / columns as f32 + 0.5, bar.y_range());
-        painter.rect_filled(column, 0.0, shown_color(Background::color_at(&stops, t)));
+        painter.rect_filled(
+            column,
+            0.0,
+            shown_color(Background::color_at(&stops, t, space)),
+        );
     }
     let x_of = |s: &GradientStop| bar.left() + s.position as f32 * width;
     for (k, s) in stops.iter().enumerate() {
@@ -2030,7 +2034,7 @@ fn gradient_rows(
                 let mut more = stops.clone();
                 more.push(GradientStop {
                     position: t,
-                    color: Background::color_at(&stops, t),
+                    color: Background::color_at(&stops, t, space),
                 });
                 let (more, k) = stops_sorted(more, stops.len());
                 ui.data_mut(|d| d.insert_temp(picked_id, k));
@@ -2085,18 +2089,23 @@ fn gradient_rows(
         acts.push(node_set(slot, "stops", json!(Background::STOPS_USUAL)));
     }
     ui.end_row();
-    let Some(stop) = stops.get(picked) else {
-        return;
-    };
-    let now = stop.color;
-    label(ui, "Stop Color", false);
-    let mut rgba = now.map(|v| v as f32);
-    if ui.color_edit_button_rgba_unmultiplied(&mut rgba).changed() {
-        let mut next = stops.clone();
-        next[picked].color = rgba.map(f64::from);
-        acts.push(node_set(slot, "stops", json!(next)));
+    if let Some(stop) = stops.get(picked) {
+        label(ui, "Stop Color", false);
+        let mut rgba = stop.color.map(|v| v as f32);
+        if ui.color_edit_button_rgba_unmultiplied(&mut rgba).changed() {
+            let mut next = stops.clone();
+            next[picked].color = rgba.map(f64::from);
+            acts.push(node_set(slot, "stops", json!(next)));
+        }
+        ui.end_row();
     }
-    ui.end_row();
+    let spaces = (
+        &InterpolationSpace::ALL[..],
+        InterpolationSpace::label as fn(InterpolationSpace) -> &'static str,
+    );
+    let now = (space, InterpolationSpace::default());
+    let row = (slot, "Interpolation Space", "interpolation_space");
+    choice_row(ui, row, now, spaces, acts);
 }
 
 fn background_rows(
@@ -2146,7 +2155,7 @@ fn background_rows(
         );
         value(ui, acts, V::Start, "Start");
         value(ui, acts, V::End, "End");
-        let stops = (b.colors(), !b.stops.is_empty());
+        let stops = (b.colors(), !b.stops.is_empty(), b.space());
         gradient_rows(ui, (slot, &n.name), stops, acts);
         value(ui, acts, V::Offset, "Offset");
         let repeats = (
@@ -2218,7 +2227,7 @@ fn noise_rows(
             }
         }
         NoiseColoring::Gradient => {
-            let stops = (f.colors(), !f.stops.is_empty());
+            let stops = (f.colors(), !f.stops.is_empty(), f.space());
             gradient_rows(ui, (slot, &n.name), stops, acts);
             value(ui, acts, V::Offset, "Offset");
             let repeats = (
@@ -6045,19 +6054,20 @@ impl Workspace {
         }
     }
 
-    fn settle_effects(&mut self, chosen: &[Chosen]) {
-        let added = self.settled_effects(chosen);
-        if added.is_some_and(super::effect_overlay::has_point) {
-            self.show_effects_overlay();
+    pub(super) fn effect_in_view(&self, clip: &str, count: usize) -> Option<usize> {
+        let i = &self.inspector;
+        match &i.effects_seen {
+            Some((id, _)) if id == clip => i.effect_picked,
+            _ => (count > 0).then_some(0),
         }
     }
 
-    fn settled_effects<'a>(&mut self, chosen: &'a [Chosen]) -> Option<&'a Effect> {
+    fn settle_effects(&mut self, chosen: &[Chosen]) {
         let i = &mut self.inspector;
         let seen = i.effects_seen.take();
         let [c] = chosen else {
             i.effect_picked = None;
-            return None;
+            return;
         };
         let now = &c.stored.effects;
         let first = (!now.is_empty()).then_some(0);
@@ -6067,22 +6077,20 @@ impl Workspace {
                 i.effect_picked = first;
                 i.effect_shut = false;
                 i.effects_seen = Some((c.id.clone(), now.clone()));
-                return None;
+                return;
             }
         };
         let changed = (0..was.len().max(now.len())).find(|&k| was.get(k) != now.get(k));
         let Some(k) = changed else {
             i.effects_seen = Some((c.id.clone(), was));
-            return None;
+            return;
         };
         let picked = i.effect_picked.filter(|&p| p < was.len());
-        let mut added = None;
         match now.len().cmp(&was.len()) {
             std::cmp::Ordering::Greater => {
                 i.tab = Tab::Effects;
                 i.effect_picked = Some(k);
                 i.effect_shut = false;
-                added = now.get(k);
             }
             std::cmp::Ordering::Less => match picked {
                 Some(p) if p == k => {
@@ -6105,7 +6113,6 @@ impl Workspace {
             i.effect_picked = first;
         }
         i.effects_seen = Some((c.id.clone(), now.clone()));
-        added
     }
 
     fn send_effect(&mut self, method: &str, chosen: &[Chosen], n: usize, mut params: Value) {
@@ -7128,14 +7135,6 @@ impl Workspace {
                 let i = &mut self.inspector;
                 i.effect_shut = i.effect_picked == Some(n) && !i.effect_shut;
                 i.effect_picked = Some(n);
-                let shut = i.effect_shut;
-                let pointed = chosen
-                    .first()
-                    .and_then(|c| c.stored.effects.get(n))
-                    .is_some_and(super::effect_overlay::has_point);
-                if pointed && !shut {
-                    self.show_effects_overlay();
-                }
             }
             Act::Tab(tab) => self.inspector.tab = tab,
             Act::Tint(effect, from, to) => {

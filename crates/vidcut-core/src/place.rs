@@ -5,9 +5,9 @@ use crate::model::{
     ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping, BlurFilter, Border,
     CellShape, CompositeMode, Composition, Effect, EffectKind, EffectType, EffectValue, FastNoise,
     FillMethod, FilmGrain, FilterMethod, Glow, GlowAlpha, GlowFraming, GlowOutput, Grade,
-    GradientRepeat, GradientStop, GradientType, JoinStyle, Mask, MaskChannel, Media, Merge,
-    MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, Pattern, Picture,
-    PivotType, ReferenceTime, Scaling, ShadingElement, Sharpen, TextPlus, Tool, Tracker,
+    GradientRepeat, GradientStop, GradientType, InterpolationSpace, JoinStyle, Mask, MaskChannel,
+    Media, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, Pattern,
+    Picture, PivotType, ReferenceTime, Scaling, ShadingElement, Sharpen, TextPlus, Tool, Tracker,
     TrackerMerge, TrackerOperation, VideoInfo, Vignette, VignetteMode, VignetteShape, WindowMethod,
 };
 use crate::motion::Area;
@@ -775,6 +775,12 @@ impl OnFrame {
         (w != 0.0 && h != 0.0).then(|| [0.5 + ax / w, 0.5 - ay / h])
     }
 
+    pub fn zoom(&self) -> [f64; 2] {
+        let [w, h] = self.size;
+        let [_, _, fw, fh] = self.fit;
+        [(w, fw), (h, fh)].map(|(n, d)| if d > 0.0 { n / d } else { 1.0 })
+    }
+
     fn cells(&self) -> [f64; 2] {
         let [_, _, fw, fh] = self.fit;
         [fw, fh].map(|v| (v - Shading::EXACT).ceil())
@@ -1061,6 +1067,7 @@ pub struct Noising {
     pub coloring: NoiseColoring,
     pub colors: [[f64; 4]; 2],
     pub stops: Vec<GradientStop>,
+    pub space: InterpolationSpace,
     pub offset: f64,
     pub repeat: GradientRepeat,
     pub samples: u32,
@@ -1084,6 +1091,7 @@ impl Noising {
             coloring: f.colored(),
             colors: [f.first(), f.second()],
             stops: f.colors().to_vec(),
+            space: f.space(),
             offset: f.shift(),
             repeat: f.repeats(),
             samples: f.samples().count(),
@@ -1099,6 +1107,7 @@ pub struct Painting {
     pub form: GradientType,
     pub line: [[f64; 2]; 2],
     pub stops: Vec<GradientStop>,
+    pub space: InterpolationSpace,
     pub offset: f64,
     pub repeat: GradientRepeat,
     pub samples: u32,
@@ -1113,6 +1122,7 @@ impl Painting {
             form: b.form(),
             line: [pixel(b.from()), pixel(b.to())],
             stops: b.colors().to_vec(),
+            space: b.space(),
             offset: b.shift(),
             repeat: b.repeats(),
             samples: b.samples().count(),
@@ -2993,5 +3003,11 @@ mod tests {
         let on = framed([1920.0, 1080.0], 0.0, [0.0, 0.0, 1920.0, 1080.0]);
         let kind = EffectKind::GaussianBlur(crate::model::GaussianBlur::default());
         assert_eq!(on.point_of(&kind), None);
+    }
+
+    #[test]
+    fn the_zoom_is_the_picture_over_its_fit() {
+        let on = framed([2880.0, 1080.0], 0.0, [240.0, 0.0, 1440.0, 1080.0]);
+        assert_eq!(on.zoom(), [2.0, 1.0]);
     }
 }
