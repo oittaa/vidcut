@@ -6328,7 +6328,8 @@ pub struct Corrector {
     /// The Custom curves of red, green, blue and luma. Each curve is a list
     /// of points `[input, output]`, from 0 to 1, in the order of their
     /// inputs. The first point is the black point and the last point is the
-    /// white point. Usual: `[0, 0]` and `[1, 1]`.
+    /// white point. A curve has 1024 points at most. Usual: `[0, 0]` and
+    /// `[1, 1]`.
     pub curves: CustomCurves,
     /// The Intensity of each Custom curve, red, green, blue and luma, from 0
     /// (no change) to 100 (the whole curve). Usual: 100.
@@ -6386,6 +6387,8 @@ pub type CustomCurves = [Vec<[f64; 2]>; 4];
 pub const NEUTRAL_CURVE: [[f64; 2]; 2] = [[0.0, 0.0], [1.0, 1.0]];
 
 pub const FULL_INTENSITY: f64 = 100.0;
+
+pub const MOST_CURVE_POINTS: usize = 1024;
 
 impl Corrector {
     pub fn is_usual(&self) -> bool {

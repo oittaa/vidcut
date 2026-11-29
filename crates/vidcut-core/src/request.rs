@@ -6296,6 +6296,7 @@ pub struct GradeChange {
     /// The Custom curves of red, green, blue and luma. Each curve is a list
     /// of points `[input, output]`, from 0 to 1, with inputs that go up. A
     /// curve has 2 points at least: the black point and the white point.
+    /// It has 1024 points at most.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub curves: Option<crate::model::CustomCurves>,
     /// The Intensity of each Custom curve, red, green, blue and luma, from 0

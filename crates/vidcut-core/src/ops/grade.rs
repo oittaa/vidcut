@@ -4,8 +4,8 @@ use crate::auto_color::AutoResult;
 use crate::error::{Error, Result};
 use crate::model::{
     AutoColor, COMBINER_INPUTS, Clip, Corrector, DynamicsProfile, FULL_INTENSITY, Grade, GradeKey,
-    GradeLink, GradeNode, GradeTool, GradeWindow, KeyInput, KeyMix, KeyOutput, Project, Qualifier,
-    SPLIT_OUTPUTS, Track, WindowKind,
+    GradeLink, GradeNode, GradeTool, GradeWindow, KeyInput, KeyMix, KeyOutput, MOST_CURVE_POINTS,
+    Project, Qualifier, SPLIT_OUTPUTS, Track, WindowKind,
 };
 use crate::preferences::ColorPrefs;
 use crate::request::{
@@ -227,6 +227,11 @@ fn curve_checked(points: &[[f64; 2]], what: &str) -> Result<()> {
     if points.len() < 2 {
         return Err(Error::invalid(format!(
             "the {what} curve needs 2 points at least"
+        )));
+    }
+    if points.len() > MOST_CURVE_POINTS {
+        return Err(Error::invalid(format!(
+            "the {what} curve has more than {MOST_CURVE_POINTS} points"
         )));
     }
     if points.iter().flatten().any(|v| !(0.0..=1.0).contains(v)) {

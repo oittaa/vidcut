@@ -83,6 +83,9 @@ pub fn at(points: &[[f64; 2]], x: f64) -> f64 {
 }
 
 pub fn added(points: &mut Vec<[f64; 2]>, p: [f64; 2]) -> Option<usize> {
+    if points.len() >= crate::model::MOST_CURVE_POINTS {
+        return None;
+    }
     let i = points.iter().position(|q| q[0] >= p[0])?;
     if i == 0 || points[i][0] == p[0] {
         return None;

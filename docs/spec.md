@@ -6253,7 +6253,8 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
 - vidcut:
   - Curves after Primaries at the top of the palette selects the Curves palette. It has the Custom mode.
   - The Edit row, the Intensity rows, the resets and the Copy items work as in the window.
-  - The Reset of an Intensity row resets the curve of that row too, as the manual says.
+  - The Reset of an Intensity row resets the curve of that row too, as the manual says. With the link on, it resets all four curves (not measured).
+  - A curve has 1024 points at most (`MOST_CURVE_POINTS`). The editor keeps the points 1/1023 apart, so it cannot make more.
   - With the link on, the editor draws all four curves, and the Y curve on top.
   - A curve keeps only its anchors. vidcut makes the handles with the rule above, with the exact slope from the anchor before to the anchor after.
   - The render is the table above, with 33 entries, read at 32 × input. Thus the white point is met ([gotchas](gotchas.md)).

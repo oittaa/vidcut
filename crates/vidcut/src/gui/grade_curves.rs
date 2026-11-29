@@ -1,5 +1,6 @@
 use egui::{
-    Color32, CursorIcon, DragValue, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2,
+    Color32, CursorIcon, DragValue, PointerButton, Pos2, Rect, Response, Sense, Shape, Stroke, Ui,
+    Vec2, pos2,
 };
 use egui_phosphor::regular as icon;
 use vidcut_core::curves;
@@ -127,7 +128,9 @@ pub(super) fn custom(
                 let (changed, back) = intensity_row(ui, i, &mut values[i]);
                 if back {
                     values[i] = FULL_INTENSITY;
-                    now[i] = NEUTRAL_CURVE.to_vec();
+                    for k in (0..4).filter(|k| linked || *k == i) {
+                        now[k] = NEUTRAL_CURVE.to_vec();
+                    }
                     out.curves = Some(now.clone());
                 }
                 if changed || back {
@@ -261,7 +264,7 @@ fn editor(ui: &mut Ui, all: &CustomCurves, edit: CurveEdit) -> Option<CustomCurv
     let mut changed = false;
     let mut pick = None;
     let origin = ui.input(|i| i.pointer.press_origin());
-    if resp.drag_started()
+    if resp.drag_started_by(PointerButton::Primary)
         && let Some(q) = origin.or(pointer)
     {
         let k = near(&points, q).or_else(|| match f.on_curve(&points, q) {
@@ -273,7 +276,7 @@ fn editor(ui: &mut Ui, all: &CustomCurves, edit: CurveEdit) -> Option<CustomCurv
         pick = k;
     }
     let held = ui.data(|d| d.get_temp::<Option<usize>>(id)).flatten();
-    if resp.dragged()
+    if resp.dragged_by(PointerButton::Primary)
         && let (Some(k), Some(q)) = (held, pointer)
         && k < points.len()
     {
@@ -284,7 +287,7 @@ fn editor(ui: &mut Ui, all: &CustomCurves, edit: CurveEdit) -> Option<CustomCurv
         curves::moved(&mut points, k, p);
         changed = true;
     }
-    if resp.drag_stopped() {
+    if resp.drag_stopped_by(PointerButton::Primary) {
         ui.data_mut(|d| d.remove::<Option<usize>>(id));
     }
     if resp.clicked()
