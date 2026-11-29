@@ -8865,7 +8865,8 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - `track.set` refuses a value that is not a finite number, and changes no value.
     - The project file keeps only the values that are not the usual ones.
   - **Sources:**
-    - A new ducking has the other audio track as its source when the timeline has two audio tracks. With more, it has no source, as in Resolve.
+    - A new ducking has the other audio track as its source when the timeline has two audio tracks. With more, it has no source.
+    - Resolve does the same with two, three and four audio tracks. More tracks are not measured.
     - All Other Tracks, at the top of the sources menu, makes every other audio track a source (`all_other_tracks`).
     - A source is an audio track. A track cannot duck under itself.
     - When a track is removed, it leaves the sources. The other sources follow their new numbers.
