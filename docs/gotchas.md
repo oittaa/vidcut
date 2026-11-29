@@ -953,10 +953,10 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - In the Bus Format window, Remove of a bus in use takes it from the tracks that output to it.
   - One undo brings back the bus, with its format, its own outputs and its pan. The tracks do not get their output to it back.
   - In two timelines, a track that output only to that bus stayed with no output. A render after the undo did not have its sound.
-  - vidcut does not copy this fault. The undo of `bus.remove` gives back the outputs of the tracks ([spec §9.2](spec.md#92-buses-pp-3801-3809-3812-3930-3937-4123)).
+  - vidcut does not copy this fault. The undo of `bus.remove` gives back the outputs of the tracks ([spec §9.2](spec.md#92-buses-pp-3802-3810-3813-3930-3938-4124)).
 - **The rename of a bus is not an undo step.**
   - In the Bus Format window, a new name stayed through five undos.
-  - vidcut: a rename with `bus.set` is an undo step, as each edit is ([spec §9.2](spec.md#92-buses-pp-3801-3809-3812-3930-3937-4123)).
+  - vidcut: a rename with `bus.set` is an undo step, as each edit is ([spec §9.2](spec.md#92-buses-pp-3802-3810-3813-3930-3938-4124)).
 
 ## Resolve's scopes
 

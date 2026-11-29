@@ -6483,20 +6483,20 @@ The Audio page follows the Fairlight page of the manual.
   - A click on the header makes the track the target of the edit functions (not measured).
   - Its right-click menu has Add Audio Track, Remove Track and Change Track Type to (§6).
 
-### 9.2 Buses (pp. 3801, 3809, 3812, 3930, 3937, 4123)
+### 9.2 Buses (pp. 3802, 3810, 3813, 3930, 3938, 4124)
 
-- **Buses** (pp. 3801, 3809):
-  - Each timeline has its own buses. A new timeline has one bus, Bus 1. Each audio track outputs to Bus 1 (p. 3801).
+- **Buses** (pp. 3802, 3810):
+  - Each timeline has its own buses. A new timeline has one bus, Bus 1. Each audio track outputs to Bus 1 (p. 3802).
   - Bus 1 of a new timeline is Stereo. This is also true in a timeline that has only 5.1 tracks.
   - A bus has a name and a format. The formats are the types of an audio track (§6), but not Adaptive.
   - The Bus Format window shows the buses and their channels as "Used: 1/256 (2/512)".
   - vidcut: a timeline has 256 buses at most, with 512 channels in all (not measured).
   - `bus.list` gives the buses of the open timeline. For each bus, it gives the id (`B1`, `B2`, …), the name, the format, the fader and the mute. It also gives the outputs and the tracks that output to the bus.
-  - `bus.add` (Add Bus, p. 3809) adds a bus after the others. The bus is Stereo. `format` gives another format.
+  - `bus.add` (Add Bus, p. 3810) adds a bus after the others. The bus is Stereo. `format` gives another format.
   - The name of the new bus is Bus and a number.
   - vidcut: the number is the count of the buses with the new bus. When a bus has that name, the number goes up until no bus has it (not measured).
   - `bus.set` changes the name, the format, the fader, the mute and the outputs of a bus. A name of 80 characters stays whole.
-  - `bus.remove` (Delete Bus, p. 3937) removes a bus. The tracks and the buses that output to it lose that output.
+  - `bus.remove` (Delete Bus, p. 3938) removes a bus. The tracks and the buses that output to it lose that output.
   - A track that output only to the removed bus then has no output. It does not go to Bus 1.
   - The other buses keep their names. The buses after the removed bus get new ids.
   - Bus 1 cannot be removed.
@@ -6504,12 +6504,12 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: a compound clip that is open shows the buses of a new timeline. The bus requests refuse to change them.
   - The project file keeps the buses with their timeline. Each bus request is one undo step, also a rename.
   - The undo of `bus.remove` also gives back the outputs of the tracks to that bus ([gotchas](gotchas.md#resolves-edits)).
-- **Bus Outputs** (pp. 3801, 3812):
-  - An audio track outputs to 10 buses at most (p. 3801).
+- **Bus Outputs** (pp. 3802, 3813):
+  - An audio track outputs to 10 buses at most (p. 3802).
   - `track.set` with `outputs` sets them, and `track.list` gives them.
   - A track with no outputs is not heard.
   - A track inside a compound clip goes to the track that holds the clip. Its own outputs have no effect.
-- **Bus to bus** (pp. 3801, 3930):
+- **Bus to bus** (pp. 3802, 3930):
   - A bus outputs to other buses. It does not output to itself, also not through other buses.
   - The manual permits six layers of buses. vidcut does not count the layers yet ([todo](todo/audio-page.md)).
 - **The mix:**
@@ -6540,9 +6540,10 @@ The Audio page follows the Fairlight page of the manual.
   - The monitor label of the toolbar shows the name of Bus 1, as "Main -> Auto".
   - vidcut: playback plays Bus 1 (not measured).
   - A transcription hears the tracks, not a bus. Thus the outputs and the buses do not change what it hears.
-- **Export** (p. 4123):
+- **Export** (p. 4124):
   - Output Track 1 chooses the bus that the export renders. `audio.bus` gives it. Left out, it is Bus 1.
-  - Left out, `audio.channels` is the channels of the bus. An Output Track of a QuickTime file with Linear PCM has no channel field.
+  - The manual gives an Output Track of several channels a channel field with a slider (p. 4124). An Output Track of a QuickTime file with Linear PCM has no channel field.
+  - Left out, `audio.channels` is the channels of the bus.
   - vidcut: other channels give the downmix of FFmpeg. A Mono bus goes to both channels of a stereo file at 0 dB (not measured).
   - An OTIO export of Resolve has no buses and no outputs.
   - vidcut: an OTIO export keeps the buses in the vidcut metadata of the timeline, and the outputs of each track in its own track metadata. A track that does not output to Bus 1 alone gives the note `bus_outputs_kept`.
