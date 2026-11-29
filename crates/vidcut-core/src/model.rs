@@ -8694,9 +8694,9 @@ pub struct Sharpen {
 /// A color space transform. It decodes `input_gamma` to linear light,
 /// changes the primaries of `input_color_space` to those of
 /// `output_color_space` through CIE XYZ, and encodes `output_gamma`. It does
-/// no white point adaptation. Each camera curve and gamut is that of its
-/// maker's own paper. Nothing stops the colors at 0 or 1, and the alpha does
-/// not change. It works on the code values, after the transform and the crop.
+/// no white point adaptation. Only Nikon N-Log, Apple Log and the ACEScct
+/// decode stop the colors. The alpha does not change. It works on the code
+/// values, after the transform and the crop.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ColorSpaceTransform {
     /// The primaries of the picture that comes in. Usual: `rec709`.
@@ -8713,23 +8713,18 @@ pub struct ColorSpaceTransform {
     pub output_gamma: Option<TransformGamma>,
 }
 
-/// The primaries of a color space transform. Each has a D65 white.
+/// The primaries of a color space transform, in the order of the menu. Each
+/// has a D65 white.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TransformSpace {
-    /// ITU-R BT.709, as HD video is.
-    #[default]
-    Rec709,
-    /// ITU-R BT.2020. Fujifilm F-Gamut and Nikon N-Gamut are the same.
-    Rec2020,
-    /// P3 with a D65 white.
-    P3D65,
+    /// Adobe RGB (1998).
+    AdobeRgb,
     /// ARRI Wide Gamut 3, of ALEXA cameras with LogC3.
     ArriWideGamut3,
     /// ARRI Wide Gamut 4, of ALEXA 35 cameras with LogC4.
     ArriWideGamut4,
-    /// Blackmagic Wide Gamut (Generation 5). Its white is 0.312717,
-    /// 0.3290312.
+    /// Blackmagic Wide Gamut (Generation 5), with a D65 white.
     BlackmagicWideGamut,
     /// Canon Cinema Gamut.
     CanonCinemaGamut,
@@ -8738,76 +8733,97 @@ pub enum TransformSpace {
     DaVinciWideGamut,
     /// DJI D-Gamut.
     DjiDGamut,
+    /// Fujifilm F-Gamut C.
+    FujifilmFGamutC,
     /// Panasonic V-Gamut.
     PanasonicVGamut,
+    /// P3 with a D65 white.
+    P3D65,
+    /// ITU-R BT.709, as HD video is.
+    #[default]
+    Rec709,
+    /// ITU-R BT.2020. Fujifilm F-Gamut and Nikon N-Gamut are the same.
+    Rec2020,
+    /// ITU-R BT.2100: the primaries of BT.2020.
+    Rec2100,
     /// REDWideGamutRGB.
     RedWideGamutRgb,
+    /// SMPTE-C, of SMPTE RP 145.
+    SmpteC,
+    /// Sony S-Gamut: the primaries of S-Gamut3.
+    SonySGamut,
     /// Sony S-Gamut3.
     SonySGamut3,
     /// Sony S-Gamut3.Cine.
     SonySGamut3Cine,
+    /// sRGB: the primaries of BT.709.
+    Srgb,
 }
 
 impl TransformSpace {
-    pub const ALL: [TransformSpace; 13] = [
-        Self::Rec709,
-        Self::Rec2020,
-        Self::P3D65,
+    pub const ALL: [TransformSpace; 19] = [
+        Self::AdobeRgb,
         Self::ArriWideGamut3,
         Self::ArriWideGamut4,
         Self::BlackmagicWideGamut,
         Self::CanonCinemaGamut,
         Self::DaVinciWideGamut,
         Self::DjiDGamut,
+        Self::FujifilmFGamutC,
         Self::PanasonicVGamut,
+        Self::P3D65,
+        Self::Rec709,
+        Self::Rec2020,
+        Self::Rec2100,
         Self::RedWideGamutRgb,
+        Self::SmpteC,
+        Self::SonySGamut,
         Self::SonySGamut3,
         Self::SonySGamut3Cine,
+        Self::Srgb,
     ];
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::Rec709 => "Rec.709",
-            Self::Rec2020 => "Rec.2020",
-            Self::P3D65 => "P3-D65",
+            Self::AdobeRgb => "Adobe RGB",
             Self::ArriWideGamut3 => "ARRI Wide Gamut 3",
             Self::ArriWideGamut4 => "ARRI Wide Gamut 4",
-            Self::BlackmagicWideGamut => "Blackmagic Wide Gamut",
+            Self::BlackmagicWideGamut => "Blackmagic Design Wide Gamut Gen 4 / 5",
             Self::CanonCinemaGamut => "Canon Cinema Gamut",
             Self::DaVinciWideGamut => "DaVinci Wide Gamut",
             Self::DjiDGamut => "DJI D-Gamut",
+            Self::FujifilmFGamutC => "Fujifilm F-Gamut C",
             Self::PanasonicVGamut => "Panasonic V-Gamut",
-            Self::RedWideGamutRgb => "RED Wide Gamut RGB",
+            Self::P3D65 => "P3-D65",
+            Self::Rec709 => "Rec.709",
+            Self::Rec2020 => "Rec.2020",
+            Self::Rec2100 => "Rec.2100",
+            Self::RedWideGamutRgb => "REDWideGamutRGB",
+            Self::SmpteC => "SMPTE-C",
+            Self::SonySGamut => "Sony S-Gamut",
             Self::SonySGamut3 => "Sony S-Gamut3",
             Self::SonySGamut3Cine => "Sony S-Gamut3.Cine",
+            Self::Srgb => "sRGB",
         }
     }
 }
 
-/// The curve of a color space transform, from linear light to code values.
+/// The curve of a color space transform, from linear light to code values,
+/// in the order of the menu.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TransformGamma {
-    /// Linear light: no curve.
-    Linear,
-    /// A pure power of 1 / 2.2. It mirrors below 0.
-    Gamma22,
-    /// A pure power of 1 / 2.4, as the BT.1886 display is. It mirrors below
-    /// 0.
-    #[default]
-    Gamma24,
-    /// A pure power of 1 / 2.6. It mirrors below 0.
-    Gamma26,
-    /// The sRGB curve of IEC 61966-2-1. It mirrors below 0.
-    Srgb,
-    /// The camera curve of ITU-R BT.709. It mirrors below 0.
-    Rec709,
+    /// ACEScct, of Academy S-2016-001.
+    Acescct,
+    /// A pure power of 256 / 563, as Adobe RGB (1998) is. It mirrors
+    /// below 0.
+    AdobeRgb,
+    /// Apple Log.
+    AppleLog,
     /// ARRI LogC3, at EI 800.
     ArriLogC3,
     /// ARRI LogC4.
     ArriLogC4,
-    /// Apple Log.
-    AppleLog,
     /// Blackmagic Film Generation 5.
     BlackmagicFilmGen5,
     /// Canon Log.
@@ -8825,27 +8841,45 @@ pub enum TransformGamma {
     FujifilmFLog,
     /// Fujifilm F-Log2.
     FujifilmFLog2,
+    /// A pure power of 1 / 2.2. It mirrors below 0.
+    Gamma22,
+    /// A pure power of 1 / 2.4, as the BT.1886 display is. It mirrors below
+    /// 0.
+    #[default]
+    Gamma24,
+    /// A pure power of 1 / 2.5. It mirrors below 0.
+    Gamma25,
+    /// A pure power of 1 / 2.6. It mirrors below 0.
+    Gamma26,
+    /// Leica L-Log.
+    LeicaLLog,
+    /// Linear light: no curve.
+    Linear,
     /// Nikon N-Log.
     NikonNLog,
     /// Panasonic V-Log.
     PanasonicVLog,
+    /// The camera curve of ITU-R BT.709. It mirrors below 0.
+    Rec709,
     /// RED Log3G10.
     RedLog3G10,
+    /// Sony S-Log.
+    SonySLog,
+    /// Sony S-Log2.
+    SonySLog2,
     /// Sony S-Log3.
     SonySLog3,
+    /// The sRGB curve of IEC 61966-2-1. It mirrors below 0.
+    Srgb,
 }
 
 impl TransformGamma {
-    pub const ALL: [TransformGamma; 21] = [
-        Self::Linear,
-        Self::Gamma22,
-        Self::Gamma24,
-        Self::Gamma26,
-        Self::Srgb,
-        Self::Rec709,
+    pub const ALL: [TransformGamma; 27] = [
+        Self::Acescct,
+        Self::AdobeRgb,
+        Self::AppleLog,
         Self::ArriLogC3,
         Self::ArriLogC4,
-        Self::AppleLog,
         Self::BlackmagicFilmGen5,
         Self::CanonLog,
         Self::CanonLog2,
@@ -8854,24 +8888,30 @@ impl TransformGamma {
         Self::DjiDLog,
         Self::FujifilmFLog,
         Self::FujifilmFLog2,
+        Self::Gamma22,
+        Self::Gamma24,
+        Self::Gamma25,
+        Self::Gamma26,
+        Self::LeicaLLog,
+        Self::Linear,
         Self::NikonNLog,
         Self::PanasonicVLog,
+        Self::Rec709,
         Self::RedLog3G10,
+        Self::SonySLog,
+        Self::SonySLog2,
         Self::SonySLog3,
+        Self::Srgb,
     ];
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::Linear => "Linear",
-            Self::Gamma22 => "Gamma 2.2",
-            Self::Gamma24 => "Gamma 2.4",
-            Self::Gamma26 => "Gamma 2.6",
-            Self::Srgb => "sRGB",
-            Self::Rec709 => "Rec.709",
+            Self::Acescct => "ACEScct",
+            Self::AdobeRgb => "Adobe RGB",
+            Self::AppleLog => "Apple Log",
             Self::ArriLogC3 => "ARRI LogC3",
             Self::ArriLogC4 => "ARRI LogC4",
-            Self::AppleLog => "Apple Log",
-            Self::BlackmagicFilmGen5 => "Blackmagic Film Gen 5",
+            Self::BlackmagicFilmGen5 => "Blackmagic Design Film Gen 5",
             Self::CanonLog => "Canon Log",
             Self::CanonLog2 => "Canon Log 2",
             Self::CanonLog3 => "Canon Log 3",
@@ -8879,10 +8919,20 @@ impl TransformGamma {
             Self::DjiDLog => "DJI D-Log",
             Self::FujifilmFLog => "Fujifilm F-Log",
             Self::FujifilmFLog2 => "Fujifilm F-Log2",
+            Self::Gamma22 => "Gamma 2.2",
+            Self::Gamma24 => "Gamma 2.4",
+            Self::Gamma25 => "Gamma 2.5",
+            Self::Gamma26 => "Gamma 2.6",
+            Self::LeicaLLog => "Leica L-Log",
+            Self::Linear => "Linear",
             Self::NikonNLog => "Nikon N-Log",
             Self::PanasonicVLog => "Panasonic V-Log",
+            Self::Rec709 => "Rec.709",
             Self::RedLog3G10 => "RED Log3G10",
+            Self::SonySLog => "Sony S-Log",
+            Self::SonySLog2 => "Sony S-Log2",
             Self::SonySLog3 => "Sony S-Log3",
+            Self::Srgb => "sRGB",
         }
     }
 }

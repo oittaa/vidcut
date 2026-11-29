@@ -2,8 +2,8 @@
 struct Converting {
     kinds: vec4<u32>,
     more: vec4<f32>,
-    inward: array<vec4<f32>, 2>,
-    outward: array<vec4<f32>, 2>,
+    inward: array<vec4<f32>, 3>,
+    outward: array<vec4<f32>, 3>,
     matrix: array<vec4<f32>, 3>,
 };
 
@@ -17,36 +17,40 @@ fn signed_pow(x: f32, e: f32) -> f32 {
     return sign(x) * pow(abs(x), e);
 }
 
-fn curve_decoded(v: f32, kind: u32, a: vec4<f32>, b: vec4<f32>) -> f32 {
+fn curve_decoded(v: f32, kind: u32, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>) -> f32 {
     switch kind {
         case 1u: {
             return signed_pow(v, a.x);
         }
         case 2u: {
-            if abs(v) < b.x {
+            if v < b.x {
                 return v / a.w;
             }
-            return sign(v) * pow((abs(v) + a.x - 1.0) / a.x, a.y);
+            return pow((v + a.x - 1.0) / a.x, a.y);
         }
         case 3u: {
+            var lin = (v - b.y) / b.x;
             if v >= b.w {
-                return (pow(10.0, (v - a.w) / a.z) - a.y) / a.x;
+                lin = (pow(10.0, (v - a.w) / a.z) - a.y) / a.x;
+            }
+            if c.x > 0.0 {
+                return min(lin, c.x);
+            }
+            return lin;
+        }
+        case 4u: {
+            let reach = a.y * log10_of(a.x * b.z + 1.0);
+            if v >= reach + a.z {
+                return (pow(10.0, (v - a.z) / a.y) - 1.0) / a.x;
+            }
+            if v <= a.w - reach {
+                return -(pow(10.0, (a.w - v) / a.y) - 1.0) / a.x;
             }
             return (v - b.y) / b.x;
         }
-        case 4u: {
-            let reach = a.z * log10_of(a.y * b.w + 1.0);
-            if v >= reach + a.w {
-                return (pow(10.0, (v - a.w) / a.z) - 1.0) / a.y / a.x;
-            }
-            if v <= b.x - reach {
-                return -(pow(10.0, (b.x - v) / a.z) - 1.0) / a.y / a.x;
-            }
-            return (v - b.z) / b.y / a.x;
-        }
         case 5u: {
             if v < b.y {
-                return signed_pow(v / a.y, 3.0) - a.z;
+                return pow(max(v, 0.0) / a.y, 3.0) - a.z;
             }
             return exp((v - b.x) / a.w);
         }
@@ -69,10 +73,10 @@ fn curve_encoded(l: f32, kind: u32, a: vec4<f32>, b: vec4<f32>) -> f32 {
             return signed_pow(l, 1.0 / a.x);
         }
         case 2u: {
-            if abs(l) < a.z {
+            if l < a.z {
                 return l * a.w;
             }
-            return sign(l) * (a.x * pow(abs(l), 1.0 / a.y) - (a.x - 1.0));
+            return a.x * pow(l, 1.0 / a.y) - (a.x - 1.0);
         }
         case 3u: {
             if l >= b.z {
@@ -81,18 +85,17 @@ fn curve_encoded(l: f32, kind: u32, a: vec4<f32>, b: vec4<f32>) -> f32 {
             return b.x * l + b.y;
         }
         case 4u: {
-            let x = l * a.x;
-            if x > b.w {
-                return a.z * log10_of(a.y * x + 1.0) + a.w;
+            if l > b.z {
+                return a.y * log10_of(a.x * l + 1.0) + a.z;
             }
-            if x < -b.w {
-                return -a.z * log10_of(1.0 - a.y * x) + b.x;
+            if l < -b.z {
+                return -a.y * log10_of(1.0 - a.x * l) + a.w;
             }
-            return b.y * x + b.z;
+            return b.x * l + b.y;
         }
         case 5u: {
             if l < a.x {
-                return a.y * signed_pow(l + a.z, 1.0 / 3.0);
+                return a.y * pow(max(l + a.z, 0.0), 1.0 / 3.0);
             }
             return a.w * log(l) + b.x;
         }
@@ -119,10 +122,11 @@ fn fs_color_transform(in: Out) -> @location(0) vec4<f32> {
     let into = converting.kinds.x;
     let a = converting.inward[0];
     let b = converting.inward[1];
+    let e = converting.inward[2];
     let lin = vec3<f32>(
-        curve_decoded(was.r, into, a, b),
-        curve_decoded(was.g, into, a, b),
-        curve_decoded(was.b, into, a, b),
+        curve_decoded(was.r, into, a, b, e),
+        curve_decoded(was.g, into, a, b, e),
+        curve_decoded(was.b, into, a, b, e),
     );
     let m = converting.matrix;
     var moved = lin;

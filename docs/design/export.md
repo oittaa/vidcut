@@ -908,7 +908,7 @@ The effects of a picture ([spec §8.16](../spec.md#816-effects-pp-765-3526-3536)
 - `place::Sharpening` holds the gain of each band of a Sharpen, for the brightness and for the colors.
   - A Sharpen with all gains at 0 and Use Alpha on is no work at all (`Sharpening::still`).
 - `place::Converting` holds the two curves and the matrix of a Color Space Transform.
-  - `color_spaces::Curve` gives each curve as a kind and eight numbers (`Curve::shader`). One kind serves all the curves of one form.
+  - `color_spaces::Curve` gives each curve as a kind and twelve numbers (`Curve::shader`). One kind serves all the curves of one form.
   - `color_spaces::between` makes the matrix through CIE XYZ, from the primaries of `TransformSpace::primaries`.
   - The same input and output with Use Alpha on is no work at all (`Converting::still`).
   - `color_spaces` also has the primaries and the matrices of the scopes and the HDR metadata. Thus each set of primaries is in one place.
