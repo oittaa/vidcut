@@ -181,9 +181,9 @@ impl super::Run for Run {
         pts: Option<i64>,
         rgb: &crate::ffmpeg::frame::Video,
     ) -> Result<Vec<super::Out>> {
-        if !crate::screen::held::deep(rgb) {
+        if !crate::screen::held::is_float(rgb) {
             return Err(Error::Invalid(
-                "the AI Slow upscaler takes 16-bit pictures".into(),
+                "the AI Slow upscaler takes float pictures".into(),
             ));
         }
         let held = crate::screen::held::held(rgb)?;

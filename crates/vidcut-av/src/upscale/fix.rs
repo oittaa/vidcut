@@ -45,12 +45,10 @@ pub(crate) fn run(
             base,
         } => {
             let pipe = gpu.pipe("fix", || shader(include_str!("fix_packed.wgsl")));
-            let words = (pixels * 3).div_ceil(2);
             for (stage, step, (low, lower)) in steps {
-                let count = if stage == 3 { words } else { pixels };
-                let p = gpu.uniform(&[w, h, *wm, *base, 0, stage, step, count]);
+                let p = gpu.uniform(&[w, h, *wm, *base, 0, stage, step, pixels]);
                 let buffers = [*frames, *made, low, lower, *out];
-                gpu.dispatch(pass, &pipe, p, &buffers, count.div_ceil(256));
+                gpu.dispatch(pass, &pipe, p, &buffers, pixels.div_ceil(256));
             }
         }
         #[cfg(target_os = "macos")]

@@ -126,7 +126,7 @@ fn upscale_form(upscaler: Upscaler, timeline: Option<Hdr>) -> Form {
     use crate::screen::held::Depth;
     match upscaler {
         Upscaler::AiFast => (Depth::Float, timeline),
-        Upscaler::AiSlow => (Depth::Sixteen, None),
+        Upscaler::AiSlow => (Depth::Float, None),
         _ => (Depth::Sixteen, timeline),
     }
 }
@@ -4416,10 +4416,10 @@ mod tests {
     }
 
     #[test]
-    fn ai_slow_upscales_sdr_at_16_bits() {
+    fn ai_slow_upscales_sdr_in_float() {
         assert_eq!(
             upscale_form(Upscaler::AiSlow, Some(Hdr::Pq)),
-            (Depth::Sixteen, None)
+            (Depth::Float, None)
         );
     }
 

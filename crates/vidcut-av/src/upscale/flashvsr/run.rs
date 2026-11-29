@@ -155,7 +155,7 @@ pub(super) struct Stream {
     host_bytes: u64,
 }
 
-const TEXEL: u64 = 8;
+const TEXEL: u64 = 12;
 
 struct Enc<'a> {
     gpu: &'a Gpu,
@@ -175,10 +175,6 @@ impl<'a> Enc<'a> {
     fn pass<R>(&mut self, f: impl FnOnce(&mut wgpu::ComputePass) -> R) -> R {
         let mut pass = self.encoder().begin_compute_pass(&Default::default());
         f(&mut pass)
-    }
-
-    fn clear(&mut self, buffer: &wgpu::Buffer) {
-        self.encoder().clear_buffer(buffer, 0, None);
     }
 
     fn copy(&mut self, src: &wgpu::Buffer, from: u64, dst: &wgpu::Buffer, to: u64, size: u64) {
@@ -470,7 +466,7 @@ fn chunk_work(g: &Geometry) -> u64 {
     let wm = u64::from(g.wm);
     let bands = u64::from(BAND + 4) * wm * 128 * 2
         + u64::from(BAND + 2) * wm * 128 * 2
-        + u64::from(g.w * g.h) * (6 + 2 * 12);
+        + u64::from(g.w * g.h) * (12 + 2 * 12);
     let first = p8 * (784 + 3 * 512 + 4 * 256) * 2;
     let second = p8 * 4 * (2 * 256 + 512) * 2;
     let third = p8 * 4 * 512 * 2 + p8 * 16 * 2 * 128 * 2;
@@ -735,7 +731,7 @@ impl Stream {
         src: &wgpu::Buffer,
     ) -> Result<Vec<Held>> {
         let g = self.g;
-        if src.size() < u64::from(g.sw * g.sh) * crate::screen::held::RGB48 as u64 {
+        if src.size() < u64::from(g.sw * g.sh) * crate::screen::held::RGBAF32 as u64 {
             return Err(Error::Invalid(format!(
                 "the AI Slow upscaler got a picture of {} bytes for {}x{}",
                 src.size(),
@@ -781,12 +777,11 @@ impl Stream {
                 u64::from(base) * size,
                 u64::from(g.plane()) * size,
             )?;
-            let raw = crate::screen::held::eight(&raw);
             let rgb: Vec<u8> = raw
                 .as_chunks::<4>()
                 .0
                 .iter()
-                .flat_map(|p| [p[0], p[1], p[2]])
+                .map(|b| (f32::from_le_bytes(*b).clamp(0.0, 1.0) * 255.0).round() as u8)
                 .collect();
             crate::npy::write_bytes(
                 &dir.join(format!("input{:03}.npy", self.fed)),
@@ -1429,8 +1424,7 @@ impl Stream {
         let half = |count: u32, n: u32| gpu.buffer((count * n * 2) as usize);
         let t1 = gpu.buffer(((BAND + 4) * g.wm * 128 * 2) as usize);
         let t2 = gpu.buffer(((BAND + 2) * g.wm * 128 * 2) as usize);
-        let shown = (g.w * g.h) as usize * crate::screen::held::RGB48;
-        let picture = gpu.buffer(shown);
+        let picture = gpu.buffer((g.w * g.h) as usize * 12);
         let low = (g.w * g.h * 3 * 4) as usize;
         let low = (gpu.buffer(low), gpu.buffer(low));
         let mut frames = Vec::new();
@@ -1623,8 +1617,8 @@ impl Stream {
                         )
                     });
                     self.last(gpu, model, &ct1, (&t1, &t2, &picture), &mut e);
-                    let whole = shown.next_multiple_of(4) as u64;
-                    let out = gpu.buffer(whole as usize);
+                    let out_bytes = (g.w * g.h) as usize * crate::screen::held::RGBAF32;
+                    let out = gpu.buffer(out_bytes);
                     let pictures = crate::upscale::fix::Pictures::Packed {
                         frames: &self.frames,
                         made: &picture,
@@ -1637,9 +1631,11 @@ impl Stream {
                     });
                     e.submit();
                     if let Some(dir) = self.dump.as_ref() {
-                        let mut rgb = gpu.read(&out, 0, whole)?;
-                        rgb.truncate(shown);
-                        let rgb = crate::screen::held::eight(&rgb);
+                        let rgb = crate::screen::held::eight_floats(&gpu.read(
+                            &out,
+                            0,
+                            out_bytes as u64,
+                        )?);
                         crate::npy::write_bytes(
                             &dir.join(format!("frame{index:03}.npy")),
                             &[g.h as usize, g.w as usize, 3],
@@ -1666,7 +1662,6 @@ impl Stream {
         let g = self.g;
         let d = &model.dec;
         let (w, h) = (g.wm, g.hm);
-        e.clear(picture);
         for r0 in (0..g.h).step_by(BAND as usize) {
             let r1 = (r0 + BAND).min(h);
             let (a0, a1) = (r0.saturating_sub(2), (r1 + 2).min(h));

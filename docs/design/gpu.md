@@ -206,7 +206,7 @@ The AI upscalers share one path in the reader:
 - A run takes frames in order. It reads them from the reader's queue, or with a second `VideoReader` (`Source::seek_ahead`).
 - The run gives each picture once, and keeps the last one for a change of size.
 - A picture of AI Fast or AI Slow stays on the GPU as RGB (`held::Held`). The export draws it there (`Layout::Rgb`, `Layout::Rgb48`, `Layout::Rgbaf32`).
-- AI Fast takes and gives 32-bit float RGB in the timeline color space (`upscale_form`). AI Slow takes and gives 16-bit SDR RGB. The scaler of macOS takes 16-bit 4:4:4 VideoToolbox frames (P416) in the timeline color space.
+- AI Fast takes and gives 32-bit float RGB in the timeline color space (`upscale_form`). AI Slow takes and gives 32-bit float SDR RGB. The scaler of macOS takes 16-bit 4:4:4 VideoToolbox frames (P416) in the timeline color space.
   - The AI upscalers refuse 8-bit pictures.
   - Why: 32-bit float keeps values outside 0..1 and HDR pictures. In the test of `hdr_check`, AI Fast and AI Slow came nearer to the real frames with 16 bits than with 8 bits.
 - The reader drops a run for a frame that the run does not give (`RUN_JUMP`).
@@ -259,6 +259,8 @@ AI Slow (`flashvsr`):
   - It is the wavelet color correction of FlashVSR+. That code has it as an option, which is off by default.
   - The blur is linear. Thus the shader blurs only the difference between the two pictures, and adds it to the result.
   - Why: the network shifts the colors and the light of large areas.
+- Its ring buffer holds 32-bit float RGB (`TEXEL`) clamped to each bicubic neighborhood (`resize.wgsl`).
+  - `unshuffle` and `decinput` clamp model inputs to 0..1, and `fix_packed.wgsl` blurs the 0..1 difference and adds out-of-range values on top.
 
 The scaler of macOS (`macos`):
 
