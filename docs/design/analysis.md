@@ -438,6 +438,9 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 **The palette.** `Workspace::magic_mask_body` draws the Magic Mask palette of the Color page (`GradePalette::MagicMask`):
 
 - Each control sends one of the requests above. `MaskPalette` keeps the click tool, the selected click and a dragged click.
+- Before a request that makes a map, `Workspace::mask_ask` finds the model of the maps (`mask_looks`, `mask_track_looks`).
+  - When this computer does not have that model, the palette asks to download it (`Wanted::Mask`, `Workspace::ask`).
+  - The request goes with `download` only after a yes. After Not Now, the request does not go.
 - `Workspace::mask_controls` draws the clicks of the frame in the viewer. It maps them with the `Framing` of the Window palette.
   - A click adds a click of the tool. A drag of a dot moves its click, and `grade.mask.set` goes when the mouse button comes up.
 - A track button tracks from the frame of the clicks that the frame at the playhead comes from (`magic_mask::source`).

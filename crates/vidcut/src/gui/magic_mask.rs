@@ -6,8 +6,9 @@ use serde_json::{Map, Value, json};
 use vidcut_core::model::{Clip, Grade, MagicMask, MaskClick, MaskQuality, Project};
 use vidcut_core::ops::grade::GradeOf;
 use vidcut_core::ops::grade_masks::time_at;
-use vidcut_core::request::{GradePalette, Page};
+use vidcut_core::request::{Envelope, GradePalette, Page, Request};
 
+use super::inspector::Wanted;
 use super::workspace::Workspace;
 
 const DOT: f32 = 5.0;
@@ -175,8 +176,35 @@ impl Workspace {
         if let Value::Object(e) = extra {
             m.extend(e);
         }
-        m.insert("download".into(), json!(true));
         Value::Object(m)
+    }
+
+    fn mask_ask(&mut self, asks: Vec<(&'static str, Value)>) {
+        let size = self.project().and_then(|p| {
+            let (method, params) = asks.first()?;
+            let call = json!({ "method": method, "params": params });
+            let request = Envelope::from_json(call).ok()?.request;
+            let at = Some(self.snap.timeline.position);
+            let large = crate::preferences::load().is_ok_and(|p| p.color.magic_mask_large);
+            match &request {
+                Request::GradeMaskTrack { .. } => {
+                    let looks = vidcut_core::editor::mask_track_looks(p, &request, at, large);
+                    looks.first().map(|l| l.size)
+                }
+                _ => {
+                    let looks = vidcut_core::editor::mask_looks(p, &request, at, large);
+                    looks.first().map(|l| l.size)
+                }
+            }
+        });
+        match size {
+            Some(size) => self.ask(asks, Wanted::Mask(size)),
+            None => {
+                for (method, params) in asks {
+                    self.send(method, params);
+                }
+            }
+        }
     }
 
     fn mask_tracks_running(&self) -> Vec<String> {
@@ -334,8 +362,8 @@ impl Workspace {
                 go = Some(Go::Seek(at));
             }
         }
-        for (method, params) in sends {
-            self.send(method, params);
+        for send in sends {
+            self.mask_ask(vec![send]);
         }
         match go {
             Some(Go::Track(at, way, length)) => {
@@ -343,15 +371,16 @@ impl Workspace {
                 if let Some(l) = length {
                     extra["length"] = json!(l);
                 }
-                self.send("grade.mask.track", Self::mask_target(of, n, extra));
+                let mut asks = vec![("grade.mask.track", Self::mask_target(of, n, extra))];
                 let next = match (way, length) {
                     ("forward", Some(_)) => time_of(&p, of, frame + 1),
                     ("backward", Some(_)) => time_of(&p, of, frame - 1),
                     _ => None,
                 };
                 if let Some(t) = next {
-                    self.send("player.seek", json!({ "at": t }));
+                    asks.push(("player.seek", json!({ "at": t })));
                 }
+                self.mask_ask(asks);
             }
             Some(Go::Seek(at)) => self.send("player.seek", json!({ "at": at })),
             Some(Go::Stop) => {
@@ -478,7 +507,7 @@ impl Workspace {
                 } else {
                     let extra = json!({ "click": k, "place": at });
                     let params = Self::mask_target(&of, n, extra);
-                    self.send("grade.mask.set", params);
+                    self.mask_ask(vec![("grade.mask.set", params)]);
                 }
             }
             return true;
@@ -492,7 +521,7 @@ impl Workspace {
                     let negative = state.tool == Tool::Subtract;
                     let extra = json!({ "place": place(p), "negative": negative });
                     let params = Self::mask_target(&of, n, extra);
-                    self.send("grade.mask.click", params);
+                    self.mask_ask(vec![("grade.mask.click", params)]);
                 }
                 None => {}
             }
@@ -518,9 +547,15 @@ impl Workspace {
             return false;
         };
         let count = node.magic_mask.as_ref().map_or(0, |m| m.clicks.len());
-        if !node.locked && pick.click <= count {
+        if pick.click > count {
+            return false;
+        }
+        if !node.locked {
             let extra = json!({ "click": pick.click });
-            self.send("grade.mask.clear", Self::mask_target(&of, pick.node, extra));
+            self.mask_ask(vec![(
+                "grade.mask.clear",
+                Self::mask_target(&of, pick.node, extra),
+            )]);
         }
         true
     }
