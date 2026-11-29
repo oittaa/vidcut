@@ -219,7 +219,7 @@ impl Workspace {
 
     pub(super) fn show_reframe_tool(&mut self) {
         let g = &mut self.timeline.picture_grab;
-        (g.tool, g.color, g.reframe) = (None, false, true);
+        (g.tool, g.color, g.reframe, g.effects) = (None, false, true, false);
         self.select_shown();
     }
 

@@ -7,8 +7,8 @@ use crate::keyframes::{
 };
 use crate::model::{
     Background, Blur, Clip, Ease, Effect, EffectKeys, EffectKind, EffectValue, FastNoise,
-    FilmGrain, GaussianBlur, Glow, Keyframe, Mask, Merge, MosaicBlur, Node, Picture,
-    ShadingElement, Sharpen, TextPlus, Title, TitleShadow, Tool, Vignette,
+    FilmGrain, GaussianBlur, Glow, Keyframe, Mask, Merge, MosaicBlur, Node, Pattern, PatternKind,
+    Picture, ShadingElement, Sharpen, TextPlus, Title, TitleShadow, Tool, Vignette,
 };
 
 type Range = (f64, f64);
@@ -262,7 +262,7 @@ fn point_slot(kind: &mut EffectKind, value: EffectValue) -> Point<'_> {
 }
 
 impl EffectValue {
-    pub const ALL: [EffectValue; 146] = [
+    pub const ALL: [EffectValue; 150] = [
         EffectValue::Blend,
         EffectValue::Strength,
         EffectValue::VerticalStrength,
@@ -359,6 +359,8 @@ impl EffectValue {
         EffectValue::LayoutSize,
         EffectValue::VerticalAnchor,
         EffectValue::HorizontalAnchor,
+        EffectValue::VerticalJustify,
+        EffectValue::HorizontalJustify,
         EffectValue::Thickness,
         EffectValue::ExtendHorizontal,
         EffectValue::ExtendVertical,
@@ -409,6 +411,8 @@ impl EffectValue {
         EffectValue::BackgroundCornerRadius,
         EffectValue::BackgroundCenter,
         EffectValue::BackgroundOpacity,
+        EffectValue::SearchWidth,
+        EffectValue::SearchHeight,
     ];
 
     pub fn name(self) -> String {
@@ -806,11 +810,15 @@ fn text_slot(t: &mut TextPlus, value: EffectValue) -> Slot<'_> {
     use EffectValue as V;
     Some(match value {
         V::Size => (t.size.get_or_insert(TextPlus::SIZE), Mask::SIZES),
-        V::Tracking => (t.tracking.get_or_insert(1.0), TextPlus::SPACINGS),
-        V::LineSpacing => (t.line_spacing.get_or_insert(1.0), TextPlus::SPACINGS),
-        V::VerticalAnchor => (t.vertical_anchor.get_or_insert(0.0), TextPlus::ANCHORS),
-        V::HorizontalAnchor => (t.horizontal_anchor.get_or_insert(0.0), TextPlus::ANCHORS),
-        V::LayoutSize => (t.layout_size.get_or_insert(1.0), Mask::SIZES),
+        V::Tracking => (t.tracking.get_or_insert(1.0), TextPlus::VALUES),
+        V::LineSpacing => (t.line_spacing.get_or_insert(1.0), TextPlus::VALUES),
+        V::VerticalAnchor => (t.vertical_anchor.get_or_insert(0.0), TextPlus::VALUES),
+        V::HorizontalAnchor => (t.horizontal_anchor.get_or_insert(0.0), TextPlus::VALUES),
+        V::VerticalJustify => (t.vertical_justify.get_or_insert(0.0), TextPlus::VALUES),
+        V::HorizontalJustify => (t.horizontal_justify.get_or_insert(0.0), TextPlus::VALUES),
+        V::Width => (t.width.get_or_insert(TextPlus::BOX), Mask::SIZES),
+        V::Height => (t.height.get_or_insert(TextPlus::BOX), Mask::SIZES),
+        V::LayoutSize => (t.layout_size.get_or_insert(1.0), TextPlus::VALUES),
         V::Angle => (t.angle.get_or_insert(0.0), Mask::TURNS),
         _ => return None,
     })
@@ -899,6 +907,63 @@ impl Keyed for ShadingElement {
     }
 }
 
+fn pattern_slot(p: &mut Pattern, value: EffectValue) -> Slot<'_> {
+    let point = p.kind() == PatternKind::Point;
+    Some(match value {
+        EffectValue::XOffset => (&mut p.offset.get_or_insert([0.0; 2])[0], Pattern::OFFSETS),
+        EffectValue::YOffset => (&mut p.offset.get_or_insert([0.0; 2])[1], Pattern::OFFSETS),
+        EffectValue::SearchWidth if point => (
+            p.search_width.get_or_insert(Pattern::SEARCH),
+            Pattern::SEARCHES,
+        ),
+        EffectValue::SearchHeight if point => (
+            p.search_height.get_or_insert(Pattern::SEARCH),
+            Pattern::SEARCHES,
+        ),
+        _ => return None,
+    })
+}
+
+impl Keyed for Pattern {
+    fn key_list(&self) -> &[EffectKeys] {
+        &self.keys
+    }
+
+    fn key_list_mut(&mut self) -> &mut Vec<EffectKeys> {
+        &mut self.keys
+    }
+
+    fn read_point(&self, value: EffectValue) -> Option<([f64; 2], Range)> {
+        let point = self.kind() == PatternKind::Point;
+        let ([x, y], [w, h]) = (self.shift(), self.search());
+        let (now, range) = match value {
+            EffectValue::XOffset => (x, Pattern::OFFSETS),
+            EffectValue::YOffset => (y, Pattern::OFFSETS),
+            EffectValue::SearchWidth if point => (w, Pattern::SEARCHES),
+            EffectValue::SearchHeight if point => (h, Pattern::SEARCHES),
+            _ => return None,
+        };
+        Some(([now, 0.0], range))
+    }
+
+    fn values(&self) -> Vec<EffectValue> {
+        EffectValue::ALL
+            .into_iter()
+            .filter(|v| self.read_point(*v).is_some())
+            .collect()
+    }
+
+    fn write(&mut self, value: EffectValue, to: f64) {
+        if let Some((n, _)) = pattern_slot(self, value) {
+            *n = to;
+        }
+    }
+
+    fn write_point(&mut self, value: EffectValue, to: [f64; 2]) {
+        self.write(value, to[0]);
+    }
+}
+
 fn background_slot(b: &mut Background, value: EffectValue) -> Slot<'_> {
     if value == EffectValue::Offset {
         return Some((b.offset.get_or_insert(0.0), Background::OFFSETS));
@@ -972,9 +1037,11 @@ fn node_point(tool: &mut Tool, value: EffectValue) -> Point<'_> {
     if value != EffectValue::Center {
         return None;
     }
+    if let Tool::TextPlus(t) = tool {
+        return Some((t.center.get_or_insert(Mask::MIDDLE), TextPlus::VALUES));
+    }
     let center = match tool {
         Tool::Merge(m) => &mut m.center,
-        Tool::TextPlus(t) => &mut t.center,
         Tool::FastNoise(f) => &mut f.center,
         t => &mut t.mask_mut()?.center,
     };
@@ -988,7 +1055,11 @@ impl Keyed for Node {
 
     fn has_keys(&self) -> bool {
         self.keys.iter().any(|k| !k.keys.is_empty())
-            || matches!(&self.tool, Tool::TextPlus(t) if t.shading.iter().any(Keyed::has_keys))
+            || match &self.tool {
+                Tool::TextPlus(t) => t.shading.iter().any(Keyed::has_keys),
+                Tool::Tracker(t) => t.patterns.iter().any(Keyed::has_keys),
+                _ => false,
+            }
     }
 
     fn previewed(&self, baseline: &Self, edited: &Self, frame: i64) -> Self {
@@ -1002,6 +1073,16 @@ impl Keyed for Node {
                 *o.element_mut(k) = shown;
             }
         }
+        if let (Tool::Tracker(s), Tool::Tracker(b), Tool::Tracker(e)) = tools
+            && let Tool::Tracker(o) = &mut out.tool
+        {
+            let same = |t: &crate::model::Tracker| t.patterns.len() == s.patterns.len();
+            if same(b) && same(e) && same(o) {
+                for (k, p) in s.patterns.iter().enumerate().filter(|(_, p)| p.has_keys()) {
+                    o.patterns[k] = p.previewed(&b.patterns[k], &e.patterns[k], frame);
+                }
+            }
+        }
         out
     }
 
@@ -1010,10 +1091,18 @@ impl Keyed for Node {
         for k in self.key_list() {
             n.write_point(k.value, self.point_at(k.value, frame));
         }
-        if let Tool::TextPlus(t) = &mut n.tool {
-            for s in &mut t.shading {
-                *s = s.adopted(frame);
+        match &mut n.tool {
+            Tool::TextPlus(t) => {
+                for s in &mut t.shading {
+                    *s = s.adopted(frame);
+                }
             }
+            Tool::Tracker(t) => {
+                for p in &mut t.patterns {
+                    *p = p.adopted(frame);
+                }
+            }
+            _ => {}
         }
         n
     }
@@ -1021,10 +1110,18 @@ impl Keyed for Node {
     fn sampled(&self, frame: f64) -> Self {
         let mut n = self.adopted(frame);
         n.keys.clear();
-        if let Tool::TextPlus(t) = &mut n.tool {
-            for s in &mut t.shading {
-                s.keys.clear();
+        match &mut n.tool {
+            Tool::TextPlus(t) => {
+                for s in &mut t.shading {
+                    s.keys.clear();
+                }
             }
+            Tool::Tracker(t) => {
+                for p in &mut t.patterns {
+                    p.keys.clear();
+                }
+            }
+            _ => {}
         }
         n
     }
