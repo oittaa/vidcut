@@ -33,7 +33,7 @@ fn a_new_timeline_has_one_stereo_bus() {
         json!([{
             "id": "B1", "name": "Bus 1", "format": "stereo", "channels": 2,
             "volume_db": 0.0, "muted": false, "outputs": [], "tracks": ["A1"],
-            "sends": [],
+            "sends": [], "vca": null,
         }])
     );
 }

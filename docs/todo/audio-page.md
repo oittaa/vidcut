@@ -13,7 +13,11 @@
 - The Bus Sends of a bus. A Stereo bus sent to a Mono bus gave -3 dB a channel in one case: measure more.
 - Measure Bus Sends: a Stereo track to a Mono bus, a 5.1 track, the pans of a Stereo track and a clip, and a solo.
 - Measure an output to a bus that the track sends to. vidcut refuses it.
-- VCAs.
+- The VCA Assign window, a timeline track for each VCA, and VCA automation.
+- Alt and Ctrl+Alt in the VCA menu of the Mixer: the selected strips, and all strips.
+- Measure the VCA row of the Mixer and its menu.
+- Measure a VCA solo with a bus on the VCA, and a click on the M of a member while its VCA is muted.
+- Measure a member that leaves a VCA with a sum above +10, and the field of a nested VCA.
 - The color of a bus, and Duplicate of the Bus Format window.
 - The Bus Format window: a selection of several rows, and the question before Remove of a bus in use.
 - The pan of a bus that outputs to another bus.

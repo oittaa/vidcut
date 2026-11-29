@@ -6890,7 +6890,7 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: a bus strip has the name, the fader, the mute, the format and the Bus Outputs. It has no meter yet ([todo](todo/audio-page.md)).
   - The Bus Outputs of a strip have a plus button. It opens a menu of the buses. A pick adds the bus as an output (p. 3812). Ctrl+Click picks more buses (p. 3960).
   - vidcut: the menu has a box for each bus. A click on a box adds the bus or removes it. The menu of a bus does not list that bus.
-  - `mixer.preview` plays the fader of a strip while it moves. Its `strip` is a track or a bus. `bus.set` keeps the level of a bus.
+  - `mixer.preview` plays the fader of a strip while it moves. Its `strip` is a track, a bus or a VCA (§9.3). `bus.set` keeps the level of a bus.
   - vidcut: a compound clip that is open shows no bus strips, no Bus Outputs and no Bus Sends.
 - **Bus Outputs** (pp. 3802, 3813):
   - An audio track outputs to 10 buses at most (p. 3802).
@@ -6998,6 +6998,70 @@ The Audio page follows the Fairlight page of the manual.
   - An OTIO export of Resolve has no buses and no outputs.
   - vidcut: an OTIO export keeps the buses in the vidcut metadata of the timeline, and the outputs of each track in its own track metadata. A track that does not output to Bus 1 alone gives the note `bus_outputs_kept`.
   - vidcut: the sends of a track also go in its track metadata. A track with sends gives the note `bus_sends_kept`.
+
+### 9.3 VCAs (pp. 3963–3964)
+
+- **VCAs** (pp. 3963–3964):
+  - A VCA is one fader, one mute and one solo for many strips (p. 3964). A strip is an audio track, a bus or another VCA.
+  - Each timeline has its own VCAs. The VCA Assign window lists VCA 1 to VCA 128. The manual gives 64 VCAs (p. 3963).
+  - vidcut: a timeline has the VCAs 1 to 128. The id of a VCA is VCA and its number (`VCA1`). Its name is VCA and its number.
+  - The first member of a VCA makes it, at 0 dB. The VCA Assign window gives one VCA for each strip.
+  - With no members, the VCA keeps its Mixer strip at 0.0, and its timeline track goes (1 case).
+  - vidcut: a VCA with no members stays, with its values.
+  - vidcut: a compound clip that is open has no VCAs. The VCA requests refuse to change its tracks.
+  - `vca.list` gives the VCAs of the open timeline. For each VCA, it gives the id, the name, the fader, the mute and the solo. It also gives the VCA that it is on and its members.
+  - `vca.assign` puts a strip on a VCA or takes it off. `vca.set` changes the fader, the mute and the solo of a VCA.
+  - `track.list` gives the VCA of each audio track. `bus.list` gives the VCA of each bus.
+  - vidcut: the project file keeps the VCAs with their timeline. Each VCA request is one undo step.
+- **The fader** (p. 3964):
+  - The fader of a VCA goes from -inf to +10, as the fader of a track does. "20" gives +10, and "-200" gives -inf.
+  - vidcut: the fader of a VCA goes from -100 to 10. -100 is -inf.
+  - The fader of a VCA adds in dB to the fader of each member (2 timelines, 4 sources).
+  - -inf adds as -100. A member whose sum is -100 or less is silent. A sum of -95 or -90 plays (3 cases).
+  - The field and the fader of a member show the sum, up to +10.
+  - The sum is not stopped at +10. A member at +5 on a VCA at +10 is 15 dB louder (1 case).
+  - A value typed in the field of a member sets the sum. The member keeps the difference as its own fader (2 cases).
+  - vidcut: `track.set` and `bus.set` set the own fader. `track.list` gives the sum as `heard_db`.
+  - A member taken off a VCA keeps the sum as its own fader (1 case).
+  - vidcut: that fader stays in -100 to +10 (not measured).
+  - The manual: while the VCA fader moves, each member keeps its offset from the other members (p. 3964).
+  - vidcut: `mixer.preview` of a VCA moves each member by the same dB. `vca.set` keeps the level.
+- **Mute and solo** (p. 3964):
+  - The mute of a VCA silences its members. It lights M on each member. The other strips do not change (1 timeline).
+  - The solo of a VCA lights S on each member and on the VCA. The members play, and the other strips are silent (1 timeline).
+  - vidcut: the M of a member is lit when the member or one of its VCAs is muted. A click changes the mute of the member only (not measured).
+  - vidcut: the solo of a VCA does not act on a bus on that VCA (not measured).
+- **Nested VCAs** (p. 3964):
+  - A VCA on another VCA is a member of that VCA. The faders add (1 case).
+  - In the VCA Assign window, the tile of the selected VCA is dim.
+  - vidcut: a VCA does not go on itself, also not through other VCAs.
+  - The field of a nested VCA showed 0.0 while the VCA above it was at -6. A value typed in it then set the sum (1 case).
+  - vidcut: the field of a nested VCA shows the sum, as the field of a track does (not measured).
+- **A bus on a VCA:**
+  - The fader of the VCA adds to the fader of the bus (1 case).
+  - A track on the same VCA that outputs to that bus gets the VCA fader two times (1 case).
+- **Undo:**
+  - One undo takes back one change of a VCA fader, or one assignment (1 case each).
+  - In one case, Undo did not take a bus off a VCA ([gotchas](gotchas.md#resolves-edits)).
+  - In one case, an assignment that Undo took off came back when the project opened again ([gotchas](gotchas.md#resolves-edits)).
+- **The Mixer** (p. 3963):
+  - The manual: a right-click on the VCA label of a strip opens a menu of the VCAs. "No VCA" takes the strip off.
+  - The manual: the menu shows 10 VCAs at first. It adds more, one at a time, as they are used.
+  - The manual: Alt applies the pick to the selected strips. Ctrl+Alt applies it to all strips.
+  - The VCA row of the Mixer is not measured.
+  - vidcut: each track strip and bus strip has a VCA row above its name. It shows the VCA, or No VCA.
+  - vidcut: a click or a right-click on the row opens the menu. The menu has No VCA, then VCA 1 to one after the highest VCA in use, 10 at least.
+  - vidcut: the menu has no Alt and no Ctrl+Alt yet ([todo](todo/audio-page.md)).
+  - The strip of a VCA is at the right of the bus strips. It has R, S, M and a fader at 0.0. It has no meter.
+  - vidcut: the strip of a VCA has the VCA row, the name, the fader, M and S.
+  - The timeline has a track for each VCA, with a field, S and M. vidcut has no VCA tracks yet ([todo](todo/audio-page.md)).
+  - vidcut has no VCA Assign window and no VCA automation yet ([todo](todo/audio-page.md)).
+- **Export:**
+  - A render hears the sum of the faders, and the mute and the solo of the VCAs (2 timelines).
+  - vidcut: playback, the meters and ducking hear them too.
+  - vidcut: Normalize Audio Levels measures a clip without the VCA of its track.
+  - vidcut: an OTIO export keeps the VCAs in the vidcut metadata of the timeline, and the VCA of each track in its track metadata.
+  - vidcut: a track on a VCA gives the note `vca_kept`.
 
 ## 10. Quick Export (Ch. 39, pp. 788–790, 4095–4096, 4104–4109)
 

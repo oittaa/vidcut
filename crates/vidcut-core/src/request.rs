@@ -1749,7 +1749,8 @@ pub enum Request {
     },
 
     /// The tracks, with their header and mixer settings and how many clips
-    /// each holds.
+    /// each holds. An audio track of a timeline also gives its VCA, and
+    /// `heard_db`: its fader with the faders of its VCAs added.
     #[serde(rename = "track.list")]
     TrackList {},
     /// Add tracks (Timeline Actions > Add Track): video tracks go on top, audio
@@ -1929,8 +1930,8 @@ pub enum Request {
     },
     /// The buses of the open timeline in their order, `B1` first: each with
     /// its id, name, format, channels, fader, mute, the buses it outputs to,
-    /// the audio tracks that output to it and the audio tracks that send to
-    /// it.
+    /// the audio tracks that output to it, the audio tracks that send to it,
+    /// and its VCA.
     #[serde(rename = "bus.list")]
     BusList {},
     /// Add Bus: add a bus at the end of the list, at most 256 buses with
@@ -2034,6 +2035,43 @@ pub enum Request {
         track: String,
         /// The bus of the send (`B2`).
         bus: String,
+    },
+    /// The VCAs of the open timeline in the order of their numbers: each
+    /// with its id, name, fader, mute, solo, the VCA it is on, and its
+    /// members.
+    #[serde(rename = "vca.list")]
+    VcaList {},
+    /// Put a strip of the open timeline on a VCA, or take it off: an audio
+    /// track, a bus or a VCA. The fader of the VCA adds to the fader of the
+    /// strip, and its mute and solo act on the strip. A strip taken off a
+    /// VCA keeps the sum as its own fader, from -100 to 10. A VCA that has
+    /// no member yet is made at 0 dB.
+    #[serde(rename = "vca.assign")]
+    VcaAssign {
+        /// The strip: an audio track (`A1`), a bus (`B2`) or a VCA
+        /// (`VCA1`).
+        strip: String,
+        /// The VCA (`VCA1` to `VCA128`). Left out or null, the strip goes
+        /// off its VCA. A VCA may not reach itself through other VCAs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        vca: Option<String>,
+    },
+    /// Change a VCA of the open timeline: its fader, its mute and its solo.
+    #[serde(rename = "vca.set")]
+    VcaSet {
+        /// The id of the VCA (`VCA1`).
+        vca: String,
+        /// The fader, in dB, from -100 to 10. It adds to the fader of each
+        /// member, and -100 adds as -100. A member is silent where the sum
+        /// is -100 or less.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        volume_db: Option<f64>,
+        /// Mute all its members.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        muted: Option<bool>,
+        /// Solo all its members.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        solo: Option<bool>,
     },
     /// Enable/disable video (D), mute, gain (dB, -100..30), pan, equalizer, Dialogue Leveler, compressor, Noise Reduction,
     /// fades, name, Clip Color, Voice Isolation, Retime Process and Render Cache. The sound settings of a picture clip go to
@@ -5772,12 +5810,15 @@ pub enum Request {
     /// fader does while it is dragged; `track.set` and `bus.set` keep a
     /// level. `live: false` in the result: nothing plays the timeline now.
     /// A track with no sound in the timeline's mix (muted, left out by
-    /// solo, or empty) is an error, and so is a bus that the timeline does
-    /// not have.
+    /// solo, or empty) is an error, and so is a bus or a VCA that the
+    /// timeline does not have.
     #[serde(rename = "mixer.preview")]
     MixerPreview {
-        /// The strip: an audio track (`A1`) or a bus (`B2`).
+        /// The strip: an audio track (`A1`), a bus (`B2`) or a VCA (`VCA1`).
+        /// The members of a VCA move with it.
         strip: String,
+        /// The value that the fader shows: the fader of the strip with the
+        /// faders of its VCAs added.
         volume_db: f64,
     },
     /// The loudness meter of the mix (ITU-R BS.1770-4, as
@@ -10193,6 +10234,7 @@ impl Request {
                     | Self::ProjectCreate { .. }
                     | Self::TrackList {}
                     | Self::BusList {}
+                    | Self::VcaList {}
                     | Self::BinsList {}
                     | Self::MarksGet {}
                     | Self::KeyframesList { .. }

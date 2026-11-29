@@ -303,6 +303,11 @@ pub fn describe_at(
         "send.add" => format!("Add Bus Send {} to {}", d.text("track"), d.text("bus")),
         "send.set" => format!("Bus Send {} to {}", d.text("track"), d.text("bus")),
         "send.remove" => format!("Delete Bus Send {} to {}", d.text("track"), d.text("bus")),
+        "vca.assign" => match params["vca"].as_str() {
+            Some(vca) => format!("Assign {} to {vca}", d.text("strip")),
+            None => format!("No VCA for {}", d.text("strip")),
+        },
+        "vca.set" => d.vca_set(),
         "clip.set" => d.clip_set(),
         "clip.normalize" => format!("Normalize the audio levels of {}", d.clips("clips")),
         "clip.link" => format!("Link {}", d.clips("clips")),

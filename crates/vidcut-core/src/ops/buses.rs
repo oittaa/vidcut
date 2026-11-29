@@ -26,7 +26,7 @@ pub fn list(p: &Project) -> Value {
                 "id": id, "name": b.name, "format": b.format,
                 "channels": b.format.channels(), "volume_db": b.volume_db,
                 "muted": b.muted, "outputs": b.outputs, "tracks": tracks,
-                "sends": sends,
+                "sends": sends, "vca": b.vca,
             })
         })
         .collect();

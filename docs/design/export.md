@@ -531,6 +531,8 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - Each band is one biquad filter. The player and the export use the same `AudioMix`, so they give the same sound.
 - Each audio track gets a `Strip` in the plan (`render::flatten_lanes`). It names the lanes of the track, its Dialogue Leveler, its Dynamics, its equalizer, its pan and its fader.
   - A piece carries only the gain of its clip. The fader of its track is the `gain_db` of the strip.
+  - That fader is `Project::fader_db`: the fader of the track with the faders of its VCAs added. -100 in the sum is silent.
+  - The mute and the solo of the VCAs act through `Track::in_mix`, as the mute and the solo of the track do.
   - The inner tracks of a compound clip get the track that holds it as their `host` (`Inner`).
   - The strip of an inner track goes `into` the strip of its host. `render::strip_for` makes the strip of a host before the strips that go into it.
   - A piece is `silent` when a fader in its chain of hosts is at the bottom (`fader_silent`).
@@ -552,6 +554,7 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - The plan holds the buses also when no track has sound. Thus each Output Track of a silent range has its bus and its channels.
   - `Project::buses` gives the buses of the open timeline. A timeline with none of its own has one: `Bus::first`, a stereo Bus 1.
   - `render::planned_buses` gives each bus its format, its fader, `silent` for a mute, and its outputs.
+  - The fader of a bus is `Project::bus_db`, with the faders of its VCAs added. A mute of one of its VCAs mutes the bus.
   - Each strip of a timeline track gets the `outputs` of its track. A track with no outputs and no heard sends gets no strip and no lanes.
   - Each strip of a timeline track also gets the heard sends of its track (`StripSend`). `AudioMix::arrange` gives each send a `Fed` to its bus.
   - `AudioMix::mix` gives a send with `pre` the mix of the strip before the fader. The outputs and the other sends get the mix after the fader (`send_into`).

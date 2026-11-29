@@ -2157,7 +2157,7 @@ fn heard_tracks(p: &Project, tracks: Option<&[String]>) -> Result<Vec<String>> {
         return Ok(p
             .tracks
             .iter()
-            .filter(|t| t.audible(solo))
+            .filter(|t| p.audible(t, solo))
             .map(|t| t.id.clone())
             .collect());
     };
@@ -2188,6 +2188,9 @@ fn sound_plan(p: &Project, a: i64, b: i64, heard: &[String]) -> Result<RenderPla
     q.settings.channels = 1;
     if let Some(t) = q.timeline_mut() {
         t.buses = None;
+        for v in &mut t.vcas {
+            (v.muted, v.solo) = (false, false);
+        }
     }
     for t in &mut q.tracks {
         t.muted = !heard.contains(&t.id);
@@ -2550,7 +2553,7 @@ fn quiet_edges(p: &Project, env: &dyn Env, spans: &[(i64, i64)]) -> Result<Vec<(
     let solo = p.any_solo();
     let mut sources = Vec::new();
     let mut known: Vec<(i64, i64)> = Vec::new();
-    for t in p.tracks.iter().filter(|t| t.audible(solo)) {
+    for t in p.tracks.iter().filter(|t| p.audible(t, solo)) {
         for c in &t.clips {
             let Some(a) = &c.audio else { continue };
             let near = spans
@@ -5305,6 +5308,24 @@ fn mutate(
         }
         Request::SendRemove { track, bus } => {
             ops::buses::remove_send(p, track, bus)?;
+            Value::Null
+        }
+        Request::VcaAssign { strip, vca } => {
+            ops::vcas::assign(p, strip, vca.as_deref())?;
+            Value::Null
+        }
+        Request::VcaSet {
+            vca,
+            volume_db,
+            muted,
+            solo,
+        } => {
+            let props = ops::vcas::VcaProps {
+                volume_db: *volume_db,
+                muted: *muted,
+                solo: *solo,
+            };
+            ops::vcas::set(p, vca, &props)?;
             Value::Null
         }
         Request::TrackAdd { kind, count } => {
@@ -8812,6 +8833,21 @@ fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -> Result<Va
             {
                 open.buses = Some(buses);
             }
+            if !t.vcas.is_empty()
+                && let Some(open) = p.timeline_mut()
+            {
+                open.vcas = t.vcas.clone();
+                let vcas = t.vcas.as_slice();
+                let gone = |on: &Option<String>| {
+                    (on.as_deref()).is_some_and(|v| crate::model::Vca::position(vcas, v).is_none())
+                };
+                for b in open.buses.iter_mut().flatten().filter(|b| gone(&b.vca)) {
+                    b.vca = None;
+                }
+                for x in p.tracks.iter_mut().filter(|x| gone(&x.vca)) {
+                    x.vca = None;
+                }
+            }
             p.settings.auto_format = false;
         }
     }
@@ -9038,8 +9074,11 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
             }
         }
         let buses = p.buses().into_owned();
+        let vcas = p.vcas().to_vec();
         for s in &t.tracks {
             if let Some(track) = p.track_mut(&s.id) {
+                track.vca =
+                    (s.vca.clone()).filter(|v| crate::model::Vca::position(&vcas, v).is_some());
                 let mut outputs: Vec<String> = Vec::new();
                 for o in &s.outputs {
                     let known = crate::model::Bus::position(&buses, o).is_some();
@@ -11125,6 +11164,8 @@ pub fn query(
                         if p.compound_path.is_empty() {
                             v["outputs"] = json!(t.outputs);
                             v["sends"] = json!(t.sends);
+                            v["vca"] = json!(t.vca);
+                            v["heard_db"] = json!(p.fader_db(t));
                         }
                     }
                     if let Some(n) = &t.name {
@@ -11145,6 +11186,7 @@ pub fn query(
                 .collect::<Vec<_>>()
         ),
         Request::BusList {} => ops::buses::list(p),
+        Request::VcaList {} => ops::vcas::list(p),
         Request::BinsList {} => json!(p.bins),
         Request::TimelineList {} => ops::timelines::list(p),
         Request::RenderList {} => ops::render::list(p),

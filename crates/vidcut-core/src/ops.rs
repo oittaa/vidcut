@@ -32,6 +32,7 @@ pub mod timelines;
 pub mod titles;
 mod tracks;
 mod transition;
+pub mod vcas;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;

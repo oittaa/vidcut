@@ -27,7 +27,8 @@ fn sound_on_video(t: &Track, v: &mut Vec<String>) {
         || t.pan != 0.0
         || !t.pan_on
         || t.outputs != [crate::model::FIRST_BUS]
-        || !t.sends.is_empty();
+        || !t.sends.is_empty()
+        || t.vca.is_some();
     if set {
         v.push(format!("video track {} has a sound setting", t.id));
     }
@@ -70,6 +71,9 @@ fn compounds(p: &Project, pool: &HashMap<&str, &Media>, v: &mut Vec<String>) {
         }
         for t in &k.tracks {
             sound_on_video(t, v);
+            if let Some(vca) = &t.vca {
+                v.push(format!("track {} of compound {} is on {vca}", t.id, k.id));
+            }
         }
         for c in k.tracks.iter().flat_map(|t| &t.clips) {
             if let Some(cid) = &c.compound {
@@ -173,6 +177,14 @@ pub fn violations(p: &Project) -> Vec<String> {
             && let Some(why) = crate::ops::buses::sends_problem(&buses, t)
         {
             v.push(format!("track {}: {why}", t.id));
+        }
+        if let Some(vca) = &t.vca
+            && crate::model::Vca::position(p.vcas(), vca).is_none()
+        {
+            v.push(format!(
+                "track {} is on {vca}, which the timeline does not have",
+                t.id
+            ));
         }
         if !FADER.contains(&t.volume_db) {
             v.push(format!(
@@ -729,6 +741,13 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
             v.push(format!("timeline {} starts before 00:00:00:00", t.id));
         }
         if let Some(why) = t.buses.as_deref().and_then(crate::ops::buses::problem) {
+            v.push(format!("timeline {}: {why}", t.id));
+        }
+        let buses = t
+            .buses
+            .clone()
+            .unwrap_or_else(|| vec![crate::model::Bus::first()]);
+        if let Some(why) = crate::ops::vcas::problem(&t.vcas, &buses) {
             v.push(format!("timeline {}: {why}", t.id));
         }
         if let Some(Err(e)) = t.grade.as_ref().map(crate::ops::grade::checked) {

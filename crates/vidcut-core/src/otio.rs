@@ -1116,6 +1116,9 @@ fn export_with(
         if t.kind == TrackKind::Audio && !t.sends.is_empty() {
             meta["sends"] = json!(t.sends);
         }
+        if let Some(vca) = t.vca.as_ref().filter(|_| t.kind == TrackKind::Audio) {
+            meta["vca"] = json!(vca);
+        }
         if t.pan != 0.0 {
             meta["pan"] = json!(t.pan);
         }
@@ -1183,6 +1186,9 @@ fn export_with(
         .and_then(|t| t.buses.as_ref())
     {
         ours["buses"] = json!(buses);
+    }
+    if !p.vcas().is_empty() {
+        ours["vcas"] = json!(p.vcas());
     }
     if span.is_none() && p.compound_path.is_empty() {
         ours["project"] = json!(ProjectMeta {
@@ -1751,6 +1757,7 @@ pub struct ImportedTrack {
     pub format: crate::model::TrackFormat,
     pub outputs: Vec<String>,
     pub sends: Vec<crate::model::BusSend>,
+    pub vca: Option<String>,
     pub name: Option<String>,
 }
 
@@ -1811,6 +1818,7 @@ impl ImportedTrack {
                 .ok()
                 .filter(|_| audio)
                 .unwrap_or_default(),
+            vca: meta["vca"].as_str().filter(|_| audio).map(String::from),
             name: match meta.get("name") {
                 Some(name) => name.as_str().map(String::from),
                 None => otio["name"]
@@ -1874,6 +1882,7 @@ pub struct Imported {
     pub marks: Marks,
     pub grade: Option<Grade>,
     pub buses: Option<Vec<Bus>>,
+    pub vcas: Vec<crate::model::Vca>,
     pub has_audio_tracks: bool,
     pub project: Option<ProjectMeta>,
     pub warnings: Vec<String>,
@@ -2783,10 +2792,20 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
         .get("grade")
         .and_then(|v| serde_json::from_value::<Grade>(v.clone()).ok())
         .filter(|g| crate::ops::grade::checked(g).is_ok());
-    let buses = tl["metadata"][VIDCUT]
+    let mut buses = tl["metadata"][VIDCUT]
         .get("buses")
         .and_then(|v| serde_json::from_value::<Vec<Bus>>(v.clone()).ok())
         .filter(|b| crate::ops::buses::problem(b).is_none());
+    let vcas: Vec<crate::model::Vca> = tl["metadata"][VIDCUT]
+        .get("vcas")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .filter(|v: &Vec<crate::model::Vca>| crate::ops::vcas::problem(v, &[]).is_none())
+        .unwrap_or_default();
+    for b in buses.iter_mut().flatten() {
+        if (b.vca.as_deref()).is_some_and(|id| crate::model::Vca::position(&vcas, id).is_none()) {
+            b.vca = None;
+        }
+    }
     let project = tl["metadata"][VIDCUT]
         .get("project")
         .and_then(|v| match serde_json::from_value::<ProjectMeta>(v.clone()) {
@@ -2819,6 +2838,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
         marks,
         grade,
         buses,
+        vcas,
         has_audio_tracks: !audio_tracks.is_empty(),
         project,
         warnings,
@@ -2859,6 +2879,10 @@ pub fn unheard_bus_outputs(p: &Project, span: Option<(i64, i64)>) -> Option<Stri
 
 pub fn unheard_bus_sends(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
     track_kept(p, span, "Bus Sends", |t| !t.sends.is_empty())
+}
+
+pub fn unheard_vcas(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
+    track_kept(p, span, "The VCA", |t| t.vca.is_some())
 }
 
 pub fn unheard_ducking(p: &Project, span: Option<(i64, i64)>) -> Option<String> {

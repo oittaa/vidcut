@@ -967,6 +967,12 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - Edit > History has no step for a send level, a send pan or a fader value typed in a track header.
   - Pre and Mute of a send are undo steps.
   - vidcut: `send.set` is one undo step for each change ([spec §9.2](spec.md#92-buses-pp-3802-3810-3812-3813-3930-3938-3952-3953-3960-4124)).
+- **Undo did not take a bus off a VCA.**
+  - Bus 1 went on VCA 3, and VCA 3 went to -6. Three Ctrl+Z set VCA 3 to 0.0. Bus 1 stayed on VCA 3 (1 case).
+  - vidcut: the undo of `vca.assign` takes the bus off the VCA ([spec §9.3](spec.md#93-vcas-pp-39633964)).
+- **An assignment that Undo took off a VCA came back after the project opened again.**
+  - A3 went on VCA 3. One Ctrl+Z took it off. After save, close and open, A3 was on VCA 3 again (1 case).
+  - vidcut: the project file keeps the state after the undo ([spec §9.3](spec.md#93-vcas-pp-39633964)).
 - **The control of a Mosaic Blur Position does not move with the Zoom and Position of the clip.**
   - Open FX Overlay draws the asterisk where the point is at Zoom 1 and Position 0. The Zoom scales its size only.
   - The mosaic works after Zoom and Position ([spec §8.16](spec.md#816-effects-pp-765-3526-3536)). Thus on a moved clip, the asterisk is away from the grid.

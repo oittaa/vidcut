@@ -253,6 +253,11 @@ pub struct Timeline {
     /// Its own buses, `B1` first. Left out, it has one: Bus 1, in Stereo.
     #[serde(default)]
     pub buses: Option<Vec<Bus>>,
+    /// Its VCAs in the order of their numbers. A VCA is made when it gets
+    /// its first member, and it stays when its members go. Left out when
+    /// there are none.
+    #[serde(default)]
+    pub vcas: Vec<Vca>,
     /// Video tracks `V1…` first, then audio tracks `A1…`.
     pub tracks: SharedVec<Track>,
     /// Timeline In/Out marks.
@@ -563,6 +568,8 @@ struct TimelineOut<'a> {
     clip_filter: &'a ClipFilter,
     #[serde(skip_serializing_if = "Option::is_none")]
     buses: Option<&'a [Bus]>,
+    #[serde(skip_serializing_if = "<[Vca]>::is_empty")]
+    vcas: &'a [Vca],
     tracks: &'a [Track],
     #[serde(skip_serializing_if = "Marks::is_empty")]
     marks: &'a Marks,
@@ -584,6 +591,7 @@ impl<'a> TimelineOut<'a> {
             render: t.render,
             clip_filter: &t.clip_filter,
             buses: t.buses.as_deref(),
+            vcas: &t.vcas,
             tracks: s.tracks,
             marks: s.marks,
             markers: s.markers,
@@ -2257,6 +2265,9 @@ pub struct Bus {
     /// reach itself through other buses. Left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<String>,
+    /// The VCA that it is on (`VCA1`). Left out when it is on none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vca: Option<String>,
 }
 
 pub const OUTPUTS_MOST: usize = 10;
@@ -2276,6 +2287,7 @@ impl Bus {
             volume_db: 0.0,
             muted: false,
             outputs: Vec::new(),
+            vca: None,
         }
     }
 
@@ -2296,13 +2308,109 @@ impl Bus {
         let n = Self::number_of(id)?;
         buses.iter().position(|b| b.number == n)
     }
-
-    pub fn heard(&self) -> bool {
-        !self.muted && !crate::validate::fader_silent(self.volume_db)
-    }
 }
 
 pub const FIRST_BUS: &str = "B1";
+
+/// A VCA of a timeline: one fader, mute and solo for its members, the
+/// audio tracks, buses and VCAs that are on it. A member keeps a fader of
+/// its own, and the fader of its VCA adds to it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Vca {
+    /// Its number, from 1 to 128. The id of VCA 3 is `VCA3`, and its name
+    /// is VCA 3.
+    pub number: usize,
+    /// The fader, in dB, from -100 to 10. It adds to the fader of each
+    /// member, and -100 adds as -100. A member is silent where the sum is
+    /// -100 or less. Left out at 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub volume_db: f64,
+    /// Its members are muted. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub muted: bool,
+    /// Its members are soloed. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub solo: bool,
+    /// The VCA that it is on (`VCA2`), never itself. A VCA may not reach
+    /// itself through other VCAs. Left out when it is on none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vca: Option<String>,
+}
+
+pub const VCAS_MOST: usize = 128;
+
+impl Vca {
+    pub fn new(number: usize) -> Self {
+        Self {
+            number,
+            volume_db: 0.0,
+            muted: false,
+            solo: false,
+            vca: None,
+        }
+    }
+
+    pub fn id(&self) -> String {
+        Self::id_of(self.number)
+    }
+
+    pub fn id_of(number: usize) -> String {
+        format!("VCA{number}")
+    }
+
+    pub fn name(&self) -> String {
+        format!("VCA {}", self.number)
+    }
+
+    pub fn number_of(id: &str) -> Option<usize> {
+        let n: usize = id.strip_prefix("VCA")?.parse().ok()?;
+        ((1..=VCAS_MOST).contains(&n) && id == Self::id_of(n)).then_some(n)
+    }
+
+    pub fn position(vcas: &[Vca], id: &str) -> Option<usize> {
+        let n = Self::number_of(id)?;
+        vcas.iter().position(|v| v.number == n)
+    }
+
+    pub fn under(vcas: &[Vca], on: Option<&str>, id: &str) -> bool {
+        let mut next = on;
+        for _ in 0..VCAS_MOST {
+            match next {
+                Some(n) if n == id => return true,
+                Some(n) => next = Self::position(vcas, n).and_then(|i| vcas[i].vca.as_deref()),
+                None => return false,
+            }
+        }
+        false
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct VcaLevel {
+    pub volume_db: f64,
+    pub muted: bool,
+    pub solo: bool,
+}
+
+impl VcaLevel {
+    pub fn of(vcas: &[Vca], on: Option<&str>) -> Self {
+        let mut level = Self::default();
+        let mut next = on;
+        for _ in 0..VCAS_MOST {
+            let Some(v) = next
+                .and_then(|id| Vca::position(vcas, id))
+                .map(|i| &vcas[i])
+            else {
+                break;
+            };
+            level.volume_db += v.volume_db;
+            level.muted |= v.muted;
+            level.solo |= v.solo;
+            next = v.vca.as_deref();
+        }
+        level
+    }
+}
 
 /// A Bus Send of an audio track: its sound to one more bus, at a level and
 /// a pan of its own.
@@ -2576,6 +2684,10 @@ pub struct Track {
     /// have no effect. Left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sends: Vec<BusSend>,
+    /// The VCA of its timeline that an audio track is on (`VCA1`). Not on a
+    /// track of a compound clip. Left out when it is on none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vca: Option<String>,
     /// A name shown in the track header and the mixer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -12418,6 +12530,7 @@ impl Project {
             render: RenderRange::Entire,
             clip_filter: ClipFilter::All,
             buses: None,
+            vcas: Vec::new(),
             tracks: Self::fresh_tracks(),
             marks: Marks::default(),
             markers: Vec::new(),
@@ -12575,7 +12688,54 @@ impl Project {
     }
 
     pub fn any_solo(&self) -> bool {
-        self.tracks.iter().any(|t| t.solo)
+        (self.tracks.iter()).any(|t| t.solo || self.vca_level(t.vca.as_deref()).solo)
+    }
+
+    pub fn vcas(&self) -> &[Vca] {
+        match self.compound_path.is_empty() {
+            true => self.timeline().map_or(&[][..], |t| t.vcas.as_slice()),
+            false => &[],
+        }
+    }
+
+    pub fn vcas_mut(&mut self) -> crate::error::Result<&mut Vec<Vca>> {
+        if !self.compound_path.is_empty() {
+            return Err(crate::error::Error::invalid(
+                "close the open compound clip first: the VCAs are the timeline's",
+            ));
+        }
+        let t = self.timeline_mut().ok_or_else(|| {
+            crate::error::Error::invalid("the project has no timeline: make one with timeline.new")
+        })?;
+        Ok(&mut t.vcas)
+    }
+
+    pub fn vca_level(&self, on: Option<&str>) -> VcaLevel {
+        VcaLevel::of(self.vcas(), on)
+    }
+
+    pub fn fader_db(&self, t: &Track) -> f64 {
+        t.volume_db + self.vca_level(t.vca.as_deref()).volume_db
+    }
+
+    pub fn in_mix(&self, t: &Track, any_solo: bool) -> bool {
+        t.in_mix(self.vca_level(t.vca.as_deref()), any_solo)
+    }
+
+    pub fn audible(&self, t: &Track, any_solo: bool) -> bool {
+        self.in_mix(t, any_solo) && !crate::validate::fader_silent(self.fader_db(t))
+    }
+
+    pub fn bus_db(&self, b: &Bus) -> f64 {
+        b.volume_db + self.vca_level(b.vca.as_deref()).volume_db
+    }
+
+    pub fn bus_muted(&self, b: &Bus) -> bool {
+        b.muted || self.vca_level(b.vca.as_deref()).muted
+    }
+
+    pub fn bus_heard(&self, b: &Bus) -> bool {
+        !self.bus_muted(b) && !crate::validate::fader_silent(self.bus_db(b))
     }
 
     pub fn track(&self, id: &str) -> Option<&Track> {
@@ -13045,6 +13205,7 @@ impl Track {
             format: TrackFormat::Stereo,
             outputs: first_bus(),
             sends: Vec::new(),
+            vca: None,
             name: None,
             transitions: Vec::new(),
             render_cache: true,
@@ -13063,12 +13224,8 @@ impl Track {
         self.kind == TrackKind::Audio
     }
 
-    pub fn in_mix(&self, any_solo: bool) -> bool {
-        !self.muted && (self.solo || self.solo_safe || !any_solo)
-    }
-
-    pub fn audible(&self, any_solo: bool) -> bool {
-        self.in_mix(any_solo) && !crate::validate::fader_silent(self.volume_db)
+    pub fn in_mix(&self, vca: VcaLevel, any_solo: bool) -> bool {
+        !(self.muted || vca.muted) && (self.solo || vca.solo || self.solo_safe || !any_solo)
     }
 
     pub fn clip_covering(&self, t: i64) -> Option<usize> {

@@ -328,6 +328,9 @@ pub fn timeline(
     if let Some(message) = otio::unheard_bus_sends(p, span) {
         notes.push(json!({ "code": "bus_sends_kept", "message": message }));
     }
+    if let Some(message) = otio::unheard_vcas(p, span) {
+        notes.push(json!({ "code": "vca_kept", "message": message }));
+    }
     let Some(writing) = write else {
         return Ok(json!({
             "preset": null, "format": format.name(), "outputs": [summary], "notes": notes,

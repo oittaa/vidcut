@@ -2386,22 +2386,39 @@ impl Workspace {
                 icon::UNLOCKED
             };
             let [lock_at, solo_at, mute_at] = parts.buttons;
+            let vca = p.vca_level(t.vca.as_deref());
             let buttons = [
-                ("Lock", "Lock Track", lock, t.locked, "locked", lock_at),
-                ("Mute", "Mute", "M", t.muted, "muted", mute_at),
+                (
+                    "Lock",
+                    "Lock Track",
+                    lock,
+                    t.locked,
+                    t.locked,
+                    "locked",
+                    lock_at,
+                ),
+                (
+                    "Mute",
+                    "Mute",
+                    "M",
+                    t.muted || vca.muted,
+                    t.muted,
+                    "muted",
+                    mute_at,
+                ),
             ];
-            for (what, tip, glyph, lit, key, at) in buttons {
+            for (what, tip, glyph, lit, own, key, at) in buttons {
                 let name = format!("{what} {}", t.id);
                 if header_button(&mut child, at, glyph, &name, lit)
                     .on_hover_text(tip)
                     .clicked()
                 {
-                    self.send("track.set", json!({ "track": t.id, key: !lit }));
+                    self.send("track.set", json!({ "track": t.id, key: !own }));
                 }
             }
             let solo = child.put(
                 solo_at,
-                super::mixer::solo_look(t, RichText::new("S").size(13.0)),
+                super::mixer::solo_look(t, vca, RichText::new("S").size(13.0)),
             );
             let name = format!("Solo {}", t.id);
             solo.widget_info(|| {
@@ -2409,7 +2426,7 @@ impl Workspace {
             });
             let solo = solo.on_hover_text("Solo");
             self.solo_clicked(&solo, t);
-            self.fader_field(&mut child, parts.fader, t);
+            self.fader_field(&mut child, parts.fader, t, vca.volume_db);
             self.track_meter(child.painter(), parts.meter, &t.id, &meters.of(&t.id));
         }
         self.keep_meters_live(ui.ctx(), &meters.mix);

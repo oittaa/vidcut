@@ -28,6 +28,7 @@ classDiagram
     start_tc
     own: TimelineSettings
     buses: Bus
+    vcas: Vca
   }
   class Compound {
     id, name, bin, removed
@@ -53,7 +54,7 @@ classDiagram
     locked, muted, solo, volume_db
     video_enabled, voice_isolation, dialogue_leveler, duck
     equalizer, pan, pan_on, render_cache
-    format, outputs
+    format, outputs, vca
   }
   class Clip {
     id, name, color
@@ -194,6 +195,18 @@ Timelines (spec §3):
   - `ops::buses::problem` refuses an output to a missing bus, a repeated output, more than `OUTPUTS_MOST` outputs and a loop (`ops::buses::order`).
   - It also refuses an adaptive bus, more than `BUSES_MOST` buses and more than `BUS_CHANNELS_MOST` channels.
   - While a compound clip is open, `Project::buses` gives the default bus, and `Project::buses_mut` refuses.
+- `Timeline::vcas` holds the VCAs of a timeline (`Vca`): a number, a fader, a mute, a solo and the VCA that it is on.
+  - The id of a VCA is its number (`Vca::id`, `VCA2` for VCA 2). The numbers go from 1 to `VCAS_MOST`, and the list is in their order.
+  - `Track::vca` and `Bus::vca` name the VCA of an audio track and of a bus. `Vca::vca` names the VCA of a VCA.
+  - `ops::vcas::assign` makes a VCA when it gets its first member. A VCA with no members stays.
+  - A strip taken off a VCA gets the sum of its faders as its own fader. Thus its level does not change.
+  - `ops::vcas::problem` refuses two VCAs of one number, a fader out of range, a VCA on itself and a loop of VCAs.
+  - It also refuses a bus on a missing VCA. `validate::violations` refuses a track on a missing VCA.
+  - `VcaLevel::of` adds up the chain of VCAs above a strip: the faders, a mute and a solo.
+  - `Project::fader_db` and `Project::bus_db` give the fader of a strip with its `VcaLevel` added. The render and the meters use them.
+  - `Track::in_mix` takes the `VcaLevel` of the track. Thus the mute and the solo of a VCA act as the mute and the solo of each member.
+  - While a compound clip is open, `Project::vcas` is empty, and `Project::vcas_mut` refuses. A track inside a compound clip has no VCA.
+  - An OTIO file carries the VCAs in the `vidcut` metadata of its timeline, and `Track::vca` in the metadata of each track.
   - `Project::fps`, `width`, `height`, `start_tc` and `counts_drop_frame` give the values of the open timeline. `Settings` holds the project's own values.
   - `Project::flat_settings` gives `Settings` with the format of the open timeline. The export, the render cache and ducking use it.
 - A timeline in the project locks the project's frame rate and drop-frame (`project_set`). A timeline with its own settings changes them only while it has no clips (`ops::timelines::set`).
@@ -479,6 +492,7 @@ Ranges and resolution:
 | track | V1 … then A1 …, by place | `ops::tracks`; removing one renumbers the rest |
 | subtitle track | S1 …, by place | `ops::subtitles::add_track`; removing one renumbers the rest |
 | bus | B1, B2 …, the lowest free number | `ops::buses::add` |
+| VCA | VCA1 … VCA128, a fixed number | `ops::vcas::assign` |
 | still | s1, s2 … | `Project::alloc_still_id` |
 
 - The counters are in `NextIds`. Each alloc call adds one.
