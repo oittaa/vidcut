@@ -3925,7 +3925,7 @@ fn read_target(gpu: &Gpu, target: &Target) -> Option<Image> {
     gpu.device
         .poll(wgpu::PollType::Wait {
             submission_index: Some(submission),
-            timeout: Some(std::time::Duration::from_secs(5)),
+            timeout: None,
         })
         .ok()?;
     rx.recv().ok()?.ok()?;
