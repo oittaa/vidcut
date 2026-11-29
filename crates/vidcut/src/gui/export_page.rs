@@ -359,7 +359,7 @@ impl Workspace {
                                         })
                                         .inner;
                                     if r.clicked() {
-                                        d.use_preset(p);
+                                        d.use_preset(&p.on(size));
                                     }
                                 }
                             });
@@ -496,7 +496,11 @@ impl Workspace {
         let Some(d) = self.export.render.as_mut() else {
             return Err("The render settings are not ready yet".into());
         };
-        d.load_job(preset, &job.export, shown)?;
+        d.load_job(
+            &preset.on((source.width(), source.height())),
+            &job.export,
+            shown,
+        )?;
         let end = source.end();
         let (a, b) = match &job.export.range {
             Some(r) => match (&r.start, &r.end) {
@@ -1004,10 +1008,14 @@ impl Workspace {
         let Some(p) = self.project() else {
             return Vec::new();
         };
+        let t = p.timelines.iter().find(|t| t.id == j.timeline);
+        let f = t
+            .and_then(|t| t.own)
+            .unwrap_or_else(|| vidcut_core::model::TimelineSettings::of(&p.settings));
         let name = (j.export.preset.as_deref()).unwrap_or(crate::export::usual_preset(&j.export));
         let preset = (self.export.presets.iter())
             .find(|p| p.name == name)
-            .map(|p| p.settings.clone());
+            .map(|p| p.on((f.width, f.height)).settings);
         let Some(mut settings) = j.export.settings.clone().or(preset) else {
             return Vec::new();
         };
@@ -1017,10 +1025,6 @@ impl Workspace {
         if j.export.audio_only {
             settings.video = None;
         }
-        let t = p.timelines.iter().find(|t| t.id == j.timeline);
-        let f = t
-            .and_then(|t| t.own)
-            .unwrap_or_else(|| vidcut_core::model::TimelineSettings::of(&p.settings));
         let video = match &settings.video {
             Some(v) => format!(
                 "{}x{}, {}, {}",

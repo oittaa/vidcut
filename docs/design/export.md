@@ -39,6 +39,8 @@ flowchart TD
   - `set` changes fields (`apply_overrides`). `encoder` sets the video encoder. The extension sets the container.
   - A `null` in `set` takes the field out, and the field gets its default. Why: the Export page sends `null` for a field that its preset has and its settings do not.
   - The presets are `builtin_presets` and the user's TOML files (`export::presets`).
+  - A preset with `turns` changes the places of its width and height on a timeline higher than wide (`Preset::settings_for`). `export::prepare` applies it for each caller.
+  - The GUI applies it with `PresetInfo::on` before the Export page loads a preset. Why: the form shows the size that the file gets.
   - A preset's name is any text that is not empty. The file holds the name.
   - The file name is the preset's name when that name is short, lowercase ASCII and safe on each system (`user_preset_path`). Otherwise it is a digest of the name. Why: two names that differ only in case stay two files.
 - **Range:** the range given, else In to Out when both marks are set, else the whole timeline ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-40954096-41044109)).

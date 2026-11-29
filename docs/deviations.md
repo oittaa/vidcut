@@ -26,15 +26,16 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - The user can move the project folder, also to another computer, and keep its media.
   - A different file with the same name does not take the place of the media.
 
-## X2. TikTok is one size
+## X2. The Quick Export TikTok item is 1080×1920
 
-- **Resolve:**
-  - The Quick Export row of Resolve Studio 21.2 has TikTok.
-  - TikTok has a menu of two resolutions (p. 4106). The manual does not name them.
+- **Resolve:** ([spec §10](spec.md#10-quick-export-ch-39-pp-788790-40954096-41044109))
+  - The Quick Export TikTok item has no resolution menu while no account is signed in.
+  - The item shows the timeline size, not 720p or 1080p.
+  - The size of the file of the item is not measured.
 - **vidcut:**
-  - TikTok is one preset, 1080×1920, with no menu.
+  - The Quick Export TikTok item is one preset with no menu. On each timeline, it shows 1920p and writes 1080×1920.
 - **Why:**
-  - The two TikTok resolutions are not measured yet.
+  - The size of the file is not measured. A shown size that is different from the file size is wrong.
 
 ## X3. OpenTimelineIO interchange
 
