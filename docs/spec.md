@@ -3850,6 +3850,8 @@ The values (measured):
   - Add: v + c. Subtract: v − c. Multiply: v × c. Minimum: the smaller of v and c. Difference: |v − c|.
   - Maximum: the larger of v and the fractional part of c.
   - Divide: 1 ÷ (nⁿ × the product of the values), where n is the number of these circles.
+    - At the middle of a Type 1 circle, its value is 0. A Resolve render still gives a finite color there, which the formula does not give.
+    - vidcut: where nⁿ × the product is below 1e-37 in size, v is 0. Thus the pixel stays finite. Its color differs from Resolve.
 - Each channel is 0.5 + 0.5 × cos(2π × (v + Phase + the phase of the channel)).
 
 #### The Mandelbrot tool

@@ -2634,6 +2634,7 @@ const RING_HEIGHT: f32 = 0.0000502;
 const WAVE_LEVEL: f32 = 0.351556;
 const WAVE_TURNS: f32 = 33.684211;
 const WAVE_HEIGHT: f32 = 0.0125;
+const DIVISOR_LEAST: f32 = 1e-37;
 
 fn ring_value(ring: vec4<f32>, at: vec2<f32>) -> f32 {
     let u = length(at - ring.xy) * ring.z;
@@ -2682,7 +2683,8 @@ fn fs_plasma(in: Out) -> @location(0) vec4<f32> {
         }
     }
     if operation == 3 && count > 0.0 {
-        v = 1.0 / (pow(count, count) * product);
+        let divisor = pow(count, count) * product;
+        v = select(0.0, 1.0 / divisor, abs(divisor) >= DIVISOR_LEAST);
     }
     return 0.5 + 0.5 * cos(6.2831853 * (v + rippling.phases));
 }
