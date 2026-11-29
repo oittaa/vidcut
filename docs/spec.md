@@ -4442,24 +4442,30 @@ The Operation of the Tracker (pp. 2848–2854):
   - Window Method shows under Filter Method with Sinc and Bessel. It has the 4 windows of a Merge, and its default is Hanning.
   - vidcut: it reads the moved picture with the kernels of a Merge. This is not measured yet ([todo](todo/motion-tracking.md)).
   - vidcut: Flatten Transform is not built yet ([todo](todo/motion-tracking.md)).
-- Corner Positioning puts the foreground on four patterns (p. 2849). Thus it replaces the inside of a tracked rectangle with a new picture.
-  - With fewer than four patterns, the choice adds patterns until the Tracker has four. Each new pattern is where Add Pattern puts it.
+- The manual says that Corner Positioning tracks the corners of a rectangle and puts a new picture in it (p. 2849).
+  - With fewer than four patterns, the choice adds patterns until the Tracker has four (p. 2849).
+  - With one pattern, the new patterns 2, 3 and 4 are at (0.75, 0.75), (0.25, 0.25) and (0.75, 0.25).
   - The menus Top Left, Top Right, Bottom Left and Bottom Right select the pattern of each corner (p. 2853). Their defaults are the patterns 1 to 4.
-  - Each corner of the foreground goes onto the place of its pattern on the current frame.
-  - A place q from 0 to 1 is at q × size pixels, on the output and on the foreground. This is half a pixel away from the rule of Match Move.
-  - Mapping Type Perspective, the default, keeps straight lines straight (pp. 2852–2853). Bi-Linear spreads the foreground evenly between the four corners.
-  - Rotate Clockwise gives each corner the pattern of the next corner, clockwise (p. 2853). Thus the foreground turns 90° clockwise. Rotate Counter-Clockwise turns it back.
+  - Each corner of the foreground goes onto the place of the pattern of its menu.
+  - A place q from 0 to 1 is at q × size pixels, on the output and on the foreground. Match Move uses q × size − 0.5.
+  - With Mapping Type Perspective, the default, the map is projective. With Bi-Linear, it is bilinear.
+  - The manual says that Bi-Linear does not correct for perspective (p. 2853).
+  - Rotate Clockwise gives each corner the pattern of the next corner, clockwise (p. 2853). The foreground then turns 90° clockwise.
+  - Rotate Counter-Clockwise gives the menus back.
   - The rows are Merge, Apply Mode, Operator, Subtractive/Additive, Edges, Mapping Type, the four corner menus and the two Rotate buttons. The Match Move Settings follow.
   - Corner Positioning has no Filter Method, Position, Rotation, Scaling or Flatten Transform.
+  - The manual says that Custom Time sets the origin of Corner Positioning and Perspective Positioning (p. 2854).
   - vidcut: it reads the foreground with the Linear filter (not measured).
   - vidcut: BG Only gives the background as it is. BG Over FG puts it over the foreground, which does not move (not measured).
-  - vidcut: Reference Time and the check box of a pattern do not change the corners (not measured).
+  - vidcut: the corners use the places on the current frame. Reference Time and the check box of a pattern do not change them (not measured).
   - vidcut: while a corner menu has no pattern, the Tracker gives the background as it is.
-- Perspective Positioning is the inverse of Corner Positioning (p. 2849). It stretches the foreground so that the four patterns go to the four corners of the frame.
-  - Thus it takes the perspective out of a picture.
-  - It adds patterns and shows the rows of Corner Positioning. The manual says that Mapping Type shows only with Corner Positioning (p. 2852).
-  - It uses the pixel rule and the Mapping Type of Corner Positioning.
+- The manual says that Perspective Positioning is the inverse of Corner Positioning (p. 2849). It maps the four patterns to the four corners of the frame.
+  - The manual says that it is mostly for taking the perspective out of a picture (p. 2849).
+  - It adds patterns as Corner Positioning does (p. 2849). It shows the rows of Corner Positioning.
+  - The manual says that Mapping Type shows only with Corner Positioning (p. 2852).
+  - With Mapping Type Perspective, it uses the pixel rule of Corner Positioning.
   - BG Only gives the background as it is.
+  - vidcut: with Bi-Linear, the map is bilinear (not measured).
 - Reference Time sets the reference place of each pattern (pp. 2853–2854). The default is Start Time.
   - Start Time: the place on the first frame of the path of that pattern. End Time: the place on the last frame of its path.
   - Custom Time: the place on the frame in the Custom Time field. Set puts the frame of the playhead there, and Go moves the playhead to it.
