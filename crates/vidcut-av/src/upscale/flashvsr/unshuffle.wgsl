@@ -1,11 +1,10 @@
 struct P { wt: u32, count: u32, wm: u32, slot: u32, frame: u32, plane: u32, pad0: u32, pad1: u32 }
 @group(0) @binding(0) var<uniform> p: P;
-@group(0) @binding(1) var<storage, read> frames: array<u32>;
+@group(0) @binding(1) var<storage, read> frames: array<f32>;
 @group(0) @binding(2) var<storage, read_write> dst: array<u32>;
 
 fn value(at: u32, c: u32) -> f32 {
-    let word = frames[at * 2u + c / 2u];
-    return f32((word >> (16u * (c % 2u))) & 65535u) / 32767.5 - 1.0;
+    return clamp(frames[at * 3u + c], 0.0, 1.0) * 2.0 - 1.0;
 }
 
 @compute @workgroup_size(256)

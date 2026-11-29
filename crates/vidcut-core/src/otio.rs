@@ -658,7 +658,16 @@ fn our_keys(meta: &Value, key: &str) -> Option<Vec<Keyframe>> {
 }
 
 fn our_pan_keys(meta: &Value) -> Option<Vec<Keyframe>> {
-    our_keys(meta, "pan_keys").filter(|keys| crate::keyframes::pan_problem(keys).is_none())
+    our_keys(meta, "pan_keys")
+        .and_then(|keys| {
+            keys.into_iter()
+                .map(|k| {
+                    crate::keyframes::clamped_pan(k.value).map(|value| Keyframe { value, ..k })
+                })
+                .collect::<Result<Vec<_>>>()
+                .ok()
+        })
+        .filter(|keys| crate::keyframes::pan_problem(keys).is_none())
 }
 
 fn write_sound_meta(meta: &mut Value, au: &ClipAudio, origin: i64) {
@@ -1767,7 +1776,8 @@ impl ImportedTrack {
                 .filter(|e| audio && crate::equalizer::track::problem(e).is_none()),
             pan: meta["pan"]
                 .as_f64()
-                .filter(|v| audio && crate::validate::PAN.contains(v))
+                .filter(|_| audio)
+                .and_then(|v| crate::keyframes::clamped_pan(v).ok())
                 .unwrap_or(0.0),
             pan_on: !audio || meta["pan_on"].as_bool().unwrap_or(true),
             video_enabled: meta["video_enabled"].as_bool().unwrap_or(audio || enabled),

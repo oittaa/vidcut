@@ -120,6 +120,10 @@ pub struct Bus {
     /// is off. The pan of each clip of its lanes adds to it. Left out at 0.
     #[serde(default, skip_serializing_if = "is_centered")]
     pub pan: f64,
+    /// The pan law of its track: `mono` on a mono track. Left out for
+    /// `stereo`, the law of every other track.
+    #[serde(default, skip_serializing_if = "PanLaw::is_stereo")]
+    pub law: PanLaw,
     /// The fader of its track, in dB.
     pub gain_db: f64,
 }
@@ -1762,29 +1766,125 @@ fn is_centered(pan: &f64) -> bool {
     *pan == 0.0
 }
 
-pub fn pan_db(pan: f64) -> (f64, f64) {
-    let share = (pan.abs() / 100.0).min(1.0);
-    let steps = |gain: f64| (gain.log10() * 200.0).round() / 10.0;
-    let near = steps(1.0 + share);
-    let far = steps(1.0 - share).max(-6.0);
-    if pan < 0.0 { (near, far) } else { (far, near) }
+/// How a pan sets the gain of each side of the mix.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PanLaw {
+    /// The law of a stereo track: the near side has the gain 1 + S and the
+    /// far side 1 - S, down to -6 dB, with S the size of the pan over 100.
+    #[default]
+    Stereo,
+    /// The law of a mono track: -3 dB on each side at 0, and the near side
+    /// at 0 dB with the far side silent at 100.
+    Mono,
 }
 
-pub fn pan_gains(pan: f64) -> (f32, f32) {
-    let (left, right) = pan_db(pan);
-    (
-        10f64.powf(left / 20.0) as f32,
-        10f64.powf(right / 20.0) as f32,
-    )
-}
+const MONO_PAN: [(f64, f64, f64); 42] = [
+    (0.0, -3.0, -3.0),
+    (0.5, -3.0, -3.0),
+    (1.0, -2.9, -3.1),
+    (2.0, -2.8, -3.2),
+    (2.5, -2.7, -3.2),
+    (3.0, -2.7, -3.3),
+    (4.0, -2.6, -3.4),
+    (5.0, -2.5, -3.5),
+    (6.0, -2.4, -3.6),
+    (10.0, -2.1, -4.0),
+    (15.0, -1.8, -4.6),
+    (20.0, -1.5, -5.3),
+    (25.0, -1.2, -6.1),
+    (30.0, -1.0, -7.0),
+    (35.0, -0.8, -8.0),
+    (37.25, -0.7, -8.5),
+    (37.5, -0.7, -8.5),
+    (37.75, -0.7, -8.6),
+    (40.0, -0.6, -9.1),
+    (45.0, -0.5, -10.4),
+    (50.0, -0.4, -11.8),
+    (51.0, -0.4, -12.1),
+    (52.0, -0.3, -12.4),
+    (53.0, -0.3, -12.7),
+    (54.0, -0.3, -13.1),
+    (55.0, -0.3, -13.4),
+    (60.0, -0.2, -15.2),
+    (62.5, -0.2, -16.3),
+    (65.0, -0.1, -17.4),
+    (70.0, -0.1, -19.9),
+    (75.0, -0.1, -22.9),
+    (80.0, 0.0, -26.7),
+    (85.0, 0.0, -31.6),
+    (90.0, 0.0, -38.6),
+    (94.0, 0.0, -47.5),
+    (95.0, 0.0, -50.6),
+    (96.0, 0.0, -54.5),
+    (97.0, 0.0, -59.5),
+    (97.5, 0.0, -62.7),
+    (98.0, 0.0, -66.5),
+    (99.0, 0.0, -78.6),
+    (100.0, 0.0, f64::NEG_INFINITY),
+];
 
-pub fn clip_pan_gains(clip: f64, track: f64) -> (f32, f32) {
-    let (left, right) = pan_db(clip + track);
-    let (track_left, track_right) = pan_db(track);
-    (
-        10f64.powf((left - track_left) / 20.0) as f32,
-        10f64.powf((right - track_right) / 20.0) as f32,
-    )
+impl PanLaw {
+    pub fn of(format: TrackFormat) -> Self {
+        match format {
+            TrackFormat::Mono => Self::Mono,
+            _ => Self::Stereo,
+        }
+    }
+
+    pub fn is_stereo(&self) -> bool {
+        *self == Self::Stereo
+    }
+
+    fn sides(self, share: f64) -> (f64, f64) {
+        match self {
+            Self::Stereo => {
+                let steps = |gain: f64| (gain.log10() * 200.0).round() / 10.0;
+                (steps(1.0 + share), steps(1.0 - share).max(-6.0))
+            }
+            Self::Mono => {
+                let steps = |db: f64| (db * 10.0).round() / 10.0;
+                let at = 100.0 * share;
+                let i = MONO_PAN
+                    .partition_point(|row| row.0 < at)
+                    .clamp(1, MONO_PAN.len() - 1);
+                let ((p0, near0, far0), (p1, near1, far1)) = (MONO_PAN[i - 1], MONO_PAN[i]);
+                let u = (at - p0) / (p1 - p0);
+                let root = |db: f64| 10f64.powf(db / 40.0);
+                let between =
+                    |a: f64, b: f64| steps(40.0 * (root(a) + (root(b) - root(a)) * u).log10());
+                (between(near0, near1), between(far0, far1))
+            }
+        }
+    }
+
+    pub fn db(self, pan: f64) -> (f64, f64) {
+        let (near, far) = self.sides((pan.abs() / 100.0).min(1.0));
+        if pan < 0.0 { (near, far) } else { (far, near) }
+    }
+
+    fn track_db(self, pan: f64) -> (f64, f64) {
+        let (left, right) = self.db(pan);
+        let heard = |db: f64| if db == f64::NEG_INFINITY { 0.0 } else { db };
+        (heard(left), heard(right))
+    }
+
+    pub fn track_gains(self, pan: f64) -> (f32, f32) {
+        let (left, right) = self.track_db(pan);
+        (
+            10f64.powf(left / 20.0) as f32,
+            10f64.powf(right / 20.0) as f32,
+        )
+    }
+
+    pub fn clip_gains(self, clip: f64, track: f64) -> (f32, f32) {
+        let (left, right) = self.db(clip + track);
+        let (track_left, track_right) = self.track_db(track);
+        (
+            10f64.powf((left - track_left) / 20.0) as f32,
+            10f64.powf((right - track_right) / 20.0) as f32,
+        )
+    }
 }
 
 impl AudioPiece {
@@ -4246,6 +4346,7 @@ fn bus_for(
         dynamics: t.dynamics.filter(crate::model::TrackDynamics::heard),
         equalizer: t.equalizer.clone().filter(|e| e.heard()),
         pan: t.heard_pan(),
+        law: PanLaw::of(t.format),
         gain_db: t.volume_db,
     });
     bus_of[ti] = Some(buses.len() - 1);
@@ -5185,37 +5286,67 @@ mod tests {
 
     #[test]
     fn the_middle_of_the_pan_changes_no_side() {
-        assert_eq!(pan_db(0.0), (0.0, 0.0));
+        assert_eq!(PanLaw::Stereo.db(0.0), (0.0, 0.0));
     }
 
     #[test]
     fn pan_to_the_right_lowers_the_left_and_raises_the_right() {
-        assert_eq!(pan_db(25.0), (-2.5, 1.9));
+        assert_eq!(PanLaw::Stereo.db(25.0), (-2.5, 1.9));
     }
 
     #[test]
     fn pan_to_the_left_mirrors_pan_to_the_right() {
-        assert_eq!(pan_db(-25.0), (1.9, -2.5));
+        assert_eq!(PanLaw::Stereo.db(-25.0), (1.9, -2.5));
     }
 
     #[test]
     fn the_far_side_of_a_pan_stops_at_minus_six_db() {
-        assert_eq!(pan_db(75.0), (-6.0, 4.9));
+        assert_eq!(PanLaw::Stereo.db(75.0), (-6.0, 4.9));
     }
 
     #[test]
     fn a_full_pan_is_six_db_on_each_side() {
-        assert_eq!(pan_db(100.0), (-6.0, 6.0));
+        assert_eq!(PanLaw::Stereo.db(100.0), (-6.0, 6.0));
     }
 
     #[test]
     fn a_pan_moves_in_steps_of_a_tenth_of_a_db() {
-        assert_eq!(pan_db(1.5), (-0.1, 0.1));
+        assert_eq!(PanLaw::Stereo.db(1.5), (-0.1, 0.1));
     }
 
     #[test]
     fn a_centered_pan_has_unity_gains() {
-        assert_eq!(pan_gains(0.0), (1.0, 1.0));
+        assert_eq!(PanLaw::Stereo.track_gains(0.0), (1.0, 1.0));
+    }
+
+    #[test]
+    fn a_mono_track_gives_minus_three_db_on_each_side_at_the_middle() {
+        assert_eq!(PanLaw::Mono.db(0.0), (-3.0, -3.0));
+    }
+
+    #[test]
+    fn a_mono_track_at_half_left_gives_the_measured_gains() {
+        assert_eq!(PanLaw::Mono.db(-50.0), (-0.4, -11.8));
+    }
+
+    #[test]
+    fn a_full_pan_on_a_mono_track_silences_the_far_side() {
+        assert_eq!(PanLaw::Mono.db(100.0), (f64::NEG_INFINITY, 0.0));
+    }
+
+    #[test]
+    fn a_mono_pan_between_two_measured_values_moves_the_root_of_the_gain_in_a_line() {
+        assert_eq!(PanLaw::Mono.db(-99.5), (0.0, -90.6));
+    }
+
+    #[test]
+    fn a_silent_side_of_a_mono_track_leaves_its_gain_to_the_clips() {
+        assert_eq!(PanLaw::Mono.track_gains(100.0), (1.0, 1.0));
+    }
+
+    #[test]
+    fn a_clip_on_a_mono_track_at_full_right_is_silent_on_the_left() {
+        assert_eq!(PanLaw::Mono.clip_gains(0.0, 100.0), (0.0, 1.0));
     }
 
     fn audio_pieces(f: &Fixture) -> Vec<AudioPiece> {

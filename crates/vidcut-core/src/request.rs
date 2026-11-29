@@ -1851,8 +1851,9 @@ pub enum Request {
         )]
         equalizer: Option<Option<TrackEqualizerSet>>,
         /// The pan, after the equalizer and before the fader, from -100
-        /// (all the way left) to 100 (all the way right). The pan of each
-        /// clip adds to it, and the sum stops at the ends.
+        /// (all the way left) to 100 (all the way right). A value past an
+        /// end is set to that end. The pan of each clip adds to it, and the
+        /// sum stops at the ends.
         #[serde(default)]
         pan: Option<f64>,
         /// The switch of the pan. Off keeps the pan, and the sound plays as
@@ -1932,8 +1933,9 @@ pub enum Request {
         #[serde(default)]
         gain_db: Option<f64>,
         /// The pan, from -100 (all the way left) to 100 (all the way right).
-        /// 0 is the middle. A clip with pan keyframes gets it as a keyframe
-        /// at `at`, also outside the clip.
+        /// 0 is the middle. A value past an end is set to that end. A clip
+        /// with pan keyframes gets it as a keyframe at `at`, also outside
+        /// the clip.
         #[serde(default)]
         pan: Option<f64>,
         /// The switch of the pan. Off keeps the pan, and the sound plays as
@@ -6947,7 +6949,8 @@ pub enum KeyParam {
     /// The volume of a clip's sound, in dB.
     #[default]
     Volume,
-    /// The pan of a clip's sound, from -100 to 100.
+    /// The pan of a clip's sound, from -100 to 100. A value past an end is
+    /// set to that end.
     Pan,
     /// Position X and Y, one keyframe for both: on a clip, as `position`
     /// of `picture.set`; on a title, as fractions of the frame.

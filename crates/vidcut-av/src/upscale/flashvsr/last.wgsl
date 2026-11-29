@@ -3,7 +3,7 @@ struct P { wm: u32, hm: u32, r0: u32, rows: u32, sy0: u32, w: u32, pad0: u32, pa
 @group(0) @binding(1) var<storage, read> src: array<u32>;
 @group(0) @binding(2) var<storage, read> wts: array<u32>;
 @group(0) @binding(3) var<storage, read> bias: array<f32>;
-@group(0) @binding(4) var<storage, read_write> dst: array<atomic<u32>>;
+@group(0) @binding(4) var<storage, read_write> dst: array<f32>;
 
 const K: u32 = 1152u;
 
@@ -12,11 +12,6 @@ var<workgroup> wf: array<vec4<f32>, 1152>;
 fn weight(n: u32, k: u32) -> f32 {
     let v = unpack2x16float(wts[(n * K + k) / 2u]);
     return select(v.x, v.y, k % 2u == 1u);
-}
-
-fn put(at: u32, v: f32) {
-    let code = u32(round(clamp(v, 0.0, 1.0) * 65535.0));
-    atomicOr(&dst[at / 2u], code << (16u * (at % 2u)));
 }
 
 @compute @workgroup_size(16, 16)
@@ -53,7 +48,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_
         }
     }
     let at = (y * p.w + x) * 3u;
-    put(at, a0 + bias[0]);
-    put(at + 1u, a1 + bias[1]);
-    put(at + 2u, a2 + bias[2]);
+    dst[at] = clamp(a0 + bias[0], 0.0, 1.0);
+    dst[at + 1u] = clamp(a1 + bias[1], 0.0, 1.0);
+    dst[at + 2u] = clamp(a2 + bias[2], 0.0, 1.0);
 }
