@@ -7829,10 +7829,10 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - Held longer, J or L plays in that direction at half speed until J, L or K is released.
   - In Dynamic Trim, it runs the trim at half speed.
   - The run then applies as K applies it, as one undo step, as in D32 (not measured)
-  - The sound plays slowed, with its pitch kept, as at any speed other than 1×. This is so forward and backward, on every system.
-  - Measured in Resolve 21.2 on Windows: Play Slow (0.5x) keeps the pitch of a 1 kHz tone, forward and backward.
+  - vidcut: the sound plays slowed, with its pitch kept, as at any speed other than 1×. It does so forward and backward, on every system.
+  - Measured in Resolve 21.2 on Windows: Play Slow (Shift+K) at 0.5x keeps the pitch of a 1 kHz tone, forward and backward.
     - The manual names pitch-corrected slow play only for macOS (p. 871).
-    - Not measured: K held with J or L, and other slow speeds.
+    - Not measured: K held with J or L, other slow speeds, and Linux.
   - The repeats of a held key are not presses. Thus L held alone plays at 1×.
 - **D55. Undo steps** (§8.10; pp. 651–652).
   - The manual does not say what a step is, or how a step gets its name.
