@@ -18,7 +18,9 @@ use vidcut_core::ops::grade::GradeOf;
 use vidcut_core::ops::picture::takes_effects;
 use vidcut_core::place::{Figure, MaskBase, Outline, Shaping, turned};
 use vidcut_core::render::RenderPlan;
-use vidcut_core::request::{GradeLevel, GradePalette, NodeInput, Page, PrimariesView, Viewers};
+use vidcut_core::request::{
+    GradeLevel, GradePalette, NodeInput, Page, PathTool, PrimariesView, Viewers,
+};
 use vidcut_core::shortcuts::{Action, Panel};
 
 use super::color_page::Port;
@@ -163,7 +165,7 @@ pub(super) struct EffectsPage {
     boxed: Option<Boxed>,
     move_offsets: bool,
     pub(super) path_pick: Option<super::tracker_paths::PathPick>,
-    pub(super) path_points: Vec<usize>,
+    pub(super) path_points: Vec<super::tracker_paths::PathPoint>,
     pub(super) path_tool: vidcut_core::request::PathTool,
     pub(super) bending: Option<super::tracker_paths::Bending>,
     graph: NodeView<String>,
@@ -3162,6 +3164,16 @@ impl Workspace {
             self.effects_page
                 .graph
                 .ask(vidcut_core::request::NodeZoom::Original);
+        }
+        if self.picked_path().is_some() {
+            for (action, tool) in [
+                (Action::InsertAndModify, PathTool::InsertAndModify),
+                (Action::ModifyOnly, PathTool::ModifyOnly),
+            ] {
+                if mine.pressed(action) {
+                    self.effects_page.path_tool = tool;
+                }
+            }
         }
         if self.tracks_running().is_empty() {
             self.node_keys(fired, &mine);

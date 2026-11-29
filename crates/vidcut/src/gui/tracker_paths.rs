@@ -14,12 +14,19 @@ const DOT: f32 = 3.0;
 const SHOWN: f32 = 24.0;
 const SETTLE: f64 = 2.0;
 const PICKED: Color32 = Color32::from_rgb(230, 60, 60);
+const CHOSEN: Color32 = Color32::from_rgb(240, 220, 40);
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct PathPick {
     clip: String,
     node: String,
     pattern: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum PathPoint {
+    Bend(usize),
+    Frame(i64),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -113,7 +120,7 @@ struct Hit {
     pick: PathPick,
     path: MotionPath,
     seg: Option<Seg>,
-    bend: Option<usize>,
+    point: Option<PathPoint>,
 }
 
 impl Workspace {
@@ -220,13 +227,23 @@ impl Workspace {
             if !on {
                 continue;
             }
+            let square = |at: [f64; 2], color: Color32| {
+                let r = Rect::from_center_size(screen(at), vec2(2.0 * BEND, 2.0 * BEND));
+                painter.rect_filled(r, CornerRadius::ZERO, color);
+            };
             for (i, b) in path.bends.iter().enumerate() {
-                let r = Rect::from_center_size(screen(b.center), vec2(2.0 * BEND, 2.0 * BEND));
-                let color = match self.effects_page.path_points.contains(&i) {
-                    true => Color32::WHITE,
+                let color = match self.effects_page.path_points.contains(&PathPoint::Bend(i)) {
+                    true => CHOSEN,
                     false => PICKED,
                 };
-                painter.rect_filled(r, CornerRadius::ZERO, color);
+                square(b.center, color);
+            }
+            for p in &self.effects_page.path_points {
+                if let PathPoint::Frame(f) = *p
+                    && let Some(a) = path.area_at(f as f64)
+                {
+                    square(a.center, CHOSEN);
+                }
             }
             let near = hover.and_then(|h| Some((h, nearest_point(path, h, &screen)?.1)));
             if let Some((_, at)) = near.filter(|(h, at)| at.distance(*h) <= SHOWN) {
@@ -247,17 +264,20 @@ impl Workspace {
                     let on = picked.as_ref() == Some(pick);
                     let bend = (path.bends.iter())
                         .position(|b| screen(b.center).distance(press) <= NEAR)
-                        .filter(|_| on);
+                        .map(PathPoint::Bend);
+                    let key = || key_near(path, press, &screen).map(PathPoint::Frame);
+                    let point = on.then(|| bend.or_else(key)).flatten();
                     let seg = (segs(path).into_iter())
+                        .filter(|s| on || !s.gap)
                         .map(|s| (off_line(press, screen(s.from), screen(s.to)), s))
                         .filter(|(d, _)| *d <= NEAR)
                         .min_by(|a, b| a.0.total_cmp(&b.0))
                         .map(|(_, s)| s);
-                    (bend.is_some() || seg.is_some()).then(|| Hit {
+                    (point.is_some() || seg.is_some()).then(|| Hit {
                         pick: pick.clone(),
                         path: path.clone(),
                         seg,
-                        bend,
+                        point,
                     })
                 })
         };
@@ -265,7 +285,7 @@ impl Workspace {
             && let Some(press) = ui.input(|i| i.pointer.interact_pos())
         {
             match hit_at(press) {
-                Some(Hit { bend: Some(i), .. }) => {
+                Some(Hit { point: Some(i), .. }) => {
                     let more = ui.input(|i| i.modifiers.command);
                     let points = &mut self.effects_page.path_points;
                     match points.iter().position(|p| *p == i) {
@@ -295,15 +315,17 @@ impl Workspace {
                 return;
             }
             let start = place(press);
-            let moving = match (hit.bend, hit.seg) {
-                (Some(i), _) => Some((Moving::Bend(i, hit.path.bends[i].center), hit.path.clone())),
-                (None, Some(s)) => self.grabbed(&hit.path, s, press, &screen).or_else(|| {
+            let moving = match (hit.point, hit.seg) {
+                (Some(PathPoint::Bend(i)), _) => {
+                    Some((Moving::Bend(i, hit.path.bends[i].center), hit.path.clone()))
+                }
+                (_, Some(s)) => self.grabbed(&hit.path, s, press, &screen).or_else(|| {
                     let mut path = hit.path.clone();
                     let i = self.bend_into(&mut path, s, start)?;
                     self.effects_page.path_points.clear();
                     Some((Moving::Bend(i, start), path))
                 }),
-                (None, None) => None,
+                (_, None) => None,
             };
             if let Some((moving, path)) = moving {
                 self.effects_page.bending = Some(Bending {
@@ -370,7 +392,7 @@ impl Workspace {
     }
 
     fn inserted(&self, hit: &Hit, at: [f64; 2]) -> Option<serde_json::Value> {
-        let s = hit.seg.filter(|_| hit.bend.is_none())?;
+        let s = hit.seg.filter(|_| hit.point.is_none())?;
         let mut path = hit.path.clone();
         self.bend_into(&mut path, s, at)?;
         Some(json!({
@@ -402,18 +424,30 @@ impl Workspace {
             return false;
         };
         let bends: Vec<PathBend> = (path.bends.iter().enumerate())
-            .filter(|(i, _)| !gone.contains(i))
+            .filter(|(i, _)| !gone.contains(&PathPoint::Bend(*i)))
             .map(|(_, b)| *b)
             .collect();
-        if bends.len() == path.bends.len() {
-            return false;
+        let keys: Vec<i64> = (gone.iter())
+            .filter_map(|p| match *p {
+                PathPoint::Frame(f) => Some(f).filter(|f| path.inner_point(*f)),
+                PathPoint::Bend(_) => None,
+            })
+            .collect();
+        let cut = bends.len() != path.bends.len();
+        if !cut && keys.is_empty() {
+            return true;
         }
-        let params = json!({
+        let mut params = json!({
             "clip": pick.clip,
             "node": pick.node,
             "pattern": pick.pattern + 1,
-            "bends": bends,
         });
+        if cut {
+            params["bends"] = json!(bends);
+        }
+        if !keys.is_empty() {
+            params["remove"] = json!(keys);
+        }
         self.send("motion.set", params);
         true
     }
@@ -467,6 +501,11 @@ fn nearest_on(
     let at = |f: i64| Some((f, screen(path.area_at(f as f64)?.center)));
     let points = frames.into_iter().filter_map(at);
     points.min_by(|a, b| a.1.distance(press).total_cmp(&b.1.distance(press)))
+}
+
+fn key_near(path: &MotionPath, press: Pos2, screen: &dyn Fn([f64; 2]) -> Pos2) -> Option<i64> {
+    let (f, at) = nearest_point(path, press, screen)?;
+    (at.distance(press) <= NEAR && path.inner_point(f)).then_some(f)
 }
 
 fn nearest_point(

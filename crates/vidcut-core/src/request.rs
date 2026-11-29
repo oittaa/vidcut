@@ -4773,9 +4773,9 @@ pub enum Request {
         samples: Vec<PathSample>,
     },
     /// Change the motion path of a pattern of the tracker `node` of a clip.
-    /// `clear` works first, then `samples`, then `bends`. A pattern without a
-    /// path gets one. A bend stays while its two samples are next to each
-    /// other on the path. `comp.set` renames the pattern.
+    /// `clear` works first, then `remove`, then `samples`, then `bends`. A
+    /// pattern without a path gets one. A bend stays while its two samples are
+    /// next to each other on the path. `comp.set` renames the pattern.
     #[serde(rename = "motion.set")]
     MotionSet {
         clip: ClipRef,
@@ -4792,6 +4792,11 @@ pub enum Request {
         /// across that part.
         #[serde(default)]
         clear: Option<[i64; 2]>,
+        /// Frames of the file whose keys go. Each tracked frame next to one of
+        /// them keeps its place. Thus a frame inside a tracked part then lies
+        /// halfway between the frames next to it, and stays in the part.
+        #[serde(default)]
+        remove: Option<Vec<i64>>,
         /// All the points of the path with no frame, in the order of the
         /// path. They take the place of the bends that the path has. `[]`
         /// removes them.

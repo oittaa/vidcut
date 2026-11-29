@@ -120,6 +120,27 @@ impl MotionPath {
         self.tracks.get(i).is_some_and(|t| t[0] <= frame)
     }
 
+    pub fn inner_point(&self, frame: i64) -> bool {
+        let near = [frame.saturating_sub(1), frame, frame.saturating_add(1)];
+        near.iter().all(|f| self.in_track(*f))
+    }
+
+    pub fn without(&self, frames: &[i64]) -> Vec<PathSample> {
+        let gone: HashSet<i64> = frames.iter().copied().collect();
+        let mut next: Vec<i64> = (frames.iter())
+            .flat_map(|f| [f.saturating_sub(1), f.saturating_add(1)])
+            .filter(|f| !gone.contains(f))
+            .collect();
+        next.sort_unstable();
+        next.dedup();
+        let pins = self.pins(&next);
+        let kept: Vec<PathSample> = (self.samples.iter())
+            .filter(|s| !gone.contains(&s.frame))
+            .copied()
+            .collect();
+        put(&kept, &pins)
+    }
+
     fn has_sample(&self, frame: i64) -> bool {
         (self.samples)
             .binary_search_by_key(&frame, |s| s.frame)
@@ -897,6 +918,30 @@ mod tests {
         let path = tracked(&[]);
         let frames: Vec<i64> = path.moved(5, [0.3, 0.2]).iter().map(|s| s.frame).collect();
         assert_eq!(frames, [5]);
+    }
+
+    #[test]
+    fn an_inner_point_has_tracked_frames_on_both_sides() {
+        let path = tracked(&[[0, 20]]);
+        let inner = [0, 5, 10, 20].map(|f| path.inner_point(f));
+        assert_eq!(inner, [false, true, true, false]);
+    }
+
+    #[test]
+    fn a_removed_key_pins_the_tracked_frames_next_to_it() {
+        let path = tracked(&[[0, 20]]);
+        let got: Vec<(i64, [f64; 2])> = (path.without(&[10]).iter())
+            .map(|s| (s.frame, s.center.map(|v| (v * 1e6).round() / 1e6)))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (0, [0.0, 0.0]),
+                (9, [0.54, 0.0]),
+                (11, [0.6, 0.05]),
+                (20, [0.6, 0.5])
+            ]
+        );
     }
 
     #[test]
