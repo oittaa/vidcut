@@ -27,6 +27,7 @@ classDiagram
     id, name, bin
     start_tc
     own: TimelineSettings
+    buses: Bus
   }
   class Compound {
     id, name, bin, removed
@@ -52,7 +53,7 @@ classDiagram
     locked, muted, solo, volume_db
     video_enabled, voice_isolation, dialogue_leveler, duck
     equalizer, pan, pan_on, render_cache
-    format
+    format, outputs
   }
   class Clip {
     id, name, color
@@ -184,6 +185,13 @@ Timelines (spec §3):
   - `Project::checked_out_timeline` and `Project::sheet_key` name what is checked out. Exports while open export that compound clip with no `project` metadata, and `steps::since` reads `sheets_of` including open compounds.
   - The file and the history hold each timeline and compound with its contents (`Project::whole_timeline`, `Project::sheets`, `Project::take_sheets`). Thus a diff names the sheet that changed.
 - `TimelineSettings` (`own`) gives a timeline its own frame rate, size, drop-frame, color space and `Scaling`. Without it, the timeline uses the project's.
+- `Timeline::buses` holds the buses of a timeline (`Bus`): a name, a `TrackFormat`, a fader, a mute and the buses that it outputs to.
+  - Without them, the timeline has one bus: `Bus::first`, a stereo Bus 1. `Project::buses_mut` writes that bus into the timeline before the first change.
+  - A bus has no id of its own. Its id is its place (`Bus::id`, `B1` first). `ops::buses::remove` renumbers the outputs that come after it.
+  - `Track::outputs` names the buses of an audio track. A video track keeps `B1`.
+  - `ops::buses::problem` refuses an output to a missing bus, a repeated output, more than `OUTPUTS_MOST` outputs and a loop (`ops::buses::order`).
+  - It also refuses an adaptive bus, more than `BUSES_MOST` buses and more than `BUS_CHANNELS_MOST` channels.
+  - While a compound clip is open, `Project::buses` gives the default bus, and `Project::buses_mut` refuses.
   - `Project::fps`, `width`, `height`, `start_tc` and `counts_drop_frame` give the values of the open timeline. `Settings` holds the project's own values.
   - `Project::flat_settings` gives `Settings` with the format of the open timeline. The export, the render cache and ducking use it.
 - A timeline in the project locks the project's frame rate and drop-frame (`project_set`). A timeline with its own settings changes them only while it has no clips (`ops::timelines::set`).
@@ -754,6 +762,8 @@ Writing:
   - `Tool::Background` holds a `Background`: its `BackgroundFill`, its four colors, its gradient and its `ImageFormat`.
     - `Corner` names a color and its four `EffectValue`s. Each channel of each color can have keyframes, as Start, End and Offset can.
     - A `GradientStop` is a color at a place on the gradient. `Background::color_at` gives the color between two stops. The gradient bar of the Inspector uses it.
+    - `InterpolationSpace::blend` mixes two stops in RGB, HLS, HSV or LAB. `fs_background` and `fs_noise` do the same math in `space_mix`.
+  - A hue difference within `InterpolationSpace::HALF_TURN_NEAR` of half a turn is half a turn of rising hue. Thus the CPU and the GPU turn the same way.
     - `ImageFormat` holds Auto Resolution and the size in pixels.
   - `Tool::FastNoise` holds a `FastNoise`: its noise values, its `NoiseColoring`, its two colors, its gradient stops and its `ImageFormat`.
     - Its node has two more mask inputs, `NodeInput::DetailMap` and `NodeInput::BrightnessMap`. `Composition::masks_on` gives the masks on any mask input.
@@ -772,6 +782,8 @@ Writing:
     - `Tracker.path_center` tells where a track puts the new part of a path (`PathCenter`, [analysis](analysis.md#tracks)).
     - Why: a track from Select Time starts from the box of the last handle drag, also where the path has a box. The viewer and the track take the same box.
     - The `AdaptiveMode` and the Match Tolerance of the `Tracker` act on its `point` patterns.
+    - A `Pattern` has its own keyframes (`Pattern.keys`): its offsets, and the search area of a `point` pattern. `comp.set` and `comp.key` reach them with `pattern`.
+    - `Node::sampled` samples them with the node. A track takes the search area on its first frame.
   - The Center of a node can follow a pattern of a Tracker of the same composition (`Node.connect`, a `Connect`).
     - `Composition::sampled` writes the value of each connected Center on a frame: the middle of the pattern plus its offset (`Pattern::offset_position_at`). Thus each tool reads its Center in one way.
     - With `size`, a mask also takes the box of the pattern as its picture. Only a mask takes `size`.
@@ -803,7 +815,8 @@ Writing:
   - Why: the names in the request are then those of the model. Each name has one field, and thus one text in the schema and in `--help`.
 - `ops::picture::composition_checked` checks the names, the joins, the loops and each node (`ops::picture::node_checked`). It is part of `ops::picture::checked`.
 - The keyframes of a node are in its `keys`, one `EffectKeys` for each `EffectValue` with keyframes.
-  - The trait `effect_keys::Keyed` holds the keyframe work of an `Effect`, a `Node` and a `Title`: read, write, sample, split, hold, scale, retime and retarget.
+  - The trait `effect_keys::Keyed` holds the keyframe work: read, write, sample, split, hold, scale, retime and retarget.
+  - An `Effect`, a `Node`, a `ShadingElement`, a `Pattern` and a `Title` have it.
   - An `Effect` and a `Node` give only the slots of their values (`Keyed::read_point`, `Keyed::write`). Why: then one copy of the keyframe work serves both.
   - The functions of `Picture` that work on keyframes do not change the keys of the nodes. Why: the keys are on frames of the file, and a trim or a speed change keeps those frames.
 - `picture.clear` of all the tools keeps the composition. `PictureTool::Composition` takes it off.

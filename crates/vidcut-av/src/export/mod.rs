@@ -1642,9 +1642,7 @@ fn encode(
             let spec = &encoding.spec;
             let declick = if settings.declick { DECLICK_MS } else { 0 };
             crate::isolate::check(&plan.audio)?;
-            let mut mix = AudioMix::new(&plan.audio, plan.sample_rate, spec.channels, declick)
-                .ducked(&plan.ducking)
-                .bused(&plan.buses);
+            let mut mix = AudioMix::planned(plan, plan.sample_rate, spec.channels, declick);
             if let Some(target) = a.loudness {
                 let measured =
                     crate::analysis::mix_loudness(plan, spec.channels, declick, Some(cancel))?;

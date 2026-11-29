@@ -67,6 +67,9 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("track.add", &["kind"]),
     ("track.remove", &["track"]),
     ("track.set", &["track"]),
+    ("bus.add", &["format"]),
+    ("bus.set", &["bus"]),
+    ("bus.remove", &["bus"]),
     ("clip.set", &["clips"]),
     ("clip.paste_attributes", &["clips"]),
     ("clip.remove_attributes", &["clips"]),
@@ -409,6 +412,10 @@ const GROUPS: &[(&str, &str)] = &[
     ("compound", "Open, close and configure compound clips"),
     ("track", "Tracks: their header and mixer settings"),
     (
+        "bus",
+        "Buses of the open timeline: what the tracks output to",
+    ),
+    (
         "viewer",
         "What the viewer shows. Framing guides and scopes are preferences; the mode needs a running GUI",
     ),
@@ -536,7 +543,13 @@ const EXAMPLES: &[(&str, &str)] = &[
          vidcut track set A1 --dynamics '{\"compressor\":{\"on\":true,\"ratio\":3},\"makeup_db\":2}'\n  \
          vidcut track set A1 --pan -50\n  \
          vidcut track set A1 --pan-on false\n  \
-         vidcut track set A1 --format 5.1",
+         vidcut track set A1 --format 5.1\n  \
+         vidcut track set A2 --outputs '[\"B1\",\"B2\"]'",
+    ),
+    (
+        "bus.set",
+        "vidcut bus add stereo --name Music\n  vidcut bus set B2 --volume-db -6 --outputs '[\"B1\"]'\n  \
+         vidcut bus set B2 --muted true",
     ),
     (
         "titles.add",

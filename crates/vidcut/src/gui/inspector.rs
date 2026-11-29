@@ -19,12 +19,12 @@ use vidcut_core::model::{
     Composition, Connect, DynamicZoom, Ease, EbuLevel, Effect, EffectKind, EffectType, EffectValue,
     FastNoise, FillMethod, FilmGrain, FilterMethod, FindModel, FindValues, FitCharacters,
     GaussianBlur, Generator, Glow, GlowAlpha, GlowFraming, GlowOutput, Gradient, GradientRepeat,
-    GradientStop, GradientType, GrainComposite, GrainPreset, JoinStyle, Keyframe, Mask,
-    MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode,
-    PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Project,
-    ReferenceTime, Retime, ShadingElement, Sharpen, Speed, SubPixel, Subject, TextLayout, TextPlus,
-    Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, Upscaler, Vignette,
-    VignetteMode, VignetteShape, WindowMethod, ZoomBox,
+    GradientStop, GradientType, GrainComposite, GrainPreset, InterpolationSpace, JoinStyle,
+    Keyframe, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring,
+    PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType,
+    Project, ReferenceTime, Retime, ShadingElement, Sharpen, Speed, SubPixel, Subject, TextLayout,
+    TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, Upscaler,
+    Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use vidcut_core::ops::picture::{cleared, effect_checked, has_picture};
 use vidcut_core::place::{crop_unit, mapped};
@@ -118,13 +118,19 @@ enum Key {
     Picture(Field),
     Effect(usize, Knob),
     Node(usize, EffectValue, usize),
-    Shading(usize, u8, EffectValue, usize),
+    Part(usize, Part, EffectValue, usize),
     Center(Axis),
     Volume,
     Pan,
     Speed,
     Rate,
     Length,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Part {
+    Element(u8),
+    Pattern(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1132,7 +1138,7 @@ impl Key {
         match self {
             Key::Picture(f) => f.label(),
             Key::Effect(_, k) => k.dial().label,
-            Key::Node(..) | Key::Shading(..) => "",
+            Key::Node(..) | Key::Part(..) => "",
             Key::Center(Axis::X) => "Center X",
             Key::Center(Axis::Y) => "Center Y",
             Key::Volume => "Volume",
@@ -1159,7 +1165,7 @@ impl Key {
             Key::Rate => " fps",
             Key::Effect(..)
             | Key::Node(..)
-            | Key::Shading(..)
+            | Key::Part(..)
             | Key::Center(_)
             | Key::Length
             | Key::Pan => "",
@@ -1170,7 +1176,8 @@ impl Key {
         match self {
             Key::Picture(f) => f.speed(),
             Key::Effect(_, k) => k.dial().speed,
-            Key::Node(_, v, _) | Key::Shading(_, _, v, _) => node_speed(v),
+            Key::Part(_, Part::Pattern(_), ..) => 0.001,
+            Key::Node(_, v, _) | Key::Part(_, _, v, _) => node_speed(v),
             Key::Center(_) => 0.005,
             Key::Volume => 0.1,
             Key::Pan => 0.5,
@@ -1190,7 +1197,7 @@ impl Key {
                 | Field::LinkedZoomY,
             ) => (3, 3),
             Key::Picture(_) => (0, 2),
-            Key::Effect(..) | Key::Node(..) | Key::Shading(..) | Key::Center(_) => (3, 3),
+            Key::Effect(..) | Key::Node(..) | Key::Part(..) | Key::Center(_) => (3, 3),
             Key::Volume | Key::Pan => (1, 1),
             Key::Speed => (0, 2),
             Key::Rate => (0, 3),
@@ -1202,7 +1209,7 @@ impl Key {
         match self {
             Key::Picture(f) => f.usual(),
             Key::Effect(_, k) => k.dial().usual,
-            Key::Node(..) | Key::Shading(..) | Key::Center(_) | Key::Volume | Key::Pan => 0.0,
+            Key::Node(..) | Key::Part(..) | Key::Center(_) | Key::Volume | Key::Pan => 0.0,
             Key::Speed => 100.0,
             Key::Rate | Key::Length => 0.0,
         }
@@ -1274,7 +1281,7 @@ fn node_effect(n: &Node) -> Option<Effect> {
 
 fn node_value_of(f: Key, n: &Node) -> Option<EffectValue> {
     match f {
-        Key::Node(_, v, _) | Key::Shading(_, _, v, _) => Some(v),
+        Key::Node(_, v, _) | Key::Part(_, _, v, _) => Some(v),
         Key::Effect(_, k) => node_effect(n).and_then(|e| k.value_of(&e)).map(|(v, _)| v),
         _ => None,
     }
@@ -1286,11 +1293,20 @@ fn sensed_label(ui: &mut egui::Ui, text: &str, set: bool) -> egui::Response {
     ui.add(egui::Label::new(text).sense(egui::Sense::click()))
 }
 
-fn element_of(f: Key) -> Option<u8> {
+fn part_of(f: Key) -> Option<Part> {
     match f {
-        Key::Shading(_, e, ..) => Some(e),
+        Key::Part(_, part, ..) => Some(part),
         _ => None,
     }
+}
+
+fn part_keyed(f: Key, mut params: Value) -> Value {
+    match part_of(f) {
+        Some(Part::Element(e)) => params["element"] = json!(e),
+        Some(Part::Pattern(k)) => params["pattern"] = json!(k),
+        None => {}
+    }
+    params
 }
 
 fn element_set(slot: usize, e: u8, put: &str, value: Value) -> Act {
@@ -1350,14 +1366,14 @@ fn element_value(
     let usual = ShadingElement::new(s.element)
         .read_point(v)
         .map_or(point, |(p, _)| p);
-    let part = (slot, s, Some(s.element));
+    let part = (slot, s, Some(Part::Element(s.element)));
     keyed_row(ui, i, part, (v, text, usual), Look::default(), acts);
 }
 
 fn keyed_row<K: Keyed>(
     ui: &mut egui::Ui,
     i: &Inspector,
-    (slot, n, part): (usize, &K, Option<u8>),
+    (slot, n, part): (usize, &K, Option<Part>),
     (v, text, usual): (EffectValue, &str, [f64; 2]),
     look: Look<'_>,
     acts: &mut Vec<Act>,
@@ -1367,7 +1383,7 @@ fn keyed_row<K: Keyed>(
     };
     let keys = i.part_mark(slot, part, v);
     let field = |axis: usize| match part {
-        Some(e) => Key::Shading(k, e, v, axis),
+        Some(part) => Key::Part(k, part, v, axis),
         None => Key::Node(k, v, axis),
     };
     let fields = match v.pair() {
@@ -1393,7 +1409,8 @@ fn keyed_row<K: Keyed>(
             false => json!(usual[0]),
         };
         acts.push(match part {
-            Some(e) => element_set(slot, e, &v.name(), to),
+            Some(Part::Element(e)) => element_set(slot, e, &v.name(), to),
+            Some(Part::Pattern(_)) => Act::Put(fields[0], usual[0]),
             None => node_set(slot, &v.name(), to),
         });
     }
@@ -1408,10 +1425,6 @@ fn fixed_row(ui: &mut egui::Ui, text: &str, mut now: f64) {
         ui.add(egui::DragValue::new(&mut now).min_size(size));
     });
     ui.end_row();
-}
-
-fn offset_row(ui: &mut egui::Ui, (id, text): (egui::Id, &str), now: f64) -> Option<f64> {
-    number_row(ui, (id, text), (now, 0.0), (Pattern::OFFSETS, 0.001))
 }
 
 fn number_row(
@@ -1944,7 +1957,7 @@ fn channels_folded(tool: &Tool, mut params: Value) -> Value {
 fn gradient_rows(
     ui: &mut egui::Ui,
     (slot, name): (usize, &str),
-    (colors, set): (&[GradientStop], bool),
+    (colors, set, space): (&[GradientStop], bool, InterpolationSpace),
     acts: &mut Vec<Act>,
 ) {
     let id = ui.make_persistent_id(("inspector-gradient", slot, name));
@@ -1972,7 +1985,11 @@ fn gradient_rows(
         let x = bar.left() + k as f32 * width / columns as f32;
         let column =
             egui::Rect::from_x_y_ranges(x..=x + width / columns as f32 + 0.5, bar.y_range());
-        painter.rect_filled(column, 0.0, shown_color(Background::color_at(&stops, t)));
+        painter.rect_filled(
+            column,
+            0.0,
+            shown_color(Background::color_at(&stops, t, space)),
+        );
     }
     let x_of = |s: &GradientStop| bar.left() + s.position as f32 * width;
     for (k, s) in stops.iter().enumerate() {
@@ -2017,7 +2034,7 @@ fn gradient_rows(
                 let mut more = stops.clone();
                 more.push(GradientStop {
                     position: t,
-                    color: Background::color_at(&stops, t),
+                    color: Background::color_at(&stops, t, space),
                 });
                 let (more, k) = stops_sorted(more, stops.len());
                 ui.data_mut(|d| d.insert_temp(picked_id, k));
@@ -2072,18 +2089,23 @@ fn gradient_rows(
         acts.push(node_set(slot, "stops", json!(Background::STOPS_USUAL)));
     }
     ui.end_row();
-    let Some(stop) = stops.get(picked) else {
-        return;
-    };
-    let now = stop.color;
-    label(ui, "Stop Color", false);
-    let mut rgba = now.map(|v| v as f32);
-    if ui.color_edit_button_rgba_unmultiplied(&mut rgba).changed() {
-        let mut next = stops.clone();
-        next[picked].color = rgba.map(f64::from);
-        acts.push(node_set(slot, "stops", json!(next)));
+    if let Some(stop) = stops.get(picked) {
+        label(ui, "Stop Color", false);
+        let mut rgba = stop.color.map(|v| v as f32);
+        if ui.color_edit_button_rgba_unmultiplied(&mut rgba).changed() {
+            let mut next = stops.clone();
+            next[picked].color = rgba.map(f64::from);
+            acts.push(node_set(slot, "stops", json!(next)));
+        }
+        ui.end_row();
     }
-    ui.end_row();
+    let spaces = (
+        &InterpolationSpace::ALL[..],
+        InterpolationSpace::label as fn(InterpolationSpace) -> &'static str,
+    );
+    let now = (space, InterpolationSpace::default());
+    let row = (slot, "Interpolation Space", "interpolation_space");
+    choice_row(ui, row, now, spaces, acts);
 }
 
 fn background_rows(
@@ -2133,7 +2155,7 @@ fn background_rows(
         );
         value(ui, acts, V::Start, "Start");
         value(ui, acts, V::End, "End");
-        let stops = (b.colors(), !b.stops.is_empty());
+        let stops = (b.colors(), !b.stops.is_empty(), b.space());
         gradient_rows(ui, (slot, &n.name), stops, acts);
         value(ui, acts, V::Offset, "Offset");
         let repeats = (
@@ -2205,7 +2227,7 @@ fn noise_rows(
             }
         }
         NoiseColoring::Gradient => {
-            let stops = (f.colors(), !f.stops.is_empty());
+            let stops = (f.colors(), !f.stops.is_empty(), f.space());
             gradient_rows(ui, (slot, &n.name), stops, acts);
             value(ui, acts, V::Offset, "Offset");
             let repeats = (
@@ -2768,7 +2790,7 @@ impl Inspector {
         self.part_mark(slot, None, v)
     }
 
-    fn part_mark(&self, slot: usize, part: Option<u8>, v: EffectValue) -> Option<KeyMark> {
+    fn part_mark(&self, slot: usize, part: Option<Part>, v: EffectValue) -> Option<KeyMark> {
         self.marks
             .iter()
             .find(|(n, p, w, _)| *n == slot && *p == part && *w == v)
@@ -2817,7 +2839,16 @@ impl Workspace {
                 for s in (1..=ShadingElement::ELEMENTS).map(|e| t.element(e)) {
                     for v in s.values() {
                         let m = frame_mark(s.keys_of(v), at);
-                        let part = (node_slot(k), Some(s.element), v, m);
+                        let part = (node_slot(k), Some(Part::Element(s.element)), v, m);
+                        self.inspector.marks.push(part);
+                    }
+                }
+            }
+            if let Tool::Tracker(t) = &n.tool {
+                for (p, pattern) in (1..).zip(&t.patterns) {
+                    for v in pattern.values() {
+                        let m = frame_mark(pattern.keys_of(v), at);
+                        let part = (node_slot(k), Some(Part::Pattern(p)), v, m);
                         self.inspector.marks.push(part);
                     }
                 }
@@ -2912,6 +2943,7 @@ impl Workspace {
         };
         let cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
         let mut naming = self.inspector.naming.take();
+        let i = &self.inspector;
         let kept = t.find.unwrap_or_default();
         let subject = kept.subject.unwrap_or_default();
         let model = kept.model.unwrap_or_default().for_subject(subject);
@@ -3062,20 +3094,18 @@ impl Workspace {
                     naming = None;
                 }
                 ui.end_row();
+                let shown = pattern.adopted(at as f64);
+                let k = u32::try_from(pick + 1).unwrap_or(u32::MAX);
+                let part = (slot, &shown, Some(Part::Pattern(k)));
                 if pattern.kind() == PatternKind::Point {
                     let now = [pattern.wide(), pattern.high()];
                     let sides = [
                         ("Pattern Width", "pattern_width"),
                         ("Pattern Height", "pattern_height"),
-                        ("Search Width", "search_width"),
-                        ("Search Height", "search_height"),
                     ];
-                    let search = pattern.search();
                     let rows = [
                         (now[0], Pattern::POINT_SIDE, Pattern::SIDES),
                         (now[1], Pattern::POINT_SIDE, Pattern::SIDES),
-                        (search[0], Pattern::SEARCH, Pattern::SEARCHES),
-                        (search[1], Pattern::SEARCH, Pattern::SEARCHES),
                     ];
                     for (i, ((name, put), (now, usual, range))) in
                         sides.into_iter().zip(rows).enumerate()
@@ -3089,17 +3119,21 @@ impl Workspace {
                             sends.push(set(params));
                         }
                     }
-                }
-                let now = pattern.shift();
-                for (axis, name) in ["X Offset", "Y Offset"].into_iter().enumerate() {
-                    let id =
-                        ui.scope_id()
-                            .with(("pattern-offset", &clip.id, &node.name, pick, axis));
-                    if let Some(v) = offset_row(ui, (id, name), now[axis]) {
-                        let mut to = now;
-                        to[axis] = v;
-                        sends.push(set(json!({ "pattern": pick + 1, "pattern_offset": to })));
+                    let searches = [
+                        (EffectValue::SearchWidth, "Search Width"),
+                        (EffectValue::SearchHeight, "Search Height"),
+                    ];
+                    for (v, name) in searches {
+                        let usual = [Pattern::SEARCH, 0.0];
+                        keyed_row(ui, i, part, (v, name, usual), Look::default(), acts);
                     }
+                }
+                let offsets = [
+                    (EffectValue::XOffset, "X Offset"),
+                    (EffectValue::YOffset, "Y Offset"),
+                ];
+                for (v, name) in offsets {
+                    keyed_row(ui, i, part, (v, name, [0.0; 2]), Look::default(), acts);
                 }
                 if pattern.kind() == PatternKind::Point {
                     label(ui, "Select Time", false);
@@ -3343,13 +3377,13 @@ impl Workspace {
                 }
                 Act::Toggle(f) => {
                     if let Some(v) = node_value_of(f, stored) {
-                        let params = json!({ "value": v, "element": element_of(f) });
+                        let params = part_keyed(f, json!({ "value": v }));
                         self.send_node("comp.key", clip, stored, params);
                     }
                 }
                 Act::KeyEase(f, ease) => {
                     if let Some(v) = node_value_of(f, stored) {
-                        let params = json!({ "value": v, "ease": ease, "element": element_of(f) });
+                        let params = part_keyed(f, json!({ "value": v, "ease": ease }));
                         self.send_node("comp.key", clip, stored, params);
                     }
                 }
@@ -3357,10 +3391,15 @@ impl Workspace {
                     let Some(v) = node_value_of(f, stored) else {
                         continue;
                     };
-                    let times: Vec<i64> = match (element_of(f), &stored.tool) {
-                        (Some(e), Tool::TextPlus(t)) => {
+                    let times: Vec<i64> = match (part_of(f), &stored.tool) {
+                        (Some(Part::Element(e)), Tool::TextPlus(t)) => {
                             t.element(e).keys_of(v).iter().map(|k| k.frame).collect()
                         }
+                        (Some(Part::Pattern(k)), Tool::Tracker(t)) => (t.patterns)
+                            .get((k as usize).saturating_sub(1))
+                            .map_or_else(Vec::new, |p| {
+                                p.keys_of(v).iter().map(|k| k.frame).collect()
+                            }),
                         _ => stored.keys_of(v).iter().map(|k| k.frame).collect(),
                     };
                     if let Some(t) = next_key(times.into_iter(), self.page_at(), dir) {
@@ -3404,7 +3443,7 @@ impl Workspace {
                 params[v.name()] = if v.pair() { json!(point) } else { json!(value) };
                 channels_folded(&shown.tool, params)
             }
-            Key::Shading(_, e, v, axis) => {
+            Key::Part(_, Part::Element(e), v, axis) => {
                 let Tool::TextPlus(t) = &shown.tool else {
                     return;
                 };
@@ -3414,6 +3453,22 @@ impl Workspace {
                 point[axis] = value;
                 let mut params = json!({ "element": e });
                 params[v.name()] = if v.pair() { json!(point) } else { json!(value) };
+                params
+            }
+            Key::Part(_, Part::Pattern(k), v, _) => {
+                let i = (k as usize).saturating_sub(1);
+                let Some(p) = shown.tool.tracker().and_then(|t| t.patterns.get(i)) else {
+                    return;
+                };
+                let mut params = json!({ "pattern": k });
+                match v {
+                    EffectValue::XOffset | EffectValue::YOffset => {
+                        let mut to = p.shift();
+                        to[usize::from(v == EffectValue::YOffset)] = value;
+                        params["pattern_offset"] = json!(to);
+                    }
+                    _ => params[v.name()] = json!(value),
+                }
                 params
             }
             Key::Effect(_, k) => {
@@ -3435,7 +3490,7 @@ impl Workspace {
             return;
         };
         let k = match h.field {
-            Key::Node(k, ..) | Key::Shading(k, ..) => k,
+            Key::Node(k, ..) | Key::Part(k, ..) => k,
             Key::Effect(n, _) => match slot_node(n) {
                 Some(k) => k,
                 None => return,
@@ -3453,7 +3508,16 @@ impl Workspace {
                 point[axis] = h.value;
                 n.write_point(v, point);
             }
-            Key::Shading(_, e, v, axis) => {
+            Key::Part(_, Part::Pattern(k), v, _) => {
+                let Tool::Tracker(t) = &mut n.tool else {
+                    return;
+                };
+                if let Some(p) = t.patterns.get_mut((k as usize).saturating_sub(1)) {
+                    p.key_list_mut().retain(|x| x.value != v);
+                    p.write(v, h.value);
+                }
+            }
+            Key::Part(_, Part::Element(e), v, axis) => {
                 let (Tool::TextPlus(was), Tool::TextPlus(t)) = (&shown.tool, &mut n.tool) else {
                     return;
                 };
@@ -3687,7 +3751,7 @@ pub struct Inspector {
     effect_picked: Option<usize>,
     effect_shut: bool,
     effects_seen: Option<(String, Vec<Effect>)>,
-    marks: Vec<(usize, Option<u8>, EffectValue, KeyMark)>,
+    marks: Vec<(usize, Option<Part>, EffectValue, KeyMark)>,
     watched: Option<(std::sync::Weak<Project>, Vec<String>)>,
 }
 
@@ -4133,7 +4197,7 @@ fn drag(
                 .custom_parser(typed)
                 .min_size(vec2(FIELD_WIDTH, ui.spacing().interact_size.y));
             let axis = match f {
-                Key::Node(_, _, a) | Key::Shading(_, _, _, a) => a,
+                Key::Node(_, _, a) | Key::Part(_, _, _, a) => a,
                 _ => 0,
             };
             if let Some(u) = look.units.map(|u| u[axis]) {
@@ -5990,19 +6054,20 @@ impl Workspace {
         }
     }
 
-    fn settle_effects(&mut self, chosen: &[Chosen]) {
-        let added = self.settled_effects(chosen);
-        if added.is_some_and(super::effect_overlay::has_point) {
-            self.show_effects_overlay();
+    pub(super) fn effect_in_view(&self, clip: &str, count: usize) -> Option<usize> {
+        let i = &self.inspector;
+        match &i.effects_seen {
+            Some((id, _)) if id == clip => i.effect_picked,
+            _ => (count > 0).then_some(0),
         }
     }
 
-    fn settled_effects<'a>(&mut self, chosen: &'a [Chosen]) -> Option<&'a Effect> {
+    fn settle_effects(&mut self, chosen: &[Chosen]) {
         let i = &mut self.inspector;
         let seen = i.effects_seen.take();
         let [c] = chosen else {
             i.effect_picked = None;
-            return None;
+            return;
         };
         let now = &c.stored.effects;
         let first = (!now.is_empty()).then_some(0);
@@ -6012,22 +6077,20 @@ impl Workspace {
                 i.effect_picked = first;
                 i.effect_shut = false;
                 i.effects_seen = Some((c.id.clone(), now.clone()));
-                return None;
+                return;
             }
         };
         let changed = (0..was.len().max(now.len())).find(|&k| was.get(k) != now.get(k));
         let Some(k) = changed else {
             i.effects_seen = Some((c.id.clone(), was));
-            return None;
+            return;
         };
         let picked = i.effect_picked.filter(|&p| p < was.len());
-        let mut added = None;
         match now.len().cmp(&was.len()) {
             std::cmp::Ordering::Greater => {
                 i.tab = Tab::Effects;
                 i.effect_picked = Some(k);
                 i.effect_shut = false;
-                added = now.get(k);
             }
             std::cmp::Ordering::Less => match picked {
                 Some(p) if p == k => {
@@ -6050,7 +6113,6 @@ impl Workspace {
             i.effect_picked = first;
         }
         i.effects_seen = Some((c.id.clone(), now.clone()));
-        added
     }
 
     fn send_effect(&mut self, method: &str, chosen: &[Chosen], n: usize, mut params: Value) {
@@ -6384,7 +6446,7 @@ impl Workspace {
                 });
             }
             Key::Effect(n, k) => self.send_knob(chosen, (n, k), value),
-            Key::Node(..) | Key::Shading(..) => {}
+            Key::Node(..) | Key::Part(..) => {}
             Key::Center(axis) => self.send_center(axis, value, chosen),
             Key::Volume => self.send_volume(sounds, value),
             Key::Pan => self.send_pan(sounds, value),
@@ -7073,14 +7135,6 @@ impl Workspace {
                 let i = &mut self.inspector;
                 i.effect_shut = i.effect_picked == Some(n) && !i.effect_shut;
                 i.effect_picked = Some(n);
-                let shut = i.effect_shut;
-                let pointed = chosen
-                    .first()
-                    .and_then(|c| c.stored.effects.get(n))
-                    .is_some_and(super::effect_overlay::has_point);
-                if pointed && !shut {
-                    self.show_effects_overlay();
-                }
             }
             Act::Tab(tab) => self.inspector.tab = tab,
             Act::Tint(effect, from, to) => {
@@ -7211,7 +7265,7 @@ impl Workspace {
         let gone = |k: Key| match k {
             Key::Picture(_) | Key::Center(_) => chosen.is_empty(),
             Key::Effect(n, _) => chosen.first().is_none_or(|c| c.shown.effects.len() <= n),
-            Key::Node(..) | Key::Shading(..) => true,
+            Key::Node(..) | Key::Part(..) => true,
             Key::Volume | Key::Pan => sounds.is_empty(),
             Key::Speed | Key::Rate | Key::Length => paced.is_empty(),
         };

@@ -250,6 +250,9 @@ pub struct Timeline {
     /// `all`.
     #[serde(default)]
     pub clip_filter: ClipFilter,
+    /// Its own buses, `B1` first. Left out, it has one: Bus 1, in Stereo.
+    #[serde(default)]
+    pub buses: Option<Vec<Bus>>,
     /// Video tracks `V1…` first, then audio tracks `A1…`.
     pub tracks: SharedVec<Track>,
     /// Timeline In/Out marks.
@@ -558,6 +561,8 @@ struct TimelineOut<'a> {
     render: RenderRange,
     #[serde(skip_serializing_if = "ClipFilter::is_all")]
     clip_filter: &'a ClipFilter,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    buses: Option<&'a [Bus]>,
     tracks: &'a [Track],
     #[serde(skip_serializing_if = "Marks::is_empty")]
     marks: &'a Marks,
@@ -578,6 +583,7 @@ impl<'a> TimelineOut<'a> {
             grade: t.grade.as_ref(),
             render: t.render,
             clip_filter: &t.clip_filter,
+            buses: t.buses.as_deref(),
             tracks: s.tracks,
             marks: s.marks,
             markers: s.markers,
@@ -2214,9 +2220,81 @@ impl TrackFormat {
         }
     }
 
+    pub fn of_mix(channels: u16) -> Self {
+        match channels {
+            0 | 1 => Self::Mono,
+            2 => Self::Stereo,
+            6 => Self::FiveOne,
+            8 => Self::SevenOne,
+            n => Self::Adaptive(n.min(u16::from(ADAPTIVE_MOST)) as u8),
+        }
+    }
+
     pub fn is_stereo(&self) -> bool {
         *self == Self::Stereo
     }
+}
+
+/// A bus of a timeline: it mixes the tracks and the buses that output to
+/// it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Bus {
+    /// The name in the Mixer and in the menus of the outputs.
+    pub name: String,
+    /// Its channels, as the type of an audio track.
+    pub format: TrackFormat,
+    /// The fader, in dB, from -100 to 10. -100 stands for the fader's
+    /// bottom, minus infinity: the bus is silent. Left out at 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub volume_db: f64,
+    /// The bus is silent. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub muted: bool,
+    /// The buses that it outputs to (`B2`), never itself. A bus may not
+    /// reach itself through other buses. Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<String>,
+}
+
+pub const OUTPUTS_MOST: usize = 10;
+pub const BUSES_MOST: usize = 256;
+pub const BUS_CHANNELS_MOST: usize = 512;
+
+impl Bus {
+    pub fn first() -> Self {
+        Self::new(1, TrackFormat::Stereo)
+    }
+
+    pub fn new(number: usize, format: TrackFormat) -> Self {
+        Self {
+            name: format!("Bus {number}"),
+            format,
+            volume_db: 0.0,
+            muted: false,
+            outputs: Vec::new(),
+        }
+    }
+
+    pub fn id(index: usize) -> String {
+        format!("B{}", index + 1)
+    }
+
+    pub fn index(id: &str) -> Option<usize> {
+        let n: usize = id.strip_prefix('B')?.parse().ok()?;
+        (n >= 1 && id == format!("B{n}")).then(|| n - 1)
+    }
+
+    pub fn heard(&self) -> bool {
+        !self.muted && !crate::validate::fader_silent(self.volume_db)
+    }
+}
+
+fn first_bus() -> Vec<String> {
+    vec![Bus::id(0)]
+}
+
+fn is_first_bus(outputs: &[String]) -> bool {
+    outputs.len() == 1 && outputs[0] == Bus::id(0)
 }
 
 impl std::fmt::Display for TrackFormat {
@@ -2396,8 +2474,7 @@ pub struct Track {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_isolation: Option<VoiceIsolation>,
     /// The Dialogue Leveler of an audio track, on the mix of its clips,
-    /// before its Dynamics. It runs on a track of one or two channels, in a
-    /// project of one or two channels.
+    /// before its Dynamics. It runs on a track of one or two channels.
     /// Left out when the track has none, as a new track: then it is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dialogue_leveler: Option<DialogueLeveler>,
@@ -2431,6 +2508,12 @@ pub struct Track {
     /// Left out when stereo, and on a video track.
     #[serde(default, skip_serializing_if = "TrackFormat::is_stereo")]
     pub format: TrackFormat,
+    /// The buses of its timeline that an audio track outputs to (`B2`), at
+    /// most 10. A track with none is not heard. Inside a compound clip, the
+    /// track goes to the track that holds the clip instead. Left out when
+    /// it is `B1` alone, as on a new track.
+    #[serde(default = "first_bus", skip_serializing_if = "is_first_bus")]
+    pub outputs: Vec<String>,
     /// A name shown in the track header and the mixer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -6803,6 +6886,11 @@ pub struct Pattern {
     /// box, not this point. Left out while it is the middle of the own box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tracked_center: Option<[f64; 2]>,
+    /// The keyframes of its `x_offset` and `y_offset`, and of the
+    /// `search_width` and `search_height` of a `point` pattern, on frames of
+    /// the composition. Left out when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<EffectKeys>,
 }
 
 /// The pattern of a tracker that the center of a node follows.
@@ -6954,6 +7042,9 @@ pub struct Background {
     /// 0 and white at 1.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stops: Vec<GradientStop>,
+    /// How a `gradient` blends the colors between two stops. Usual: `rgb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interpolation_space: Option<InterpolationSpace>,
     /// Moves a `gradient` along its line, as a part of its length, from
     /// -1000000 to 1000000. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7005,6 +7096,25 @@ pub enum GradientType {
     Radial,
     /// In a counterclockwise sweep about `start`.
     Angle,
+}
+
+/// How a gradient blends the colors between two stops. The alpha blends in a
+/// straight line in each space.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InterpolationSpace {
+    /// Red, green and blue each blend in a straight line.
+    #[default]
+    Rgb,
+    /// The hue turns the shorter way, and lightness and saturation blend in
+    /// straight lines. A gray has the hue of red.
+    Hls,
+    /// The hue turns the shorter way, and saturation and value blend in
+    /// straight lines. A gray has the hue of red.
+    Hsv,
+    /// CIE L*a*b* with the D65 white blends in straight lines. The colors
+    /// go to XYZ as linear values with the Rec. 709 primaries.
+    Lab,
 }
 
 /// What a gradient shows when its `offset` moves it past its start and its
@@ -7118,6 +7228,9 @@ pub struct FastNoise {
     /// stops. Left out, black at 0 and white at 1.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stops: Vec<GradientStop>,
+    /// How `gradient` blends the colors between two stops. Usual: `rgb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interpolation_space: Option<InterpolationSpace>,
     /// Moves the level of `gradient` along its stops: the level less the
     /// offset gives the color. From -1000000 to 1000000. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7870,6 +7983,8 @@ pub struct EffectKeys {
 /// `seethe_rate` and the four channels of `color1` and `color2`. A title has
 /// the values of its shadow and its background, from `shadow_offset` to
 /// `background_opacity`. `shadow_offset` and `background_center` are points.
+/// A pattern of a `tracker` has `x_offset` and `y_offset`, and a `point`
+/// pattern also `search_width` and `search_height`.
 /// `freeze` of a Film Grain is a curve from 0 to 1. Freeze is on where the
 /// curve is 0.5 or more.
 #[derive(
@@ -8025,6 +8140,8 @@ pub enum EffectValue {
     BackgroundCornerRadius,
     BackgroundCenter,
     BackgroundOpacity,
+    SearchWidth,
+    SearchHeight,
 }
 
 /// What an effect does, with its own values.
@@ -11705,6 +11822,7 @@ impl Project {
             grade: None,
             render: RenderRange::Entire,
             clip_filter: ClipFilter::All,
+            buses: None,
             tracks: Self::fresh_tracks(),
             marks: Marks::default(),
             markers: Vec::new(),
@@ -11769,6 +11887,29 @@ impl Project {
         }
         self.timeline()
             .map_or_else(|| self.settings.first_hour(), |t| t.start_tc)
+    }
+
+    pub fn buses(&self) -> Cow<'_, [Bus]> {
+        let own = match self.compound_path.is_empty() {
+            true => self.timeline().and_then(|t| t.buses.as_deref()),
+            false => None,
+        };
+        match own {
+            Some(b) => Cow::Borrowed(b),
+            None => Cow::Owned(vec![Bus::first()]),
+        }
+    }
+
+    pub fn buses_mut(&mut self) -> crate::error::Result<&mut Vec<Bus>> {
+        if !self.compound_path.is_empty() {
+            return Err(crate::error::Error::invalid(
+                "close the open compound clip first: the buses are the timeline's",
+            ));
+        }
+        let t = self.timeline_mut().ok_or_else(|| {
+            crate::error::Error::invalid("the project has no timeline: make one with timeline.new")
+        })?;
+        Ok(t.buses.get_or_insert_with(|| vec![Bus::first()]))
     }
 
     pub fn timeline_grade(&self) -> Option<&Grade> {
@@ -12307,6 +12448,7 @@ impl Track {
             pan_on: true,
             video_enabled: true,
             format: TrackFormat::Stereo,
+            outputs: first_bus(),
             name: None,
             transitions: Vec::new(),
             render_cache: true,

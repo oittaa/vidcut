@@ -13,12 +13,12 @@ use crate::model::{
     EbuLevel, EffectType, EffectValue, FillMethod, FilterMethod, FindModel, FindValues,
     FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade, GradeKeyKind,
     GradeWindow, GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset, Handle,
-    JoinStyle, LowerThirdLine, MaskChannel, MergeEdges, MergeOperator, Node, NoiseColoring,
-    PaintMode, PathCenter, PathSample, PatternChannel, PictureTool, PictureTransition, PivotType,
-    Place, ReferenceTime, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject,
-    SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip,
-    TrackWay, TrackerMerge, TrackerOperation, VignetteMode, VignetteShape, WindowKind,
-    WindowMethod, ZoomBox,
+    InterpolationSpace, JoinStyle, LowerThirdLine, MaskChannel, MergeEdges, MergeOperator, Node,
+    NoiseColoring, PaintMode, PathCenter, PathSample, PatternChannel, PictureTool,
+    PictureTransition, PivotType, Place, ReferenceTime, Stabilization, StabilizeMode, Stabilizing,
+    SubPixel, Subject, SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle,
+    ToolType, TrackClip, TrackWay, TrackerMerge, TrackerOperation, VignetteMode, VignetteShape,
+    WindowKind, WindowMethod, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -1813,7 +1813,7 @@ pub enum Request {
         /// Dynamics: each field given replaces its own, and null takes it
         /// off with its settings. `{"on": true}` turns it on, and
         /// `{"on": false}` turns it off and keeps its settings. It needs a
-        /// track and a project of one or two channels.
+        /// track of one or two channels.
         #[serde(
             default,
             deserialize_with = "given",
@@ -1866,6 +1866,11 @@ pub enum Request {
         /// many as it has.
         #[serde(default)]
         format: Option<crate::model::TrackFormat>,
+        /// Bus Outputs: the buses of the open timeline that an audio track
+        /// outputs to (`B1`), at most 10. An empty list outputs to none,
+        /// and the track is not heard.
+        #[serde(default)]
+        outputs: Option<Vec<String>>,
         /// Download what this computer doesn't have yet: Voice Isolation's
         /// model, or the speech detector of ducking by speech, each checked
         /// against its SHA-256. Without it, a missing file is an error that
@@ -1918,6 +1923,56 @@ pub enum Request {
         /// style replaces the track's. Not with `style`.
         #[serde(default)]
         look: Option<String>,
+    },
+    /// The buses of the open timeline, `B1` first: each with its id, name,
+    /// format, channels, fader, mute, the buses it outputs to and the audio
+    /// tracks that output to it.
+    #[serde(rename = "bus.list")]
+    BusList {},
+    /// Add Bus: add a bus after the others, at most 256 buses with 512
+    /// channels in all. Left out, the name is Bus and the next number that
+    /// no bus has. Returns the id of the bus as `bus`. No track outputs to
+    /// it yet.
+    #[serde(rename = "bus.add")]
+    BusAdd {
+        /// Its channels, as the type of an audio track, not adaptive. Left
+        /// out, stereo.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<crate::model::TrackFormat>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// Change a bus of the open timeline: its name, its format, its fader,
+    /// its mute, and the buses it outputs to.
+    #[serde(rename = "bus.set")]
+    BusSet {
+        /// The id of the bus (`B1`).
+        bus: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// Its channels, as the type of an audio track.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<crate::model::TrackFormat>,
+        /// The fader, in dB, from -100 to 10. -100 stands for the fader's
+        /// bottom, minus infinity: the bus is silent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        volume_db: Option<f64>,
+        /// The bus is silent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        muted: Option<bool>,
+        /// The buses it outputs to (`B2`), at most 10, never itself. A bus
+        /// may not reach itself through other buses. An empty list outputs
+        /// to none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outputs: Option<Vec<String>>,
+    },
+    /// Delete Bus: remove a bus of the open timeline. The tracks and buses
+    /// that output to it lose that output. The buses after it are
+    /// renumbered. `B1` cannot be removed.
+    #[serde(rename = "bus.remove")]
+    BusRemove {
+        /// The id of the bus (`B1`).
+        bus: String,
     },
     /// Enable/disable video (D), mute, gain (dB, -100..30), pan, equalizer, Dialogue Leveler, compressor, Noise Reduction,
     /// fades, name, Clip Color, Voice Isolation, Retime Process and Render Cache. The sound settings of a picture clip go to
@@ -4629,7 +4684,8 @@ pub enum Request {
     },
     /// The Keyframe button of one value of a node of a clip's composition,
     /// or of all its values without `value`. With `element`, the values are
-    /// those of that shading element of a `text_plus`. With a keyframe on
+    /// those of that shading element of a `text_plus`. With `pattern`, they
+    /// are those of that pattern of a `tracker`, from 1. With a keyframe on
     /// `frame`, it removes the keyframes of those values on that frame.
     /// Without one, it puts a keyframe on `frame` on each of those values.
     /// With `ease`, it only gives the keyframes on `frame` that ease. A
@@ -4641,6 +4697,8 @@ pub enum Request {
         node: String,
         #[serde(default)]
         element: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pattern: Option<u32>,
         #[serde(default)]
         frame: Option<i64>,
         #[serde(default)]
@@ -5790,7 +5848,7 @@ pub enum Request {
     /// clip (the topmost clip at the playhead when none is selected), the
     /// viewer's `color_tool` (the switch, Auto Color and Reset of the Auto
     /// Color tool of node 1), the viewer's `effects_overlay` (a handle on
-    /// the point of each effect of the selected clip), the viewer's
+    /// the point of the effect that the Inspector picked), the viewer's
     /// `smart_reframe` box (the `reference` that Reframe sends), `tools`,
     /// the viewer's row of Transform, Crop, Dynamic Zoom, Color, Effects
     /// Overlay, Smart Reframe and their buttons, `title_text` (the text of
@@ -7654,9 +7712,10 @@ pub enum GuiPanel {
     /// The viewer's Smart Reframe box: the box on the frame that Reframe
     /// sends as the `reference` of `picture.reframe`.
     SmartReframe,
-    /// The viewer's effect handles on the selected clip: a handle on the
-    /// point of each effect that is on and has one. A drag on a handle sends
-    /// `effects.set` with that point.
+    /// The viewer's effect handle: a handle on the point of the effect that
+    /// the Inspector picked, when it is on and has one. The clip is the one
+    /// selected clip, or the topmost clip at the playhead when none is
+    /// selected. A drag on the handle sends `effects.set` with that point.
     EffectsOverlay,
     /// The viewer's Tools row: Transform, Crop, Dynamic Zoom, Color, Effects
     /// Overlay and Smart Reframe, the flips, Swap, the ease, Auto Color and
@@ -8606,6 +8665,10 @@ pub struct NodeChange {
     /// 2 to 64 stops. They replace all the stops.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stops: Option<Vec<GradientStop>>,
+    /// How the gradient of a `background` or a `fast_noise` blends the
+    /// colors between two stops.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interpolation_space: Option<InterpolationSpace>,
     /// What the gradient of a `background` or a `fast_noise` shows past
     /// its ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -9846,6 +9909,7 @@ impl Request {
                     | Self::ProjectSummary {}
                     | Self::ProjectCreate { .. }
                     | Self::TrackList {}
+                    | Self::BusList {}
                     | Self::BinsList {}
                     | Self::MarksGet {}
                     | Self::KeyframesList { .. }

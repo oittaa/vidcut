@@ -133,12 +133,12 @@ fn a_muted_source_track_still_keys_the_compressor() {
     set_dynamics(&mut f, "A1", dynamics);
     f.ok(req("track.set", json!({ "track": "A2", "muted": true })));
     let plan = crate::render::flatten(f.editor.project(), 0, 100).unwrap();
-    let key = plan.buses[0].key.clone().unwrap();
+    let key = plan.strips[0].key.clone().unwrap();
     let sources = key.audio[0]
         .iter()
         .filter(|piece| matches!(piece, crate::render::AudioPiece::Source { .. }))
         .count();
-    assert_eq!((plan.buses.len(), key.audio.len(), sources), (1, 1, 1));
+    assert_eq!((plan.strips.len(), key.audio.len(), sources), (1, 1, 1));
 }
 
 #[test]
@@ -154,9 +154,9 @@ fn a_compound_clip_on_the_source_track_keys_the_compressor() {
     set_dynamics(&mut f, "A1", dynamics);
     f.ok(req("track.set", json!({ "track": "A2", "muted": true })));
     let plan = crate::render::flatten(f.editor.project(), 0, 100).unwrap();
-    let key = plan.buses[0].key.clone().unwrap();
-    let inner_bus = &key.buses[1];
-    assert_eq!((key.audio.len(), key.buses.len()), (1, 2));
+    let key = plan.strips[0].key.clone().unwrap();
+    let inner_bus = &key.strips[1];
+    assert_eq!((key.audio.len(), key.strips.len()), (1, 2));
     assert_eq!(
         (inner_bus.into, inner_bus.lanes.clone()),
         (Some(0), vec![0])

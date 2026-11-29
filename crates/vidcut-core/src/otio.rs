@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Clip, ClipAudio, Compound, Grade, ImageSequence, Kept, Keyframe, Marks, Media, Picture,
+    Bus, Clip, ClipAudio, Compound, Grade, ImageSequence, Kept, Keyframe, Marks, Media, Picture,
     Project, Section, Settings, Speed, Title, TrackKind,
 };
 use crate::store::{absolute_elsewhere, is_drive, windows_absolute};
@@ -1110,6 +1110,9 @@ fn export_with(
         if t.solo_safe {
             meta["solo_safe"] = json!(true);
         }
+        if t.kind == TrackKind::Audio && t.outputs != [Bus::id(0)] {
+            meta["outputs"] = json!(t.outputs);
+        }
         if t.pan != 0.0 {
             meta["pan"] = json!(t.pan);
         }
@@ -1171,6 +1174,12 @@ fn export_with(
     let mut ours = json!({ "fps": p.fps(), "marks": marks });
     if let Some(grade) = p.timeline_grade() {
         ours["grade"] = json!(grade);
+    }
+    if let Some(buses) = (p.timeline())
+        .filter(|_| p.compound_path.is_empty())
+        .and_then(|t| t.buses.as_ref())
+    {
+        ours["buses"] = json!(buses);
     }
     if span.is_none() && p.compound_path.is_empty() {
         ours["project"] = json!(ProjectMeta {
@@ -1737,6 +1746,7 @@ pub struct ImportedTrack {
     pub video_enabled: bool,
     pub render_cache: bool,
     pub format: crate::model::TrackFormat,
+    pub outputs: Vec<String>,
     pub name: Option<String>,
 }
 
@@ -1789,6 +1799,10 @@ impl ImportedTrack {
                 .and_then(crate::model::TrackFormat::parse)
                 .filter(|_| audio)
                 .unwrap_or_default(),
+            outputs: serde_json::from_value(meta["outputs"].clone())
+                .ok()
+                .filter(|_| audio)
+                .unwrap_or_else(|| vec![Bus::id(0)]),
             name: match meta.get("name") {
                 Some(name) => name.as_str().map(String::from),
                 None => otio["name"]
@@ -1851,6 +1865,7 @@ pub struct Imported {
     pub markers: Vec<ImportedMarker>,
     pub marks: Marks,
     pub grade: Option<Grade>,
+    pub buses: Option<Vec<Bus>>,
     pub has_audio_tracks: bool,
     pub project: Option<ProjectMeta>,
     pub warnings: Vec<String>,
@@ -2760,6 +2775,10 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
         .get("grade")
         .and_then(|v| serde_json::from_value::<Grade>(v.clone()).ok())
         .filter(|g| crate::ops::grade::checked(g).is_ok());
+    let buses = tl["metadata"][VIDCUT]
+        .get("buses")
+        .and_then(|v| serde_json::from_value::<Vec<Bus>>(v.clone()).ok())
+        .filter(|b| crate::ops::buses::problem(b).is_none());
     let project = tl["metadata"][VIDCUT]
         .get("project")
         .and_then(|v| match serde_json::from_value::<ProjectMeta>(v.clone()) {
@@ -2791,6 +2810,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
         markers,
         marks,
         grade,
+        buses,
         has_audio_tracks: !audio_tracks.is_empty(),
         project,
         warnings,
@@ -2823,6 +2843,10 @@ fn track_kept(
     })
 }
 
+pub fn unheard_bus_outputs(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
+    track_kept(p, span, "Bus Outputs", |t| t.outputs != [Bus::id(0)])
+}
+
 pub fn unheard_ducking(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
     track_kept(p, span, "Ducking", |t| {
         t.duck.as_ref().is_some_and(|d| d.on)
@@ -2843,7 +2867,7 @@ pub fn unheard_track_equalizer(p: &Project, span: Option<(i64, i64)>) -> Option<
 
 pub fn unheard_track_leveler(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
     track_kept(p, span, "The Dialogue Leveler of a track", |t| {
-        t.dialogue_leveler.is_some_and(|l| l.heard()) && crate::leveler::fits(p, t.format)
+        t.dialogue_leveler.is_some_and(|l| l.heard()) && crate::leveler::fits(t.format)
     })
 }
 

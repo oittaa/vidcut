@@ -36,7 +36,17 @@ pub struct RenderPlan {
     /// The mix of each track with sound, before the plan's mix. Left out
     /// when the plan has no sound.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub buses: Vec<Bus>,
+    pub strips: Vec<Strip>,
+    /// The buses of the timeline, `B1` first. The strips go to them, and
+    /// the plan's sound is the sound of one of them. Left out when the plan
+    /// has no sound, and for the sound of one source: the strips then go
+    /// to the plan's mix.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buses: Vec<BusMix>,
+    /// The bus that the plan's sound is, as an index of `buses`: the
+    /// first, or the one that an export names. Left out at 0.
+    #[serde(default, skip_serializing_if = "is_first")]
+    pub bus: usize,
     /// Timeline range this plan renders, `[start, end)`.
     pub range: (i64, i64),
     /// A name for the output (per-clip exports: the clip's name).
@@ -93,21 +103,21 @@ fn colors_in(p: &Project, plan: &RenderPlan) -> Option<Hdr> {
     share.mostly_hdr().then(|| share.transfer())
 }
 
-/// The mix of a track: its own lanes and the buses of the tracks inside its
+/// The mix of a track: its own lanes and the strips of the tracks inside its
 /// compound clips. The mix goes through the track's Dialogue Leveler, its
 /// Dynamics, its equalizer, its pan and its fader, in that order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct Bus {
+pub struct Strip {
     /// The lanes of the plan's `audio` that it mixes: its track's own.
     pub lanes: Vec<usize>,
-    /// The earlier bus that it is mixed into: that of the track that holds
+    /// The earlier strip that it is mixed into: that of the track that holds
     /// it in a compound clip. Left out for a track of the timeline, which
-    /// goes to the plan's mix.
+    /// goes to its `outputs`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub into: Option<usize>,
     /// The Dialogue Leveler of its track. It runs on the whole mix, across
     /// the edges and gaps of the clips. Left out when it is not heard, and
-    /// on a track or a project of more than two channels.
+    /// on a track of more than two channels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leveler: Option<crate::model::DialogueLeveler>,
     /// The Dynamics of its track. Left out when they are not heard.
@@ -130,6 +140,59 @@ pub struct Bus {
     pub law: PanLaw,
     /// The fader of its track, in dB.
     pub gain_db: f64,
+    /// The channels that it mixes in: those of the widest bus that its
+    /// track goes to. Left out in a mix with no buses, which mixes in the
+    /// plan's channels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<TrackFormat>,
+    /// The buses that it goes to, as indexes of the plan's `buses`: those
+    /// of its track. Left out for a strip that goes `into` another, and in
+    /// a mix with no buses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<usize>,
+}
+
+/// A bus of the timeline: it mixes the strips and the buses that go to
+/// it. Its fader comes after the mix.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BusMix {
+    /// Its channels.
+    pub format: TrackFormat,
+    /// Its fader, in dB.
+    pub gain_db: f64,
+    /// It is muted, or its fader is at the bottom. Left out when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub silent: bool,
+    /// The buses that it goes to, as indexes of the plan's `buses`. Left
+    /// out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<usize>,
+}
+
+fn is_first(bus: &usize) -> bool {
+    *bus == 0
+}
+
+pub fn bus_order(targets: &[Vec<usize>]) -> Option<Vec<usize>> {
+    let mut feeds = vec![0usize; targets.len()];
+    for &t in targets.iter().flatten() {
+        *feeds.get_mut(t)? += 1;
+    }
+    let mut ready: Vec<usize> = (0..targets.len())
+        .rev()
+        .filter(|&i| feeds[i] == 0)
+        .collect();
+    let mut out = Vec::with_capacity(targets.len());
+    while let Some(i) = ready.pop() {
+        out.push(i);
+        for &t in &targets[i] {
+            feeds[t] -= 1;
+            if feeds[t] == 0 {
+                ready.push(t);
+            }
+        }
+    }
+    (out.len() == targets.len()).then_some(out)
 }
 
 /// The source of a Sidechain, as a mix of its own.
@@ -138,11 +201,11 @@ pub struct SidechainMix {
     /// The lanes of the source track and of the tracks of its compound
     /// clips, after the volume of their clips.
     pub audio: Vec<Vec<AudioPiece>>,
-    /// The buses of those lanes. The first is that of the source track, with
+    /// The strips of those lanes. The first is that of the source track, with
     /// none of its mute, fader, pan, pan law or effects: each channel passes
     /// at 0 dB. The others are those of the tracks of its compound clips, as
     /// in the plan.
-    pub buses: Vec<Bus>,
+    pub strips: Vec<Strip>,
 }
 
 impl SidechainMix {
@@ -150,7 +213,7 @@ impl SidechainMix {
         let lanes = (0..audio.len()).collect();
         Self {
             audio,
-            buses: vec![Bus {
+            strips: vec![Strip {
                 lanes,
                 into: None,
                 leveler: None,
@@ -160,6 +223,8 @@ impl SidechainMix {
                 pan: 0.0,
                 law: PanLaw::Stereo,
                 gain_db: 0.0,
+                format: None,
+                outputs: Vec::new(),
             }],
         }
     }
@@ -2583,7 +2648,7 @@ struct Inner {
 }
 
 type Within = Vec<Inner>;
-type PlannedAudio = (Vec<Vec<AudioPiece>>, Vec<LaneTrack>, Vec<Bus>);
+type PlannedAudio = (Vec<Vec<AudioPiece>>, Vec<LaneTrack>, Vec<Strip>);
 
 pub const NESTED: usize = 8;
 
@@ -3689,7 +3754,11 @@ fn plan_lanes(p: &Project, a: i64, b: i64) -> Result<(RenderPlan, Vec<LaneTrack>
     };
     let s = &p.flat_settings();
     let video = planned_video(p, within, (a, b))?;
-    let (audio, lanes, buses) = planned_audio(p, within, (a, b))?;
+    let (audio, lanes, strips) = planned_audio(p, within, (a, b))?;
+    let buses = match strips.is_empty() {
+        true => Vec::new(),
+        false => planned_buses(p),
+    };
     let ducking = crate::duck::planned(p, &lanes, a, b);
     let plan = RenderPlan {
         fps: s.fps,
@@ -3701,7 +3770,9 @@ fn plan_lanes(p: &Project, a: i64, b: i64) -> Result<(RenderPlan, Vec<LaneTrack>
         video,
         audio,
         ducking,
+        strips,
         buses,
+        bus: 0,
         range: (a, b),
         name: "timeline".into(),
         colors: None,
@@ -4369,15 +4440,19 @@ fn track_lanes(
 
 fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Result<PlannedAudio> {
     let any_solo = p.any_solo();
+    let routed = p.compound_path.is_empty();
     let mut audio = Vec::new();
     let mut lanes = Vec::new();
-    let mut buses = Vec::new();
-    let mut bus_of = vec![None; p.tracks.len()];
+    let mut strips = Vec::new();
+    let mut strip_of = vec![None; p.tracks.len()];
     for (ti, track) in p.tracks.iter().enumerate() {
         if !track.in_mix(any_solo) || track.clips.iter().all(|c| c.audio.is_none()) {
             continue;
         }
         let root = hosts(within, ti).last().map_or(track, |&i| &p.tracks[i]);
+        if routed && root.outputs.is_empty() {
+            continue;
+        }
         let first_lane = audio.len();
         for lane in track_lanes(p, within, ti, &hosts(within, ti), span)? {
             audio.push(lane);
@@ -4387,25 +4462,49 @@ fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Resu
             });
         }
         if audio.len() > first_lane {
-            let b = bus_for(p, within, ti, &mut buses, &mut bus_of);
-            buses[b].lanes.extend(first_lane..audio.len());
+            let b = strip_for(p, within, (ti, true), &mut strips, &mut strip_of);
+            strips[b].lanes.extend(first_lane..audio.len());
         }
     }
-    for b in bus_of.iter().flatten().copied() {
-        let source = buses[b]
+    for b in strip_of.iter().flatten().copied() {
+        let source = strips[b]
             .dynamics
             .as_ref()
             .filter(|d| d.compressor.on)
             .and_then(|d| d.sidechain.source())
             .map(str::to_string);
         if let Some(source) = source
-            && buses[b].key.is_none()
+            && strips[b].key.is_none()
         {
-            buses[b].key = Some(sidechain_of(p, within, &source, span)?);
+            strips[b].key = Some(sidechain_of(p, within, &source, span)?);
         }
     }
+    for (ti, b) in strip_of.iter().enumerate() {
+        if let Some(b) = *b
+            && strips[b].into.is_none()
+        {
+            strips[b].outputs = match routed {
+                true => (p.tracks[ti].outputs.iter())
+                    .filter_map(|o| crate::model::Bus::index(o))
+                    .collect(),
+                false => vec![0],
+            };
+        }
+    }
+    Ok((audio, lanes, strips))
+}
 
-    Ok((audio, lanes, buses))
+fn planned_buses(p: &Project) -> Vec<BusMix> {
+    (p.buses().iter())
+        .map(|b| BusMix {
+            format: b.format,
+            gain_db: b.volume_db,
+            silent: !b.heard(),
+            outputs: (b.outputs.iter())
+                .filter_map(|o| crate::model::Bus::index(o))
+                .collect(),
+        })
+        .collect()
 }
 
 fn sidechain_of(
@@ -4418,8 +4517,8 @@ fn sidechain_of(
     let Some(si) = p.track_index(source) else {
         return Ok(key);
     };
-    let mut bus_of = vec![None; p.tracks.len()];
-    bus_of[si] = Some(0);
+    let mut strip_of = vec![None; p.tracks.len()];
+    strip_of[si] = Some(0);
     let quiet = |i: usize| within.and_then(|w| w.get(i)).is_some_and(|n| n.quiet);
     for ti in 0..p.tracks.len() {
         let chain = hosts(within, ti);
@@ -4433,8 +4532,8 @@ fn sidechain_of(
         let first = key.audio.len();
         key.audio.extend(track_lanes(p, within, ti, below, span)?);
         if key.audio.len() > first {
-            let b = bus_for(p, within, ti, &mut key.buses, &mut bus_of);
-            key.buses[b].lanes.extend(first..key.audio.len());
+            let b = strip_for(p, within, (ti, false), &mut key.strips, &mut strip_of);
+            key.strips[b].lanes.extend(first..key.audio.len());
         }
     }
     Ok(key)
@@ -4451,28 +4550,28 @@ fn hosts(within: Option<&Within>, ti: usize) -> Vec<usize> {
     chain
 }
 
-fn bus_for(
+fn strip_for(
     p: &Project,
     within: Option<&Within>,
-    ti: usize,
-    buses: &mut Vec<Bus>,
-    bus_of: &mut [Option<usize>],
+    (ti, own): (usize, bool),
+    strips: &mut Vec<Strip>,
+    strip_of: &mut [Option<usize>],
 ) -> usize {
-    if let Some(b) = bus_of[ti] {
+    if let Some(b) = strip_of[ti] {
         return b;
     }
     let into = within
         .and_then(|w| w.get(ti))
         .and_then(|i| i.host)
-        .map(|h| bus_for(p, within, h, buses, bus_of));
+        .map(|h| strip_for(p, within, (h, own), strips, strip_of));
     let t = &p.tracks[ti];
-    buses.push(Bus {
+    strips.push(Strip {
         lanes: Vec::new(),
         into,
         leveler: t
             .dialogue_leveler
             .filter(crate::model::DialogueLeveler::heard)
-            .filter(|_| crate::leveler::fits(p, t.format)),
+            .filter(|_| crate::leveler::fits(t.format)),
         dynamics: t
             .dynamics
             .clone()
@@ -4482,9 +4581,11 @@ fn bus_for(
         pan: t.heard_pan(),
         law: PanLaw::of(t.format),
         gain_db: t.volume_db,
+        format: own.then_some(t.format),
+        outputs: Vec::new(),
     });
-    bus_of[ti] = Some(buses.len() - 1);
-    buses.len() - 1
+    strip_of[ti] = Some(strips.len() - 1);
+    strips.len() - 1
 }
 
 fn played(m: &Media, audio: &crate::model::ClipAudio, format: TrackFormat) -> Option<Box<Heard>> {
@@ -4696,6 +4797,7 @@ fn alone(p: &Project, clip: &str, input: Option<&str>) -> Result<RenderPlan> {
     };
     let mut plan = flatten(&alone, from, to)?;
     plan.audio.clear();
+    plan.strips.clear();
     plan.buses.clear();
     plan.colors = timeline_colors(p);
     Ok(plan)
@@ -4828,6 +4930,7 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
         t.equalizer = None;
         t.pan = 0.0;
         t.pan_on = true;
+        t.outputs = vec![crate::model::Bus::id(0)];
         for x in &mut t.clips {
             x.enabled = true;
             if let Some(s) = x.audio.as_mut() {
@@ -4845,7 +4948,10 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
             }
         }
     }
-    flatten(&alone, from, to)
+    let mut plan = flatten(&alone, from, to)?;
+    plan.buses.clear();
+    plan.bus = 0;
+    Ok(plan)
 }
 
 pub fn clip_frame(p: &Project, clip: &str, at: i64) -> Result<VideoPiece> {
@@ -5029,7 +5135,9 @@ fn tape_plan(
         video,
         audio: vec![lane],
         ducking: Vec::new(),
+        strips: Vec::new(),
         buses: Vec::new(),
+        bus: 0,
         range: (0, frames),
         name: "tape".into(),
         colors: None,
@@ -5083,7 +5191,9 @@ pub fn places_sound(p: &Project, rows: &[crate::model::GroupRow]) -> Result<Rend
         video: vec![VideoPiece::black(end)],
         audio,
         ducking: Vec::new(),
+        strips: Vec::new(),
         buses: Vec::new(),
+        bus: 0,
         range: (0, end),
         name: "places".into(),
         colors: None,

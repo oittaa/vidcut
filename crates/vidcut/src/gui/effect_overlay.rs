@@ -1,17 +1,20 @@
 use std::time::Instant;
 
-use eframe::egui::{self, CursorIcon, Pos2, Rect, Stroke, Vec2, vec2};
+use eframe::egui::{self, Color32, CursorIcon, Pos2, Rect, Stroke, Vec2, vec2};
 use serde_json::json;
 use vidcut_core::effect_keys::Keyed;
-use vidcut_core::model::{Effect, EffectValue, Picture};
-use vidcut_core::place::{OnFrame, point_value};
+use vidcut_core::model::{Clip, Effect, EffectValue, Picture, Project, TrackKind};
+use vidcut_core::ops::picture::has_picture;
+use vidcut_core::place::OnFrame;
 
-use super::placing::{effect_frame, target};
+use super::placing::{effect_frame, topmost};
 use super::timeline::tools::landing;
 use super::workspace::Workspace;
 
-const GRAB: f32 = 6.0;
-const ARM: f32 = 10.0;
+const ARM: f32 = 8.5;
+const SLANT: f32 = 6.0;
+const GRAB: f32 = 10.0;
+const LINE: f32 = 2.0;
 const PLACES: i32 = 4;
 
 #[derive(Debug, Clone)]
@@ -35,36 +38,58 @@ pub struct Grab {
 
 #[derive(Debug, Clone, Copy)]
 struct Spot {
-    effect: usize,
     value: EffectValue,
     point: [f64; 2],
     at: Pos2,
+    zoom: Vec2,
 }
 
-pub(super) fn has_point(e: &Effect) -> bool {
-    e.on && point_value(&e.kind).is_some()
+fn inspected<'a>(p: &'a Project, selected: &[String], at: i64) -> Option<&'a Clip> {
+    let mut shown = selected.iter().filter_map(|id| {
+        let (ti, ci) = p.find_clip(id)?;
+        let c = &p.tracks[ti].clips[ci];
+        (p.tracks[ti].kind == TrackKind::Video && has_picture(c)).then_some(c)
+    });
+    match (shown.next(), shown.next()) {
+        (Some(c), None) => Some(c),
+        (None, _) => p.clip(&topmost(p, at)?),
+        _ => None,
+    }
+}
+
+fn spot(on: &OnFrame, e: &Effect, frame: i64, screen: impl Fn([f64; 2]) -> Pos2) -> Option<Spot> {
+    let (value, point) = on
+        .point_of(&e.sampled(frame as f64).kind)
+        .filter(|_| e.on)?;
+    let [zx, zy] = on.zoom();
+    Some(Spot {
+        value,
+        point,
+        at: screen(point),
+        zoom: vec2(zx as f32, zy as f32),
+    })
+}
+
+fn reach(s: &Spot) -> f32 {
+    GRAB.max(ARM * s.zoom.x.max(s.zoom.y))
+}
+
+fn asterisk(painter: &egui::Painter, s: &Spot) {
+    let line = Stroke::new(LINE, Color32::WHITE);
+    let arms = [
+        vec2(ARM, 0.0),
+        vec2(0.0, ARM),
+        vec2(SLANT, SLANT),
+        vec2(SLANT, -SLANT),
+    ];
+    for arm in arms.map(|a| a * s.zoom) {
+        painter.line_segment([s.at - arm, s.at + arm], line);
+    }
 }
 
 fn rounded(v: f64) -> f64 {
     let k = 10f64.powi(PLACES);
     (v * k).round() / k
-}
-
-fn spots(on: &OnFrame, p: &Picture, frame: i64, screen: impl Fn([f64; 2]) -> Pos2) -> Vec<Spot> {
-    p.effects
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| e.on)
-        .filter_map(|(effect, e)| {
-            let (value, point) = on.point_of(&e.sampled(frame as f64).kind)?;
-            Some(Spot {
-                effect,
-                value,
-                point,
-                at: screen(point),
-            })
-        })
-        .collect()
 }
 
 fn moved(h: &Held, d: Vec2, scale: Vec2) -> Option<Picture> {
@@ -94,17 +119,13 @@ impl Workspace {
     pub(super) fn show_effects_overlay(&mut self) {
         let g = &mut self.timeline.picture_grab;
         (g.tool, g.color, g.reframe, g.effects) = (None, false, false, true);
-        self.select_shown();
     }
 
     pub(super) fn effects_overlay_button(&mut self, ui: &mut egui::Ui, found: bool) {
         let lit = self.effects_overlay_shown();
         let b = egui::Button::selectable(lit, "Effects Overlay");
         if ui.add_enabled(found || lit, b).clicked() {
-            match lit {
-                true => self.timeline.picture_grab.effects = false,
-                false => self.show_effects_overlay(),
-            }
+            self.show_effects_overlay();
         }
     }
 
@@ -153,7 +174,7 @@ impl Workspace {
         let at = self.snap.player(crate::live::PlayerId::Timeline).position;
         let found = p
             .as_deref()
-            .and_then(|p| Some((p, target(p, &self.snap.selection.clips, at)?)));
+            .and_then(|p| Some((p, inspected(p, &self.snap.selection.clips, at)?)));
         let sized = picture.width() > 0.0 && picture.height() > 0.0;
         let (Some((p, c)), true, true) = (found, sized, self.effects_overlay_shown()) else {
             self.timeline.picture_grab.effect.held = None;
@@ -171,26 +192,19 @@ impl Workspace {
                 .map_or_else(|| stored.clone(), |(_, x)| x)
         };
         let shown = shown_of(self);
+        let picked = self.effect_in_view(&c.id, shown.effects.len());
         let on = effect_frame(p, c, shown.clone(), at);
-        let marks = spots(&on, &shown, frame, screen);
-        let near = |q: Pos2| {
-            marks
-                .iter()
-                .rev()
-                .map(|s| (s, s.at.distance(q)))
-                .filter(|(_, d)| *d <= GRAB * 1.6)
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(s, _)| *s)
-        };
+        let mark = picked.and_then(|k| Some((k, spot(&on, shown.effects.get(k)?, frame, screen)?)));
+        let near = |q: Pos2| mark.filter(|(_, s)| s.at.distance(q) <= reach(s));
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let g = &mut self.timeline.picture_grab.effect;
         if resp.drag_started()
             && let Some(press) = ui.input(|i| i.pointer.press_origin())
-            && let Some(s) = near(press)
+            && let Some((effect, s)) = near(press)
         {
             g.held = Some(Held {
                 clip: c.id.clone(),
-                effect: s.effect,
+                effect,
                 value: s.value,
                 from: press,
                 point: s.point,
@@ -220,13 +234,8 @@ impl Workspace {
         self.sync_picture_preview();
         let shown = shown_of(self);
         let on = effect_frame(p, c, shown.clone(), at);
-        let painter = ui.painter_at(picture);
-        let line = Stroke::new(1.5, super::theme::colors().accent);
-        for s in spots(&on, &shown, frame, screen) {
-            painter.circle_stroke(s.at, GRAB, line);
-            for arm in [vec2(ARM, 0.0), vec2(0.0, ARM)] {
-                painter.line_segment([s.at - arm, s.at + arm], line);
-            }
+        if let Some(s) = picked.and_then(|k| spot(&on, shown.effects.get(k)?, frame, screen)) {
+            asterisk(&ui.painter_at(picture), &s);
         }
         busy
     }
@@ -235,17 +244,31 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use vidcut_core::model::{
-        Clip, EffectKind, EffectType, MosaicBlur, Project, Settings, Vignette, VignetteMode,
+        EffectKind, EffectType, MosaicBlur, Settings, Track, Vignette, VignetteMode,
     };
 
     use super::*;
 
-    fn clip() -> Clip {
+    fn clip_at(id: &str, start: i64) -> Clip {
         serde_json::from_value(json!({
-            "id": "c1", "media": "m1", "start": 0, "duration": 100,
+            "id": id, "media": "m1", "start": start, "duration": 100,
             "source_in": 0, "video": true, "enabled": true
         }))
         .expect("clip")
+    }
+
+    fn clip() -> Clip {
+        clip_at("c1", 0)
+    }
+
+    fn inspected_of(selected: &[&str], at: i64) -> Option<String> {
+        let mut p = Project::new(Settings::default());
+        p.tracks[0] = Track {
+            clips: vec![clip_at("c1", 0), clip_at("c2", 100)].into(),
+            ..Track::new("V1", TrackKind::Video)
+        };
+        let selected: Vec<String> = selected.iter().map(|s| s.to_string()).collect();
+        inspected(&p, &selected, at).map(|c| c.id.clone())
     }
 
     fn held(e: Effect, frame: i64) -> Held {
@@ -336,6 +359,23 @@ mod tests {
     fn an_effect_that_is_off_has_no_handle() {
         let mut e = advanced();
         e.on = false;
-        assert!(!has_point(&e));
+        let p = Project::new(Settings::default());
+        let on = effect_frame(&p, &clip(), Picture::default(), 0);
+        assert!(spot(&on, &e, 0, |_| Pos2::ZERO).is_none());
+    }
+
+    #[test]
+    fn a_selected_clip_away_from_the_playhead_keeps_its_handle() {
+        assert_eq!(inspected_of(&["c2"], 50), Some("c2".into()));
+    }
+
+    #[test]
+    fn with_no_clip_selected_the_clip_at_the_playhead_has_the_handle() {
+        assert_eq!(inspected_of(&[], 150), Some("c2".into()));
+    }
+
+    #[test]
+    fn two_selected_clips_have_no_handle() {
+        assert_eq!(inspected_of(&["c1", "c2"], 50), None);
     }
 }

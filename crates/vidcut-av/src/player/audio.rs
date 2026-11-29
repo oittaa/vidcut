@@ -81,9 +81,7 @@ pub(crate) fn run(shared: Arc<Shared>) {
     };
     let plan = &first.plan.plan;
     let mut p = Producer {
-        mix: AudioMix::new(&plan.audio, plan.sample_rate, plan.channels, DECLICK_MS)
-            .ducked(&plan.ducking)
-            .bused(&plan.buses),
+        mix: AudioMix::planned(plan, plan.sample_rate, plan.channels, DECLICK_MS),
         plan: first.plan.clone(),
         plan_gen: first.plan_gen,
         run: None,
@@ -128,8 +126,7 @@ impl Producer {
             };
             self.plan = snap.plan.clone();
             self.plan_gen = snap.plan_gen;
-            let plan = &self.plan.plan;
-            self.mix.replan(&plan.audio, &plan.ducking, &plan.buses, at);
+            self.mix.replan(&self.plan.plan, at);
             self.trims_gen = None;
             if self.run.is_some() {
                 self.restart(at);
