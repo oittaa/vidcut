@@ -18,7 +18,7 @@ pub struct TrackPanUi {
     dragging: Option<(String, f64)>,
 }
 
-fn pan_text(pan: f64) -> String {
+pub(super) fn pan_text(pan: f64) -> String {
     let size = (pan.abs() * 10.0).round() / 10.0;
     if size == 0.0 {
         "C".into()
@@ -27,7 +27,7 @@ fn pan_text(pan: f64) -> String {
     }
 }
 
-fn typed_pan(text: &str) -> Option<f64> {
+pub(super) fn typed_pan(text: &str) -> Option<f64> {
     let text = text.trim().to_ascii_uppercase();
     if text == "C" {
         return Some(0.0);

@@ -2304,23 +2304,27 @@ impl Bus {
 
 pub const FIRST_BUS: &str = "B1";
 
-/// A Bus Send of an audio track: its sound to one more bus, at a level of
-/// its own.
+/// A Bus Send of an audio track: its sound to one more bus, at a level and
+/// a pan of its own.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BusSend {
-    /// The bus that it goes to (`B2`).
+    /// The bus that it goes to (`B2`). Not a bus that the track outputs to.
     pub bus: String,
-    /// The level, in dB, from -100 to 10. -100 is Off: the send is silent.
-    /// Left out at 0.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    /// The level, in dB, from -100 to 10. -100 is -inf: the send is silent.
     pub level_db: f64,
-    /// Pre: the send takes the sound before the fader of its track. Left out
-    /// when off: the send takes the sound after the fader.
+    /// The pan of the send, from -100 (all the way left) to 100 (all the
+    /// way right). Only a send of a Mono track has a pan. The pan of the
+    /// track does not act on the send. Left out at 0, the middle.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pan: f64,
+    /// Pre: the send takes the sound before the fader and the mute of its
+    /// track. A solo of another track does not silence it. Left out when
+    /// off: the send takes the sound after the fader and the mute.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pre: bool,
-    /// The switch of the send. Off, the send is silent. Left out when on.
-    #[serde(default = "on", skip_serializing_if = "is_on")]
-    pub on: bool,
+    /// Mute: the send is silent. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mute: bool,
 }
 
 pub const SENDS_MOST: usize = 10;
@@ -2329,14 +2333,15 @@ impl BusSend {
     pub fn new(bus: &str) -> Self {
         Self {
             bus: bus.to_string(),
-            level_db: 0.0,
+            level_db: *crate::validate::FADER.start(),
+            pan: 0.0,
             pre: false,
-            on: true,
+            mute: false,
         }
     }
 
     pub fn heard(&self) -> bool {
-        self.on && !crate::validate::fader_silent(self.level_db)
+        !self.mute && !crate::validate::fader_silent(self.level_db)
     }
 }
 
@@ -2565,9 +2570,10 @@ pub struct Track {
     /// instead. Left out when it is `B1` alone, as on a new track.
     #[serde(default = "first_bus", skip_serializing_if = "is_first_bus")]
     pub outputs: Vec<String>,
-    /// The Bus Sends of an audio track, at most 10, one to each bus at
-    /// most. A track with no outputs is heard through its sends. Inside a
-    /// compound clip, they have no effect. Left out when there are none.
+    /// The Bus Sends of an audio track, in the order made: at most 10, one
+    /// to each bus at most, and none to a bus of its `outputs`. A track with
+    /// no outputs is heard through its sends. Inside a compound clip, they
+    /// have no effect. Left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sends: Vec<BusSend>,
     /// A name shown in the track header and the mixer.

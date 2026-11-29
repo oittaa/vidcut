@@ -555,6 +555,12 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - Each strip of a timeline track gets the `outputs` of its track. A track with no outputs and no heard sends gets no strip and no lanes.
   - Each strip of a timeline track also gets the heard sends of its track (`StripSend`). `AudioMix::arrange` gives each send a `Fed` to its bus.
   - `AudioMix::mix` gives a send with `pre` the mix of the strip before the fader. The outputs and the other sends get the mix after the fader (`send_into`).
+  - A muted track, or a track that a solo silences, stays in the plan when it has a heard send with `pre`. Its strip is `muted`.
+    - A `muted` strip has no outputs and only its sends with `pre`. `AudioMix::mix` gives it no meter.
+    - The inner tracks of its compound clips go into it, unless they are silent inside the clip (`Inner::quiet`).
+    - Its own fader does not make its pieces `silent`. The fader still acts on the outputs and the sends after it.
+  - A send has its own pan. `feed_into` takes the pan of the send in place of the pan of the strip. The pan of the clip adds to both.
+  - The pan of a send is 0 on a track that is not Mono (`planned_audio`).
   - The `format` of a strip is the format of its track. Its lanes convert each source to that layout (`Resampler::heard_in`), and the strip runs in it.
   - `AudioMix::arrange` gives each strip a `Fed` for each of its buses, and for the strip that it goes `into`.
   - A `Fed` holds a matrix from `placed`. `placed` puts each speaker of the strip on the speakers of the bus, by the rules of the spec.

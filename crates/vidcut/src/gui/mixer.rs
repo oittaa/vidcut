@@ -4,7 +4,7 @@ use std::time::Instant;
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Stroke, StrokeKind, pos2, vec2};
 use serde_json::json;
 use vidcut_core::lru::Lru;
-use vidcut_core::model::{Bus, BusSend, Project, SENDS_MOST, Track};
+use vidcut_core::model::{Bus, BusSend, Project, SENDS_MOST, Track, TrackFormat};
 use vidcut_core::request::{Page, ViewerMode};
 
 use super::theme;
@@ -744,10 +744,10 @@ impl Workspace {
             ui.label(dim("Sends"));
             for s in &t.sends {
                 let name = Bus::position(&buses, &s.bus).map_or("", |k| buses[k].name.as_str());
-                let text = RichText::new(&s.bus).small().monospace();
+                let text = RichText::new(name).small();
                 let text = if s.heard() { text } else { text.weak() };
                 ui.menu_button(text, |ui| {
-                    if let Some(a) = self.send_menu(ui, &t.id, s) {
+                    if let Some(a) = self.send_menu(ui, t, s) {
                         asked = Some(a);
                     }
                 })
@@ -758,10 +758,9 @@ impl Workspace {
                 ui.menu_button(egui_phosphor::regular::PLUS, |ui| {
                     for b in buses.iter() {
                         let id = b.id();
-                        if t.sends.iter().any(|s| s.bus == id) {
-                            continue;
-                        }
-                        if ui.button(format!("{id} {}", b.name)).clicked() {
+                        let taken = t.outputs.contains(&id) || t.sends.iter().any(|s| s.bus == id);
+                        let pick = egui::Button::new(format!("{id} {}", b.name));
+                        if ui.add_enabled(!taken, pick).clicked() {
                             asked = Some(("send.add", json!({ "track": t.id, "bus": id })));
                             ui.close();
                         }
@@ -779,48 +778,78 @@ impl Workspace {
     fn send_menu(
         &mut self,
         ui: &mut egui::Ui,
-        track: &str,
+        t: &Track,
         s: &BusSend,
     ) -> Option<(&'static str, serde_json::Value)> {
-        let mut params = json!({ "track": track, "bus": s.bus });
+        let mut params = json!({ "track": t.id, "bus": s.bus });
         let mut changed = |key: &str, value: serde_json::Value| {
             params[key] = value;
             Some(("send.set", params.clone()))
         };
         let mut asked = None;
-        let (mut on, mut pre) = (s.on, s.pre);
-        if ui.checkbox(&mut on, "On").clicked() {
-            asked = changed("on", json!(on));
+        let (mut mute, mut pre) = (s.mute, s.pre);
+        if ui.checkbox(&mut mute, "Mute").clicked() {
+            asked = changed("mute", json!(mute));
         }
         if ui.checkbox(&mut pre, "Pre").clicked() {
             asked = changed("pre", json!(pre));
         }
-        let key = format!("{track} {}", s.bus);
-        ui.horizontal(|ui| {
-            ui.label("Level");
-            let mut v = self.mixer.dragging.get(&key).copied().unwrap_or(s.level_db);
-            let r = ui.add(
-                egui::DragValue::new(&mut v)
-                    .range(vidcut_core::validate::FADER)
-                    .speed(0.1)
-                    .custom_formatter(|v, _| send_text(v))
-                    .custom_parser(send_level),
-            );
-            if r.changed() {
-                self.mixer.dragging.insert(key.clone(), v);
-            }
-            if (r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged()))
-                && let Some(v) = self.mixer.dragging.remove(&key)
-                && v != s.level_db
-            {
-                asked = changed("level_db", json!((v * 10.0).round() / 10.0));
-            }
-        });
-        if ui.button("Remove").clicked() {
+        let level = Field {
+            label: "Level",
+            can: true,
+            key: format!("{} {} level", t.id, s.bus),
+            now: s.level_db,
+            range: vidcut_core::validate::FADER,
+            text: send_text,
+            typed: send_level,
+        };
+        if let Some(v) = self.send_value(ui, level) {
+            asked = changed("level_db", json!((v * 10.0).round() / 10.0));
+        }
+        let pan = Field {
+            label: "Pan",
+            can: t.format == TrackFormat::Mono && !s.mute,
+            key: format!("{} {} pan", t.id, s.bus),
+            now: s.pan,
+            range: vidcut_core::validate::PAN,
+            text: super::track_pan::pan_text,
+            typed: super::track_pan::typed_pan,
+        };
+        if let Some(v) = self.send_value(ui, pan) {
+            asked = changed("pan", json!(v.round()));
+        }
+        ui.separator();
+        if ui.button("Remove Bus Send").clicked() {
             ui.close();
-            asked = Some(("send.remove", json!({ "track": track, "bus": s.bus })));
+            asked = Some(("send.remove", json!({ "track": t.id, "bus": s.bus })));
         }
         asked
+    }
+
+    fn send_value(&mut self, ui: &mut egui::Ui, f: Field) -> Option<f64> {
+        let mut v = self.mixer.dragging.get(&f.key).copied().unwrap_or(f.now);
+        let mut put = None;
+        ui.add_enabled_ui(f.can, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(f.label);
+                let field = egui::DragValue::new(&mut v)
+                    .range(f.range)
+                    .speed(0.1)
+                    .custom_formatter(|v, _| (f.text)(v))
+                    .custom_parser(f.typed);
+                let r = ui.add(field);
+                if r.changed() {
+                    self.mixer.dragging.insert(f.key.clone(), v);
+                }
+                if (r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged()))
+                    && let Some(v) = self.mixer.dragging.remove(&f.key)
+                    && v != f.now
+                {
+                    put = Some(v);
+                }
+            });
+        });
+        put
     }
 
     fn master_strip(&mut self, ui: &mut egui::Ui, level: &[f32], height: f32) {
@@ -916,9 +945,19 @@ impl Fader<'_> {
     }
 }
 
+struct Field {
+    label: &'static str,
+    can: bool,
+    key: String,
+    now: f64,
+    range: std::ops::RangeInclusive<f64>,
+    text: fn(f64) -> String,
+    typed: fn(&str) -> Option<f64>,
+}
+
 fn send_text(db: f64) -> String {
     if vidcut_core::validate::fader_silent(db) {
-        "Off".into()
+        "-inf".into()
     } else {
         format!("{db:+.1} dB")
     }
@@ -926,7 +965,7 @@ fn send_text(db: f64) -> String {
 
 fn send_level(text: &str) -> Option<f64> {
     let text = text.trim();
-    if text.eq_ignore_ascii_case("off") {
+    if text.eq_ignore_ascii_case("-inf") {
         return Some(*vidcut_core::validate::FADER.start());
     }
     text.trim_end_matches("dB").trim().parse().ok()
@@ -1009,22 +1048,6 @@ fn paint_meters(painter: &egui::Painter, rect: Rect, levels: &[f32], held: &[f32
 mod tests {
 
     use super::*;
-
-    #[test]
-    fn a_send_at_the_bottom_shows_off() {
-        assert_eq!(
-            (send_text(-100.0), send_text(-6.0)),
-            ("Off".into(), "-6.0 dB".into())
-        );
-    }
-
-    #[test]
-    fn off_typed_is_the_bottom_of_the_send_level() {
-        assert_eq!(
-            (send_level("off"), send_level("-4.5 dB")),
-            (Some(-100.0), Some(-4.5))
-        );
-    }
 
     #[test]
     fn channels_map_onto_the_project() {

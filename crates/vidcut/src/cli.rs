@@ -421,7 +421,7 @@ const GROUPS: &[(&str, &str)] = &[
     ),
     (
         "send",
-        "Bus Sends: the sound of an audio track to more buses, each at its own level",
+        "Bus Sends: the sound of an audio track to more buses, each at its own level and pan",
     ),
     (
         "viewer",
@@ -563,8 +563,8 @@ const EXAMPLES: &[(&str, &str)] = &[
     ),
     (
         "send.set",
-        "vidcut send add A1 B2 --level-db -6\n  vidcut send set A1 B2 --pre true\n  \
-         vidcut send set A1 B2 --on false\n  vidcut send remove A1 B2",
+        "vidcut send add A1 B2 --level-db -6\n  vidcut send set A1 B2 --pre true --pan -50\n  \
+         vidcut send set A1 B2 --mute true\n  vidcut send remove A1 B2",
     ),
     (
         "titles.add",

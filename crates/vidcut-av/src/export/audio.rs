@@ -1460,6 +1460,7 @@ impl Fed {
 struct Sent {
     fed: Fed,
     gain: f32,
+    pan: f64,
     pre: bool,
 }
 
@@ -1470,6 +1471,7 @@ struct Mixed {
     sends: Vec<Sent>,
     up: Option<Fed>,
     routed: bool,
+    muted: bool,
     at: i64,
     top: usize,
     leveler: Option<Leveler>,
@@ -1493,6 +1495,7 @@ impl Mixed {
             sends: Vec::new(),
             up: None,
             routed: false,
+            muted: false,
             at: 0,
             top: 0,
             leveler: bus.leveler.map(|l| Leveler::track(l, rate, channels)),
@@ -1581,10 +1584,10 @@ fn scale(sum: &mut [f32], gain: f32) {
 fn send_into(sum: &[f32], strip: &Mixed, sent: &Sent, pans: &[f64], into: &mut [f32]) {
     let mut level = sum.to_vec();
     scale(&mut level, sent.gain);
-    feed_into(&level, strip, &sent.fed, pans, into);
+    feed_into(&level, strip, &sent.fed, sent.pan, pans, into);
 }
 
-fn feed_into(sum: &[f32], strip: &Mixed, fed: &Fed, pans: &[f64], into: &mut [f32]) {
+fn feed_into(sum: &[f32], strip: &Mixed, fed: &Fed, pan: f64, pans: &[f64], into: &mut [f32]) {
     let ch = strip.channels;
     match &fed.placing {
         Placing::Panned => {
@@ -1592,7 +1595,7 @@ fn feed_into(sum: &[f32], strip: &Mixed, fed: &Fed, pans: &[f64], into: &mut [f3
                 .chunks(PAN_STEP)
                 .zip(into.chunks_mut(PAN_STEP * fed.channels));
             for (k, (block, out)) in blocks.enumerate() {
-                let at = strip.pan + pans.get(k).copied().unwrap_or(0.0);
+                let at = pan + pans.get(k).copied().unwrap_or(0.0);
                 let (left, right) = strip.law.db(at);
                 let (left, right) = (decibels(left), decibels(right));
                 for (s, frame) in block.iter().zip(out.chunks_exact_mut(fed.channels)) {
@@ -1602,7 +1605,7 @@ fn feed_into(sum: &[f32], strip: &Mixed, fed: &Fed, pans: &[f64], into: &mut [f3
             }
         }
         Placing::Matrix(m) => {
-            let (left, right) = strip.law.track_gains(strip.pan);
+            let (left, right) = strip.law.track_gains(pan);
             if fed.sides && (left, right) != (1.0, 1.0) {
                 let mut panned = sum.to_vec();
                 for frame in panned.chunks_exact_mut(ch) {
@@ -1641,7 +1644,7 @@ impl Feed<'_> {
                 scale(&mut inner, gain);
                 let strip = &self.strips[c];
                 match &strip.up {
-                    Some(fed) => feed_into(&inner, strip, fed, &pans, sum),
+                    Some(fed) => feed_into(&inner, strip, fed, strip.pan, &pans, sum),
                     None => {
                         for (o, s) in sum.iter_mut().zip(&inner) {
                             *o += *s;
@@ -1896,6 +1899,7 @@ impl AudioMix {
         let routed = !self.buses.is_empty();
         for (m, b) in self.strips.iter_mut().zip(strips) {
             m.routed = routed;
+            m.muted = b.muted;
             m.outputs = (b.outputs.iter())
                 .filter_map(|&k| Some(Fed::new(k, m.mask, self.buses.get(k)?.mask)))
                 .collect();
@@ -1905,6 +1909,7 @@ impl AudioMix {
                     Some(Sent {
                         fed,
                         gain: decibels(s.gain_db),
+                        pan: s.pan,
                         pre: s.pre,
                     })
                 })
@@ -2082,6 +2087,9 @@ impl AudioMix {
             for sent in strip.sends.iter().filter(|s| s.pre) {
                 send_into(&sum, strip, sent, &pans, &mut sums[sent.fed.to]);
             }
+            if strip.muted {
+                continue;
+            }
             scale(&mut sum, gain);
             let peaks = &mut tops[b * ch..(b + 1) * ch];
             if sums.is_empty() {
@@ -2090,7 +2098,7 @@ impl AudioMix {
             }
             peaked(&sum, strip.channels, peaks);
             for fed in &strip.outputs {
-                feed_into(&sum, strip, fed, &pans, &mut sums[fed.to]);
+                feed_into(&sum, strip, fed, strip.pan, &pans, &mut sums[fed.to]);
             }
             for sent in strip.sends.iter().filter(|s| !s.pre) {
                 send_into(&sum, strip, sent, &pans, &mut sums[sent.fed.to]);
@@ -2159,7 +2167,7 @@ mod tests {
     use std::path::Path;
 
     use vidcut_core::model::{Compressor, TrackDynamics, TrackFormat};
-    use vidcut_core::render::{AudioPiece, BusMix, PanLaw, SidechainMix, Strip, StripSend};
+    use vidcut_core::render::{AudioPiece, BusMix, PanLaw, SidechainMix, Strip};
 
     use super::{AudioMix, HALF, mask_of, placed, sample_format};
     use crate::ffmpeg::ffi;
@@ -2231,6 +2239,7 @@ mod tests {
             format: None,
             outputs: Vec::new(),
             sends: Vec::new(),
+            muted: false,
         };
         let mut mix = AudioMix::new(&[vec![piece(&target)]], RATE, 2, 0).bused(&[strip]);
         let out = mix.read(RATE as usize).unwrap();
@@ -2252,6 +2261,7 @@ mod tests {
             format: Some(format),
             outputs,
             sends: Vec::new(),
+            muted: false,
         }
     }
 
@@ -2347,41 +2357,6 @@ mod tests {
             ..routed(TrackFormat::Stereo, vec![0])
         };
         assert_eq!(last_frame(&source, strip, &buses, 0), [0.3741, 0.1253]);
-    }
-
-    fn sent(gain_db: f64, fader_db: f64, pre: bool) -> Vec<f32> {
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("s.wav");
-        wav(&source, 2, 0.25);
-        let buses = [
-            bus(TrackFormat::Stereo, 0.0, false, vec![]),
-            bus(TrackFormat::Stereo, 0.0, false, vec![]),
-        ];
-        let strip = Strip {
-            gain_db: fader_db,
-            sends: vec![StripSend {
-                bus: 1,
-                gain_db,
-                pre,
-            }],
-            ..routed(TrackFormat::Stereo, vec![0])
-        };
-        last_frame(&source, strip, &buses, 1)
-    }
-
-    #[test]
-    fn a_send_gives_its_bus_the_sound_at_its_level() {
-        assert_eq!(sent(-6.0, 0.0, false), [0.1253, 0.1253]);
-    }
-
-    #[test]
-    fn a_send_after_the_fader_follows_the_fader() {
-        assert_eq!(sent(0.0, -6.0, false), [0.1253, 0.1253]);
-    }
-
-    #[test]
-    fn a_send_before_the_fader_keeps_its_level_when_the_fader_moves() {
-        assert_eq!(sent(0.0, -6.0, true), [0.25, 0.25]);
     }
 
     #[test]

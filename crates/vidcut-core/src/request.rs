@@ -1979,40 +1979,52 @@ pub enum Request {
         bus: String,
     },
     /// Add a Bus Send to an audio track of the open timeline: its sound to
-    /// one more bus, at a level of its own. A track has 10 sends at most,
-    /// one to each bus at most. A new send is on.
+    /// one more bus, at a level and a pan of its own. A track has 10 sends
+    /// at most, one to each bus at most, and none to a bus that it outputs
+    /// to. A new send is at -inf, at the middle, after the fader, not
+    /// muted.
     #[serde(rename = "send.add")]
     SendAdd {
         /// The audio track (`A1`).
         track: String,
         /// The bus that the send goes to (`B2`).
         bus: String,
-        /// The level, in dB, from -100 to 10. -100 is Off: the send is
-        /// silent. Left out, 0.
+        /// The level, in dB, from -100 to 10. -100 is -inf: the send is
+        /// silent. Left out, -100.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         level_db: Option<f64>,
-        /// Pre: the send takes the sound before the fader of the track.
-        /// Left out, it takes the sound after the fader.
+        /// The pan, from -100 (all the way left) to 100 (all the way
+        /// right). Only a send of a Mono track has a pan. Left out, 0.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pan: Option<f64>,
+        /// Pre: the send takes the sound before the fader and the mute of
+        /// the track. Left out, it takes the sound after them.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pre: Option<bool>,
     },
-    /// Change a Bus Send of an audio track: its level, Pre and its switch.
+    /// Change a Bus Send of an audio track: its level, its pan, Pre and
+    /// Mute.
     #[serde(rename = "send.set")]
     SendSet {
         /// The audio track (`A1`).
         track: String,
         /// The bus of the send (`B2`).
         bus: String,
-        /// The level, in dB, from -100 to 10. -100 is Off: the send is
+        /// The level, in dB, from -100 to 10. -100 is -inf: the send is
         /// silent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         level_db: Option<f64>,
-        /// Pre: the send takes the sound before the fader of the track.
+        /// The pan, from -100 (all the way left) to 100 (all the way
+        /// right). Only a send of a Mono track has a pan.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pan: Option<f64>,
+        /// Pre: the send takes the sound before the fader and the mute of
+        /// the track. A solo of another track does not silence it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pre: Option<bool>,
-        /// The switch of the send. Off, the send is silent.
+        /// Mute: the send is silent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        on: Option<bool>,
+        mute: Option<bool>,
     },
     /// Remove a Bus Send of an audio track.
     #[serde(rename = "send.remove")]

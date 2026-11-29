@@ -962,6 +962,11 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
 - **The rename of a bus is not an undo step.**
   - In the Bus Format window, a new name stayed through five undos.
   - vidcut: a rename with `bus.set` is an undo step, as each edit is ([spec §9.2](spec.md#92-buses-pp-3802-3810-3812-3813-3930-3938-3952-3953-3960-4124)).
+- **A change of the level of a Bus Send is not an undo step.**
+  - A new send was set to -10 in the Bus Sends window. Ctrl+Z then removed the whole send. Ctrl+Shift+Z gave it back at -10 (1 case).
+  - Edit > History has no step for a send level, a send pan or a fader value typed in a track header.
+  - Pre and Mute of a send are undo steps.
+  - vidcut: `send.set` is one undo step for each change ([spec §9.2](spec.md#92-buses-pp-3802-3810-3812-3813-3930-3938-3952-3953-3960-4124)).
 - **The control of a Mosaic Blur Position does not move with the Zoom and Position of the clip.**
   - Open FX Overlay draws the asterisk where the point is at Zoom 1 and Position 0. The Zoom scales its size only.
   - The mosaic works after Zoom and Position ([spec §8.16](spec.md#816-effects-pp-765-3526-3536)). Thus on a moved clip, the asterisk is away from the grid.

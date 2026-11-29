@@ -119,14 +119,20 @@ pub fn remove(p: &mut Project, id: &str) -> Result<()> {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SendProps {
     pub level_db: Option<f64>,
+    pub pan: Option<f64>,
     pub pre: Option<bool>,
-    pub on: Option<bool>,
+    pub mute: Option<bool>,
 }
 
 pub fn add_send(p: &mut Project, track: &str, bus: &str, props: &SendProps) -> Result<()> {
     let buses = p.buses().into_owned();
     let t = audio_track(p, track)?;
     index_in(&buses, bus)?;
+    if t.outputs.iter().any(|o| o == bus) {
+        return Err(Error::invalid(format!(
+            "{track} outputs to {bus}: it cannot also send to it"
+        )));
+    }
     if t.sends.iter().any(|s| s.bus == bus) {
         return Err(Error::invalid(format!("{track} already sends to {bus}")));
     }
@@ -136,16 +142,18 @@ pub fn add_send(p: &mut Project, track: &str, bus: &str, props: &SendProps) -> R
         )));
     }
     let mut send = BusSend::new(bus);
-    changed(&mut send, props)?;
+    changed(&mut send, t.format, props)?;
     t.sends.push(send);
     Ok(())
 }
 
 pub fn set_send(p: &mut Project, track: &str, bus: &str, props: &SendProps) -> Result<()> {
-    let send = (audio_track(p, track)?.sends.iter_mut())
+    let t = audio_track(p, track)?;
+    let format = t.format;
+    let send = (t.sends.iter_mut())
         .find(|s| s.bus == bus)
         .ok_or_else(|| Error::not_found(format!("{track} has no send to {bus}")))?;
-    changed(send, props)
+    changed(send, format, props)
 }
 
 pub fn remove_send(p: &mut Project, track: &str, bus: &str) -> Result<()> {
@@ -157,22 +165,60 @@ pub fn remove_send(p: &mut Project, track: &str, bus: &str) -> Result<()> {
     Ok(())
 }
 
-fn changed(send: &mut BusSend, props: &SendProps) -> Result<()> {
+fn changed(send: &mut BusSend, format: TrackFormat, props: &SendProps) -> Result<()> {
+    let mut next = send.clone();
     if let Some(v) = props.level_db {
-        if !crate::validate::FADER.contains(&v) {
-            return Err(Error::invalid(format!(
-                "send level {v} dB outside -100..10 dB"
-            )));
+        next.level_db = v;
+    }
+    if let Some(v) = props.pan {
+        if v != 0.0 && format != TrackFormat::Mono {
+            return Err(Error::invalid("only a send of a Mono track has a pan"));
         }
-        send.level_db = v;
+        next.pan = v;
     }
     if let Some(pre) = props.pre {
-        send.pre = pre;
+        next.pre = pre;
     }
-    if let Some(on) = props.on {
-        send.on = on;
+    if let Some(mute) = props.mute {
+        next.mute = mute;
     }
+    if let Some(why) = send_problem(&next) {
+        return Err(Error::invalid(why));
+    }
+    *send = next;
     Ok(())
+}
+
+fn send_problem(s: &BusSend) -> Option<String> {
+    if !crate::validate::FADER.contains(&s.level_db) {
+        return Some(format!("send level {} dB outside -100..10 dB", s.level_db));
+    }
+    if !crate::validate::PAN.contains(&s.pan) {
+        return Some(format!("send pan {} outside -100..100", s.pan));
+    }
+    None
+}
+
+pub fn sends_problem(buses: &[Bus], t: &Track) -> Option<String> {
+    if t.sends.len() > SENDS_MOST {
+        return Some(format!("{} sends, more than {SENDS_MOST}", t.sends.len()));
+    }
+    for (k, s) in t.sends.iter().enumerate() {
+        let b = &s.bus;
+        if Bus::position(buses, b).is_none() {
+            return Some(format!("a send to no bus {b}"));
+        }
+        if t.outputs.contains(b) {
+            return Some(format!("{b} is an output and a send"));
+        }
+        if t.sends[..k].iter().any(|o| o.bus == *b) {
+            return Some(format!("two sends to {b}"));
+        }
+        if let Some(why) = send_problem(s) {
+            return Some(why);
+        }
+    }
+    None
 }
 
 fn audio_track<'a>(p: &'a mut Project, track: &str) -> Result<&'a mut Track> {
@@ -197,6 +243,12 @@ pub fn set_outputs(p: &mut Project, track: &str, outputs: &[String]) -> Result<(
     let t = audio_track(p, track)?;
     if let Some(why) = outputs_problem(&buses, outputs, None) {
         return Err(Error::invalid(format!("{track}: {why}")));
+    }
+    if let Some(s) = t.sends.iter().find(|s| outputs.contains(&s.bus)) {
+        return Err(Error::invalid(format!(
+            "{track} sends to {}: it cannot also output to it",
+            s.bus
+        )));
     }
     t.outputs = outputs.to_vec();
     Ok(())

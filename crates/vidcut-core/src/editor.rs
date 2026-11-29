@@ -5274,12 +5274,14 @@ fn mutate(
             track,
             bus,
             level_db,
+            pan,
             pre,
         } => {
             let props = ops::buses::SendProps {
                 level_db: *level_db,
+                pan: *pan,
                 pre: *pre,
-                on: None,
+                mute: None,
             };
             ops::buses::add_send(p, track, bus, &props)?;
             Value::Null
@@ -5288,13 +5290,15 @@ fn mutate(
             track,
             bus,
             level_db,
+            pan,
             pre,
-            on,
+            mute,
         } => {
             let props = ops::buses::SendProps {
                 level_db: *level_db,
+                pan: *pan,
                 pre: *pre,
-                on: *on,
+                mute: *mute,
             };
             ops::buses::set_send(p, track, bus, &props)?;
             Value::Null
@@ -9040,16 +9044,13 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
                     }
                 }
                 track.outputs = outputs;
-                let mut sends: Vec<crate::model::BusSend> = Vec::new();
+                track.sends = Vec::new();
                 for send in &s.sends {
-                    let known = crate::model::Bus::position(&buses, &send.bus).is_some();
-                    let level = crate::validate::FADER.contains(&send.level_db);
-                    let new = !sends.iter().any(|k| k.bus == send.bus);
-                    if known && level && new && sends.len() < crate::model::SENDS_MOST {
-                        sends.push(send.clone());
+                    track.sends.push(send.clone());
+                    if ops::buses::sends_problem(&buses, track).is_some() {
+                        track.sends.pop();
                     }
                 }
-                track.sends = sends;
             }
         }
         crate::duck::tidy(p);

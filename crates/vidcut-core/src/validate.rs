@@ -26,7 +26,8 @@ fn sound_on_video(t: &Track, v: &mut Vec<String>) {
         || t.dynamics.is_some()
         || t.pan != 0.0
         || !t.pan_on
-        || t.outputs != [crate::model::FIRST_BUS];
+        || t.outputs != [crate::model::FIRST_BUS]
+        || !t.sends.is_empty();
     if set {
         v.push(format!("video track {} has a sound setting", t.id));
     }
@@ -164,6 +165,12 @@ pub fn violations(p: &Project) -> Vec<String> {
         if t.kind == TrackKind::Audio
             && p.compound_path.is_empty()
             && let Some(why) = crate::ops::buses::outputs_problem(&buses, &t.outputs, None)
+        {
+            v.push(format!("track {}: {why}", t.id));
+        }
+        if t.kind == TrackKind::Audio
+            && p.compound_path.is_empty()
+            && let Some(why) = crate::ops::buses::sends_problem(&buses, t)
         {
             v.push(format!("track {}: {why}", t.id));
         }
