@@ -8859,7 +8859,8 @@ pub enum TransformGamma {
     NikonNLog,
     /// Panasonic V-Log.
     PanasonicVLog,
-    /// The camera curve of ITU-R BT.709. It mirrors below 0.
+    /// The camera curve of ITU-R BT.709. Below its cut it is a line, also
+    /// below 0.
     Rec709,
     /// RED Log3G10.
     RedLog3G10,
@@ -8869,7 +8870,8 @@ pub enum TransformGamma {
     SonySLog2,
     /// Sony S-Log3.
     SonySLog3,
-    /// The sRGB curve of IEC 61966-2-1. It mirrors below 0.
+    /// The sRGB curve of IEC 61966-2-1. Below its cut it is a line, also below
+    /// 0.
     Srgb,
 }
 
