@@ -124,16 +124,13 @@ pub fn run(
             continue;
         }
         let pairs: Vec<usize> = (0..count.saturating_sub(2)).step_by(2).collect();
-        let retime_refs = match retimes.iter().any(|&r| r != Retime::Macos) {
-            true => draw_all(
-                &mut drawn,
-                &source,
-                &clip.path,
-                FULL,
-                (0, (Depth::Float, coding)),
-            )?,
-            false => Vec::new(),
-        };
+        let retime_refs = draw_all(
+            &mut drawn,
+            &source,
+            &clip.path,
+            FULL,
+            (0, (Depth::Float, coding)),
+        )?;
         let frames = match retimes.contains(&Retime::Macos) {
             true => source
                 .iter()
@@ -841,6 +838,163 @@ fn round_trip_exr(
         }
     }
     Ok(exr_bands)
+}
+
+fn failed(why: &str) -> Error {
+    Error::Invalid(why.into())
+}
+
+fn best(times: &[(Duration, Duration)]) -> (Duration, Duration) {
+    times
+        .iter()
+        .skip(1)
+        .copied()
+        .min_by_key(|t| t.1)
+        .unwrap_or_default()
+}
+
+fn ms(d: Duration) -> f64 {
+    d.as_secs_f64() * 1e3
+}
+
+pub fn check_sharing() -> Result<()> {
+    use crate::screen::held::{self, Depth, Held, RGBAF32};
+    use wgpu::util::DeviceExt;
+    const SIZE: (u32, u32) = (3840, 2160);
+    const LEVELS: [f32; 4] = [-0.25, 0.5, 4.0, 16.0];
+    const RUNS: usize = 3;
+    let on = crate::screen::offscreen().map_err(Error::Invalid)?;
+    let (device, queue) = on.gpu.handles();
+    let info = &on.adapter;
+    println!(
+        "share: one {}x{} float picture, values {} to {}",
+        SIZE.0, SIZE.1, -LEVELS[3], LEVELS[3]
+    );
+    println!("drawing device: {:?} on {}", info.backend, info.name);
+    if !crate::screen::shared::possible(device) {
+        return Err(failed("the drawing device can't share memory"));
+    }
+    crate::player::set_viewer_gpu(crate::gpus::adapter_id(
+        info.vendor,
+        info.device,
+        &info.device_pci_bus_id,
+    ));
+    held::share_again();
+    let pixels = SIZE.0 as usize * SIZE.1 as usize;
+    let bytes: Vec<u8> = (0..pixels)
+        .flat_map(|i| {
+            let v = LEVELS[i * LEVELS.len() / pixels];
+            [v, -v, v * 0.5, 1.0]
+        })
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("vidcut share check"),
+        contents: &bytes,
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST,
+    });
+    let f = held::picture(
+        Held::new(buffer, (device, queue), on.gpu.id()),
+        SIZE,
+        Some(0),
+        (Depth::Float, None),
+    )?;
+    let (adapter, viewer, viewer_queue) =
+        crate::screen::device("vidcut share check", crate::gpus::in_use().as_ref())
+            .map_err(Error::Invalid)?;
+    let viewer_info = adapter.get_info();
+    println!(
+        "viewer device:  {:?} on {}",
+        viewer_info.backend, viewer_info.name
+    );
+    let up = viewer.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("vidcut share check"),
+        size: bytes.len() as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let wait = |done| {
+        viewer
+            .poll(wgpu::PollType::Wait {
+                submission_index: Some(done),
+                timeout: None,
+            })
+            .map_err(|e| failed(&e.to_string()))
+    };
+    let mut memory = Vec::new();
+    for _ in 0..=RUNS {
+        let clock = Instant::now();
+        let down = held::in_memory(&f)?;
+        let came_down = clock.elapsed();
+        let rgb = crate::buffers::packed(&down, RGBAF32);
+        viewer_queue.write_buffer(&up, 0, &rgb);
+        wait(viewer_queue.submit([]))?;
+        memory.push((came_down, clock.elapsed()));
+    }
+    let mut shared = Vec::new();
+    let mut imported = None;
+    for _ in 0..=RUNS {
+        let clock = Instant::now();
+        let out = held::shared(&f)
+            .ok_or_else(|| failed("the drawing device did not share the picture"))?;
+        let copied = clock.elapsed();
+        let buffer = held::of(&out)
+            .and_then(|h| h.imported_on(&viewer))
+            .ok_or_else(|| failed("the shared picture has no shared memory"))?
+            .map_err(|e| failed(&format!("the viewer's device did not import it: {e}")))?;
+        shared.push((copied, clock.elapsed()));
+        imported = Some(buffer);
+    }
+    let imported = imported.ok_or_else(|| failed("no shared picture"))?;
+    let back = Held::new(imported, (&viewer, &viewer_queue), 0).read(bytes.len())?;
+    let (memory, shared) = (best(&memory), best(&shared));
+    println!(
+        "through memory: {:.1} ms (down {:.1} ms, up {:.1} ms)",
+        ms(memory.1),
+        ms(memory.0),
+        ms(memory.1 - memory.0)
+    );
+    println!(
+        "on the GPU:     {:.1} ms (copy {:.1} ms, import {:.2} ms)",
+        ms(shared.1),
+        ms(shared.0),
+        ms(shared.1 - shared.0)
+    );
+    println!("(the best of {RUNS} runs after one more)");
+    let floats: Vec<f32> = back
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    let (low, high) = floats
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(l, h), &v| (l.min(v), h.max(v)));
+    let same = back.len() == bytes.len() && back == bytes;
+    println!(
+        "values on the viewer's device: {}, from {low} to {high}",
+        match same {
+            true => "the same as drawn",
+            false => "NOT the same as drawn",
+        }
+    );
+    if !same {
+        return Err(failed("the viewer's device read other values"));
+    }
+    if shared.1 >= memory.1 {
+        return Err(failed(&format!(
+            "the share took {:.1} ms, not less than {:.1} ms through memory",
+            ms(shared.1),
+            ms(memory.1)
+        )));
+    }
+    println!(
+        "PASS: the viewer's device reads the picture on the GPU, {:.1}x as fast as through memory",
+        memory.1.as_secs_f64() / shared.1.as_secs_f64()
+    );
+    Ok(())
 }
 
 pub fn check_float(dir: &Path) -> Result<()> {

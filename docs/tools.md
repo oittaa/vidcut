@@ -233,6 +233,9 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
 - It scores the frames on all cores.
 - `hdr_models scale` runs only Upscale (`fast` or `slow` picks one model), and `hdr_models retime` only Retime Process.
 - `hdr_models float` checks that AI Fast, AI Slow and Retime Process keep float values outside 0..1, with synthetic bands, OpenEXR round-trips and linear HDR manifest clips.
+- `hdr_models share` checks that the viewer's device reads an AI picture from GPU memory, with one 3840×2160 float picture (`check_sharing`).
+  - It compares the values on the viewer's device with the values drawn.
+  - It compares the time with the copy through memory.
 - `hdr_models speeds` measures each model in a process of its own: the time per frame and the GPU memory, on Vulkan and DX12 only.
   - Other work on the GPU makes the times longer. `nvidia-smi` shows it on NVIDIA.
 - `hdr_models pictures DIR` writes one frame of each upscaler as 1920×1080 RGB48 files.
