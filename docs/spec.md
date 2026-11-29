@@ -4152,10 +4152,10 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
   - In one read, a drag with Modify Only on the line between two added points moved nothing.
   - Undo takes back each drag.
   - A click on a point of a polyline selects it. Command-click adds a point to the selection or takes it out (p. 1736). A selected point is yellow.
-  - Delete, Backspace and the Delete Point button take away the selected points (p. 1737). This also works with Modify Only (p. 1735).
+  - Delete, Backspace and the Delete Point button take away the selected points (p. 1738). This also works with Modify Only (p. 1735).
     - In one read, Delete took away the key of a frame point inside a tracked part. That frame then had the midpoint of the frames next to it.
     - The ticks of the time ruler did not change. Undo put the key back.
-  - With the key focus in the viewer, Shift-I selects Insert and Modify, and Shift-M selects Modify Only (pp. 1734–1735). In one read, the playhead stayed.
+  - With the key focus in the viewer, Shift-I selects Insert and Modify, and Shift-M selects Modify Only (p. 1735). In one read, the playhead stayed.
   - In one read, a new track over all of a gap kept the two added points of the gap. They then were between the end of the gap and the frame before it.
   - vidcut: the toolbar shows only Insert and Modify, Modify Only and Delete Points. The added points of a selected path always show ([todo](todo/motion-tracking.md)).
   - vidcut: only the added points and the frame points inside a tracked part can be selected. What Delete does to the other frame points is not measured ([todo](todo/motion-tracking.md)).

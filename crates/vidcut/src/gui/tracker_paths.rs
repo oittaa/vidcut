@@ -227,6 +227,9 @@ impl Workspace {
             if !on {
                 continue;
             }
+            if self.effects_page.path_points_on.as_ref() != Some(path) {
+                self.effects_page.path_points.clear();
+            }
             let square = |at: [f64; 2], color: Color32| {
                 let r = Rect::from_center_size(screen(at), vec2(2.0 * BEND, 2.0 * BEND));
                 painter.rect_filled(r, CornerRadius::ZERO, color);
@@ -285,7 +288,11 @@ impl Workspace {
             && let Some(press) = ui.input(|i| i.pointer.interact_pos())
         {
             match hit_at(press) {
-                Some(Hit { point: Some(i), .. }) => {
+                Some(Hit {
+                    point: Some(i),
+                    path,
+                    ..
+                }) => {
                     let more = ui.input(|i| {
                         (i.events.iter().rev())
                             .find_map(|e| match e {
@@ -307,6 +314,7 @@ impl Workspace {
                         None if more => points.push(i),
                         _ => *points = vec![i],
                     }
+                    self.effects_page.path_points_on = Some(path);
                 }
                 Some(hit) if picked.as_ref() == Some(&hit.pick) => {
                     self.effects_page.path_points.clear();
@@ -435,6 +443,9 @@ impl Workspace {
         let Some((_, path)) = paths.into_iter().find(|(k, _)| *k == pick) else {
             return false;
         };
+        if self.effects_page.path_points_on.as_ref() != Some(&path) {
+            return true;
+        }
         let bends: Vec<PathBend> = (path.bends.iter().enumerate())
             .filter(|(i, _)| !gone.contains(&PathPoint::Bend(*i)))
             .map(|(_, b)| *b)
