@@ -1046,7 +1046,7 @@ impl Workspace {
         let buses = (t.and_then(|t| t.buses.clone()))
             .unwrap_or_else(|| vec![vidcut_core::model::Bus::first()]);
         let channels = |o: &vidcut_core::export::OutputTrack| {
-            let bus = (vidcut_core::model::Bus::index(&o.bus)).and_then(|i| buses.get(i));
+            let bus = vidcut_core::model::Bus::position(&buses, &o.bus).map(|i| &buses[i]);
             let all = bus.map_or(0, |b| b.format.channels());
             o.channels.map_or(all, usize::from).to_string()
         };

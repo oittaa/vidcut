@@ -2,14 +2,14 @@ use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 use crate::model::{
-    BUS_CHANNELS_MOST, BUSES_MOST, Bus, OUTPUTS_MOST, Project, TrackFormat, TrackKind,
+    BUS_CHANNELS_MOST, BUSES_MOST, Bus, FIRST_BUS, OUTPUTS_MOST, Project, TrackFormat, TrackKind,
 };
 
 pub fn list(p: &Project) -> Value {
     let buses = p.buses();
-    let rows: Vec<Value> = (buses.iter().enumerate())
-        .map(|(i, b)| {
-            let id = Bus::id(i);
+    let rows: Vec<Value> = (buses.iter())
+        .map(|b| {
+            let id = b.id();
             let tracks: Vec<&str> = match p.compound_path.is_empty() {
                 true => (p.tracks.iter())
                     .filter(|t| t.kind == TrackKind::Audio && t.outputs.contains(&id))
@@ -34,23 +34,21 @@ pub fn add(p: &mut Project, format: Option<TrackFormat>, name: Option<&str>) -> 
     if let Some(why) = problem(&buses) {
         return Err(Error::invalid(why));
     }
-    let id = Bus::id(buses.len() - 1);
+    let id = buses[buses.len() - 1].id();
     *p.buses_mut()? = buses;
     Ok(id)
 }
 
-pub fn next_name(names: &[&str]) -> String {
-    let mut number = names.len() + 1;
-    while names.contains(&format!("Bus {number}").as_str()) {
-        number += 1;
-    }
-    format!("Bus {number}")
+pub fn free_number(numbers: &[usize]) -> usize {
+    (1..).find(|n| !numbers.contains(n)).unwrap_or(1)
 }
 
 fn new_bus(buses: &[Bus], format: Option<TrackFormat>, name: Option<String>) -> Bus {
-    let names: Vec<&str> = buses.iter().map(|b| b.name.as_str()).collect();
-    let mut bus = Bus::new(0, format.unwrap_or(TrackFormat::Stereo));
-    bus.name = name.unwrap_or_else(|| next_name(&names));
+    let numbers: Vec<usize> = buses.iter().map(|b| b.number).collect();
+    let mut bus = Bus::new(free_number(&numbers), format.unwrap_or(TrackFormat::Stereo));
+    if let Some(n) = name {
+        bus.name = n;
+    }
     bus
 }
 
@@ -63,7 +61,7 @@ pub fn format(p: &mut Project, rows: &[crate::request::BusRow]) -> Result<()> {
         }
     }
     if kept.first() != Some(&0) {
-        return Err(Error::invalid("the first row keeps B1"));
+        return Err(Error::invalid(format!("the first row keeps {FIRST_BUS}")));
     }
     let added = rows.iter().skip_while(|r| r.bus.is_some());
     if !kept.windows(2).all(|w| w[0] < w[1]) || added.clone().any(|r| r.bus.is_some()) {
@@ -71,13 +69,14 @@ pub fn format(p: &mut Project, rows: &[crate::request::BusRow]) -> Result<()> {
             "the kept buses come first, in their order, and the new buses after them",
         ));
     }
-    let mut to = vec![None; old.len()];
-    for (new, &k) in kept.iter().enumerate() {
-        to[k] = Some(new);
-    }
+    let gone: Vec<String> = (old.iter().enumerate())
+        .filter(|(i, _)| !kept.contains(i))
+        .map(|(_, b)| b.id())
+        .collect();
     let moved = |outputs: &[String]| -> Vec<String> {
         (outputs.iter())
-            .filter_map(|o| to.get(Bus::index(o)?).copied().flatten().map(Bus::id))
+            .filter(|o| !gone.contains(o))
+            .cloned()
             .collect()
     };
     let mut buses = Vec::new();
@@ -153,12 +152,12 @@ pub fn remove(p: &mut Project, id: &str) -> Result<()> {
     if gone == 0 {
         return Err(Error::invalid(format!("{id} cannot be removed")));
     }
-    buses.remove(gone);
+    let id = buses.remove(gone).id();
     for b in buses.iter_mut() {
-        b.outputs = renumbered(&b.outputs, gone);
+        b.outputs.retain(|o| *o != id);
     }
     for t in p.tracks.iter_mut().filter(|t| t.kind == TrackKind::Audio) {
-        t.outputs = renumbered(&t.outputs, gone);
+        t.outputs.retain(|o| *o != id);
     }
     Ok(())
 }
@@ -186,9 +185,7 @@ pub fn set_outputs(p: &mut Project, track: &str, outputs: &[String]) -> Result<(
 }
 
 fn index_in(buses: &[Bus], id: &str) -> Result<usize> {
-    Bus::index(id)
-        .filter(|&i| i < buses.len())
-        .ok_or_else(|| Error::not_found(format!("no bus {id}")))
+    Bus::position(buses, id).ok_or_else(|| Error::not_found(format!("no bus {id}")))
 }
 
 fn checked_name(name: &str) -> Result<String> {
@@ -196,16 +193,6 @@ fn checked_name(name: &str) -> Result<String> {
         "" => Err(Error::invalid("a bus needs a name")),
         n => Ok(n.to_string()),
     }
-}
-
-fn renumbered(outputs: &[String], gone: usize) -> Vec<String> {
-    (outputs.iter())
-        .filter_map(|o| match Bus::index(o)? {
-            k if k < gone => Some(o.clone()),
-            k if k == gone => None,
-            k => Some(Bus::id(k - 1)),
-        })
-        .collect()
 }
 
 pub fn outputs_problem(buses: &[Bus], outputs: &[String], own: Option<usize>) -> Option<String> {
@@ -216,7 +203,7 @@ pub fn outputs_problem(buses: &[Bus], outputs: &[String], own: Option<usize>) ->
         ));
     }
     for (k, o) in outputs.iter().enumerate() {
-        let Some(i) = Bus::index(o).filter(|&i| i < buses.len()) else {
+        let Some(i) = Bus::position(buses, o) else {
             return Some(format!("no bus {o}"));
         };
         if Some(i) == own {
@@ -242,8 +229,17 @@ pub fn problem(buses: &[Bus]) -> Option<String> {
             "the buses have {channels} channels, more than {BUS_CHANNELS_MOST}"
         ));
     }
+    if buses[0].number != 1 {
+        return Some(format!("the first bus is {FIRST_BUS}"));
+    }
     for (i, b) in buses.iter().enumerate() {
-        let id = Bus::id(i);
+        let id = b.id();
+        if b.number == 0 {
+            return Some("a bus number starts at 1".into());
+        }
+        if buses[..i].iter().any(|a| a.number == b.number) {
+            return Some(format!("two buses are {id}"));
+        }
         if b.name.trim().is_empty() {
             return Some(format!("bus {id} has no name"));
         }
@@ -267,7 +263,12 @@ pub fn problem(buses: &[Bus]) -> Option<String> {
 
 pub fn order(buses: &[Bus]) -> Option<Vec<usize>> {
     let targets: Vec<Vec<usize>> = (buses.iter())
-        .map(|b| b.outputs.iter().filter_map(|o| Bus::index(o)).collect())
+        .map(|b| {
+            b.outputs
+                .iter()
+                .filter_map(|o| Bus::position(buses, o))
+                .collect()
+        })
         .collect();
     crate::render::bus_order(&targets)
 }

@@ -1110,7 +1110,7 @@ fn export_with(
         if t.solo_safe {
             meta["solo_safe"] = json!(true);
         }
-        if t.kind == TrackKind::Audio && t.outputs != [Bus::id(0)] {
+        if t.kind == TrackKind::Audio && t.outputs != [crate::model::FIRST_BUS] {
             meta["outputs"] = json!(t.outputs);
         }
         if t.pan != 0.0 {
@@ -1802,7 +1802,7 @@ impl ImportedTrack {
             outputs: serde_json::from_value(meta["outputs"].clone())
                 .ok()
                 .filter(|_| audio)
-                .unwrap_or_else(|| vec![Bus::id(0)]),
+                .unwrap_or_else(|| vec![crate::model::FIRST_BUS.to_string()]),
             name: match meta.get("name") {
                 Some(name) => name.as_str().map(String::from),
                 None => otio["name"]
@@ -2844,7 +2844,9 @@ fn track_kept(
 }
 
 pub fn unheard_bus_outputs(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
-    track_kept(p, span, "Bus Outputs", |t| t.outputs != [Bus::id(0)])
+    track_kept(p, span, "Bus Outputs", |t| {
+        t.outputs != [crate::model::FIRST_BUS]
+    })
 }
 
 pub fn unheard_ducking(p: &Project, span: Option<(i64, i64)>) -> Option<String> {

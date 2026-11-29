@@ -883,7 +883,7 @@ pub struct OutputTrack {
 impl OutputTrack {
     pub fn first() -> Self {
         Self {
-            bus: crate::model::Bus::id(0),
+            bus: crate::model::FIRST_BUS.to_string(),
             channels: None,
         }
     }

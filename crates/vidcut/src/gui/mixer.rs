@@ -672,7 +672,7 @@ impl Workspace {
     fn bus_strip(&mut self, ui: &mut egui::Ui, p: &Project, i: usize, height: f32) {
         let buses = p.buses();
         let b = &buses[i];
-        let id = Bus::id(i);
+        let id = b.id();
         ui.vertical(|ui| {
             ui.set_width(BUS_STRIP_W);
             ui.add(egui::Label::new(RichText::new(&b.name).strong()).truncate())
@@ -705,15 +705,13 @@ impl Workspace {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             for o in outputs {
-                let name = Bus::index(o)
-                    .and_then(|k| buses.get(k))
-                    .map(|b| b.name.as_str());
+                let name = Bus::position(&buses, o).map(|k| buses[k].name.as_str());
                 ui.label(RichText::new(o).small().monospace())
                     .on_hover_text(name.unwrap_or_default());
             }
             ui.menu_button(egui_phosphor::regular::PLUS, |ui| {
-                for (k, b) in buses.iter().enumerate() {
-                    let id = Bus::id(k);
+                for b in buses.iter() {
+                    let id = b.id();
                     if id == f.id() {
                         continue;
                     }
@@ -828,7 +826,7 @@ fn toggled(outputs: &[String], id: &str, on: bool) -> Vec<String> {
     let mut out: Vec<String> = outputs.iter().filter(|o| *o != id).cloned().collect();
     if on {
         out.push(id.to_string());
-        out.sort_by_key(|o| Bus::index(o));
+        out.sort_by_key(|o| Bus::number_of(o));
     }
     out
 }

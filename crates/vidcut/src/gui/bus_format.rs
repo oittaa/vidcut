@@ -1,7 +1,7 @@
 use eframe::egui::{self, vec2};
 use serde_json::{Value, json};
 use vidcut_core::model::{BUS_CHANNELS_MOST, BUSES_MOST, Bus, TrackFormat};
-use vidcut_core::ops::buses::next_name;
+use vidcut_core::ops::buses::free_number;
 
 use super::dialog;
 use super::export::Ask;
@@ -16,6 +16,7 @@ const NAME_WIDTH: f32 = 200.0;
 #[derive(Debug, Clone, PartialEq)]
 struct Row {
     bus: Option<String>,
+    number: usize,
     name: String,
     format: TrackFormat,
 }
@@ -31,9 +32,10 @@ pub struct BusFormat {
 
 impl BusFormat {
     fn of(buses: &[Bus]) -> Self {
-        let rows: Vec<Row> = (buses.iter().enumerate())
-            .map(|(i, b)| Row {
-                bus: Some(Bus::id(i)),
+        let rows: Vec<Row> = (buses.iter())
+            .map(|b| Row {
+                bus: Some(b.id()),
+                number: b.number,
                 name: b.name.clone(),
                 format: b.format,
             })
@@ -48,11 +50,12 @@ impl BusFormat {
     }
 
     fn add(&mut self) {
-        let names: Vec<&str> = self.rows.iter().map(|r| r.name.as_str()).collect();
-        let name = next_name(&names);
+        let numbers: Vec<usize> = self.rows.iter().map(|r| r.number).collect();
+        let number = free_number(&numbers);
         self.rows.push(Row {
             bus: None,
-            name,
+            number,
+            name: format!("Bus {number}"),
             format: TrackFormat::Stereo,
         });
         self.selected = Some(self.rows.len() - 1);
@@ -209,10 +212,11 @@ impl Workspace {
 mod tests {
     use super::*;
 
-    fn row(bus: Option<&str>, name: &str, format: TrackFormat) -> Row {
+    fn row(bus: Option<&str>, number: usize, format: TrackFormat) -> Row {
         Row {
             bus: bus.map(str::to_string),
-            name: name.to_string(),
+            number,
+            name: format!("Bus {number}"),
             format,
         }
     }
@@ -220,8 +224,8 @@ mod tests {
     #[test]
     fn used_counts_the_rows_and_their_channels() {
         let rows = [
-            row(Some("B1"), "Bus 1", TrackFormat::Stereo),
-            row(None, "Bus 2", TrackFormat::FiveOne),
+            row(Some("B1"), 1, TrackFormat::Stereo),
+            row(None, 2, TrackFormat::FiveOne),
         ];
         assert_eq!(used(&rows), "Used: 2/256 (8/512)");
     }
@@ -237,6 +241,15 @@ mod tests {
                 { "name": "Bus 2", "format": "stereo" },
             ]})
         );
+    }
+
+    #[test]
+    fn a_new_row_takes_the_lowest_free_number() {
+        let mut d = BusFormat::of(&[Bus::first(), Bus::new(4, TrackFormat::Stereo)]);
+        d.add();
+        d.add();
+        let names: Vec<&str> = d.rows.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["Bus 1", "Bus 4", "Bus 2", "Bus 3"]);
     }
 
     #[test]

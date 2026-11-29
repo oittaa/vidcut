@@ -830,7 +830,7 @@ impl Words<'_> {
         let id = self.text("bus");
         let old = self.project.and_then(|pr| {
             let buses = pr.buses();
-            let b = crate::model::Bus::index(&id).and_then(|i| buses.get(i))?;
+            let b = &buses[crate::model::Bus::position(&buses, &id)?];
             Some(json!({
                 "name": b.name,
                 "format": b.format,

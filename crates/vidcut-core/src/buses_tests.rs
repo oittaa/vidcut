@@ -53,11 +53,29 @@ fn an_added_bus_is_stereo() {
 }
 
 #[test]
-fn an_added_bus_skips_a_name_that_a_bus_has() {
+fn an_added_bus_takes_its_number_as_its_name_also_when_a_bus_has_that_name() {
     let mut f = with_sound();
     f.ok(req("bus.add", json!({"name": "Bus 3"})));
     f.ok(req("bus.add", json!({})));
-    assert_eq!(names(&mut f)[2], "\"B3\" \"Bus 4\" \"stereo\"");
+    assert_eq!(names(&mut f)[2], "\"B3\" \"Bus 3\" \"stereo\"");
+}
+
+#[test]
+fn an_added_bus_takes_the_lowest_free_number_at_the_end_of_the_list() {
+    let mut f = with_sound();
+    f.ok(req("bus.add", json!({})));
+    f.ok(req("bus.add", json!({})));
+    f.ok(req("bus.remove", json!({"bus": "B2"})));
+    let added = f.ok(req("bus.add", json!({}))).result;
+    assert_eq!(added, json!({"bus": "B2"}));
+    assert_eq!(
+        names(&mut f),
+        [
+            "\"B1\" \"Bus 1\" \"stereo\"",
+            "\"B3\" \"Bus 3\" \"stereo\"",
+            "\"B2\" \"Bus 2\" \"stereo\"",
+        ]
+    );
 }
 
 #[test]
@@ -89,7 +107,7 @@ fn an_added_bus_gets_the_next_number() {
 }
 
 #[test]
-fn removing_a_bus_renumbers_the_outputs_after_it() {
+fn removing_a_bus_keeps_the_numbers_of_the_others() {
     let mut f = with_sound();
     f.ok(req("bus.add", json!({"format": "stereo"})));
     f.ok(req("bus.add", json!({"format": "mono", "name": "Dialog"})));
@@ -98,11 +116,37 @@ fn removing_a_bus_renumbers_the_outputs_after_it() {
         json!({"track": "A1", "outputs": ["B1", "B3"]}),
     ));
     f.ok(req("bus.remove", json!({"bus": "B2"})));
-    assert_eq!(outputs(&f, "A1"), ["B1", "B2"]);
+    assert_eq!(outputs(&f, "A1"), ["B1", "B3"]);
     assert_eq!(
         names(&mut f),
-        ["\"B1\" \"Bus 1\" \"stereo\"", "\"B2\" \"Dialog\" \"mono\""]
+        ["\"B1\" \"Bus 1\" \"stereo\"", "\"B3\" \"Dialog\" \"mono\""]
     );
+}
+
+#[test]
+fn a_track_goes_to_its_bus_by_number_after_a_remove() {
+    let mut f = with_sound();
+    f.ok(req("bus.add", json!({})));
+    f.ok(req("bus.add", json!({"format": "mono"})));
+    f.ok(req("track.set", json!({"track": "A1", "outputs": ["B3"]})));
+    f.ok(req("bus.remove", json!({"bus": "B2"})));
+    let plan = crate::render::flatten(f.editor.project(), 0, 50).unwrap();
+    let ids: Vec<&str> = plan.buses.iter().map(|b| b.id.as_str()).collect();
+    assert_eq!(
+        (ids, plan.strips[0].outputs.clone()),
+        (vec!["B1", "B3"], vec![1])
+    );
+}
+
+#[test]
+fn two_buses_of_one_number_are_refused() {
+    let buses = [
+        crate::model::Bus::first(),
+        crate::model::Bus::new(2, TrackFormat::Stereo),
+        crate::model::Bus::new(2, TrackFormat::Mono),
+    ];
+    let why = crate::ops::buses::problem(&buses);
+    assert_eq!(why.as_deref(), Some("two buses are B2"));
 }
 
 #[test]
@@ -130,14 +174,24 @@ fn bus_format_keeps_renames_removes_and_adds() {
         names(&mut f),
         [
             "\"B1\" \"Bus 1\" \"stereo\"",
-            "\"B2\" \"Music\" \"mono\"",
-            "\"B3\" \"Bus 3\" \"5.1\"",
+            "\"B3\" \"Music\" \"mono\"",
+            "\"B2\" \"Bus 2\" \"5.1\"",
         ]
     );
 }
 
 #[test]
-fn bus_format_renumbers_the_outputs_of_the_tracks() {
+fn bus_format_gives_the_new_buses_the_lowest_free_numbers() {
+    let mut f = three_buses();
+    f.ok(req("bus.add", json!({})));
+    let rows = json!([{"bus": "B1"}, {"bus": "B4"}, {}, {}]);
+    f.ok(req("bus.format", json!({"buses": rows})));
+    let ids: Vec<String> = names(&mut f).iter().map(|n| n[..4].to_string()).collect();
+    assert_eq!(ids, ["\"B1\"", "\"B4\"", "\"B2\"", "\"B3\""]);
+}
+
+#[test]
+fn bus_format_keeps_the_outputs_to_the_kept_buses() {
     let mut f = three_buses();
     f.ok(req(
         "track.set",
@@ -145,7 +199,7 @@ fn bus_format_renumbers_the_outputs_of_the_tracks() {
     ));
     let rows = json!([{"bus": "B1"}, {"bus": "B3"}]);
     f.ok(req("bus.format", json!({"buses": rows})));
-    assert_eq!(outputs(&f, "A1"), ["B2"]);
+    assert_eq!(outputs(&f, "A1"), ["B3"]);
 }
 
 #[test]

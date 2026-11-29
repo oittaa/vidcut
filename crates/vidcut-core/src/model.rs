@@ -2239,6 +2239,9 @@ impl TrackFormat {
 /// it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Bus {
+    /// Its number, from 1. The id of bus 3 is `B3`. A bus keeps its number
+    /// when another bus is removed.
+    pub number: usize,
     /// The name in the Mixer and in the menus of the outputs.
     pub name: String,
     /// Its channels, as the type of an audio track.
@@ -2267,6 +2270,7 @@ impl Bus {
 
     pub fn new(number: usize, format: TrackFormat) -> Self {
         Self {
+            number,
             name: format!("Bus {number}"),
             format,
             volume_db: 0.0,
@@ -2275,13 +2279,22 @@ impl Bus {
         }
     }
 
-    pub fn id(index: usize) -> String {
-        format!("B{}", index + 1)
+    pub fn id(&self) -> String {
+        Self::id_of(self.number)
     }
 
-    pub fn index(id: &str) -> Option<usize> {
+    pub fn id_of(number: usize) -> String {
+        format!("B{number}")
+    }
+
+    pub fn number_of(id: &str) -> Option<usize> {
         let n: usize = id.strip_prefix('B')?.parse().ok()?;
-        (n >= 1 && id == format!("B{n}")).then(|| n - 1)
+        (n >= 1 && id == Self::id_of(n)).then_some(n)
+    }
+
+    pub fn position(buses: &[Bus], id: &str) -> Option<usize> {
+        let n = Self::number_of(id)?;
+        buses.iter().position(|b| b.number == n)
     }
 
     pub fn heard(&self) -> bool {
@@ -2289,12 +2302,14 @@ impl Bus {
     }
 }
 
+pub const FIRST_BUS: &str = "B1";
+
 fn first_bus() -> Vec<String> {
-    vec![Bus::id(0)]
+    vec![FIRST_BUS.to_string()]
 }
 
 fn is_first_bus(outputs: &[String]) -> bool {
-    outputs.len() == 1 && outputs[0] == Bus::id(0)
+    outputs == [FIRST_BUS]
 }
 
 impl std::fmt::Display for TrackFormat {

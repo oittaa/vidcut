@@ -690,8 +690,7 @@ impl Player {
 
     pub fn preview_bus(&mut self, bus: &str, volume_db: f64) -> Option<bool> {
         let c = &mut self.contents[PlayerId::Timeline.index()];
-        let k = vidcut_core::model::Bus::index(bus)
-            .filter(|&k| c.plan.as_ref().is_some_and(|p| k < p.buses.len()));
+        let k = (c.plan.as_ref()).and_then(|p| p.buses.iter().position(|b| b.id == bus));
         if let Some(k) = k {
             c.bus_faders.insert(k, volume_db);
         }
