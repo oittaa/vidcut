@@ -124,16 +124,13 @@ pub fn run(
             continue;
         }
         let pairs: Vec<usize> = (0..count.saturating_sub(2)).step_by(2).collect();
-        let retime_refs = match retimes.iter().any(|&r| r != Retime::Macos) {
-            true => draw_all(
-                &mut drawn,
-                &source,
-                &clip.path,
-                FULL,
-                (0, (Depth::Float, coding)),
-            )?,
-            false => Vec::new(),
-        };
+        let retime_refs = draw_all(
+            &mut drawn,
+            &source,
+            &clip.path,
+            FULL,
+            (0, (Depth::Float, coding)),
+        )?;
         let frames = match retimes.contains(&Retime::Macos) {
             true => source
                 .iter()
@@ -472,6 +469,7 @@ pub fn speed(
     let form = (
         match model {
             Model::Upscaler(u) => upscale_depth(u),
+            Model::Retime(Retime::Macos) => crate::screen::held::Depth::Sixteen,
             Model::Retime(_) => crate::screen::held::Depth::Float,
         },
         coding,
