@@ -23,4 +23,3 @@
 - The Ducker gain changes in steps of 16 samples.
 - A new Ducker has the other track as Source 1 on a timeline with two audio tracks. With three tracks, Source 1 is empty.
 - A typed Ducker value past a limit goes to the limit. For example, a Recovery Time of 2000 ms becomes 1000 ms.
-- A clip on a mono track pans by the law of a mono track. A Pan outside −100 to 100 goes to the nearest limit.

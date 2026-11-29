@@ -5,7 +5,7 @@ use vidcut_core::dynamics::Dynamics;
 use vidcut_core::equalizer::Filter;
 use vidcut_core::leveler::Leveler;
 use vidcut_core::model::{ClipCompressor, Equalizer, TrackDynamics, TrackEqualizer, TrackFormat};
-use vidcut_core::render::{AudioPiece, Bus, Dip, Ducking, Fade, Heard};
+use vidcut_core::render::{AudioPiece, Bus, Dip, Ducking, Fade, Heard, PanLaw};
 
 use super::ahead::Ahead;
 use crate::denoise::Denoiser;
@@ -776,6 +776,7 @@ struct Lane {
     trim: f32,
     bused: bool,
     track_pan: f64,
+    track_law: PanLaw,
     isolator: Option<Isolator>,
     filter: Option<Filter<Equalizer>>,
     leveler: Option<Leveler>,
@@ -801,6 +802,7 @@ impl Lane {
             trim: 1.0,
             bused: false,
             track_pan: 0.0,
+            track_law: PanLaw::Stereo,
             isolator: None,
             filter: None,
             leveler: None,
@@ -1069,9 +1071,9 @@ impl Lane {
                     10f32.powf(*gain_db as f32 / 20.0) * trim
                 };
                 const PAN_STEP: usize = 64;
-                let track_pan = self.track_pan;
-                let flat_sides = (ch >= 2 && pan_keyed.is_none())
-                    .then(|| vidcut_core::render::clip_pan_gains(*pan, track_pan));
+                let (track_pan, law) = (self.track_pan, self.track_law);
+                let flat_sides =
+                    (ch >= 2 && pan_keyed.is_none()).then(|| law.clip_gains(*pan, track_pan));
                 let mut block_sides = flat_sides;
                 let fade = self.declick.min(len / 2).max(1);
                 let before = self.piece.checked_sub(1).map(|i| &self.pieces[i]);
@@ -1107,10 +1109,7 @@ impl Lane {
                         && let Some(k) = pan_keyed
                         && i.is_multiple_of(PAN_STEP)
                     {
-                        block_sides = Some(vidcut_core::render::clip_pan_gains(
-                            k.pan_at(k.at + p as f64),
-                            track_pan,
-                        ));
+                        block_sides = Some(law.clip_gains(k.pan_at(k.at + p as f64), track_pan));
                     }
                     for c in 0..ch {
                         let side = match (block_sides, c) {
@@ -1238,6 +1237,7 @@ struct Mixed {
     dynamics: Option<(TrackDynamics, Dynamics)>,
     filter: Option<Filter<TrackEqualizer>>,
     pan: f64,
+    law: PanLaw,
     channels: usize,
     gain: f32,
 }
@@ -1257,6 +1257,7 @@ impl Mixed {
                 .as_ref()
                 .map(|e| Filter::new(e, rate, channels)),
             pan: bus.pan,
+            law: bus.law,
             channels: usize::from(channels),
             gain: decibels(bus.gain_db),
         }
@@ -1293,8 +1294,8 @@ impl Mixed {
         if let Some(filter) = self.filter.as_mut() {
             filter.run(sum);
         }
-        if self.channels >= 2 && self.pan != 0.0 {
-            let (left, right) = vidcut_core::render::pan_gains(self.pan);
+        let (left, right) = self.law.track_gains(self.pan);
+        if self.channels >= 2 && (left, right) != (1.0, 1.0) {
             for frame in sum.chunks_exact_mut(self.channels) {
                 frame[0] *= left;
                 frame[1] *= right;
@@ -1403,6 +1404,7 @@ impl AudioMix {
                     let mut kept = old.swap_remove(i);
                     kept.gain = decibels(b.gain_db);
                     kept.pan = b.pan;
+                    kept.law = b.law;
                     kept
                 }
                 None => Mixed::of(b, self.rate, self.channels),
@@ -1425,6 +1427,7 @@ impl AudioMix {
         for (lane, bus) in self.lanes.iter_mut().zip(&self.bus_of) {
             lane.bused = bus.is_some();
             lane.track_pan = bus.map_or(0.0, |b| self.buses[b].pan);
+            lane.track_law = bus.map_or(PanLaw::Stereo, |b| self.buses[b].law);
         }
     }
 

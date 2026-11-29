@@ -480,19 +480,13 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
 - **Why:**
   - The FFmpeg encoder `dnxhd` cannot write alpha.
 
-## X30. Every clip pans as on a stereo track
+## X30. The Pan refuses a value outside its range
 
 - **Resolve:**
-  - The law of the Pan is different on a stereo track and on a mono track (measured in Resolve Studio 21.2).
-  - The [spec](spec.md#9-audio-pp-642-649650-743744-771-773-778779) gives both laws.
-  - The scripting API takes a Pan outside −100 to 100, and sets the nearest limit.
+  - The scripting API takes a Pan outside −100 to 100, and sets the nearest limit ([spec](spec.md#9-audio-pp-642-649650-743744-771-773-778779), Clip pan).
 - **vidcut:**
-  - Each clip uses the law of a stereo track, also on a track of another type.
-  - A mix of one channel has no sides. The Pan does not change it.
-  - A mix of three channels or more applies the Pan to its first two channels.
-  - `clip.set` refuses a Pan outside −100 to 100.
+  - `clip.set` and `track.set` refuse a Pan outside −100 to 100.
 - **Why:**
-  - Resolve puts a mono clip on a stereo track by default. Thus the law of a stereo track is what most clips get.
   - A value outside the range is an error in the script. A refusal shows the error.
 
 ## X31. A compound clip refuses a clip on a locked track
