@@ -1217,7 +1217,7 @@ impl Rippling {
     pub fn of(p: &Plasma, (w, h): (f64, f64)) -> Self {
         let rings = std::array::from_fn(|i| {
             let [x, y] = p.middle(i);
-            let scale = (p.size() * p.circle_size(i)).max(Plasma::SIZES.0);
+            let scale = (p.size() * p.circle_size(i)).max(Plasma::LEAST_SIZE);
             Ring {
                 middle: [x * w - 0.5, (1.0 - y) * h + 0.5],
                 size: 1.0 / (w * scale),

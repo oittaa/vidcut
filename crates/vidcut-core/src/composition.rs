@@ -843,7 +843,7 @@ impl FastNoise {
 
 impl Plasma {
     pub const SCALE: f64 = 1.0;
-    pub const SIZES: (f64, f64) = (1e-7, 1e6);
+    pub const LEAST_SIZE: f64 = 1e-7;
     pub const SCALES: (f64, f64) = (0.0, 1e6);
     pub const PHASES: (f64, f64) = (-1e6, 1e6);
     pub const CHANNEL_PHASES: [f64; 4] = [0.0625, 0.1875, 0.3125, 0.4375];

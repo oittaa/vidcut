@@ -3230,8 +3230,8 @@ This section follows the Fusion page.
   - Background: it makes a picture of one color or of blended colors (pp. 2357–2360). See [The Background tool](#the-background-tool).
   - Fast Noise: it makes a picture of Perlin noise (pp. 2363–2366). See [The Fast Noise tool](#the-fast-noise-tool).
   - Plasma: it makes bands of color in rings about four circles (pp. 2379–2380). See [The Plasma tool](#the-plasma-tool).
-  - Mandelbrot: it makes a picture of the Mandelbrot set (pp. 2366–2367). See [The Mandelbrot tool](#the-mandelbrot-tool).
-  - Day Sky: it makes the light of a clear sky by day (pp. 2360–2362). See [The Day Sky tool](#the-day-sky-tool).
+  - Mandelbrot: it makes a picture of the Mandelbrot set (pp. 2366–2368). See [The Mandelbrot tool](#the-mandelbrot-tool).
+  - Day Sky: it makes the light of a clear sky by day (pp. 2360–2363). See [The Day Sky tool](#the-day-sky-tool).
   - The six kinds of clip effect (§8.16), with their own values. Each is a Resolve FX in the Fusion page.
 - Masks: Ellipse (p. 2472), Polygon (p. 2480) and Rectangle (p. 2490).
   - A mask on the effect mask input of a tool limits the tool to the inside of the mask (p. 1403).
@@ -3822,9 +3822,9 @@ vidcut makes the noise with a widely used method, fractal Perlin noise:
 - Its one input is an Effect Mask (p. 2379).
 - The picture holds the colors as they are. The colors are not multiplied by the alpha.
 
-The Circles tab (p. 2379):
+The Circles tab (p. 2380):
 
-- Scale changes the size of the whole pattern. Usual: 1.0. It takes 0.0000001 to 1000000.
+- Scale changes the size of the whole pattern. Usual: 1.0. It takes 0 to 1000000.
 - Operation joins the values of the circles: Add, Subtract, Multiply, Divide, Maximum, Minimum or Difference. Usual: Add.
 - Each of the four circles has Circle Type, Circle Center and Circle Scale.
   - Circle Type is a switch: None, Type 1 or Type 2.
@@ -3865,7 +3865,7 @@ The Generate tab (p. 2367):
 - Iterations: the most steps of a point. Usual: 256. It takes 1 to 1000000.
 - Rotation: usual 0, in degrees.
 
-The Color tab (p. 2367):
+The Color tab (pp. 2367–2368):
 
 - Grad Method: Continuous Potential or Iterations. Usual: Continuous Potential.
 - Gradient Curve: usual 0.125. It takes 0 to 1.
@@ -3894,16 +3894,16 @@ The values (measured):
 #### The Day Sky tool
 
 - The Day Sky tool makes the light of a clear sky by day, from a model of the sky (p. 2360).
-- Its one input is an Effect Mask (p. 2360).
+- Its one input is an Effect Mask (p. 2361).
 - The tool list names it DaySky.
 
-The Controls tab (p. 2361):
+The Controls tab (pp. 2361–2362):
 
 - Latitude 41.38, Longitude 2.15, Day 1, Month January, Time 12.0 and Turbidity 0.0. Day and Month are menus.
 - Latitude, Longitude, Time, Turbidity and Exposure take 0 to 1000000.
 - Do Tone Mapping: usual on. Exposure: usual 0.72. The Exposure row shows only with Do Tone Mapping on.
 
-The Advanced tab (pp. 2361–2362):
+The Advanced tab (pp. 2362–2363):
 
 - Horizon Brightness, Horizon Luminance Gradient, Circumsolar Region Intensity, Circumsolar Region Width and Backscattered Light. Each is 1.0.
 - Each of them takes 0 to 1000000.

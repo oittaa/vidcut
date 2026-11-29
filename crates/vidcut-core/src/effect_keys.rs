@@ -1051,7 +1051,7 @@ fn plasma_slot(p: &mut Plasma, value: EffectValue) -> Slot<'_> {
     use EffectValue as V;
     let [r, g, b, a] = Plasma::CHANNEL_PHASES;
     Some(match value {
-        V::Scale => (p.scale.get_or_insert(Plasma::SCALE), Plasma::SIZES),
+        V::Scale => (p.scale.get_or_insert(Plasma::SCALE), Plasma::SCALES),
         V::Phase => (p.phase.get_or_insert(0.0), Plasma::PHASES),
         V::RedPhase => (p.red_phase.get_or_insert(r), Plasma::PHASES),
         V::GreenPhase => (p.green_phase.get_or_insert(g), Plasma::PHASES),

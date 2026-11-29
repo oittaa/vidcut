@@ -7133,8 +7133,8 @@ pub enum InterpolationSpace {
 /// in the `keys` of its node.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Plasma {
-    /// The size of all rings: 2 makes them twice as wide. From 0.0000001
-    /// to 1000000. Usual: 1.
+    /// The size of all rings: 2 makes them twice as wide. From 0 to
+    /// 1000000. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<f64>,
     /// How the values of the circles join. Usual: `add`.

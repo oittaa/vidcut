@@ -772,8 +772,8 @@ fn noise_checked(f: &FastNoise) -> Result<FastNoise> {
 fn plasma_checked(p: &Plasma) -> Result<Plasma> {
     within(
         p.scale,
-        Plasma::SIZES,
-        "a plasma's scale is from 0.0000001 to 1000000",
+        Plasma::SCALES,
+        "a plasma's scale is from 0 to 1000000",
     )?;
     for v in p.circles.iter().map(|c| c.scale) {
         within(
