@@ -399,16 +399,18 @@ pub struct VideoSettings {
     /// Decision D44.
     #[serde(default)]
     pub hdr: HdrMode,
-    /// 1 or 2. Two passes reach a target bitrate more closely: x264, x265
-    /// and VP9 encode the range twice, the first time to measure; NVENC
-    /// looks at each frame twice in one encode (`multipass`). They need
-    /// `bitrate`. Unset: 2 with a bitrate, 1 with constant quality
-    /// (decision D45). x264, x265 and VP9 make 1 pass with
-    /// `bypass_reencode`, and refuse 2: their two runs need the whole range.
+    /// 1 or 2. Two passes reach a target bitrate more closely: x264, x265,
+    /// VP9 and SVT-AV1 (from FFmpeg 8.1) encode the range twice, the first
+    /// time to measure; NVENC looks at each frame twice in one encode
+    /// (`multipass`). They need `bitrate`. Unset: 2 with a bitrate, 1 with
+    /// constant quality (decision D45). x264, x265, VP9 and SVT-AV1 make 1
+    /// pass with `bypass_reencode`, and refuse 2: their two runs need the
+    /// whole range.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passes: Option<u8>,
-    /// The first of two passes (x264, x265, VP9): `fast` (the default)
-    /// or `full`, which costs more time for little.
+    /// The first of two passes (x264, x265, VP9, SVT-AV1): `fast` (the
+    /// default) or `full`, which costs more time for little. SVT-AV1 makes
+    /// only its own fast first pass, and refuses `full`.
     #[serde(default, skip_serializing_if = "FirstPass::is_default")]
     pub first_pass: FirstPass,
     /// NVENC's first look at each frame when it makes two passes: at a
@@ -647,7 +649,8 @@ impl AlphaOut {
 #[serde(rename_all = "lowercase")]
 pub enum FirstPass {
     /// Faster settings for the measuring pass (x264's fast first pass,
-    /// x265 without its slow first pass, VP9 at speed 4 or faster).
+    /// x265 without its slow first pass, VP9 at speed 4 or faster,
+    /// SVT-AV1's own first pass).
     #[default]
     Fast,
     /// The second pass's settings.

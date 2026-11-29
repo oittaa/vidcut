@@ -6439,7 +6439,7 @@ The Audio page follows the Fairlight page of the manual.
     - A copy also stops before a frame of the file that the timeline does not show. Thus a file at a higher rate than the timeline, or of variable rate, copies little.
     - A transition, a title and a burned-in subtitle make their frames encoded.
     - The encoded frames use the settings of the export. Each run of encoded frames starts with a new encoder.
-    - x264, x265 and libvpx-vp9 make one pass. An export refuses `video.passes` 2 with the box on.
+    - x264, x265, libvpx-vp9 and libsvtav1 make one pass. An export refuses `video.passes` 2 with the box on.
     - An image sequence refuses the box.
     - `export.plan` gives the frames that the export can copy. The report of the export gives the frames that it copied. Both tell why a file does not match.
 - **Use Proxy Media** (Deliver page, p. 214):
@@ -6792,7 +6792,8 @@ The Audio page follows the Fairlight page of the manual.
   - `render.add`, `render.update` and `export.start` refuse two outputs with the same path. `export.plan` gives the note `written_twice`.
   - The text of the prompt has no "Please", because GUI text has 12 words at most.
   - Additional outputs refuse Individual clips, two runs of the encoder and `video.bypass_reencode`, because these cases are not measured.
-    - The CPU encoders of H.264, H.265 and VP9 make two passes in two runs. NVENC makes two passes in one run, and it works with additional outputs.
+    - The CPU encoders of H.264, H.265 and VP9 make two passes in two runs. SVT-AV1 does too, from FFmpeg 8.1.
+    - NVENC makes two passes in one run, and it works with additional outputs.
   - The job details show a Writes row for each file. The report of the export has an entry for each file.
   - The Thumbnail timeline is over the timeline of the page. Clips in the toolbar of the timeline hides or shows it. `gui.page` with `clips` does the same.
   - It has a picture of each clip of the video tracks that are on, in the order of their first frames. Generators, titles and adjustment clips are not in it.
@@ -7392,6 +7393,8 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - At constant quality, they gain nothing worth the time.
   - Thus an unset `video.passes` is two with a bitrate, where the encoder makes two. Otherwise it is one.
   - A request for two passes from an encoder that makes one is an error.
+  - x264, x265, VP9 and SVT-AV1 encode the range twice. SVT-AV1 does this from FFmpeg 8.1 (libavcodec 62.24.100). NVENC makes two passes in one encode.
+  - SVT-AV1 always makes a fast first pass. Thus it refuses `video.first_pass` `full`.
 - **D46. HDR metadata follows the footage** (§10; deviation X6).
   - With no grade and no LUT, an export carries what its sources give (`video.hdr_metadata` `auto`).
   - PQ output gets the widest mastering display of the pictures shown.
