@@ -370,6 +370,7 @@ pub enum Model {
 
 pub struct Speed {
     pub per_frame: Duration,
+    pub flow: Duration,
     pub frames: usize,
     pub resident: Option<u64>,
     pub peak: Option<u64>,
@@ -452,15 +453,18 @@ pub fn speed(
             peak.max(allocated())
         })
     };
+    let flow_before = crate::interpolate::macos_flow_spent();
     let clock = Instant::now();
     let (made, frames) = once()?;
     idle()?;
     let spent = clock.elapsed();
+    let flow = crate::interpolate::macos_flow_spent().saturating_sub(flow_before);
     done.store(true, Ordering::Relaxed);
     let peak = watch.join().unwrap_or(None);
     drop(made);
     Ok(Speed {
         per_frame: spent / frames.max(1) as u32,
+        flow: flow / frames.max(1) as u32,
         frames,
         resident: start.zip(resident).map(|(s, r)| r.saturating_sub(s)),
         peak: start.zip(peak).map(|(s, p)| p.saturating_sub(s)),
@@ -998,9 +1002,19 @@ fn check_macos_retime(
 ) -> Result<()> {
     use crate::screen::held::Depth;
     const LEVELS: [f32; 4] = [-0.25, 0.5, 4.0, 16.0];
-    const BARS: [(u32, f32); 2] = [(480, 4.0), (1200, -0.25)];
+    const BARS: [(u32, f32); 2] = [(480, 4.0), (1200, 16.0)];
     const WIDE: u32 = 240;
     const MOVE: u32 = 120;
+    const MADE: [(u32, u32, f32); 6] = [
+        (556, 764, 4.0),
+        (488, 532, 0.5),
+        (788, 832, 0.5),
+        (1276, 1484, 16.0),
+        (1208, 1252, 0.5),
+        (1508, 1552, 0.5),
+    ];
+    const FLOW_AT: std::ops::Range<u32> = 616..704;
+    const FLOW: [[f32; 2]; 2] = [[120.0, 0.0], [-120.0, 0.0]];
     let r = Retime::Macos;
     crate::interpolate::get_ready(dir, r, false)?;
     let name = crate::interpolate::name(r);
@@ -1036,15 +1050,23 @@ fn check_macos_retime(
         .collect();
     let key = (path.to_path_buf(), 401, 0, 1);
     let made = crate::interpolate::between(r, &key, &a, &b, size, 0.5)?;
+    let (flow, [forward, backward]) = crate::interpolate::macos_flow((FLOW_AT, 64..size.1 - 64))?;
     let px = read_floats(made, size)?;
     let (low, high) = check_finite(&px, name)?;
-    let overlap: Vec<f32> = BARS
+    let places: Vec<f32> = MADE
         .iter()
-        .map(|&(at, _)| region_stats(&px, size, at + MOVE + 16..at + WIDE - 16, 64..size.1 - 64).1)
+        .map(|&(from, to, _)| region_stats(&px, size, from..to, 64..size.1 - 64).1)
         .collect();
     println!(
-        "  still bands {means:.4?}; moving bars where both are {overlap:.4?}, values {low:.4} to {high:.4}; {:.1} ms",
+        "  still bands {means:.4?}, values {low:.4} to {high:.4}; {:.1} ms",
         ms(still_took)
+    );
+    println!(
+        "  flow {flow}; over x {FLOW_AT:?}: forward {forward:.1?}, backward {backward:.1?} px"
+    );
+    println!(
+        "  made frame at x {:?}: {places:.4?}",
+        MADE.map(|(from, to, _)| from..to)
     );
     for (mean, level) in means.iter().zip(LEVELS) {
         if (mean - level).abs() > 1e-2 {
@@ -1053,10 +1075,17 @@ fn check_macos_retime(
             )));
         }
     }
-    for (mean, &(_, level)) in overlap.iter().zip(&BARS) {
-        if (mean - level).abs() > 5e-2 {
+    for (got, wanted) in [forward, backward].iter().zip(FLOW) {
+        if got.iter().zip(wanted).any(|(g, w)| (g - w).abs() > 30.0) {
             return Err(failed(&format!(
-                "{name}: the moving bar of {level} came out as {mean:.4}"
+                "{name}: the flow over the bars came out as {got:.1?} px, not {wanted:?}"
+            )));
+        }
+    }
+    for (mean, &(from, to, level)) in places.iter().zip(&MADE) {
+        if (mean - level).abs() > 5e-2 * level.max(1.0) {
+            return Err(failed(&format!(
+                "{name}: the made frame at x {from}..{to} came out as {mean:.4}, not {level}"
             )));
         }
     }

@@ -239,8 +239,11 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
 - `hdr_models macos` checks that the scaler and the frame rate conversion of macOS keep float values outside 0..1, with synthetic bands (`check_macos`).
   - It scales from 480×270 and from 640×360 to 1920×1080. From 640×360, the Lanczos filter makes the picture smaller.
   - It checks that an edge in the picture stays in its place.
-  - The frame rate conversion makes a frame between two still pictures, and between two bars that move. Where the two bars overlap, the values outside 0..1 must stay.
+  - The frame rate conversion makes a frame between two still pictures, and between two bars above 1.0 that move 120 pixels.
+  - It measures the optical flow over the bars. The forward flow must be +120 pixels, and the backward flow -120 pixels, in pixels of the frame.
+  - The made frame must have each bar at the middle place, with its full value. The places of only the first or only the second picture must keep the background.
 - `hdr_models speeds` measures each model in a process of its own: the time per frame and the GPU memory, on Vulkan and DX12 only.
+  - For the frame rate conversion of macOS, a second line gives the part of the time in the session of the optical flow.
   - Other work on the GPU makes the times longer. `nvidia-smi` shows it on NVIDIA.
 - `hdr_models pictures DIR` writes one frame of each upscaler as 1920×1080 RGB48 files.
 - On macOS, it tests the AI of macOS only.

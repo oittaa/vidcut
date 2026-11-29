@@ -17,6 +17,20 @@ pub(crate) fn imported(
     usage: Use,
     what: &str,
 ) -> Result<wgpu::Texture> {
+    let half = (
+        MTLPixelFormat::RGBA16Float,
+        wgpu::TextureFormat::Rgba16Float,
+    );
+    imported_as(gpu, buffer, half, usage, what)
+}
+
+pub(crate) fn imported_as(
+    gpu: &Gpu,
+    buffer: &CVPixelBuffer,
+    (mtl, format): (MTLPixelFormat, wgpu::TextureFormat),
+    usage: Use,
+    what: &str,
+) -> Result<wgpu::Texture> {
     let surface = objc2_core_video::CVPixelBufferGetIOSurface(Some(buffer))
         .ok_or_else(|| Error::Invalid(format!("{what}: a picture buffer without an IOSurface")))?;
     let (read, write) = (
@@ -40,12 +54,7 @@ pub(crate) fn imported(
             wgpu::TextureUses::STORAGE_WRITE_ONLY,
         ),
     };
-    let half = (
-        0,
-        MTLPixelFormat::RGBA16Float,
-        wgpu::TextureFormat::Rgba16Float,
-    );
-    crate::metal::imported(&gpu.device, &surface, half, uses, what)
+    crate::metal::imported(&gpu.device, &surface, (0, mtl, format), uses, what)
 }
 
 pub(crate) fn fill(

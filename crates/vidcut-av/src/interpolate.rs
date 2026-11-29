@@ -107,6 +107,16 @@ pub fn macos_formats() -> Result<Vec<String>> {
     macos::formats()
 }
 
+pub(crate) fn macos_flow(
+    region: (std::ops::Range<u32>, std::ops::Range<u32>),
+) -> Result<(String, [[f32; 2]; 2])> {
+    macos::flow(region)
+}
+
+pub(crate) fn macos_flow_spent() -> Duration {
+    macos::flow_spent()
+}
+
 pub fn check<'a>(
     p: &Project,
     plans: impl IntoIterator<Item = &'a RenderPlan>,
