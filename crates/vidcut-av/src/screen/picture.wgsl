@@ -2035,13 +2035,7 @@ fn space_from_hue(h: f32, c: f32, m: f32) -> vec3<f32> {
 }
 
 fn lab_f(t: f32) -> f32 {
-    let d = 6.0 / 29.0;
-    return select(t / (3.0 * d * d) + 4.0 / 29.0, sign(t) * pow(abs(t), 1.0 / 3.0), t > d * d * d);
-}
-
-fn lab_back(f: f32) -> f32 {
-    let d = 6.0 / 29.0;
-    return select(3.0 * d * d * (f - 4.0 / 29.0), f * f * f, f > d);
+    return sign(t) * pow(abs(t), 1.0 / 3.0);
 }
 
 fn into_space(c: vec3<f32>, space: i32) -> vec3<f32> {
@@ -2079,8 +2073,8 @@ fn out_of_space(v: vec3<f32>, space: i32) -> vec3<f32> {
         }
         case 3: {
             let fy = (v.x + 16.0) / 116.0;
-            let xyz = vec3<f32>(lab_back(fy + v.y / 500.0), lab_back(fy), lab_back(fy - v.z / 200.0));
-            return XYZ_TO_RGB * (xyz * LAB_WHITE);
+            let f = vec3<f32>(fy + v.y / 500.0, fy, fy - v.z / 200.0);
+            return XYZ_TO_RGB * (f * f * f * LAB_WHITE);
         }
         default: {
             return v;
@@ -2098,7 +2092,7 @@ fn space_mix(a: vec4<f32>, b: vec4<f32>, k: f32, space: i32) -> vec4<f32> {
     if space == 1 || space == 2 {
         let d = q.x - p.x;
         let near = d - floor(d + 0.5);
-        let turn = select(near, -0.5, abs(abs(near) - 0.5) < HALF_TURN_NEAR);
+        let turn = select(near, 0.5, abs(abs(near) - 0.5) < HALF_TURN_NEAR);
         let h = p.x + turn * k;
         m.x = h - floor(h);
     }

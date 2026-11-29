@@ -948,7 +948,7 @@ impl InterpolationSpace {
             let d = q[0] - p[0];
             let near = d - (d + 0.5).floor();
             let turn = match (near.abs() - 0.5).abs() < Self::HALF_TURN_NEAR {
-                true => -0.5,
+                true => 0.5,
                 false => near,
             };
             m[0] = (p[0] + turn * k).rem_euclid(1.0);
@@ -984,22 +984,6 @@ impl InterpolationSpace {
         [r + m, g + m, b + m]
     }
 
-    fn lab_f(t: f64) -> f64 {
-        let d = 6.0 / 29.0;
-        match t > d * d * d {
-            true => t.cbrt(),
-            false => t / (3.0 * d * d) + 4.0 / 29.0,
-        }
-    }
-
-    fn lab_back(f: f64) -> f64 {
-        let d = 6.0 / 29.0;
-        match f > d {
-            true => f * f * f,
-            false => 3.0 * d * d * (f - 4.0 / 29.0),
-        }
-    }
-
     fn times(m: [[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
         m.map(|row| row[0] * v[0] + row[1] * v[1] + row[2] * v[2])
     }
@@ -1022,7 +1006,7 @@ impl InterpolationSpace {
             InterpolationSpace::Lab => {
                 let xyz = Self::times(Self::RGB_TO_XYZ, c);
                 let [fx, fy, fz]: [f64; 3] =
-                    std::array::from_fn(|i| Self::lab_f(xyz[i] / Self::WHITE[i]));
+                    std::array::from_fn(|i| (xyz[i] / Self::WHITE[i]).cbrt());
                 [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
             }
         }
@@ -1044,7 +1028,7 @@ impl InterpolationSpace {
             InterpolationSpace::Lab => {
                 let fy = (v[0] + 16.0) / 116.0;
                 let f = [fy + v[1] / 500.0, fy, fy - v[2] / 200.0];
-                let xyz = std::array::from_fn(|i| Self::lab_back(f[i]) * Self::WHITE[i]);
+                let xyz = std::array::from_fn(|i| f[i] * f[i] * f[i] * Self::WHITE[i]);
                 Self::times(Self::XYZ_TO_RGB, xyz)
             }
         }
@@ -2467,9 +2451,21 @@ mod tests {
     }
 
     #[test]
-    fn hues_half_a_turn_apart_turn_the_way_of_falling_hue() {
+    fn hues_half_a_turn_apart_turn_the_way_of_rising_hue() {
         let got = InterpolationSpace::Hsv.blend([0.0, 0.3, 0.2, 1.0], [1.0, 0.7, 0.8, 1.0], 0.5);
-        assert!(near(got, [0.5795833, 0.65, 0.2275, 1.0]), "{got:?}");
+        assert!(near(got, [0.2979167, 0.2275, 0.65, 1.0]), "{got:?}");
+    }
+
+    #[test]
+    fn hsv_turns_from_red_to_cyan_through_yellow() {
+        let got = InterpolationSpace::Hsv.blend([1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 1.0, 1.0], 0.25);
+        assert!(near(got, [1.0, 0.75, 0.0, 0.25]), "{got:?}");
+    }
+
+    #[test]
+    fn lab_blends_black_into_a_color_by_the_cube_of_the_part() {
+        let got = InterpolationSpace::Lab.blend([0.0, 0.0, 0.0, 1.0], [1.0, 0.8, 0.0, 1.0], 0.5);
+        assert!(near(got, [0.125, 0.1, 0.0, 1.0]), "{got:?}");
     }
 
     #[test]
