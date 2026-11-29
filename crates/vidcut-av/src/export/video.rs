@@ -106,11 +106,6 @@ const GENERATED_KEPT: usize = 2;
 
 const TITLES_KEPT: usize = 2;
 
-enum Fed {
-    Rgb(frame::Video),
-    Frame(frame::Video),
-}
-
 pub(crate) type Form = (crate::screen::held::Depth, Option<Hdr>);
 
 const PLAIN: Form = (crate::screen::held::Depth::Eight, None);
@@ -125,7 +120,7 @@ fn form_of(f: &frame::Video) -> Form {
 fn upscale_form(upscaler: Upscaler, timeline: Option<Hdr>) -> Form {
     use crate::screen::held::Depth;
     match upscaler {
-        Upscaler::AiFast => (Depth::Float, timeline),
+        Upscaler::AiFast | Upscaler::Macos => (Depth::Float, timeline),
         Upscaler::AiSlow => (Depth::Float, None),
         _ => (Depth::Sixteen, timeline),
     }
@@ -1359,12 +1354,7 @@ impl Source {
                 continue;
             }
             let next = if run.own {
-                let as_is = run.id.upscaler == Upscaler::Macos;
                 match self.reader.next_frame()? {
-                    Some(f) if as_is => {
-                        self.queued.push_back(frame_ref(&f)?);
-                        Some(f)
-                    }
                     Some(f) => {
                         let kept = self.kept(&f)?;
                         self.queued.push_back(frame_ref(&kept)?);
@@ -1515,28 +1505,9 @@ impl Source {
             .with_alpha(read_as, false)
             .with_lut(run.id.lut.clone());
         let path = self.reader.path();
-        let input = match run.id.upscaler {
-            Upscaler::Macos => Fed::Frame(shown_frame(
-                &mut self.drawn,
-                (f, around),
-                (rotation, &look),
-                reading,
-                path,
-            )?),
-            _ => Fed::Rgb(shown_rgb(
-                &mut self.drawn,
-                (f, around),
-                rotation,
-                &look,
-                reading,
-                path,
-            )?),
-        };
+        let rgb = shown_rgb(&mut self.drawn, (f, around), rotation, &look, reading, path)?;
         let converted = clock.elapsed();
-        let outs = match input {
-            Fed::Rgb(rgb) => run.run.push(i, f.pts(), &rgb)?,
-            Fed::Frame(f) => run.run.push_frame(i, &f)?,
-        };
+        let outs = run.run.push(i, f.pts(), &rgb)?;
         let pushed = clock.elapsed();
         run.next = i + 1;
         run.keep(outs);
@@ -1603,10 +1574,7 @@ impl Source {
             run.lost = true;
             return Ok(());
         }
-        let kept = match run.id.upscaler == Upscaler::Macos {
-            true => frame_ref(f)?,
-            false => self.kept(f)?,
-        };
+        let kept = self.kept(f)?;
         self.run.as_mut().expect("opened").missed.push(kept);
         Ok(())
     }
@@ -4411,8 +4379,11 @@ mod tests {
     }
 
     #[test]
-    fn the_macos_scaler_upscales_an_sdr_timeline_at_16_bits() {
-        assert_eq!(upscale_form(Upscaler::Macos, None), (Depth::Sixteen, None));
+    fn the_macos_scaler_upscales_in_the_timeline_colors_in_float() {
+        assert_eq!(
+            upscale_form(Upscaler::Macos, Some(Hdr::Pq)),
+            (Depth::Float, Some(Hdr::Pq))
+        );
     }
 
     #[test]

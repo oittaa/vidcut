@@ -172,6 +172,13 @@ fn main() {
         }
         return;
     }
+    if args.get(1).is_some_and(|a| a == "macos") {
+        if let Err(e) = vidcut_av::hdr_check::check_macos(&vidcut_core::dirs::models()) {
+            println!("FAIL: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if args.get(1).is_some_and(|a| a == "float") {
         vidcut_av::hdr_check::check_float(&vidcut_core::dirs::models()).expect("float check");
         return;
@@ -196,7 +203,7 @@ fn main() {
     };
     let dir = vidcut_core::dirs::models();
     println!(
-        "pipes: PQ or HLG and SDR (32-bit float for AI Fast, AI Slow and Retime, 16-bit for macOS); references drawn at 1920x1080"
+        "pipes: PQ or HLG and SDR (32-bit float, 16-bit for the retime of macOS); references drawn at 1920x1080"
     );
     println!(
         "dE: mean dE ITP (BT.2124), lower is better; PSNR in dB on code values, higher is better"

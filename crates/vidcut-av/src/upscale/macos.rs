@@ -56,18 +56,17 @@ impl Run {
 }
 
 impl super::Run for Run {
-    fn push(&mut self, _index: i64, _pts: Option<i64>, _rgb: &Video) -> Result<Vec<super::Out>> {
-        Err(Error::Invalid(
-            "the AI upscaler of macOS takes VideoToolbox frames".into(),
-        ))
-    }
-
-    fn push_frame(&mut self, index: i64, f: &Video) -> Result<Vec<super::Out>> {
-        let made = self.scaler.scale_frame(index, f)?;
+    fn push(&mut self, index: i64, pts: Option<i64>, rgb: &Video) -> Result<Vec<super::Out>> {
+        if !crate::screen::held::is_float(rgb) {
+            return Err(Error::Invalid(
+                "the AI upscaler of macOS takes float pictures".into(),
+            ));
+        }
+        let made = self.scaler.scale(index, crate::screen::held::held(rgb)?)?;
         Ok(vec![super::Out {
             index,
-            pts: f.pts(),
-            picture: super::Picture::Frame(made),
+            pts,
+            picture: super::Picture::Held(made),
         }])
     }
 
@@ -104,11 +103,11 @@ mod imp {
             Err(Error::Invalid(NEEDS.into()))
         }
 
-        pub(super) fn scale_frame(
+        pub(super) fn scale(
             &mut self,
             _index: i64,
-            _f: &crate::ffmpeg::frame::Video,
-        ) -> Result<crate::ffmpeg::frame::Video> {
+            _from: &crate::screen::held::Held,
+        ) -> Result<crate::screen::held::Held> {
             match self.0 {}
         }
     }
@@ -137,10 +136,8 @@ mod imp {
 
     use super::NEEDS;
     use crate::error::{Error, Result};
-    use crate::ffmpeg::frame::Video;
-    use crate::frame_processor::{
-        Frames, HALF, Transfer, buffer, format_in, fourcc, frame, numbers, pixels, pool,
-    };
+    use crate::frame_processor::{HALF, buffer, format_in, fourcc, frame, numbers, pool};
+    use crate::screen::held::Held;
 
     const MISSING: &str = "macOS's super-resolution models aren't on this Mac yet: pass \
                            download (--download) to let macOS download them. macOS doesn't give \
@@ -274,11 +271,8 @@ mod imp {
         processor: Retained<VTFrameProcessor>,
         sources: CFRetained<CVPixelBufferPool>,
         outputs: CFRetained<CVPixelBufferPool>,
-        transfer: Transfer,
         fix: crate::compute::Gpu,
-        shrink: Option<crate::lanczos::Lanczos>,
-        frames: Frames,
-        enlarged: (u32, u32),
+        size: (u32, u32),
         made: (u32, u32),
         last: Option<(
             Retained<VTFrameProcessorFrame>,
@@ -307,6 +301,7 @@ mod imp {
             };
             let sources = pool(size, format, &from, WHAT)?;
             let outputs = pool(enlarged, format, &to, WHAT)?;
+            let fix = crate::compute::Gpu::start(WHAT, 0).map_err(Error::Invalid)?;
             // SAFETY: a new processor of the frame processor class.
             let processor = unsafe { VTFrameProcessor::new() };
             // SAFETY: a new processor and a live configuration.
@@ -330,37 +325,33 @@ mod imp {
                 processor,
                 sources,
                 outputs,
-                transfer: Transfer::new(WHAT)?,
-                fix: crate::compute::Gpu::start(WHAT, 0).map_err(Error::Invalid)?,
-                shrink: None,
-                frames: Frames::default(),
-                enlarged,
+                fix,
+                size,
                 made,
                 last: None,
             })
         }
 
-        pub(super) fn scale_frame(&mut self, index: i64, f: &Video) -> Result<Video> {
+        pub(super) fn scale(&mut self, index: i64, from: &Held) -> Result<Held> {
             let clock = std::time::Instant::now();
             let source = buffer(&self.sources, WHAT)?;
-            let matrix = crate::color::colors_of(f).matrix;
-            self.transfer.run(pixels(f, WHAT)?, &source, matrix, WHAT)?;
-            source.remove_all_attachments();
+            crate::surface::fill(&self.fix, (from.buffer(), self.size), &source, WHAT)?;
             let wrote = clock.elapsed();
             let enlarged = self.enlarge(index, &source)?;
-            let fixed = buffer(&self.outputs, WHAT)?;
-            crate::upscale::fix::on_buffers(&self.fix, (&source, &enlarged, &fixed))?;
             let scaled = clock.elapsed();
-            let big = self
-                .frames
-                .made(&self.transfer, &fixed, f, self.enlarged, WHAT)?;
-            fixed.remove_all_attachments();
-            let out = match crate::lanczos::sized(&mut self.shrink, &big, self.made)? {
-                Some(small) => small,
-                None => big,
-            };
+            let fixed = buffer(&self.outputs, WHAT)?;
+            let out = crate::upscale::fix::on_buffers(
+                &self.fix,
+                (&source, &enlarged, &fixed),
+                (from.buffer(), self.size),
+                self.made,
+            )?;
             told(index, wrote, scaled, clock);
-            Ok(out)
+            Ok(Held::new(
+                out,
+                (&self.fix.device, &self.fix.queue),
+                self.fix.id,
+            ))
         }
 
         fn enlarge(
