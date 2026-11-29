@@ -317,13 +317,10 @@ impl Workspace {
         let size = self
             .project()
             .map_or((1920, 1080), |p| (p.width(), p.height()));
-        let audio = self.project().map_or((48_000, 2), |p| {
-            let bus = p.buses()[0].format.channels();
-            (
-                p.settings.sample_rate,
-                u16::try_from(bus).unwrap_or(u16::MAX),
-            )
-        });
+        let audio = self.project().map_or_else(
+            || (48_000, vec![vidcut_core::model::Bus::first()]),
+            |p| (p.settings.sample_rate, p.buses().into_owned()),
+        );
         let tracks: Vec<(String, String, bool)> = self.project().map_or_else(Vec::new, |p| {
             p.subtitles
                 .iter()
@@ -445,7 +442,7 @@ impl Workspace {
                             video_tab(ui, &mut d, &can, size);
                             subtitle_settings(ui, &mut d, &tracks);
                         }
-                        Tab::Audio => audio_tab(ui, &mut d, &can, audio),
+                        Tab::Audio => audio_tab(ui, &mut d, &can, (audio.0, &audio.1)),
                         Tab::File => file_tab(ui, &mut d),
                     }
                 }

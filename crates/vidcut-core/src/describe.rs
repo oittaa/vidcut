@@ -778,7 +778,7 @@ pub fn describe_at(
         "player.bounds" => format!("Play bounds: {}", compact(params)),
         "mixer.preview" => format!(
             "{} fader at {} (heard, not kept)",
-            d.text("track"),
+            d.text("strip"),
             db(&params["volume_db"])
         ),
         "loudness.get" => "Read the loudness meter".into(),

@@ -3,6 +3,7 @@ mod attributes;
 mod audio_page;
 mod bar;
 mod batch_fades;
+mod bus_format;
 mod cache_manager;
 mod cells;
 mod clip_filter;

@@ -6639,7 +6639,7 @@ The Audio page follows the Fairlight page of the manual.
   - A click on the header makes the track the target of the edit functions (not measured).
   - Its right-click menu has Add Audio Track, Remove Track and Change Track Type to (§6).
 
-### 9.2 Buses (pp. 3802, 3810, 3813, 3930, 3938, 4124)
+### 9.2 Buses (pp. 3802, 3810, 3812, 3813, 3930, 3938, 3960, 4124)
 
 - **Buses** (pp. 3802, 3810):
   - Each timeline has its own buses. A new timeline has one bus, Bus 1. Each audio track outputs to Bus 1 (p. 3802).
@@ -6660,6 +6660,27 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: a compound clip that is open shows the buses of a new timeline. The bus requests refuse to change them.
   - The project file keeps the buses with their timeline. Each bus request is one undo step, also a rename.
   - The undo of `bus.remove` also gives back the outputs of the tracks to that bus ([gotchas](gotchas.md#resolves-edits)).
+- **The Bus Format window** (p. 3810):
+  - Fairlight > Bus Format opens the window. vidcut: Audio > Bus Format.
+  - The list has the columns Name, Format, Channels and Color, with a row for each bus. A click selects a row. Ctrl+Click and Shift+Click select more rows.
+  - A double-click on a name gives a text field. A click on a format opens the menu of the formats and selects the row.
+  - Below the list are Add Bus, the Used text, Duplicate, Remove and OK. The Used text shows the buses and the channels.
+  - The manual gives the window OK and Cancel. The window has no Cancel.
+  - Each change applies at once, also with the window open. OK closes the window.
+  - Add Bus, Remove, Duplicate and a change of the format are one undo step each. A Remove of several rows is one step.
+  - A rename is not an undo step ([gotchas](gotchas.md#resolves-edits)). vidcut: a rename is one undo step.
+  - After Add Bus and Duplicate, no row is selected.
+  - Remove stays grey while Bus 1 is selected.
+  - Remove of a bus in use asks first: "Remove Selected Bus?", with Cancel and Remove.
+  - vidcut: the window sends `bus.add`, `bus.remove` and `bus.set` for its changes.
+  - vidcut: the window has no Color, Duplicate, selection of several rows and question before Remove yet ([todo](todo/audio-page.md)).
+- **The Mixer** (pp. 3930, 3812, 3960):
+  - With buses, the Mixer has the strips of the tracks at the left and the strips of the buses at the right (p. 3930).
+  - vidcut: a bus strip has the name, the fader, the mute, the format and the Bus Outputs. It has no meter yet ([todo](todo/audio-page.md)).
+  - The Bus Outputs of a strip have a plus button. It opens a menu of the buses. A pick adds the bus as an output (p. 3812). Ctrl+Click picks more buses (p. 3960).
+  - vidcut: the menu has a box for each bus. A click on a box adds the bus or removes it. The menu of a bus does not list that bus.
+  - `mixer.preview` plays the fader of a strip while it moves. Its `strip` is a track or a bus. `bus.set` keeps the level of a bus.
+  - vidcut: a compound clip that is open shows no bus strips and no Bus Outputs.
 - **Bus Outputs** (pp. 3802, 3813):
   - An audio track outputs to 10 buses at most (p. 3802).
   - `track.set` with `outputs` sets them, and `track.list` gives them.
@@ -6714,6 +6735,8 @@ The Audio page follows the Fairlight page of the manual.
   - The Output Tracks keep their count when another timeline opens. On a timeline with only Bus 1, each becomes Bus 1 (5 cases).
   - In one case, a row of Bus 2 stayed Bus 2 on another timeline with a Bus 2.
   - vidcut: `export` refuses an Output Track whose bus is not in the timeline.
+  - vidcut: the Export page has a row for each Output Track, with the bus menu, the channels, the plus button and the minus button. A new row is Bus 1 (not measured).
+  - vidcut: a WAV, MP3, FLAC, M4A or Ogg file has no plus button. A switch to one of them keeps the first Output Track only.
   - An OTIO export of Resolve has no buses and no outputs.
   - vidcut: an OTIO export keeps the buses in the vidcut metadata of the timeline, and the outputs of each track in its own track metadata. A track that does not output to Bus 1 alone gives the note `bus_outputs_kept`.
 

@@ -5696,13 +5696,19 @@ pub enum Request {
         #[serde(default)]
         on: Option<bool>,
     },
-    /// Hear `track`'s fader at `volume_db` in the timeline preview at once,
-    /// without changing the project: what the Mixer's fader does while it is
-    /// dragged; `track.set` keeps a level. `live: false` in the result:
-    /// nothing plays the timeline now. A track with no sound in the
-    /// timeline's mix (muted, left out by solo, or empty) is an error.
+    /// Hear the fader of a Mixer strip at `volume_db` in the timeline
+    /// preview at once, without changing the project: what the Mixer's
+    /// fader does while it is dragged; `track.set` and `bus.set` keep a
+    /// level. `live: false` in the result: nothing plays the timeline now.
+    /// A track with no sound in the timeline's mix (muted, left out by
+    /// solo, or empty) is an error, and so is a bus that the timeline does
+    /// not have.
     #[serde(rename = "mixer.preview")]
-    MixerPreview { track: String, volume_db: f64 },
+    MixerPreview {
+        /// The strip: an audio track (`A1`) or a bus (`B2`).
+        strip: String,
+        volume_db: f64,
+    },
     /// The loudness meter of the mix (ITU-R BS.1770-4, as
     /// `analyze.loudness`): what the timeline plays, before the monitoring
     /// mute. Loudness is in LUFS, and null where there is no level (-70
@@ -7661,6 +7667,9 @@ pub enum GuiPanel {
     Jobs,
     /// The Mixer: track faders, mute, solo and meters.
     Mixer,
+    /// The Bus Format window: the buses of the open timeline. Each change
+    /// in it applies at once.
+    BusFormat,
     /// Application preferences.
     Preferences,
     /// Keyboard Customization: the keys of each action.

@@ -3416,12 +3416,20 @@ impl Live {
                 self.shown(Some(motion))
             }
             Request::PlayerState {} => Step::Now(Ok(self.state_response())),
-            Request::MixerPreview { track, volume_db } => {
-                match self.player.preview_fader(&track, volume_db) {
+            Request::MixerPreview { strip, volume_db } => {
+                let bus = vidcut_core::model::Bus::index(&strip).is_some();
+                let heard = match bus {
+                    true => self.player.preview_bus(&strip, volume_db),
+                    false => self.player.preview_fader(&strip, volume_db),
+                };
+                match heard {
                     None => Step::Now(Ok(answer(json!({ "live": false })))),
                     Some(true) => Step::Now(Ok(answer(json!({ "live": true })))),
+                    Some(false) if bus => Step::Now(Err(Error::not_found(format!(
+                        "the timeline has no bus {strip}"
+                    )))),
                     Some(false) => Step::Now(Err(Error::media(format!(
-                        "{track} has no sound in the timeline's mix"
+                        "{strip} has no sound in the timeline's mix"
                     )))),
                 }
             }

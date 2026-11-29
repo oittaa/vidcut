@@ -116,6 +116,16 @@ Dialogue Leveler of a track:
 - The dot of the slot sends `track.set` with `dialogue_leveler` and `on`. Controls opens the window (`Workspace::track_leveler_window`).
 - Each change in the window is one `track.set`, thus one undo step. Output Gain goes when its drag ends.
 
+Buses:
+
+- The Audio menu opens the Bus Format window (`Workspace::bus_format_window`). It shows the buses of the project as they are now.
+  - Each change sends one request at once: `bus.add`, `bus.remove`, or `bus.set` with a name or a format. Thus each change is one undo step.
+  - `BusFormat` keeps only the selected row and the name that is typed. OK closes the window.
+- `Workspace::bus_strip` puts a strip for each bus at the right of the Mixer. It has the fader, the mute and the Bus Outputs.
+- A strip of a track and a strip of a bus share the fader (`Fader`). The fader sends `mixer.preview` while it moves, and `track.set` or `bus.set` when it stops.
+- `Workspace::outputs_row` shows the outputs of a strip. Its plus menu sends `track.set` or `bus.set` with `outputs`, one bus more or less.
+- The Export page has a row for each Output Track (`output_track`).
+
 Solo:
 
 - `solo_look` draws the Solo button of a Mixer strip and of a track header on the Audio page. It is green with `solo`, and blue with `solo_safe`.

@@ -338,6 +338,7 @@ impl Workspace {
             GuiPanel::QuickExport => self.open_quick_export(ctx),
             GuiPanel::Jobs => self.export.show_jobs = true,
             GuiPanel::Mixer => self.show_mixer = true,
+            GuiPanel::BusFormat => self.open_bus_format(),
             GuiPanel::KeyframeTray => self.key_tray = true,
             GuiPanel::Preferences => self.open_preferences(ctx),
             GuiPanel::KeyboardCustomization => self.preferences.keys_open = true,
@@ -481,6 +482,7 @@ impl Workspace {
             GuiPanel::QuickExport => self.export.close_quick(),
             GuiPanel::Jobs => self.export.show_jobs = false,
             GuiPanel::Mixer => self.show_mixer = false,
+            GuiPanel::BusFormat => self.mixer.bus_format = None,
             GuiPanel::KeyframeTray => self.key_tray = false,
             GuiPanel::Preferences => self.preferences.open = false,
             GuiPanel::KeyboardCustomization => self.preferences.keys_open = false,
@@ -554,6 +556,7 @@ impl Workspace {
             (GuiPanel::QuickExport, quick),
             (GuiPanel::Jobs, self.export.show_jobs),
             (GuiPanel::Mixer, audio.map_or(self.show_mixer, |a| a.mixer)),
+            (GuiPanel::BusFormat, self.mixer.bus_format.is_some()),
             (GuiPanel::KeyframeTray, self.key_tray),
             (GuiPanel::Preferences, self.preferences.open),
             (GuiPanel::KeyboardCustomization, self.preferences.keys_open),
@@ -1403,6 +1406,7 @@ impl Workspace {
             });
             ui.menu_button("Playback", |ui| self.playback_menu(ui));
             ui.menu_button("Color", |ui| self.color_menu(ui));
+            ui.menu_button("Audio", |ui| self.audio_menu(ui));
             ui.separator();
             self.bar_buttons(ui);
         });
