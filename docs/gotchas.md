@@ -953,10 +953,10 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - In the Bus Format window, Remove of a bus in use takes it from the tracks that output to it.
   - One undo brings back the bus, with its format, its own outputs and its pan. The tracks do not get their output to it back.
   - In two timelines, a track that output only to that bus stayed with no output. A render after the undo did not have its sound.
-  - vidcut does not copy this fault. The undo of `bus.remove` gives back the outputs of the tracks ([spec §9.2](spec.md#92-buses-pp-3802-3810-3812-3813-3930-3938-3960-4124)).
+  - vidcut does not copy this fault. The undo of `bus.remove` gives back the outputs of the tracks ([spec §9.2](spec.md#92-buses-pp-3802-3810-3812-3813-3930-3938-3952-3953-3960-4124)).
 - **The rename of a bus is not an undo step.**
   - In the Bus Format window, a new name stayed through five undos.
-  - vidcut: a rename with `bus.set` is an undo step, as each edit is ([spec §9.2](spec.md#92-buses-pp-3802-3810-3812-3813-3930-3938-3960-4124)).
+  - vidcut: a rename with `bus.set` is an undo step, as each edit is ([spec §9.2](spec.md#92-buses-pp-3802-3810-3812-3813-3930-3938-3952-3953-3960-4124)).
 - **The control of a Mosaic Blur Position does not move with the Zoom and Position of the clip.**
   - Open FX Overlay draws the asterisk where the point is at Zoom 1 and Position 0. The Zoom scales its size only.
   - The mosaic works after Zoom and Position ([spec §8.16](spec.md#816-effects-pp-765-3526-3536)). Thus on a moved clip, the asterisk is away from the grid.

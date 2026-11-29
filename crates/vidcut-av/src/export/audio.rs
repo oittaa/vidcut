@@ -1456,10 +1456,17 @@ impl Fed {
     }
 }
 
+struct Sent {
+    fed: Fed,
+    gain: f32,
+    pre: bool,
+}
+
 struct Mixed {
     lanes: Vec<usize>,
     into: Option<usize>,
     outputs: Vec<Fed>,
+    sends: Vec<Sent>,
     up: Option<Fed>,
     routed: bool,
     at: i64,
@@ -1482,6 +1489,7 @@ impl Mixed {
             lanes: bus.lanes.clone(),
             into: bus.into,
             outputs: Vec::new(),
+            sends: Vec::new(),
             up: None,
             routed: false,
             at: 0,
@@ -1539,7 +1547,7 @@ impl Mixed {
         }
     }
 
-    fn process(&mut self, sum: &mut [f32], trim: f32) -> Result<()> {
+    fn process(&mut self, sum: &mut [f32]) -> Result<()> {
         let key = match self.key.as_mut() {
             Some((_, key)) => Some(key.read(sum.len() / self.channels)?),
             None => None,
@@ -1557,14 +1565,22 @@ impl Mixed {
                 frame[1] *= right;
             }
         }
-        let gain = self.gain * trim;
-        if gain != 1.0 {
-            for s in sum.iter_mut() {
-                *s *= gain;
-            }
-        }
         Ok(())
     }
+}
+
+fn scale(sum: &mut [f32], gain: f32) {
+    if gain != 1.0 {
+        for s in sum.iter_mut() {
+            *s *= gain;
+        }
+    }
+}
+
+fn send_into(sum: &[f32], strip: &Mixed, sent: &Sent, pans: &[f64], into: &mut [f32]) {
+    let mut level = sum.to_vec();
+    scale(&mut level, sent.gain);
+    feed_into(&level, strip, &sent.fed, pans, into);
 }
 
 fn feed_into(sum: &[f32], strip: &Mixed, fed: &Fed, pans: &[f64], into: &mut [f32]) {
@@ -1620,7 +1636,8 @@ impl Feed<'_> {
         }
         for c in b + 1..self.strips.len() {
             if self.strips[c].into == Some(b) {
-                let (inner, pans) = self.pull(c, n)?;
+                let (mut inner, pans, gain) = self.pull(c, n)?;
+                scale(&mut inner, gain);
                 let strip = &self.strips[c];
                 match &strip.up {
                     Some(fed) => feed_into(&inner, strip, fed, &pans, sum),
@@ -1650,7 +1667,7 @@ impl Feed<'_> {
             .collect()
     }
 
-    fn pull(&mut self, b: usize, n: usize) -> Result<(Vec<f32>, Vec<f64>)> {
+    fn pull(&mut self, b: usize, n: usize) -> Result<(Vec<f32>, Vec<f64>, f32)> {
         let pans = self.pans(b, n);
         self.strips[b].at += n as i64;
         let mut sum = Vec::new();
@@ -1667,8 +1684,8 @@ impl Feed<'_> {
         } else {
             1.0
         };
-        self.strips[b].process(&mut sum, trim)?;
-        Ok((sum, pans))
+        self.strips[b].process(&mut sum)?;
+        Ok((sum, pans, self.strips[b].gain * trim))
     }
 }
 
@@ -1828,11 +1845,7 @@ impl AudioMix {
         for &k in &self.order {
             let mut sum = std::mem::take(&mut sums[k]);
             let bus = &self.buses[k];
-            if bus.gain != 1.0 {
-                for s in &mut sum {
-                    *s *= bus.gain;
-                }
-            }
+            scale(&mut sum, bus.gain);
             for (t, m) in &bus.outputs {
                 let into = self.buses[*t].channels;
                 add_converted(&sum, bus.channels, &mut sums[*t], into, m.as_deref());
@@ -1884,6 +1897,16 @@ impl AudioMix {
             m.routed = routed;
             m.outputs = (b.outputs.iter())
                 .filter_map(|&k| Some(Fed::new(k, m.mask, self.buses.get(k)?.mask)))
+                .collect();
+            m.sends = (b.sends.iter())
+                .filter_map(|s| {
+                    let fed = Fed::new(s.bus, m.mask, self.buses.get(s.bus)?.mask);
+                    Some(Sent {
+                        fed,
+                        gain: decibels(s.gain_db),
+                        pre: s.pre,
+                    })
+                })
                 .collect();
         }
         for i in 0..self.strips.len() {
@@ -2053,16 +2076,23 @@ impl AudioMix {
             if feed.strips[b].into.is_some_and(|up| up < b) {
                 continue;
             }
-            let (sum, pans) = feed.pull(b, n)?;
+            let (mut sum, pans, gain) = feed.pull(b, n)?;
+            let strip = &feed.strips[b];
+            for sent in strip.sends.iter().filter(|s| s.pre) {
+                send_into(&sum, strip, sent, &pans, &mut sums[sent.fed.to]);
+            }
+            scale(&mut sum, gain);
             let peaks = &mut tops[b * ch..(b + 1) * ch];
             if sums.is_empty() {
                 add_peaked(&sum, &mut out, peaks);
                 continue;
             }
-            let strip = &feed.strips[b];
             peaked(&sum, strip.channels, peaks);
             for fed in &strip.outputs {
                 feed_into(&sum, strip, fed, &pans, &mut sums[fed.to]);
+            }
+            for sent in strip.sends.iter().filter(|s| !s.pre) {
+                send_into(&sum, strip, sent, &pans, &mut sums[sent.fed.to]);
             }
         }
         let mut tracks = match sums.is_empty() {
@@ -2085,11 +2115,7 @@ impl AudioMix {
         }
         let gains = std::iter::once(self.gain).chain(self.extras.iter().map(|e| e.gain));
         for (track, gain) in tracks.iter_mut().zip(gains) {
-            if gain != 1.0 {
-                for s in track.iter_mut() {
-                    *s *= gain;
-                }
-            }
+            scale(track, gain);
         }
         Ok(tracks)
     }
@@ -2132,7 +2158,7 @@ mod tests {
     use std::path::Path;
 
     use vidcut_core::model::{Compressor, TrackDynamics, TrackFormat};
-    use vidcut_core::render::{AudioPiece, BusMix, PanLaw, SidechainMix, Strip};
+    use vidcut_core::render::{AudioPiece, BusMix, PanLaw, SidechainMix, Strip, StripSend};
 
     use super::{AudioMix, HALF, mask_of, placed, sample_format};
     use crate::ffmpeg::ffi;
@@ -2203,6 +2229,7 @@ mod tests {
             gain_db: 0.0,
             format: None,
             outputs: Vec::new(),
+            sends: Vec::new(),
         };
         let mut mix = AudioMix::new(&[vec![piece(&target)]], RATE, 2, 0).bused(&[strip]);
         let out = mix.read(RATE as usize).unwrap();
@@ -2223,6 +2250,7 @@ mod tests {
             gain_db: 0.0,
             format: Some(format),
             outputs,
+            sends: Vec::new(),
         }
     }
 
@@ -2318,6 +2346,41 @@ mod tests {
             ..routed(TrackFormat::Stereo, vec![0])
         };
         assert_eq!(last_frame(&source, strip, &buses, 0), [0.3741, 0.1253]);
+    }
+
+    fn sent(gain_db: f64, fader_db: f64, pre: bool) -> Vec<f32> {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("s.wav");
+        wav(&source, 2, 0.25);
+        let buses = [
+            bus(TrackFormat::Stereo, 0.0, false, vec![]),
+            bus(TrackFormat::Stereo, 0.0, false, vec![]),
+        ];
+        let strip = Strip {
+            gain_db: fader_db,
+            sends: vec![StripSend {
+                bus: 1,
+                gain_db,
+                pre,
+            }],
+            ..routed(TrackFormat::Stereo, vec![0])
+        };
+        last_frame(&source, strip, &buses, 1)
+    }
+
+    #[test]
+    fn a_send_gives_its_bus_the_sound_at_its_level() {
+        assert_eq!(sent(-6.0, 0.0, false), [0.1253, 0.1253]);
+    }
+
+    #[test]
+    fn a_send_after_the_fader_follows_the_fader() {
+        assert_eq!(sent(0.0, -6.0, false), [0.1253, 0.1253]);
+    }
+
+    #[test]
+    fn a_send_before_the_fader_keeps_its_level_when_the_fader_moves() {
+        assert_eq!(sent(0.0, -6.0, true), [0.25, 0.25]);
     }
 
     #[test]

@@ -2,7 +2,8 @@ use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 use crate::model::{
-    BUS_CHANNELS_MOST, BUSES_MOST, Bus, FIRST_BUS, OUTPUTS_MOST, Project, TrackFormat, TrackKind,
+    BUS_CHANNELS_MOST, BUSES_MOST, Bus, BusSend, FIRST_BUS, OUTPUTS_MOST, Project, SENDS_MOST,
+    Track, TrackFormat, TrackKind,
 };
 
 pub fn list(p: &Project) -> Value {
@@ -10,17 +11,22 @@ pub fn list(p: &Project) -> Value {
     let rows: Vec<Value> = (buses.iter())
         .map(|b| {
             let id = b.id();
-            let tracks: Vec<&str> = match p.compound_path.is_empty() {
-                true => (p.tracks.iter())
-                    .filter(|t| t.kind == TrackKind::Audio && t.outputs.contains(&id))
-                    .map(|t| t.id.as_str())
-                    .collect(),
-                false => Vec::new(),
+            let audio = |of: &dyn Fn(&Track) -> bool| -> Vec<&str> {
+                match p.compound_path.is_empty() {
+                    true => (p.tracks.iter())
+                        .filter(|t| t.kind == TrackKind::Audio && of(t))
+                        .map(|t| t.id.as_str())
+                        .collect(),
+                    false => Vec::new(),
+                }
             };
+            let tracks = audio(&|t| t.outputs.contains(&id));
+            let sends = audio(&|t| t.sends.iter().any(|s| s.bus == id));
             json!({
                 "id": id, "name": b.name, "format": b.format,
                 "channels": b.format.channels(), "volume_db": b.volume_db,
                 "muted": b.muted, "outputs": b.outputs, "tracks": tracks,
+                "sends": sends,
             })
         })
         .collect();
@@ -101,6 +107,7 @@ pub fn format(p: &mut Project, rows: &[crate::request::BusRow]) -> Result<()> {
     *p.buses_mut()? = buses;
     for t in p.tracks.iter_mut().filter(|t| t.kind == TrackKind::Audio) {
         t.outputs = moved(&t.outputs);
+        t.sends.retain(|s| !gone.contains(&s.bus));
     }
     Ok(())
 }
@@ -158,19 +165,75 @@ pub fn remove(p: &mut Project, id: &str) -> Result<()> {
     }
     for t in p.tracks.iter_mut().filter(|t| t.kind == TrackKind::Audio) {
         t.outputs.retain(|o| *o != id);
+        t.sends.retain(|s| s.bus != id);
     }
     Ok(())
 }
 
-pub fn set_outputs(p: &mut Project, track: &str, outputs: &[String]) -> Result<()> {
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SendProps {
+    pub level_db: Option<f64>,
+    pub pre: Option<bool>,
+    pub on: Option<bool>,
+}
+
+pub fn add_send(p: &mut Project, track: &str, bus: &str, props: &SendProps) -> Result<()> {
+    let buses = p.buses().into_owned();
+    let t = audio_track(p, track)?;
+    index_in(&buses, bus)?;
+    if t.sends.iter().any(|s| s.bus == bus) {
+        return Err(Error::invalid(format!("{track} already sends to {bus}")));
+    }
+    if t.sends.len() >= SENDS_MOST {
+        return Err(Error::invalid(format!(
+            "{track} has {SENDS_MOST} sends, the most a track has"
+        )));
+    }
+    let mut send = BusSend::new(bus);
+    changed(&mut send, props)?;
+    t.sends.push(send);
+    Ok(())
+}
+
+pub fn set_send(p: &mut Project, track: &str, bus: &str, props: &SendProps) -> Result<()> {
+    let send = (audio_track(p, track)?.sends.iter_mut())
+        .find(|s| s.bus == bus)
+        .ok_or_else(|| Error::not_found(format!("{track} has no send to {bus}")))?;
+    changed(send, props)
+}
+
+pub fn remove_send(p: &mut Project, track: &str, bus: &str) -> Result<()> {
+    let t = audio_track(p, track)?;
+    let k = (t.sends.iter())
+        .position(|s| s.bus == bus)
+        .ok_or_else(|| Error::not_found(format!("{track} has no send to {bus}")))?;
+    t.sends.remove(k);
+    Ok(())
+}
+
+fn changed(send: &mut BusSend, props: &SendProps) -> Result<()> {
+    if let Some(v) = props.level_db {
+        if !crate::validate::FADER.contains(&v) {
+            return Err(Error::invalid(format!(
+                "send level {v} dB outside -100..10 dB"
+            )));
+        }
+        send.level_db = v;
+    }
+    if let Some(pre) = props.pre {
+        send.pre = pre;
+    }
+    if let Some(on) = props.on {
+        send.on = on;
+    }
+    Ok(())
+}
+
+fn audio_track<'a>(p: &'a mut Project, track: &str) -> Result<&'a mut Track> {
     if !p.compound_path.is_empty() {
         return Err(Error::invalid(
             "a track of a compound clip goes to the track that holds the clip",
         ));
-    }
-    let buses = p.buses();
-    if let Some(why) = outputs_problem(&buses, outputs, None) {
-        return Err(Error::invalid(format!("{track}: {why}")));
     }
     let t = p
         .track_mut(track)
@@ -179,6 +242,15 @@ pub fn set_outputs(p: &mut Project, track: &str, outputs: &[String]) -> Result<(
         return Err(Error::invalid(format!(
             "{track} is a video track: it has no sound"
         )));
+    }
+    Ok(t)
+}
+
+pub fn set_outputs(p: &mut Project, track: &str, outputs: &[String]) -> Result<()> {
+    let buses = p.buses().into_owned();
+    let t = audio_track(p, track)?;
+    if let Some(why) = outputs_problem(&buses, outputs, None) {
+        return Err(Error::invalid(format!("{track}: {why}")));
     }
     t.outputs = outputs.to_vec();
     Ok(())

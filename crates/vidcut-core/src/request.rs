@@ -1868,7 +1868,7 @@ pub enum Request {
         format: Option<crate::model::TrackFormat>,
         /// Bus Outputs: the buses of the open timeline that an audio track
         /// outputs to (`B1`), at most 10. An empty list outputs to none,
-        /// and the track is not heard.
+        /// and the track is heard only through its sends.
         #[serde(default)]
         outputs: Option<Vec<String>>,
         /// Download what this computer doesn't have yet: Voice Isolation's
@@ -1925,8 +1925,9 @@ pub enum Request {
         look: Option<String>,
     },
     /// The buses of the open timeline in their order, `B1` first: each with
-    /// its id, name, format, channels, fader, mute, the buses it outputs to
-    /// and the audio tracks that output to it.
+    /// its id, name, format, channels, fader, mute, the buses it outputs to,
+    /// the audio tracks that output to it and the audio tracks that send to
+    /// it.
     #[serde(rename = "bus.list")]
     BusList {},
     /// Add Bus: add a bus at the end of the list, at most 256 buses with
@@ -1975,11 +1976,55 @@ pub enum Request {
     #[serde(rename = "bus.format")]
     BusFormat { buses: Vec<BusRow> },
     /// Delete Bus: remove a bus of the open timeline. The tracks and buses
-    /// that output to it lose that output. The other buses keep their ids.
-    /// `B1` cannot be removed.
+    /// that output to it lose that output, and the tracks lose their sends
+    /// to it. The other buses keep their ids. `B1` cannot be removed.
     #[serde(rename = "bus.remove")]
     BusRemove {
         /// The id of the bus (`B1`).
+        bus: String,
+    },
+    /// Add a Bus Send to an audio track of the open timeline: its sound to
+    /// one more bus, at a level of its own. A track has 10 sends at most,
+    /// one to each bus at most. A new send is on.
+    #[serde(rename = "send.add")]
+    SendAdd {
+        /// The audio track (`A1`).
+        track: String,
+        /// The bus that the send goes to (`B2`).
+        bus: String,
+        /// The level, in dB, from -100 to 10. -100 is Off: the send is
+        /// silent. Left out, 0.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        level_db: Option<f64>,
+        /// Pre: the send takes the sound before the fader of the track.
+        /// Left out, it takes the sound after the fader.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pre: Option<bool>,
+    },
+    /// Change a Bus Send of an audio track: its level, Pre and its switch.
+    #[serde(rename = "send.set")]
+    SendSet {
+        /// The audio track (`A1`).
+        track: String,
+        /// The bus of the send (`B2`).
+        bus: String,
+        /// The level, in dB, from -100 to 10. -100 is Off: the send is
+        /// silent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        level_db: Option<f64>,
+        /// Pre: the send takes the sound before the fader of the track.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pre: Option<bool>,
+        /// The switch of the send. Off, the send is silent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<bool>,
+    },
+    /// Remove a Bus Send of an audio track.
+    #[serde(rename = "send.remove")]
+    SendRemove {
+        /// The audio track (`A1`).
+        track: String,
+        /// The bus of the send (`B2`).
         bus: String,
     },
     /// Enable/disable video (D), mute, gain (dB, -100..30), pan, equalizer, Dialogue Leveler, compressor, Noise Reduction,

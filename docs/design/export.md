@@ -535,7 +535,8 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - The strip of an inner track goes `into` the strip of its host. `render::strip_for` makes the strip of a host before the strips that go into it.
   - A piece is `silent` when a fader in its chain of hosts is at the bottom (`fader_silent`).
   - `AudioMix::planned` mixes the lanes of each strip apart. The `Leveler` of the strip runs first.
-  - Then `Mixed::process` runs the `Dynamics`, the `Filter`, the pan and the fader on that mix.
+  - Then `Mixed::process` runs the `Dynamics`, the `Filter` and the pan on that mix.
+  - `Feed::pull` gives that mix before the fader, with the gain of the fader. `Feed::gather` and `AudioMix::mix` apply the gain.
   - A strip whose Compressor has a `Sidechain` gets a `SidechainMix` as its `key` (`render::sidechain_of`).
   - The `SidechainMix` holds the lanes and strips of the source track and of the tracks of its compound clips.
   - Its first strip is that of the source track, with no mute, solo, fader, pan, ducking or effects. The other strips keep theirs.
@@ -551,7 +552,9 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - The plan holds the buses also when no track has sound. Thus each Output Track of a silent range has its bus and its channels.
   - `Project::buses` gives the buses of the open timeline. A timeline with none of its own has one: `Bus::first`, a stereo Bus 1.
   - `render::planned_buses` gives each bus its format, its fader, `silent` for a mute, and its outputs.
-  - Each strip of a timeline track gets the `outputs` of its track. A track with no outputs gets no strip and no lanes.
+  - Each strip of a timeline track gets the `outputs` of its track. A track with no outputs and no heard sends gets no strip and no lanes.
+  - Each strip of a timeline track also gets the heard sends of its track (`StripSend`). `AudioMix::arrange` gives each send a `Fed` to its bus.
+  - `AudioMix::mix` gives a send with `pre` the mix of the strip before the fader. The outputs and the other sends get the mix after the fader (`send_into`).
   - The `format` of a strip is the format of its track. Its lanes convert each source to that layout (`Resampler::heard_in`), and the strip runs in it.
   - `AudioMix::arrange` gives each strip a `Fed` for each of its buses, and for the strip that it goes `into`.
   - A `Fed` holds a matrix from `placed`. `placed` puts each speaker of the strip on the speakers of the bus, by the rules of the spec.

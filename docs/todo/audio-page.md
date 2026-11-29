@@ -8,7 +8,9 @@
 - The Inspector of an audio track, with the Dialogue Leveler of the track.
 - The Bus Assign window, and the Bus Outputs of a track header on the Audio page.
 - The Normalize switch of each Output Track on the Export page.
-- Bus Sends: ten more outputs of a track, each with a level and a pan.
+- The pan of a Bus Send.
+- The level and the bus color in the button of a Bus Send.
+- Measure Bus Sends: the defaults, Pre with a mute, a solo and the EQ, and the sends of a bus.
 - VCAs.
 - The color of a bus, and Duplicate of the Bus Format window.
 - The pan of a bus that outputs to another bus.

@@ -9,7 +9,7 @@ use crate::effect_keys::Keyed as _;
 use crate::error::{Error, Result};
 use crate::generators::{Axis, Pattern};
 use crate::model::{
-    AlphaMode, Chart, Clip, ClipCache, ClipRetime, ClipScaling, ColorSpace, CompositeMode,
+    AlphaMode, BusSend, Chart, Clip, ClipCache, ClipRetime, ClipScaling, ColorSpace, CompositeMode,
     Compound, DuckDetect, Generator, Grade, Gradient, Hdr, Keyframe, Media, MediaUpscale, Node,
     Picture, PictureTransition, Project, PushPreset, Retime, Section, Settings, SlidePreset,
     SmoothMode, TimelineColors, Title, Tool, Track, TrackFormat, TrackKind, Transition, Upscale,
@@ -150,6 +150,25 @@ pub struct Strip {
     /// a mix with no buses.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<usize>,
+    /// The Bus Sends of its track that are heard. Left out when there are
+    /// none, for a strip that goes `into` another, and in a mix with no
+    /// buses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sends: Vec<StripSend>,
+}
+
+/// A Bus Send of a strip: its sound to one more bus, at the level of the
+/// send. The sound goes into the bus as it goes to the strip's `outputs`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct StripSend {
+    /// The bus, as an index of the plan's `buses`.
+    pub bus: usize,
+    /// The level of the send, in dB.
+    pub gain_db: f64,
+    /// It takes the sound before the fader of the strip. Left out when
+    /// false: it takes the sound after the fader.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pre: bool,
 }
 
 /// A bus of the timeline: it mixes the strips and the buses that go to
@@ -227,6 +246,7 @@ impl SidechainMix {
                 gain_db: 0.0,
                 format: None,
                 outputs: Vec::new(),
+                sends: Vec::new(),
             }],
         }
     }
@@ -4449,7 +4469,7 @@ fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Resu
             continue;
         }
         let root = hosts(within, ti).last().map_or(track, |&i| &p.tracks[i]);
-        if routed && root.outputs.is_empty() {
+        if routed && root.outputs.is_empty() && !root.sends.iter().any(BusSend::heard) {
             continue;
         }
         let first_lane = audio.len();
@@ -4483,12 +4503,23 @@ fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Resu
         if let Some(b) = *b
             && strips[b].into.is_none()
         {
+            let t = &p.tracks[ti];
             strips[b].outputs = match routed {
-                true => (p.tracks[ti].outputs.iter())
+                true => (t.outputs.iter())
                     .filter_map(|o| crate::model::Bus::position(&buses, o))
                     .collect(),
                 false => vec![0],
             };
+            strips[b].sends = (t.sends.iter())
+                .filter(|s| routed && s.heard())
+                .filter_map(|s| {
+                    Some(StripSend {
+                        bus: crate::model::Bus::position(&buses, &s.bus)?,
+                        gain_db: s.level_db,
+                        pre: s.pre,
+                    })
+                })
+                .collect();
         }
     }
     Ok((audio, lanes, strips))
@@ -4585,6 +4616,7 @@ fn strip_for(
         gain_db: t.volume_db,
         format: own.then_some(t.format),
         outputs: Vec::new(),
+        sends: Vec::new(),
     });
     strip_of[ti] = Some(strips.len() - 1);
     strips.len() - 1
@@ -4933,6 +4965,7 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
         t.pan = 0.0;
         t.pan_on = true;
         t.outputs = vec![crate::model::FIRST_BUS.to_string()];
+        t.sends.clear();
         for x in &mut t.clips {
             x.enabled = true;
             if let Some(s) = x.audio.as_mut() {
