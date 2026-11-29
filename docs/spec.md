@@ -5943,6 +5943,8 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - With the gang off, the Y curve changes the luma alone (p. 3197).
   - The text puts the Gang button at the left of the edit buttons (p. 3197). The caption of the picture puts it at the right (p. 3196).
   - Each channel has an Intensity slider. 100, the default, gives the whole curve. 0 gives no change (p. 3197).
+  - Lum Mix sets the share of the Y-only changes of the unganged Y curve. At 0, they have no effect (p. 3147).
+  - At a Lum Mix of 100, a change of an unganged R, G or B curve moves the other two channels. Thus the luma stays (p. 3147).
   - The reset button at the right of the Intensity slider of a channel resets the curve of that channel (p. 3191).
   - Reset Custom Curve at the upper right of the palette resets all the curves (p. 3191).
   - The option menu has Editable Splines, Default Anchors and Copy to Red, Green and Blue (pp. 3195–3197).
@@ -5957,6 +5959,13 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The third and the fifth point are on one line through the dragged point, with the slope 0.9994. Each is 1/3 of its chord away from it.
   - The list is a Bezier chain: anchor, handle, handle, anchor (not measured).
   - A list with 3 points after (−1024, −1024) stops Resolve with an assertion.
+  - The list 0x86000506 changes red. The list 0x86000509 changes the luma, as a change of all four lists does.
+- **The render**:
+  - At a Lum Mix of 100, the R, G and B curves change each channel. Then each channel gets the difference of two lumas.
+  - The difference is the Y curve of the input luma, minus the luma after the R, G and B curves.
+  - The luma has the Rec.709 weights. Three cases match within 0.0003.
+  - From 0 to 0.8, the curve is the Bezier chain within 0.004, with y found from x. Near the white point it is nearer the diagonal (not measured).
+  - Below 0 and above 1, the curve continues on a line. The slope is not the end slope of the Bezier chain (not measured).
 - vidcut:
   - Curves after Primaries at the top of the palette selects the Curves palette. It has the Custom mode.
   - The Y, R, G and B buttons select the curve to change, and turn the gang off. The link button turns the gang on.
