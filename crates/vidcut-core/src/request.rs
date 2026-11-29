@@ -17,8 +17,8 @@ use crate::model::{
     NoiseColoring, PaintMode, PathCenter, PathSample, PatternChannel, PictureTool,
     PictureTransition, PivotType, Place, ReferenceTime, Stabilization, StabilizeMode, Stabilizing,
     SubPixel, Subject, SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle,
-    ToolType, TrackClip, TrackWay, TrackerMerge, TrackerOperation, VignetteMode, VignetteShape,
-    WindowKind, WindowMethod, ZoomBox,
+    ToolType, TrackClip, TrackWay, TrackerMerge, TrackerOperation, TransformGamma, TransformSpace,
+    VignetteMode, VignetteShape, WindowKind, WindowMethod, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -9068,6 +9068,20 @@ pub struct KindChange {
     /// How strong a Sharpen's detail of the colors is, from 1 to 5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sharpen_chroma: Option<f64>,
+    /// The primaries of the picture that comes in to a Color Space
+    /// Transform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_color_space: Option<TransformSpace>,
+    /// The curve of the picture that comes in to a Color Space Transform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_gamma: Option<TransformGamma>,
+    /// The primaries of the picture that goes out of a Color Space
+    /// Transform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_color_space: Option<TransformSpace>,
+    /// The curve of the picture that goes out of a Color Space Transform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_gamma: Option<TransformGamma>,
 }
 
 /// A change to a clip's Dynamic Zoom: each field given replaces its own,

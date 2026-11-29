@@ -1,14 +1,16 @@
+use crate::color_spaces::{self, Curve, Matrix};
 use crate::composition::Corner;
 use crate::effect_keys::Keyed;
 use crate::keyframes::PictureValue;
 use crate::model::{
     ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping, BlurFilter, Border,
-    CellShape, CompositeMode, Composition, Effect, EffectKind, EffectType, EffectValue, FastNoise,
-    FillMethod, FilmGrain, FilterMethod, Glow, GlowAlpha, GlowFraming, GlowOutput, Grade,
-    GradientRepeat, GradientStop, GradientType, InterpolationSpace, JoinStyle, Mask, MaskChannel,
-    Media, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, Pattern,
-    Picture, PivotType, ReferenceTime, Scaling, ShadingElement, Sharpen, TextPlus, Tool, Tracker,
-    TrackerMerge, TrackerOperation, VideoInfo, Vignette, VignetteMode, VignetteShape, WindowMethod,
+    CellShape, ColorSpaceTransform, CompositeMode, Composition, Effect, EffectKind, EffectType,
+    EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod, Glow, GlowAlpha, GlowFraming,
+    GlowOutput, Grade, GradientRepeat, GradientStop, GradientType, InterpolationSpace, JoinStyle,
+    Mask, MaskChannel, Media, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring,
+    PaintMode, Pattern, Picture, PivotType, ReferenceTime, Scaling, ShadingElement, Sharpen,
+    TextPlus, Tool, Tracker, TrackerMerge, TrackerOperation, VideoInfo, Vignette, VignetteMode,
+    VignetteShape, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::{Moving, Placed};
@@ -405,6 +407,7 @@ pub enum Work {
     Grain(Box<Graining>),
     Vignette(Shading),
     Sharpen(Sharpening),
+    Convert(Converting),
     Grade {
         graded: Box<crate::grade::Graded>,
         back: [f64; 8],
@@ -920,6 +923,30 @@ impl Shading {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Converting {
+    pub input: Curve,
+    pub output: Curve,
+    pub matrix: Matrix,
+}
+
+impl Converting {
+    fn of(t: &ColorSpaceTransform) -> Self {
+        Self {
+            input: t.input_curve().curve(),
+            output: t.output_curve().curve(),
+            matrix: color_spaces::between(
+                t.input_space().primaries(),
+                t.output_space().primaries(),
+            ),
+        }
+    }
+
+    fn still(&self) -> bool {
+        self.input == self.output && self.matrix == color_spaces::IDENTITY
+    }
+}
+
 impl Working {
     fn of(e: &Effect, on: &OnFrame) -> Option<Self> {
         if !e.on || e.mixed() <= 0.0 {
@@ -948,6 +975,13 @@ impl Working {
                     return None;
                 }
                 Work::Sharpen(sharpening)
+            }
+            EffectKind::ColorSpaceTransform(t) => {
+                let converting = Converting::of(t);
+                if converting.still() && e.use_alpha {
+                    return None;
+                }
+                Work::Convert(converting)
             }
         };
         Some(Self {

@@ -560,6 +560,7 @@ fn kind_checked(kind: &EffectKind) -> Result<EffectKind> {
         EffectKind::FilmGrain(g) => EffectKind::FilmGrain(Box::new(grain_checked(g)?)),
         EffectKind::Vignette(v) => EffectKind::Vignette(vignette_checked(v)?),
         EffectKind::Sharpen(s) => EffectKind::Sharpen(sharpen_checked(s)?),
+        EffectKind::ColorSpaceTransform(t) => EffectKind::ColorSpaceTransform(t.clone()),
     })
 }
 
@@ -1916,6 +1917,12 @@ pub fn effect_shown(e: &Effect) -> Value {
             "medium_details": s.medium(),
             "large_details": s.large(),
             "sharpen_chroma": s.chroma(),
+        }),
+        EffectKind::ColorSpaceTransform(t) => json!({
+            "input_color_space": t.input_space(),
+            "input_gamma": t.input_curve(),
+            "output_color_space": t.output_space(),
+            "output_gamma": t.output_curve(),
         }),
     };
     if let (Some(out), Some(more)) = (out.as_object_mut(), more.as_object()) {
