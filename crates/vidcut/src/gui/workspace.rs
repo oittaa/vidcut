@@ -15,6 +15,7 @@ pub use super::timeline::{EditSel, Side, TrackRef};
 pub use super::viewer::{TwoUp, TwoUpCell, TwoUpMode};
 
 use super::effect_browser::EffectsTab;
+use super::placing::Overlay;
 use super::shortcuts::Fired;
 use super::shuttle::Jkl;
 use super::theme::{self, Deco};
@@ -424,6 +425,7 @@ impl Workspace {
                 live::GuiChange::Pan(track) => self.open_track_pan(&track)?,
                 live::GuiChange::Leveler(track) => self.open_track_leveler(&track)?,
                 live::GuiChange::Close(panel) => self.close_panel(panel),
+                live::GuiChange::ViewerOverlay(on) => self.viewer_overlay(on),
                 live::GuiChange::Page(Page::Effects | Page::Color | Page::Export | Page::Audio)
                     if self.project().is_none() =>
                 {
@@ -468,6 +470,7 @@ impl Workspace {
 
     pub fn close_panel(&mut self, panel: vidcut_core::request::GuiPanel) {
         use vidcut_core::request::GuiPanel;
+        self.timeline.picture_grab.forget_hidden(panel);
         if self.effects_page.page == Page::Audio
             && let Some(on) = self.audio_page.panel(panel)
         {
@@ -649,6 +652,7 @@ impl Workspace {
                 .into_iter()
                 .filter_map(|(panel, open)| open.then_some(panel))
                 .collect(),
+            hidden_overlay: (self.timeline.picture_grab.hidden()).and_then(Overlay::panel),
             jobs: self.export.selected.clone(),
             job_details: self.export.job_details,
             clips: !self.export.hide_clips,
@@ -1388,6 +1392,7 @@ impl Workspace {
                 self.create_subclip_button(ui);
             });
             ui.menu_button("View", |ui| {
+                ui.menu_button("Viewer Overlay", |ui| self.viewer_overlay_menu(ui));
                 ui.menu_button("Safe Area", |ui| self.safe_area_menu(ui));
                 ui.menu_button("Scopes", |ui| self.scopes_menu(ui));
                 let mut on = self.snap.show_upscale;
@@ -1965,7 +1970,7 @@ impl Workspace {
             }
         }
         if fired.pressed(Action::ViewerOverlay) {
-            self.toggle_overlay();
+            self.viewer_overlay(None);
         }
         if fired.pressed(Action::Split) {
             self.split_at_playhead();

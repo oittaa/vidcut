@@ -33,7 +33,7 @@ use vidcut_core::validate::{GAIN, PAN};
 
 use super::dialog;
 use super::isolation::{Isolate, heard};
-use super::placing::{changed, ease_label, mode_label, target};
+use super::placing::{Overlay, changed, ease_label, mode_label, target};
 use super::theme;
 use super::timeline::SpeedDialog;
 use super::timeline::tools::landing;
@@ -6917,7 +6917,8 @@ impl Workspace {
     }
 
     fn show_boxes(&mut self, chosen: &[Chosen]) {
-        self.timeline.picture_grab.tool = Some(PictureTool::DynamicZoom);
+        let boxes = Overlay::Tool(PictureTool::DynamicZoom);
+        self.timeline.picture_grab.show(boxes);
         let Some(p) = self.project_shared() else {
             return;
         };

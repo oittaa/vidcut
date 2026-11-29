@@ -2479,7 +2479,13 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - On an effect with keyframes, the drag puts a keyframe at the playhead, as the Inspector does (not measured).
     - The point stops at the end of its range (not measured).
   - vidcut: a new effect and a pick of an effect do not change the tool of the viewer, as measured.
-  - vidcut: Shift+` hides the handles of the current tool of the viewer, and shows them again.
+  - vidcut: View > Viewer Overlay has Toggle On/Off (Shift+`), then Transform, Crop, Dynamic Zoom, Effects Overlay and Smart Reframe, in the measured order.
+    - A lit row marks the current tool. A click on a tool shows its handles.
+    - vidcut has no Annotations or Immersive mode.
+  - vidcut: Toggle On/Off hides the handles and keeps the tool, as measured. The button of the tool dims. A second Toggle On/Off shows the handles again.
+    - `gui.viewer_overlay` does the same. `gui.state` gives the hidden tool as `hidden_overlay`.
+    - Toggle On/Off also hides the Color tool of the Tools row.
+    - The menu keeps the hidden tool lit (not measured). A click on the dim button shows the handles again (not measured).
   - vidcut has no Fusion Overlay. The handles of a title show without it ([§8.14](#814-titles-pp-762764-11761178)).
 - **Blend** (p. 3526):
   - Each effect has a Blend value under Global Blend, at the bottom of its values. It mixes the effect with the picture that comes in.
