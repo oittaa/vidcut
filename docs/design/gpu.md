@@ -279,11 +279,11 @@ The scaler of macOS (`macos`):
   - Why: a picture of 4 times the source fills the cache of the viewer.
 - vidcut puts no color labels on its buffers. Why: with labels, it makes less detail.
 - AI Fast and AI Slow are off on macOS (`upscale::off_here`).
-  - Why: macOS has its own AI scaler. Auto takes it there, so a project moves between systems ([X14](../deviations.md#x14-upscale-is-on-or-off-with-ai-by-default)).
+  - Why: macOS has its own AI scaler. Auto takes it there, so a project moves between systems ([X13](../deviations.md#x13-upscale-is-on-or-off-with-ai-by-default)).
 
 ## Frame interpolation
 
-`interpolate` makes the frames of Retime Process and of Smooth Cut ([export](export.md#which-source-frame), [deviation X16](../deviations.md#x16-slow-motion-uses-ai-by-default)).
+`interpolate` makes the frames of Retime Process and of Smooth Cut ([export](export.md#which-source-frame), [deviation X15](../deviations.md#x15-slow-motion-uses-ai-by-default)).
 
 - `interpolate::between` takes two RGB pictures on the GPU and a weight. It gives an RGB picture on the GPU.
 - The pictures are 32-bit float RGB in the timeline color space (`Form`, `Depth`). The kernels read and write 32-bit float pixels (`Ops`).
