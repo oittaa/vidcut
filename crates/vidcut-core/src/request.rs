@@ -15,9 +15,9 @@ use crate::model::{
     GradientType, GrainComposite, GrainPreset, Handle, JoinStyle, LowerThirdLine, MaskChannel,
     MergeEdges, MergeOperator, Node, NoiseColoring, PaintMode, PathCenter, PathSample,
     PatternChannel, PictureTool, PictureTransition, PivotType, Place, ReferenceTime, Stabilization,
-    StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle, TitleAlign, TitleAnchor,
-    TitleKind, TitleStyle, ToolType, TrackClip, TrackWay, TrackerMerge, TrackerOperation,
-    VignetteMode, VignetteShape, WindowKind, ZoomBox,
+    StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle, TextLayout, TitleAlign,
+    TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay, TrackerMerge,
+    TrackerOperation, VignetteMode, VignetteShape, WindowKind, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -5791,11 +5791,13 @@ pub enum Request {
     /// viewer's `transform`, `crop` or `dynamic_zoom` handles on the selected
     /// clip (the topmost clip at the playhead when none is selected), the
     /// viewer's `color_tool` (the switch, Auto Color and Reset of the Auto
-    /// Color tool of node 1), the viewer's `smart_reframe` box (the
-    /// `reference` that Reframe sends), `tools`, the viewer's row of
-    /// Transform, Crop, Dynamic Zoom, Color, Smart Reframe and their
-    /// buttons, `title_text` (the text of the selected title, or of the
-    /// topmost title at the playhead, to edit in place in the viewer),
+    /// Color tool of node 1), the viewer's `effects_overlay` (a handle on
+    /// the point of each effect of the selected clip), the viewer's
+    /// `smart_reframe` box (the `reference` that Reframe sends), `tools`,
+    /// the viewer's row of Transform, Crop, Dynamic Zoom, Color, Effects
+    /// Overlay, Smart Reframe and their buttons, `title_text` (the text of
+    /// the selected title, or of the topmost title at the playhead, to edit
+    /// in place in the viewer),
     /// `select_tool` (a tool to add on the effects page), `equalizer` (the
     /// Equalizer window of `track`), `dynamics` (the Dynamics window of
     /// `track`), `pan` (the Pan window of `track`), or `meters` (the meter
@@ -7654,8 +7656,13 @@ pub enum GuiPanel {
     /// The viewer's Smart Reframe box: the box on the frame that Reframe
     /// sends as the `reference` of `picture.reframe`.
     SmartReframe,
-    /// The viewer's Tools row: Transform, Crop, Dynamic Zoom, Color and
-    /// Smart Reframe, the flips, Swap, the ease, Auto Color and Reset.
+    /// The viewer's effect handles on the selected clip: a handle on the
+    /// point of each effect that is on and has one. A drag on a handle sends
+    /// `effects.set` with that point.
+    EffectsOverlay,
+    /// The viewer's Tools row: Transform, Crop, Dynamic Zoom, Color, Effects
+    /// Overlay and Smart Reframe, the flips, Swap, the ease, Auto Color and
+    /// Reset.
     Tools,
     /// The text of a title, to edit in place in the viewer, with a caret at
     /// its end: the first selected title at the playhead, else the topmost
@@ -8226,10 +8233,12 @@ pub struct NodeChange {
     /// Off, the viewer shows no handles of a mask.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_view_controls: Option<bool>,
-    /// The width of an ellipse or a rectangle mask.
+    /// The width of an ellipse or a rectangle mask, or of the text box of a
+    /// `text_plus`, as a part of the width of the picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<f64>,
-    /// The height of an ellipse or a rectangle mask.
+    /// The height of an ellipse or a rectangle mask, or of the text box of
+    /// a `text_plus`, as a part of the height of the picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<f64>,
     /// Degrees an ellipse or a rectangle mask, the foreground of a merge,
@@ -8313,13 +8322,33 @@ pub struct NodeChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_spacing: Option<f64>,
     /// The point of the text of a `text_plus` that goes on its center, down:
-    /// -1 the top of the block, 0 its middle, 1 the last baseline.
+    /// -1 the top of the block, 0 its middle, 1 the last baseline. In a text
+    /// box, where the lines lie down the box: -1 at its top, 1 at its bottom.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vertical_anchor: Option<f64>,
     /// The point of each line of a `text_plus` that goes on its center,
-    /// across: -1 its start, 0 its middle, 1 its end.
+    /// across: -1 its start, 0 its middle, 1 its end. In a text box, where
+    /// each line lies across the box: -1 at its left side, 1 at its right.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub horizontal_anchor: Option<f64>,
+    /// How far the lines of a `text_plus` in a text box spread down to
+    /// fill the box, from 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertical_justify: Option<f64>,
+    /// How far each line of a `text_plus` in a text box spreads across to
+    /// fill the box, from 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizontal_justify: Option<f64>,
+    /// How the lines of a `text_plus` lie.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_type: Option<TextLayout>,
+    /// On, the lines of a `text_plus` in a text box break at spaces to fit
+    /// its width.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap_to_box: Option<bool>,
+    /// On, a `text_plus` in a text box cuts off the text outside the box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip_to_box: Option<bool>,
     /// How large the laid out text of a `text_plus` is, about its center,
     /// from 0 to 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]

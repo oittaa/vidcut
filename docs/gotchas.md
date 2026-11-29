@@ -434,7 +434,7 @@ These facts come from measurements in Resolve Studio 21.1.1 and 21.1.2, through 
   - `otio::picture::take_retime` extracts these parameters before picture parsing, so unmodeled `Transform` effects do not block retime import.
   - `otio::picture` writes `ClipRetime::Nearest` as 1 and `FrameBlend` as 2.
   - It writes `AiFast` as 3 and 6, `AiSlow` as 3 and 5, and `Macos` as 3 and 7.
-  - On import, 3 with 0 to 4 becomes local AI (`Macos` on macOS, `AiFast` elsewhere; deviation X18).
+  - On import, 3 with 0 to 4 becomes local AI (`Macos` on macOS, `AiFast` elsewhere; deviation X17).
   - A non-zero `motion estimation mode` with `retime process` 0, 1 or 2 stays carried and unplayed.
   - Measured in Resolve Studio 21.2.
 - **Resolve zooms and turns about the anchor point,** `transformationAnchorPoint`.

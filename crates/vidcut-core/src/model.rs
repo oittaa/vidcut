@@ -7194,14 +7194,45 @@ pub struct TextPlus {
     /// The point of the text that goes on `center`, down, from -1 to 1. At
     /// -1 the top of the block, which is one em less the descent of the font
     /// above the first baseline. At 1 the last baseline. In between, a
-    /// straight blend; 0 is the middle. Usual: 0.
+    /// straight blend; 0 is the middle. In a text box, where the lines lie
+    /// down the box: -1 the first ascent on its top, 1 the last descent on
+    /// its bottom. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vertical_anchor: Option<f64>,
     /// The point of each line that goes on `center`, across, from -1 to 1.
     /// At -1 the start of the line, at 1 the end of its last character's
-    /// advance, 0 the middle. Usual: 0.
+    /// advance, 0 the middle. In a text box, where each line lies across the
+    /// box: -1 its start on the left side, 1 its end on the right side.
+    /// Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub horizontal_anchor: Option<f64>,
+    /// In a `text_box`, how far the lines spread down to fill the box, from
+    /// 0 to 1. At 1 the block is as high as the box. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertical_justify: Option<f64>,
+    /// In a `text_box`, how far each line spreads across to fill the box,
+    /// from 0 to 1. The spaces of the line take the room. The last line of
+    /// each paragraph does not spread. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizontal_justify: Option<f64>,
+    /// How the lines lie. Usual: `point`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_type: Option<TextLayout>,
+    /// The width of the `text_box`, as a part of the width of the picture,
+    /// from 0 to 1000000. Usual: 0.5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    /// The height of the `text_box`, as a part of the height of the
+    /// picture, from 0 to 1000000. Usual: 0.5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    /// On, the lines of a `text_box` break at spaces to fit its width.
+    /// Usual: on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap_to_box: Option<bool>,
+    /// On, a `text_box` cuts off the text outside it. Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clip_to_box: bool,
     /// Where the text goes, `[x, y]` as fractions of the picture from its
     /// bottom left, each from -10 to 10. Usual: `[0.5, 0.5]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7292,6 +7323,20 @@ pub struct ShadingElement {
     /// when it has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<EffectKeys>,
+}
+
+/// How a `text_plus` lays out its lines.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TextLayout {
+    /// The anchors of the text go on `center`.
+    #[default]
+    Point,
+    /// The text lies in a box of `width` × `height` about `center`. The
+    /// anchors set where the lines lie in the box: -1 the top or the left
+    /// side, 1 the bottom or the right side. There the block goes from the
+    /// ascent of the first line to the descent of the last line.
+    TextBox,
 }
 
 /// What a shading element of a `text_plus` draws.
@@ -7722,7 +7767,9 @@ pub struct EffectKeys {
 /// and `level`, `soft_edge`, `border_width`, `center`, `width`, `height`,
 /// `angle`, `corner_radius`, `size`, `z_rotation`, `x_rotation` and
 /// `y_rotation` of a mask. A blur and an effect also have `blend`. A
-/// shading element of a `text_plus` has `opacity`, its color, `softness_x`,
+/// `text_plus` has `size`, `tracking`, `line_spacing`, its two anchors and
+/// its two justifies, `center`, `layout_size`, `angle`, and `width` and
+/// `height` of its text box. A shading element of a `text_plus` has `opacity`, its color, `softness_x`,
 /// `softness_y`, `shading_offset` and `priority`, with `thickness` on an
 /// outline, and `extend_horizontal`, `extend_vertical` and `round` on a
 /// border. A `background` has the four channels of each of its four
@@ -7837,6 +7884,8 @@ pub enum EffectValue {
     LayoutSize,
     VerticalAnchor,
     HorizontalAnchor,
+    VerticalJustify,
+    HorizontalJustify,
     Thickness,
     ExtendHorizontal,
     ExtendVertical,

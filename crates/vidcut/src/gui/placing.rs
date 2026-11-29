@@ -10,7 +10,7 @@ use vidcut_core::model::{
 use vidcut_core::ops::grade::GradeOf;
 use vidcut_core::ops::picture::{has_picture, takes_effects, zoom_shown};
 use vidcut_core::place::{
-    Extent, Level, Mixes, Placing, anchored, apply, fitted, flipped, frame_back, map_of,
+    Extent, Level, Mixes, OnFrame, Placing, anchored, apply, fitted, flipped, frame_back, map_of,
     mapped_rect, window_back,
 };
 use vidcut_core::render::{Placed, Run, VideoPiece};
@@ -125,12 +125,23 @@ struct Wheeled {
     last: Instant,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Overlay {
+    Tool(PictureTool),
+    Color,
+    Reframe,
+    Effects,
+}
+
 #[derive(Debug, Default)]
 pub struct Grab {
     pub(crate) tool: Option<PictureTool>,
     pub(crate) row: bool,
     pub(crate) color: bool,
     pub(crate) reframe: bool,
+    pub(crate) effects: bool,
+    put_away: Option<Overlay>,
+    pub(super) effect: super::effect_overlay::Grab,
     held: Option<Held>,
     wheel: Option<Wheeled>,
     landing: Option<(String, Picture, Instant, Picture)>,
@@ -489,6 +500,29 @@ fn extent_of(
     })
 }
 
+pub(super) fn effect_frame(p: &Project, c: &Clip, shown: Picture, at: i64) -> OnFrame {
+    let (w, h) = (f64::from(p.width()), f64::from(p.height()));
+    let run = Run {
+        at: at - c.start,
+        of: c.duration,
+        held: false,
+    };
+    let fit = mapped_content(p, c, shown.scaling, (w, h));
+    let pixels = pixels_of(p, &c.media, (w, h));
+    let extent = extent_of(p, c, (at, shown.scaling), (w, h));
+    let bare = Picture {
+        effects: Vec::new(),
+        composition: None,
+        grade: None,
+        pre_clip_grade: None,
+        ..shown
+    };
+    let placed = Placed::at(c, bare, run, at);
+    let worked = placed.for_effects();
+    let one = std::slice::from_ref(&*worked);
+    Placing::over(one, (w, h), (fit, pixels), extent).on
+}
+
 fn shape_of(p: &Project, c: &Clip, shown: Picture, picture: Rect, at: i64) -> Option<Shown> {
     let (w, h) = (f64::from(p.width()), f64::from(p.height()));
     let run = Run {
@@ -697,6 +731,9 @@ impl Workspace {
         if let Some(moved) = self.path_wanted() {
             return vec![self.with_group(moved)];
         }
+        if let Some(moved) = self.effect_wanted() {
+            return vec![self.with_group(moved)];
+        }
         let wanted = match self.grab_wanted() {
             Some((id, picture, baseline)) => vec![preview(&id, &baseline, &picture)],
             None => self
@@ -738,6 +775,7 @@ impl Workspace {
         if self.path_wanted().is_none() {
             self.timeline.picture_grab.path_landing = None;
         }
+        self.settle_effect_landing();
         self.settle_inspector();
         let shown = self.picture_wanted();
         let g = &mut self.timeline.picture_grab;
@@ -896,17 +934,43 @@ impl Workspace {
     }
 
     pub(super) fn show_picture_tool(&mut self, tool: PictureTool) {
-        self.timeline.picture_grab.tool = Some(tool);
-        self.timeline.picture_grab.color = false;
-        self.timeline.picture_grab.reframe = false;
+        let g = &mut self.timeline.picture_grab;
+        (g.tool, g.color, g.reframe, g.effects) = (Some(tool), false, false, false);
         self.select_shown();
     }
 
     pub(super) fn show_color_tool(&mut self) {
-        self.timeline.picture_grab.tool = None;
-        self.timeline.picture_grab.color = true;
-        self.timeline.picture_grab.reframe = false;
+        let g = &mut self.timeline.picture_grab;
+        (g.tool, g.color, g.reframe, g.effects) = (None, true, false, false);
         self.select_shown();
+    }
+
+    fn overlay(&self) -> Option<Overlay> {
+        let g = &self.timeline.picture_grab;
+        match g.tool {
+            Some(t) => Some(Overlay::Tool(t)),
+            None if g.color => Some(Overlay::Color),
+            None if g.reframe => Some(Overlay::Reframe),
+            None if g.effects => Some(Overlay::Effects),
+            None => None,
+        }
+    }
+
+    pub(super) fn toggle_overlay(&mut self) {
+        let Some(o) = self.overlay() else {
+            match self.timeline.picture_grab.put_away.take() {
+                Some(Overlay::Tool(t)) => self.show_picture_tool(t),
+                Some(Overlay::Color) => self.show_color_tool(),
+                Some(Overlay::Reframe) => self.show_reframe_tool(),
+                Some(Overlay::Effects) => self.show_effects_overlay(),
+                None => {}
+            }
+            return;
+        };
+        self.end_picture_wheel();
+        let g = &mut self.timeline.picture_grab;
+        (g.tool, g.color, g.reframe, g.effects) = (None, false, false, false);
+        g.put_away = Some(o);
     }
 
     pub(super) fn select_shown(&mut self) {
@@ -956,6 +1020,7 @@ impl Workspace {
             node.corrector_at(frame)?.auto_color.clone()
         });
         self.color_tool_button(ui, graded.is_some(), kept.as_ref());
+        self.effects_overlay_button(ui, graded.is_some());
         self.reframe_tool_button(ui, clip.as_ref().map(|(id, _)| id.as_str()));
         let Some(tool) = self.timeline.picture_grab.tool else {
             if self.timeline.picture_grab.color {

@@ -2,7 +2,11 @@ use cosmic_text::{
     Attrs, Buffer, CacheKeyFlags, Family, FontSystem, Metrics, Shaping, Stretch, Style, Weight,
     Wrap, fontdb,
 };
-use vidcut_core::model::{Appearance, BorderLevel, JoinStyle, ShadingElement, TextPlus};
+use std::ops::Range;
+
+use vidcut_core::model::{
+    Appearance, BorderLevel, JoinStyle, ShadingElement, TextLayout, TextPlus,
+};
 
 use super::{
     face_of, fonts, installed, installed_usual, plain_key, straightened, with_face_weight,
@@ -44,11 +48,14 @@ pub struct Lettering {
     text: String,
     font: Option<String>,
     style: String,
-    numbers: [u64; 19],
+    numbers: [u64; 23],
     look: Appearance,
     join: JoinStyle,
     level: BorderLevel,
     outside: bool,
+    arrangement: TextLayout,
+    wrap: bool,
+    clip: bool,
     size: (u32, u32),
 }
 
@@ -59,6 +66,8 @@ impl Lettering {
         let [r, g, b] = s.ink();
         let [wide, high] = s.extents();
         let [right, up] = s.shift();
+        let [box_w, box_h] = t.boxed();
+        let [spread, fill] = t.justifies();
         let numbers = [
             t.scale(),
             t.track(),
@@ -79,6 +88,10 @@ impl Lettering {
             s.rounding(),
             right,
             up,
+            box_w,
+            box_h,
+            spread,
+            fill,
         ];
         Self {
             text: t.text.clone(),
@@ -89,6 +102,9 @@ impl Lettering {
             join: s.join(),
             level: s.reach(),
             outside: s.outside_only,
+            arrangement: t.arrangement(),
+            wrap: t.wraps(),
+            clip: t.clip_to_box,
             size,
         }
     }
@@ -187,6 +203,113 @@ struct Glyph {
 struct Line {
     glyphs: Vec<Glyph>,
     end: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Cell {
+    pen: f64,
+    advance: f64,
+    blank: bool,
+}
+
+#[derive(Clone)]
+struct Shaped {
+    cell: Cell,
+    nudge: f64,
+    rise: f64,
+    key: cosmic_text::CacheKey,
+}
+
+fn lowest(cells: &[Cell]) -> f64 {
+    cells.iter().map(|c| c.pen).reduce(f64::min).unwrap_or(0.0)
+}
+
+fn width(cells: &[Cell], track: f64) -> f64 {
+    let Some(reach) = cells.iter().map(|c| c.pen + c.advance).reduce(f64::max) else {
+        return 0.0;
+    };
+    reach - lowest(cells) + (cells.len() - 1) as f64 * track
+}
+
+fn broken(cells: &[Cell], room: Option<f64>, track: f64) -> Vec<Range<usize>> {
+    let mut words: Vec<Range<usize>> = Vec::new();
+    for (i, c) in cells.iter().enumerate() {
+        match words.last_mut() {
+            Some(w) if !c.blank && w.end == i => w.end = i + 1,
+            _ if !c.blank => words.push(i..i + 1),
+            _ => {}
+        }
+    }
+    let (Some(room), Some(first)) = (room, words.first()) else {
+        return std::iter::once(0..cells.len()).collect();
+    };
+    let mut out = Vec::new();
+    let (mut start, mut end) = (0, first.end);
+    for w in &words[1..] {
+        if width(&cells[start..w.end], track) <= room {
+            end = w.end;
+            continue;
+        }
+        out.push(start..end);
+        (start, end) = (w.start, w.end);
+    }
+    out.push(start..cells.len());
+    out
+}
+
+fn spread(cells: &[Cell], xs: &mut [f64], extra: f64) -> f64 {
+    let blanks = cells.iter().filter(|c| c.blank).count();
+    if blanks == 0 || extra <= 0.0 {
+        return 0.0;
+    }
+    let share = extra / blanks as f64;
+    let mut shift = 0.0;
+    for (x, c) in xs.iter_mut().zip(cells) {
+        *x += shift;
+        if c.blank {
+            shift += share;
+        }
+    }
+    extra
+}
+
+fn box_baselines(
+    count: usize,
+    [ascent, descent]: [f64; 2],
+    (pitch, high): (f64, f64),
+    [down, fill]: [f64; 2],
+) -> Vec<f64> {
+    let gaps = count.saturating_sub(1) as f64;
+    let block = ascent + gaps * pitch + descent;
+    let gap = match gaps > 0.0 {
+        true => (high - block) * fill / gaps,
+        false => 0.0,
+    };
+    let top = high / 2.0 - (1.0 + down) / 2.0 * (high - block - gap * gaps);
+    (0..count)
+        .map(|i| top - ascent - i as f64 * (pitch + gap))
+        .collect()
+}
+
+fn laid(shaped: &[Shaped], track: f64, extra: Option<f64>) -> Line {
+    let cells: Vec<Cell> = shaped.iter().map(|g| g.cell).collect();
+    let base = lowest(&cells);
+    let mut xs: Vec<f64> = (shaped.iter().enumerate())
+        .map(|(k, g)| g.cell.pen - base + g.nudge + k as f64 * track)
+        .collect();
+    let mut end = width(&cells, track);
+    if let Some(extra) = extra {
+        end += spread(&cells, &mut xs, extra);
+    }
+    let glyphs = (shaped.iter().zip(xs))
+        .map(|(g, x)| Glyph {
+            at: [x, g.rise],
+            key: g.key,
+            advance: g.cell.advance,
+            blank: g.cell.blank,
+        })
+        .collect();
+    Line { glyphs, end }
 }
 
 const KAPPA: f64 = 0.552_284_749_830_793_6;
@@ -377,6 +500,10 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
         round,
         right,
         up,
+        box_w,
+        box_h,
+        spread_x,
+        fill_y,
     ] = key.numbers.map(f64::from_bits);
     let (w, h) = (f64::from(key.size.0), f64::from(key.size.1));
     if key.text.is_empty() || size <= 0.0 || layout <= 0.0 || opacity <= 0.0 {
@@ -405,37 +532,51 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
     buffer.set_wrap(Wrap::None);
     buffer.set_text(&key.text, &attrs, Shaping::Advanced, None);
     buffer.shape_until_scroll(&mut f.system, false);
-    let count = buffer.lines.len().max(1);
-    let mut lines: Vec<Line> = (0..count)
-        .map(|_| Line {
-            glyphs: Vec::new(),
-            end: 0.0,
-        })
-        .collect();
+    let mut paragraphs: Vec<Vec<Shaped>> =
+        (0..buffer.lines.len().max(1)).map(|_| Vec::new()).collect();
+    let mut backward = vec![false; paragraphs.len()];
     for run in buffer.layout_runs() {
-        let Some(own) = lines.get_mut(run.line_i) else {
+        let Some(own) = paragraphs.get_mut(run.line_i) else {
             continue;
         };
+        backward[run.line_i] = run.rtl;
         for g in run.glyphs {
-            let k = own.glyphs.len() as f64;
-            let gx = f64::from(g.x + g.x_offset * g.font_size) + k * track;
-            let gy = f64::from(g.y_offset * g.font_size - g.y);
             let typed = run.text.get(g.start..g.end).unwrap_or_default();
-            own.glyphs.push(Glyph {
-                at: [gx, gy],
+            own.push(Shaped {
+                cell: Cell {
+                    pen: f64::from(g.x),
+                    advance: f64::from(g.w),
+                    blank: typed.chars().all(char::is_whitespace),
+                },
+                nudge: f64::from(g.x_offset * g.font_size),
+                rise: f64::from(g.y_offset * g.font_size - g.y),
                 key: plain_key(g),
-                advance: f64::from(g.w),
-                blank: typed.chars().all(char::is_whitespace),
             });
-            own.end = own.end.max(f64::from(g.x + g.w) + k * track);
         }
     }
-    let last = -((count - 1) as f64) * pitch;
-    let rise = (top + last) / 2.0 - down * (top - last) / 2.0;
+    let boxed = key.arrangement == TextLayout::TextBox;
+    let frame = [box_w * w, box_h * h];
+    let room = (boxed && key.wrap).then_some(frame[0]);
+    let mut lines: Vec<Line> = Vec::new();
+    for (shaped, &back) in paragraphs.iter().zip(&backward) {
+        let cells: Vec<Cell> = shaped.iter().map(|g| g.cell).collect();
+        let cut = broken(&cells, room, track);
+        let last = cut.len() - 1;
+        for (j, r) in cut.into_iter().enumerate() {
+            let mut part = shaped[r].to_vec();
+            if back {
+                part.reverse();
+            }
+            let cells: Vec<Cell> = part.iter().map(|g| g.cell).collect();
+            let extra = (boxed && j < last).then(|| (frame[0] - width(&cells, track)) * spread_x);
+            lines.push(laid(&part, track, extra));
+        }
+    }
+    let count = lines.len();
     let (sin, cos) = turn.to_radians().sin_cos();
     let middle = [x * w, (1.0 - y) * h];
     let unit = size * w;
-    let place = |p: zeno::Vector| {
+    let at = |p: zeno::Vector, [right, up]: [f64; 2]| {
         let lx = (f64::from(p.x) + right * unit) * layout;
         let ly = (f64::from(p.y) + up * unit) * layout;
         zeno::Vector::new(
@@ -443,10 +584,25 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
             (middle[1] - lx * sin - ly * cos) as f32,
         )
     };
-    let placed: Vec<(f64, f64, &Line)> = (lines.iter().enumerate())
-        .map(|(i, own)| {
-            let shift = -(1.0 + across) / 2.0 * own.end;
-            (shift, -(i as f64) * pitch - rise, own)
+    let place = |p: zeno::Vector| at(p, [right, up]);
+    let bases: Vec<f64> = match boxed {
+        true => {
+            let heights = [ascent, descent].map(|v| em * v / upm);
+            box_baselines(count, heights, (pitch, frame[1]), [down, fill_y])
+        }
+        false => {
+            let last = -((count - 1) as f64) * pitch;
+            let rise = (top + last) / 2.0 - down * (top - last) / 2.0;
+            (0..count).map(|i| -(i as f64) * pitch - rise).collect()
+        }
+    };
+    let placed: Vec<(f64, f64, &Line)> = (lines.iter().zip(bases))
+        .map(|(own, base)| {
+            let shift = match boxed {
+                true => -frame[0] / 2.0 + (1.0 + across) / 2.0 * (frame[0] - own.end),
+                false => -(1.0 + across) / 2.0 * own.end,
+            };
+            (shift, base, own)
         })
         .collect();
     let shapes: Vec<Vec<zeno::Command>> = match key.look {
@@ -513,6 +669,28 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
                 .collect()
         }
     };
+    let cover = match boxed && key.clip {
+        true => {
+            let [bw, bh] = frame.map(|v| v / 2.0);
+            let edge = transformed(&rounded([-bw, -bh, bw, bh], 0.0), |p| at(p, [0.0; 2]));
+            let edge = [straightened(&edge)];
+            let kept: Reach<'_> = (reach(&edge, 0.0, (w, h)).into_iter())
+                .map(|(path, e)| {
+                    let e = [
+                        e[0].max(all[0]),
+                        e[1].max(all[1]),
+                        e[2].min(all[2]),
+                        e[3].min(all[3]),
+                    ];
+                    (path, e)
+                })
+                .filter(|(_, e)| e[2] > e[0] && e[3] > e[1])
+                .collect();
+            let inside = painted(&kept, all, None);
+            cover.iter().zip(&inside).map(|(c, i)| c * i).collect()
+        }
+        false => cover,
+    };
     let [left, up, right, bottom] = all;
     let (width, height) = (right - left, bottom - up);
     let ink = [r, g, b].map(|c| c as f32);
@@ -531,4 +709,109 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
         height,
         rgba,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cell, box_baselines, broken, spread, width};
+
+    fn cells(text: &str) -> Vec<Cell> {
+        let mut pen = 0.0;
+        text.chars()
+            .map(|c| {
+                let blank = c == ' ';
+                let advance = if blank { 5.0 } else { 10.0 };
+                let cell = Cell {
+                    pen,
+                    advance,
+                    blank,
+                };
+                pen += advance;
+                cell
+            })
+            .collect()
+    }
+
+    fn backward(text: &str) -> Vec<Cell> {
+        let mut out = cells(text);
+        out.reverse();
+        out
+    }
+
+    #[test]
+    fn a_right_to_left_line_is_as_wide_as_all_of_its_glyphs() {
+        assert_eq!(width(&backward("HH HH"), 5.0), 65.0);
+    }
+
+    #[test]
+    fn a_right_to_left_paragraph_breaks_at_its_spaces() {
+        assert_eq!(
+            broken(&backward("HH HH HH"), Some(45.0), 0.0),
+            vec![0..5, 6..8]
+        );
+    }
+
+    #[test]
+    fn a_text_box_breaks_after_the_last_word_that_fits() {
+        assert_eq!(
+            broken(&cells("HH HH HH"), Some(45.0), 0.0),
+            vec![0..5, 6..8]
+        );
+    }
+
+    #[test]
+    fn a_word_wider_than_the_box_keeps_a_line_of_its_own() {
+        assert_eq!(broken(&cells("HHHH H"), Some(20.0), 0.0), vec![0..4, 5..6]);
+    }
+
+    #[test]
+    fn tracking_counts_in_the_width_of_a_line() {
+        assert_eq!(broken(&cells("HH HH"), Some(50.0), 5.0), vec![0..2, 3..5]);
+    }
+
+    #[test]
+    fn without_a_box_a_paragraph_is_one_line() {
+        let whole: Vec<_> = std::iter::once(0..8).collect();
+        assert_eq!(broken(&cells("HH HH HH"), None, 0.0), whole);
+    }
+
+    #[test]
+    fn spread_gives_the_room_to_the_spaces() {
+        let line = cells("H H H");
+        let mut xs = [0.0, 10.0, 15.0, 25.0, 30.0];
+        assert_eq!(spread(&line, &mut xs, 10.0), 10.0);
+        assert_eq!(xs, [0.0, 10.0, 20.0, 30.0, 40.0]);
+    }
+
+    #[test]
+    fn a_line_wider_than_the_box_does_not_close_its_spaces() {
+        let mut xs = [0.0, 10.0, 15.0];
+        assert_eq!(spread(&cells("H H"), &mut xs, -4.0), 0.0);
+        assert_eq!(xs, [0.0, 10.0, 15.0]);
+    }
+
+    #[test]
+    fn a_line_with_no_space_does_not_spread() {
+        let mut xs = [0.0, 10.0];
+        assert_eq!(spread(&cells("HH"), &mut xs, 10.0), 0.0);
+        assert_eq!(xs, [0.0, 10.0]);
+    }
+
+    #[test]
+    fn the_top_anchor_puts_the_first_ascent_on_the_top_of_the_box() {
+        let bases = box_baselines(2, [8.0, 2.0], (10.0, 100.0), [-1.0, 0.0]);
+        assert_eq!(bases, vec![42.0, 32.0]);
+    }
+
+    #[test]
+    fn the_bottom_anchor_puts_the_last_descent_on_the_bottom_of_the_box() {
+        let bases = box_baselines(2, [8.0, 2.0], (10.0, 100.0), [1.0, 0.0]);
+        assert_eq!(bases, vec![-38.0, -48.0]);
+    }
+
+    #[test]
+    fn a_full_vertical_justify_spreads_the_lines_to_both_edges() {
+        let bases = box_baselines(2, [8.0, 2.0], (10.0, 100.0), [0.0, 1.0]);
+        assert_eq!(bases, vec![42.0, -48.0]);
+    }
 }
