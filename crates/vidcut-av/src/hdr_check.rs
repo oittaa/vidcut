@@ -51,6 +51,13 @@ pub fn coding_name(coding: Option<Hdr>) -> &'static str {
     }
 }
 
+fn upscale_depth(u: Upscaler) -> crate::screen::held::Depth {
+    match u {
+        Upscaler::AiFast => crate::screen::held::Depth::Float,
+        _ => crate::screen::held::Depth::Sixteen,
+    }
+}
+
 pub fn run(
     clip: &Clip,
     count: usize,
@@ -68,7 +75,20 @@ pub fn run(
         let form = (Depth::Sixteen, coding);
         let refs = draw_all(&mut drawn, &source, &clip.path, FULL, (0, form))?;
         let truth = refs.iter().map(bytes).collect::<Result<Vec<_>>>()?;
-        let small = draw_all(&mut drawn, &source, &clip.path, SMALL, (0, form))?;
+        let small = match upscalers.is_empty() {
+            true => Vec::new(),
+            false => draw_all(&mut drawn, &source, &clip.path, SMALL, (0, form))?,
+        };
+        let small_float = match upscalers.contains(&Upscaler::AiFast) {
+            true => draw_all(
+                &mut drawn,
+                &source,
+                &clip.path,
+                SMALL,
+                (0, (Depth::Float, coding)),
+            )?,
+            false => Vec::new(),
+        };
         let inner: Vec<usize> = (2..count.saturating_sub(2)).collect();
         let base = match upscalers.is_empty() {
             true => None,
@@ -84,7 +104,8 @@ pub fn run(
             crate::upscale::get_ready(dir, u, false)?;
             let made = match u {
                 Upscaler::Macos => by_macos(&mut drawn, &source, &clip.path, form)?,
-                _ => upscaled(u, &small)?,
+                Upscaler::AiFast => upscaled(u, &small_float, Depth::Float)?,
+                _ => upscaled(u, &small, Depth::Sixteen)?,
             };
             rows.push(Row {
                 clip: clip.name.clone(),
@@ -179,6 +200,21 @@ pub fn pictures(
         .iter()
         .map(|f| rgb_picture(&mut drawn, f, path, SMALL, (0, form)))
         .collect::<Result<Vec<_>>>()?;
+    let small_float = match upscalers.contains(&Upscaler::AiFast) {
+        true => source
+            .iter()
+            .map(|f| {
+                rgb_picture(
+                    &mut drawn,
+                    f,
+                    path,
+                    SMALL,
+                    (0, (crate::screen::held::Depth::Float, form.1)),
+                )
+            })
+            .collect::<Result<Vec<_>>>()?,
+        false => Vec::new(),
+    };
     let sharp = crate::screen::kernel(Some(Sharpness::Medium));
     let classic = bytes(&rgb_picture(
         &mut drawn,
@@ -192,7 +228,8 @@ pub fn pictures(
         crate::upscale::get_ready(dir, u, false)?;
         let mut made = match u {
             Upscaler::Macos => by_macos(&mut drawn, &source, path, form)?,
-            _ => upscaled(u, &small)?,
+            Upscaler::AiFast => upscaled(u, &small_float, crate::screen::held::Depth::Float)?,
+            _ => upscaled(u, &small, crate::screen::held::Depth::Sixteen)?,
         };
         out.push((crate::upscale::name(u).into(), made.swap_remove(k)));
     }
@@ -309,20 +346,34 @@ fn by_macos(
         .collect()
 }
 
-fn upscaled(u: Upscaler, small: &[frame::Video]) -> Result<Vec<Vec<u8>>> {
+fn upscaled(
+    u: Upscaler,
+    small: &[frame::Video],
+    depth: crate::screen::held::Depth,
+) -> Result<Vec<Vec<u8>>> {
     upscaled_pictures(u, small, false)?
         .into_iter()
-        .map(|p| read(p, crate::screen::held::Depth::Sixteen))
+        .map(|p| read(p, depth))
         .collect()
 }
 
 fn upscaled_pictures(u: Upscaler, small: &[frame::Video], frames: bool) -> Result<Vec<Picture>> {
+    upscaled_pictures_at(u, SMALL, FULL, small, frames)
+}
+
+fn upscaled_pictures_at(
+    u: Upscaler,
+    from: (u32, u32),
+    to: (u32, u32),
+    small: &[frame::Video],
+    frames: bool,
+) -> Result<Vec<Picture>> {
     let name = crate::upscale::name(u);
-    let made = crate::upscale::made_size(u, SMALL, FULL);
-    if made != FULL {
+    let made = crate::upscale::made_size(u, from, to);
+    if made != to {
         return Err(Error::Invalid(format!(
             "{name} makes {}x{}, not {}x{}",
-            made.0, made.1, FULL.0, FULL.1
+            made.0, made.1, to.0, to.1
         )));
     }
     let mut out: Vec<Option<Picture>> = (0..small.len()).map(|_| None).collect();
@@ -334,7 +385,7 @@ fn upscaled_pictures(u: Upscaler, small: &[frame::Video], frames: bool) -> Resul
         let sink: crate::upscale::Sink = Box::new(move |outs| {
             let _ = tx.send(outs);
         });
-        let mut run = crate::upscale::open(u, SMALL, made, first as i64, sink)?;
+        let mut run = crate::upscale::open(u, from, made, first as i64, sink)?;
         let mut outs = Vec::new();
         for (i, f) in small.iter().enumerate().take(last + 1).skip(first) {
             outs.extend(match frames {
@@ -411,7 +462,7 @@ pub fn speed(
     let mut drawn = None;
     let form = (
         match model {
-            Model::Upscaler(_) => crate::screen::held::Depth::Sixteen,
+            Model::Upscaler(u) => upscale_depth(u),
             Model::Retime(_) => crate::screen::held::Depth::Float,
         },
         coding,
@@ -724,8 +775,67 @@ fn check_finite(pixels: &[[f32; 4]], label: &str) -> Result<(f32, f32)> {
     Ok((min, max))
 }
 
+fn round_trip_exr(
+    held_f: &frame::Video,
+    size: (u32, u32),
+    levels: &[f32; 4],
+    name: &str,
+) -> Result<[f32; 4]> {
+    use crate::screen::held::{Depth, rgb};
+    let mut drawn = None;
+    let key_path = PathBuf::from(name);
+    let round_trip = rgb_picture(
+        &mut drawn,
+        held_f,
+        &key_path,
+        size,
+        (0, (Depth::Float, None)),
+    )?;
+    let rt_px = rgba_floats(&rgb(&round_trip)?);
+    let plane_len = (size.0 * size.1) as usize * 4;
+    let mut planes = vec![0_u8; plane_len * 3];
+    for (idx, p) in rt_px.iter().enumerate() {
+        let off = idx * 4;
+        planes[off..off + 4].copy_from_slice(&p[1].to_le_bytes());
+        planes[plane_len + off..plane_len + off + 4].copy_from_slice(&p[2].to_le_bytes());
+        planes[plane_len * 2 + off..plane_len * 2 + off + 4].copy_from_slice(&p[0].to_le_bytes());
+    }
+    let temp = std::env::temp_dir().join(format!("vidcut-{name}.exr"));
+    let fps = vidcut_core::time::Rational::new(24, 1).map_err(|e| Error::Invalid(e.to_string()))?;
+    crate::export::openexr::Writer::still(size, fps).write(&planes, None, &temp)?;
+    let readback = ::exr::prelude::read_first_rgba_layer_from_file(
+        &temp,
+        |s, _: &::exr::prelude::RgbaChannels| vec![[0.0_f32; 4]; s.0 * s.1],
+        move |buf: &mut Vec<[f32; 4]>,
+              at: ::exr::prelude::Vec2<usize>,
+              (r, g, b, a): (f32, f32, f32, f32)| {
+            buf[at.1 * size.0 as usize + at.0] = [r, g, b, a];
+        },
+    )
+    .map_err(|e| Error::Invalid(format!("reading float EXR round-trip: {e}")))?;
+    let _ = std::fs::remove_file(&temp);
+    let exr_px = &readback.layer_data.channel_data.pixels;
+    let mut exr_bands = [0.0_f32; 4];
+    for b in 0..4 {
+        exr_bands[b] = region_stats(
+            exr_px,
+            size,
+            16..240,
+            (b as u32 * 64 + 8)..(b as u32 * 64 + 56),
+        )
+        .1;
+        if (exr_bands[b] - levels[b]).abs() > 1e-2 {
+            return Err(Error::Invalid(format!(
+                "OpenEXR round-trip ({name}) band {} gave {:.4}",
+                levels[b], exr_bands[b]
+            )));
+        }
+    }
+    Ok(exr_bands)
+}
+
 pub fn check_float(dir: &Path) -> Result<()> {
-    use crate::screen::held::{Depth, is_float, picture, rgb};
+    use crate::screen::held::{Depth, is_float, picture};
     const LEVELS: [f32; 4] = [-0.25, 0.5, 4.0, 16.0];
     let size = (256_u32, 256_u32);
     let mut drawn = None;
@@ -840,62 +950,198 @@ pub fn check_float(dir: &Path) -> Result<()> {
     }
 
     let held_f = exr_frame.ok_or_else(|| Error::Invalid("missing EMA float frame".into()))?;
-    let round_trip = rgb_picture(
-        &mut drawn,
-        &held_f,
-        &key_path,
-        size,
-        (0, (Depth::Float, None)),
-    )?;
-    let rt_px = rgba_floats(&rgb(&round_trip)?);
-    let plane_len = (size.0 * size.1) as usize * 4;
-    let mut planes = vec![0_u8; plane_len * 3];
-    for (idx, p) in rt_px.iter().enumerate() {
-        let off = idx * 4;
-        planes[off..off + 4].copy_from_slice(&p[1].to_le_bytes());
-        planes[plane_len + off..plane_len + off + 4].copy_from_slice(&p[2].to_le_bytes());
-        planes[plane_len * 2 + off..plane_len * 2 + off + 4].copy_from_slice(&p[0].to_le_bytes());
+    let exr_bands = round_trip_exr(&held_f, size, &LEVELS, "float-retime-check")?;
+    println!(
+        "  OpenEXR round-trip (EMA-VFI) bands=[{:.4}, {:.4}, {:.4}, {:.4}]",
+        exr_bands[0], exr_bands[1], exr_bands[2], exr_bands[3]
+    );
+
+    let small_size = (64_u32, 64_u32);
+    let small_bands = float_frame_from(small_size, |_, y| LEVELS[(y as usize / 16).min(3)]);
+    let chunk = (0..crate::upscale::nanovsr::FRAMES)
+        .map(|_| {
+            rgb_picture(
+                &mut drawn,
+                &small_bands,
+                &key_path,
+                small_size,
+                (0, (Depth::Float, None)),
+            )
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if !is_float(&chunk[0]) {
+        return Err(Error::Invalid(
+            "float upscale check expected RGBAF32LE held pictures".into(),
+        ));
     }
-    let temp = std::env::temp_dir().join("vidcut-float-retime-check.exr");
-    let fps = vidcut_core::time::Rational::new(24, 1).map_err(|e| Error::Invalid(e.to_string()))?;
-    crate::export::openexr::Writer::still(size, fps).write(&planes, None, &temp)?;
-    let readback = ::exr::prelude::read_first_rgba_layer_from_file(
-        &temp,
-        |s, _: &::exr::prelude::RgbaChannels| vec![[0.0_f32; 4]; s.0 * s.1],
-        move |buf: &mut Vec<[f32; 4]>,
-              at: ::exr::prelude::Vec2<usize>,
-              (r, g, b, a): (f32, f32, f32, f32)| {
-            buf[at.1 * size.0 as usize + at.0] = [r, g, b, a];
-        },
-    )
-    .map_err(|e| Error::Invalid(format!("reading float EXR round-trip: {e}")))?;
-    let _ = std::fs::remove_file(&temp);
-    let exr_px = &readback.layer_data.channel_data.pixels;
-    let mut exr_bands = [0.0_f32; 4];
+    crate::upscale::get_ready(dir, Upscaler::AiFast, false)?;
+    let scale_model = crate::upscale::name(Upscaler::AiFast);
+    let upscaled_out = upscaled_pictures_at(Upscaler::AiFast, small_size, size, &chunk, false)?;
+    let first_held = match &upscaled_out[0] {
+        Picture::Held(h) => h.clone(),
+        Picture::Frame(_) => {
+            return Err(Error::Invalid(
+                "unexpected VideoToolbox frame from AI Fast".into(),
+            ));
+        }
+    };
+    let mut first_px = None;
+    for (idx, pic) in upscaled_out.into_iter().enumerate() {
+        let px = read_floats(pic, size)?;
+        check_finite(&px, &format!("{scale_model} frame {idx}"))?;
+        if idx == 0 {
+            first_px = Some(px);
+        }
+    }
+    let scale_px = first_px.ok_or_else(|| Error::Invalid("missing AI Fast frame 0".into()))?;
+    let (u_min, u_max) = check_finite(&scale_px, scale_model)?;
+    let mut scale_bands = [0.0_f32; 4];
     for b in 0..4 {
-        exr_bands[b] = region_stats(
-            exr_px,
+        scale_bands[b] = region_stats(
+            &scale_px,
             size,
             16..240,
-            (b as u32 * 64 + 8)..(b as u32 * 64 + 56),
+            (b as u32 * 64 + 16)..(b as u32 * 64 + 48),
         )
         .1;
-        if (exr_bands[b] - LEVELS[b]).abs() > 1e-2 {
+        if (scale_bands[b] - LEVELS[b]).abs() > 1e-2 {
             return Err(Error::Invalid(format!(
-                "OpenEXR round-trip band {} gave {:.4}",
-                LEVELS[b], exr_bands[b]
+                "{scale_model} static band {} mean {:.4} drifted from {:.4}",
+                LEVELS[b], scale_bands[b], LEVELS[b]
             )));
         }
     }
     println!(
-        "  OpenEXR round-trip bands=[{:.4}, {:.4}, {:.4}, {:.4}]",
-        exr_bands[0], exr_bands[1], exr_bands[2], exr_bands[3]
+        "  {:<18} static 64->256 min={:.4} max={:.4} bands=[{:.4}, {:.4}, {:.4}, {:.4}]",
+        "AI Fast (NanoVSR)",
+        u_min,
+        u_max,
+        scale_bands[0],
+        scale_bands[1],
+        scale_bands[2],
+        scale_bands[3]
     );
-    check_float_clips()
+    let exr_scale_f = picture(first_held, size, None, (Depth::Float, None))?;
+    let exr_scale_bands = round_trip_exr(&exr_scale_f, size, &LEVELS, "float-nanovsr-check")?;
+    println!(
+        "  OpenEXR round-trip (NanoVSR) bands=[{:.4}, {:.4}, {:.4}, {:.4}]",
+        exr_scale_bands[0], exr_scale_bands[1], exr_scale_bands[2], exr_scale_bands[3]
+    );
+
+    check_float_clips(dir)
 }
 
-fn check_float_clips() -> Result<()> {
-    use crate::screen::held::{Depth, RGBAF32};
+type FloatPair<'a> = (&'a [[f32; 4]], &'a [[f32; 3]]);
+
+struct LinearEval {
+    total_rmse: f64,
+    hi1_rmse: f64,
+    n_hi1: usize,
+    de_per: Vec<f64>,
+}
+
+fn score_linear_hdr(
+    name: &str,
+    label: &str,
+    (w, h): (u32, u32),
+    pairs: &[FloatPair<'_>],
+    to_bt709: bool,
+    gamut_709_to_2020: [[f64; 3]; 3],
+) -> LinearEval {
+    let mul3 = |m: [[f64; 3]; 3], c: [f64; 3]| -> [f64; 3] {
+        [
+            m[0][0] * c[0] + m[0][1] * c[1] + m[0][2] * c[2],
+            m[1][0] * c[0] + m[1][1] * c[1] + m[1][2] * c[2],
+            m[2][0] * c[0] + m[2][1] * c[1] + m[2][2] * c[2],
+        ]
+    };
+    let n_pix = (w * h) as usize;
+    let stride = w as usize;
+    let mut de_per = Vec::with_capacity(pairs.len());
+    let (mut de_sum, mut sq_all, mut sq_hi1, mut sq_hi4, mut sq_neg, mut sq_seam) =
+        (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+    let (mut n_all, mut n_hi1, mut n_hi4, mut n_neg, mut n_seam) = (0usize, 0, 0, 0, 0);
+    for &(rgba, gt) in pairs {
+        let mut f_de = 0.0_f64;
+        for y in 0..h as usize {
+            for x in 0..stride {
+                let idx = y * stride + x;
+                let a = [rgba[idx][0], rgba[idx][1], rgba[idx][2]];
+                let b = gt[idx];
+                let na = a.map(|v| f64::from(v.max(0.0)) * crate::color::REFERENCE_WHITE);
+                let nb = b.map(|v| f64::from(v.max(0.0)) * crate::color::REFERENCE_WHITE);
+                let (na, nb) = if !to_bt709 {
+                    (na, nb)
+                } else {
+                    (mul3(gamut_709_to_2020, na), mul3(gamut_709_to_2020, nb))
+                };
+                f_de += apart(na, nb);
+                for c in 0..3 {
+                    let d = f64::from(a[c]) - f64::from(b[c]);
+                    let d2 = d * d;
+                    sq_all += d2;
+                    n_all += 1;
+                    if b[c] > 1.0 {
+                        sq_hi1 += d2;
+                        n_hi1 += 1;
+                    }
+                    if b[c] > 4.0 {
+                        sq_hi4 += d2;
+                        n_hi4 += 1;
+                    }
+                    if b[c] < 0.0 {
+                        sq_neg += d2;
+                        n_neg += 1;
+                    }
+                }
+                let gt_in = b.iter().all(|&v| (0.0..=1.0).contains(&v));
+                for (dx, dy) in [(1usize, 0usize), (0usize, 1usize)] {
+                    if x + dx < stride && y + dy < h as usize {
+                        let qidx = (y + dy) * stride + (x + dx);
+                        let q_in = gt[qidx].iter().all(|&v| (0.0..=1.0).contains(&v));
+                        if gt_in != q_in {
+                            for c in 0..3 {
+                                let gp = f64::from(rgba[qidx][c]) - f64::from(a[c]);
+                                let gg = f64::from(gt[qidx][c]) - f64::from(b[c]);
+                                let gd = gp - gg;
+                                sq_seam += gd * gd;
+                                n_seam += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        de_per.push(f_de / n_pix as f64);
+        de_sum += f_de;
+    }
+    let rmse = |sq: f64, n: usize| (sq / n.max(1) as f64).sqrt();
+    let mean_de = de_sum / (pairs.len().max(1) * n_pix) as f64;
+    let total_rmse = rmse(sq_all, n_all);
+    let hi1_rmse = rmse(sq_hi1, n_hi1);
+    let neg_rmse = rmse(sq_neg, n_neg);
+    println!(
+        "{:<18} {:<24} {:>3} {:>6.2} {:>7.4} {:>7.4} {:>7.4} {:>7.4} {:>7.4}",
+        name,
+        label,
+        pairs.len(),
+        mean_de,
+        total_rmse,
+        hi1_rmse,
+        rmse(sq_hi4, n_hi4),
+        neg_rmse,
+        rmse(sq_seam, n_seam),
+    );
+    LinearEval {
+        total_rmse,
+        hi1_rmse,
+        n_hi1,
+        de_per,
+    }
+}
+
+fn check_float_clips(dir: &Path) -> Result<()> {
+    use crate::screen::held::Depth;
     let (w, h) = (1280_u32, 720_u32);
     let size = (w, h);
     let n_pix = (w * h) as usize;
@@ -961,13 +1207,16 @@ fn check_float_clips() -> Result<()> {
     ];
 
     println!();
-    println!("linear-HDR manifest clips (1280x720, ground-truth mid-frames, scene white = 1.0):");
+    println!(
+        "linear-HDR manifest clips (1280x720, Retime mid-frames & Upscale 320x180->1280x720, scene white = 1.0):"
+    );
     println!(
         "{:<18} {:<24} {:>3} {:>6} {:>7} {:>7} {:>7} {:>7} {:>7}",
         "clip", "model", "n", "dE", "rmse", "hi>1", "hi>4", "neg", "seam"
     );
 
     let mut tested = 0usize;
+    crate::upscale::get_ready(dir, Upscaler::AiFast, false)?;
     for (name, path, start, coding, to_bt709) in specs {
         if !path.exists() {
             println!("  {name:<18} skipped (missing {})", path.display());
@@ -1023,15 +1272,12 @@ fn check_float_clips() -> Result<()> {
         let gpu_clamp = upload(true)?;
         let pairs: Vec<usize> = (0..count - 2).step_by(2).collect();
 
-        let eval = |label: &str,
-                    inputs: &[frame::Video],
-                    r: Retime,
-                    indices: &[usize]|
-         -> Result<(f64, f64, f64, usize, Vec<f64>)> {
-            let mut de_per = Vec::with_capacity(indices.len());
-            let (mut de_sum, mut sq_all, mut sq_hi1, mut sq_hi4, mut sq_neg, mut sq_seam) =
-                (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
-            let (mut n_all, mut n_hi1, mut n_hi4, mut n_neg, mut n_seam) = (0usize, 0, 0, 0, 0);
+        let eval_retime = |label: &str,
+                           inputs: &[frame::Video],
+                           r: Retime,
+                           indices: &[usize]|
+         -> Result<LinearEval> {
+            let mut outs = Vec::with_capacity(indices.len());
             for &k in indices {
                 let key = (
                     PathBuf::from(format!("{name}-{label}")),
@@ -1041,99 +1287,35 @@ fn check_float_clips() -> Result<()> {
                 );
                 let out =
                     crate::interpolate::between(r, &key, &inputs[k], &inputs[k + 2], size, 0.5)?;
-                let raw_out = match out {
-                    Picture::Held(h_buf) => h_buf.read(n_pix * RGBAF32)?,
-                    Picture::Frame(_) => {
-                        return Err(Error::Invalid("unexpected frame in float check".into()));
-                    }
-                };
-                let rgba = rgba_floats(&raw_out);
+                let rgba = read_floats(out, size)?;
                 check_finite(&rgba, &format!("{name} {label} frame {}", k + 1))?;
-                let gt = &seq[k + 1];
-                let stride = w as usize;
-                let mut f_de = 0.0_f64;
-                for y in 0..h as usize {
-                    for x in 0..stride {
-                        let idx = y * stride + x;
-                        let a = [rgba[idx][0], rgba[idx][1], rgba[idx][2]];
-                        let b = gt[idx];
-                        let na = a.map(|v| f64::from(v.max(0.0)) * crate::color::REFERENCE_WHITE);
-                        let nb = b.map(|v| f64::from(v.max(0.0)) * crate::color::REFERENCE_WHITE);
-                        let (na, nb) = if !to_bt709 {
-                            (na, nb)
-                        } else {
-                            (mul3(gamut_709_to_2020, na), mul3(gamut_709_to_2020, nb))
-                        };
-                        f_de += apart(na, nb);
-                        for c in 0..3 {
-                            let d = f64::from(a[c]) - f64::from(b[c]);
-                            let d2 = d * d;
-                            sq_all += d2;
-                            n_all += 1;
-                            if b[c] > 1.0 {
-                                sq_hi1 += d2;
-                                n_hi1 += 1;
-                            }
-                            if b[c] > 4.0 {
-                                sq_hi4 += d2;
-                                n_hi4 += 1;
-                            }
-                            if b[c] < 0.0 {
-                                sq_neg += d2;
-                                n_neg += 1;
-                            }
-                        }
-                        let gt_in = b.iter().all(|&v| (0.0..=1.0).contains(&v));
-                        for (dx, dy) in [(1usize, 0usize), (0usize, 1usize)] {
-                            if x + dx < stride && y + dy < h as usize {
-                                let qidx = (y + dy) * stride + (x + dx);
-                                let q_in = gt[qidx].iter().all(|&v| (0.0..=1.0).contains(&v));
-                                if gt_in != q_in {
-                                    for c in 0..3 {
-                                        let gp = f64::from(rgba[qidx][c]) - f64::from(a[c]);
-                                        let gg = f64::from(gt[qidx][c]) - f64::from(b[c]);
-                                        let gd = gp - gg;
-                                        sq_seam += gd * gd;
-                                        n_seam += 1;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                let frame_de = f_de / n_pix as f64;
-                de_per.push(frame_de);
-                de_sum += f_de;
+                outs.push(rgba);
             }
-            let rmse = |sq: f64, n: usize| (sq / n.max(1) as f64).sqrt();
-            let mean_de = de_sum / (indices.len().max(1) * n_pix) as f64;
-            let total_rmse = rmse(sq_all, n_all);
-            let hi1_rmse = rmse(sq_hi1, n_hi1);
-            println!(
-                "{:<18} {:<24} {:>3} {:>6.2} {:>7.4} {:>7.4} {:>7.4} {:>7.4} {:>7.4}",
+            let scored: Vec<FloatPair<'_>> = outs
+                .iter()
+                .zip(indices)
+                .map(|(rgba, &k)| (rgba.as_slice(), seq[k + 1].as_slice()))
+                .collect();
+            Ok(score_linear_hdr(
                 name,
                 label,
-                indices.len(),
-                mean_de,
-                total_rmse,
-                hi1_rmse,
-                rmse(sq_hi4, n_hi4),
-                rmse(sq_neg, n_neg),
-                rmse(sq_seam, n_seam),
-            );
-            Ok((mean_de, total_rmse, hi1_rmse, n_hi1, de_per))
+                size,
+                &scored,
+                to_bt709,
+                gamut_709_to_2020,
+            ))
         };
 
-        let (_, _, _, _, fb_de) = eval("Frame Blend", &gpu_full, Retime::FrameBlend, &pairs)?;
+        let fb = eval_retime("Frame Blend", &gpu_full, Retime::FrameBlend, &pairs)?;
         let kept: Vec<usize> = pairs
             .into_iter()
-            .zip(fb_de)
+            .zip(fb.de_per)
             .filter_map(|(k, de)| (de < CUT).then_some(k))
             .collect();
         if kept.is_empty() {
             return Err(Error::Invalid(format!("{name}: no non-cut pairs found")));
         }
-        eval("Frame Blend (kept)", &gpu_full, Retime::FrameBlend, &kept)?;
+        eval_retime("Frame Blend (kept)", &gpu_full, Retime::FrameBlend, &kept)?;
         for (model_label, clamp_label, r) in [
             (
                 "AI Fast (RIFE 4.25)",
@@ -1146,13 +1328,86 @@ fn check_float_clips() -> Result<()> {
                 Retime::AiSlow,
             ),
         ] {
-            let (_, float_rmse, float_hi1, n_hi1, _) = eval(model_label, &gpu_full, r, &kept)?;
-            let (_, clamp_rmse, clamp_hi1, _, _) = eval(clamp_label, &gpu_clamp, r, &kept)?;
-            if n_hi1 > 0 && (float_rmse >= clamp_rmse || float_hi1 >= clamp_hi1) {
+            let full_e = eval_retime(model_label, &gpu_full, r, &kept)?;
+            let clamp_e = eval_retime(clamp_label, &gpu_clamp, r, &kept)?;
+            if full_e.n_hi1 > 0
+                && (full_e.total_rmse >= clamp_e.total_rmse || full_e.hi1_rmse >= clamp_e.hi1_rmse)
+            {
                 return Err(Error::Invalid(format!(
-                    "{name} {model_label}: float rmse/hi>1 ({float_rmse:.4}/{float_hi1:.4}) did not beat clamped 0..1 ({clamp_rmse:.4}/{clamp_hi1:.4})"
+                    "{name} {model_label}: float rmse/hi>1 ({:.4}/{:.4}) did not beat clamped 0..1 ({:.4}/{:.4})",
+                    full_e.total_rmse, full_e.hi1_rmse, clamp_e.total_rmse, clamp_e.hi1_rmse
                 )));
             }
+        }
+
+        let small_size = (320_u32, 180_u32);
+        let inner: Vec<usize> = (2..count - 2).collect();
+        let sharp = crate::screen::kernel(Some(Sharpness::Medium));
+        let mut down_drawn = None;
+        let small_full = draw_all(
+            &mut down_drawn,
+            &gpu_full,
+            &PathBuf::from(format!("{name}-small-full")),
+            small_size,
+            (0, (Depth::Float, None)),
+        )?;
+        let small_clamp = draw_all(
+            &mut down_drawn,
+            &gpu_clamp,
+            &PathBuf::from(format!("{name}-small-clamp")),
+            small_size,
+            (0, (Depth::Float, None)),
+        )?;
+        let classic_frames = draw_all(
+            &mut down_drawn,
+            &small_full,
+            &PathBuf::from(format!("{name}-classic")),
+            size,
+            (sharp, (Depth::Float, None)),
+        )?;
+        let classic_px = classic_frames
+            .iter()
+            .enumerate()
+            .map(|(idx, f)| {
+                let px = rgba_floats(&crate::screen::held::rgb(f)?);
+                check_finite(&px, &format!("{name} Classic frame {idx}"))?;
+                Ok(px)
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let score_upscale = |label: &str, frames: &[Vec<[f32; 4]>]| -> LinearEval {
+            let scored: Vec<FloatPair<'_>> = inner
+                .iter()
+                .map(|&k| (frames[k].as_slice(), seq[k].as_slice()))
+                .collect();
+            score_linear_hdr(name, label, size, &scored, to_bt709, gamut_709_to_2020)
+        };
+        score_upscale("Classic (Upscale)", &classic_px);
+        let run_nanovsr = |label: &str, small: &[frame::Video]| -> Result<LinearEval> {
+            let pics = upscaled_pictures_at(Upscaler::AiFast, small_size, size, small, false)?;
+            let px = pics
+                .into_iter()
+                .enumerate()
+                .map(|(idx, p)| {
+                    let v = read_floats(p, size)?;
+                    check_finite(&v, &format!("{name} {label} frame {idx}"))?;
+                    Ok(v)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Ok(score_upscale(label, &px))
+        };
+        let scale_full = run_nanovsr("AI Fast (NanoVSR 5.4M)", &small_full)?;
+        let scale_clamp = run_nanovsr("AI Fast (NanoVSR 0..1)", &small_clamp)?;
+        if scale_full.n_hi1 > 0
+            && (scale_full.total_rmse >= scale_clamp.total_rmse
+                || scale_full.hi1_rmse >= scale_clamp.hi1_rmse)
+        {
+            return Err(Error::Invalid(format!(
+                "{name} AI Fast (NanoVSR 5.4M): float rmse/hi>1 ({:.4}/{:.4}) did not beat clamped 0..1 ({:.4}/{:.4})",
+                scale_full.total_rmse,
+                scale_full.hi1_rmse,
+                scale_clamp.total_rmse,
+                scale_clamp.hi1_rmse
+            )));
         }
     }
     if tested == 0 {

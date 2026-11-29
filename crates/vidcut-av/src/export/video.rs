@@ -125,6 +125,7 @@ fn form_of(f: &frame::Video) -> Form {
 fn upscale_form(upscaler: Upscaler, timeline: Option<Hdr>) -> Form {
     use crate::screen::held::Depth;
     match upscaler {
+        Upscaler::AiFast => (Depth::Float, timeline),
         Upscaler::AiSlow => (Depth::Sixteen, None),
         _ => (Depth::Sixteen, timeline),
     }
@@ -4402,10 +4403,10 @@ mod tests {
     use crate::screen::held::Depth;
 
     #[test]
-    fn ai_fast_upscales_in_the_timeline_colors_at_16_bits() {
+    fn ai_fast_upscales_in_the_timeline_colors_in_float() {
         assert_eq!(
             upscale_form(Upscaler::AiFast, Some(Hdr::Pq)),
-            (Depth::Sixteen, Some(Hdr::Pq))
+            (Depth::Float, Some(Hdr::Pq))
         );
     }
 

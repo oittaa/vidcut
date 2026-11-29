@@ -19,7 +19,7 @@ pub const FRAMES: usize = catalog::NANOVSR_FRAMES;
 const FEATURES: usize = 96;
 const BLOCKS: usize = 30;
 const PADDED: usize = 8;
-const RGB: usize = crate::screen::held::RGB48;
+const RGB: usize = crate::screen::held::RGBAF32;
 const EPS: f32 = 1e-5;
 const LEAK: f32 = 0.1;
 const TILE: usize = 256;
@@ -718,12 +718,8 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
 const PACK: &str = r#"
 struct Size { w: u32, h: u32, sw: u32, ox: u32, oy: u32, p0: u32, p1: u32, p2: u32 }
 @group(0) @binding(0) var<uniform> size: Size;
-@group(0) @binding(1) var<storage, read> rgb: array<u32>;
+@group(0) @binding(1) var<storage, read> rgb: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> dst: array<u32>;
-
-fn half(at: u32) -> f32 {
-    return f32((rgb[at / 2u] >> (16u * (at % 2u))) & 65535u) / 65535.0;
-}
 
 @compute @workgroup_size(16, 16)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -731,7 +727,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let p = id.y * size.w + id.x;
-    let v = vec3<f32>(half(p * 3u), half(p * 3u + 1u), half(p * 3u + 2u));
+    let v = clamp(rgb[p].rgb, vec3<f32>(0.0), vec3<f32>(1.0));
     dst[p * 4u] = pack2x16float(v.xy);
     dst[p * 4u + 1u] = pack2x16float(vec2<f32>(v.z, 0.0));
     dst[p * 4u + 2u] = 0u;
@@ -774,16 +770,11 @@ struct Last {{ w: array<vec4<f32>, 288>, b: vec4<f32> }}
 @group(0) @binding(0) var<uniform> place: Place;
 @group(0) @binding(1) var<storage, read> src: array<vec4<u32>>;
 @group(0) @binding(2) var<uniform> wts: Last;
-@group(0) @binding(3) var<storage, read> pixels: array<u32>;
-@group(0) @binding(4) var<storage, read_write> out: array<u32>;
-
-fn half(at: u32) -> f32 {{
-    return f32((pixels[at / 2u] >> (16u * (at % 2u))) & 65535u) / 65535.0;
-}}
+@group(0) @binding(3) var<storage, read> pixels: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read_write> out: array<vec4<f32>>;
 
 fn px(x: u32, y: u32) -> vec3<f32> {{
-    let at = (y * place.fw + x) * 3u;
-    return vec3<f32>(half(at), half(at + 1u), half(at + 2u));
+    return pixels[y * place.fw + x].rgb;
 }}
 
 fn base(gx: u32, gy: u32) -> vec3<f32> {{
@@ -799,7 +790,9 @@ fn base(gx: u32, gy: u32) -> vec3<f32> {{
 }}
 
 fn rgb(s: vec3<f32>, gx: u32, gy: u32) -> vec3<f32> {{
-    return clamp(s + base(gx, gy), vec3<f32>(0.0), vec3<f32>(1.0));
+    let b = base(gx, gy);
+    let c = clamp(b, vec3<f32>(0.0), vec3<f32>(1.0));
+    return clamp(c + s, vec3<f32>(0.0), vec3<f32>(1.0)) + (b - c);
 }}
 
 @compute @workgroup_size(16, 16)
@@ -822,13 +815,11 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
     let b = rgb(s1, gx + 1u, gy);
     let c = rgb(s2, gx + 2u, gy);
     let d = rgb(s3, gx + 3u, gy);
-    let q = (gy * place.fw + place.cx + id.x) * 6u;
-    out[q] = pack2x16unorm(a.xy);
-    out[q + 1u] = pack2x16unorm(vec2<f32>(a.z, b.x));
-    out[q + 2u] = pack2x16unorm(b.yz);
-    out[q + 3u] = pack2x16unorm(c.xy);
-    out[q + 4u] = pack2x16unorm(vec2<f32>(c.z, d.x));
-    out[q + 5u] = pack2x16unorm(d.yz);
+    let q = gy * place.fw * 4u + gx;
+    out[q] = vec4<f32>(a, 1.0);
+    out[q + 1u] = vec4<f32>(b, 1.0);
+    out[q + 2u] = vec4<f32>(c, 1.0);
+    out[q + 3u] = vec4<f32>(d, 1.0);
 }}
 "#
     )
@@ -1593,9 +1584,9 @@ impl super::Run for Run {
         pts: Option<i64>,
         rgb: &crate::ffmpeg::frame::Video,
     ) -> Result<Vec<super::Out>> {
-        if !crate::screen::held::deep(rgb) {
+        if !crate::screen::held::is_float(rgb) {
             return Err(Error::Invalid(
-                "the AI Fast upscaler takes 16-bit pictures".into(),
+                "the AI Fast upscaler takes float pictures".into(),
             ));
         }
         let held = crate::screen::held::held(rgb)?;

@@ -220,7 +220,7 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
 
 **The AI models and HDR:** `cargo run --release -p vidcut-av --example hdr_models` (`hdr_check`).
 
-- It runs each AI model through two pipes: PQ or HLG, and SDR. Upscale uses 16-bit RGB, and Retime Process uses 32-bit float RGB.
+- It runs each AI model through two pipes: PQ or HLG, and SDR. AI Fast and Retime Process use 32-bit float RGB, and AI Slow uses 16-bit RGB.
 - Upscale makes 1920×1080 from 480×270. It compares the result with the real frame, and with Classic.
 - Retime Process makes the frame half way between two frames. It compares it with the real frame between them, and with Frame Blend.
   - It leaves out pairs with a shot change.
@@ -231,8 +231,8 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
   - `Y`: the mean luminance over the mean luminance of the real frame.
   - `PSNR`: the PSNR of the code values.
 - It scores the frames on all cores.
-- `hdr_models scale` runs only Upscale, and `hdr_models retime` only Retime Process.
-- `hdr_models float` checks that Retime Process keeps float values outside 0..1, with synthetic bands, an OpenEXR round-trip and linear HDR manifest clips.
+- `hdr_models scale` runs only Upscale (`fast` or `slow` picks one model), and `hdr_models retime` only Retime Process.
+- `hdr_models float` checks that AI Fast and Retime Process keep float values outside 0..1, with synthetic bands, OpenEXR round-trips and linear HDR manifest clips.
 - `hdr_models speeds` measures each model in a process of its own: the time per frame and the GPU memory, on Vulkan and DX12 only.
   - Other work on the GPU makes the times longer. `nvidia-smi` shows it on NVIDIA.
 - `hdr_models pictures DIR` writes one frame of each upscaler as 1920×1080 RGB48 files.
