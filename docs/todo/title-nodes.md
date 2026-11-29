@@ -5,4 +5,6 @@
 - The Transform tab of Text+.
 - Character Level Styling and the text modifiers of Text+.
 - Text edits and Center handles of Text+ in the viewer.
-- Filter Method, Window Method and Flatten Transform of the Merge tool.
+- Flatten Transform of the Merge tool.
+- Fit the Bessel filter of the Merge tool to direct reads of its kernel.
+- Measure the filters of the Merge tool on a turned foreground.

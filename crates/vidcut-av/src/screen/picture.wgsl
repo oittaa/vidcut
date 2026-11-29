@@ -1691,6 +1691,200 @@ fn merge_texel(at: vec2<i32>, size: vec2<i32>, edges: i32) -> vec4<f32> {
     return textureLoad(merge_front, p, 0);
 }
 
+const MERGE_PI: f32 = 3.14159265;
+const MERGE_TAPS: i32 = 64;
+const MERGE_BESSEL: f32 = 3.2383;
+const MERGE_KAISER: f32 = 106.29285824;
+
+fn merge_sinc(x: f32) -> f32 {
+    if x < 1e-6 {
+        return 1.0;
+    }
+    let p = MERGE_PI * x;
+    return sin(p) / p;
+}
+
+fn merge_bessel_j1(x: f32) -> f32 {
+    if x < 8.0 {
+        let y = x * x;
+        let top = x * (72362614232.0 + y * (-7895059235.0 + y * (242396853.1 + y * (-2972611.439 + y * (15704.48260 + y * -30.16036606)))));
+        let bottom = 144725228442.0 + y * (2300535178.0 + y * (18583304.74 + y * (99447.43394 + y * (376.9991397 + y))));
+        return top / bottom;
+    }
+    let z = 8.0 / x;
+    let y = z * z;
+    let w = x - 2.356194491;
+    let p = 1.0 + y * (0.00183105 + y * (-0.00003516396496 + y * (0.000002457520174 + y * -0.000000240337019)));
+    let q = 0.04687499995 + y * (-0.0002002690873 + y * (0.000008449199096 + y * (-0.00000088228987 + y * 0.000000105787412)));
+    return sqrt(0.636619772 / x) * (cos(w) * p - z * sin(w) * q);
+}
+
+fn merge_jinc(x: f32) -> f32 {
+    if x < 1e-6 {
+        return 1.0;
+    }
+    let p = MERGE_PI * x;
+    return 2.0 * merge_bessel_j1(p) / p;
+}
+
+fn merge_i0(x: f32) -> f32 {
+    let h = 0.25 * x * x;
+    var term = 1.0;
+    var sum = 1.0;
+    for (var k = 1; k < 30; k++) {
+        term = term * h / f32(k * k);
+        sum += term;
+    }
+    return sum;
+}
+
+fn merge_window(t: f32, window: i32) -> f32 {
+    let c = cos(MERGE_PI * t);
+    switch window {
+        case 1: {
+            return 0.54 + 0.46 * c;
+        }
+        case 2: {
+            return 0.42 + 0.5 * c + 0.08 * cos(2.0 * MERGE_PI * t);
+        }
+        case 3: {
+            return merge_i0(6.5 * sqrt(max(1.0 - t * t, 0.0))) / MERGE_KAISER;
+        }
+        default: {
+            return 0.5 + 0.5 * c;
+        }
+    }
+}
+
+fn merge_cubic(x: f32, b: f32, c: f32) -> f32 {
+    if x < 1.0 {
+        return ((12.0 - 9.0 * b - 6.0 * c) * x * x * x + (-18.0 + 12.0 * b + 6.0 * c) * x * x + (6.0 - 2.0 * b)) / 6.0;
+    }
+    if x < 2.0 {
+        return ((-b - 6.0 * c) * x * x * x + (6.0 * b + 30.0 * c) * x * x + (-12.0 * b - 48.0 * c) * x + (8.0 * b + 24.0 * c)) / 6.0;
+    }
+    return 0.0;
+}
+
+fn merge_reach(kernel: i32) -> f32 {
+    switch kernel {
+        case 2: {
+            return 1.0;
+        }
+        case 3: {
+            return 1.5;
+        }
+        case 4, 5, 7: {
+            return 2.0;
+        }
+        case 6: {
+            return 2.5;
+        }
+        case 8: {
+            return 3.0;
+        }
+        case 9: {
+            return 4.0;
+        }
+        case 10: {
+            return MERGE_BESSEL;
+        }
+        default: {
+            return 0.5;
+        }
+    }
+}
+
+fn merge_weight(d: f32, kernel: i32, window: i32) -> f32 {
+    let x = abs(d);
+    let reach = merge_reach(kernel);
+    if x > reach {
+        return 0.0;
+    }
+    switch kernel {
+        case 1: {
+            return select(0.5, 1.0, x < 0.5);
+        }
+        case 2: {
+            return 1.0 - x;
+        }
+        case 3: {
+            if x < 0.5 {
+                return 0.75 - x * x;
+            }
+            return 0.5 * (x - 1.5) * (x - 1.5);
+        }
+        case 4: {
+            return merge_cubic(x, 1.0, 0.0);
+        }
+        case 5: {
+            return merge_cubic(x, 0.0, 0.5);
+        }
+        case 6: {
+            return exp(-2.0 * x * x);
+        }
+        case 7: {
+            return merge_cubic(x, 1.0 / 3.0, 1.0 / 3.0);
+        }
+        case 8: {
+            return merge_sinc(x) * merge_sinc(x / 3.0);
+        }
+        case 9: {
+            return merge_sinc(x) * merge_window(x / reach, window);
+        }
+        case 10: {
+            return merge_jinc(x) * merge_window(x / reach, window);
+        }
+        default: {
+            return 0.0;
+        }
+    }
+}
+
+fn merge_filtered(q: vec2<f32>, size: vec2<i32>, edges: i32) -> vec4<f32> {
+    let kernel = i32(merging.more.y);
+    let window = i32(merging.more.z);
+    let wide = max(vec2<f32>(length(merging.x.xy), length(merging.y.xy)), vec2<f32>(1.0));
+    let reach = merge_reach(kernel) * wide;
+    let lo = vec2<i32>(ceil(q - 0.5 - reach));
+    let hi = vec2<i32>(floor(q - 0.5 + reach));
+    let step = max((hi - lo) / MERGE_TAPS + 1, vec2<i32>(1));
+    var across: array<f32, 65>;
+    var total_x = 0.0;
+    var n = 0;
+    for (var i = lo.x; i <= hi.x && n < 65; i += step.x) {
+        let w = merge_weight((f32(i) + 0.5 - q.x) / wide.x, kernel, window);
+        across[n] = w;
+        total_x += w;
+        n++;
+    }
+    var color = vec4<f32>(0.0);
+    var total_y = 0.0;
+    var m = 0;
+    for (var j = lo.y; j <= hi.y && m < 65; j += step.y) {
+        let wy = merge_weight((f32(j) + 0.5 - q.y) / wide.y, kernel, window);
+        total_y += wy;
+        m++;
+        if wy == 0.0 {
+            continue;
+        }
+        var row = vec4<f32>(0.0);
+        var k = 0;
+        for (var i = lo.x; k < n; i += step.x) {
+            if across[k] != 0.0 {
+                row += across[k] * merge_texel(vec2<i32>(i, j), size, edges);
+            }
+            k++;
+        }
+        color += wy * row;
+    }
+    let total = total_x * total_y;
+    if abs(total) < 1e-6 {
+        return vec4<f32>(0.0);
+    }
+    return color / total;
+}
+
 fn merge_fore(at: vec2<f32>) -> vec4<f32> {
     if merging.x.w < 0.5 {
         return vec4<f32>(0.0);
@@ -1698,6 +1892,14 @@ fn merge_fore(at: vec2<f32>) -> vec4<f32> {
     let q = vec2<f32>(dot(merging.x.xy, at) + merging.x.z, dot(merging.y.xy, at) + merging.y.z);
     let size = vec2<i32>(textureDimensions(merge_front));
     let edges = i32(merging.y.w);
+    let kernel = i32(merging.more.y);
+    if kernel == 0 {
+        return merge_texel(vec2<i32>(floor(q)), size, edges);
+    }
+    let shrinks = length(merging.x.xy) > 1.0 || length(merging.y.xy) > 1.0;
+    if kernel != 2 || shrinks {
+        return merge_filtered(q, size, edges);
+    }
     let base = floor(q - 0.5);
     let t = q - 0.5 - base;
     let i = vec2<i32>(base);
