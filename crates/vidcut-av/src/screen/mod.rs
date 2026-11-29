@@ -26,7 +26,7 @@ pub(crate) mod light;
 mod lut;
 mod out;
 pub mod scope;
-mod shared;
+pub(crate) mod shared;
 mod sharpen;
 mod shots;
 mod vignette;
@@ -330,7 +330,7 @@ fn adapter_id(adapter: &wgpu::Adapter) -> String {
     crate::gpus::adapter_id(info.vendor, info.device, &info.device_pci_bus_id)
 }
 
-fn device(
+pub(crate) fn device(
     label: &str,
     wanted: Option<&crate::gpus::Gpu>,
 ) -> std::result::Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue), String> {

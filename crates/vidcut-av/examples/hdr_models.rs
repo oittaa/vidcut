@@ -165,6 +165,13 @@ fn main() {
         }
         return;
     }
+    if args.get(1).is_some_and(|a| a == "share") {
+        if let Err(e) = vidcut_av::hdr_check::check_sharing() {
+            println!("FAIL: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if args.get(1).is_some_and(|a| a == "float") {
         vidcut_av::hdr_check::check_float(&vidcut_core::dirs::models()).expect("float check");
         return;

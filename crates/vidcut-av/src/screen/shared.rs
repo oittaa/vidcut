@@ -13,7 +13,12 @@ pub fn possible(device: &wgpu::Device) -> bool {
         let hal = unsafe { device.as_hal::<wgpu::hal::api::Vulkan>() };
         hal.is_some_and(|hal| hal.enabled_device_extensions().contains(&EXTENSION))
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: only asks whether the device is on Metal.
+        unsafe { device.as_hal::<wgpu::hal::api::Metal>() }.is_some()
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     {
         let _ = device;
         false
@@ -286,7 +291,10 @@ fn make(
     Ok((cuda_buffer, buffer))
 }
 
-#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+#[cfg_attr(
+    not(any(target_os = "linux", windows, target_os = "macos")),
+    allow(dead_code)
+)]
 pub(crate) struct HeldMemory {
     #[cfg(target_os = "linux")]
     memory: ash::vk::DeviceMemory,
@@ -294,11 +302,24 @@ pub(crate) struct HeldMemory {
     kind: u32,
     #[cfg(any(target_os = "linux", windows))]
     allocated: u64,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", windows, target_os = "macos"))]
     size: u64,
     #[cfg(windows)]
     handle: crate::cuda::share::Exported,
+    #[cfg(target_os = "macos")]
+    raw: MetalBuffer,
 }
+
+#[cfg(target_os = "macos")]
+type MetalBuffer = objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLBuffer>>;
+
+// SAFETY: a Metal buffer may be used from any thread; this only keeps it alive.
+#[cfg(target_os = "macos")]
+unsafe impl Send for HeldMemory {}
+
+// SAFETY: nothing changes the Metal buffer through a shared reference.
+#[cfg(target_os = "macos")]
+unsafe impl Sync for HeldMemory {}
 
 const HELD: wgpu::BufferUsages = wgpu::BufferUsages::STORAGE
     .union(wgpu::BufferUsages::COPY_SRC)
@@ -365,11 +386,42 @@ pub(crate) fn held_buffer(
             unsafe { device.create_buffer_from_hal::<Vulkan>(hal_buffer, &held_descriptor(size)) };
         Ok((buffer, memory))
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_metal::{MTLDevice, MTLResourceOptions};
+        use wgpu::hal::api::Metal;
+        // SAFETY: wgpu's own device; makes one buffer on its Metal device.
+        let raw = unsafe {
+            let hal = device.as_hal::<Metal>().ok_or("not Metal")?;
+            hal.raw_device()
+                .newBufferWithLength_options(size as usize, MTLResourceOptions::StorageModePrivate)
+        }
+        .ok_or("no video memory to share")?;
+        let buffer = metal_held(device, &raw, size);
+        Ok((buffer, HeldMemory { size, raw }))
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     {
         let _ = (device, size, held_descriptor);
-        Err("sharing memory needs Linux or Windows".into())
+        Err("sharing memory needs Linux, Windows or macOS".into())
     }
+}
+
+#[cfg(target_os = "macos")]
+fn metal_held(device: &wgpu::Device, raw: &MetalBuffer, size: u64) -> wgpu::Buffer {
+    use wgpu::hal::api::Metal;
+    // SAFETY: `raw` is on this device's Metal device, of `size` bytes, used as a held picture.
+    unsafe {
+        let hal = wgpu::hal::metal::Device::buffer_from_raw(raw.clone(), size);
+        device.create_buffer_from_hal::<Metal>(hal, &held_descriptor(size))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn metal_device(device: &wgpu::Device) -> Option<u64> {
+    use objc2_metal::MTLDevice;
+    // SAFETY: only reads which Metal device wgpu's device is on.
+    unsafe { device.as_hal::<wgpu::hal::api::Metal>() }.map(|hal| hal.raw_device().registryID())
 }
 
 pub(crate) fn held_on(
@@ -453,10 +505,18 @@ pub(crate) fn held_on(
             device.create_buffer_from_hal::<Vulkan>(hal_buffer, &held_descriptor(held.size))
         })
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "macos")]
+    {
+        let viewers = metal_device(device).ok_or("the viewer's GPU isn't Metal")?;
+        if metal_device(from) != Some(viewers) {
+            return Err("the picture is on another GPU".into());
+        }
+        Ok(metal_held(device, &held.raw, held.size))
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     {
         let _ = (device, from, held);
-        Err("sharing memory needs Linux or Windows".into())
+        Err("sharing memory needs Linux, Windows or macOS".into())
     }
 }
 

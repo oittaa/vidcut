@@ -147,12 +147,13 @@ The draw:
   - VideoToolbox takes them in the IOSurfaces of its own frames (`Sink::Surface`).
   - The other encoders take them from memory (`Sink::Memory`).
 - The pictures of the AI upscalers and the frame interpolation can stay on the GPU for the viewer (`held::shared`). The viewer must be on the same GPU.
-  - The player copies each picture into memory that Vulkan can share with another device (`shared::held_buffer`). It waits for the copy.
-  - The viewer's device imports that memory and draws from it (`shared::held_on`). Nothing comes down.
+  - The player copies each picture into memory that the viewer's device can use too (`shared::held_buffer`). It waits for the copy.
+  - The viewer's device draws from that memory (`shared::held_on`). Nothing comes down.
+  - On Linux and Windows, the viewer's device imports Vulkan memory. Vulkan on both devices must have the extension for external memory.
+  - On macOS, the memory is a Metal buffer. The two wgpu devices are on one Metal device, thus the viewer's device uses the same buffer.
   - A held picture keeps the id of its `Gpu`. Only that `Gpu` draws from its buffer directly (`Held::on`, [gotchas](../gotchas.md#wgpu-and-egui)).
   - The stats panel shows a held picture in GPU memory (`Picture::held`). It tells whether the viewer drew it from GPU memory (`Screen::held_shared`).
   - The player's cache counts these pictures in video memory. When the cache brings one down, it becomes RGB24, RGB48 or RGBAF32LE in memory.
-  - This occurs on Linux and Windows, where Vulkan on both devices has the extension for external memory.
   - Why: each picture went down to memory and up again before the viewer could show it.
 
 Frames that come down:
