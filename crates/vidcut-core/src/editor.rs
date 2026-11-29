@@ -6476,21 +6476,17 @@ fn mutate(
             let bytes = env.read_file(&path)?;
             let (read, format, encoding) = crate::subtitles::parse(&bytes, &path)?;
             let at = at.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
-            let name = path
-                .file_stem()
-                .map(|n| n.to_string_lossy().into_owned())
-                .filter(|n| !n.is_empty());
             let mut warnings = read.warnings.clone();
             let placed =
-                ops::subtitles::import(p, read, track.as_deref(), name, at, *timecode, *time_base)?;
-            if placed.before_zero > 0 {
+                ops::subtitles::import(p, read, track.as_deref(), at, *timecode, *time_base)?;
+            if placed.before_start > 0 {
                 warnings.push(format!(
-                    "{} cue(s) end before the timeline starts, left out",
-                    placed.before_zero
+                    "{} cue(s) start before the timeline starts, left out",
+                    placed.before_start
                 ));
             }
             let fps = p.fps().as_f64();
-            json!({
+            let mut v = json!({
                 "track": placed.track,
                 "cues": placed.cues,
                 "placed": placed.placed,
@@ -6501,7 +6497,13 @@ fn mutate(
                 "moved_by": format!("{:+.3}s", 0.0 - placed.offset as f64 / fps),
                 "moved_by_frames": -placed.offset,
                 "warnings": warnings,
-            })
+            });
+            if at.is_none()
+                && let Some(end) = placed.end
+            {
+                v["playhead"] = json!(end);
+            }
+            v
         }
         Request::SubtitlesTranscribe {
             range,

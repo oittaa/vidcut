@@ -850,11 +850,12 @@ pub fn join_cues(p: &mut Project, ids: &[String]) -> Result<String> {
 }
 
 pub struct Imported {
-    pub track: String,
+    pub track: Option<String>,
     pub cues: usize,
     pub placed: &'static str,
     pub offset: i64,
-    pub before_zero: usize,
+    pub before_start: usize,
+    pub end: Option<i64>,
     pub time_base: SubtitleTimeBase,
     pub why: Option<String>,
 }
@@ -918,20 +919,6 @@ fn guess_base(p: &Project, cues: &[Timed]) -> (SubtitleTimeBase, Option<String>)
     }
 }
 
-fn timecode_offset(p: &Project, first: i64, forced: bool) -> i64 {
-    let start = p.start_tc();
-    if start > 0 {
-        return if forced || first >= start { start } else { 0 };
-    }
-    let hour = crate::time::timecode_frames(1, 0, 0, 0, p.fps(), p.counts_drop_frame())
-        .unwrap_or_else(|| (3600.0 * p.fps().as_f64()).round() as i64);
-    if first >= hour && (forced || p.end() <= hour) {
-        hour
-    } else {
-        0
-    }
-}
-
 fn read_style(
     track: &SubtitleStyle,
     place: Place,
@@ -957,7 +944,6 @@ pub fn import(
     p: &mut Project,
     read: Read,
     track: Option<&str>,
-    name: Option<String>,
     at: Option<i64>,
     timecode: Option<bool>,
     time_base: Option<SubtitleTimeBase>,
@@ -978,22 +964,45 @@ pub fn import(
     let (offset, placed) = match (at, timecode) {
         (Some(at), _) => (first - at, "at"),
         (None, Some(false)) => (0, "start"),
-        (None, forced) => match timecode_offset(p, first, forced == Some(true)) {
-            0 => (0, "start"),
-            o => (o, "timecode"),
-        },
+        (None, _) => (p.start_tc(), "timecode"),
     };
+    let shared = read
+        .cues
+        .iter()
+        .map(|c| c.style.as_ref().and_then(|s| s.align))
+        .reduce(|a, b| if a == b { a } else { None })
+        .flatten();
+    let (kept, early): (Vec<_>, Vec<_>) = read
+        .cues
+        .into_iter()
+        .zip(spans)
+        .map(|(c, (s, e))| (c, (s - offset, (e - s).max(1))))
+        .partition(|(_, (s, _))| *s >= 0);
+    let mut imported = Imported {
+        track: None,
+        cues: kept.len(),
+        placed,
+        offset,
+        before_start: early.len(),
+        end: kept.iter().map(|(_, (s, d))| s + d).max(),
+        time_base: base,
+        why,
+    };
+    if kept.is_empty() && track.is_none() {
+        return Ok(imported);
+    }
     let ti = match track {
-        Some(id) => target(p, Some(id))?,
+        Some(id) => {
+            let ti = target(p, Some(id))?;
+            unlocked(p, ti)?;
+            for &(_, (s, duration)) in &kept {
+                overwrite(p, ti, s, s + duration)?;
+            }
+            ti
+        }
         None => {
-            let ti = add_shown_track(p, name);
+            let ti = add_shown_track(p, None);
             p.subtitles[ti].language = read.language.clone();
-            let shared = read
-                .cues
-                .iter()
-                .map(|c| c.style.as_ref().and_then(|s| s.align))
-                .reduce(|a, b| if a == b { a } else { None })
-                .flatten();
             let style = &mut p.subtitles[ti].style;
             if shared.is_some_and(|a| a != style.line_align()) {
                 style.align = shared;
@@ -1001,17 +1010,7 @@ pub fn import(
             ti
         }
     };
-    unlocked(p, ti)?;
-    let mut count = 0;
-    let mut before_zero = 0;
-    for (c, (s, e)) in read.cues.into_iter().zip(spans) {
-        let (s, e) = (s - offset, e - offset);
-        if e <= 0 {
-            before_zero += 1;
-            continue;
-        }
-        let s = s.max(0);
-        let duration = (e - s).max(1);
+    for (c, (s, duration)) in kept {
         let text = subtitles::normalize(&c.text);
         let words = c
             .words
@@ -1036,17 +1035,9 @@ pub fn import(
                 picture: None,
             },
         );
-        count += 1;
     }
-    Ok(Imported {
-        track: p.subtitles[ti].id.clone(),
-        cues: count,
-        placed,
-        offset,
-        before_zero,
-        time_base: base,
-        why,
-    })
+    imported.track = Some(p.subtitles[ti].id.clone());
+    Ok(imported)
 }
 
 pub fn collect(p: &Project, ti: usize, range: (i64, i64), timecode: bool) -> Vec<Timed> {
@@ -1141,5 +1132,86 @@ pub fn remap(p: &mut Project, map: impl Fn(i64) -> Option<i64>) {
     for (ti, mut c) in extra {
         c.id = p.alloc_cue_id();
         place_cue(&mut p.subtitles[ti], c);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::import;
+    use crate::model::Project;
+    use crate::subtitles::Read;
+
+    const ZERO: &str = "1\n00:00:01,000 --> 00:00:02,000\nZ1\n\n2\n00:00:03,000 --> 00:00:04,000\nZ2\n\n3\n00:00:05,000 --> 00:00:06,000\nZ3\n";
+    const TC: &str = "1\n01:00:01,000 --> 01:00:02,000\nT1\n\n2\n01:00:03,000 --> 01:00:04,000\nT2\n\n3\n01:00:05,000 --> 01:00:06,000\nT3\n";
+    const MIXED: &str = "1\n00:59:58,000 --> 00:59:59,000\nM1\n\n2\n01:00:03,000 --> 01:00:04,000\nM2\n\n3\n01:00:05,000 --> 01:00:06,000\nM3\n";
+
+    fn read(text: &str) -> Read {
+        crate::subtitles::parse(text.as_bytes(), std::path::Path::new("t.srt"))
+            .unwrap()
+            .0
+    }
+
+    fn project(start_tc: i64) -> Project {
+        let mut p = crate::test_support::Fixture::new(&[])
+            .editor
+            .project()
+            .clone();
+        p.timeline_mut().unwrap().start_tc = start_tc;
+        p
+    }
+
+    fn spans(p: &Project) -> Vec<(i64, i64)> {
+        p.subtitles[0]
+            .cues
+            .iter()
+            .map(|c| (c.start, c.end()))
+            .collect()
+    }
+
+    #[test]
+    fn a_file_timed_from_zero_puts_nothing_on_a_timeline_at_one_hour() {
+        let mut p = project(90000);
+        let got = import(&mut p, read(ZERO), None, None, None, None).unwrap();
+        assert_eq!((got.cues, got.track, p.subtitles.len()), (0, None, 0));
+    }
+
+    #[test]
+    fn cues_go_at_their_timecode_on_a_timeline_at_zero() {
+        let mut p = project(0);
+        import(&mut p, read(TC), None, None, None, None).unwrap();
+        assert_eq!(spans(&p), [(90025, 90050), (90075, 90100), (90125, 90150)]);
+    }
+
+    #[test]
+    fn a_cue_before_the_timeline_start_is_left_out() {
+        let mut p = project(90000);
+        let got = import(&mut p, read(MIXED), None, None, None, None).unwrap();
+        assert_eq!(
+            (spans(&p), got.before_start),
+            (vec![(75, 100), (125, 150)], 1)
+        );
+    }
+
+    #[test]
+    fn the_end_of_an_insert_is_the_end_of_the_last_cue() {
+        let mut p = project(90000);
+        let got = import(&mut p, read(TC), None, None, None, None).unwrap();
+        assert_eq!(got.end, Some(150));
+    }
+
+    #[test]
+    fn a_new_track_has_no_name_of_its_own() {
+        let mut p = project(0);
+        import(&mut p, read(ZERO), None, None, None, None).unwrap();
+        assert_eq!(p.subtitles[0].name, None);
+    }
+
+    #[test]
+    fn cues_put_on_a_track_overwrite_the_cues_there() {
+        let mut p = project(0);
+        let base = "1\n00:00:01,600 --> 00:00:02,800\nB\n";
+        import(&mut p, read(base), None, None, None, None).unwrap();
+        import(&mut p, read(ZERO), Some("S1"), Some(0), None, None).unwrap();
+        assert_eq!(spans(&p), [(0, 25), (40, 50), (50, 75), (100, 125)]);
     }
 }

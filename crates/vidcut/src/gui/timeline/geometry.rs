@@ -474,6 +474,7 @@ impl Rows {
     pub fn subtitle_target(&self, p: &Project, y: f32) -> String {
         match self.at(y) {
             Some(r) if is_subtitle(&r.track) => r.track.clone(),
+            Some(_) if !p.subtitles.is_empty() => p.subtitles[0].id.clone(),
             _ => format!("S{}", p.subtitles.len() + 1),
         }
     }
