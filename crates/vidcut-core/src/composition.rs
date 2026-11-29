@@ -793,7 +793,7 @@ impl FastNoise {
     }
 
     pub fn depth(&self, frame: i64) -> f64 {
-        self.seethe.unwrap_or(0.0) + self.seethe_rate.unwrap_or(0.0) * frame as f64
+        self.seethe.unwrap_or(0.0) + self.seethe_rate.unwrap_or(0.0) * frame as f64 / 10.0
     }
 
     pub fn colored(&self) -> NoiseColoring {
@@ -961,7 +961,7 @@ impl InterpolationSpace {
             let d = q[0] - p[0];
             let near = d - (d + 0.5).floor();
             let turn = match (near.abs() - 0.5).abs() < Self::HALF_TURN_NEAR {
-                true => 0.5,
+                true => d,
                 false => near,
             };
             m[0] = (p[0] + turn * k).rem_euclid(1.0);
@@ -2572,9 +2572,25 @@ mod tests {
     }
 
     #[test]
-    fn hues_half_a_turn_apart_turn_the_way_of_rising_hue() {
+    fn hues_half_a_turn_apart_rise_from_the_lower_hue() {
         let got = InterpolationSpace::Hsv.blend([0.0, 0.3, 0.2, 1.0], [1.0, 0.7, 0.8, 1.0], 0.5);
         assert!(near(got, [0.2979167, 0.2275, 0.65, 1.0]), "{got:?}");
+    }
+
+    #[test]
+    fn hues_half_a_turn_apart_fall_from_the_higher_hue() {
+        let got = InterpolationSpace::Hsv.blend([0.0, 1.0, 1.0, 1.0], [1.0, 0.0, 0.0, 1.0], 0.5);
+        assert!(near(got, [0.5, 1.0, 0.0, 1.0]), "{got:?}");
+    }
+
+    #[test]
+    fn seethe_rate_adds_a_tenth_of_itself_on_each_frame() {
+        let noise = FastNoise {
+            seethe: Some(0.5),
+            seethe_rate: Some(2.0),
+            ..FastNoise::default()
+        };
+        assert_eq!(noise.depth(5), 1.5);
     }
 
     #[test]

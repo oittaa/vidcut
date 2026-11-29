@@ -2298,7 +2298,7 @@ fn space_mix(a: vec4<f32>, b: vec4<f32>, k: f32, space: i32) -> vec4<f32> {
     if space == 1 || space == 2 {
         let d = q.x - p.x;
         let near = d - floor(d + 0.5);
-        let turn = select(near, 0.5, abs(abs(near) - 0.5) < HALF_TURN_NEAR);
+        let turn = select(near, d, abs(abs(near) - 0.5) < HALF_TURN_NEAR);
         let h = p.x + turn * k;
         m.x = h - floor(h);
     }

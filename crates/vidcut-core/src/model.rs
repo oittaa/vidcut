@@ -7211,8 +7211,8 @@ pub struct FastNoise {
     /// from -1000000 to 1000000. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seethe: Option<f64>,
-    /// Added to `seethe` on each frame of the composition, from -1000000
-    /// to 1000000. Usual: 0.
+    /// On each frame of the composition, a tenth of it is added to
+    /// `seethe`. From -1000000 to 1000000. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seethe_rate: Option<f64>,
     /// How the level becomes a color. Usual: `two_color`.
