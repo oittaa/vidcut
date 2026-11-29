@@ -11,6 +11,7 @@
 - Bus Sends: ten more outputs of a track, each with a level and a pan.
 - VCAs.
 - The color of a bus, and Duplicate of the Bus Format window.
+- The Bus Format window: a selection of several rows, and the question before Remove of a bus in use.
 - The pan of a bus that outputs to another bus.
 - The pan of a Mono track into a bus with a C. Measure more places first: only 50L, 100L and 100B are known.
 - Timeline Track and All Timeline Tracks as an Output Track.

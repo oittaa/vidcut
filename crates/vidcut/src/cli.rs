@@ -69,7 +69,6 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("track.set", &["track"]),
     ("bus.add", &["format"]),
     ("bus.set", &["bus"]),
-    ("bus.format", &["buses"]),
     ("bus.remove", &["bus"]),
     ("clip.set", &["clips"]),
     ("clip.paste_attributes", &["clips"]),
@@ -551,10 +550,6 @@ const EXAMPLES: &[(&str, &str)] = &[
         "bus.set",
         "vidcut bus add stereo --name Music\n  vidcut bus set B2 --volume-db -6 --outputs '[\"B1\"]'\n  \
          vidcut bus set B2 --muted true",
-    ),
-    (
-        "bus.format",
-        "vidcut bus format '[{\"bus\":\"B1\"},{\"bus\":\"B3\",\"name\":\"Music\"},{\"format\":\"5.1\"}]'",
     ),
     (
         "titles.add",

@@ -478,7 +478,7 @@ Ranges and resolution:
 | cue | q1, q2 … | `Project::alloc_cue_id` |
 | track | V1 … then A1 …, by place | `ops::tracks`; removing one renumbers the rest |
 | subtitle track | S1 …, by place | `ops::subtitles::add_track`; removing one renumbers the rest |
-| bus | B1, B2 …, the lowest free number | `ops::buses::add`, `ops::buses::format` |
+| bus | B1, B2 …, the lowest free number | `ops::buses::add` |
 | still | s1, s2 … | `Project::alloc_still_id` |
 
 - The counters are in `NextIds`. Each alloc call adds one.
