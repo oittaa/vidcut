@@ -929,7 +929,7 @@ flowchart LR
 - `export.start` to an `.otio`, `.otioz` or `.otiod` path writes the timeline, or the range given. `otio::export` builds the document, and `export::timeline` writes it.
 - A file that vidcut wrote of a whole timeline holds the rest of the project too (`otio::holds_project`). `editor::open_otio` gives it back.
 - The file of another editor goes into the project (`timeline.import`), or into a new project (`editor::project_from_otio`).
-- [deviation X3](../deviations.md#x3-opentimelineio-interchange) tells why. [spec D40](../spec.md#12-decisions-on-gaps-and-contradictions) has the conventions.
+- [deviation X2](../deviations.md#x2-opentimelineio-interchange) tells why. [spec D40](../spec.md#12-decisions-on-gaps-and-contradictions) has the conventions.
 
 **Bundles** (`bundle::plan`):
 
