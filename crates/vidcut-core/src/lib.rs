@@ -78,6 +78,8 @@ mod animated_subtitles_tests;
 #[cfg(test)]
 mod cue_speakers_tests;
 #[cfg(test)]
+mod duck_tests;
+#[cfg(test)]
 mod folder_tests;
 #[cfg(test)]
 mod history_tests;

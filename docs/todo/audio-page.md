@@ -17,10 +17,6 @@
 - The Sound Library.
 - Dolby Atmos, Ambisonics and MPEG-H.
 - The Pitch and the Music Remixer of a clip in the Inspector.
-- The Ducker detects by Sound level by default.
-- At a Rise Time of 10 ms, the Ducker fall is a one-pole curve on the linear gain.
-- At a Rise Time of 200 ms, the Ducker fall is a half cosine of 202 ms.
-- A Ducker fall starts on a grid of 10 ms, Lookahead + Rise Time + 10 to 15 ms before the source.
-- The Ducker gain changes in steps of 16 samples.
+- Measure the Ducker by Sound level with a Hold other than 150 ms. Measure it with a Rise Time that is not a multiple of 10 ms.
+- Measure the Ducker when a source starts again during the Hold or the recovery.
 - A new Ducker has the other track as Source 1 on a timeline with two audio tracks. With three tracks, Source 1 is empty.
-- A typed Ducker value past a limit goes to the limit. For example, a Recovery Time of 2000 ms becomes 1000 ms.

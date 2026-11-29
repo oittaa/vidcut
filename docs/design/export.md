@@ -569,11 +569,16 @@ Ducking ([spec D76](../spec.md#12-decisions-on-gaps-and-contradictions)):
 - `render::flatten_lanes` adds a `Ducking` to the plan for each ducked track with lanes (`duck::planned`).
 - A `Ducking` names the lanes of its track, its `Dip`, and a `DuckSource` for each source clip near the range.
 - The sources start Hold + Recovery Time before the range, and end Lookahead + Rise Time after it. Why: a range then dips as the whole timeline does.
-- `duck::hear` puts the parts where the sources are active into `Dip::active`, in samples of the plan.
+  - By level, they reach further by the release lag, two blocks and the filter (`duck::reach`).
+- `duck::hear` puts the parts where the sources are active into `Dip::active`, in samples of the plan (`Dip::heard`).
   - By speech, it reads the `VoiceActivity` of the file (`analysis::speech_frames`).
-  - By level, it reads the `AudioLevels` of the file, with the gain of the clip (`analysis::loud_frames`, `keyframes::Gain`).
+  - By level, it reads the peak of each 1 ms of the file (`Env::fine_audio_levels`), with the gain of the clip (`analysis::loud_frames`, `keyframes::Gain`).
 - `session::export_media` calls `duck::hear_with`, which measures what is missing. A missing speech detector needs `download`.
-- `AudioMix::ducked` gives each lane its `Dip`. `Dip::gain_db` is the lowest gain of the active parts near the sample: their fall, full dip and recovery.
+- `AudioMix::ducked` gives each lane its `Dip`.
+  - By speech, `Dip::gain_db` is the lowest gain of the active parts near the sample: their fall, full dip and recovery.
+  - By level, `DipGrid` puts the plan on the grid of the timeline. `Dip::heard` then makes the blocks of the gain (`duck::Steps`).
+  - `duck::Steps` keeps a target and a start gain for each block where the gain is not 0 dB. A sample takes the filter's step from the start gain toward the target.
+  - Why a table: the filter needs the blocks before the sample, and the mixer asks for each sample.
 
 Voice Isolation:
 

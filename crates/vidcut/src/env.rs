@@ -175,6 +175,7 @@ fn heard_key(plan: &RenderPlan, asked: &Asked) -> String {
 }
 
 const LEVELS_PER_SECOND: u32 = 100;
+const FINE_LEVELS_PER_SECOND: u32 = 1000;
 
 const MADE_KEPT: usize = 256;
 static MADE_WITH: Mutex<Lru<PathBuf, (String, vidcut_core::editor::Copied), MADE_KEPT>> =
@@ -215,7 +216,7 @@ fn measured<T>(
 pub fn measure_key(media: &Media, stream: u32, detect: DuckDetect) -> MeasureKey {
     let what = match detect {
         DuckDetect::Speech => format!("speech{stream}"),
-        DuckDetect::Level => format!("levels{stream}"),
+        DuckDetect::Level => format!("peaks{stream}"),
     };
     analysis_file(media, &what)
 }
@@ -229,7 +230,7 @@ pub fn measure_duck(
     let env = AvEnv::new();
     let value = match detect {
         DuckDetect::Speech => Measured::Speech(env.voice_activity(media, stream, download)?),
-        DuckDetect::Level => Measured::Levels(env.audio_levels(media, stream)?),
+        DuckDetect::Level => Measured::Levels(env.fine_audio_levels(media, stream)?),
     };
     Ok((measure_key(media, stream, detect), value))
 }
@@ -381,8 +382,18 @@ impl Env for AvEnv {
     fn audio_levels(&self, media: &Media, stream: u32) -> Result<Arc<AudioLevels>> {
         measured(
             &self.memos.levels,
-            measure_key(media, stream, DuckDetect::Level),
+            analysis_file(media, &format!("levels{stream}")),
             || vidcut_av::analysis::audio_levels(&media.path, stream, LEVELS_PER_SECOND),
+            AudioLevels::to_bytes,
+            AudioLevels::from_bytes,
+        )
+    }
+
+    fn fine_audio_levels(&self, media: &Media, stream: u32) -> Result<Arc<AudioLevels>> {
+        measured(
+            &self.memos.levels,
+            measure_key(media, stream, DuckDetect::Level),
+            || vidcut_av::analysis::audio_levels(&media.path, stream, FINE_LEVELS_PER_SECOND),
             AudioLevels::to_bytes,
             AudioLevels::from_bytes,
         )
