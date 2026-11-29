@@ -2647,6 +2647,8 @@ mod tests {
                                         subject: None,
                                         tracked: true,
                                         samples: Arc::new(samples),
+                                        tracks: Vec::new(),
+                                        bends: Vec::new(),
                                     }),
                                     center: None,
                                     width: None,

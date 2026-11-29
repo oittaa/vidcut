@@ -321,6 +321,8 @@ pub fn found(paths: &[FoundPath], files: &[i64], cuts: &[bool]) -> Vec<Option<Se
             subject: None,
             tracked: false,
             samples: Arc::new(p.samples.clone()),
+            tracks: Vec::new(),
+            bends: Vec::new(),
         })
         .collect();
     let at = |p: &MotionPath, file: i64| {

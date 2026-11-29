@@ -282,7 +282,7 @@ const GROUPS: &[(&str, &str)] = &[
     ("edit", "Edit the timeline"),
     (
         "effects",
-        "Effects on clips' pictures, in their order: Gaussian Blur, Mosaic Blur, Glow, Film Grain, Vignette, Sharpen",
+        "Effects on clips' pictures, in their order: Gaussian Blur, Mosaic Blur, Glow, Film Grain, Vignette, Sharpen, Color Space Transform",
     ),
     ("encoders", "Hardware encoders that work here"),
     (

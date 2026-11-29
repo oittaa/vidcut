@@ -969,3 +969,46 @@ fn the_blend_of_a_tracker_with_fg_only_mixes_with_the_foreground() {
         .collect();
     assert_eq!((merges.len(), merges[1].from[0]), (2, merges[0].from[1]));
 }
+
+fn bent_path(f: &mut Fixture) -> String {
+    let clip = f.append("m1", 0, 100);
+    f.ok(req("comp.add", json!({"clip": clip, "tool": "tracker"})));
+    let samples = json!([
+        {"frame": 10, "center": [0.2, 0.5], "size": [0.1, 0.1]},
+        {"frame": 30, "center": [0.6, 0.5], "size": [0.1, 0.1]},
+    ]);
+    let bends = json!([{"after": 10, "before": 30, "center": [0.4, 0.2]}]);
+    let path = json!({"clip": clip, "node": "Tracker1", "samples": samples, "bends": bends});
+    f.ok(req("motion.set", path));
+    clip
+}
+
+#[test]
+fn a_bend_moves_the_area_on_the_frames_of_its_gap() {
+    let mut f = fixture();
+    let clip = bent_path(&mut f);
+    let at = json!({"clips": [clip], "at": "20f"});
+    let got = f.ok(req("motion.list", at));
+    let area = &got.result["clips"][0]["trackers"][0]["patterns"][0]["area"];
+    assert_eq!(area["center"], json!([0.4, 0.2]));
+}
+
+#[test]
+fn a_sample_put_in_a_gap_takes_its_bends_away() {
+    let mut f = fixture();
+    let clip = bent_path(&mut f);
+    let put = json!([{"frame": 20, "center": [0.4, 0.5], "size": [0.1, 0.1]}]);
+    f.ok(req(
+        "motion.set",
+        json!({"clip": clip, "node": "Tracker1", "samples": put}),
+    ));
+    let got = f.ok(req(
+        "motion.list",
+        json!({"clips": [clip], "samples": true}),
+    ));
+    let pattern = &got.result["clips"][0]["trackers"][0]["patterns"][0];
+    assert_eq!(
+        (pattern["count"].clone(), pattern.get("bends")),
+        (json!(3), None)
+    );
+}

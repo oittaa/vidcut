@@ -3139,7 +3139,7 @@ pub struct Clip {
 /// place: before its first sample and after its last, the area is where that
 /// sample puts it. Another path lasts from its first sample to its last:
 /// before and after them it has no area. Between two samples the area moves
-/// in a straight line.
+/// in a straight line, or along its `bends` at an even speed.
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 pub struct MotionPath {
     /// The kind of thing that `motion.find` found for this path. Left out on
@@ -3153,6 +3153,16 @@ pub struct MotionPath {
     /// The area on frames of the file: at least one sample, one for a
     /// frame, in the order of the frames.
     pub samples: Arc<Vec<PathSample>>,
+    /// The parts of the path that `motion.track` found, each its first and
+    /// its last frame of the file, in the order of the frames. Each frame in
+    /// them is a point of the path, and each end has a sample. Left out when
+    /// it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tracks: Vec<[i64; 2]>,
+    /// Points with no frame in the gaps between the points of the path, in
+    /// the order of the path. Left out when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bends: Vec<PathBend>,
 }
 
 impl PartialEq for MotionPath {
@@ -3160,6 +3170,8 @@ impl PartialEq for MotionPath {
         self.subject == other.subject
             && self.tracked == other.tracked
             && (Arc::ptr_eq(&self.samples, &other.samples) || self.samples == other.samples)
+            && self.tracks == other.tracks
+            && self.bends == other.bends
     }
 }
 
@@ -3169,6 +3181,8 @@ impl std::fmt::Debug for MotionPath {
             .field("subject", &self.subject)
             .field("tracked", &self.tracked)
             .field("samples", &self.samples.len())
+            .field("tracks", &self.tracks.len())
+            .field("bends", &self.bends.len())
             .finish()
     }
 }
@@ -3293,6 +3307,23 @@ impl FindModel {
             Self::Fast
         }
     }
+}
+
+/// A point of a motion path with no frame, in a gap between two points of
+/// the path. The points are the samples and the frames that a track found.
+/// The middle of the area on the frames of the
+/// gap goes at an even speed along the lines from the first sample through
+/// the bends of the gap to the second sample. The size and the turn of the
+/// area change in a straight line.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PathBend {
+    /// The frame of the sample at the start of the gap.
+    pub after: i64,
+    /// The frame of the sample at the end of the gap.
+    pub before: i64,
+    /// The point, `[x, y]` as fractions of the source picture from its top
+    /// left, each from -10 to 10.
+    pub center: [f64; 2],
 }
 
 /// The area of a motion path on one frame of the clip's file.
@@ -8223,6 +8254,8 @@ pub enum EffectKind {
     Vignette(Vignette),
     /// Makes the detail of the picture stronger.
     Sharpen(Sharpen),
+    /// Takes the picture from one color space and gamma to another.
+    ColorSpaceTransform(ColorSpaceTransform),
 }
 
 /// The effects there are.
@@ -8235,6 +8268,7 @@ pub enum EffectType {
     FilmGrain,
     Vignette,
     Sharpen,
+    ColorSpaceTransform,
 }
 
 /// A Gaussian blur. Its spread (the sigma of its curve) is 0.075 × the
@@ -8402,6 +8436,202 @@ pub struct Sharpen {
     /// change it. At 1 the colors keep their detail. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sharpen_chroma: Option<f64>,
+}
+
+/// A color space transform. It decodes `input_gamma` to linear light,
+/// changes the primaries of `input_color_space` to those of
+/// `output_color_space` through CIE XYZ, and encodes `output_gamma`. It does
+/// no white point adaptation. Each camera curve and gamut is that of its
+/// maker's own paper. Nothing stops the colors at 0 or 1, and the alpha does
+/// not change. It works on the code values, after the transform and the crop.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ColorSpaceTransform {
+    /// The primaries of the picture that comes in. Usual: `rec709`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_color_space: Option<TransformSpace>,
+    /// The curve of the picture that comes in. Usual: `gamma24`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_gamma: Option<TransformGamma>,
+    /// The primaries of the picture that goes out. Usual: `rec709`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_color_space: Option<TransformSpace>,
+    /// The curve of the picture that goes out. Usual: `gamma24`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_gamma: Option<TransformGamma>,
+}
+
+/// The primaries of a color space transform. Each has a D65 white.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransformSpace {
+    /// ITU-R BT.709, as HD video is.
+    #[default]
+    Rec709,
+    /// ITU-R BT.2020. Fujifilm F-Gamut and Nikon N-Gamut are the same.
+    Rec2020,
+    /// P3 with a D65 white.
+    P3D65,
+    /// ARRI Wide Gamut 3, of ALEXA cameras with LogC3.
+    ArriWideGamut3,
+    /// ARRI Wide Gamut 4, of ALEXA 35 cameras with LogC4.
+    ArriWideGamut4,
+    /// Blackmagic Wide Gamut (Generation 5). Its white is 0.312717,
+    /// 0.3290312.
+    BlackmagicWideGamut,
+    /// Canon Cinema Gamut.
+    CanonCinemaGamut,
+    /// DaVinci Wide Gamut.
+    #[serde(rename = "davinci_wide_gamut")]
+    DaVinciWideGamut,
+    /// DJI D-Gamut.
+    DjiDGamut,
+    /// Panasonic V-Gamut.
+    PanasonicVGamut,
+    /// REDWideGamutRGB.
+    RedWideGamutRgb,
+    /// Sony S-Gamut3.
+    SonySGamut3,
+    /// Sony S-Gamut3.Cine.
+    SonySGamut3Cine,
+}
+
+impl TransformSpace {
+    pub const ALL: [TransformSpace; 13] = [
+        Self::Rec709,
+        Self::Rec2020,
+        Self::P3D65,
+        Self::ArriWideGamut3,
+        Self::ArriWideGamut4,
+        Self::BlackmagicWideGamut,
+        Self::CanonCinemaGamut,
+        Self::DaVinciWideGamut,
+        Self::DjiDGamut,
+        Self::PanasonicVGamut,
+        Self::RedWideGamutRgb,
+        Self::SonySGamut3,
+        Self::SonySGamut3Cine,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Rec709 => "Rec.709",
+            Self::Rec2020 => "Rec.2020",
+            Self::P3D65 => "P3-D65",
+            Self::ArriWideGamut3 => "ARRI Wide Gamut 3",
+            Self::ArriWideGamut4 => "ARRI Wide Gamut 4",
+            Self::BlackmagicWideGamut => "Blackmagic Wide Gamut",
+            Self::CanonCinemaGamut => "Canon Cinema Gamut",
+            Self::DaVinciWideGamut => "DaVinci Wide Gamut",
+            Self::DjiDGamut => "DJI D-Gamut",
+            Self::PanasonicVGamut => "Panasonic V-Gamut",
+            Self::RedWideGamutRgb => "RED Wide Gamut RGB",
+            Self::SonySGamut3 => "Sony S-Gamut3",
+            Self::SonySGamut3Cine => "Sony S-Gamut3.Cine",
+        }
+    }
+}
+
+/// The curve of a color space transform, from linear light to code values.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransformGamma {
+    /// Linear light: no curve.
+    Linear,
+    /// A pure power of 1 / 2.2. It mirrors below 0.
+    Gamma22,
+    /// A pure power of 1 / 2.4, as the BT.1886 display is. It mirrors below
+    /// 0.
+    #[default]
+    Gamma24,
+    /// A pure power of 1 / 2.6. It mirrors below 0.
+    Gamma26,
+    /// The sRGB curve of IEC 61966-2-1. It mirrors below 0.
+    Srgb,
+    /// The camera curve of ITU-R BT.709. It mirrors below 0.
+    Rec709,
+    /// ARRI LogC3, at EI 800.
+    ArriLogC3,
+    /// ARRI LogC4.
+    ArriLogC4,
+    /// Apple Log.
+    AppleLog,
+    /// Blackmagic Film Generation 5.
+    BlackmagicFilmGen5,
+    /// Canon Log.
+    CanonLog,
+    /// Canon Log 2.
+    CanonLog2,
+    /// Canon Log 3.
+    CanonLog3,
+    /// DaVinci Intermediate.
+    #[serde(rename = "davinci_intermediate")]
+    DaVinciIntermediate,
+    /// DJI D-Log.
+    DjiDLog,
+    /// Fujifilm F-Log.
+    FujifilmFLog,
+    /// Fujifilm F-Log2.
+    FujifilmFLog2,
+    /// Nikon N-Log.
+    NikonNLog,
+    /// Panasonic V-Log.
+    PanasonicVLog,
+    /// RED Log3G10.
+    RedLog3G10,
+    /// Sony S-Log3.
+    SonySLog3,
+}
+
+impl TransformGamma {
+    pub const ALL: [TransformGamma; 21] = [
+        Self::Linear,
+        Self::Gamma22,
+        Self::Gamma24,
+        Self::Gamma26,
+        Self::Srgb,
+        Self::Rec709,
+        Self::ArriLogC3,
+        Self::ArriLogC4,
+        Self::AppleLog,
+        Self::BlackmagicFilmGen5,
+        Self::CanonLog,
+        Self::CanonLog2,
+        Self::CanonLog3,
+        Self::DaVinciIntermediate,
+        Self::DjiDLog,
+        Self::FujifilmFLog,
+        Self::FujifilmFLog2,
+        Self::NikonNLog,
+        Self::PanasonicVLog,
+        Self::RedLog3G10,
+        Self::SonySLog3,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Linear => "Linear",
+            Self::Gamma22 => "Gamma 2.2",
+            Self::Gamma24 => "Gamma 2.4",
+            Self::Gamma26 => "Gamma 2.6",
+            Self::Srgb => "sRGB",
+            Self::Rec709 => "Rec.709",
+            Self::ArriLogC3 => "ARRI LogC3",
+            Self::ArriLogC4 => "ARRI LogC4",
+            Self::AppleLog => "Apple Log",
+            Self::BlackmagicFilmGen5 => "Blackmagic Film Gen 5",
+            Self::CanonLog => "Canon Log",
+            Self::CanonLog2 => "Canon Log 2",
+            Self::CanonLog3 => "Canon Log 3",
+            Self::DaVinciIntermediate => "DaVinci Intermediate",
+            Self::DjiDLog => "DJI D-Log",
+            Self::FujifilmFLog => "Fujifilm F-Log",
+            Self::FujifilmFLog2 => "Fujifilm F-Log2",
+            Self::NikonNLog => "Nikon N-Log",
+            Self::PanasonicVLog => "Panasonic V-Log",
+            Self::RedLog3G10 => "RED Log3G10",
+            Self::SonySLog3 => "Sony S-Log3",
+        }
+    }
 }
 
 /// Which values of a vignette work.
@@ -9010,13 +9240,14 @@ impl GrainPreset {
 }
 
 impl EffectType {
-    pub const ALL: [EffectType; 6] = [
+    pub const ALL: [EffectType; 7] = [
         EffectType::GaussianBlur,
         EffectType::MosaicBlur,
         EffectType::Glow,
         EffectType::FilmGrain,
         EffectType::Vignette,
         EffectType::Sharpen,
+        EffectType::ColorSpaceTransform,
     ];
 
     pub fn name(self) -> &'static str {
@@ -9027,6 +9258,7 @@ impl EffectType {
             Self::FilmGrain => "Film Grain",
             Self::Vignette => "Vignette",
             Self::Sharpen => "Sharpen",
+            Self::ColorSpaceTransform => "Color Space Transform",
         }
     }
 
@@ -9038,6 +9270,9 @@ impl EffectType {
             Self::FilmGrain => EffectKind::FilmGrain(Box::default()),
             Self::Vignette => EffectKind::Vignette(Vignette::default()),
             Self::Sharpen => EffectKind::Sharpen(Sharpen::default()),
+            Self::ColorSpaceTransform => {
+                EffectKind::ColorSpaceTransform(ColorSpaceTransform::default())
+            }
         };
         Effect {
             on: true,
@@ -9490,6 +9725,24 @@ impl Sharpen {
 
     pub fn chroma(&self) -> f64 {
         self.sharpen_chroma.unwrap_or(Self::GAIN)
+    }
+}
+
+impl ColorSpaceTransform {
+    pub fn input_space(&self) -> TransformSpace {
+        self.input_color_space.unwrap_or_default()
+    }
+
+    pub fn input_curve(&self) -> TransformGamma {
+        self.input_gamma.unwrap_or_default()
+    }
+
+    pub fn output_space(&self) -> TransformSpace {
+        self.output_color_space.unwrap_or_default()
+    }
+
+    pub fn output_curve(&self) -> TransformGamma {
+        self.output_gamma.unwrap_or_default()
     }
 }
 

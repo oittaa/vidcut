@@ -18,7 +18,9 @@ use vidcut_core::ops::grade::GradeOf;
 use vidcut_core::ops::picture::takes_effects;
 use vidcut_core::place::{Figure, MaskBase, Outline, Shaping, turned};
 use vidcut_core::render::RenderPlan;
-use vidcut_core::request::{GradeLevel, GradePalette, NodeInput, Page, PrimariesView, Viewers};
+use vidcut_core::request::{
+    GradeLevel, GradePalette, NodeInput, Page, PathTool, PrimariesView, Viewers,
+};
 use vidcut_core::shortcuts::{Action, Panel};
 
 use super::color_page::Port;
@@ -162,6 +164,11 @@ pub(super) struct EffectsPage {
     pub(super) grade_keys: super::grade_keys::GradeKeys,
     boxed: Option<Boxed>,
     move_offsets: bool,
+    pub(super) path_pick: Option<super::tracker_paths::PathPick>,
+    pub(super) path_points: Vec<super::tracker_paths::PathPoint>,
+    pub(super) path_points_on: Option<vidcut_core::model::MotionPath>,
+    pub(super) path_tool: vidcut_core::request::PathTool,
+    pub(super) bending: Option<super::tracker_paths::Bending>,
     graph: NodeView<String>,
     asked: Vec<(Answer, Then)>,
     renaming: Option<Renaming>,
@@ -213,6 +220,11 @@ impl Default for EffectsPage {
             grade_keys: Default::default(),
             boxed: None,
             move_offsets: false,
+            path_pick: None,
+            path_points: Vec::new(),
+            path_points_on: None,
+            path_tool: Default::default(),
+            bending: None,
             graph: NodeView::default(),
             asked: Vec::new(),
             renaming: None,
@@ -239,6 +251,7 @@ impl EffectsPage {
     pub(super) fn select(&mut self, nodes: Vec<String>) {
         self.nodes = nodes;
         self.loose = false;
+        self.path_pick = None;
     }
 
     pub(super) fn pick_grade(&mut self, nodes: Vec<u32>, loose: bool) {
@@ -264,6 +277,8 @@ impl EffectsPage {
         self.viewer_rects = [None, None];
         self.held = None;
         self.boxed = None;
+        self.bending = None;
+        self.path_pick = None;
         self.graph.stop();
         self.grade_view.stop();
         self.renaming = None;
@@ -1003,6 +1018,7 @@ impl Workspace {
         }
         self.effects_page.loose = !active && !kept.is_empty();
         self.effects_page.nodes = kept;
+        self.effects_page.path_pick = None;
         self.effects_page.seen = Some(clip.id.clone());
         Ok(())
     }
@@ -1874,6 +1890,12 @@ impl Workspace {
         );
         self.pattern_handles(ui, area_resp, picture, (c, &comp));
         self.node_handles(ui, area_resp, picture, c, &comp, size);
+        self.tracker_paths(ui, area_resp, picture, (c, &comp));
+    }
+
+    pub(super) fn box_held(&self) -> bool {
+        self.effects_page.held.is_some()
+            || (self.effects_page.boxed.as_ref()).is_some_and(|b| b.sent.is_none())
     }
 
     fn pattern_handles(
@@ -2876,6 +2898,7 @@ impl Workspace {
                     {
                         self.effects_page.move_offsets = !on;
                     }
+                    self.path_tools(ui, c);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let mut n = self.page_at();
@@ -3107,7 +3130,7 @@ impl Workspace {
         if mine.struck(Action::RenameNode) {
             self.start_rename();
         }
-        if fired.struck(Action::Delete) {
+        if fired.struck(Action::Delete) && !self.delete_path_points() {
             self.delete_nodes(self.effects_page.nodes.clone());
         }
         if fired.struck(Action::Copy) {
@@ -3143,6 +3166,16 @@ impl Workspace {
             self.effects_page
                 .graph
                 .ask(vidcut_core::request::NodeZoom::Original);
+        }
+        if self.picked_path().is_some() {
+            for (action, tool) in [
+                (Action::InsertAndModify, PathTool::InsertAndModify),
+                (Action::ModifyOnly, PathTool::ModifyOnly),
+            ] {
+                if mine.pressed(action) {
+                    self.effects_page.path_tool = tool;
+                }
+            }
         }
         if self.tracks_running().is_empty() {
             self.node_keys(fired, &mine);
