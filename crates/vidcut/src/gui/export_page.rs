@@ -1046,10 +1046,21 @@ impl Workspace {
             },
             None => 0,
         };
+        let buses = (t.and_then(|t| t.buses.clone()))
+            .unwrap_or_else(|| vec![vidcut_core::model::Bus::first()]);
+        let channels = |o: &vidcut_core::export::OutputTrack| {
+            let bus = (vidcut_core::model::Bus::index(&o.bus)).and_then(|i| buses.get(i));
+            let all = bus.map_or(0, |b| b.format.channels());
+            o.channels.map_or(all, usize::from).to_string()
+        };
         let audio = match &settings.audio {
             Some(a) => format!(
                 "Audio {}, {} {} Hz",
-                (a.tracks().first().and_then(|t| t.channels)).unwrap_or(p.settings.channels),
+                a.tracks()
+                    .iter()
+                    .map(channels)
+                    .collect::<Vec<_>>()
+                    .join(" + "),
                 export::name(&a.codec),
                 a.sample_rate.unwrap_or(p.settings.sample_rate)
             ),
