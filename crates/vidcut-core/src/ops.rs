@@ -2372,6 +2372,7 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
     if let Some(g) = props.gain_db {
         crate::keyframes::checked(g)?;
     }
+    let pan = props.pan.map(crate::keyframes::clamped_pan).transpose()?;
     if let Some(Some(set)) = &props.equalizer {
         crate::equalizer::check(set)?;
     }
@@ -2450,7 +2451,7 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
             if let Some(m) = props.muted {
                 a.muted = m;
             }
-            match (props.pan.map(crate::keyframes::clamped_pan), at) {
+            match (pan, at) {
                 (Some(pan), Some(frame)) if a.is_pan_keyed() => {
                     keyframes::put_value(&mut a.pan_keys, frame, pan);
                 }

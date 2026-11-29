@@ -865,8 +865,8 @@ Writing:
 ## Track pan
 
 - An audio track has a `pan` and a switch, `pan_on`, as a clip has. `Track::heard_pan` gives 0 when the switch is off.
-- `track.set` checks the pan with `keyframes::checked_pan`, as `clip.set` does.
-- An OTIO file carries `pan` and `pan_on` in the `vidcut` metadata of its track. An import drops a pan outside the range.
+- `track.set` sets a pan past -100 or 100 to that limit with `keyframes::clamped_pan`, as `clip.set` does. A pan that is not a finite number is refused.
+- An OTIO file carries `pan` and `pan_on` in the `vidcut` metadata of its track. An import also sets a pan past -100 or 100 to that limit.
 - [export](export.md#sound) tells how it plays.
 
 ## Track Dynamics

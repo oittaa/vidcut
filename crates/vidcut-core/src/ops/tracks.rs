@@ -141,6 +141,7 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
     {
         return Err(Error::invalid(format!("volume {v} dB outside -100..10 dB")));
     }
+    let pan = props.pan.map(crate::keyframes::clamped_pan).transpose()?;
     if let Some(Some(d)) = &props.duck {
         crate::duck::checked(p, id, d)?;
     }
@@ -225,8 +226,8 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
             .map(|set| crate::equalizer::track::patched(t.equalizer.as_ref(), set))
             .transpose()?;
     }
-    if let Some(v) = props.pan {
-        t.pan = crate::keyframes::clamped_pan(v);
+    if let Some(v) = pan {
+        t.pan = v;
     }
     if let Some(on) = props.pan_on {
         t.pan_on = on;

@@ -212,7 +212,7 @@ impl Number {
     fn checked(self, value: f64) -> Result<f64> {
         match self {
             Self::Volume => checked(value),
-            Self::Pan => Ok(clamped_pan(value)),
+            Self::Pan => clamped_pan(value),
             Self::Center(_) => checked_center(value),
             Self::Effect(_) | Self::Title(_) if value.is_finite() => Ok(value),
             Self::Effect(_) | Self::Title(_) => {
