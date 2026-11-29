@@ -299,7 +299,6 @@ pub fn describe_at(
         "track.set" => d.track_set(),
         "bus.add" => format!("Add Bus {}", d.text("format")),
         "bus.set" => d.bus_set(),
-        "bus.format" => "Bus Format".to_string(),
         "bus.remove" => format!("Delete Bus {}", d.text("bus")),
         "send.add" => format!("Add Bus Send {} to {}", d.text("track"), d.text("bus")),
         "send.set" => format!("Bus Send {} to {}", d.text("track"), d.text("bus")),

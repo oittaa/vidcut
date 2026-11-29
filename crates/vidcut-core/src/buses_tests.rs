@@ -108,6 +108,20 @@ fn an_added_bus_gets_the_next_number() {
 }
 
 #[test]
+fn added_buses_fill_the_free_numbers_from_the_lowest() {
+    let mut f = with_sound();
+    for _ in 0..3 {
+        f.ok(req("bus.add", json!({})));
+    }
+    f.ok(req("bus.remove", json!({"bus": "B2"})));
+    f.ok(req("bus.remove", json!({"bus": "B3"})));
+    f.ok(req("bus.add", json!({})));
+    f.ok(req("bus.add", json!({})));
+    let ids: Vec<String> = names(&mut f).iter().map(|n| n[..4].to_string()).collect();
+    assert_eq!(ids, ["\"B1\"", "\"B4\"", "\"B2\"", "\"B3\""]);
+}
+
+#[test]
 fn removing_a_bus_keeps_the_numbers_of_the_others() {
     let mut f = with_sound();
     f.ok(req("bus.add", json!({"format": "stereo"})));
@@ -164,69 +178,6 @@ fn three_buses() -> Fixture {
     f.ok(req("bus.add", json!({})));
     f.ok(req("bus.add", json!({"format": "mono"})));
     f
-}
-
-#[test]
-fn bus_format_keeps_renames_removes_and_adds() {
-    let mut f = three_buses();
-    let rows = json!([{"bus": "B1"}, {"bus": "B3", "name": "Music"}, {"format": "5.1"}]);
-    f.ok(req("bus.format", json!({"buses": rows})));
-    assert_eq!(
-        names(&mut f),
-        [
-            "\"B1\" \"Bus 1\" \"stereo\"",
-            "\"B3\" \"Music\" \"mono\"",
-            "\"B2\" \"Bus 2\" \"5.1\"",
-        ]
-    );
-}
-
-#[test]
-fn bus_format_gives_the_new_buses_the_lowest_free_numbers() {
-    let mut f = three_buses();
-    f.ok(req("bus.add", json!({})));
-    let rows = json!([{"bus": "B1"}, {"bus": "B4"}, {}, {}]);
-    f.ok(req("bus.format", json!({"buses": rows})));
-    let ids: Vec<String> = names(&mut f).iter().map(|n| n[..4].to_string()).collect();
-    assert_eq!(ids, ["\"B1\"", "\"B4\"", "\"B2\"", "\"B3\""]);
-}
-
-#[test]
-fn bus_format_keeps_the_outputs_to_the_kept_buses() {
-    let mut f = three_buses();
-    f.ok(req(
-        "track.set",
-        json!({"track": "A1", "outputs": ["B2", "B3"]}),
-    ));
-    let rows = json!([{"bus": "B1"}, {"bus": "B3"}]);
-    f.ok(req("bus.format", json!({"buses": rows})));
-    assert_eq!(outputs(&f, "A1"), ["B3"]);
-}
-
-#[test]
-fn bus_format_is_one_undo_step() {
-    let mut f = three_buses();
-    f.ok(req("bus.format", json!({"buses": [{"bus": "B1"}, {}]})));
-    f.ok(req("history.undo", json!({})));
-    assert_eq!(names(&mut f).len(), 3);
-}
-
-#[test]
-fn bus_format_refuses_a_kept_bus_after_a_new_bus() {
-    let mut f = three_buses();
-    let rows = json!([{"bus": "B1"}, {}, {"bus": "B2"}]);
-    let e = f.err(req("bus.format", json!({"buses": rows})));
-    assert_eq!(
-        e.message,
-        "the kept buses come first, in their order, and the new buses after them"
-    );
-}
-
-#[test]
-fn bus_format_keeps_bus_1_first() {
-    let mut f = three_buses();
-    let e = f.err(req("bus.format", json!({"buses": [{"bus": "B2"}]})));
-    assert_eq!(e.message, "the first row keeps B1");
 }
 
 #[test]
@@ -466,16 +417,6 @@ fn bus_remove_takes_the_sends_to_it_away_and_keeps_the_others() {
     );
     f.ok(req("bus.remove", json!({"bus": "B2"})));
     assert_eq!(sends(&f, "A1"), ["B3 -3 false true"]);
-}
-
-#[test]
-fn bus_format_keeps_the_sends_to_the_kept_buses() {
-    let mut f = three_buses();
-    send(&mut f, json!({"track": "A1", "bus": "B2"}));
-    send(&mut f, json!({"track": "A1", "bus": "B3", "pre": true}));
-    let rows = json!([{"bus": "B1"}, {"bus": "B3"}]);
-    f.ok(req("bus.format", json!({"buses": rows})));
-    assert_eq!(sends(&f, "A1"), ["B3 0 true true"]);
 }
 
 #[test]

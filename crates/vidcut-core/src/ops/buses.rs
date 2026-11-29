@@ -45,7 +45,7 @@ pub fn add(p: &mut Project, format: Option<TrackFormat>, name: Option<&str>) -> 
     Ok(id)
 }
 
-pub fn free_number(numbers: &[usize]) -> usize {
+fn free_number(numbers: &[usize]) -> usize {
     (1..).find(|n| !numbers.contains(n)).unwrap_or(1)
 }
 
@@ -56,60 +56,6 @@ fn new_bus(buses: &[Bus], format: Option<TrackFormat>, name: Option<String>) -> 
         bus.name = n;
     }
     bus
-}
-
-pub fn format(p: &mut Project, rows: &[crate::request::BusRow]) -> Result<()> {
-    let old = p.buses().into_owned();
-    let mut kept = Vec::new();
-    for r in rows {
-        if let Some(id) = &r.bus {
-            kept.push(index_in(&old, id)?);
-        }
-    }
-    if kept.first() != Some(&0) {
-        return Err(Error::invalid(format!("the first row keeps {FIRST_BUS}")));
-    }
-    let added = rows.iter().skip_while(|r| r.bus.is_some());
-    if !kept.windows(2).all(|w| w[0] < w[1]) || added.clone().any(|r| r.bus.is_some()) {
-        return Err(Error::invalid(
-            "the kept buses come first, in their order, and the new buses after them",
-        ));
-    }
-    let gone: Vec<String> = (old.iter().enumerate())
-        .filter(|(i, _)| !kept.contains(i))
-        .map(|(_, b)| b.id())
-        .collect();
-    let moved = |outputs: &[String]| -> Vec<String> {
-        (outputs.iter())
-            .filter(|o| !gone.contains(o))
-            .cloned()
-            .collect()
-    };
-    let mut buses = Vec::new();
-    for (r, &k) in rows.iter().zip(&kept) {
-        let mut b = old[k].clone();
-        if let Some(n) = &r.name {
-            b.name = checked_name(n)?;
-        }
-        if let Some(f) = r.format {
-            b.format = f;
-        }
-        b.outputs = moved(&b.outputs);
-        buses.push(b);
-    }
-    for r in added {
-        let name = r.name.as_deref().map(checked_name).transpose()?;
-        buses.push(new_bus(&buses, r.format, name));
-    }
-    if let Some(why) = problem(&buses) {
-        return Err(Error::invalid(why));
-    }
-    *p.buses_mut()? = buses;
-    for t in p.tracks.iter_mut().filter(|t| t.kind == TrackKind::Audio) {
-        t.outputs = moved(&t.outputs);
-        t.sends.retain(|s| !gone.contains(&s.bus));
-    }
-    Ok(())
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

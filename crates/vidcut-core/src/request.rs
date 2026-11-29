@@ -1968,13 +1968,6 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         outputs: Option<Vec<String>>,
     },
-    /// The Bus Format window: give the buses of the open timeline at once,
-    /// as one undo step. Each row keeps a bus (`bus`) or adds one. The kept
-    /// buses come first, in their order, `B1` first. The new buses follow,
-    /// each with the lowest number that no bus has. A bus that no row keeps
-    /// is removed, as with `bus.remove`. The kept buses keep their ids.
-    #[serde(rename = "bus.format")]
-    BusFormat { buses: Vec<BusRow> },
     /// Delete Bus: remove a bus of the open timeline. The tracks and buses
     /// that output to it lose that output, and the tracks lose their sends
     /// to it. The other buses keep their ids. `B1` cannot be removed.
@@ -7707,8 +7700,8 @@ pub enum GuiPanel {
     Jobs,
     /// The Mixer: track faders, mute, solo and meters.
     Mixer,
-    /// The Bus Format window: the buses of the open timeline, which OK
-    /// changes at once (`bus.format`).
+    /// The Bus Format window: the buses of the open timeline. Each change
+    /// in it applies at once.
     BusFormat,
     /// Application preferences.
     Preferences,
@@ -9515,23 +9508,6 @@ pub enum FadeEnd {
     In,
     /// The fade out at the end.
     Out,
-}
-
-/// A row of `bus.format`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct BusRow {
-    /// The bus that the row keeps (`B2`). Left out, the row adds a bus.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bus: Option<String>,
-    /// Left out, a kept bus keeps its name, and a new bus is Bus and its
-    /// number.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    /// Its channels, as the type of an audio track, not adaptive. Left out,
-    /// a kept bus keeps its format, and a new bus is stereo.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub format: Option<crate::model::TrackFormat>,
 }
 
 /// The Fade In or Fade Out of Batch Fades.
