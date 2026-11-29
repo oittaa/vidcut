@@ -8057,10 +8057,11 @@ pub enum EffectType {
     Sharpen,
 }
 
-/// A Gaussian blur. Its spread (the sigma of its curve) is 0.05625 × the
-/// strength² × the frame's width, times the zoom of the picture and of the
-/// compound clips around it. A channel value multiplies it for that channel
-/// and that way. It works on the code values, across and down the frame.
+/// A Gaussian blur. Its spread (the sigma of its curve) is 0.075 × the
+/// strength² × √(width × height) of the picture on the frame, after its fit
+/// and its zoom, times the zoom of the compound clips around it. A channel
+/// value multiplies it for that channel and that way. It works on the code
+/// values, across and down the frame.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct GaussianBlur {
     /// How strong the blur is, from 0 (none) to 1; with `split`, across.
@@ -8893,7 +8894,7 @@ impl GaussianBlur {
     pub const STRENGTH: f64 = 0.4;
     pub const STRENGTHS: (f64, f64) = (0.0, 1.0);
     pub const CHANNELS: (f64, f64) = (0.0, 2.0);
-    pub const SPREAD: f64 = 0.05625;
+    pub const SPREAD: f64 = 0.075;
     pub const SAME: [f64; 4] = [1.0; 4];
 
     pub fn across(&self) -> f64 {
@@ -8920,8 +8921,9 @@ impl GaussianBlur {
         self.border.unwrap_or_default()
     }
 
-    pub fn spreads(&self, width: f64) -> ([f64; 4], [f64; 4]) {
-        let of = |s: f64, k: [f64; 4]| k.map(|k| Self::SPREAD * s * s * width * k);
+    pub fn spreads(&self, [w, h]: [f64; 2]) -> ([f64; 4], [f64; 4]) {
+        let side = (w * h).sqrt();
+        let of = |s: f64, k: [f64; 4]| k.map(|k| Self::SPREAD * s * s * side * k);
         (
             of(self.across(), self.across_channels()),
             of(self.down(), self.down_channels()),

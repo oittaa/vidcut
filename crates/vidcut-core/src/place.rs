@@ -749,7 +749,6 @@ impl Sharpening {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OnFrame {
-    width: f64,
     size: [f64; 2],
     middle: [f64; 2],
     turn: f64,
@@ -922,7 +921,7 @@ impl Working {
         }
         let work = match &e.kind {
             EffectKind::GaussianBlur(b) => {
-                let (across, down) = b.spreads(on.width);
+                let (across, down) = b.spreads(on.size);
                 let still = across.iter().chain(&down).all(|s| *s <= 0.0);
                 if still && e.use_alpha {
                     return None;
@@ -1477,7 +1476,6 @@ pub fn composed(
         return Program::clear();
     };
     let on = OnFrame {
-        width: 4.0 / 3.0 * (w * h).sqrt(),
         size: [w, h],
         middle: [w / 2.0, h / 2.0],
         turn: 0.0,
@@ -2099,7 +2097,6 @@ impl Placing {
             .zoomed()
             .map_or(Picture::MIDDLE, |b| flipped(&p.picture, b.center));
         let on = OnFrame {
-            width: frame.0 * (zx * zy).abs().sqrt(),
             size: [fitted[2] * zx.abs(), fitted[3] * zy.abs()],
             middle: ahead(&own.back, unzoomed),
             turn: p.picture.turn_at(p.source as f64),
@@ -2692,6 +2689,34 @@ mod tests {
     }
 
     #[test]
+    fn a_blur_on_a_portrait_frame_follows_the_area_of_its_picture() {
+        let placed = Placed {
+            clip: "c1".into(),
+            picture: Picture {
+                effects: vec![crate::model::EffectType::GaussianBlur.made()],
+                ..Picture::default()
+            },
+            mapped: None,
+            run: None,
+            source: 0,
+            frame: 0,
+            start: 0,
+            ready: true,
+            ramp: None,
+            crossing: false,
+            moving: None,
+            clock: Default::default(),
+            adjustment: false,
+        };
+        let placing = Placing::whole(&[placed], (1080.0, 1920.0));
+        let Work::Blur(b) = &placing.effects[0].work else {
+            panic!("a blur");
+        };
+        assert_eq!((b.across[0] * 1000.0).round(), 17280.0);
+        assert_eq!((b.down[0] * 1000.0).round(), 17280.0);
+    }
+
+    #[test]
     fn the_largest_zoom_key_sets_the_detail() {
         let picture = Picture {
             zoom_keys: vec![
@@ -2895,7 +2920,6 @@ mod tests {
 
     fn framed(size: [f64; 2], turn: f64, fit: [f64; 4]) -> OnFrame {
         OnFrame {
-            width: 1920.0,
             size,
             middle: [960.0, 540.0],
             turn,
