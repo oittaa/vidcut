@@ -22,6 +22,18 @@ const USED_KEYWORDS: [&str; 4] = [
 
 const BYTES_IN_A_ROW: usize = 32;
 
+const VLT: &str = "vlt";
+
+pub const EXTENSIONS: [&str; 2] = ["cube", VLT];
+
+const VLT_SIZE: u32 = 17;
+
+const VLT_TOP: f32 = 4095.0;
+
+const VLT_STEP: f32 = 256.0;
+
+const VLT_GRID_ROWS: u32 = 274;
+
 fn number(word: Option<&str>) -> Option<f32> {
     word?.parse().ok().filter(|v: &f32| v.is_finite())
 }
@@ -103,11 +115,136 @@ pub fn parse(bytes: &[u8]) -> Result<Cube, String> {
     })
 }
 
+fn parse_vlt(bytes: &[u8]) -> Result<Cube, String> {
+    let Cube { one, three } = parse(bytes)?;
+    if one.is_some() {
+        return Err("a .vlt file has no LUT_1D_SIZE".into());
+    }
+    let Some(mut three) = three else {
+        return Err("it has no LUT_3D_SIZE line".into());
+    };
+    if three.size != VLT_SIZE {
+        return Err(format!(
+            "LUT_3D_SIZE {}: a .vlt file has LUT_3D_SIZE {VLT_SIZE}",
+            three.size
+        ));
+    }
+    if three.range != [0.0, 1.0] {
+        return Err("a .vlt file has no LUT_3D_INPUT_RANGE".into());
+    }
+    for (i, row) in three.rows.iter_mut().enumerate() {
+        for v in row.iter_mut() {
+            if v.fract() != 0.0 || !(0.0..=VLT_TOP).contains(v) {
+                return Err(format!(
+                    "row {}: a .vlt value is a whole number from 0 to 4095",
+                    i + 1
+                ));
+            }
+            *v /= VLT_TOP;
+        }
+    }
+    Ok(Cube {
+        one: Some(vlt_grid()),
+        three: Some(three),
+    })
+}
+
+fn vlt_grid() -> Table {
+    let cells = (VLT_SIZE - 1) as f32;
+    let last = VLT_STEP * (cells - 1.0);
+    let rows = (0..VLT_GRID_ROWS)
+        .map(|i| {
+            let code = i as f32 * VLT_TOP / (VLT_GRID_ROWS - 1) as f32;
+            let place = if code <= last {
+                code / VLT_STEP
+            } else {
+                cells - 1.0 + (code - last) / (VLT_TOP - last)
+            };
+            [place / cells; 3]
+        })
+        .collect();
+    Table {
+        size: VLT_GRID_ROWS,
+        range: [0.0, 1.0],
+        rows,
+    }
+}
+
+fn is_vlt(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(VLT))
+}
+
 pub fn read(path: &Path, bytes: &[u8]) -> Result<Cube, String> {
-    parse(bytes).map_err(|why| format!("{}: {why}", path.display()))
+    let cube = if is_vlt(path) {
+        parse_vlt(bytes)
+    } else {
+        parse(bytes)
+    };
+    cube.map_err(|why| format!("{}: {why}", path.display()))
 }
 
 pub fn stamp(path: &Path) -> String {
     let (size, time) = crate::store::stamp_of(path).unzip();
     format!("{}|{size:?}|{time:?}", path.display())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_vlt, read};
+    use std::path::Path;
+
+    fn vlt(size: u32, row: &str) -> String {
+        let rows = format!("{row}\n").repeat(size.pow(3) as usize);
+        let head = "# panasonic vlt file version 1.0\n# source vlt file \"\"\n";
+        format!("{head}LUT_3D_SIZE {size}\n\n{rows}")
+    }
+
+    #[test]
+    fn a_vlt_value_of_4095_is_1() {
+        let cube = parse_vlt(vlt(17, "4095 0 4095").as_bytes()).unwrap();
+        let three = cube.three.unwrap();
+        assert_eq!(three.size, 17);
+        assert_eq!(three.rows.len(), 4913);
+        assert_eq!(three.rows[4912], [1.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn a_vlt_file_puts_its_grid_points_at_256_steps_and_4095() {
+        let one = parse_vlt(vlt(17, "0 0 0").as_bytes()).unwrap().one.unwrap();
+        assert_eq!(one.size, 274);
+        assert_eq!(one.range, [0.0, 1.0]);
+        assert_eq!(one.rows[0], [0.0; 3]);
+        assert_eq!(one.rows[1], [0.003_662_109_4; 3]);
+        assert_eq!(one.rows[256], [0.9375; 3]);
+        assert!((one.rows[257][0] - 0.941_176_5).abs() < 1e-6);
+        assert_eq!(one.rows[273], [1.0; 3]);
+    }
+
+    #[test]
+    fn a_vlt_file_has_17_points() {
+        let why = parse_vlt(vlt(2, "0 0 0").as_bytes()).unwrap_err();
+        assert_eq!(why, "LUT_3D_SIZE 2: a .vlt file has LUT_3D_SIZE 17");
+    }
+
+    #[test]
+    fn a_vlt_value_above_4095_is_refused() {
+        let why = parse_vlt(vlt(17, "4096 0 0").as_bytes()).unwrap_err();
+        assert_eq!(why, "row 1: a .vlt value is a whole number from 0 to 4095");
+    }
+
+    #[test]
+    fn a_vlt_value_with_a_fraction_is_refused() {
+        let why = parse_vlt(vlt(17, "0 0.5 0").as_bytes()).unwrap_err();
+        assert_eq!(why, "row 1: a .vlt value is a whole number from 0 to 4095");
+    }
+
+    #[test]
+    fn the_extension_picks_the_reader() {
+        let bytes = vlt(17, "4095 0 0");
+        let as_vlt = read(Path::new("look.VLT"), bytes.as_bytes()).unwrap();
+        let as_cube = read(Path::new("look.cube"), bytes.as_bytes()).unwrap();
+        assert_eq!(as_vlt.three.unwrap().rows[0], [1.0, 0.0, 0.0]);
+        assert_eq!(as_cube.three.unwrap().rows[0], [4095.0, 0.0, 0.0]);
+    }
 }

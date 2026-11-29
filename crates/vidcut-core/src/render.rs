@@ -45,7 +45,7 @@ pub struct RenderPlan {
     /// SDR. Every mix happens in it (decision D50).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colors: Option<Hdr>,
-    /// The `.cube` file that the whole frame goes through after its
+    /// The `.cube` or `.vlt` file that the whole frame goes through after its
     /// subtitles, before the output's colors.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_lut: Option<PathBuf>,
@@ -273,9 +273,9 @@ pub enum VideoPiece {
         /// and alpha.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         made: Option<CacheFrames>,
-        /// The `.cube` file that its pictures go through just after their
-        /// conversion into the timeline color space: its media's input LUT,
-        /// or the project's.
+        /// The `.cube` or `.vlt` file that its pictures go through just after
+        /// their conversion into the timeline color space: its media's input
+        /// LUT, or the project's.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_lut: Option<PathBuf>,
     },

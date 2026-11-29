@@ -158,7 +158,7 @@ vidcut has none of the other stages of the spec:
 
 ### LUT files
 
-The [spec](../spec.md#the-lut-tables) gives the math of a table. vidcut reads a `.cube` file with `cube::read` and draws it on the GPU.
+The [spec](../spec.md#the-lut-tables) gives the math of a table. vidcut reads a `.cube` or a `.vlt` file with `cube::read` and draws it on the GPU.
 
 - A media item holds its `input_lut`. The project settings hold an `input_lut`, the `output_lut` and the `video_monitor_lut`. The project file stores each path as it stores a media path ([model](model.md)).
   - The settings also hold the `color_viewer_lut` and the `scopes_lut` (`MonitorLut`). Each one follows the `video_monitor_lut`, has no LUT, or names a file (`MonitorLut::file`).
@@ -171,12 +171,18 @@ The [spec](../spec.md#the-lut-tables) gives the math of a table. vidcut reads a 
 - A `Lut` holds the rows of its file and its table on the GPU. Each picture, `Screen`, `VideoFrames` and player plan that uses it holds it. The memory goes with the last holder. No global map keeps a table.
 - `VideoFrames` keeps its last input LUTs (`VideoFrames::input_lut`), and a new player plan takes the output LUT of the plan before it (`Plan::keeping_output_lut_of`). Why: a cut or an edit does not read the file again.
   - The key holds the path, the size and the time of the file (`cube::stamp`). Thus a changed file gives a new table on the next piece or plan.
+- `cube::read` reads a `.vlt` file with `cube::parse_vlt`, and a file with another extension with `cube::parse`.
 - `cube::parse` refuses a file that does not give a whole table, and names the reason:
   - no size line, or a size below 2;
   - a keyword in lower case;
   - too few rows, or a row that is not three finite numbers.
+- `cube::parse_vlt` reads the file with `cube::parse`. Then it refuses what the Panasonic spec does not allow, and divides each value by 4095.
+- The grid points of a `.vlt` file are not evenly spaced: 0, 256, …, 3840 and 4095. A 3D table on the GPU has evenly spaced points.
+  - Thus `parse_vlt` puts a 1D table before the 3D table (`vlt_grid`). The 1D table moves each input to its place among the evenly spaced points.
+  - The 1D table has one row for each 15 code values. Why: 15 divides 3840 and 4095. Thus the bend at 3840 is on a row, and the linear lookup gives the exact place.
+  - Thus a `.vlt` file needs no other shader.
 - `Editor` reads the file when a request sets the path (`checked_lut`). Thus a request cannot put a broken file into the project.
-- The menus of LUTs list the `.cube` files that `LutList::read` finds:
+- The menus of LUTs list the `.cube` and `.vlt` files (`cube::EXTENSIONS`) that `LutList::read` finds:
   - in the LUT folder of vidcut (`luts::dir`, `LUT` in the config dir);
   - in the folders of `luts.folders` in the preferences (`LutPrefs`);
   - in their subfolders.

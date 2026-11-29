@@ -322,7 +322,7 @@ Media fields:
   - `Media::video_as_read` is the `VideoInfo` of the file, read in that space. Render pieces carry it.
   - `VideoReader` retags each decoded frame with it (`color::retag`). This drops the HDR side data.
   - A proxy is made from the pictures as read in that space. Thus its own tags are right.
-- `input_lut` is the `.cube` file that the pictures of each clip of the media go through (spec §3, [the LUT files](README.md#lut-files)). It replaces the `input_lut` of the settings.
+- `input_lut` is the `.cube` or `.vlt` file that the pictures of each clip of the media go through (spec §3, [the LUT files](README.md#lut-files)). It replaces the `input_lut` of the settings.
 - `alpha_mode` (`AlphaMode`, spec §3) tells how to read the alpha channel of the pictures.
   - `VideoPiece::Source` carries it. `Picture::alpha_mode` gives it to the draw ([playback](playback.md#gpu-pictures)).
   - `Media::opaque` is true for a picture with no alpha channel, or with the mode None.

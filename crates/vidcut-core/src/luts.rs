@@ -64,7 +64,7 @@ fn walk(
             menu.push(file);
             walk(&path, menu, seen, found);
             menu.pop();
-        } else if is_cube(&path) && path.is_file() {
+        } else if is_lut(&path) && path.is_file() {
             let key = menu
                 .iter()
                 .map(String::as_str)
@@ -80,7 +80,24 @@ fn walk(
     }
 }
 
-fn is_cube(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("cube"))
+fn is_lut(path: &Path) -> bool {
+    path.extension().is_some_and(|e| {
+        crate::cube::EXTENSIONS
+            .iter()
+            .any(|x| e.eq_ignore_ascii_case(x))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_lut;
+    use std::path::Path;
+
+    #[test]
+    fn the_lists_take_cube_and_vlt_files() {
+        assert!(is_lut(Path::new("a/Look.cube")));
+        assert!(is_lut(Path::new("a/Look.VLT")));
+        assert!(!is_lut(Path::new("a/Look.dctl")));
+        assert!(!is_lut(Path::new("a/Look.xml")));
+    }
 }

@@ -691,17 +691,17 @@ pub struct Settings {
     /// What the render cache makes for the viewer; left out when `off`.
     #[serde(default, skip_serializing_if = "RenderCache::is_off")]
     pub render_cache: RenderCache,
-    /// The `.cube` file that the pictures of each clip go through just after
-    /// their conversion into the timeline color space, when its media has no
-    /// input LUT of its own. Left out when there is none.
+    /// The `.cube` or `.vlt` file that the pictures of each clip go through
+    /// just after their conversion into the timeline color space, when its
+    /// media has no input LUT of its own. Left out when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_lut: Option<PathBuf>,
-    /// The `.cube` file that the whole timeline goes through after its
-    /// subtitles, before each output's colors. Left out when there is none.
+    /// The `.cube` or `.vlt` file that the whole timeline goes through after
+    /// its subtitles, before each output's colors. Left out when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_lut: Option<PathBuf>,
-    /// The `.cube` file that the monitored picture goes through after every
-    /// other step. It is only for monitoring: no export gets it. Left out
+    /// The `.cube` or `.vlt` file that the monitored picture goes through after
+    /// every other step. It is only for monitoring: no export gets it. Left out
     /// when there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_monitor_lut: Option<PathBuf>,
@@ -847,7 +847,7 @@ pub enum MonitorLut {
     /// No LUT.
     #[default]
     None,
-    /// This `.cube` file.
+    /// This `.cube` or `.vlt` file.
     File(PathBuf),
 }
 
@@ -1181,7 +1181,7 @@ pub struct Media {
     /// says in their place, for a file whose tags are wrong.
     #[serde(default, skip_serializing_if = "ColorSpace::is_tagged")]
     pub color_space: ColorSpace,
-    /// The `.cube` file that its pictures go through just after their
+    /// The `.cube` or `.vlt` file that its pictures go through just after their
     /// conversion into the timeline color space. Each of its clips on the
     /// timeline gets it in place of the project's input LUT. Left out when
     /// there is none.

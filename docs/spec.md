@@ -43,7 +43,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - compound clips (§8.18)
 - adjustment clips (§8.24)
 - compositions of nodes on the Effects page: Blur, the six effects, and Ellipse, Rectangle and Polygon masks (§8.19)
-- the input LUT of a media item and of the project, and the output LUT, from a `.cube` file ([§13](#the-lut-tables))
+- the input LUT of a media item and of the project, and the output LUT, from a `.cube` or `.vlt` file ([§13](#the-lut-tables))
 - the Video Monitor LUT, the Color Viewer LUT and the Scopes LUT ([§13](#the-lut-tables))
 - Quick Export (§10) and the Export page (§10.1)
 - the Audio page: the rows of the audio tracks, their headers, the meters and the Mixer (§9.1)
@@ -52,7 +52,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - other effects, other transitions, other titles, other generators
 - keyframes other than Transform, Crop, Composite, speed, the clip volume, effect values and the Position, Zoom, Rotation and Opacity of a title
 - the Fusion tools that §8.19 does not have
-- LUT files other than `.cube` ([todo](todo/luts.md))
+- LUT files other than `.cube` and `.vlt` ([todo](todo/luts.md))
 - Lens Correction ([todo](todo/lens-correction.md))
 - angle switches ([todo](todo/sync-bin.md)), Live Overwrite
 - Replay, voiceover
@@ -9108,6 +9108,47 @@ These rules are for a project with no color management. The LUT is on the node o
   - With the Alpha Mode Premultiplied, the result is `T(clamp(C / A)) * A`. With `A` at 0, the result is 0.
   - With the Alpha Mode Premultiplied and no LUT, `C` stays where `A` is 0.
 
+**The LUT file types** (pp. 153, 3478, 3483–3484):
+
+- The manual names these LUT formats (p. 3478):
+  - `.cube`, with a 1D table, a 3D table, or a shaper LUT. A shaper LUT is a 1D table before a 3D table.
+  - the Panasonic VLUT format. Resolve reads it, and Generate 3D LUT makes it (p. 3484).
+  - LUTs with metadata that marks their data as video range.
+  - CLF, the Common LUT Format. It is XML, with some math operations and tables.
+  - DCTL. A DCTL file is a program that changes the picture.
+- Resolve also reads LUTs in the Shaperlut format (p. 153).
+- The right-click menu of a node has the LUT submenus 1D Input LUT, 1D Output LUT, 3D LUT, DCTL and CLF (p. 3483).
+- An exported LUT, also a VLUT, can go on a clip, on a node, or in the LUT settings of the project (p. 3484).
+- The developer docs of Resolve (`LUT/README.txt`) give the video range metadata as two `.cube` keywords: `LUT_IN_VIDEO_RANGE` and `LUT_OUT_VIDEO_RANGE`.
+- The LUT folder that Resolve installs also has `.ilut`, `.olut` and `.dat` files. The manual does not describe these formats.
+  - The CLF files in that folder have the extension `.xml`.
+
+The Panasonic spec of the `.vlt` format (VARICAM 3DLUT Reference Manual, Rev. 1.0, pp. 2–3):
+
+- The file is ASCII text. Lines 1 to 4 are the header:
+  - `# panasonic vlt file version 1.0`;
+  - `# source vlt file "NAME"`, also with an empty name;
+  - `LUT_3D_SIZE 17`;
+  - an empty line.
+- Each next line has the output R, G and B, as whole numbers from 0 to 4095, with spaces between them.
+- The 17 grid points of each input are 0, 256, 512, …, 3584, 3840 and 4095.
+- Red changes fastest, then green, then blue. The file has 4913 rows.
+
+In vidcut:
+
+- vidcut reads `.cube` and `.vlt` files in all places that take a LUT. The extension, in upper or lower case, selects the reader.
+  - A path with another extension is read as a `.cube` file.
+- A value `v` of a `.vlt` file is `v / 4095`.
+- The grid points of a `.vlt` file stay where the Panasonic spec puts them: at `256 k / 4095`, and the last one at 1.
+  - Thus a `.vlt` file whose rows repeat their grid points gives each input unchanged.
+  - Resolve is not measured with a `.vlt` file ([todo](todo/luts.md)).
+- vidcut refuses a `.vlt` file that the Panasonic spec does not allow:
+  - a size other than 17;
+  - a 1D table or an input range;
+  - a value that is not a whole number from 0 to 4095.
+- vidcut does not read CLF files, DCTL files, or the `.ilut`, `.olut` and `.dat` files ([todo](todo/luts.md)).
+- vidcut ignores `LUT_IN_VIDEO_RANGE` and `LUT_OUT_VIDEO_RANGE` in a `.cube` file ([todo](todo/luts.md)).
+
 **Where a LUT goes:**
 
 - The `Input LUT` of a clip and a LUT on its node use the same math.
@@ -9204,7 +9245,7 @@ In vidcut:
 
 - The LUT folder of vidcut is `LUT` in the folder of its preferences. `luts.folders` in the preferences adds more folders.
   - The LUT Locations row of the General page of the Preferences window adds and removes them.
-- vidcut lists the `.cube` files of these folders and of their subfolders, in the order of their paths in their folders, by character code.
+- vidcut lists the `.cube` and `.vlt` files of these folders and of their subfolders. The list is in the order of their paths in their folders, by character code.
   - It reads the folders at start, on `Update Lists`, and when the LUT Locations change. `luts.list` gives the list to a script.
   - A `luts.list` from a script does the same as `Update Lists`. Thus the menus of an open GUI show its list.
 - The `LUT` submenu of the pool and the Input LUT row of the Inspector set the Input LUT of media items.
@@ -9213,7 +9254,7 @@ In vidcut:
   - The default of the Color Viewer LUT is `Use video monitoring selection`. The default of the Scopes LUT is `No LUT selected`.
   - `Update Lists` also reads the LUT files of the viewers, the scopes and the thumbnails again. Thus a file that changed in place shows its new look.
 - A LUT that is set but not in the list shows by its file name, with its check mark.
-- `media.set` and `project.set` take the path of any `.cube` file. Thus a script can give a file outside the LUT folders.
+- `media.set` and `project.set` take the path of any `.cube` or `.vlt` file. Thus a script can give a file outside the LUT folders.
 
 ### The scaling filter
 
