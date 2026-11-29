@@ -56,18 +56,17 @@ impl Run {
 }
 
 impl super::Run for Run {
-    fn push(&mut self, _index: i64, _pts: Option<i64>, _rgb: &Video) -> Result<Vec<super::Out>> {
-        Err(Error::Invalid(
-            "the AI upscaler of macOS takes VideoToolbox frames".into(),
-        ))
-    }
-
-    fn push_frame(&mut self, index: i64, f: &Video) -> Result<Vec<super::Out>> {
-        let made = self.scaler.scale_frame(index, f)?;
+    fn push(&mut self, index: i64, pts: Option<i64>, rgb: &Video) -> Result<Vec<super::Out>> {
+        if !crate::screen::held::is_float(rgb) {
+            return Err(Error::Invalid(
+                "the AI upscaler of macOS takes 32-bit float pictures".into(),
+            ));
+        }
+        let made = self.scaler.scale(index, crate::screen::held::held(rgb)?)?;
         Ok(vec![super::Out {
             index,
-            pts: f.pts(),
-            picture: super::Picture::Frame(made),
+            pts,
+            picture: super::Picture::Held(made),
         }])
     }
 
@@ -104,11 +103,11 @@ mod imp {
             Err(Error::Invalid(NEEDS.into()))
         }
 
-        pub(super) fn scale_frame(
+        pub(super) fn scale(
             &mut self,
             _index: i64,
-            _f: &crate::ffmpeg::frame::Video,
-        ) -> Result<crate::ffmpeg::frame::Video> {
+            _src: &crate::screen::held::Held,
+        ) -> Result<crate::screen::held::Held> {
             match self.0 {}
         }
     }
@@ -137,10 +136,8 @@ mod imp {
 
     use super::NEEDS;
     use crate::error::{Error, Result};
-    use crate::ffmpeg::frame::Video;
-    use crate::frame_processor::{
-        Frames, HALF, Transfer, buffer, format_in, fourcc, frame, numbers, pixels, pool,
-    };
+    use crate::frame_processor::{HALF, buffer, format_in, fourcc, frame, numbers, pool};
+    use crate::screen::held::Held;
 
     const MISSING: &str = "macOS's super-resolution models aren't on this Mac yet: pass \
                            download (--download) to let macOS download them. macOS doesn't give \
@@ -274,11 +271,8 @@ mod imp {
         processor: Retained<VTFrameProcessor>,
         sources: CFRetained<CVPixelBufferPool>,
         outputs: CFRetained<CVPixelBufferPool>,
-        transfer: Transfer,
         fix: crate::compute::Gpu,
-        shrink: Option<crate::lanczos::Lanczos>,
-        frames: Frames,
-        enlarged: (u32, u32),
+        size: (u32, u32),
         made: (u32, u32),
         last: Option<(
             Retained<VTFrameProcessorFrame>,
@@ -330,37 +324,34 @@ mod imp {
                 processor,
                 sources,
                 outputs,
-                transfer: Transfer::new(WHAT)?,
                 fix: crate::compute::Gpu::start(WHAT, 0).map_err(Error::Invalid)?,
-                shrink: None,
-                frames: Frames::default(),
-                enlarged,
+                size,
                 made,
                 last: None,
             })
         }
 
-        pub(super) fn scale_frame(&mut self, index: i64, f: &Video) -> Result<Video> {
+        pub(super) fn scale(&mut self, index: i64, src: &Held) -> Result<Held> {
             let clock = std::time::Instant::now();
             let source = buffer(&self.sources, WHAT)?;
-            let matrix = crate::color::colors_of(f).matrix;
-            self.transfer.run(pixels(f, WHAT)?, &source, matrix, WHAT)?;
             source.remove_all_attachments();
+            crate::upscale::fix::upload_clamped(&self.fix, src.buffer(), &source)?;
             let wrote = clock.elapsed();
             let enlarged = self.enlarge(index, &source)?;
-            let fixed = buffer(&self.outputs, WHAT)?;
-            crate::upscale::fix::on_buffers(&self.fix, (&source, &enlarged, &fixed))?;
             let scaled = clock.elapsed();
-            let big = self
-                .frames
-                .made(&self.transfer, &fixed, f, self.enlarged, WHAT)?;
-            fixed.remove_all_attachments();
-            let out = match crate::lanczos::sized(&mut self.shrink, &big, self.made)? {
-                Some(small) => small,
-                None => big,
-            };
+            let out = crate::upscale::fix::on_macos_buffers(
+                &self.fix,
+                src.buffer(),
+                self.size,
+                &enlarged,
+                self.made,
+            )?;
             told(index, wrote, scaled, clock);
-            Ok(out)
+            Ok(Held::new(
+                out,
+                (&self.fix.device, &self.fix.queue),
+                self.fix.id,
+            ))
         }
 
         fn enlarge(
@@ -411,7 +402,7 @@ mod imp {
     ) {
         crate::debug!(
             "ai",
-            "macOS: frame {index}: in {:.1} ms, scaled in {:.1} ms, out in {:.1} ms",
+            "macOS: frame {index}: in {:.1} ms, scaled in {:.1} ms, fix+shrink in {:.1} ms",
             wrote.as_secs_f64() * 1e3,
             (scaled - wrote).as_secs_f64() * 1e3,
             (clock.elapsed() - scaled).as_secs_f64() * 1e3
@@ -422,6 +413,69 @@ mod imp {
         fn drop(&mut self) {
             // SAFETY: the session that `open` started.
             unsafe { self.processor.endSession() };
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use std::path::PathBuf;
+
+    use vidcut_core::model::Upscaler;
+
+    use crate::export::video::rgb_picture;
+    use crate::ffmpeg::{format::Pixel, frame};
+    use crate::screen::held::{Depth, RGBAF32, tag};
+    use crate::upscale::{Picture, made_size, open};
+
+    #[test]
+    fn macos_upscale_keeps_float_values() {
+        if super::get_ready(false).is_err() {
+            return;
+        }
+        const LEVELS: [f32; 4] = [-0.25, 0.5, 4.0, 16.0];
+        let small = (64_u32, 64_u32);
+        let to = made_size(Upscaler::Macos, small, (256, 256));
+        let mut f = frame::Video::new(Pixel::GBRPF32LE, small.0, small.1);
+        tag(&mut f, None);
+        for p in 0..3 {
+            let stride = f.stride(p);
+            let data = f.data_mut(p);
+            for y in 0..small.1 as usize {
+                let v = LEVELS[y / 16].to_le_bytes();
+                for dst in data[y * stride..y * stride + small.0 as usize * 4]
+                    .as_chunks_mut::<4>()
+                    .0
+                {
+                    *dst = v;
+                }
+            }
+        }
+        let mut drawn = None;
+        let gpu_in = rgb_picture(
+            &mut drawn,
+            &f,
+            &PathBuf::from("test"),
+            small,
+            (0, (Depth::Float, None)),
+        )
+        .expect("rgb");
+        let mut run = open(Upscaler::Macos, small, to, 0, Box::new(|_| {})).expect("open");
+        let mut outs = run.push(0, Some(0), &gpu_in).expect("push");
+        outs.extend(run.finish().expect("finish"));
+        let Picture::Held(held) = outs.pop().expect("out").picture;
+        let raw = held
+            .read(to.0 as usize * to.1 as usize * RGBAF32)
+            .expect("read");
+        let band_h = to.1 as usize / 4;
+        for (b, &want) in LEVELS.iter().enumerate() {
+            let y = b * band_h + band_h / 2;
+            let off = (y * to.0 as usize + to.0 as usize / 2) * 16;
+            let got = f32::from_le_bytes(raw[off..off + 4].try_into().expect("f32"));
+            assert!(
+                got.is_finite() && (got - want).abs() < 1e-2,
+                "{want}: {got}"
+            );
         }
     }
 }

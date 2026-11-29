@@ -303,7 +303,6 @@ impl<N: Network> Slot<N> {
 
 pub(crate) enum Picture {
     Held(crate::screen::held::Held),
-    Frame(crate::ffmpeg::frame::Video),
 }
 
 pub(crate) struct Out {
@@ -321,11 +320,6 @@ pub(crate) trait Run: Send {
         pts: Option<i64>,
         rgb: &crate::ffmpeg::frame::Video,
     ) -> Result<Vec<Out>>;
-
-    fn push_frame(&mut self, index: i64, f: &crate::ffmpeg::frame::Video) -> Result<Vec<Out>> {
-        let _ = (index, f);
-        Err(Error::Invalid("this upscaler takes RGB pictures".into()))
-    }
 
     fn finish(&mut self) -> Result<Vec<Out>>;
 }

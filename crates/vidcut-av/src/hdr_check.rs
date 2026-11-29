@@ -8,7 +8,7 @@ use vidcut_core::model::{Hdr, Retime, Sharpness, Upscaler};
 
 use crate::decode::{Input, Reading, VideoReader};
 use crate::error::{Error, Result};
-use crate::export::video::{rgb_picture, surface_picture};
+use crate::export::video::rgb_picture;
 use crate::ffmpeg::frame;
 use crate::upscale::{Out, Picture};
 
@@ -51,13 +51,6 @@ pub fn coding_name(coding: Option<Hdr>) -> &'static str {
     }
 }
 
-fn upscale_depth(u: Upscaler) -> crate::screen::held::Depth {
-    match u {
-        Upscaler::AiFast | Upscaler::AiSlow => crate::screen::held::Depth::Float,
-        _ => crate::screen::held::Depth::Sixteen,
-    }
-}
-
 pub fn run(
     clip: &Clip,
     count: usize,
@@ -79,15 +72,15 @@ pub fn run(
             true => Vec::new(),
             false => draw_all(&mut drawn, &source, &clip.path, SMALL, (0, form))?,
         };
-        let small_float = match upscalers.iter().any(|&u| upscale_depth(u) == Depth::Float) {
-            true => draw_all(
+        let small_float = match upscalers.is_empty() {
+            true => Vec::new(),
+            false => draw_all(
                 &mut drawn,
                 &source,
                 &clip.path,
                 SMALL,
                 (0, (Depth::Float, coding)),
             )?,
-            false => Vec::new(),
         };
         let inner: Vec<usize> = (2..count.saturating_sub(2)).collect();
         let base = match upscalers.is_empty() {
@@ -102,13 +95,7 @@ pub fn run(
         };
         for &u in upscalers {
             crate::upscale::get_ready(dir, u, false)?;
-            let made = match u {
-                Upscaler::Macos => by_macos(&mut drawn, &source, &clip.path, form)?,
-                _ => match upscale_depth(u) {
-                    Depth::Float => upscaled(u, &small_float, Depth::Float)?,
-                    d => upscaled(u, &small, d)?,
-                },
-            };
+            let made = upscaled(u, &small_float, Depth::Float)?;
             rows.push(Row {
                 clip: clip.name.clone(),
                 test: "Upscale",
@@ -124,39 +111,17 @@ pub fn run(
             continue;
         }
         let pairs: Vec<usize> = (0..count.saturating_sub(2)).step_by(2).collect();
-        let retime_refs = match retimes.iter().any(|&r| r != Retime::Macos) {
-            true => draw_all(
-                &mut drawn,
-                &source,
-                &clip.path,
-                FULL,
-                (0, (Depth::Float, coding)),
-            )?,
-            false => Vec::new(),
-        };
-        let frames = match retimes.contains(&Retime::Macos) {
-            true => source
-                .iter()
-                .map(|f| surface_picture(&mut drawn, f, &clip.path, FULL, form))
-                .collect::<Result<Vec<_>>>()?,
-            false => Vec::new(),
-        };
-        let mut made_by = |r: Retime| {
+        let retime_refs = draw_all(
+            &mut drawn,
+            &source,
+            &clip.path,
+            FULL,
+            (0, (Depth::Float, coding)),
+        )?;
+        let made_by = |r: Retime| {
             pairs
                 .iter()
-                .map(|&i| match r == Retime::Macos && !frames.is_empty() {
-                    true => {
-                        let made = between_frames(clip, &frames, i)?;
-                        bytes(&rgb_picture(
-                            &mut drawn,
-                            &made,
-                            &clip.path,
-                            FULL,
-                            (0, (Depth::Sixteen, coding)),
-                        )?)
-                    }
-                    false => read(between(r, clip, &retime_refs, i)?, Depth::Float),
-                })
+                .map(|&i| read(between(r, clip, &retime_refs, i)?, Depth::Float))
                 .collect::<Result<Vec<_>>>()
         };
         let blend = made_by(Retime::FrameBlend)?;
@@ -189,12 +154,10 @@ pub fn pictures(
     upscalers: &[Upscaler],
     dir: &Path,
 ) -> Result<Vec<(String, Vec<u8>)>> {
+    use crate::screen::held::Depth;
     let source = decoded(clip, count)?;
     let hdr = crate::color::Source::of(&source[0]).hdr;
-    let form = (
-        crate::screen::held::Depth::Sixteen,
-        Some(hdr.unwrap_or(Hdr::Pq)),
-    );
+    let form = (Depth::Sixteen, Some(hdr.unwrap_or(Hdr::Pq)));
     let mut drawn = None;
     let path = clip.path.as_path();
     let truth = bytes(&rgb_picture(&mut drawn, &source[k], path, FULL, (0, form))?)?;
@@ -202,23 +165,12 @@ pub fn pictures(
         .iter()
         .map(|f| rgb_picture(&mut drawn, f, path, SMALL, (0, form)))
         .collect::<Result<Vec<_>>>()?;
-    let small_float = match upscalers
-        .iter()
-        .any(|&u| upscale_depth(u) == crate::screen::held::Depth::Float)
-    {
-        true => source
+    let small_float = match upscalers.is_empty() {
+        true => Vec::new(),
+        false => source
             .iter()
-            .map(|f| {
-                rgb_picture(
-                    &mut drawn,
-                    f,
-                    path,
-                    SMALL,
-                    (0, (crate::screen::held::Depth::Float, form.1)),
-                )
-            })
+            .map(|f| rgb_picture(&mut drawn, f, path, SMALL, (0, (Depth::Float, form.1))))
             .collect::<Result<Vec<_>>>()?,
-        false => Vec::new(),
     };
     let sharp = crate::screen::kernel(Some(Sharpness::Medium));
     let classic = bytes(&rgb_picture(
@@ -231,15 +183,7 @@ pub fn pictures(
     let mut out = vec![("truth".into(), truth), ("classic".into(), classic)];
     for &u in upscalers {
         crate::upscale::get_ready(dir, u, false)?;
-        let mut made = match u {
-            Upscaler::Macos => by_macos(&mut drawn, &source, path, form)?,
-            _ => match upscale_depth(u) {
-                crate::screen::held::Depth::Float => {
-                    upscaled(u, &small_float, crate::screen::held::Depth::Float)?
-                }
-                d => upscaled(u, &small, d)?,
-            },
-        };
+        let mut made = upscaled(u, &small_float, Depth::Float)?;
         out.push((crate::upscale::name(u).into(), made.swap_remove(k)));
     }
     Ok(out)
@@ -315,9 +259,6 @@ fn read(picture: Picture, depth: crate::screen::held::Depth) -> Result<Vec<u8>> 
                 &h.read(FULL.0 as usize * FULL.1 as usize * RGBAF32)?,
             )),
         },
-        Picture::Frame(_) => Err(Error::Invalid(
-            "a model gave a VideoToolbox frame for RGB input".into(),
-        )),
     }
 }
 
@@ -330,44 +271,19 @@ fn put(out: &mut [Option<Picture>], outs: Vec<Out>) {
     }
 }
 
-fn by_macos(
-    drawn: &mut Option<crate::export::video::Single>,
-    source: &[frame::Video],
-    path: &Path,
-    form: crate::export::video::Form,
-) -> Result<Vec<Vec<u8>>> {
-    let small = source
-        .iter()
-        .map(|f| surface_picture(drawn, f, path, SMALL, form))
-        .collect::<Result<Vec<_>>>()?;
-    upscaled_pictures(Upscaler::Macos, &small, true)?
-        .into_iter()
-        .map(|p| match p {
-            Picture::Frame(f) => bytes(&rgb_picture(
-                drawn,
-                &f,
-                path,
-                FULL,
-                (0, (crate::screen::held::Depth::Sixteen, form.1)),
-            )?),
-            p => read(p, crate::screen::held::Depth::Sixteen),
-        })
-        .collect()
-}
-
 fn upscaled(
     u: Upscaler,
     small: &[frame::Video],
     depth: crate::screen::held::Depth,
 ) -> Result<Vec<Vec<u8>>> {
-    upscaled_pictures(u, small, false)?
+    upscaled_pictures(u, small)?
         .into_iter()
         .map(|p| read(p, depth))
         .collect()
 }
 
-fn upscaled_pictures(u: Upscaler, small: &[frame::Video], frames: bool) -> Result<Vec<Picture>> {
-    upscaled_pictures_at(u, SMALL, FULL, small, frames)
+fn upscaled_pictures(u: Upscaler, small: &[frame::Video]) -> Result<Vec<Picture>> {
+    upscaled_pictures_at(u, SMALL, FULL, small)
 }
 
 fn upscaled_pictures_at(
@@ -375,7 +291,6 @@ fn upscaled_pictures_at(
     from: (u32, u32),
     to: (u32, u32),
     small: &[frame::Video],
-    frames: bool,
 ) -> Result<Vec<Picture>> {
     let name = crate::upscale::name(u);
     let made = crate::upscale::made_size(u, from, to);
@@ -397,10 +312,7 @@ fn upscaled_pictures_at(
         let mut run = crate::upscale::open(u, from, made, first as i64, sink)?;
         let mut outs = Vec::new();
         for (i, f) in small.iter().enumerate().take(last + 1).skip(first) {
-            outs.extend(match frames {
-                true => run.push_frame(i as i64, f)?,
-                false => run.push(i as i64, Some(i as i64), f)?,
-            });
+            outs.extend(run.push(i as i64, Some(i as i64), f)?);
         }
         outs.extend(run.finish()?);
         put(&mut out, outs);
@@ -421,11 +333,6 @@ fn upscaled_pictures_at(
 fn between(r: Retime, clip: &Clip, refs: &[frame::Video], i: usize) -> Result<Picture> {
     let key = (clip.path.clone(), i as u64, i as i64, i as i64 + 2);
     crate::interpolate::between(r, &key, &refs[i], &refs[i + 2], FULL, 0.5)
-}
-
-fn between_frames(clip: &Clip, frames: &[frame::Video], i: usize) -> Result<frame::Video> {
-    let key = (clip.path.clone(), i as u64, i as i64, i as i64 + 2);
-    crate::interpolate::between_frames(&key, &frames[i], &frames[i + 2], FULL, 0.5)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -469,43 +376,27 @@ pub fn speed(
 ) -> Result<Speed> {
     let source = decoded(clip, count)?;
     let mut drawn = None;
-    let form = (
-        match model {
-            Model::Upscaler(u) => upscale_depth(u),
-            Model::Retime(_) => crate::screen::held::Depth::Float,
-        },
-        coding,
-    );
+    let form = (crate::screen::held::Depth::Float, coding);
     let size = match model {
         Model::Upscaler(_) => SMALL,
         Model::Retime(_) => FULL,
     };
-    let framed = matches!(
-        model,
-        Model::Upscaler(Upscaler::Macos) | Model::Retime(Retime::Macos)
-    );
     let inputs = source
         .iter()
-        .map(|f| match framed {
-            true => surface_picture(&mut drawn, f, &clip.path, size, form),
-            false => rgb_picture(&mut drawn, f, &clip.path, size, (0, form)),
-        })
+        .map(|f| rgb_picture(&mut drawn, f, &clip.path, size, (0, form)))
         .collect::<Result<Vec<_>>>()?;
     let pairs: Vec<usize> = (0..count.saturating_sub(2)).step_by(2).collect();
     let once = || -> Result<(Vec<Picture>, usize)> {
         match model {
             Model::Upscaler(u) => {
                 crate::upscale::get_ready(dir, u, false)?;
-                Ok((upscaled_pictures(u, &inputs, framed)?, inputs.len()))
+                Ok((upscaled_pictures(u, &inputs)?, inputs.len()))
             }
             Model::Retime(r) => {
                 crate::interpolate::get_ready(dir, r, false)?;
                 let made = pairs
                     .iter()
-                    .map(|&i| match framed {
-                        true => between_frames(clip, &inputs, i).map(Picture::Frame),
-                        false => between(r, clip, &inputs, i),
-                    })
+                    .map(|&i| between(r, clip, &inputs, i))
                     .collect::<Result<Vec<_>>>()?;
                 Ok((made, pairs.len()))
             }
@@ -715,11 +606,6 @@ fn read_floats(picture: Picture, (w, h): (u32, u32)) -> Result<Vec<[f32; 4]>> {
         Picture::Held(h_buf) => {
             h_buf.read(w as usize * h as usize * crate::screen::held::RGBAF32)?
         }
-        Picture::Frame(_) => {
-            return Err(Error::Invalid(
-                "a model gave a VideoToolbox frame for float RGB input".into(),
-            ));
-        }
     };
     Ok(rgba_floats(&raw))
 }
@@ -895,7 +781,14 @@ pub fn check_float(dir: &Path) -> Result<()> {
         ));
     }
 
+    #[cfg(target_os = "macos")]
+    let retimes = [Retime::FrameBlend, Retime::Macos];
+    #[cfg(not(target_os = "macos"))]
     let retimes = [Retime::FrameBlend, Retime::AiFast, Retime::AiSlow];
+    #[cfg(target_os = "macos")]
+    let exr_retime = Retime::Macos;
+    #[cfg(not(target_os = "macos"))]
+    let exr_retime = Retime::AiSlow;
     let mut exr_frame = None;
     println!("float static (256x256 bands: -0.25, 0.5, 4.0, 16.0) & moving bars (t=0.5):");
     for (idx, &r) in retimes.iter().enumerate() {
@@ -943,7 +836,7 @@ pub fn check_float(dir: &Path) -> Result<()> {
             )));
         }
 
-        if r == Retime::AiSlow {
+        if r == exr_retime {
             let held_out = crate::interpolate::between(
                 r,
                 &(key_path.clone(), 300, 0, 1),
@@ -952,17 +845,20 @@ pub fn check_float(dir: &Path) -> Result<()> {
                 size,
                 0.5,
             )?;
-            if let Picture::Held(h) = held_out {
-                exr_frame = Some(picture(h, size, None, (Depth::Float, None))?);
-            }
+            let Picture::Held(h) = held_out;
+            exr_frame = Some(picture(h, size, None, (Depth::Float, None))?);
         }
     }
 
-    let held_f = exr_frame.ok_or_else(|| Error::Invalid("missing EMA float frame".into()))?;
+    let held_f = exr_frame.ok_or_else(|| Error::Invalid("missing float retime frame".into()))?;
     let exr_bands = round_trip_exr(&held_f, size, &LEVELS, "float-retime-check")?;
     println!(
-        "  OpenEXR round-trip (EMA-VFI) bands=[{:.4}, {:.4}, {:.4}, {:.4}]",
-        exr_bands[0], exr_bands[1], exr_bands[2], exr_bands[3]
+        "  OpenEXR round-trip ({}) bands=[{:.4}, {:.4}, {:.4}, {:.4}]",
+        crate::interpolate::name(exr_retime),
+        exr_bands[0],
+        exr_bands[1],
+        exr_bands[2],
+        exr_bands[3]
     );
 
     let small_size = (64_u32, 64_u32);
@@ -983,28 +879,27 @@ pub fn check_float(dir: &Path) -> Result<()> {
             "float upscale check expected RGBAF32LE held pictures".into(),
         ));
     }
-    for (u, short_label, exr_name) in [
+    #[cfg(target_os = "macos")]
+    let upscalers = [(Upscaler::Macos, "AI (macOS)", "float-macos-check")];
+    #[cfg(not(target_os = "macos"))]
+    let upscalers = [
         (Upscaler::AiFast, "AI Fast (NanoVSR)", "float-nanovsr-check"),
         (
             Upscaler::AiSlow,
             "AI Slow (FlashVSR+)",
             "float-flashvsr-check",
         ),
-    ] {
+    ];
+    for (u, short_label, exr_name) in upscalers {
         crate::upscale::get_ready(dir, u, false)?;
         let scale_model = crate::upscale::name(u);
-        let upscaled_out = upscaled_pictures_at(u, small_size, size, &chunk, false)?;
-        let first_held = match &upscaled_out[0] {
-            Picture::Held(h) => h.clone(),
-            Picture::Frame(_) => {
-                return Err(Error::Invalid(format!(
-                    "unexpected VideoToolbox frame from {scale_model}"
-                )));
-            }
-        };
+        let to = crate::upscale::made_size(u, small_size, size);
+        let upscaled_out = upscaled_pictures_at(u, small_size, to, &chunk)?;
+        let Picture::Held(first_held) = &upscaled_out[0];
+        let first_held = first_held.clone();
         let mut first_px = None;
         for (idx, pic) in upscaled_out.into_iter().enumerate() {
-            let px = read_floats(pic, size)?;
+            let px = read_floats(pic, to)?;
             check_finite(&px, &format!("{scale_model} frame {idx}"))?;
             if idx == 0 {
                 first_px = Some(px);
@@ -1013,15 +908,13 @@ pub fn check_float(dir: &Path) -> Result<()> {
         let scale_px =
             first_px.ok_or_else(|| Error::Invalid(format!("missing {scale_model} frame 0")))?;
         let (u_min, u_max) = check_finite(&scale_px, scale_model)?;
+        let band_h = to.1 / 4;
+        let pad = band_h / 4;
         let mut scale_bands = [0.0_f32; 4];
         for b in 0..4 {
-            scale_bands[b] = region_stats(
-                &scale_px,
-                size,
-                16..240,
-                (b as u32 * 64 + 16)..(b as u32 * 64 + 48),
-            )
-            .1;
+            let y0 = b as u32 * band_h + pad;
+            let y1 = (b as u32 + 1) * band_h - pad;
+            scale_bands[b] = region_stats(&scale_px, to, 16..(to.0 - 16), y0..y1).1;
             if (scale_bands[b] - LEVELS[b]).abs() > 1e-2 {
                 return Err(Error::Invalid(format!(
                     "{scale_model} static band {} mean {:.4} drifted from {:.4}",
@@ -1030,8 +923,12 @@ pub fn check_float(dir: &Path) -> Result<()> {
             }
         }
         println!(
-            "  {:<19} static 64->256 min={:.4} max={:.4} bands=[{:.4}, {:.4}, {:.4}, {:.4}]",
+            "  {:<19} static {}x{}->{}x{} min={:.4} max={:.4} bands=[{:.4}, {:.4}, {:.4}, {:.4}]",
             short_label,
+            small_size.0,
+            small_size.1,
+            to.0,
+            to.1,
             u_min,
             u_max,
             scale_bands[0],
@@ -1039,8 +936,8 @@ pub fn check_float(dir: &Path) -> Result<()> {
             scale_bands[2],
             scale_bands[3]
         );
-        let exr_scale_f = picture(first_held, size, None, (Depth::Float, None))?;
-        let exr_scale_bands = round_trip_exr(&exr_scale_f, size, &LEVELS, exr_name)?;
+        let exr_scale_f = picture(first_held, to, None, (Depth::Float, None))?;
+        let exr_scale_bands = round_trip_exr(&exr_scale_f, to, &LEVELS, exr_name)?;
         println!(
             "  OpenEXR round-trip ({short_label}) bands=[{:.4}, {:.4}, {:.4}, {:.4}]",
             exr_scale_bands[0], exr_scale_bands[1], exr_scale_bands[2], exr_scale_bands[3]
@@ -1235,8 +1132,13 @@ fn check_float_clips(dir: &Path) -> Result<()> {
     );
 
     let mut tested = 0usize;
-    crate::upscale::get_ready(dir, Upscaler::AiFast, false)?;
-    crate::upscale::get_ready(dir, Upscaler::AiSlow, false)?;
+    #[cfg(target_os = "macos")]
+    crate::upscale::get_ready(dir, Upscaler::Macos, false)?;
+    #[cfg(not(target_os = "macos"))]
+    {
+        crate::upscale::get_ready(dir, Upscaler::AiFast, false)?;
+        crate::upscale::get_ready(dir, Upscaler::AiSlow, false)?;
+    }
     for (name, path, start, coding, to_bt709) in specs {
         if !path.exists() {
             println!("  {name:<18} skipped (missing {})", path.display());
@@ -1336,7 +1238,10 @@ fn check_float_clips(dir: &Path) -> Result<()> {
             return Err(Error::Invalid(format!("{name}: no non-cut pairs found")));
         }
         eval_retime("Frame Blend (kept)", &gpu_full, Retime::FrameBlend, &kept)?;
-        for (model_label, clamp_label, r) in [
+        #[cfg(target_os = "macos")]
+        let clip_retimes = [("AI (macOS)", "AI (macOS 0..1)", Retime::Macos)];
+        #[cfg(not(target_os = "macos"))]
+        let clip_retimes = [
             (
                 "AI Fast (RIFE 4.25)",
                 "AI Fast (clamped 0..1)",
@@ -1347,7 +1252,8 @@ fn check_float_clips(dir: &Path) -> Result<()> {
                 "AI Slow (clamped 0..1)",
                 Retime::AiSlow,
             ),
-        ] {
+        ];
+        for (model_label, clamp_label, r) in clip_retimes {
             let full_e = eval_retime(model_label, &gpu_full, r, &kept)?;
             let clamp_e = eval_retime(clamp_label, &gpu_clamp, r, &kept)?;
             if full_e.n_hi1 > 0
@@ -1360,6 +1266,15 @@ fn check_float_clips(dir: &Path) -> Result<()> {
             }
         }
 
+        #[cfg(target_os = "macos")]
+        let small_size = crate::upscale::made_size(Upscaler::Macos, (320, 180), size);
+        #[cfg(target_os = "macos")]
+        let small_size = if small_size == size {
+            (320_u32, 180_u32)
+        } else {
+            (640_u32, 360_u32)
+        };
+        #[cfg(not(target_os = "macos"))]
         let small_size = (320_u32, 180_u32);
         let inner: Vec<usize> = (2..count - 2).collect();
         let sharp = crate::screen::kernel(Some(Sharpness::Medium));
@@ -1404,7 +1319,7 @@ fn check_float_clips(dir: &Path) -> Result<()> {
         score_upscale("Classic (Upscale)", &classic_px);
         let run_upscaler =
             |u: Upscaler, label: &str, small: &[frame::Video]| -> Result<LinearEval> {
-                let pics = upscaled_pictures_at(u, small_size, size, small, false)?;
+                let pics = upscaled_pictures_at(u, small_size, size, small)?;
                 let px = pics
                     .into_iter()
                     .enumerate()
@@ -1416,7 +1331,10 @@ fn check_float_clips(dir: &Path) -> Result<()> {
                     .collect::<Result<Vec<_>>>()?;
                 Ok(score_upscale(label, &px))
             };
-        for (u, full_label, clamp_label) in [
+        #[cfg(target_os = "macos")]
+        let clip_upscalers = [(Upscaler::Macos, "AI (macOS)", "AI (macOS 0..1)")];
+        #[cfg(not(target_os = "macos"))]
+        let clip_upscalers = [
             (
                 Upscaler::AiFast,
                 "AI Fast (NanoVSR 5.4M)",
@@ -1427,7 +1345,8 @@ fn check_float_clips(dir: &Path) -> Result<()> {
                 "AI Slow (FlashVSR+)",
                 "AI Slow (FlashVSR 0..1)",
             ),
-        ] {
+        ];
+        for (u, full_label, clamp_label) in clip_upscalers {
             let scale_full = run_upscaler(u, full_label, &small_full)?;
             let scale_clamp = run_upscaler(u, clamp_label, &small_clamp)?;
             if scale_full.n_hi1 > 0

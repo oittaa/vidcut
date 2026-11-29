@@ -51,6 +51,11 @@ impl Held {
         self.gpu == gpu.id
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn on_id(&self, gpu: u64) -> bool {
+        self.gpu == gpu
+    }
+
     pub(crate) fn read(&self, len: usize) -> Result<Vec<u8>> {
         let size = self.buffer.size();
         let staging = self.device.create_buffer(&wgpu::BufferDescriptor {

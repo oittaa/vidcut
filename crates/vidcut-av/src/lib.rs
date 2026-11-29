@@ -27,8 +27,6 @@ pub mod hdr_check;
 pub mod hw;
 pub mod interpolate;
 pub mod isolate;
-#[cfg(target_os = "macos")]
-pub(crate) mod lanczos;
 pub mod light;
 pub mod mask;
 #[cfg(target_os = "macos")]

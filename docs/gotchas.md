@@ -328,8 +328,8 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
 - **macOS's frame processors list few pixel formats** (macOS 27.2, Apple M4).
   - The frame rate conversion and the super-resolution scaler of `VTFrameProcessor` each list only RGhA, 64-bit RGBA in half floats.
   - Other Macs can list other formats. `vidcut doctor` shows the list of this Mac (`macos_frame_processors`).
-  - The frame rate conversion takes RGhA first (`HALF_FIRST`). Why: an 8-bit format would cut 16-bit and HDR pictures to 8 bits.
-  - The scaler takes only RGhA (`HALF`). Why: the color fix reads and writes its buffers as half floats.
+  - The frame rate conversion and the super-resolution scaler each take RGhA (`HALF`).
+  - Why: `VTFrameProcessor` runs on 0..1 values in RGhA while float shaders keep values outside 0..1 around them.
 - **zeno's mask is placed one mask too low** (0.3) when it renders with the origin at the bottom left before it has measured itself.
   - The top that it reports is the bottom edge of the mask.
   - swash measures first. `stroked` in `burn.rs` calls `inspect` before `render` to do the same.

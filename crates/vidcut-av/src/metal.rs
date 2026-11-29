@@ -4,28 +4,20 @@ use objc2_core_foundation::CFRetained;
 use objc2_core_video::CVPixelBufferGetIOSurface;
 use objc2_io_surface::IOSurfaceRef;
 use objc2_metal::{
-    MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandQueue, MTLCreateSystemDefaultDevice,
-    MTLDevice, MTLPixelFormat, MTLTexture, MTLTextureDescriptor, MTLTextureType, MTLTextureUsage,
+    MTLPixelFormat, MTLTexture, MTLTextureDescriptor, MTLTextureType, MTLTextureUsage,
 };
 
 use crate::error::{Error, Result};
 use crate::ffmpeg::frame::Video;
-use crate::frame_processor::{failed, pixels};
+use crate::frame_processor::pixels;
 
 pub(crate) type Device = Retained<ProtocolObject<dyn MTLDevice>>;
-pub(crate) type Queue = Retained<ProtocolObject<dyn MTLCommandQueue>>;
 pub(crate) type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
+
+use objc2_metal::MTLDevice;
 
 fn refused(what: &str, why: &str) -> Error {
     Error::Invalid(format!("{what}: {why}"))
-}
-
-pub(crate) fn device(what: &str) -> Result<(Device, Queue)> {
-    let device = MTLCreateSystemDefaultDevice().ok_or_else(|| refused(what, "no Metal device"))?;
-    let queue = device
-        .newCommandQueue()
-        .ok_or_else(|| refused(what, "no command queue"))?;
-    Ok((device, queue))
 }
 
 pub(crate) fn surface(f: &Video, what: &str) -> Result<CFRetained<IOSurfaceRef>> {
@@ -105,14 +97,4 @@ pub(crate) fn imported(
             uses,
         )
     })
-}
-
-pub(crate) fn ended(buffer: &ProtocolObject<dyn MTLCommandBuffer>, what: &str) -> Result<()> {
-    if buffer.status() == MTLCommandBufferStatus::Completed {
-        return Ok(());
-    }
-    Err(buffer.error().map_or_else(
-        || refused(what, "the work did not end"),
-        |e| failed(what, e),
-    ))
 }

@@ -534,7 +534,7 @@ impl Gpu {
         Ok(out)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", test))]
     pub(crate) fn dispatch_bound(
         &self,
         pass: &mut wgpu::ComputePass,

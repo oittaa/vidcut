@@ -106,11 +106,6 @@ const GENERATED_KEPT: usize = 2;
 
 const TITLES_KEPT: usize = 2;
 
-enum Fed {
-    Rgb(frame::Video),
-    Frame(frame::Video),
-}
-
 pub(crate) type Form = (crate::screen::held::Depth, Option<Hdr>);
 
 const PLAIN: Form = (crate::screen::held::Depth::Eight, None);
@@ -125,9 +120,9 @@ fn form_of(f: &frame::Video) -> Form {
 fn upscale_form(upscaler: Upscaler, timeline: Option<Hdr>) -> Form {
     use crate::screen::held::Depth;
     match upscaler {
-        Upscaler::AiFast => (Depth::Float, timeline),
+        Upscaler::AiFast | Upscaler::Macos => (Depth::Float, timeline),
         Upscaler::AiSlow => (Depth::Float, None),
-        _ => (Depth::Sixteen, timeline),
+        Upscaler::Classic => (Depth::Sixteen, timeline),
     }
 }
 
@@ -276,7 +271,6 @@ struct Source {
     run: Option<Session>,
     queued: VecDeque<frame::Video>,
     drawn: Option<Single>,
-    framed: Drawn,
     keeper: Option<crate::hw::Keeper>,
     unkept: bool,
     before: Option<frame::Video>,
@@ -407,7 +401,6 @@ impl Source {
             run: None,
             queued: VecDeque::new(),
             drawn: None,
-            framed: Lru::new(),
             keeper: None,
             unkept: false,
             before: None,
@@ -480,7 +473,6 @@ impl Source {
             run: None,
             queued: VecDeque::new(),
             drawn: None,
-            framed: Lru::new(),
             keeper: None,
             unkept: false,
             before: None,
@@ -667,7 +659,6 @@ impl Source {
         self.prev = None;
         self.prev2 = None;
         self.rgb.clear();
-        self.framed.clear();
         self.scaled.clear();
         self.lumas.clear();
     }
@@ -676,7 +667,6 @@ impl Source {
         if self.drawn.as_ref().is_some_and(|s| !s.on_offscreen()) {
             self.drawn = None;
             self.rgb.clear();
-            self.framed.clear();
         }
     }
 
@@ -752,34 +742,6 @@ impl Source {
         self.rgb_from((&f, around), rotation, look, reading)
     }
 
-    fn frame_of(&mut self, prev: bool, look: &Look, reading: Reading) -> Result<frame::Video> {
-        let rotation = self.reader.rotation();
-        let [before, f, after] = self.neighbors(prev)?;
-        let f = f.expect("a frame");
-        let around = (before.as_ref(), after.as_ref());
-        self.frame_from((&f, around), rotation, look, reading)
-    }
-
-    fn frame_from(
-        &mut self,
-        (f, around): (&frame::Video, Around<'_>),
-        rotation: u16,
-        look: &Look,
-        reading: Reading,
-    ) -> Result<frame::Video> {
-        self.follow_offscreen();
-        let path = self.reader.path();
-        drawn_once(&mut self.framed, (f.pts(), look), || {
-            shown_frame(
-                &mut self.drawn,
-                (f, around),
-                (rotation, look),
-                reading,
-                path,
-            )
-        })
-    }
-
     fn rgb_from(
         &mut self,
         (f, around): (&frame::Video, Around<'_>),
@@ -798,15 +760,11 @@ impl Source {
         &mut self,
         (f, prev): (&frame::Video, bool),
         (look, alpha): (&Look, &Look),
-        (reading, frames): (Reading, bool),
+        reading: Reading,
     ) -> Result<frame::Video> {
         self.follow_offscreen();
         let at = (f.pts(), look);
-        let kept = match frames {
-            true => &mut self.framed,
-            false => &mut self.rgb,
-        };
-        if let Some(made) = kept_drawing(kept, at)? {
+        if let Some(made) = kept_drawing(&mut self.rgb, at)? {
             return Ok(made);
         }
         let matte = self.rgb_of(prev, alpha, reading)?;
@@ -816,18 +774,8 @@ impl Source {
             None => self.drawn.insert(Single::new(reading)?),
         };
         let drawing = (look, path, Some(&matte));
-        let made = match frames {
-            true => {
-                let out = crate::interpolate::blank(look.size)?;
-                single.surface((f, (None, None)), 0, drawing, out)?
-            }
-            false => single.held((f, (None, None)), 0, drawing)?,
-        };
-        let kept = match frames {
-            true => &mut self.framed,
-            false => &mut self.rgb,
-        };
-        keep_drawing(kept, at, &made)?;
+        let made = single.held((f, (None, None)), 0, drawing)?;
+        keep_drawing(&mut self.rgb, at, &made)?;
         Ok(made)
     }
 
@@ -1053,7 +1001,6 @@ fn made_picture(
 ) -> Result<frame::Video> {
     match picture {
         crate::upscale::Picture::Held(held) => crate::screen::held::picture(held, made, pts, form),
-        crate::upscale::Picture::Frame(f) => Ok(f),
     }
 }
 
@@ -1141,38 +1088,6 @@ fn keep_drawing(
         }
     }
     Ok(())
-}
-
-pub(crate) fn surface_picture(
-    drawn: &mut Option<Single>,
-    frame: &frame::Video,
-    path: &Path,
-    size: (u32, u32),
-    form: Form,
-) -> Result<frame::Video> {
-    let look = Look::rounded(size, 0, form);
-    shown_frame(
-        drawn,
-        (frame, (None, None)),
-        (0, &look),
-        Reading::Frames,
-        path,
-    )
-}
-
-fn shown_frame(
-    drawn: &mut Option<Single>,
-    frames: (&frame::Video, Around<'_>),
-    (rotation, look): (u16, &Look),
-    reading: Reading,
-    path: &Path,
-) -> Result<frame::Video> {
-    let single = match drawn {
-        Some(single) => single,
-        None => drawn.insert(Single::new(reading)?),
-    };
-    let out = crate::interpolate::blank(look.size)?;
-    single.surface(frames, rotation, (look, path, None), out)
 }
 
 impl Source {
@@ -1359,12 +1274,7 @@ impl Source {
                 continue;
             }
             let next = if run.own {
-                let as_is = run.id.upscaler == Upscaler::Macos;
                 match self.reader.next_frame()? {
-                    Some(f) if as_is => {
-                        self.queued.push_back(frame_ref(&f)?);
-                        Some(f)
-                    }
                     Some(f) => {
                         let kept = self.kept(&f)?;
                         self.queued.push_back(frame_ref(&kept)?);
@@ -1515,28 +1425,9 @@ impl Source {
             .with_alpha(read_as, false)
             .with_lut(run.id.lut.clone());
         let path = self.reader.path();
-        let input = match run.id.upscaler {
-            Upscaler::Macos => Fed::Frame(shown_frame(
-                &mut self.drawn,
-                (f, around),
-                (rotation, &look),
-                reading,
-                path,
-            )?),
-            _ => Fed::Rgb(shown_rgb(
-                &mut self.drawn,
-                (f, around),
-                rotation,
-                &look,
-                reading,
-                path,
-            )?),
-        };
+        let rgb = shown_rgb(&mut self.drawn, (f, around), rotation, &look, reading, path)?;
         let converted = clock.elapsed();
-        let outs = match input {
-            Fed::Rgb(rgb) => run.run.push(i, f.pts(), &rgb)?,
-            Fed::Frame(f) => run.run.push_frame(i, &f)?,
-        };
+        let outs = run.run.push(i, f.pts(), &rgb)?;
         let pushed = clock.elapsed();
         run.next = i + 1;
         run.keep(outs);
@@ -1603,10 +1494,7 @@ impl Source {
             run.lost = true;
             return Ok(());
         }
-        let kept = match run.id.upscaler == Upscaler::Macos {
-            true => frame_ref(f)?,
-            false => self.kept(f)?,
-        };
+        let kept = self.kept(f)?;
         self.run.as_mut().expect("opened").missed.push(kept);
         Ok(())
     }
@@ -1860,7 +1748,6 @@ impl FlatSide {
 struct ColorSides {
     drawn: Option<Single>,
     rgb: Drawn,
-    framed: Drawn,
     fitting: Fitting,
 }
 
@@ -1869,7 +1756,6 @@ impl ColorSides {
         Self {
             drawn: None,
             rgb: Lru::new(),
-            framed: Lru::new(),
             fitting: Fitting::none(),
         }
     }
@@ -1878,18 +1764,14 @@ impl ColorSides {
         if self.drawn.as_ref().is_some_and(|s| !s.on_offscreen()) {
             self.drawn = None;
             self.rgb.clear();
-            self.framed.clear();
         }
     }
 
-    fn flat(&mut self, f: &frame::Video, look: &Look, frames: bool) -> Result<frame::Video> {
+    fn flat(&mut self, f: &frame::Video, look: &Look) -> Result<frame::Video> {
         self.on_this_gpu();
         let drawn = &mut self.drawn;
         let path = Path::new("");
-        match frames {
-            true => shown_frame(drawn, (f, (None, None)), (0, look), Reading::Frames, path),
-            false => shown_rgb(drawn, (f, (None, None)), 0, look, Reading::Frames, path),
-        }
+        shown_rgb(drawn, (f, (None, None)), 0, look, Reading::Frames, path)
     }
 
     fn picture(
@@ -1897,7 +1779,6 @@ impl ColorSides {
         pattern: Pattern,
         colors: Option<Hdr>,
         look: &Look,
-        frames: bool,
     ) -> Result<frame::Video> {
         self.on_this_gpu();
         let mut hash = std::hash::DefaultHasher::new();
@@ -1906,16 +1787,10 @@ impl ColorSides {
         let drawn = &mut self.drawn;
         let filled = || filled_generator(pattern, look.size, colors);
         let path = Path::new("");
-        match frames {
-            true => drawn_once(&mut self.framed, (key, look), || {
-                let f = filled();
-                shown_frame(drawn, (&f, (None, None)), (0, look), Reading::Frames, path)
-            }),
-            false => drawn_once(&mut self.rgb, (key, look), || {
-                let f = filled();
-                shown_rgb(drawn, (&f, (None, None)), 0, look, Reading::Frames, path)
-            }),
-        }
+        drawn_once(&mut self.rgb, (key, look), || {
+            let f = filled();
+            shown_rgb(drawn, (&f, (None, None)), 0, look, Reading::Frames, path)
+        })
     }
 }
 
@@ -2275,21 +2150,6 @@ impl Single {
     ) -> Result<frame::Video> {
         let pixel = crate::screen::held::rgb_pixel(drawn.0.form.0).0;
         self.draw_to(frames, rotation, drawn, (pixel, crate::screen::Sink::Held))
-    }
-
-    fn surface(
-        &mut self,
-        frames: (&frame::Video, Around<'_>),
-        rotation: u16,
-        drawn: Painted<'_>,
-        out: frame::Video,
-    ) -> Result<frame::Video> {
-        let pts = frames.0.pts();
-        let pixel = crate::hw::sw_format(&out);
-        let sink = crate::screen::Sink::Surface(out);
-        let mut out = self.draw_to(frames, rotation, drawn, (pixel, sink))?;
-        out.set_pts(pts);
-        Ok(out)
     }
 
     fn draw_to(
@@ -3716,38 +3576,21 @@ impl VideoFrames {
             (Some(_), true) => look.matted(),
             _ => look,
         };
-        let enlarged = |src: &mut Source, f: &frame::Video, prev: bool, frames: bool| {
+        let enlarged = |src: &mut Source, f: &frame::Video, prev: bool| {
             let at = (f, (None, None));
-            match (look.matted, frames) {
-                (true, _) => {
+            match look.matted {
+                true => {
                     let kernel = crate::screen::kernel(None);
                     let alpha = Look::rounded((f.width(), f.height()), kernel, form)
                         .with_alpha(*alpha_mode, true);
-                    src.matted_from((f, prev), (&look, &alpha), (reading, frames))
+                    src.matted_from((f, prev), (&look, &alpha), reading)
                 }
-                (false, true) => src.frame_from(at, 0, &look, reading),
-                (false, false) => src.rgb_from(at, 0, &look, reading),
+                false => src.rgb_from(at, 0, &look, reading),
             }
         };
-        let pair = match (*retime == Retime::Macos, &scaled) {
-            (false, _) => None,
-            (true, Some((a, b, _))) => Some((
-                enlarged(src, a, true, true)?,
-                enlarged(src, b, false, true)?,
-            )),
-            (true, None) => Some((
-                src.frame_of(true, &look, reading)?,
-                src.frame_of(false, &look, reading)?,
-            )),
-        };
-        let frames = pair.is_some();
-        let (a, b) = match (pair, &scaled) {
-            (Some(pair), _) => pair,
-            (None, Some((a, b, _))) => (
-                enlarged(src, a, true, false)?,
-                enlarged(src, b, false, false)?,
-            ),
-            (None, None) => (
+        let (a, b) = match &scaled {
+            Some((a, b, _)) => (enlarged(src, a, true)?, enlarged(src, b, false)?),
+            None => (
                 src.rgb_of(true, &look, reading)?,
                 src.rgb_of(false, &look, reading)?,
             ),
@@ -3799,13 +3642,8 @@ impl VideoFrames {
             };
             (picture, nearer)
         } else {
-            let made = match frames {
-                true => crate::interpolate::between_frames(&key, &a, &b, size, weight)?,
-                false => {
-                    let made = crate::interpolate::between(*retime, &key, &a, &b, size, weight)?;
-                    made_picture(made, size, pb, form_of(&a))?
-                }
-            };
+            let made = crate::interpolate::between(*retime, &key, &a, &b, size, weight)?;
+            let made = made_picture(made, size, pb, form_of(&a))?;
             let took = clock.elapsed();
             crate::debug!(
                 "interpolate",
@@ -4009,7 +3847,6 @@ impl VideoFrames {
             crate::screen::kernel(None),
             (crate::screen::held::Depth::Float, self.timeline),
         );
-        let frames = retime == Retime::Macos;
         let made_reading = self.maker.reading();
         let colors = self.timeline;
         let drawn_flat = look.clone().with_alpha(AlphaMode::Premultiplied, false);
@@ -4018,12 +3855,12 @@ impl VideoFrames {
                 let s = match side {
                     Side::File(s) => s,
                     Side::Made(pattern) => {
-                        let made = self.color_sides.picture(pattern, colors, &look, frames)?;
+                        let made = self.color_sides.picture(pattern, colors, &look)?;
                         return Ok((made, None, 0));
                     }
                     Side::Flat(_, at) => {
                         let f = flat.expect("made above");
-                        return Ok((self.color_sides.flat(f, &drawn_flat, frames)?, Some(at), 0));
+                        return Ok((self.color_sides.flat(f, &drawn_flat)?, Some(at), 0));
                     }
                 };
                 let src = &mut self.open[s];
@@ -4031,10 +3868,7 @@ impl VideoFrames {
                 let rotation = src.reader.rotation();
                 let f = frame_ref(&src.current.as_ref().expect("a frame").0)?;
                 let look = look.clone().with_lut(src.lut.clone());
-                let made = match frames {
-                    true => src.frame_from((&f, (None, None)), rotation, &look, reading)?,
-                    false => src.rgb_from((&f, (None, None)), rotation, &look, reading)?,
-                };
+                let made = src.rgb_from((&f, (None, None)), rotation, &look, reading)?;
                 Ok((made, f.pts(), src.look_id(&look)))
             };
         let (a, pa, la) = picture(sa, fa.as_ref())?;
@@ -4048,20 +3882,15 @@ impl VideoFrames {
         let at = 2 * pa.unwrap_or(0);
         let key = (path_of(sa).to_path_buf(), pair.finish(), at, at + 1);
         let clock = Instant::now();
-        let big = match frames {
-            true => crate::interpolate::between_frames(&key, &a, &b, size, t)?,
-            false => {
-                let made = crate::interpolate::between(retime, &key, &a, &b, size, t)?;
-                made_picture(made, size, pb, form_of(&a))?
-            }
-        };
+        let made = crate::interpolate::between(retime, &key, &a, &b, size, t)?;
+        let big = made_picture(made, size, pb, form_of(&a))?;
         let matte = match smooth.clear {
             true => {
                 let through = look.clone().with_alpha(AlphaMode::Premultiplied, true);
                 let sides = &mut self.color_sides;
                 let mut alpha = |flat: Option<&frame::Video>| match flat {
-                    Some(f) => sides.flat(f, &through, false),
-                    None => sides.picture(Pattern::SolidColor([255; 3]), None, &look, false),
+                    Some(f) => sides.flat(f, &through),
+                    None => sides.picture(Pattern::SolidColor([255; 3]), None, &look),
                 };
                 let (ma, mb) = (alpha(fa.as_ref())?, alpha(fb.as_ref())?);
                 let by = Retime::FrameBlend;
@@ -4411,8 +4240,11 @@ mod tests {
     }
 
     #[test]
-    fn the_macos_scaler_upscales_an_sdr_timeline_at_16_bits() {
-        assert_eq!(upscale_form(Upscaler::Macos, None), (Depth::Sixteen, None));
+    fn the_macos_scaler_upscales_in_the_timeline_colors_in_float() {
+        assert_eq!(
+            upscale_form(Upscaler::Macos, Some(Hdr::Pq)),
+            (Depth::Float, Some(Hdr::Pq))
+        );
     }
 
     #[test]
