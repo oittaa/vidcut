@@ -649,6 +649,7 @@ fn background_applied(b: &mut Background, left: &mut NodeChange) {
     if let Some(stops) = left.stops.take() {
         b.stops = stops;
     }
+    given(&mut left.interpolation_space, &mut b.interpolation_space);
     given(&mut left.values.offset, &mut b.offset);
     given(&mut left.repeat, &mut b.repeat);
     given(&mut left.sub_pixel, &mut b.sub_pixel);
@@ -689,6 +690,7 @@ fn noise_applied(f: &mut FastNoise, left: &mut NodeChange) -> Result<()> {
     if let Some(stops) = left.stops.take() {
         f.stops = stops;
     }
+    given(&mut left.interpolation_space, &mut f.interpolation_space);
     given(&mut left.values.offset, &mut f.offset);
     given(&mut left.repeat, &mut f.repeat);
     given(&mut left.sub_pixel, &mut f.sub_pixel);

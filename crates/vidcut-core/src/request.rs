@@ -12,12 +12,12 @@ use crate::model::{
     Border, BorderLevel, CellShape, CompositeMode, Connect, DuckDetect, DynamicZoom, Ease,
     EbuLevel, EffectType, EffectValue, FillMethod, FindModel, FindValues, GeneratorKind, GlowAlpha,
     GlowFraming, GlowOutput, Grade, GradeKeyKind, GradeWindow, GradientRepeat, GradientStop,
-    GradientType, GrainComposite, GrainPreset, Handle, JoinStyle, LowerThirdLine, MaskChannel,
-    MergeEdges, MergeOperator, Node, NoiseColoring, PaintMode, PathCenter, PathSample,
-    PatternChannel, PictureTool, PictureTransition, PivotType, Place, ReferenceTime, Stabilization,
-    StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle, TitleAlign, TitleAnchor,
-    TitleKind, TitleStyle, ToolType, TrackClip, TrackWay, TrackerMerge, TrackerOperation,
-    VignetteMode, VignetteShape, WindowKind, ZoomBox,
+    GradientType, GrainComposite, GrainPreset, Handle, InterpolationSpace, JoinStyle,
+    LowerThirdLine, MaskChannel, MergeEdges, MergeOperator, Node, NoiseColoring, PaintMode,
+    PathCenter, PathSample, PatternChannel, PictureTool, PictureTransition, PivotType, Place,
+    ReferenceTime, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle,
+    TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay, TrackerMerge,
+    TrackerOperation, VignetteMode, VignetteShape, WindowKind, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -8566,6 +8566,10 @@ pub struct NodeChange {
     /// 2 to 64 stops. They replace all the stops.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stops: Option<Vec<GradientStop>>,
+    /// How the gradient of a `background` or a `fast_noise` blends the
+    /// colors between two stops.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interpolation_space: Option<InterpolationSpace>,
     /// What the gradient of a `background` or a `fast_noise` shows past
     /// its ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]

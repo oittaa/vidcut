@@ -4,10 +4,11 @@ use crate::effect_keys::Keyed;
 use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, Blur, BlurClipping,
     BlurFilter, BorderLevel, Clip, Composition, Connect, EffectKind, EffectType, EffectValue,
-    FastNoise, GradientRepeat, GradientStop, GradientType, ImageFormat, JoinStyle, Mask,
-    MaskChannel, Merge, MergeEdges, MergeOperator, MotionPath, Node, NoiseColoring, PaintMode,
-    PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Project, ReferenceTime,
-    ShadingElement, SubPixel, TextPlus, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation,
+    FastNoise, GradientRepeat, GradientStop, GradientType, ImageFormat, InterpolationSpace,
+    JoinStyle, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MotionPath, Node,
+    NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Project,
+    ReferenceTime, ShadingElement, SubPixel, TextPlus, Tool, ToolType, Tracker, TrackerMerge,
+    TrackerOperation,
 };
 use crate::motion::Area;
 use crate::render::FileClock;
@@ -677,7 +678,7 @@ impl Background {
         self.offset.unwrap_or(0.0)
     }
 
-    pub fn color_at(stops: &[GradientStop], t: f64) -> [f64; 4] {
+    pub fn color_at(stops: &[GradientStop], t: f64, space: InterpolationSpace) -> [f64; 4] {
         let Some(first) = stops.first() else {
             return Self::COLOR;
         };
@@ -691,10 +692,14 @@ impl Background {
                     true => (t - a.position) / (b.position - a.position),
                     false => 0.0,
                 };
-                return std::array::from_fn(|i| a.color[i] + (b.color[i] - a.color[i]) * k);
+                return space.blend(a.color, b.color, k);
             }
         }
         stops.last().map_or(Self::COLOR, |s| s.color)
+    }
+
+    pub fn space(&self) -> InterpolationSpace {
+        self.interpolation_space.unwrap_or_default()
     }
 
     pub fn repeats(&self) -> GradientRepeat {
@@ -725,6 +730,7 @@ impl Default for FastNoise {
             color1: None,
             color2: None,
             stops: Vec::new(),
+            interpolation_space: None,
             offset: None,
             repeat: None,
             sub_pixel: None,
@@ -798,6 +804,10 @@ impl FastNoise {
 
     pub fn shift(&self) -> f64 {
         self.offset.unwrap_or(0.0)
+    }
+
+    pub fn space(&self) -> InterpolationSpace {
+        self.interpolation_space.unwrap_or_default()
     }
 
     pub fn repeats(&self) -> GradientRepeat {
@@ -896,6 +906,140 @@ impl SubPixel {
             SubPixel::Three => 3,
             SubPixel::Four => 4,
             SubPixel::Five => 5,
+        }
+    }
+}
+
+impl InterpolationSpace {
+    pub const ALL: [InterpolationSpace; 4] = [
+        InterpolationSpace::Rgb,
+        InterpolationSpace::Hls,
+        InterpolationSpace::Hsv,
+        InterpolationSpace::Lab,
+    ];
+    const RGB_TO_XYZ: [[f64; 3]; 3] = [
+        [0.4124564, 0.3575761, 0.1804375],
+        [0.2126729, 0.7151522, 0.0721750],
+        [0.0193339, 0.1191920, 0.9503041],
+    ];
+    const XYZ_TO_RGB: [[f64; 3]; 3] = [
+        [3.2404542, -1.5371385, -0.4985314],
+        [-0.9692660, 1.8760108, 0.0415560],
+        [0.0556434, -0.2040259, 1.0572252],
+    ];
+    const WHITE: [f64; 3] = [0.95047, 1.0, 1.08883];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            InterpolationSpace::Rgb => "RGB",
+            InterpolationSpace::Hls => "HLS",
+            InterpolationSpace::Hsv => "HSV",
+            InterpolationSpace::Lab => "LAB",
+        }
+    }
+
+    pub fn blend(self, a: [f64; 4], b: [f64; 4], k: f64) -> [f64; 4] {
+        let mix = |x: f64, y: f64| x + (y - x) * k;
+        let [p, q] = [a, b].map(|c| self.into_space([c[0], c[1], c[2]]));
+        let mut m: [f64; 3] = std::array::from_fn(|i| mix(p[i], q[i]));
+        if matches!(self, InterpolationSpace::Hls | InterpolationSpace::Hsv) {
+            let turn = (q[0] - p[0]) - (q[0] - p[0] + 0.5).floor();
+            m[0] = (p[0] + turn * k).rem_euclid(1.0);
+        }
+        let [r, g, bl] = self.out_of_space(m);
+        [r, g, bl, mix(a[3], b[3])]
+    }
+
+    fn hue([r, g, b]: [f64; 3]) -> (f64, f64, f64) {
+        let top = r.max(g).max(b);
+        let low = r.min(g).min(b);
+        let c = top - low;
+        let h = match c > 0.0 {
+            false => 0.0,
+            true if top == r => ((g - b) / c).rem_euclid(6.0),
+            true if top == g => (b - r) / c + 2.0,
+            true => (r - g) / c + 4.0,
+        };
+        (h / 6.0, top, low)
+    }
+
+    fn from_hue(h: f64, c: f64, m: f64) -> [f64; 3] {
+        let h6 = h.rem_euclid(1.0) * 6.0;
+        let x = c * (1.0 - ((h6 % 2.0) - 1.0).abs());
+        let [r, g, b] = match h6 as u32 {
+            0 => [c, x, 0.0],
+            1 => [x, c, 0.0],
+            2 => [0.0, c, x],
+            3 => [0.0, x, c],
+            4 => [x, 0.0, c],
+            _ => [c, 0.0, x],
+        };
+        [r + m, g + m, b + m]
+    }
+
+    fn lab_f(t: f64) -> f64 {
+        let d = 6.0 / 29.0;
+        match t > d * d * d {
+            true => t.cbrt(),
+            false => t / (3.0 * d * d) + 4.0 / 29.0,
+        }
+    }
+
+    fn lab_back(f: f64) -> f64 {
+        let d = 6.0 / 29.0;
+        match f > d {
+            true => f * f * f,
+            false => 3.0 * d * d * (f - 4.0 / 29.0),
+        }
+    }
+
+    fn times(m: [[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
+        m.map(|row| row[0] * v[0] + row[1] * v[1] + row[2] * v[2])
+    }
+
+    fn into_space(self, c: [f64; 3]) -> [f64; 3] {
+        match self {
+            InterpolationSpace::Rgb => c,
+            InterpolationSpace::Hsv => {
+                let (h, top, low) = Self::hue(c);
+                let s = if top != 0.0 { (top - low) / top } else { 0.0 };
+                [h, s, top]
+            }
+            InterpolationSpace::Hls => {
+                let (h, top, low) = Self::hue(c);
+                let l = (top + low) / 2.0;
+                let room = 1.0 - (2.0 * l - 1.0).abs();
+                let s = if room != 0.0 { (top - low) / room } else { 0.0 };
+                [h, l, s]
+            }
+            InterpolationSpace::Lab => {
+                let xyz = Self::times(Self::RGB_TO_XYZ, c);
+                let [fx, fy, fz]: [f64; 3] =
+                    std::array::from_fn(|i| Self::lab_f(xyz[i] / Self::WHITE[i]));
+                [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+            }
+        }
+    }
+
+    fn out_of_space(self, v: [f64; 3]) -> [f64; 3] {
+        match self {
+            InterpolationSpace::Rgb => v,
+            InterpolationSpace::Hsv => {
+                let [h, s, val] = v;
+                let c = val * s;
+                Self::from_hue(h, c, val - c)
+            }
+            InterpolationSpace::Hls => {
+                let [h, l, s] = v;
+                let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+                Self::from_hue(h, c, l - c / 2.0)
+            }
+            InterpolationSpace::Lab => {
+                let fy = (v[0] + 16.0) / 116.0;
+                let f = [fy + v[1] / 500.0, fy, fy - v[2] / 200.0];
+                let xyz = std::array::from_fn(|i| Self::lab_back(f[i]) * Self::WHITE[i]);
+                Self::times(Self::XYZ_TO_RGB, xyz)
+            }
         }
     }
 }
@@ -2276,5 +2420,58 @@ impl ToolType {
 
     pub fn label(self) -> &'static str {
         self.made().label()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn near(got: [f64; 4], want: [f64; 4]) -> bool {
+        got.iter().zip(want).all(|(g, w)| (g - w).abs() < 3e-5)
+    }
+
+    #[test]
+    fn lab_blends_red_into_blue_through_a_dark_pink() {
+        let got =
+            InterpolationSpace::Lab.blend([1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0], 0.50026);
+        assert!(near(got, [0.58716, -0.0179, 0.2484, 1.0]), "{got:?}");
+    }
+
+    #[test]
+    fn hls_turns_from_dark_red_to_blue_through_magenta() {
+        let got =
+            InterpolationSpace::Hls.blend([0.2, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0], 0.25052);
+        assert!(near(got, [0.40042, 0.0, 0.20063, 1.0]), "{got:?}");
+    }
+
+    #[test]
+    fn hsv_blends_the_value_of_gray_into_red_in_a_straight_line() {
+        let got =
+            InterpolationSpace::Hsv.blend([0.5, 0.5, 0.5, 1.0], [1.0, 0.0, 0.0, 1.0], 0.25052);
+        assert!(near(got, [0.62526, 0.46862, 0.46862, 1.0]), "{got:?}");
+    }
+
+    #[test]
+    fn hls_blends_gray_into_red_as_rgb_does() {
+        let got =
+            InterpolationSpace::Hls.blend([0.5, 0.5, 0.5, 1.0], [1.0, 0.0, 0.0, 1.0], 0.25052);
+        assert!(near(got, [0.62526, 0.37474, 0.37474, 1.0]), "{got:?}");
+    }
+
+    #[test]
+    fn a_stop_between_two_others_takes_the_blend_of_the_space() {
+        let stops = [
+            GradientStop {
+                position: 0.0,
+                color: [1.0, 0.0, 0.0, 1.0],
+            },
+            GradientStop {
+                position: 1.0,
+                color: [0.0, 0.0, 1.0, 1.0],
+            },
+        ];
+        let got = Background::color_at(&stops, 0.50026, InterpolationSpace::Hsv);
+        assert!(near(got, [0.99948, 0.0, 1.0, 1.0]), "{got:?}");
     }
 }

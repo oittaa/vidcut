@@ -6940,6 +6940,9 @@ pub struct Background {
     /// 0 and white at 1.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stops: Vec<GradientStop>,
+    /// How a `gradient` blends the colors between two stops. Usual: `rgb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interpolation_space: Option<InterpolationSpace>,
     /// Moves a `gradient` along its line, as a part of its length, from
     /// -1000000 to 1000000. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6991,6 +6994,25 @@ pub enum GradientType {
     Radial,
     /// In a counterclockwise sweep about `start`.
     Angle,
+}
+
+/// How a gradient blends the colors between two stops. The alpha blends in a
+/// straight line in each space.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum InterpolationSpace {
+    /// Red, green and blue each blend in a straight line.
+    #[default]
+    Rgb,
+    /// The hue turns the shorter way, and lightness and saturation blend in
+    /// straight lines. A gray has the hue of red.
+    Hls,
+    /// The hue turns the shorter way, and saturation and value blend in
+    /// straight lines. A gray has the hue of red.
+    Hsv,
+    /// CIE L*a*b* with the D65 white blends in straight lines. The colors
+    /// go to XYZ as linear values with the Rec. 709 primaries.
+    Lab,
 }
 
 /// What a gradient shows when its `offset` moves it past its start and its
@@ -7104,6 +7126,9 @@ pub struct FastNoise {
     /// stops. Left out, black at 0 and white at 1.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stops: Vec<GradientStop>,
+    /// How `gradient` blends the colors between two stops. Usual: `rgb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interpolation_space: Option<InterpolationSpace>,
     /// Moves the level of `gradient` along its stops: the level less the
     /// offset gives the color. From -1000000 to 1000000. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]

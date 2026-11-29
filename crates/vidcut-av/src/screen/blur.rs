@@ -4,8 +4,8 @@ use vidcut_core::grade::{
 };
 use vidcut_core::lru::{ByBytes, Lru};
 use vidcut_core::model::{
-    ApplyMode, BackgroundFill, GradientRepeat, GradientStop, GradientType, JoinStyle, MaskChannel,
-    MergeEdges, MergeOperator, NoiseColoring, PaintMode,
+    ApplyMode, BackgroundFill, GradientRepeat, GradientStop, GradientType, InterpolationSpace,
+    JoinStyle, MaskChannel, MergeEdges, MergeOperator, NoiseColoring, PaintMode,
 };
 use vidcut_core::model::{
     BlendMode, GlowOutput, KeyOutput, QUALIFIER_CHROMA, QUALIFIER_LUM_MIDDLE, QUALIFIER_LUM_SCALE,
@@ -540,6 +540,10 @@ fn paint_bytes(p: &Painting, (w, h): (u32, u32)) -> Vec<u8> {
         f64::from(w),
         f64::from(h),
         f64::from(p.samples),
+        place_of(&InterpolationSpace::ALL, &p.space),
+        0.0,
+        0.0,
+        0.0,
     ]);
     float_bytes(&floats)
 }
@@ -567,7 +571,7 @@ fn noise_bytes(n: &Noising) -> Vec<u8> {
         n.offset,
         place_of(&GradientRepeat::ALL, &n.repeat),
         f64::from(n.samples),
-        0.0,
+        place_of(&InterpolationSpace::ALL, &n.space),
     ]);
     float_bytes(&floats)
 }
