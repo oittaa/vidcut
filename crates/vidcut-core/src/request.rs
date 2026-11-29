@@ -11,13 +11,14 @@ use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, BackgroundFill, BlendMode, BlurClipping, BlurFilter,
     Border, BorderLevel, CellShape, CompositeMode, Connect, DuckDetect, DynamicZoom, Ease,
     EbuLevel, EffectType, EffectValue, FillMethod, FilterMethod, FindModel, FindValues,
-    GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade, GradeKeyKind, GradeWindow,
-    GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset, Handle, JoinStyle,
-    LowerThirdLine, MaskChannel, MergeEdges, MergeOperator, Node, NoiseColoring, PaintMode,
-    PathCenter, PathSample, PatternChannel, PictureTool, PictureTransition, PivotType, Place,
-    ReferenceTime, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle,
-    TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay,
-    TrackerMerge, TrackerOperation, VignetteMode, VignetteShape, WindowKind, WindowMethod, ZoomBox,
+    FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade, GradeKeyKind,
+    GradeWindow, GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset, Handle,
+    JoinStyle, LowerThirdLine, MaskChannel, MergeEdges, MergeOperator, Node, NoiseColoring,
+    PaintMode, PathCenter, PathSample, PatternChannel, PictureTool, PictureTransition, PivotType,
+    Place, ReferenceTime, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject,
+    SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip,
+    TrackWay, TrackerMerge, TrackerOperation, VignetteMode, VignetteShape, WindowKind,
+    WindowMethod, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -8230,8 +8231,8 @@ pub struct NodeChange {
     /// Off, the viewer shows no handles of a mask.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_view_controls: Option<bool>,
-    /// The width of an ellipse or a rectangle mask, or of the text box of a
-    /// `text_plus`, as a part of the width of the picture.
+    /// The width of an ellipse or a rectangle mask, or of the text box or
+    /// the circle of a `text_plus`, as a part of the width of the picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<f64>,
     /// The height of an ellipse or a rectangle mask, or of the text box of
@@ -8353,6 +8354,9 @@ pub struct NodeChange {
     /// On, a `text_plus` in a text box cuts off the text outside the box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip_to_box: Option<bool>,
+    /// How the characters of a `text_plus` fit along its circle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit_characters: Option<FitCharacters>,
     /// How large the laid out text of a `text_plus` is, about its center,
     /// from -1000000 to 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
