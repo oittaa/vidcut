@@ -333,6 +333,9 @@ pub fn placeable(p: &Project, id: &str) -> Result<i64> {
 
 fn cut_every_track(p: &mut Project, points: [i64; 2]) {
     for ti in 0..p.tracks.len() {
+        if p.tracks[ti].locked {
+            continue;
+        }
         for at in points {
             split_at(p, ti, at);
         }
@@ -353,26 +356,29 @@ pub fn nest_range(
     if a >= b {
         return Err(Error::usage(format!("empty range {a}..{b}")));
     }
-    for ti in 0..p.tracks.len() {
-        let reached = p.tracks[ti].clips.iter().any(|c| {
-            let (s, e) = extent(c);
-            s < b && e > a
-        });
-        if reached {
-            unlocked(p, ti)?;
-        }
+    let within = |c: &Clip| c.start < b && c.end() > a;
+    let locked = |t: &Track| t.locked && t.clips.iter().any(within);
+    if !p
+        .tracks
+        .iter()
+        .any(|t| !t.locked && t.clips.iter().any(within))
+    {
+        return Err(Error::invalid(if p.tracks.iter().any(locked) {
+            "the clips between In and Out are on locked tracks"
+        } else {
+            "no clips between In and Out"
+        }));
     }
     cut_every_track(p, [a, b]);
     let ids: HashSet<String> = p
         .tracks
         .iter()
+        .filter(|t| !t.locked)
         .flat_map(|t| &t.clips)
         .filter(|c| c.start >= a && c.end() <= b)
         .map(|c| c.id.clone())
         .collect();
-    if ids.is_empty() {
-        return Err(Error::invalid("no clips between In and Out"));
-    }
+    linked::end_lone(p);
     build(p, &ids, (a, b), name, bin, start_tc)
 }
 
@@ -1381,6 +1387,33 @@ mod tests {
         let host = f.editor.project().track("V1").unwrap().clips[1].clone();
         assert_eq!((host.start, host.duration), (10, 30));
         assert_eq!(f.track("V2").len(), 2);
+    }
+
+    #[test]
+    fn a_range_leaves_a_clip_on_a_locked_track_out_whole() {
+        let mut f = Fixture::new(&[(8.0, false)]);
+        f.append("m1", 0, 150);
+        f.ok(req("track.add", json!({"kind": "video"})));
+        let b = f.append_on("m1", "V2", 0, 140);
+        f.ok(req("track.set", json!({"track": "V2", "locked": true})));
+        f.ok(req("edit.compound_range", json!({"range": "70f..121f"})));
+        let host = f.editor.project().track("V1").unwrap().clips[1].clone();
+        assert_eq!(
+            ((host.start, host.duration), f.track("V2")),
+            ((70, 51), vec![crate::test_support::row(&b, 0, 140, 0)])
+        );
+    }
+
+    #[test]
+    fn a_range_of_only_locked_clips_is_refused() {
+        let mut f = Fixture::new(&[(8.0, false)]);
+        f.append("m1", 0, 150);
+        f.ok(req("track.set", json!({"track": "V1", "locked": true})));
+        let e = f.err(req("edit.compound_range", json!({"range": "70f..121f"})));
+        assert_eq!(
+            e.message,
+            "the clips between In and Out are on locked tracks"
+        );
     }
 
     #[test]

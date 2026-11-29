@@ -1044,7 +1044,7 @@ Import:
   - A frozen compound clip on a frame of a transition holds the level of that frame (`held_on`).
     - `Shown::held` is the frame of the layout that each frame of the clip shows.
     - A compound clip on a side of that transition takes the frames and the held frame of the track around it. Thus the side shows on each frame of the frozen clip.
-  - `ops::compound::nest_range` cuts every track at the two marks, and nests what is between them. The lowest track with clips in the range becomes inner V1 or A1.
+  - `ops::compound::nest_range` cuts every unlocked track at the two marks, and nests what is between them. A locked track stays whole. The lowest track with clips in the range becomes inner V1 or A1.
   - `pool_range` makes a `Compound` on a clone of the project, so the timeline does not change. `remove_pooled` marks it removed while placements still use it.
   - A pooled compound clip is a source of the edits (`Source::compound`), as a media item is.
     - `ops::compound::placeable` refuses a compound clip inside itself, an empty one, and one shorter than a frame of the timeline.

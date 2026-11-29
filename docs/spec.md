@@ -2970,6 +2970,9 @@ The Cut page chapters do not tell about compound clips. The Edit page has them (
   - The clips of the other tracks go inside. Those tracks stay on the timeline, empty.
   - The inner tracks start at the In frame.
   - A locked track does not stop it, and changes: [Resolve's edits](gotchas.md#resolves-edits).
+  - vidcut: a clip on a locked track stays outside, whole, as with New Compound Clip. The other clips in the range go in.
+  - vidcut: a cue on a locked subtitle track stays whole on its track.
+  - vidcut: with only clips on locked tracks in the range, the request is refused, and nothing changes.
   - With only In, the range runs to the end of the timeline. With only Out, the range starts at the start of the timeline.
   - With no marks, the menu does not have this item or Create Compound Clip….
   - A range with no clips does nothing, and shows no message.

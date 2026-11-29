@@ -703,8 +703,9 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - It cuts a cue of a locked subtitle track at the marks. Both parts stay on that track.
   - The tracks stay locked, and no message shows.
   - vidcut does not change a locked track:
-    - A clip in the range on a locked track refuses the request, with a message.
+    - A clip on a locked track stays outside, whole. The other clips in the range go in.
     - A cue on a locked subtitle track stays whole.
+    - With only clips on locked tracks in the range, the request is refused, with a message.
 - **Redo does not give back the legacy Auto Color.**
   - Use Legacy Auto Color is on. Two clicks on the A button of the Primaries palette, then one Ctrl+Z, take back both results.
   - Ctrl+Shift+Z then gives nothing back. The Edit menu shows Redo.
