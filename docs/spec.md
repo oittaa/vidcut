@@ -3748,8 +3748,9 @@ The Color tab (pp. 2358–2360):
   - vidcut: the bar has no menu and no keyframes yet ([todo](todo/generator-nodes.md)).
 - Interpolation Space sets the colors between the stops (p. 2359): RGB, HLS, HSV or LAB. Usual: RGB.
   - HLS and HSV turn the hue the shorter way. Thus red to blue goes through magenta.
-  - Two hues half a turn apart turn the way of rising hue. Thus red to cyan goes through yellow and green.
-    - vidcut: cyan to red also turns the way of rising hue (not measured).
+  - Two hues half a turn apart blend in a straight line on the hue scale, from 0 (red) to 1. The hue does not go across the end of the scale.
+    - Thus red to cyan and cyan to red go through yellow and green. Blue to yellow and yellow to blue go through green and cyan.
+    - The renders of these four pairs agree to 0.0008.
   - A gray stop has the hue of red. Thus in HSV, gray to blue goes through magenta.
   - HLS blends L and S in a straight line. HSV blends V and S in a straight line.
   - LAB blends in CIE L\*a\*b\* with the D65 white. The values go to XYZ as linear values with the Rec. 709 primaries, with no gamma.
@@ -3810,7 +3811,7 @@ The Noise tab (pp. 2364–2365):
 - Brightness and Contrast change the level of the noise before the colors. Usual: 0 and 1.
 - Scale sets how fine the noise is. Lock X/Y off gives an X Scale and a Y Scale. Usual: Lock X/Y on, Scale 2.
 - Angle turns the noise. Usual: 0.
-- Seethe changes the noise in place. Seethe Rate adds to Seethe on each frame. Usual: 0 and 0.
+- Seethe changes the noise in place. On each frame, a tenth of Seethe Rate adds to Seethe. Usual: 0 and 0.
 - With Detail 0, the level is 0.5 plus half of Brightness. Contrast and Inverted do not change it.
 
 The noise:
@@ -3829,9 +3830,10 @@ The noise:
   - With Inverted, the level is 1 − Contrast × |n| + Brightness / 2.
   - With Detail 0, the level is Brightness / 2.
   - Contrast also multiplies the level of two layers.
-- Seethe Rate changes nothing at frame 0.
-  - On a later frame, the level is not the level of Seethe + Seethe Rate × the frame.
+- Seethe Rate changes nothing at frame 0. On frame f, the noise is the noise of Seethe + Seethe Rate × f ÷ 10.
+  - Five renders at Seethe 0.05 to 0.55 agree with seven frames of Seethe Rate 0.1 and 1 to 0.000002.
 - A mask on the Noise Brightness Map multiplies the level by the mask. Thus with Detail 0 and a mask of 0.5, the level is 0.25.
+  - It multiplies the level after Contrast, Brightness, Inverted and Discontinuous. Six renders with a mask of 0.5 agree to 0.000005.
 - A mask on the Noise Detail Map multiplies Detail by the mask. Thus Detail 2 with a mask of 0.5 gives the noise of Detail 1.
 - A picture reaches a map input only through a mask. A Bitmap mask makes a mask of a picture.
   - vidcut: there is no Bitmap mask yet ([todo](todo/generator-nodes.md)).
@@ -3853,8 +3855,7 @@ vidcut makes the noise with a widely used method, fractal Perlin noise:
 - Each layer of Detail has half the size and half the strength of the layer before it. A part of Detail adds a part of the next layer.
 - Discontinuous makes each layer |n|. The level before Brightness is then Contrast × the sum of the layers. Without Discontinuous, it is 0.5 + Contrast × the sum / 2.
 - Inverted takes the level before Brightness from 1. Without Discontinuous, this changes the sign of n, as above.
-- Seethe Rate × the frame is added to Seethe.
-- The Noise Brightness Map multiplies the level after Brightness is added (not measured).
+- Seethe Rate and the two map inputs are as above.
 - The level is not clamped. Past the ends of a gradient, the colors of its end stops go on.
 
 #### The Plasma tool
