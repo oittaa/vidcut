@@ -369,6 +369,7 @@ impl Workspace {
             GuiPanel::DynamicZoom => self.show_picture_tool(PictureTool::DynamicZoom),
             GuiPanel::ColorTool => self.show_color_tool(),
             GuiPanel::SmartReframe => self.show_reframe_tool(),
+            GuiPanel::EffectsOverlay => self.show_effects_overlay(),
             GuiPanel::Tools => self.timeline.picture_grab.row = true,
             GuiPanel::TitleText => {
                 if let Err(e) = self.type_title_text() {
@@ -528,6 +529,7 @@ impl Workspace {
             }
             GuiPanel::ColorTool => self.timeline.picture_grab.color = false,
             GuiPanel::SmartReframe => self.timeline.picture_grab.reframe = false,
+            GuiPanel::EffectsOverlay => self.timeline.picture_grab.effects = false,
             GuiPanel::Tools => self.timeline.picture_grab.row = false,
             GuiPanel::TitleText => self.stop_title_text(),
             GuiPanel::SelectTool => self.close_select_tool(),
@@ -590,6 +592,7 @@ impl Workspace {
                 tool.is_none() && self.timeline.picture_grab.color,
             ),
             (GuiPanel::SmartReframe, self.reframe_shown()),
+            (GuiPanel::EffectsOverlay, self.effects_overlay_shown()),
             (GuiPanel::Tools, self.timeline.picture_grab.row),
             (GuiPanel::TitleText, self.typing_title_text()),
             (GuiPanel::SelectTool, self.select_tool_open()),
@@ -1960,6 +1963,9 @@ impl Workspace {
             if fired.pressed(action) {
                 self.picture_tool(tool);
             }
+        }
+        if fired.pressed(Action::ViewerOverlay) {
+            self.toggle_overlay();
         }
         if fired.pressed(Action::Split) {
             self.split_at_playhead();

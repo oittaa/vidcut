@@ -3,12 +3,12 @@ use crate::effect_keys::Keyed;
 use crate::keyframes::PictureValue;
 use crate::model::{
     ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping, BlurFilter, Border,
-    CellShape, CompositeMode, Composition, Effect, EffectKind, EffectType, FastNoise, FillMethod,
-    FilmGrain, Glow, GlowAlpha, GlowFraming, GlowOutput, Grade, GradientRepeat, GradientStop,
-    GradientType, InterpolationSpace, JoinStyle, Mask, MaskChannel, Media, Merge, MergeEdges,
-    MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, Pattern, Picture, PivotType,
-    ReferenceTime, Scaling, ShadingElement, Sharpen, TextPlus, Tool, Tracker, TrackerMerge,
-    TrackerOperation, VideoInfo, Vignette, VignetteMode, VignetteShape,
+    CellShape, CompositeMode, Composition, Effect, EffectKind, EffectType, EffectValue, FastNoise,
+    FillMethod, FilmGrain, FilterMethod, Glow, GlowAlpha, GlowFraming, GlowOutput, Grade,
+    GradientRepeat, GradientStop, GradientType, InterpolationSpace, JoinStyle, Mask, MaskChannel,
+    Media, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, Pattern,
+    Picture, PivotType, ReferenceTime, Scaling, ShadingElement, Sharpen, TextPlus, Tool, Tracker,
+    TrackerMerge, TrackerOperation, VideoInfo, Vignette, VignetteMode, VignetteShape, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::{Moving, Placed};
@@ -114,6 +114,7 @@ pub struct Placing {
     pub mode: CompositeMode,
     pub effects: Vec<Working>,
     pub composed: Program,
+    pub on: OnFrame,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -747,8 +748,7 @@ impl Sharpening {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct OnFrame {
-    width: f64,
+pub struct OnFrame {
     size: [f64; 2],
     middle: [f64; 2],
     turn: f64,
@@ -759,6 +759,70 @@ struct OnFrame {
     back: [f64; 8],
 }
 
+impl OnFrame {
+    fn grid_point(&self, [px, py]: [f64; 2]) -> [f64; 2] {
+        let ([w, h], [mx, my]) = (self.size, self.middle);
+        let (ax, ay) = ((px - 0.5) * w, (0.5 - py) * h);
+        let (sin, cos) = self.turn.to_radians().sin_cos();
+        [mx + cos * ax + sin * ay, my - sin * ax + cos * ay]
+    }
+
+    fn grid_place(&self, [x, y]: [f64; 2]) -> Option<[f64; 2]> {
+        let ([w, h], [mx, my]) = (self.size, self.middle);
+        let (dx, dy) = (x - mx, y - my);
+        let (sin, cos) = self.turn.to_radians().sin_cos();
+        let (ax, ay) = (cos * dx - sin * dy, sin * dx + cos * dy);
+        (w != 0.0 && h != 0.0).then(|| [0.5 + ax / w, 0.5 - ay / h])
+    }
+
+    fn cells(&self) -> [f64; 2] {
+        let [_, _, fw, fh] = self.fit;
+        [fw, fh].map(|v| (v - Shading::EXACT).ceil())
+    }
+
+    fn shape_middle(&self) -> [f64; 2] {
+        let [x, y, fw, fh] = self.fit;
+        [(x + fw / 2.0).floor(), (y + fh / 2.0).floor()]
+    }
+
+    fn shape_point(&self, [cx, cy]: [f64; 2]) -> [f64; 2] {
+        let ([w, h], [mx, my]) = (self.cells(), self.shape_middle());
+        [mx + (cx - 0.5) * w, my + (0.5 - cy) * h]
+    }
+
+    fn shape_place(&self, [x, y]: [f64; 2]) -> Option<[f64; 2]> {
+        let ([w, h], [mx, my]) = (self.cells(), self.shape_middle());
+        (w > 0.0 && h > 0.0).then(|| [0.5 + (x - mx) / w, 0.5 - (y - my) / h])
+    }
+
+    pub fn point_of(&self, kind: &EffectKind) -> Option<(EffectValue, [f64; 2])> {
+        let value = point_value(kind)?;
+        let at = match kind {
+            EffectKind::MosaicBlur(m) => self.grid_point(m.place()),
+            EffectKind::Vignette(v) => self.shape_point(v.middle()),
+            _ => return None,
+        };
+        Some((value, at))
+    }
+
+    pub fn place_of(&self, kind: &EffectKind, at: [f64; 2]) -> Option<[f64; 2]> {
+        point_value(kind)?;
+        match kind {
+            EffectKind::MosaicBlur(_) => self.grid_place(at),
+            EffectKind::Vignette(_) => self.shape_place(at),
+            _ => None,
+        }
+    }
+}
+
+pub fn point_value(kind: &EffectKind) -> Option<EffectValue> {
+    match kind {
+        EffectKind::MosaicBlur(_) => Some(EffectValue::Position),
+        EffectKind::Vignette(v) if v.mode() == VignetteMode::Advanced => Some(EffectValue::Center),
+        _ => None,
+    }
+}
+
 impl Tiling {
     const LEAST: f64 = 1e-3;
     const MOST_REACH: f64 = 1e9;
@@ -766,7 +830,6 @@ impl Tiling {
     fn of(m: &MosaicBlur, on: &OnFrame) -> Self {
         let samples = if m.antialias { 2.0 } else { 1.0 };
         let [w, h] = on.size;
-        let [mx, my] = on.middle;
         let high = (samples * MosaicBlur::CELL * (w * h).sqrt() / m.frequency()).max(Self::LEAST);
         let cell = [(high * m.stretch()).max(Self::LEAST), high];
         let step = match m.shape() {
@@ -774,11 +837,8 @@ impl Tiling {
             CellShape::Hexagon => (cell[0] * 3.0_f64.sqrt() / 2.0).max(Self::LEAST),
             CellShape::Triangle => (cell[0] / 3.0_f64.sqrt()).max(Self::LEAST),
         };
-        let [px, py] = m.place();
         let [dx, dy] = m.offsets();
-        let (ax, ay) = ((px - 0.5) * w, (0.5 - py) * h);
-        let (sin, cos) = on.turn.to_radians().sin_cos();
-        let (x, y) = (mx + cos * ax + sin * ay, my - sin * ax + cos * ay);
+        let [x, y] = on.grid_point(m.place());
         let origin = [
             (samples * x + dx * 0.5 * cell[0]).rem_euclid(2.0 * step),
             (samples * y - dy * 0.5 * cell[1]).rem_euclid(2.0 * cell[1]),
@@ -821,14 +881,13 @@ impl Shading {
     }
 
     fn of(v: &Vignette, on: &OnFrame) -> Self {
-        let [x, y, fw, fh] = on.fit;
-        let (w, h) = ((fw - Self::EXACT).ceil(), (fh - Self::EXACT).ceil());
+        let [w, h] = on.cells();
         let advanced = v.mode() == VignetteMode::Advanced;
-        let [cx, cy] = if advanced {
+        let [sx, sy] = on.shape_point(if advanced {
             v.middle()
         } else {
             Vignette::MIDDLE
-        };
+        });
         let size = v.large();
         let soft = v.soft();
         let sigma = Self::SPREAD * h * size.sqrt() * (Self::LEAST_SOFT + soft * soft);
@@ -843,10 +902,7 @@ impl Shading {
             turn: if advanced { v.turn() } else { 0.0 },
             cells: [w as u32, h as u32],
             boxes: Self::boxes(sigma / Self::CELL),
-            first: [
-                (x + fw / 2.0).floor() + (cx - 0.5) * w - w,
-                (y + fh / 2.0).floor() + (0.5 - cy) * h - h,
-            ],
+            first: [sx - w, sy - h],
             color: v.tint(),
             strength: if advanced { 1.0 - v.through() } else { 1.0 },
             mode: if advanced {
@@ -865,7 +921,7 @@ impl Working {
         }
         let work = match &e.kind {
             EffectKind::GaussianBlur(b) => {
-                let (across, down) = b.spreads(on.width);
+                let (across, down) = b.spreads(on.size);
                 let still = across.iter().chain(&down).all(|s| *s <= 0.0);
                 if still && e.use_alpha {
                     return None;
@@ -1078,6 +1134,8 @@ pub struct Inking {
 pub struct Merging {
     pub back: Option<[f64; 6]>,
     pub edges: MergeEdges,
+    pub filter: FilterMethod,
+    pub window: WindowMethod,
     pub mode: ApplyMode,
     pub operator: MergeOperator,
     pub additive: f64,
@@ -1095,6 +1153,8 @@ impl Merging {
             replaces: false,
             back: m.lookup((w, h)),
             edges: m.edges(),
+            filter: m.filter(),
+            window: m.window(),
             mode: m.mode(),
             operator: m.operator(),
             additive: m.additive(),
@@ -1420,7 +1480,6 @@ pub fn composed(
         return Program::clear();
     };
     let on = OnFrame {
-        width: 4.0 / 3.0 * (w * h).sqrt(),
         size: [w, h],
         middle: [w / 2.0, h / 2.0],
         turn: 0.0,
@@ -2042,7 +2101,6 @@ impl Placing {
             .zoomed()
             .map_or(Picture::MIDDLE, |b| flipped(&p.picture, b.center));
         let on = OnFrame {
-            width: frame.0 * (zx * zy).abs().sqrt(),
             size: [fitted[2] * zx.abs(), fitted[3] * zy.abs()],
             middle: ahead(&own.back, unzoomed),
             turn: p.picture.turn_at(p.source as f64),
@@ -2098,6 +2156,7 @@ impl Placing {
             mode: placing_mode(p),
             effects,
             composed,
+            on,
         }
     }
 
@@ -2634,6 +2693,34 @@ mod tests {
     }
 
     #[test]
+    fn a_blur_on_a_portrait_frame_follows_the_area_of_its_picture() {
+        let placed = Placed {
+            clip: "c1".into(),
+            picture: Picture {
+                effects: vec![crate::model::EffectType::GaussianBlur.made()],
+                ..Picture::default()
+            },
+            mapped: None,
+            run: None,
+            source: 0,
+            frame: 0,
+            start: 0,
+            ready: true,
+            ramp: None,
+            crossing: false,
+            moving: None,
+            clock: Default::default(),
+            adjustment: false,
+        };
+        let placing = Placing::whole(&[placed], (1080.0, 1920.0));
+        let Work::Blur(b) = &placing.effects[0].work else {
+            panic!("a blur");
+        };
+        assert_eq!((b.across[0] * 1000.0).round(), 17280.0);
+        assert_eq!((b.down[0] * 1000.0).round(), 17280.0);
+    }
+
+    #[test]
     fn the_largest_zoom_key_sets_the_detail() {
         let picture = Picture {
             zoom_keys: vec![
@@ -2833,5 +2920,82 @@ mod tests {
             mapped(Scaling::Fit, (1440, 1080), (1, 1), 0, (1920, 1080)),
         );
         assert_eq!(((x - 960.0) * 100.0).round() / 100.0, 150.0);
+    }
+
+    fn framed(size: [f64; 2], turn: f64, fit: [f64; 4]) -> OnFrame {
+        OnFrame {
+            size,
+            middle: [960.0, 540.0],
+            turn,
+            frame: 0,
+            held: 0,
+            fit,
+            canvas: [1920.0, 1080.0],
+            back: frame_back((1920.0, 1080.0)),
+        }
+    }
+
+    fn mosaic_at(place: [f64; 2]) -> EffectKind {
+        EffectKind::MosaicBlur(MosaicBlur {
+            position: Some(place),
+            ..MosaicBlur::default()
+        })
+    }
+
+    fn vignette_at(mode: VignetteMode, center: [f64; 2]) -> EffectKind {
+        EffectKind::Vignette(Vignette {
+            operating_mode: Some(mode),
+            center: Some(center),
+            ..Vignette::default()
+        })
+    }
+
+    fn whole(p: [f64; 2]) -> [f64; 2] {
+        p.map(|v| (v * 1e6).round() / 1e6)
+    }
+
+    #[test]
+    fn a_mosaic_position_turns_with_the_picture() {
+        let on = framed([1000.0, 500.0], 90.0, [0.0, 0.0, 1920.0, 1080.0]);
+        let (value, at) = on.point_of(&mosaic_at([0.75, 0.5])).expect("point");
+        assert_eq!((value, whole(at)), (EffectValue::Position, [960.0, 290.0]));
+    }
+
+    #[test]
+    fn a_frame_point_gives_the_mosaic_position_on_the_turned_picture() {
+        let on = framed([1000.0, 500.0], 90.0, [0.0, 0.0, 1920.0, 1080.0]);
+        let place = on.place_of(&mosaic_at([0.5, 0.5]), [960.0, 290.0]);
+        assert_eq!(place.map(whole), Some([0.75, 0.5]));
+    }
+
+    #[test]
+    fn a_vignette_center_counts_in_the_fitted_picture() {
+        let on = framed([2880.0, 2160.0], 0.0, [240.0, 0.0, 1440.0, 1080.0]);
+        let kind = vignette_at(VignetteMode::Advanced, [0.25, 0.75]);
+        assert_eq!(
+            on.point_of(&kind),
+            Some((EffectValue::Center, [600.0, 270.0]))
+        );
+    }
+
+    #[test]
+    fn a_frame_point_gives_the_vignette_center_in_the_fitted_picture() {
+        let on = framed([1440.0, 1080.0], 30.0, [240.0, 0.0, 1440.0, 1080.0]);
+        let kind = vignette_at(VignetteMode::Advanced, [0.5, 0.5]);
+        assert_eq!(on.place_of(&kind, [600.0, 270.0]), Some([0.25, 0.75]));
+    }
+
+    #[test]
+    fn a_basic_vignette_has_no_point() {
+        let on = framed([1920.0, 1080.0], 0.0, [0.0, 0.0, 1920.0, 1080.0]);
+        let kind = vignette_at(VignetteMode::Basic, [0.25, 0.75]);
+        assert_eq!(on.point_of(&kind), None);
+    }
+
+    #[test]
+    fn a_gaussian_blur_has_no_point() {
+        let on = framed([1920.0, 1080.0], 0.0, [0.0, 0.0, 1920.0, 1080.0]);
+        let kind = EffectKind::GaussianBlur(crate::model::GaussianBlur::default());
+        assert_eq!(on.point_of(&kind), None);
     }
 }
