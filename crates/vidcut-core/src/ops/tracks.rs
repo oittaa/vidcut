@@ -149,7 +149,12 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
     }
     if let Some(Some(set)) = &props.dynamics {
         crate::dynamics::check(p.track(id).and_then(|t| t.dynamics.as_ref()), set)?;
-        crate::dynamics::checked_source(p, id, set)?;
+        let source = set
+            .sidechain
+            .as_ref()
+            .and_then(|c| c.source.as_ref())
+            .and_then(Option::as_deref);
+        crate::dynamics::checked_source(p, id, source)?;
     }
     if let Some(Some(set)) = &props.equalizer {
         crate::equalizer::track::check(set)?;

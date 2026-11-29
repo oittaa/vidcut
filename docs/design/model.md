@@ -885,7 +885,8 @@ Writing:
 - The compressor of a clip is a `ClipCompressor`: a `Compressor` and the `makeup_db` of the clip.
 - `track.set` takes a `TrackDynamicsSet`. Its fields replace their own (`dynamics::patched`).
   - Its `preset` comes first. `dynamics::preset` gives the values of a `DynamicsPreset` and keeps the `Sidechain`.
-  - `dynamics::checked_source` refuses a source that is the track itself, or not an audio track.
+  - `dynamics::checked_source` refuses a source that is the track itself, a missing track or not an audio track.
+  - `validate::violations` checks a stored source with the same function.
 - `ops::insert_at` and `ops::remove_track` renumber the tracks. Then `dynamics::renamed` moves the source to its new id, or turns the `Sidechain` off.
 - An import of an OTIO file turns off a `Sidechain` whose source is not an audio track there (`dynamics::tidy`).
 - `dynamics::problem` is the check that `validate::violations` and the import of an OTIO file share.

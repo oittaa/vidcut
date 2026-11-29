@@ -176,6 +176,11 @@ pub fn violations(p: &Project) -> Vec<String> {
         if let Some(why) = t.dynamics.as_ref().and_then(crate::dynamics::problem) {
             v.push(format!("track {}: {why}", t.id));
         }
+        if let Some(d) = &t.dynamics
+            && let Err(e) = crate::dynamics::checked_source(p, &t.id, d.sidechain.source.as_deref())
+        {
+            v.push(format!("track {}: {}", t.id, e.message));
+        }
         if let Some(why) = t
             .dialogue_leveler
             .as_ref()

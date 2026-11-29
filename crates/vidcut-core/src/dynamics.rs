@@ -271,13 +271,8 @@ pub fn patched(old: Option<&TrackDynamics>, set: &TrackDynamicsSet) -> Result<Tr
     Ok(d)
 }
 
-pub fn checked_source(p: &Project, target: &str, set: &TrackDynamicsSet) -> Result<()> {
-    let Some(source) = set
-        .sidechain
-        .as_ref()
-        .and_then(|c| c.source.as_ref())
-        .and_then(Option::as_ref)
-    else {
+pub fn checked_source(p: &Project, target: &str, source: Option<&str>) -> Result<()> {
+    let Some(source) = source else {
         return Ok(());
     };
     if source == target {

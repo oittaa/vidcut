@@ -262,3 +262,26 @@ fn a_typed_band_gain_past_20_db_goes_to_20_db() {
     let eq = t.equalizer.as_ref().unwrap();
     assert_eq!((eq.bands[1].gain, eq.bands[2].gain), (20.0, -20.0));
 }
+
+#[test]
+fn a_stored_sidechain_source_is_another_audio_track() {
+    let mut f = three_audio_tracks();
+    set_dynamics(&mut f, "A1", json!({ "compressor": { "on": true } }));
+    let mut p = f.editor.project().clone();
+    let mut keyed = |source: &str| {
+        let t = p.tracks.iter_mut().find(|t| t.id == "A1").unwrap();
+        t.dynamics.as_mut().unwrap().sidechain.source = Some(source.into());
+        crate::validate::violations(&p)
+    };
+    assert_eq!(
+        [keyed("A1"), keyed("V1"), keyed("A99")],
+        [
+            vec!["track A1: A1 can't be the sidechain source of itself".to_string()],
+            vec![
+                "track A1: V1 is not an audio track: it can't be the sidechain source of A1"
+                    .to_string()
+            ],
+            vec!["track A1: no track A99 for the sidechain of A1".to_string()],
+        ]
+    );
+}

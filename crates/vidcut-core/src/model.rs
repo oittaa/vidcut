@@ -10156,7 +10156,7 @@ pub enum DynamicsPreset {
 }
 
 /// A named preset of the equalizer of a track. It sets the type Earth, the
-/// switch on and every band.
+/// switch on, the Gain and every band.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum EqPreset {
