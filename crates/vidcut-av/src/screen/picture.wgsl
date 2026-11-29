@@ -1693,7 +1693,7 @@ fn merge_texel(at: vec2<i32>, size: vec2<i32>, edges: i32) -> vec4<f32> {
 
 const MERGE_PI: f32 = 3.14159265;
 const MERGE_TAPS: i32 = 64;
-const MERGE_BESSEL: f32 = 3.2383;
+const MERGE_BESSEL: f32 = 3.2383154;
 const MERGE_KAISER: f32 = 106.29285824;
 
 fn merge_sinc(x: f32) -> f32 {
@@ -1798,7 +1798,7 @@ fn merge_reach(kernel: i32) -> f32 {
 fn merge_weight(d: f32, kernel: i32, window: i32) -> f32 {
     let x = abs(d);
     let reach = merge_reach(kernel);
-    if x > reach {
+    if x > reach && kernel != 10 {
         return 0.0;
     }
     switch kernel {
@@ -1846,8 +1846,12 @@ fn merge_filtered(q: vec2<f32>, size: vec2<i32>, edges: i32) -> vec4<f32> {
     let window = i32(merging.more.z);
     let wide = max(vec2<f32>(length(merging.x.xy), length(merging.y.xy)), vec2<f32>(1.0));
     let reach = merge_reach(kernel) * wide;
-    let lo = vec2<i32>(ceil(q - 0.5 - reach));
-    let hi = vec2<i32>(floor(q - 0.5 + reach));
+    var lo = vec2<i32>(ceil(q - 0.5 - reach));
+    var hi = vec2<i32>(floor(q - 0.5 + reach));
+    if kernel == 10 {
+        lo = vec2<i32>(i32(floor(q.x - 0.5 - reach.x)) + 1, i32(ceil(q.y - 1.5 - reach.y)));
+        hi = vec2<i32>(i32(floor(q.x + 0.5 + reach.x)), i32(ceil(q.y - 0.5 + reach.y)) - 1);
+    }
     let step = max((hi - lo) / MERGE_TAPS + 1, vec2<i32>(1));
     var across: array<f32, 65>;
     var total_x = 0.0;

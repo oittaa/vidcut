@@ -1419,6 +1419,7 @@ The draw:
     - Linear on a foreground that does not get smaller reads the four nearest pixels. Nearest Neighbor reads one pixel.
     - `merge_filtered` reads each other case. It weighs each pixel in the reach of the kernel, across and down, and divides by the sum of the weights.
     - Where the foreground gets smaller, the kernel gets wider: the length of each row of the map widens it on that axis.
+    - Bessel reads one more pixel to the right and to the top, and its window goes on past its reach (`merge_weight`).
     - It reads at most `MERGE_TAPS` pixels across and down. Where the kernel is wider, it reads every n-th pixel. Why: a very small foreground would otherwise read thousands of pixels for each pixel of the output.
   - `merge_cover` stops the coverage of Normal and Screen at 1 when `Merging.clamp` is on.
   - The masks of a Merge go into one picture before the draw (`mask_room`, `mask_made`). `fs_merge` then mixes the background and the result by the mask and Blend.

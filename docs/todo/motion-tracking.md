@@ -6,7 +6,6 @@
 - Corner Positioning and Perspective Positioning of the Tracker.
 - Keyframes on X Offset, Y Offset, Search Width and Search Height, and the Blend of a Tracker.
 - Flatten Transform of the Tracker.
-- Measure whether the Tracker shows Window Method with Sinc and Bessel.
 - Measure the kernels of the Filter Method of a Tracker at Size 8 and 0.25, as for a Merge.
 - The outputs Perspective Position, Steady and Unsteady of the Tracker.
 - The pattern names, Enlarge on Drag and the search scale on the Options tab of the Tracker.

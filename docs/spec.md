@@ -3347,11 +3347,17 @@ The transform of the foreground (pp. 2213, 2218):
   - Cubic: the cubic B-spline, out to 2. Catmull-Rom: the Catmull-Rom spline, out to 2.
   - Gaussian: exp(−2d²), out to 2.5. Mitchell: the Mitchell-Netravali cubic with B and C at 1/3, out to 2.
   - Lanczos: sinc(d) × sinc(d / 3), out to 3.
-  - Sinc: sinc(d) × the window, out to 4. Bessel: 2 J1(πd) / (πd) × the window, out to 3.2383.
-  - Reads at the sizes 8 and 0.25 give each kernel but Bessel to 5 decimals.
+  - Sinc: sinc(d) × the window, out to 4.
+  - Bessel: 2 J1(πd) / (πd) × the window. R is 3.2383, the third zero of this function. The window has R as its reach.
+    - Bessel reads the pixels with d over −R and up to R + 1. Here d is positive to the right and up.
+    - Where the kernel gets wider by a factor w, these limits are −wR and wR + 1. The weight is the kernel at d / w.
+    - Past R, the window keeps its formula. Hanning, Hamming and Blackman go on as cosines. Kaiser stays at 1 / I0(6.5).
+  - Reads at the sizes 8 and 0.25 give each kernel to 5 decimals.
+  - Reads at Size 1, with moves of 0.25 and 0.125 pixel, give Sinc and Bessel to 5 decimals.
   - Catmull-Rom, Mitchell, Lanczos, Sinc and Bessel have negative parts. Next to an edge, the alpha of the read can then be below 0. Clamp Coverage then counts it as 0.
-  - vidcut: Bessel is the closest kernel of this form. It is up to 0.0055 away from the reads ([todo](todo/title-nodes.md)).
-  - vidcut: with a turn, the kernel stays on the axes of the foreground. This is not measured yet ([todo](todo/title-nodes.md)).
+  - With a turn, the reads do not fit a kernel on the axes of the foreground. At Size 0.5 and Angle 45, Box and Linear give the same picture.
+  - vidcut: with a turn, the kernel stays on the axes of the foreground. The rule of the reads is not known yet ([todo](todo/title-nodes.md)).
+  - At Size 1, Bessel also makes an axis with no move softer. In the reads, the next row gets 0.105 of the value of the row.
   - vidcut: a foreground with no move also goes through the filter. Quadratic, Cubic, Gaussian, Mitchell and Bessel then make it softer. This is not measured yet ([todo](todo/title-nodes.md)).
   - vidcut: a kernel reads 64 pixels of the foreground at most, across and down. A wider kernel reads every second pixel or fewer. Sinc gets there below the Size 0.125 ([todo](todo/title-nodes.md)).
 - Window Method: Hanning. It shows only with Sinc and Bessel. It has Hanning, Hamming, Blackman and Kaiser (p. 2217). t is d over the reach of the filter:
@@ -4127,9 +4133,9 @@ The Operation of the Tracker (pp. 2848–2854):
 - Edges sets what lies around the moved picture (p. 2852). The menu has Black, Wrap, Duplicate and Mirror. The default is Black.
   - Black leaves it clear. Wrap fills it from the other side, and Duplicate repeats the edge pixel. Mirror fills it with the mirrored picture.
   - The Edges act on the moved picture of each Merge choice. With Wrap or Mirror, the foreground of FG Over BG covers the whole frame.
-- Filter Method: Linear (p. 2852). The menu has the same filters as the Filter Method of a [Merge](#the-merge). The manual does not list Nearest Neighbor.
+- Filter Method: Linear (p. 2852). The menu has the 11 filters of the Filter Method of a [Merge](#the-merge), in the same order. The manual does not list Nearest Neighbor.
+  - Window Method shows under Filter Method with Sinc and Bessel. It has the 4 windows of a Merge, and its default is Hanning.
   - vidcut: it reads the moved picture with the kernels of a Merge. This is not measured yet ([todo](todo/motion-tracking.md)).
-  - vidcut: Window Method shows with Sinc and Bessel, as on a Merge. This is not measured yet ([todo](todo/motion-tracking.md)).
   - vidcut: Flatten Transform is not built yet ([todo](todo/motion-tracking.md)).
 - Reference Time sets the reference place of each pattern (pp. 2853–2854). The default is Start Time.
   - Start Time: the place on the first frame of the path of that pattern. End Time: the place on the last frame of its path.
