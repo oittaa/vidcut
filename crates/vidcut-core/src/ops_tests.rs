@@ -261,9 +261,10 @@ fn clip_set_keeps_a_pan() {
 }
 
 #[test]
-fn clip_set_refuses_a_pan_past_the_edge() {
+fn clip_set_puts_a_pan_past_the_edge_at_the_edge() {
     let mut f = three_clips();
-    f.err(req("clip.set", json!({"clips": "c2", "pan": 100.5})));
+    f.ok(req("clip.set", json!({"clips": "c2", "pan": 100.5})));
+    assert_eq!(pan_of(&f, "c2"), 100.0);
 }
 
 fn equalizer_of(f: &Fixture, clip: &str) -> Option<crate::model::Equalizer> {

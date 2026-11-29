@@ -913,7 +913,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - **What a track plays** (p. 1099):
   - A track plays the first channels of each clip, as many as the track has. The other channels of the clip are not heard.
   - A Stereo track plays channels 1 and 2 of a 5.1, 7.1 or four-channel clip, one to each side.
-  - vidcut: a clip of one channel plays at its full level on each side, on a track of each type (§9, Clip pan).
+  - vidcut: a clip of one channel plays at its full level on each side, on a track of each type but mono. A mono track gives −3 dB on each side at Pan 0 (§9, Clip pan).
   - vidcut: a channel of the track that the clip does not fill is silent (not measured).
   - vidcut: a track of three channels or more mixes into the channels of the project as a file with its channels does (not measured).
   - vidcut: an Adaptive track of more than 24 channels mixes its first 24 channels. FFmpeg has no layout of more channels (not measured).
@@ -5873,23 +5873,15 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - `150`, `50`, `-50`, `R50` and `L50` change nothing.
   - On a stereo track, Left/Right has the law of the clip Pan. Each channel stays on its own side.
   - On a mono track, C gives −3 dB on each side. 100L gives 0 dB on the left and silence on the right.
-  - On a mono track, the law has these values between C and 100L. 100R and the values to the right are their mirror image.
-
-    | Left/Right | Left | Right |
-    |---|---|---|
-    | 10L | −2.1 dB | −4.0 dB |
-    | 25L | −1.2 dB | −6.1 dB |
-    | 50L | −0.4 dB | −11.8 dB |
-    | 75L | −0.1 dB | −22.9 dB |
-
+  - On a mono track, Left/Right has the law of the clip Pan on a mono track (§9, Clip pan).
   - The pan of a clip adds to the pan of its track. The law applies to the sum:
     - A clip at −50 on a track at 50R plays as at C.
     - A clip at −100 on a track at 50R plays as at 50L.
   - vidcut: each audio track has a pan from −100 to 100, and a switch. `track.set` sets `pan` and `pan_on`.
   - vidcut: the switch off keeps the pan, and the sound plays as at 0.
-  - vidcut: a track pans as on a stereo track ([X30](deviations.md#x30-every-clip-pans-as-on-a-stereo-track)).
+  - vidcut: a mono track pans by the law of a mono track. A track of another type pans by the law of a stereo track (not measured).
   - vidcut: the pan of a clip adds to the pan of its track. A sum past 100 plays as at 100.
-  - vidcut: `track.set` refuses a pan outside −100 to 100, as `clip.set` does.
+  - vidcut: `track.set` sets a pan past −100 or 100 to that limit, as `clip.set` does.
   - vidcut: the strip of a track in the Mixer has a Pan indicator. A drag moves the pan, and a double click opens the Pan window.
   - vidcut: a single click on the indicator does nothing.
   - vidcut: `gui.show` with `pan` and a `track` opens the Pan window of that track.
@@ -5993,6 +5985,8 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
 - **Clip pan** (pp. 743, 3909):
   - The Pan of a clip goes from −100 to 100. Its default is 0.
   - The scripting API takes a value outside the range, and sets the nearest limit. It keeps decimals.
+    - 150 reads back 100, −150 reads −100, and ±100.5 reads ±100. 37.25 stays 37.25.
+    - This is the same on a mono clip and on a stereo clip.
   - A switch (`AudioPanEnabled` in the scripting API) turns the Pan off. Off, the sound does not change.
   - On a stereo track, each channel stays on its own side. The Pan changes only the gain of each side.
   - S is the size of the Pan divided by 100:
@@ -6004,9 +5998,36 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Pan 75: −6.0 dB and +4.9 dB.
     - Pan 100: −6.0 dB and +6.0 dB.
   - A mono clip on a stereo track plays at its full level on each side at Pan 0. Its Pan has the same gains.
-  - On a track of type mono, the law is different:
-    - Pan 0 gives −3 dB on each side.
-    - Pan 100 gives 0 dB on the near side and silence on the far side.
+  - On a track of type mono, the law is different. The table gives the gains in dB at a Pan to the left. A Pan to the right is the mirror image.
+
+    | Pan | Left | Right | Pan | Left | Right |
+    |---|---|---|---|---|---|
+    | 0 | −3.0 | −3.0 | −55 | −0.3 | −13.4 |
+    | −5 | −2.5 | −3.5 | −60 | −0.2 | −15.2 |
+    | −10 | −2.1 | −4.0 | −65 | −0.1 | −17.4 |
+    | −15 | −1.8 | −4.6 | −70 | −0.1 | −19.9 |
+    | −20 | −1.5 | −5.3 | −75 | −0.1 | −22.9 |
+    | −25 | −1.2 | −6.1 | −80 | 0.0 | −26.7 |
+    | −30 | −1.0 | −7.0 | −85 | 0.0 | −31.6 |
+    | −35 | −0.8 | −8.0 | −90 | 0.0 | −38.6 |
+    | −40 | −0.6 | −9.1 | −95 | 0.0 | −50.6 |
+    | −45 | −0.5 | −10.4 | −100 | 0.0 | silence |
+    | −50 | −0.4 | −11.8 | | | |
+
+  - These Pan values between the rows are also measured:
+
+    | Pan | Left | Right | Pan | Left | Right | Pan | Left | Right |
+    |---|---|---|---|---|---|---|---|---|
+    | −0.5 | −3.0 | −3.0 | −37.25 | −0.7 | −8.5 | −62.5 | −0.2 | −16.3 |
+    | −1 | −2.9 | −3.1 | −37.5 | −0.7 | −8.5 | −94 | 0.0 | −47.5 |
+    | −2 | −2.8 | −3.2 | −37.75 | −0.7 | −8.6 | −96 | 0.0 | −54.5 |
+    | −2.5 | −2.7 | −3.2 | −51 | −0.4 | −12.1 | −97 | 0.0 | −59.5 |
+    | −3 | −2.7 | −3.3 | −52 | −0.3 | −12.4 | −97.5 | 0.0 | −62.7 |
+    | −4 | −2.6 | −3.4 | −53 | −0.3 | −12.7 | −98 | 0.0 | −66.5 |
+    | −6 | −2.4 | −3.6 | −54 | −0.3 | −13.1 | −99 | 0.0 | −78.6 |
+
+  - Each gain is on a grid of 0.1 dB, also at a Pan with decimals. The Pan is not rounded first.
+  - The power of the two sides adds to 0.98 to 1.02. No simple law gives these values.
   - An OTIO export writes the effect `Fairlight Clip Pan`, `Type` 72, on a clip with a Pan other than 0.
     - Its parameter `pan` has its range and `Key Frames`.
     - An OTIO import sets the Pan from it.
@@ -6017,9 +6038,13 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The curve between pan keyframes is the volume Bezier curve ([gotchas](gotchas.md#resolves-renders)).
   - vidcut: an OpenTimelineIO export writes `Fairlight Clip Pan` with `Enabled` from `pan_on` and `Key Frames` from `pan_keys`.
     - An OpenTimelineIO import reads `Enabled`, `pan` and `Key Frames` back.
-  - vidcut: a clip pans as on a stereo track ([X30](deviations.md#x30-every-clip-pans-as-on-a-stereo-track)).
+  - vidcut: a clip on a mono track pans by the law of a mono track. On a track of another type, it pans by the law of a stereo track (not measured).
+    - The mono law has the measured values of the two tables. Between two of them, the square root of each gain changes in a straight line.
+    - Each gain is then rounded to 0.1 dB.
+  - vidcut: a mix of one channel has no sides. The Pan does not change it.
+  - vidcut: a mix of three channels or more applies the Pan to its first two channels.
   - vidcut: a source of one channel plays at its full level on each side of a stereo mix.
-  - vidcut: `clip.set` refuses a Pan outside the range ([X30](deviations.md#x30-every-clip-pans-as-on-a-stereo-track)).
+  - vidcut: `clip.set`, `keyframes.*` and an OTIO import set a Pan past −100 or 100 to that limit. The clip keeps the limit.
 - **Clip equalizer** (pp. 743, 745–746, 3950–3952):
   - The Equalizer of a clip has six bands, a switch for all the bands and a reset button (p. 745).
   - The switch turns the equalizer off and on, and keeps the values (p. 745).

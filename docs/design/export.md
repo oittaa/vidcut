@@ -495,9 +495,13 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - An Adaptive type of more than 24 channels has the 24 speakers of 22.2 (`channel_layout`). Its other channels have no column.
   - The source that `AudioMix` opens ahead is known by its file, stream, start and `render::Heard`.
   - Why a matrix: the stream's own layout does not tell which channels the track plays, or in which order.
-- A piece has the Pan of its clip (`pan` of an `AudioPiece`), or its pan keyframes (`pan_keyed`). `render::clip_pan_gains` gives the gain of each side.
-  - The pan of a clip adds to the pan of its track ([spec §9](../spec.md#9-audio-pp-642-649650-743744-771-773-778779), Track pan). `render::pan_gains` gives the law of the sum.
-  - The bus of the track applies the gains of the track pan. Thus each lane applies the gains of the sum, divided by the gains of the track pan.
+- A piece has the Pan of its clip (`pan` of an `AudioPiece`), or its pan keyframes (`pan_keyed`). `PanLaw::clip_gains` gives the gain of each side.
+  - The pan of a clip adds to the pan of its track ([spec §9](../spec.md#9-audio-pp-642-649650-743744-771-773-778779), Track pan). `PanLaw::db` gives the law of the sum.
+  - A bus has the `PanLaw` of its track (`PanLaw::of`): `PanLaw::Mono` on a mono track, `PanLaw::Stereo` on the other tracks.
+  - `MONO_PAN` holds the measured gains of the mono law. Between two rows, the square root of each gain changes in a straight line.
+  - Why the square root: near 100, the far gain falls as the square of the distance to 100.
+  - The bus of the track applies the gains of the track pan (`PanLaw::track_gains`). Thus each lane applies the gains of the sum, divided by the gains of the track pan.
+  - A side that the track pan makes silent has the gain 1 on the bus. Its lanes apply the whole gain of the sum. Thus a clip pan toward that side is heard.
   - Why: the track pan comes after the equalizer of the track. A bus mixes the clips of its lanes before it, so it cannot apply the pan of each clip.
   - When `pan_keyed` is present, `AudioMix` reads `Keyed::pan_at` at each sample.
   - `AudioMix` multiplies the first two channels of a mix of two channels or more by those gains.

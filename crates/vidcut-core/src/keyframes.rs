@@ -344,6 +344,14 @@ pub fn checked(value: f64) -> crate::error::Result<f64> {
     }
 }
 
+pub fn clamped_pan(value: f64) -> crate::error::Result<f64> {
+    if value.is_finite() {
+        Ok(value.clamp(*PAN.start(), *PAN.end()))
+    } else {
+        Err(crate::error::Error::invalid("a pan is a finite number"))
+    }
+}
+
 pub fn checked_pan(value: f64) -> crate::error::Result<f64> {
     if PAN.contains(&value) {
         Ok(value)
@@ -1534,6 +1542,16 @@ pub fn value_problem(v: PictureValue, value: [f64; 2]) -> Option<&'static str> {
 mod tests {
     use super::*;
     use crate::model::Picture;
+
+    #[test]
+    fn a_pan_that_is_not_a_number_is_refused() {
+        assert!(clamped_pan(f64::NAN).is_err());
+    }
+
+    #[test]
+    fn a_pan_past_the_edge_is_set_to_the_edge() {
+        assert_eq!(clamped_pan(-150.0).ok(), Some(-100.0));
+    }
 
     fn key(frame: i64, value: f64) -> Keyframe {
         Keyframe {
