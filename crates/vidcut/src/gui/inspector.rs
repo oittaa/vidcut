@@ -6045,19 +6045,20 @@ impl Workspace {
         }
     }
 
-    fn settle_effects(&mut self, chosen: &[Chosen]) {
-        let added = self.settled_effects(chosen);
-        if added.is_some_and(super::effect_overlay::has_point) {
-            self.show_effects_overlay();
+    pub(super) fn effect_in_view(&self, clip: &str, count: usize) -> Option<usize> {
+        let i = &self.inspector;
+        match &i.effects_seen {
+            Some((id, _)) if id == clip => i.effect_picked,
+            _ => (count > 0).then_some(0),
         }
     }
 
-    fn settled_effects<'a>(&mut self, chosen: &'a [Chosen]) -> Option<&'a Effect> {
+    fn settle_effects(&mut self, chosen: &[Chosen]) {
         let i = &mut self.inspector;
         let seen = i.effects_seen.take();
         let [c] = chosen else {
             i.effect_picked = None;
-            return None;
+            return;
         };
         let now = &c.stored.effects;
         let first = (!now.is_empty()).then_some(0);
@@ -6067,22 +6068,20 @@ impl Workspace {
                 i.effect_picked = first;
                 i.effect_shut = false;
                 i.effects_seen = Some((c.id.clone(), now.clone()));
-                return None;
+                return;
             }
         };
         let changed = (0..was.len().max(now.len())).find(|&k| was.get(k) != now.get(k));
         let Some(k) = changed else {
             i.effects_seen = Some((c.id.clone(), was));
-            return None;
+            return;
         };
         let picked = i.effect_picked.filter(|&p| p < was.len());
-        let mut added = None;
         match now.len().cmp(&was.len()) {
             std::cmp::Ordering::Greater => {
                 i.tab = Tab::Effects;
                 i.effect_picked = Some(k);
                 i.effect_shut = false;
-                added = now.get(k);
             }
             std::cmp::Ordering::Less => match picked {
                 Some(p) if p == k => {
@@ -6105,7 +6104,6 @@ impl Workspace {
             i.effect_picked = first;
         }
         i.effects_seen = Some((c.id.clone(), now.clone()));
-        added
     }
 
     fn send_effect(&mut self, method: &str, chosen: &[Chosen], n: usize, mut params: Value) {
@@ -7128,14 +7126,6 @@ impl Workspace {
                 let i = &mut self.inspector;
                 i.effect_shut = i.effect_picked == Some(n) && !i.effect_shut;
                 i.effect_picked = Some(n);
-                let shut = i.effect_shut;
-                let pointed = chosen
-                    .first()
-                    .and_then(|c| c.stored.effects.get(n))
-                    .is_some_and(super::effect_overlay::has_point);
-                if pointed && !shut {
-                    self.show_effects_overlay();
-                }
             }
             Act::Tab(tab) => self.inspector.tab = tab,
             Act::Tint(effect, from, to) => {

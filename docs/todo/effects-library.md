@@ -4,7 +4,6 @@
 - Reverb.
 - Favorites.
 - Hover Scrub Preview of transitions, effects and generators.
-- Effects Overlay: copy the measured rules: one asterisk on the picked effect, the clip of the Inspector, and no turn-on at a pick.
 - Effects Overlay: measure the handle size at another viewer zoom, on a turned clip, and Shift, Alt and Ctrl on a drag.
 - Effects Overlay: the row with the switch under the button, when it is known whether the switch turns the effects off.
 - Shift+`: dim the button of the hidden tool, and keep the tool.
