@@ -847,18 +847,46 @@ pub struct AudioSettings {
     /// In Hz. Left out, the project's. AAC takes 44100 or 48000.
     #[serde(default)]
     pub sample_rate: Option<u32>,
-    /// Left out, the channels of the bus.
-    #[serde(default)]
-    pub channels: Option<u16>,
-    /// The bus of the open timeline that the sound is (`B2`). Left out,
-    /// `B1`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bus: Option<String>,
-    /// Bring the mix to this integrated loudness (LUFS, EBU R128): -14 for
-    /// YouTube, -23 for broadcast. The export measures first, then applies
-    /// one gain, held so true peaks stay at or below -1 dBTP.
+    /// The Output Tracks: each is a bus of the open timeline as an audio
+    /// stream of its own, in this order. Left out, one: `B1`. Only video
+    /// formats hold more than one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tracks: Vec<OutputTrack>,
+    /// Bring each Output Track to this integrated loudness (LUFS, EBU
+    /// R128): -14 for YouTube, -23 for broadcast. The export measures each
+    /// track first, then applies one gain to it, held so true peaks stay at
+    /// or below -1 dBTP.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loudness: Option<f64>,
+}
+
+impl AudioSettings {
+    pub fn tracks(&self) -> std::borrow::Cow<'_, [OutputTrack]> {
+        match self.tracks.is_empty() {
+            true => std::borrow::Cow::Owned(vec![OutputTrack::first()]),
+            false => std::borrow::Cow::Borrowed(&self.tracks),
+        }
+    }
+}
+
+/// An Output Track of an export: one bus as one audio stream.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OutputTrack {
+    /// The bus of the open timeline (`B2`).
+    pub bus: String,
+    /// Left out, the channels of the bus. Fewer channels give a downmix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channels: Option<u16>,
+}
+
+impl OutputTrack {
+    pub fn first() -> Self {
+        Self {
+            bus: crate::model::Bus::id(0),
+            channels: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -1142,8 +1170,7 @@ fn audio(codec: AudioCodec, kbps: Option<u64>) -> AudioSettings {
         codec,
         bitrate: kbps.map(|k| k * 1000),
         sample_rate: None,
-        channels: None,
-        bus: None,
+        tracks: Vec::new(),
         loudness: None,
     }
 }
@@ -1634,8 +1661,14 @@ pub fn validate(s: &ExportSettings) -> Result<()> {
             )));
         }
         let most = crate::model::Settings::MOST_CHANNELS;
-        if a.channels.is_some_and(|c| !(1..=most).contains(&c)) {
+        if (a.tracks.iter()).any(|t| t.channels.is_some_and(|c| !(1..=most).contains(&c))) {
             return Err(Error::usage(format!("audio channels must be 1..{most}")));
+        }
+        if a.tracks.len() > 1 && s.container.audio_only() {
+            return Err(Error::usage(format!(
+                ".{} files hold one audio stream: give one output track",
+                s.container.extension()
+            )));
         }
     } else if s.container.audio_only() {
         return Err(Error::usage(format!(
@@ -1655,6 +1688,45 @@ mod tests {
         v.profile = Some(profile.to_string());
         v.compression_level = level;
         frames(Container::Exr, v)
+    }
+
+    fn wav_tracks(buses: &[&str]) -> ExportSettings {
+        ExportSettings {
+            container: Container::Wav,
+            video: None,
+            audio: Some(AudioSettings {
+                tracks: (buses.iter())
+                    .map(|b| OutputTrack {
+                        bus: b.to_string(),
+                        channels: None,
+                    })
+                    .collect(),
+                ..audio(AudioCodec::PcmS16, None)
+            }),
+            declick: true,
+            render_speed: None,
+        }
+    }
+
+    #[test]
+    fn an_audio_file_holds_one_output_track() {
+        let e = validate(&wav_tracks(&["B1", "B2"])).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            ".wav files hold one audio stream: give one output track"
+        );
+    }
+
+    #[test]
+    fn left_out_output_tracks_are_bus_1() {
+        let tracks = audio(AudioCodec::Aac, None).tracks().into_owned();
+        assert_eq!(
+            tracks,
+            [OutputTrack {
+                bus: "B1".into(),
+                channels: None
+            }]
+        );
     }
 
     #[test]

@@ -2358,8 +2358,11 @@ fn detail_rows(j: &JobInfo, rate: Option<f64>) -> Vec<(&'static str, String)> {
     for t in &d.tried {
         rows.push(("Didn't open", t.text()));
     }
-    if let Some(a) = &d.audio {
+    for a in &d.audio {
         let mut text = format!("{} · {} Hz · {} ch", a.encoder, a.rate, a.channels);
+        if d.audio.len() > 1 {
+            text = format!("{} · {text}", a.bus);
+        }
         if let Some(b) = a.bitrate {
             text += &format!(" · {} kb/s", b / 1000);
         }
@@ -3468,8 +3471,7 @@ pub(super) fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (
                     codec: audio_codecs(d.settings.container)[0],
                     bitrate: None,
                     sample_rate: None,
-                    channels: None,
-                    bus: None,
+                    tracks: Vec::new(),
                     loudness: None,
                 });
                 fit_codecs(&mut d.settings);
@@ -3534,18 +3536,22 @@ pub(super) fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (
                 6 => "5.1".to_string(),
                 n => format!("{n} ch"),
             };
+            let mut chosen = a.tracks().first().and_then(|t| t.channels);
+            let before = chosen;
             egui::ComboBox::from_id_salt("export-channels")
-                .selected_text(a.channels.map_or(channels(audio.1), channels))
+                .selected_text(chosen.map_or(channels(audio.1), channels))
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(
-                        &mut a.channels,
-                        None,
-                        format!("project ({})", channels(audio.1)),
-                    );
+                    ui.selectable_value(&mut chosen, None, format!("bus ({})", channels(audio.1)));
                     for c in 1..=vidcut_core::model::Settings::MOST_CHANNELS {
-                        ui.selectable_value(&mut a.channels, Some(c), channels(c));
+                        ui.selectable_value(&mut chosen, Some(c), channels(c));
                     }
                 });
+            if chosen != before {
+                if a.tracks.is_empty() {
+                    a.tracks.push(vidcut_core::export::OutputTrack::first());
+                }
+                a.tracks[0].channels = chosen;
+            }
         });
         super::dialog::row(ui, "Loudness", |ui| {
             let mut on = a.loudness.is_some();

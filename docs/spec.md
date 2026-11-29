@@ -6540,11 +6540,24 @@ The Audio page follows the Fairlight page of the manual.
   - The monitor label of the toolbar shows the name of Bus 1, as "Main -> Auto".
   - vidcut: playback plays Bus 1 (not measured).
   - A transcription hears the tracks, not a bus. Thus the outputs and the buses do not change what it hears.
-- **Export** (p. 4124):
-  - Output Track 1 chooses the bus that the export renders. `audio.bus` gives it. Left out, it is Bus 1.
+- **Export** (pp. 4124–4125):
+  - An export has one or more Output Tracks. Each Output Track is one bus as one audio stream of the file.
+  - The manual: a plus button adds more Output Tracks, for several Mains or Subs (p. 4124).
+  - Each Output Track is a row with a menu, a plus button and a minus button. The plus button adds a row below. The minus button removes the row.
+  - The menu lists each bus with its format, as "Bus 1 (Stereo)", and then Timeline Track.
+  - In Single Clip mode, the manual adds All Timeline Tracks (p. 4124). It showed in one timeline of four tracks. It did not show in five timelines of one to three tracks.
+  - vidcut: Timeline Track and All Timeline Tracks are not in the menu yet ([todo](todo/audio-page.md)).
+  - `audio.tracks` gives the Output Tracks in order, each with its `bus`. Left out, the export has one Output Track: Bus 1.
+  - The audio streams of the file are in the order of the Output Tracks. In an MP4 file, each has the handler SoundHandler, the language und and no title.
   - The manual gives an Output Track of several channels a channel field with a slider (p. 4124). An Output Track of a QuickTime file with Linear PCM has no channel field.
-  - Left out, `audio.channels` is the channels of the bus.
-  - vidcut: other channels give the downmix of FFmpeg. A Mono bus goes to both channels of a stereo file at 0 dB (not measured).
+  - Left out, the `channels` of a track are the channels of its bus.
+  - vidcut: other channels give the downmix of FFmpeg. A Mono bus goes to both channels of a stereo stream at 0 dB (not measured).
+  - Audio Normalization has a box for each Output Track. It applies to the tracks with the box on (p. 4125).
+  - vidcut: `audio.loudness` applies to each Output Track. Each track gets its own gain to the target (not measured).
+  - vidcut: a WAV, MP3, FLAC, M4A or Ogg file holds one Output Track (not measured).
+  - The Output Tracks keep their count when another timeline opens. On a timeline with only Bus 1, each becomes Bus 1 (5 cases).
+  - In one case, a row of Bus 2 stayed Bus 2 on another timeline with a Bus 2.
+  - vidcut: `export` refuses an Output Track whose bus is not in the timeline.
   - An OTIO export of Resolve has no buses and no outputs.
   - vidcut: an OTIO export keeps the buses in the vidcut metadata of the timeline, and the outputs of each track in its own track metadata. A track that does not output to Bus 1 alone gives the note `bus_outputs_kept`.
 

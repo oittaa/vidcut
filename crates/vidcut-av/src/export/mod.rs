@@ -19,8 +19,8 @@ use serde::Serialize;
 use vidcut_core::export::color::{self, ColorChoice, PictureKind};
 use vidcut_core::export::metadata::{self, Measured, MetadataChoice, PieceMeta};
 use vidcut_core::export::{
-    AlphaOut, Container, EncoderChoice, ExportSettings, HdrMetadata, HdrMode, Numbering, Rounded,
-    VideoSettings, validate,
+    AlphaOut, AudioSettings, Container, EncoderChoice, ExportSettings, HdrMetadata, HdrMode,
+    Numbering, Rounded, VideoSettings, validate,
 };
 use vidcut_core::model::{Grade, Hdr, SubtitleStyle};
 use vidcut_core::render::{RenderPlan, VideoPiece};
@@ -107,6 +107,8 @@ pub struct VideoNote {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AudioNote {
+    pub track: usize,
+    pub bus: String,
     pub encoder: String,
     pub rate: u32,
     pub channels: u16,
@@ -199,8 +201,8 @@ pub struct Report {
     pub gpu_frames: i64,
     pub gpu_decoded: i64,
     pub seconds: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub loudness: Option<Normalized>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub loudness: Vec<Normalized>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<ColorChoice>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1253,7 +1255,7 @@ enum Out {
         picture: frame::Video,
         t35: Option<Vec<u8>>,
     },
-    Sound(i64, Vec<f32>),
+    Sound(i64, Vec<Vec<f32>>),
     Cut,
     Packet {
         j: i64,
@@ -1264,7 +1266,7 @@ enum Out {
 struct Writer {
     octx: format::context::Output,
     video: Option<VideoOut>,
-    audio: Option<AudioOut>,
+    audio: Vec<AudioOut>,
     subtitles: Vec<SubtitleOut>,
 }
 
@@ -1302,12 +1304,13 @@ impl Writer {
                     let v = self.video.as_mut().expect("a video encoder");
                     v.encode(&mut self.octx, j, picture, t35, &mut spent)?;
                 }
-                Out::Sound(j, samples) => {
+                Out::Sound(j, tracks) => {
                     let clock = Instant::now();
                     self.subtitles_until(j)?;
-                    let a = self.audio.as_mut().expect("an audio encoder");
-                    a.fifo.extend_from_slice(&samples);
-                    a.encode(&mut self.octx, false)?;
+                    for (a, samples) in self.audio.iter_mut().zip(tracks) {
+                        a.fifo.extend_from_slice(&samples);
+                        a.encode(&mut self.octx, false)?;
+                    }
                     spent.sound += clock.elapsed();
                 }
                 Out::Cut => {
@@ -1333,7 +1336,7 @@ impl Writer {
 
     fn end(&mut self) -> Result<()> {
         self.subtitles_until(i64::MAX)?;
-        if let Some(a) = self.audio.as_mut() {
+        for a in &mut self.audio {
             a.encode(&mut self.octx, true)?;
             a.encoder
                 .send_eof()
@@ -1627,45 +1630,60 @@ fn encode(
         None => (None, None, None, None, Vec::new()),
     };
 
-    let mut normalized = None;
+    let mut normalized = Vec::new();
     let (mut mix, mut audio_out) = match &settings.audio {
         Some(a) => {
-            let spec = encode::resolve_audio(a, plan.sample_rate, plan.channels)?;
-            if spec.rate != plan.sample_rate {
-                return Err(Error::Invalid(format!(
-                    "plan is at {} Hz but the audio encoder runs at {} Hz",
-                    plan.sample_rate, spec.rate
-                )));
+            let tracks = output_tracks(plan, a)?;
+            let first = usize::from(video.is_some());
+            let mut outs = Vec::new();
+            for (k, &(_, channels)) in tracks.iter().enumerate() {
+                let spec = encode::resolve_audio(a, plan.sample_rate, channels)?;
+                if spec.rate != plan.sample_rate {
+                    return Err(Error::Invalid(format!(
+                        "plan is at {} Hz but the audio encoder runs at {} Hz",
+                        plan.sample_rate, spec.rate
+                    )));
+                }
+                let rate = plan.sample_rate;
+                outs.push(open_audio(spec, &mut octx, global_header, first + k, rate)?);
             }
-            let index = usize::from(video.is_some());
-            let encoding = open_audio(spec, &mut octx, global_header, index, plan.sample_rate)?;
-            let spec = &encoding.spec;
+            let heard: Vec<(usize, u16)> = (tracks.iter().zip(&outs))
+                .map(|(t, o)| (t.0, o.spec.channels))
+                .collect();
             let declick = if settings.declick { DECLICK_MS } else { 0 };
             crate::isolate::check(&plan.audio)?;
-            let mut mix = AudioMix::planned(plan, plan.sample_rate, spec.channels, declick);
-            if let Some(target) = a.loudness {
-                let measured =
-                    crate::analysis::mix_loudness(plan, spec.channels, declick, Some(cancel))?;
-                let gain = loudness_gain(&measured, target);
-                mix.set_gain_db(gain);
-                let finite = |v: f64| v.is_finite().then_some(v);
-                normalized = Some(Normalized {
-                    measured: finite(measured.integrated),
-                    gain_db: gain,
-                    loudness: finite(measured.integrated + gain),
-                    true_peak: finite(measured.true_peak + gain),
+            let mut mix = AudioMix::planned(plan, plan.sample_rate, heard[0].1, declick);
+            mix.add_tracks(&heard[1..]);
+            let measured = match a.loudness {
+                Some(_) => crate::analysis::tracks_loudness(plan, &heard, declick, Some(cancel))?,
+                None => Vec::new(),
+            };
+            for (k, (o, &(bus, _))) in outs.iter().zip(&heard).enumerate() {
+                let loudness = (a.loudness.zip(measured.get(k))).map(|(target, measured)| {
+                    let gain = loudness_gain(measured, target);
+                    mix.set_track_gain_db(k, gain);
+                    let finite = |v: f64| v.is_finite().then_some(v);
+                    Normalized {
+                        measured: finite(measured.integrated),
+                        gain_db: gain,
+                        loudness: finite(measured.integrated + gain),
+                        true_peak: finite(measured.true_peak + gain),
+                    }
                 });
+                normalized.extend(loudness);
+                crate::progress::note(Note::Audio(AudioNote {
+                    track: k + 1,
+                    bus: vidcut_core::model::Bus::id(bus),
+                    encoder: o.spec.name.clone(),
+                    rate: o.spec.rate,
+                    channels: o.spec.channels,
+                    bitrate: o.spec.bitrate,
+                    loudness,
+                }));
             }
-            crate::progress::note(Note::Audio(AudioNote {
-                encoder: spec.name.clone(),
-                rate: spec.rate,
-                channels: spec.channels,
-                bitrate: spec.bitrate,
-                loudness: normalized,
-            }));
-            (Some(mix), Some(encoding))
+            (Some(mix), outs)
         }
-        None => (None, None),
+        None => (None, Vec::new()),
     };
 
     let mut subtitle_outs = Vec::new();
@@ -1695,13 +1713,13 @@ fn encode(
             c.set_stream_tb(v.stream_tb);
         }
     }
-    if let Some(a) = audio_out.as_mut() {
+    for a in &mut audio_out {
         a.stream_tb = octx.stream(a.stream).expect("audio stream").time_base();
     }
     for s in &mut subtitle_outs {
         s.opened(&octx);
     }
-    let audio_encoder = audio_out.as_ref().map(|a| a.spec.name.clone());
+    let audio_encoder = audio_out.first().map(|a| a.spec.name.clone());
 
     let holds = worker::AHEAD * (usize::from(video.is_some()) + usize::from(mix.is_some())).max(1);
     let writer = Writer {
@@ -1714,7 +1732,7 @@ fn encode(
     let mut also = Vec::new();
     let mut facts = Vec::new();
     for MoreMade { writer, facts: f } in more_made {
-        let hears = writer.audio.is_some();
+        let hears = !writer.audio.is_empty();
         let holds = worker::AHEAD * (1 + usize::from(hears));
         also.push((Worker::spawn(holds, move |outs| writer.run(outs))?, hears));
         facts.push(f);
@@ -1735,7 +1753,7 @@ fn encode(
             };
             let until = plan.fps.frame_to_sample(j + 1, plan.sample_rate);
             let clock = Instant::now();
-            let samples = mix.read((until - produced) as usize)?;
+            let samples = mix.read_tracks((until - produced) as usize)?;
             *sound += clock.elapsed();
             produced = until;
             let clock = Instant::now();
@@ -1901,7 +1919,7 @@ fn encode(
         video_encoder: video.map(|v| v.name),
         audio_encoder,
         seconds,
-        loudness: normalized,
+        loudness: normalized.clone(),
         color: None,
         metadata: None,
         copies: Default::default(),
@@ -1932,7 +1950,11 @@ fn encode(
             video_encoder: Some(f.name),
             audio_encoder: f.audio_encoder,
             seconds,
-            loudness: normalized.filter(|_| hears),
+            loudness: if hears {
+                normalized.clone()
+            } else {
+                Vec::new()
+            },
             color: None,
             metadata: None,
             copies: Default::default(),
@@ -1974,6 +1996,18 @@ fn about(path: &Path, e: Error) -> Error {
         },
         Error::Io(e) => Error::Invalid(at(e.to_string())),
     }
+}
+
+fn output_tracks(plan: &RenderPlan, a: &AudioSettings) -> Result<Vec<(usize, u16)>> {
+    let mut tracks = vec![(plan.bus, plan.channels)];
+    for t in a.tracks().iter().skip(1) {
+        let bus = (vidcut_core::model::Bus::index(&t.bus))
+            .filter(|&b| b < plan.buses.len())
+            .ok_or_else(|| Error::Invalid(format!("no bus {} for an output track", t.bus)))?;
+        let all = u16::try_from(plan.buses[bus].format.channels()).unwrap_or(u16::MAX);
+        tracks.push((bus, t.channels.unwrap_or(all)));
+    }
+    Ok(tracks)
 }
 
 fn open_audio(
@@ -2174,19 +2208,14 @@ fn open_more(
         kind: enc.kind,
         files,
     };
-    let mut audio = match &t.settings.audio {
-        Some(a) => {
-            let spec = encode::resolve_audio(a, plan.sample_rate, plan.channels)?;
-            Some(open_audio(
-                spec,
-                &mut octx,
-                global_header,
-                1,
-                plan.sample_rate,
-            )?)
+    let mut audio = Vec::new();
+    if let Some(a) = &t.settings.audio {
+        for (k, &(_, channels)) in output_tracks(plan, a)?.iter().enumerate() {
+            let spec = encode::resolve_audio(a, plan.sample_rate, channels)?;
+            let rate = plan.sample_rate;
+            audio.push(open_audio(spec, &mut octx, global_header, 1 + k, rate)?);
         }
-        None => None,
-    };
+    }
     let mut subtitles = Vec::new();
     let mut subtitle_streams = Vec::new();
     for track in &subs.streams {
@@ -2196,7 +2225,7 @@ fn open_more(
     }
     write_header(&mut octx, t.settings)?;
     video_out.stream_tb = octx.stream(0).expect("video stream").time_base();
-    if let Some(a) = audio.as_mut() {
+    for a in &mut audio {
         a.stream_tb = octx.stream(a.stream).expect("audio stream").time_base();
     }
     for s in &mut subtitles {
@@ -2207,7 +2236,7 @@ fn open_more(
         passes: enc.passes,
         tried: tried_encoders,
         subtitle_streams,
-        audio_encoder: audio.as_ref().map(|a| a.spec.name.clone()),
+        audio_encoder: audio.first().map(|a| a.spec.name.clone()),
     };
     let writer = Writer {
         octx,

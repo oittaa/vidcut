@@ -318,7 +318,11 @@ impl Workspace {
             .project()
             .map_or((1920, 1080), |p| (p.width(), p.height()));
         let audio = self.project().map_or((48_000, 2), |p| {
-            (p.settings.sample_rate, p.settings.channels)
+            let bus = p.buses()[0].format.channels();
+            (
+                p.settings.sample_rate,
+                u16::try_from(bus).unwrap_or(u16::MAX),
+            )
         });
         let tracks: Vec<(String, String, bool)> = self.project().map_or_else(Vec::new, |p| {
             p.subtitles
@@ -1045,7 +1049,7 @@ impl Workspace {
         let audio = match &settings.audio {
             Some(a) => format!(
                 "Audio {}, {} {} Hz",
-                a.channels.unwrap_or(p.settings.channels),
+                (a.tracks().first().and_then(|t| t.channels)).unwrap_or(p.settings.channels),
                 export::name(&a.codec),
                 a.sample_rate.unwrap_or(p.settings.sample_rate)
             ),

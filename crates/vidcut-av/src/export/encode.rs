@@ -859,7 +859,7 @@ pub fn resolve_audio(a: &AudioSettings, rate: u32, channels: u16) -> Result<Audi
         name: name.into(),
         sample,
         rate,
-        channels: a.channels.unwrap_or(channels),
+        channels,
         bitrate: a.bitrate.or(default_kbps.map(|k| k * 1000)),
     })
 }

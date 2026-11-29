@@ -26,7 +26,7 @@ flowchart TD
 | `edit.ripple_delete_silence`, `analyze.silence` | `Env::audio_levels`: peaks of one audio stream; with `detect: speech`, `Env::voice_activity`: its speech probabilities | `analysis::silent_parts`, or `analysis::non_speech_parts`; the edit then calls `ops::remove_parts` |
 | `edit.detect_scene_cuts`, `analyze.scenes` | `Env::picture_stats`: the smaller of each frame's difference from the last and the change in that difference; the first frame scores 0 | `analysis::scene_cuts`; the edit then calls `ops::split_clip` |
 | `analyze.black` | `Env::picture_stats`: each frame's black share | `analysis::black_parts` |
-| `analyze.loudness` | `Env::loudness` of the flattened timeline: `analysis::mix_loudness` runs `loudness::Meter` over the mix | none |
+| `analyze.loudness` | `Env::loudness` of the flattened timeline: `analysis::tracks_loudness` runs `loudness::Meter` over the mix | none |
 | `analyze.ducking` | `Env::audio_levels` of the sources of the ducking; with `detect: speech`, also `Env::voice_activity`; with `detect: level`, also `Env::fine_audio_levels` | `duck::graph`: `Heard::peak` and `Dip::gain_db` at each point |
 | `clip.normalize` | `Env::loudness` of each sound clip alone (`render::sound_alone`), without its volume keyframes. A picture clip gives its linked sound clips (`linked::sounds`) | `normalize::gains`; the edit then sets each `gain_db`, or moves all the keyframes of a clip (`ClipAudio::raise`) |
 | `timeline.boring` | none: clip lengths | `analysis::boring` |

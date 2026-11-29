@@ -65,8 +65,8 @@ pub struct JobInfo {
 pub struct JobDetails {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video: Option<VideoNote>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub audio: Option<AudioNote>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub audio: Vec<AudioNote>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<ColorChoice>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -96,7 +96,11 @@ impl JobDetails {
     pub(crate) fn note(&mut self, note: Note) {
         match note {
             Note::Video(v) => self.video = Some(v),
-            Note::Audio(a) => self.audio = Some(a),
+            Note::Audio(a) => {
+                self.audio.retain(|n| n.track != a.track);
+                self.audio.push(a);
+                self.audio.sort_by_key(|n| n.track);
+            }
             Note::Color { color, metadata } => (self.color, self.metadata) = (color, metadata),
             Note::Tried(t) => {
                 if !self.tried.contains(&t) {
@@ -131,7 +135,7 @@ impl JobDetails {
             up_bytes: a.up_bytes + e.2.up_bytes,
         });
         let secs = p.elapsed.as_secs_f64();
-        let encodes = self.video.is_some() || self.audio.is_some();
+        let encodes = self.video.is_some() || !self.audio.is_empty();
         self.fps = (encodes && p.stage.is_none() && secs > 0.0 && p.frames > 0)
             .then(|| p.frames as f64 / secs);
     }

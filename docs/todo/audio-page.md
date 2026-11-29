@@ -7,7 +7,7 @@
 - The Mixer strip of a track: arm and inserts.
 - The Inspector of an audio track, with the Dialogue Leveler of the track.
 - The Bus Format window, the bus strips of the Mixer and the Bus Outputs of a track header.
-- Several Output Tracks in one export.
+- The Output Tracks of the Export page, with the Normalize switch of each track.
 - Bus Sends: ten more outputs of a track, each with a level and a pan.
 - VCAs.
 - The color of a bus, and Duplicate of the Bus Format window.
@@ -17,6 +17,9 @@
 - Count the layers of buses that output to buses: six at most.
 - Measure Add Bus after a Delete Bus, and the formats of three and four channels in a bus.
 - Measure the limits of 256 buses and 512 channels, the bus that playback plays, and more pairs of buses.
+- Measure the channels of an Output Track in an MP4 or MXF file, and two Output Tracks in a WAV file and in Individual Clips.
+- Measure Audio Normalization with two Output Tracks: one gain for all, or one gain for each.
+- The Output Tracks of the Export page after a switch of the timeline. Measure a row whose bus is not in the new timeline.
 - Measure a bus as the Source of the Sidechain. vidcut lists only audio tracks.
 - Measure the Sidechain with Dynamics, an equalizer or ducking on the Source track. vidcut takes the Source before them.
 - Listen of the Sidechain: the bus Listen, the Bus Send of the track and the monitor source Sidechain. The render does not change.
