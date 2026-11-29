@@ -5950,16 +5950,43 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The option menu has Editable Splines, Default Anchors and Copy to Red, Green and Blue (pp. 3195–3197).
   - The YSFX sliders turn each channel over by an amount (p. 3198).
   - The Soft Clip controls clip and compress the highlights and the shadows of each channel (pp. 3198–3201).
+- **The window** (Resolve 21.2):
+  - The buttons at the top right are the seven modes, Expand, Reset All and an option menu.
+  - Expand opens the palette in its own window, with the same controls.
+  - The Edit section has a link button, then Y, R, G and B, and Reset. The link is on by default, and then Y, R, G and B are all lit.
+  - With the link off, one of Y, R, G and B is lit. A click on a button shows that curve.
+  - A click on a channel button with the link on turns the link off. The link button turns it on again. The curves stay as they are.
+  - With the link on, a drag on the shown curve gives all four curves that curve. The other curves are then gone.
+  - Each channel has an Intensity row: a colored dot, a slider, a field and a Reset button. The rows have no label.
+  - The Intensity goes from 0 to 100. A typed value outside the range goes to the nearest end.
+  - With the link on, a typed Intensity goes to all four rows. With the link off, each row is apart.
+  - With the link off, a typed Intensity or the Reset of a row shows the curve of that row.
+  - The Reset of a row sets its Intensity to 100. Reset in the Edit section resets the four curves and the four Intensity values. The link stays.
+  - The option menu has Copy to Lum, Copy to Red, Copy to Green, Copy to Blue and Copy to All. The item of the shown curve is grey.
+  - It also has Editable Splines, Add Default Anchors and Histograms (Off, Input, Output). Input is the default.
+  - A copy gives the target the curve and the Intensity of the shown curve.
+  - The palette has no YSFX sliders.
+  - A click on the curve adds a point. A click away from the curve adds no point. The palette shows no number for a point.
+  - The editor draws the selected point as a ring, and the other points as dots.
+  - With the link off, the editor draws the shown curve in its color and the Y curve in white.
+  - Left of the black point and right of the white point, the editor draws no curve. A click there adds no point.
+  - A right-click on the black point or the white point does nothing. A right-click on another point removes it.
+  - A changed Intensity alone gives the node the Curves badge.
+  - A click that adds a point and a drag of that point are one undo step. A click elsewhere between them makes two steps.
 - **Stored values**:
   - Each Custom curve is a list of points. Each point is input and output, from 0 to 1023.
-  - A curve made in the window starts with the points (−1024, −1024) and (0, 0), and ends with (1023, 1023).
-  - One point dragged up in the window gives 7 points after (−1024, −1024). The dragged point is the fourth.
-  - In that case, the second point is on the chord from (0, 0) to the dragged point, at 1/3 of the chord.
-  - The sixth point is on the chord from (1023, 1023) to the dragged point, at 1/3 of the chord.
-  - The third and the fifth point are on one line through the dragged point, with the slope 0.9994. Each is 1/3 of its chord away from it.
-  - The list is a Bezier chain: anchor, handle, handle, anchor (not measured).
+  - The list 0x86000506 is red, 0x86000507 green, 0x86000508 blue and 0x86000509 the luma.
+  - A curve made in the window starts with the point (−1024, −1024). Then come the points of the curve, from the black point to the white point.
+  - The points are a Bezier chain: an anchor, two handles, the next anchor, and so on. The anchors are the points that the editor shows.
   - A list with 3 points after (−1024, −1024) stops Resolve with an assertion.
-  - The list 0x86000506 changes red. The list 0x86000509 changes the luma, as a change of all four lists does.
+  - In 7 curves made in the window, the handles have these places:
+    - Each handle is 1/3 of the chord from its anchor to the next anchor.
+    - The handle of the black point and the handle of the white point are on the chord to the next anchor.
+    - The two handles of another anchor are on one line through it. Its slope is within 0.5 % of the slope from the anchor before to the anchor after.
+  - With Editable Splines on, a new point keeps the handles of the other points. A drag of one handle also turns the other handle.
+  - Add Default Anchors on a neutral curve gives anchors at 1/5, 2/5, 3/5 and 4/5.
+  - 0x0600002A holds the Intensity of red, 0x0600002B green and 0x0600002D luma. The value is Intensity / 50 − 1.
+  - The link is not stored.
 - **The render**:
   - At a Lum Mix of 100, the R, G and B curves change each channel. Then each channel gets the difference of two lumas.
   - The difference is the Y curve of the input luma, minus the luma after the R, G and B curves.
@@ -5968,17 +5995,19 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Below 0 and above 1, the curve continues on a line. The slope is not the end slope of the Bezier chain (not measured).
 - vidcut:
   - Curves after Primaries at the top of the palette selects the Curves palette. It has the Custom mode.
-  - The Y, R, G and B buttons select the curve to change, and turn the gang off. The link button turns the gang on.
-  - With the gang on, an edit gives the four curves the same points (not measured).
-  - A click adds a point, and a drag moves it. A drag on an empty place adds a point and moves it.
+  - The Edit row, the Intensity rows, the resets and the Copy items work as in the window.
+  - The Reset of an Intensity row resets the curve of that row too, as the manual says.
+  - With the link on, the editor draws all four curves, and the Y curve on top.
+  - A curve keeps only its anchors. vidcut makes the handles with the rule above, with the exact slope from the anchor before to the anchor after.
+  - A handle stays between the inputs of its two anchors. Thus each input has one output (not measured).
+  - A drag on the curve adds a point and moves it. A drag away from the curve and the points does nothing.
   - A point moves only between its neighbors. The black point and the white point move too.
-  - A right-click does not remove the black point or the white point. A click outside them adds no point (not measured).
-  - Alt and a drag put the point on the diagonal. Shift and a click add a point on the curve. A right-click removes a point.
-  - Each channel has its Intensity and a reset button for its curve. A double-click on the name of the Intensity sets it to 100.
-  - Reset in the palette resets the curves and the Intensity values. Reset in the Primaries palette keeps them.
+  - Alt and a drag put the point on the diagonal. Shift and a click add a point on the curve.
+  - A double-click on the dot of an Intensity row sets it to 100. A drag on the dot changes the Intensity.
+  - Reset at the top of the palette resets the curves and the Intensity values. Reset in the Primaries palette keeps them.
   - Each keyframe of a corrector holds its curves. Two curves with the same number of points blend point by point. Else the curve changes on the frame of the next keyframe (not measured).
-  - The node shows a Curves badge when a curve or an Intensity is not at its usual value (not measured).
-  - The Hue and Sat curves, the YSFX sliders, Soft Clip, Editable Splines, Default Anchors and the Copy items come later ([todo](todo/color-page.md)).
+  - The Hue and Sat curves, Soft Clip, Editable Splines, Add Default Anchors, the histograms and Expand come later ([todo](todo/color-page.md)).
+  - A click that adds a point and a drag of that point are two undo steps ([todo](todo/color-page.md)).
 
 Requests: `grade.set` with `curves` and `curve_intensity`. `grade.clear` with `palette` `curves`. `gui.page` with `curve` selects the curve that the palette changes, and `gui.state` gives it.
 

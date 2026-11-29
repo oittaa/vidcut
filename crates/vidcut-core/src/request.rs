@@ -5905,8 +5905,8 @@ pub enum Request {
         /// How the Primaries palette shows the values. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         primaries: Option<PrimariesView>,
-        /// The Custom curve that the Curves palette edits. Left out, it
-        /// stays.
+        /// The Custom curve that the Curves palette shows, and its link.
+        /// Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         curve: Option<CurveEdit>,
         /// The window that the Window palette shows, from 0. Left out, it
@@ -6403,21 +6403,21 @@ pub enum GradePalette {
     Curves,
 }
 
-/// The Custom curve that the Curves palette edits.
+/// The Custom curve that the Curves palette shows, and its link.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CurveEdit {
-    /// The gang is on: an edit changes the curves of luma, red, green and
-    /// blue together.
+    /// The link is on: an edit gives the curves of luma, red, green and
+    /// blue the same points.
     #[default]
     All,
-    /// The gang is off, and the luma curve changes alone.
+    /// The link is off, and the luma curve changes alone.
     Luma,
-    /// The gang is off, and the red curve changes alone.
+    /// The link is off, and the red curve changes alone.
     Red,
-    /// The gang is off, and the green curve changes alone.
+    /// The link is off, and the green curve changes alone.
     Green,
-    /// The gang is off, and the blue curve changes alone.
+    /// The link is off, and the blue curve changes alone.
     Blue,
 }
 

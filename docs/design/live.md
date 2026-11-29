@@ -581,9 +581,11 @@ The bar and the Jobs button:
   - Primaries, Curves, Qualifier, Window and Key at the top select the palette (`GradePalette`). The Key palette draws the Key Input (`key_input`), the Key Output (`key_output`) and the Qualifier row (`qualifier_key`) of the node.
   - The Qualifier palette draws the HSL values of the node (`qualifier_body`).
   - The Curves palette draws the Custom curves and their Intensity values (`grade_curves::custom`).
-    - The curve editor (`grade_curves::editor`) changes the points of the edited curve: `curves::added` adds one, and `curves::moved` keeps it between its neighbors.
+    - The curve editor (`grade_curves::editor`) changes the anchors of the shown curve: `curves::added` adds one, and `curves::moved` keeps it between its neighbors.
+    - `curves::chain` makes the Bezier chain of a curve from its anchors. The editor draws it with `curves::on_chain`, and `Frame::on_curve` finds a click on it.
     - The changed curves go into the dragged grade as the `curves` of the corrector. The sent `grade.set` has `curves` or `curve_intensity`.
-    - The edited curve (`CurveEdit`) is in `EffectsPage`. A click on Y, R, G, B or the gang button sends `gui.page` with `curve`.
+    - The shown curve and the link (`CurveEdit`) are in `EffectsPage`. A click on Y, R, G, B or the link button sends `gui.page` with `curve`.
+    - The resets and the Copy items of the menu send `curves` and `curve_intensity` together. Thus each is one undo step.
   - The palette and the mode of the Primaries palette (`PrimariesView`) are in `EffectsPage`. A click sends `gui.page` with `palette` or `primaries`.
   - A change in the Key palette changes the `key` of the node in the dragged grade. The sent `grade.set` has `key_gain`, `key_offset` or `key_invert`.
   - A Key Input change changes the `key_input` of the node in the same way. The sent `grade.set` has the `key_input_` fields.
