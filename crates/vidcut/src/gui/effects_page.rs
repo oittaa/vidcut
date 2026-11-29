@@ -2110,6 +2110,7 @@ impl Workspace {
                 "node": b.node,
                 "pattern": b.pattern + 1,
                 "pattern_offset": o,
+                "frame": at,
             });
             self.send("comp.set", params);
             return;
@@ -2121,6 +2122,7 @@ impl Workspace {
                 "pattern": b.pattern + 1,
                 "search_width": w,
                 "search_height": h,
+                "frame": at,
             });
             self.send("comp.set", params);
             return;
