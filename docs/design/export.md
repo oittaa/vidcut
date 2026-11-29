@@ -1424,6 +1424,7 @@ The draw:
   - Both gradients average N x N samples in each pixel, and both use `gradient_repeat` for Repeat. `fs_noise` reads the maps once for each pixel.
   - `letters_into` draws an `Op::Text`. It clears the register and copies the text into it.
     - `burn::inked` lays out the text on the CPU and draws one shading element, with premultiplied colors. It gives only the part of the picture that the element covers.
+    - It shapes each paragraph as one line. In a Text Box with Wrap, it then breaks the paragraph into lines at its spaces. Why: the tracking adds to the width of a line, and the shaper does not know it.
     - A fill fills the outlines of the glyphs or the boxes. An outline strokes them. Outside Only takes the fill away from the stroke.
     - The texture of the element stays in `Letters`, keyed by `burn::Lettering`. The key holds the text, the font, the values of the text and of the element, and the size of the picture. Thus a still text is laid out once.
     - The softness is a blur stage of the program, so the GPU blurs the element.
