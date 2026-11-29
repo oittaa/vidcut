@@ -2037,7 +2037,7 @@ fn merge_rgb(y: vec3<f32>) -> vec3<f32> {
 }
 
 fn merge_cover(c: vec4<f32>) -> vec4<f32> {
-    return select(c, min(c, vec4<f32>(1.0)), merging.more.x > 0.5);
+    return select(c, clamp(c, vec4<f32>(0.0), vec4<f32>(1.0)), merging.more.x > 0.5);
 }
 
 fn merge_mode(fore: vec4<f32>, back: vec4<f32>) -> vec4<f32> {

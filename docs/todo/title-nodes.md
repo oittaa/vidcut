@@ -8,3 +8,5 @@
 - Flatten Transform of the Merge tool.
 - Fit the Bessel filter of the Merge tool to direct reads of its kernel.
 - Measure the filters of the Merge tool on a turned foreground.
+- Measure a Merge at Size 1 with no move, with Gaussian and with Bessel: is the foreground softer?
+- Read the whole kernel of a Merge filter at a Size below 0.125.
