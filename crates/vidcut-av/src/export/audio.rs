@@ -2229,6 +2229,7 @@ mod tests {
 
     fn bus(format: TrackFormat, gain_db: f64, silent: bool, outputs: Vec<usize>) -> BusMix {
         BusMix {
+            id: String::new(),
             format,
             gain_db,
             silent,

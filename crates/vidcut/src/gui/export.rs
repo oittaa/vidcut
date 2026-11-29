@@ -3470,24 +3470,21 @@ fn channel_text(c: u16) -> String {
     }
 }
 
-fn bus_text(buses: &[Bus], k: usize) -> String {
-    match buses.get(k) {
-        Some(b) => format!("{} ({})", b.name, b.format.title()),
-        None => Bus::id(k),
-    }
+fn bus_text(b: &Bus) -> String {
+    format!("{} ({})", b.name, b.format.title())
 }
 
 fn output_track(ui: &mut egui::Ui, i: usize, t: &mut OutputTrack, buses: &[Bus]) {
-    let k = Bus::index(&t.bus).unwrap_or(0);
+    let bus = Bus::position(buses, &t.bus).map(|k| &buses[k]);
     egui::ComboBox::from_id_salt(("export-output-track", i))
-        .selected_text(bus_text(buses, k))
+        .selected_text(bus.map_or_else(|| t.bus.clone(), bus_text))
         .show_ui(ui, |ui| {
-            for j in 0..buses.len() {
-                ui.selectable_value(&mut t.bus, Bus::id(j), bus_text(buses, j));
+            for b in buses {
+                ui.selectable_value(&mut t.bus, b.id(), bus_text(b));
             }
         });
-    let k = Bus::index(&t.bus).unwrap_or(0);
-    let all = buses.get(k).map_or(0, |b| b.format.channels());
+    let bus = Bus::position(buses, &t.bus).map(|k| &buses[k]);
+    let all = bus.map_or(0, |b| b.format.channels());
     let all = u16::try_from(all).unwrap_or(u16::MAX);
     egui::ComboBox::from_id_salt(("export-output-channels", i))
         .selected_text(t.channels.map_or(channel_text(all), channel_text))

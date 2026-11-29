@@ -2192,7 +2192,7 @@ fn sound_plan(p: &Project, a: i64, b: i64, heard: &[String]) -> Result<RenderPla
     for t in &mut q.tracks {
         t.muted = !heard.contains(&t.id);
         t.solo = false;
-        t.outputs = vec![crate::model::Bus::id(0)];
+        t.outputs = vec![crate::model::FIRST_BUS.to_string()];
     }
     crate::render::flatten(&q, a, b)
 }
@@ -9000,12 +9000,12 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
                 track.pan_on = s.pan_on;
             }
         }
-        let buses = p.buses().len();
+        let buses = p.buses().into_owned();
         for s in &t.tracks {
             if let Some(track) = p.track_mut(&s.id) {
                 let mut outputs: Vec<String> = Vec::new();
                 for o in &s.outputs {
-                    let known = crate::model::Bus::index(o).is_some_and(|i| i < buses);
+                    let known = crate::model::Bus::position(&buses, o).is_some();
                     if known && !outputs.contains(o) && outputs.len() < crate::model::OUTPUTS_MOST {
                         outputs.push(o.clone());
                     }

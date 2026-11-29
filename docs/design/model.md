@@ -185,9 +185,11 @@ Timelines (spec §3):
   - `Project::checked_out_timeline` and `Project::sheet_key` name what is checked out. Exports while open export that compound clip with no `project` metadata, and `steps::since` reads `sheets_of` including open compounds.
   - The file and the history hold each timeline and compound with its contents (`Project::whole_timeline`, `Project::sheets`, `Project::take_sheets`). Thus a diff names the sheet that changed.
 - `TimelineSettings` (`own`) gives a timeline its own frame rate, size, drop-frame, color space and `Scaling`. Without it, the timeline uses the project's.
-- `Timeline::buses` holds the buses of a timeline (`Bus`): a name, a `TrackFormat`, a fader, a mute and the buses that it outputs to.
+- `Timeline::buses` holds the buses of a timeline (`Bus`): a number, a name, a `TrackFormat`, a fader, a mute and the buses that it outputs to.
   - Without them, the timeline has one bus: `Bus::first`, a stereo Bus 1. `Project::buses_mut` writes that bus into the timeline before the first change.
-  - A bus has no id of its own. Its id is its place (`Bus::id`, `B1` first). `ops::buses::remove` renumbers the outputs that come after it.
+  - The id of a bus is its number (`Bus::id`, `B3` for bus 3). `Bus::position` finds a bus in the list by its id.
+  - A new bus takes the lowest free number (`ops::buses::free_number`) and goes to the end of the list. `ops::buses::remove` changes no number.
+  - `ops::buses::problem` refuses two buses of one number, and a list whose first bus is not `B1`.
   - `Track::outputs` names the buses of an audio track. A video track keeps `B1`.
   - `ops::buses::problem` refuses an output to a missing bus, a repeated output, more than `OUTPUTS_MOST` outputs and a loop (`ops::buses::order`).
   - It also refuses an adaptive bus, more than `BUSES_MOST` buses and more than `BUS_CHANNELS_MOST` channels.
@@ -476,6 +478,7 @@ Ranges and resolution:
 | cue | q1, q2 … | `Project::alloc_cue_id` |
 | track | V1 … then A1 …, by place | `ops::tracks`; removing one renumbers the rest |
 | subtitle track | S1 …, by place | `ops::subtitles::add_track`; removing one renumbers the rest |
+| bus | B1, B2 …, the lowest free number | `ops::buses::add` |
 | still | s1, s2 … | `Project::alloc_still_id` |
 
 - The counters are in `NextIds`. Each alloc call adds one.

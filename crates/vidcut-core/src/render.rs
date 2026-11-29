@@ -156,6 +156,8 @@ pub struct Strip {
 /// it. Its fader comes after the mix.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct BusMix {
+    /// Its id, as `B2`.
+    pub id: String,
     /// Its channels.
     pub format: TrackFormat,
     /// Its fader, in dB.
@@ -4476,13 +4478,14 @@ fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Resu
             strips[b].key = Some(sidechain_of(p, within, &source, span)?);
         }
     }
+    let buses = p.buses();
     for (ti, b) in strip_of.iter().enumerate() {
         if let Some(b) = *b
             && strips[b].into.is_none()
         {
             strips[b].outputs = match routed {
                 true => (p.tracks[ti].outputs.iter())
-                    .filter_map(|o| crate::model::Bus::index(o))
+                    .filter_map(|o| crate::model::Bus::position(&buses, o))
                     .collect(),
                 false => vec![0],
             };
@@ -4492,13 +4495,15 @@ fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Resu
 }
 
 fn planned_buses(p: &Project) -> Vec<BusMix> {
-    (p.buses().iter())
+    let buses = p.buses();
+    (buses.iter())
         .map(|b| BusMix {
+            id: b.id(),
             format: b.format,
             gain_db: b.volume_db,
             silent: !b.heard(),
             outputs: (b.outputs.iter())
-                .filter_map(|o| crate::model::Bus::index(o))
+                .filter_map(|o| crate::model::Bus::position(&buses, o))
                 .collect(),
         })
         .collect()
@@ -4927,7 +4932,7 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
         t.equalizer = None;
         t.pan = 0.0;
         t.pan_on = true;
-        t.outputs = vec![crate::model::Bus::id(0)];
+        t.outputs = vec![crate::model::FIRST_BUS.to_string()];
         for x in &mut t.clips {
             x.enabled = true;
             if let Some(s) = x.audio.as_mut() {

@@ -26,7 +26,7 @@ fn sound_on_video(t: &Track, v: &mut Vec<String>) {
         || t.dynamics.is_some()
         || t.pan != 0.0
         || !t.pan_on
-        || t.outputs != [crate::model::Bus::id(0)];
+        || t.outputs != [crate::model::FIRST_BUS];
     if set {
         v.push(format!("video track {} has a sound setting", t.id));
     }

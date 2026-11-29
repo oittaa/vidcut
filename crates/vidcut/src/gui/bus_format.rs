@@ -1,6 +1,6 @@
 use eframe::egui::{self, vec2};
 use serde_json::{Value, json};
-use vidcut_core::model::{BUS_CHANNELS_MOST, BUSES_MOST, Bus, TrackFormat};
+use vidcut_core::model::{BUS_CHANNELS_MOST, BUSES_MOST, Bus, FIRST_BUS, TrackFormat};
 
 use super::dialog;
 use super::workspace::Workspace;
@@ -31,7 +31,7 @@ fn renamed(bus: &str, old: &str, typed: &str) -> Option<Value> {
 }
 
 fn removable(bus: Option<&str>) -> bool {
-    bus.is_some_and(|b| b != Bus::id(0))
+    bus.is_some_and(|b| b != FIRST_BUS)
 }
 
 fn format_menu(ui: &mut egui::Ui, id: &str, now: TrackFormat) -> (Option<TrackFormat>, bool) {
@@ -86,8 +86,8 @@ impl Workspace {
                             ui.strong("Format");
                             ui.strong("Channels");
                             ui.end_row();
-                            for (i, b) in buses.iter().enumerate() {
-                                let id = Bus::id(i);
+                            for b in buses.iter() {
+                                let id = b.id();
                                 let size = vec2(NAME_WIDTH, ui.spacing().interact_size.y);
                                 match &mut d.typing {
                                     Some((t, text)) if *t == id => {

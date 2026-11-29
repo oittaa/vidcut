@@ -16,8 +16,9 @@
 - The pan of a Mono track into a bus with a C. Measure more places first: only 50L, 100L and 100B are known.
 - Timeline Track and All Timeline Tracks as an Output Track.
 - Count the layers of buses that output to buses: six at most.
-- Measure Add Bus after a Delete Bus, and the formats of three and four channels in a bus.
-- Measure the limits of 256 buses and 512 channels, the bus that playback plays, and more pairs of buses.
+- Measure the formats of three and four channels in a bus.
+- Measure the limits of 256 buses and 512 channels, and more pairs of buses.
+- The monitor menu of the toolbar: playback plays the bus that it selects. Measure where the choice is kept.
 - Measure the channels of an Output Track in an MP4 or MXF file, and two Output Tracks in a WAV file and in Individual Clips.
 - Measure Audio Normalization with two Output Tracks: one gain for all, or one gain for each.
 - The Output Tracks of the Export page after a switch of the timeline. Measure a row whose bus is not in the new timeline.

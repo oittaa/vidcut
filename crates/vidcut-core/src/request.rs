@@ -1927,14 +1927,15 @@ pub enum Request {
         #[serde(default)]
         look: Option<String>,
     },
-    /// The buses of the open timeline, `B1` first: each with its id, name,
-    /// format, channels, fader, mute, the buses it outputs to and the audio
-    /// tracks that output to it.
+    /// The buses of the open timeline in their order, `B1` first: each with
+    /// its id, name, format, channels, fader, mute, the buses it outputs to
+    /// and the audio tracks that output to it.
     #[serde(rename = "bus.list")]
     BusList {},
-    /// Add Bus: add a bus after the others, at most 256 buses with 512
-    /// channels in all. Left out, the name is Bus and the next number that
-    /// no bus has. Returns the id of the bus as `bus`. No track outputs to
+    /// Add Bus: add a bus at the end of the list, at most 256 buses with
+    /// 512 channels in all. The bus takes the lowest number that no bus
+    /// has: its id is `B` and that number. Left out, the name is Bus and
+    /// that number. Returns the id of the bus as `bus`. No track outputs to
     /// it yet.
     #[serde(rename = "bus.add")]
     BusAdd {
@@ -1970,8 +1971,8 @@ pub enum Request {
         outputs: Option<Vec<String>>,
     },
     /// Delete Bus: remove a bus of the open timeline. The tracks and buses
-    /// that output to it lose that output. The buses after it are
-    /// renumbered. `B1` cannot be removed.
+    /// that output to it lose that output. The other buses keep their ids.
+    /// `B1` cannot be removed.
     #[serde(rename = "bus.remove")]
     BusRemove {
         /// The id of the bus (`B1`).

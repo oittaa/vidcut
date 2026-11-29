@@ -6829,13 +6829,13 @@ The Audio page follows the Fairlight page of the manual.
   - The Bus Format window shows the buses and their channels as "Used: 1/256 (2/512)".
   - vidcut: a timeline has 256 buses at most, with 512 channels in all (not measured).
   - `bus.list` gives the buses of the open timeline. For each bus, it gives the id (`B1`, `B2`, …), the name, the format, the fader and the mute. It also gives the outputs and the tracks that output to the bus.
-  - `bus.add` (Add Bus, p. 3810) adds a bus after the others. The bus is Stereo. `format` gives another format.
-  - The name of the new bus is Bus and a number.
-  - vidcut: the number is the count of the buses with the new bus. When a bus has that name, the number goes up until no bus has it (not measured).
+  - `bus.add` (Add Bus, p. 3810) adds a bus at the end of the list. The bus is Stereo. `format` gives another format.
+  - A new bus takes the lowest number that no bus has. Its id is B and that number. Its name is Bus and that number (4 cases).
+  - The name of a new bus can be the same as the name of another bus. The track headers show each bus as its id and its name.
   - `bus.set` changes the name, the format, the fader, the mute and the outputs of a bus. A name of 80 characters stays whole.
   - `bus.remove` (Delete Bus, p. 3938) removes a bus. The tracks and the buses that output to it lose that output.
   - A track that output only to the removed bus then has no output. It does not go to Bus 1.
-  - The other buses keep their names. The buses after the removed bus get new ids.
+  - The other buses keep their names and their ids.
   - Bus 1 cannot be removed.
   - A bus has a mute. It has no solo.
   - vidcut: a compound clip that is open shows the buses of a new timeline. The bus requests refuse to change them.
@@ -6848,6 +6848,7 @@ The Audio page follows the Fairlight page of the manual.
   - Below the list are Add Bus, the Used text, Duplicate, Remove and OK. The Used text shows the buses and the channels.
   - The manual gives the window OK and Cancel. The window has no Cancel.
   - Each change applies at once, also with the window open. OK closes the window.
+  - Add Bus in the window follows the rule of `bus.add`, also after a Remove in the same window.
   - Add Bus, Remove, Duplicate and a change of the format are one undo step each. A Remove of several rows is one step.
   - A rename is not an undo step ([gotchas](gotchas.md#resolves-edits)). vidcut: a rename is one undo step.
   - After Add Bus and Duplicate, no row is selected.
@@ -6895,8 +6896,10 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: a channel of an Adaptive track that these rules do not cover follows the downmix of FFmpeg.
   - A bus that outputs to another bus has a pan. It acts on what goes to a Stereo or a 5.1 bus. vidcut has no bus pan yet ([todo](todo/audio-page.md)).
   - The Dialogue Leveler of a track needs a track of one or two channels (§9).
-  - The monitor label of the toolbar shows the name of Bus 1, as "Main -> Auto".
-  - vidcut: playback plays Bus 1 (not measured).
+  - Playback plays one bus: the bus that the monitor menu of the toolbar selects. A track that goes only to other buses is not heard.
+  - With one bus, the monitor label of the toolbar shows the name of Bus 1, as "Main -> Auto". With more buses, the label has a menu of the buses. A tick marks the bus that plays.
+  - In the one timeline measured, the menu stayed on Bus 1 when Bus 2 was added.
+  - vidcut: playback plays Bus 1. The toolbar has no monitor menu yet ([todo](todo/audio-page.md)).
   - A transcription hears the tracks, not a bus. Thus the outputs and the buses do not change what it hears.
 - **Export** (pp. 4124–4125):
   - An export has one or more Output Tracks. Each Output Track is one bus as one audio stream of the file.

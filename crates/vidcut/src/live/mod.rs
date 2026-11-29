@@ -3421,7 +3421,7 @@ impl Live {
             }
             Request::PlayerState {} => Step::Now(Ok(self.state_response())),
             Request::MixerPreview { strip, volume_db } => {
-                let bus = vidcut_core::model::Bus::index(&strip).is_some();
+                let bus = vidcut_core::model::Bus::number_of(&strip).is_some();
                 let heard = match bus {
                     true => self.player.preview_bus(&strip, volume_db),
                     false => self.player.preview_fader(&strip, volume_db),
