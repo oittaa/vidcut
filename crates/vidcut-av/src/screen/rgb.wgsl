@@ -52,6 +52,28 @@ fn half(i: u32) -> f32 {
 }
 
 @group(0) @binding(6) var deep_picture: Deep;
+@group(0) @binding(7) var encoded_f32: texture_2d<f32>;
+@group(0) @binding(8) var<storage, read_write> packed_f32: array<vec4<f32>>;
+@group(0) @binding(9) var<storage, read> rgb_f32: array<vec4<f32>>;
+@group(0) @binding(10) var float_picture: texture_storage_2d<rgba32float, write>;
+
+@compute @workgroup_size(16, 16)
+fn pack_f32(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = textureDimensions(encoded_f32);
+    if id.x >= size.x || id.y >= size.y {
+        return;
+    }
+    packed_f32[id.y * size.x + id.x] = vec4<f32>(textureLoad(encoded_f32, vec2<i32>(id.xy), 0).rgb, 1.0);
+}
+
+@compute @workgroup_size(16, 16)
+fn unpack_f32(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = textureDimensions(float_picture);
+    if id.x >= size.x || id.y >= size.y {
+        return;
+    }
+    textureStore(float_picture, id.xy, rgb_f32[id.y * size.x + id.x]);
+}
 
 @compute @workgroup_size(16, 16)
 fn unpack16(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -95,6 +117,41 @@ fn luma(@builtin(global_invocation_id) id: vec3<u32>) {
 @compute @workgroup_size(64)
 fn luma16(@builtin(global_invocation_id) id: vec3<u32>) {
     small_luma(id, true);
+}
+
+@compute @workgroup_size(64)
+fn luma_f32(@builtin(global_invocation_id) id: vec3<u32>) {
+    let w = sizes.x;
+    let h = sizes.y;
+    let ow = sizes.z;
+    let oh = sizes.w;
+    let count = ow * oh;
+    if id.x * 4u >= count {
+        return;
+    }
+    var v = 0u;
+    for (var k = 0u; k < 4u; k++) {
+        let o = id.x * 4u + k;
+        if o >= count {
+            break;
+        }
+        let ox = o % ow;
+        let oy = o / ow;
+        let x0 = ox * w / ow;
+        let x1 = max((ox + 1u) * w / ow, x0 + 1u);
+        let y0 = oy * h / oh;
+        let y1 = max((oy + 1u) * h / oh, y0 + 1u);
+        var sum = 0.0;
+        for (var y = y0; y < y1; y++) {
+            for (var x = x0; x < x1; x++) {
+                let c = rgb_f32[y * w + x].rgb;
+                sum += clamp(0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b, 0.0, 1.0);
+            }
+        }
+        let mean = sum / f32((x1 - x0) * (y1 - y0));
+        v = v | (u32(round(16.0 + 219.0 * mean)) << (k * 8u));
+    }
+    small[id.x] = v;
 }
 
 fn small_luma(id: vec3<u32>, deep: bool) {

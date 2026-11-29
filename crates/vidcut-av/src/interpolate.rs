@@ -191,7 +191,7 @@ struct Held {
 }
 
 fn rgb_bytes((w, h): (u32, u32)) -> u64 {
-    u64::from(w) * u64::from(h) * held::RGB48 as u64
+    u64::from(w) * u64::from(h) * held::RGBAF32 as u64
 }
 
 struct Engine {
@@ -385,12 +385,14 @@ impl Engine {
         };
         self.submit(|o| match (&state, self.loaded(r)) {
             (State::Blend(img, _), _) => {
-                o.load(ua, size, (0, 0), false, &img.frame(0));
-                o.load(ub, size, (0, 0), false, &img.frame(1));
+                o.load(ua, size, (0, 0), false, false, &img.frame(0));
+                o.load(ub, size, (0, 0), false, false, &img.frame(1));
             }
             (State::Rife(pair), Some(Net::Rife(net))) => {
-                o.load(ua, size, (0, 0), false, &pair.img.frame(0));
-                o.load(ub, size, (0, 0), false, &pair.img.frame(1));
+                o.load(ua, size, (0, 0), false, false, &pair.img_raw.frame(0));
+                o.load(ub, size, (0, 0), false, false, &pair.img_raw.frame(1));
+                o.load(ua, size, (0, 0), false, true, &pair.img.frame(0));
+                o.load(ub, size, (0, 0), false, true, &pair.img.frame(1));
                 net.features(o, pair);
             }
             (State::Ema(pair), Some(Net::Ema(net))) => {
@@ -508,8 +510,11 @@ fn between_in(
     t: f64,
 ) -> Result<Picture> {
     let clock = Instant::now();
-    if !held::deep(a) || !held::deep(b) {
-        return Err(Error::Invalid(format!("{} takes 16-bit pictures", name(r))));
+    if !held::is_float(a) || !held::is_float(b) {
+        return Err(Error::Invalid(format!(
+            "{} takes 32-bit float pictures",
+            name(r)
+        )));
     }
     if r == Retime::Macos {
         return Err(Error::Invalid(format!(
@@ -526,10 +531,18 @@ fn between_in(
     if std::env::var_os("VIDCUT_INTERPOLATE_DUMP").is_some() {
         let n = DUMPED.fetch_add(1, Ordering::Relaxed);
         let name = format!("{n:04}");
-        dump(&format!("{name}-a"), size, &held::eight(&held::rgb(a)?))?;
-        dump(&format!("{name}-b"), size, &held::eight(&held::rgb(b)?))?;
+        dump(
+            &format!("{name}-a"),
+            size,
+            &held::eight_floats(&held::rgb(a)?),
+        )?;
+        dump(
+            &format!("{name}-b"),
+            size,
+            &held::eight_floats(&held::rgb(b)?),
+        )?;
         let out = match &made {
-            Picture::Held(h) => Cow::Owned(held::eight(&h.read(rgb_bytes(size) as usize)?)),
+            Picture::Held(h) => Cow::Owned(held::eight_floats(&h.read(rgb_bytes(size) as usize)?)),
             Picture::Frame(_) => Cow::Borrowed(&[][..]),
         };
         dump(

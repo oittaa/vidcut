@@ -68,7 +68,7 @@ fn name(m: Model) -> &'static str {
     }
 }
 
-const FORMS: [(bool, Option<Hdr>); 2] = [(true, None), (true, Some(Hdr::Pq))];
+const FORMS: [Option<Hdr>; 2] = [None, Some(Hdr::Pq)];
 
 fn upscalers() -> Vec<Upscaler> {
     models()
@@ -165,6 +165,10 @@ fn main() {
         }
         return;
     }
+    if args.get(1).is_some_and(|a| a == "float") {
+        vidcut_av::hdr_check::check_float(&vidcut_core::dirs::models()).expect("float check");
+        return;
+    }
     let only = args.get(1).map(String::as_str);
     let upscalers = match only {
         Some("retime") => Vec::new(),
@@ -175,7 +179,9 @@ fn main() {
         _ => retimes(),
     };
     let dir = vidcut_core::dirs::models();
-    println!("pipes: PQ or HLG and SDR, at 16 bits; references drawn at 1920x1080");
+    println!(
+        "pipes: PQ or HLG and SDR (16-bit for Upscale, 32-bit float for Retime); references drawn at 1920x1080"
+    );
     println!(
         "dE: mean dE ITP (BT.2124), lower is better; PSNR in dB on code values, higher is better"
     );

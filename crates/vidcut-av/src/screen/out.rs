@@ -50,6 +50,7 @@ const FLOAT_RED: u32 = 7;
 const FLOAT_GREEN: u32 = 8;
 const FLOAT_BLUE: u32 = 9;
 const FLOAT_ALPHA: u32 = 10;
+const FLOAT_RGBA: u32 = 11;
 const KEEPS_STRAIGHT: u32 = 1;
 const KEEPS_PREMULTIPLIED: u32 = 2;
 
@@ -95,6 +96,7 @@ impl Encoders {
         let floats = [
             (wgpu::TextureFormat::R32Float, "fs_encode_float"),
             (wgpu::TextureFormat::R16Float, "fs_encode_float"),
+            (wgpu::TextureFormat::Rgba32Float, "fs_encode_rgba_float"),
         ];
         let pipelines = uints
             .chain(unorms)
@@ -290,6 +292,12 @@ fn layout_of(pixel: format::Pixel) -> Option<Layout> {
                 packed: true,
                 ..plane(RGBA, T::Rgba16Uint, 8, (0, 0))
             }],
+            alpha: 0,
+        },
+        P::RGBAF32LE => Layout {
+            depth: 32,
+            shift: 0,
+            planes: vec![plane(FLOAT_RGBA, T::Rgba32Float, 16, (0, 0))],
             alpha: 0,
         },
         _ => return None,
@@ -595,12 +603,21 @@ impl Screen {
         }
         let encoded = &mut writing.encoded;
         let target = sink.target();
-        let deep = pixel == format::Pixel::RGB48LE;
-        if target == Target::Held && pixel != format::Pixel::RGB24 && !deep {
+        if target == Target::Held
+            && !matches!(
+                pixel,
+                format::Pixel::RGB24 | format::Pixel::RGB48LE | format::Pixel::RGBAF32LE
+            )
+        {
             return Err(Error::Invalid(format!(
-                "the GPU holds RGB24 and RGB48 pictures, not {pixel:?}"
+                "the GPU holds RGB24, RGB48 and RGBAF32 pictures, not {pixel:?}"
             )));
         }
+        let depth = super::held::Depth::from_pixel(pixel);
+        let direct_held = target == Target::Held
+            && depth == super::held::Depth::Float
+            && colors.0 == colors.1
+            && layout.alpha == 0;
         let key = Some((pixel, size, colors.0, colors.1, target, layout.alpha));
         if encoded.key != key {
             encoded.key = None;
@@ -608,7 +625,7 @@ impl Screen {
             let mut offset = 0;
             let mut made_all = Vec::new();
             for p in &layout.planes {
-                let m = made(gpu, &layout, p, size, colors, offset, target);
+                let m = made(gpu, &layout, p, size, colors, offset, (target, direct_held));
                 offset = (m.offset + u64::from(m.padded) * u64::from(m.size.1))
                     .next_multiple_of(u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT));
                 made_all.push(m);
@@ -654,65 +671,69 @@ impl Screen {
         if let Some(to) = whole {
             scale_whole(gpu, drawn, to, &mut encoder);
         }
-        for (i, (plane, m)) in layout.planes.iter().zip(&encoded.made).enumerate() {
-            let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("vidcut encoding"),
-                layout: &gpu.encoders().layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 9,
-                        resource: wgpu::BindingResource::TextureView(&wide.view),
+        if !direct_held {
+            for (i, (plane, m)) in layout.planes.iter().zip(&encoded.made).enumerate() {
+                let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("vidcut encoding"),
+                    layout: &gpu.encoders().layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 9,
+                            resource: wgpu::BindingResource::TextureView(&wide.view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 10,
+                            resource: m.params.as_entire_binding(),
+                        },
+                    ],
+                });
+                let (texture, format) = match (surfaces.get(i), &m.texture) {
+                    (Some(t), _) => (t, unorm(plane.format)),
+                    (None, Some(t)) => (t, plane.format),
+                    (None, None) => return Err(Error::Invalid("a plane has nowhere to go".into())),
+                };
+                let pipeline = gpu.encoders().pipeline(format)?;
+                let view = texture.create_view(&Default::default());
+                {
+                    let mut pass = begin(&mut encoder, &view, Some(wgpu::Color::TRANSPARENT));
+                    pass.set_pipeline(pipeline);
+                    pass.set_bind_group(0, &bind, &[]);
+                    pass.draw(0..3, 0..1);
+                }
+                if let (Some(packed), Some(buffer)) = (&m.packed, &m.buffer) {
+                    gpu.held
+                        .pack_into(&gpu.device, &mut encoder, texture, packed);
+                    encoder.copy_buffer_to_buffer(packed, 0, buffer, 0, packed.size());
+                    continue;
+                }
+                let (buffer, offset) = match (&slot, &m.buffer) {
+                    (Some((_, shared)), _) => (shared, m.offset),
+                    (None, Some(buffer)) => (buffer, 0),
+                    (None, None) => continue,
+                };
+                encoder.copy_texture_to_buffer(
+                    texture.as_image_copy(),
+                    wgpu::TexelCopyBufferInfo {
+                        buffer,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset,
+                            bytes_per_row: Some(m.padded),
+                            rows_per_image: Some(m.size.1),
+                        },
                     },
-                    wgpu::BindGroupEntry {
-                        binding: 10,
-                        resource: m.params.as_entire_binding(),
+                    wgpu::Extent3d {
+                        width: m.size.0,
+                        height: m.size.1,
+                        depth_or_array_layers: 1,
                     },
-                ],
-            });
-            let (texture, format) = match (surfaces.get(i), &m.texture) {
-                (Some(t), _) => (t, unorm(plane.format)),
-                (None, Some(t)) => (t, plane.format),
-                (None, None) => return Err(Error::Invalid("a plane has nowhere to go".into())),
-            };
-            let pipeline = gpu.encoders().pipeline(format)?;
-            let view = texture.create_view(&Default::default());
-            {
-                let mut pass = begin(&mut encoder, &view, Some(wgpu::Color::TRANSPARENT));
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, &bind, &[]);
-                pass.draw(0..3, 0..1);
+                );
             }
-            if let (Some(packed), Some(buffer)) = (&m.packed, &m.buffer) {
-                gpu.held
-                    .pack_into(&gpu.device, &mut encoder, texture, packed);
-                encoder.copy_buffer_to_buffer(packed, 0, buffer, 0, packed.size());
-                continue;
-            }
-            let (buffer, offset) = match (&slot, &m.buffer) {
-                (Some((_, shared)), _) => (shared, m.offset),
-                (None, Some(buffer)) => (buffer, 0),
-                (None, None) => continue,
-            };
-            encoder.copy_texture_to_buffer(
-                texture.as_image_copy(),
-                wgpu::TexelCopyBufferInfo {
-                    buffer,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset,
-                        bytes_per_row: Some(m.padded),
-                        rows_per_image: Some(m.size.1),
-                    },
-                },
-                wgpu::Extent3d {
-                    width: m.size.0,
-                    height: m.size.1,
-                    depth_or_array_layers: 1,
-                },
-            );
         }
-        let held = match (&sink, encoded.made.first()) {
+        let held = match (&sink, direct_held, encoded.made.first()) {
+            (Sink::Held, true, _) => Some(gpu.held.pack(&gpu.device, &mut encoder, &wide.texture)),
             (
                 Sink::Held,
+                false,
                 Some(Made {
                     texture: Some(t), ..
                 }),
@@ -734,7 +755,7 @@ impl Screen {
             Sink::Held => {
                 let buffer = held.ok_or_else(|| Error::Invalid("no RGB plane to hold".into()))?;
                 let held = super::held::Held::new(buffer, (&gpu.device, &gpu.queue), gpu.id);
-                return super::held::picture(held, size, None, (deep, colors.1));
+                return super::held::picture(held, size, None, (depth, colors.1));
             }
         };
         crate::color::tag_frame(&mut out, colors.1);
@@ -919,10 +940,10 @@ fn made(
     size: (u32, u32),
     colors: (Option<Hdr>, Option<Hdr>),
     offset: u64,
-    target: Target,
+    (target, direct_held): (Target, bool),
 ) -> Made {
     let size = plane_size(plane, size);
-    let texture = (target != Target::Surface).then(|| {
+    let texture = (target != Target::Surface && !direct_held).then(|| {
         gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("vidcut encoding"),
             size: wgpu::Extent3d {
@@ -996,5 +1017,11 @@ mod tests {
     fn a_row_of_rgb48_packs_6_bytes_a_pixel() {
         let layout = layout_of(Pixel::RGB48LE).expect("a layout");
         assert_eq!(layout.planes[0].row(1920), 11_520);
+    }
+
+    #[test]
+    fn a_row_of_rgbaf32_packs_16_bytes_a_pixel() {
+        let layout = layout_of(Pixel::RGBAF32LE).expect("a layout");
+        assert_eq!(layout.planes[0].row(1920), 30_720);
     }
 }

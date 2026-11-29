@@ -11,7 +11,7 @@ use vidcut_core::time::Rational;
 use crate::decode::ffmpeg_rate;
 use crate::error::{Error, Result};
 
-pub(super) struct Writer {
+pub(crate) struct Writer {
     half: bool,
     compression: Compression,
     size: (usize, usize),
@@ -53,7 +53,7 @@ impl Writer {
         }
     }
 
-    pub(super) fn still((width, height): (u32, u32), fps: Rational) -> Self {
+    pub(crate) fn still((width, height): (u32, u32), fps: Rational) -> Self {
         let rate = ffmpeg_rate(fps);
         Self {
             half: false,
@@ -64,7 +64,7 @@ impl Writer {
         }
     }
 
-    pub(super) fn write(&self, planes: &[u8], time: Option<u32>, path: &Path) -> Result<()> {
+    pub(crate) fn write(&self, planes: &[u8], time: Option<u32>, path: &Path) -> Result<()> {
         let plane = self.size.0 * self.size.1 * 4;
         if planes.len() != plane * self.names.len() {
             return Err(Error::Invalid(format!(

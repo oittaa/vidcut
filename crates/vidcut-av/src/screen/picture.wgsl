@@ -1304,6 +1304,12 @@ fn fs_encode_float(in: Out) -> @location(0) vec4<f32> {
     return vec4<f32>(half_rounded(c[kind - 7u]), 0.0, 0.0, 1.0);
 }
 
+@fragment
+fn fs_encode_rgba_float(in: Out) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.position.xy);
+    return vec4<f32>(pixel_at(px.x, px.y), kept_alpha(px));
+}
+
 struct Blur {
     spread: vec4<f32>,
     way: vec4<i32>,

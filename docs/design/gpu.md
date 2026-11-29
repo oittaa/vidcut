@@ -112,9 +112,9 @@ The draw:
 - The viewer, exports, proxies and thumbnails draw each frame with one shader (`screen::Screen`, `picture.wgsl`).
   - The AI upscalers and the frame interpolation take their RGB input from the same draw (`export::video::Single`).
   - That input stays on the GPU (`Sink::Held`).
-- The draw writes an RGB plane as RGBA. `held::Pipes` packs it to three bytes a pixel (`rgb.wgsl`). An RGB frame in memory is packed the same way.
+- The draw writes an RGB plane as RGBA, or packs float RGB straight from the mix (`direct_held`). `held::Pipes` packs 8-bit, 16-bit and float pixels (`rgb.wgsl`). An RGB frame in memory is packed the same way.
   - Why: a plane of one byte a texel is three times as wide as the picture. A wide picture then goes past the texture size limit of the GPU.
-- `held::Pipes` unpacks a picture of 16-bit RGB into `Rgba16Unorm`, which keeps each value exactly. A device without `TEXTURE_FORMAT_16BIT_NORM` takes `Rgba32Float`.
+- `held::Pipes` unpacks 16-bit RGB into `Rgba16Unorm` to keep each value exact, and float RGB into `Rgba32Float` (`Depth`). A device without `TEXTURE_FORMAT_16BIT_NORM` takes `Rgba32Float`.
 - It mixes the dissolves, the wipes, the composite modes, the placed pictures, the titles and the subtitles.
 - `export::video::Drawer` draws for the export, proxies, thumbnails and the AI inputs.
   - All of them share one wgpu device (`screen::offscreen`). It is on the GPU in use (`gpus::in_use`).
@@ -149,7 +149,7 @@ The draw:
   - The viewer's device imports that memory and draws from it (`shared::held_on`). Nothing comes down.
   - A held picture keeps the id of its `Gpu`. Only that `Gpu` draws from its buffer directly (`Held::on`, [gotchas](../gotchas.md#wgpu-and-egui)).
   - The stats panel shows a held picture in GPU memory (`Picture::held`). It tells whether the viewer drew it from GPU memory (`Screen::held_shared`).
-  - The player's cache counts these pictures in video memory. When the cache brings one down, it becomes RGB24 or RGB48 in memory.
+  - The player's cache counts these pictures in video memory. When the cache brings one down, it becomes RGB24, RGB48 or RGBAF32LE in memory.
   - This occurs on Linux and Windows, where Vulkan on both devices has the extension for external memory.
   - Why: each picture went down to memory and up again before the viewer could show it.
 
@@ -163,7 +163,7 @@ Frames that come down:
 - In the other cases, the player brings the pictures of the AI upscalers and the frame interpolation down (`held::in_memory`).
   - After a share fails, these pictures come down (`held::stop_sharing`). When a clip starts to use an AI model again, the player tries to share again (`held::share_again`).
   - Why: a failure can be for a short time only, for example when an AI model holds the video memory.
-  - They go to the viewer as RGB24 or RGB48, with no conversion on the CPU (`Screen::write_rgb`). An RGB24 still goes to the draw as it is too.
+  - They go to the viewer as RGB24, RGB48 or RGBAF32LE, with no conversion on the CPU (`Screen::write_rgb`). An RGB24 still goes to the draw as it is too.
 - The cut test of a retime brings down a 96×54 luma picture of each frame, not the frame (`held::small_luma`, [export](export.md)).
 - The light meter brings SDR pictures down ([the light meter](#the-light-meter)).
 
@@ -205,7 +205,7 @@ The AI upscalers share one path in the reader:
 - The run gives each picture once, and keeps the last one for a change of size.
 - A picture of AI Fast or AI Slow stays on the GPU as RGB (`held::Held`). The export draws it there (`Layout::Rgb`, `Layout::Rgb48`).
 - AI Fast takes and gives 16-bit RGB in the timeline color space (`upscale_form`). AI Slow takes and gives 16-bit SDR RGB. The scaler of macOS takes 16-bit 4:4:4 VideoToolbox frames (P416) in the timeline color space.
-  - The models of vidcut refuse 8-bit pictures. Retime Process takes 16 bits too.
+  - The AI upscalers refuse 8-bit pictures.
   - Why: 16 bits keep HDR pictures. In the test of `hdr_check`, AI Fast and AI Slow came nearer to the real frames with 16 bits than with 8 bits.
 - The reader drops a run for a frame that the run does not give (`RUN_JUMP`).
 - `upscale::report` tells what the upscaler makes now and its last work. The stats panel shows it (`UpscaleStats`).
@@ -280,7 +280,8 @@ The scaler of macOS (`macos`):
 `interpolate` makes the frames of Retime Process and of Smooth Cut ([export](export.md#which-source-frame), [deviation X21](../deviations.md#x21-slow-motion-uses-ai-by-default)).
 
 - `interpolate::between` takes two RGB pictures on the GPU and a weight. It gives an RGB picture on the GPU.
-- The pictures are 16-bit RGB in the timeline color space (`Form`). The kernels read and write 16-bit values (`Ops`).
+- The pictures are 32-bit float RGB in the timeline color space (`Form`, `Depth`). The kernels read and write 32-bit float pixels (`Ops`).
+  - Flow and mask layers clamp their input to 0..1, then warp and blend the full-range float pixels (`Ops::predict`). EMA-VFI refines the 0..1 part and adds the out-of-range part on top (`PREDICT`).
 - It runs on the shared off-screen device (`compute::Gpu`), with the GPU layers of vidcut ([GPU layers](#gpu-layers)).
   - Its kernels and memory go when the last `interpolate::User` goes.
 - The last pair stays on the GPU with its features. Why: the frames between one pair share them.
