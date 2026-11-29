@@ -4780,6 +4780,7 @@ mod tests {
             width: 1,
             height: 1,
             lift: 0.0,
+            travel: 0.0,
             frame: (1, 1),
             float: false,
             rgba: vec![0; 4],

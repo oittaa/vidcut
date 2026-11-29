@@ -4397,6 +4397,10 @@ impl Title {
         (f64::from(screen) + Self::SCROLL_LEAD) * pixel
     }
 
+    pub fn scroll_travel(height: f64, gap: f64, lines: f64) -> f64 {
+        gap * ((height / gap + 1e-6).floor() + 1.0) + lines
+    }
+
     pub fn ink(&self) -> [u8; 3] {
         paint(self.style.color.as_deref(), [255, 255, 255])
     }

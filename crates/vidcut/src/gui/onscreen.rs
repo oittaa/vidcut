@@ -41,7 +41,7 @@ pub struct Grab {
     typed_shown: Option<Shown>,
     landing: Option<(String, Title, std::time::Instant, Title)>,
     sent: Option<(String, Title)>,
-    boxes: Lru<(Title, (u32, u32)), [f32; 5], KEPT>,
+    boxes: Lru<(Title, (u32, u32)), [f32; 6], KEPT>,
     letters: Lru<(Title, (u32, u32)), Vec<vidcut_av::burn::Letters>, KEPT>,
 }
 
@@ -161,7 +161,7 @@ fn axis(t: &Title, side: Side) -> Vec2 {
 }
 
 impl Grab {
-    fn upright_box(&mut self, t: &Title, size: (u32, u32)) -> Option<[f32; 5]> {
+    fn upright_box(&mut self, t: &Title, size: (u32, u32)) -> Option<[f32; 6]> {
         let key = (t.clone(), size);
         if let Some(b) = self.boxes.get(&key) {
             return Some(*b);
@@ -183,6 +183,7 @@ impl Grab {
             s.width as f32,
             s.height as f32,
             s.lift,
+            s.travel,
         ];
         self.boxes.insert(key, b);
         Some(b)
@@ -257,7 +258,8 @@ impl Workspace {
                 upper: None,
                 ..title.clone()
             };
-            let Some([bx, by, bw, bh, lift]) = self.timeline.title_grab.upright_box(&base, size)
+            let Some([bx, by, bw, bh, lift, travel]) =
+                self.timeline.title_grab.upright_box(&base, size)
             else {
                 continue;
             };
@@ -279,7 +281,7 @@ impl Workspace {
                 held: false,
             });
             let dy = match run {
-                Some(run) => run.top(0, h, f64::from(bh)) as f32 + lift - y,
+                Some(run) => run.top(0, h, (f64::from(lift), f64::from(travel))) as f32 - y,
                 None => 0.0,
             };
             let frame = |fx: f32, fy: f32| picture.min + vec2(fx * scale.x, fy * scale.y);
@@ -589,7 +591,9 @@ impl Workspace {
         ];
         let run = s.run;
         let drop = |b: &vidcut_av::burn::Letters| match run {
-            Some(r) => r.top(0, f64::from(h), f64::from(b.height)) as f32 + b.lift - b.top as f32,
+            Some(r) => {
+                r.top(0, f64::from(h), (b.lift.into(), b.travel.into())) as f32 - b.top as f32
+            }
             None => 0.0,
         };
         Laid::new(&letters, picture, (w, h), drop, home)

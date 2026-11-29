@@ -154,23 +154,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - Two items for one file would split its marks, color and proxy.
   - An agent that imports a folder again would double the pool.
 
-## X10. A scroll rises over the whole clip
-
-- **Resolve:**
-  - Scroll moves its text from the bottom of the picture to the top. The length of the clip sets the speed (p. 1178).
-  - These are measurements in Resolve Studio 21.1.1:
-    - The middle of the first line is on the bottom edge one frame before the clip starts.
-    - The text rises at a steady speed.
-    - How far it goes past the height of the frame changes with the text size and the picture size. It is 1.9 to 2.9 times the text size.
-    - Thus the text leaves the top before the clip ends.
-- **vidcut:**
-  - A `scroll` title rises at a steady speed.
-  - It starts just below the picture at the first frame of the clip. It ends just above the picture at the last frame.
-- **Why:**
-  - Credits need a scroll that uses the full clip, and that starts and ends clear of the picture.
-  - The distance in Resolve cannot be found from the size of the text and of the picture.
-
-## X11. Create Subtitles from Audio reads each clip's file
+## X10. Create Subtitles from Audio reads each clip's file
 
 - **Resolve:**
   - Create Subtitles from Audio analyzes the speech in the timeline.
@@ -194,7 +178,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - Subtitles from an existing transcript take a moment and cost nothing. A file heard alone is clearer than the mix.
   - Two microphones that record the same speech give it once.
 
-## X12. The lower timeline keeps its height, and its tracks scroll
+## X11. The lower timeline keeps its height, and its tracks scroll
 
 - **Resolve:**
   - The manual does not tell.
@@ -210,7 +194,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - The viewer stays big when there are many tracks.
   - The user watches a cut in the picture.
 
-## X13. Speakers are numbered per file or per run, and joined by hand
+## X12. Speakers are numbered per file or per run, and joined by hand
 
 - **Resolve:**
   - Speaker Detection (Studio) remembers each voice across the clips of a project. Thus it finds a speaker from one clip again in the next clip.
@@ -225,7 +209,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - To join the numbers by hand once in a project is quick.
   - An automatic join that is wrong would be worse than no join.
 
-## X14. Files and folders dropped on the window go into the open bin
+## X13. Files and folders dropped on the window go into the open bin
 
 - **Resolve:**
   - Clips dragged from the file system go into the Media Pool. A drop on a bin in the Bin list puts them in that bin (p. 364).
@@ -242,7 +226,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - The window library, winit 0.30, gives no place with a dropped file. Thus a drop cannot aim at a bin or the timeline. The open bin is where Import puts media.
   - A folder keeps its folders as bins, as the Bin list of the manual does. The Cut page has a Bin dropdown, not a Bin list (p. 655).
 
-## X15. Ducking follows speech by default
+## X14. Ducking follows speech by default
 
 - **Resolve:**
   - The Ducker follows the level of its sources (pp. 778–779). A fixed threshold makes a source active ([D76](spec.md#12-decisions-on-gaps-and-contradictions)).
@@ -261,7 +245,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - Speech has one fall shape for every Rise Time. It is easier to predict.
   - The usual mix ducks music under every other track.
 
-## X16. The Inspector is a tab beside the Media tab
+## X15. The Inspector is a tab beside the Media tab
 
 - **Resolve:**
   - The Inspector button at the top right of the UI toolbar opens the Inspector (pp. 734–744; [spec §8.15](spec.md#815-transform-and-crop-pp-766768)).
@@ -270,7 +254,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
 - **Why:**
   - The Titles tab of the Cut page is in the place of the Media Pool. The Inspector goes beside it. Thus the viewer and the timeline keep their size.
 
-## X17. Upscale is On or Off, with AI by default
+## X16. Upscale is On or Off, with AI by default
 
 - **Resolve:**
   - Super Scale is in the Studio version only (p. 288).
@@ -288,7 +272,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - A video model adds detail that a classic upscaler cannot. Thus Auto gives AI.
   - macOS has its own AI scaler. Thus an export on macOS has other pixels than an export on other systems.
 
-## X18. Deleting words on the timeline cuts at quiet points
+## X17. Deleting words on the timeline cuts at quiet points
 
 - **Resolve:**
   - Delete of words in Timeline Transcription mode cuts exactly at the word times of the transcript.
@@ -300,7 +284,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - A cut at those times can take the start of the next word, or leave part of a breath or a click.
   - A cut at a quiet point sounds cleaner.
 
-## X19. Slow motion uses AI by default
+## X18. Slow motion uses AI by default
 
 - **Resolve:**
   - Retime Process is in the Retime and Scaling group of the Inspector (p. 739).
@@ -318,17 +302,17 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - The AI of vidcut needs no paid version. Thus slow motion gets it by default.
   - Other speeds and frame rates gain less from made frames. Thus Auto keeps the speed of Nearest for them.
 
-## X20. In an HDR timeline, AI Slow works before the conversion
+## X19. In an HDR timeline, AI Slow works before the conversion
 
 - **Resolve:** the input goes into the timeline color space before Super Scale and before Speed Effects (§13, p. 3407).
 - **vidcut:**
   - In an HDR timeline, AI Slow takes SDR media as SDR. The draw then converts its result into the timeline color space.
-  - AI Slow refuses HDR media in an HDR timeline ([X17](#x17-upscale-is-on-or-off-with-ai-by-default)).
+  - AI Slow refuses HDR media in an HDR timeline ([X16](#x16-upscale-is-on-or-off-with-ai-by-default)).
 - **Why:**
   - In the test of `hdr_models` ([tools](tools.md)), AI Slow in PQ and HLG came far from the real frames, also with its color fix.
   - SDR goes into an HDR timeline with no clipping. Thus the conversion after the stage keeps all of the picture.
 
-## X21. A new Smooth Cut is 0.2 seconds long
+## X20. A new Smooth Cut is 0.2 seconds long
 
 - **Resolve:**
   - The Smooth Cut button puts a one-second Smooth Cut, the default length of all transitions (p. 759).
@@ -343,7 +327,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - A one-second sound fade over a cut in speech plays the voice twice, with an echo.
   - In a test on a cut pause of an interview, 6 frames at 30 fps looked and sounded good.
 
-## X22. Some effects use a known method and come close to Resolve
+## X21. Some effects use a known method and come close to Resolve
 
 - **Resolve:**
   - The rules of these effects are not public, or the renders do not show them.
@@ -367,7 +351,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - A known method gives a result close to the measurements.
   - A full match needs the rules of Resolve, which are not public.
 
-## X23. The render cache is made in the background
+## X22. The render cache is made in the background
 
 - **Resolve:**
   - Resolve caches the parts to cache while they play. It also caches in the background, after a number of seconds without changes (pp. 199–206).
@@ -391,14 +375,14 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - The codec, the kinds of User mode and the time depend on the computer, not on the project. Its encoders, its decoders and its disk set them.
   - vidcut decodes H.264 and H.265 on the GPU. With the list of Resolve, Smart renders most clips of a camera or a phone.
 
-## X24. A clip with an alpha channel is cached with the tracks mixed
+## X23. A clip with an alpha channel is cached with the tracks mixed
 
 - **Resolve:**
   - Uncompressed 10-bit, Uncompressed 16-bit Float, ProRes 4444, ProRes 4444 XQ and DNxHR 444 keep the alpha channel of a cached clip (p. 201).
   - Thus Resolve can cache a clip with an alpha channel at the clip level in these formats.
 - **vidcut:**
   - Only Uncompressed 16-bit Float, ProRes 4444 and ProRes 4444 XQ keep the alpha channel. Media with an alpha channel is at the clip level only with these codecs ([spec D98](spec.md#12-decisions-on-gaps-and-contradictions)).
-  - DNxHR 444 keeps no alpha channel. vidcut has no Uncompressed 10-bit codec ([X23](#x23-the-render-cache-is-made-in-the-background)).
+  - DNxHR 444 keeps no alpha channel. vidcut has no Uncompressed 10-bit codec ([X22](#x22-the-render-cache-is-made-in-the-background)).
   - At the timeline level, the cache holds the frame after the tracks mix. The frame looks the same.
   - The name of such a frame comes from all its layers, not from its time (`Cache::keys`). Thus its cache stays while its layers stay the same.
   - A change on another track at the time of the frame renders it again. A move of the clip renders it again where other frames are under the clip.
@@ -406,7 +390,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - The DNxHR encoder of FFmpeg has no pixel format with alpha.
   - The timeline level gives the same picture with one simple path. The cost is only more renders after edits.
 
-## X25. With FFmpeg 8, vidcut refuses an animated WebP
+## X24. With FFmpeg 8, vidcut refuses an animated WebP
 
 - **Resolve:**
   - Resolve exports animated WebP files (p. 4116). It also imports them.
@@ -416,7 +400,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - FFmpeg 8 reads the file as a still of 2×2 pixels, and its picture never renders ([gotchas](gotchas.md#ffmpeg-reading-and-decoding)).
   - A refusal gives the reason. A still that shows nothing does not.
 
-## X26. One key has one action
+## X25. One key has one action
 
 - **Resolve:**
   - These are measurements in Resolve Studio 21.1.2. The manual tells the warning and the badge (p. 125).
@@ -430,7 +414,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - One key on two actions is confusing.
   - The rule that selects the action in Resolve is not known.
 
-## X27. DNxHR 444 exports without alpha
+## X26. DNxHR 444 exports without alpha
 
 - **Resolve:**
   - Export Alpha works with DNxHR 444 (p. 4093).
@@ -439,7 +423,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
 - **Why:**
   - The FFmpeg encoder `dnxhd` cannot write alpha.
 
-## X28. ProRes 4444 and DNxHR 444 render cache files hold only 0..1
+## X27. ProRes 4444 and DNxHR 444 render cache files hold only 0..1
 
 - **Resolve:**
   - The render cache formats ProRes 4444, ProRes 4444 XQ and DNxHR 444 keep the values below 0 and above 1 (pp. 201, 203).

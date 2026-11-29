@@ -340,7 +340,7 @@ One render writes all outputs:
 - A piece at another speed steps through its source by `render::Pace`. Each section of the speed is a piece of its own (`Clip::runs`).
   - Over an ease, each frame is a piece of its own (`Pace::steady`).
 
-Retimed frames ([deviation X19](../deviations.md#x19-slow-motion-uses-ai-by-default)):
+Retimed frames ([deviation X18](../deviations.md#x18-slow-motion-uses-ai-by-default)):
 
 - `render::retime_of` gives each source piece its Retime Process (`Retime`): the clip's own, or the project's (`ClipRetime`, `ProjectRetime`).
   - Auto gives an SDR clip slower than 100% the AI of this computer (`Retime::ai_here`), and Nearest to the other clips.
@@ -357,7 +357,7 @@ Retimed frames ([deviation X19](../deviations.md#x19-slow-motion-uses-ai-by-defa
   - Only the small picture comes down. Why: the test does not need the whole frame.
   - A frame in memory gets its small picture from FFmpeg's scaler (`analysis::small_luma`).
 - With an AI upscaler, the upscaler enlarges the two frames of the pair first (`scaled_pair`). The frame is then made from the two enlarged pictures.
-  - Why: Upscale works on the source, before the retime ([deviation X19](../deviations.md#x19-slow-motion-uses-ai-by-default)).
+  - Why: Upscale works on the source, before the retime ([deviation X18](../deviations.md#x18-slow-motion-uses-ai-by-default)).
   - The `Source` keeps the last two enlarged pictures (`Source::ai_picture`). Thus the later picture of one pair is the earlier picture of the next.
 - An AI upscaler takes the colors of a picture with no alpha in them. Why: its model has three channels.
   - The draw enlarges the alpha of the source frame to the size of the enlarged picture (`Matte`). This occurs at each speed (`VideoFrames::shown`).
@@ -722,6 +722,8 @@ Cancel:
 
 - A title is a generated picture in the plan: a `VideoPiece::Generated` that holds a `Generated::Title` ([spec D65](../spec.md#12-decisions-on-gaps-and-contradictions)).
   - Its `ShownTitle` holds the clip, the title and where the piece is in that clip (`Run`). `Run::top` places a scrolling title on each frame.
+  - The drawing of a scroll carries its start (`Sprite::lift`) and its travel in the clip (`Sprite::travel`, from `Title::scroll_travel`).
+  - The start puts the middle of the first line's em box on the bottom edge one frame before the clip. It uses the baseline as drawn, on a whole pixel.
   - Its `placed` pictures are those of a generator ([placed pictures](#placed-pictures)). Thus the Transform, Cropping, Dynamic Zoom and Composite of its clip work on the whole picture of the title.
   - A title never fills the frame. Thus the tracks below it show through its clear parts.
   - A title takes the path of the other pictures through a dissolve, a wipe, a Push, a Slide and a compound clip.

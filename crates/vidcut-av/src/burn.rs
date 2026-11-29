@@ -37,6 +37,7 @@ pub struct Sprite {
     pub width: u32,
     pub height: u32,
     pub lift: f32,
+    pub travel: f32,
     pub float: bool,
     pub rgba: Vec<[f32; 4]>,
 }
@@ -58,6 +59,7 @@ pub struct Letters {
     pub top: i32,
     pub height: u32,
     pub lift: f32,
+    pub travel: f32,
 }
 
 impl Sprite {
@@ -465,6 +467,17 @@ impl Rules<'_> {
         .unwrap_or(px * self.line())
     }
 
+    fn middle(&self, system: &mut FontSystem, attrs: &Attrs<'_>, px: f32) -> f32 {
+        match self {
+            Rules::Plain { .. } => None,
+            Rules::Title(_) => face_of(system, attrs).and_then(|id| {
+                let [ascent, descent, _] = font_heights(system, id, attrs.weight)?;
+                Some(((ascent - descent) / 2.0 * f64::from(px)) as f32)
+            }),
+        }
+        .unwrap_or(px * self.line() / 2.0)
+    }
+
     fn seated(
         &self,
         ends: &[(f32, f32)],
@@ -531,6 +544,8 @@ enum Markup<'a> {
 #[derive(Clone)]
 struct Laid {
     tall: f32,
+    gap: f32,
+    first: f32,
     sprite: Option<Sprite>,
     lines: f32,
     widest: f32,
@@ -1471,6 +1486,7 @@ fn lay_out(look: &Typeset) -> Option<Laid> {
     let base = with_face_weight(&f.system, Attrs::new().family(family));
     let gap = look.rules.gap(&mut f.system, &base, size);
     let tall = look.rules.tall(&mut f.system, &base, size);
+    let middle = look.rules.middle(&mut f.system, &base, size);
     let mut buffer = Buffer::new(&mut f.system, Metrics::new(size, gap));
     buffer.set_wrap(Wrap::WordOrGlyph);
     buffer.set_size(Some(wrap), None);
@@ -1610,6 +1626,7 @@ fn lay_out(look: &Typeset) -> Option<Laid> {
         .map(|r| shifts(&mut f.system, r, seat))
         .collect();
     let lines: f32 = runs.iter().map(|r| r.line_height).sum();
+    let first = runs.first().map_or(0.0, |r| r.line_y.floor()) - middle;
     let rise = runs.iter().map(|r| r.line_top).fold(0.0, f32::min);
     let inked = runs
         .iter()
@@ -1823,6 +1840,7 @@ fn lay_out(look: &Typeset) -> Option<Laid> {
         width: (x1 - x0) as u32,
         height: (y1 - y0) as u32,
         lift: 0.0,
+        travel: 0.0,
         float,
         rgba: (y0..y1)
             .flat_map(|y| rgba[y * w + x0..y * w + x1].iter().copied())
@@ -1834,6 +1852,8 @@ fn lay_out(look: &Typeset) -> Option<Laid> {
         widest,
         above,
         tall,
+        gap,
+        first,
         popped,
         seated,
         letters: spots,
@@ -1861,6 +1881,7 @@ fn inside(s: Sprite, (w, h): (f64, f64), (px, stretch): (f64, f64)) -> Option<Sp
         width: (x1 - x0) as u32,
         height: (y1 - y0) as u32,
         lift: s.lift,
+        travel: s.travel,
         float: s.float,
         rgba,
     })
@@ -2089,6 +2110,7 @@ fn merged(mut sprites: Vec<Sprite>) -> Option<Sprite> {
         width: (x1 - x0) as u32,
         height: (y1 - y0) as u32,
         lift: 0.0,
+        travel: 0.0,
         float,
         rgba,
     })
@@ -2150,6 +2172,7 @@ fn shaped_box(t: &Title, block: &TitleBlock, (w, h): (f64, f64), pixel: f64) -> 
         width: (x1 - x0) as u32,
         height: (y1 - y0) as u32,
         lift: 0.0,
+        travel: 0.0,
         float: false,
         rgba,
     };
@@ -2222,6 +2245,7 @@ pub fn title_letters(t: &Title, width: u32, height: u32, timeline: u32) -> Vec<L
                 top: s.y,
                 height: s.height,
                 lift: s.lift,
+                travel: s.travel,
             })
         })
         .collect()
@@ -2297,6 +2321,8 @@ fn upright_block(
         above,
         seated,
         tall,
+        gap,
+        first,
         letters,
         ..
     } = lay_out(&look)?
@@ -2315,12 +2341,16 @@ fn upright_block(
     );
     let [left, top] =
         seated.unwrap_or([((px + 0.5 - across) * w) as f32 - lined * look.wrap, exact]);
+    let (lift, travel) = match t.moves() {
+        true => (
+            (0.5 - down as f32) * tall - (first - sprite.y as f32),
+            Title::scroll_travel(h, f64::from(gap), f64::from(lines)) as f32,
+        ),
+        false => (0.0, 0.0),
+    };
     let sprite = Sprite {
-        lift: if t.moves() {
-            (0.5 - down as f32) * tall
-        } else {
-            0.0
-        },
+        lift,
+        travel,
         ..placed(sprite, left, top)
     };
     let (dx, dy) = (left.round(), top.round());
@@ -2406,6 +2436,7 @@ fn turned(s: Sprite, (px, py): (f32, f32), stretch: f32, degrees: f64) -> Sprite
         width: ow as u32,
         height: oh as u32,
         lift: s.lift,
+        travel: s.travel,
         float: s.float,
         rgba,
     }
