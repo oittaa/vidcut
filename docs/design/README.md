@@ -147,7 +147,7 @@ A clip skips each step that it does not use. The steps run in this order:
 
 The AI stages get the picture in the timeline color space (`Single`).
 
-- Each stage gets 16-bit pictures (`Form`). The models of vidcut get RGB. The AI of macOS gets P416.
+- Each stage gets 32-bit float RGB pictures (`Form`). The frame rate conversion of macOS gets 16-bit P416 frames.
 - In an HDR timeline, AI Slow gets SDR media only. The draw then converts its result into the timeline color space (X21). There the input LUT comes after AI Slow, because the LUT follows the conversion.
 
 vidcut has none of the other stages of the spec:
