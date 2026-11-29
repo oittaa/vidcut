@@ -3781,7 +3781,7 @@ The noise:
   - With Detail 0, the level is Brightness / 2.
   - Contrast also multiplies the level of two layers.
 - Seethe Rate changes nothing at frame 0. On frame f, the noise is the noise of Seethe + Seethe Rate × f ÷ 10.
-  - Seven renders at Seethe 0.05 to 0.55 agree with frames of Seethe Rate 0.1 and 1 to 0.000002.
+  - Five renders at Seethe 0.05 to 0.55 agree with seven frames of Seethe Rate 0.1 and 1 to 0.000002.
 - A mask on the Noise Brightness Map multiplies the level by the mask. Thus with Detail 0 and a mask of 0.5, the level is 0.25.
   - It multiplies the level after Contrast, Brightness, Inverted and Discontinuous. Six renders with a mask of 0.5 agree to 0.000005.
 - A mask on the Noise Detail Map multiplies Detail by the mask. Thus Detail 2 with a mask of 0.5 gives the noise of Detail 1.
