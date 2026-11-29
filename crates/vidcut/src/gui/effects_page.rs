@@ -69,7 +69,10 @@ const LIBRARY: [(&str, &[ToolType]); 6] = [
         "Generators",
         &[
             ToolType::Background,
+            ToolType::DaySky,
             ToolType::FastNoise,
+            ToolType::Mandelbrot,
+            ToolType::Plasma,
             ToolType::TextPlus,
         ],
     ),
