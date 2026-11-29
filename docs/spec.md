@@ -5951,6 +5951,12 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
 - **Stored values**:
   - Each Custom curve is a list of points. Each point is input and output, from 0 to 1023.
   - A curve made in the window starts with the points (−1024, −1024) and (0, 0), and ends with (1023, 1023).
+  - One point dragged up in the window gives 7 points after (−1024, −1024). The dragged point is the fourth.
+  - In that case, the second point is on the chord from (0, 0) to the dragged point, at 1/3 of the chord.
+  - The sixth point is on the chord from (1023, 1023) to the dragged point, at 1/3 of the chord.
+  - The third and the fifth point are on one line through the dragged point, with the slope 0.9994. Each is 1/3 of its chord away from it.
+  - The list is a Bezier chain: anchor, handle, handle, anchor (not measured).
+  - A list with 3 points after (−1024, −1024) stops Resolve with an assertion.
 - vidcut:
   - Curves after Primaries at the top of the palette selects the Curves palette. It has the Custom mode.
   - The Y, R, G and B buttons select the curve to change, and turn the gang off. The link button turns the gang on.
