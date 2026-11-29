@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::model::{
-    Ease, Effect, EffectKind, EffectType, EffectValue, FilmGrain, GaussianBlur, Glow, MosaicBlur,
-    Project, Sharpen, Vignette,
+    ColorSpaceTransform, Ease, Effect, EffectKind, EffectType, EffectValue, FilmGrain,
+    GaussianBlur, Glow, MosaicBlur, Project, Sharpen, Vignette,
 };
 use crate::request::{EffectChange, KindChange};
 
@@ -205,6 +205,13 @@ fn sharpen_values(c: &mut KindChange, s: &mut Sharpen) {
     given(&mut c.sharpen_chroma, &mut s.sharpen_chroma);
 }
 
+fn transform_values(c: &mut KindChange, t: &mut ColorSpaceTransform) {
+    given(&mut c.input_color_space, &mut t.input_color_space);
+    given(&mut c.input_gamma, &mut t.input_gamma);
+    given(&mut c.output_color_space, &mut t.output_color_space);
+    given(&mut c.output_gamma, &mut t.output_gamma);
+}
+
 fn applied(e: &Effect, change: &EffectChange) -> Result<Effect> {
     let mut next = e.clone();
     let mut left = change.clone();
@@ -230,6 +237,7 @@ pub(super) fn kind_applied(kind: &mut EffectKind, c: &mut KindChange) -> Result<
         EffectKind::FilmGrain(g) => grain_values(c, g)?,
         EffectKind::Vignette(v) => vignette_values(c, v)?,
         EffectKind::Sharpen(s) => sharpen_values(c, s),
+        EffectKind::ColorSpaceTransform(t) => transform_values(c, t),
     }
     Ok(())
 }

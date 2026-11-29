@@ -245,6 +245,7 @@ fn slot(kind: &mut EffectKind, value: EffectValue) -> Slot<'_> {
         EffectKind::FilmGrain(g) => grain_slot(g, value),
         EffectKind::Vignette(v) => vignette_slot(v, value),
         EffectKind::Sharpen(s) => sharpen_slot(s, value),
+        EffectKind::ColorSpaceTransform(_) => None,
     }
 }
 

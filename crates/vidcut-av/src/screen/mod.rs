@@ -4397,7 +4397,11 @@ fn write_plane(
 }
 
 fn shader() -> &'static str {
-    concat!(include_str!("transfer.wgsl"), include_str!("picture.wgsl"))
+    concat!(
+        include_str!("transfer.wgsl"),
+        include_str!("picture.wgsl"),
+        include_str!("color_transform.wgsl")
+    )
 }
 
 const PER_LEVEL: usize = 8;
