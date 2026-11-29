@@ -340,7 +340,7 @@ One render writes all outputs:
 - A piece at another speed steps through its source by `render::Pace`. Each section of the speed is a piece of its own (`Clip::runs`).
   - Over an ease, each frame is a piece of its own (`Pace::steady`).
 
-Retimed frames ([deviation X18](../deviations.md#x18-slow-motion-uses-ai-by-default)):
+Retimed frames ([deviation X15](../deviations.md#x15-slow-motion-uses-ai-by-default)):
 
 - `render::retime_of` gives each source piece its Retime Process (`Retime`): the clip's own, or the project's (`ClipRetime`, `ProjectRetime`).
   - Auto gives an SDR clip slower than 100% the AI of this computer (`Retime::ai_here`), and Nearest to the other clips.
@@ -357,7 +357,7 @@ Retimed frames ([deviation X18](../deviations.md#x18-slow-motion-uses-ai-by-defa
   - Only the small picture comes down. Why: the test does not need the whole frame.
   - A frame in memory gets its small picture from FFmpeg's scaler (`analysis::small_luma`).
 - With an AI upscaler, the upscaler enlarges the two frames of the pair first (`scaled_pair`). The frame is then made from the two enlarged pictures.
-  - Why: Upscale works on the source, before the retime ([deviation X18](../deviations.md#x18-slow-motion-uses-ai-by-default)).
+  - Why: Upscale works on the source, before the retime ([deviation X15](../deviations.md#x15-slow-motion-uses-ai-by-default)).
   - The `Source` keeps the last two enlarged pictures (`Source::ai_picture`). Thus the later picture of one pair is the earlier picture of the next.
 - An AI upscaler takes the colors of a picture with no alpha in them. Why: its model has three channels.
   - The draw enlarges the alpha of the source frame to the size of the enlarged picture (`Matte`). This occurs at each speed (`VideoFrames::shown`).
@@ -689,7 +689,7 @@ Cancel:
 
 ## Timeline exports
 
-- An `.otio`, `.otioz` or `.otiod` output (`export::timeline_format`) writes the edit, not pictures ([deviation X3](../deviations.md#x3-opentimelineio-interchange)).
+- An `.otio`, `.otioz` or `.otiod` output (`export::timeline_format`) writes the edit, not pictures ([spec D40](../spec.md#12-decisions-on-gaps-and-contradictions)).
 - `export::timeline` takes only a range, `overwrite` and subtitle files. It writes the document of `otio::export` through a partial path.
 - A bundle adds the media of the edit (`bundle::plan`, `bundle::write`), with byte progress and cancel.
 - In the GUI, an `.otio` runs as a task (`Live::project_task`), and a bundle runs as a job.
@@ -878,12 +878,11 @@ The effects of a picture ([spec §8.16](../spec.md#816-effects-pp-765-3526-3536)
 - Each `place::Working` holds the blend, Use Alpha and the `place::Work` of its kind.
   - An effect that is off, or at a blend of 0, is left out (`Working::of`).
 - `place::OnFrame` holds what an effect takes from the placement at the frame:
-  - The width of the canvas, multiplied by √|Zoom X × Zoom Y| of the picture and of each compound clip around it.
   - The size of the picture on the frame: its mapped size, multiplied by each Zoom X and each Zoom Y.
   - The middle of the picture on the frame, through the levels. A Dynamic Zoom box does not move it.
   - The rotation of the picture (`OnFrame.turn`).
 - `place::Blurring` holds the sigma of each channel across and down, in pixels of the canvas, and the border.
-  - The sigma is that of `GaussianBlur::spreads` at that width.
+  - The sigma is that of `GaussianBlur::spreads` for the size of the picture on the frame.
   - A blur with no sigma and Use Alpha on is left out.
 - `place::Tiling` holds the grid of a Mosaic Blur.
   - That is the cell shape, the size of a cell, the step between columns, the origin and the size of the box.
@@ -1430,7 +1429,11 @@ The draw:
 - `Slot::prepare_with` runs the composition on the converted picture, before its smaller copies:
   - `fs_composed_in` makes the upright picture with premultiplied colors and its alpha, in the picture of a `blur::Composer`. That picture is register 0.
   - `blur::run` runs the stages. The other registers are textures of the same size, which the `blur::Composer` keeps for the next frame. `blur::effects_into` runs the work of a stage, as it runs the effects of a layer.
-  - `fs_merge` draws an `Op::Merge`. `merge_fore` reads the foreground through the map, with a bilinear filter and the edges. `merge_mode` gives the sum of the mode and the operator.
+  - `fs_merge` draws an `Op::Merge`. `merge_fore` reads the foreground through the map, with the filter of the merge and the edges. `merge_mode` gives the sum of the mode and the operator.
+    - Linear on a foreground that does not get smaller reads the four nearest pixels. Nearest Neighbor reads one pixel.
+    - `merge_filtered` reads each other case. It weighs each pixel in the reach of the kernel, across and down, and divides by the sum of the weights.
+    - Where the foreground gets smaller, the kernel gets wider: the length of each row of the map widens it on that axis.
+    - It reads at most `MERGE_TAPS` pixels across and down. Where the kernel is wider, it reads every n-th pixel. Why: a very small foreground would otherwise read thousands of pixels for each pixel of the output.
   - `merge_cover` stops the coverage of Normal and Screen at 1 when `Merging.clamp` is on.
   - The masks of a Merge go into one picture before the draw (`mask_room`, `mask_made`). `fs_merge` then mixes the background and the result by the mask and Blend.
   - With `Merging.replaces`, the result of `fs_merge` is the foreground that `merge_fore` reads, with no mode.
@@ -1439,6 +1442,9 @@ The draw:
   - Both gradients average N x N samples in each pixel, and both use `gradient_repeat` for Repeat. `fs_noise` reads the maps once for each pixel.
   - `letters_into` draws an `Op::Text`. It clears the register and copies the text into it.
     - `burn::inked` lays out the text on the CPU and draws one shading element, with premultiplied colors. It gives only the part of the picture that the element covers.
+    - It shapes each paragraph as one line. In a Text Box with Wrap, it then breaks the paragraph into lines at its spaces. Why: the tracking adds to the width of a line, and the shaper does not know it.
+    - On a Circle, the lines are laid out as for Point. Then a `Ring` turns each glyph about Center to its place on the circle.
+    - A border on a Circle bends along the circle. `dense` cuts its edge into short steps first, so that each step bends.
     - A fill fills the outlines of the glyphs or the boxes. An outline strokes them. Outside Only takes the fill away from the stroke.
     - The texture of the element stays in `Letters`, keyed by `burn::Lettering`. The key holds the text, the font, the values of the text and of the element, and the size of the picture. Thus a still text is laid out once.
     - The softness is a blur stage of the program, so the GPU blurs the element.

@@ -1287,13 +1287,13 @@ pub fn builtin_presets() -> Vec<Preset> {
         preset(
             "tiktok",
             "TikTok",
-            "MP4, vertical H.264 1080×1920, AAC",
+            "MP4, H.264 at the timeline size, AAC",
             true,
             av(
                 C::Mp4,
                 VideoSettings {
                     hdr: HdrMode::Sdr,
-                    ..sized(1080, 1920, 20)
+                    ..video(V::H264, Some(20))
                 },
                 audio(A::Aac, None),
             ),
@@ -1784,6 +1784,12 @@ mod tests {
             size_on("tiktok-1080p", (1080, 1080)),
             (Some(1920), Some(1080))
         );
+    }
+
+    #[test]
+    fn the_quick_tiktok_preset_takes_the_timeline_size() {
+        assert_eq!(size_on("tiktok", (1920, 1080)), (None, None));
+        assert_eq!(size_on("tiktok", (1080, 1920)), (None, None));
     }
 
     #[test]

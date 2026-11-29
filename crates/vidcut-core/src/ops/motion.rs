@@ -3,6 +3,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::composition::Frames;
+use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::model::{
     Clip, FindValues, MotionPath, PathCenter, PathSample, Pattern, PatternKind, Project, Subject,
@@ -431,7 +432,7 @@ pub fn start(
     };
     let select = leads.then(|| f.file(pattern.selected()));
     let point = (pattern.kind() == PatternKind::Point).then(|| crate::analysis::Pointed {
-        search: pattern.search().map(|v| v as f32),
+        search: pattern.adopted(frame as f64).search().map(|v| v as f32),
         channel: pattern.channel(),
         adaptive: t.adaptive(),
         tolerance: t.tolerance() as f32,
