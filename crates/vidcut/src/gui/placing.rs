@@ -212,6 +212,13 @@ impl Shown {
         self.at(self.anchor)
     }
 
+    fn per_frame(&self) -> [f64; 2] {
+        [
+            self.size.0 / self.fit[2].max(1.0),
+            self.size.1 / self.fit[3].max(1.0),
+        ]
+    }
+
     fn path(&self) -> MotionPath {
         let pic = &self.picture;
         let keys = pic.keys_of(PictureValue::Position);
@@ -224,7 +231,7 @@ impl Shown {
                 anchor: Some(pic.channel_at(PictureValue::Anchor, f as f64)),
                 ..Picture::default()
             };
-            self.at(anchored(&at, self.size, self.fit))
+            self.at(anchored(&at, self.fit))
         };
         let first = keys.iter().map(|k| k.frame).min().unwrap_or(0);
         let last = keys.iter().map(|k| k.frame).max().unwrap_or(0);
@@ -503,7 +510,7 @@ fn shape_of(p: &Project, c: &Clip, shown: Picture, picture: Rect, at: i64) -> Op
     let ends = [level_of(fixed(z.start)), level_of(fixed(z.end))];
     Some(Shown {
         clip: c.id.clone(),
-        anchor: anchored(&shown.sampled(c.content_at(at) as f64), (w, h), fit),
+        anchor: anchored(&shown.sampled(c.content_at(at) as f64), fit),
         picture: shown,
         level,
         middle,
@@ -1161,13 +1168,15 @@ impl Workspace {
                     d.y = 0.0;
                 }
                 let [x0, y0] = p0.place();
+                let [kx, ky] = s.per_frame();
+                let (t0, u0) = ((x0 - 0.5) / kx, (y0 - 0.5) / ky);
                 let m = s.screen(s.middle);
                 let (ex, ey) = (
-                    f64::from((m.x - picture.min.x) / picture.width()) - x0,
-                    f64::from((m.y - picture.min.y) / picture.height()) - y0,
+                    f64::from((m.x - picture.min.x) / picture.width()) - t0,
+                    f64::from((m.y - picture.min.y) / picture.height()) - u0,
                 );
-                let mut x = x0 + f64::from(d.x / picture.width());
-                let mut y = y0 + f64::from(d.y / picture.height());
+                let mut x = t0 + f64::from(d.x / picture.width());
+                let mut y = u0 + f64::from(d.y / picture.height());
                 let mut guides = (None, None);
                 if !free {
                     let near = |v: f64, span: f32| {
@@ -1185,16 +1194,17 @@ impl Workspace {
                     }
                 }
                 let at = |v: f64| rounded(v.clamp(0.5 - Picture::REACH, 0.5 + Picture::REACH), 4);
-                next.now.position = Some([at(x), at(y)]);
+                next.now.position = Some([at(0.5 + x * kx), at(0.5 + y * ky)]);
                 next.guides = guides;
             }
             Hold::Path(frame) => {
                 if let Some([x0, y0]) = p0.key_value(PictureValue::Position, frame) {
                     let d = to - held.from;
+                    let [kx, ky] = s.per_frame();
                     let at =
                         |v: f64| rounded(v.clamp(0.5 - Picture::REACH, 0.5 + Picture::REACH), 4);
-                    let x = at(x0 + f64::from(d.x / picture.width()));
-                    let y = at(y0 + f64::from(d.y / picture.height()));
+                    let x = at(x0 + f64::from(d.x / picture.width()) * kx);
+                    let y = at(y0 + f64::from(d.y / picture.height()) * ky);
                     next.now = p0.clone();
                     next.now.put_channel(PictureValue::Position, frame, [x, y]);
                 }

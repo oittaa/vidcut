@@ -958,7 +958,7 @@ The metadata:
 - Other editors read the `Resolve_OTIO` metadata.
 - `Channels` names each channel of a sound clip by the sound track of the file and the channel in it (`MediaInfo::sound_track_of`).
   - An import reads the `vidcut` `stream` and `channels` first. Else it reads `Channels` back (`MediaInfo::of_sound_track`).
-- An import extracts `ClipRetime` on non-block video clips (`picture::take_retime` into `ImportedClip`), and reads placed effects as `Picture` (`picture::take`) by the shape of the probed source.
+- An import extracts `ClipRetime` on non-block video clips (`picture::take_retime` into `ImportedClip`), and reads placed effects as `Picture` (`picture::take`).
   - This occurs when the clip has no `vidcut` picture, and the parameters and keys fit the model.
   - A Resolve effect is an OTIO `Effect.1` with the `effect_name` `Resolve Effect`. Its `Resolve_OTIO` metadata holds `Effect Name`, `Name`, `Type`, `Enabled`, `Display Type` and `Parameters`.
   - A parameter has `Parameter ID`, `Parameter Value`, `Default Parameter Value` and `Variant Type`. It can have `minValue`, `maxValue` and `Key Frames`.
@@ -969,7 +969,6 @@ The metadata:
   - The center and the scale of Dynamic Zoom need exactly two keys (`ends`). The earlier key is the start box.
   - The export writes the keys of each keyed value in the `Key Frames` of its parameter, and the anchor point keys without handles.
   - `Effects::written` moves the times of the kept effects by `Effects::from` less the first source frame of the written item.
-- The notes of an export name a clip that moved past the reach of these parameters (`otio::out_of_reach`).
 
 Import:
 

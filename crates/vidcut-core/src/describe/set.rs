@@ -178,7 +178,7 @@ impl<'a, T> Set<'a, T> {
         given
     }
 
-    fn zooms(&mut self, zoom: impl Fn(&T) -> Option<[f64; 2]>) {
+    fn zooms(&mut self, show: Show, zoom: impl Fn(&T) -> Option<[f64; 2]>) {
         let p = self.p;
         if p["zoom"].is_null() {
             return;
@@ -189,14 +189,14 @@ impl<'a, T> Set<'a, T> {
         };
         let linked = zx == zy && self.of.iter().all(|q| zoom(q).is_none_or(|[a, b]| a == b));
         if linked {
-            self.add("Zoom", &zx, &percent, json!(1.0), |q| {
+            self.add("Zoom", &zx, show, json!(1.0), |q| {
                 json!(zoom(q).map(|[a, _]| a))
             });
         } else {
-            self.add("Zoom X", &zx, &percent, json!(1.0), |q| {
+            self.add("Zoom X", &zx, show, json!(1.0), |q| {
                 json!(zoom(q).map(|[a, _]| a))
             });
-            self.add("Zoom Y", &zy, &percent, json!(1.0), |q| {
+            self.add("Zoom Y", &zy, show, json!(1.0), |q| {
                 json!(zoom(q).map(|[_, b]| b))
             });
         }
@@ -558,7 +558,7 @@ impl Words<'_> {
         s.usual("position", "Position", &percents, place, |t| {
             json!(t.position)
         });
-        s.zooms(|t| t.zoom);
+        s.zooms(&percent, |t| t.zoom);
         s.usual("zoom_link", "Zoom Link", &on_off, json!(true), |t| {
             json!(t.zoom_link)
         });
@@ -630,7 +630,7 @@ impl Words<'_> {
                 json!(q.position.map(|[_, b]| y(b)))
             });
         }
-        s.zooms(|q| q.zoom);
+        s.zooms(&number, |q| q.zoom);
         s.usual("rotation", "Rotation", &degrees, json!(0.0), |q| {
             json!(q.rotation)
         });

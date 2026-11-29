@@ -297,21 +297,7 @@ pub fn exported(c: &Clip, a: i64, b: i64) -> bool {
     c.start.max(a) < c.end().min(b)
 }
 
-fn shape_of(p: &Project, c: &Clip, m: Option<&Media>) -> picture::Shape {
-    let frame = (p.width(), p.height());
-    match m.and_then(|m| m.info.video.as_ref()) {
-        Some(v) if c.compound.is_none() => picture::Shape::of(v, frame, p.scaling()),
-        _ => picture::Shape::whole(frame),
-    }
-}
-
-fn with_picture(
-    c: &Clip,
-    shape: &picture::Shape,
-    effects: Vec<Value>,
-    g: i64,
-    source: i64,
-) -> Vec<Value> {
+fn with_picture(c: &Clip, effects: Vec<Value>, g: i64, source: i64) -> Vec<Value> {
     let out = match &c.picture {
         None => effects,
         Some(x) => {
@@ -320,26 +306,10 @@ fn with_picture(
                 .into_iter()
                 .filter(|e| !picture::is_placing(e))
                 .collect();
-            picture::joined(kept, picture::effects(&x, shape, g, source))
+            picture::joined(kept, picture::effects(&x, g, source))
         }
     };
     picture::with_retime(out, c.retime)
-}
-
-pub fn out_of_reach(p: &Project, span: Option<(i64, i64)>) -> Vec<String> {
-    let (a, b) = span.unwrap_or((0, p.end()));
-    p.tracks
-        .iter()
-        .flat_map(|t| &t.clips)
-        .filter(|c| c.video && exported(c, a, b))
-        .filter(|c| {
-            c.picture.as_ref().is_some_and(|x| {
-                let x = crate::ops::picture::working((**x).clone());
-                !picture::reaches(&x, &shape_of(p, c, p.media(&c.media)))
-            })
-        })
-        .map(|c| c.id.clone())
-        .collect()
 }
 
 pub fn used_media(p: &Project, span: Option<(i64, i64)>) -> Vec<String> {
@@ -927,7 +897,7 @@ fn export_with(
                         x.written(c.source_at(s), s > c.start, e < c.end())
                     }),
                 );
-                let effects = with_picture(c, &shape_of(p, c, m), effects, g, c.content_at(s));
+                let effects = with_picture(c, effects, g, c.content_at(s));
                 let compound = p.clip_compound(c);
                 let mut it = match compound {
                     Some(k) => block(c, k, &label, c.source_at(s), e - s, effects)?,

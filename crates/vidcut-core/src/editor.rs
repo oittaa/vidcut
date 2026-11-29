@@ -7743,17 +7743,18 @@ fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep: bool) {
 
 fn imported_picture(
     c: &otio::ImportedClip,
-    shape: Option<otio::picture::Shape>,
+    takes: bool,
     size: [f64; 2],
     warnings: &mut Vec<String>,
 ) -> (Vec<Value>, Option<Picture>) {
-    let (effects, picture) = match shape.filter(|_| c.has_picture()) {
-        None => (c.effects.clone(), c.picture.clone()),
-        Some(shape) => otio::picture::take(&c.effects, c.picture.as_ref(), &shape, c.key_origin())
-            .unwrap_or_else(|names| {
+    let (effects, picture) = match takes && c.has_picture() {
+        false => (c.effects.clone(), c.picture.clone()),
+        true => otio::picture::take(&c.effects, c.picture.as_ref(), c.key_origin()).unwrap_or_else(
+            |names| {
                 otio::note_kept(warnings, &names);
                 (c.effects.clone(), None)
-            }),
+            },
+        ),
     };
     let picture = picture.and_then(|pic| ops::picture::ungraded_usual(pic, size));
     (effects, picture)
@@ -7923,7 +7924,6 @@ fn place_imported(
         .map(|(i, m)| (m.id.clone(), i))
         .collect();
     debug_assert_eq!(t.fps, p.fps(), "converted first (at_project_rate)");
-    let frame = (p.width(), p.height());
     let track_of = |id: &str| tracks.get(id).cloned().unwrap_or_else(|| id.to_string());
     let carry = |list: &[Value], first: i64| {
         (!list.is_empty()).then(|| Effects {
@@ -7949,9 +7949,8 @@ fn place_imported(
                 .zip(c.title.as_ref())
                 .map(|(t, read)| otio::titles::with_keys_of(t, read))
                 .or_else(|| c.title.clone());
-            let shape = (c.compound.is_some() || c.has_picture())
-                .then(|| otio::picture::Shape::whole(frame));
-            let (effects, picture) = imported_picture(c, shape, p.frame_size(), warnings);
+            let takes = c.compound.is_some() || c.has_picture();
+            let (effects, picture) = imported_picture(c, takes, p.frame_size(), warnings);
             let id = clip_id(p, &c.id);
             clips.push(id.clone());
             made.insert(c.key, (id.clone(), track_of(&c.track)));
@@ -8112,12 +8111,8 @@ fn place_imported(
         }
         let name = (!c.name.is_empty() && c.name != m.name && c.name != c.media.file_name)
             .then(|| c.name.clone());
-        let shape = m
-            .info
-            .video
-            .as_ref()
-            .map(|v| otio::picture::Shape::of(v, frame, p.scaling()));
-        let (effects, picture) = imported_picture(c, shape, p.frame_size(), warnings);
+        let takes = m.info.video.is_some();
+        let (effects, picture) = imported_picture(c, takes, p.frame_size(), warnings);
         let effects = carry(&effects, c.source_in);
         let id = clip_id(p, &c.id);
         clips.push(id.clone());

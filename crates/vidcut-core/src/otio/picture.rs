@@ -4,7 +4,7 @@ use super::EDITOR;
 use super::effects::{effect, group, handle_point, handle_value, keyed, plain, ranged, rounded};
 use crate::model::{
     ClipRetime, ClipScaling, CompositeMode, Crop, DynamicZoom, Ease, Handle, Keyframe, Picture,
-    Retime, Scaling, VideoInfo, ZoomBox,
+    Retime, ZoomBox,
 };
 
 const TRANSFORM: &str = "Transform";
@@ -50,44 +50,6 @@ const LATER: i64 = 1000;
 const SIZES: (f64, f64) = DynamicZoom::SIZE;
 const SOFT: f64 = Picture::SOFT;
 const PERCENT: f64 = 100.0;
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Shape {
-    frame: [f64; 2],
-    sizes: [[f64; 2]; 4],
-    timeline: Scaling,
-}
-
-impl Shape {
-    pub fn of(v: &VideoInfo, (w, h): (u32, u32), timeline: Scaling) -> Self {
-        let sar = (v.sar[0], v.sar[1]);
-        let size = |s: Scaling| {
-            let [_, _, pw, ph] =
-                crate::place::mapped(s, (v.width, v.height), sar, v.rotation, (w, h));
-            [pw, ph]
-        };
-        Self {
-            frame: [w.into(), h.into()],
-            sizes: Scaling::ALL.map(size),
-            timeline,
-        }
-    }
-
-    pub fn whole((w, h): (u32, u32)) -> Self {
-        let frame = [w.into(), h.into()];
-        Self {
-            frame,
-            sizes: [frame; 4],
-            timeline: Scaling::Fit,
-        }
-    }
-
-    fn picture(&self, scaling: ClipScaling) -> [f64; 2] {
-        let s = scaling.or(self.timeline);
-        let at = Scaling::ALL.iter().position(|x| *x == s).unwrap_or(1);
-        self.sizes[at]
-    }
-}
 
 fn scale_code(s: ClipScaling) -> u8 {
     ClipScaling::ALL.iter().position(|x| *x == s).unwrap_or(0) as u8
@@ -463,11 +425,8 @@ fn placement(effects: &[Value]) -> Option<Placement> {
 }
 
 impl Placement {
-    fn picture(&self, shape: &Shape) -> Picture {
-        let [pw, ph] = shape.picture(self.scaling);
-        let [w, h] = shape.frame;
+    fn picture(&self) -> Picture {
         let ([zx, zy], [ax, ay]) = (self.zoom, self.anchor);
-        let d = [self.moved[0] * pw, -self.moved[1] * ph];
         let turn = if self.turn.abs() > TURNS {
             self.turn % 360.0
         } else {
@@ -479,7 +438,7 @@ impl Placement {
         let softness = rounded(self.softness);
         let opacity = rounded(self.opacity);
         Picture {
-            position: Some([rounded(0.5 + d[0] / w), rounded(0.5 + d[1] / h)]),
+            position: Some([rounded(0.5 + self.moved[0]), rounded(0.5 - self.moved[1])]),
             zoom: Some([rounded(zx), rounded(zy)]),
             rotation: Some(rounded(turn)),
             anchor: Some([rounded(0.5 + ax), rounded(0.5 - ay)]),
@@ -502,13 +461,13 @@ impl Placement {
         }
     }
 
-    fn with_keys(self, effects: &[Value], shape: &Shape, origin: i64) -> Option<Picture> {
+    fn with_keys(self, effects: &[Value], origin: i64) -> Option<Picture> {
         let (_, values) = parameters(effects)?;
         let keys = |id: &str| match values.iter().find(|(k, _)| *k == id) {
             None => Some(Vec::new()),
             Some((_, p)) => read_keys(p, origin),
         };
-        let mut picture = self.picture(shape);
+        let mut picture = self.picture();
         let zoom = merge(keys(ZOOM_X)?, keys(ZOOM_Y)?, self.zoom[0], self.zoom[1])?;
         (picture.anchor_keys, picture.anchor_y) = match values.iter().find(|(k, _)| *k == ANCHOR) {
             None => (Vec::new(), Vec::new()),
@@ -530,7 +489,7 @@ impl Placement {
             .collect();
         (picture.zoom_keys, picture.zoom_y) = rounded_pair(zoom);
         let moved = merge(keys(PAN)?, keys(TILT)?, self.moved[0], self.moved[1])?;
-        (picture.position_keys, picture.position_y) = placed_pair(moved, self.scaling, shape);
+        (picture.position_keys, picture.position_y) = placed_pair(moved);
         picture.rotation_keys = keys(ROTATION)?
             .into_iter()
             .map(|k| Keyframe {
@@ -603,7 +562,6 @@ pub fn taken(effects: &[Value], ours: bool) -> bool {
 pub fn take(
     effects: &[Value],
     ours: Option<&Picture>,
-    shape: &Shape,
     origin: i64,
 ) -> Result<(Vec<Value>, Option<Picture>), Vec<String>> {
     let rest = || -> Vec<Value> { effects.iter().filter(|e| !is_placing(e)).cloned().collect() };
@@ -626,7 +584,7 @@ pub fn take(
         }
         names
     };
-    let Some(picture) = read.with_keys(effects, shape, origin) else {
+    let Some(picture) = read.with_keys(effects, origin) else {
         return Err(placing());
     };
     match crate::ops::picture::checked(&picture) {
@@ -635,17 +593,8 @@ pub fn take(
     }
 }
 
-fn moved(p: &Picture, shape: &Shape) -> [f64; 2] {
-    moved_at(p.place(), p.scaling, shape)
-}
-
-pub fn reaches(p: &Picture, shape: &Shape) -> bool {
-    moved(p, shape).iter().all(|v| v.abs() <= REACH)
-}
-
-fn moved_at([x, y]: [f64; 2], scaling: ClipScaling, shape: &Shape) -> [f64; 2] {
-    let ([w, h], [pw, ph]) = (shape.frame, shape.picture(scaling));
-    [rounded((x - 0.5) * w / pw), rounded(-(y - 0.5) * h / ph)]
+fn moved_at([x, y]: [f64; 2]) -> [f64; 2] {
+    [rounded(x - 0.5), rounded(-(y - 0.5))]
 }
 
 pub(super) fn read_keys(p: &Value, origin: i64) -> Option<Vec<Keyframe>> {
@@ -754,23 +703,15 @@ fn rounded_pair((x, y): (Vec<Keyframe>, Vec<f64>)) -> (Vec<Keyframe>, Vec<f64>) 
     (keys, y.into_iter().map(rounded).collect())
 }
 
-fn placed_pair(
-    (x, y): (Vec<Keyframe>, Vec<f64>),
-    scaling: ClipScaling,
-    shape: &Shape,
-) -> (Vec<Keyframe>, Vec<f64>) {
-    let ([w, h], [pw, ph]) = (shape.frame, shape.picture(scaling));
-    let fx = pw / w;
+fn placed_pair((x, y): (Vec<Keyframe>, Vec<f64>)) -> (Vec<Keyframe>, Vec<f64>) {
     let mut keys = Vec::new();
     let mut ys = Vec::new();
     for (k, tilt) in x.into_iter().zip(y) {
         keys.push(Keyframe {
-            value: rounded(0.5 + k.value * fx),
-            in_handle: scale_handle(k.in_handle, fx),
-            out_handle: scale_handle(k.out_handle, fx),
-            frame: k.frame,
+            value: rounded(0.5 + k.value),
+            ..k
         });
-        ys.push(rounded(0.5 - tilt * ph / h));
+        ys.push(rounded(0.5 - tilt));
     }
     (keys, ys)
 }
@@ -897,28 +838,26 @@ fn zooming(z: &DynamicZoom, g: i64) -> Vec<Value> {
     vec![ease, center, size]
 }
 
-pub(crate) fn effects(p: &Picture, shape: &Shape, g: i64, source: i64) -> Vec<Value> {
+pub(crate) fn effects(p: &Picture, g: i64, source: i64) -> Vec<Value> {
     let [zx, zy] = p.scale();
     let [ax, ay] = p.pivot();
-    let [pan, tilt] = moved(p, shape).map(|v| v.clamp(-REACH, REACH));
+    let [pan, tilt] = moved_at(p.place());
     let (zoom, reach) = (Picture::ZOOM, (-REACH, REACH));
-    let [pw, ph] = shape.picture(p.scaling);
-    let (sx, sy) = (shape.frame[0] / pw, shape.frame[1] / ph);
     let zoom_x = file_curve(&p.zoom_keys, None, source, |v| v, 1.0);
     let zoom_y = file_curve(&p.zoom_keys, Some(&p.zoom_y), source, |v| v, 1.0);
     let pan_keys = file_curve(
         &p.position_keys,
         None,
         source,
-        |v| moved_at([v, 0.5], p.scaling, shape)[0],
-        sx,
+        |v| moved_at([v, 0.5])[0],
+        1.0,
     );
     let tilt_keys = file_curve(
         &p.position_keys,
         Some(&p.position_y),
         source,
-        |v| moved_at([0.5, v], p.scaling, shape)[1],
-        -sy,
+        |v| moved_at([0.5, v])[1],
+        -1.0,
     );
     let turn_keys = file_curve(&p.rotation_keys, None, source, |v| v, 1.0);
     let zx = p.zoom_keys.first().map_or(zx, |k| k.value);
@@ -926,12 +865,12 @@ pub(crate) fn effects(p: &Picture, shape: &Shape, g: i64, source: i64) -> Vec<Va
     let pan = p
         .position_keys
         .first()
-        .map_or(pan, |k| moved_at([k.value, 0.5], p.scaling, shape)[0]);
+        .map_or(pan, |k| moved_at([k.value, 0.5])[0]);
     let tilt = p
         .position_y
         .first()
         .copied()
-        .map_or(tilt, |y| moved_at([0.5, y], p.scaling, shape)[1]);
+        .map_or(tilt, |y| moved_at([0.5, y])[1]);
     let turn = p.rotation_keys.first().map_or(p.turn(), |k| k.value);
     let anchor_keys = point_curve(&p.anchor_keys, &p.anchor_y, source);
     let (ax, ay) = match (p.anchor_keys.first(), p.anchor_y.first()) {
@@ -1040,7 +979,6 @@ pub(crate) fn effects(p: &Picture, shape: &Shape, g: i64, source: i64) -> Vec<Va
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::still_info;
 
     fn given(transform: &[(&str, Value)]) -> Vec<Value> {
         let param = |(id, v): &(&str, Value)| json!({ "Parameter ID": id, "Parameter Value": v });
@@ -1056,8 +994,8 @@ mod tests {
         vec![made(TRANSFORM, 2, transform.iter().map(param).collect())]
     }
 
-    fn read(effects: &[Value], shape: &Shape) -> Option<Picture> {
-        take(effects, None, shape, 0).expect("read").1
+    fn read(effects: &[Value]) -> Option<Picture> {
+        take(effects, None, 0).expect("read").1
     }
 
     #[test]
@@ -1069,7 +1007,7 @@ mod tests {
             (PAN, json!(0.1)),
             (ANCHOR, json!([0.25, 0.1])),
         ];
-        let got = read(&given(&transform), &Shape::whole((1920, 1080)));
+        let got = read(&given(&transform));
         let want = Picture {
             position: Some([0.6, 0.5]),
             zoom: Some([2.0, 2.0]),
@@ -1083,7 +1021,7 @@ mod tests {
     #[test]
     fn a_transform_without_an_anchor_reads_without_one() {
         let transform = [(ZOOM_X, json!(2.0)), (ZOOM_Y, json!(2.0))];
-        let got = read(&given(&transform), &Shape::whole((1920, 1080)));
+        let got = read(&given(&transform));
         let want = Picture {
             zoom: Some([2.0, 2.0]),
             ..Picture::default()
@@ -1097,7 +1035,7 @@ mod tests {
             anchor: Some([0.75, 0.4]),
             ..Picture::default()
         };
-        let written = effects(&p, &Shape::whole((1920, 1080)), 0, 0);
+        let written = effects(&p, 0, 0);
         let anchor = written[0]["metadata"][EDITOR]["Parameters"]
             .as_array()
             .into_iter()
@@ -1116,8 +1054,7 @@ mod tests {
             anchor: Some([0.75, 0.4]),
             ..Picture::default()
         };
-        let shape = Shape::whole((1920, 1080));
-        assert_eq!(read(&effects(&p, &shape, 0, 0), &shape), Some(p));
+        assert_eq!(read(&effects(&p, 0, 0)), Some(p));
     }
 
     #[test]
@@ -1127,12 +1064,11 @@ mod tests {
             yaw: Some(-0.5),
             ..Picture::default()
         };
-        let shape = Shape::whole((1920, 1080));
-        assert_eq!(read(&effects(&p, &shape, 0, 0), &shape), Some(p));
+        assert_eq!(read(&effects(&p, 0, 0)), Some(p));
     }
 
     #[test]
-    fn an_out_handle_offset_is_scaled_on_x_and_zero_on_y() {
+    fn an_out_handle_offset_goes_to_x_and_is_zero_on_y() {
         let handle = Handle {
             frames: 12.0,
             value: 4.0,
@@ -1150,8 +1086,7 @@ mod tests {
             zoom_y: vec![1.0],
             ..Picture::default()
         };
-        let v = still_info(960, 1080).video.expect("video");
-        let written = effects(&p, &Shape::of(&v, (1920, 1080), Scaling::Fit), 0, 0);
+        let written = effects(&p, 0, 0);
         let out = |id: &str| {
             written[0]["metadata"][EDITOR]["Parameters"]
                 .as_array()
@@ -1160,7 +1095,7 @@ mod tests {
                 .and_then(Value::as_f64)
                 .expect("out handle")
         };
-        assert_eq!(out(PAN), 8.0);
+        assert_eq!(out(PAN), 4.0);
         assert_eq!(out(TILT), 0.0);
         assert_eq!((out(ZOOM_X), out(ZOOM_Y)), (4.0, 0.0));
     }
@@ -1280,7 +1215,6 @@ mod tests {
 
     #[test]
     fn matte_composite_modes_write_codes_27_to_31() {
-        let shape = Shape::whole((1920, 1080));
         let modes = [
             CompositeMode::Foreground,
             CompositeMode::Alpha,
@@ -1295,7 +1229,7 @@ mod tests {
                     composite_mode: Some(mode),
                     ..Picture::default()
                 };
-                effects(&p, &shape, 0, 0)
+                effects(&p, 0, 0)
                     .iter()
                     .find(|e| e["metadata"][EDITOR]["Effect Name"] == COMPOSITE)
                     .and_then(|e| e["metadata"][EDITOR]["Parameters"].as_array())
@@ -1308,7 +1242,6 @@ mod tests {
 
     #[test]
     fn written_matte_composite_modes_read_back_without_carried_effects() {
-        let shape = Shape::whole((1920, 1080));
         let modes = [
             CompositeMode::Foreground,
             CompositeMode::Alpha,
@@ -1323,8 +1256,8 @@ mod tests {
                     composite_mode: Some(mode),
                     ..Picture::default()
                 };
-                let written = effects(&p, &shape, 0, 0);
-                (written.iter().all(is_placing), read(&written, &shape))
+                let written = effects(&p, 0, 0);
+                (written.iter().all(is_placing), read(&written))
             })
             .collect();
         let want: Vec<(bool, Option<Picture>)> = modes

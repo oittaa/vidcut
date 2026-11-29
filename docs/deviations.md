@@ -290,25 +290,14 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - One fall shape for every Rise Time is easier to predict. A start on a grid of 10 ms is of no use to the user.
   - The usual mix ducks music under every other track. A value that changes without a word is a different setting than the one asked for.
 
-## X17. The Inspector is a tab beside the Media tab, in frame pixels
+## X17. The Inspector is a tab beside the Media tab
 
 - **Resolve:**
   - The Inspector button at the top right of the UI toolbar opens the Inspector (pp. 734–744; [spec §8.15](spec.md#815-transform-and-crop-pp-766768)).
-  - Position X and Y are timeline pixels from the middle, with Y up.
-  - A picture narrower than the frame moves less than its number. On a 4:3 picture in a 16:9 timeline, Position X 200 moves it 150 pixels.
-  - The width is the width that the scaling of the clip gives ([spec](spec.md#input-scaling-pp-292293)).
-  - Crop is in pixels of the fitted picture. Zoom is a factor, and Rotation is in degrees.
 - **vidcut:**
   - An Inspector tab is beside the Media and Titles tabs. It opens in the same place.
-  - Position X and Y are frame pixels from the middle of the frame, with Y up. Thus Position X 200 moves every picture 200 frame pixels, whatever its shape.
-  - Thus a new scaling of a clip keeps the place of its picture. In Resolve, the picture moves.
-  - Zoom is in percent, as the viewer shows it while the user zooms.
-  - Anchor X and Y are pixels of the mapped picture from its middle, with Y up. At 100% zoom, these are frame pixels.
-  - The zoom of a Dynamic Zoom box is in percent. The X and Y of a box are where the middle of the picture is at the start or at the end.
-  - They are in pixels of the mapped picture from the middle of the clip, with Y up. A new zoom of a box keeps the middle of the picture in place.
 - **Why:**
   - The Titles tab of the Cut page is in the place of the Media Pool. The Inspector goes beside it. Thus the viewer and the timeline keep their size.
-  - A number in frame pixels does the same thing to every picture. The viewer shows the zoom in percent. Thus one value does not show in two forms in vidcut.
 
 ## X18. Pitch and yaw are Inspector values
 

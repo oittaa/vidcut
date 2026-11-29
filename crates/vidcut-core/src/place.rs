@@ -1731,9 +1731,9 @@ pub fn flipped(p: &Picture, [x, y]: [f64; 2]) -> [f64; 2] {
     [0.5 + sx * (x - 0.5), 0.5 + sy * (y - 0.5)]
 }
 
-pub fn anchored(p: &Picture, (w, h): (f64, f64), [fx, fy, fw, fh]: [f64; 4]) -> [f64; 2] {
+pub fn anchored(p: &Picture, [fx, fy, fw, fh]: [f64; 4]) -> [f64; 2] {
     let ([px, py], [ax, ay]) = (p.place(), p.pivot());
-    [fx + ax * fw + (px - 0.5) * w, fy + ay * fh + (py - 0.5) * h]
+    [fx + (ax + px - 0.5) * fw, fy + (ay + py - 0.5) * fh]
 }
 
 fn whole_pixels(part: f64, pixels: f64) -> f64 {
@@ -1758,7 +1758,7 @@ fn level(placed: &Placed, frame: (f64, f64), fitted: [f64; 4], extent: Extent) -
     let [ax, ay] = p.pivot();
     let sx = if p.flip_horizontal { -1.0 } else { 1.0 };
     let sy = if p.flip_vertical { -1.0 } else { 1.0 };
-    let [qx, qy] = anchored(p, frame, fitted);
+    let [qx, qy] = anchored(p, fitted);
     let (dx, dy) = (zx * (ax - 0.5) * fw, zy * (ay - 0.5) * fh);
     let (ox, oy) = (
         qx - plain.1 * dx - aspect * plain.0 * dy,
@@ -2798,5 +2798,36 @@ mod tests {
             ..Picture::default()
         };
         assert_eq!(landing(p, [1.0, 1.0]), [2880.0, 1620.0]);
+    }
+
+    #[test]
+    fn a_position_moves_the_picture_by_its_mapped_size() {
+        let p = Picture {
+            position: Some([0.5 + 100.0 / 1920.0, 0.5 - 50.0 / 1080.0]),
+            zoom: Some([1.5, 1.5]),
+            ..Picture::default()
+        };
+        let moved = |s: Scaling| {
+            let [x, y] = anchored(&p, mapped(s, (2560, 1080), (1, 1), 0, (1920, 1080)));
+            [x - 960.0, 540.0 - y].map(|v| (v * 100.0).round() / 100.0)
+        };
+        let maps = [Scaling::Fill, Scaling::Fit, Scaling::Stretch, Scaling::Crop];
+        assert_eq!(
+            maps.map(moved),
+            [[133.33, 50.0], [100.0, 37.5], [100.0, 50.0], [133.33, 50.0]]
+        );
+    }
+
+    #[test]
+    fn position_x_200_moves_a_four_by_three_picture_150_pixels() {
+        let p = Picture {
+            position: Some([0.5 + 200.0 / 1920.0, 0.5]),
+            ..Picture::default()
+        };
+        let [x, _] = anchored(
+            &p,
+            mapped(Scaling::Fit, (1440, 1080), (1, 1), 0, (1920, 1080)),
+        );
+        assert_eq!(((x - 960.0) * 100.0).round() / 100.0, 150.0);
     }
 }
