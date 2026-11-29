@@ -7,6 +7,7 @@ use vidcut_core::equalizer::track::{
 };
 use vidcut_core::model::{EqKind, Project, Track, TrackEqualizer};
 
+use super::compressor::value_row_if;
 use super::dialog;
 use super::equalizer::{Draft, Limits, band_changes, band_row, curve, graph};
 use super::theme;
@@ -38,6 +39,9 @@ fn change(from: &TrackEqualizer, to: &TrackEqualizer) -> Option<Value> {
     if !bands.is_empty() {
         set["bands"] = json!(bands);
     }
+    if from.gain_db != to.gain_db {
+        set["gain_db"] = json!(to.gain_db);
+    }
     (from != to).then_some(set)
 }
 
@@ -50,6 +54,30 @@ fn slope_menu(ui: &mut egui::Ui, i: usize, slope: &mut u32) {
                 ui.selectable_value(slope, s, format!("{s} dB"));
             }
         });
+}
+
+fn preset_row(ui: &mut egui::Ui, eq: &mut TrackEqualizer) {
+    let first = TrackEqualizer {
+        on: eq.on,
+        ..track::first()
+    };
+    let shown = if *eq == first {
+        "Default"
+    } else {
+        track::preset_of(eq).map_or("Custom", track::preset_name)
+    };
+    dialog::row(ui, "Preset", |ui| {
+        egui::ComboBox::from_id_salt("track-equalizer-preset")
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                for p in track::PRESETS {
+                    let name = track::preset_name(p);
+                    if ui.selectable_label(shown == name, name).clicked() {
+                        *eq = track::preset(p);
+                    }
+                }
+            });
+    });
 }
 
 fn stored(p: &Project, id: &str) -> Option<TrackEqualizer> {
@@ -90,7 +118,11 @@ impl Workspace {
             painter.rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
             painter.hline(rect.x_range(), rect.center().y, Stroke::new(1.0, c.line));
             let color = if eq.on { c.selection } else { c.text_dim };
-            let points = curve(&eq, p.settings.sample_rate, rect.shrink(1.0), GRAPH_DB);
+            let bands = TrackEqualizer {
+                gain_db: 0.0,
+                ..eq.clone()
+            };
+            let points = curve(&bands, p.settings.sample_rate, rect.shrink(1.0), GRAPH_DB);
             painter.add(Shape::line(points, Stroke::new(1.0, color)));
             let r = r.on_hover_text("Click To Bypass, Double-Click To Open");
             if r.double_clicked() {
@@ -131,6 +163,7 @@ impl Workspace {
         let title = format!("Equalizer - {name}");
         dialog::window_of(ctx, &title, &mut open, WIDTH, |ui| {
             dialog::form(ui, "track-equalizer-form", |ui| {
+                preset_row(ui, &mut eq);
                 dialog::row(ui, "Equalizer", |ui| {
                     dialog::switch(ui, |ui| {
                         ui.selectable_value(&mut eq.on, false, "Off");
@@ -146,9 +179,13 @@ impl Workspace {
                             }
                         });
                 });
+                let on = eq.on;
+                held |= value_row_if(ui, on, "Gain", &mut eq.gain_db, GAIN, 1, " dB");
             });
             ui.add_enabled_ui(eq.on, |ui| {
+                let gain = std::mem::take(&mut eq.gain_db);
                 held |= graph(ui, &mut eq, rate, GAIN, GRAPH_DB);
+                eq.gain_db = gain;
                 let of = eq.r#type;
                 let takes = move |kind: EqKind| takes_q(kind, of);
                 egui::Grid::new("track-equalizer-bands")

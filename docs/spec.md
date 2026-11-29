@@ -5820,19 +5820,57 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - A Gate lowers the gain by 4 dB for each dB of the level below the threshold, down to the Range. A Gate also lowers the gain by 0.1 dB.
     - The order is the Expander or Gate, the Compressor, the Limiter and Make Up.
     - The window shows rounded times and ratios. The processor uses values near them. For example, a shown Attack of 17 ms is 16.818 ms.
+  - The Sidechain has these rules:
+    - On is gray and cannot be clicked until a Source is set. A Source with On off changes nothing.
+    - With two tracks, the Source menu of A1 lists `--` and Audio 2. It lists no bus.
+    - With On, the detector of the Compressor reads only the Source. The rules above apply with the Source as the input of the detector.
+    - The Source is the sound of its clips after their Volume, and before the mute, the fader and the pan of its track.
+    - The Sidechain feeds only the Compressor. The Expander or Gate reads its own track. The Limiter was not measured.
+    - On stays on while the Compressor is off.
+    - Listen adds the bus B2 Listen to the timeline and gives the track a Bus Send to it.
+    - Listen sets the monitor source of the Control Room to Sidechain, with the meters Bus 1 and Listen.
+    - Listen does not change the render.
+    - Listen goes off after a page change, and the Listen bus goes away. On stays on.
+  - The preset menu lists six named presets, then the presets of the user. After a load, the menu shows the name of the preset with "*".
+  - A named preset sets all values but the Sidechain. The values not in this table are those of the Fairlight page. The times are in ms:
+
+    | Preset | Expander or Gate | Compressor | Limiter | Make Up |
+    |---|---|---|---|---|
+    | Dialog - Basic | off | −22.7 dB, 3.3:1, Knee 0, Mix 0, Attack 4.7, Hold 32, Release 220 | off | 4.8 dB |
+    | Dialog - Compression | off | −23.1 dB, 2.5:1, Knee 20, Mix 0, Attack 6.9, Hold 0, Release 84 | off | 1.6 dB |
+    | Dialog leveler - Expander | Expander, −35.8 dB, Range 9.6 dB, 1:1.3, Hold 1.5 | −29.0 dB, 2.7:1, Knee 64, Mix 0, Attack 24, Hold 0, Release 50 | off | 3.9 dB |
+    | Dialog leveler - Full expander | Expander, −18.7 dB, Range 19.2 dB, 1:1.4, Hold 1.5 | −34.4 dB, 2.7:1, Knee 64, Mix 0, Attack 24, Hold 0, Release 50 | off | 9.7 dB |
+    | Dialog leveler - Soft knee | off | −29.0 dB, 2.7:1, Knee 64, Mix 0, Attack 24, Hold 0, Release 50 | off | 3.9 dB |
+    | Music pumper | off | −12.3 dB, 3.0:1, Knee 0, Mix 0, Attack 10, Hold 32, Release 50 | off, −11.1 dB, Release 147 | 1.7 dB |
+
+  - The Compressor is on in each preset.
+  - The Ratio field takes "4:1" and then shows "4.0:1". It refuses "4" and "4.0" ([gotchas](gotchas.md#resolves-edits)).
   - An OTIO export writes no Dynamics.
   - vidcut: `track.set` sets `dynamics`. A track starts with none. `{}` turns them on with each module off, and null takes them off.
   - vidcut: the strip of a track in the Mixer has a small graph of the curve. A click on it switches the Dynamics on or off.
   - vidcut: a double click on the small graph opens the Dynamics window. Its first click also switches the Dynamics.
   - vidcut: `gui.show` with `dynamics` and a `track` opens the Dynamics window of that track.
-  - vidcut: the window has the switch, Make Up, the graph and a column for each module.
+  - vidcut: the window has the Preset menu, the switch, Make Up, the graph and a column for each module.
     - The Expander/Gate column has a switch with Off, Expander and Gate.
     - A change applies at once. A drag on a field makes one change when it stops.
     - Reset and Close are at the bottom of the window.
   - vidcut uses the processor above with the typed values. The ranges are those of the window, and the defaults are the shown values.
   - vidcut: Mix goes in a straight line from the compressed sound at 0 to the input at 100, as the manual says.
   - vidcut: other sample rates also run the detector once in each 3 samples (not measured).
-  - vidcut has no presets and no Sidechain ([todo](todo/audio-page.md)).
+  - vidcut: `dynamics.sidechain` holds `on` and the `source` track. `on` needs a source, and a track cannot be its own source.
+  - vidcut: the Compressor column of the window has Source and Sidechain. Source lists `--` and the other audio tracks.
+  - vidcut: the Source is the mix of the clips of its track, with their Volume, pan, fades and effects.
+  - vidcut: the Source also has the sound of the compound clips of its track. Their tracks keep their mute, solo, fader, pan and effects.
+  - vidcut: the mute, solo, fader, pan and ducking of the Source track do not change the Source. Solo, ducking and the effects of the clips are not measured.
+  - vidcut: the Source follows its track when the tracks are renumbered. When its track goes away, the Sidechain goes off with no Source.
+  - vidcut has no Listen ([todo](todo/audio-page.md)).
+  - vidcut: a track inside a compound clip has no Sidechain. Its Compressor reads its own track ([todo](todo/audio-page.md)).
+  - vidcut: `dynamics.preset` applies a named preset before the other fields. A preset also turns the Dynamics on.
+  - vidcut: the Preset menu shows the matching preset, Default or Custom.
+  - vidcut: a number field of the window also takes its unit. Thus the Ratio takes "4:1" and "4", and Make Up takes "3 dB".
+  - vidcut: a Compressor at −30 dB and 4:1 gives gains 0.8% larger than the measured gains, with and without the Sidechain.
+    - Example: a constant −12.04 dBFS gives −13.47 dB, and Resolve gives −13.36 dB. The Sidechain at −6 dBFS gives −17.94 dB, and Resolve gives −17.80 dB.
+    - Thus the processor uses a ratio near the shown 4.0:1, and vidcut uses the typed value.
   - vidcut: the Dynamics of a track work on the mix of its clips, after their ducking and with their fades.
   - vidcut: the Dynamics of a track that holds a compound clip also work on the sound of the compound clip.
   - vidcut: the fader of a track comes after its Dynamics and its equalizer. The meter of a track shows the sound after its fader.
@@ -5842,7 +5880,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The manual says that the small graph bypasses the equalizer, and opens its window with a double click (p. 3949).
   - The equalizer comes after the FX and the Dynamics, and before the pan and the fader (p. 3938).
   - The window has a switch, a reset button, the Equalizer Type, a preset menu and a Gain fader after the bands (p. 3950).
-  - The Equalizer Type is Earth, the native curve and the default, or Air, Ice or Fire, the curves of three classic desks (p. 3950).
+  - The manual names the Equalizer Type Earth, the native curve, as the default. Air, Ice and Fire are the curves of three classic desks (p. 3950).
   - The graph has a numbered handle for each band that is on. A drag on a handle changes its frequency and gain (p. 3950).
   - Bands 1 and 6 are off by default (p. 3951):
     - Band 1 has Low Shelf, Bell, High Shelf and High Pass. Band 6 has Low Pass, Low Shelf, Bell and High Shelf.
@@ -5858,9 +5896,27 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The window shows a frequency of 1000 Hz or more in kHz, with one decimal. Thus 1223 Hz shows as 1.2K.
     - The ranges are L 30 to 399 Hz, ML 100 to 1500 Hz, MH 450 to 8000 Hz and H 1400 to 22000 Hz.
     - A typed frequency goes from 20 to 22000 Hz. Outside the range of its band, it moves the band to the range that holds it.
-    - A typed gain or Q outside its range goes to the nearest limit.
+    - A typed gain or Q outside its range goes to the nearest limit. Thus a gain of 99 gives +20.0, −20.5 gives −20.0, and 12.4 stays.
     - Earth, Air and Ice show no Q for a shelf. Fire shows it. A Notch shows no gain and no Q.
     - The strip of a track shows FX, DY and EQ in this order.
+    - A new track has the Type Fire. Two reads in new projects agree, one after a fresh start.
+    - A read on a new timeline of an older project also gives Fire.
+    - Project Settings and Preferences have no setting for the equalizer.
+    - The Gain fader goes from −20.0 to +20.0 dB, with one decimal. Its default is 0.0.
+    - The readout of the Gain fader takes no typed value. A drag sets it. The graph does not show the Gain.
+    - Reset gives the Type Fire and the bands of a new track, but band 2 at 119 Hz ([gotchas](gotchas.md#resolves-edits)).
+  - The preset menu lists six presets and no presets of the user. Each preset sets the Type Earth, the switch on, the Gain and each band.
+  - The presets have these values. A frequency is in Hz, as the window shows it. Bands 1 and 6 have the slope 12:
+
+    | Preset | Gain | Band 1 | Band 2 | Band 3 | Band 4 | Band 5 | Band 6 |
+    |---|---|---|---|---|---|---|---|
+    | Dialog - Clean add hi end | 0.0 | High Pass 73 | Low Shelf 121, 0.0 | Bell 243, −0.4, Q 1.0 | Bell 2.3K, +1.9, Q 1.0 | High Shelf 5.9K, +3.8 | Low Pass 22.0K |
+    | Dialog - Female lav mic fixer | 0.0 | High Pass 70 | Low Shelf 151, +3.8 | Bell 240, +2.5, Q 1.0 | Bell 4.9K, +2.5, Q 1.0 | High Shelf 6.0K, +4.1 | Low Pass 22.0K |
+    | Dialog - Male lav finisher | 0.0 | High Pass 70 | Low Shelf 121, +4.4 | Bell 240, +5.4, Q 1.0 | Bell 4.9K, +2.2, Q 1.0 | High Shelf 6.0K, +3.5 | off, Low Pass 22.0K |
+    | Dialog - Male | 0.0 | High Pass 124 | Bell 162, +2.9, Q 2.3 | Bell 526, −5.2, Q 9.3 | Bell 1.9K, +3.8, Q 1.0 | Bell 7.1K, −1.8, Q 10.3 | High Shelf 9.4K, +1.9 |
+    | General - Telephone effect | 12.4 | High Pass 399 | Low Shelf 395, −18.4 | Low Shelf 657, −15.0 | High Shelf 1.6K, −14.1 | High Shelf 2.8K, −20.0 | Low Pass 2.0K |
+    | Music Master - Top end Boost | 0.0 | off, High Pass 70 | Low Shelf 119, 0.0 | Bell 240, 0.0, Q 1.0 | Bell 4.9K, +0.7, Q 1.0 | High Shelf 6.0K, +1.9 | Low Pass 22.0K |
+
   - A preset file of the window keeps the Q as a whole step n from 15 to 165:
     - The window shows (n − 10) / 15, with one decimal. Step 21 shows 0.8, not 0.7 ([gotchas](gotchas.md#resolves-edits)).
     - A new Bell has the step 26, and a new shelf has the step 45.
@@ -5895,17 +5951,22 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
       - The slopes 6 and 18 add one filter of the first order.
     - The Gain fader of the window adds its gain at all frequencies.
   - An OTIO export writes no track equalizer. Its tracks have only `Locked`, `SoloOn`, `Audio Type` and `Channels`.
-  - vidcut: the bands start at the values of the Fairlight page. A new Bell has the Q 16/15, and a new shelf has 7/3. The window shows 1.1 and 2.3.
+  - vidcut: the Type and the bands start at the values of the Fairlight page. A new Bell has the Q 16/15, and a new shelf has 7/3. The window shows 1.1 and 2.3.
+  - vidcut: Reset gives the values of a new track, with band 2 at 118 Hz.
   - vidcut: `track.set` sets `equalizer`. A track starts with none. `{}` turns on a flat one, and null takes it off with the usual values.
   - vidcut: the strip of a track in the Mixer has a small graph of the curve. A click on it switches the equalizer on or off.
   - vidcut: a double click on the small graph opens the Equalizer window. Its first click also switches the equalizer.
   - vidcut: `gui.show` with `equalizer` and a `track` opens the Equalizer window of that track.
-  - vidcut: the window has the switch, the Type, the graph and a row for each band.
+  - vidcut: the window has the Preset menu, the switch, the Type, the Gain, the graph and a row for each band.
     - A row has the switch, the filter, the frequency, the gain, the Q and the slope of a pass filter.
     - The Q shows only where it changes the sound. The slope shows only with Fire.
     - A change applies at once. A drag on a handle or on a field makes one change when it stops.
     - Typed text that is the same as the shown text changes nothing.
     - Reset and Close are at the bottom of the window.
+  - vidcut: `equalizer.preset` applies a preset before the other fields. The Preset menu shows the matching preset, Default or Custom.
+  - vidcut: a preset gives a Bell the step of its shown Q. A shelf gets the Q of a new shelf, and a frequency is the shown value.
+  - vidcut: `equalizer.gain_db` is the Gain fader, from −20 to 20 dB. The window also takes a typed Gain. The graph does not show it.
+  - vidcut: a band gain or a Gain past an end of −20 to 20 dB goes to that end. A value that is not a finite number is refused.
   - vidcut uses the filters above and the rule from a Q to its step (`track::stepped`):
     - A request or a typed value keeps the Q of its step, (n − 10) / 15, at most 10.3.
     - Step 21 shows 0.7 ([gotchas](gotchas.md#resolves-edits)).

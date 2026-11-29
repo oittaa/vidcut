@@ -79,6 +79,7 @@ pub(super) fn insert_at(p: &mut Project, kind: TrackKind, at: usize) -> String {
         })
         .collect();
     crate::duck::renamed(p, &names);
+    crate::dynamics::renamed(p, &names);
     p.tracks[at].id.clone()
 }
 
@@ -110,6 +111,7 @@ pub fn remove_track(p: &mut Project, id: &str, force: bool) -> Result<()> {
         .zip(p.tracks.iter().map(|t| t.id.clone()))
         .collect();
     crate::duck::renamed(p, &names);
+    crate::dynamics::renamed(p, &names);
     Ok(())
 }
 
@@ -146,7 +148,13 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
         crate::duck::checked(p, id, d)?;
     }
     if let Some(Some(set)) = &props.dynamics {
-        crate::dynamics::check(set)?;
+        crate::dynamics::check(p.track(id).and_then(|t| t.dynamics.as_ref()), set)?;
+        let source = set
+            .sidechain
+            .as_ref()
+            .and_then(|c| c.source.as_ref())
+            .and_then(Option::as_deref);
+        crate::dynamics::checked_source(p, id, source)?;
     }
     if let Some(Some(set)) = &props.equalizer {
         crate::equalizer::track::check(set)?;

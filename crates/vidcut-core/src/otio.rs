@@ -1774,6 +1774,7 @@ impl ImportedTrack {
                 .filter(|d| audio && crate::dynamics::problem(d).is_none()),
             equalizer: serde_json::from_value(meta["equalizer"].clone())
                 .ok()
+                .map(crate::model::TrackEqualizer::clamped)
                 .filter(|e| audio && crate::equalizer::track::problem(e).is_none()),
             pan: meta["pan"]
                 .as_f64()

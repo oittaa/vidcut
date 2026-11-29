@@ -2,8 +2,13 @@ use std::ops::RangeInclusive;
 
 use crate::compressor;
 use crate::error::{Error, Result};
-use crate::model::{ClipCompressor, Compressor, Expander, Limiter, TrackDynamics};
-use crate::request::{ExpanderSet, LimiterSet, TrackDynamicsSet};
+use std::collections::HashMap;
+
+use crate::model::{
+    ClipCompressor, Compressor, DynamicsPreset, Expander, Limiter, Project, Sidechain,
+    TrackDynamics,
+};
+use crate::request::{ExpanderSet, LimiterSet, SidechainSet, TrackDynamicsSet};
 
 pub const EXPANDER_THRESHOLD_DB: RangeInclusive<f64> = -50.0..=0.0;
 pub const RANGE_DB: RangeInclusive<f64> = 0.0..=60.0;
@@ -45,7 +50,113 @@ pub fn first() -> TrackDynamics {
             release_ms: 93.0,
         },
         makeup_db: 0.0,
+        sidechain: Sidechain::default(),
     }
+}
+
+pub const PRESETS: [DynamicsPreset; 6] = [
+    DynamicsPreset::DialogBasic,
+    DynamicsPreset::DialogCompression,
+    DynamicsPreset::DialogLevelerExpander,
+    DynamicsPreset::DialogLevelerFullExpander,
+    DynamicsPreset::DialogLevelerSoftKnee,
+    DynamicsPreset::MusicPumper,
+];
+
+pub fn preset_name(p: DynamicsPreset) -> &'static str {
+    match p {
+        DynamicsPreset::DialogBasic => "Dialog - Basic",
+        DynamicsPreset::DialogCompression => "Dialog - Compression",
+        DynamicsPreset::DialogLevelerExpander => "Dialog leveler - Expander",
+        DynamicsPreset::DialogLevelerFullExpander => "Dialog leveler - Full expander",
+        DynamicsPreset::DialogLevelerSoftKnee => "Dialog leveler - Soft knee",
+        DynamicsPreset::MusicPumper => "Music pumper",
+    }
+}
+
+fn expander_of(on: bool, [threshold_db, range_db, ratio, hold_ms]: [f64; 4]) -> Expander {
+    Expander {
+        on,
+        threshold_db,
+        range_db,
+        ratio,
+        hold_ms,
+        ..first().expander
+    }
+}
+
+fn compressor_of(
+    [threshold_db, ratio, knee, attack_ms, hold_ms, release_ms]: [f64; 6],
+) -> Compressor {
+    Compressor {
+        on: true,
+        threshold_db,
+        ratio,
+        knee,
+        mix: 0.0,
+        attack_ms,
+        hold_ms,
+        release_ms,
+    }
+}
+
+pub fn preset(p: DynamicsPreset, sidechain: Sidechain) -> TrackDynamics {
+    let base = first();
+    let leveler = compressor_of([-29.0, 2.7, 64.0, 24.0, 0.0, 50.0]);
+    let (expander, compressor, limiter, makeup_db) = match p {
+        DynamicsPreset::DialogBasic => (
+            base.expander,
+            compressor_of([-22.7, 3.3, 0.0, 4.7, 32.0, 220.0]),
+            base.limiter,
+            4.8,
+        ),
+        DynamicsPreset::DialogCompression => (
+            base.expander,
+            compressor_of([-23.1, 2.5, 20.0, 6.9, 0.0, 84.0]),
+            base.limiter,
+            1.6,
+        ),
+        DynamicsPreset::DialogLevelerExpander => (
+            expander_of(true, [-35.8, 9.6, 1.3, 1.5]),
+            leveler,
+            base.limiter,
+            3.9,
+        ),
+        DynamicsPreset::DialogLevelerFullExpander => (
+            expander_of(true, [-18.7, 19.2, 1.4, 1.5]),
+            Compressor {
+                threshold_db: -34.4,
+                ..leveler
+            },
+            base.limiter,
+            9.7,
+        ),
+        DynamicsPreset::DialogLevelerSoftKnee => (base.expander, leveler, base.limiter, 3.9),
+        DynamicsPreset::MusicPumper => (
+            base.expander,
+            compressor_of([-12.3, 3.0, 0.0, 10.0, 32.0, 50.0]),
+            Limiter {
+                threshold_db: -11.1,
+                release_ms: 147.0,
+                ..base.limiter
+            },
+            1.7,
+        ),
+    };
+    TrackDynamics {
+        on: true,
+        expander,
+        compressor,
+        limiter,
+        makeup_db,
+        sidechain,
+    }
+}
+
+pub fn preset_of(d: &TrackDynamics) -> Option<DynamicsPreset> {
+    PRESETS
+        .into_iter()
+        .find(|&p| preset(p, d.sidechain.clone()) == *d)
 }
 
 pub(crate) fn in_range(of: &str, name: &str, v: f64, range: &RangeInclusive<f64>) -> Result<()> {
@@ -83,7 +194,20 @@ fn checked(d: &TrackDynamics) -> Result<()> {
     in_range("limiter", "attack", l.attack_ms, &LIMITER_ATTACK_MS)?;
     in_range("limiter", "hold", l.hold_ms, &compressor::HOLD_MS)?;
     in_range("limiter", "release", l.release_ms, &compressor::RELEASE_MS)?;
-    in_range("dynamics", "make up", d.makeup_db, &MAKEUP_DB)
+    in_range("dynamics", "make up", d.makeup_db, &MAKEUP_DB)?;
+    if d.sidechain.on && d.sidechain.source.is_none() {
+        return Err(Error::invalid("the sidechain needs a source to be on"));
+    }
+    Ok(())
+}
+
+fn sidechained(mut c: Sidechain, set: &SidechainSet) -> Sidechain {
+    if let Some(source) = &set.source {
+        c.source = source.clone();
+        c.on &= c.source.is_some();
+    }
+    c.on = set.on.unwrap_or(c.on);
+    c
 }
 
 fn expanded(mut e: Expander, set: &ExpanderSet) -> Expander {
@@ -117,7 +241,13 @@ fn apply(mut d: TrackDynamics, set: &TrackDynamicsSet) -> Result<TrackDynamics> 
             "a track's compressor takes no makeup_db: the Dynamics have makeup_db",
         ));
     }
+    if let Some(p) = set.preset {
+        d = preset(p, d.sidechain);
+    }
     d.on = set.on.unwrap_or(d.on);
+    if let Some(c) = &set.sidechain {
+        d.sidechain = sidechained(d.sidechain, c);
+    }
     if let Some(e) = &set.expander {
         d.expander = expanded(d.expander, e);
     }
@@ -131,14 +261,71 @@ fn apply(mut d: TrackDynamics, set: &TrackDynamicsSet) -> Result<TrackDynamics> 
     Ok(d)
 }
 
-pub fn check(set: &TrackDynamicsSet) -> Result<()> {
-    checked(&apply(first(), set)?)
+pub fn check(old: Option<&TrackDynamics>, set: &TrackDynamicsSet) -> Result<()> {
+    patched(old, set).map(|_| ())
 }
 
 pub fn patched(old: Option<&TrackDynamics>, set: &TrackDynamicsSet) -> Result<TrackDynamics> {
-    let d = apply(old.copied().unwrap_or_else(first), set)?;
+    let d = apply(old.cloned().unwrap_or_else(first), set)?;
     checked(&d)?;
     Ok(d)
+}
+
+pub fn checked_source(p: &Project, target: &str, source: Option<&str>) -> Result<()> {
+    let Some(source) = source else {
+        return Ok(());
+    };
+    if source == target {
+        return Err(Error::invalid(format!(
+            "{target} can't be the sidechain source of itself"
+        )));
+    }
+    match p.track(source) {
+        None => Err(Error::not_found(format!(
+            "no track {source} for the sidechain of {target}"
+        ))),
+        Some(t) if !t.has_sound() => Err(Error::invalid(format!(
+            "{source} is not an audio track: it can't be the sidechain source of {target}"
+        ))),
+        Some(_) => Ok(()),
+    }
+}
+
+fn dropped(c: &mut Sidechain) {
+    c.source = None;
+    c.on = false;
+}
+
+pub(crate) fn renamed(p: &mut Project, names: &HashMap<String, String>) {
+    for t in &mut p.tracks {
+        if let Some(c) = t.dynamics.as_mut().map(|d| &mut d.sidechain)
+            && let Some(source) = &c.source
+        {
+            match names.get(source) {
+                Some(now) => c.source = Some(now.clone()),
+                None => dropped(c),
+            }
+        }
+    }
+}
+
+pub(crate) fn tidy(p: &mut Project) {
+    let sounds: Vec<String> = p
+        .tracks
+        .iter()
+        .filter(|t| t.has_sound())
+        .map(|t| t.id.clone())
+        .collect();
+    for t in &mut p.tracks {
+        let id = t.id.clone();
+        if let Some(c) = t.dynamics.as_mut().map(|d| &mut d.sidechain)
+            && c.source
+                .as_ref()
+                .is_some_and(|s| *s == id || !sounds.contains(s))
+        {
+            dropped(c);
+        }
+    }
 }
 
 pub fn problem(d: &TrackDynamics) -> Option<String> {
@@ -356,9 +543,13 @@ impl Stage {
         self.peak = 0.0;
     }
 
-    fn run(&mut self, samples: &mut [f32], channels: usize) {
-        for frame in samples.chunks_exact_mut(channels) {
-            self.peak = frame.iter().fold(self.peak, |a, v| a.max(v.abs()));
+    fn run(&mut self, samples: &mut [f32], channels: usize, key: Option<&[f32]>) {
+        for (i, frame) in samples.chunks_exact_mut(channels).enumerate() {
+            let detected = match key {
+                Some(k) => &k[i * channels..(i + 1) * channels],
+                None => &*frame,
+            };
+            self.peak = detected.iter().fold(self.peak, |a, v| a.max(v.abs()));
             self.count += 1;
             if self.count == TICK {
                 self.count = 0;
@@ -375,6 +566,7 @@ impl Stage {
 #[derive(Debug, Clone)]
 pub struct Dynamics {
     stages: Vec<Stage>,
+    keyed: Option<usize>,
     makeup: f32,
     channels: usize,
 }
@@ -389,8 +581,10 @@ impl Dynamics {
                 .then(|| Stage::compressor(&d.compressor, rate, 0.0)),
             d.limiter.on.then(|| Stage::limiter(&d.limiter, rate)),
         ];
+        let keyed = d.compressor.on.then(|| usize::from(d.expander.on));
         Self {
             stages: stages.into_iter().flatten().collect(),
+            keyed,
             makeup: decibels(d.makeup_db),
             channels: usize::from(channels).max(1),
         }
@@ -403,14 +597,20 @@ impl Dynamics {
                 f64::from(rate),
                 c.makeup_db,
             )],
+            keyed: None,
             makeup: 1.0,
             channels: usize::from(channels).max(1),
         }
     }
 
     pub fn run(&mut self, samples: &mut [f32]) {
-        for stage in &mut self.stages {
-            stage.run(samples, self.channels);
+        self.run_keyed(samples, None);
+    }
+
+    pub fn run_keyed(&mut self, samples: &mut [f32], key: Option<&[f32]>) {
+        for (i, stage) in self.stages.iter_mut().enumerate() {
+            let key = key.filter(|_| self.keyed == Some(i));
+            stage.run(samples, self.channels, key);
         }
         if self.makeup != 1.0 {
             for sample in samples {

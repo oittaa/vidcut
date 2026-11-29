@@ -113,6 +113,10 @@ pub struct Bus {
     /// The Dynamics of its track. Left out when they are not heard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dynamics: Option<crate::model::TrackDynamics>,
+    /// The sound that its Compressor reads, the Sidechain: the source track
+    /// with the tracks of its compound clips. Left out without a Sidechain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<SidechainMix>,
     /// The equalizer of its track. Left out when it is not heard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equalizer: Option<crate::model::TrackEqualizer>,
@@ -126,6 +130,39 @@ pub struct Bus {
     pub law: PanLaw,
     /// The fader of its track, in dB.
     pub gain_db: f64,
+}
+
+/// The source of a Sidechain, as a mix of its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SidechainMix {
+    /// The lanes of the source track and of the tracks of its compound
+    /// clips, after the volume of their clips.
+    pub audio: Vec<Vec<AudioPiece>>,
+    /// The buses of those lanes. The first is that of the source track, with
+    /// none of its mute, fader, pan, pan law or effects: each channel passes
+    /// at 0 dB. The others are those of the tracks of its compound clips, as
+    /// in the plan.
+    pub buses: Vec<Bus>,
+}
+
+impl SidechainMix {
+    pub fn of_lanes(audio: Vec<Vec<AudioPiece>>) -> Self {
+        let lanes = (0..audio.len()).collect();
+        Self {
+            audio,
+            buses: vec![Bus {
+                lanes,
+                into: None,
+                leveler: None,
+                dynamics: None,
+                key: None,
+                equalizer: None,
+                pan: 0.0,
+                law: PanLaw::Stereo,
+                gain_db: 0.0,
+            }],
+        }
+    }
 }
 
 /// A ducked track's lanes, and the sounds that dip them.
@@ -2542,6 +2579,7 @@ struct Inner {
     shown: Shown,
     fades: Vec<Fading>,
     host: Option<usize>,
+    quiet: bool,
 }
 
 type Within = Vec<Inner>;
@@ -2915,6 +2953,7 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
             shown: EVERY_FRAME,
             fades: Vec::new(),
             host: None,
+            quiet: false,
         })
         .collect();
     let mut opened = 0;
@@ -3000,6 +3039,9 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
                     let mut v = n.clone();
                     v.id = t.id.clone();
                     v.duck = None;
+                    if let Some(d) = v.dynamics.as_mut() {
+                        d.sidechain.on = false;
+                    }
                     v.muted |= t.muted || !n.in_mix(inner_solo);
                     v.solo = t.solo;
                     v.solo_safe = t.solo_safe;
@@ -3040,6 +3082,7 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
                             shown,
                             fades,
                             host: Some(at),
+                            quiet: !n.in_mix(inner_solo),
                         },
                     ));
                 }
@@ -3050,6 +3093,7 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
                 shown: w.shown,
                 fades: w.fades.clone(),
                 host: w.host.map(|h| moved[h]),
+                quiet: w.quiet,
             });
             for (v, chains) in inner {
                 tracks.push(v);
@@ -4189,11 +4233,141 @@ impl<'a> Span<'a> {
     }
 }
 
-fn planned_audio(p: &Project, within: Option<&Within>, (a, b): (i64, i64)) -> Result<PlannedAudio> {
+fn track_lanes(
+    p: &Project,
+    within: Option<&Within>,
+    ti: usize,
+    faders: &[usize],
+    (a, b): (i64, i64),
+) -> Result<Vec<Vec<AudioPiece>>> {
     let pool = p.pool();
     let s = &p.flat_settings();
     let sample = |t: i64| s.fps.frame_to_sample(t - a, s.sample_rate);
+    let track = &p.tracks[ti];
+    let held = within.and_then(|w| w.get(ti));
+    let silent_fader = faders
+        .iter()
+        .any(|&i| crate::validate::fader_silent(p.tracks[i].volume_db));
+    let window = held.map_or(EVERY_FRAME, |i| i.shown);
+    let around = held.map_or(&[][..], |i| i.fades.as_slice());
+    let fades = transitions::playing(p, track, |t| transitions::cross_fade(t).is_some());
+    let fade_of = |c: &Clip, into: bool| {
+        fades.iter().find(|f| {
+            let side = if into { f.after } else { f.before };
+            side.is_some_and(|x| std::ptr::eq(x, c))
+        })
+    };
+    let mut two: [(Vec<AudioPiece>, i64); 2] = [(Vec::new(), a), (Vec::new(), a)];
+    let mut on = 0;
+    for c in &track.clips {
+        if c.audio.is_none() {
+            continue;
+        }
+        let (ra, rb) = (c.start, c.end());
+        let (into, out_of) = (fade_of(c, true), fade_of(c, false));
+        if into.is_some_and(|f| f.before.is_some()) {
+            on = 1 - on;
+        }
+        let start = into.map_or(ra, |f| f.frames.0);
+        let end = out_of.map_or(rb, |f| f.frames.1);
+        let head = into.map_or(start, |f| f.frames.1).min(end);
+        let tail = out_of.map_or(end, |f| f.frames.0).max(head);
+        let abs = |t: i64| s.fps.frame_to_sample(t, s.sample_rate);
+        let fade = |f: Option<&transitions::Playing>, x: i64, falling: bool| {
+            f.map(|f| Fade {
+                at: abs(a) + sample(x) - abs(f.frames.0),
+                of: abs(f.frames.1) - abs(f.frames.0),
+                falling,
+                curve: transitions::cross_fade(f.transition).expect("plays"),
+            })
+        };
+        let own = clip_fades(c, s.fps, s.sample_rate);
+        let (lane, t) = &mut two[on];
+        for (x, y, f, falling) in [
+            (start, head, into, false),
+            (head, tail, None, false),
+            (tail, end, out_of, true),
+        ] {
+            let (x, y) = (x.max(a).max(window.from), y.min(b).min(window.to));
+            if y <= x {
+                continue;
+            }
+            push_audio(
+                lane,
+                AudioPiece::Silence {
+                    samples: sample(x) - sample(*t),
+                },
+            );
+            let audio = c.audio.as_ref().expect("has audio");
+            if audio.muted {
+                push_audio(
+                    lane,
+                    AudioPiece::Silence {
+                        samples: sample(y) - sample(x),
+                    },
+                );
+            } else {
+                let m = found(pool.get(c.media.as_str()).copied(), &c.media)?;
+                for (x, y) in split_at_fades(c.runs(x, y), around) {
+                    let mut piece = source_audio(p, c, m, track.format, x, sample(y) - sample(x));
+                    if let AudioPiece::Source {
+                        silent,
+                        joined,
+                        fade: f2,
+                        edges,
+                        isolation,
+                        ..
+                    } = &mut piece
+                    {
+                        *silent = silent_fader;
+                        *joined = x > start.max(a) && c.pace().steady(x - 1 - c.start) == Some(1);
+                        *f2 = fade(f, x, falling).map(Box::new);
+                        *edges = around
+                            .iter()
+                            .filter(|f| f.frames.0 <= x && x < f.frames.1)
+                            .map(|f| Fade {
+                                at: abs(a) + sample(x) - abs(f.frames.0),
+                                of: abs(f.frames.1) - abs(f.frames.0),
+                                falling: f.falling,
+                                curve: f.curve,
+                            })
+                            .chain(own.iter().map(|&(from, of, falling, curve)| Fade {
+                                at: abs(a) + sample(x) - from,
+                                of,
+                                falling,
+                                curve,
+                            }))
+                            .collect();
+                        *isolation = audio
+                            .voice_isolation
+                            .or(track.voice_isolation)
+                            .and_then(|v| v.heard());
+                    }
+                    push_audio(lane, piece);
+                }
+            }
+            *t = y;
+        }
+    }
+    let mut out = Vec::new();
+    for (mut lane, t) in two {
+        push_audio(
+            &mut lane,
+            AudioPiece::Silence {
+                samples: sample(b) - sample(t),
+            },
+        );
+        if lane
+            .iter()
+            .any(|piece| matches!(piece, AudioPiece::Source { .. }))
+        {
+            out.push(lane);
+        }
+    }
+    Ok(out)
+}
 
+fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Result<PlannedAudio> {
     let any_solo = p.any_solo();
     let mut audio = Vec::new();
     let mut lanes = Vec::new();
@@ -4203,141 +4377,67 @@ fn planned_audio(p: &Project, within: Option<&Within>, (a, b): (i64, i64)) -> Re
         if !track.in_mix(any_solo) || track.clips.iter().all(|c| c.audio.is_none()) {
             continue;
         }
-        let held = within.and_then(|w| w.get(ti));
-        let chain = hosts(within, ti);
-        let silent_fader = chain
-            .iter()
-            .any(|&i| crate::validate::fader_silent(p.tracks[i].volume_db));
-        let root = chain.last().map_or(track, |&i| &p.tracks[i]);
-        let window = held.map_or(EVERY_FRAME, |i| i.shown);
-        let around = held.map_or(&[][..], |i| i.fades.as_slice());
-        let fades = transitions::playing(p, track, |t| transitions::cross_fade(t).is_some());
-        let fade_of = |c: &Clip, into: bool| {
-            fades.iter().find(|f| {
-                let side = if into { f.after } else { f.before };
-                side.is_some_and(|x| std::ptr::eq(x, c))
-            })
-        };
-        let mut two: [(Vec<AudioPiece>, i64); 2] = [(Vec::new(), a), (Vec::new(), a)];
-        let mut on = 0;
-        for c in &track.clips {
-            if c.audio.is_none() {
-                continue;
-            }
-            let (ra, rb) = (c.start, c.end());
-            let (into, out_of) = (fade_of(c, true), fade_of(c, false));
-            if into.is_some_and(|f| f.before.is_some()) {
-                on = 1 - on;
-            }
-            let start = into.map_or(ra, |f| f.frames.0);
-            let end = out_of.map_or(rb, |f| f.frames.1);
-            let head = into.map_or(start, |f| f.frames.1).min(end);
-            let tail = out_of.map_or(end, |f| f.frames.0).max(head);
-            let abs = |t: i64| s.fps.frame_to_sample(t, s.sample_rate);
-            let fade = |f: Option<&transitions::Playing>, x: i64, falling: bool| {
-                f.map(|f| Fade {
-                    at: abs(a) + sample(x) - abs(f.frames.0),
-                    of: abs(f.frames.1) - abs(f.frames.0),
-                    falling,
-                    curve: transitions::cross_fade(f.transition).expect("plays"),
-                })
-            };
-            let own = clip_fades(c, s.fps, s.sample_rate);
-            let (lane, t) = &mut two[on];
-            for (x, y, f, falling) in [
-                (start, head, into, false),
-                (head, tail, None, false),
-                (tail, end, out_of, true),
-            ] {
-                let (x, y) = (x.max(a).max(window.from), y.min(b).min(window.to));
-                if y <= x {
-                    continue;
-                }
-                push_audio(
-                    lane,
-                    AudioPiece::Silence {
-                        samples: sample(x) - sample(*t),
-                    },
-                );
-                let audio = c.audio.as_ref().expect("has audio");
-                if audio.muted {
-                    push_audio(
-                        lane,
-                        AudioPiece::Silence {
-                            samples: sample(y) - sample(x),
-                        },
-                    );
-                } else {
-                    let m = found(pool.get(c.media.as_str()).copied(), &c.media)?;
-                    for (x, y) in split_at_fades(c.runs(x, y), around) {
-                        let mut piece =
-                            source_audio(p, c, m, track.format, x, sample(y) - sample(x));
-                        if let AudioPiece::Source {
-                            silent,
-                            joined,
-                            fade: f2,
-                            edges,
-                            isolation,
-                            ..
-                        } = &mut piece
-                        {
-                            *silent = silent_fader;
-                            *joined =
-                                x > start.max(a) && c.pace().steady(x - 1 - c.start) == Some(1);
-                            *f2 = fade(f, x, falling).map(Box::new);
-                            *edges = around
-                                .iter()
-                                .filter(|f| f.frames.0 <= x && x < f.frames.1)
-                                .map(|f| Fade {
-                                    at: abs(a) + sample(x) - abs(f.frames.0),
-                                    of: abs(f.frames.1) - abs(f.frames.0),
-                                    falling: f.falling,
-                                    curve: f.curve,
-                                })
-                                .chain(own.iter().map(|&(from, of, falling, curve)| Fade {
-                                    at: abs(a) + sample(x) - from,
-                                    of,
-                                    falling,
-                                    curve,
-                                }))
-                                .collect();
-                            *isolation = audio
-                                .voice_isolation
-                                .or(track.voice_isolation)
-                                .and_then(|v| v.heard());
-                        }
-                        push_audio(lane, piece);
-                    }
-                }
-                *t = y;
-            }
-        }
+        let root = hosts(within, ti).last().map_or(track, |&i| &p.tracks[i]);
         let first_lane = audio.len();
-        for (mut lane, t) in two {
-            push_audio(
-                &mut lane,
-                AudioPiece::Silence {
-                    samples: sample(b) - sample(t),
-                },
-            );
-            if lane
-                .iter()
-                .any(|piece| matches!(piece, AudioPiece::Source { .. }))
-            {
-                audio.push(lane);
-                lanes.push(LaneTrack {
-                    track: root.id.clone(),
-                    volume_db: root.volume_db,
-                });
-            }
+        for lane in track_lanes(p, within, ti, &hosts(within, ti), span)? {
+            audio.push(lane);
+            lanes.push(LaneTrack {
+                track: root.id.clone(),
+                volume_db: root.volume_db,
+            });
         }
         if audio.len() > first_lane {
             let b = bus_for(p, within, ti, &mut buses, &mut bus_of);
             buses[b].lanes.extend(first_lane..audio.len());
         }
     }
+    for b in bus_of.iter().flatten().copied() {
+        let source = buses[b]
+            .dynamics
+            .as_ref()
+            .filter(|d| d.compressor.on)
+            .and_then(|d| d.sidechain.source())
+            .map(str::to_string);
+        if let Some(source) = source
+            && buses[b].key.is_none()
+        {
+            buses[b].key = Some(sidechain_of(p, within, &source, span)?);
+        }
+    }
 
     Ok((audio, lanes, buses))
+}
+
+fn sidechain_of(
+    p: &Project,
+    within: Option<&Within>,
+    source: &str,
+    span: (i64, i64),
+) -> Result<SidechainMix> {
+    let mut key = SidechainMix::of_lanes(Vec::new());
+    let Some(si) = p.track_index(source) else {
+        return Ok(key);
+    };
+    let mut bus_of = vec![None; p.tracks.len()];
+    bus_of[si] = Some(0);
+    let quiet = |i: usize| within.and_then(|w| w.get(i)).is_some_and(|n| n.quiet);
+    for ti in 0..p.tracks.len() {
+        let chain = hosts(within, ti);
+        let Some(at) = chain.iter().position(|&i| i == si) else {
+            continue;
+        };
+        let below = &chain[..at];
+        if below.iter().any(|&i| quiet(i)) {
+            continue;
+        }
+        let first = key.audio.len();
+        key.audio.extend(track_lanes(p, within, ti, below, span)?);
+        if key.audio.len() > first {
+            let b = bus_for(p, within, ti, &mut key.buses, &mut bus_of);
+            key.buses[b].lanes.extend(first..key.audio.len());
+        }
+    }
+    Ok(key)
 }
 
 fn hosts(within: Option<&Within>, ti: usize) -> Vec<usize> {
@@ -4373,7 +4473,11 @@ fn bus_for(
             .dialogue_leveler
             .filter(crate::model::DialogueLeveler::heard)
             .filter(|_| crate::leveler::fits(p, t.format)),
-        dynamics: t.dynamics.filter(crate::model::TrackDynamics::heard),
+        dynamics: t
+            .dynamics
+            .clone()
+            .filter(crate::model::TrackDynamics::heard),
+        key: None,
         equalizer: t.equalizer.clone().filter(|e| e.heard()),
         pan: t.heard_pan(),
         law: PanLaw::of(t.format),

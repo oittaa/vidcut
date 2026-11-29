@@ -709,6 +709,12 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
 - **The field "HDR mastering is for" drops a decimal point.**
   - 123.4, then Tab, shows 1234.
   - vidcut does not copy this fault. A typed 123.4 gives 123 cd/m².
+- **Reset of the track equalizer puts band 2 at 119 Hz.**
+  - A new track has band 2 at 118 Hz. Reset gives the other values of a new track.
+  - vidcut does not copy this fault. Reset gives the values of a new track.
+- **The Ratio field of the Dynamics refuses a plain number.**
+  - It takes "4:1" and shows "4.0:1". It refuses "4" and "4.0", and the ratio stays 2.0:1.
+  - vidcut takes both forms ([spec §9](spec.md#9-audio-pp-642-649650-743744-771-773-778779)).
 - **The Keyframe button of a locked node on the Fusion page adds a key with the value 0.**
   - A Blur with Blur Size 5 was locked. A click on the Keyframe button of Blur Size added a key, and Blur Size showed 0.
   - One undo took back both. The same click after an unlock added a key at 5.

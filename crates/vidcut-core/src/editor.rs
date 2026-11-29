@@ -8938,13 +8938,14 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
                 track.name = s.name.clone();
                 track.dialogue_leveler = s.dialogue_leveler;
                 track.duck = s.duck.clone();
-                track.dynamics = s.dynamics;
+                track.dynamics = s.dynamics.clone();
                 track.equalizer = s.equalizer.clone();
                 track.pan = s.pan;
                 track.pan_on = s.pan_on;
             }
         }
         crate::duck::tidy(p);
+        crate::dynamics::tidy(p);
     }
     Ok(())
 }

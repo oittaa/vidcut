@@ -9183,6 +9183,10 @@ pub struct CompressorSet {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TrackDynamicsSet {
+    /// A named preset, applied before the other fields given. It sets every
+    /// value but the Sidechain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<crate::model::DynamicsPreset>,
     /// The switch. Off keeps the settings, and the sound plays without
     /// them. On brings them back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -9199,6 +9203,26 @@ pub struct TrackDynamicsSet {
     /// The gain after the modules, in dB, from 0 to 20.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub makeup_db: Option<f64>,
+    /// The Sidechain of the Compressor: each field given replaces its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sidechain: Option<SidechainSet>,
+}
+
+/// A change to the Sidechain of a track's Compressor.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SidechainSet {
+    /// On: the Compressor reads the source. On needs a source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
+    /// The audio track that the Compressor reads (`A2`), never its own.
+    /// null sets none, and turns the Sidechain off.
+    #[serde(
+        default,
+        deserialize_with = "given",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub source: Option<Option<String>>,
 }
 
 /// A change to an Expander or Gate: each field given replaces its own. A
@@ -9417,7 +9441,7 @@ pub struct EqBandSet {
 }
 
 /// A change to a track's equalizer: each field given replaces its own, and
-/// the rest stay as they are. A new one is flat, of the `earth` type, and
+/// the rest stay as they are. A new one is flat, of the `fire` type, and
 /// on unless `on` is false. Band 1 is a `hi_pass` at 70 Hz and band 6 a
 /// `lo_pass` at 22000 Hz, both off, with slopes of 12 dB per octave. Band 2
 /// is a `lo_shelf` at 118 Hz, bands 3 and 4 are `bell` filters at 240 and
@@ -9426,6 +9450,10 @@ pub struct EqBandSet {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TrackEqualizerSet {
+    /// A named preset, applied before the other fields given. It sets the
+    /// type `earth`, the switch on, the Gain and every band.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<crate::model::EqPreset>,
     /// The switch. Off keeps the bands, and the sound plays without them.
     /// On brings them back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -9445,6 +9473,10 @@ pub struct TrackEqualizerSet {
     /// 12, 18 or 24.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lo_pass_slope: Option<u32>,
+    /// The Gain after the bands, in dB, from -20 to 20. A value past an
+    /// end goes to that end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gain_db: Option<f64>,
 }
 
 fn given<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(

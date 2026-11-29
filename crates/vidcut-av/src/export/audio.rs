@@ -5,7 +5,7 @@ use vidcut_core::dynamics::Dynamics;
 use vidcut_core::equalizer::Filter;
 use vidcut_core::leveler::Leveler;
 use vidcut_core::model::{ClipCompressor, Equalizer, TrackDynamics, TrackEqualizer, TrackFormat};
-use vidcut_core::render::{AudioPiece, Bus, Dip, Ducking, Fade, Heard, PanLaw};
+use vidcut_core::render::{AudioPiece, Bus, Dip, Ducking, Fade, Heard, PanLaw, SidechainMix};
 
 use super::ahead::Ahead;
 use crate::denoise::Denoiser;
@@ -1235,6 +1235,7 @@ struct Mixed {
     top: usize,
     leveler: Option<Leveler>,
     dynamics: Option<(TrackDynamics, Dynamics)>,
+    key: Option<(SidechainMix, AudioMix)>,
     filter: Option<Filter<TrackEqualizer>>,
     pan: f64,
     law: PanLaw,
@@ -1243,15 +1244,20 @@ struct Mixed {
 }
 
 impl Mixed {
-    fn of(bus: &Bus, rate: u32, channels: u16) -> Self {
+    fn of(bus: &Bus, rate: u32, channels: u16, declick: i64) -> Self {
         Self {
             lanes: bus.lanes.clone(),
             into: bus.into,
             top: 0,
             leveler: bus.leveler.map(|l| Leveler::track(l, rate, channels)),
-            dynamics: bus
-                .dynamics
-                .map(|d| (d, Dynamics::track(&d, rate, channels))),
+            dynamics: bus.dynamics.clone().map(|d| {
+                let run = Dynamics::track(&d, rate, channels);
+                (d, run)
+            }),
+            key: bus
+                .key
+                .as_ref()
+                .map(|k| (k.clone(), AudioMix::keyed(k, rate, channels, declick))),
             filter: bus
                 .equalizer
                 .as_ref()
@@ -1268,7 +1274,14 @@ impl Mixed {
             && self.into == bus.into
             && self.leveler.as_ref().map(Leveler::settings) == bus.leveler
             && self.dynamics.as_ref().map(|d| &d.0) == bus.dynamics.as_ref()
+            && self.key.as_ref().map(|k| &k.0) == bus.key.as_ref()
             && self.filter.as_ref().map(Filter::settings) == bus.equalizer.as_ref()
+    }
+
+    fn seek_key(&mut self, sample: i64) {
+        if let Some((_, key)) = self.key.as_mut() {
+            key.seek(sample);
+        }
     }
 
     fn restart_leveler(&mut self) {
@@ -1287,9 +1300,13 @@ impl Mixed {
         }
     }
 
-    fn process(&mut self, sum: &mut [f32], trim: f32) {
+    fn process(&mut self, sum: &mut [f32], trim: f32) -> Result<()> {
+        let key = match self.key.as_mut() {
+            Some((_, key)) => Some(key.read(sum.len() / self.channels)?),
+            None => None,
+        };
         if let Some((_, dynamics)) = self.dynamics.as_mut() {
-            dynamics.run(sum);
+            dynamics.run_keyed(sum, key.as_deref());
         }
         if let Some(filter) = self.filter.as_mut() {
             filter.run(sum);
@@ -1307,6 +1324,7 @@ impl Mixed {
                 *s *= gain;
             }
         }
+        Ok(())
     }
 }
 
@@ -1354,7 +1372,7 @@ impl Feed<'_> {
         } else {
             1.0
         };
-        self.buses[b].process(&mut sum, trim);
+        self.buses[b].process(&mut sum, trim)?;
         Ok(sum)
     }
 }
@@ -1370,11 +1388,20 @@ pub struct AudioMix {
     rate: u32,
     channels: u16,
     gain: f32,
+    declick: i64,
 }
 
 impl AudioMix {
     pub fn new(lanes: &[Vec<AudioPiece>], rate: u32, channels: u16, declick_ms: u32) -> Self {
         let declick = i64::from(rate) * i64::from(declick_ms) / 1000;
+        Self::of(lanes, rate, channels, declick)
+    }
+
+    fn keyed(key: &SidechainMix, rate: u32, channels: u16, declick: i64) -> Self {
+        Self::of(&key.audio, rate, channels, declick).bused(&key.buses)
+    }
+
+    fn of(lanes: &[Vec<AudioPiece>], rate: u32, channels: u16, declick: i64) -> Self {
         Self {
             lanes: lanes.iter().map(|l| Lane::new(l, declick)).collect(),
             buses: Vec::new(),
@@ -1382,6 +1409,7 @@ impl AudioMix {
             rate,
             channels,
             gain: 1.0,
+            declick,
         }
     }
 
@@ -1407,7 +1435,7 @@ impl AudioMix {
                     kept.law = b.law;
                     kept
                 }
-                None => Mixed::of(b, self.rate, self.channels),
+                None => Mixed::of(b, self.rate, self.channels, self.declick),
             })
             .collect();
         for i in 0..self.buses.len() {
@@ -1475,6 +1503,9 @@ impl AudioMix {
         for lane in &mut self.lanes {
             lane.seek(sample);
         }
+        for bus in &mut self.buses {
+            bus.seek_key(sample);
+        }
         self.clear_buses();
     }
 
@@ -1489,7 +1520,7 @@ impl AudioMix {
         buses: &[Bus],
         sample: i64,
     ) {
-        let declick = self.lanes.first().map_or(0, |l| l.declick);
+        let declick = self.declick;
         let at = self.lanes.first().map(|l| l.at);
         let mut old: Vec<Option<SourceAudio>> =
             self.lanes.iter_mut().map(|l| l.source.take()).collect();
@@ -1506,6 +1537,9 @@ impl AudioMix {
         self.bus(buses);
         for lane in &mut self.lanes {
             lane.seek(sample);
+        }
+        for bus in &mut self.buses {
+            bus.seek_key(sample);
         }
         if at != Some(sample) {
             self.clear_buses();
@@ -1593,8 +1627,84 @@ fn add_peaked(from: &[f32], into: &mut [f32], peaks: &mut [f32]) {
 
 #[cfg(test)]
 mod tests {
-    use super::sample_format;
+    use std::path::Path;
+
+    use vidcut_core::model::{Compressor, TrackDynamics};
+    use vidcut_core::render::{AudioPiece, Bus, PanLaw, SidechainMix};
+
+    use super::{AudioMix, sample_format};
     use crate::ffmpeg::ffi;
+
+    const RATE: u32 = 48_000;
+
+    fn wav(path: &Path, channels: u16, value: f32) {
+        let data = RATE * u32::from(channels) * 2;
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&channels.to_le_bytes());
+        b.extend_from_slice(&RATE.to_le_bytes());
+        b.extend_from_slice(&(RATE * u32::from(channels) * 2).to_le_bytes());
+        b.extend_from_slice(&(channels * 2).to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&data.to_le_bytes());
+        let sample = ((value * 32768.0) as i16).to_le_bytes();
+        for _ in 0..RATE * u32::from(channels) {
+            b.extend_from_slice(&sample);
+        }
+        std::fs::write(path, b).unwrap();
+    }
+
+    fn piece(path: &Path) -> AudioPiece {
+        serde_json::from_value(serde_json::json!({
+            "kind": "source",
+            "media": "m",
+            "path": path,
+            "stream": 0,
+            "origin": 0.0,
+            "source_sample": 0,
+            "samples": RATE,
+            "gain_db": 0.0,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_mono_sidechain_source_keys_the_compressor_at_its_own_level() {
+        let dir = tempfile::tempdir().unwrap();
+        let (target, key) = (dir.path().join("target.wav"), dir.path().join("key.wav"));
+        wav(&target, 2, 0.25);
+        wav(&key, 1, 0.5);
+        let base = vidcut_core::dynamics::first();
+        let dynamics = TrackDynamics {
+            compressor: Compressor {
+                on: true,
+                threshold_db: -30.0,
+                ratio: 4.0,
+                ..base.compressor
+            },
+            ..base
+        };
+        let bus = Bus {
+            lanes: vec![0],
+            into: None,
+            leveler: None,
+            dynamics: Some(dynamics),
+            key: Some(SidechainMix::of_lanes(vec![vec![piece(&key)]])),
+            equalizer: None,
+            pan: 0.0,
+            law: PanLaw::Stereo,
+            gain_db: 0.0,
+        };
+        let mut mix = AudioMix::new(&[vec![piece(&target)]], RATE, 2, 0).bused(&[bus]);
+        let out = mix.read(RATE as usize).unwrap();
+        let gain = 20.0 * f64::from(out[out.len() - 1] / 0.25).log10();
+        assert_eq!((gain * 1000.0).round() / 1000.0, -17.985);
+    }
 
     #[test]
     fn a_sample_format_past_the_list_is_refused() {
