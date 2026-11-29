@@ -53,7 +53,7 @@ pub(super) struct Framing {
 }
 
 impl Framing {
-    fn screen(&self, [qx, qy]: [f64; 2]) -> Pos2 {
+    pub(super) fn screen(&self, [qx, qy]: [f64; 2]) -> Pos2 {
         let [w, h] = self.frame;
         let [x, y] = ahead(&self.windows, [qx / w, qy / h]);
         let at = egui::vec2(
@@ -63,7 +63,7 @@ impl Framing {
         self.origin + at
     }
 
-    fn window(&self, p: Pos2) -> [f64; 2] {
+    pub(super) fn window(&self, p: Pos2) -> [f64; 2] {
         let x = f64::from((p.x - self.origin.x) / self.scale.x) - 0.5;
         let y = f64::from((p.y - self.origin.y) / self.scale.y) - 0.5;
         let [u, v] = apply(&self.windows, [x, y]);

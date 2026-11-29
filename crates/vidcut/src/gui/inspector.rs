@@ -3827,6 +3827,7 @@ pub(super) enum Wanted {
     Finder(Subject, FindModel),
     Tracker,
     Salience,
+    Mask(vidcut_core::masks::Size),
 }
 
 #[derive(Debug, Clone)]
@@ -5635,7 +5636,14 @@ fn boxed(subject: Subject) -> bool {
 fn with_model(method: &str, params: &mut Value) {
     if matches!(
         method,
-        "motion.find" | "motion.track" | "edit.close_up" | "picture.reframe"
+        "motion.find"
+            | "motion.track"
+            | "edit.close_up"
+            | "picture.reframe"
+            | "grade.mask.click"
+            | "grade.mask.set"
+            | "grade.mask.clear"
+            | "grade.mask.track"
     ) {
         params["download"] = json!(true);
     }
@@ -5702,6 +5710,7 @@ fn model_needs(wanted: Wanted) -> Vec<vidcut_av::models::Need> {
         Wanted::Finder(subject, model) => vidcut_av::subjects::needed(&dir, subject, model),
         Wanted::Tracker => vidcut_av::tracking::needed(&dir),
         Wanted::Salience => vidcut_av::salience::needed(&dir),
+        Wanted::Mask(size) => vidcut_av::mask::needed(&dir, crate::env::mask_size(size)),
     }
 }
 

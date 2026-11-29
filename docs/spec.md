@@ -3748,8 +3748,9 @@ The Color tab (pp. 2358–2360):
   - vidcut: the bar has no menu and no keyframes yet ([todo](todo/generator-nodes.md)).
 - Interpolation Space sets the colors between the stops (p. 2359): RGB, HLS, HSV or LAB. Usual: RGB.
   - HLS and HSV turn the hue the shorter way. Thus red to blue goes through magenta.
-  - Two hues half a turn apart turn the way of rising hue. Thus red to cyan goes through yellow and green.
-    - vidcut: cyan to red also turns the way of rising hue (not measured).
+  - Two hues half a turn apart blend in a straight line on the hue scale, from 0 (red) to 1. The hue does not go across the end of the scale.
+    - Thus red to cyan and cyan to red go through yellow and green. Blue to yellow and yellow to blue go through green and cyan.
+    - The renders of these four pairs agree to 0.0008.
   - A gray stop has the hue of red. Thus in HSV, gray to blue goes through magenta.
   - HLS blends L and S in a straight line. HSV blends V and S in a straight line.
   - LAB blends in CIE L\*a\*b\* with the D65 white. The values go to XYZ as linear values with the Rec. 709 primaries, with no gamma.
@@ -3810,7 +3811,7 @@ The Noise tab (pp. 2364–2365):
 - Brightness and Contrast change the level of the noise before the colors. Usual: 0 and 1.
 - Scale sets how fine the noise is. Lock X/Y off gives an X Scale and a Y Scale. Usual: Lock X/Y on, Scale 2.
 - Angle turns the noise. Usual: 0.
-- Seethe changes the noise in place. Seethe Rate adds to Seethe on each frame. Usual: 0 and 0.
+- Seethe changes the noise in place. On each frame, a tenth of Seethe Rate adds to Seethe. Usual: 0 and 0.
 - With Detail 0, the level is 0.5 plus half of Brightness. Contrast and Inverted do not change it.
 
 The noise:
@@ -3829,9 +3830,10 @@ The noise:
   - With Inverted, the level is 1 − Contrast × |n| + Brightness / 2.
   - With Detail 0, the level is Brightness / 2.
   - Contrast also multiplies the level of two layers.
-- Seethe Rate changes nothing at frame 0.
-  - On a later frame, the level is not the level of Seethe + Seethe Rate × the frame.
+- Seethe Rate changes nothing at frame 0. On frame f, the noise is the noise of Seethe + Seethe Rate × f ÷ 10.
+  - Five renders at Seethe 0.05 to 0.55 agree with seven frames of Seethe Rate 0.1 and 1 to 0.000002.
 - A mask on the Noise Brightness Map multiplies the level by the mask. Thus with Detail 0 and a mask of 0.5, the level is 0.25.
+  - It multiplies the level after Contrast, Brightness, Inverted and Discontinuous. Six renders with a mask of 0.5 agree to 0.000005.
 - A mask on the Noise Detail Map multiplies Detail by the mask. Thus Detail 2 with a mask of 0.5 gives the noise of Detail 1.
 - A picture reaches a map input only through a mask. A Bitmap mask makes a mask of a picture.
   - vidcut: there is no Bitmap mask yet ([todo](todo/generator-nodes.md)).
@@ -3853,8 +3855,7 @@ vidcut makes the noise with a widely used method, fractal Perlin noise:
 - Each layer of Detail has half the size and half the strength of the layer before it. A part of Detail adds a part of the next layer.
 - Discontinuous makes each layer |n|. The level before Brightness is then Contrast × the sum of the layers. Without Discontinuous, it is 0.5 + Contrast × the sum / 2.
 - Inverted takes the level before Brightness from 1. Without Discontinuous, this changes the sign of n, as above.
-- Seethe Rate × the frame is added to Seethe.
-- The Noise Brightness Map multiplies the level after Brightness is added (not measured).
+- Seethe Rate and the two map inputs are as above.
 - The level is not clamped. Past the ends of a gradient, the colors of its end stops go on.
 
 #### The Plasma tool
@@ -4513,7 +4514,7 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
 - `grade.set`, `grade.clear` and `grade.printer` take `node`, the number of a corrector. Without it, they change node 1.
 - `grade.printer` takes `points`: 1 for a full point, 0.5 for a half point and 0.25 for a quarter point.
 - `gui.page` with `grade` selects Clip or Timeline on the Color page.
-- `gui.page` with `palette` selects the Primaries, the Window or the Key palette. With `primaries`, it selects Wheels, Bars or Log.
+- `gui.page` with `palette` selects the Primaries, Qualifier, Window, Magic Mask or Key palette. With `primaries`, it selects Wheels, Bars or Log.
 - `gui.page` with `window` selects the current window of the Window palette.
 - `gui.state` gives the `grade`, the `palette`, the `primaries` mode and the `window`.
 
@@ -4844,7 +4845,7 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - vidcut: the Key palette keeps the height of the Primaries palette.
   - vidcut: a typed value outside the range goes to the nearest end.
   - vidcut: the resets work the same. Reset in the Key palette resets the Key Input and the Key Output, and keeps the Key Input Invert.
-  - vidcut: `grade.clear` with `node` and `palette` resets one palette of the node: `primaries`, `window` or `key`.
+  - vidcut: `grade.clear` with `node` and `palette` resets one palette of the node: `primaries`, `qualifier`, `window`, `magic_mask` or `key`.
   - vidcut: `grade.set` with `key_gain`, `key_offset` and `key_invert`. It refuses a value outside the range.
   - vidcut: the key out acts in serial nodes and in the mixers in the same way.
   - vidcut: each keyframe of a corrector holds its Key Output. A change goes to a keyframe as the values do.
@@ -5661,6 +5662,17 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The mask of a node is the union of its subjects (p. 3296).
   - In one node, the Magic Mask and a qualifier key give their intersection. The Magic Mask and a window also do (p. 3289).
   - The mask has hard edges. It does not make the soft edges of hair (pp. 3292, 3297).
+  - The palette has a toolbar, the Click list and the mask controls. When it is empty, it asks for a click in the viewer (p. 3285).
+  - The toolbar has these tracking controls, from left to right (p. 3285):
+    - Go To Reference Frame and Go To First Frame of Tracked Area.
+    - Track One Frame Reverse, Track Reverse, Stop Tracking, Track Forward and Reverse, Track Forward and Track One Frame Forward.
+    - Go To Last Frame of Tracked Area.
+  - Track Forward tracks from the current frame to the end of the clip. Track Reverse tracks to its start. Track Forward and Reverse does both (p. 3285).
+  - Track One Frame Forward and Track One Frame Reverse track one frame and stop (p. 3285).
+  - Two click tools are at the right of the toolbar. The plus eyedropper adds an area, and the minus eyedropper removes an area (p. 3286).
+  - Positive clicks are blue, and negative clicks are red. A drag moves a click (p. 3282).
+  - The Click list selects, turns on and off, and deletes each click (p. 3282).
+  - The bar of each click shows its tracked frames in blue. A mark shows its reference frame (pp. 3283, 3286).
 - vidcut:
   - The Magic Mask is a part of a corrector of the grade of a clip ([design](design/analysis.md#subject-masks)).
   - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality or one click. `grade.mask.clear` deletes one click or all of them.
@@ -5693,7 +5705,24 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - `grade.clear` of a node, or of all nodes with `keep_nodes`, also deletes the Magic Mask.
   - Only a corrector of the grade of a clip has a Magic Mask. Each click is from 0 to 1 across and down the frame.
   - A click on a frame outside the clip, for example after a split, makes no mask. An export skips it.
-  - The palette, Smart Refine, Matte Finesse and the paint brushes come later ([todo](todo/subject-masks.md)).
+  - The Magic Mask palette of the Color page is between Window and Key. `gui.page` with `palette` `magic_mask` selects it.
+    - Its toolbar has the tracking controls in the order of the manual, the two click tools, Invert Mask and Quality.
+    - The layout, the look of the clicks and the rules below that are marked "not measured" wait for a run ([todo](todo/subject-masks.md)).
+  - A click in the viewer sends `grade.mask.click`. The plus tool makes a positive click, and the minus tool a negative click.
+    - The plus tool is on when the palette opens (not measured).
+  - The viewer shows the clicks of the frame at the playhead: blue, red, or gray when off. A click shows only on its own frame (not measured).
+    - A click on a dot selects it. A drag of a dot sends `grade.mask.set` with its new place. Delete deletes the selected click.
+  - The Click list has a row for each click: its switch, its color, its number, its subject, its bar and a delete button.
+    - A pick of a row selects the click and moves the playhead to its frame (not measured).
+  - A track button sends `grade.mask.track` from the frame of the clicks that the frame at the playhead comes from (not measured).
+    - That frame is the frame at the playhead when it has clicks. Else it is the frame of the clicks of its track.
+    - Track One Frame tracks up to the next frame, and the playhead moves to that frame (not measured).
+    - Stop Tracking cancels the job of the track (`jobs.cancel`).
+    - Go To Reference Frame goes to that frame of the clicks. With no such frame, it goes to the frame of the first click.
+    - Go To First Frame of Tracked Area and Go To Last Frame of Tracked Area go to the ends of the track from that frame.
+  - Invert Mask and Quality send `grade.mask.set`. They act after the first click.
+  - Reset in the palette sends `grade.clear` with `palette` `magic_mask`. It deletes the Magic Mask of the node (not measured).
+  - Mask Overlay, Smart Refine, Matte Finesse and the paint tools come later ([todo](todo/subject-masks.md)).
 
 ### 8.30 Smart Reframe (pp. 735, 771–772, 815, 920, 956–957, 1208)
 

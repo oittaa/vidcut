@@ -1053,7 +1053,7 @@ fn cleared(
             });
         }
     }
-    if palette.is_none() {
+    if resets(GradePalette::MagicMask) {
         g.node_mut(n).ok_or_else(|| no_node(n))?.magic_mask = None;
     }
     Ok(())
