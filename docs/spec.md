@@ -6483,7 +6483,7 @@ The Audio page follows the Fairlight page of the manual.
   - A click on the header makes the track the target of the edit functions (not measured).
   - Its right-click menu has Add Audio Track, Remove Track and Change Track Type to (§6).
 
-### 9.2 Buses (pp. 3802, 3810, 3813, 3930, 3938, 4124)
+### 9.2 Buses (pp. 3802, 3810, 3812, 3813, 3930, 3938, 3960, 4124)
 
 - **Buses** (pp. 3802, 3810):
   - Each timeline has its own buses. A new timeline has one bus, Bus 1. Each audio track outputs to Bus 1 (p. 3802).
@@ -6504,6 +6504,20 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: a compound clip that is open shows the buses of a new timeline. The bus requests refuse to change them.
   - The project file keeps the buses with their timeline. Each bus request is one undo step, also a rename.
   - The undo of `bus.remove` also gives back the outputs of the tracks to that bus ([gotchas](gotchas.md#resolves-edits)).
+- **The Bus Format window** (p. 3810):
+  - Fairlight > Bus Format opens the window. vidcut: Audio > Bus Format.
+  - The list has a row for each bus, with its name, its format and its channels. A click selects a row. The name is a text field, and the format is a menu.
+  - Add Bus, Duplicate and Remove are below the list. The Used text shows the buses and the channels.
+  - OK applies the changes. Cancel closes the window without the changes.
+  - vidcut: Remove does not remove Bus 1. The window has no Duplicate and no color yet ([todo](todo/audio-page.md)).
+  - `bus.format` applies the rows of the window as one undo step. Each row keeps a bus or adds one. A bus that no row keeps is removed, as with `bus.remove`.
+- **The Mixer** (pp. 3930, 3812, 3960):
+  - With buses, the Mixer has the strips of the tracks at the left and the strips of the buses at the right (p. 3930).
+  - vidcut: a bus strip has the name, the fader, the mute, the format and the Bus Outputs. It has no meter yet ([todo](todo/audio-page.md)).
+  - The Bus Outputs of a strip have a plus button. It opens a menu of the buses. A pick adds the bus as an output (p. 3812). Ctrl+Click picks more buses (p. 3960).
+  - vidcut: the menu has a box for each bus. A click on a box adds the bus or removes it. The menu of a bus does not list that bus.
+  - `mixer.preview` with `bus` plays a bus fader while it moves, as with `track`. `bus.set` keeps the level.
+  - vidcut: a compound clip that is open shows no bus strips and no Bus Outputs.
 - **Bus Outputs** (pp. 3802, 3813):
   - An audio track outputs to 10 buses at most (p. 3802).
   - `track.set` with `outputs` sets them, and `track.list` gives them.
@@ -6558,6 +6572,8 @@ The Audio page follows the Fairlight page of the manual.
   - The Output Tracks keep their count when another timeline opens. On a timeline with only Bus 1, each becomes Bus 1 (5 cases).
   - In one case, a row of Bus 2 stayed Bus 2 on another timeline with a Bus 2.
   - vidcut: `export` refuses an Output Track whose bus is not in the timeline.
+  - vidcut: the Export page has a row for each Output Track, with the bus menu, the channels, the plus button and the minus button. A new row is Bus 1 (not measured).
+  - vidcut: a WAV, MP3, FLAC, M4A or Ogg file has no plus button.
   - An OTIO export of Resolve has no buses and no outputs.
   - vidcut: an OTIO export keeps the buses in the vidcut metadata of the timeline, and the outputs of each track in its own track metadata. A track that does not output to Bus 1 alone gives the note `bus_outputs_kept`.
 

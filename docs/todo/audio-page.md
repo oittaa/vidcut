@@ -6,8 +6,8 @@
 - Elastic Wave.
 - The Mixer strip of a track: arm and inserts.
 - The Inspector of an audio track, with the Dialogue Leveler of the track.
-- The Bus Format window, the bus strips of the Mixer and the Bus Outputs of a track header.
-- The Output Tracks of the Export page, with the Normalize switch of each track.
+- The Bus Assign window, and the Bus Outputs of a track header on the Audio page.
+- The Normalize switch of each Output Track on the Export page.
 - Bus Sends: ten more outputs of a track, each with a level and a pan.
 - VCAs.
 - The color of a bus, and Duplicate of the Bus Format window.

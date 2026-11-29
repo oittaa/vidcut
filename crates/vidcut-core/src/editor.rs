@@ -5266,6 +5266,10 @@ fn mutate(
             ops::buses::set(p, bus, &props)?;
             Value::Null
         }
+        Request::BusFormat { buses } => {
+            ops::buses::format(p, buses)?;
+            ops::buses::list(p)
+        }
         Request::BusRemove { bus } => {
             ops::buses::remove(p, bus)?;
             Value::Null

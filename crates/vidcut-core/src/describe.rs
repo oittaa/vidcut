@@ -299,6 +299,7 @@ pub fn describe_at(
         "track.set" => d.track_set(),
         "bus.add" => format!("Add Bus {}", d.text("format")),
         "bus.set" => d.bus_set(),
+        "bus.format" => "Bus Format".to_string(),
         "bus.remove" => format!("Delete Bus {}", d.text("bus")),
         "clip.set" => d.clip_set(),
         "clip.normalize" => format!("Normalize the audio levels of {}", d.clips("clips")),
@@ -778,7 +779,10 @@ pub fn describe_at(
         "player.bounds" => format!("Play bounds: {}", compact(params)),
         "mixer.preview" => format!(
             "{} fader at {} (heard, not kept)",
-            d.text("track"),
+            match params["bus"].is_string() {
+                true => d.text("bus"),
+                false => d.text("track"),
+            },
             db(&params["volume_db"])
         ),
         "loudness.get" => "Read the loudness meter".into(),

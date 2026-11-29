@@ -152,6 +152,11 @@ impl Producer {
                 let db = snap.trims.get(lane).copied().unwrap_or(0.0);
                 let _ = self.mix.set_lane_db(lane, db);
             }
+            for (bus, db) in snap.bus_faders.iter().enumerate() {
+                if let Some(db) = *db {
+                    let _ = self.mix.set_bus_db(bus, db);
+                }
+            }
             self.muted = snap.muted;
             self.trims_gen = Some(snap.trims_gen);
         }

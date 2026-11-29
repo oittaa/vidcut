@@ -69,6 +69,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("track.set", &["track"]),
     ("bus.add", &["format"]),
     ("bus.set", &["bus"]),
+    ("bus.format", &["buses"]),
     ("bus.remove", &["bus"]),
     ("clip.set", &["clips"]),
     ("clip.paste_attributes", &["clips"]),
@@ -552,6 +553,10 @@ const EXAMPLES: &[(&str, &str)] = &[
          vidcut bus set B2 --muted true",
     ),
     (
+        "bus.format",
+        "vidcut bus format '[{\"bus\":\"B1\"},{\"bus\":\"B3\",\"name\":\"Music\"},{\"format\":\"5.1\"}]'",
+    ),
+    (
         "titles.add",
         "vidcut titles add \"Opening night\" --at 10s\n  \
          vidcut titles add \"Ada Lovelace\" --kind lower_third --align right --at 1m --duration 4s\n  \
@@ -814,7 +819,11 @@ const EXAMPLES: &[(&str, &str)] = &[
         "keys.import",
         "vidcut keys import \"My Keys.txt\"\n  vidcut keys import \"My Keys.txt\" --name Laptop",
     ),
-    ("mixer.preview", "vidcut mixer preview A1 -12"),
+    (
+        "mixer.preview",
+        "vidcut mixer preview A1 -12
+  vidcut mixer preview --bus B2 --volume-db -6",
+    ),
     ("mcp", "claude mcp add vidcut -- vidcut mcp -p talk.vidcut"),
 ];
 

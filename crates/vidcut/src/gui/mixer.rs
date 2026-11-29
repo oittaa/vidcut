@@ -4,7 +4,7 @@ use std::time::Instant;
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Stroke, StrokeKind, pos2, vec2};
 use serde_json::json;
 use vidcut_core::lru::Lru;
-use vidcut_core::model::{Project, Track};
+use vidcut_core::model::{Bus, Project, Track};
 use vidcut_core::request::{Page, ViewerMode};
 
 use super::theme;
@@ -16,6 +16,7 @@ const HOLDS_KEPT: usize = 1024;
 pub struct Mixer {
     holds: Lru<String, (f32, Instant), HOLDS_KEPT>,
     dragging: HashMap<String, f64>,
+    pub(super) bus_format: Option<super::bus_format::BusFormat>,
 }
 
 const HOLD_SECS: f32 = 1.5;
@@ -68,6 +69,8 @@ const STRIP_SPARE_W: f32 = 66.0;
 
 const STRIP_ROOM: f32 = 106.0;
 
+const BUS_STRIP_W: f32 = 72.0;
+
 const DUCK_ROW: f32 = 24.0;
 
 const EQ_ROW: f32 = 24.0;
@@ -75,6 +78,8 @@ const EQ_ROW: f32 = 24.0;
 const DYNAMICS_ROW: f32 = 24.0;
 
 const PAN_ROW: f32 = 24.0;
+
+const OUTPUTS_ROW: f32 = 24.0;
 
 fn ducking_room(p: &Project) -> f32 {
     let ducked = p
@@ -551,7 +556,8 @@ impl Workspace {
             - ducking_room(&p)
             - DYNAMICS_ROW
             - EQ_ROW
-            - PAN_ROW)
+            - PAN_ROW
+            - OUTPUTS_ROW)
             .max(STRIP_ROOM + 40.0);
         egui::ScrollArea::horizontal().show(ui, |ui| {
             ui.horizontal_top(|ui| {
@@ -567,6 +573,12 @@ impl Workspace {
                         .unwrap_or_else(|| vec![0.0; project_channels(&p)]);
                     self.strip(ui, &p, t, &level, height);
                     ui.separator();
+                }
+                if p.compound_path.is_empty() {
+                    for i in 0..p.buses().len() {
+                        self.bus_strip(ui, &p, i, height);
+                        ui.separator();
+                    }
                 }
                 self.master_strip(ui, &meters.mix, height);
                 if !(self.effects_page.page == Page::Audio && self.audio_page.meters) {
@@ -597,55 +609,10 @@ impl Workspace {
             );
             let row = ui.horizontal_top(|ui| {
                 self.channel_bars(ui, level, &held, bars, "track meter");
-                let mut value = self
-                    .mixer
-                    .dragging
-                    .get(&t.id)
-                    .copied()
-                    .unwrap_or(t.volume_db);
-                ui.spacing_mut().slider_width = bars;
-                let under = ui.painter().add(egui::Shape::Noop);
-                let mut up = FADER_TRAVEL - fader_px(value);
-                let r = ui.add(
-                    egui::Slider::new(&mut up, 0.0..=FADER_TRAVEL)
-                        .vertical()
-                        .show_value(false)
-                        .smart_aim(false),
-                );
-                if r.changed() {
-                    value = (fader_db(FADER_TRAVEL - up) * 10.0).round() / 10.0;
-                }
-                let handle = ui.style().visuals.handle_shape;
-                ui.painter().set(under, fader_ticks(r.rect, handle));
-                if r.double_clicked() {
-                    self.mixer.dragging.remove(&t.id);
-                    self.send("track.set", json!({ "track": t.id, "volume_db": 0.0 }));
-                } else if r.dragged() || r.changed() {
-                    if r.dragged() && self.mixer.dragging.get(&t.id) != Some(&value) {
-                        self.send(
-                            "mixer.preview",
-                            json!({ "track": t.id, "volume_db": value }),
-                        );
-                    }
-                    self.mixer.dragging.insert(t.id.clone(), value);
-                }
-                if (r.drag_stopped() || (r.changed() && !r.dragged()))
-                    && let Some(v) = self.mixer.dragging.remove(&t.id)
-                    && v != t.volume_db
-                {
-                    self.send("track.set", json!({ "track": t.id, "volume_db": v }));
-                }
-                (value, r.rect)
+                self.fader(ui, Fader::Track(&t.id), t.volume_db, bars)
             });
             let (value, fader) = row.inner;
-            let over =
-                Rect::from_center_size(pos2(fader.center().x, number.center().y), number.size());
-            ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(over)
-                    .layout(egui::Layout::top_down(egui::Align::Center)),
-            )
-            .add(egui::Label::new(RichText::new(fader_text(value)).small().monospace()).extend());
+            fader_number(ui, number, fader, value);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 if ui.selectable_label(t.muted, "M").clicked() {
@@ -662,7 +629,105 @@ impl Workspace {
             self.dynamics_controls(ui, t);
             self.equalizer_controls(ui, p, t);
             self.pan_controls(ui, t);
+            self.outputs_row(ui, p, Fader::Track(&t.id), &t.outputs);
         });
+    }
+
+    fn fader(&mut self, ui: &mut egui::Ui, f: Fader, current: f64, bars: f32) -> (f64, Rect) {
+        let key = f.id().to_string();
+        let mut value = self.mixer.dragging.get(&key).copied().unwrap_or(current);
+        ui.spacing_mut().slider_width = bars;
+        let under = ui.painter().add(egui::Shape::Noop);
+        let mut up = FADER_TRAVEL - fader_px(value);
+        let r = ui.add(
+            egui::Slider::new(&mut up, 0.0..=FADER_TRAVEL)
+                .vertical()
+                .show_value(false)
+                .smart_aim(false),
+        );
+        if r.changed() {
+            value = (fader_db(FADER_TRAVEL - up) * 10.0).round() / 10.0;
+        }
+        let handle = ui.style().visuals.handle_shape;
+        ui.painter().set(under, fader_ticks(r.rect, handle));
+        if r.double_clicked() {
+            self.mixer.dragging.remove(&key);
+            self.send(f.method(), f.params("volume_db", json!(0.0)));
+        } else if r.dragged() || r.changed() {
+            if r.dragged() && self.mixer.dragging.get(&key) != Some(&value) {
+                self.send("mixer.preview", f.params("volume_db", json!(value)));
+            }
+            self.mixer.dragging.insert(key.clone(), value);
+        }
+        if (r.drag_stopped() || (r.changed() && !r.dragged()))
+            && let Some(v) = self.mixer.dragging.remove(&key)
+            && v != current
+        {
+            self.send(f.method(), f.params("volume_db", json!(v)));
+        }
+        (value, r.rect)
+    }
+
+    fn bus_strip(&mut self, ui: &mut egui::Ui, p: &Project, i: usize, height: f32) {
+        let buses = p.buses();
+        let b = &buses[i];
+        let id = Bus::id(i);
+        ui.vertical(|ui| {
+            ui.set_width(BUS_STRIP_W);
+            ui.add(egui::Label::new(RichText::new(&b.name).strong()).truncate())
+                .on_hover_text(&b.name);
+            let (number, _) = ui.allocate_exact_size(
+                vec2(
+                    ui.available_width(),
+                    ui.text_style_height(&egui::TextStyle::Small),
+                ),
+                egui::Sense::hover(),
+            );
+            let bars = height - STRIP_ROOM;
+            let row = ui.horizontal_top(|ui| self.fader(ui, Fader::Bus(&id), b.volume_db, bars));
+            let (value, fader) = row.inner;
+            fader_number(ui, number, fader, value);
+            if ui.selectable_label(b.muted, "M").clicked() {
+                self.send("bus.set", json!({ "bus": id, "muted": !b.muted }));
+            }
+            ui.label(dim(b.format.title()));
+            self.outputs_row(ui, p, Fader::Bus(&id), &b.outputs);
+        });
+    }
+
+    fn outputs_row(&mut self, ui: &mut egui::Ui, p: &Project, f: Fader, outputs: &[String]) {
+        if !p.compound_path.is_empty() {
+            return;
+        }
+        let buses = p.buses();
+        let mut chosen: Option<Vec<String>> = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            for o in outputs {
+                let name = Bus::index(o)
+                    .and_then(|k| buses.get(k))
+                    .map(|b| b.name.as_str());
+                ui.label(RichText::new(o).small().monospace())
+                    .on_hover_text(name.unwrap_or_default());
+            }
+            ui.menu_button(egui_phosphor::regular::PLUS, |ui| {
+                for (k, b) in buses.iter().enumerate() {
+                    let id = Bus::id(k);
+                    if id == f.id() {
+                        continue;
+                    }
+                    let mut on = outputs.contains(&id);
+                    if ui.checkbox(&mut on, format!("{id} {}", b.name)).clicked() {
+                        chosen = Some(toggled(outputs, &id, on));
+                    }
+                }
+            })
+            .response
+            .on_hover_text("Bus Outputs");
+        });
+        if let Some(outputs) = chosen {
+            self.send(f.method(), f.params("outputs", json!(outputs)));
+        }
     }
 
     fn master_strip(&mut self, ui: &mut egui::Ui, level: &[f32], height: f32) {
@@ -726,6 +791,55 @@ impl Workspace {
             ui.ctx().request_repaint_after(Self::METER_FRAME);
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum Fader<'a> {
+    Track(&'a str),
+    Bus(&'a str),
+}
+
+impl Fader<'_> {
+    fn id(&self) -> &str {
+        match self {
+            Self::Track(id) | Self::Bus(id) => id,
+        }
+    }
+
+    fn method(&self) -> &'static str {
+        match self {
+            Self::Track(_) => "track.set",
+            Self::Bus(_) => "bus.set",
+        }
+    }
+
+    fn params(&self, key: &str, value: serde_json::Value) -> serde_json::Value {
+        let mut params = match self {
+            Self::Track(id) => json!({ "track": id }),
+            Self::Bus(id) => json!({ "bus": id }),
+        };
+        params[key] = value;
+        params
+    }
+}
+
+fn toggled(outputs: &[String], id: &str, on: bool) -> Vec<String> {
+    let mut out: Vec<String> = outputs.iter().filter(|o| *o != id).cloned().collect();
+    if on {
+        out.push(id.to_string());
+        out.sort_by_key(|o| Bus::index(o));
+    }
+    out
+}
+
+fn fader_number(ui: &mut egui::Ui, number: Rect, fader: Rect, value: f64) {
+    let over = Rect::from_center_size(pos2(fader.center().x, number.center().y), number.size());
+    ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(over)
+            .layout(egui::Layout::top_down(egui::Align::Center)),
+    )
+    .add(egui::Label::new(RichText::new(fader_text(value)).small().monospace()).extend());
 }
 
 fn meter(painter: &egui::Painter, rect: Rect, level: f32, hold: f32) {

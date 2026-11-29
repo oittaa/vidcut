@@ -3414,12 +3414,25 @@ impl Live {
                 self.shown(Some(motion))
             }
             Request::PlayerState {} => Step::Now(Ok(self.state_response())),
-            Request::MixerPreview { track, volume_db } => {
-                match self.player.preview_fader(&track, volume_db) {
+            Request::MixerPreview {
+                track,
+                bus,
+                volume_db,
+            } => {
+                let (heard, name) = match (track, bus) {
+                    (Some(t), None) => (self.player.preview_fader(&t, volume_db), t),
+                    (None, Some(b)) => (self.player.preview_bus(&b, volume_db), b),
+                    _ => {
+                        return Step::Now(Err(Error::usage(
+                            "mixer.preview needs a track or a bus, not both",
+                        )));
+                    }
+                };
+                match heard {
                     None => Step::Now(Ok(answer(json!({ "live": false })))),
                     Some(true) => Step::Now(Ok(answer(json!({ "live": true })))),
                     Some(false) => Step::Now(Err(Error::media(format!(
-                        "{track} has no sound in the timeline's mix"
+                        "{name} has no sound in the timeline's mix"
                     )))),
                 }
             }

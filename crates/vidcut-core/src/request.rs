@@ -1965,6 +1965,13 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         outputs: Option<Vec<String>>,
     },
+    /// The Bus Format window: give the buses of the open timeline at once,
+    /// as one undo step. Each row keeps a bus (`bus`) or adds one. The kept
+    /// buses come first, in their order, `B1` first. The new buses follow.
+    /// A bus that no row keeps is removed, as with `bus.remove`, and the
+    /// kept buses get new ids by their places.
+    #[serde(rename = "bus.format")]
+    BusFormat { buses: Vec<BusRow> },
     /// Delete Bus: remove a bus of the open timeline. The tracks and buses
     /// that output to it lose that output. The buses after it are
     /// renumbered. `B1` cannot be removed.
@@ -5690,13 +5697,23 @@ pub enum Request {
         #[serde(default)]
         on: Option<bool>,
     },
-    /// Hear `track`'s fader at `volume_db` in the timeline preview at once,
-    /// without changing the project: what the Mixer's fader does while it is
-    /// dragged; `track.set` keeps a level. `live: false` in the result:
-    /// nothing plays the timeline now. A track with no sound in the
-    /// timeline's mix (muted, left out by solo, or empty) is an error.
+    /// Hear the fader of `track` or of `bus` at `volume_db` in the timeline
+    /// preview at once, without changing the project: what the Mixer's
+    /// fader does while it is dragged; `track.set` and `bus.set` keep a
+    /// level. `live: false` in the result: nothing plays the timeline now.
+    /// A track with no sound in the timeline's mix (muted, left out by
+    /// solo, or empty) is an error, and so is a bus that the timeline does
+    /// not have.
     #[serde(rename = "mixer.preview")]
-    MixerPreview { track: String, volume_db: f64 },
+    MixerPreview {
+        /// An audio track (`A1`). Give `track` or `bus`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        track: Option<String>,
+        /// A bus (`B2`). Give `track` or `bus`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bus: Option<String>,
+        volume_db: f64,
+    },
     /// The loudness meter of the mix (ITU-R BS.1770-4, as
     /// `analyze.loudness`): what the timeline plays, before the monitoring
     /// mute. Loudness is in LUFS, and null where there is no level (-70
@@ -9404,6 +9421,23 @@ pub enum FadeEnd {
     In,
     /// The fade out at the end.
     Out,
+}
+
+/// A row of `bus.format`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BusRow {
+    /// The bus that the row keeps (`B2`). Left out, the row adds a bus.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bus: Option<String>,
+    /// Left out, a kept bus keeps its name, and a new bus is Bus and the
+    /// next number that no bus has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Its channels, as the type of an audio track, not adaptive. Left out,
+    /// a kept bus keeps its format, and a new bus is stereo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<crate::model::TrackFormat>,
 }
 
 /// The Fade In or Fade Out of Batch Fades.

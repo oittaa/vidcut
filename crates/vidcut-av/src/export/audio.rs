@@ -1679,6 +1679,7 @@ fn decibels(db: f64) -> f32 {
 struct Routed {
     mask: u64,
     channels: usize,
+    silent: bool,
     gain: f32,
     outputs: Vec<(usize, Option<Vec<f32>>)>,
 }
@@ -1761,6 +1762,7 @@ impl AudioMix {
                 Routed {
                     mask,
                     channels: mask.count_ones() as usize,
+                    silent: b.silent,
                     gain: if b.silent { 0.0 } else { decibels(b.gain_db) },
                     outputs: Vec::new(),
                 }
@@ -1948,6 +1950,21 @@ impl AudioMix {
         };
         lane.trim = 10f64.powf(db / 20.0) as f32;
         Ok(())
+    }
+
+    pub fn set_bus_db(&mut self, bus: usize, db: f64) -> Result<()> {
+        let Some(b) = self.buses.get_mut(bus) else {
+            return Err(Error::Invalid(format!("no bus {bus}")));
+        };
+        b.gain = match b.silent || vidcut_core::validate::fader_silent(db) {
+            true => 0.0,
+            false => decibels(db),
+        };
+        Ok(())
+    }
+
+    pub fn buses(&self) -> usize {
+        self.buses.len()
     }
 
     pub fn seek(&mut self, sample: i64) {

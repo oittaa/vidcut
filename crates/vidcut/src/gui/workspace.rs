@@ -1395,6 +1395,7 @@ impl Workspace {
             });
             ui.menu_button("Playback", |ui| self.playback_menu(ui));
             ui.menu_button("Color", |ui| self.color_menu(ui));
+            ui.menu_button("Audio", |ui| self.audio_menu(ui));
             ui.separator();
             self.bar_buttons(ui);
         });
