@@ -299,6 +299,100 @@ impl HdrMetadata {
     }
 }
 
+/// Where the HDR metadata of an export comes from (`video.hdr_values`,
+/// decision D46).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum HdrValues {
+    /// From the sources, as `hdr_metadata`, `mastering_display` and
+    /// `max_cll` say.
+    #[default]
+    Automatic,
+    /// From `manual_hdr`: with `embed` on, PQ output gets its mastering
+    /// display and content light levels; with it off, the export writes no
+    /// HDR metadata. It writes no HDR10+ and no Dolby Vision.
+    Manual,
+}
+
+impl HdrValues {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// The primaries of the mastering display that `manual_hdr` gives.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MasteringPrimaries {
+    /// Those of the output colors: BT.2020.
+    #[default]
+    Output,
+    /// P3 with a D65 white.
+    P3,
+}
+
+pub const MASTERING_PEAKS: std::ops::RangeInclusive<u32> = 100..=10_000;
+pub const MASTERING_BLACKS: std::ops::RangeInclusive<f64> = 0.0001..=5.0;
+pub const LIGHT_LEVELS: std::ops::RangeInclusive<u32> = 1..=10_000;
+
+/// Typed HDR metadata (`video.manual_hdr`), for `hdr_values` `manual`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ManualHdr {
+    /// Embed HDR10 Metadata: PQ output gets the mastering display and the
+    /// content light levels below. Off, the export writes no HDR metadata.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub embed: bool,
+    /// The primaries of the mastering display. Unset: `output`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primaries: Option<MasteringPrimaries>,
+    /// The peak luminance of the mastering display in cd/m², from 100 to
+    /// 10000. Unset: 4000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_nits: Option<u32>,
+    /// The least luminance of the mastering display in cd/m², from 0.0001
+    /// to 5. Unset: 0.0001.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_nits: Option<f64>,
+    /// MaxCLL in cd/m², from 1 to 10000. Unset: 1000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_cll: Option<u32>,
+    /// MaxFALL in cd/m², from 1 to MaxCLL. Unset: 400.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_fall: Option<u32>,
+}
+
+impl ManualHdr {
+    pub const MAX_NITS: u32 = 4000;
+    pub const MIN_NITS: f64 = 0.0001;
+    pub const MAX_CLL: u32 = 1000;
+    pub const MAX_FALL: u32 = 400;
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn primaries(&self) -> MasteringPrimaries {
+        self.primaries.unwrap_or_default()
+    }
+
+    pub fn max_nits(&self) -> u32 {
+        self.max_nits.unwrap_or(Self::MAX_NITS)
+    }
+
+    pub fn min_nits(&self) -> f64 {
+        self.min_nits.unwrap_or(Self::MIN_NITS)
+    }
+
+    pub fn max_cll(&self) -> u32 {
+        self.max_cll.unwrap_or(Self::MAX_CLL)
+    }
+
+    pub fn max_fall(&self) -> u32 {
+        self.max_fall.unwrap_or(Self::MAX_FALL)
+    }
+}
+
 /// Which encoder implementation to use.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -442,6 +536,13 @@ pub struct VideoSettings {
     /// output frames before the encode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_cll: Option<String>,
+    /// Where the HDR metadata comes from: `automatic` (the default) takes it
+    /// from the sources, `manual` from `manual_hdr`.
+    #[serde(default, skip_serializing_if = "HdrValues::is_default")]
+    pub hdr_values: HdrValues,
+    /// The typed HDR metadata of `hdr_values` `manual`.
+    #[serde(default, skip_serializing_if = "ManualHdr::is_default")]
+    pub manual_hdr: ManualHdr,
     /// Export Alpha: the file holds the alpha of the timeline, and what shows
     /// nothing is transparent. Only ProRes with profile `4444` or `xq`, TIFF and
     /// OpenEXR have alpha. Off, the export composites over black and writes
@@ -503,6 +604,8 @@ impl VideoSettings {
             hdr_metadata: HdrMetadata::default(),
             mastering_display: None,
             max_cll: None,
+            hdr_values: HdrValues::default(),
+            manual_hdr: ManualHdr::default(),
             alpha: false,
             alpha_mode: AlphaOut::default(),
             filename_digits: None,
@@ -851,6 +954,8 @@ impl MoreOutput {
             if v.image_bits().is_none() {
                 v.mastering_display = f.mastering_display.clone();
                 v.max_cll = f.max_cll.clone();
+                v.hdr_values = f.hdr_values;
+                v.manual_hdr = f.manual_hdr;
                 if holds_dolby_vision || !f.hdr_metadata.dolby_vision() {
                     v.hdr_metadata = f.hdr_metadata;
                 }
@@ -957,6 +1062,8 @@ fn video(codec: VideoCodec, quality: Option<u32>) -> VideoSettings {
         hdr_metadata: Default::default(),
         mastering_display: None,
         max_cll: None,
+        hdr_values: Default::default(),
+        manual_hdr: Default::default(),
         alpha: false,
         alpha_mode: AlphaOut::default(),
         filename_digits: None,
@@ -1236,6 +1343,51 @@ pub fn apply_overrides(settings: &mut ExportSettings, sets: &[String]) -> Result
     Ok(())
 }
 
+fn validate_manual_hdr(v: &VideoSettings) -> Result<()> {
+    let m = &v.manual_hdr;
+    if v.hdr_values == HdrValues::Automatic {
+        return match m.is_default() {
+            true => Ok(()),
+            false => Err(Error::usage(
+                "video.manual_hdr is for video.hdr_values manual",
+            )),
+        };
+    }
+    if v.hdr_metadata != HdrMetadata::Auto || v.mastering_display.is_some() || v.max_cll.is_some() {
+        return Err(Error::usage(
+            "video.hdr_values manual takes its values from video.manual_hdr, \
+             not from hdr_metadata, mastering_display or max_cll",
+        ));
+    }
+    let outside = |name: &str,
+                   value: &dyn std::fmt::Display,
+                   low: &dyn std::fmt::Display,
+                   high: &dyn std::fmt::Display| {
+        Err(Error::usage(format!(
+            "video.manual_hdr.{name} {value} is outside {low}..{high}"
+        )))
+    };
+    let fall = *LIGHT_LEVELS.start()..=m.max_cll();
+    for (name, n, r) in [
+        ("max_nits", m.max_nits(), &MASTERING_PEAKS),
+        ("max_cll", m.max_cll(), &LIGHT_LEVELS),
+        ("max_fall", m.max_fall(), &fall),
+    ] {
+        if !r.contains(&n) {
+            return outside(name, &n, r.start(), r.end());
+        }
+    }
+    if !MASTERING_BLACKS.contains(&m.min_nits()) {
+        return outside(
+            "min_nits",
+            &m.min_nits(),
+            MASTERING_BLACKS.start(),
+            MASTERING_BLACKS.end(),
+        );
+    }
+    Ok(())
+}
+
 pub fn validate(s: &ExportSettings) -> Result<()> {
     use crate::ops::normalize::LOUDNESS;
     use AudioCodec as A;
@@ -1376,6 +1528,7 @@ pub fn validate(s: &ExportSettings) -> Result<()> {
         if let Some(l) = v.max_cll.as_deref().filter(|l| *l != metadata::MEASURE) {
             metadata::parse_light(l)?;
         }
+        validate_manual_hdr(v)?;
         if v.hdr_metadata.dolby_vision() && !matches!(v.codec, V::Hevc | V::Av1) {
             return Err(Error::usage("Dolby Vision needs HEVC or AV1"));
         }
@@ -1409,7 +1562,8 @@ pub fn validate(s: &ExportSettings) -> Result<()> {
         if v.image_bits().is_some()
             && (!matches!(v.hdr_metadata, HdrMetadata::Auto | HdrMetadata::None)
                 || v.mastering_display.is_some()
-                || v.max_cll.is_some())
+                || v.max_cll.is_some()
+                || v.hdr_values == HdrValues::Manual)
         {
             return Err(Error::usage("TIFF and OpenEXR hold no HDR metadata"));
         }
@@ -1489,6 +1643,44 @@ mod tests {
         assert_eq!(
             e.to_string(),
             "video.compression_level is for OpenEXR with profile _dwaa or _dwab"
+        );
+    }
+
+    fn manual_hdr(values: HdrValues, m: ManualHdr) -> ExportSettings {
+        let mut s = builtin_presets()
+            .into_iter()
+            .find(|p| p.name == "h265-master")
+            .unwrap()
+            .settings;
+        let v = s.video.as_mut().unwrap();
+        v.hdr_values = values;
+        v.manual_hdr = m;
+        s
+    }
+
+    #[test]
+    fn a_manual_peak_above_10000_nits_is_refused() {
+        let m = ManualHdr {
+            max_nits: Some(20_000),
+            ..ManualHdr::default()
+        };
+        let e = validate(&manual_hdr(HdrValues::Manual, m)).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "video.manual_hdr.max_nits 20000 is outside 100..10000"
+        );
+    }
+
+    #[test]
+    fn manual_values_with_automatic_metadata_are_refused() {
+        let m = ManualHdr {
+            embed: true,
+            ..ManualHdr::default()
+        };
+        let e = validate(&manual_hdr(HdrValues::Automatic, m)).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "video.manual_hdr is for video.hdr_values manual"
         );
     }
 

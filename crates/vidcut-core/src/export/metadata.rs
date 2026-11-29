@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use super::{HdrMetadata, VideoCodec, VideoSettings};
+use super::{HdrMetadata, HdrValues, ManualHdr, MasteringPrimaries, VideoCodec, VideoSettings};
 use crate::error::{Error, Result};
 use crate::model::{DolbyVision, Hdr, LightLevel, MasteringDisplay};
 use crate::render::VideoPiece;
@@ -35,6 +35,7 @@ pub struct MetadataChoice {
     pub mastering: Option<MasteringDisplay>,
     pub light: Option<LightLevel>,
     pub asked: HdrMetadata,
+    pub values: HdrValues,
     pub why: Vec<String>,
 }
 
@@ -53,6 +54,72 @@ pub const GRADED_DROPS: [&str; 2] = [
 ];
 
 pub const FROM_OUTPUT: &str = "MaxCLL and MaxFALL: measured on the output frames during the export";
+
+pub const NOT_EMBEDDED: &str = "None: Embed HDR10 Metadata is off";
+
+const SCENE_REFERRED: &str = "No mastering display or light levels: HLG is scene-referred";
+
+fn output_primaries(out: Hdr) -> [[f64; 2]; 3] {
+    match out {
+        Hdr::Pq | Hdr::Hlg => BT2020,
+    }
+}
+
+pub fn manual_mastering(m: &ManualHdr, out: Hdr) -> MasteringDisplay {
+    MasteringDisplay {
+        primaries: match m.primaries() {
+            MasteringPrimaries::Output => output_primaries(out),
+            MasteringPrimaries::P3 => P3,
+        },
+        white: D65,
+        min_nits: m.min_nits(),
+        max_nits: f64::from(m.max_nits()),
+    }
+}
+
+pub fn manual_light(m: &ManualHdr) -> LightLevel {
+    LightLevel {
+        max_cll: m.max_cll(),
+        max_fall: m.max_fall(),
+    }
+}
+
+pub fn choose_manual(v: &VideoSettings) -> MetadataChoice {
+    let mut choice = MetadataChoice {
+        mode: HdrMetadata::None,
+        mastering: None,
+        light: None,
+        asked: v.hdr_metadata,
+        values: HdrValues::Manual,
+        why: Vec::new(),
+    };
+    let Some(out) = v.hdr.transfer() else {
+        choice.why.push("None: SDR carries no HDR metadata".into());
+        return choice;
+    };
+    if !v.manual_hdr.embed {
+        choice.why.push(NOT_EMBEDDED.into());
+        return choice;
+    }
+    if out != Hdr::Pq {
+        choice.why.push(SCENE_REFERRED.into());
+        return choice;
+    }
+    let m = manual_mastering(&v.manual_hdr, out);
+    let l = manual_light(&v.manual_hdr);
+    choice.why.push(format!(
+        "Mastering display: {} (manual)",
+        describe_mastering(&m)
+    ));
+    choice.why.push(format!(
+        "MaxCLL {}, MaxFALL {}: manual",
+        l.max_cll, l.max_fall
+    ));
+    choice.mastering = Some(m);
+    choice.light = Some(l);
+    choice.mode = HdrMetadata::Static;
+    choice
+}
 
 fn volume(m: &PieceMeta) -> (MasteringDisplay, bool) {
     let assumed = |primaries, min_nits, max_nits| MasteringDisplay {
@@ -278,6 +345,7 @@ pub fn choose(
         mastering: None,
         light: None,
         asked,
+        values: HdrValues::Automatic,
         why: Vec::new(),
     };
     if asked == HdrMetadata::None {
@@ -385,9 +453,7 @@ pub fn choose(
             },
         };
     } else {
-        choice
-            .why
-            .push("No mastering display or light levels: HLG is scene-referred".into());
+        choice.why.push(SCENE_REFERRED.into());
     }
 
     let auto = asked == HdrMetadata::Auto;
@@ -488,6 +554,7 @@ pub fn choose_graded(v: &VideoSettings) -> MetadataChoice {
         mastering: None,
         light: None,
         asked,
+        values: HdrValues::Automatic,
         why: Vec::new(),
     };
     if asked == HdrMetadata::None {
@@ -557,6 +624,8 @@ impl MetadataChoice {
         v.hdr_metadata = self.mode;
         v.mastering_display = self.mastering.as_ref().map(format_mastering);
         v.max_cll = self.light.as_ref().map(format_light);
+        v.hdr_values = HdrValues::Automatic;
+        v.manual_hdr = ManualHdr::default();
     }
 }
 
@@ -713,6 +782,53 @@ mod tests {
                 max_cll: 500,
                 max_fall: 100
             })
+        );
+    }
+
+    fn manual(embed: bool, primaries: Option<MasteringPrimaries>) -> VideoSettings {
+        let mut v = settings(HdrMode::Pq, HdrMetadata::Auto);
+        v.hdr_values = HdrValues::Manual;
+        v.manual_hdr = ManualHdr {
+            embed,
+            primaries,
+            ..ManualHdr::default()
+        };
+        v
+    }
+
+    #[test]
+    fn manual_values_default_to_a_4000_nit_display_and_1000_400() {
+        let mut v = manual(true, None);
+        let c = choose_manual(&v);
+        assert_eq!(c.mode, HdrMetadata::Static);
+        c.apply(&mut v);
+        assert_eq!(
+            v.mastering_display.as_deref(),
+            Some("G(8500,39850)B(6550,2300)R(35400,14600)WP(15635,16450)L(40000000,1)")
+        );
+        assert_eq!(v.max_cll.as_deref(), Some("1000,400"));
+    }
+
+    #[test]
+    fn manual_primaries_follow_the_output_colors() {
+        let output = choose_manual(&manual(true, None)).mastering.unwrap();
+        assert_eq!(output.primaries, BT2020);
+        let p3 = choose_manual(&manual(true, Some(MasteringPrimaries::P3)));
+        assert_eq!(
+            format_mastering(&p3.mastering.unwrap()),
+            "G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(40000000,1)"
+        );
+    }
+
+    #[test]
+    fn manual_values_write_nothing_with_embed_off() {
+        let mut v = manual(false, None);
+        let c = choose_manual(&v);
+        assert_eq!(c.why, [NOT_EMBEDDED]);
+        c.apply(&mut v);
+        assert_eq!(
+            (v.hdr_metadata, v.mastering_display, v.max_cll),
+            (HdrMetadata::None, None, None)
         );
     }
 
