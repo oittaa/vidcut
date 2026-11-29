@@ -31,6 +31,7 @@ struct Content {
     plan: Option<RenderPlan>,
     lanes: Vec<LaneTrack>,
     faders: std::collections::BTreeMap<usize, f64>,
+    bus_faders: std::collections::BTreeMap<usize, f64>,
     frames: i64,
     position: i64,
     decoder: Option<Decoder>,
@@ -213,6 +214,7 @@ impl Player {
             c.frames = frames;
             c.lanes = lanes;
             c.faders.clear();
+            c.bus_faders.clear();
             c.error = None;
             return None;
         }
@@ -229,6 +231,7 @@ impl Player {
         c.frames = frames;
         c.lanes = lanes;
         c.faders.clear();
+        c.bus_faders.clear();
         c.error = None;
         if id != self.active {
             c.position = at.unwrap_or(c.position).clamp(0, frames);
@@ -287,6 +290,9 @@ impl Player {
         if let Some(e) = &self.engine {
             for (&lane, &db) in &self.contents[id.index()].faders {
                 e.set_lane_gain(lane, db);
+            }
+            for (&bus, &db) in &self.contents[id.index()].bus_faders {
+                e.set_bus_fader(bus, db);
             }
         }
         self.prepare_other();
@@ -680,6 +686,19 @@ impl Player {
             engine.set_lane_gain(lane, db);
         }
         Some(found)
+    }
+
+    pub fn preview_bus(&mut self, bus: &str, volume_db: f64) -> Option<bool> {
+        let c = &mut self.contents[PlayerId::Timeline.index()];
+        let k = (c.plan.as_ref()).and_then(|p| p.buses.iter().position(|b| b.id == bus));
+        if let Some(k) = k {
+            c.bus_faders.insert(k, volume_db);
+        }
+        let engine = self.engine_of(PlayerId::Timeline)?;
+        for (&k, &db) in &self.contents[PlayerId::Timeline.index()].bus_faders {
+            engine.set_bus_fader(k, db);
+        }
+        Some(k.is_some())
     }
 
     pub fn present_due(&mut self, now: Instant) -> Option<u64> {

@@ -2403,9 +2403,10 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - On the Cut page, a double-click on an effect adds it to the selected clip.
   - With several selected clips, only the first selected clip gets it.
   - The Effects panel of the Inspector has the values of the effects.
-  - vidcut: the Effects tab has four groups:
+  - vidcut: the Effects tab has five groups:
     - Blur has Gaussian Blur and Mosaic Blur.
     - Light has Glow.
+    - Color has Color Space Transform.
     - Film Emulation has Film Grain and Vignette.
     - Sharpen has Sharpen.
   - vidcut does not have the other effects ([todo](todo/effects-library.md)).
@@ -2803,6 +2804,46 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - A picture with fewer pixels than the frame is the full-size Sharpen, scaled down.
     - vidcut draws a frame with a Sharpen at the frame size, then scales the whole frame down once.
     - vidcut: the same holds for a Sharpen on an adjustment clip, a compound clip and a retimed clip (not measured).
+- **Color Space Transform** (pp. 3543–3544). Its values:
+  - It does the color transforms of a LUT with math, and it does not clip (p. 3543).
+  - Four menus set Input Color Space, Input Gamma, Output Color Space and Output Gamma (p. 3543).
+  - The Swap button reverses the conversion of the color space and the gamma (p. 3543).
+  - Tone Mapping Method has None, Clip, Simple, Luminance Mapping, DaVinci and Saturation Preserving (p. 3543). None does no tone mapping.
+  - Gamut Mapping Method has None, Saturation Compression and Clip (p. 3544). None does no gamut mapping.
+  - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation (p. 3544).
+  - The manual does not give the items of the four menus, their order or the defaults.
+- **How the color space transform works in vidcut** (not measured):
+  - It decodes the Input Gamma to linear light. A 3 × 3 matrix changes the primaries. Then it encodes the Output Gamma.
+  - The matrix is the RGB to CIE XYZ matrix of the input, then the XYZ to RGB matrix of the output.
+  - It does no white point adaptation. All the color spaces have a D65 white.
+    - Blackmagic Wide Gamut is the exception. Its paper gives the white x 0.312717, y 0.3290312.
+  - With the same input and output, the picture does not change.
+  - Nothing stops the colors at 0 or 1.
+  - The alpha does not change. Use Alpha on: it works on the premultiplied colors. Off: it works on the colors without their alpha.
+  - A curve gives full range code values: 0 to 1 is 0 to 1023 of 10 bits.
+  - Each camera curve and each gamut is that of its maker's paper:
+    - ARRI LogC3 at EI 800, ARRI LogC4, ARRI Wide Gamut 3 and 4: the papers of ARRI.
+    - Apple Log: the Apple Log Profile White Paper.
+    - Blackmagic Film Generation 5 and Blackmagic Wide Gamut: the Generation 5 Color Science paper of Blackmagic Design.
+    - Canon Log, Canon Log 2 and Canon Log 3: the v1.2 formulas of Canon. Their input is the linear light / 0.9.
+    - Cinema Gamut: the primaries of Canon.
+    - DaVinci Intermediate and DaVinci Wide Gamut: the paper of Blackmagic Design.
+    - DJI D-Log and D-Gamut: the white paper of DJI.
+    - Fujifilm F-Log and F-Log2: the data sheets of Fujifilm. F-Gamut has the BT.2020 primaries.
+    - Nikon N-Log: the specification of Nikon. N-Gamut has the BT.2020 primaries.
+    - Panasonic V-Log and V-Gamut: the reference of Panasonic.
+    - RED Log3G10 and REDWideGamutRGB: the IPP2 paper of RED, version 3.
+    - Sony S-Log3, S-Gamut3 and S-Gamut3.Cine: the technical summary of Sony.
+  - sRGB is the curve of IEC 61966-2-1. Rec.709 is the camera curve of ITU-R BT.709. Gamma 2.2, 2.4 and 2.6 are pure powers.
+  - sRGB, Rec.709 and the pure powers mirror below 0. Below its start, Apple Log gives 0. N-Log takes the signed cube root.
+- **Color Space Transform in vidcut:**
+  - The menus have the spaces of `TransformSpace` and the gammas of `TransformGamma`. Their names and order are vidcut's (not measured).
+  - The defaults are Rec.709 and Gamma 2.4 for the input and for the output (not measured). The new effect thus changes nothing.
+  - Tone mapping and gamut mapping are always None. vidcut does not have the other methods and Advanced ([todo](todo/color-space-transform.md)).
+  - vidcut does not have the ST 2084, HLG, ACES, P3-D60, DCI-P3 and XYZ items ([todo](todo/color-space-transform.md)).
+  - Swap sets the input to the output and the output to the input, in one undo step.
+  - The menus take no keyframes (not measured).
+  - `effects.set` takes `input_color_space`, `input_gamma`, `output_color_space` and `output_gamma`.
 - **Keyframes of effect values** (pp. 747, 1250–1251):
   - Each group of an applied effect in the Effects panel of the Inspector has a Keyframe button with Previous and Next buttons (p. 747).
   - The button adds or removes a keyframe at the playhead, on each parameter of the group (p. 747).
@@ -3229,6 +3270,9 @@ This section follows the Fusion page.
   - Text+: it draws text on a clear picture (pp. 2381–2390). See [The Text+ tool](#the-text-tool).
   - Background: it makes a picture of one color or of blended colors (pp. 2357–2360). See [The Background tool](#the-background-tool).
   - Fast Noise: it makes a picture of Perlin noise (pp. 2363–2366). See [The Fast Noise tool](#the-fast-noise-tool).
+  - Plasma: it makes bands of color in rings about four circles (pp. 2379–2380). See [The Plasma tool](#the-plasma-tool).
+  - Mandelbrot: it makes a picture of the Mandelbrot set (pp. 2366–2368). See [The Mandelbrot tool](#the-mandelbrot-tool).
+  - Day Sky: it makes the light of a clear sky by day (pp. 2360–2363). See [The Day Sky tool](#the-day-sky-tool).
   - The six kinds of clip effect (§8.16), with their own values. Each is a Resolve FX in the Fusion page.
 - Masks: Ellipse (p. 2472), Polygon (p. 2480) and Rectangle (p. 2490).
   - A mask on the effect mask input of a tool limits the tool to the inside of the mask (p. 1403).
@@ -3704,8 +3748,9 @@ The Color tab (pp. 2358–2360):
   - vidcut: the bar has no menu and no keyframes yet ([todo](todo/generator-nodes.md)).
 - Interpolation Space sets the colors between the stops (p. 2359): RGB, HLS, HSV or LAB. Usual: RGB.
   - HLS and HSV turn the hue the shorter way. Thus red to blue goes through magenta.
-  - Two hues half a turn apart turn the way of rising hue. Thus red to cyan goes through yellow and green.
-    - vidcut: cyan to red also turns the way of rising hue (not measured).
+  - Two hues half a turn apart blend in a straight line on the hue scale, from 0 (red) to 1. The hue does not go across the end of the scale.
+    - Thus red to cyan and cyan to red go through yellow and green. Blue to yellow and yellow to blue go through green and cyan.
+    - The renders of these four pairs agree to 0.0008.
   - A gray stop has the hue of red. Thus in HSV, gray to blue goes through magenta.
   - HLS blends L and S in a straight line. HSV blends V and S in a straight line.
   - LAB blends in CIE L\*a\*b\* with the D65 white. The values go to XYZ as linear values with the Rec. 709 primaries, with no gamma.
@@ -3766,7 +3811,7 @@ The Noise tab (pp. 2364–2365):
 - Brightness and Contrast change the level of the noise before the colors. Usual: 0 and 1.
 - Scale sets how fine the noise is. Lock X/Y off gives an X Scale and a Y Scale. Usual: Lock X/Y on, Scale 2.
 - Angle turns the noise. Usual: 0.
-- Seethe changes the noise in place. Seethe Rate adds to Seethe on each frame. Usual: 0 and 0.
+- Seethe changes the noise in place. On each frame, a tenth of Seethe Rate adds to Seethe. Usual: 0 and 0.
 - With Detail 0, the level is 0.5 plus half of Brightness. Contrast and Inverted do not change it.
 
 The noise:
@@ -3785,9 +3830,10 @@ The noise:
   - With Inverted, the level is 1 − Contrast × |n| + Brightness / 2.
   - With Detail 0, the level is Brightness / 2.
   - Contrast also multiplies the level of two layers.
-- Seethe Rate changes nothing at frame 0.
-  - On a later frame, the level is not the level of Seethe + Seethe Rate × the frame.
+- Seethe Rate changes nothing at frame 0. On frame f, the noise is the noise of Seethe + Seethe Rate × f ÷ 10.
+  - Five renders at Seethe 0.05 to 0.55 agree with seven frames of Seethe Rate 0.1 and 1 to 0.000002.
 - A mask on the Noise Brightness Map multiplies the level by the mask. Thus with Detail 0 and a mask of 0.5, the level is 0.25.
+  - It multiplies the level after Contrast, Brightness, Inverted and Discontinuous. Six renders with a mask of 0.5 agree to 0.000005.
 - A mask on the Noise Detail Map multiplies Detail by the mask. Thus Detail 2 with a mask of 0.5 gives the noise of Detail 1.
 - A picture reaches a map input only through a mask. A Bitmap mask makes a mask of a picture.
   - vidcut: there is no Bitmap mask yet ([todo](todo/generator-nodes.md)).
@@ -3809,15 +3855,137 @@ vidcut makes the noise with a widely used method, fractal Perlin noise:
 - Each layer of Detail has half the size and half the strength of the layer before it. A part of Detail adds a part of the next layer.
 - Discontinuous makes each layer |n|. The level before Brightness is then Contrast × the sum of the layers. Without Discontinuous, it is 0.5 + Contrast × the sum / 2.
 - Inverted takes the level before Brightness from 1. Without Discontinuous, this changes the sign of n, as above.
-- Seethe Rate × the frame is added to Seethe.
-- The Noise Brightness Map multiplies the level after Brightness is added (not measured).
+- Seethe Rate and the two map inputs are as above.
 - The level is not clamped. Past the ends of a gradient, the colors of its end stops go on.
+
+#### The Plasma tool
+
+- The Plasma tool makes bands of color in rings about four circles (p. 2379).
+- Its one input is an Effect Mask (p. 2379).
+- The picture holds the colors as they are. The colors are not multiplied by the alpha.
+
+The Circles tab (p. 2380):
+
+- Scale changes the size of the whole pattern. Usual: 1.0. It takes 0 to 1000000.
+- Operation joins the values of the circles: Add, Subtract, Multiply, Divide, Maximum, Minimum or Difference. Usual: Add.
+- Each of the four circles has Circle Type, Circle Center and Circle Scale.
+  - Circle Type is a switch: None, Type 1 or Type 2.
+  - Usual: circle 1 is Type 1 at (0.33, 0.67). Circles 2, 3 and 4 are Type 2 at (0.67, 0.67), (0.67, 0.33) and (0.33, 0.33).
+  - Circle Scale: usual 1.0. It takes 0 to 1000000.
+- vidcut: the rows have the number of the circle in their labels, for example Circle 2 Scale.
+
+The Color tab (p. 2380):
+
+- Phase moves the colors of all four channels. Usual: 0.
+- Red Phase, Green Phase, Blue Phase and Alpha Phase move the colors of one channel. Usual: 0.0625, 0.1875, 0.3125 and 0.4375.
+- The phases take -1000000 to 1000000.
+
+The values (measured):
+
+- u is the distance of a pixel from the middle of a circle, divided by the width × Scale × Circle Scale.
+  - The middle of a circle at (x, y) is at the pixel x × width − 1 from the left. Pixels count from 0.
+  - It is at the pixel (1 − y) × height from the top.
+  - vidcut: a Scale × Circle Scale below 0.0000001 counts as 0.0000001.
+- Type 1 gives 6.25 × (√(u² + a²) − a), with a = 0.0000502.
+- Type 2 gives 0.351556 × (1 + sin(33.684211 × (√(u² + b²) − b))), with b = 0.0125. The sine takes radians.
+- Operation joins the values c of the circles that are not None, from circle 1 to circle 4. The joined value v starts at 0.
+  - Add: v + c. Subtract: v − c. Multiply: v × c. Minimum: the smaller of v and c. Difference: |v − c|.
+  - Maximum: the larger of v and the fractional part of c.
+  - Divide: 1 ÷ (nⁿ × the product of the values), where n is the number of these circles.
+    - At the middle of a Type 1 circle, its value is 0. A Resolve render still gives a finite color there, which the formula does not give.
+    - vidcut: where nⁿ × the product is below 1e-37 in size, v is 0. Thus the pixel stays finite. Its color differs from Resolve.
+- Each channel is 0.5 + 0.5 × cos(2π × (v + Phase + the phase of the channel)).
+
+#### The Mandelbrot tool
+
+- The Mandelbrot tool makes a picture of the Mandelbrot set (p. 2366).
+- Its one input is an Effect Mask (p. 2366).
+
+The Generate tab (p. 2367):
+
+- X Position and Y Position: the point of the plane at the middle of the picture. Usual: −0.5 and 0. X Position takes −3 to 2, and Y Position takes −2.1 to 2.1.
+- Zoom: usual 1. It takes 1 to 1000000.
+- Escape Limit: a point leaves the set at this distance from 0. Usual: 16. It takes 2 to 1000000.
+- Iterations: the most steps of a point. Usual: 256. It takes 1 to 1000000.
+- Rotation: usual 0, in degrees.
+
+The Color tab (pp. 2367–2368):
+
+- Grad Method: Continuous Potential or Iterations. Usual: Continuous Potential.
+- Gradient Curve: usual 0.125. It takes 0 to 1.
+- Red, Green, Blue and Alpha Phase: usual 0. Red, Green, Blue and Alpha Repetitions: usual 1.
+
+The values (measured):
+
+- One pixel is 5 ÷ (the width × 1.25^(Zoom − 1)) in the plane. Thus the scale follows the width.
+- The pixel in column i and row j from the top is (i − width ÷ 2, j + 1 − height ÷ 2) pixels from the middle. Pixels count from 0.
+  - Rotation turns this offset (dx, dy) to (dx × cos r − dy × sin r, dx × sin r + dy × cos r).
+  - X Position and Y Position are then added. Thus Y in the plane grows down the picture.
+- The steps of a point c: z starts at 0, and each step makes z² + c.
+  - The point leaves the set at the first step k where |z| ≥ Escape Limit. It leaves only when k ≤ Iterations − 2.
+  - A point that does not leave is 0 in all four channels.
+- Continuous Potential gives a level t from G = ln|z| ÷ 2^k at the step k.
+  - With g = Gradient Curve, v = (1 − G^g) ÷ g. At g = 0, v = −ln G.
+  - t = (v − the lowest v) ÷ (the highest v − the lowest v), over all the points of the picture that leave the set.
+  - Thus a change of X Position changes the colors of a point.
+  - vidcut: when all these points have the same v, t is 0 (not measured).
+- Iterations gives t = floor((Iterations − 1) × x^p) ÷ (Iterations − 1), with x = (k + 1) ÷ (Iterations − 1).
+  - p is 1 − Gradient Curve. At Gradient Curve 1, p is a little more than 0. Thus the points that leave give (Iterations − 2) ÷ (Iterations − 1).
+  - vidcut: p is 0.000001 or more.
+  - At Iterations 10000, the renders give these levels to within 0.00002. Gradient Curve 1 gives 0.99989 to each point that leaves.
+- Each channel is the fractional part of Repetitions × t + Phase. A whole number above 0 gives 1.
+
+#### The Day Sky tool
+
+- The Day Sky tool makes the light of a clear sky by day, from a model of the sky (p. 2360).
+- Its one input is an Effect Mask (p. 2361).
+- The tool list names it DaySky.
+
+The Controls tab (pp. 2361–2362):
+
+- Latitude 41.38, Longitude 2.15, Day 1, Month January, Time 12.0 and Turbidity 0.0. Day and Month are menus.
+- Latitude, Longitude, Time, Turbidity and Exposure take 0 to 1000000.
+- Do Tone Mapping: usual on. Exposure: usual 0.72. The Exposure row shows only with Do Tone Mapping on.
+
+The Advanced tab (pp. 2362–2363):
+
+- Horizon Brightness, Horizon Luminance Gradient, Circumsolar Region Intensity, Circumsolar Region Width and Backscattered Light. Each is 1.0.
+- Each of them takes 0 to 1000000.
+
+The values (measured):
+
+- The picture is the sky model of Preetham, Shirley and Smits ("A Practical Analytic Model for Daylight", 1999), with the turbidity T.
+- Each pixel looks in one direction. Rows and columns count from 0 at the top left.
+  - The angle θ from the zenith is 90° × (row + 1) ÷ (height + 1).
+  - The azimuth is 360° × column ÷ width, from the south toward the east. Thus the left edge looks south.
+- The place of the sun:
+  - The day J counts from 1 on 1 January. February has 28 days.
+  - The solar time t is Time + 0.170 sin(4π(J − 80) ÷ 373) − 0.129 sin(2π(J − 8) ÷ 355) + (M − Longitude) ÷ 15.
+  - M is 15 × floor(Longitude ÷ 15). Thus a larger Longitude makes the solar time earlier.
+  - The declination δ is 0.4093 sin(2π(J − 81) ÷ 368). The latitude l is Latitude.
+  - The sun is at 90° − asin(sin l sin δ − cos l cos δ cos(πt ÷ 12)) from the zenith.
+  - Its azimuth from the south is atan2(−cos δ sin(πt ÷ 12), −cos l sin δ − sin l cos δ cos(πt ÷ 12)).
+  - The paper has + cos l sin δ in the azimuth. The renders follow the true place of the sun.
+- T = 2 + 4 × Turbidity. The renders at Turbidity 0, 0.25, 0.5, 0.75 and 1 give it to within 0.003.
+  - Above 1, Resolve gives a sky with no sun ([gotchas](gotchas.md#resolves-fusion-page)). Turbidity 1.001 is above 1. vidcut keeps T = 2 + 4 × Turbidity.
+- The luminance Y and the chromaticities x and y each are the zenith value × F(θ, γ) ÷ F(0, θs).
+  - F(θ, γ) = (1 + A e^(B ÷ cos θ)) × (1 + C e^(Dγ) + E cos² γ). γ is the angle to the sun, and θs is the angle of the sun from the zenith.
+  - A to E and the three zenith values come from T and θs, as in the paper.
+- The sRGB matrix (D65) gives R, G and B from X, Y and Z. The renders agree with this model to 0.2 percent.
+- Where Y is below 0, X and Z are 0. A Horizon Brightness of 2 gives such a Y near the horizon.
+- Each Advanced value multiplies one of A to E, for Y, x and y alike. The renders agree to 0.8 percent.
+  - Horizon Brightness multiplies A, and Horizon Luminance Gradient multiplies B.
+  - Circumsolar Region Intensity multiplies C, and Circumsolar Region Width multiplies D.
+  - Backscattered Light multiplies E.
+- Do Tone Mapping multiplies each pixel by k ÷ (1 + k × Y). k is Exposure ÷ the log mean of Y in the picture, exp(mean(ln Y)).
+  - The render at Turbidity 0 agrees to 0.0014.
+  - vidcut: a Y below 0.000001 counts as 0.000001 in the mean (not measured).
 
 #### Edits
 
 - Add a tool with a node selected: the tool goes after it, in its picture's way (p. 1385). With no node selected, it joins nothing.
-- Add a Text+, a Background or a Fast Noise with a node selected: a new Merge goes after that node. The new tool joins the Foreground of the Merge. The Merge is then the selected node. One undo takes both away.
-  - With a mask selected, no Merge comes. The Text+, the Background or the Fast Noise joins nothing.
+- Add a Text+ or a generator with a node selected: a new Merge goes after that node. The new tool joins the Foreground of the Merge. The Merge is then the selected node. One undo takes both away.
+  - With a mask selected, no Merge comes. The Text+ or the generator joins nothing.
   - vidcut: a Media In added with a node selected does the same.
 - Add a mask with a tool selected: the mask goes on its effect mask. With a mask selected, the new mask goes after it. The first mask then goes into the new mask's effect mask.
 - Delete a node (Delete or Backspace, p. 1390): the nodes on each side join. The node before it becomes the selected node. The masks of a deleted tool stay, joined to nothing.
@@ -4140,13 +4308,27 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
   - In one read, the bar was empty while the pattern was gone. In another read, the track found a match on each frame, and the bar was never empty.
   - Play shows the bar of the last tracked frame on each image. After the project opens again, the bar is empty.
   - vidcut: the flipbook and the confidence bar are not built yet.
-- A click on a tracked path in the viewer selects the path. The toolbar of the viewer then shows the tools of a polyline: Insert and Modify, Modify Only, Smooth, Linear, Delete Points and others.
+- A click on a tracked part of a path in the viewer selects the path. In one read, two clicks on a gap did not select it.
+  - The toolbar of the viewer then shows the tools of a polyline. Among them are Insert and Modify, Modify Only, Smooth, Linear, Delete Points and Show Key Points.
   - Modify Only is lit first. Three reads show the rules below.
   - On a tracked part, a click adds nothing. A drag moves only the nearest frame point, by the move of the pointer. The frames next to it do not change.
   - In a gap, a click with Insert and Modify adds a point with no frame, no key and no tick. A drag of that point changes each frame of the gap.
-    - The keys at the ends of the gap stay. In two reads, the frames of the gap move at a constant speed along the two lines through the new point.
+    - The keys at the ends of the gap stay.
+    - In four reads, the frames of the gap move at a constant speed along the lines through the added points. The reads had one or two added points.
+    - The lengths of these lines are in fractions of the width and of the height.
+    - An added point shows only with Show Key Points on.
+  - In one read, a drag with Modify Only on the line between two added points moved nothing.
   - Undo takes back each drag.
-  - vidcut: the path tools of the viewer are not built yet.
+  - A click on a point of a polyline selects it. Command-click adds a point to the selection or takes it out (p. 1736). A selected point is yellow.
+  - Delete, Backspace and the Delete Point button take away the selected points (p. 1738). This also works with Modify Only (p. 1735).
+    - In one read, Delete took away the key of a frame point inside a tracked part. That frame then had the midpoint of the frames next to it.
+    - The ticks of the time ruler did not change. Undo put the key back.
+  - With the key focus in the viewer, Shift-I selects Insert and Modify, and Shift-M selects Modify Only (p. 1735). In one read, the playhead stayed.
+  - In one read, a new track over all of a gap kept the two added points of the gap. They then were between the end of the gap and the frame before it.
+  - vidcut: the toolbar shows only Insert and Modify, Modify Only and Delete Points. The added points of a selected path always show ([todo](todo/motion-tracking.md)).
+  - vidcut: only the added points and the frame points inside a tracked part can be selected. What Delete does to the other frame points is not measured ([todo](todo/motion-tracking.md)).
+  - vidcut: Shift+I and Shift+M select the tools while a path is selected. The pointer can be anywhere on the page.
+  - vidcut: a new key or a new track in a gap takes away the added points of that gap. The rule of the reads is not known yet ([todo](todo/motion-tracking.md)).
 - X Offset and Y Offset move the point that other nodes follow away from the middle of the pattern (p. 1789).
   - The viewer shows a dashed line from the middle of the pattern to that point (p. 1789).
   - The output Offset position of a pattern is Tracked Center plus the offsets.
@@ -4198,6 +4380,12 @@ The Operation of the Tracker (pp. 2848–2854):
   - Apply Mode, Operator and Subtractive/Additive show only with FG Over BG and BG Over FG. They act as on a [Merge](#the-merge) (p. 2849).
   - With nothing on the Foreground input, FG Only and FG Over BG give the background. The background does not move.
   - vidcut: BG Over FG then also gives the background.
+- Blend on the Settings tab mixes the output of Match Move with a picture that comes in. Its row takes keyframes.
+  - In one read with FG Over BG and Blend 0.5, the output was the mean of the merged picture and the background.
+  - In one read with FG Only and Blend 0.5, the output was the mean of the moved foreground and the foreground as it comes in. This was so also where the moved foreground was clear.
+  - With None, the output is the background, also with Blend 0.5.
+  - vidcut: BG Only and BG Over FG mix with the background. This is not measured ([todo](todo/motion-tracking.md)).
+  - vidcut: with FG Only, the masks also mix with the foreground. This is not measured ([todo](todo/motion-tracking.md)).
 - Edges sets what lies around the moved picture (p. 2852). The menu has Black, Wrap, Duplicate and Mirror. The default is Black.
   - Black leaves it clear. Wrap fills it from the other side, and Duplicate repeats the edge pixel. Mirror fills it with the mirrored picture.
   - The Edges act on the moved picture of each Merge choice. With Wrap or Mirror, the foreground of FG Over BG covers the whole frame.
@@ -4326,7 +4514,7 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
 - `grade.set`, `grade.clear` and `grade.printer` take `node`, the number of a corrector. Without it, they change node 1.
 - `grade.printer` takes `points`: 1 for a full point, 0.5 for a half point and 0.25 for a quarter point.
 - `gui.page` with `grade` selects Clip or Timeline on the Color page.
-- `gui.page` with `palette` selects the Primaries, the Curves, the Qualifier, the Window or the Key palette. With `primaries`, it selects Wheels, Bars or Log.
+- `gui.page` with `palette` selects the Primaries, Curves, Qualifier, Window, Magic Mask or Key palette. With `primaries`, it selects Wheels, Bars or Log.
 - `gui.page` with `window` selects the current window of the Window palette.
 - `gui.state` gives the `grade`, the `palette`, the `primaries` mode, the `curve` and the `window`.
 
@@ -4658,7 +4846,7 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - vidcut: the Key palette keeps the height of the Primaries palette.
   - vidcut: a typed value outside the range goes to the nearest end.
   - vidcut: the resets work the same. Reset in the Key palette resets the Key Input and the Key Output, and keeps the Key Input Invert.
-  - vidcut: `grade.clear` with `node` and `palette` resets one palette of the node: `primaries`, `curves`, `window` or `key`.
+  - vidcut: `grade.clear` with `node` and `palette` resets one palette of the node: `primaries`, `curves`, `qualifier`, `window`, `magic_mask` or `key`.
   - vidcut: `grade.set` with `key_gain`, `key_offset` and `key_invert`. It refuses a value outside the range.
   - vidcut: the key out acts in serial nodes and in the mixers in the same way.
   - vidcut: each keyframe of a corrector holds its Key Output. A change goes to a keyframe as the values do.
@@ -5161,7 +5349,39 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
   - vidcut: an added, removed or converted window changes the window list of each keyframe.
   - vidcut: the Window palette and the viewer show the windows of the keyframe that a change goes to.
 
-Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.window.convert`, `grade.window.copy` and `grade.window.paste`.
+- **Tracking** (pp. 3307–3315):
+  - The manual:
+    - The Tracker palette in Window mode tracks the windows of the current node. Pan, Tilt, Zoom, Rotate and Perspective 3D set what a track finds (p. 3313).
+    - A new track overwrites the earlier tracking data of the window (p. 3309).
+    - The tracking data is separate from the window values. A change of the window offsets it from the tracked path (p. 3309).
+    - On a frame with no tracking data, the window stays where it was at the first or the last tracked frame (p. 3310).
+    - Copy Track Data and Paste Track Data work between windows of one node. A paste keeps the shape of the window (p. 3311).
+  - Measured on a 1920 × 1080 timeline, with circles, linear windows and a polygon:
+    - A track holds a 3 × 3 matrix for each tracked frame. The matrix of the first tracked frame is the identity.
+    - The matrix moves a place on the first tracked frame to its place on that frame.
+    - A place is in pixels of the timeline, with x to the right and y up from the pixel (960, 540).
+    - The key of a tracked circle or linear window is its own key at the place that the inverse of the matrix gives.
+      - This fits each circle to 0.0005, also with Perspective 3D. It fits a linear window that pans, tilts and turns exactly.
+      - Thus a zoom scales the softness with the shape. The palette keeps its Size and Soft values.
+    - With Perspective 3D, the edges of a linear window are in the same place. Near its corners, its ramp is steeper than that rule gives. This is not solved.
+    - The corners of a polygon move by the matrix, and then go to whole pixels. One read fits this, with Perspective 3D, on frame 47.
+    - The palette values do not change on the tracked frames. A track adds no keyframe.
+    - Copy Track Data and Paste Track Data copy all matrices.
+  - vidcut: `track` of a window holds one matrix for each frame from `first` on. `grade.window.track.set` puts a track on a window.
+    - `grade.window.track.clear` takes the track off, as Reset Track Data on Active Window.
+    - The window values act on the place of the window before the track. Thus a change of the window offsets it from the tracked path.
+    - The track counts source frames, as the keyframes do. Thus it stays on its content through trims, slips and splits.
+    - A frame before the first matrix takes the first matrix. A frame after the last matrix takes the last matrix.
+    - The pixel (960, 540) is the place of a window at Pan 50 and Tilt 50. vidcut uses that place on each timeline size (not measured).
+    - A curve and a gradient window take the rule of the circle (not measured).
+    - The keyframes of a corrector hold no track. A tracked window keeps its track between its keyframes and after them.
+    - `grade.window.copy` copies no track. A window that takes a paste keeps its track (not measured).
+    - `grade.get` shows each track. `grade.window.track.set` with that track on another window does Copy Track Data and Paste Track Data.
+    - A copy of a node to another clip moves the frames of its tracks as it moves its keyframes (not measured).
+    - An applied still moves its tracks in the same way. When it holds its keyframes on the frame of the still, each track holds its matrix of that frame (not measured).
+    - The Tracker palette and the outline of a tracked window in the viewer are not there yet ([todo](todo/window-tracking.md)).
+
+Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.window.convert`, `grade.window.copy`, `grade.window.paste`, `grade.window.track.set` and `grade.window.track.clear`.
 
 ### 8.24 Adjustment clips (pp. 1145, 1154, 3375–3376)
 
@@ -5475,6 +5695,17 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The mask of a node is the union of its subjects (p. 3296).
   - In one node, the Magic Mask and a qualifier key give their intersection. The Magic Mask and a window also do (p. 3289).
   - The mask has hard edges. It does not make the soft edges of hair (pp. 3292, 3297).
+  - The palette has a toolbar, the Click list and the mask controls. When it is empty, it asks for a click in the viewer (p. 3285).
+  - The toolbar has these tracking controls, from left to right (p. 3285):
+    - Go To Reference Frame and Go To First Frame of Tracked Area.
+    - Track One Frame Reverse, Track Reverse, Stop Tracking, Track Forward and Reverse, Track Forward and Track One Frame Forward.
+    - Go To Last Frame of Tracked Area.
+  - Track Forward tracks from the current frame to the end of the clip. Track Reverse tracks to its start. Track Forward and Reverse does both (p. 3285).
+  - Track One Frame Forward and Track One Frame Reverse track one frame and stop (p. 3285).
+  - Two click tools are at the right of the toolbar. The plus eyedropper adds an area, and the minus eyedropper removes an area (p. 3286).
+  - Positive clicks are blue, and negative clicks are red. A drag moves a click (p. 3282).
+  - The Click list selects, turns on and off, and deletes each click (p. 3282).
+  - The bar of each click shows its tracked frames in blue. A mark shows its reference frame (pp. 3283, 3286).
 - vidcut:
   - The Magic Mask is a part of a corrector of the grade of a clip ([design](design/analysis.md#subject-masks)).
   - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality or one click. `grade.mask.clear` deletes one click or all of them.
@@ -5507,7 +5738,24 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - `grade.clear` of a node, or of all nodes with `keep_nodes`, also deletes the Magic Mask.
   - Only a corrector of the grade of a clip has a Magic Mask. Each click is from 0 to 1 across and down the frame.
   - A click on a frame outside the clip, for example after a split, makes no mask. An export skips it.
-  - The palette, Smart Refine, Matte Finesse and the paint brushes come later ([todo](todo/subject-masks.md)).
+  - The Magic Mask palette of the Color page is between Window and Key. `gui.page` with `palette` `magic_mask` selects it.
+    - Its toolbar has the tracking controls in the order of the manual, the two click tools, Invert Mask and Quality.
+    - The layout, the look of the clicks and the rules below that are marked "not measured" wait for a run ([todo](todo/subject-masks.md)).
+  - A click in the viewer sends `grade.mask.click`. The plus tool makes a positive click, and the minus tool a negative click.
+    - The plus tool is on when the palette opens (not measured).
+  - The viewer shows the clicks of the frame at the playhead: blue, red, or gray when off. A click shows only on its own frame (not measured).
+    - A click on a dot selects it. A drag of a dot sends `grade.mask.set` with its new place. Delete deletes the selected click.
+  - The Click list has a row for each click: its switch, its color, its number, its subject, its bar and a delete button.
+    - A pick of a row selects the click and moves the playhead to its frame (not measured).
+  - A track button sends `grade.mask.track` from the frame of the clicks that the frame at the playhead comes from (not measured).
+    - That frame is the frame at the playhead when it has clicks. Else it is the frame of the clicks of its track.
+    - Track One Frame tracks up to the next frame, and the playhead moves to that frame (not measured).
+    - Stop Tracking cancels the job of the track (`jobs.cancel`).
+    - Go To Reference Frame goes to that frame of the clicks. With no such frame, it goes to the frame of the first click.
+    - Go To First Frame of Tracked Area and Go To Last Frame of Tracked Area go to the ends of the track from that frame.
+  - Invert Mask and Quality send `grade.mask.set`. They act after the first click.
+  - Reset in the palette sends `grade.clear` with `palette` `magic_mask`. It deletes the Magic Mask of the node (not measured).
+  - Mask Overlay, Smart Refine, Matte Finesse and the paint tools come later ([todo](todo/subject-masks.md)).
 
 ### 8.30 Smart Reframe (pp. 735, 771–772, 815, 920, 956–957, 1208)
 
@@ -6737,7 +6985,7 @@ The Audio page follows the Fairlight page of the manual.
   - A click on the header makes the track the target of the edit functions (not measured).
   - Its right-click menu has Add Audio Track, Remove Track and Change Track Type to (§6).
 
-### 9.2 Buses (pp. 3802, 3810, 3813, 3930, 3938, 4124)
+### 9.2 Buses (pp. 3802, 3810, 3812, 3813, 3930, 3938, 3960, 4124)
 
 - **Buses** (pp. 3802, 3810):
   - Each timeline has its own buses. A new timeline has one bus, Bus 1. Each audio track outputs to Bus 1 (p. 3802).
@@ -6746,18 +6994,40 @@ The Audio page follows the Fairlight page of the manual.
   - The Bus Format window shows the buses and their channels as "Used: 1/256 (2/512)".
   - vidcut: a timeline has 256 buses at most, with 512 channels in all (not measured).
   - `bus.list` gives the buses of the open timeline. For each bus, it gives the id (`B1`, `B2`, …), the name, the format, the fader and the mute. It also gives the outputs and the tracks that output to the bus.
-  - `bus.add` (Add Bus, p. 3810) adds a bus after the others. The bus is Stereo. `format` gives another format.
-  - The name of the new bus is Bus and a number.
-  - vidcut: the number is the count of the buses with the new bus. When a bus has that name, the number goes up until no bus has it (not measured).
+  - `bus.add` (Add Bus, p. 3810) adds a bus at the end of the list. The bus is Stereo. `format` gives another format.
+  - A new bus takes the lowest number that no bus has. Its id is B and that number. Its name is Bus and that number (4 cases).
+  - The name of a new bus can be the same as the name of another bus. The track headers show each bus as its id and its name.
   - `bus.set` changes the name, the format, the fader, the mute and the outputs of a bus. A name of 80 characters stays whole.
   - `bus.remove` (Delete Bus, p. 3938) removes a bus. The tracks and the buses that output to it lose that output.
   - A track that output only to the removed bus then has no output. It does not go to Bus 1.
-  - The other buses keep their names. The buses after the removed bus get new ids.
+  - The other buses keep their names and their ids.
   - Bus 1 cannot be removed.
   - A bus has a mute. It has no solo.
   - vidcut: a compound clip that is open shows the buses of a new timeline. The bus requests refuse to change them.
   - The project file keeps the buses with their timeline. Each bus request is one undo step, also a rename.
   - The undo of `bus.remove` also gives back the outputs of the tracks to that bus ([gotchas](gotchas.md#resolves-edits)).
+- **The Bus Format window** (p. 3810):
+  - Fairlight > Bus Format opens the window. vidcut: Audio > Bus Format.
+  - The list has the columns Name, Format, Channels and Color, with a row for each bus. A click selects a row. Ctrl+Click and Shift+Click select more rows.
+  - A double-click on a name gives a text field. A click on a format opens the menu of the formats and selects the row.
+  - Below the list are Add Bus, the Used text, Duplicate, Remove and OK. The Used text shows the buses and the channels.
+  - The manual gives the window OK and Cancel. The window has no Cancel.
+  - Each change applies at once, also with the window open. OK closes the window.
+  - Add Bus in the window follows the rule of `bus.add`, also after a Remove in the same window.
+  - Add Bus, Remove, Duplicate and a change of the format are one undo step each. A Remove of several rows is one step.
+  - A rename is not an undo step ([gotchas](gotchas.md#resolves-edits)). vidcut: a rename is one undo step.
+  - After Add Bus and Duplicate, no row is selected.
+  - Remove stays grey while Bus 1 is selected.
+  - Remove of a bus in use asks first: "Remove Selected Bus?", with Cancel and Remove.
+  - vidcut: the window sends `bus.add`, `bus.remove` and `bus.set` for its changes.
+  - vidcut: the window has no Color, Duplicate, selection of several rows and question before Remove yet ([todo](todo/audio-page.md)).
+- **The Mixer** (pp. 3930, 3812, 3960):
+  - With buses, the Mixer has the strips of the tracks at the left and the strips of the buses at the right (p. 3930).
+  - vidcut: a bus strip has the name, the fader, the mute, the format and the Bus Outputs. It has no meter yet ([todo](todo/audio-page.md)).
+  - The Bus Outputs of a strip have a plus button. It opens a menu of the buses. A pick adds the bus as an output (p. 3812). Ctrl+Click picks more buses (p. 3960).
+  - vidcut: the menu has a box for each bus. A click on a box adds the bus or removes it. The menu of a bus does not list that bus.
+  - `mixer.preview` plays the fader of a strip while it moves. Its `strip` is a track or a bus. `bus.set` keeps the level of a bus.
+  - vidcut: a compound clip that is open shows no bus strips and no Bus Outputs.
 - **Bus Outputs** (pp. 3802, 3813):
   - An audio track outputs to 10 buses at most (p. 3802).
   - `track.set` with `outputs` sets them, and `track.list` gives them.
@@ -6791,8 +7061,10 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: a channel of an Adaptive track that these rules do not cover follows the downmix of FFmpeg.
   - A bus that outputs to another bus has a pan. It acts on what goes to a Stereo or a 5.1 bus. vidcut has no bus pan yet ([todo](todo/audio-page.md)).
   - The Dialogue Leveler of a track needs a track of one or two channels (§9).
-  - The monitor label of the toolbar shows the name of Bus 1, as "Main -> Auto".
-  - vidcut: playback plays Bus 1 (not measured).
+  - Playback plays one bus: the bus that the monitor menu of the toolbar selects. A track that goes only to other buses is not heard.
+  - With one bus, the monitor label of the toolbar shows the name of Bus 1, as "Main -> Auto". With more buses, the label has a menu of the buses. A tick marks the bus that plays.
+  - In the one timeline measured, the menu stayed on Bus 1 when Bus 2 was added.
+  - vidcut: playback plays Bus 1. The toolbar has no monitor menu yet ([todo](todo/audio-page.md)).
   - A transcription hears the tracks, not a bus. Thus the outputs and the buses do not change what it hears.
 - **Export** (pp. 4124–4125):
   - An export has one or more Output Tracks. Each Output Track is one bus as one audio stream of the file.
@@ -6812,6 +7084,8 @@ The Audio page follows the Fairlight page of the manual.
   - The Output Tracks keep their count when another timeline opens. On a timeline with only Bus 1, each becomes Bus 1 (5 cases).
   - In one case, a row of Bus 2 stayed Bus 2 on another timeline with a Bus 2.
   - vidcut: `export` refuses an Output Track whose bus is not in the timeline.
+  - vidcut: the Export page has a row for each Output Track, with the bus menu, the channels, the plus button and the minus button. A new row is Bus 1 (not measured).
+  - vidcut: a WAV, MP3, FLAC, M4A or Ogg file has no plus button. A switch to one of them keeps the first Output Track only.
   - An OTIO export of Resolve has no buses and no outputs.
   - vidcut: an OTIO export keeps the buses in the vidcut metadata of the timeline, and the outputs of each track in its own track metadata. A track that does not output to Bus 1 alone gives the note `bus_outputs_kept`.
 

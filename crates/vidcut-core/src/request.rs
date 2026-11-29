@@ -9,16 +9,17 @@ use crate::export::{EncoderChoice, ExportSettings};
 use crate::looks::{LookKind, SubtitleLook, TitleLook};
 use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, BackgroundFill, BlendMode, BlurClipping, BlurFilter,
-    Border, BorderLevel, CellShape, CompositeMode, Connect, DuckDetect, DynamicZoom, Ease,
-    EbuLevel, EffectType, EffectValue, FillMethod, FilterMethod, FindModel, FindValues,
+    Border, BorderLevel, CellShape, CircleShape, CompositeMode, Connect, DuckDetect, DynamicZoom,
+    Ease, EbuLevel, EffectType, EffectValue, FillMethod, FilterMethod, FindModel, FindValues,
     FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade, GradeKeyKind,
     GradeWindow, GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset, Handle,
-    InterpolationSpace, JoinStyle, LowerThirdLine, MaskChannel, MergeEdges, MergeOperator, Node,
-    NoiseColoring, PaintMode, PathCenter, PathSample, PatternChannel, PictureTool,
-    PictureTransition, PivotType, Place, ReferenceTime, Stabilization, StabilizeMode, Stabilizing,
-    SubPixel, Subject, SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle,
-    ToolType, TrackClip, TrackWay, TrackerMerge, TrackerOperation, VignetteMode, VignetteShape,
-    WindowKind, WindowMethod, ZoomBox,
+    InterpolationSpace, JoinStyle, LowerThirdLine, MandelbrotGradient, MaskChannel, MergeEdges,
+    MergeOperator, Node, NoiseColoring, PaintMode, PathBend, PathCenter, PathSample,
+    PatternChannel, PictureTool, PictureTransition, PivotType, Place, PlasmaOperation,
+    ReferenceTime, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle,
+    TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay,
+    TrackerMerge, TrackerOperation, TransformGamma, TransformSpace, VignetteMode, VignetteShape,
+    WindowKind, WindowMethod, WindowTrack, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -1926,14 +1927,15 @@ pub enum Request {
         #[serde(default)]
         look: Option<String>,
     },
-    /// The buses of the open timeline, `B1` first: each with its id, name,
-    /// format, channels, fader, mute, the buses it outputs to and the audio
-    /// tracks that output to it.
+    /// The buses of the open timeline in their order, `B1` first: each with
+    /// its id, name, format, channels, fader, mute, the buses it outputs to
+    /// and the audio tracks that output to it.
     #[serde(rename = "bus.list")]
     BusList {},
-    /// Add Bus: add a bus after the others, at most 256 buses with 512
-    /// channels in all. Left out, the name is Bus and the next number that
-    /// no bus has. Returns the id of the bus as `bus`. No track outputs to
+    /// Add Bus: add a bus at the end of the list, at most 256 buses with
+    /// 512 channels in all. The bus takes the lowest number that no bus
+    /// has: its id is `B` and that number. Left out, the name is Bus and
+    /// that number. Returns the id of the bus as `bus`. No track outputs to
     /// it yet.
     #[serde(rename = "bus.add")]
     BusAdd {
@@ -1969,8 +1971,8 @@ pub enum Request {
         outputs: Option<Vec<String>>,
     },
     /// Delete Bus: remove a bus of the open timeline. The tracks and buses
-    /// that output to it lose that output. The buses after it are
-    /// renumbered. `B1` cannot be removed.
+    /// that output to it lose that output. The other buses keep their ids.
+    /// `B1` cannot be removed.
     #[serde(rename = "bus.remove")]
     BusRemove {
         /// The id of the bus (`B1`).
@@ -3354,7 +3356,8 @@ pub enum Request {
     /// does, and the nodes and their links stay. With `node` or
     /// `keep_nodes`, the keyframes stay, and the values go back where
     /// `grade.set` changes them. The palette `primaries` keeps the Auto
-    /// Color tool of the corrector. Each acts on one node stack layer.
+    /// Color tool of the corrector. The palette `magic_mask` deletes the
+    /// Magic Mask of the node. Each acts on one node stack layer.
     #[serde(rename = "grade.clear")]
     GradeClear {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4042,8 +4045,8 @@ pub enum Request {
     },
     /// Copy a window of a corrector of the grade of a clip, or with
     /// `timeline` of the timeline grade (Copy Window in the Window
-    /// palette). Returns it as `settings`, ready for `grade.window.paste`.
-    /// The GUI also keeps it on its clipboard.
+    /// palette). Returns it as `settings`, with no track, ready for
+    /// `grade.window.paste`. The GUI also keeps it on its clipboard.
     #[serde(rename = "grade.window.copy")]
     GradeWindowCopy {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4070,8 +4073,9 @@ pub enum Request {
     /// Paste a copied window into a corrector of the grade of a clip, or
     /// with `timeline` of the timeline grade (Paste Window and Paste
     /// Append Window). Onto a window of the same shape, that window takes
-    /// the copy; its name and whether it is on stay. Else, or with
-    /// `append`, the copy goes last in the window list, on, with no name.
+    /// the copy; its name, its track and whether it is on stay. Else, or
+    /// with `append`, the copy goes last in the window list, on, with no
+    /// name and no track.
     /// Returns the `window` number that took it. Default: the GUI's
     /// clipboard.
     #[serde(rename = "grade.window.paste")]
@@ -4122,6 +4126,45 @@ pub enum Request {
         /// in place of its clip grade. Not with `timeline` or `layer`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         group: Option<GroupGrade>,
+        /// The number of the corrector, from 1.
+        node: u32,
+        /// The number of the window in the window list, from 0.
+        window: usize,
+    },
+    /// Put a track on a window of a corrector of the grade of a clip, or
+    /// with `timeline` of the timeline grade. The key of the window then
+    /// moves with it. The new track takes the place of the old one. The
+    /// window values stay. `grade.get` shows the track of each window.
+    #[serde(rename = "grade.window.track.set")]
+    GradeWindowTrackSet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// The timeline grade of the open timeline, in place of a clip.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        timeline: bool,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        /// The number of the corrector, from 1.
+        node: u32,
+        /// The number of the window in the window list, from 0.
+        window: usize,
+        track: WindowTrack,
+    },
+    /// Take the track off a window of a corrector of the grade of a clip,
+    /// or with `timeline` of the timeline grade. The window values stay.
+    #[serde(rename = "grade.window.track.clear")]
+    GradeWindowTrackClear {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// The timeline grade of the open timeline, in place of a clip.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        timeline: bool,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
         /// The number of the corrector, from 1.
         node: u32,
         /// The number of the window in the window list, from 0.
@@ -4747,7 +4790,7 @@ pub enum Request {
         /// `center`, `size` and `rotation` of the area on it.
         #[serde(default)]
         at: Option<TimeSpec>,
-        /// Each path also gives every sample.
+        /// Each path also gives every sample, and its `bends` when it has them.
         #[serde(default)]
         samples: bool,
     },
@@ -4773,8 +4816,9 @@ pub enum Request {
         samples: Vec<PathSample>,
     },
     /// Change the motion path of a pattern of the tracker `node` of a clip.
-    /// `clear` works first, then `samples`. A pattern without a path gets
-    /// one. `comp.set` renames the pattern.
+    /// `clear` works first, then `remove`, then `samples`, then `bends`. A
+    /// pattern without a path gets one. A bend stays while its two samples are
+    /// next to each other on the path. `comp.set` renames the pattern.
     #[serde(rename = "motion.set")]
     MotionSet {
         clip: ClipRef,
@@ -4791,6 +4835,16 @@ pub enum Request {
         /// across that part.
         #[serde(default)]
         clear: Option<[i64; 2]>,
+        /// Frames of the file whose keys go. Each tracked frame next to one of
+        /// them keeps its place. Thus a frame inside a tracked part then lies
+        /// halfway between the frames next to it, and stays in the part.
+        #[serde(default)]
+        remove: Option<Vec<i64>>,
+        /// All the points of the path with no frame, in the order of the
+        /// path. They take the place of the bends that the path has. `[]`
+        /// removes them.
+        #[serde(default)]
+        bends: Option<Vec<PathBend>>,
     },
     /// Take the motion paths off patterns of the tracker `node` of a clip:
     /// `patterns`, or each pattern with a path. Each pattern stays, and goes
@@ -5696,13 +5750,19 @@ pub enum Request {
         #[serde(default)]
         on: Option<bool>,
     },
-    /// Hear `track`'s fader at `volume_db` in the timeline preview at once,
-    /// without changing the project: what the Mixer's fader does while it is
-    /// dragged; `track.set` keeps a level. `live: false` in the result:
-    /// nothing plays the timeline now. A track with no sound in the
-    /// timeline's mix (muted, left out by solo, or empty) is an error.
+    /// Hear the fader of a Mixer strip at `volume_db` in the timeline
+    /// preview at once, without changing the project: what the Mixer's
+    /// fader does while it is dragged; `track.set` and `bus.set` keep a
+    /// level. `live: false` in the result: nothing plays the timeline now.
+    /// A track with no sound in the timeline's mix (muted, left out by
+    /// solo, or empty) is an error, and so is a bus that the timeline does
+    /// not have.
     #[serde(rename = "mixer.preview")]
-    MixerPreview { track: String, volume_db: f64 },
+    MixerPreview {
+        /// The strip: an audio track (`A1`) or a bus (`B2`).
+        strip: String,
+        volume_db: f64,
+    },
     /// The loudness meter of the mix (ITU-R BS.1770-4, as
     /// `analyze.loudness`): what the timeline plays, before the monitoring
     /// mute. Loudness is in LUFS, and null where there is no level (-70
@@ -5960,6 +6020,15 @@ pub enum Request {
         /// from 1 to 8. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         element: Option<u8>,
+        /// Select the motion path of this pattern of the active `tracker`
+        /// in the viewer, from 1. `0` selects none. Left out, no path is
+        /// selected.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<u32>,
+        /// What a click or a drag on the selected motion path does. Left
+        /// out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path_tool: Option<PathTool>,
     },
     /// The node editor of the shown page. Each value left out stays.
     /// Answers what `gui.state` does.
@@ -6401,6 +6470,9 @@ pub enum GradePalette {
     Qualifier,
     /// The Custom curves of the corrector and their Intensity.
     Curves,
+    /// The Magic Mask of the corrector: its clicks, their tracks, Invert
+    /// Mask and Quality.
+    MagicMask,
 }
 
 /// The Custom curve that the Curves palette shows, and its link.
@@ -7694,6 +7766,9 @@ pub enum GuiPanel {
     Jobs,
     /// The Mixer: track faders, mute, solo and meters.
     Mixer,
+    /// The Bus Format window: the buses of the open timeline. Each change
+    /// in it applies at once.
+    BusFormat,
     /// Application preferences.
     Preferences,
     /// Keyboard Customization: the keys of each action.
@@ -7848,6 +7923,19 @@ pub enum PoolMode {
     /// `clip_color` and `online_status`, they go under a heading for each
     /// value.
     Metadata,
+}
+
+/// What a click or a drag on the selected motion path in the viewer does.
+/// On a part that a track found, a drag moves the nearest frame and no
+/// other frame. A drag of a bend moves the bend.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PathTool {
+    /// A click or a drag on a gap adds a bend there.
+    InsertAndModify,
+    /// A drag moves a point of the path and adds no bend.
+    #[default]
+    ModifyOnly,
 }
 
 /// What `gui.screenshot` captures.
@@ -8274,7 +8362,8 @@ pub struct NodeChange {
     /// On, the values of the node do not change until it is unlocked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locked: Option<bool>,
-    /// How much of a `blur`, an `effect` or a `merge` shows, from 0 to 1.
+    /// How much of a `blur`, an `effect`, a `merge` or a `tracker` shows,
+    /// from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blend: Option<f64>,
     /// On, with a mask on its effect mask, a tool works on the full picture,
@@ -8744,7 +8833,8 @@ pub struct NodeChange {
     pub contrast: Option<f64>,
     /// How fine a `fast_noise` is: its cells across the width of the
     /// picture, and with `lock_xy` also across its height, from 0 to
-    /// 1000000.
+    /// 1000000. On a `plasma`, it is the size of all its rings, from 0
+    /// to 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<f64>,
     /// Without `lock_xy`, the cells of a `fast_noise` across the height of
@@ -8767,6 +8857,149 @@ pub struct NodeChange {
     /// The color at level 1 of a `two_color` `fast_noise`, as `top_left`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color2: Option<[f64; 4]>,
+    /// How a `plasma` joins the values of its circles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circle_operation: Option<PlasmaOperation>,
+    /// The form of the rings of circle 1 of a `plasma`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circle1_shape: Option<CircleShape>,
+    /// The middle of circle 1 of a `plasma`, as `start`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circle1_center: Option<[f64; 2]>,
+    /// The size of the rings of circle 1 of a `plasma`: 2 makes them twice
+    /// as wide. From 0 to 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circle1_scale: Option<f64>,
+    /// The form of the rings of circle 2 of a `plasma`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circle2_shape: Option<CircleShape>,
+    /// The middle of circle 2 of a `plasma`, as `start`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circle2_center: Option<[f64; 2]>,
+    /// The size of the rings of circle 2 of a `plasma`: 2 makes them twice
+    /// as wide. From 0 to 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circle2_scale: Option<f64>,
+    /// The form of the rings of circle 3 of a `plasma`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circle3_shape: Option<CircleShape>,
+    /// The middle of circle 3 of a `plasma`, as `start`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circle3_center: Option<[f64; 2]>,
+    /// The size of the rings of circle 3 of a `plasma`: 2 makes them twice
+    /// as wide. From 0 to 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circle3_scale: Option<f64>,
+    /// The form of the rings of circle 4 of a `plasma`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circle4_shape: Option<CircleShape>,
+    /// The middle of circle 4 of a `plasma`, as `start`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circle4_center: Option<[f64; 2]>,
+    /// The size of the rings of circle 4 of a `plasma`: 2 makes them twice
+    /// as wide. From 0 to 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circle4_scale: Option<f64>,
+    /// Added to the phase of each channel of a `plasma`, from -1000000 to
+    /// 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<f64>,
+    /// The phase of red of a `plasma` or a `mandelbrot`, from -1000000 to
+    /// 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub red_phase: Option<f64>,
+    /// The phase of green, as `red_phase`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub green_phase: Option<f64>,
+    /// The phase of blue, as `red_phase`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blue_phase: Option<f64>,
+    /// The phase of the alpha, as `red_phase`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha_phase: Option<f64>,
+    /// The point of the plane at the middle of a `mandelbrot` across, from
+    /// -3 to 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_position: Option<f64>,
+    /// The point of the plane at the middle of a `mandelbrot` up, from -2.1
+    /// to 2.1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_position: Option<f64>,
+    /// How large a `mandelbrot` shows, from 1 to 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f64>,
+    /// The distance from 0 at which a point leaves a `mandelbrot`, from 2 to
+    /// 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escape_limit: Option<f64>,
+    /// The most steps of a point of a `mandelbrot`, from 1 to 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iterations: Option<f64>,
+    /// How the steps of a point of a `mandelbrot` become its level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient_method: Option<MandelbrotGradient>,
+    /// How wide the blend of a `mandelbrot` from the set to the outside is,
+    /// from 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient_curve: Option<f64>,
+    /// How many times red of a `mandelbrot` repeats over the levels, from
+    /// -1000000 to 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub red_repetitions: Option<f64>,
+    /// How many times green repeats, as `red_repetitions`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub green_repetitions: Option<f64>,
+    /// How many times blue repeats, as `red_repetitions`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blue_repetitions: Option<f64>,
+    /// How many times the alpha repeats, as `red_repetitions`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha_repetitions: Option<f64>,
+    /// The latitude of a `day_sky`, in degrees north, from 0 to 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latitude: Option<f64>,
+    /// The longitude of a `day_sky`, in degrees, from 0 to 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub longitude: Option<f64>,
+    /// The hour of the day of a `day_sky`, from 0 to 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<f64>,
+    /// How hazy the air of a `day_sky` is: 0 is clear and 1 is hazy. From 0
+    /// to 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turbidity: Option<f64>,
+    /// The mean light of a `day_sky` before its tone map, from 0 to 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exposure: Option<f64>,
+    /// Multiplies the light of a `day_sky` near the horizon, from 0 to
+    /// 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizon_brightness: Option<f64>,
+    /// Multiplies how fast the light of a `day_sky` changes toward the
+    /// horizon, from 0 to 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizon_luminance: Option<f64>,
+    /// Multiplies the light of a `day_sky` near the sun, from 0 to
+    /// 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circumsolar_intensity: Option<f64>,
+    /// Multiplies the width of the light of a `day_sky` near the sun, from
+    /// 0 to 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circumsolar_width: Option<f64>,
+    /// Multiplies the backscattered light of a `day_sky`, from 0 to
+    /// 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backscattered_light: Option<f64>,
+    /// The day of the month of a `day_sky`, from 1 to 31.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day: Option<u8>,
+    /// The month of a `day_sky`, from 1 (January) to 12.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub month: Option<u8>,
+    /// On, a tone map brings the light of a `day_sky` into 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone_mapping: Option<bool>,
     #[serde(flatten)]
     pub values: KindChange,
 }
@@ -9060,7 +9293,8 @@ pub struct KindChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<f64>,
     /// Turns a Vignette's shape counter-clockwise, in `advanced`, in degrees
-    /// from -360 to 360.
+    /// from -360 to 360. Turns a `mandelbrot` counterclockwise, in degrees
+    /// from -1000000 to 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation: Option<f64>,
     /// How much wider than high a Vignette's shape is, from 0.2 to 5.
@@ -9101,6 +9335,20 @@ pub struct KindChange {
     /// How strong a Sharpen's detail of the colors is, from 1 to 5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sharpen_chroma: Option<f64>,
+    /// The primaries of the picture that comes in to a Color Space
+    /// Transform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_color_space: Option<TransformSpace>,
+    /// The curve of the picture that comes in to a Color Space Transform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_gamma: Option<TransformGamma>,
+    /// The primaries of the picture that goes out of a Color Space
+    /// Transform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_color_space: Option<TransformSpace>,
+    /// The curve of the picture that goes out of a Color Space Transform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_gamma: Option<TransformGamma>,
 }
 
 /// A change to a clip's Dynamic Zoom: each field given replaces its own,

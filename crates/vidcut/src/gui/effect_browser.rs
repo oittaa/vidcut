@@ -10,7 +10,7 @@ use super::workspace::{Workspace, dim};
 
 type Card = (&'static str, EffectType);
 
-pub const GROUPS: [(&str, &[Card]); 4] = [
+pub const GROUPS: [(&str, &[Card]); 5] = [
     (
         "Blur",
         &[
@@ -19,6 +19,10 @@ pub const GROUPS: [(&str, &[Card]); 4] = [
         ],
     ),
     ("Light", &[("Glow", EffectType::Glow)]),
+    (
+        "Color",
+        &[("Color Space Transform", EffectType::ColorSpaceTransform)],
+    ),
     (
         "Film Emulation",
         &[
@@ -138,6 +142,26 @@ fn paint(painter: &Painter, rect: Rect, kind: EffectType) {
             }
             let edge = Rect::from_x_y_ranges(middle..=middle + line, rect.y_range());
             painter.rect_filled(edge, 0.0, colors.text);
+        }
+        EffectType::ColorSpaceTransform => {
+            let c = rect.center();
+            let r = rect.height() * 0.4;
+            for (k, scale) in [(0, 1.0), (1, 0.6)] {
+                let corners: Vec<_> = (0..3)
+                    .map(|i| {
+                        let turn = std::f32::consts::TAU * (i as f32 / 3.0 + 0.25);
+                        c + vec2(turn.cos(), -turn.sin()) * r * scale
+                    })
+                    .collect();
+                let a = if k == 0 { 110 } else { 255 };
+                let line = Color32::from_rgba_unmultiplied(
+                    colors.text.r(),
+                    colors.text.g(),
+                    colors.text.b(),
+                    a,
+                );
+                painter.add(egui::Shape::closed_line(corners, Stroke::new(1.5, line)));
+            }
         }
     }
 }

@@ -7,9 +7,10 @@ use serde_json::{Value, json};
 use vidcut_av::export::SpeechNote;
 use vidcut_core::export::{
     AAC_BITRATE, AAC_BITRATES, AAC_RATES, AudioCodec, AudioSettings, Container, EncoderChoice,
-    ExportSettings, HdrMetadata, HdrMode, MoreOutput, VideoCodec, VideoSettings, apply_overrides,
-    validate,
+    ExportSettings, HdrMetadata, HdrMode, MoreOutput, OutputTrack, VideoCodec, VideoSettings,
+    apply_overrides, validate,
 };
+use vidcut_core::model::Bus;
 use vidcut_core::request::{
     ExportParams, FindSpeech, ImportMode, LevelsFrom, SubtitleFormat, SubtitlesAs, UniqueAs,
 };
@@ -527,6 +528,9 @@ fn fit_codecs(s: &mut ExportSettings) {
         s.audio = None;
     }
     if let Some(a) = &mut s.audio {
+        if s.container.audio_only() {
+            a.tracks.truncate(1);
+        }
         let ok = audio_codecs(s.container);
         if !ok.contains(&a.codec) {
             a.codec = ok[0];
@@ -3457,7 +3461,46 @@ fn video_advanced(
     });
 }
 
-pub(super) fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (u32, u16)) {
+fn channel_text(c: u16) -> String {
+    match c {
+        1 => "mono".to_string(),
+        2 => "stereo".to_string(),
+        6 => "5.1".to_string(),
+        n => format!("{n} ch"),
+    }
+}
+
+fn bus_text(b: &Bus) -> String {
+    format!("{} ({})", b.name, b.format.title())
+}
+
+fn output_track(ui: &mut egui::Ui, i: usize, t: &mut OutputTrack, buses: &[Bus]) {
+    let bus = Bus::position(buses, &t.bus).map(|k| &buses[k]);
+    egui::ComboBox::from_id_salt(("export-output-track", i))
+        .selected_text(bus.map_or_else(|| t.bus.clone(), bus_text))
+        .show_ui(ui, |ui| {
+            for b in buses {
+                ui.selectable_value(&mut t.bus, b.id(), bus_text(b));
+            }
+        });
+    let bus = Bus::position(buses, &t.bus).map(|k| &buses[k]);
+    let all = bus.map_or(0, |b| b.format.channels());
+    let all = u16::try_from(all).unwrap_or(u16::MAX);
+    egui::ComboBox::from_id_salt(("export-output-channels", i))
+        .selected_text(t.channels.map_or(channel_text(all), channel_text))
+        .show_ui(ui, |ui| {
+            ui.selectable_value(
+                &mut t.channels,
+                None,
+                format!("bus ({})", channel_text(all)),
+            );
+            for c in 1..=vidcut_core::model::Settings::MOST_CHANNELS {
+                ui.selectable_value(&mut t.channels, Some(c), channel_text(c));
+            }
+        });
+}
+
+pub(super) fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (u32, &[Bus])) {
     super::dialog::form(ui, "export-audio", |ui| {
         super::dialog::row(ui, "Export Audio", |ui| {
             let mut on = d.settings.audio.is_some();
@@ -3529,30 +3572,35 @@ pub(super) fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (
                     }
                 });
         });
-        super::dialog::row(ui, "Channels", |ui| {
-            let channels = |c: u16| match c {
-                1 => "mono".to_string(),
-                2 => "stereo".to_string(),
-                6 => "5.1".to_string(),
-                n => format!("{n} ch"),
-            };
-            let mut chosen = a.tracks().first().and_then(|t| t.channels);
-            let before = chosen;
-            egui::ComboBox::from_id_salt("export-channels")
-                .selected_text(chosen.map_or(channels(audio.1), channels))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut chosen, None, format!("bus ({})", channels(audio.1)));
-                    for c in 1..=vidcut_core::model::Settings::MOST_CHANNELS {
-                        ui.selectable_value(&mut chosen, Some(c), channels(c));
-                    }
-                });
-            if chosen != before {
-                if a.tracks.is_empty() {
-                    a.tracks.push(vidcut_core::export::OutputTrack::first());
+        let mut tracks = a.tracks().into_owned();
+        let before = tracks.clone();
+        let (mut add, mut cut) = (None, None);
+        let many = tracks.len() > 1;
+        for (i, t) in tracks.iter_mut().enumerate() {
+            super::dialog::row(ui, &format!("Output Track {}", i + 1), |ui| {
+                output_track(ui, i, t, audio.1);
+                let more = egui::Button::new(egui_phosphor::regular::PLUS);
+                if ui.add_enabled(!container.audio_only(), more).clicked() {
+                    add = Some(i + 1);
                 }
-                a.tracks[0].channels = chosen;
-            }
-        });
+                let fewer = egui::Button::new(egui_phosphor::regular::MINUS);
+                if ui.add_enabled(many, fewer).clicked() {
+                    cut = Some(i);
+                }
+            });
+        }
+        if let Some(i) = add {
+            tracks.insert(i, vidcut_core::export::OutputTrack::first());
+        }
+        if let Some(i) = cut {
+            tracks.remove(i);
+        }
+        if tracks != before {
+            a.tracks = match tracks == [vidcut_core::export::OutputTrack::first()] {
+                true => Vec::new(),
+                false => tracks,
+            };
+        }
         super::dialog::row(ui, "Loudness", |ui| {
             let mut on = a.loudness.is_some();
             if ui.checkbox(&mut on, "Normalize to").changed() {
@@ -3730,6 +3778,21 @@ pub(super) fn plan_and_command(ui: &mut egui::Ui, d: &mut Render, project: Optio
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    #[test]
+    fn an_audio_only_file_keeps_the_first_output_track() {
+        let mut s: vidcut_core::export::ExportSettings = serde_json::from_value(json!({
+            "container": "wav",
+            "audio": {"codec": "pcm_s24", "tracks": [{"bus": "B2"}, {"bus": "B3"}]},
+        }))
+        .unwrap();
+        super::fit_codecs(&mut s);
+        let tracks = s.audio.unwrap().tracks;
+        assert_eq!(
+            tracks.iter().map(|t| t.bus.as_str()).collect::<Vec<_>>(),
+            ["B2"]
+        );
+    }
 
     #[test]
     fn a_job_bar_taller_than_it_is_wide_still_sweeps() {

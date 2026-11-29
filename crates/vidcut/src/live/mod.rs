@@ -115,6 +115,8 @@ pub enum GuiChange {
     EditJob(Option<String>),
     Nodes(Vec<String>, bool),
     Element(u8),
+    Path(u32),
+    PathTool(vidcut_core::request::PathTool),
     GradeNodes(Vec<u32>, Option<u32>),
     NodeView {
         zoom: Option<vidcut_core::request::NodeZoom>,
@@ -203,6 +205,8 @@ pub struct GuiState {
     pub nodes: Vec<String>,
     pub node: Option<String>,
     pub element: u8,
+    pub path: Option<u32>,
+    pub path_tool: vidcut_core::request::PathTool,
     pub grade_nodes: Vec<u32>,
     pub grade_node: Option<u32>,
     pub node_zoom: f64,
@@ -3418,12 +3422,20 @@ impl Live {
                 self.shown(Some(motion))
             }
             Request::PlayerState {} => Step::Now(Ok(self.state_response())),
-            Request::MixerPreview { track, volume_db } => {
-                match self.player.preview_fader(&track, volume_db) {
+            Request::MixerPreview { strip, volume_db } => {
+                let bus = vidcut_core::model::Bus::number_of(&strip).is_some();
+                let heard = match bus {
+                    true => self.player.preview_bus(&strip, volume_db),
+                    false => self.player.preview_fader(&strip, volume_db),
+                };
+                match heard {
                     None => Step::Now(Ok(answer(json!({ "live": false })))),
                     Some(true) => Step::Now(Ok(answer(json!({ "live": true })))),
+                    Some(false) if bus => Step::Now(Err(Error::not_found(format!(
+                        "the timeline has no bus {strip}"
+                    )))),
                     Some(false) => Step::Now(Err(Error::media(format!(
-                        "{track} has no sound in the timeline's mix"
+                        "{strip} has no sound in the timeline's mix"
                     )))),
                 }
             }
@@ -3790,6 +3802,8 @@ impl Live {
                 nodes,
                 active,
                 element,
+                path,
+                path_tool,
             } => {
                 let elements = 1..=vidcut_core::model::ShadingElement::ELEMENTS;
                 if element.is_some_and(|e| !elements.contains(&e)) {
@@ -3799,6 +3813,8 @@ impl Live {
                 }
                 let changes = std::iter::once(GuiChange::Nodes(nodes, active.unwrap_or(true)))
                     .chain(element.map(GuiChange::Element))
+                    .chain(path.map(GuiChange::Path))
+                    .chain(path_tool.map(GuiChange::PathTool))
                     .collect();
                 self.gui_change(changes, |s| json!(s))
             }

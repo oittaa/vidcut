@@ -1673,7 +1673,10 @@ fn encode(
                 normalized.extend(loudness);
                 crate::progress::note(Note::Audio(AudioNote {
                     track: k + 1,
-                    bus: vidcut_core::model::Bus::id(bus),
+                    bus: plan
+                        .buses
+                        .get(bus)
+                        .map_or_else(String::new, |b| b.id.clone()),
                     encoder: o.spec.name.clone(),
                     rate: o.spec.rate,
                     channels: o.spec.channels,
@@ -2001,8 +2004,7 @@ fn about(path: &Path, e: Error) -> Error {
 fn output_tracks(plan: &RenderPlan, a: &AudioSettings) -> Result<Vec<(usize, u16)>> {
     let mut tracks = vec![(plan.bus, plan.channels)];
     for t in a.tracks().iter().skip(1) {
-        let bus = (vidcut_core::model::Bus::index(&t.bus))
-            .filter(|&b| b < plan.buses.len())
+        let bus = (plan.buses.iter().position(|b| b.id == t.bus))
             .ok_or_else(|| Error::Invalid(format!("no bus {} for an output track", t.bus)))?;
         let all = u16::try_from(plan.buses[bus].format.channels()).unwrap_or(u16::MAX);
         tracks.push((bus, t.channels.unwrap_or(all)));

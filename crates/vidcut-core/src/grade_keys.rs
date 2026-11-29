@@ -410,6 +410,13 @@ fn each_moves(
 }
 
 impl GradeWindow {
+    pub fn untracked(&self) -> GradeWindow {
+        GradeWindow {
+            track: None,
+            ..self.clone()
+        }
+    }
+
     pub fn blended(&self, to: &GradeWindow, w: f64) -> GradeWindow {
         let one = |a: f64, b: f64| a + (b - a) * w;
         let (scale, size): (Scale, Scale) = match self.shape {
@@ -488,6 +495,7 @@ impl GradeWindow {
             tilt: one(self.tilt, to.tilt),
             rotate: one(self.rotate, to.rotate),
             opacity: one(self.opacity, to.opacity),
+            track: self.track.clone(),
         }
     }
 
@@ -594,6 +602,7 @@ impl GradeWindow {
             tilt: one(self.tilt, was.tilt, now.tilt),
             rotate: one(self.rotate, was.rotate, now.rotate),
             opacity: one(self.opacity, was.opacity, now.opacity),
+            track: self.track.clone(),
         }
     }
 }
@@ -897,7 +906,11 @@ impl GradeNode {
             key_input: self.key_input_at(at),
             qualifier: self.qualifier_at(at),
             mix: self.mix_at(at).map_or_else(Vec::new, Cow::into_owned),
-            windows: self.windows_at(at).into_owned(),
+            windows: self
+                .windows_at(at)
+                .iter()
+                .map(GradeWindow::untracked)
+                .collect(),
             edl: false,
         }
     }
@@ -931,8 +944,13 @@ impl Grade {
             || self.layers.iter().any(Grade::is_masked)
     }
 
+    pub fn is_tracked(&self) -> bool {
+        (self.nodes.iter()).any(|d| d.windows.iter().any(|w| w.track.is_some()))
+            || self.layers.iter().any(Grade::is_tracked)
+    }
+
     pub fn at(&self, frame: f64) -> Cow<'_, Grade> {
-        if !self.is_keyed() && !self.is_masked() {
+        if !self.is_keyed() && !self.is_masked() && !self.is_tracked() {
             return Cow::Borrowed(self);
         }
         let mut g = self.clone();
@@ -953,6 +971,9 @@ impl Grade {
             d.key_input = from.key_input_at(frame);
             d.qualifier = from.qualifier_at(frame);
             d.windows = from.windows_at(frame).into_owned();
+            for (w, own) in d.windows.iter_mut().zip(&from.windows) {
+                w.track = own.track.as_ref().and_then(|t| t.held(whole));
+            }
             d.keys.clear();
             d.animated = false;
         }

@@ -15,16 +15,17 @@ use vidcut_core::generators::{Axis, CENTER};
 use vidcut_core::keyframes::PictureValue;
 use vidcut_core::model::{
     AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping,
-    BlurFilter, Border, BorderLevel, CellShape, Clip, ClipRetime, ClipScaling, CompositeMode,
-    Composition, Connect, DynamicZoom, Ease, EbuLevel, Effect, EffectKind, EffectType, EffectValue,
-    FastNoise, FillMethod, FilmGrain, FilterMethod, FindModel, FindValues, FitCharacters,
-    GaussianBlur, Generator, Glow, GlowAlpha, GlowFraming, GlowOutput, Gradient, GradientRepeat,
-    GradientStop, GradientType, GrainComposite, GrainPreset, InterpolationSpace, JoinStyle,
-    Keyframe, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring,
-    PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType,
+    BlurFilter, Border, BorderLevel, CellShape, CircleShape, Clip, ClipRetime, ClipScaling,
+    ColorSpaceTransform, CompositeMode, Composition, Connect, DaySky, DynamicZoom, Ease, EbuLevel,
+    Effect, EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod,
+    FindModel, FindValues, FitCharacters, GaussianBlur, Generator, Glow, GlowAlpha, GlowFraming,
+    GlowOutput, Gradient, GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset,
+    InterpolationSpace, JoinStyle, Keyframe, Mandelbrot, MandelbrotGradient, Mask, MaskChannel,
+    Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter,
+    Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaOperation,
     Project, ReferenceTime, Retime, ShadingElement, Sharpen, Speed, SubPixel, Subject, TextLayout,
-    TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, Upscaler,
-    Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
+    TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, TransformGamma,
+    TransformSpace, Upscaler, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use vidcut_core::ops::picture::{cleared, effect_checked, has_picture};
 use vidcut_core::place::{crop_unit, mapped};
@@ -2242,6 +2243,169 @@ fn noise_rows(
     value(ui, acts, V::Blend, "Blend");
 }
 
+fn sky_rows(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (slot, n, s): (usize, &Node, &DaySky),
+    acts: &mut Vec<Act>,
+) {
+    use EffectValue as V;
+    let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
+        node_value(ui, i, (slot, n), (v, text), acts);
+    };
+    value(ui, acts, V::Latitude, "Latitude");
+    value(ui, acts, V::Longitude, "Longitude");
+    let (day, month) = s.date();
+    let (first, last) = DaySky::DAYS;
+    number_choice_row(ui, (slot, "Day", "day"), (day, first), first..=last, acts);
+    let (first, last) = DaySky::MONTHS;
+    let names = (first..=last).zip(DaySky::MONTH_NAMES);
+    label(ui, "Month", month != first);
+    let shown = DaySky::MONTH_NAMES[usize::from(month.clamp(first, last) - first)];
+    egui::ComboBox::from_id_salt(("inspector-sky-month", slot))
+        .selected_text(shown)
+        .show_ui(ui, |ui| {
+            for (m, name) in names {
+                if ui.selectable_label(m == month, name).clicked() && m != month {
+                    acts.push(Act::EffectSet(slot, json!({ "month": m })));
+                }
+            }
+        });
+    ui.end_row();
+    value(ui, acts, V::Time, "Time");
+    value(ui, acts, V::Turbidity, "Turbidity");
+    check(
+        ui,
+        (slot, "Do Tone Mapping", s.tone_mapping, true),
+        "tone_mapping",
+        acts,
+    );
+    if s.tone_mapping {
+        value(ui, acts, V::Exposure, "Exposure");
+    }
+    value(ui, acts, V::HorizonBrightness, "Horizon Brightness");
+    value(ui, acts, V::HorizonLuminance, "Horizon Luminance Gradient");
+    value(
+        ui,
+        acts,
+        V::CircumsolarIntensity,
+        "Circumsolar Region Intensity",
+    );
+    value(ui, acts, V::CircumsolarWidth, "Circumsolar Region Width");
+    value(ui, acts, V::BackscatteredLight, "Backscattered Light");
+    value(ui, acts, V::Blend, "Blend");
+}
+
+fn number_choice_row(
+    ui: &mut egui::Ui,
+    (slot, name, put): (usize, &str, &str),
+    (now, usual): (u8, u8),
+    all: std::ops::RangeInclusive<u8>,
+    acts: &mut Vec<Act>,
+) {
+    label(ui, name, now != usual);
+    egui::ComboBox::from_id_salt(("inspector-number-choice", slot, put))
+        .selected_text(now.to_string())
+        .show_ui(ui, |ui| {
+            for v in all {
+                if ui.selectable_label(v == now, v.to_string()).clicked() && v != now {
+                    let mut params = json!({});
+                    params[put] = json!(v);
+                    acts.push(Act::EffectSet(slot, params));
+                }
+            }
+        });
+    ui.end_row();
+}
+
+fn mandelbrot_rows(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (slot, n, m): (usize, &Node, &Mandelbrot),
+    acts: &mut Vec<Act>,
+) {
+    use EffectValue as V;
+    let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
+        node_value(ui, i, (slot, n), (v, text), acts);
+    };
+    value(ui, acts, V::XPosition, "X Position");
+    value(ui, acts, V::YPosition, "Y Position");
+    value(ui, acts, V::Zoom, "Zoom");
+    value(ui, acts, V::EscapeLimit, "Escape Limit");
+    value(ui, acts, V::Iterations, "Iterations");
+    value(ui, acts, V::Rotation, "Rotation");
+    let methods = (
+        &MandelbrotGradient::ALL[..],
+        MandelbrotGradient::label as fn(MandelbrotGradient) -> &'static str,
+    );
+    let method = (m.method(), MandelbrotGradient::default());
+    choice_row(
+        ui,
+        (slot, "Grad Method", "gradient_method"),
+        method,
+        methods,
+        acts,
+    );
+    value(ui, acts, V::GradientCurve, "Gradient Curve");
+    let channels = [
+        (V::RedPhase, V::RedRepetitions, "Red"),
+        (V::GreenPhase, V::GreenRepetitions, "Green"),
+        (V::BluePhase, V::BlueRepetitions, "Blue"),
+        (V::AlphaPhase, V::AlphaRepetitions, "Alpha"),
+    ];
+    for (phase, repeats, name) in channels {
+        value(ui, acts, phase, &format!("{name} Phase"));
+        value(ui, acts, repeats, &format!("{name} Repetitions"));
+    }
+    value(ui, acts, V::Blend, "Blend");
+}
+
+fn plasma_rows(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (slot, n, p): (usize, &Node, &Plasma),
+    acts: &mut Vec<Act>,
+) {
+    use EffectValue as V;
+    let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
+        node_value(ui, i, (slot, n), (v, text), acts);
+    };
+    value(ui, acts, V::Scale, "Scale");
+    let operations = (
+        &PlasmaOperation::ALL[..],
+        PlasmaOperation::label as fn(PlasmaOperation) -> &'static str,
+    );
+    let operation = (p.joined(), PlasmaOperation::default());
+    choice_row(
+        ui,
+        (slot, "Operation", "circle_operation"),
+        operation,
+        operations,
+        acts,
+    );
+    let shapes = (
+        &CircleShape::ALL[..],
+        CircleShape::label as fn(CircleShape) -> &'static str,
+    );
+    for k in 0..Plasma::CIRCLES {
+        let Some([center, scale]) = Plasma::circle_values(k) else {
+            continue;
+        };
+        let put = format!("circle{}_shape", k + 1);
+        let name = format!("Circle {} Type", k + 1);
+        let shape = (p.shape(k), Plasma::usual_shape(k));
+        choice_row(ui, (slot, &name, &put), shape, shapes, acts);
+        value(ui, acts, center, &format!("Circle {} Center", k + 1));
+        value(ui, acts, scale, &format!("Circle {} Scale", k + 1));
+    }
+    value(ui, acts, V::Phase, "Phase");
+    value(ui, acts, V::RedPhase, "Red Phase");
+    value(ui, acts, V::GreenPhase, "Green Phase");
+    value(ui, acts, V::BluePhase, "Blue Phase");
+    value(ui, acts, V::AlphaPhase, "Alpha Phase");
+    value(ui, acts, V::Blend, "Blend");
+}
+
 fn node_folds(
     ui: &mut egui::Ui,
     i: &Inspector,
@@ -2355,6 +2519,9 @@ fn node_rows(
         }
         Tool::Background(b) => background_rows(ui, i, (slot, n, b), acts),
         Tool::FastNoise(f) => noise_rows(ui, i, (slot, n, f), acts),
+        Tool::Plasma(p) => plasma_rows(ui, i, (slot, n, p), acts),
+        Tool::Mandelbrot(m) => mandelbrot_rows(ui, i, (slot, n, m), acts),
+        Tool::DaySky(s) => sky_rows(ui, i, (slot, n, s), acts),
         Tool::Merge(m) => {
             center_row(ui, i, (slot, n), sight, acts);
             value(ui, acts, V::Size, "Size");
@@ -3195,6 +3362,7 @@ impl Workspace {
             }
             let moved = operation_rows(ui, (slot, &clip.id, &node.name), (t, at), acts);
             go = go.or(moved);
+            node_value(ui, i, (slot, node), (EffectValue::Blend, "Blend"), acts);
             let multiply = (slot, "Multiply by Mask", node.multiply_by_mask, false);
             check(ui, multiply, "multiply_by_mask", acts);
             if comp.mask_picture(node).is_some() {
@@ -3659,6 +3827,7 @@ pub(super) enum Wanted {
     Finder(Subject, FindModel),
     Tracker,
     Salience,
+    Mask(vidcut_core::masks::Size),
 }
 
 #[derive(Debug, Clone)]
@@ -5314,7 +5483,62 @@ fn effect_main(ui: &mut egui::Ui, i: &Inspector, (n, e): (usize, &Effect), acts:
         EffectKind::FilmGrain(g) => grain_main(ui, i, (n, e, g), acts),
         EffectKind::Vignette(v) => vignette_main(ui, i, (n, e, v), acts),
         EffectKind::Sharpen(_) => sharpen_main(ui, i, (n, e), acts),
+        EffectKind::ColorSpaceTransform(t) => transform_main(ui, (n, t), acts),
     }
+}
+
+fn transform_main(ui: &mut egui::Ui, (n, t): (usize, &ColorSpaceTransform), acts: &mut Vec<Act>) {
+    let spaces = (
+        &TransformSpace::ALL[..],
+        TransformSpace::title as fn(_) -> _,
+    );
+    let gammas = (
+        &TransformGamma::ALL[..],
+        TransformGamma::title as fn(_) -> _,
+    );
+    let shown = (n, "input_color_space", "Input Color Space");
+    transform_menu(ui, shown, (t.input_space(), spaces), acts);
+    let shown = (n, "input_gamma", "Input Gamma");
+    transform_menu(ui, shown, (t.input_curve(), gammas), acts);
+    let shown = (n, "output_color_space", "Output Color Space");
+    transform_menu(ui, shown, (t.output_space(), spaces), acts);
+    let shown = (n, "output_gamma", "Output Gamma");
+    transform_menu(ui, shown, (t.output_curve(), gammas), acts);
+    label(ui, "", false);
+    if ui.button("Swap").clicked() {
+        let swapped = json!({
+            "input_color_space": t.output_space(),
+            "input_gamma": t.output_curve(),
+            "output_color_space": t.input_space(),
+            "output_gamma": t.input_curve(),
+        });
+        acts.push(Act::EffectSet(n, swapped));
+    }
+    ui.end_row();
+}
+
+type Menu<'a, T> = (T, (&'a [T], fn(T) -> &'static str));
+
+fn transform_menu<T: Copy + PartialEq + Default + serde::Serialize>(
+    ui: &mut egui::Ui,
+    (n, key, text): (usize, &str, &str),
+    (now, (all, title)): Menu<'_, T>,
+    acts: &mut Vec<Act>,
+) {
+    label(ui, text, now != T::default());
+    egui::ComboBox::from_id_salt(("inspector-transform", key, n))
+        .selected_text(title(now))
+        .show_ui(ui, |ui| {
+            for &v in all {
+                if ui.selectable_label(v == now, title(v)).clicked() && v != now {
+                    acts.push(Act::EffectSet(n, json!({ key: v })));
+                }
+            }
+        });
+    if reset(ui, now != T::default()) {
+        acts.push(Act::EffectSet(n, json!({ key: T::default() })));
+    }
+    ui.end_row();
 }
 
 fn effect_folds(ui: &mut egui::Ui, i: &Inspector, (n, e): (usize, &Effect), acts: &mut Vec<Act>) {
@@ -5325,6 +5549,7 @@ fn effect_folds(ui: &mut egui::Ui, i: &Inspector, (n, e): (usize, &Effect), acts
         EffectKind::FilmGrain(g) => grain_folds(ui, i, (n, e, g), acts),
         EffectKind::Vignette(_) => {}
         EffectKind::Sharpen(_) => sharpen_folds(ui, i, (n, e), acts),
+        EffectKind::ColorSpaceTransform(_) => {}
     }
 }
 
@@ -5411,7 +5636,14 @@ fn boxed(subject: Subject) -> bool {
 fn with_model(method: &str, params: &mut Value) {
     if matches!(
         method,
-        "motion.find" | "motion.track" | "edit.close_up" | "picture.reframe"
+        "motion.find"
+            | "motion.track"
+            | "edit.close_up"
+            | "picture.reframe"
+            | "grade.mask.click"
+            | "grade.mask.set"
+            | "grade.mask.clear"
+            | "grade.mask.track"
     ) {
         params["download"] = json!(true);
     }
@@ -5478,6 +5710,7 @@ fn model_needs(wanted: Wanted) -> Vec<vidcut_av::models::Need> {
         Wanted::Finder(subject, model) => vidcut_av::subjects::needed(&dir, subject, model),
         Wanted::Tracker => vidcut_av::tracking::needed(&dir),
         Wanted::Salience => vidcut_av::salience::needed(&dir),
+        Wanted::Mask(size) => vidcut_av::mask::needed(&dir, crate::env::mask_size(size)),
     }
 }
 

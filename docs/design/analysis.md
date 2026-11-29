@@ -435,6 +435,18 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - `clicks_drop_tracked`: a change of the clicks on a frame removes the maps tracked from them (`mask_maps`).
 - The edge of the mask is `MASK_CUT` in the key shader.
 
+**The palette.** `Workspace::magic_mask_body` draws the Magic Mask palette of the Color page (`GradePalette::MagicMask`):
+
+- Each control sends one of the requests above. `MaskPalette` keeps the click tool, the selected click and a dragged click.
+- Before a request that makes a map, `Workspace::mask_ask` finds the model of the maps (`mask_looks`, `mask_track_looks`).
+  - When this computer does not have that model, the palette asks to download it (`Wanted::Mask`, `Workspace::ask`).
+  - The request goes with `download` only after a yes. After Not Now, the request does not go.
+- `Workspace::mask_controls` draws the clicks of the frame in the viewer. It maps them with the `Framing` of the Window palette.
+  - A click adds a click of the tool. A drag of a dot moves its click, and `grade.mask.set` goes when the mouse button comes up.
+- A track button tracks from the frame of the clicks that the frame at the playhead comes from (`magic_mask::source`).
+  - Stop Tracking cancels the jobs of kind `mask_track`.
+- The Delete key deletes the selected click (`Workspace::delete_mask_click`).
+
 **The model.** `AvEnv::subject_masks` renders the frame of the plan in float with `floats_sized`. Then `mask::find` in vidcut-av runs SAM 2.1:
 
 - `net::Net` runs the image encoder, the prompt encoder and the mask decoder in vidcut's own GPU kernels (`compute`).

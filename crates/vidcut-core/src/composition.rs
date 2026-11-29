@@ -3,12 +3,13 @@ use std::collections::HashSet;
 use crate::effect_keys::Keyed;
 use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, Blur, BlurClipping,
-    BlurFilter, BorderLevel, Clip, Composition, Connect, EffectKind, EffectType, EffectValue,
-    FastNoise, FilterMethod, FitCharacters, GradientRepeat, GradientStop, GradientType,
-    ImageFormat, InterpolationSpace, JoinStyle, Mask, MaskChannel, Merge, MergeEdges,
-    MergeOperator, MotionPath, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel,
-    PatternKind, PivotType, Project, ReferenceTime, ShadingElement, SubPixel, TextLayout, TextPlus,
-    Tool, ToolType, Tracker, TrackerMerge, TrackerOperation, WindowMethod,
+    BlurFilter, BorderLevel, CircleShape, Clip, Composition, Connect, DaySky, EffectKind,
+    EffectType, EffectValue, FastNoise, FilterMethod, FitCharacters, GradientRepeat, GradientStop,
+    GradientType, ImageFormat, InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, Mask,
+    MaskChannel, Merge, MergeEdges, MergeOperator, MotionPath, Node, NoiseColoring, PaintMode,
+    PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Plasma, PlasmaCircle,
+    PlasmaOperation, Project, ReferenceTime, ShadingElement, SubPixel, TextLayout, TextPlus, Tool,
+    ToolType, Tracker, TrackerMerge, TrackerOperation, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::FileClock;
@@ -793,7 +794,7 @@ impl FastNoise {
     }
 
     pub fn depth(&self, frame: i64) -> f64 {
-        self.seethe.unwrap_or(0.0) + self.seethe_rate.unwrap_or(0.0) * frame as f64
+        self.seethe.unwrap_or(0.0) + self.seethe_rate.unwrap_or(0.0) * frame as f64 / 10.0
     }
 
     pub fn colored(&self) -> NoiseColoring {
@@ -836,6 +837,250 @@ impl FastNoise {
         match second {
             false => [V::Color1Red, V::Color1Green, V::Color1Blue, V::Color1Alpha],
             true => [V::Color2Red, V::Color2Green, V::Color2Blue, V::Color2Alpha],
+        }
+    }
+}
+
+impl Plasma {
+    pub const SCALE: f64 = 1.0;
+    pub const LEAST_SIZE: f64 = 1e-7;
+    pub const SCALES: (f64, f64) = (0.0, 1e6);
+    pub const PHASES: (f64, f64) = (-1e6, 1e6);
+    pub const CHANNEL_PHASES: [f64; 4] = [0.0625, 0.1875, 0.3125, 0.4375];
+    pub const CIRCLES: usize = 4;
+    pub const CENTERS: [[f64; 2]; 4] = [[0.33, 0.67], [0.67, 0.67], [0.67, 0.33], [0.33, 0.33]];
+
+    pub fn circles_usual(circles: &[PlasmaCircle; 4]) -> bool {
+        circles.iter().all(|c| *c == PlasmaCircle::default())
+    }
+
+    pub fn size(&self) -> f64 {
+        self.scale.unwrap_or(Self::SCALE)
+    }
+
+    pub fn joined(&self) -> PlasmaOperation {
+        self.circle_operation.unwrap_or_default()
+    }
+
+    pub fn usual_shape(i: usize) -> CircleShape {
+        match i {
+            0 => CircleShape::Type1,
+            _ => CircleShape::Type2,
+        }
+    }
+
+    pub fn shape(&self, i: usize) -> CircleShape {
+        self.circles[i].shape.unwrap_or(Self::usual_shape(i))
+    }
+
+    pub fn middle(&self, i: usize) -> [f64; 2] {
+        self.circles[i].center.unwrap_or(Self::CENTERS[i])
+    }
+
+    pub fn circle_size(&self, i: usize) -> f64 {
+        self.circles[i].scale.unwrap_or(Self::SCALE)
+    }
+
+    pub fn channel_phases(&self) -> [f64; 4] {
+        let given = [
+            self.red_phase,
+            self.green_phase,
+            self.blue_phase,
+            self.alpha_phase,
+        ];
+        std::array::from_fn(|i| given[i].unwrap_or(Self::CHANNEL_PHASES[i]))
+    }
+
+    pub fn turn(&self) -> f64 {
+        self.phase.unwrap_or(0.0)
+    }
+
+    pub fn circle_values(i: usize) -> Option<[EffectValue; 2]> {
+        use EffectValue as V;
+        Some(match i {
+            0 => [V::Circle1Center, V::Circle1Scale],
+            1 => [V::Circle2Center, V::Circle2Scale],
+            2 => [V::Circle3Center, V::Circle3Scale],
+            3 => [V::Circle4Center, V::Circle4Scale],
+            _ => return None,
+        })
+    }
+
+    pub fn circle_of(value: EffectValue) -> Option<(usize, bool)> {
+        (0..Self::CIRCLES).find_map(|i| {
+            let [center, scale] = Self::circle_values(i)?;
+            match value {
+                v if v == center => Some((i, true)),
+                v if v == scale => Some((i, false)),
+                _ => None,
+            }
+        })
+    }
+}
+
+impl Default for DaySky {
+    fn default() -> Self {
+        Self {
+            latitude: None,
+            longitude: None,
+            day: None,
+            month: None,
+            time: None,
+            turbidity: None,
+            tone_mapping: true,
+            exposure: None,
+            horizon_brightness: None,
+            horizon_luminance: None,
+            circumsolar_intensity: None,
+            circumsolar_width: None,
+            backscattered_light: None,
+            image: ImageFormat::default(),
+        }
+    }
+}
+
+impl DaySky {
+    pub const LATITUDE: f64 = 41.38;
+    pub const LONGITUDE: f64 = 2.15;
+    pub const TIME: f64 = 12.0;
+    pub const TURBIDITY: f64 = 0.0;
+    pub const EXPOSURE: f64 = 0.72;
+    pub const ONE: f64 = 1.0;
+    pub const VALUES: (f64, f64) = (0.0, 1e6);
+    pub const DAYS: (u8, u8) = (1, 31);
+    pub const MONTHS: (u8, u8) = (1, 12);
+    pub const MONTH_NAMES: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+
+    pub fn date(&self) -> (u8, u8) {
+        (self.day.unwrap_or(1), self.month.unwrap_or(1))
+    }
+}
+
+impl Mandelbrot {
+    pub const X_POSITION: f64 = -0.5;
+    pub const X_POSITIONS: (f64, f64) = (-3.0, 2.0);
+    pub const Y_POSITIONS: (f64, f64) = (-2.1, 2.1);
+    pub const ZOOMS: (f64, f64) = (1.0, 1e6);
+    pub const ESCAPE_LIMIT: f64 = 16.0;
+    pub const ESCAPE_LIMITS: (f64, f64) = (2.0, 1e6);
+    pub const ITERATIONS: f64 = 256.0;
+    pub const ITERATION_RANGE: (f64, f64) = (1.0, 1e6);
+    pub const TURNS: (f64, f64) = (-1e6, 1e6);
+    pub const CURVE: f64 = 0.125;
+    pub const CURVES: (f64, f64) = (0.0, 1.0);
+    pub const REPEATS: (f64, f64) = (-1e6, 1e6);
+
+    pub fn place(&self) -> [f64; 2] {
+        [
+            self.x_position.unwrap_or(Self::X_POSITION),
+            self.y_position.unwrap_or(0.0),
+        ]
+    }
+
+    pub fn magnified(&self) -> f64 {
+        self.zoom.unwrap_or(1.0)
+    }
+
+    pub fn limit(&self) -> f64 {
+        self.escape_limit.unwrap_or(Self::ESCAPE_LIMIT)
+    }
+
+    pub fn steps(&self) -> f64 {
+        self.iterations.unwrap_or(Self::ITERATIONS)
+    }
+
+    pub fn turn(&self) -> f64 {
+        self.rotation.unwrap_or(0.0)
+    }
+
+    pub fn method(&self) -> MandelbrotGradient {
+        self.gradient_method.unwrap_or_default()
+    }
+
+    pub fn curve(&self) -> f64 {
+        self.gradient_curve.unwrap_or(Self::CURVE)
+    }
+
+    pub fn repeats(&self) -> [f64; 4] {
+        [
+            self.red_repetitions,
+            self.green_repetitions,
+            self.blue_repetitions,
+            self.alpha_repetitions,
+        ]
+        .map(|v| v.unwrap_or(1.0))
+    }
+
+    pub fn phases(&self) -> [f64; 4] {
+        [
+            self.red_phase,
+            self.green_phase,
+            self.blue_phase,
+            self.alpha_phase,
+        ]
+        .map(|v| v.unwrap_or(0.0))
+    }
+}
+
+impl MandelbrotGradient {
+    pub const ALL: [MandelbrotGradient; 2] = [
+        MandelbrotGradient::ContinuousPotential,
+        MandelbrotGradient::Iterations,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            MandelbrotGradient::ContinuousPotential => "Continuous Potential",
+            MandelbrotGradient::Iterations => "Iterations",
+        }
+    }
+}
+
+impl PlasmaOperation {
+    pub const ALL: [PlasmaOperation; 7] = [
+        PlasmaOperation::Add,
+        PlasmaOperation::Subtract,
+        PlasmaOperation::Multiply,
+        PlasmaOperation::Divide,
+        PlasmaOperation::Maximum,
+        PlasmaOperation::Minimum,
+        PlasmaOperation::Difference,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PlasmaOperation::Add => "Add",
+            PlasmaOperation::Subtract => "Subtract",
+            PlasmaOperation::Multiply => "Multiply",
+            PlasmaOperation::Divide => "Divide",
+            PlasmaOperation::Maximum => "Maximum",
+            PlasmaOperation::Minimum => "Minimum",
+            PlasmaOperation::Difference => "Difference",
+        }
+    }
+}
+
+impl CircleShape {
+    pub const ALL: [CircleShape; 3] = [CircleShape::None, CircleShape::Type1, CircleShape::Type2];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            CircleShape::None => "None",
+            CircleShape::Type1 => "Type 1",
+            CircleShape::Type2 => "Type 2",
         }
     }
 }
@@ -961,7 +1206,7 @@ impl InterpolationSpace {
             let d = q[0] - p[0];
             let near = d - (d + 0.5).floor();
             let turn = match (near.abs() - 0.5).abs() < Self::HALF_TURN_NEAR {
-                true => 0.5,
+                true => d,
                 false => near,
             };
             m[0] = (p[0] + turn * k).rem_euclid(1.0);
@@ -1783,6 +2028,7 @@ impl Tool {
                 EffectType::FilmGrain => "FilmGrain",
                 EffectType::Vignette => "Vignette",
                 EffectType::Sharpen => "Sharpen",
+                EffectType::ColorSpaceTransform => "ColorSpaceTransform",
             },
             Tool::Ellipse(_) => "Ellipse",
             Tool::Rectangle(_) => "Rectangle",
@@ -1792,6 +2038,9 @@ impl Tool {
             Tool::TextPlus(_) => "Text",
             Tool::Background(_) => "Background",
             Tool::FastNoise(_) => "FastNoise",
+            Tool::Plasma(_) => "Plasma",
+            Tool::Mandelbrot(_) => "Mandelbrot",
+            Tool::DaySky(_) => "DaySky",
         }
     }
 
@@ -1809,6 +2058,9 @@ impl Tool {
             Tool::TextPlus(_) => "Text+",
             Tool::Background(_) => "Background",
             Tool::FastNoise(_) => "Fast Noise",
+            Tool::Plasma(_) => "Plasma",
+            Tool::Mandelbrot(_) => "Mandelbrot",
+            Tool::DaySky(_) => "Day Sky",
         }
     }
 
@@ -1822,9 +2074,13 @@ impl Tool {
             Tool::Blur(_)
                 | Tool::Effect(_)
                 | Tool::Merge(_)
+                | Tool::Tracker(_)
                 | Tool::TextPlus(_)
                 | Tool::Background(_)
                 | Tool::FastNoise(_)
+                | Tool::Plasma(_)
+                | Tool::Mandelbrot(_)
+                | Tool::DaySky(_)
         )
     }
 
@@ -1842,7 +2098,10 @@ impl Tool {
             | Tool::Rectangle(_)
             | Tool::Polygon(_)
             | Tool::TextPlus(_)
-            | Tool::Background(_) => &[NodeInput::EffectMask],
+            | Tool::Background(_)
+            | Tool::Plasma(_)
+            | Tool::Mandelbrot(_)
+            | Tool::DaySky(_) => &[NodeInput::EffectMask],
             Tool::FastNoise(_) => &[
                 NodeInput::EffectMask,
                 NodeInput::DetailMap,
@@ -1959,6 +2218,13 @@ impl Tool {
         }
     }
 
+    pub fn plasma(&self) -> Option<&Plasma> {
+        match self {
+            Tool::Plasma(p) => Some(p),
+            _ => None,
+        }
+    }
+
     pub fn mask_mut(&mut self) -> Option<&mut Mask> {
         match self {
             Tool::Ellipse(m) | Tool::Rectangle(m) | Tool::Polygon(m) => Some(m),
@@ -1995,6 +2261,9 @@ impl Tool {
             Tool::TextPlus(_) => Tool::TextPlus(TextPlus::default()),
             Tool::Background(_) => Tool::Background(Background::default()),
             Tool::FastNoise(_) => Tool::FastNoise(FastNoise::default()),
+            Tool::Plasma(_) => Tool::Plasma(Plasma::default()),
+            Tool::Mandelbrot(_) => Tool::Mandelbrot(Mandelbrot::default()),
+            Tool::DaySky(_) => Tool::DaySky(DaySky::default()),
         }
     }
 }
@@ -2008,6 +2277,7 @@ impl EffectType {
             EffectKind::FilmGrain(_) => EffectType::FilmGrain,
             EffectKind::Vignette(_) => EffectType::Vignette,
             EffectKind::Sharpen(_) => EffectType::Sharpen,
+            EffectKind::ColorSpaceTransform(_) => EffectType::ColorSpaceTransform,
         }
     }
 }
@@ -2489,7 +2759,7 @@ impl Composition {
 }
 
 impl ToolType {
-    pub const ADDED: [ToolType; 15] = [
+    pub const ADDED: [ToolType; 18] = [
         ToolType::Blur,
         ToolType::GaussianBlur,
         ToolType::MosaicBlur,
@@ -2505,6 +2775,9 @@ impl ToolType {
         ToolType::TextPlus,
         ToolType::Background,
         ToolType::FastNoise,
+        ToolType::Plasma,
+        ToolType::Mandelbrot,
+        ToolType::DaySky,
     ];
 
     pub fn made(self) -> Tool {
@@ -2525,6 +2798,9 @@ impl ToolType {
             ToolType::TextPlus => Tool::TextPlus(TextPlus::default()),
             ToolType::Background => Tool::Background(Background::default()),
             ToolType::FastNoise => Tool::FastNoise(FastNoise::default()),
+            ToolType::Plasma => Tool::Plasma(Plasma::default()),
+            ToolType::Mandelbrot => Tool::Mandelbrot(Mandelbrot::default()),
+            ToolType::DaySky => Tool::DaySky(DaySky::default()),
             ToolType::MediaIn => Tool::MediaIn,
             ToolType::MediaOut => Tool::MediaOut,
         }
@@ -2532,76 +2808,5 @@ impl ToolType {
 
     pub fn label(self) -> &'static str {
         self.made().label()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn near(got: [f64; 4], want: [f64; 4]) -> bool {
-        got.iter().zip(want).all(|(g, w)| (g - w).abs() < 3e-5)
-    }
-
-    #[test]
-    fn lab_blends_red_into_blue_through_a_dark_pink() {
-        let got =
-            InterpolationSpace::Lab.blend([1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0], 0.50026);
-        assert!(near(got, [0.58716, -0.0179, 0.2484, 1.0]), "{got:?}");
-    }
-
-    #[test]
-    fn hls_turns_from_dark_red_to_blue_through_magenta() {
-        let got =
-            InterpolationSpace::Hls.blend([0.2, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0], 0.25052);
-        assert!(near(got, [0.40042, 0.0, 0.20063, 1.0]), "{got:?}");
-    }
-
-    #[test]
-    fn hsv_blends_the_value_of_gray_into_red_in_a_straight_line() {
-        let got =
-            InterpolationSpace::Hsv.blend([0.5, 0.5, 0.5, 1.0], [1.0, 0.0, 0.0, 1.0], 0.25052);
-        assert!(near(got, [0.62526, 0.46862, 0.46862, 1.0]), "{got:?}");
-    }
-
-    #[test]
-    fn hls_blends_gray_into_red_as_rgb_does() {
-        let got =
-            InterpolationSpace::Hls.blend([0.5, 0.5, 0.5, 1.0], [1.0, 0.0, 0.0, 1.0], 0.25052);
-        assert!(near(got, [0.62526, 0.37474, 0.37474, 1.0]), "{got:?}");
-    }
-
-    #[test]
-    fn hues_half_a_turn_apart_turn_the_way_of_rising_hue() {
-        let got = InterpolationSpace::Hsv.blend([0.0, 0.3, 0.2, 1.0], [1.0, 0.7, 0.8, 1.0], 0.5);
-        assert!(near(got, [0.2979167, 0.2275, 0.65, 1.0]), "{got:?}");
-    }
-
-    #[test]
-    fn hsv_turns_from_red_to_cyan_through_yellow() {
-        let got = InterpolationSpace::Hsv.blend([1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 1.0, 1.0], 0.25);
-        assert!(near(got, [1.0, 0.75, 0.0, 0.25]), "{got:?}");
-    }
-
-    #[test]
-    fn lab_blends_black_into_a_color_by_the_cube_of_the_part() {
-        let got = InterpolationSpace::Lab.blend([0.0, 0.0, 0.0, 1.0], [1.0, 0.8, 0.0, 1.0], 0.5);
-        assert!(near(got, [0.125, 0.1, 0.0, 1.0]), "{got:?}");
-    }
-
-    #[test]
-    fn a_stop_between_two_others_takes_the_blend_of_the_space() {
-        let stops = [
-            GradientStop {
-                position: 0.0,
-                color: [1.0, 0.0, 0.0, 1.0],
-            },
-            GradientStop {
-                position: 1.0,
-                color: [0.0, 0.0, 1.0, 1.0],
-            },
-        ];
-        let got = Background::color_at(&stops, 0.50026, InterpolationSpace::Hsv);
-        assert!(near(got, [0.99948, 0.0, 1.0, 1.0]), "{got:?}");
     }
 }

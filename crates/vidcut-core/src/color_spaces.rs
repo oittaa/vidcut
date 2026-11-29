@@ -1,0 +1,385 @@
+use crate::model::{TransformGamma, TransformSpace};
+
+pub type Xy = [f64; 2];
+pub type Matrix = [[f64; 3]; 3];
+
+pub const D65: Xy = [0.3127, 0.3290];
+pub const BT709: [Xy; 3] = [[0.640, 0.330], [0.300, 0.600], [0.150, 0.060]];
+pub const SMPTE170M: [Xy; 3] = [[0.630, 0.340], [0.310, 0.595], [0.155, 0.070]];
+pub const P3: [Xy; 3] = [[0.680, 0.320], [0.265, 0.690], [0.150, 0.060]];
+pub const BT2020: [Xy; 3] = [[0.708, 0.292], [0.170, 0.797], [0.131, 0.046]];
+pub const IDENTITY: Matrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+pub fn to_xyz(primaries: [Xy; 3], white: Xy) -> Matrix {
+    let xyz = |[x, y]: Xy| [x / y, 1.0, (1.0 - x - y) / y];
+    let p = primaries.map(xyz);
+    let m = [
+        [p[0][0], p[1][0], p[2][0]],
+        [p[0][1], p[1][1], p[2][1]],
+        [p[0][2], p[1][2], p[2][2]],
+    ];
+    let s = mul(invert(m), xyz(white));
+    m.map(|row| [row[0] * s[0], row[1] * s[1], row[2] * s[2]])
+}
+
+pub fn invert(m: Matrix) -> Matrix {
+    let c = |r: usize, k: usize| {
+        let (r1, r2) = ((r + 1) % 3, (r + 2) % 3);
+        let (k1, k2) = ((k + 1) % 3, (k + 2) % 3);
+        m[r1][k1] * m[r2][k2] - m[r1][k2] * m[r2][k1]
+    };
+    let det = m[0][0] * c(0, 0) + m[0][1] * c(0, 1) + m[0][2] * c(0, 2);
+    std::array::from_fn(|r| std::array::from_fn(|k| c(k, r) / det))
+}
+
+pub fn mul(m: Matrix, v: [f64; 3]) -> [f64; 3] {
+    m.map(|row| row[0] * v[0] + row[1] * v[1] + row[2] * v[2])
+}
+
+pub fn mat_mul(a: Matrix, b: Matrix) -> Matrix {
+    std::array::from_fn(|r| std::array::from_fn(|k| (0..3).map(|i| a[r][i] * b[i][k]).sum()))
+}
+
+pub fn between(from: ([Xy; 3], Xy), to: ([Xy; 3], Xy)) -> Matrix {
+    if from == to {
+        return IDENTITY;
+    }
+    mat_mul(invert(to_xyz(to.0, to.1)), to_xyz(from.0, from.1))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Curve {
+    Linear,
+    Power {
+        gamma: f64,
+    },
+    ToePower {
+        a: f64,
+        gamma: f64,
+        cut: f64,
+        slope: f64,
+        code_cut: f64,
+    },
+    Log {
+        a: f64,
+        b: f64,
+        c: f64,
+        d: f64,
+        e: f64,
+        f: f64,
+        cut: f64,
+        code_cut: f64,
+    },
+    MirrorLog {
+        scale: f64,
+        a: f64,
+        c: f64,
+        high: f64,
+        low: f64,
+        e: f64,
+        f: f64,
+        cut: f64,
+    },
+    CubeLog {
+        cut: f64,
+        a: f64,
+        b: f64,
+        c: f64,
+        d: f64,
+        code_cut: f64,
+    },
+    SquareLog {
+        start: f64,
+        cut: f64,
+        sigma: f64,
+        beta: f64,
+        gamma: f64,
+        delta: f64,
+    },
+}
+
+impl Curve {
+    pub fn shader(self) -> (u32, [f64; 8]) {
+        match self {
+            Curve::Linear => (0, [0.0; 8]),
+            Curve::Power { gamma } => (1, [gamma, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+            Curve::ToePower {
+                a,
+                gamma,
+                cut,
+                slope,
+                code_cut,
+            } => (2, [a, gamma, cut, slope, code_cut, 0.0, 0.0, 0.0]),
+            Curve::Log {
+                a,
+                b,
+                c,
+                d,
+                e,
+                f,
+                cut,
+                code_cut,
+            } => (3, [a, b, c, d, e, f, cut, code_cut]),
+            Curve::MirrorLog {
+                scale,
+                a,
+                c,
+                high,
+                low,
+                e,
+                f,
+                cut,
+            } => (4, [scale, a, c, high, low, e, f, cut]),
+            Curve::CubeLog {
+                cut,
+                a,
+                b,
+                c,
+                d,
+                code_cut,
+            } => (5, [cut, a, b, c, d, code_cut, 0.0, 0.0]),
+            Curve::SquareLog {
+                start,
+                cut,
+                sigma,
+                beta,
+                gamma,
+                delta,
+            } => (6, [start, cut, sigma, beta, gamma, delta, 0.0, 0.0]),
+        }
+    }
+}
+
+const LOG10_2: f64 = std::f64::consts::LOG10_2;
+const LN_10: f64 = std::f64::consts::LN_10;
+
+fn log_c4() -> Curve {
+    let a = (2.0_f64.powi(18) - 16.0) / 117.45;
+    let b = (1023.0 - 95.0) / 1023.0;
+    let c = 95.0 / 1023.0;
+    let s = (7.0 * 2.0_f64.ln() * 2.0_f64.powf(7.0 - 14.0 * c / b)) / (a * b);
+    let t = (2.0_f64.powf(14.0 * (-c / b) + 6.0) - 64.0) / a;
+    Curve::Log {
+        a,
+        b: 64.0,
+        c: b / (14.0 * LOG10_2),
+        d: c - 6.0 * b / 14.0,
+        e: 1.0 / s,
+        f: -t / s,
+        cut: t,
+        code_cut: 0.0,
+    }
+}
+
+fn s_log3() -> Curve {
+    let toe = 171.2102946929;
+    Curve::Log {
+        a: 1.0 / 0.19,
+        b: 0.01 / 0.19,
+        c: 261.5 / 1023.0,
+        d: 420.0 / 1023.0,
+        e: (toe - 95.0) / 0.01125 / 1023.0,
+        f: 95.0 / 1023.0,
+        cut: 0.01125,
+        code_cut: toe / 1023.0,
+    }
+}
+
+fn log3g10() -> Curve {
+    let a = 155.975327;
+    Curve::Log {
+        a,
+        b: 1.0 + 0.01 * a,
+        c: 0.224282,
+        d: 0.0,
+        e: 15.1927,
+        f: 0.01 * 15.1927,
+        cut: -0.01,
+        code_cut: 0.0,
+    }
+}
+
+fn canon(a: f64, c: f64, high: f64, low: f64, line: (f64, f64, f64)) -> Curve {
+    let (e, f, cut) = line;
+    Curve::MirrorLog {
+        scale: 1.0 / 0.9,
+        a,
+        c,
+        high,
+        low,
+        e,
+        f,
+        cut,
+    }
+}
+
+impl TransformGamma {
+    pub fn curve(self) -> Curve {
+        use TransformGamma as G;
+        match self {
+            G::Linear => Curve::Linear,
+            G::Gamma22 => Curve::Power { gamma: 2.2 },
+            G::Gamma24 => Curve::Power { gamma: 2.4 },
+            G::Gamma26 => Curve::Power { gamma: 2.6 },
+            G::Srgb => Curve::ToePower {
+                a: 1.055,
+                gamma: 2.4,
+                cut: 0.0031308,
+                slope: 12.92,
+                code_cut: 0.04045,
+            },
+            G::Rec709 => Curve::ToePower {
+                a: 1.099,
+                gamma: 1.0 / 0.45,
+                cut: 0.018,
+                slope: 4.5,
+                code_cut: 0.081,
+            },
+            G::ArriLogC3 => Curve::Log {
+                a: 5.555556,
+                b: 0.052272,
+                c: 0.247190,
+                d: 0.385537,
+                e: 5.367655,
+                f: 0.092809,
+                cut: 0.010591,
+                code_cut: 0.149658,
+            },
+            G::ArriLogC4 => log_c4(),
+            G::AppleLog => Curve::SquareLog {
+                start: -0.05641088,
+                cut: 0.01,
+                sigma: 47.28711236,
+                beta: 0.00964052,
+                gamma: 0.08550479,
+                delta: 0.69336945,
+            },
+            G::BlackmagicFilmGen5 => Curve::Log {
+                a: 1.0,
+                b: 0.005494072432257808,
+                c: 0.08692876065491224 * LN_10,
+                d: 0.5300133392291939,
+                e: 8.283605932402494,
+                f: 0.09246575342465753,
+                cut: 0.005,
+                code_cut: 8.283605932402494 * 0.005 + 0.09246575342465753,
+            },
+            G::CanonLog => canon(
+                10.1596,
+                0.45310179,
+                0.12512248,
+                0.12512248,
+                (0.0, 0.12512248, 0.0),
+            ),
+            G::CanonLog2 => canon(
+                87.09937546,
+                0.24136077,
+                0.092864125,
+                0.092864125,
+                (0.0, 0.092864125, 0.0),
+            ),
+            G::CanonLog3 => canon(
+                14.98325,
+                0.36726845,
+                0.12240537,
+                0.12783901,
+                (1.9754798, 0.12512219, 0.014),
+            ),
+            G::DaVinciIntermediate => Curve::Log {
+                a: 1.0,
+                b: 0.0075,
+                c: 0.07329248 / LOG10_2,
+                d: 7.0 * 0.07329248,
+                e: 10.44426855,
+                f: 0.0,
+                cut: 0.00262409,
+                code_cut: 0.02740668,
+            },
+            G::DjiDLog => Curve::Log {
+                a: 0.9892,
+                b: 0.0108,
+                c: 0.256663,
+                d: 0.584555,
+                e: 6.025,
+                f: 0.0929,
+                cut: 0.0078,
+                code_cut: 0.14,
+            },
+            G::FujifilmFLog => Curve::Log {
+                a: 0.555556,
+                b: 0.009468,
+                c: 0.344676,
+                d: 0.790453,
+                e: 8.735631,
+                f: 0.092864,
+                cut: 0.00089,
+                code_cut: 0.100537775223865,
+            },
+            G::FujifilmFLog2 => Curve::Log {
+                a: 5.555556,
+                b: 0.064829,
+                c: 0.245281,
+                d: 0.384316,
+                e: 8.799461,
+                f: 0.092864,
+                cut: 0.000889,
+                code_cut: 0.100686685370811,
+            },
+            G::NikonNLog => Curve::CubeLog {
+                cut: 0.328,
+                a: 650.0 / 1023.0,
+                b: 0.0075,
+                c: 150.0 / 1023.0,
+                d: 619.0 / 1023.0,
+                code_cut: 452.0 / 1023.0,
+            },
+            G::PanasonicVLog => Curve::Log {
+                a: 1.0,
+                b: 0.00873,
+                c: 0.241514,
+                d: 0.598206,
+                e: 5.6,
+                f: 0.125,
+                cut: 0.01,
+                code_cut: 0.181,
+            },
+            G::RedLog3G10 => log3g10(),
+            G::SonySLog3 => s_log3(),
+        }
+    }
+}
+
+impl TransformSpace {
+    pub fn primaries(self) -> ([Xy; 3], Xy) {
+        use TransformSpace as S;
+        let p = match self {
+            S::Rec709 => BT709,
+            S::Rec2020 => BT2020,
+            S::P3D65 => P3,
+            S::ArriWideGamut3 => [[0.684, 0.313], [0.221, 0.848], [0.0861, -0.102]],
+            S::ArriWideGamut4 => [[0.7347, 0.2653], [0.1424, 0.8576], [0.0991, -0.0308]],
+            S::BlackmagicWideGamut => {
+                return (
+                    [
+                        [0.7177215, 0.3171181],
+                        [0.2280410, 0.8615690],
+                        [0.1005841, -0.0820452],
+                    ],
+                    [0.3127170, 0.3290312],
+                );
+            }
+            S::CanonCinemaGamut => [[0.740, 0.270], [0.170, 1.140], [0.080, -0.100]],
+            S::DaVinciWideGamut => [[0.8000, 0.3130], [0.1682, 0.9877], [0.0790, -0.1155]],
+            S::DjiDGamut => [[0.71, 0.31], [0.21, 0.88], [0.09, -0.08]],
+            S::PanasonicVGamut => [[0.730, 0.280], [0.165, 0.840], [0.100, -0.030]],
+            S::RedWideGamutRgb => [
+                [0.780308, 0.304253],
+                [0.121595, 1.493994],
+                [0.095612, -0.084589],
+            ],
+            S::SonySGamut3 => [[0.730, 0.280], [0.140, 0.855], [0.100, -0.050]],
+            S::SonySGamut3Cine => [[0.766, 0.275], [0.225, 0.800], [0.089, -0.087]],
+        };
+        (p, D65)
+    }
+}

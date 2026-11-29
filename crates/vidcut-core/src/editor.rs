@@ -2192,7 +2192,7 @@ fn sound_plan(p: &Project, a: i64, b: i64, heard: &[String]) -> Result<RenderPla
     for t in &mut q.tracks {
         t.muted = !heard.contains(&t.id);
         t.solo = false;
-        t.outputs = vec![crate::model::Bus::id(0)];
+        t.outputs = vec![crate::model::FIRST_BUS.to_string()];
     }
     crate::render::flatten(&q, a, b)
 }
@@ -6140,6 +6140,29 @@ fn mutate(
             ops::grade_windows::remove(p, &of, *node, *window)?;
             Value::Null
         }
+        Request::GradeWindowTrackSet {
+            clip,
+            timeline,
+            layer,
+            node,
+            window,
+            track,
+        } => {
+            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
+            ops::grade_windows::track(p, &of, (*node, *window), Some(track))?;
+            Value::Null
+        }
+        Request::GradeWindowTrackClear {
+            clip,
+            timeline,
+            layer,
+            node,
+            window,
+        } => {
+            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
+            ops::grade_windows::track(p, &of, (*node, *window), None)?;
+            Value::Null
+        }
         Request::GradeWindowConvert {
             clip,
             timeline,
@@ -6360,11 +6383,15 @@ fn mutate(
             pattern,
             samples,
             clear,
+            remove,
+            bends,
         } => {
             let id = resolve_clip(p, clip, playhead)?;
             let change = ops::motion::PathChange {
                 samples: samples.as_deref(),
                 clear: *clear,
+                remove: remove.as_deref(),
+                bends: bends.as_deref(),
             };
             ops::motion::set(p, &id, (node, pattern.unwrap_or(1)), change)?;
             Value::Null
@@ -8996,12 +9023,12 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
                 track.pan_on = s.pan_on;
             }
         }
-        let buses = p.buses().len();
+        let buses = p.buses().into_owned();
         for s in &t.tracks {
             if let Some(track) = p.track_mut(&s.id) {
                 let mut outputs: Vec<String> = Vec::new();
                 for o in &s.outputs {
-                    let known = crate::model::Bus::index(o).is_some_and(|i| i < buses);
+                    let known = crate::model::Bus::position(&buses, o).is_some();
                     if known && !outputs.contains(o) && outputs.len() < crate::model::OUTPUTS_MOST {
                         outputs.push(o.clone());
                     }

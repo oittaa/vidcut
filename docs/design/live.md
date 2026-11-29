@@ -116,6 +116,16 @@ Dialogue Leveler of a track:
 - The dot of the slot sends `track.set` with `dialogue_leveler` and `on`. Controls opens the window (`Workspace::track_leveler_window`).
 - Each change in the window is one `track.set`, thus one undo step. Output Gain goes when its drag ends.
 
+Buses:
+
+- The Audio menu opens the Bus Format window (`Workspace::bus_format_window`). It shows the buses of the project as they are now.
+  - Each change sends one request at once: `bus.add`, `bus.remove`, or `bus.set` with a name or a format. Thus each change is one undo step.
+  - `BusFormat` keeps only the selected row and the name that is typed. OK closes the window.
+- `Workspace::bus_strip` puts a strip for each bus at the right of the Mixer. It has the fader, the mute and the Bus Outputs.
+- A strip of a track and a strip of a bus share the fader (`Fader`). The fader sends `mixer.preview` while it moves, and `track.set` or `bus.set` when it stops.
+- `Workspace::outputs_row` shows the outputs of a strip. Its plus menu sends `track.set` or `bus.set` with `outputs`, one bus more or less.
+- The Export page has a row for each Output Track (`output_track`).
+
 Solo:
 
 - `solo_look` draws the Solo button of a Mixer strip and of a track header on the Audio page. It is green with `solo`, and blue with `solo_safe`.
@@ -404,6 +414,19 @@ The bar and the Jobs button:
   - Move Offsets in the transport row shows when a Tracker is selected (`EffectsPage::move_offsets`).
     - While it is on, each pattern shows its offset point, also with no offset. A press near the point takes it before the boxes.
     - The release sends one `comp.set` with `pattern_offset`.
+- The viewer draws the path of each pattern of a selected Tracker (`Workspace::tracker_paths`).
+  - A click on a tracked part of a path selects the path (`EffectsPage::path_pick`). A click on a gap does not. A click on nothing ends the selection. `gui.nodes` with `path` also selects it.
+  - The selected path shows its tracked parts in red and its gaps in white. Its bends are squares. The frame point nearest to the pointer is a white dot.
+  - Insert and Modify and Modify Only show in the transport row while a path is selected (`EffectsPage::path_tool`). Shift+I and Shift+M pick them then.
+  - A drag of a bend moves it. A drag on a tracked part moves the nearest frame (`Bending`).
+  - With Insert and Modify, a click or a drag on a gap adds a bend there. A drag near a sample at the end of a gap moves that sample.
+  - A click on a bend or on a frame point inside a tracked part selects it (`PathPoint`, `MotionPath::inner_point`). Ctrl+click adds it or takes it out (`EffectsPage::path_points`). A yellow square shows a selected point.
+  - The selection keeps the path that it is on (`EffectsPage::path_points_on`). Any change of that path, for example an undo, clears the selection.
+  - Delete and the Delete Points button send one `motion.set` (`Workspace::delete_path_points`). It has the other bends, and the frames of the selected frame points in `remove`.
+    - Why: `remove` takes away a key, and the frames next to it keep their places (`MotionPath::without`). `clear` cuts the tracked part, which makes a gap.
+    - With no point selected, Delete takes away the selected nodes.
+  - The release sends one `motion.set`: all the bends, or the moved frame and the tracked frames next to it (`MotionPath::moved`).
+    - Why: then no other tracked frame moves, and one undo step takes the drag back.
 
 **View state.**
 
@@ -578,7 +601,7 @@ The bar and the Jobs button:
 **The Color page** (`Workspace::primaries_panel`).
 
 - The palette shows the current node of the grade of the clip at the playhead. During a drag, it shows the dragged grade (`Graded`).
-  - Primaries, Curves, Qualifier, Window and Key at the top select the palette (`GradePalette`). The Key palette draws the Key Input (`key_input`), the Key Output (`key_output`) and the Qualifier row (`qualifier_key`) of the node.
+  - Primaries, Curves, Qualifier, Window, Magic Mask and Key at the top select the palette (`GradePalette`). The Key palette draws the Key Input (`key_input`), the Key Output (`key_output`) and the Qualifier row (`qualifier_key`) of the node.
   - The Qualifier palette draws the HSL values of the node (`qualifier_body`).
   - The Curves palette draws the Custom curves and their Intensity values (`grade_curves::custom`).
     - The curve editor (`grade_curves::editor`) changes the anchors of the shown curve: `curves::added` adds one, and `curves::moved` keeps it between its neighbors.
@@ -607,6 +630,7 @@ The bar and the Jobs button:
   - While the current curve is on and has no points, a click adds a point. `Drawing` then keeps the curve open until a click on its first point.
   - A drag from a new point pulls its handles out (`Grip::Pull`). Alt and a drag on a corner do the same.
   - A drag of a Bezier handle turns the opposite handle with it (`turned_with`). With Alt, the opposite handle stays.
+- With the Magic Mask palette open, the viewer draws the clicks of the current node (`Workspace::mask_controls`, [analysis](analysis.md#subject-masks)).
 - The Node Editor of the grade is at the right of the viewer (`Workspace::grade_nodes_panel`).
   - A corrector is a tile with its number, and a mixer is a tile with its kind. The Source and the Output are tiles at the left and the right edge (`Port`, `Edge`).
   - A corrector has an RGB input and a key input at its left (`Inlet`). It has an RGB output and a key output at its right (`Outlet`).

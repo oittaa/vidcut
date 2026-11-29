@@ -1,3 +1,4 @@
+use vidcut_core::color_spaces::{self, Xy};
 use vidcut_core::model::{ColorSpace, Hdr};
 
 use crate::ffmpeg::{ffi, format, frame};
@@ -289,46 +290,20 @@ impl Primaries {
         }
     }
 
-    fn xy(self) -> [(f64, f64); 3] {
-        match self {
-            Self::Bt709 => [(0.640, 0.330), (0.300, 0.600), (0.150, 0.060)],
-            Self::Smpte170m => [(0.630, 0.340), (0.310, 0.595), (0.155, 0.070)],
-            Self::Bt2020 => [(0.708, 0.292), (0.170, 0.797), (0.131, 0.046)],
-        }
+    fn xy(self) -> ([Xy; 3], Xy) {
+        let p = match self {
+            Self::Bt709 => color_spaces::BT709,
+            Self::Smpte170m => color_spaces::SMPTE170M,
+            Self::Bt2020 => color_spaces::BT2020,
+        };
+        (p, color_spaces::D65)
     }
 
     fn to_xyz(self) -> [[f64; 3]; 3] {
-        let xyz = |(x, y): (f64, f64)| [x / y, 1.0, (1.0 - x - y) / y];
-        let p = self.xy().map(xyz);
-        let m = [
-            [p[0][0], p[1][0], p[2][0]],
-            [p[0][1], p[1][1], p[2][1]],
-            [p[0][2], p[1][2], p[2][2]],
-        ];
-        let s = mul(invert(m), xyz(D65));
-        m.map(|row| [row[0] * s[0], row[1] * s[1], row[2] * s[2]])
+        let (p, white) = self.xy();
+        color_spaces::to_xyz(p, white)
     }
 }
-
-fn invert(m: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
-    let c = |r: usize, k: usize| {
-        let (r1, r2) = ((r + 1) % 3, (r + 2) % 3);
-        let (k1, k2) = ((k + 1) % 3, (k + 2) % 3);
-        m[r1][k1] * m[r2][k2] - m[r1][k2] * m[r2][k1]
-    };
-    let det = m[0][0] * c(0, 0) + m[0][1] * c(0, 1) + m[0][2] * c(0, 2);
-    std::array::from_fn(|r| std::array::from_fn(|k| c(k, r) / det))
-}
-
-fn mul(m: [[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
-    m.map(|row| row[0] * v[0] + row[1] * v[1] + row[2] * v[2])
-}
-
-fn mat_mul(a: [[f64; 3]; 3], b: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
-    std::array::from_fn(|r| std::array::from_fn(|k| (0..3).map(|i| a[r][i] * b[i][k]).sum()))
-}
-
-pub const D65: (f64, f64) = (0.3127, 0.3290);
 
 fn timeline(hdr: Option<Hdr>) -> Primaries {
     match hdr {
@@ -337,16 +312,12 @@ fn timeline(hdr: Option<Hdr>) -> Primaries {
     }
 }
 
-pub fn bt709_primaries() -> [(f64, f64); 3] {
-    Primaries::Bt709.xy()
-}
-
 pub fn timeline_to_xyz(hdr: Option<Hdr>) -> [[f64; 3]; 3] {
     timeline(hdr).to_xyz()
 }
 
 pub fn timeline_from_xyz(hdr: Option<Hdr>) -> [[f64; 3]; 3] {
-    invert(timeline(hdr).to_xyz())
+    color_spaces::invert(timeline(hdr).to_xyz())
 }
 
 pub fn output_gamut(from: Option<Hdr>, to: Option<Hdr>) -> [[f64; 3]; 3] {
@@ -354,10 +325,7 @@ pub fn output_gamut(from: Option<Hdr>, to: Option<Hdr>) -> [[f64; 3]; 3] {
 }
 
 fn gamut(from: Primaries, to: Primaries) -> [[f64; 3]; 3] {
-    if from == to {
-        return [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    }
-    mat_mul(invert(to.to_xyz()), from.to_xyz())
+    color_spaces::between(from.xy(), to.xy())
 }
 
 fn mobius() -> (f64, f64, f64) {

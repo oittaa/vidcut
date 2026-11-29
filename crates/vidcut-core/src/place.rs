@@ -1,14 +1,17 @@
+use crate::color_spaces::{self, Curve, Matrix};
 use crate::composition::Corner;
 use crate::effect_keys::Keyed;
 use crate::keyframes::PictureValue;
 use crate::model::{
     ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping, BlurFilter, Border,
-    CellShape, CompositeMode, Composition, Effect, EffectKind, EffectType, EffectValue, FastNoise,
-    FillMethod, FilmGrain, FilterMethod, Glow, GlowAlpha, GlowFraming, GlowOutput, Grade,
-    GradientRepeat, GradientStop, GradientType, InterpolationSpace, JoinStyle, Mask, MaskChannel,
-    Media, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, Pattern,
-    Picture, PivotType, ReferenceTime, Scaling, ShadingElement, Sharpen, TextPlus, Tool, Tracker,
-    TrackerMerge, TrackerOperation, VideoInfo, Vignette, VignetteMode, VignetteShape, WindowMethod,
+    CellShape, CircleShape, ColorSpaceTransform, CompositeMode, Composition, DaySky, Effect,
+    EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod, Glow,
+    GlowAlpha, GlowFraming, GlowOutput, Grade, GradientRepeat, GradientStop, GradientType,
+    InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Media, Merge,
+    MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, Pattern, Picture,
+    PivotType, Plasma, PlasmaOperation, ReferenceTime, Scaling, ShadingElement, Sharpen, TextPlus,
+    Tool, Tracker, TrackerMerge, TrackerOperation, VideoInfo, Vignette, VignetteMode,
+    VignetteShape, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::{Moving, Placed};
@@ -405,6 +408,7 @@ pub enum Work {
     Grain(Box<Graining>),
     Vignette(Shading),
     Sharpen(Sharpening),
+    Convert(Converting),
     Grade {
         graded: Box<crate::grade::Graded>,
         back: [f64; 8],
@@ -920,6 +924,30 @@ impl Shading {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Converting {
+    pub input: Curve,
+    pub output: Curve,
+    pub matrix: Matrix,
+}
+
+impl Converting {
+    fn of(t: &ColorSpaceTransform) -> Self {
+        Self {
+            input: t.input_curve().curve(),
+            output: t.output_curve().curve(),
+            matrix: color_spaces::between(
+                t.input_space().primaries(),
+                t.output_space().primaries(),
+            ),
+        }
+    }
+
+    fn still(&self) -> bool {
+        self.input == self.output && self.matrix == color_spaces::IDENTITY
+    }
+}
+
 impl Working {
     fn of(e: &Effect, on: &OnFrame) -> Option<Self> {
         if !e.on || e.mixed() <= 0.0 {
@@ -948,6 +976,13 @@ impl Working {
                     return None;
                 }
                 Work::Sharpen(sharpening)
+            }
+            EffectKind::ColorSpaceTransform(t) => {
+                let converting = Converting::of(t);
+                if converting.still() && e.use_alpha {
+                    return None;
+                }
+                Work::Convert(converting)
             }
         };
         Some(Self {
@@ -1051,6 +1086,185 @@ pub enum Op {
 pub enum Making {
     Background(Painting),
     Noise(Noising),
+    Plasma(Rippling),
+    Mandelbrot(Escaping),
+    DaySky(Skying),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Skying {
+    pub sun: [f64; 2],
+    pub perez: [[f64; 5]; 3],
+    pub zenith: [f64; 3],
+    pub exposure: Option<f64>,
+}
+
+impl Skying {
+    const PEREZ: [[[f64; 2]; 5]; 3] = [
+        [
+            [0.1787, -1.4630],
+            [-0.3554, 0.4275],
+            [-0.0227, 5.3251],
+            [0.1206, -2.5771],
+            [-0.0670, 0.3703],
+        ],
+        [
+            [-0.0193, -0.2592],
+            [-0.0665, 0.0008],
+            [-0.0004, 0.2125],
+            [-0.0641, -0.8989],
+            [-0.0033, 0.0452],
+        ],
+        [
+            [-0.0167, -0.2608],
+            [-0.0950, 0.0092],
+            [-0.0079, 0.2102],
+            [-0.0441, -1.6537],
+            [-0.0109, 0.0529],
+        ],
+    ];
+    const ZENITH_X: [[f64; 4]; 3] = [
+        [0.00166, -0.00375, 0.00209, 0.0],
+        [-0.02903, 0.06377, -0.03202, 0.00394],
+        [0.11693, -0.21196, 0.06052, 0.25886],
+    ];
+    const ZENITH_Y: [[f64; 4]; 3] = [
+        [0.00275, -0.00610, 0.00317, 0.0],
+        [-0.04214, 0.08970, -0.04153, 0.00516],
+        [0.15346, -0.26756, 0.06670, 0.26688],
+    ];
+    const MONTH_DAYS: [u32; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    pub const HAZE_LEAST: f64 = 2.0;
+    pub const HAZE_SPAN: f64 = 4.0;
+
+    pub fn of(s: &DaySky) -> Self {
+        let t = Self::HAZE_LEAST + Self::HAZE_SPAN * s.turbidity.unwrap_or(DaySky::TURBIDITY);
+        let sun = Self::sun_of(s);
+        let gains = [
+            s.horizon_brightness,
+            s.horizon_luminance,
+            s.circumsolar_intensity,
+            s.circumsolar_width,
+            s.backscattered_light,
+        ]
+        .map(|g| g.unwrap_or(DaySky::ONE));
+        let perez = Self::PEREZ.map(|row| {
+            let mut out = [0.0; 5];
+            for (k, [a, b]) in row.into_iter().enumerate() {
+                out[k] = (a * t + b) * gains[k];
+            }
+            out
+        });
+        let theta = sun[0];
+        let chi = (4.0 / 9.0 - t / 120.0) * (std::f64::consts::PI - 2.0 * theta);
+        let big = (4.0453 * t - 4.9710) * chi.tan() - 0.2155 * t + 2.4192;
+        let poly = |m: [[f64; 4]; 3]| {
+            let thetas = [theta.powi(3), theta.powi(2), theta, 1.0];
+            let ts = [t * t, t, 1.0];
+            (0..3)
+                .map(|i| ts[i] * (0..4).map(|j| m[i][j] * thetas[j]).sum::<f64>())
+                .sum::<f64>()
+        };
+        Self {
+            sun,
+            perez,
+            zenith: [big, poly(Self::ZENITH_X), poly(Self::ZENITH_Y)],
+            exposure: s
+                .tone_mapping
+                .then(|| s.exposure.unwrap_or(DaySky::EXPOSURE)),
+        }
+    }
+
+    fn sun_of(s: &DaySky) -> [f64; 2] {
+        use std::f64::consts::PI;
+        let (day, month) = s.date();
+        let before: u32 = Self::MONTH_DAYS[..usize::from(month.clamp(1, 12) - 1)]
+            .iter()
+            .sum();
+        let j = f64::from(before + u32::from(day));
+        let latitude = s.latitude.unwrap_or(DaySky::LATITUDE).to_radians();
+        let longitude = s.longitude.unwrap_or(DaySky::LONGITUDE);
+        let meridian = (longitude / 15.0).floor() * 15.0;
+        let hour = s.time.unwrap_or(DaySky::TIME) + 0.170 * (4.0 * PI * (j - 80.0) / 373.0).sin()
+            - 0.129 * (2.0 * PI * (j - 8.0) / 355.0).sin()
+            + 12.0 * (meridian - longitude).to_radians() / PI;
+        let declination = 0.4093 * (2.0 * PI * (j - 81.0) / 368.0).sin();
+        let angle = PI * hour / 12.0;
+        let (sl, cl) = latitude.sin_cos();
+        let (sd, cd) = declination.sin_cos();
+        let theta = PI / 2.0 - (sl * sd - cl * cd * angle.cos()).asin();
+        let phi = (-cd * angle.sin()).atan2(-cl * sd - sl * cd * angle.cos());
+        [theta, phi]
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Escaping {
+    pub middle: [f64; 2],
+    pub place: [f64; 2],
+    pub unit: f64,
+    pub turn: f64,
+    pub limit: f64,
+    pub steps: f64,
+    pub method: MandelbrotGradient,
+    pub curve: f64,
+    pub repeats: [f64; 4],
+    pub phases: [f64; 4],
+}
+
+impl Escaping {
+    pub const ACROSS: f64 = 5.0;
+    pub const ZOOM_STEP: f64 = 1.25;
+
+    pub fn of(m: &Mandelbrot, (w, h): (f64, f64)) -> Self {
+        let magnified = Self::ZOOM_STEP.powf(m.magnified() - 1.0);
+        Self {
+            middle: [w / 2.0 + 0.5, h / 2.0 - 0.5],
+            place: m.place(),
+            unit: Self::ACROSS / (w * magnified),
+            turn: m.turn().to_radians(),
+            limit: m.limit(),
+            steps: m.steps(),
+            method: m.method(),
+            curve: m.curve(),
+            repeats: m.repeats(),
+            phases: m.phases(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rippling {
+    pub rings: [Ring; 4],
+    pub operation: PlasmaOperation,
+    pub phases: [f64; 4],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ring {
+    pub middle: [f64; 2],
+    pub size: f64,
+    pub shape: CircleShape,
+}
+
+impl Rippling {
+    pub fn of(p: &Plasma, (w, h): (f64, f64)) -> Self {
+        let rings = std::array::from_fn(|i| {
+            let [x, y] = p.middle(i);
+            let scale = (p.size() * p.circle_size(i)).max(Plasma::LEAST_SIZE);
+            Ring {
+                middle: [x * w - 0.5, (1.0 - y) * h + 0.5],
+                size: 1.0 / (w * scale),
+                shape: p.shape(i),
+            }
+        });
+        let turn = p.turn();
+        Self {
+            rings,
+            operation: p.joined(),
+            phases: p.channel_phases().map(|c| c + turn),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1637,6 +1851,38 @@ pub fn composed(
                 });
                 Some(masked(&mut stages, &mut regs, to, (shaped, mix), (w, h)))
             }
+            Tool::DaySky(_) if n.pass_through => None,
+            Tool::DaySky(s) => {
+                let to = regs.taken();
+                stages.push(Stage {
+                    op: Op::Make(Box::new(Making::DaySky(Skying::of(s)))),
+                    from: Vec::new(),
+                    to,
+                });
+                Some(masked(&mut stages, &mut regs, to, (shaped, mix), (w, h)))
+            }
+            Tool::Mandelbrot(_) if n.pass_through => None,
+            Tool::Mandelbrot(m) => {
+                let to = regs.taken();
+                let escaping = Escaping::of(m, (w, h));
+                stages.push(Stage {
+                    op: Op::Make(Box::new(Making::Mandelbrot(escaping))),
+                    from: Vec::new(),
+                    to,
+                });
+                Some(masked(&mut stages, &mut regs, to, (shaped, mix), (w, h)))
+            }
+            Tool::Plasma(_) if n.pass_through => None,
+            Tool::Plasma(p) => {
+                let to = regs.taken();
+                let rippling = Rippling::of(p, (w, h));
+                stages.push(Stage {
+                    op: Op::Make(Box::new(Making::Plasma(rippling))),
+                    from: Vec::new(),
+                    to,
+                });
+                Some(masked(&mut stages, &mut regs, to, (shaped, mix), (w, h)))
+            }
             Tool::FastNoise(_) if n.pass_through => None,
             Tool::FastNoise(f) => {
                 let maps = [NodeInput::DetailMap, NodeInput::BrightnessMap].map(|input| {
@@ -1696,37 +1942,45 @@ pub fn composed(
                 let picture = fore.unwrap_or(b);
                 let last = [regs.read(b), f.is_some_and(|f| regs.read(f))];
                 let mut to = regs.taken();
+                let partner = match merge {
+                    TrackerMerge::BgOverFg => Some(b),
+                    TrackerMerge::FgOnly => fore,
+                    _ => None,
+                }
+                .filter(|_| !shaped.is_empty() || mix != 1.0);
+                let (inner, outer) = match partner {
+                    Some(p) => ((Masks::default(), 1.0), Some((p, shaped))),
+                    None => ((shaped, mix), None),
+                };
                 match merge {
-                    TrackerMerge::BgOverFg => {
-                        stages.push(Stage {
-                            op: Op::Merge(moved(redo, false, Masks::default(), 1.0)),
-                            from: vec![picture, b],
-                            to,
-                        });
-                        if !shaped.is_empty() || mix != 1.0 {
-                            let out = regs.taken();
-                            let kept = Merging {
-                                replaces: true,
-                                ..Merging::of(&Merge::default(), mix, (w, h), shaped)
-                            };
-                            stages.push(Stage {
-                                op: Op::Merge(kept),
-                                from: vec![b, to],
-                                to: out,
-                            });
-                            regs.freed(to, true);
-                            to = out;
-                        }
-                    }
+                    TrackerMerge::BgOverFg => stages.push(Stage {
+                        op: Op::Merge(moved(redo, false, inner.0, inner.1)),
+                        from: vec![picture, b],
+                        to,
+                    }),
                     _ => {
                         let lookup = if fore.is_some() { undo } else { redo };
                         let replaces = merge != TrackerMerge::FgOverBg;
                         stages.push(Stage {
-                            op: Op::Merge(moved(lookup, replaces, shaped, mix)),
+                            op: Op::Merge(moved(lookup, replaces, inner.0, inner.1)),
                             from: vec![b, picture],
                             to,
                         });
                     }
+                }
+                if let Some((p, shaped)) = outer {
+                    let out = regs.taken();
+                    let kept = Merging {
+                        replaces: true,
+                        ..Merging::of(&Merge::default(), mix, (w, h), shaped)
+                    };
+                    stages.push(Stage {
+                        op: Op::Merge(kept),
+                        from: vec![p, to],
+                        to: out,
+                    });
+                    regs.freed(to, true);
+                    to = out;
                 }
                 regs.freed(b, last[0] && f != Some(b));
                 if let Some(f) = f {

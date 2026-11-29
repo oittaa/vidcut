@@ -339,6 +339,11 @@ fn keys_checked(d: &GradeNode, k: u32) -> Result<()> {
             )));
         }
         for w in &key.windows {
+            if w.track.is_some() {
+                return Err(Error::invalid(format!(
+                    "the windows of a keyframe of node {k} have no track"
+                )));
+            }
             super::grade_windows::checked(w)?;
         }
     }
@@ -1096,11 +1101,12 @@ fn cleared(
             d.change_window_at(frame, i, |w| GradeWindow {
                 on: false,
                 name: w.name.clone(),
+                track: w.track.clone(),
                 ..GradeWindow::new(w.shape.kind(), size)
             });
         }
     }
-    if palette.is_none() {
+    if resets(GradePalette::MagicMask) {
         g.node_mut(n).ok_or_else(|| no_node(n))?.magic_mask = None;
     }
     Ok(())
@@ -1765,8 +1771,20 @@ pub fn copy(p: &Project, of: &GradeOf, n: u32) -> Result<CopiedNode> {
         key: d.key,
         key_input: d.key_input,
         qualifier: d.qualifier,
-        windows: d.windows.clone(),
+        windows: shifted_windows(&d.windows, -start_of(p, of)?),
     })
+}
+
+pub(super) fn shift_tracks<'a>(windows: impl Iterator<Item = &'a mut GradeWindow>, by: i64) {
+    for t in windows.filter_map(|w| w.track.as_mut()) {
+        t.first += by;
+    }
+}
+
+fn shifted_windows(windows: &[GradeWindow], by: i64) -> Vec<GradeWindow> {
+    let mut out = windows.to_vec();
+    shift_tracks(out.iter_mut(), by);
+    out
 }
 
 pub fn paste(p: &mut Project, of: &[GradeOf], n: u32, copied: &CopiedNode) -> Result<()> {
@@ -1783,7 +1801,7 @@ pub fn paste(p: &mut Project, of: &[GradeOf], n: u32, copied: &CopiedNode) -> Re
             d.key = copied.key;
             d.key_input = copied.key_input;
             d.qualifier = copied.qualifier;
-            d.windows.clone_from(&copied.windows);
+            d.windows = shifted_windows(&copied.windows, start);
             Ok(())
         })?;
     }

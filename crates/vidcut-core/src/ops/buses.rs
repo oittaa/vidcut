@@ -2,14 +2,14 @@ use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 use crate::model::{
-    BUS_CHANNELS_MOST, BUSES_MOST, Bus, OUTPUTS_MOST, Project, TrackFormat, TrackKind,
+    BUS_CHANNELS_MOST, BUSES_MOST, Bus, FIRST_BUS, OUTPUTS_MOST, Project, TrackFormat, TrackKind,
 };
 
 pub fn list(p: &Project) -> Value {
     let buses = p.buses();
-    let rows: Vec<Value> = (buses.iter().enumerate())
-        .map(|(i, b)| {
-            let id = Bus::id(i);
+    let rows: Vec<Value> = (buses.iter())
+        .map(|b| {
+            let id = b.id();
             let tracks: Vec<&str> = match p.compound_path.is_empty() {
                 true => (p.tracks.iter())
                     .filter(|t| t.kind == TrackKind::Audio && t.outputs.contains(&id))
@@ -30,21 +30,26 @@ pub fn list(p: &Project) -> Value {
 pub fn add(p: &mut Project, format: Option<TrackFormat>, name: Option<&str>) -> Result<String> {
     let name = name.map(checked_name).transpose()?;
     let mut buses = p.buses().into_owned();
-    let mut number = buses.len() + 1;
-    while buses.iter().any(|b| b.name == format!("Bus {number}")) {
-        number += 1;
-    }
-    let mut bus = Bus::new(number, format.unwrap_or(TrackFormat::Stereo));
-    if let Some(name) = name {
-        bus.name = name;
-    }
-    buses.push(bus);
+    buses.push(new_bus(&buses, format, name));
     if let Some(why) = problem(&buses) {
         return Err(Error::invalid(why));
     }
-    let id = Bus::id(buses.len() - 1);
+    let id = buses[buses.len() - 1].id();
     *p.buses_mut()? = buses;
     Ok(id)
+}
+
+fn free_number(numbers: &[usize]) -> usize {
+    (1..).find(|n| !numbers.contains(n)).unwrap_or(1)
+}
+
+fn new_bus(buses: &[Bus], format: Option<TrackFormat>, name: Option<String>) -> Bus {
+    let numbers: Vec<usize> = buses.iter().map(|b| b.number).collect();
+    let mut bus = Bus::new(free_number(&numbers), format.unwrap_or(TrackFormat::Stereo));
+    if let Some(n) = name {
+        bus.name = n;
+    }
+    bus
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -94,12 +99,12 @@ pub fn remove(p: &mut Project, id: &str) -> Result<()> {
     if gone == 0 {
         return Err(Error::invalid(format!("{id} cannot be removed")));
     }
-    buses.remove(gone);
+    let id = buses.remove(gone).id();
     for b in buses.iter_mut() {
-        b.outputs = renumbered(&b.outputs, gone);
+        b.outputs.retain(|o| *o != id);
     }
     for t in p.tracks.iter_mut().filter(|t| t.kind == TrackKind::Audio) {
-        t.outputs = renumbered(&t.outputs, gone);
+        t.outputs.retain(|o| *o != id);
     }
     Ok(())
 }
@@ -127,9 +132,7 @@ pub fn set_outputs(p: &mut Project, track: &str, outputs: &[String]) -> Result<(
 }
 
 fn index_in(buses: &[Bus], id: &str) -> Result<usize> {
-    Bus::index(id)
-        .filter(|&i| i < buses.len())
-        .ok_or_else(|| Error::not_found(format!("no bus {id}")))
+    Bus::position(buses, id).ok_or_else(|| Error::not_found(format!("no bus {id}")))
 }
 
 fn checked_name(name: &str) -> Result<String> {
@@ -137,16 +140,6 @@ fn checked_name(name: &str) -> Result<String> {
         "" => Err(Error::invalid("a bus needs a name")),
         n => Ok(n.to_string()),
     }
-}
-
-fn renumbered(outputs: &[String], gone: usize) -> Vec<String> {
-    (outputs.iter())
-        .filter_map(|o| match Bus::index(o)? {
-            k if k < gone => Some(o.clone()),
-            k if k == gone => None,
-            k => Some(Bus::id(k - 1)),
-        })
-        .collect()
 }
 
 pub fn outputs_problem(buses: &[Bus], outputs: &[String], own: Option<usize>) -> Option<String> {
@@ -157,7 +150,7 @@ pub fn outputs_problem(buses: &[Bus], outputs: &[String], own: Option<usize>) ->
         ));
     }
     for (k, o) in outputs.iter().enumerate() {
-        let Some(i) = Bus::index(o).filter(|&i| i < buses.len()) else {
+        let Some(i) = Bus::position(buses, o) else {
             return Some(format!("no bus {o}"));
         };
         if Some(i) == own {
@@ -183,8 +176,17 @@ pub fn problem(buses: &[Bus]) -> Option<String> {
             "the buses have {channels} channels, more than {BUS_CHANNELS_MOST}"
         ));
     }
+    if buses[0].number != 1 {
+        return Some(format!("the first bus is {FIRST_BUS}"));
+    }
     for (i, b) in buses.iter().enumerate() {
-        let id = Bus::id(i);
+        let id = b.id();
+        if b.number == 0 {
+            return Some("a bus number starts at 1".into());
+        }
+        if buses[..i].iter().any(|a| a.number == b.number) {
+            return Some(format!("two buses are {id}"));
+        }
         if b.name.trim().is_empty() {
             return Some(format!("bus {id} has no name"));
         }
@@ -208,7 +210,12 @@ pub fn problem(buses: &[Bus]) -> Option<String> {
 
 pub fn order(buses: &[Bus]) -> Option<Vec<usize>> {
     let targets: Vec<Vec<usize>> = (buses.iter())
-        .map(|b| b.outputs.iter().filter_map(|o| Bus::index(o)).collect())
+        .map(|b| {
+            b.outputs
+                .iter()
+                .filter_map(|o| Bus::position(buses, o))
+                .collect()
+        })
         .collect();
     crate::render::bus_order(&targets)
 }

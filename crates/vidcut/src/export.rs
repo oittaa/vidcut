@@ -1058,8 +1058,7 @@ pub fn prepare(
         let tracks = audio.tracks();
         let mut first = None;
         for t in tracks.iter() {
-            let k = vidcut_core::model::Bus::index(&t.bus)
-                .filter(|&i| i < buses.len())
+            let k = vidcut_core::model::Bus::position(&buses, &t.bus)
                 .ok_or_else(|| Error::not_found(format!("no bus {}", t.bus)))?;
             let all = u16::try_from(buses[k].format.channels()).unwrap_or(u16::MAX);
             let channels = t.channels.unwrap_or(all);

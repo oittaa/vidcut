@@ -317,13 +317,10 @@ impl Workspace {
         let size = self
             .project()
             .map_or((1920, 1080), |p| (p.width(), p.height()));
-        let audio = self.project().map_or((48_000, 2), |p| {
-            let bus = p.buses()[0].format.channels();
-            (
-                p.settings.sample_rate,
-                u16::try_from(bus).unwrap_or(u16::MAX),
-            )
-        });
+        let audio = self.project().map_or_else(
+            || (48_000, vec![vidcut_core::model::Bus::first()]),
+            |p| (p.settings.sample_rate, p.buses().into_owned()),
+        );
         let tracks: Vec<(String, String, bool)> = self.project().map_or_else(Vec::new, |p| {
             p.subtitles
                 .iter()
@@ -445,7 +442,7 @@ impl Workspace {
                             video_tab(ui, &mut d, &can, size);
                             subtitle_settings(ui, &mut d, &tracks);
                         }
-                        Tab::Audio => audio_tab(ui, &mut d, &can, audio),
+                        Tab::Audio => audio_tab(ui, &mut d, &can, (audio.0, &audio.1)),
                         Tab::File => file_tab(ui, &mut d),
                     }
                 }
@@ -1049,7 +1046,7 @@ impl Workspace {
         let buses = (t.and_then(|t| t.buses.clone()))
             .unwrap_or_else(|| vec![vidcut_core::model::Bus::first()]);
         let channels = |o: &vidcut_core::export::OutputTrack| {
-            let bus = (vidcut_core::model::Bus::index(&o.bus)).and_then(|i| buses.get(i));
+            let bus = vidcut_core::model::Bus::position(&buses, &o.bus).map(|i| &buses[i]);
             let all = bus.map_or(0, |b| b.format.channels());
             o.channels.map_or(all, usize::from).to_string()
         };

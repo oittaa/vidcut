@@ -1,6 +1,7 @@
 # Subject masks
 
-- The Magic Mask palette of the Color page, with its click tools, track buttons and Matte Finesse.
+- Magic Mask palette: copy the measured layout, click look and track rules when the run comes.
+- Mask Overlay and Matte Finesse of the Magic Mask palette.
 - Smart Refine and Consistency.
 - Paint on the mask.
 - The Alpha Output of the Node Editor.
