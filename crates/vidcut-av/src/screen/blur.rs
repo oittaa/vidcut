@@ -4,8 +4,8 @@ use vidcut_core::grade::{
 };
 use vidcut_core::lru::{ByBytes, Lru};
 use vidcut_core::model::{
-    ApplyMode, BackgroundFill, GradientRepeat, GradientStop, GradientType, JoinStyle, MaskChannel,
-    MergeEdges, MergeOperator, NoiseColoring, PaintMode,
+    ApplyMode, BackgroundFill, FilterMethod, GradientRepeat, GradientStop, GradientType, JoinStyle,
+    MaskChannel, MergeEdges, MergeOperator, NoiseColoring, PaintMode, WindowMethod,
 };
 use vidcut_core::model::{
     BlendMode, GlowOutput, KeyOutput, QUALIFIER_CHROMA, QUALIFIER_LUM_MIDDLE, QUALIFIER_LUM_SCALE,
@@ -514,8 +514,8 @@ fn merge_bytes(m: &Merging, masked: bool) -> Vec<u8> {
         m.burn,
         m.blend,
         flag(m.clamp),
-        0.0,
-        0.0,
+        place(FilterMethod::ALL.iter().position(|f| *f == m.filter)),
+        place(WindowMethod::ALL.iter().position(|w| *w == m.window)),
         0.0,
     ])
 }
@@ -2797,4 +2797,23 @@ fn bytes_bind(
             texture(8, alpha),
         ],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use vidcut_core::model::{FilterMethod, Merge, WindowMethod};
+    use vidcut_core::place::{Masks, Merging};
+
+    #[test]
+    fn a_sinc_merge_sends_its_filter_and_its_window_by_their_places_in_the_menus() {
+        let usual = Merging::of(&Merge::default(), 1.0, (4.0, 4.0), Masks::default());
+        let m = Merging {
+            filter: FilterMethod::Sinc,
+            window: WindowMethod::Blackman,
+            ..usual
+        };
+        let bytes = super::merge_bytes(&m, false);
+        let at = |k: usize| f32::from_le_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap());
+        assert_eq!((at(17), at(18)), (9.0, 2.0));
+    }
 }

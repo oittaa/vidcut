@@ -506,7 +506,7 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
         fill_y,
     ] = key.numbers.map(f64::from_bits);
     let (w, h) = (f64::from(key.size.0), f64::from(key.size.1));
-    if key.text.is_empty() || size <= 0.0 || layout <= 0.0 || opacity <= 0.0 {
+    if key.text.is_empty() || size <= 0.0 || layout == 0.0 || opacity <= 0.0 {
         return None;
     }
     let mut held = fonts().lock().unwrap_or_else(|e| e.into_inner());
@@ -643,7 +643,7 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
         key.look,
         Appearance::TextOutline | Appearance::BorderOutline
     );
-    let pen = thickness * unit * layout;
+    let pen = thickness * unit * layout.abs();
     let mut stroke = zeno::Stroke::new(pen as f32);
     stroke
         .join(joined(key.join))
