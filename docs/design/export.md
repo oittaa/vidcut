@@ -137,6 +137,11 @@ The plan:
 
 - A bitrate, or `passes` set to 2, asks for two passes.
 - x264, x265 and libvpx-vp9 encode the range twice (`Passes::TwoRuns`). The first run keeps statistics and drops its packets. The statistics go in a hidden folder beside the output (`temp::dir`), or in memory for libvpx.
+- libsvtav1 also encodes the range twice, with its statistics in memory. It needs libavcodec 62.24.100 or newer, read at run time (`encode::cpu_runs_twice`).
+  - Below that version, `libsvtav1` makes one pass. Why: FFmpeg 8.0 ignores the pass flags ([gotchas](../gotchas.md#ffmpeg-encoding-and-muxing)).
+  - Both runs have a closed GOP (`encode::pass_flags`). Why: SVT-AV1 makes two passes only with a closed GOP.
+  - It refuses `first_pass` `full`. Why: SVT-AV1 sets the settings of its first pass itself.
+  - The Export page has no First Pass row for libsvtav1. When a plan with `full` fails, the page shows the row. Thus the user can set `fast` again.
 - NVENC makes two passes inside one encode (`Passes::TwoInside`).
 - The other encoders make one pass. With a bitrate alone, they encode in one pass. With `passes` set to 2, `encode::passes` refuses them, and `auto` goes on to the next candidate.
 
@@ -247,7 +252,7 @@ Notes:
 - `prepare` puts the additional outputs in `Output::more`, as `export::More`.
   - `more_outputs` refuses `per_clip`, `video.bypass_reencode` and two runs of the encoder. Why: these cases are not measured.
   - `more_refused` holds these rules. The Export page uses it too, and shows its own short text for each `MoreRefused`.
-  - Two runs are two passes (`passes` 2, or a bitrate with no `passes`) with encoder `cpu` and H.264, H.265 or VP9.
+  - Two runs are two passes (`passes` 2, or a bitrate with no `passes`) with encoder `cpu` and H.264, H.265 or VP9. AV1 makes two runs when its CPU encoder is libsvtav1 with libavcodec 62.24.100 or newer.
   - With encoder `auto`, `encode` refuses two runs when the chosen encoder makes them. NVENC makes its two passes in one run.
 - `choose_once` and `measure_outputs` choose the colors and the metadata of each additional output, as for output 1.
 - `Output::taken` and `Output::named` check the files of all outputs. Thus "Replace Existing File?", the `existing` of a dry run and `render.start` cover each file.

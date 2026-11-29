@@ -194,6 +194,19 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
   - 2.3.0 (Ubuntu's, with FFmpeg 8.0) does this from preset 9 up.
   - 4.2.0 does this from preset 10 up (11 with `rtc=1`).
   - Proxies use preset 8 (`ProxyEncoder::options`).
+- **FFmpeg 8.0's `libsvtav1` makes one pass:**
+  - The `libsvtav1` encoder of FFmpeg 8.0 ignores `AV_CODEC_FLAG_PASS1` and `AV_CODEC_FLAG_PASS2`. Two runs are then two encodes of one pass.
+  - libavcodec 62.24.100 (before FFmpeg 8.1) adds two passes. The first pass gives its statistics in `stats_out`. The second pass reads them from `stats_in`.
+  - FFmpeg gives these statistics only when it is built with SVT-AV1 2.0 or newer.
+  - `encode::passes` reads the version of the linked libavcodec. Below 62.24.100, `libsvtav1` makes one pass.
+- **SVT-AV1 makes two passes only with a closed GOP:**
+  - With `intra_refresh_type` 1 and a pass, SVT-AV1 4.2.0 does not open: "Multi-pass encode only supports closed-gop configurations".
+  - `libsvtav1` sets type 2 only with `AV_CODEC_FLAG_CLOSED_GOP`. The default flags of the encoder have it, but the flags that a program sets replace them.
+  - `encode::pass_flags` gives both runs of `libsvtav1` this flag.
+- **SVT-AV1 chooses the settings of its first pass:**
+  - SVT-AV1 4.2.0 encodes its first pass at a fixed QP of 43.
+  - It uses preset 9 when the preset of the encode is 6 or lower. Else it uses its fastest preset, at half the width and height above preset 8.
+  - No option changes this. Thus `libsvtav1` refuses `first_pass` `full`.
 - **An encoder takes no frame after it is drained:**
   - After the end of the stream, `avcodec_send_frame` gives `AVERROR_EOF`.
   - Thus each run of encoded frames between two copied runs gets a new encoder (`Reopen`).

@@ -884,7 +884,7 @@ impl MoreRefused {
 }
 
 pub fn more_refused(per_clip: bool, settings: &ExportSettings) -> Option<MoreRefused> {
-    use vidcut_core::export::{EncoderChoice, VideoCodec};
+    use vidcut_core::export::EncoderChoice;
     if per_clip {
         return Some(MoreRefused::PerClip);
     }
@@ -898,11 +898,8 @@ pub fn more_refused(per_clip: bool, settings: &ExportSettings) -> Option<MoreRef
         Some(n) => n == 2,
         None => v.bitrate.is_some(),
     };
-    let runs_twice = v.encoder == EncoderChoice::Cpu
-        && matches!(
-            v.codec,
-            VideoCodec::H264 | VideoCodec::Hevc | VideoCodec::Vp9
-        );
+    let runs_twice =
+        v.encoder == EncoderChoice::Cpu && vidcut_av::export::encode::cpu_runs_twice(v.codec);
     (two && runs_twice).then_some(MoreRefused::TwoRuns)
 }
 

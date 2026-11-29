@@ -2666,28 +2666,28 @@ fn passes_row(ui: &mut egui::Ui, v: &mut VideoSettings, planned: &Value, auto: S
                 ui.selectable_value(&mut v.passes, p, label(p));
             }
         });
-    match planned["passes"]["kind"].as_str() {
-        Some("two_runs") => {
-            ui.label(dim("first pass"));
-            egui::ComboBox::from_id_salt("export-first-pass")
-                .selected_text(name(&v.first_pass))
-                .show_ui(ui, |ui| {
-                    for f in [FirstPass::Fast, FirstPass::Full] {
-                        ui.selectable_value(&mut v.first_pass, f, name(&f));
-                    }
-                });
-        }
-        Some("two_inside") => {
-            ui.label(dim("first look"));
-            egui::ComboBox::from_id_salt("export-multipass")
-                .selected_text(name(&v.multipass))
-                .show_ui(ui, |ui| {
-                    for m in [Multipass::Quarter, Multipass::Full] {
-                        ui.selectable_value(&mut v.multipass, m, name(&m));
-                    }
-                });
-        }
-        _ => {}
+    let kind = planned["passes"]["kind"].as_str();
+    let first_pass = (kind == Some("two_runs") && planned["name"] != "libsvtav1")
+        || (planned.is_null() && v.first_pass == FirstPass::Full);
+    if first_pass {
+        ui.label(dim("first pass"));
+        egui::ComboBox::from_id_salt("export-first-pass")
+            .selected_text(name(&v.first_pass))
+            .show_ui(ui, |ui| {
+                for f in [FirstPass::Fast, FirstPass::Full] {
+                    ui.selectable_value(&mut v.first_pass, f, name(&f));
+                }
+            });
+    }
+    if kind == Some("two_inside") {
+        ui.label(dim("first look"));
+        egui::ComboBox::from_id_salt("export-multipass")
+            .selected_text(name(&v.multipass))
+            .show_ui(ui, |ui| {
+                for m in [Multipass::Quarter, Multipass::Full] {
+                    ui.selectable_value(&mut v.multipass, m, name(&m));
+                }
+            });
     }
     if planned["name"]
         .as_str()

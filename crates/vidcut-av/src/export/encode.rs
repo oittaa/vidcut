@@ -112,7 +112,29 @@ pub(crate) enum Pass<'a> {
     },
 }
 
-fn passes(v: &VideoSettings, name: &str) -> Result<Passes> {
+const fn libavcodec(major: u32, minor: u32, micro: u32) -> u32 {
+    (major << 16) | (minor << 8) | micro
+}
+
+const SVT_TWO_RUNS: u32 = libavcodec(62, 24, 100);
+
+fn libavcodec_name(version: u32) -> String {
+    format!("{}.{}", version >> 16, (version >> 8) & 0xff)
+}
+
+fn two_runs(name: &str, avcodec: u32) -> bool {
+    match name {
+        "libx264" | "libx265" | "libvpx-vp9" => true,
+        "libsvtav1" => avcodec >= SVT_TWO_RUNS,
+        _ => false,
+    }
+}
+
+pub fn cpu_runs_twice(codec: VideoCodec) -> bool {
+    crate::parts::first(cpu_part(codec)).is_some_and(|n| two_runs(n, ffmpeg::codec::version()))
+}
+
+fn passes(v: &VideoSettings, name: &str, avcodec: u32) -> Result<Passes> {
     let two = match v.passes {
         Some(n) => n == 2,
         None => v.bitrate.is_some(),
@@ -122,14 +144,17 @@ fn passes(v: &VideoSettings, name: &str) -> Result<Passes> {
     }
     let fast_first = v.first_pass == FirstPass::Fast;
     match name {
-        "libx264" | "libx265" | "libvpx-vp9" if v.bypass_reencode => match v.passes {
+        n if two_runs(n, avcodec) && v.bypass_reencode => match v.passes {
             None => Ok(Passes::One),
             Some(_) => Err(Error::Invalid(format!(
                 "{name} makes its two passes over the whole range; with bypass_reencode, set \
                  passes to 1"
             ))),
         },
-        "libx264" | "libx265" | "libvpx-vp9" => Ok(Passes::TwoRuns { fast_first }),
+        "libsvtav1" if two_runs(name, avcodec) && !fast_first => Err(Error::Invalid(
+            "libsvtav1 makes its own fast first pass: set first_pass to fast".into(),
+        )),
+        n if two_runs(n, avcodec) => Ok(Passes::TwoRuns { fast_first }),
         n if n.ends_with("_nvenc") => Ok(Passes::TwoInside),
         _ if v.passes.is_none() => Ok(Passes::One),
         n if ["_vaapi", "_amf", "_qsv", "_videotoolbox"]
@@ -140,11 +165,12 @@ fn passes(v: &VideoSettings, name: &str) -> Result<Passes> {
                 "{n} makes one pass; two need encoder cpu or nvenc"
             )))
         }
-        "libsvtav1" => Err(Error::Invalid(
-            "libsvtav1 makes one pass in this FFmpeg (its rate control looks ahead on its \
-             own); for two, use encoder nvenc or another codec"
-                .into(),
-        )),
+        "libsvtav1" => Err(Error::Invalid(format!(
+            "libsvtav1 makes two passes from FFmpeg 8.1 (libavcodec {}), this FFmpeg has \
+             libavcodec {}: for two, use encoder nvenc or another codec",
+            libavcodec_name(SVT_TWO_RUNS),
+            libavcodec_name(avcodec)
+        ))),
         n => Err(Error::Invalid(format!("{n} makes one pass"))),
     }
 }
@@ -442,7 +468,7 @@ fn video_encoder(
             _ => 20,
         })
         .min(v.codec.worst_quality());
-    let passes = passes(v, name)?;
+    let passes = passes(v, name, ffmpeg::codec::version())?;
     let mut chosen = Chosen::default();
     let c = &mut chosen;
     let options = match kind {
@@ -793,7 +819,7 @@ fn cpu_video(v: &VideoSettings, ten: bool) -> Result<VideoEncoder> {
         device: None,
         options,
         hdr: v.hdr.transfer(),
-        passes: passes(v, name)?,
+        passes: passes(v, name, ffmpeg::codec::version())?,
         metadata,
         dynamic,
         chosen: c,
@@ -1089,14 +1115,9 @@ pub(crate) fn open_video(
     if enc.hdr.is_some() && !enc.metadata.is_empty() {
         unsafe { crate::hdr::set_on_encoder(ctx.as_mut_ptr(), &enc.metadata)? };
     }
-    let mut flags = codec::Flags::empty();
+    let mut flags = pass_flags(&enc.name, pass);
     if global_header {
         flags |= codec::Flags::GLOBAL_HEADER;
-    }
-    match pass {
-        Pass::Only => {}
-        Pass::First { .. } => flags |= codec::Flags::PASS1,
-        Pass::Second { .. } => flags |= codec::Flags::PASS2,
     }
     ctx.set_flags(flags);
     let vaapi = match &enc.device {
@@ -1214,6 +1235,18 @@ pub(crate) fn open_video(
         ffi::av_freep(&mut (*raw).stats_in as *mut *mut std::ffi::c_char as *mut _);
     }
     Ok((opened, vaapi))
+}
+
+fn pass_flags(name: &str, pass: Pass<'_>) -> codec::Flags {
+    let flags = match pass {
+        Pass::Only => return codec::Flags::empty(),
+        Pass::First { .. } => codec::Flags::PASS1,
+        Pass::Second { .. } => codec::Flags::PASS2,
+    };
+    match name {
+        "libsvtav1" => flags | codec::Flags::CLOSED_GOP,
+        _ => flags,
+    }
 }
 
 fn open_options(enc: &VideoEncoder, pass: Pass<'_>) -> Vec<(String, String)> {
@@ -1495,10 +1528,79 @@ pub fn detect(vulkan: bool) -> Availability {
 
 #[cfg(test)]
 mod tests {
-    use super::{Pass, Passes, VideoEncoder, open_options, pairs, pixel_bits};
+    use super::{
+        Pass, Passes, VideoEncoder, libavcodec, open_options, pairs, pass_flags, passes, pixel_bits,
+    };
+    use crate::ffmpeg::codec::Flags;
     use crate::ffmpeg::format::Pixel;
     use crate::hw::Kind;
-    use vidcut_core::export::EncoderChoice;
+    use vidcut_core::export::{EncoderChoice, FirstPass, VideoCodec, VideoSettings};
+
+    fn av1_at_a_bitrate() -> VideoSettings {
+        let mut v = VideoSettings::new(VideoCodec::Av1, EncoderChoice::Cpu);
+        v.bitrate = Some(4_000_000);
+        v
+    }
+
+    #[test]
+    fn svt_av1_makes_two_runs_from_libavcodec_62_24() {
+        assert_eq!(
+            passes(&av1_at_a_bitrate(), "libsvtav1", libavcodec(62, 24, 100)).ok(),
+            Some(Passes::TwoRuns { fast_first: true })
+        );
+    }
+
+    #[test]
+    fn svt_av1_makes_one_pass_at_a_bitrate_before_libavcodec_62_24() {
+        assert_eq!(
+            passes(&av1_at_a_bitrate(), "libsvtav1", libavcodec(62, 23, 103)).ok(),
+            Some(Passes::One)
+        );
+    }
+
+    #[test]
+    fn svt_av1_refuses_two_passes_before_libavcodec_62_24() {
+        let mut v = av1_at_a_bitrate();
+        v.passes = Some(2);
+        assert_eq!(
+            passes(&v, "libsvtav1", libavcodec(62, 11, 100))
+                .unwrap_err()
+                .to_string(),
+            "libsvtav1 makes two passes from FFmpeg 8.1 (libavcodec 62.24), this FFmpeg has \
+             libavcodec 62.11: for two, use encoder nvenc or another codec"
+        );
+    }
+
+    #[test]
+    fn svt_av1_refuses_a_full_first_pass() {
+        let mut v = av1_at_a_bitrate();
+        v.first_pass = FirstPass::Full;
+        assert_eq!(
+            passes(&v, "libsvtav1", libavcodec(63, 1, 101))
+                .unwrap_err()
+                .to_string(),
+            "libsvtav1 makes its own fast first pass: set first_pass to fast"
+        );
+    }
+
+    #[test]
+    fn svt_av1_makes_one_pass_with_bypass_reencode() {
+        let mut v = av1_at_a_bitrate();
+        v.bypass_reencode = true;
+        assert_eq!(
+            passes(&v, "libsvtav1", libavcodec(63, 1, 101)).ok(),
+            Some(Passes::One)
+        );
+    }
+
+    #[test]
+    fn svt_av1_passes_have_a_closed_gop() {
+        let stats = std::path::Path::new("stats");
+        assert_eq!(
+            pass_flags("libsvtav1", Pass::First { stats }),
+            Flags::PASS1 | Flags::CLOSED_GOP
+        );
+    }
 
     #[test]
     fn an_nv12_picture_has_8_bits() {
