@@ -6355,8 +6355,8 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail_map: Option<String>,
     /// The mask node on the brightness map input of a `fast_noise`. The
-    /// mask sets the level that the noise moves about. Left out, the level
-    /// is 0.5.
+    /// level of the noise is multiplied by the mask. Thus where the mask is
+    /// clear, the level is 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brightness_map: Option<String>,
     /// On, the node does nothing. A tool passes on the picture that comes

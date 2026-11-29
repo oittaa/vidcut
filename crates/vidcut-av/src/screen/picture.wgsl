@@ -2327,7 +2327,7 @@ fn noise_sum(at: vec2<f32>, detail: f32) -> f32 {
     return sum;
 }
 
-fn noise_at(at: vec2<f32>, detail: f32, base: f32) -> f32 {
+fn noise_at(at: vec2<f32>, detail: f32, level: f32) -> f32 {
     let d = vec2<f32>(at.x - noising.place.x, noising.place.y - at.y);
     let c = cos(noising.how.x);
     let s = sin(noising.how.x);
@@ -2337,7 +2337,7 @@ fn noise_at(at: vec2<f32>, detail: f32, base: f32) -> f32 {
     if noise_has(NOISE_INVERTED) {
         x = 1.0 - x;
     }
-    return x + base - 0.5 + 0.5 * noising.how.w;
+    return (x + 0.5 * noising.how.w) * level;
 }
 
 @fragment
@@ -2347,12 +2347,12 @@ fn fs_noise(in: Out) -> @location(0) vec4<f32> {
     if noise_has(NOISE_DETAIL_MAP) {
         detail *= textureLoad(noise_detail, px, 0).a;
     }
-    var base = 0.5;
+    var level = 1.0;
     if noise_has(NOISE_LEVEL_MAP) {
-        base = textureLoad(noise_level, px, 0).a;
+        level = textureLoad(noise_level, px, 0).a;
     }
     if i32(noising.more.z) != 1 {
-        let v = noise_at(in.position.xy, detail, base);
+        let v = noise_at(in.position.xy, detail, level);
         return mix(noising.colors[0], noising.colors[1], v);
     }
     let n = max(i32(noising.ramp.z), 1);
@@ -2360,7 +2360,7 @@ fn fs_noise(in: Out) -> @location(0) vec4<f32> {
     for (var j = 0; j < n; j++) {
         for (var i = 0; i < n; i++) {
             let at = in.position.xy + vec2<f32>(f32(i), -f32(j)) / f32(n);
-            let v = noise_at(at, detail, base) - noising.ramp.x;
+            let v = noise_at(at, detail, level) - noising.ramp.x;
             sum += paint_ramp(gradient_repeat(v, i32(noising.ramp.y)), i32(noising.more.w));
         }
     }

@@ -3771,6 +3771,10 @@ The noise:
   - Contrast also multiplies the level of two layers.
 - Seethe Rate changes nothing at frame 0.
   - On a later frame, the level is not the level of Seethe + Seethe Rate × the frame.
+- A mask on the Noise Brightness Map multiplies the level by the mask. Thus with Detail 0 and a mask of 0.5, the level is 0.25.
+- A mask on the Noise Detail Map multiplies Detail by the mask. Thus Detail 2 with a mask of 0.5 gives the noise of Detail 1.
+- A picture reaches a map input only through a mask. A Bitmap mask makes a mask of a picture.
+  - vidcut: there is no Bitmap mask yet ([todo](todo/generator-nodes.md)).
 
 The Color tab (p. 2366):
 
@@ -3791,7 +3795,7 @@ vidcut makes the noise with a widely used method, fractal Perlin noise:
 - Discontinuous makes each layer |n|. The level before Brightness is then Contrast × the sum of the layers. Without Discontinuous, it is 0.5 + Contrast × the sum / 2.
 - Inverted takes the level before Brightness from 1. Without Discontinuous, this changes the sign of n, as above.
 - Seethe Rate × the frame is added to Seethe.
-- A mask on the Noise Brightness Map adds its level − 0.5 to the level. Thus without Discontinuous, it gives the middle level in place of 0.5.
+- The Noise Brightness Map multiplies the level after Brightness is added (not measured).
 - The level is not clamped. Past the ends of a gradient, the colors of its end stops go on.
 
 #### Edits
