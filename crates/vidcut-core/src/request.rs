@@ -1822,8 +1822,10 @@ pub enum Request {
         /// Ducking: the track dips by its Duck Amount where any of its
         /// sources is active, by speech or by sound level. Each field given
         /// replaces its own; null takes it off with its settings. `{}`
-        /// turns it on with the usual values, under every other audio
-        /// track. Sources not measured yet are measured first.
+        /// turns it on with the usual values. Its source is the other audio
+        /// track when there is only one; else it has none.
+        /// `all_other_tracks` makes every other audio track a source.
+        /// Sources not measured yet are measured first.
         #[serde(
             default,
             deserialize_with = "given",
