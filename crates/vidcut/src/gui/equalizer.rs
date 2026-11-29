@@ -153,6 +153,7 @@ pub(super) fn number(
 ) -> bool {
     let kept = *value;
     let shown = format!("{kept:.decimals$}");
+    let typed_unit: String = unit.chars().filter(|c| !c.is_whitespace()).collect();
     ui.add_enabled(
         free,
         egui::DragValue::new(value)
@@ -167,6 +168,7 @@ pub(super) fn number(
                     .filter(|c| !c.is_whitespace())
                     .map(|c| if c == '\u{2212}' { '-' } else { c })
                     .collect();
+                let text = text.strip_suffix(typed_unit.as_str()).unwrap_or(&text);
                 if text == shown {
                     Some(kept)
                 } else {

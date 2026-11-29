@@ -861,8 +861,10 @@ Writing:
 
 ## Track equalizer
 
-- A track can carry a `TrackEqualizer`. It holds `on`, the `EqType`, six `EqBand` values as a clip equalizer has, and the slopes of the pass filters.
+- A track can carry a `TrackEqualizer`. It holds `on`, the `EqType`, six `EqBand` values as a clip equalizer has, the slopes of the pass filters and `gain_db`.
 - `track.set` takes a `TrackEqualizerSet`. Its fields replace their own (`equalizer::track::patched`).
+  - Its `preset` comes first. `equalizer::track::preset` gives the values of an `EqPreset`.
+- `Curve::stages` of a `TrackEqualizer` ends with a flat stage for `gain_db`.
 - A Q goes to a whole step, and the band keeps the Q of that step (`equalizer::track::stepped`). `patched` and the Equalizer window both use it.
 - `equalizer::track::problem` is the check that `validate::violations` and the import of an OTIO file share.
 - An OTIO file carries the `TrackEqualizer` in the `vidcut` metadata of its track.
@@ -877,10 +879,15 @@ Writing:
 
 ## Track Dynamics
 
-- A track can carry `TrackDynamics`. They hold `on`, an `Expander`, a `Compressor`, a `Limiter` and `makeup_db`.
+- A track can carry `TrackDynamics`. They hold `on`, an `Expander`, a `Compressor`, a `Limiter`, `makeup_db` and a `Sidechain`.
+- `Sidechain` holds `on` and the `source` track of the Compressor. `Sidechain::source` gives the track only when `on` is on.
 - `Expander` is an Expander or, with `gate`, a Gate.
 - The compressor of a clip is a `ClipCompressor`: a `Compressor` and the `makeup_db` of the clip.
 - `track.set` takes a `TrackDynamicsSet`. Its fields replace their own (`dynamics::patched`).
+  - Its `preset` comes first. `dynamics::preset` gives the values of a `DynamicsPreset` and keeps the `Sidechain`.
+  - `dynamics::checked_source` refuses a source that is the track itself, or not an audio track.
+- `ops::insert_at` and `ops::remove_track` renumber the tracks. Then `dynamics::renamed` moves the source to its new id, or turns the `Sidechain` off.
+- An import of an OTIO file turns off a `Sidechain` whose source is not an audio track there (`dynamics::tidy`).
 - `dynamics::problem` is the check that `validate::violations` and the import of an OTIO file share.
 - An OTIO file carries the `TrackDynamics` in the `vidcut` metadata of its track.
 - [export](export.md#sound) tells how they play.

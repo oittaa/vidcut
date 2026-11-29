@@ -706,6 +706,9 @@ These facts come from measurements in Resolve Studio 21.1.1 and 21.1.2, through 
 
 These facts come from measurements in Resolve Studio 21.2, by hand and through its scripting API.
 
+- **The Ratio field of the Dynamics refuses a plain number.**
+  - It takes "4:1" and shows "4.0:1". It refuses "4" and "4.0", and the ratio stays 2.0:1.
+  - vidcut takes both forms ([spec §9](spec.md#9-audio-pp-642-649650-743744-771-773-778779)).
 - **The Keyframe button of a locked node on the Fusion page adds a key with the value 0.**
   - A Blur with Blur Size 5 was locked. A click on the Keyframe button of Blur Size added a key, and Blur Size showed 0.
   - One undo took back both. The same click after an unlock added a key at 5.

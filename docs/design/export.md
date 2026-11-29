@@ -535,6 +535,10 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - A piece is `silent` when a fader in its chain of hosts is at the bottom (`fader_silent`).
   - `AudioMix::bused` mixes the lanes of each bus apart. The `Leveler` of the bus runs first.
   - Then `Mixed::process` runs the `Dynamics`, the `Filter`, the pan and the fader on that mix.
+  - A bus whose Compressor has a `Sidechain` gets the lanes of the source track as its `key` (`render::track_lanes`).
+  - The `key` lanes keep the Volume, fades and effects of their clips. They have no mute, solo, fader, pan or ducking of their track.
+  - `Mixed::process` mixes the `key` lanes. `Dynamics::run_keyed` gives that mix only to the detector of the Compressor.
+  - The `key` lanes seek with their bus (`Mixed::seek_key`).
   - The pan of a bus is the pan of its track as heard (`Track::heard_pan`). `AudioMix::bused` gives it to each lane of the bus too.
   - `Feed::pull` gives the mix of a bus. `Feed::gather` mixes the lanes of the bus and pulls each bus that goes `into` it.
   - A bus with no host goes into the mix of the plan.

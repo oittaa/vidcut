@@ -9985,6 +9985,10 @@ pub struct TrackEqualizer {
     /// The slope of band 6 as a `lo_pass` filter, in dB per octave: 6, 12,
     /// 18 or 24.
     pub lo_pass_slope: u32,
+    /// The Gain after the bands, in dB, from -20 to 20, at all frequencies.
+    /// Left out at 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub gain_db: f64,
 }
 
 /// The response curve of a track equalizer: `earth`, the usual one, or one
@@ -10091,7 +10095,7 @@ pub struct ClipCompressor {
 
 /// The Dynamics of a track: an expander or gate, a compressor and a
 /// limiter, one after the other, then the make up gain.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct TrackDynamics {
     /// The switch. Off keeps the settings.
     pub on: bool,
@@ -10100,6 +10104,74 @@ pub struct TrackDynamics {
     pub limiter: Limiter,
     /// The gain after the modules, in dB, from 0 to 20.
     pub makeup_db: f64,
+    /// The Sidechain of the Compressor. Left out when it is off with no
+    /// source.
+    #[serde(default, skip_serializing_if = "Sidechain::is_off")]
+    pub sidechain: Sidechain,
+}
+
+/// The Sidechain of a track's Compressor: the Compressor reads the sound of
+/// another audio track instead of its own. The Expander or Gate and the
+/// Limiter still read their own track.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Sidechain {
+    /// On: the Compressor reads `source`. It needs a source. Left out when
+    /// off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on: bool,
+    /// The audio track that the Compressor reads (`A2`), never its own. It
+    /// reads the clips of that track after their volume, and before the
+    /// track's mute, fader and pan. Left out when none is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+impl Sidechain {
+    pub fn is_off(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn source(&self) -> Option<&str> {
+        self.source.as_deref().filter(|_| self.on)
+    }
+}
+
+/// A named preset of the Dynamics of a track. It sets every value but the
+/// Sidechain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DynamicsPreset {
+    /// Dialog - Basic.
+    DialogBasic,
+    /// Dialog - Compression.
+    DialogCompression,
+    /// Dialog leveler - Expander.
+    DialogLevelerExpander,
+    /// Dialog leveler - Full expander.
+    DialogLevelerFullExpander,
+    /// Dialog leveler - Soft knee.
+    DialogLevelerSoftKnee,
+    /// Music pumper.
+    MusicPumper,
+}
+
+/// A named preset of the equalizer of a track. It sets the type Earth, the
+/// switch on and every band.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EqPreset {
+    /// Dialog - Clean add hi end.
+    DialogCleanAddHiEnd,
+    /// Dialog - Female lav mic fixer.
+    DialogFemaleLavMicFixer,
+    /// Dialog - Male lav finisher.
+    DialogMaleLavFinisher,
+    /// Dialog - Male.
+    DialogMale,
+    /// General - Telephone effect.
+    GeneralTelephoneEffect,
+    /// Music Master - Top end Boost.
+    MusicMasterTopEndBoost,
 }
 
 /// An expander or a gate: it lowers the level below its threshold.

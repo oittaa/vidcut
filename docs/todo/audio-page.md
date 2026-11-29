@@ -7,7 +7,12 @@
 - The Mixer strip of a track: arm and inserts.
 - The Inspector of an audio track, with the Dialogue Leveler of the track.
 - Buses, sends and VCAs.
-- Presets and Sidechain of the track equalizer and Dynamics.
+- Measure a bus as the Source of the Sidechain. vidcut lists only audio tracks.
+- Measure the Sidechain with Dynamics, an equalizer or ducking on the Source track. vidcut takes the Source before them.
+- Listen of the Sidechain: playback plays the Source alone, and the render does not change.
+- The Sidechain meter of the Dynamics window.
+- User presets of the Dynamics window: save, load and delete.
+- Measure the range of the Gain fader of the track equalizer. vidcut uses −20 to 20 dB.
 - Automation of the fader, the pan, the mute and the effects.
 - Measure the Pan law of a track of three channels or more. vidcut applies the stereo law to its first two channels.
 - The audio effects of the Effects Library.

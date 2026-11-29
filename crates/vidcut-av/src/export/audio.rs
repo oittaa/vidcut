@@ -785,6 +785,7 @@ struct Lane {
     unheard: Option<String>,
     dip: Option<Arc<Dip>>,
     at: i64,
+    key: bool,
 }
 
 impl Lane {
@@ -803,6 +804,7 @@ impl Lane {
             bused: false,
             track_pan: 0.0,
             track_law: PanLaw::Stereo,
+            key: false,
             isolator: None,
             filter: None,
             leveler: None,
@@ -877,6 +879,14 @@ impl Lane {
         self.ahead.start(i, key, move || {
             SourceAudio::open(&path, stream, heard, start, rate, channels)
         });
+    }
+
+    fn keyed(pieces: &[AudioPiece], declick: i64) -> Self {
+        Self {
+            key: true,
+            bused: true,
+            ..Self::new(pieces, declick)
+        }
     }
 
     fn seek(&mut self, sample: i64) {
@@ -1065,15 +1075,15 @@ impl Lane {
                     dynamics.run(&mut self.scratch[..take * ch]);
                 }
                 let trim = if self.bused { 1.0 } else { self.trim };
-                let gain = if *silent && self.trim == 1.0 {
+                let gain = if *silent && self.trim == 1.0 && !self.key {
                     0.0
                 } else {
                     10f32.powf(*gain_db as f32 / 20.0) * trim
                 };
                 const PAN_STEP: usize = 64;
                 let (track_pan, law) = (self.track_pan, self.track_law);
-                let flat_sides =
-                    (ch >= 2 && pan_keyed.is_none()).then(|| law.clip_gains(*pan, track_pan));
+                let flat_sides = (ch >= 2 && pan_keyed.is_none() && !self.key)
+                    .then(|| law.clip_gains(*pan, track_pan));
                 let mut block_sides = flat_sides;
                 let fade = self.declick.min(len / 2).max(1);
                 let before = self.piece.checked_sub(1).map(|i| &self.pieces[i]);
@@ -1106,6 +1116,7 @@ impl Lane {
                         g *= dip.gain(base + (done + i) as i64);
                     }
                     if ch >= 2
+                        && !self.key
                         && let Some(k) = pan_keyed
                         && i.is_multiple_of(PAN_STEP)
                     {
@@ -1235,6 +1246,8 @@ struct Mixed {
     top: usize,
     leveler: Option<Leveler>,
     dynamics: Option<(TrackDynamics, Dynamics)>,
+    key: Option<(Vec<Vec<AudioPiece>>, Vec<Lane>)>,
+    keyed: Vec<f32>,
     filter: Option<Filter<TrackEqualizer>>,
     pan: f64,
     law: PanLaw,
@@ -1243,15 +1256,21 @@ struct Mixed {
 }
 
 impl Mixed {
-    fn of(bus: &Bus, rate: u32, channels: u16) -> Self {
+    fn of(bus: &Bus, rate: u32, channels: u16, declick: i64) -> Self {
         Self {
             lanes: bus.lanes.clone(),
             into: bus.into,
             top: 0,
             leveler: bus.leveler.map(|l| Leveler::track(l, rate, channels)),
-            dynamics: bus
-                .dynamics
-                .map(|d| (d, Dynamics::track(&d, rate, channels))),
+            dynamics: bus.dynamics.clone().map(|d| {
+                let run = Dynamics::track(&d, rate, channels);
+                (d, run)
+            }),
+            key: bus.key.clone().map(|key| {
+                let lanes = key.iter().map(|l| Lane::keyed(l, declick)).collect();
+                (key, lanes)
+            }),
+            keyed: Vec::new(),
             filter: bus
                 .equalizer
                 .as_ref()
@@ -1268,7 +1287,14 @@ impl Mixed {
             && self.into == bus.into
             && self.leveler.as_ref().map(Leveler::settings) == bus.leveler
             && self.dynamics.as_ref().map(|d| &d.0) == bus.dynamics.as_ref()
+            && self.key.as_ref().map(|k| &k.0) == bus.key.as_ref()
             && self.filter.as_ref().map(Filter::settings) == bus.equalizer.as_ref()
+    }
+
+    fn seek_key(&mut self, sample: i64) {
+        for lane in self.key.iter_mut().flat_map(|k| &mut k.1) {
+            lane.seek(sample);
+        }
     }
 
     fn restart_leveler(&mut self) {
@@ -1287,9 +1313,21 @@ impl Mixed {
         }
     }
 
-    fn process(&mut self, sum: &mut [f32], trim: f32) {
+    fn process(&mut self, sum: &mut [f32], trim: f32, rate: u32) -> Result<()> {
+        let key = match self.key.as_mut() {
+            Some((_, lanes)) => {
+                self.keyed.clear();
+                self.keyed.resize(sum.len(), 0.0);
+                let channels = self.channels as u16;
+                for lane in lanes {
+                    lane.mix_into(&mut self.keyed, rate, channels)?;
+                }
+                Some(self.keyed.as_slice())
+            }
+            None => None,
+        };
         if let Some((_, dynamics)) = self.dynamics.as_mut() {
-            dynamics.run(sum);
+            dynamics.run_keyed(sum, key);
         }
         if let Some(filter) = self.filter.as_mut() {
             filter.run(sum);
@@ -1307,6 +1345,7 @@ impl Mixed {
                 *s *= gain;
             }
         }
+        Ok(())
     }
 }
 
@@ -1354,7 +1393,7 @@ impl Feed<'_> {
         } else {
             1.0
         };
-        self.buses[b].process(&mut sum, trim);
+        self.buses[b].process(&mut sum, trim, self.rate)?;
         Ok(sum)
     }
 }
@@ -1370,6 +1409,7 @@ pub struct AudioMix {
     rate: u32,
     channels: u16,
     gain: f32,
+    declick: i64,
 }
 
 impl AudioMix {
@@ -1382,6 +1422,7 @@ impl AudioMix {
             rate,
             channels,
             gain: 1.0,
+            declick,
         }
     }
 
@@ -1407,7 +1448,7 @@ impl AudioMix {
                     kept.law = b.law;
                     kept
                 }
-                None => Mixed::of(b, self.rate, self.channels),
+                None => Mixed::of(b, self.rate, self.channels, self.declick),
             })
             .collect();
         for i in 0..self.buses.len() {
@@ -1475,6 +1516,9 @@ impl AudioMix {
         for lane in &mut self.lanes {
             lane.seek(sample);
         }
+        for bus in &mut self.buses {
+            bus.seek_key(sample);
+        }
         self.clear_buses();
     }
 
@@ -1489,7 +1533,7 @@ impl AudioMix {
         buses: &[Bus],
         sample: i64,
     ) {
-        let declick = self.lanes.first().map_or(0, |l| l.declick);
+        let declick = self.declick;
         let at = self.lanes.first().map(|l| l.at);
         let mut old: Vec<Option<SourceAudio>> =
             self.lanes.iter_mut().map(|l| l.source.take()).collect();
@@ -1506,6 +1550,9 @@ impl AudioMix {
         self.bus(buses);
         for lane in &mut self.lanes {
             lane.seek(sample);
+        }
+        for bus in &mut self.buses {
+            bus.seek_key(sample);
         }
         if at != Some(sample) {
             self.clear_buses();

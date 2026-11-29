@@ -8,7 +8,7 @@ use vidcut_core::dynamics::{
     self, EXPANDER_ATTACK_MS, EXPANDER_RATIO, EXPANDER_THRESHOLD_DB, LIMITER_ATTACK_MS,
     LIMITER_THRESHOLD_DB, MAKEUP_DB, RANGE_DB, steady_db,
 };
-use vidcut_core::model::{Project, Track, TrackDynamics};
+use vidcut_core::model::{Project, Sidechain, Track, TrackDynamics};
 
 use super::compressor::{compressor_rows, value_row, value_row_if};
 use super::dialog;
@@ -52,6 +52,10 @@ fn change(from: &TrackDynamics, to: &TrackDynamics) -> Option<Value> {
     }
     if from.makeup_db != to.makeup_db {
         set["makeup_db"] = json!(to.makeup_db);
+    }
+    if from.sidechain != to.sidechain {
+        let c = &to.sidechain;
+        set["sidechain"] = json!({ "on": c.on, "source": c.source });
     }
     (from != to).then_some(set)
 }
@@ -145,7 +149,39 @@ fn expander_column(ui: &mut egui::Ui, d: &mut TrackDynamics) -> bool {
     held
 }
 
-fn compressor_column(ui: &mut egui::Ui, d: &mut TrackDynamics) -> bool {
+fn source_name<'a>(sources: &'a [(String, String)], id: Option<&str>) -> &'a str {
+    sources
+        .iter()
+        .find(|(s, _)| Some(s.as_str()) == id)
+        .map_or("--", |(_, name)| name.as_str())
+}
+
+fn sidechain_rows(ui: &mut egui::Ui, c: &mut Sidechain, sources: &[(String, String)]) {
+    dialog::row(ui, "Source", |ui| {
+        egui::ComboBox::from_id_salt("track-dynamics-source")
+            .selected_text(source_name(sources, c.source.as_deref()))
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(c.source.is_none(), "--").clicked() {
+                    (c.source, c.on) = (None, false);
+                }
+                for (id, name) in sources {
+                    let picked = c.source.as_ref() == Some(id);
+                    if ui.selectable_label(picked, name).clicked() {
+                        c.source = Some(id.clone());
+                    }
+                }
+            });
+    });
+    dialog::row(ui, "Sidechain", |ui| {
+        ui.add_enabled_ui(c.source.is_some(), |ui| module_switch(ui, &mut c.on));
+    });
+}
+
+fn compressor_column(
+    ui: &mut egui::Ui,
+    d: &mut TrackDynamics,
+    sources: &[(String, String)],
+) -> bool {
     let c = &mut d.compressor;
     let mut held = false;
     ui.label(dim("Compressor"));
@@ -153,8 +189,33 @@ fn compressor_column(ui: &mut egui::Ui, d: &mut TrackDynamics) -> bool {
         dialog::row(ui, "Compressor", |ui| module_switch(ui, &mut c.on));
         let free = c.on;
         held = compressor_rows(ui, free, c);
+        sidechain_rows(ui, &mut d.sidechain, sources);
     });
     held
+}
+
+fn preset_row(ui: &mut egui::Ui, d: &mut TrackDynamics) {
+    let first = TrackDynamics {
+        sidechain: d.sidechain.clone(),
+        ..dynamics::first()
+    };
+    let shown = if *d == first {
+        "Default"
+    } else {
+        dynamics::preset_of(d).map_or("Custom", dynamics::preset_name)
+    };
+    dialog::row(ui, "Preset", |ui| {
+        egui::ComboBox::from_id_salt("track-dynamics-preset")
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                for p in dynamics::PRESETS {
+                    let name = dynamics::preset_name(p);
+                    if ui.selectable_label(shown == name, name).clicked() {
+                        *d = dynamics::preset(p, d.sidechain.clone());
+                    }
+                }
+            });
+    });
 }
 
 fn limiter_column(ui: &mut egui::Ui, d: &mut TrackDynamics) -> bool {
@@ -190,7 +251,15 @@ fn limiter_column(ui: &mut egui::Ui, d: &mut TrackDynamics) -> bool {
 
 fn stored(p: &Project, id: &str) -> Option<TrackDynamics> {
     p.track(id)
-        .map(|t| t.dynamics.unwrap_or_else(dynamics::first))
+        .map(|t| t.dynamics.clone().unwrap_or_else(dynamics::first))
+}
+
+fn sources(p: &Project, id: &str) -> Vec<(String, String)> {
+    p.tracks
+        .iter()
+        .filter(|t| t.has_sound() && t.id != id)
+        .map(|t| (t.id.clone(), t.name.clone().unwrap_or_else(|| t.id.clone())))
+        .collect()
 }
 
 impl Workspace {
@@ -216,7 +285,7 @@ impl Workspace {
     }
 
     pub(super) fn dynamics_controls(&mut self, ui: &mut egui::Ui, t: &Track) {
-        let d = t.dynamics.unwrap_or_else(dynamics::first);
+        let d = t.dynamics.clone().unwrap_or_else(dynamics::first);
         ui.horizontal(|ui| {
             ui.label("DY");
             let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
@@ -250,9 +319,12 @@ impl Workspace {
                 && d.since
                     .is_none_or(|s| landing(&d.to, s.elapsed(), &d.from, &stored).is_some())
         });
-        let shown = draft.as_ref().map_or(stored, |d| d.to);
-        let mut d = shown;
+        let shown = draft
+            .as_ref()
+            .map_or_else(|| stored.clone(), |d| d.to.clone());
+        let mut d = shown.clone();
         let name = t.name.clone().unwrap_or_else(|| t.id.clone());
+        let sources = sources(&p, &id);
         let mut open = true;
         let (mut held, mut reset, mut close) = (false, false, false);
         let title = format!("Dynamics - {name}");
@@ -263,6 +335,7 @@ impl Workspace {
                 plot(ui, rect, &d);
                 ui.vertical(|ui| {
                     dialog::form(ui, "track-dynamics-form", |ui| {
+                        preset_row(ui, &mut d);
                         dialog::row(ui, "Dynamics", |ui| module_switch(ui, &mut d.on));
                         held |= value_row(ui, "Make Up", &mut d.makeup_db, MAKEUP_DB, 1, " dB");
                     });
@@ -271,7 +344,7 @@ impl Workspace {
             ui.add_enabled_ui(d.on, |ui| {
                 ui.columns(3, |cols| {
                     held |= expander_column(&mut cols[0], &mut d);
-                    held |= compressor_column(&mut cols[1], &mut d);
+                    held |= compressor_column(&mut cols[1], &mut d, &sources);
                     held |= limiter_column(&mut cols[2], &mut d);
                 });
             });
@@ -292,14 +365,14 @@ impl Workspace {
         };
         self.track_dynamics.draft = if reset {
             self.send("track.set", json!({ "track": id, "dynamics": null }));
-            Some(draft_of(stored, dynamics::first(), now))
+            Some(draft_of(stored.clone(), dynamics::first(), now))
         } else if held {
-            Some(draft_of(stored, d, None))
+            Some(draft_of(stored.clone(), d, None))
         } else if d != shown || draft.as_ref().is_some_and(|d| d.since.is_none()) {
             match change(&stored, &d) {
                 Some(set) => {
                     self.send("track.set", json!({ "track": id, "dynamics": set }));
-                    Some(draft_of(stored, d, now))
+                    Some(draft_of(stored.clone(), d, now))
                 }
                 None => None,
             }

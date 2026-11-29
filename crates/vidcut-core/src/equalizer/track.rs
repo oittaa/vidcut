@@ -3,7 +3,7 @@ use std::ops::RangeInclusive;
 
 use super::{BANDS, Biquad, Curve, FREQUENCY, in_range, index_of, label, warped};
 use crate::error::{Error, Result};
-use crate::model::{EqBand, EqKind, EqType, TrackEqualizer};
+use crate::model::{EqBand, EqKind, EqPreset, EqType, TrackEqualizer};
 use crate::request::{EqBandSet, TrackEqualizerSet};
 
 pub const GAIN: RangeInclusive<f64> = -20.0..=20.0;
@@ -169,7 +169,142 @@ pub fn first() -> TrackEqualizer {
         }),
         hi_pass_slope: SLOPE,
         lo_pass_slope: SLOPE,
+        gain_db: 0.0,
     }
+}
+
+pub const PRESETS: [EqPreset; 6] = [
+    EqPreset::DialogCleanAddHiEnd,
+    EqPreset::DialogFemaleLavMicFixer,
+    EqPreset::DialogMaleLavFinisher,
+    EqPreset::DialogMale,
+    EqPreset::GeneralTelephoneEffect,
+    EqPreset::MusicMasterTopEndBoost,
+];
+
+pub fn preset_name(p: EqPreset) -> &'static str {
+    match p {
+        EqPreset::DialogCleanAddHiEnd => "Dialog - Clean add hi end",
+        EqPreset::DialogFemaleLavMicFixer => "Dialog - Female lav mic fixer",
+        EqPreset::DialogMaleLavFinisher => "Dialog - Male lav finisher",
+        EqPreset::DialogMale => "Dialog - Male",
+        EqPreset::GeneralTelephoneEffect => "General - Telephone effect",
+        EqPreset::MusicMasterTopEndBoost => "Music Master - Top end Boost",
+    }
+}
+
+fn pass(on: bool, kind: EqKind, freq: f64) -> EqBand {
+    EqBand {
+        on,
+        kind,
+        freq,
+        gain: 0.0,
+        q: BELL_Q,
+    }
+}
+
+fn shelf(kind: EqKind, freq: f64, gain: f64) -> EqBand {
+    EqBand {
+        on: true,
+        kind,
+        freq,
+        gain,
+        q: SHELF_Q,
+    }
+}
+
+fn bell(freq: f64, gain: f64, q: f64) -> EqBand {
+    EqBand {
+        on: true,
+        kind: EqKind::Bell,
+        freq,
+        gain,
+        q: stepped(q),
+    }
+}
+
+pub fn preset(p: EqPreset) -> TrackEqualizer {
+    use EqKind::{HiPass, HiShelf, LoPass, LoShelf};
+    let (gain_db, bands) = match p {
+        EqPreset::DialogCleanAddHiEnd => (
+            0.0,
+            [
+                pass(true, HiPass, 73.0),
+                shelf(LoShelf, 121.0, 0.0),
+                bell(243.0, -0.4, 1.0),
+                bell(2300.0, 1.9, 1.0),
+                shelf(HiShelf, 5900.0, 3.8),
+                pass(true, LoPass, 22000.0),
+            ],
+        ),
+        EqPreset::DialogFemaleLavMicFixer => (
+            0.0,
+            [
+                pass(true, HiPass, 70.0),
+                shelf(LoShelf, 151.0, 3.8),
+                bell(240.0, 2.5, 1.0),
+                bell(4900.0, 2.5, 1.0),
+                shelf(HiShelf, 6000.0, 4.1),
+                pass(true, LoPass, 22000.0),
+            ],
+        ),
+        EqPreset::DialogMaleLavFinisher => (
+            0.0,
+            [
+                pass(true, HiPass, 70.0),
+                shelf(LoShelf, 121.0, 4.4),
+                bell(240.0, 5.4, 1.0),
+                bell(4900.0, 2.2, 1.0),
+                shelf(HiShelf, 6000.0, 3.5),
+                pass(false, LoPass, 22000.0),
+            ],
+        ),
+        EqPreset::DialogMale => (
+            0.0,
+            [
+                pass(true, HiPass, 124.0),
+                bell(162.0, 2.9, 2.3),
+                bell(526.0, -5.2, 9.3),
+                bell(1900.0, 3.8, 1.0),
+                bell(7100.0, -1.8, 10.3),
+                shelf(HiShelf, 9400.0, 1.9),
+            ],
+        ),
+        EqPreset::GeneralTelephoneEffect => (
+            12.4,
+            [
+                pass(true, HiPass, 399.0),
+                shelf(LoShelf, 395.0, -18.4),
+                shelf(LoShelf, 657.0, -15.0),
+                shelf(HiShelf, 1600.0, -14.1),
+                shelf(HiShelf, 2800.0, -20.0),
+                pass(true, LoPass, 2000.0),
+            ],
+        ),
+        EqPreset::MusicMasterTopEndBoost => (
+            0.0,
+            [
+                pass(false, HiPass, 70.0),
+                shelf(LoShelf, 119.0, 0.0),
+                bell(240.0, 0.0, 1.0),
+                bell(4900.0, 0.7, 1.0),
+                shelf(HiShelf, 6000.0, 1.9),
+                pass(true, LoPass, 22000.0),
+            ],
+        ),
+    };
+    TrackEqualizer {
+        on: true,
+        r#type: EqType::Earth,
+        bands,
+        hi_pass_slope: SLOPE,
+        lo_pass_slope: SLOPE,
+        gain_db,
+    }
+}
+
+pub fn preset_of(eq: &TrackEqualizer) -> Option<EqPreset> {
+    PRESETS.into_iter().find(|&p| preset(p) == *eq)
 }
 
 pub fn usual() -> TrackEqualizer {
@@ -213,12 +348,22 @@ pub fn check(set: &TrackEqualizerSet) -> Result<()> {
         checked_band(index_of(b)?, b.kind, b)?;
     }
     checked_slope("hi_pass_slope", set.hi_pass_slope)?;
-    checked_slope("lo_pass_slope", set.lo_pass_slope)
+    checked_slope("lo_pass_slope", set.lo_pass_slope)?;
+    if let Some(v) = set.gain_db {
+        in_range("gain", v, &GAIN)?;
+    }
+    Ok(())
 }
 
 pub fn patched(old: Option<&TrackEqualizer>, set: &TrackEqualizerSet) -> Result<TrackEqualizer> {
     check(set)?;
     let mut eq = old.cloned().unwrap_or_else(first);
+    if let Some(p) = set.preset {
+        eq = preset(p);
+    }
+    if let Some(v) = set.gain_db {
+        eq.gain_db = v;
+    }
     if let Some(on) = set.on {
         eq.on = on;
     }
@@ -254,6 +399,8 @@ pub fn patched(old: Option<&TrackEqualizer>, set: &TrackEqualizerSet) -> Result<
 
 pub fn problem(eq: &TrackEqualizer) -> Option<String> {
     let set = TrackEqualizerSet {
+        preset: None,
+        gain_db: Some(eq.gain_db),
         on: None,
         r#type: None,
         bands: eq
@@ -277,7 +424,7 @@ pub fn problem(eq: &TrackEqualizer) -> Option<String> {
 
 impl TrackEqualizer {
     pub fn heard(&self) -> bool {
-        self.on && self.bands.iter().any(EqBand::changes_sound)
+        self.on && (self.gain_db != 0.0 || self.bands.iter().any(EqBand::changes_sound))
     }
 }
 
@@ -353,6 +500,10 @@ impl Curve for TrackEqualizer {
         if self.on {
             for band in self.bands.iter().filter(|b| b.changes_sound()) {
                 band_stages(self, band, rate, &mut out);
+            }
+            if self.gain_db != 0.0 {
+                let g = 10f64.powf(self.gain_db / 20.0);
+                out.push(Biquad::normalized([g, 0.0, 0.0], [1.0, 0.0, 0.0]));
             }
         }
         out
