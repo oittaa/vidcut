@@ -4,11 +4,11 @@ use crate::keyframes::PictureValue;
 use crate::model::{
     ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping, BlurFilter, Border,
     CellShape, CompositeMode, Composition, Effect, EffectKind, EffectType, EffectValue, FastNoise,
-    FillMethod, FilmGrain, Glow, GlowAlpha, GlowFraming, GlowOutput, Grade, GradientRepeat,
-    GradientStop, GradientType, JoinStyle, Mask, MaskChannel, Media, Merge, MergeEdges,
-    MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, Pattern, Picture, PivotType,
-    ReferenceTime, Scaling, ShadingElement, Sharpen, TextPlus, Tool, Tracker, TrackerMerge,
-    TrackerOperation, VideoInfo, Vignette, VignetteMode, VignetteShape,
+    FillMethod, FilmGrain, FilterMethod, Glow, GlowAlpha, GlowFraming, GlowOutput, Grade,
+    GradientRepeat, GradientStop, GradientType, JoinStyle, Mask, MaskChannel, Media, Merge,
+    MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, Pattern, Picture,
+    PivotType, ReferenceTime, Scaling, ShadingElement, Sharpen, TextPlus, Tool, Tracker,
+    TrackerMerge, TrackerOperation, VideoInfo, Vignette, VignetteMode, VignetteShape, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::{Moving, Placed};
@@ -1131,6 +1131,8 @@ pub struct Inking {
 pub struct Merging {
     pub back: Option<[f64; 6]>,
     pub edges: MergeEdges,
+    pub filter: FilterMethod,
+    pub window: WindowMethod,
     pub mode: ApplyMode,
     pub operator: MergeOperator,
     pub additive: f64,
@@ -1148,6 +1150,8 @@ impl Merging {
             replaces: false,
             back: m.lookup((w, h)),
             edges: m.edges(),
+            filter: m.filter(),
+            window: m.window(),
             mode: m.mode(),
             operator: m.operator(),
             additive: m.additive(),

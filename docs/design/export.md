@@ -1415,7 +1415,11 @@ The draw:
 - `Slot::prepare_with` runs the composition on the converted picture, before its smaller copies:
   - `fs_composed_in` makes the upright picture with premultiplied colors and its alpha, in the picture of a `blur::Composer`. That picture is register 0.
   - `blur::run` runs the stages. The other registers are textures of the same size, which the `blur::Composer` keeps for the next frame. `blur::effects_into` runs the work of a stage, as it runs the effects of a layer.
-  - `fs_merge` draws an `Op::Merge`. `merge_fore` reads the foreground through the map, with a bilinear filter and the edges. `merge_mode` gives the sum of the mode and the operator.
+  - `fs_merge` draws an `Op::Merge`. `merge_fore` reads the foreground through the map, with the filter of the merge and the edges. `merge_mode` gives the sum of the mode and the operator.
+    - Linear on a foreground that does not get smaller reads the four nearest pixels. Nearest Neighbor reads one pixel.
+    - `merge_filtered` reads each other case. It weighs each pixel in the reach of the kernel, across and down, and divides by the sum of the weights.
+    - Where the foreground gets smaller, the kernel gets wider: the length of each row of the map widens it on that axis.
+    - It reads at most `MERGE_TAPS` pixels across and down. Where the kernel is wider, it reads every n-th pixel. Why: a very small foreground would otherwise read thousands of pixels for each pixel of the output.
   - `merge_cover` stops the coverage of Normal and Screen at 1 when `Merging.clamp` is on.
   - The masks of a Merge go into one picture before the draw (`mask_room`, `mask_made`). `fs_merge` then mixes the background and the result by the mask and Blend.
   - With `Merging.replaces`, the result of `fs_merge` is the foreground that `merge_fore` reads, with no mode.

@@ -10,14 +10,14 @@ use crate::looks::{LookKind, SubtitleLook, TitleLook};
 use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, BackgroundFill, BlendMode, BlurClipping, BlurFilter,
     Border, BorderLevel, CellShape, CompositeMode, Connect, DuckDetect, DynamicZoom, Ease,
-    EbuLevel, EffectType, EffectValue, FillMethod, FindModel, FindValues, GeneratorKind, GlowAlpha,
-    GlowFraming, GlowOutput, Grade, GradeKeyKind, GradeWindow, GradientRepeat, GradientStop,
-    GradientType, GrainComposite, GrainPreset, Handle, JoinStyle, LowerThirdLine, MaskChannel,
-    MergeEdges, MergeOperator, Node, NoiseColoring, PaintMode, PathCenter, PathSample,
-    PatternChannel, PictureTool, PictureTransition, PivotType, Place, ReferenceTime, Stabilization,
-    StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle, TextLayout, TitleAlign,
-    TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay, TrackerMerge,
-    TrackerOperation, VignetteMode, VignetteShape, WindowKind, ZoomBox,
+    EbuLevel, EffectType, EffectValue, FillMethod, FilterMethod, FindModel, FindValues,
+    GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade, GradeKeyKind, GradeWindow,
+    GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset, Handle, JoinStyle,
+    LowerThirdLine, MaskChannel, MergeEdges, MergeOperator, Node, NoiseColoring, PaintMode,
+    PathCenter, PathSample, PatternChannel, PictureTool, PictureTransition, PivotType, Place,
+    ReferenceTime, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle,
+    TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay,
+    TrackerMerge, TrackerOperation, VignetteMode, VignetteShape, WindowKind, WindowMethod, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -8256,6 +8256,13 @@ pub struct NodeChange {
     /// picture of a tracker.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edges: Option<MergeEdges>,
+    /// How a merge reads its foreground between its pixels, or a tracker
+    /// its moved picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter_method: Option<FilterMethod>,
+    /// The window of a `sinc` or a `bessel` filter of a merge or a tracker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_method: Option<WindowMethod>,
     /// The math that a merge or a tracker puts its foreground on its
     /// background with.
     #[serde(default, skip_serializing_if = "Option::is_none")]

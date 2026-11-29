@@ -3337,7 +3337,26 @@ The transform of the foreground (pp. 2213, 2218):
   - On, a point q of the foreground goes to F × R⁻¹ × (q − c) / s of the background. Thus the flip acts last.
   - q, c and the result are in pixels from the middle of the frame, with y up. The foreground has the size of the frame.
   - c is the Center, s is the Size, R turns by the Angle and F is the flip.
-- Filter Method: Linear. The foreground is read with a bilinear filter.
+- Filter Method: Linear. It sets how the foreground is read between its pixels (p. 2217).
+  - The menu has Nearest Neighbor, Box, Linear, Quadratic, Cubic, Catmull-Rom, Gaussian, Mitchell, Lanczos, Sinc and Bessel.
+  - Nearest Neighbor takes the pixel under the point.
+  - Each other filter weighs the pixels near the point by a kernel k(d), across and down. d is the distance in pixels of the foreground. The weights add up to 1.
+  - Where the foreground gets smaller by a factor, the kernel gets wider by that factor. Nearest Neighbor stays one pixel.
+  - Box: 1 for d under 0.5, and 0.5 at 0.5. Thus it takes the nearest pixel where the foreground gets larger.
+  - Linear: 1 − d, out to 1. Quadratic: the quadratic B-spline, out to 1.5.
+  - Cubic: the cubic B-spline, out to 2. Catmull-Rom: the Catmull-Rom spline, out to 2.
+  - Gaussian: exp(−2d²), out to 2.5. Mitchell: the Mitchell-Netravali cubic with B and C at 1/3, out to 2.
+  - Lanczos: sinc(d) × sinc(d / 3), out to 3.
+  - Sinc: sinc(d) × the window, out to 4. Bessel: 2 J1(πd) / (πd) × the window, out to 3.2383.
+  - Reads at the sizes 8 and 0.25 give each kernel but Bessel to 5 decimals.
+  - Catmull-Rom, Mitchell, Lanczos, Sinc and Bessel have negative parts. Next to an edge, the alpha of the read can then be below 0. Clamp Coverage then counts it as 0.
+  - vidcut: Bessel is the closest kernel of this form. It is up to 0.0055 away from the reads ([todo](todo/title-nodes.md)).
+  - vidcut: with a turn, the kernel stays on the axes of the foreground. This is not measured yet ([todo](todo/title-nodes.md)).
+  - vidcut: a foreground with no move also goes through the filter. Quadratic, Cubic, Gaussian, Mitchell and Bessel then make it softer. This is not measured yet ([todo](todo/title-nodes.md)).
+  - vidcut: a kernel reads 64 pixels of the foreground at most, across and down. A wider kernel reads every second pixel or fewer. Sinc gets there below the Size 0.125 ([todo](todo/title-nodes.md)).
+- Window Method: Hanning. It shows only with Sinc and Bessel. It has Hanning, Hamming, Blackman and Kaiser (p. 2217). t is d over the reach of the filter:
+  - Hanning: 0.5 + 0.5 cos(πt). Hamming: 0.54 + 0.46 cos(πt).
+  - Blackman: 0.42 + 0.5 cos(πt) + 0.08 cos(2πt). Kaiser: I0(6.5 √(1 − t²)) / I0(6.5).
 - Edges: Canvas. It sets what is around the foreground (p. 2218):
   - Canvas: clear.
   - Wrap: the foreground again, as a grid.
@@ -3382,10 +3401,10 @@ The controls of the sums (pp. 2213–2217):
 - Subtractive/Additive: 1. Alpha Gain: 1. Burn In: 0. Blend: 1. Each goes from 0 to 1.
 - Blend mixes the background with the result (p. 2217): BG × (1 − Blend) + result × Blend.
 - Clamp Coverage: on. The manual does not describe it. Only Normal and Screen use it.
-  - On, fa counts as 1 where it is above 1. Thus a foreground with an alpha above 1 does not take more than the whole background away.
+  - On, fa counts as 0 where it is below 0, and as 1 where it is above 1. Thus a foreground takes away none to all of the background, and no more.
   - Off, the sums use fa as it is. Then 1 − fa is below 0.
-  - With fa at 1 or below, Normal gives the same result on and off. This is also true with a color above 1.
-  - vidcut also counts ba as 1 where it is above 1.
+  - With fa from 0 to 1, Normal gives the same result on and off. This is also true with a color above 1.
+  - vidcut also counts ba as 0 where it is below 0, and as 1 where it is above 1.
   - vidcut: the merge of a tracker has no Clamp Coverage row. It clamps, as a new Merge does.
 
 The Operators of Normal give FG × x + BG × y (p. 2215):
@@ -4108,9 +4127,10 @@ The Operation of the Tracker (pp. 2848–2854):
 - Edges sets what lies around the moved picture (p. 2852). The menu has Black, Wrap, Duplicate and Mirror. The default is Black.
   - Black leaves it clear. Wrap fills it from the other side, and Duplicate repeats the edge pixel. Mirror fills it with the mirrored picture.
   - The Edges act on the moved picture of each Merge choice. With Wrap or Mirror, the foreground of FG Over BG covers the whole frame.
-- Filter Method: Linear (p. 2852). The moved picture is read with a bilinear filter.
-  - The menu has Nearest Neighbor, Box, Linear, Quadratic, Cubic, Catmull-Rom, Gaussian, Mitchell, Lanczos, Sinc and Bessel. The manual does not list Nearest Neighbor.
-  - vidcut: Linear is the only filter. Flatten Transform is not built yet ([todo](todo/motion-tracking.md)).
+- Filter Method: Linear (p. 2852). The menu has the same filters as the Filter Method of a [Merge](#the-merge). The manual does not list Nearest Neighbor.
+  - vidcut: it reads the moved picture with the kernels of a Merge. This is not measured yet ([todo](todo/motion-tracking.md)).
+  - vidcut: Window Method shows with Sinc and Bessel, as on a Merge. This is not measured yet ([todo](todo/motion-tracking.md)).
+  - vidcut: Flatten Transform is not built yet ([todo](todo/motion-tracking.md)).
 - Reference Time sets the reference place of each pattern (pp. 2853–2854). The default is Start Time.
   - Start Time: the place on the first frame of the path of that pattern. End Time: the place on the last frame of its path.
   - Custom Time: the place on the frame in the Custom Time field. Set puts the frame of the playhead there, and Go moves the playhead to it.

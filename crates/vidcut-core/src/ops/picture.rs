@@ -7,13 +7,13 @@ use crate::keyframes::PictureValue;
 use crate::model::{
     AdaptiveMode, ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping, BlurFilter,
     Border, CellShape, Clip, ClipScaling, CompositeMode, Composition, Crop, DynamicZoom, Effect,
-    EffectKeys, EffectKind, EffectValue, FastNoise, FillMethod, FilmGrain, FindValues,
-    GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput, GradientRepeat, GradientStop,
-    GradientType, GrainComposite, ImageFormat, Mask, MaskChannel, Merge, MergeEdges, MergeOperator,
-    MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind,
-    Picture, PictureTool, PivotType, Project, ReferenceTime, ShadingElement, Sharpen,
+    EffectKeys, EffectKind, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod,
+    FindValues, GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput, GradientRepeat,
+    GradientStop, GradientType, GrainComposite, ImageFormat, Mask, MaskChannel, Merge, MergeEdges,
+    MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel,
+    PatternKind, Picture, PictureTool, PivotType, Project, ReferenceTime, ShadingElement, Sharpen,
     Stabilization, Stabilizing, SubPixel, TextLayout, TextPlus, Tool, TrackKind, Tracker,
-    TrackerMerge, TrackerOperation, Vignette, VignetteMode, VignetteShape, ZoomBox,
+    TrackerMerge, TrackerOperation, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use crate::request::{DynamicZoomSet, NodeInput, StabilizationSet};
 
@@ -824,6 +824,8 @@ fn merge_checked(m: &Merge) -> Result<Merge> {
         size: m.size.filter(|v| *v != Merge::SIZE),
         angle: m.angle.filter(|v| *v != 0.0),
         edges: m.edges.filter(|e| *e != MergeEdges::default()),
+        filter_method: m.filter_method.filter(|f| *f != FilterMethod::default()),
+        window_method: m.window_method.filter(|w| *w != WindowMethod::default()),
         apply_mode: m.apply_mode.filter(|a| *a != ApplyMode::default()),
         operator: m.operator.filter(|o| *o != MergeOperator::default()),
         subtractive_additive: m.subtractive_additive.filter(|v| *v != 1.0),
@@ -1009,6 +1011,8 @@ fn tracker_checked(t: &Tracker) -> Result<Tracker> {
         operation: t.operation.filter(|o| *o != TrackerOperation::default()),
         merge: t.merge.filter(|m| *m != TrackerMerge::default()),
         edges: t.edges.filter(|e| *e != MergeEdges::default()),
+        filter_method: t.filter_method.filter(|f| *f != FilterMethod::default()),
+        window_method: t.window_method.filter(|w| *w != WindowMethod::default()),
         apply_mode: t.apply_mode.filter(|a| *a != ApplyMode::default()),
         operator: t.operator.filter(|o| *o != MergeOperator::default()),
         subtractive_additive: t.subtractive_additive.filter(|v| *v != 1.0),
