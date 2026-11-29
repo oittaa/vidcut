@@ -37,10 +37,10 @@ pub struct RenderPlan {
     /// when the plan has no sound.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub strips: Vec<Strip>,
-    /// The buses of the timeline, `B1` first. The strips go to them, and
-    /// the plan's sound is the sound of one of them. Left out when the plan
-    /// has no sound, and for the sound of one source: the strips then go
-    /// to the plan's mix.
+    /// The buses of the timeline, `B1` first, also when no track has sound.
+    /// The strips go to them, and the plan's sound is the sound of one of
+    /// them. Left out for the sound of one source, where the strips go to
+    /// the plan's mix, and for a picture alone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub buses: Vec<BusMix>,
     /// The bus that the plan's sound is, as an index of `buses`: the
@@ -3755,10 +3755,7 @@ fn plan_lanes(p: &Project, a: i64, b: i64) -> Result<(RenderPlan, Vec<LaneTrack>
     let s = &p.flat_settings();
     let video = planned_video(p, within, (a, b))?;
     let (audio, lanes, strips) = planned_audio(p, within, (a, b))?;
-    let buses = match strips.is_empty() {
-        true => Vec::new(),
-        false => planned_buses(p),
-    };
+    let buses = planned_buses(p);
     let ducking = crate::duck::planned(p, &lanes, a, b);
     let plan = RenderPlan {
         fps: s.fps,
