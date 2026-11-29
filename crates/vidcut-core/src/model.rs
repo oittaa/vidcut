@@ -6438,8 +6438,8 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail_map: Option<String>,
     /// The mask node on the brightness map input of a `fast_noise`. The
-    /// mask sets the level that the noise moves about. Left out, the level
-    /// is 0.5.
+    /// level of the noise is multiplied by the mask. Thus where the mask is
+    /// clear, the level is 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brightness_map: Option<String>,
     /// On, the node does nothing. A tool passes on the picture that comes
@@ -6451,8 +6451,9 @@ pub struct Node {
     /// and the `motion` requests refuse the node. Usual: off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
-    /// How much of a `blur`, an `effect` or a `merge` shows, from 0 (the
-    /// picture on its `input`) to 1 (all of the tool). Usual: 1.
+    /// How much of a `blur`, an `effect`, a `merge` or a `tracker` shows,
+    /// from 0 (the picture on its `input`) to 1 (all of the tool). A
+    /// `tracker` with `fg_only` mixes with its `foreground`. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blend: Option<f64>,
     /// Off, a Gaussian Blur `effect` does not blur the alpha. Usual: on.
