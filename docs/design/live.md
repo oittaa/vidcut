@@ -419,7 +419,7 @@ The bar and the Jobs button:
 - `Plan::shared` is for a drag (`Gesture::Edits`). The ripple trims on one track share the amount, and the other trims get all of it.
 - Several trims go as one `apply`. Thus one undo step takes them back.
 
-**Track rows** ([deviation X13](../deviations.md#x13-the-lower-timeline-keeps-its-height-and-its-tracks-scroll)).
+**Track rows** ([deviation X12](../deviations.md#x12-the-lower-timeline-keeps-its-height-and-its-tracks-scroll)).
 
 - `Rows::layout` lays out the rows of the lower timeline from the bottom, and shrinks them to fit, down to a minimum.
 - When they still overflow, the wheel (`scroll_rows`) and the scrollbar (`row_scrollbar`) lift them (`TimelineView::rows_lift`, `Rows::overflow`).
@@ -912,7 +912,7 @@ The bar and the Jobs button:
 - Another `Lru` keeps the tiles that did not decode (`FAILED_KEPT`). A tile that leaves it is tried once more when it shows again.
 - All workers share one `Lru` of the blocks that they read from disk (`Blocks`, `BLOCKS_KEPT`). A worker that writes a block removes it from this `Lru`.
 
-**Imports** ([deviation X15](../deviations.md#x15-files-and-folders-dropped-on-the-window-go-into-the-open-bin)).
+**Imports** ([deviation X14](../deviations.md#x14-files-and-folders-dropped-on-the-window-go-into-the-open-bin)).
 
 - Import Media, Import Media Folder and dropped files each queue a `Pick`. `Workspace::import_window` takes the picks in order.
 - The paths of a drop gather until a frame brings no more. Why: winit sends each file as its own event, and a split run of numbered images would ask twice.
