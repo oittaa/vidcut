@@ -9064,7 +9064,7 @@ impl DynamicZoomSet {
 /// the rest stay as they are. A new one is on, under every other audio
 /// track, at the usual values: Duck Amount 2.7 dB, Lookahead 15 ms,
 /// Rise Time 10 ms, Hold 150 ms, Recovery Time 750 ms, by speech, and from
-/// -42 dBFS by level.
+/// -40.5 dBFS by level.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DuckSet {

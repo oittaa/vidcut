@@ -7,7 +7,7 @@ use crate::editor::Env;
 use crate::error::{Error, Result};
 use crate::keyframes::Gain;
 use crate::model::{Duck, DuckDetect, Media, Project};
-use crate::render::{Dip, DuckSource, Ducking, LaneTrack, RenderPlan};
+use crate::render::{Dip, DipGrid, DuckSource, Ducking, LaneTrack, RenderPlan};
 use crate::request::DuckSet;
 use crate::time::Rational;
 
@@ -16,7 +16,7 @@ pub const LOOKAHEAD_MS: f64 = 15.0;
 pub const RISE_MS: f64 = 10.0;
 pub const HOLD_MS: f64 = 150.0;
 pub const RECOVERY_MS: f64 = 750.0;
-pub const THRESHOLD_DB: f64 = -42.0;
+pub const THRESHOLD_DB: f64 = -40.5;
 
 pub const AMOUNT: RangeInclusive<f64> = 0.0..=18.0;
 pub const LOOKAHEAD: RangeInclusive<f64> = 0.0..=500.0;
@@ -24,6 +24,12 @@ pub const RISE: RangeInclusive<f64> = 0.0..=1000.0;
 pub const HOLD: RangeInclusive<f64> = 0.0..=1000.0;
 pub const RECOVERY: RangeInclusive<f64> = 0.0..=1000.0;
 pub const THRESHOLD: RangeInclusive<f64> = -96.0..=0.0;
+
+pub const BLOCK_MS: f64 = 10.0;
+pub const STEP_SAMPLES: i64 = 16;
+pub const SMOOTHING_MS: f64 = 4.5954;
+pub const RELEASE_LAG_MS: f64 = 9.0;
+pub const SETTLED: f64 = 1e-7;
 
 impl Duck {
     pub fn new(sources: Vec<String>) -> Self {
@@ -253,7 +259,7 @@ pub fn measure(p: &Project, target: &str, d: &Duck, env: &dyn Env, download: boo
     {
         match d.detect() {
             DuckDetect::Speech => env.voice_activity(m, stream, download).map(drop)?,
-            DuckDetect::Level => env.audio_levels(m, stream).map(drop)?,
+            DuckDetect::Level => env.fine_audio_levels(m, stream).map(drop)?,
         }
     }
     Ok(())
@@ -284,6 +290,168 @@ pub(crate) fn planned(p: &Project, lanes: &[LaneTrack], a: i64, b: i64) -> Vec<D
     out
 }
 
+fn release_lag(lookahead_ms: f64, rise_ms: f64) -> f64 {
+    let ms = ((lookahead_ms + rise_ms) * 1000.0).round() / 1000.0;
+    (ms / RELEASE_LAG_MS).floor()
+}
+
+fn reach(d: &Duck) -> (f64, f64) {
+    let (lookahead, rise) = (d.lookahead(), d.rise());
+    match d.detect() {
+        DuckDetect::Speech => (d.hold() + d.recovery(), lookahead + rise),
+        DuckDetect::Level => (
+            d.hold() + d.recovery() + BLOCK_MS * (release_lag(lookahead, rise) + 12.0),
+            lookahead + rise + 2.0 * BLOCK_MS,
+        ),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Steps {
+    block: f64,
+    at: i64,
+    keep: f64,
+    runs: Vec<StepRun>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct StepRun {
+    first: i64,
+    target: Vec<f32>,
+    start: Vec<f32>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Gate {
+    first: i64,
+    last: i64,
+    until: i64,
+}
+
+struct GateRun {
+    first: i64,
+    end: i64,
+    gates: Vec<Gate>,
+}
+
+fn half_cosine(u: f64) -> f64 {
+    (1.0 - (std::f64::consts::PI * u.clamp(0.0, 1.0)).cos()) / 2.0
+}
+
+impl Steps {
+    pub fn of(dip: &Dip, grid: DipGrid) -> Self {
+        let rate = f64::from(grid.rate.max(1));
+        let block = rate * BLOCK_MS / 1000.0;
+        let ms = |samples: f64| samples * 1000.0 / rate;
+        let ahead = dip.lookahead + dip.rise + block;
+        let lag = release_lag(ms(dip.lookahead), ms(dip.rise));
+        let mut blocks: Vec<(i64, i64)> = Vec::new();
+        for &(x0, x1) in &dip.active {
+            let first = (((x0 + grid.at) as f64 - ahead) / block).floor() as i64;
+            let last = (((x1 + grid.at) as f64 - ahead) / block).ceil() as i64 - 1;
+            match blocks.last_mut() {
+                Some(b) if first <= b.1 + 1 => b.1 = b.1.max(last),
+                _ => blocks.push((first, last.max(first))),
+            }
+        }
+        let release = |last: i64| block * (last as f64 + 2.0 + lag) + dip.hold;
+        let depth = |g: Gate, m: i64| {
+            let end = block * (m + 1) as f64;
+            let fall = match dip.rise > 0.0 {
+                true => half_cosine((end - block * g.first as f64) / dip.rise),
+                false => f64::from(u8::from(m >= g.first)),
+            };
+            let back = end - release(g.last);
+            let held = match (back <= 0.0, dip.recovery > 0.0) {
+                (true, _) => 1.0,
+                (false, true) => 1.0 - half_cosine(back / dip.recovery),
+                (false, false) => 0.0,
+            };
+            fall.min(held)
+        };
+        let keep = (-(STEP_SAMPLES as f64) / (SMOOTHING_MS * rate / 1000.0)).exp();
+        let per_block = (block / STEP_SAMPLES as f64).ceil();
+        let settle = (SETTLED.ln() / (per_block * keep.ln())).ceil().max(1.0) as i64;
+        let mut spans: Vec<GateRun> = Vec::new();
+        for (first, last) in blocks {
+            let until = ((release(last) + dip.recovery) / block).ceil() as i64;
+            let g = Gate { first, last, until };
+            match spans.last_mut() {
+                Some(r) if first <= r.end + settle => {
+                    r.end = r.end.max(until);
+                    r.gates.push(g);
+                }
+                _ => spans.push(GateRun {
+                    first,
+                    end: until,
+                    gates: vec![g],
+                }),
+            }
+        }
+        let mut steps = Self {
+            block,
+            at: grid.at,
+            keep,
+            runs: Vec::new(),
+        };
+        for GateRun { first, end, gates } in spans {
+            let mut deep = vec![0.0f64; (end - first + 1) as usize];
+            for g in gates {
+                for m in g.first..=g.until {
+                    let d = &mut deep[(m - first) as usize];
+                    *d = d.max(depth(g, m));
+                }
+            }
+            let mut run = StepRun {
+                first,
+                target: Vec::with_capacity(deep.len()),
+                start: Vec::with_capacity(deep.len()),
+            };
+            let mut y = 1.0f64;
+            let mut m = first;
+            loop {
+                let d = deep.get((m - first) as usize).copied().unwrap_or(0.0);
+                if m > end && (y - 1.0).abs() < SETTLED {
+                    break;
+                }
+                let x = 10f64.powf(-dip.amount_db * d / 20.0);
+                let steps_in =
+                    (steps.start_of(m + 1) - steps.start_of(m) + STEP_SAMPLES - 1) / STEP_SAMPLES;
+                run.target.push(x as f32);
+                run.start.push(y as f32);
+                y = x + (y - x) * keep.powi(steps_in as i32);
+                m += 1;
+            }
+            steps.runs.push(run);
+        }
+        steps
+    }
+
+    fn start_of(&self, m: i64) -> i64 {
+        (self.block * m as f64).round() as i64
+    }
+
+    pub fn gain(&self, s: i64) -> f64 {
+        let t = s + self.at;
+        let mut m = (t as f64 / self.block).floor() as i64;
+        if t < self.start_of(m) {
+            m -= 1;
+        } else if t >= self.start_of(m + 1) {
+            m += 1;
+        }
+        let i = self
+            .runs
+            .partition_point(|r| r.first + r.target.len() as i64 <= m);
+        let Some(r) = self.runs.get(i).filter(|r| r.first <= m) else {
+            return 1.0;
+        };
+        let k = (m - r.first) as usize;
+        let (x, y) = (f64::from(r.target[k]), f64::from(r.start[k]));
+        let j = (t - self.start_of(m)) / STEP_SAMPLES;
+        x + (y - x) * self.keep.powi(j as i32 + 1)
+    }
+}
+
 fn ducking_of(
     p: &Project,
     target: &str,
@@ -297,8 +465,8 @@ fn ducking_of(
     let samples = |ms: f64| ms * rate / 1000.0;
     let frames = |ms: f64| (ms * fps / 1000.0).ceil() as i64 + 1;
     let any_solo = p.any_solo();
-    let from = a - frames(d.hold() + d.recovery());
-    let to = b + frames(d.lookahead() + d.rise());
+    let (before, after) = reach(d);
+    let (from, to) = (a - frames(before), b + frames(after));
     let mut sources = Vec::new();
     for x in p
         .tracks
@@ -352,6 +520,11 @@ fn ducking_of(
             hold: samples(d.hold()),
             recovery: samples(d.recovery()),
             active: Vec::new(),
+            grid: (d.detect() == DuckDetect::Level).then(|| DipGrid {
+                at: (a as f64 * rate / fps).round() as i64,
+                rate: s.sample_rate,
+            }),
+            steps: None,
         },
         detect: d.detect(),
         threshold_db: d.threshold(),
@@ -461,7 +634,7 @@ fn hear_one(
             _ => merged.push((x, y)),
         }
     }
-    d.dip.active = merged;
+    d.dip.heard(merged);
     Ok(())
 }
 
@@ -472,7 +645,7 @@ fn measuring(
     move |m, stream, detect| {
         Ok(Some(match detect {
             DuckDetect::Speech => Measured::Speech(env.voice_activity(m, stream, download)?),
-            DuckDetect::Level => Measured::Levels(env.audio_levels(m, stream)?),
+            DuckDetect::Level => Measured::Levels(env.fine_audio_levels(m, stream)?),
         }))
     }
 }

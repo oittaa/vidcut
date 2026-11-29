@@ -8623,42 +8623,57 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - **Resolve's gain:**
     - The dip is the Duck Amount exactly.
     - The level of the source does not change the dip.
-    - The threshold is fixed, between −48 and −36 dBFS peak.
+    - A 3 kHz burst at −40 dBFS peak dips fully. A burst at −41 dBFS peak does not.
     - A source of 50 ms gives the full dip. Its recovery is the same as after a long source.
     - A gap of 100 ms between two sources keeps the full dip, with a Hold of 150 ms.
     - The render has no delay. The source and the target stay aligned with the timeline.
-    - The recovery, and the fall with a Rise Time of 200 ms, are half cosines in dB.
     - The Recovery Time is 1000 ms at most. A typed value above 1000 becomes 1000.
     - On a timeline with two audio tracks, Source 1 of a new Ducker is the other track. With three tracks, Source 1 is empty.
-  - **A mono target track in Resolve:**
-    - The fall starts Lookahead + Rise Time + 10 to 15 ms before the source starts.
-    - The recovery starts Hold + 1 to 21 ms after the source ends.
-    - The recovery lasts the Recovery Time.
-    - The fall with a Rise Time of 10 ms has another shape (X16).
+    - On a mono target track, the gain follows the rule of Sound level below.
   - **A stereo target track in Resolve** ([gotchas](gotchas.md#resolves-renders)):
     - Rise Time, Hold and Recovery Time act at half their values.
     - The fall starts at the same time as on a mono track.
     - The recovery starts (Hold − Lookahead − Rise Time) / 2 after the source ends, to within 7 ms.
-    - The recovery, and the fall with a Rise Time of 200 ms, are half cosines, as on a mono track.
+    - The recovery, and the fall with a Rise Time of 200 ms, are close to half cosines in dB, as on a mono track.
     - The two channels get different gains while the gain changes:
       - In a fall, the gain of each channel jumps at the 10 ms steps.
       - In the recovery, the left channel is 1 to 9 ms later than the right. They are 0.2 dB apart at most.
-  - **vidcut's gain**, for a Duck Amount of A dB:
+  - **Sound level**, for a Duck Amount of A dB:
+    - Blocks of 10 ms run from the start of the timeline. Block k starts at 10k ms.
+    - W is Lookahead + Rise Time + 10 ms.
+    - Block k is active where a source is at or above the Threshold from 10k + W to 10k + W + 10 ms.
+    - Each run of active blocks from block F to block L gives a fall and a recovery:
+      - The fall starts at 10F ms.
+      - The recovery starts at G = 10 × (L + 2 + n) ms + Hold. n is (Lookahead + Rise Time) / 9 ms, rounded down.
+    - Each block has one target, from the curves at the end of the block, at the time t:
+      - Fall: −A × (1 − cos(π (t − 10F) / R)) / 2 dB, and −A dB after the Rise Time R.
+      - Recovery: −A × (1 + cos(π (t − G) / T)) / 2 dB, and 0 dB after the Recovery Time T.
+      - The target of a run is the higher of its two curves. With several runs, the lowest target applies.
+    - The gain goes to the target of its block through a one-pole filter on the linear gain. Its time constant is 4.5954 ms.
+    - The gain changes once each 16 samples. The steps start at each block.
+    - Thus the fall starts on the grid, Lookahead + Rise Time + 10 to 20 ms before the source.
+    - Thus a fall with a Rise Time of 10 ms lasts 46 ms. A longer Rise Time comes closer to a half cosine in dB.
+    - Thus the recovery starts on the grid. In the renders, it starts 145 to 204 ms after the source ends. It lasts the Recovery Time.
+    - The rule gives each sample of the 14 renders of Resolve within 0.002 dB where the source is silent.
+    - The renders have Rise Times from 10 to 400 ms and Lookaheads of 0, 15 and 100 ms. Their Hold is 150 ms, and their Recovery Time is 750 ms.
+    - vidcut reads the peak of each 1 ms of a source file (`Env::fine_audio_levels`). Thus a block can change where a source starts within 1 ms of a block edge.
+  - **Speech:**
     - A source is active from s to e.
     - The fall starts at s − Lookahead − Rise Time, and ends at s − Lookahead.
     - Fall: gain = −A × (1 − cos(π t / R)) / 2 dB. R is the Rise Time, and t is the time from the start of the fall.
     - The gain stays at −A dB until e + Hold.
     - Recovery: gain = −A × (1 + cos(π t / T)) / 2 dB. T is the Recovery Time, and t is the time from e + Hold.
     - Where the curves of two active parts meet, the lower gain applies. Thus a gap of up to Hold + Lookahead keeps the full dip.
+    - The gain is computed for each sample, with no grid (X16).
+  - **Both:**
     - With several sources, a part is active where any source is active.
-    - Thus a fall starts 10 to 15 ms later than in Resolve, and a recovery 1 to 21 ms sooner.
-    - The gain is computed for each sample. Every channel of the track gets the same gain ([gotchas](gotchas.md#resolves-renders)).
+    - Every channel of the track gets the same gain ([gotchas](gotchas.md#resolves-renders)).
     - The preview and the export hear the same samples. The loudness gain of an export comes after the ducking.
   - **What is active** (X16):
     - Speech: a source is active where Silero VAD hears speech in its own sound, as for Ripple Delete Silence (§9).
     - The rule has the defaults of Silero: a probability of 0.5, speech longer than 0.25 s, and pauses of 0.1 s or more.
-    - Sound level: a source is active where a 10 ms peak, after its clip gain and fader, is at or above the Threshold.
-    - The default Threshold is −42 dBFS, the middle of Resolve's range.
+    - Sound level: a source is active where its peak, after its clip gain and fader, is at or above the Threshold.
+    - The default Threshold is −40.5 dBFS. Thus a burst at −40 dBFS peak dips, and one at −41 dBFS does not, as in Resolve.
     - A source counts only where it is heard. A muted clip, a muted track and a track that solo silences dip nothing.
   - **A source not yet measured is measured first:**
     - `track.set` measures the sources of the ducking that it turns on or changes. A missing speech detector needs `download`.

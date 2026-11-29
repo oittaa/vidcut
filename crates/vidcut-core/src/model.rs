@@ -2487,7 +2487,7 @@ pub struct Duck {
     pub detect: Option<DuckDetect>,
     /// With `detect` `level`: a source is active where its peak, after its
     /// clip gain and fader, is at or above this many dBFS, from -96 to 0.
-    /// -42 unless set.
+    /// -40.5 unless set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threshold_db: Option<f64>,
 }

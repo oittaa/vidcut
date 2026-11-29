@@ -154,6 +154,21 @@ pub struct Dip {
     /// Empty until the sources are heard (`duck::hear`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub active: Vec<(i64, i64)>,
+    /// By level: the gain moves in blocks of 10 ms from the start of the
+    /// timeline. Left out by speech.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<DipGrid>,
+    #[serde(skip)]
+    pub steps: Option<Arc<crate::duck::Steps>>,
+}
+
+/// Where the blocks of a ducking by level are.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct DipGrid {
+    /// The sample of the timeline at the plan's first sample.
+    pub at: i64,
+    /// The samples in one second.
+    pub rate: u32,
 }
 
 /// The sound of a ducking source's clip.
@@ -182,7 +197,19 @@ pub struct DuckSource {
 }
 
 impl Dip {
+    pub fn heard(&mut self, active: Vec<(i64, i64)>) {
+        self.active = active;
+        self.steps = self.grid.map(|g| Arc::new(crate::duck::Steps::of(self, g)));
+    }
+
     pub fn gain_db(&self, s: i64) -> f64 {
+        match &self.steps {
+            Some(steps) => 20.0 * steps.gain(s).log10(),
+            None => self.smooth_db(s),
+        }
+    }
+
+    fn smooth_db(&self, s: i64) -> f64 {
         let x = s as f64;
         let (rise, recovery) = (self.rise.max(1.0), self.recovery.max(1.0));
         let after = self.hold + recovery;
@@ -207,7 +234,10 @@ impl Dip {
     }
 
     pub fn gain(&self, s: i64) -> f32 {
-        let db = self.gain_db(s);
+        if let Some(steps) = &self.steps {
+            return steps.gain(s) as f32;
+        }
+        let db = self.smooth_db(s);
         if db == 0.0 {
             1.0
         } else {

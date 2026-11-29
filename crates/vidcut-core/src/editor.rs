@@ -135,6 +135,10 @@ pub trait Env {
 
     fn audio_levels(&self, media: &Media, stream: u32) -> Result<Arc<AudioLevels>>;
 
+    fn fine_audio_levels(&self, media: &Media, stream: u32) -> Result<Arc<AudioLevels>> {
+        self.audio_levels(media, stream)
+    }
+
     fn sound_match(&self, a: &Media, b: &Media) -> Result<Option<crate::analysis::SoundMatch>>;
 
     fn picture_stats(&self, media: &Media) -> Result<Arc<PictureStats>>;

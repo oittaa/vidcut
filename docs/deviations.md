@@ -240,32 +240,25 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - The window library, winit 0.30, gives no place with a dropped file. Thus a drop cannot aim at a bin or the timeline. The open bin is where Import puts media.
   - A folder keeps its folders as bins, as the Bin list of the manual does. The Cut page has a Bin dropdown, not a Bin list (p. 655).
 
-## X16. Ducking follows speech by default, with one fall shape
+## X16. Ducking follows speech by default
 
 - **Resolve:**
-  - The Ducker follows the level of its sources (pp. 778–779).
-  - A fixed threshold, measured between −48 and −36 dBFS peak, makes a source active ([D76](spec.md#12-decisions-on-gaps-and-contradictions)).
-  - With a Rise Time of 10 ms, the fall is a one-pole curve on the linear gain, not a half cosine.
-  - With a Rise Time of 200 ms, the fall is a half cosine of 202 ms.
-  - Each fall starts at a whole multiple of 10 ms from the start of the timeline.
-  - A fall starts Lookahead + Rise Time + 10 to 15 ms before the source.
-  - The gain changes in steps of 16 samples.
+  - The Ducker follows the level of its sources (pp. 778–779). A fixed threshold makes a source active ([D76](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - The gain moves in blocks of 10 ms from the start of the timeline. It changes in steps of 16 samples.
   - A new Ducker on a timeline with two audio tracks has the other track as Source 1. With three tracks, Source 1 is empty.
   - A typed Recovery Time of 2000 ms becomes 1000 ms.
 - **vidcut:**
   - Detect selects Speech, the default, or Sound level.
   - Speech: a source is active where Silero VAD hears speech in it.
-  - Sound level: a source is active where its peak is at or above the Threshold.
-  - The Threshold is −42 dBFS by default, the middle of the measured range. It is under Advanced.
-  - The fall is a half cosine in dB over the Rise Time, for every Rise Time.
-  - Each fall starts Lookahead + Rise Time before the source, with no 10 ms steps.
-  - The gain changes on each sample.
+  - Speech: the fall and the recovery are half cosines in dB, with no grid. The gain changes on each sample.
+  - Sound level: a source is active where its peak is at or above the Threshold. The gain follows Resolve's rule (D76).
+  - The Threshold is −40.5 dBFS by default. It is under Advanced.
   - A new ducking has every other audio track as its sources.
   - `track.set` refuses a value outside its range.
 - **Why:**
   - Room noise, breaths, bumps and music on a dialogue track are louder than a fixed threshold. A speech detector tells speech apart from them.
   - Sound level keeps the behavior of the Ducker, for sound effects and music as sources.
-  - One fall shape for every Rise Time is easier to predict. A start on a grid of 10 ms is of no use to the user.
+  - Speech has one fall shape for every Rise Time. It is easier to predict.
   - The usual mix ducks music under every other track. A value that changes without a word is a different setting than the one asked for.
 
 ## X17. The Inspector is a tab beside the Media tab
