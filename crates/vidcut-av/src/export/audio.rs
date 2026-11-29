@@ -1683,6 +1683,13 @@ struct Routed {
     outputs: Vec<(usize, Option<Vec<f32>>)>,
 }
 
+struct Extra {
+    bus: usize,
+    channels: u16,
+    to: Option<Vec<f32>>,
+    gain: f32,
+}
+
 pub struct AudioMix {
     lanes: Vec<Lane>,
     strips: Vec<Mixed>,
@@ -1692,6 +1699,7 @@ pub struct AudioMix {
     out: usize,
     from_mix: Option<Vec<f32>>,
     to_mix: Option<Vec<f32>>,
+    extras: Vec<Extra>,
     rate: u32,
     channels: u16,
     gain: f32,
@@ -1720,6 +1728,7 @@ impl AudioMix {
             out: 0,
             from_mix: None,
             to_mix: None,
+            extras: Vec::new(),
             rate,
             channels,
             gain: 1.0,
@@ -1771,9 +1780,40 @@ impl AudioMix {
         self.out = if out < self.buses.len() { out } else { 0 };
         self.from_mix = (self.buses.get(self.out)).and_then(|b| conversion(mix, b.mask));
         self.to_mix = (self.buses.get(self.out)).and_then(|b| conversion(b.mask, mix));
+        self.convert_extras();
     }
 
-    fn through_buses(&self, mut sums: Vec<Vec<f32>>, unrouted: &[f32]) -> Vec<f32> {
+    pub fn add_tracks(&mut self, tracks: &[(usize, u16)]) {
+        self.extras = (tracks.iter())
+            .map(|&(bus, channels)| Extra {
+                bus,
+                channels,
+                to: None,
+                gain: 1.0,
+            })
+            .collect();
+        self.convert_extras();
+    }
+
+    fn convert_extras(&mut self) {
+        for e in &mut self.extras {
+            let to = channel_layout(e.channels).bits();
+            e.to = (self.buses.get(e.bus)).and_then(|b| conversion(b.mask, to));
+        }
+    }
+
+    pub fn set_track_gain_db(&mut self, track: usize, db: f64) {
+        match track.checked_sub(1) {
+            None => self.set_gain_db(db),
+            Some(k) => {
+                if let Some(e) = self.extras.get_mut(k) {
+                    e.gain = 10f64.powf(db / 20.0) as f32;
+                }
+            }
+        }
+    }
+
+    fn through_buses(&self, mut sums: Vec<Vec<f32>>, unrouted: &[f32]) -> Vec<Vec<f32>> {
         let ch = usize::from(self.channels);
         let out = &self.buses[self.out];
         add_converted(
@@ -1797,10 +1837,20 @@ impl AudioMix {
             }
             sums[k] = sum;
         }
+        let n = unrouted.len() / ch.max(1);
         let mut mixed = vec![0.0f32; unrouted.len()];
         let from = &sums[self.out];
         add_converted(from, out.channels, &mut mixed, ch, self.to_mix.as_deref());
-        mixed
+        let mut tracks = vec![mixed];
+        for e in &self.extras {
+            let into = usize::from(e.channels);
+            let mut track = vec![0.0f32; n * into];
+            if let Some(b) = self.buses.get(e.bus) {
+                add_converted(&sums[e.bus], b.channels, &mut track, into, e.to.as_deref());
+            }
+            tracks.push(track);
+        }
+        tracks
     }
 
     fn arrange(&mut self, strips: &[Strip], buses: &[BusMix], out: usize) {
@@ -1947,7 +1997,7 @@ impl AudioMix {
         }
     }
 
-    fn mix(&mut self, n: usize, mut peaks: Option<&mut [f32]>) -> Result<Vec<f32>> {
+    fn mix(&mut self, n: usize, mut peaks: Option<&mut [f32]>) -> Result<Vec<Vec<f32>>> {
         let ch = usize::from(self.channels);
         let mask = channel_layout(self.channels).bits();
         let mut out = vec![0.0f32; n * ch];
@@ -1998,9 +2048,16 @@ impl AudioMix {
                 feed_into(&sum, strip, fed, &pans, &mut sums[fed.to]);
             }
         }
-        if !sums.is_empty() {
-            out = self.through_buses(sums, &out);
-        }
+        let mut tracks = match sums.is_empty() {
+            true => std::iter::once(out)
+                .chain(
+                    self.extras
+                        .iter()
+                        .map(|e| vec![0.0; n * usize::from(e.channels)]),
+                )
+                .collect(),
+            false => self.through_buses(sums, &out),
+        };
         if let Some(peaks) = peaks {
             for bus in &self.strips {
                 let top = &tops[bus.top * ch..(bus.top + 1) * ch];
@@ -2009,21 +2066,28 @@ impl AudioMix {
                 }
             }
         }
-        if self.gain != 1.0 {
-            for s in &mut out {
-                *s *= self.gain;
+        let gains = std::iter::once(self.gain).chain(self.extras.iter().map(|e| e.gain));
+        for (track, gain) in tracks.iter_mut().zip(gains) {
+            if gain != 1.0 {
+                for s in track.iter_mut() {
+                    *s *= gain;
+                }
             }
         }
-        Ok(out)
+        Ok(tracks)
     }
 
     pub fn read_metered(&mut self, n: usize) -> Result<(Vec<f32>, Vec<f32>)> {
         let mut peaks = vec![0.0f32; self.lanes.len() * usize::from(self.channels)];
-        let out = self.mix(n, Some(&mut peaks))?;
+        let out = self.mix(n, Some(&mut peaks))?.swap_remove(0);
         Ok((out, peaks))
     }
 
     pub fn read(&mut self, n: usize) -> Result<Vec<f32>> {
+        Ok(self.mix(n, None)?.swap_remove(0))
+    }
+
+    pub fn read_tracks(&mut self, n: usize) -> Result<Vec<Vec<f32>>> {
         self.mix(n, None)
     }
 }
@@ -2249,6 +2313,47 @@ mod tests {
         ];
         let heard = last_frame(&source, routed(TrackFormat::Stereo, vec![1]), &buses, 1);
         assert_eq!(heard, [0.25, 0.25]);
+    }
+
+    fn two_tracks(source: &Path, gain_db: f64) -> Vec<Vec<f32>> {
+        let buses = [
+            bus(TrackFormat::Stereo, 0.0, false, vec![]),
+            bus(TrackFormat::Stereo, -6.0, false, vec![]),
+        ];
+        let mut mix = AudioMix::new(&[vec![piece(source)]], RATE, 2, 0);
+        mix.arrange(&[routed(TrackFormat::Stereo, vec![0, 1])], &buses, 0);
+        mix.add_tracks(&[(1, 2)]);
+        mix.set_track_gain_db(1, gain_db);
+        let tracks = mix.read_tracks(RATE as usize).unwrap();
+        (tracks.iter())
+            .map(|t| {
+                (t[t.len() - 2..].iter())
+                    .map(|s| (s * 10_000.0).round() / 10_000.0)
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn each_output_track_is_the_sound_of_its_bus() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("s.wav");
+        wav(&source, 2, 0.25);
+        assert_eq!(
+            two_tracks(&source, 0.0),
+            [vec![0.25, 0.25], vec![0.1253, 0.1253]]
+        );
+    }
+
+    #[test]
+    fn the_gain_of_a_track_changes_only_that_track() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("s.wav");
+        wav(&source, 2, 0.25);
+        assert_eq!(
+            two_tracks(&source, 6.0),
+            [vec![0.25, 0.25], vec![0.25, 0.25]]
+        );
     }
 
     fn thousandths(from: TrackFormat, to: TrackFormat, fold: f64) -> Vec<Vec<i32>> {

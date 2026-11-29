@@ -1055,16 +1055,24 @@ pub fn prepare(
     let mut bus = 0;
     if let Some(audio) = &settings.audio {
         let buses = p.buses();
-        if let Some(id) = &audio.bus {
-            bus = vidcut_core::model::Bus::index(id)
+        let tracks = audio.tracks();
+        let mut first = None;
+        for t in tracks.iter() {
+            let k = vidcut_core::model::Bus::index(&t.bus)
                 .filter(|&i| i < buses.len())
-                .ok_or_else(|| Error::not_found(format!("no bus {id}")))?;
+                .ok_or_else(|| Error::not_found(format!("no bus {}", t.bus)))?;
+            let all = u16::try_from(buses[k].format.channels()).unwrap_or(u16::MAX);
+            let channels = t.channels.unwrap_or(all);
+            let rate = p.settings.sample_rate;
+            let enc = vidcut_av::export::encode::resolve_audio(audio, rate, channels)
+                .map_err(|e| av_error(&e, ErrorCode::Export, String::new()))?;
+            first.get_or_insert((k, enc));
         }
-        let channels = u16::try_from(buses[bus].format.channels()).unwrap_or(u16::MAX);
-        let enc = vidcut_av::export::encode::resolve_audio(audio, p.settings.sample_rate, channels)
-            .map_err(|e| av_error(&e, ErrorCode::Export, String::new()))?;
-        proj.settings.sample_rate = enc.rate;
-        proj.settings.channels = enc.channels;
+        if let Some((k, enc)) = first {
+            bus = k;
+            proj.settings.sample_rate = enc.rate;
+            proj.settings.channels = enc.channels;
+        }
     }
     let drop_frame = p.counts_drop_frame();
     let mut outputs = Vec::new();
@@ -1984,8 +1992,7 @@ pub fn encodable(available: &Availability, gpu: bool) -> Value {
                 codec,
                 bitrate: None,
                 sample_rate: None,
-                channels: None,
-                bus: None,
+                tracks: Vec::new(),
                 loudness: None,
             };
             let why = vidcut_av::export::encode::resolve_audio(&a, 48_000, 2).err();

@@ -318,7 +318,11 @@ impl Workspace {
             .project()
             .map_or((1920, 1080), |p| (p.width(), p.height()));
         let audio = self.project().map_or((48_000, 2), |p| {
-            (p.settings.sample_rate, p.settings.channels)
+            let bus = p.buses()[0].format.channels();
+            (
+                p.settings.sample_rate,
+                u16::try_from(bus).unwrap_or(u16::MAX),
+            )
         });
         let tracks: Vec<(String, String, bool)> = self.project().map_or_else(Vec::new, |p| {
             p.subtitles
@@ -1042,10 +1046,21 @@ impl Workspace {
             },
             None => 0,
         };
+        let buses = (t.and_then(|t| t.buses.clone()))
+            .unwrap_or_else(|| vec![vidcut_core::model::Bus::first()]);
+        let channels = |o: &vidcut_core::export::OutputTrack| {
+            let bus = (vidcut_core::model::Bus::index(&o.bus)).and_then(|i| buses.get(i));
+            let all = bus.map_or(0, |b| b.format.channels());
+            o.channels.map_or(all, usize::from).to_string()
+        };
         let audio = match &settings.audio {
             Some(a) => format!(
                 "Audio {}, {} {} Hz",
-                a.channels.unwrap_or(p.settings.channels),
+                a.tracks()
+                    .iter()
+                    .map(channels)
+                    .collect::<Vec<_>>()
+                    .join(" + "),
                 export::name(&a.codec),
                 a.sample_rate.unwrap_or(p.settings.sample_rate)
             ),

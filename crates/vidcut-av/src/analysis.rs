@@ -461,39 +461,53 @@ fn decode_pictures(
 }
 
 pub fn loudness(plan: &RenderPlan) -> Result<Loudness> {
-    mix_loudness(plan, plan.channels, crate::export::DECLICK_MS, None)
+    let tracks = [(plan.bus, plan.channels)];
+    let mut each = tracks_loudness(plan, &tracks, crate::export::DECLICK_MS, None)?;
+    Ok(each.swap_remove(0))
 }
 
 fn stopped(cancel: Option<&AtomicBool>) -> bool {
     crate::cancel::cancelled() || cancel.is_some_and(|c| c.load(Ordering::Relaxed))
 }
 
-pub fn mix_loudness(
+pub fn tracks_loudness(
     plan: &RenderPlan,
-    channels: u16,
+    tracks: &[(usize, u16)],
     declick_ms: u32,
     cancel: Option<&AtomicBool>,
-) -> Result<Loudness> {
+) -> Result<Vec<Loudness>> {
     if stopped(cancel) {
         return Err(Error::Invalid(crate::export::CANCELLED.into()));
     }
     crate::init();
     let rate = plan.sample_rate;
     let total = plan.samples();
-    let channels = channels.max(1);
-    let mut mix = AudioMix::planned(plan, rate, channels, declick_ms);
-    let mut meter = Meter::new(rate, loudness_weights(channels));
-    let ch = usize::from(channels);
+    let channels: Vec<u16> = tracks.iter().map(|t| t.1.max(1)).collect();
+    let first = channels.first().copied().unwrap_or(1);
+    let mut mix = AudioMix::planned(plan, rate, first, declick_ms);
+    let more: Vec<(usize, u16)> = (tracks.iter().zip(&channels).skip(1))
+        .map(|(t, &c)| (t.0, c))
+        .collect();
+    mix.add_tracks(&more);
+    let mut meters: Vec<Meter> = (channels.iter())
+        .map(|&c| Meter::new(rate, loudness_weights(c)))
+        .collect();
     let mut done = 0i64;
     while done < total {
         if stopped(cancel) {
             return Err(Error::Invalid(crate::export::CANCELLED.into()));
         }
         let n = (total - done).min(4096) as usize;
-        let samples = mix.read(n)?;
-        meter.push(&samples[..(n * ch).min(samples.len())]);
+        let sounds = mix.read_tracks(n)?;
+        for ((meter, sound), &c) in meters.iter_mut().zip(&sounds).zip(&channels) {
+            meter.push(&sound[..(n * usize::from(c)).min(sound.len())]);
+        }
         done += n as i64;
     }
-    meter.finish();
-    Ok(meter.loudness())
+    Ok((meters.into_iter())
+        .map(|mut m| {
+            m.finish();
+            m.loudness()
+        })
+        .collect())
 }

@@ -174,6 +174,15 @@ fn normalize_measures_a_clip_on_a_track_with_no_outputs() {
 }
 
 #[test]
+fn a_plan_without_sound_still_has_the_buses() {
+    let mut f = with_sound();
+    f.ok(req("bus.add", json!({"format": "5.1"})));
+    f.ok(req("track.set", json!({"track": "A1", "outputs": []})));
+    let plan = crate::render::flatten(f.editor.project(), 0, 50).unwrap();
+    assert_eq!((plan.strips.len(), plan.buses.len()), (0, 2));
+}
+
+#[test]
 fn a_track_mixes_in_its_own_format() {
     let mut f = with_sound();
     f.ok(req("bus.add", json!({"format": "5.1"})));

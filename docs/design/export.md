@@ -548,6 +548,7 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - A strip with no host goes to the buses of its track. In a mix with no buses, such as a `SidechainMix`, it goes into the mix of the plan.
   - Why: the Dynamics are not linear. They must hear the mix of the track, after the faders of its inner tracks.
 - The plan holds the buses of the timeline (`BusMix`), `B1` first, and the index of the bus that is its sound (`RenderPlan::bus`).
+  - The plan holds the buses also when no track has sound. Thus each Output Track of a silent range has its bus and its channels.
   - `Project::buses` gives the buses of the open timeline. A timeline with none of its own has one: `Bus::first`, a stereo Bus 1.
   - `render::planned_buses` gives each bus its format, its fader, `silent` for a mute, and its outputs.
   - Each strip of a timeline track gets the `outputs` of its track. A track with no outputs gets no strip and no lanes.
@@ -560,7 +561,11 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - `AudioMix::through_buses` adds the buses in the order of their outputs (`render::bus_order`). Each bus applies its fader and then adds its sound to its outputs, with `placed` at the fold of a bus.
   - The sound of the plan is its bus, converted to the channels of the mix (`conversion`). That matrix comes from `swr_build_matrix2`.
   - Why: a track mixes in its own format. Thus the channels of a bus or an export do not change the Dynamics, the equalizer and the leveler of a track.
-  - The export takes `audio.bus` as the bus of its plans. Left out, `audio.channels` is the channels of that bus.
+  - The first `OutputTrack` of an export (`AudioSettings::tracks`) is the bus of its plans. Left out, the channels of that track are the channels of its bus.
+  - Each `OutputTrack` is an audio stream of its own. `output_tracks` gives the bus and the channels of each track. The first is the sound of the plan.
+  - `AudioMix::add_tracks` adds the other tracks to the mix. Each is a bus, converted to the channels of its track (`conversion`).
+  - `AudioMix::read_tracks` gives the sound of each track from one mix. Thus the lanes and the strips run one time for all the tracks.
+  - The `Writer` has an `AudioOut` for each track. The streams follow the video stream, in the order of the tracks.
   - `sound_plan` sends each track to Bus 1. `AudioMix::bused` mixes its strips with no buses, in the channels of the plan. Thus the buses do not change what a transcription hears.
   - `Dynamics::track` runs the Expander or Gate, the Compressor and the Limiter in this order, then Make Up. Each module has its own detector.
   - The lanes of a strip get the peaks of its top strip, after its fader, for the meters.
@@ -585,7 +590,7 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - A run plays in one direction, forward or backward. Where the clip turns, a new run starts.
   - Over an ease, a piece has the speed of its frame on the curve (`Pace::rate`).
   - Thus a speed keyframe makes no de-click dip, and the pitch stays.
-- With `audio.loudness`, `analysis::mix_loudness` first measures the mix with its ducking. `loudness_gain` gives one gain (`AudioMix::set_gain_db`) that reaches the target, with the true peak under a ceiling.
+- With `audio.loudness`, `analysis::tracks_loudness` first measures each Output Track with its ducking. `loudness_gain` gives each track one gain (`AudioMix::set_track_gain_db`). The gain reaches the target, with the true peak under a ceiling.
 
 Ducking ([spec D76](../spec.md#12-decisions-on-gaps-and-contradictions)):
 
