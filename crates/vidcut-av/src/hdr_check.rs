@@ -891,6 +891,275 @@ pub fn check_float(dir: &Path) -> Result<()> {
         "  OpenEXR round-trip bands=[{:.4}, {:.4}, {:.4}, {:.4}]",
         exr_bands[0], exr_bands[1], exr_bands[2], exr_bands[3]
     );
+    check_float_clips()
+}
+
+fn check_float_clips() -> Result<()> {
+    use crate::screen::held::{Depth, RGBAF32};
+    let (w, h) = (1280_u32, 720_u32);
+    let size = (w, h);
+    let n_pix = (w * h) as usize;
+    let media = crate::testdata::root().join("media");
+    let gamut_709_to_2020 = crate::color::to_bt2020(crate::color::Colors {
+        matrix: crate::color::Matrix::Bt709,
+        full_range: true,
+        hdr: None,
+    });
+    let mul3 = |m: [[f64; 3]; 3], c: [f64; 3]| -> [f64; 3] {
+        [
+            m[0][0] * c[0] + m[0][1] * c[1] + m[0][2] * c[2],
+            m[1][0] * c[0] + m[1][1] * c[1] + m[1][2] * c[2],
+            m[2][0] * c[0] + m[2][1] * c[1] + m[2][2] * c[2],
+        ]
+    };
+    let to_float_frame = |pixels: &[[f32; 3]]| -> frame::Video {
+        let mut f = frame::Video::new(crate::ffmpeg::format::Pixel::GBRPF32LE, w, h);
+        crate::screen::held::tag(&mut f, None);
+        for (plane, src_ch) in [(0usize, 1usize), (1, 2), (2, 0)] {
+            let stride = f.stride(plane);
+            let data = f.data_mut(plane);
+            for y in 0..h as usize {
+                let row = &mut data[y * stride..y * stride + w as usize * 4];
+                for (x, dst) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                    *dst = pixels[y * w as usize + x][src_ch].to_le_bytes();
+                }
+            }
+        }
+        f
+    };
+    let specs = [
+        (
+            "hdr10plus-bt2020",
+            media.join("hdr10plus-croatia-av1").join("B_1.mp4"),
+            16.0,
+            Hdr::Pq,
+            false,
+        ),
+        (
+            "hdr10plus-bt709",
+            media.join("hdr10plus-croatia-av1").join("B_1.mp4"),
+            16.0,
+            Hdr::Pq,
+            true,
+        ),
+        (
+            "hlg-croatia-bt2020",
+            media.join("hlg-croatia-av1").join("D_3.mp4"),
+            16.0,
+            Hdr::Hlg,
+            false,
+        ),
+        (
+            "dv84-hlg-bt2020",
+            media
+                .join("dolby-vision-84-hevc")
+                .join("Test Jellyfin 1080p DV P8.4.mp4"),
+            8.0,
+            Hdr::Hlg,
+            false,
+        ),
+    ];
+
+    println!();
+    println!("linear-HDR manifest clips (1280x720, ground-truth mid-frames, scene white = 1.0):");
+    println!(
+        "{:<18} {:<24} {:>3} {:>6} {:>7} {:>7} {:>7} {:>7} {:>7}",
+        "clip", "model", "n", "dE", "rmse", "hi>1", "hi>4", "neg", "seam"
+    );
+
+    let mut tested = 0usize;
+    for (name, path, start, coding, to_bt709) in specs {
+        if !path.exists() {
+            println!("  {name:<18} skipped (missing {})", path.display());
+            continue;
+        }
+        tested += 1;
+        let count = 26_usize;
+        let clip = Clip {
+            name: name.into(),
+            path: path.clone(),
+            start,
+        };
+        let raw = decoded(&clip, count)?;
+        let mut drawn = None;
+        let rgbs = draw_all(
+            &mut drawn,
+            &raw,
+            &path,
+            size,
+            (0, (Depth::Sixteen, Some(coding))),
+        )?;
+        let gamut_pq_to_709 = crate::color::output_gamut(Some(coding), None);
+        let mut seq = Vec::with_capacity(count);
+        for f in &rgbs {
+            let b = crate::screen::held::rgb(f)?;
+            let mut pix = Vec::with_capacity(n_pix);
+            for p in 0..n_pix {
+                let c = sample(&b, p);
+                let mut lin = nits(c, Some(coding)).map(|v| v / crate::color::REFERENCE_WHITE);
+                if to_bt709 {
+                    lin = mul3(gamut_pq_to_709, lin);
+                }
+                pix.push([lin[0] as f32, lin[1] as f32, lin[2] as f32]);
+            }
+            seq.push(pix);
+        }
+        let upload = |clamp01: bool| -> Result<Vec<frame::Video>> {
+            let mut d = None;
+            let key_path = PathBuf::from(if clamp01 { "hdr-clamp" } else { "hdr-float" });
+            seq.iter()
+                .map(|px| {
+                    let src: Vec<[f32; 3]> = if clamp01 {
+                        px.iter().map(|p| p.map(|v| v.clamp(0.0, 1.0))).collect()
+                    } else {
+                        px.clone()
+                    };
+                    let f = to_float_frame(&src);
+                    rgb_picture(&mut d, &f, &key_path, size, (0, (Depth::Float, None)))
+                })
+                .collect()
+        };
+        let gpu_full = upload(false)?;
+        let gpu_clamp = upload(true)?;
+        let pairs: Vec<usize> = (0..count - 2).step_by(2).collect();
+
+        let eval = |label: &str,
+                    inputs: &[frame::Video],
+                    r: Retime,
+                    indices: &[usize]|
+         -> Result<(f64, f64, f64, usize, Vec<f64>)> {
+            let mut de_per = Vec::with_capacity(indices.len());
+            let (mut de_sum, mut sq_all, mut sq_hi1, mut sq_hi4, mut sq_neg, mut sq_seam) =
+                (0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64, 0.0_f64);
+            let (mut n_all, mut n_hi1, mut n_hi4, mut n_neg, mut n_seam) = (0usize, 0, 0, 0, 0);
+            for &k in indices {
+                let key = (
+                    PathBuf::from(format!("{name}-{label}")),
+                    k as u64,
+                    k as i64,
+                    k as i64 + 2,
+                );
+                let out =
+                    crate::interpolate::between(r, &key, &inputs[k], &inputs[k + 2], size, 0.5)?;
+                let raw_out = match out {
+                    Picture::Held(h_buf) => h_buf.read(n_pix * RGBAF32)?,
+                    Picture::Frame(_) => {
+                        return Err(Error::Invalid("unexpected frame in float check".into()));
+                    }
+                };
+                let rgba = rgba_floats(&raw_out);
+                check_finite(&rgba, &format!("{name} {label} frame {}", k + 1))?;
+                let gt = &seq[k + 1];
+                let stride = w as usize;
+                let mut f_de = 0.0_f64;
+                for y in 0..h as usize {
+                    for x in 0..stride {
+                        let idx = y * stride + x;
+                        let a = [rgba[idx][0], rgba[idx][1], rgba[idx][2]];
+                        let b = gt[idx];
+                        let na = a.map(|v| f64::from(v.max(0.0)) * crate::color::REFERENCE_WHITE);
+                        let nb = b.map(|v| f64::from(v.max(0.0)) * crate::color::REFERENCE_WHITE);
+                        let (na, nb) = if !to_bt709 {
+                            (na, nb)
+                        } else {
+                            (mul3(gamut_709_to_2020, na), mul3(gamut_709_to_2020, nb))
+                        };
+                        f_de += apart(na, nb);
+                        for c in 0..3 {
+                            let d = f64::from(a[c]) - f64::from(b[c]);
+                            let d2 = d * d;
+                            sq_all += d2;
+                            n_all += 1;
+                            if b[c] > 1.0 {
+                                sq_hi1 += d2;
+                                n_hi1 += 1;
+                            }
+                            if b[c] > 4.0 {
+                                sq_hi4 += d2;
+                                n_hi4 += 1;
+                            }
+                            if b[c] < 0.0 {
+                                sq_neg += d2;
+                                n_neg += 1;
+                            }
+                        }
+                        let gt_in = b.iter().all(|&v| (0.0..=1.0).contains(&v));
+                        for (dx, dy) in [(1usize, 0usize), (0usize, 1usize)] {
+                            if x + dx < stride && y + dy < h as usize {
+                                let qidx = (y + dy) * stride + (x + dx);
+                                let q_in = gt[qidx].iter().all(|&v| (0.0..=1.0).contains(&v));
+                                if gt_in != q_in {
+                                    for c in 0..3 {
+                                        let gp = f64::from(rgba[qidx][c]) - f64::from(a[c]);
+                                        let gg = f64::from(gt[qidx][c]) - f64::from(b[c]);
+                                        let gd = gp - gg;
+                                        sq_seam += gd * gd;
+                                        n_seam += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                let frame_de = f_de / n_pix as f64;
+                de_per.push(frame_de);
+                de_sum += f_de;
+            }
+            let rmse = |sq: f64, n: usize| (sq / n.max(1) as f64).sqrt();
+            let mean_de = de_sum / (indices.len().max(1) * n_pix) as f64;
+            let total_rmse = rmse(sq_all, n_all);
+            let hi1_rmse = rmse(sq_hi1, n_hi1);
+            println!(
+                "{:<18} {:<24} {:>3} {:>6.2} {:>7.4} {:>7.4} {:>7.4} {:>7.4} {:>7.4}",
+                name,
+                label,
+                indices.len(),
+                mean_de,
+                total_rmse,
+                hi1_rmse,
+                rmse(sq_hi4, n_hi4),
+                rmse(sq_neg, n_neg),
+                rmse(sq_seam, n_seam),
+            );
+            Ok((mean_de, total_rmse, hi1_rmse, n_hi1, de_per))
+        };
+
+        let (_, _, _, _, fb_de) = eval("Frame Blend", &gpu_full, Retime::FrameBlend, &pairs)?;
+        let kept: Vec<usize> = pairs
+            .into_iter()
+            .zip(fb_de)
+            .filter_map(|(k, de)| (de < CUT).then_some(k))
+            .collect();
+        if kept.is_empty() {
+            return Err(Error::Invalid(format!("{name}: no non-cut pairs found")));
+        }
+        eval("Frame Blend (kept)", &gpu_full, Retime::FrameBlend, &kept)?;
+        for (model_label, clamp_label, r) in [
+            (
+                "AI Fast (RIFE 4.25)",
+                "AI Fast (clamped 0..1)",
+                Retime::AiFast,
+            ),
+            (
+                "AI Slow (EMA-VFI)",
+                "AI Slow (clamped 0..1)",
+                Retime::AiSlow,
+            ),
+        ] {
+            let (_, float_rmse, float_hi1, n_hi1, _) = eval(model_label, &gpu_full, r, &kept)?;
+            let (_, clamp_rmse, clamp_hi1, _, _) = eval(clamp_label, &gpu_clamp, r, &kept)?;
+            if n_hi1 > 0 && (float_rmse >= clamp_rmse || float_hi1 >= clamp_hi1) {
+                return Err(Error::Invalid(format!(
+                    "{name} {model_label}: float rmse/hi>1 ({float_rmse:.4}/{float_hi1:.4}) did not beat clamped 0..1 ({clamp_rmse:.4}/{clamp_hi1:.4})"
+                )));
+            }
+        }
+    }
+    if tested == 0 {
+        return Err(Error::Invalid(
+            "no linear-HDR manifest clips found; run scripts/fetch-test-media.sh".into(),
+        ));
+    }
     Ok(())
 }
 

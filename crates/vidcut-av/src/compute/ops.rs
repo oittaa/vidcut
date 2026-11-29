@@ -1655,14 +1655,10 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
     let ch = i % 3u;
     let q = i / 3u;
     let m = 1.0 / (1.0 + exp(-mask[bm + q * sm + am]));
-    var in_range = true;
-    for (var c = 0u; c < 3u; c++) {
-        let bv = w0[b0 + q * s0 + a0 + c] * m + w1[b1 + q * s1 + a1 + c] * (1.0 - m);
-        in_range = in_range && bv >= 0.0 && bv <= 1.0;
-    }
     let base = w0[b0 + q * s0 + a0 + ch] * m + w1[b1 + q * s1 + a1 + ch] * (1.0 - m);
     let delta = res[br + q * sr + ar + ch] * 2.0 - 1.0;
-    dst[bd + q * sd + ad + ch] = base + delta * select(0.0, 1.0, in_range);
+    let c = clamp(base, 0.0, 1.0);
+    dst[bd + q * sd + ad + ch] = clamp(c + delta, 0.0, 1.0) + (base - c);
 }
 "#;
 
