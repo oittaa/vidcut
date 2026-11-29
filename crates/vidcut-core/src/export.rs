@@ -907,7 +907,32 @@ pub struct Preset {
     /// of their sizes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub family: Option<String>,
+    /// On a timeline higher than wide, the width and the height of the
+    /// preset change places, as Use Vertical Resolution does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub turns: bool,
     pub settings: ExportSettings,
+}
+
+impl Preset {
+    pub fn settings_for(&self, timeline: (u32, u32)) -> ExportSettings {
+        turned(self.settings.clone(), self.turns, timeline)
+    }
+}
+
+pub fn turned(
+    mut settings: ExportSettings,
+    turns: bool,
+    (width, height): (u32, u32),
+) -> ExportSettings {
+    if turns
+        && height > width
+        && let Some(v) = settings.video.as_mut()
+        && let (Some(w), Some(h)) = (v.width, v.height)
+    {
+        (v.width, v.height) = (Some(h), Some(w));
+    }
+    settings
 }
 
 fn video(codec: VideoCodec, quality: Option<u32>) -> VideoSettings {
@@ -966,6 +991,7 @@ fn preset(
         description: description.into(),
         quick_export: quick,
         family: None,
+        turns: false,
         settings,
     }
 }
@@ -1018,6 +1044,16 @@ pub fn builtin_presets() -> Vec<Preset> {
             quick,
             av(C::Mp4, sized(w, h, 18), audio(A::Aac, kbps)),
         )
+    };
+    let tiktok = |w: u32, h: u32| {
+        let mut p = Preset {
+            turns: true,
+            ..site("TikTok", w, h, false, None)
+        };
+        if let Some(v) = p.settings.video.as_mut() {
+            (v.hdr, v.quality) = (HdrMode::Sdr, Some(20));
+        }
+        p
     };
     vec![
         preset(
@@ -1076,6 +1112,8 @@ pub fn builtin_presets() -> Vec<Preset> {
         site("Vimeo", 1280, 720, false, None),
         site("Vimeo", 1920, 1080, true, None),
         site("Vimeo", 3840, 2160, false, None),
+        tiktok(1280, 720),
+        tiktok(1920, 1080),
         preset(
             "tiktok",
             "TikTok",
@@ -1469,5 +1507,46 @@ mod tests {
         apply_overrides(&mut s, &["video.use_proxy_media=true".into()]).unwrap();
         assert!(s.video.as_ref().unwrap().use_proxy_media);
         assert!(validate(&s).is_ok());
+    }
+
+    fn size_on(name: &str, timeline: (u32, u32)) -> (Option<u32>, Option<u32>) {
+        let p = builtin_presets()
+            .into_iter()
+            .find(|p| p.name == name)
+            .unwrap();
+        let v = p.settings_for(timeline).video.unwrap();
+        (v.width, v.height)
+    }
+
+    #[test]
+    fn tiktok_presets_turn_on_a_portrait_timeline() {
+        assert_eq!(
+            size_on("tiktok-720p", (1080, 1920)),
+            (Some(720), Some(1280))
+        );
+        assert_eq!(
+            size_on("tiktok-1080p", (1080, 1920)),
+            (Some(1080), Some(1920))
+        );
+    }
+
+    #[test]
+    fn tiktok_presets_keep_their_size_on_a_landscape_or_square_timeline() {
+        assert_eq!(
+            size_on("tiktok-720p", (1920, 1080)),
+            (Some(1280), Some(720))
+        );
+        assert_eq!(
+            size_on("tiktok-1080p", (1080, 1080)),
+            (Some(1920), Some(1080))
+        );
+    }
+
+    #[test]
+    fn a_preset_without_turns_keeps_its_size_on_a_portrait_timeline() {
+        assert_eq!(
+            size_on("youtube-1080p", (1080, 1920)),
+            (Some(1920), Some(1080))
+        );
     }
 }

@@ -176,10 +176,21 @@ pub(super) struct PresetInfo {
     pub quick_export: bool,
     pub family: Option<String>,
     #[serde(default)]
+    pub turns: bool,
+    #[serde(default)]
     pub user: bool,
     pub settings: ExportSettings,
     #[serde(default)]
     pub unavailable: Option<String>,
+}
+
+impl PresetInfo {
+    pub(super) fn on(&self, timeline: (u32, u32)) -> Self {
+        Self {
+            settings: vidcut_core::export::turned(self.settings.clone(), self.turns, timeline),
+            ..self.clone()
+        }
+    }
 }
 
 #[derive(Default)]
@@ -937,7 +948,10 @@ impl Workspace {
                 .unwrap_or(&self.export.presets[0])
                 .clone();
             let folder = self.export_folder().display().to_string();
-            let mut render = Render::new(&preset, self.project_stem(), folder);
+            let size = self
+                .project()
+                .map_or((1920, 1080), |p| (p.width(), p.height()));
+            let mut render = Render::new(&preset.on(size), self.project_stem(), folder);
             if let Some((track, _)) = self.animated_track() {
                 render.subtitles = Some(SubtitlesAs::Burn);
                 render.subtitle_tracks = vec![track];
@@ -3173,6 +3187,15 @@ pub(super) fn video_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, size: (u
                 ui.add(egui::DragValue::new(w).range(low..=high));
                 ui.label("×");
                 ui.add(egui::DragValue::new(h).range(low..=high));
+            });
+            super::dialog::row(ui, "", |ui| {
+                let mut vertical = *h > *w;
+                if ui
+                    .checkbox(&mut vertical, "Use Vertical Resolution")
+                    .changed()
+                {
+                    std::mem::swap(w, h);
+                }
             });
         }
         let options = profiles(v.codec);

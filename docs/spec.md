@@ -6309,11 +6309,27 @@ The Audio page follows the Fairlight page of the manual.
   - ProRes 422 HQ (LPCM audio)
   - YouTube 720p–2160p (MP4, H.264 High)
   - Vimeo 720p, 1080p and 2160p (p. 4105)
-  - TikTok (vertical 1080×1920)
+  - TikTok 720p and 1080p (MP4, H.264 High)
 - **User presets:** you can add them to the Quick Export row.
+- **TikTok** (p. 4106, measured in Resolve Studio 21.2):
+  - The Deliver page has two presets, "TikTok - 720p" and "TikTok - 1080p".
+  - The Preset menu shows them as one item. Its submenu has 720p and 1080p.
+  - On a 1920×1080 timeline, they give 1280×720 and 1920×1080. Use Vertical Resolution is off.
+  - On a 1080×1920 timeline, they turn on Use Vertical Resolution. Then they give 720×1280 and 1080×1920.
+  - The files are H.264 High, yuv420p, at the frame rate of the timeline. The audio is AAC at 48 kHz, in stereo.
+  - The Quick Export TikTok item has no resolution menu while no account is signed in.
+  - Then the item shows "Sign in to publish directly to TikTok" and a Sign In button.
+  - The item shows the timeline size, not 720p or 1080p. This is so on timelines of 1920×1080, 1080×1920, 1280×720 and 3840×2160.
+  - Not measured: the file of the Quick Export TikTok item, and a timeline that is not 16:9 or 9:16.
 - **In vidcut:**
   - The Quick Export row is AV1, H.264 Master, H.265 Master, ProRes 422 HQ, YouTube, Vimeo and TikTok.
-  - TikTok is one preset, 1080×1920, with no menu (deviation X2).
+  - The Deliver page has the presets TikTok 720p and TikTok 1080p. Their names are tiktok-720p and tiktok-1080p.
+  - On a timeline higher than wide, these two presets change the places of the width and the height, as Use Vertical Resolution does.
+  - On a square timeline, they give 1280×720 and 1920×1080 (not measured).
+  - Under a custom size, the Resolution row of the Deliver page has Use Vertical Resolution.
+    - It is on when the height is more than the width.
+    - A click on it changes the places of the width and the height.
+  - The Quick Export TikTok item is the preset tiktok. It has no menu. It shows 1920p, and its file is 1080×1920 (deviation X2).
   - vidcut has no HyperDeck, Presentations, Dropbox or Replay preset, and it does not upload.
   - In a running GUI, an export is a job ([design/export.md](design/export.md#the-guis-exports)). No progress dialog opens.
   - Jobs shows the progress of each job, and can cancel it ([design/live.md](design/live.md#jobs)).

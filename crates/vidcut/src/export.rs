@@ -129,6 +129,7 @@ pub fn save_preset(s: &PresetSave<'_>) -> Result<Value> {
         description: s.description.unwrap_or_default().into(),
         quick_export: s.quick_export,
         family: None,
+        turns: false,
         settings,
     };
     if s.dry_run {
@@ -976,9 +977,10 @@ pub fn prepare(
     playhead: Option<i64>,
     proxies: &Path,
 ) -> Result<Prepared> {
+    let timeline = (p.width(), p.height());
     let (mut settings, preset_name) = match (&params.settings, &params.preset) {
         (Some(s), None) => (s.clone(), None),
-        (None, Some(name)) => (preset(name)?.settings, Some(name.clone())),
+        (None, Some(name)) => (preset(name)?.settings_for(timeline), Some(name.clone())),
         (None, None) => {
             let ext = params.output.extension().and_then(|e| e.to_str());
             if !params.per_clip
@@ -992,7 +994,7 @@ pub fn prepare(
                 )));
             }
             let name = usual_preset(params);
-            (preset(name)?.settings, Some(name.to_string()))
+            (preset(name)?.settings_for(timeline), Some(name.to_string()))
         }
         (Some(_), Some(_)) => {
             return Err(Error::usage("give either a preset or settings, not both"));
