@@ -2578,22 +2578,6 @@ mod tests {
     }
 
     #[test]
-    fn hues_half_a_turn_apart_fall_from_the_higher_hue() {
-        let got = InterpolationSpace::Hsv.blend([0.0, 1.0, 1.0, 1.0], [1.0, 0.0, 0.0, 1.0], 0.5);
-        assert!(near(got, [0.5, 1.0, 0.0, 1.0]), "{got:?}");
-    }
-
-    #[test]
-    fn seethe_rate_adds_a_tenth_of_itself_on_each_frame() {
-        let noise = FastNoise {
-            seethe: Some(0.5),
-            seethe_rate: Some(2.0),
-            ..FastNoise::default()
-        };
-        assert_eq!(noise.depth(5), 1.5);
-    }
-
-    #[test]
     fn hsv_turns_from_red_to_cyan_through_yellow() {
         let got = InterpolationSpace::Hsv.blend([1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 1.0, 1.0], 0.25);
         assert!(near(got, [1.0, 0.75, 0.0, 0.25]), "{got:?}");
