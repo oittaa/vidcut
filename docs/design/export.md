@@ -1136,6 +1136,9 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - `tone_tables` holds the measured change of each control at the `TONE_AMOUNTS`. Each change is a table of `TONE_SIZE` values from 0 to `TONE_TOP`.
   - Between the amounts, a cubic through the four nearest amounts gives the change.
   - Below 0, the curve is a line through 0, with the mean slope from 0 to `TONE_LOW`. Above `TONE_TOP`, it continues with its slope from `TONE_HIGH` to `TONE_TOP`.
+  - Each Custom curve gives a table of `CURVE_TABLE` changes (`curve_table`). Entry i is the curve at i / `CURVE_STEPS`, minus that input, times Intensity / 100.
+  - `curves::on_chain` gives the curve, with y found from x. Past the end anchors it goes on along the end handle.
+  - Neutral curves give no table. The flag in `boost.z` then skips `grade_custom`.
 - The tone stage needs a filtered luma. A fast guided filter makes it on a smaller copy of the luma (`grade_into`):
   - `tone_filter` gives the size of the copy and the radius of the box. The scale is the width divided by `TONE_SCALE_WIDTH`, from 1 to `TONE_MOST_SCALE`.
   - The radius is the longer side divided by `TONE_RADIUS_STEP`, rounded up, then divided by the scale. Thus the filter reaches the same part of the picture at each size.
@@ -1157,11 +1160,13 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   3. Temp and Tint.
   4. Lift, Gamma, Gain and Offset of each color.
   5. The master values of Lift, Gamma and Gain, on the luma.
-  6. Contrast. Lum Mix sets how much of the luma comes from the master values.
+  6. Contrast, then the Custom curves: the R, G and B curves on each color, the Y curve on the luma of step 5. Lum Mix sets how much of the luma comes from the master values and the Y curve.
   7. The Log wheels.
   8. Saturation and Hue.
 - The grade works on the colors without their alpha, as an effect with Use Alpha off does.
 - Below 0 and above 1, the Contrast curve and the Log curves continue on straight lines.
+- `grade_custom` reads the table of a curve at `CURVE_STEPS` × input, linear between the entries. Below 0 and above 1 it continues on a line, with the slope of the last `CURVE_SPAN` entries.
+  - Why a table: the renders read the curve from a table with the same step. Thus the shape between the entries is the same.
 
 The timeline grade (`Timeline::grade`, `grade.set` with `timeline`, the Timeline switch of the Color page):
 

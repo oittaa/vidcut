@@ -37,6 +37,13 @@ pub fn chain(points: &[[f64; 2]]) -> Vec<[f64; 2]> {
     out
 }
 
+fn slope(a: [f64; 2], b: Option<[f64; 2]>) -> f64 {
+    match b {
+        Some(b) if b[0] != a[0] => (b[1] - a[1]) / (b[0] - a[0]),
+        _ => 0.0,
+    }
+}
+
 fn cubic(p: [f64; 4], t: f64) -> f64 {
     let s = 1.0 - t;
     s * s * s * p[0] + 3.0 * s * s * t * p[1] + 3.0 * s * t * t * p[2] + t * t * t * p[3]
@@ -47,10 +54,12 @@ pub fn on_chain(chain: &[[f64; 2]], x: f64) -> f64 {
         return x;
     };
     if x <= first[0] {
-        return first[1];
+        return first[1] + slope(*first, chain.get(1).copied()) * (x - first[0]);
     }
     if x >= last[0] {
-        return last[1];
+        let n = chain.len();
+        let before = n.checked_sub(2).map(|i| chain[i]);
+        return last[1] + slope(*last, before) * (x - last[0]);
     }
     let k = (0..chain.len() / 3)
         .find(|k| x <= chain[3 * k + 3][0])

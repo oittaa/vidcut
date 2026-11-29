@@ -5991,14 +5991,27 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - At a Lum Mix of 100, the R, G and B curves change each channel. Then each channel gets the difference of two lumas.
   - The difference is the Y curve of the input luma, minus the luma after the R, G and B curves.
   - The luma has the Rec.709 weights. Three cases match within 0.0003.
-  - From 0 to 0.8, the curve is the Bezier chain within 0.004, with y found from x. Near the white point it is nearer the diagonal (not measured).
-  - Below 0 and above 1, the curve continues on a line. The slope is not the end slope of the Bezier chain (not measured).
+  - Each curve is a table of 32 entries. Entry i is the Bezier chain at i/32, with y found from x, minus i/32.
+  - Past the black point and the white point, the chain goes on along its end handle ([not measured](todo/color-page.md) for a curved end).
+  - From 0 to 1, the output is the input plus the table at 31 × input, linear between the entries.
+    - Thus the white point is not met. A curve that goes up from the diagonal gives more than 1 at the input 1.
+  - Below 0, the line goes on from entry 0 with the slope from entry 0 to entry 4. Above 1, from entry 31 with the slope from entry 27 to entry 31.
+  - 31 cases match within 0.0008 from 0 to 1, and within 0.0025 outside. The steepest curve matches within 0.0055.
+  - The stored Intensity value scales the table. A value of 0 gives no change. 7 cases match within 0.0008.
+    - Thus Intensity 50 in the window gives no change. This is a bug ([gotchas](gotchas.md)).
+  - A list that starts with another point than (−1024, −1024) gives no change. The flags 0x860000BB, BD, BE and BF do not change the picture.
+  - In a node, each R, G or B curve acts on its channel after the wheels and Offset of that channel. The Y curve acts on the luma after the master wheels.
+  - Then comes the Lum Mix sum, then Saturation. 7 cases with Lift, Gain, Offset and Saturation match within 0.0015.
 - vidcut:
   - Curves after Primaries at the top of the palette selects the Curves palette. It has the Custom mode.
   - The Edit row, the Intensity rows, the resets and the Copy items work as in the window.
   - The Reset of an Intensity row resets the curve of that row too, as the manual says.
   - With the link on, the editor draws all four curves, and the Y curve on top.
   - A curve keeps only its anchors. vidcut makes the handles with the rule above, with the exact slope from the anchor before to the anchor after.
+  - The render is the table above, with 33 entries, read at 32 × input. Thus the white point is met ([gotchas](gotchas.md)).
+    - 7 curves made in the window are within 0.017 of the renders from 0 to 1. The difference is largest near white.
+  - The Intensity scales the table by Intensity / 100, as the manual says. Thus 0 gives no change.
+  - The curves come after Contrast and before the Log wheels ([not measured](todo/color-page.md)).
   - A handle stays between the inputs of its two anchors. Thus each input has one output (not measured).
   - A drag on the curve adds a point and moves it. A drag away from the curve and the points does nothing.
   - A point moves only between its neighbors. The black point and the white point move too.

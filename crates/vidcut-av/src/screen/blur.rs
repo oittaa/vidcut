@@ -1,6 +1,7 @@
 use vidcut_core::grade::{
-    Graded, Grading, HALF_KNOTS, Key, KeyFold, LOG_KNOTS, LogCurve, Masking, Pass as GradePass,
-    Qualifying, THUMBNAIL_GRAY, TONE_EPS, TONE_SIZE, Tap, key_blur_spread, tone_filter,
+    CURVE_TABLE, Graded, Grading, HALF_KNOTS, Key, KeyFold, LOG_KNOTS, LogCurve, Masking,
+    Pass as GradePass, Qualifying, THUMBNAIL_GRAY, TONE_EPS, TONE_SIZE, Tap, key_blur_spread,
+    tone_filter,
 };
 use vidcut_core::lru::{ByBytes, Lru};
 use vidcut_core::model::{
@@ -296,7 +297,8 @@ fn auto_floats(g: &Grading) -> Vec<f64> {
 
 fn grade_bytes(g: &Grading, blend: f64) -> Vec<u8> {
     let row = |r: [f64; 3]| [r[0], r[1], r[2], 0.0];
-    let mut floats = vec![g.boost, blend, 0.0, 0.0];
+    let curved = f64::from(u8::from(g.curves.is_some()));
+    let mut floats = vec![g.boost, blend, curved, 0.0];
     for r in g.temp {
         floats.extend(row(r));
     }
@@ -339,6 +341,10 @@ fn grade_bytes(g: &Grading, blend: f64) -> Vec<u8> {
         None => floats.extend(std::iter::repeat_n(0.0, 4 + TONE_SIZE)),
     }
     floats.extend(auto_floats(g));
+    match &g.curves {
+        Some(t) => floats.extend(t.iter().flatten()),
+        None => floats.extend(std::iter::repeat_n(0.0, 4 * CURVE_TABLE)),
+    }
     float_bytes(&floats)
 }
 

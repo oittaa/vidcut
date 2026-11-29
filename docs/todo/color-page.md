@@ -6,3 +6,5 @@
 - Soft Clip of the Custom curves.
 - Editable Splines, Add Default Anchors, the histograms and Expand of the Curves palette.
 - A click that adds a curve point and a drag of that point as one undo step, as in Resolve.
+- Measure where the Custom curves act against Contrast, the Log wheels and a Lum Mix below 100.
+- Measure a curved end of a Custom curve past its black point or its white point.
