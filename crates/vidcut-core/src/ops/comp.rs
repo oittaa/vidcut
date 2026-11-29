@@ -567,6 +567,7 @@ fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
             given(&mut left.fade_frames, &mut t.fade_frames);
             given(&mut left.adaptive_mode, &mut t.adaptive_mode);
             given(&mut left.match_tolerance, &mut t.match_tolerance);
+            given(&mut left.path_center, &mut t.path_center);
             given(&mut left.find, &mut t.find);
         }
         Tool::Merge(m) => {
@@ -811,7 +812,7 @@ pub fn set(
     }
     let mut change = change.clone();
     handle_checked(p, id, name, &change, frame)?;
-    trimmed(p, id, name, &mut change, frame)?;
+    let cleared = trimmed(p, id, name, &mut change, frame)?;
     moved_path(p, id, name, &mut change, frame)?;
     left_point(p, id, name, &mut change, frame)?;
     let pattern = change.pattern.unwrap_or(1);
@@ -827,8 +828,8 @@ pub fn set(
         )));
     }
     let mut next = applied(n, change)?;
-    if let (Some(at), Tool::Tracker(t)) = (frame, &mut next.tool) {
-        selected(t, change, pattern, at);
+    if let (Tool::Tracker(was), Tool::Tracker(t)) = (&n.tool, &mut next.tool) {
+        selected(t, was, change, (pattern, frame, cleared));
     }
     let (named, shaded) = named_values(n, change)?;
     keyed_into(&*n, &mut next, &named, (name, frame))?;
@@ -880,17 +881,43 @@ fn handle_checked(
     Ok(())
 }
 
-fn selected(t: &mut crate::model::Tracker, change: &NodeChange, k: u32, at: i64) {
+fn selected(
+    t: &mut crate::model::Tracker,
+    was: &crate::model::Tracker,
+    change: &NodeChange,
+    (k, at, cleared): (u32, Option<i64>, bool),
+) {
     let added = usize::from(change.add_pattern) + usize::from(change.add_point);
     let from = t.patterns.len().saturating_sub(added);
     for p in &mut t.patterns[from..] {
-        p.select_time = Some(at);
+        p.select_time = at.or(p.select_time);
+        p.placed = true;
     }
-    let held = (k as usize)
-        .checked_sub(1)
-        .filter(|_| change.pattern_handle);
-    if let Some(p) = held.and_then(|i| t.patterns.get_mut(i)) {
-        p.select_time = Some(at);
+    let Some(i) = (k as usize).checked_sub(1) else {
+        return;
+    };
+    let old = was.patterns.get(i).map(Pattern::middle);
+    let Some(p) = t.patterns.get_mut(i) else {
+        return;
+    };
+    if cleared {
+        p.placed = false;
+        p.tracked_center = None;
+    }
+    let boxed = change.pattern_center.is_some()
+        || change.pattern_width.is_some()
+        || change.pattern_height.is_some();
+    if !boxed {
+        return;
+    }
+    if change.pattern_handle {
+        p.select_time = at;
+        p.placed = true;
+        if p.path.is_none() && p.tracked_center.is_none() {
+            p.tracked_center = old;
+        }
+    } else if p.path.is_none() {
+        p.tracked_center = None;
     }
 }
 
@@ -995,13 +1022,13 @@ fn trimmed(
     name: &str,
     change: &mut NodeChange,
     frame: Option<i64>,
-) -> Result<()> {
+) -> Result<bool> {
     let Some(trim) = change.pattern_trim.take() else {
-        return Ok(());
+        return Ok(false);
     };
     let k = change.pattern.unwrap_or(1);
     let Some(m) = path_of(p, id, name, k)? else {
-        return Ok(());
+        return Ok(false);
     };
     let samples = m.samples.clone();
     let at = match (trim, frame) {
@@ -1029,11 +1056,21 @@ fn trimmed(
                 samples: Some(edge).filter(|e| !e.is_empty()),
             };
             super::motion::set(p, id, (name, k), to)?;
+            Ok(false)
         }
-        None if trim != PatternTrim::All => {}
-        _ => super::motion::remove(p, id, name, Some(&[k]))?,
+        None if trim != PatternTrim::All => Ok(false),
+        _ => {
+            let kept = frame
+                .filter(|_| trim == PatternTrim::All)
+                .and_then(|f| p.clip(id).map(|c| Frames::of(p, c).file(f)))
+                .and_then(|f| m.base_at(f as f64));
+            if let Some(a) = kept {
+                change.pattern_center = Some([a.center[0], 1.0 - a.center[1]]);
+            }
+            super::motion::remove(p, id, name, Some(&[k]))?;
+            Ok(true)
+        }
     }
-    Ok(())
 }
 
 fn path_of(p: &Project, id: &str, name: &str, k: u32) -> Result<Option<MotionPath>> {

@@ -5,7 +5,8 @@ use serde_json::{Value, json};
 use crate::composition::Frames;
 use crate::error::{Error, Result};
 use crate::model::{
-    Clip, FindValues, MotionPath, PathSample, Pattern, PatternKind, Project, Subject, Tracker,
+    Clip, FindValues, MotionPath, PathCenter, PathSample, Pattern, PatternKind, Project, Subject,
+    Tracker,
 };
 use crate::motion::{self, Area};
 use crate::render::FileClock;
@@ -385,6 +386,7 @@ pub struct Start {
     pub own: Area,
     pub bounds: [f64; 4],
     pub point: Option<crate::analysis::Pointed>,
+    pub select: Option<i64>,
 }
 
 pub fn start(
@@ -422,8 +424,12 @@ pub fn start(
     unlocked(c, tracker)?;
     let t = tracker_of(c, tracker)?;
     let pattern = &t.patterns[index(t, tracker, k)?];
-    let own = pattern.shown_at(frame, at as f64);
-    let own = own.unwrap_or_else(|| pattern.own());
+    let leads = pattern.leads();
+    let own = match leads {
+        true => pattern.own(),
+        false => pattern.area_at(at as f64).unwrap_or_else(|| pattern.own()),
+    };
+    let select = leads.then(|| f.file(pattern.selected()));
     let point = (pattern.kind() == PatternKind::Point).then(|| crate::analysis::Pointed {
         search: pattern.search().map(|v| v as f32),
         channel: pattern.channel(),
@@ -438,7 +444,27 @@ pub fn start(
         own,
         bounds: [own.center[0], own.center[1], own.size[0], own.size[1]],
         point,
+        select,
     })
+}
+
+fn appended(pattern: &Pattern, samples: &mut [PathSample], (at, select): (i64, Option<i64>)) {
+    let Some(old) = &pattern.path else {
+        return;
+    };
+    let Some(base) = old.base_at(select.unwrap_or(at) as f64) else {
+        return;
+    };
+    let from = match select {
+        Some(_) => pattern.own().center,
+        None => match samples.iter().find(|s| s.frame == at) {
+            Some(s) => s.center,
+            None => return,
+        },
+    };
+    for s in samples {
+        s.center = [0, 1].map(|i| base.center[i] + s.center[i] - from[i]);
+    }
 }
 
 pub fn tracked(
@@ -446,8 +472,14 @@ pub fn tracked(
     id: &str,
     (tracker, k): (&str, u32),
     mut samples: Vec<PathSample>,
+    start: (i64, Option<i64>),
 ) -> Result<Value> {
-    let pattern = pattern_mut(clip_of(p, id)?, tracker, k)?;
+    let c = clip_of(p, id)?;
+    let append = tracker_of(c, tracker)?.path_center() == PathCenter::TrackCenter;
+    let pattern = pattern_mut(c, tracker, k)?;
+    if append {
+        appended(pattern, &mut samples, start);
+    }
     if let Some(old) = &pattern.path {
         let frames = samples.iter().map(|s| s.frame);
         let covered = frames.clone().min().zip(frames.max());
@@ -470,6 +502,8 @@ pub fn tracked(
         tracked: true,
         samples: Arc::new(samples),
     });
+    pattern.placed = false;
+    pattern.tracked_center = None;
     let mut v = shown(k as usize - 1, pattern, None, false);
     v["node"] = json!(tracker);
     Ok(v)

@@ -3857,16 +3857,15 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
 - The viewer shows the box of each pattern of a selected Tracker (p. 1783).
   - The box of a Point pattern has a small handle at the top left. A drag of it moves the box, with a zoomed view (pp. 1783–1784).
     - The path does not change. Tracked Center does not change.
-    - On the frame of the drag, the box shows at the dragged place.
-    - In one read, the box also shows at the dragged place on other frames of the path, until the next track.
-    - On a pattern with no path, Tracked Center stays at the place where Add made the pattern. Two reads show it.
-    - vidcut: a pattern with no path is where its own box is. Thus a node that follows it moves with the handle.
+    - Until the next track, the box shows at the dragged place on each frame. After a track, the box follows the path, also on Select Time.
+    - On a pattern with no path, Tracked Center stays at the place where Add made the pattern.
+    - The Offset position of that pattern follows the dragged place on each frame. Thus a node that follows it moves with the handle.
     - The box of the first pattern has no handle at the top left. A press there starts a selection.
   - A drag of an edge resizes the box from its middle (p. 1783).
   - The middle of the box is a point of the path. On a frame of the path, a drag of this point changes the path on that frame only.
-    - In one read, a drag of the middle moved Tracked Center, not the box. A track from the frame of the box then started from the old box.
-    - vidcut: on the Select Time of a Point pattern, the cross in the middle shows Tracked Center. After a drag of the handle, it is away from the box.
-    - vidcut: there, a drag of the cross changes the path. A drag of an edge resizes the box, as the handle moves it.
+    - After a drag of the handle, the cross of Tracked Center stays on the path, away from the box.
+    - A drag of that cross changes Tracked Center on that frame only. The box does not move.
+    - vidcut: until the next track, a drag of an edge resizes the box, as the handle moves it.
   - Before the path and after it, the drag changes the first or the last frame of the path. It adds no frame to the path.
   - The search area of a Point pattern is a dashed box around its box. It shows when the pointer is over the box (pp. 1783, 2842).
     - A drag of an edge of the search area, or Search Width and Search Height in the Inspector, change its size (p. 2847).
@@ -3898,6 +3897,7 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
   - Track Fwd Then Reverse tracks forward from the playhead to the end of the render range. Then it tracks backward from the playhead to the start.
   - The second row has Track Reverse One Frame, Stop Tracking and Track Forward One Frame.
   - A One Frame button tracks one frame from the playhead. Then the playhead is on that frame.
+    - In one read, the first frame of a One Frame track got a key. In another read, it got no key.
   - The render range is from the In to the Out. A track stops at its end (p. 1785).
     - Track Forward from a frame after the render range renders no frame. A window says "Render did not complete".
     - After that, the Tracker does not track again ([gotchas](gotchas.md#resolves-fusion-page)).
@@ -3910,32 +3910,61 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
   - While a track runs, the Node Editor takes no work (p. 1784).
   - A track of a Point pattern that starts on its Select Time starts at its box. This is also so where the path has another place on that frame.
     - The frames before the start keep the old path. The frames after it follow the picture in the box.
-    - In one read, a track started 10 frames after Select Time. Its first frame is the box plus (0.0375, 0.0225). 0.0375 is (Search Width − Pattern Width) / 2.
-    - vidcut: a track that starts on another frame starts from the path on that frame. Where there is no path, it starts from the box.
+  - After a drag of the handle, a track that starts on another frame starts at the best match of the pattern of Select Time.
+    - The track looks for it around the dragged place. On each side, the area reaches (Search Width − Pattern Width) / 2 and (Search Height − Pattern Height) / 2.
+    - Where the picture moved less than that, the start is the dragged place plus the move of the picture in the box. Reads on two clips show it.
+    - Where the picture moved more, the start is the best match inside the area. It is not the move cut at the edge of the area.
+    - On flat gray, the start is the dragged place.
+    - The old path does not change the start. A start after a delete of the path is the same.
+  - vidcut: with no drag of the handle since the last track, a track starts from the path on its first frame. Where there is no path, it starts from the box.
   - Path Center has Pattern Center (default) and Track Center (Append).
-    - In one read, a track with Track Center (Append) from Select Time continues the old path. The drag of the box does not move the path.
-    - vidcut: Path Center is not built yet.
+    - Track Center (Append) moves the new part of the path, so that it continues the old path. Two reads show the rules below.
+    - From Select Time, the first frame keeps the old value. The drag of the box does not move the path.
+    - From a later frame, the first frame is the old value on Select Time, plus the jump of the start from the dragged place.
+    - On a Select Time after the end of the old path, the first frame is the last value of the old path.
+    - With no old path, the track gives the path of Pattern Center.
+    - vidcut: with no drag of the handle since the last track, the first frame keeps the old value on that frame.
 - The Tracker looks at the picture on its input, with the nodes before it (p. 1784). It tracks on each frame of the file.
 - The trim buttons take off the tracking data of the selected patterns (p. 2844):
   - Trim to Start takes off the data before the playhead.
   - The Delete button takes off all of it.
+    - Then Tracked Center on each frame is the value of the path on the frame of the delete. Two reads show it.
   - Trim to End takes off the data after the playhead.
   - vidcut: the trim buttons are in the Trim row under the track buttons. They act on the picked pattern.
 - When a track ends, its path is connected to the pattern (p. 1785).
-  - In one read, a gap between two tracks is linear between the keys at its ends. vidcut gives a linear gap too.
+  - A gap between two tracks is linear between the keys at its ends. Three reads show it. vidcut gives a linear gap too.
+  - The time ruler has ticks on the tracked frames only.
 - The right pattern display of the Inspector is a flipbook (p. 1785). It shows the pattern on each tracked frame, with the frame number.
   - Its buttons are Frame back, Play/Stop, Frame forward, Loop and Clear.
-  - In one read, it plays the tracked frames at about 19 frames per second. It keeps the pictures of tracks that Undo took away. After the project opens again, it is empty.
-  - In one read, the confidence bar next to it is green during the whole track.
+  - Play plays the kept images once, in the order of their frames. With Loop on, Play starts at the first image, and the first image comes after the last.
+  - Frame back and Frame forward step one image. The flipbook does not change the time of the composition.
+  - It keeps the images of tracks that Undo took away, and of paths that Delete took away. A new track of a frame replaces its image.
+  - Clear takes away the images. One image with no number stays on the display, and Play then does nothing.
+  - The rate of Play is not known. The reads gave 26.5 to 26.7 images per second on 30 fps, and 26.6 and 19.0 on 24 fps.
+  - After the project opens again, the flipbook is black, Loop is off and Play does nothing.
+    - The paths, Select Time and the patterns with no path stay.
+    - In one read, the left pattern display was then black. In another read, it showed the pattern of Select Time.
+- The confidence bar next to the flipbook shows how well each tracked frame matches the pattern.
+  - It is green only. Its height changes with the match. It is lower where the pattern changes or something covers it.
+  - In one read, the bar was empty while the pattern was gone. In another read, the track found a match on each frame, and the bar was never empty.
+  - Play shows the bar of the last tracked frame on each image. After the project opens again, the bar is empty.
   - vidcut: the flipbook and the confidence bar are not built yet.
 - A click on a tracked path in the viewer selects the path. The toolbar of the viewer then shows the tools of a polyline: Insert and Modify, Modify Only, Smooth, Linear, Delete Points and others.
-  - In one read, a drag of a point of the path on a tracked frame changes that frame only.
-  - In one read, Insert and Modify adds a point with no frame and no key. A drag of that point changes each frame of the gap that it is in.
+  - Modify Only is lit first. Three reads show the rules below.
+  - On a tracked part, a click adds nothing. A drag moves only the nearest frame point, by the move of the pointer. The frames next to it do not change.
+  - In a gap, a click with Insert and Modify adds a point with no frame, no key and no tick. A drag of that point changes each frame of the gap.
+    - The keys at the ends of the gap stay. In two reads, the frames of the gap move at a constant speed along the two lines through the new point.
+  - Undo takes back each drag.
   - vidcut: the path tools of the viewer are not built yet.
 - X Offset and Y Offset move the point that other nodes follow away from the middle of the pattern (p. 1789).
   - The viewer shows a dashed line from the middle of the pattern to that point (p. 1789).
   - The output Offset position of a pattern is Tracked Center plus the offsets.
-  - The button "Allow moving the positioner offsets" of the viewer toolbar lets a drag move that point. In one read, the drag puts a key on X Offset, which had keys, and changes the plain Y Offset, which had none.
+  - The button "Allow moving the positioner offsets" of the viewer toolbar lets a drag move that point. The point goes to the pointer.
+    - An offset with keys gets a key on the frame of the drag. An offset with no keys changes on each frame. Three reads show it.
+    - The drag does not change Tracked Center, the box or Select Time.
+    - With the button not lit, a drag never changes the offsets. It takes what is under the pointer: Tracked Center, an edge of the box or nothing.
+    - vidcut: the button is Move Offsets in the transport row of the Effects page. While it is on, the offset point shows also with no offset.
+    - vidcut: the offsets have no keys yet. Thus a drag changes them on each frame.
 - A right-click on the Center of a mask has Connect To (pp. 1789, 1804). Its menu names each Tracker, and each pattern as "IntelliTrack 1: Offset position".
   - The Center then follows that point.
   - Remove (vidcut: Disconnect) leaves the Center at the point that it shows on that frame.
