@@ -148,7 +148,7 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
         crate::duck::checked(p, id, d)?;
     }
     if let Some(Some(set)) = &props.dynamics {
-        crate::dynamics::check(set)?;
+        crate::dynamics::check(p.track(id).and_then(|t| t.dynamics.as_ref()), set)?;
         crate::dynamics::checked_source(p, id, set)?;
     }
     if let Some(Some(set)) = &props.equalizer {

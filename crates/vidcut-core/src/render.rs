@@ -113,11 +113,10 @@ pub struct Bus {
     /// The Dynamics of its track. Left out when they are not heard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dynamics: Option<crate::model::TrackDynamics>,
-    /// The sound that its Compressor reads, the Sidechain: the lanes of the
-    /// source track, after the volume of their clips and before the mute,
-    /// fader and pan of that track. Left out without a Sidechain.
+    /// The sound that its Compressor reads, the Sidechain: the source track
+    /// with the tracks of its compound clips. Left out without a Sidechain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key: Option<Vec<Vec<AudioPiece>>>,
+    pub key: Option<SidechainMix>,
     /// The equalizer of its track. Left out when it is not heard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub equalizer: Option<crate::model::TrackEqualizer>,
@@ -131,6 +130,18 @@ pub struct Bus {
     pub law: PanLaw,
     /// The fader of its track, in dB.
     pub gain_db: f64,
+}
+
+/// The source of a Sidechain, as a mix of its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SidechainMix {
+    /// The lanes of the source track and of the tracks of its compound
+    /// clips, after the volume of their clips.
+    pub audio: Vec<Vec<AudioPiece>>,
+    /// The buses of those lanes. The first is that of the source track, with
+    /// none of its mute, fader, pan or effects. The others are those of the
+    /// tracks of its compound clips, as in the plan.
+    pub buses: Vec<Bus>,
 }
 
 /// A ducked track's lanes, and the sounds that dip them.
@@ -2547,6 +2558,7 @@ struct Inner {
     shown: Shown,
     fades: Vec<Fading>,
     host: Option<usize>,
+    quiet: bool,
 }
 
 type Within = Vec<Inner>;
@@ -2920,6 +2932,7 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
             shown: EVERY_FRAME,
             fades: Vec::new(),
             host: None,
+            quiet: false,
         })
         .collect();
     let mut opened = 0;
@@ -3005,6 +3018,9 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
                     let mut v = n.clone();
                     v.id = t.id.clone();
                     v.duck = None;
+                    if let Some(d) = v.dynamics.as_mut() {
+                        d.sidechain.on = false;
+                    }
                     v.muted |= t.muted || !n.in_mix(inner_solo);
                     v.solo = t.solo;
                     v.solo_safe = t.solo_safe;
@@ -3045,6 +3061,7 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
                             shown,
                             fades,
                             host: Some(at),
+                            quiet: !n.in_mix(inner_solo),
                         },
                     ));
                 }
@@ -3055,6 +3072,7 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
                 shown: w.shown,
                 fades: w.fades.clone(),
                 host: w.host.map(|h| moved[h]),
+                quiet: w.quiet,
             });
             for (v, chains) in inner {
                 tracks.push(v);
@@ -4198,6 +4216,7 @@ fn track_lanes(
     p: &Project,
     within: Option<&Within>,
     ti: usize,
+    faders: &[usize],
     (a, b): (i64, i64),
 ) -> Result<Vec<Vec<AudioPiece>>> {
     let pool = p.pool();
@@ -4205,8 +4224,7 @@ fn track_lanes(
     let sample = |t: i64| s.fps.frame_to_sample(t - a, s.sample_rate);
     let track = &p.tracks[ti];
     let held = within.and_then(|w| w.get(ti));
-    let chain = hosts(within, ti);
-    let silent_fader = chain
+    let silent_fader = faders
         .iter()
         .any(|&i| crate::validate::fader_silent(p.tracks[i].volume_db));
     let window = held.map_or(EVERY_FRAME, |i| i.shown);
@@ -4340,7 +4358,7 @@ fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Resu
         }
         let root = hosts(within, ti).last().map_or(track, |&i| &p.tracks[i]);
         let first_lane = audio.len();
-        for lane in track_lanes(p, within, ti, span)? {
+        for lane in track_lanes(p, within, ti, &hosts(within, ti), span)? {
             audio.push(lane);
             lanes.push(LaneTrack {
                 track: root.id.clone(),
@@ -4362,14 +4380,57 @@ fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Resu
         if let Some(source) = source
             && buses[b].key.is_none()
         {
-            buses[b].key = Some(match p.track_index(&source) {
-                Some(si) => track_lanes(p, within, si, span)?,
-                None => Vec::new(),
-            });
+            buses[b].key = Some(sidechain_of(p, within, &source, span)?);
         }
     }
 
     Ok((audio, lanes, buses))
+}
+
+fn sidechain_of(
+    p: &Project,
+    within: Option<&Within>,
+    source: &str,
+    span: (i64, i64),
+) -> Result<SidechainMix> {
+    let mut key = SidechainMix {
+        audio: Vec::new(),
+        buses: Vec::new(),
+    };
+    let Some(si) = p.track_index(source) else {
+        return Ok(key);
+    };
+    key.buses.push(Bus {
+        lanes: Vec::new(),
+        into: None,
+        leveler: None,
+        dynamics: None,
+        key: None,
+        equalizer: None,
+        pan: 0.0,
+        law: PanLaw::of(p.tracks[si].format),
+        gain_db: 0.0,
+    });
+    let mut bus_of = vec![None; p.tracks.len()];
+    bus_of[si] = Some(0);
+    let quiet = |i: usize| within.and_then(|w| w.get(i)).is_some_and(|n| n.quiet);
+    for ti in 0..p.tracks.len() {
+        let chain = hosts(within, ti);
+        let Some(at) = chain.iter().position(|&i| i == si) else {
+            continue;
+        };
+        let below = &chain[..at];
+        if below.iter().any(|&i| quiet(i)) {
+            continue;
+        }
+        let first = key.audio.len();
+        key.audio.extend(track_lanes(p, within, ti, below, span)?);
+        if key.audio.len() > first {
+            let b = bus_for(p, within, ti, &mut key.buses, &mut bus_of);
+            key.buses[b].lanes.extend(first..key.audio.len());
+        }
+    }
+    Ok(key)
 }
 
 fn hosts(within: Option<&Within>, ti: usize) -> Vec<usize> {

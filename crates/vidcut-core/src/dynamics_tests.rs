@@ -133,12 +133,53 @@ fn a_muted_source_track_still_keys_the_compressor() {
     set_dynamics(&mut f, "A1", dynamics);
     f.ok(req("track.set", json!({ "track": "A2", "muted": true })));
     let plan = crate::render::flatten(f.editor.project(), 0, 100).unwrap();
-    let key = plan.buses[0].key.clone().unwrap_or_default();
-    let sources = key[0]
+    let key = plan.buses[0].key.clone().unwrap();
+    let sources = key.audio[0]
         .iter()
         .filter(|piece| matches!(piece, crate::render::AudioPiece::Source { .. }))
         .count();
-    assert_eq!((plan.buses.len(), key.len(), sources), (1, 1, 1));
+    assert_eq!((plan.buses.len(), key.audio.len(), sources), (1, 1, 1));
+}
+
+#[test]
+fn a_compound_clip_on_the_source_track_keys_the_compressor() {
+    let mut f = Fixture::new(&[(10.0, true), (10.0, true)]);
+    f.ok(req("track.add", json!({ "kind": "audio", "count": 2 })));
+    f.append_on("m1", "A1", 0, 100);
+    f.append_on("m2", "A2", 0, 100);
+    let inner = f.editor.project().track("A2").unwrap().clips[0].id.clone();
+    f.ok(req("edit.compound", json!({ "clips": [inner] })));
+    let sidechain = json!({ "on": true, "source": "A2" });
+    let dynamics = json!({ "compressor": { "on": true }, "sidechain": sidechain });
+    set_dynamics(&mut f, "A1", dynamics);
+    f.ok(req("track.set", json!({ "track": "A2", "muted": true })));
+    let plan = crate::render::flatten(f.editor.project(), 0, 100).unwrap();
+    let key = plan.buses[0].key.clone().unwrap();
+    let inner_bus = &key.buses[1];
+    assert_eq!((key.audio.len(), key.buses.len()), (1, 2));
+    assert_eq!(
+        (inner_bus.into, inner_bus.lanes.clone()),
+        (Some(0), vec![0])
+    );
+}
+
+#[test]
+fn the_sidechain_turns_on_with_the_source_that_it_has() {
+    let mut f = three_audio_tracks();
+    set_dynamics(&mut f, "A1", json!({ "sidechain": { "source": "A2" } }));
+    set_dynamics(&mut f, "A1", json!({ "sidechain": { "on": true } }));
+    let c = dynamics_of(&f, "A1").sidechain;
+    assert_eq!((c.on, c.source.as_deref()), (true, Some("A2")));
+}
+
+#[test]
+fn a_stored_band_gain_past_20_db_is_a_problem() {
+    let mut eq = track::first();
+    eq.bands[1].gain = 99.0;
+    assert_eq!(
+        track::problem(&eq).as_deref(),
+        Some("equalizer gain 99 is outside -20..20")
+    );
 }
 
 #[test]

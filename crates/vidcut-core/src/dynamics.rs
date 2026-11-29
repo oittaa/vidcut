@@ -261,8 +261,8 @@ fn apply(mut d: TrackDynamics, set: &TrackDynamicsSet) -> Result<TrackDynamics> 
     Ok(d)
 }
 
-pub fn check(set: &TrackDynamicsSet) -> Result<()> {
-    checked(&apply(first(), set)?)
+pub fn check(old: Option<&TrackDynamics>, set: &TrackDynamicsSet) -> Result<()> {
+    patched(old, set).map(|_| ())
 }
 
 pub fn patched(old: Option<&TrackDynamics>, set: &TrackDynamicsSet) -> Result<TrackDynamics> {

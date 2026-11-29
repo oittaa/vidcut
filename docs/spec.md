@@ -5827,7 +5827,9 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The Source is the sound of its clips after their Volume, and before the mute, the fader and the pan of its track.
     - The Sidechain feeds only the Compressor. The Expander or Gate reads its own track. The Limiter was not measured.
     - On stays on while the Compressor is off.
-    - Listen sends the Source to a new bus, Listen, for the Control Room. It does not change the render.
+    - Listen adds the bus B2 Listen to the timeline and gives the track a Bus Send to it.
+    - Listen sets the monitor source of the Control Room to Sidechain, with the meters Bus 1 and Listen.
+    - Listen does not change the render.
     - Listen goes off after a page change, and the Listen bus goes away. On stays on.
   - The preset menu lists six named presets, then the presets of the user. After a load, the menu shows the name of the preset with "*".
   - A named preset sets all values but the Sidechain. The values not in this table are those of the Fairlight page. The times are in ms:
@@ -5857,10 +5859,12 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - vidcut: other sample rates also run the detector once in each 3 samples (not measured).
   - vidcut: `dynamics.sidechain` holds `on` and the `source` track. `on` needs a source, and a track cannot be its own source.
   - vidcut: the Compressor column of the window has Source and Sidechain. Source lists `--` and the other audio tracks.
-  - vidcut: the Source is the mix of the clips of its track, with their Volume, fades and effects.
+  - vidcut: the Source is the mix of the clips of its track, with their Volume, pan, fades and effects.
+  - vidcut: the Source also has the sound of the compound clips of its track. Their tracks keep their mute, solo, fader, pan and effects.
   - vidcut: the mute, solo, fader, pan and ducking of the Source track do not change the Source. Solo, ducking and the effects of the clips are not measured.
   - vidcut: the Source follows its track when the tracks are renumbered. When its track goes away, the Sidechain goes off with no Source.
   - vidcut has no Listen ([todo](todo/audio-page.md)).
+  - vidcut: a track inside a compound clip has no Sidechain. Its Compressor reads its own track ([todo](todo/audio-page.md)).
   - vidcut: `dynamics.preset` applies a named preset before the other fields. A preset also turns the Dynamics on.
   - vidcut: the Preset menu shows the matching preset, Default or Custom.
   - vidcut: a number field of the window also takes its unit. Thus the Ratio takes "4:1" and "4", and Make Up takes "3 dB".
@@ -5895,7 +5899,9 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - A typed gain or Q outside its range goes to the nearest limit. Thus a gain of 99 gives +20.0, −20.5 gives −20.0, and 12.4 stays.
     - Earth, Air and Ice show no Q for a shelf. Fire shows it. A Notch shows no gain and no Q.
     - The strip of a track shows FX, DY and EQ in this order.
-    - A new track has the Type Fire. Three reads in new projects agree, one after a fresh start. No project setting or preference changes it.
+    - A new track has the Type Fire. Two reads in new projects agree, one after a fresh start.
+    - A read on a new timeline of an older project also gives Fire.
+    - Project Settings and Preferences have no setting for the equalizer.
     - The Gain fader goes from −20.0 to +20.0 dB, with one decimal. Its default is 0.0.
     - The readout of the Gain fader takes no typed value. A drag sets it. The graph does not show the Gain.
     - Reset gives the Type Fire and the bands of a new track, but band 2 at 119 Hz ([gotchas](gotchas.md#resolves-edits)).

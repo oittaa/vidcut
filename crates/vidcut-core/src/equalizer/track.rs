@@ -427,7 +427,12 @@ pub fn problem(eq: &TrackEqualizer) -> Option<String> {
         hi_pass_slope: Some(eq.hi_pass_slope),
         lo_pass_slope: Some(eq.lo_pass_slope),
     };
-    check(&set).err().map(|e| e.message)
+    std::iter::once(eq.gain_db)
+        .chain(eq.bands.iter().map(|b| b.gain))
+        .try_for_each(|v| in_range("gain", v, &GAIN))
+        .and_then(|()| check(&set))
+        .err()
+        .map(|e| e.message)
 }
 
 impl TrackEqualizer {
