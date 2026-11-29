@@ -397,7 +397,8 @@ The bar and the Jobs button:
     - While `Pattern::leads`, the cross and the box can be at two places on each frame of the path. The drag of the cross changes the path.
     - Where the path has no box on the frame, the box follows a drag of the cross.
     - While `Pattern::leads`, the release of an edge also sends `pattern_handle`. Thus the box and the start of a track show the drag.
-    - The dashed line to the offset point starts at the cross, because nodes follow Tracked Center plus the offsets.
+    - The dashed line to the offset point starts at the cross. On a pattern with no path, it starts at the own box.
+    - Why: nodes follow the box of the path, or the own box, plus the offsets. A drag of the point moves the offsets from there.
   - A press on a box picks its pattern in the Inspector (`pattern_picked`).
   - A pattern with an offset has a dashed line to the point that masks follow.
   - Move Offsets in the transport row shows when a Tracker is selected (`EffectsPage::move_offsets`).

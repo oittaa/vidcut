@@ -275,6 +275,7 @@ flowchart TD
     - Thus the new part continues the old path. With no old path, nothing moves.
   - A cancelled track gives the boxes that it found, with `whole` off.
   - `AvEnv::track` keeps a whole track in the disk cache. The key has `tracking::name`, the digest of the plan and the `Follow`.
+    - The key has the first frame, the frames, the box, the ways and `Follow::from`. Thus two Select Times give two tracks.
   - A cancelled track goes to no store. Its job hands it to the edit after the job (`Msg::Measured`, `AvEnv::with_tracks`). Thus a new track of the same frames runs again.
 - `motion::followed` makes the samples: the box of the pattern, moved and scaled with the box of the track.
 - `ops::motion::tracked` stores the samples, and the pattern gets the path (`Pattern.path`).

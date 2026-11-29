@@ -1274,3 +1274,30 @@ pub fn reset(p: &mut Project, id: &str, name: &str) -> Result<()> {
     };
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::model::{Pattern, Tracker};
+    use crate::request::NodeChange;
+
+    #[test]
+    fn a_handle_drag_keeps_tracked_center_at_the_place_of_the_add() {
+        let mut added = Pattern::point("Point 2".into());
+        added.center = Some([0.75, 0.75]);
+        added.select_time = Some(10);
+        added.placed = true;
+        let was = Tracker::of(vec![Pattern::new("IntelliTrack 1".into()), added]);
+        let mut t = was.clone();
+        t.patterns[1].center = Some([0.2994186, 0.5975895]);
+        let change = NodeChange {
+            pattern: Some(2),
+            pattern_center: Some([0.2994186, 0.5975895]),
+            pattern_handle: true,
+            ..NodeChange::default()
+        };
+        super::selected(&mut t, &was, &change, (2, Some(20), false));
+        let p = &t.patterns[1];
+        let got = (p.select_time, p.placed, p.tracked_center);
+        assert_eq!(got, (Some(20), true, Some([0.75, 0.75])));
+    }
+}

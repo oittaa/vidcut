@@ -563,3 +563,37 @@ pub fn found(
     }
     Ok(json!({ "clip": id, "node": tracker, "patterns": patterns }))
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use crate::model::{MotionPath, PathSample, Pattern};
+
+    fn sample(frame: i64, center: [f64; 2]) -> PathSample {
+        PathSample {
+            frame,
+            center,
+            size: [0.04, 0.07],
+            rotation: 0.0,
+        }
+    }
+
+    #[test]
+    fn append_from_a_later_frame_adds_the_start_jump_to_the_old_value_on_select_time() {
+        let mut pattern = Pattern::point("Point 2".into());
+        pattern.center = Some([0.8336704, 0.3820404]);
+        pattern.path = Some(MotionPath {
+            subject: None,
+            tracked: true,
+            samples: Arc::new(vec![
+                sample(40, [0.864783, 0.615513]),
+                sample(59, [0.812494, 0.628607]),
+            ]),
+        });
+        let mut found = vec![sample(60, [0.773941, 0.635253])];
+        super::appended(&pattern, &mut found, (60, Some(40)));
+        let rounded = found[0].center.map(|v| (v * 1e6).round() / 1e6);
+        assert_eq!(rounded, [0.805054, 0.632806]);
+    }
+}

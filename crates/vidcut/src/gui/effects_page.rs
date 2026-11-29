@@ -1984,17 +1984,21 @@ impl Workspace {
                         searches.push((name.clone(), k, outer, area, search));
                     }
                 }
+                let followed = match pattern.path {
+                    None => area,
+                    Some(_) => crossed,
+                };
                 let shift = held.and_then(|b| b.offset);
                 let [x, y] = shift.unwrap_or_else(|| pattern.shift());
-                let to = screen([crossed.center[0] + x, crossed.center[1] - y]);
+                let to = screen([followed.center[0] + x, followed.center[1] - y]);
                 if x != 0.0 || y != 0.0 || moving {
-                    let line = [c, to];
+                    let line = [screen(followed.center), to];
                     let stroke = Stroke::new(1.0, color);
                     painter.extend(egui::Shape::dashed_line(&line, stroke, DASH, DASH));
                     painter.circle_stroke(to, HANDLE, stroke);
                 }
                 if moving {
-                    offsets.push((name.clone(), k, to, crossed, [x, y]));
+                    offsets.push((name.clone(), k, to, followed, [x, y]));
                 }
                 spots.push(Marked {
                     node: name.clone(),
