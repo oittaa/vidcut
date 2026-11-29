@@ -12,10 +12,11 @@
 - VCAs.
 - The color of a bus, and Duplicate of the Bus Format window.
 - The pan of a bus that outputs to another bus.
-- The pan of a Mono track into a bus with a C: left, right, front and back.
+- The pan of a Mono track into a bus with a C. Measure more places first: only 50L, 100L and 100B are known.
 - Timeline Track and All Timeline Tracks as an Output Track.
 - Count the layers of buses that output to buses: six at most.
 - Measure Add Bus after a Delete Bus, and the formats of three and four channels in a bus.
+- Measure the limits of 256 buses and 512 channels, the bus that playback plays, and more pairs of buses.
 - Measure a bus as the Source of the Sidechain. vidcut lists only audio tracks.
 - Measure the Sidechain with Dynamics, an equalizer or ducking on the Source track. vidcut takes the Source before them.
 - Listen of the Sidechain: the bus Listen, the Bus Send of the track and the monitor source Sidechain. The render does not change.

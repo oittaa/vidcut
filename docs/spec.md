@@ -6489,12 +6489,13 @@ The Audio page follows the Fairlight page of the manual.
   - Each timeline has its own buses. A new timeline has one bus, Bus 1. Each audio track outputs to Bus 1 (p. 3801).
   - Bus 1 of a new timeline is Stereo. This is also true in a timeline that has only 5.1 tracks.
   - A bus has a name and a format. The formats are the types of an audio track (§6), but not Adaptive.
-  - A timeline has 256 buses at most. All its buses together have 512 channels at most.
+  - The Bus Format window shows the buses and their channels as "Used: 1/256 (2/512)".
+  - vidcut: a timeline has 256 buses at most, with 512 channels in all (not measured).
   - `bus.list` gives the buses of the open timeline. For each bus, it gives the id (`B1`, `B2`, …), the name, the format, the fader and the mute. It also gives the outputs and the tracks that output to the bus.
   - `bus.add` (Add Bus, p. 3809) adds a bus after the others. The bus is Stereo. `format` gives another format.
-  - The name of the new bus is Bus and a number. The number is the count of the buses with the new bus.
-  - vidcut: when a bus has that name already, the number goes up until no bus has the name (not measured).
-  - `bus.set` changes the name, the format, the fader, the mute and the outputs of a bus. A name can have 80 characters and more.
+  - The name of the new bus is Bus and a number.
+  - vidcut: the number is the count of the buses with the new bus. When a bus has that name, the number goes up until no bus has it (not measured).
+  - `bus.set` changes the name, the format, the fader, the mute and the outputs of a bus. A name of 80 characters stays whole.
   - `bus.remove` (Delete Bus, p. 3937) removes a bus. The tracks and the buses that output to it lose that output.
   - A track that output only to the removed bus then has no output. It does not go to Bus 1.
   - The other buses keep their names. The buses after the removed bus get new ids.
@@ -6515,13 +6516,14 @@ The Audio page follows the Fairlight page of the manual.
   - The fader of a bus is in dB, from -100 to +10. -100 is the bottom of the fader: the bus is silent. Mute silences the bus.
   - The fader of a bus applies after the mix of its inputs. It also applies to the sound that the bus sends to other buses.
   - A muted bus sends no sound to other buses.
-  - A track mixes in its own format. Its sound then goes to each bus in the format of that bus.
-  - The outputs of a track add in phase. Thus a track that goes to a bus directly and through another bus is 6.02 dB louder there.
+  - vidcut: a track mixes in its own format. Its sound then goes to each bus in the format of that bus.
+  - The outputs of a track add in phase. A track that goes to a bus directly and through another bus is 6.02 dB louder there.
   - A track goes into a bus of another format as follows:
     - A Mono track goes to the C of a bus that has a C, at 0 dB.
     - A Mono track goes to L and R of a Stereo bus with the mono pan law. At the center, each side is −3 dB.
     - The pan of a Mono track has no effect on a Mono bus.
-    - vidcut: the pan of a Mono track has no effect on a bus with a C ([todo](todo/audio-page.md)).
+    - In a 5.1 or a 7.1 bus, a Mono track at 50L gives L and C at −3 dB each. At 100L, it gives L only. At 100B, it gives Ls and Rs at −3 dB each.
+    - vidcut does not pan a Mono track into a bus with a C yet. It gives the C only ([todo](todo/audio-page.md)).
     - A Stereo track goes to L and R of a wider bus. Its pan acts there with the stereo pan law. It does not act on a Mono bus.
     - A Mono bus gets each channel of a track at 0 dB, except the LFE.
     - A bus without a C gets the C of a track at −3 dB on L and on R. A bus without an LFE does not get the LFE.
@@ -6529,11 +6531,14 @@ The Audio page follows the Fairlight page of the manual.
     - A 7.1 track has sides (channels 5 and 6) and surrounds (channels 7 and 8).
     - A 5.1 bus gets the surrounds of a 7.1 track on Ls and Rs at 0 dB. It gets each side at −3 dB on the front and on the surround of that side.
     - A 7.1 bus gets the surrounds of a 5.1 track on channels 7 and 8. Channels 5 and 6 get nothing.
-  - A bus goes into another bus as a track of its format does. Only the surrounds are different: a bus without surrounds gets them at −3 dB.
+  - A Stereo bus goes into Stereo, Mono and 5.1 buses as a Stereo track does. A Mono bus goes into a Stereo bus as a Mono track does.
+  - A 5.1 bus goes into a Stereo bus as a 5.1 track does, but its surrounds go at −3 dB, not at 0 dB.
+  - vidcut: the other pairs of buses follow the rules of the tracks, with the surrounds of a bus at −3 dB (not measured).
   - vidcut: a channel of an Adaptive track that these rules do not cover follows the downmix of FFmpeg.
   - A bus that outputs to another bus has a pan. It acts on what goes to a Stereo or a 5.1 bus. vidcut has no bus pan yet ([todo](todo/audio-page.md)).
   - The Dialogue Leveler of a track needs a track of one or two channels (§9).
-  - Playback plays Bus 1.
+  - The monitor label of the toolbar shows the name of Bus 1, as "Main -> Auto".
+  - vidcut: playback plays Bus 1 (not measured).
   - A transcription hears the tracks, not a bus. Thus the outputs and the buses do not change what it hears.
 - **Export** (p. 4123):
   - Output Track 1 chooses the bus that the export renders. `audio.bus` gives it. Left out, it is Bus 1.
