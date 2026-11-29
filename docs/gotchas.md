@@ -126,6 +126,11 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
   - The coefficient is a fixed 0.7071. The center mix level does not change it.
   - Thus `Resampler::new` sets a matrix of 1 for each side (`swr_set_matrix`).
   - A mix of three channels or more keeps the default matrix.
+- **FFmpeg's matrix builder touches more of the matrix than its header tells** (9.0.1, `swr_build_matrix2`).
+  - It reads and writes each value up to 63 × the stride + 63, for all layouts.
+  - The header tells only of the output channels × the stride.
+  - A matrix of that size causes a crash now and then.
+  - Thus `downmix` gives it a matrix of 64 × 64 values, with a stride of 64.
 - **FFmpeg's `buffer` source takes the frame it is given** (`av_buffersrc_add_frame`, which ffmpeg-next's `Source::add` calls).
   - It moves the buffers out of the frame, and leaves the frame empty.
   - Thus `hw::run_graph` gives the graph of a turn a reference of its own (`av_frame_ref`).

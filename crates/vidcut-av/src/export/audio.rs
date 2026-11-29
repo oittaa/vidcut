@@ -134,17 +134,18 @@ fn speakers(format: TrackFormat) -> Vec<u64> {
     }
 }
 
+const MATRIX_SIDE: usize = 64;
+
 fn downmix(speakers: &[u64], out: &ffi::AVChannelLayout) -> Option<Vec<Vec<f64>>> {
     let mask = speakers.iter().fold(0, |m, s| m | s);
     let outs = usize::try_from(out.nb_channels).ok()?;
-    // SAFETY: both layouts are valid; the matrix has room for outs rows of `ins` values.
+    // SAFETY: both layouts are valid; the matrix has all the 64 × 64 values that FFmpeg touches.
     unsafe {
         let mut layout: ffi::AVChannelLayout = std::mem::zeroed();
         if ffi::av_channel_layout_from_mask(&mut layout, mask) < 0 {
             return None;
         }
-        let ins = usize::try_from(layout.nb_channels).ok()?;
-        let mut m = vec![0.0f64; outs.max(1) * ins.max(1)];
+        let mut m = vec![0.0f64; MATRIX_SIDE * MATRIX_SIDE];
         let ret = ffi::swr_build_matrix2(
             &layout,
             out,
@@ -154,7 +155,7 @@ fn downmix(speakers: &[u64], out: &ffi::AVChannelLayout) -> Option<Vec<Vec<f64>>
             f64::from(i32::MAX),
             1.0,
             m.as_mut_ptr(),
-            ins as isize,
+            MATRIX_SIDE as isize,
             ffi::AVMatrixEncoding::AV_MATRIX_ENCODING_NONE,
             std::ptr::null_mut(),
         );
@@ -166,7 +167,7 @@ fn downmix(speakers: &[u64], out: &ffi::AVChannelLayout) -> Option<Vec<Vec<f64>>
             speakers
                 .iter()
                 .map(|&s| (mask & (s - 1)).count_ones() as usize)
-                .map(|k| (0..outs).map(|o| m[o * ins + k]).collect())
+                .map(|k| (0..outs).map(|o| m[o * MATRIX_SIDE + k]).collect())
                 .collect(),
         )
     }
