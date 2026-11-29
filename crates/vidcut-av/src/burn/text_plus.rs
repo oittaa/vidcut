@@ -5,7 +5,7 @@ use cosmic_text::{
 use std::ops::Range;
 
 use vidcut_core::model::{
-    Appearance, BorderLevel, JoinStyle, ShadingElement, TextLayout, TextPlus,
+    Appearance, BorderLevel, FitCharacters, JoinStyle, ShadingElement, TextLayout, TextPlus,
 };
 
 use super::{
@@ -56,6 +56,7 @@ pub struct Lettering {
     arrangement: TextLayout,
     wrap: bool,
     clip: bool,
+    fit: FitCharacters,
     size: (u32, u32),
 }
 
@@ -105,6 +106,7 @@ impl Lettering {
             arrangement: t.arrangement(),
             wrap: t.wraps(),
             clip: t.clip_to_box,
+            fit: t.fit(),
             size,
         }
     }
@@ -312,9 +314,118 @@ fn laid(shaped: &[Shaped], track: f64, extra: Option<f64>) -> Line {
     Line { glyphs, end }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct Ring {
+    radius: f64,
+    fit: FitCharacters,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Stood {
+    middle: f64,
+    base: f64,
+    reach: f64,
+    scale: [f64; 2],
+    sin: f64,
+    cos: f64,
+}
+
+impl Ring {
+    fn along(self, base: f64) -> f64 {
+        match self.fit {
+            FitCharacters::Spacing => self.radius + base,
+            _ => self.radius,
+        }
+    }
+
+    fn stood(self, middle: f64, base: f64) -> Option<Stood> {
+        let reach = self.radius + base;
+        let k = reach / self.radius;
+        let scale = match self.fit {
+            FitCharacters::HorizontalSize => [k, 1.0],
+            FitCharacters::Size => [k, k],
+            _ => [1.0, 1.0],
+        };
+        let turn = middle / self.along(base);
+        if !turn.is_finite() || !k.is_finite() {
+            return None;
+        }
+        let (sin, cos) = turn.sin_cos();
+        Some(Stood {
+            middle,
+            base,
+            reach,
+            scale,
+            sin,
+            cos,
+        })
+    }
+
+    fn bent(self, [x, y]: [f64; 2]) -> [f64; 2] {
+        let (sin, cos) = (x / self.radius).sin_cos();
+        let r = self.radius + y;
+        [r * sin, r * cos]
+    }
+}
+
+impl Stood {
+    fn at(self, [x, y]: [f64; 2]) -> [f64; 2] {
+        let u = (x - self.middle) * self.scale[0];
+        let v = self.reach + (y - self.base) * self.scale[1];
+        [u * self.cos + v * self.sin, v * self.cos - u * self.sin]
+    }
+}
+
+fn dense(path: &[zeno::Command], step: f64) -> Vec<zeno::Command> {
+    use zeno::Command::{Close, CurveTo, LineTo, MoveTo, QuadTo};
+    let mut out = Vec::new();
+    let mut from = zeno::Vector::new(0.0, 0.0);
+    let pieces = |out: &mut Vec<zeno::Command>, points: [zeno::Vector; 4], cubic: bool| {
+        let [a, b, c, d] = points;
+        let reach = f64::from((b - a).length() + (c - b).length() + (d - c).length());
+        let n = (reach / step).ceil().max(1.0) as u32;
+        for i in 1..=n {
+            let t = i as f32 / n as f32;
+            let s = 1.0 - t;
+            let p = match cubic {
+                true => {
+                    a * (s * s * s)
+                        + b * (3.0 * s * s * t)
+                        + c * (3.0 * s * t * t)
+                        + d * (t * t * t)
+                }
+                false => a * s + d * t,
+            };
+            out.push(LineTo(p));
+        }
+    };
+    for c in path {
+        match *c {
+            MoveTo(p) => out.push(MoveTo(p)),
+            LineTo(p) => pieces(&mut out, [from, from, p, p], false),
+            QuadTo(q, p) => {
+                let b = from + (q - from) * (2.0 / 3.0);
+                let c = p + (q - p) * (2.0 / 3.0);
+                pieces(&mut out, [from, b, c, p], true);
+            }
+            CurveTo(b, c, p) => pieces(&mut out, [from, b, c, p], true),
+            Close => out.push(Close),
+        }
+        from = match *c {
+            MoveTo(p) | LineTo(p) | QuadTo(_, p) | CurveTo(_, _, p) => p,
+            Close => from,
+        };
+    }
+    out
+}
+
 const KAPPA: f64 = 0.552_284_749_830_793_6;
 
+const BEND: f64 = 2.0;
+
 type Reach<'a> = Vec<(&'a [zeno::Command], [u32; 4])>;
+
+type Placed<'a> = (f64, f64, f64, &'a Line);
 
 fn spans(line: &Line, level: BorderLevel, pad: f64) -> Vec<[f64; 2]> {
     match level {
@@ -346,11 +457,16 @@ fn spans(line: &Line, level: BorderLevel, pad: f64) -> Vec<[f64; 2]> {
     }
 }
 
-fn boxes(lines: &[(f64, f64, &Line)], level: BorderLevel, [rise, fall]: [f64; 2]) -> Vec<[f64; 4]> {
+fn boxes(lines: &[Placed<'_>], level: BorderLevel, [rise, fall]: [f64; 2]) -> Vec<[f64; 4]> {
     let mut out = Vec::new();
-    for &(shift, base, line) in lines {
+    for &(shift, base, stretch, line) in lines {
         for [a, b] in spans(line, level, fall) {
-            out.push([shift + a, base - fall, shift + b, base + rise]);
+            out.push([
+                (shift + a) * stretch,
+                base - fall,
+                (shift + b) * stretch,
+                base + rise,
+            ]);
         }
     }
     if level != BorderLevel::Text {
@@ -596,27 +712,38 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
             (0..count).map(|i| -(i as f64) * pitch - rise).collect()
         }
     };
-    let placed: Vec<(f64, f64, &Line)> = (lines.iter().zip(bases))
+    let ring = (key.arrangement == TextLayout::Circle).then_some(Ring {
+        radius: box_w * w / 2.0,
+        fit: key.fit,
+    });
+    let placed: Vec<Placed<'_>> = (lines.iter().zip(bases))
         .map(|(own, base)| {
             let shift = match boxed {
                 true => -frame[0] / 2.0 + (1.0 + across) / 2.0 * (frame[0] - own.end),
                 false => -(1.0 + across) / 2.0 * own.end,
             };
-            (shift, base, own)
+            let stretch = ring.map_or(1.0, |r| r.radius / r.along(base));
+            (shift, base, stretch, own)
         })
         .collect();
     let shapes: Vec<Vec<zeno::Command>> = match key.look {
         Appearance::TextFill | Appearance::TextOutline => {
             let mut shapes = Vec::new();
-            for &(shift, base, own) in &placed {
+            for &(shift, base, _, own) in &placed {
                 for glyph in &own.glyphs {
+                    let [gx, gy] = glyph.at;
+                    let stood = match ring.map(|r| r.stood(shift + gx + glyph.advance / 2.0, base))
+                    {
+                        Some(None) => continue,
+                        s => s.flatten(),
+                    };
                     let Some(path) = f.cache.get_outline_commands(&mut f.system, glyph.key) else {
                         continue;
                     };
-                    let [gx, gy] = glyph.at;
                     let at = |p: zeno::Vector| {
-                        let x = (shift + gx + f64::from(p.x)) as f32;
-                        place(zeno::Vector::new(x, (base + gy + f64::from(p.y)) as f32))
+                        let flat = [shift + gx + f64::from(p.x), base + gy + f64::from(p.y)];
+                        let [x, y] = stood.map_or(flat, |s| s.at(flat));
+                        place(zeno::Vector::new(x as f32, y as f32))
                     };
                     shapes.push(straightened(&transformed(path, at)));
                 }
@@ -629,12 +756,22 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
             boxes(&placed, key.level, heights)
                 .into_iter()
                 .map(|[x0, y0, x1, y1]| [x0 - grow[0], y0 - grow[1], x1 + grow[0], y1 + grow[1]])
-                .filter(|[x0, y0, x1, y1]| x1 > x0 && y1 > y0)
+                .filter(|[x0, y0, x1, y1]| x1 > x0 && y1 > y0 && x1.is_finite() && x0.is_finite())
                 .map(|b| {
                     let r = (round * unit)
                         .min((b[2] - b[0]) / 2.0)
                         .min((b[3] - b[1]) / 2.0);
-                    straightened(&transformed(&rounded(b, r.max(0.0)), place))
+                    let edge = rounded(b, r.max(0.0));
+                    match ring {
+                        Some(ring) => {
+                            let bend = |p: zeno::Vector| {
+                                let [x, y] = ring.bent([f64::from(p.x), f64::from(p.y)]);
+                                place(zeno::Vector::new(x as f32, y as f32))
+                            };
+                            straightened(&transformed(&dense(&edge, BEND), bend))
+                        }
+                        None => straightened(&transformed(&edge, place)),
+                    }
                 })
                 .collect()
         }
@@ -713,7 +850,8 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cell, box_baselines, broken, spread, width};
+    use super::{Cell, FitCharacters, Ring, box_baselines, broken, dense, spread, width};
+    use std::f64::consts::PI;
 
     fn cells(text: &str) -> Vec<Cell> {
         let mut pen = 0.0;
@@ -730,6 +868,80 @@ mod tests {
                 cell
             })
             .collect()
+    }
+
+    fn near(p: [f64; 2]) -> [f64; 2] {
+        p.map(|v| (v * 1e6).round() / 1e6 + 0.0)
+    }
+
+    fn ring(fit: FitCharacters) -> Ring {
+        Ring { radius: 100.0, fit }
+    }
+
+    #[test]
+    fn a_character_in_the_middle_stands_on_the_top_of_the_circle() {
+        let stood = ring(FitCharacters::None).stood(0.0, 0.0);
+        assert_eq!(stood.map(|s| s.at([0.0, 10.0])), Some([0.0, 110.0]));
+    }
+
+    #[test]
+    fn without_a_fit_the_advance_goes_along_the_circle() {
+        let quarter = 50.0 * PI;
+        let stood = ring(FitCharacters::None).stood(quarter, -50.0);
+        assert_eq!(
+            stood.map(|s| near(s.at([quarter, -50.0]))),
+            Some([50.0, 0.0])
+        );
+    }
+
+    #[test]
+    fn adjust_spacing_puts_the_advance_along_the_baseline() {
+        let quarter = 25.0 * PI;
+        let stood = ring(FitCharacters::Spacing).stood(quarter, -50.0);
+        assert_eq!(
+            stood.map(|s| near(s.at([quarter, -50.0]))),
+            Some([50.0, 0.0])
+        );
+    }
+
+    #[test]
+    fn adjust_horizontal_size_makes_a_character_inside_the_circle_narrower() {
+        let stood = ring(FitCharacters::HorizontalSize).stood(0.0, -50.0);
+        assert_eq!(stood.map(|s| s.at([10.0, -40.0])), Some([5.0, 60.0]));
+    }
+
+    #[test]
+    fn adjust_size_scales_a_character_about_its_baseline() {
+        let stood = ring(FitCharacters::Size).stood(0.0, -50.0);
+        assert_eq!(stood.map(|s| s.at([10.0, -40.0])), Some([5.0, 55.0]));
+    }
+
+    #[test]
+    fn a_circle_of_no_width_places_no_character() {
+        let empty = Ring {
+            radius: 0.0,
+            fit: FitCharacters::None,
+        };
+        assert!(empty.stood(10.0, 0.0).is_none());
+    }
+
+    #[test]
+    fn a_box_bends_along_the_circle() {
+        let bent = ring(FitCharacters::Spacing).bent([50.0 * PI, 10.0]);
+        assert_eq!(near(bent), [110.0, 0.0]);
+    }
+
+    #[test]
+    fn a_line_bends_in_short_steps() {
+        use zeno::Command::{LineTo, MoveTo};
+        use zeno::Vector;
+        let path = [MoveTo(Vector::new(0.0, 0.0)), LineTo(Vector::new(4.0, 0.0))];
+        let steps = vec![
+            MoveTo(Vector::new(0.0, 0.0)),
+            LineTo(Vector::new(2.0, 0.0)),
+            LineTo(Vector::new(4.0, 0.0)),
+        ];
+        assert_eq!(dense(&path, 2.0), steps);
     }
 
     fn backward(text: &str) -> Vec<Cell> {

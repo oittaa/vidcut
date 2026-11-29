@@ -3496,6 +3496,7 @@ The values of a new Text+ node:
 - Size: 0.08. Tracking: 1. Line Spacing: 1. V Anchor: 0. V Justify: 0. H Anchor: 0. H Justify: 0.
 - Layout: Point. Center: (0.5, 0.5). Size: 1. Angle: 0.
 - Text Box: Width 0.5, Height 0.5, Wrap to Text Box on, Clip to Text Box off.
+- Circle: Width 0.5, Fit Characters Adjust Spacing to Fit.
 
 The controls:
 
@@ -3505,6 +3506,7 @@ The controls:
 - The size is relative to the width of the picture (p. 2383).
 - The Text tab has Tracking, Line Spacing, V Anchor, V Justify, H Anchor and H Justify (pp. 2383–2384).
 - The Layout tab has Type, Center, Size and Angle (p. 2387). A Text Box also has Wrap to Text Box, Clip to Text Box, Width and Height.
+- A Circle also has Width and Fit Characters. The manual shows Height only for a Text Box (p. 2387).
 - A typed value can go past the end of a slider. The program takes:
   - Size, the Width and Height of a Text Box, Thickness, Round and Softness: 0 to 1000000.
   - Opacity: 0 to 1.
@@ -3531,7 +3533,7 @@ The size and the place of the text, with S the Size:
 The layouts (p. 2387):
 
 - The Type menu of the Layout tab has Point, Text Box, Circle and Path. The manual calls Text Box "Frame".
-  - vidcut has Point and Text Box ([todo](todo/title-nodes.md)).
+  - vidcut has Point, Text Box and Circle ([todo](todo/title-nodes.md)).
 - Point: the anchors put the text on Center, as above. H Justify changes nothing.
   - vidcut: V Justify changes nothing either. (not measured)
 - Text Box: the text lies in a box of Width × W by Height × H, about Center.
@@ -3551,6 +3553,29 @@ The layouts (p. 2387):
   - H Justify does not close the spaces of a line wider than the box.
   - The Size and the Angle of the layout scale and turn the box with the text.
   - Clip to Text Box cuts off the text outside the box.
+- Circle: the text runs clockwise along a circle about Center. Its diameter is Width × W.
+  - The text is laid out as for Point. The point that Point puts on Center goes on the top of the circle.
+  - H Anchor −1 puts the start of the line on the top. 1 puts the end of the line there.
+  - V Anchor sets how far out the line lies: −1 the top of the block on the circle, 0 its middle, 1 the baseline.
+  - Each character stands upright on the circle. It turns about Center to the middle of its advance.
+  - At Line Spacing 1, the baselines of two lines are 0.8 × S × W apart. The first line is outside the second.
+  - The Size of the layout scales the circle with the text. The Angle turns the circle about Center.
+- Fit Characters sets how the characters fit along the circle (p. 2387):
+  - Adjust Spacing to Fit: the advances go along the baseline of the line. This is the usual item.
+  - This holds at V Anchor −1, 0 and 1, and for each of two lines.
+  - The other items were measured with one line at V Anchor 0.
+  - None: the advances go along the circle.
+  - Adjust Horizontal Size to Fit: as None. Each character is also narrower by the ratio of its baseline radius to the circle radius.
+  - Adjust Size to Fit: as Adjust Horizontal Size to Fit. The character is also lower by the same ratio, about its baseline.
+- vidcut, for the Circle (not measured):
+  - Height does not change the circle.
+  - With two lines, V Anchor −1 and 1 work as for Point. Line Spacing sets the distance of the baselines as for Point.
+  - None and the two Size items use the circle at each V Anchor, not the middle of the block.
+  - The two Size items use the ratio of the baseline radius of each line.
+  - A text longer than the circle goes on around it, over its start.
+  - A border bends along the circle. A box of the Text level goes from the first to the last angle of its lines.
+  - The Offset of a shading element moves the bent text across the layout.
+  - H Justify and V Justify change nothing.
 
 The shading elements:
 

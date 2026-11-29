@@ -8,12 +8,13 @@ use crate::model::{
     AdaptiveMode, ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping, BlurFilter,
     Border, CellShape, Clip, ClipScaling, CompositeMode, Composition, Crop, DynamicZoom, Effect,
     EffectKeys, EffectKind, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod,
-    FindValues, GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput, GradientRepeat,
-    GradientStop, GradientType, GrainComposite, ImageFormat, Mask, MaskChannel, Merge, MergeEdges,
-    MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel,
-    PatternKind, Picture, PictureTool, PivotType, Project, ReferenceTime, ShadingElement, Sharpen,
-    Stabilization, Stabilizing, SubPixel, TextLayout, TextPlus, Tool, TrackKind, Tracker,
-    TrackerMerge, TrackerOperation, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
+    FindValues, FitCharacters, GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput,
+    GradientRepeat, GradientStop, GradientType, GrainComposite, ImageFormat, Mask, MaskChannel,
+    Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter,
+    Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Project, ReferenceTime,
+    ShadingElement, Sharpen, Stabilization, Stabilizing, SubPixel, TextLayout, TextPlus, Tool,
+    TrackKind, Tracker, TrackerMerge, TrackerOperation, Vignette, VignetteMode, VignetteShape,
+    WindowMethod, ZoomBox,
 };
 use crate::request::{DynamicZoomSet, NodeInput, StabilizationSet};
 
@@ -860,7 +861,7 @@ fn text_checked(t: &TextPlus) -> Result<TextPlus> {
         within(v, TextPlus::VALUES, &why)?;
     }
     for (what, v) in [("width", t.width), ("height", t.height)] {
-        let why = format!("a text box's {what} is from 0 to 1000000");
+        let why = format!("a text's {what} is from 0 to 1000000");
         within(v, Mask::SIZES, &why)?;
     }
     within(
@@ -895,6 +896,7 @@ fn text_checked(t: &TextPlus) -> Result<TextPlus> {
         width: t.width.filter(|v| *v != TextPlus::BOX),
         height: t.height.filter(|v| *v != TextPlus::BOX),
         wrap_to_box: t.wrap_to_box.filter(|on| !on),
+        fit_characters: t.fit_characters.filter(|f| *f != FitCharacters::Spacing),
         center: t.center.filter(|c| *c != Mask::MIDDLE),
         layout_size: t.layout_size.filter(|v| *v != 1.0),
         angle: t.angle.filter(|v| *v != 0.0),

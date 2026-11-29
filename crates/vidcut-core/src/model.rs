@@ -7230,8 +7230,8 @@ pub struct TextPlus {
     /// How the lines lie. Usual: `point`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_type: Option<TextLayout>,
-    /// The width of the `text_box`, as a part of the width of the picture,
-    /// from 0 to 1000000. Usual: 0.5.
+    /// The width of the `text_box`, or the diameter of the `circle`, as a
+    /// part of the width of the picture, from 0 to 1000000. Usual: 0.5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<f64>,
     /// The height of the `text_box`, as a part of the height of the
@@ -7245,6 +7245,9 @@ pub struct TextPlus {
     /// On, a `text_box` cuts off the text outside it. Usual: off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clip_to_box: bool,
+    /// How the characters fit along the `circle`. Usual: `spacing`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit_characters: Option<FitCharacters>,
     /// Where the text goes, `[x, y]` as fractions of the picture from its
     /// bottom left, each from -1000000 to 1000000. Usual: `[0.5, 0.5]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7350,6 +7353,32 @@ pub enum TextLayout {
     /// side, 1 the bottom or the right side. There the block goes from the
     /// ascent of the first line to the descent of the last line.
     TextBox,
+    /// The lines run clockwise along a circle about `center`, of `width`.
+    /// Each character stands upright on the circle. The text is laid out as
+    /// for `point`, with its anchor at the top of the circle. The vertical
+    /// anchor sets how far out the lines lie: at 1 the last baseline is on
+    /// the circle.
+    Circle,
+}
+
+/// How the characters of a `text_plus` fit along its `circle`. A character
+/// on the circle is narrower at its baseline than at the circle when its
+/// baseline is inside the circle.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FitCharacters {
+    /// The advances go along the circle. The characters keep their size.
+    None,
+    /// The advances go along the baseline of each line. Thus the characters
+    /// do not overlap at their baselines.
+    #[default]
+    Spacing,
+    /// The advances go along the circle. Each character is narrower or
+    /// wider by the radius of its baseline over the radius of the circle.
+    HorizontalSize,
+    /// As `horizontal_size`, but the character is also lower or higher,
+    /// about its baseline.
+    Size,
 }
 
 /// What a shading element of a `text_plus` draws.

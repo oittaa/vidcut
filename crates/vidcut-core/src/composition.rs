@@ -4,11 +4,11 @@ use crate::effect_keys::Keyed;
 use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, Blur, BlurClipping,
     BlurFilter, BorderLevel, Clip, Composition, Connect, EffectKind, EffectType, EffectValue,
-    FastNoise, FilterMethod, GradientRepeat, GradientStop, GradientType, ImageFormat, JoinStyle,
-    Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MotionPath, Node, NoiseColoring,
-    PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Project, ReferenceTime,
-    ShadingElement, SubPixel, TextLayout, TextPlus, Tool, ToolType, Tracker, TrackerMerge,
-    TrackerOperation, WindowMethod,
+    FastNoise, FilterMethod, FitCharacters, GradientRepeat, GradientStop, GradientType,
+    ImageFormat, JoinStyle, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MotionPath, Node,
+    NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Project,
+    ReferenceTime, ShadingElement, SubPixel, TextLayout, TextPlus, Tool, ToolType, Tracker,
+    TrackerMerge, TrackerOperation, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::FileClock;
@@ -979,6 +979,10 @@ impl TextPlus {
         self.wrap_to_box.unwrap_or(true)
     }
 
+    pub fn fit(&self) -> FitCharacters {
+        self.fit_characters.unwrap_or_default()
+    }
+
     pub fn turn(&self) -> f64 {
         self.angle.unwrap_or(0.0)
     }
@@ -1010,12 +1014,31 @@ impl TextPlus {
 }
 
 impl TextLayout {
-    pub const ALL: [TextLayout; 2] = [TextLayout::Point, TextLayout::TextBox];
+    pub const ALL: [TextLayout; 3] = [TextLayout::Point, TextLayout::TextBox, TextLayout::Circle];
 
     pub fn label(self) -> &'static str {
         match self {
             TextLayout::Point => "Point",
             TextLayout::TextBox => "Text Box",
+            TextLayout::Circle => "Circle",
+        }
+    }
+}
+
+impl FitCharacters {
+    pub const ALL: [FitCharacters; 4] = [
+        FitCharacters::None,
+        FitCharacters::Spacing,
+        FitCharacters::HorizontalSize,
+        FitCharacters::Size,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FitCharacters::None => "None",
+            FitCharacters::Spacing => "Adjust Spacing to Fit",
+            FitCharacters::HorizontalSize => "Adjust Horizontal Size to Fit",
+            FitCharacters::Size => "Adjust Size to Fit",
         }
     }
 }
