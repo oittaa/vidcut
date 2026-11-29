@@ -9,17 +9,7 @@ use crate::export::{EncoderChoice, ExportSettings};
 use crate::looks::{LookKind, SubtitleLook, TitleLook};
 use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, BackgroundFill, BlendMode, BlurClipping, BlurFilter,
-    Border, BorderLevel, CellShape, CircleShape, CompositeMode, Connect, DuckDetect, DynamicZoom,
-    Ease, EbuLevel, EffectType, EffectValue, FillMethod, FilterMethod, FindModel, FindValues,
-    FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade, GradeKeyKind,
-    GradeWindow, GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset, Handle,
-    InterpolationSpace, JoinStyle, LowerThirdLine, MandelbrotGradient, MaskChannel, MergeEdges,
-    MergeOperator, Node, NoiseColoring, PaintMode, PathBend, PathCenter, PathSample,
-    PatternChannel, PictureTool, PictureTransition, PivotType, Place, PlasmaOperation,
-    ReferenceTime, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle,
-    TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay,
-    TrackerMerge, TrackerOperation, TransformGamma, TransformSpace, VignetteMode, VignetteShape,
-    WindowKind, WindowMethod, WindowTrack, ZoomBox,
+    Border, BorderLevel, CellShape, CircleShape, CompositeMode, Connect, DuckDetect, DynamicZoom, Ease, EbuLevel, EffectType, EffectValue, FillMethod, FilterMethod, FindModel, FindValues, FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade, GradeKeyKind, GradeWindow, GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset, Handle, InterpolationSpace, JoinStyle, LowerThirdLine, MandelbrotGradient, MaskChannel, MergeEdges, MergeOperator, Node, NoiseColoring, PaintMode, PathBend, PathCenter, PathSample, PatternChannel, PictureTool, PictureTransition, PivotType, Place, PlasmaOperation, ReferenceTime, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay, TrackerMerge, TrackerOperation, TransformGamma, TransformSpace, VignetteMode, VignetteShape, WindowKind, WindowMethod, WindowTrack, ZoomBox, MappingType,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -8704,7 +8694,9 @@ pub struct NodeChange {
     /// has its own center again. A later pattern keeps its nodes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remove_pattern: bool,
-    /// What a tracker does with its pictures.
+    /// What a tracker does with its pictures. A `corner_positioning` or a
+    /// `perspective_positioning` adds `model` patterns to a tracker with
+    /// fewer than four, until it has four.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation: Option<TrackerOperation>,
     /// Which pictures the `match_move` of a tracker moves and gives.
@@ -8722,6 +8714,16 @@ pub struct NodeChange {
     /// distances of the patterns from the pivot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub match_scaling: Option<bool>,
+    /// How the `corner_positioning` or the `perspective_positioning` of a
+    /// tracker maps the foreground.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping_type: Option<MappingType>,
+    /// The patterns at the top left, top right, bottom left and bottom
+    /// right corner of the `corner_positioning` or the
+    /// `perspective_positioning` of a tracker, by their numbers in the list,
+    /// from 1 to 256.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corners: Option<[u32; 4]>,
     /// The point that the `match_move` of a tracker turns and sizes about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pivot_type: Option<PivotType>,

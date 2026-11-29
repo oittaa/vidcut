@@ -3,13 +3,7 @@ use std::collections::HashSet;
 use crate::effect_keys::Keyed;
 use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, Blur, BlurClipping,
-    BlurFilter, BorderLevel, CircleShape, Clip, Composition, Connect, DaySky, EffectKind,
-    EffectType, EffectValue, FastNoise, FilterMethod, FitCharacters, GradientRepeat, GradientStop,
-    GradientType, ImageFormat, InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, Mask,
-    MaskChannel, Merge, MergeEdges, MergeOperator, MotionPath, Node, NoiseColoring, PaintMode,
-    PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Plasma, PlasmaCircle,
-    PlasmaOperation, Project, ReferenceTime, ShadingElement, SubPixel, TextLayout, TextPlus, Tool,
-    ToolType, Tracker, TrackerMerge, TrackerOperation, WindowMethod,
+    BlurFilter, BorderLevel, CircleShape, Clip, Composition, Connect, DaySky, EffectKind, EffectType, EffectValue, FastNoise, FilterMethod, FitCharacters, GradientRepeat, GradientStop, GradientType, ImageFormat, InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MotionPath, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Plasma, PlasmaCircle, PlasmaOperation, Project, ReferenceTime, ShadingElement, SubPixel, TextLayout, TextPlus, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation, WindowMethod, MappingType,
 };
 use crate::motion::Area;
 use crate::render::FileClock;
@@ -380,6 +374,7 @@ impl Tracker {
     pub const MOST_POINTS: u32 = 1000;
     pub const FADE: f64 = 25.0;
     pub const FADES: (f64, f64) = (0.0, 1e6);
+    pub const CORNER_PATTERNS: [u32; 4] = [1, 2, 3, 4];
 
     pub fn of(patterns: Vec<Pattern>) -> Self {
         Self {
@@ -395,6 +390,8 @@ impl Tracker {
             match_position: true,
             match_rotation: true,
             match_scaling: true,
+            mapping_type: None,
+            corners: None,
             pivot_type: None,
             pivot_tracker: None,
             pivot: None,
@@ -431,6 +428,32 @@ impl Tracker {
             operator: self.operator,
             subtractive_additive: self.subtractive_additive,
             ..Merge::default()
+        }
+    }
+
+    pub fn mapping(&self) -> MappingType {
+        self.mapping_type.unwrap_or_default()
+    }
+
+    pub fn corner_patterns(&self) -> [u32; 4] {
+        self.corners.unwrap_or(Self::CORNER_PATTERNS)
+    }
+
+    pub fn corners_without(&self, k: u32) -> Option<[u32; 4]> {
+        let now = self.corners?;
+        let kept = std::array::from_fn(|i| match now[i].cmp(&k) {
+            std::cmp::Ordering::Equal => Self::CORNER_PATTERNS[i],
+            std::cmp::Ordering::Greater => now[i] - 1,
+            std::cmp::Ordering::Less => now[i],
+        });
+        Some(kept).filter(|c| *c != Self::CORNER_PATTERNS)
+    }
+
+    pub fn turned_corners(&self, clockwise: bool) -> [u32; 4] {
+        let [tl, tr, bl, br] = self.corner_patterns();
+        match clockwise {
+            true => [tr, br, tl, bl],
+            false => [bl, tl, br, tr],
         }
     }
 
@@ -1822,12 +1845,37 @@ impl MergeEdges {
 }
 
 impl TrackerOperation {
-    pub const ALL: [TrackerOperation; 2] = [TrackerOperation::None, TrackerOperation::MatchMove];
+    pub const ALL: [TrackerOperation; 4] = [
+        TrackerOperation::None,
+        TrackerOperation::MatchMove,
+        TrackerOperation::CornerPositioning,
+        TrackerOperation::PerspectivePositioning,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             TrackerOperation::None => "None",
             TrackerOperation::MatchMove => "Match Move",
+            TrackerOperation::CornerPositioning => "Corner Positioning",
+            TrackerOperation::PerspectivePositioning => "Perspective Positioning",
+        }
+    }
+
+    pub fn takes_corners(self) -> bool {
+        matches!(
+            self,
+            TrackerOperation::CornerPositioning | TrackerOperation::PerspectivePositioning
+        )
+    }
+}
+
+impl MappingType {
+    pub const ALL: [MappingType; 2] = [MappingType::Bilinear, MappingType::Perspective];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            MappingType::Bilinear => "Bi-Linear",
+            MappingType::Perspective => "Perspective",
         }
     }
 }

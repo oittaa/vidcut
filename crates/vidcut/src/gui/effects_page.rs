@@ -38,6 +38,7 @@ const GRIP: f32 = 9.0;
 const GRADE_PITCH: Vec2 = vec2(1.5, 1.25);
 const GRADIENT_POINT: Color32 = Color32::from_rgb(230, 60, 60);
 const GRADIENT_LINE: Color32 = Color32::from_rgb(80, 200, 80);
+const CORNER_QUAD: Color32 = Color32::from_rgb(230, 60, 60);
 const DASH: f32 = 4.0;
 const JUST_BELOW: f64 = 1e-6;
 const HANDLE: f32 = 4.0;
@@ -1941,6 +1942,16 @@ impl Workspace {
             let Some(t) = comp.node(name).and_then(|n| n.tool.tracker()) else {
                 continue;
             };
+            if t.operation().takes_corners() {
+                let at = |k: u32| {
+                    let p = t.patterns.get((k as usize).checked_sub(1)?)?;
+                    p.area_at(frame).map(|a| screen(a.center))
+                };
+                if let [Some(tl), Some(tr), Some(bl), Some(br)] = t.corner_patterns().map(at) {
+                    let stroke = Stroke::new(1.0, CORNER_QUAD);
+                    painter.add(egui::Shape::closed_line(vec![tl, tr, br, bl], stroke));
+                }
+            }
             for (k, pattern) in t.patterns.iter().enumerate() {
                 let pattern = &pattern.adopted(at as f64);
                 let held = (self.effects_page.boxed.as_ref())

@@ -3,7 +3,6 @@
 - Paths that a title, a clip or a polygon window follows.
 - Face finds on the GPU, and faces under 10 pixels.
 - Number plates, animals and screens as subjects.
-- Corner Positioning and Perspective Positioning of the Tracker.
 - Measure the Blend of a Tracker with BG Only and BG Over FG, and with FG Only on two more frames and with a mask.
 - Measure whether a track follows the keyframes of Search Width and Search Height.
 - Flatten Transform of the Tracker.

@@ -1,17 +1,11 @@
 use crate::color_spaces::{self, Curve, Matrix};
 use crate::composition::Corner;
 use crate::effect_keys::Keyed;
+use crate::grade::{inverse, product};
 use crate::keyframes::PictureValue;
 use crate::model::{
     ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping, BlurFilter, Border,
-    CellShape, CircleShape, ColorSpaceTransform, CompositeMode, Composition, DaySky, Effect,
-    EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod, Glow,
-    GlowAlpha, GlowFraming, GlowOutput, Grade, GradientRepeat, GradientStop, GradientType,
-    InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Media, Merge,
-    MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, Pattern, Picture,
-    PivotType, Plasma, PlasmaOperation, ReferenceTime, Scaling, ShadingElement, Sharpen, TextPlus,
-    Tool, Tracker, TrackerMerge, TrackerOperation, VideoInfo, Vignette, VignetteMode,
-    VignetteShape, WindowMethod,
+    CellShape, CircleShape, ColorSpaceTransform, CompositeMode, Composition, DaySky, Effect, EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod, Glow, GlowAlpha, GlowFraming, GlowOutput, Grade, GradientRepeat, GradientStop, GradientType, InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Media, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, Pattern, Picture, PivotType, Plasma, PlasmaOperation, ReferenceTime, Scaling, ShadingElement, Sharpen, TextPlus, Tool, Tracker, TrackerMerge, TrackerOperation, VideoInfo, Vignette, VignetteMode, VignetteShape, WindowMethod, MappingType,
 };
 use crate::motion::Area;
 use crate::render::{Moving, Placed};
@@ -23,6 +17,7 @@ type Weighed = (Places, f64);
 
 const LEAST_ZOOM: f64 = 1e-9;
 const LEAST_REACH: f64 = 1e-9;
+const STILL: [f64; 6] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
 const LEAST_BAR: f64 = 0.2;
 const LEAN_OUTSET: f64 = 0.5;
 const LEAST_LEAN: f64 = 0.0005;
@@ -1350,9 +1345,29 @@ pub struct Inking {
     pub element: ShadingElement,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Lookup {
+    Plane([[f64; 3]; 3]),
+    Bilinear {
+        corners: [[f64; 2]; 4],
+        affine: [f64; 6],
+        inverse: bool,
+    },
+}
+
+impl Lookup {
+    pub fn affine(m: [f64; 6]) -> Self {
+        Lookup::Plane(rows(m))
+    }
+}
+
+fn rows([a, b, e, c, d, f]: [f64; 6]) -> [[f64; 3]; 3] {
+    [[a, b, e], [c, d, f], [0.0, 0.0, 1.0]]
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Merging {
-    pub back: Option<[f64; 6]>,
+    pub back: Option<Lookup>,
     pub edges: MergeEdges,
     pub filter: FilterMethod,
     pub window: WindowMethod,
@@ -1371,7 +1386,7 @@ impl Merging {
     pub fn of(m: &Merge, blend: f64, (w, h): (f64, f64), masks: Masks) -> Self {
         Self {
             replaces: false,
-            back: m.lookup((w, h)),
+            back: m.lookup((w, h)).map(Lookup::affine),
             edges: m.edges(),
             filter: m.filter(),
             window: m.window(),
@@ -1636,9 +1651,8 @@ fn matched(t: &Tracker, (w, h): (f64, f64), (start, now): (i64, f64)) -> [[f64; 
             Some((c, c))
         }
     };
-    let still = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
     let Some((from, to)) = pivots else {
-        return [still, still];
+        return [STILL, STILL];
     };
     let mut turns = (0.0, 0.0);
     let mut ratios = (0.0, 0.0);
@@ -1675,6 +1689,58 @@ fn matched(t: &Tracker, (w, h): (f64, f64), (start, now): (i64, f64)) -> [[f64; 
     let undone = [[cos / s, sin / s], [-sin / s, cos / s]];
     let done = [[s * cos, -s * sin], [s * sin, s * cos]];
     [lookup(undone, from, to), lookup(done, to, from)]
+}
+
+fn cornered(t: &Tracker, (w, h): (f64, f64), now: f64) -> Option<Lookup> {
+    let at = |k: u32| {
+        let p = t.patterns.get((k as usize).checked_sub(1)?)?;
+        let [x, y] = p.area_at(now)?.center;
+        Some([x * w + 0.5, y * h - 0.5])
+    };
+    let [tl, tr, bl, br] = t.corner_patterns().map(at);
+    let quad = [tl?, tr?, br?, bl?];
+    let unit = [w, 0.0, 0.5, 0.0, h, -0.5];
+    let to_unit = [1.0 / w, 0.0, -0.5 / w, 0.0, 1.0 / h, 0.5 / h];
+    let spread = squared(quad);
+    let spreads = t.operation() == TrackerOperation::PerspectivePositioning;
+    let lookup = match (spreads, t.mapping()) {
+        (true, MappingType::Perspective) => Lookup::Plane(product(&spread?, &rows(to_unit))),
+        (false, MappingType::Perspective) => {
+            Lookup::Plane(product(&rows(unit), &inverse(&spread?)))
+        }
+        (true, MappingType::Bilinear) => Lookup::Bilinear {
+            corners: quad,
+            affine: to_unit,
+            inverse: false,
+        },
+        (false, MappingType::Bilinear) => Lookup::Bilinear {
+            corners: quad,
+            affine: unit,
+            inverse: true,
+        },
+    };
+    let finite = match lookup {
+        Lookup::Plane(m) => m.iter().flatten().all(|v| v.is_finite()),
+        Lookup::Bilinear { .. } => true,
+    };
+    finite.then_some(lookup)
+}
+
+fn squared([p0, p1, p2, p3]: [[f64; 2]; 4]) -> Option<[[f64; 3]; 3]> {
+    let d1 = [p1[0] - p2[0], p1[1] - p2[1]];
+    let d2 = [p3[0] - p2[0], p3[1] - p2[1]];
+    let d3 = [p0[0] - p1[0] + p2[0] - p3[0], p0[1] - p1[1] + p2[1] - p3[1]];
+    let det = d1[0] * d2[1] - d2[0] * d1[1];
+    if det == 0.0 {
+        return None;
+    }
+    let g = (d3[0] * d2[1] - d2[0] * d3[1]) / det;
+    let h = (d1[0] * d3[1] - d3[0] * d1[1]) / det;
+    Some([
+        [p1[0] - p0[0] + g * p1[0], p3[0] - p0[0] + h * p3[0], p0[0]],
+        [p1[1] - p0[1] + g * p1[1], p3[1] - p0[1] + h * p3[1], p0[1]],
+        [g, h, 1.0],
+    ])
 }
 
 fn first_reaching(last: i64, reached: impl Fn(i64) -> bool) -> i64 {
@@ -1922,19 +1988,35 @@ pub fn composed(
             Tool::Tracker(t) => first.map(|b| {
                 let f = came.get(1).copied().flatten();
                 let merge = t.merged();
-                let moving = t.operation() == TrackerOperation::MatchMove && !n.pass_through;
                 let fore = f.filter(|_| merge != TrackerMerge::BgOnly);
-                if !moving || (merge != TrackerMerge::BgOnly && f.is_none()) {
+                let still = Lookup::affine(STILL);
+                let lookups = match t.operation() {
+                    _ if n.pass_through => None,
+                    TrackerOperation::None => None,
+                    TrackerOperation::MatchMove => {
+                        Some(matched(t, (w, h), (c.start, source)).map(Lookup::affine))
+                    }
+                    _ if merge == TrackerMerge::BgOnly => None,
+                    _ => cornered(t, (w, h), source).map(|l| [l, still]),
+                };
+                let lookups = lookups.filter(|_| merge == TrackerMerge::BgOnly || f.is_some());
+                let Some([undo, redo]) = lookups else {
                     regs.read(b);
                     if let Some(f) = f {
                         let last = regs.read(f);
                         regs.freed(f, last && f != b);
                     }
                     return b;
-                }
-                let [undo, redo] = matched(t, (w, h), (c.start, source));
-                let base = t.merging();
-                let moved = |back: [f64; 6], replaces: bool, shaped: Masks, mix: f64| Merging {
+                };
+                let base = match t.operation().takes_corners() {
+                    true => Merge {
+                        filter_method: None,
+                        window_method: None,
+                        ..t.merging()
+                    },
+                    false => t.merging(),
+                };
+                let moved = |back: Lookup, replaces: bool, shaped: Masks, mix: f64| Merging {
                     back: Some(back),
                     replaces,
                     ..Merging::of(&base, mix, (w, h), shaped)
@@ -2892,6 +2974,97 @@ pub fn detail(placed: &[Placed]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn quad_tracker(op: TrackerOperation, mapping: MappingType) -> Tracker {
+        let at = |x: f64, y: f64| Pattern {
+            center: Some([x, y]),
+            ..Pattern::new("P".into())
+        };
+        Tracker {
+            operation: Some(op),
+            mapping_type: Some(mapping),
+            ..Tracker::of(vec![
+                at(0.125, 0.875),
+                at(0.875, 0.875),
+                at(0.125, 0.625),
+                at(0.625, 0.375),
+            ])
+        }
+    }
+
+    fn sent(l: Option<Lookup>, [x, y]: [f64; 2]) -> [f64; 2] {
+        let Some(Lookup::Plane(m)) = l else {
+            panic!("no plane lookup: {l:?}");
+        };
+        let w = m[2][0] * x + m[2][1] * y + m[2][2];
+        let at = |r: [f64; 3]| ((r[0] * x + r[1] * y + r[2]) / w * 1e9).round() / 1e9;
+        [at(m[0]), at(m[1])]
+    }
+
+    #[test]
+    fn corner_positioning_puts_each_corner_of_the_foreground_on_its_pattern() {
+        let t = quad_tracker(
+            TrackerOperation::CornerPositioning,
+            MappingType::Perspective,
+        );
+        let l = cornered(&t, (80.0, 80.0), 0.0);
+        let corners = [[10.5, 9.5], [70.5, 9.5], [50.5, 49.5], [10.5, 29.5]];
+        let got = corners.map(|p| sent(l, p));
+        assert_eq!(got, [[0.5, -0.5], [80.5, -0.5], [80.5, 79.5], [0.5, 79.5]]);
+    }
+
+    #[test]
+    fn corner_positioning_puts_the_middle_of_the_foreground_where_the_diagonals_cross() {
+        let t = quad_tracker(
+            TrackerOperation::CornerPositioning,
+            MappingType::Perspective,
+        );
+        let l = cornered(&t, (80.0, 80.0), 0.0);
+        assert_eq!(sent(l, [25.5, 24.5]), [40.5, 39.5]);
+    }
+
+    #[test]
+    fn perspective_positioning_takes_the_middle_of_the_frame_where_the_diagonals_cross() {
+        let op = TrackerOperation::PerspectivePositioning;
+        let t = quad_tracker(op, MappingType::Perspective);
+        let l = cornered(&t, (80.0, 80.0), 0.0);
+        assert_eq!(sent(l, [40.5, 39.5]), [25.5, 24.5]);
+    }
+
+    #[test]
+    fn bilinear_perspective_positioning_spreads_the_frame_over_the_four_patterns() {
+        let op = TrackerOperation::PerspectivePositioning;
+        let t = quad_tracker(op, MappingType::Bilinear);
+        let l = cornered(&t, (80.0, 80.0), 0.0);
+        let spread = Lookup::Bilinear {
+            corners: [[10.5, 9.5], [70.5, 9.5], [50.5, 49.5], [10.5, 29.5]],
+            affine: [0.0125, 0.0, -0.00625, 0.0, 0.0125, 0.00625],
+            inverse: false,
+        };
+        assert_eq!(l, Some(spread));
+    }
+
+    #[test]
+    fn bilinear_corner_positioning_finds_the_foreground_from_the_four_patterns() {
+        let t = quad_tracker(TrackerOperation::CornerPositioning, MappingType::Bilinear);
+        let l = cornered(&t, (80.0, 80.0), 0.0);
+        let found = Lookup::Bilinear {
+            corners: [[10.5, 9.5], [70.5, 9.5], [50.5, 49.5], [10.5, 29.5]],
+            affine: [80.0, 0.0, 0.5, 0.0, 80.0, -0.5],
+            inverse: true,
+        };
+        assert_eq!(l, Some(found));
+    }
+
+    #[test]
+    fn a_corner_without_its_pattern_gives_no_lookup() {
+        let mut t = quad_tracker(
+            TrackerOperation::CornerPositioning,
+            MappingType::Perspective,
+        );
+        t.corners = Some([1, 2, 3, 5]);
+        assert_eq!(cornered(&t, (80.0, 80.0), 0.0), None);
+    }
 
     fn landing(picture: Picture, uv: [f64; 2]) -> [f64; 2] {
         let placed = Placed {

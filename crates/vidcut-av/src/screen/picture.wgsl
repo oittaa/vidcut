@@ -1658,6 +1658,9 @@ struct Merging {
     how: vec4<f32>,
     slide: vec4<f32>,
     more: vec4<f32>,
+    z: vec4<f32>,
+    near: vec4<f32>,
+    far: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> merging: Merging;
@@ -1841,10 +1844,9 @@ fn merge_weight(d: f32, kernel: i32, window: i32) -> f32 {
     }
 }
 
-fn merge_filtered(q: vec2<f32>, size: vec2<i32>, edges: i32) -> vec4<f32> {
+fn merge_filtered(q: vec2<f32>, size: vec2<i32>, edges: i32, wide: vec2<f32>) -> vec4<f32> {
     let kernel = i32(merging.more.y);
     let window = i32(merging.more.z);
-    let wide = max(vec2<f32>(length(merging.x.xy), length(merging.y.xy)), vec2<f32>(1.0));
     let reach = merge_reach(kernel) * wide;
     var lo = vec2<i32>(ceil(q - 0.5 - reach));
     var hi = vec2<i32>(floor(q - 0.5 + reach));
@@ -1889,20 +1891,103 @@ fn merge_filtered(q: vec2<f32>, size: vec2<i32>, edges: i32) -> vec4<f32> {
     return color / total;
 }
 
+fn merge_affine(p: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(dot(merging.x.xy, p) + merging.x.z, dot(merging.y.xy, p) + merging.y.z);
+}
+
+fn merge_cross(a: vec2<f32>, b: vec2<f32>) -> f32 {
+    return a.x * b.y - a.y * b.x;
+}
+
+fn merge_unit(p: vec2<f32>) -> vec3<f32> {
+    let a = merging.near.xy;
+    let e = merging.near.zw - a;
+    let f = merging.far.zw - a;
+    let g = a - merging.near.zw + merging.far.xy - merging.far.zw;
+    let h = p - a;
+    let k2 = merge_cross(g, f);
+    let k1 = merge_cross(e, f) + merge_cross(h, g);
+    let k0 = merge_cross(h, e);
+    let disc = k1 * k1 - 4.0 * k0 * k2;
+    if disc < 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let q = -0.5 * (k1 + select(-1.0, 1.0, k1 >= 0.0) * sqrt(disc));
+    var best = vec3<f32>(0.0);
+    var least = 1e30;
+    for (var i = 0; i < 2; i++) {
+        let below = select(q, k2, i == 1);
+        if below == 0.0 {
+            continue;
+        }
+        let v = select(k0, q, i == 1) / below;
+        let side = e + g * v;
+        let across = dot(side, side);
+        if across == 0.0 {
+            continue;
+        }
+        let st = vec2<f32>(dot(h - f * v, side) / across, v);
+        let off = length(max(max(-st, st - vec2<f32>(1.0)), vec2<f32>(0.0)));
+        if off < least {
+            least = off;
+            best = vec3<f32>(st, 1.0);
+        }
+    }
+    return best;
+}
+
+fn merge_map(at: vec2<f32>) -> vec3<f32> {
+    switch i32(merging.more.w) {
+        case 1: {
+            let st = merge_affine(at);
+            let top = mix(merging.near.xy, merging.near.zw, st.x);
+            let bottom = mix(merging.far.zw, merging.far.xy, st.x);
+            return vec3<f32>(mix(top, bottom, st.y), 1.0);
+        }
+        case 2: {
+            let st = merge_unit(at);
+            return vec3<f32>(merge_affine(st.xy), st.z);
+        }
+        default: {
+            let w = dot(merging.z.xy, at) + merging.z.z;
+            if w <= 0.0 {
+                return vec3<f32>(0.0);
+            }
+            return vec3<f32>(merge_affine(at) / w, 1.0);
+        }
+    }
+}
+
+fn merge_wide(at: vec2<f32>, q: vec2<f32>) -> vec2<f32> {
+    if i32(merging.more.w) == 0 {
+        let w = dot(merging.z.xy, at) + merging.z.z;
+        let across = (merging.x.xy - q.x * merging.z.xy) / w;
+        let down = (merging.y.xy - q.y * merging.z.xy) / w;
+        return vec2<f32>(length(across), length(down));
+    }
+    let dx = merge_map(at + vec2<f32>(0.5, 0.0)).xy - merge_map(at - vec2<f32>(0.5, 0.0)).xy;
+    let dy = merge_map(at + vec2<f32>(0.0, 0.5)).xy - merge_map(at - vec2<f32>(0.0, 0.5)).xy;
+    return vec2<f32>(length(vec2<f32>(dx.x, dy.x)), length(vec2<f32>(dx.y, dy.y)));
+}
+
 fn merge_fore(at: vec2<f32>) -> vec4<f32> {
     if merging.x.w < 0.5 {
         return vec4<f32>(0.0);
     }
-    let q = vec2<f32>(dot(merging.x.xy, at) + merging.x.z, dot(merging.y.xy, at) + merging.y.z);
+    let found = merge_map(at);
+    if found.z < 0.5 {
+        return vec4<f32>(0.0);
+    }
+    let q = found.xy;
     let size = vec2<i32>(textureDimensions(merge_front));
     let edges = i32(merging.y.w);
     let kernel = i32(merging.more.y);
     if kernel == 0 {
         return merge_texel(vec2<i32>(floor(q)), size, edges);
     }
-    let shrinks = length(merging.x.xy) > 1.0 || length(merging.y.xy) > 1.0;
-    if kernel != 2 || shrinks {
-        return merge_filtered(q, size, edges);
+    let wide = merge_wide(at, q);
+    if kernel != 2 || wide.x > 1.0 || wide.y > 1.0 {
+        return merge_filtered(q, size, edges, max(wide, vec2<f32>(1.0)));
     }
     let base = floor(q - 0.5);
     let t = q - 0.5 - base;

@@ -15,9 +15,7 @@ use vidcut_core::model::{
     QUALIFIER_LUMA, QUALIFIER_SAT_SCALE,
 };
 use vidcut_core::place::{
-    Blurring, Boxing, Converting, Escaping, Figure, GlowSpread, Glowing, GrainTile, Graining,
-    Inking, Level, Making, Masks, Merging, Noising, Op, Outline, Painting, Picturing, Placing,
-    Program, Rippling, Shading, Shaping, Sharpening, Skying, Softening, Tiling, Work, Working,
+    Blurring, Boxing, Converting, Escaping, Figure, GlowSpread, Glowing, GrainTile, Graining, Inking, Level, Making, Masks, Merging, Noising, Op, Outline, Painting, Picturing, Placing, Program, Rippling, Shading, Shaping, Sharpening, Skying, Softening, Tiling, Work, Working, Lookup,
 };
 use vidcut_core::window_key::{
     CURVE_SAMPLE, FAR_OUTSIDE, Keying, Outline as WindowOutline, Shaped, texel_map,
@@ -533,12 +531,22 @@ fn mask_room<'a>(
 }
 
 fn merge_bytes(m: &Merging, masked: bool) -> Vec<u8> {
-    let [a, b, tx, c, d, ty] = m.back.unwrap_or_default();
+    let flat = |[a, b, e, c, d, f]: [f64; 6]| [[a, b, e], [c, d, f], [0.0, 0.0, 1.0]];
+    let (rows, kind, corners) = match m.back {
+        None => ([[0.0; 3]; 3], 0.0, [[0.0; 2]; 4]),
+        Some(Lookup::Plane(rows)) => (rows, 0.0, [[0.0; 2]; 4]),
+        Some(Lookup::Bilinear {
+            corners,
+            affine,
+            inverse,
+        }) => (flat(affine), if inverse { 2.0 } else { 1.0 }, corners),
+    };
+    let [[a, b, tx], [c, d, ty], [g, h, i]] = rows;
     let place = |k: Option<usize>| k.unwrap_or_default() as f64;
     let edges = place(MergeEdges::ALL.iter().position(|e| *e == m.edges));
     let mode = place(ApplyMode::ALL.iter().position(|e| *e == m.mode));
     let op = place(MergeOperator::ALL.iter().position(|e| *e == m.operator));
-    float_bytes(&[
+    let mut floats = vec![
         a,
         b,
         tx,
@@ -558,8 +566,14 @@ fn merge_bytes(m: &Merging, masked: bool) -> Vec<u8> {
         flag(m.clamp),
         place(FilterMethod::ALL.iter().position(|f| *f == m.filter)),
         place(WindowMethod::ALL.iter().position(|w| *w == m.window)),
+        kind,
+        g,
+        h,
+        i,
         0.0,
-    ])
+    ];
+    floats.extend(corners.iter().flatten());
+    float_bytes(&floats)
 }
 
 fn place_of<T: PartialEq>(all: &[T], v: &T) -> f64 {
@@ -3040,7 +3054,7 @@ fn bytes_bind(
 #[cfg(test)]
 mod tests {
     use vidcut_core::model::{FilterMethod, Merge, WindowMethod};
-    use vidcut_core::place::{Masks, Merging};
+    use vidcut_core::place::{Lookup, Masks, Merging};
 
     #[test]
     fn a_sinc_merge_sends_its_filter_and_its_window_by_their_places_in_the_menus() {
@@ -3053,5 +3067,30 @@ mod tests {
         let bytes = super::merge_bytes(&m, false);
         let at = |k: usize| f32::from_le_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap());
         assert_eq!((at(17), at(18)), (9.0, 2.0));
+    }
+
+    #[test]
+    fn a_bilinear_corner_lookup_sends_its_kind_its_affine_and_its_corners() {
+        let usual = Merging::of(&Merge::default(), 1.0, (4.0, 4.0), Masks::default());
+        let m = Merging {
+            back: Some(Lookup::Bilinear {
+                corners: [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0], [7.0, 8.0]],
+                affine: [10.0, 0.0, 0.5, 0.0, 20.0, -0.5],
+                inverse: true,
+            }),
+            ..usual
+        };
+        let bytes = super::merge_bytes(&m, false);
+        let floats: Vec<f32> = (0..bytes.len() / 4)
+            .map(|k| f32::from_le_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap()))
+            .collect();
+        let sent = [&floats[..8], &floats[19..]].concat();
+        assert_eq!(
+            sent,
+            [
+                10.0, 0.0, 0.5, 1.0, 0.0, 20.0, -0.5, 0.0, 2.0, 0.0, 0.0, 1.0, 0.0, 1.0, 2.0, 3.0,
+                4.0, 5.0, 6.0, 7.0, 8.0
+            ]
+        );
     }
 }

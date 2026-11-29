@@ -4,9 +4,7 @@ use crate::composition::{Corner, Frames, cleaned};
 use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::model::{
-    Background, Composition, Connect, DaySky, Ease, EffectValue, FastNoise, ImageFormat,
-    Mandelbrot, MotionPath, Node, PathSample, Pattern, PatternKind, Plasma, Project,
-    ShadingElement, Tool, ToolType,
+    Background, Composition, Connect, DaySky, Ease, EffectValue, FastNoise, ImageFormat, Mandelbrot, MotionPath, Node, PathSample, Pattern, PatternKind, Plasma, Project, ShadingElement, Tool, ToolType, Tracker, TrackerOperation,
 };
 use crate::request::{NodeChange, NodeInput, PatternTrim};
 
@@ -539,6 +537,7 @@ fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
                         }
                         std::cmp::Ordering::Less => t.pivot_tracker,
                     };
+                    t.corners = t.corners_without(k);
                     left.remove_pattern = false;
                 }
             }
@@ -550,7 +549,14 @@ fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
                 t.push_pattern(t.next_pattern(PatternKind::Point));
                 left.add_point = false;
             }
+            if left.operation.is_some_and(TrackerOperation::takes_corners) {
+                while t.patterns.len() < Tracker::CORNER_PATTERNS.len() {
+                    t.push_pattern(t.next_pattern(PatternKind::Model));
+                }
+            }
             given(&mut left.operation, &mut t.operation);
+            given(&mut left.mapping_type, &mut t.mapping_type);
+            given(&mut left.corners, &mut t.corners);
             given(&mut left.merge, &mut t.merge);
             given(&mut left.edges, &mut t.edges);
             given(&mut left.filter_method, &mut t.filter_method);
@@ -993,13 +999,16 @@ fn handle_checked(
 }
 
 fn selected(
-    t: &mut crate::model::Tracker,
-    was: &crate::model::Tracker,
+    t: &mut Tracker,
+    was: &Tracker,
     change: &NodeChange,
     (k, at, cleared): (u32, Option<i64>, bool),
 ) {
-    let added = usize::from(change.add_pattern) + usize::from(change.add_point);
-    let from = t.patterns.len().saturating_sub(added);
+    let had = was
+        .patterns
+        .len()
+        .saturating_sub(usize::from(change.remove_pattern));
+    let from = had.min(t.patterns.len());
     for p in &mut t.patterns[from..] {
         p.select_time = at.or(p.select_time);
         p.placed = true;
@@ -1409,8 +1418,51 @@ pub fn reset(p: &mut Project, id: &str, name: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use crate::model::{Pattern, Tracker};
+    use crate::model::{Node, Pattern, Tool, Tracker, TrackerOperation};
     use crate::request::NodeChange;
+
+    #[test]
+    fn rotate_clockwise_gives_each_corner_the_pattern_of_the_next_corner() {
+        let t = Tracker {
+            corners: Some([5, 6, 8, 7]),
+            ..Tracker::made()
+        };
+        assert_eq!(t.turned_corners(true), [6, 7, 5, 8]);
+    }
+
+    #[test]
+    fn rotate_counter_clockwise_undoes_rotate_clockwise() {
+        let t = Tracker {
+            corners: Some([6, 7, 5, 8]),
+            ..Tracker::made()
+        };
+        assert_eq!(t.turned_corners(false), [5, 6, 8, 7]);
+    }
+
+    #[test]
+    fn corner_positioning_adds_patterns_until_the_tracker_has_four() {
+        let n = Node::new("Tracker1", Tool::Tracker(Tracker::made()), [0.0, 0.0]);
+        let change = NodeChange {
+            operation: Some(TrackerOperation::CornerPositioning),
+            ..NodeChange::default()
+        };
+        let next = super::applied(&n, &change).unwrap();
+        let Tool::Tracker(t) = next.tool else {
+            panic!("not a tracker");
+        };
+        let got: Vec<_> = t
+            .patterns
+            .iter()
+            .map(|p| (p.name.as_str(), p.center))
+            .collect();
+        let want = [
+            ("Pattern 1", None),
+            ("Pattern 2", Some([0.75, 0.75])),
+            ("Pattern 3", Some([0.25, 0.25])),
+            ("Pattern 4", Some([0.75, 0.25])),
+        ];
+        assert_eq!(got, want);
+    }
 
     #[test]
     fn a_handle_drag_keeps_tracked_center_at_the_place_of_the_add() {
