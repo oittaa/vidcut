@@ -6315,6 +6315,7 @@ fn mutate(
             clip,
             node,
             element,
+            pattern,
             frame,
             value,
             ease,
@@ -6322,7 +6323,17 @@ fn mutate(
             let id = resolve_clip(p, clip, playhead)?;
             let frame = comp_frame(p, &id, *frame, playhead)
                 .ok_or_else(|| Error::usage("comp.key needs `frame`, or a playhead"))?;
-            ops::comp::key(p, &id, (node, *element), frame, (*value, *ease))?
+            let part = match (element, pattern) {
+                (Some(_), Some(_)) => {
+                    return Err(Error::usage(
+                        "comp.key takes `element` or `pattern`, not both",
+                    ));
+                }
+                (Some(e), None) => ops::comp::KeyPart::Element(*e),
+                (None, Some(k)) => ops::comp::KeyPart::Pattern(*k),
+                (None, None) => ops::comp::KeyPart::Node,
+            };
+            ops::comp::key(p, &id, (node, part), frame, (*value, *ease))?
         }
         Request::CompReset { clip, node } => {
             let id = resolve_clip(p, clip, playhead)?;

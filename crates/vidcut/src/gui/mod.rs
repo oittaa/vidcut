@@ -15,6 +15,7 @@ mod compressor;
 mod dialog;
 mod ducking;
 mod effect_browser;
+mod effect_overlay;
 mod effects_page;
 mod effects_search;
 mod equalizer;

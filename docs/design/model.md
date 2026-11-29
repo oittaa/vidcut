@@ -753,10 +753,10 @@ Writing:
     - `pivot_tracker` names a pattern by its number. A removal of an earlier pattern makes the number one less. A removal of that pattern sets it back to 1.
     - `Tracker.find` holds the values of Find (`FindValues`). `motion.find` takes each value that its request leaves out from them (`FindValues::over`).
     - `comp.set` with `find` replaces all of them. It keeps each given value, also one at its usual value.
-  - `Tool::Merge` holds a `Merge`: the transform of its foreground, its `MergeEdges`, its `ApplyMode`, its `MergeOperator` and its sliders.
+  - `Tool::Merge` holds a `Merge`: the transform of its foreground, its `MergeEdges`, its `FilterMethod`, its `WindowMethod`, its `ApplyMode`, its `MergeOperator` and its sliders.
     - It also holds the values of its depth merge (`Merge::depth_merge`). No picture has a depth channel. Thus `place::Merging` does not take them.
     - Its reference size (`Merge::reference`) gives the units that the Inspector shows its Center in. `place::Merging` does not take it. With `Merge::auto_resolution` on, it is the size that `composition_size` gives.
-  - `Tool::TextPlus` holds a `TextPlus`: its text, its font and face, its spacings, its anchors, its layout and its shading elements.
+  - `Tool::TextPlus` holds a `TextPlus`: its text, its font and face, its spacings, its anchors, its layout (`TextLayout`) and its shading elements.
     - It keeps only the `ShadingElement`s that are not at their usual values. `TextPlus::element` gives any element, kept or usual.
     - A `ShadingElement` has its own keyframes. `comp.set` and `comp.key` reach them with `element`.
   - `Tool::Background` holds a `Background`: its `BackgroundFill`, its four colors, its gradient and its `ImageFormat`.
@@ -780,6 +780,8 @@ Writing:
     - `Tracker.path_center` tells where a track puts the new part of a path (`PathCenter`, [analysis](analysis.md#tracks)).
     - Why: a track from Select Time starts from the box of the last handle drag, also where the path has a box. The viewer and the track take the same box.
     - The `AdaptiveMode` and the Match Tolerance of the `Tracker` act on its `point` patterns.
+    - A `Pattern` has its own keyframes (`Pattern.keys`): its offsets, and the search area of a `point` pattern. `comp.set` and `comp.key` reach them with `pattern`.
+    - `Node::sampled` samples them with the node. A track takes the search area on its first frame.
   - The Center of a node can follow a pattern of a Tracker of the same composition (`Node.connect`, a `Connect`).
     - `Composition::sampled` writes the value of each connected Center on a frame: the middle of the pattern plus its offset (`Pattern::offset_position_at`). Thus each tool reads its Center in one way.
     - With `size`, a mask also takes the box of the pattern as its picture. Only a mask takes `size`.
@@ -811,7 +813,8 @@ Writing:
   - Why: the names in the request are then those of the model. Each name has one field, and thus one text in the schema and in `--help`.
 - `ops::picture::composition_checked` checks the names, the joins, the loops and each node (`ops::picture::node_checked`). It is part of `ops::picture::checked`.
 - The keyframes of a node are in its `keys`, one `EffectKeys` for each `EffectValue` with keyframes.
-  - The trait `effect_keys::Keyed` holds the keyframe work of an `Effect`, a `Node` and a `Title`: read, write, sample, split, hold, scale, retime and retarget.
+  - The trait `effect_keys::Keyed` holds the keyframe work: read, write, sample, split, hold, scale, retime and retarget.
+  - An `Effect`, a `Node`, a `ShadingElement`, a `Pattern` and a `Title` have it.
   - An `Effect` and a `Node` give only the slots of their values (`Keyed::read_point`, `Keyed::write`). Why: then one copy of the keyframe work serves both.
   - The functions of `Picture` that work on keyframes do not change the keys of the nodes. Why: the keys are on frames of the file, and a trim or a speed change keeps those frames.
 - `picture.clear` of all the tools keeps the composition. `PictureTool::Composition` takes it off.
@@ -937,7 +940,7 @@ flowchart LR
 - `export.start` to an `.otio`, `.otioz` or `.otiod` path writes the timeline, or the range given. `otio::export` builds the document, and `export::timeline` writes it.
 - A file that vidcut wrote of a whole timeline holds the rest of the project too (`otio::holds_project`). `editor::open_otio` gives it back.
 - The file of another editor goes into the project (`timeline.import`), or into a new project (`editor::project_from_otio`).
-- [deviation X3](../deviations.md#x3-opentimelineio-interchange) tells why. [spec D40](../spec.md#12-decisions-on-gaps-and-contradictions) has the conventions.
+- [spec D40](../spec.md#12-decisions-on-gaps-and-contradictions) tells why, and has the conventions.
 
 **Bundles** (`bundle::plan`):
 

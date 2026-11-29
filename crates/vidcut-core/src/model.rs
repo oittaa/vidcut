@@ -6556,6 +6556,13 @@ pub struct Tracker {
     /// `canvas`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edges: Option<MergeEdges>,
+    /// How a `match_move` reads the moved picture between its pixels, as on
+    /// a `merge`. Usual: `linear`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter_method: Option<FilterMethod>,
+    /// The window of a `sinc` or a `bessel` filter. Usual: `hanning`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_method: Option<WindowMethod>,
     /// The math that puts one picture of a `match_move` on the other, as on
     /// a `merge`. Only `fg_over_bg` and `bg_over_fg` take it. Usual: `normal`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6879,6 +6886,11 @@ pub struct Pattern {
     /// box, not this point. Left out while it is the middle of the own box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tracked_center: Option<[f64; 2]>,
+    /// The keyframes of its `x_offset` and `y_offset`, and of the
+    /// `search_width` and `search_height` of a `point` pattern, on frames of
+    /// the composition. Left out when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<EffectKeys>,
 }
 
 /// The pattern of a tracker that the center of a node follows.
@@ -6899,8 +6911,9 @@ pub struct Connect {
 /// A merge of the picture on the `foreground` of its node over the
 /// picture on its `input`, the background. The result has the size of the
 /// background. First the foreground is flipped, sized, turned and moved,
-/// about its middle, and filtered linearly. A field left out is at its
-/// usual value. Its numbers can have keyframes, in the `keys` of its node.
+/// about its middle, and read with its `filter_method`. A field left out is
+/// at its usual value. Its numbers can have keyframes, in the `keys` of its
+/// node.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Merge {
     /// Where the middle of the foreground goes, `[x, y]` as fractions of
@@ -6928,6 +6941,12 @@ pub struct Merge {
     /// What lies around the foreground. Usual: `canvas`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edges: Option<MergeEdges>,
+    /// How the foreground is read between its pixels. Usual: `linear`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter_method: Option<FilterMethod>,
+    /// The window of a `sinc` or a `bessel` filter. Usual: `hanning`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_method: Option<WindowMethod>,
     /// The math that puts the foreground on the background. Usual: `normal`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub apply_mode: Option<ApplyMode>,
@@ -7269,23 +7288,60 @@ pub struct TextPlus {
     /// -1000000 to 1000000. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_spacing: Option<f64>,
-    /// The point of the text that goes on `center`, down, from -1 to 1. At
+    /// The point of the text that goes on `center`, down, from -1000000 to
+    /// 1000000. At
     /// -1 the top of the block, which is one em less the descent of the font
     /// above the first baseline. At 1 the last baseline. In between, a
-    /// straight blend; 0 is the middle. Usual: 0.
+    /// straight blend; 0 is the middle. In a text box, where the lines lie
+    /// down the box: -1 the first ascent on its top, 1 the last descent on
+    /// its bottom. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vertical_anchor: Option<f64>,
-    /// The point of each line that goes on `center`, across, from -1 to 1.
+    /// The point of each line that goes on `center`, across, from -1000000
+    /// to 1000000.
     /// At -1 the start of the line, at 1 the end of its last character's
-    /// advance, 0 the middle. Usual: 0.
+    /// advance, 0 the middle. In a text box, where each line lies across the
+    /// box: -1 its start on the left side, 1 its end on the right side.
+    /// Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub horizontal_anchor: Option<f64>,
+    /// In a `text_box`, how far the lines spread down to fill the box, from
+    /// -1000000 to 1000000. At 1 the block is as high as the box. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertical_justify: Option<f64>,
+    /// In a `text_box`, how far each line spreads across to fill the box,
+    /// from -1000000 to 1000000. At 1 the line is as wide as the box. The
+    /// spaces of the line take the room. Below 0 it does not spread. The
+    /// last line of each paragraph does not spread. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizontal_justify: Option<f64>,
+    /// How the lines lie. Usual: `point`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_type: Option<TextLayout>,
+    /// The width of the `text_box`, or the diameter of the `circle`, as a
+    /// part of the width of the picture, from 0 to 1000000. Usual: 0.5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    /// The height of the `text_box`, as a part of the height of the
+    /// picture, from 0 to 1000000. Usual: 0.5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    /// On, the lines of a `text_box` break at spaces to fit its width.
+    /// Usual: on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap_to_box: Option<bool>,
+    /// On, a `text_box` cuts off the text outside it. Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clip_to_box: bool,
+    /// How the characters fit along the `circle`. Usual: `spacing`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit_characters: Option<FitCharacters>,
     /// Where the text goes, `[x, y]` as fractions of the picture from its
-    /// bottom left, each from -10 to 10. Usual: `[0.5, 0.5]`.
+    /// bottom left, each from -1000000 to 1000000. Usual: `[0.5, 0.5]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub center: Option<[f64; 2]>,
-    /// How large the laid out text is, about `center`, from 0 to 1000000.
-    /// Usual: 1.
+    /// How large the laid out text is, about `center`, from -1000000 to
+    /// 1000000. Below 0 the text also turns half a turn. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_size: Option<f64>,
     /// Degrees the text is turned counterclockwise about `center`. Usual: 0.
@@ -7317,7 +7373,8 @@ pub struct ShadingElement {
     /// for element 4, else `text_fill`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appearance: Option<Appearance>,
-    /// Its color, `[r, g, b]`, each from 0. Usual: `[1, 0, 0]` for element 2,
+    /// Its color, `[r, g, b]`, each from -1000000 to 1000000. Usual:
+    /// `[1, 0, 0]` for element 2,
     /// `[0, 0, 0]` for element 3, `[0, 0, 1]` for element 4, else `[1, 1, 1]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<[f64; 3]>,
@@ -7370,6 +7427,46 @@ pub struct ShadingElement {
     /// when it has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<EffectKeys>,
+}
+
+/// How a `text_plus` lays out its lines.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TextLayout {
+    /// The anchors of the text go on `center`.
+    #[default]
+    Point,
+    /// The text lies in a box of `width` × `height` about `center`. The
+    /// anchors set where the lines lie in the box: -1 the top or the left
+    /// side, 1 the bottom or the right side. There the block goes from the
+    /// ascent of the first line to the descent of the last line.
+    TextBox,
+    /// The lines run clockwise along a circle about `center`, of `width`.
+    /// Each character stands upright on the circle. The text is laid out as
+    /// for `point`, with its anchor at the top of the circle. The vertical
+    /// anchor sets how far out the lines lie: at 1 the last baseline is on
+    /// the circle.
+    Circle,
+}
+
+/// How the characters of a `text_plus` fit along its `circle`. A character
+/// on the circle is narrower at its baseline than at the circle when its
+/// baseline is inside the circle.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FitCharacters {
+    /// The advances go along the circle. The characters keep their size.
+    None,
+    /// The advances go along the baseline of each line. Thus the characters
+    /// do not overlap at their baselines.
+    #[default]
+    Spacing,
+    /// The advances go along the circle. Each character is narrower or
+    /// wider by the radius of its baseline over the radius of the circle.
+    HorizontalSize,
+    /// As `horizontal_size`, but the character is also lower or higher,
+    /// about its baseline.
+    Size,
 }
 
 /// What a shading element of a `text_plus` draws.
@@ -7429,6 +7526,55 @@ pub enum MergeEdges {
     Duplicate,
     /// The foreground again, in a grid, each other copy mirrored.
     Mirror,
+}
+
+/// How a `merge` or the `match_move` of a `tracker` reads the moved
+/// picture between its pixels. Each filter but `nearest_neighbor` weighs
+/// the pixels near the point by a kernel of their distance d, in pixels of
+/// the picture, across and down. The weights add up to 1. Where the picture
+/// gets smaller by a factor, the kernel gets wider by that factor.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterMethod {
+    /// The pixel under the point, also where the picture gets smaller.
+    NearestNeighbor,
+    /// 1 for d under 0.5, and 0.5 at 0.5.
+    Box,
+    /// 1 - d, out to 1.
+    #[default]
+    Linear,
+    /// The quadratic B-spline, out to 1.5.
+    Quadratic,
+    /// The cubic B-spline, out to 2. It is soft.
+    Cubic,
+    /// The Catmull-Rom spline, out to 2.
+    CatmullRom,
+    /// exp(-2 d²), out to 2.5.
+    Gaussian,
+    /// The Mitchell-Netravali cubic with B and C at 1/3, out to 2.
+    Mitchell,
+    /// sinc(d) × sinc(d / 3), out to 3.
+    Lanczos,
+    /// sinc(d) × the window of `window_method`, out to 4.
+    Sinc,
+    /// 2 J1(π d) / (π d) × the window of `window_method`, out to 3.2383.
+    Bessel,
+}
+
+/// The window of a `sinc` or a `bessel` filter. t is d over the reach of
+/// the filter.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowMethod {
+    /// 0.5 + 0.5 cos(π t).
+    #[default]
+    Hanning,
+    /// 0.54 + 0.46 cos(π t).
+    Hamming,
+    /// 0.42 + 0.5 cos(π t) + 0.08 cos(2π t).
+    Blackman,
+    /// I0(6.5 √(1 - t²)) / I0(6.5).
+    Kaiser,
 }
 
 /// The math of a `merge`. F and B are the colors of the foreground and the
@@ -7800,7 +7946,9 @@ pub struct EffectKeys {
 /// and `level`, `soft_edge`, `border_width`, `center`, `width`, `height`,
 /// `angle`, `corner_radius`, `size`, `z_rotation`, `x_rotation` and
 /// `y_rotation` of a mask. A blur and an effect also have `blend`. A
-/// shading element of a `text_plus` has `opacity`, its color, `softness_x`,
+/// `text_plus` has `size`, `tracking`, `line_spacing`, its two anchors and
+/// its two justifies, `center`, `layout_size`, `angle`, and `width` and
+/// `height` of its text box. A shading element of a `text_plus` has `opacity`, its color, `softness_x`,
 /// `softness_y`, `shading_offset` and `priority`, with `thickness` on an
 /// outline, and `extend_horizontal`, `extend_vertical` and `round` on a
 /// border. A `background` has the four channels of each of its four
@@ -7810,6 +7958,8 @@ pub struct EffectKeys {
 /// `seethe_rate` and the four channels of `color1` and `color2`. A title has
 /// the values of its shadow and its background, from `shadow_offset` to
 /// `background_opacity`. `shadow_offset` and `background_center` are points.
+/// A pattern of a `tracker` has `x_offset` and `y_offset`, and a `point`
+/// pattern also `search_width` and `search_height`.
 /// `freeze` of a Film Grain is a curve from 0 to 1. Freeze is on where the
 /// curve is 0.5 or more.
 #[derive(
@@ -7913,6 +8063,8 @@ pub enum EffectValue {
     LayoutSize,
     VerticalAnchor,
     HorizontalAnchor,
+    VerticalJustify,
+    HorizontalJustify,
     Thickness,
     ExtendHorizontal,
     ExtendVertical,
@@ -7963,6 +8115,8 @@ pub enum EffectValue {
     BackgroundCornerRadius,
     BackgroundCenter,
     BackgroundOpacity,
+    SearchWidth,
+    SearchHeight,
 }
 
 /// What an effect does, with its own values.
@@ -7995,10 +8149,11 @@ pub enum EffectType {
     Sharpen,
 }
 
-/// A Gaussian blur. Its spread (the sigma of its curve) is 0.05625 × the
-/// strength² × the frame's width, times the zoom of the picture and of the
-/// compound clips around it. A channel value multiplies it for that channel
-/// and that way. It works on the code values, across and down the frame.
+/// A Gaussian blur. Its spread (the sigma of its curve) is 0.075 × the
+/// strength² × √(width × height) of the picture on the frame, after its fit
+/// and its zoom, times the zoom of the compound clips around it. A channel
+/// value multiplies it for that channel and that way. It works on the code
+/// values, across and down the frame.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct GaussianBlur {
     /// How strong the blur is, from 0 (none) to 1; with `split`, across.
@@ -8831,7 +8986,7 @@ impl GaussianBlur {
     pub const STRENGTH: f64 = 0.4;
     pub const STRENGTHS: (f64, f64) = (0.0, 1.0);
     pub const CHANNELS: (f64, f64) = (0.0, 2.0);
-    pub const SPREAD: f64 = 0.05625;
+    pub const SPREAD: f64 = 0.075;
     pub const SAME: [f64; 4] = [1.0; 4];
 
     pub fn across(&self) -> f64 {
@@ -8858,8 +9013,9 @@ impl GaussianBlur {
         self.border.unwrap_or_default()
     }
 
-    pub fn spreads(&self, width: f64) -> ([f64; 4], [f64; 4]) {
-        let of = |s: f64, k: [f64; 4]| k.map(|k| Self::SPREAD * s * s * width * k);
+    pub fn spreads(&self, [w, h]: [f64; 2]) -> ([f64; 4], [f64; 4]) {
+        let side = (w * h).sqrt();
+        let of = |s: f64, k: [f64; 4]| k.map(|k| Self::SPREAD * s * s * side * k);
         (
             of(self.across(), self.across_channels()),
             of(self.down(), self.down_channels()),

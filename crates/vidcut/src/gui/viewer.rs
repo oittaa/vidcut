@@ -491,6 +491,7 @@ impl Workspace {
             && !self.window_controls(ui, &area_resp, picture)
             && !self.reframe_controls(ui, &area_resp, picture)
             && !self.picture_controls(ui, &area_resp, picture)
+            && !self.effect_controls(ui, &area_resp, picture)
         {
             self.title_controls(ui, &area_resp, picture);
         }

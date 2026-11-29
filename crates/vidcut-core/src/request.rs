@@ -10,14 +10,15 @@ use crate::looks::{LookKind, SubtitleLook, TitleLook};
 use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, BackgroundFill, BlendMode, BlurClipping, BlurFilter,
     Border, BorderLevel, CellShape, CompositeMode, Connect, DuckDetect, DynamicZoom, Ease,
-    EbuLevel, EffectType, EffectValue, FillMethod, FindModel, FindValues, GeneratorKind, GlowAlpha,
-    GlowFraming, GlowOutput, Grade, GradeKeyKind, GradeWindow, GradientRepeat, GradientStop,
-    GradientType, GrainComposite, GrainPreset, Handle, JoinStyle, LowerThirdLine, MaskChannel,
-    MergeEdges, MergeOperator, Node, NoiseColoring, PaintMode, PathCenter, PathSample,
-    PatternChannel, PictureTool, PictureTransition, PivotType, Place, ReferenceTime, Stabilization,
-    StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle, TitleAlign, TitleAnchor,
-    TitleKind, TitleStyle, ToolType, TrackClip, TrackWay, TrackerMerge, TrackerOperation,
-    VignetteMode, VignetteShape, WindowKind, ZoomBox,
+    EbuLevel, EffectType, EffectValue, FillMethod, FilterMethod, FindModel, FindValues,
+    FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade, GradeKeyKind,
+    GradeWindow, GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset, Handle,
+    JoinStyle, LowerThirdLine, MaskChannel, MergeEdges, MergeOperator, Node, NoiseColoring,
+    PaintMode, PathCenter, PathSample, PatternChannel, PictureTool, PictureTransition, PivotType,
+    Place, ReferenceTime, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject,
+    SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip,
+    TrackWay, TrackerMerge, TrackerOperation, VignetteMode, VignetteShape, WindowKind,
+    WindowMethod, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -4690,7 +4691,8 @@ pub enum Request {
     },
     /// The Keyframe button of one value of a node of a clip's composition,
     /// or of all its values without `value`. With `element`, the values are
-    /// those of that shading element of a `text_plus`. With a keyframe on
+    /// those of that shading element of a `text_plus`. With `pattern`, they
+    /// are those of that pattern of a `tracker`, from 1. With a keyframe on
     /// `frame`, it removes the keyframes of those values on that frame.
     /// Without one, it puts a keyframe on `frame` on each of those values.
     /// With `ease`, it only gives the keyframes on `frame` that ease. A
@@ -4702,6 +4704,8 @@ pub enum Request {
         node: String,
         #[serde(default)]
         element: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pattern: Option<u32>,
         #[serde(default)]
         frame: Option<i64>,
         #[serde(default)]
@@ -5856,11 +5860,13 @@ pub enum Request {
     /// viewer's `transform`, `crop` or `dynamic_zoom` handles on the selected
     /// clip (the topmost clip at the playhead when none is selected), the
     /// viewer's `color_tool` (the switch, Auto Color and Reset of the Auto
-    /// Color tool of node 1), the viewer's `smart_reframe` box (the
-    /// `reference` that Reframe sends), `tools`, the viewer's row of
-    /// Transform, Crop, Dynamic Zoom, Color, Smart Reframe and their
-    /// buttons, `title_text` (the text of the selected title, or of the
-    /// topmost title at the playhead, to edit in place in the viewer),
+    /// Color tool of node 1), the viewer's `effects_overlay` (a handle on
+    /// the point of each effect of the selected clip), the viewer's
+    /// `smart_reframe` box (the `reference` that Reframe sends), `tools`,
+    /// the viewer's row of Transform, Crop, Dynamic Zoom, Color, Effects
+    /// Overlay, Smart Reframe and their buttons, `title_text` (the text of
+    /// the selected title, or of the topmost title at the playhead, to edit
+    /// in place in the viewer),
     /// `select_tool` (a tool to add on the effects page), `equalizer` (the
     /// Equalizer window of `track`), `dynamics` (the Dynamics window of
     /// `track`), `pan` (the Pan window of `track`), or `meters` (the meter
@@ -7722,8 +7728,13 @@ pub enum GuiPanel {
     /// The viewer's Smart Reframe box: the box on the frame that Reframe
     /// sends as the `reference` of `picture.reframe`.
     SmartReframe,
-    /// The viewer's Tools row: Transform, Crop, Dynamic Zoom, Color and
-    /// Smart Reframe, the flips, Swap, the ease, Auto Color and Reset.
+    /// The viewer's effect handles on the selected clip: a handle on the
+    /// point of each effect that is on and has one. A drag on a handle sends
+    /// `effects.set` with that point.
+    EffectsOverlay,
+    /// The viewer's Tools row: Transform, Crop, Dynamic Zoom, Color, Effects
+    /// Overlay and Smart Reframe, the flips, Swap, the ease, Auto Color and
+    /// Reset.
     Tools,
     /// The text of a title, to edit in place in the viewer, with a caret at
     /// its end: the first selected title at the playhead, else the topmost
@@ -8294,10 +8305,12 @@ pub struct NodeChange {
     /// Off, the viewer shows no handles of a mask.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_view_controls: Option<bool>,
-    /// The width of an ellipse or a rectangle mask.
+    /// The width of an ellipse or a rectangle mask, or of the text box or
+    /// the circle of a `text_plus`, as a part of the width of the picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<f64>,
-    /// The height of an ellipse or a rectangle mask.
+    /// The height of an ellipse or a rectangle mask, or of the text box of
+    /// a `text_plus`, as a part of the height of the picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<f64>,
     /// Degrees an ellipse or a rectangle mask, the foreground of a merge,
@@ -8318,6 +8331,13 @@ pub struct NodeChange {
     /// picture of a tracker.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edges: Option<MergeEdges>,
+    /// How a merge reads its foreground between its pixels, or a tracker
+    /// its moved picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter_method: Option<FilterMethod>,
+    /// The window of a `sinc` or a `bessel` filter of a merge or a tracker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_method: Option<WindowMethod>,
     /// The math that a merge or a tracker puts its foreground on its
     /// background with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -8381,15 +8401,38 @@ pub struct NodeChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_spacing: Option<f64>,
     /// The point of the text of a `text_plus` that goes on its center, down:
-    /// -1 the top of the block, 0 its middle, 1 the last baseline.
+    /// -1 the top of the block, 0 its middle, 1 the last baseline. In a text
+    /// box, where the lines lie down the box: -1 at its top, 1 at its bottom.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vertical_anchor: Option<f64>,
     /// The point of each line of a `text_plus` that goes on its center,
-    /// across: -1 its start, 0 its middle, 1 its end.
+    /// across: -1 its start, 0 its middle, 1 its end. In a text box, where
+    /// each line lies across the box: -1 at its left side, 1 at its right.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub horizontal_anchor: Option<f64>,
+    /// How far the lines of a `text_plus` in a text box spread down to
+    /// fill the box, from -1000000 to 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertical_justify: Option<f64>,
+    /// How far each line of a `text_plus` in a text box spreads across to
+    /// fill the box, from -1000000 to 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizontal_justify: Option<f64>,
+    /// How the lines of a `text_plus` lie.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_type: Option<TextLayout>,
+    /// On, the lines of a `text_plus` in a text box break at spaces to fit
+    /// its width.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap_to_box: Option<bool>,
+    /// On, a `text_plus` in a text box cuts off the text outside the box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip_to_box: Option<bool>,
+    /// How the characters of a `text_plus` fit along its circle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit_characters: Option<FitCharacters>,
     /// How large the laid out text of a `text_plus` is, about its center,
-    /// from 0 to 1000000.
+    /// from -1000000 to 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_size: Option<f64>,
     /// The shading element of a `text_plus` that `color`, `opacity` and the
@@ -8991,8 +9034,8 @@ pub struct KindChange {
     /// The middle of a Vignette's shape, in `advanced`, `[x, y]` as fractions
     /// of the picture from its bottom left, each from -1000000 to 1000000.
     /// The middle of a mask node, where a merge puts the middle of its
-    /// foreground, or where a `text_plus` puts its text, the same way, each
-    /// from -10 to 10.
+    /// foreground, the same way, each from -10 to 10. Where a `text_plus`
+    /// puts its text, each from -1000000 to 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub center: Option<Vec<f64>>,
     /// How much of the picture shows through a Vignette's color, in
@@ -9000,7 +9043,8 @@ pub struct KindChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transparency: Option<f64>,
     /// The color around a Vignette's shape, `[r, g, b]` in code values. The
-    /// color of a shading element of a `text_plus`, `[r, g, b]`, each from 0.
+    /// color of a shading element of a `text_plus`, `[r, g, b]`, each from
+    /// -1000000 to 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<Vec<f64>>,
     /// How strong a Sharpen's detail of the brightness is, from 1 (no change)

@@ -431,7 +431,7 @@ The bar and the Jobs button:
 - `Plan::shared` is for a drag (`Gesture::Edits`). The ripple trims on one track share the amount, and the other trims get all of it.
 - Several trims go as one `apply`. Thus one undo step takes them back.
 
-**Track rows** ([deviation X11](../deviations.md#x11-the-lower-timeline-keeps-its-height-and-its-tracks-scroll)).
+**Track rows** ([deviation X8](../deviations.md#x8-the-lower-timeline-keeps-its-height-and-its-tracks-scroll)).
 
 - `Rows::layout` lays out the rows of the lower timeline from the bottom, and shrinks them to fit, down to a minimum.
 - When they still overflow, the wheel (`scroll_rows`) and the scrollbar (`row_scrollbar`) lift them (`TimelineView::rows_lift`, `Rows::overflow`).
@@ -551,7 +551,10 @@ The bar and the Jobs button:
 
 **Pictures.**
 
-- T, Shift+T, Alt+T, the clip menu, the Tools row (`Workspace::picture_tools_row`) and `gui.show` set the viewer's tool (`placing::Grab`). The Tools row has Transform, Crop, Dynamic Zoom and Color.
+- T, Shift+T, Alt+T, the clip menu, the Tools row (`Workspace::picture_tools_row`) and `gui.show` set the viewer's tool (`placing::Grab`).
+  - The Tools row has Transform, Crop, Dynamic Zoom, Color, Effects Overlay and Smart Reframe.
+  - Shift+` puts the current tool away and brings it back.
+    - `Workspace::toggle_overlay` keeps the tool that it put away.
 - `Guides::overlay` builds the framing and safe-area guides in egui, not `Screen::draw`. Thus an export leaves them out ([gotchas](../gotchas.md#resolves-edits)).
 - `viewer.guides` changes `ViewerPrefs`. The snapshot carries `guides` and `show_upscale`.
 - `viewer.scopes` changes `ViewerPrefs` too, and the snapshot carries `scopes`.
@@ -569,6 +572,10 @@ The bar and the Jobs button:
 - A drag, or a run of wheel notches (`Wheeled`, `Workspace::settle_picture_wheel`), ends in one `picture.set`.
 - The dragged picture goes to the core with `Handle::preview_pictures`. After it, the sent picture goes there until the project has it (`tools::landing`).
 - The boxes of a Dynamic Zoom are the picture placed with the start box and with the end box (`Shown::ends`). Thus they stay in place while the clip plays.
+- `Workspace::effect_controls` draws a handle on the point of each effect (`OnFrame::point_of`).
+  - `placing::effect_frame` builds the map as the render does. On an adjustment clip, `Placed::for_effects` takes the transform of the clip away first. Thus the handle is where the effect works.
+  - A drag maps the pointer back to a value (`OnFrame::place_of`). It ends in one `effects.set` (`Workspace::land_effect`).
+  - The dragged picture goes to the core as it is (`Workspace::effect_wanted`), as the picture of a path does.
 
 **The Color page** (`Workspace::primaries_panel`).
 
@@ -926,7 +933,7 @@ The bar and the Jobs button:
 - Another `Lru` keeps the tiles that did not decode (`FAILED_KEPT`). A tile that leaves it is tried once more when it shows again.
 - All workers share one `Lru` of the blocks that they read from disk (`Blocks`, `BLOCKS_KEPT`). A worker that writes a block removes it from this `Lru`.
 
-**Imports** ([deviation X13](../deviations.md#x13-files-and-folders-dropped-on-the-window-go-into-the-open-bin)).
+**Imports** ([deviation X10](../deviations.md#x10-files-and-folders-dropped-on-the-window-go-into-the-open-bin)).
 
 - Import Media, Import Media Folder and dropped files each queue a `Pick`. `Workspace::import_window` takes the picks in order.
 - The paths of a drop gather until a frame brings no more. Why: winit sends each file as its own event, and a split run of numbered images would ask twice.

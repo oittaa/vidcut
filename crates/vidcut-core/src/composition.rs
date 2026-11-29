@@ -4,10 +4,11 @@ use crate::effect_keys::Keyed;
 use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, Blur, BlurClipping,
     BlurFilter, BorderLevel, Clip, Composition, Connect, EffectKind, EffectType, EffectValue,
-    FastNoise, GradientRepeat, GradientStop, GradientType, ImageFormat, JoinStyle, Mask,
-    MaskChannel, Merge, MergeEdges, MergeOperator, MotionPath, Node, NoiseColoring, PaintMode,
-    PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Project, ReferenceTime,
-    ShadingElement, SubPixel, TextPlus, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation,
+    FastNoise, FilterMethod, FitCharacters, GradientRepeat, GradientStop, GradientType,
+    ImageFormat, JoinStyle, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MotionPath, Node,
+    NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Project,
+    ReferenceTime, ShadingElement, SubPixel, TextLayout, TextPlus, Tool, ToolType, Tracker,
+    TrackerMerge, TrackerOperation, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::FileClock;
@@ -221,6 +222,7 @@ impl Pattern {
             select_time: None,
             placed: false,
             tracked_center: None,
+            keys: Vec::new(),
         }
     }
 
@@ -384,6 +386,8 @@ impl Tracker {
             operation: None,
             merge: None,
             edges: None,
+            filter_method: None,
+            window_method: None,
             apply_mode: None,
             operator: None,
             subtractive_additive: None,
@@ -420,6 +424,8 @@ impl Tracker {
     pub fn merging(&self) -> Merge {
         Merge {
             edges: self.edges,
+            filter_method: self.filter_method,
+            window_method: self.window_method,
             apply_mode: self.apply_mode,
             operator: self.operator,
             subtractive_additive: self.subtractive_additive,
@@ -476,6 +482,14 @@ impl Merge {
 
     pub fn edges(&self) -> MergeEdges {
         self.edges.unwrap_or_default()
+    }
+
+    pub fn filter(&self) -> FilterMethod {
+        self.filter_method.unwrap_or_default()
+    }
+
+    pub fn window(&self) -> WindowMethod {
+        self.window_method.unwrap_or_default()
     }
 
     pub fn mode(&self) -> ApplyMode {
@@ -919,8 +933,8 @@ impl GradientRepeat {
 impl TextPlus {
     pub const SIZE: f64 = 0.08;
     pub const STYLE: &str = "Bold";
-    pub const SPACINGS: (f64, f64) = (-1e6, 1e6);
-    pub const ANCHORS: (f64, f64) = (-1.0, 1.0);
+    pub const VALUES: (f64, f64) = (-1e6, 1e6);
+    pub const BOX: f64 = 0.5;
 
     pub fn scale(&self) -> f64 {
         self.size.unwrap_or(Self::SIZE)
@@ -950,6 +964,26 @@ impl TextPlus {
         self.layout_size.unwrap_or(1.0)
     }
 
+    pub fn justifies(&self) -> [f64; 2] {
+        [self.horizontal_justify, self.vertical_justify].map(|j| j.unwrap_or(0.0))
+    }
+
+    pub fn arrangement(&self) -> TextLayout {
+        self.layout_type.unwrap_or_default()
+    }
+
+    pub fn boxed(&self) -> [f64; 2] {
+        [self.width, self.height].map(|v| v.unwrap_or(Self::BOX))
+    }
+
+    pub fn wraps(&self) -> bool {
+        self.wrap_to_box.unwrap_or(true)
+    }
+
+    pub fn fit(&self) -> FitCharacters {
+        self.fit_characters.unwrap_or_default()
+    }
+
     pub fn turn(&self) -> f64 {
         self.angle.unwrap_or(0.0)
     }
@@ -977,6 +1011,36 @@ impl TextPlus {
             .collect();
         on.sort_by(|a, b| (a.rank().total_cmp(&b.rank())).then(b.element.cmp(&a.element)));
         on
+    }
+}
+
+impl TextLayout {
+    pub const ALL: [TextLayout; 3] = [TextLayout::Point, TextLayout::TextBox, TextLayout::Circle];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TextLayout::Point => "Point",
+            TextLayout::TextBox => "Text Box",
+            TextLayout::Circle => "Circle",
+        }
+    }
+}
+
+impl FitCharacters {
+    pub const ALL: [FitCharacters; 4] = [
+        FitCharacters::None,
+        FitCharacters::Spacing,
+        FitCharacters::HorizontalSize,
+        FitCharacters::Size,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FitCharacters::None => "None",
+            FitCharacters::Spacing => "Adjust Spacing to Fit",
+            FitCharacters::HorizontalSize => "Adjust Horizontal Size to Fit",
+            FitCharacters::Size => "Adjust Size to Fit",
+        }
     }
 }
 
@@ -1077,7 +1141,7 @@ impl ShadingElement {
     pub const EXTEND: f64 = 0.2;
     pub const SOFTNESS: f64 = 0.000589;
     pub const SOFT_EDGE: f64 = 0.3;
-    pub const COLORS: (f64, f64) = (0.0, 1e6);
+    pub const COLORS: (f64, f64) = (-1e6, 1e6);
     pub const OPACITIES: (f64, f64) = (0.0, 1.0);
     pub const AMOUNTS: (f64, f64) = (0.0, 1e6);
     pub const SHIFTS: (f64, f64) = (-1e6, 1e6);
@@ -1302,6 +1366,60 @@ impl MergeOperator {
             MergeOperator::Mask => "Mask",
             MergeOperator::Stencil => "Stencil",
             MergeOperator::Under => "Under",
+        }
+    }
+}
+
+impl FilterMethod {
+    pub const ALL: [FilterMethod; 11] = [
+        FilterMethod::NearestNeighbor,
+        FilterMethod::Box,
+        FilterMethod::Linear,
+        FilterMethod::Quadratic,
+        FilterMethod::Cubic,
+        FilterMethod::CatmullRom,
+        FilterMethod::Gaussian,
+        FilterMethod::Mitchell,
+        FilterMethod::Lanczos,
+        FilterMethod::Sinc,
+        FilterMethod::Bessel,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FilterMethod::NearestNeighbor => "Nearest Neighbor",
+            FilterMethod::Box => "Box",
+            FilterMethod::Linear => "Linear",
+            FilterMethod::Quadratic => "Quadratic",
+            FilterMethod::Cubic => "Cubic",
+            FilterMethod::CatmullRom => "Catmull-Rom",
+            FilterMethod::Gaussian => "Gaussian",
+            FilterMethod::Mitchell => "Mitchell",
+            FilterMethod::Lanczos => "Lanczos",
+            FilterMethod::Sinc => "Sinc",
+            FilterMethod::Bessel => "Bessel",
+        }
+    }
+
+    pub fn windowed(self) -> bool {
+        matches!(self, FilterMethod::Sinc | FilterMethod::Bessel)
+    }
+}
+
+impl WindowMethod {
+    pub const ALL: [WindowMethod; 4] = [
+        WindowMethod::Hanning,
+        WindowMethod::Hamming,
+        WindowMethod::Blackman,
+        WindowMethod::Kaiser,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            WindowMethod::Hanning => "Hanning",
+            WindowMethod::Hamming => "Hamming",
+            WindowMethod::Blackman => "Blackman",
+            WindowMethod::Kaiser => "Kaiser",
         }
     }
 }
@@ -1733,6 +1851,7 @@ impl Tool {
                         .iter()
                         .map(|p| Pattern {
                             offset: None,
+                            keys: Vec::new(),
                             ..p.clone()
                         })
                         .collect(),
@@ -2098,19 +2217,22 @@ impl Composition {
     }
 
     pub fn sampled(&self, at: f64, frame: f64) -> Composition {
-        let mut nodes: Vec<Node> = self.nodes.iter().map(|n| n.sampled(at)).collect();
-        for n in &mut nodes {
-            let to = n.connect.as_ref().and_then(|c| self.pattern(c));
-            if let Some(to) = to.and_then(|p| p.offset_position_at(frame)) {
-                n.write_point(EffectValue::Center, to);
-            }
-        }
-        Composition {
-            nodes,
+        let mut out = Composition {
+            nodes: self.nodes.iter().map(|n| n.sampled(at)).collect(),
             loop_play: self.loop_play,
             ping_pong: self.ping_pong,
             start: self.start,
+        };
+        let followed: Vec<Option<[f64; 2]>> = (out.nodes.iter())
+            .map(|n| n.connect.as_ref().and_then(|c| out.pattern(c)))
+            .map(|p| p.and_then(|p| p.offset_position_at(frame)))
+            .collect();
+        for (n, to) in out.nodes.iter_mut().zip(followed) {
+            if let Some(to) = to {
+                n.write_point(EffectValue::Center, to);
+            }
         }
+        out
     }
 
     pub fn shows(&self) -> bool {
