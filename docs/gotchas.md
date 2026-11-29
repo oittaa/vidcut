@@ -949,6 +949,12 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - Else the dissolve goes away. The user did not ask for this loss.
   - vidcut does not copy this fault. A dissolve goes inside when its clips go inside, and it plays there (`edit.compound`).
   - `edit.decompose` brings such a dissolve back.
+- **The control of a Mosaic Blur Position does not move with the Zoom and Position of the clip.**
+  - Open FX Overlay draws the asterisk where the point is at Zoom 1 and Position 0. The Zoom scales its size only.
+  - The mosaic works after Zoom and Position ([spec §8.16](spec.md#816-effects-pp-765-3526-3536)). Thus on a moved clip, the asterisk is away from the grid.
+  - Two reads agree: a clip at Zoom 0.5 and Position X 400, and a clip at Zoom 2 and Position X 300.
+  - vidcut does not copy this fault. The handle is on the point of the grid on the frame (`OnFrame::point_of`).
+  - A Vignette Center does not follow Zoom and Position. Its handle is thus at the same place in the two apps.
 
 ## Resolve's scopes
 
