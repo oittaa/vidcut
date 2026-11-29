@@ -117,7 +117,7 @@ pub struct Strip {
     pub into: Option<usize>,
     /// The Dialogue Leveler of its track. It runs on the whole mix, across
     /// the edges and gaps of the clips. Left out when it is not heard, and
-    /// on a track or a project of more than two channels.
+    /// on a track of more than two channels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leveler: Option<crate::model::DialogueLeveler>,
     /// The Dynamics of its track. Left out when they are not heard.
@@ -4930,6 +4930,7 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
         t.equalizer = None;
         t.pan = 0.0;
         t.pan_on = true;
+        t.outputs = vec![crate::model::Bus::id(0)];
         for x in &mut t.clips {
             x.enabled = true;
             if let Some(s) = x.audio.as_mut() {
@@ -4947,7 +4948,10 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
             }
         }
     }
-    flatten(&alone, from, to)
+    let mut plan = flatten(&alone, from, to)?;
+    plan.buses.clear();
+    plan.bus = 0;
+    Ok(plan)
 }
 
 pub fn clip_frame(p: &Project, clip: &str, at: i64) -> Result<VideoPiece> {

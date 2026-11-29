@@ -112,7 +112,7 @@ Ducking:
 
 Dialogue Leveler of a track:
 
-- `Workspace::leveler_controls` puts the FX row with the slot "Dial Lev" on each strip of the Mixer. A track or a project of more than two channels has no slot.
+- `Workspace::leveler_controls` puts the FX row with the slot "Dial Lev" on each strip of the Mixer. A track of more than two channels has no slot.
 - The dot of the slot sends `track.set` with `dialogue_leveler` and `on`. Controls opens the window (`Workspace::track_leveler_window`).
 - Each change in the window is one `track.set`, thus one undo step. Output Gain goes when its drag ends.
 

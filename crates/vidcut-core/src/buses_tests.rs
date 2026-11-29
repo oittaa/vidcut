@@ -156,6 +156,24 @@ fn a_track_with_no_outputs_is_not_in_the_plan() {
 }
 
 #[test]
+fn normalize_measures_a_clip_without_the_buses() {
+    let mut f = Fixture::new(&[(4.0, true)]);
+    let c = f.append("m1", 0, 50);
+    f.ok(req("bus.set", json!({"bus": "B1", "volume_db": -6.0})));
+    let plan = crate::render::sound_alone(f.editor.project(), &c).unwrap();
+    assert_eq!((plan.buses.len(), plan.bus), (0, 0));
+}
+
+#[test]
+fn normalize_measures_a_clip_on_a_track_with_no_outputs() {
+    let mut f = Fixture::new(&[(4.0, true)]);
+    let c = f.append("m1", 0, 50);
+    f.ok(req("track.set", json!({"track": "A1", "outputs": []})));
+    let plan = crate::render::sound_alone(f.editor.project(), &c).unwrap();
+    assert_eq!((plan.audio.len(), plan.strips.len()), (1, 1));
+}
+
+#[test]
 fn a_track_mixes_in_its_own_format() {
     let mut f = with_sound();
     f.ok(req("bus.add", json!({"format": "5.1"})));

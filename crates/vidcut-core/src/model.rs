@@ -250,8 +250,7 @@ pub struct Timeline {
     /// `all`.
     #[serde(default)]
     pub clip_filter: ClipFilter,
-    /// Its own buses, `B1` first. Left out, it has one: Bus 1, with the
-    /// channels of the project.
+    /// Its own buses, `B1` first. Left out, it has one: Bus 1, in Stereo.
     #[serde(default)]
     pub buses: Option<Vec<Bus>>,
     /// Video tracks `V1…` first, then audio tracks `A1…`.
@@ -2475,8 +2474,7 @@ pub struct Track {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_isolation: Option<VoiceIsolation>,
     /// The Dialogue Leveler of an audio track, on the mix of its clips,
-    /// before its Dynamics. It runs on a track of one or two channels, in a
-    /// project of one or two channels.
+    /// before its Dynamics. It runs on a track of one or two channels.
     /// Left out when the track has none, as a new track: then it is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dialogue_leveler: Option<DialogueLeveler>,

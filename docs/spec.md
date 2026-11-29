@@ -915,7 +915,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - A Stereo track plays channels 1 and 2 of a 5.1, 7.1 or four-channel clip, one to each side.
   - vidcut: a clip of one channel plays at its full level on each side, on a track of each type but mono. A mono track gives −3 dB on each side at Pan 0 (§9, Clip pan).
   - vidcut: a channel of the track that the clip does not fill is silent (not measured).
-  - vidcut: a track of three channels or more mixes into the channels of the project as a file with its channels does (not measured).
+  - vidcut: a track of three channels or more goes to each of its buses by the rules of §9.2.
   - vidcut: an Adaptive track of more than 24 channels mixes its first 24 channels. FFmpeg has no layout of more channels (not measured).
 - **Sound tracks of a file:**
   - A file has a sound track for each audio stream of one to four channels.
