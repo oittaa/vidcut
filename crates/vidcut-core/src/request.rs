@@ -1359,7 +1359,8 @@ pub enum Request {
     /// included. Its picture stays on the lowest of their video tracks; a
     /// clip that was left out there puts it on a new track above. Its sound
     /// goes on the first audio track free there, and the two stay linked.
-    /// `name` is optional. Returns its clips.
+    /// A clip on a locked track stays out, whole. `name` is optional.
+    /// Returns its clips.
     #[serde(rename = "edit.compound")]
     EditCompound {
         clips: OneOrMany<ClipRef>,
@@ -1381,8 +1382,8 @@ pub enum Request {
     /// their tracks. It makes a compound clip of what is
     /// between them. It goes on the lowest picture track and the lowest
     /// sound track with clips in the range, and the clips outside the range
-    /// stay. A clip in the range on a
-    /// locked track refuses it. A cue on a locked subtitle track stays whole.
+    /// stay. A clip on a locked track stays out, whole, and so does a cue on
+    /// a locked subtitle track.
     /// `range` defaults to the timeline's marks,
     /// which stay. With one mark, the range runs from the start of the
     /// timeline or to its end. `name` is optional. Returns its clips.
