@@ -1989,6 +1989,7 @@ fn paint_color(i: i32) -> vec4<f32> {
 }
 
 const LAB_WHITE = vec3<f32>(0.95047, 1.0, 1.08883);
+const HALF_TURN_NEAR: f32 = 0.0001;
 const RGB_TO_XYZ = mat3x3<f32>(
     vec3<f32>(0.4124564, 0.2126729, 0.0193339),
     vec3<f32>(0.3575761, 0.7151522, 0.1191920),
@@ -2096,7 +2097,8 @@ fn space_mix(a: vec4<f32>, b: vec4<f32>, k: f32, space: i32) -> vec4<f32> {
     var m = mix(p, q, k);
     if space == 1 || space == 2 {
         let d = q.x - p.x;
-        let turn = d - floor(d + 0.5);
+        let near = d - floor(d + 0.5);
+        let turn = select(near, -0.5, abs(abs(near) - 0.5) < HALF_TURN_NEAR);
         let h = p.x + turn * k;
         m.x = h - floor(h);
     }

@@ -938,12 +938,19 @@ impl InterpolationSpace {
         }
     }
 
+    pub const HALF_TURN_NEAR: f64 = 1e-4;
+
     pub fn blend(self, a: [f64; 4], b: [f64; 4], k: f64) -> [f64; 4] {
         let mix = |x: f64, y: f64| x + (y - x) * k;
         let [p, q] = [a, b].map(|c| self.into_space([c[0], c[1], c[2]]));
         let mut m: [f64; 3] = std::array::from_fn(|i| mix(p[i], q[i]));
         if matches!(self, InterpolationSpace::Hls | InterpolationSpace::Hsv) {
-            let turn = (q[0] - p[0]) - (q[0] - p[0] + 0.5).floor();
+            let d = q[0] - p[0];
+            let near = d - (d + 0.5).floor();
+            let turn = match (near.abs() - 0.5).abs() < Self::HALF_TURN_NEAR {
+                true => -0.5,
+                false => near,
+            };
             m[0] = (p[0] + turn * k).rem_euclid(1.0);
         }
         let [r, g, bl] = self.out_of_space(m);
@@ -2457,6 +2464,12 @@ mod tests {
         let got =
             InterpolationSpace::Hls.blend([0.5, 0.5, 0.5, 1.0], [1.0, 0.0, 0.0, 1.0], 0.25052);
         assert!(near(got, [0.62526, 0.37474, 0.37474, 1.0]), "{got:?}");
+    }
+
+    #[test]
+    fn hues_half_a_turn_apart_turn_the_way_of_falling_hue() {
+        let got = InterpolationSpace::Hsv.blend([0.0, 0.3, 0.2, 1.0], [1.0, 0.7, 0.8, 1.0], 0.5);
+        assert!(near(got, [0.5795833, 0.65, 0.2275, 1.0]), "{got:?}");
     }
 
     #[test]
