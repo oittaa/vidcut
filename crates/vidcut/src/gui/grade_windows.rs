@@ -165,6 +165,7 @@ pub(super) fn reset(w: &GradeWindow, frame: [f64; 2]) -> GradeWindow {
         on: w.on,
         name: w.name.clone(),
         mask: w.mask,
+        track: w.track.clone(),
         ..GradeWindow::new(w.shape.kind(), frame)
     }
 }

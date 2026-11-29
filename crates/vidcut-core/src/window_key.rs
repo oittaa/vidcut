@@ -1,4 +1,7 @@
-use crate::model::{CurvePoint, GradeNode, GradeWindow, KeyOutput, WindowShape};
+use std::sync::Arc;
+
+use crate::model::{CurvePoint, GradeNode, GradeWindow, KeyOutput, WindowShape, WindowTrack};
+use crate::stabilize::{Matrix, SAME, inverse, times};
 
 pub const PAN_STEP: f64 = 81.92;
 pub const SOFT_STEP: f64 = 16.0;
@@ -22,6 +25,7 @@ pub const FLAT_ERROR: f64 = 0.05;
 pub const FLAT_DEPTH: u32 = 8;
 pub const MITER_MOST: f64 = 4.0;
 pub const SAME_POINT: f64 = 1e-9;
+pub const HORIZON: f64 = 1e-6;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outline {
@@ -64,6 +68,7 @@ pub struct Shaped {
     pub opacity: f64,
     pub starts: bool,
     pub ends: bool,
+    pub track: Matrix,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -144,7 +149,7 @@ impl Keying {
         let groups: Vec<(bool, u8)> = order.iter().map(|w| joined_first(w)).collect();
         (order.iter().enumerate())
             .map(|(i, window)| {
-                let mut s = shaped(window, [w, h]);
+                let mut s = shaped_on(window, [w, h], track_on(window, [w, h]));
                 s.starts = i == 0 || groups[i - 1] != groups[i];
                 s.ends = i + 1 == groups.len() || groups[i + 1] != groups[i];
                 s
@@ -167,7 +172,11 @@ fn pivot(points: &[[f64; 2]; 4], [w, h]: [f64; 2]) -> [f64; 2] {
     [sx * w / n, sy * h / n]
 }
 
-pub fn shaped(window: &GradeWindow, [w, h]: [f64; 2]) -> Shaped {
+pub fn shaped(window: &GradeWindow, frame: [f64; 2]) -> Shaped {
+    shaped_on(window, frame, None)
+}
+
+fn shaped_on(window: &GradeWindow, [w, h]: [f64; 2], tracked: Option<Matrix>) -> Shaped {
     let origin = origin(window, [w, h]);
     let turned = match &window.shape {
         WindowShape::Linear { points, .. } => pivot(points, [w, h]),
@@ -202,7 +211,8 @@ pub fn shaped(window: &GradeWindow, [w, h]: [f64; 2]) -> Shaped {
                     .map(|[px, py]| {
                         let (u, v) = (px * w * k, py * h * k);
                         let (x, y) = (u * cos + v * sin, v * cos - u * sin);
-                        [middle[0] + x, middle[1] - y].map(|v| (v + 0.5 + EVEN).floor())
+                        let at = [middle[0] + x, middle[1] - y];
+                        (tracked.map_or(at, |m| moved(&m, at))).map(|v| (v + 0.5 + EVEN).floor())
                     })
                     .collect(),
                 inside: inside * POLYGON_SOFT_STEP * diagonal,
@@ -273,7 +283,41 @@ pub fn shaped(window: &GradeWindow, [w, h]: [f64; 2]) -> Shaped {
         opacity: window.opacity / 100.0,
         starts: true,
         ends: true,
+        track: match (&window.shape, tracked) {
+            (WindowShape::Polygon { .. }, _) | (_, None) => SAME,
+            (_, Some(m)) => inverse(&m),
+        },
     }
+}
+
+impl WindowTrack {
+    pub fn at(&self, frame: i64) -> Option<Matrix> {
+        let last = self.matrices.len().checked_sub(1)?;
+        let i = frame.saturating_sub(self.first).clamp(0, last as i64);
+        Some(self.matrices[i as usize])
+    }
+
+    pub fn held(&self, frame: i64) -> Option<Self> {
+        Some(Self {
+            first: frame,
+            matrices: Arc::new(vec![self.at(frame)?]),
+        })
+    }
+}
+
+fn track_on(window: &GradeWindow, [w, h]: [f64; 2]) -> Option<Matrix> {
+    let m = window.track.as_ref().and_then(|t| t.at(t.first))?;
+    let from = [1.0, 0.0, -w / 2.0, 0.0, -1.0, h / 2.0, 0.0, 0.0, 1.0];
+    let to = [1.0, 0.0, w / 2.0, 0.0, -1.0, h / 2.0, 0.0, 0.0, 1.0];
+    Some(times(&times(&to, &m), &from))
+}
+
+fn moved(m: &Matrix, [x, y]: [f64; 2]) -> [f64; 2] {
+    let z = (m[6] * x + m[7] * y + m[8]).max(HORIZON);
+    [
+        (m[0] * x + m[1] * y + m[2]) / z,
+        (m[3] * x + m[4] * y + m[5]) / z,
+    ]
 }
 
 fn split(c: [[f64; 2]; 4]) -> ([[f64; 2]; 4], [[f64; 2]; 4]) {

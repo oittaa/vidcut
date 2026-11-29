@@ -10,9 +10,9 @@ const SEARCH_STEPS: usize = 24;
 const REACH: f64 = 1e-9;
 const SPOT: f64 = 0.35;
 
-type Matrix = [f64; 9];
+pub(crate) type Matrix = [f64; 9];
 
-const SAME: Matrix = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+pub(crate) const SAME: Matrix = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shot {
@@ -107,7 +107,7 @@ fn normalized(m: Matrix) -> Matrix {
     }
 }
 
-fn times(a: &Matrix, b: &Matrix) -> Matrix {
+pub(crate) fn times(a: &Matrix, b: &Matrix) -> Matrix {
     let mut out = [0.0; 9];
     for r in 0..3 {
         for c in 0..3 {
@@ -117,9 +117,18 @@ fn times(a: &Matrix, b: &Matrix) -> Matrix {
     normalized(out)
 }
 
-fn inverse(m: &Matrix) -> Matrix {
+fn determinant(m: &Matrix) -> f64 {
     let [a, b, c, d, e, f, g, h, i] = *m;
-    let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+    a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
+}
+
+pub(crate) fn invertible(m: &Matrix) -> bool {
+    determinant(m).abs() >= REACH
+}
+
+pub(crate) fn inverse(m: &Matrix) -> Matrix {
+    let [a, b, c, d, e, f, g, h, i] = *m;
+    let det = determinant(m);
     if det.abs() < REACH {
         return SAME;
     }

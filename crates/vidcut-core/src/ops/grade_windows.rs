@@ -1,7 +1,9 @@
 use crate::error::{Error, Result};
 use crate::model::{
     CurvePoint, DynamicsProfile, Grade, GradeNode, GradeWindow, Project, WindowKind, WindowShape,
+    WindowTrack,
 };
+use crate::stabilize::invertible;
 use crate::window_key::{
     CIRCLE_RADIUS, CURVE_HANDLE, PAN_STEP, aspect_shrink, circle_scale, linear_scale, linear_scales,
 };
@@ -12,6 +14,7 @@ use super::grade::{
 
 pub const POLYGON_LEAST: usize = 3;
 pub const POLYGON_MOST: usize = 128;
+pub const MATRICES_KEPT: usize = 1_000_000;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WindowChange {
@@ -275,7 +278,29 @@ pub(super) fn checked(w: &GradeWindow) -> Result<()> {
         outer,
         ..WindowChange::default()
     };
-    changed(&mut w.clone(), &all)
+    changed(&mut w.clone(), &all)?;
+    w.track.as_ref().map_or(Ok(()), track_checked)
+}
+
+fn track_checked(t: &WindowTrack) -> Result<()> {
+    if t.matrices.is_empty() {
+        return Err(Error::invalid("a track has at least one matrix"));
+    }
+    if t.matrices.len() > MATRICES_KEPT {
+        return Err(Error::invalid(format!(
+            "a track has {MATRICES_KEPT} matrices at most, not {}",
+            t.matrices.len()
+        )));
+    }
+    if t.matrices.iter().flatten().any(|v| !v.is_finite()) {
+        return Err(Error::invalid("each matrix of a track takes nine numbers"));
+    }
+    match t.matrices.iter().position(|m| !invertible(m)) {
+        Some(i) => Err(Error::invalid(format!(
+            "matrix {i} of the track has no inverse"
+        ))),
+        None => Ok(()),
+    }
 }
 
 fn keyed(
@@ -326,7 +351,7 @@ pub fn copy(
     }
     let count = d.windows.len();
     let shown = frame.map_or(&d.windows[..], |f| d.windows_changed_at(f));
-    shown.get(i).cloned().ok_or_else(|| {
+    shown.get(i).map(GradeWindow::untracked).ok_or_else(|| {
         Error::not_found(format!(
             "node {n} has {count} windows: there is no window {i}"
         ))
@@ -364,6 +389,7 @@ pub fn paste(
                 *w = GradeWindow {
                     on: w.on,
                     name: std::mem::take(&mut w.name),
+                    track: w.track.take(),
                     ..copied.clone()
                 };
                 Ok(())
@@ -373,6 +399,7 @@ pub fn paste(
             list.push(GradeWindow {
                 on: true,
                 name: String::new(),
+                track: None,
                 ..copied.clone()
             });
         }
@@ -380,6 +407,28 @@ pub fn paste(
         Ok(())
     })?;
     Ok(made)
+}
+
+pub fn track(
+    p: &mut Project,
+    of: &GradeOf,
+    (n, i): (u32, usize),
+    t: Option<&WindowTrack>,
+) -> Result<()> {
+    if let Some(t) = t {
+        track_checked(t)?;
+    }
+    edited(p, of, |g| {
+        let d = corrector(g, n)?;
+        let w = window(d, n, i)?;
+        if t.is_none() && w.track.is_none() {
+            return Err(Error::invalid(format!(
+                "window {i} of node {n} has no track"
+            )));
+        }
+        w.track = t.cloned();
+        Ok(())
+    })
 }
 
 pub fn remove(p: &mut Project, of: &GradeOf, n: u32, i: usize) -> Result<()> {

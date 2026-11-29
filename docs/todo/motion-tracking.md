@@ -16,6 +16,5 @@
 - Measure a drag with Modify Only on a gap with no added points, and on the line from a frame point to an added point.
 - Measure where the added points of a gap go after a new key in the gap, and after a track over a part of it.
 - Measure whether a drag of an edge of a Point box sets Select Time on a frame of its path after a track.
-- The Tracker palette of the Color page.
 - Follow FX Tracker does not change the picture.
 - Motion paths in OpenTimelineIO files.

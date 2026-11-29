@@ -597,6 +597,8 @@ pub fn describe_at(
         | "grade.window.remove"
         | "grade.window.convert"
         | "grade.window.paste"
+        | "grade.window.track.set"
+        | "grade.window.track.clear"
         | "grade.mask.click"
         | "grade.mask.set"
         | "grade.mask.clear"
@@ -619,6 +621,8 @@ pub fn describe_at(
                 "grade.window.remove" => "Remove a window from",
                 "grade.window.convert" => "Turn a window into a curve in",
                 "grade.window.paste" => "Paste a window into",
+                "grade.window.track.set" => "Track a window of",
+                "grade.window.track.clear" => "Clear the track of a window of",
                 "grade.mask.click" if d.flag("negative") =>
                     "Take a part away from the Magic Mask of",
                 "grade.mask.click" => "Add to the Magic Mask of",

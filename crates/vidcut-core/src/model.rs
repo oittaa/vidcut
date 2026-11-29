@@ -5564,6 +5564,26 @@ pub struct GradeWindow {
     pub rotate: f64,
     /// The share of the key of the window, from 0 to 100. Usual: 100.
     pub opacity: f64,
+    /// Where the picture under the window moves. The key of the window
+    /// moves with it. Only the `windows` of a node have it. Left out when
+    /// the window has no track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<WindowTrack>,
+}
+
+/// The track of a window: one matrix for each frame.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct WindowTrack {
+    /// The source frame of the first matrix, counted as the `frame` of a
+    /// `GradeKey` is.
+    pub first: i64,
+    /// One matrix for each frame from `first` on: 3 by 3, row by row. It
+    /// moves a place of the window to its place on that frame. A place is
+    /// in pixels of the timeline, x to the right and y up from the place of
+    /// a window at `pan` 50 and `tilt` 50. A frame before `first` takes the
+    /// first matrix, and a frame after the last takes the last. From 1 to
+    /// 1000000 matrices.
+    pub matrices: Arc<Vec<[f64; 9]>>,
 }
 
 pub type CurvePoint = [[f64; 2]; 3];
@@ -5708,6 +5728,7 @@ impl GradeWindow {
             tilt: 50.0,
             rotate: 0.0,
             opacity: 100.0,
+            track: None,
         }
     }
 
