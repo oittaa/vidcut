@@ -731,7 +731,7 @@ pub(crate) fn encode_plan(
         let mut frames =
             crate::export::video::VideoFrames::new(&plan.video, fps, w, h, pixel, video.hdr)
                 .encode_on(handoff)
-                .with_timeline(plan.colors)?;
+                .with_timeline(plan.colors);
         if let Some(d) = decoder {
             frames = frames.decode_on(d.clone());
         }

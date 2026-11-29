@@ -401,12 +401,8 @@ impl Kept {
         size: (u32, u32),
     ) -> Option<Arc<Picture>> {
         let picture = self.ids(t).find_map(|id| store::global().peek(&id))?;
-        let hdr = self.0.plan.colors.is_some();
         let Some(i) = layer else {
-            let mut all =
-                std::iter::once(&picture).chain(picture.over().iter().map(|o| &o.picture));
-            let plain = all.all(|p| decoded(p));
-            return (!hdr || plain).then_some(picture);
+            return Some(picture);
         };
         let one = match i {
             0 if picture.over().is_empty() => picture,
@@ -419,18 +415,8 @@ impl Kept {
         };
         let smooth = matches!(one.origin(), Some(o) if matches!(o.made, Made::Smooth { .. }));
         let fits = matches!(one.sampling(), Sampling::Own) && upright == size && !smooth;
-        (fits && (!hdr || decoded(&one))).then_some(one)
+        fits.then_some(one)
     }
-}
-
-fn decoded(picture: &Picture) -> bool {
-    picture.origin().is_some_and(|o| {
-        o.upscaled.is_none()
-            && matches!(
-                o.made,
-                Made::Solid(_) | Made::Generated | Made::Still | Made::Source(_)
-            )
-    })
 }
 
 static GPU_MEMORY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
@@ -1452,7 +1438,7 @@ mod tests {
     use super::{Config, Kept, Made, ManualOutput, Origin, Player, Presenter, Sampling};
     use crate::ffmpeg::{format::Pixel, frame};
     use vidcut_core::editor::Copied;
-    use vidcut_core::model::Retime;
+    use vidcut_core::model::{Hdr, Retime};
     use vidcut_core::render::{RenderPlan, VideoPiece};
     use vidcut_core::time::Rational;
 
@@ -1571,5 +1557,32 @@ mod tests {
         let kept = Kept::of(&plan, &plan);
         assert!(kept.at(0, Some(0), size).is_none());
         assert!(kept.at(0, None, size).is_some());
+    }
+
+    #[test]
+    fn an_hdr_timeline_keeps_a_retimed_frame() {
+        let plan = RenderPlan {
+            width: 4,
+            height: 4,
+            colors: Some(Hdr::Pq),
+            ..one_frame()
+        };
+        let planned = Plan::new(plan.clone());
+        let picture = Picture::new(frame::Video::new(Pixel::YUV422P10LE, 4, 4), 0, None, None)
+            .with_origin(Some(Origin {
+                made: Made::Between {
+                    retime: Retime::AiFast,
+                    frames: [Some(0), Some(1)],
+                    at: 0.5,
+                    took: Duration::ZERO,
+                },
+                upscaled: None,
+                when: Instant::now(),
+                took: Duration::ZERO,
+                cached: None,
+            }));
+        let _share = store::Share::join(u64::MAX, 1);
+        store::global().put(planned.id(0), Arc::new(picture));
+        assert!(Kept::of(&plan, &plan).at(0, None, (4, 4)).is_some());
     }
 }

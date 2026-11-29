@@ -92,7 +92,7 @@ pub(crate) fn stream(
     decoder: Option<&crate::hw::GpuDecoder>,
 ) -> Result<VideoFrames> {
     let frames = VideoFrames::new(&[], fps, width, height, pixel, None)
-        .with_timeline(colors)?
+        .with_timeline(colors)
         .with_output_lut(lut)?
         .with_timeline_grade(grade);
     Ok(match decoder {

@@ -415,7 +415,7 @@ fn frames_of(
     let frames = VideoFrames::new(&plan.video, plan.fps, drawn.0, drawn.1, pixel, enc.hdr)
         .written_at(written)
         .in_frame((plan.width, plan.height))
-        .with_timeline(plan.colors)?
+        .with_timeline(plan.colors)
         .with_output_lut(plan.output_lut.as_deref())?
         .with_timeline_grade(plan.timeline_grade.as_ref())
         .with_fields(plan.fields)
