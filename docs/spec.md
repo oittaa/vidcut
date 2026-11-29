@@ -502,7 +502,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
     - Invert: b + (c − b) × (1 − α).
   - A ProRes 4444 with alpha and no tags is Straight.
   - vidcut reads the alpha channel of each file as Straight until `media.set` changes it.
-- **Upscale** (pp. 288, 432–433; deviation [X18](deviations.md#x18-upscale-is-on-or-off-with-ai-by-default)):
+- **Upscale** (pp. 288, 432–433; deviation [X17](deviations.md#x17-upscale-is-on-or-off-with-ai-by-default)):
   - Upscale enlarges the pictures of a media item with a better upscaler before they are fitted.
   - It is a setting of the media item. Thus it applies to every clip of that item (p. 433).
   - Right-click the media in the pool, or use the Upscale section of the Inspector. That section acts on the media of the selected clips.
@@ -519,7 +519,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
     - Classic has a Sharpness of Low, Medium or High, which selects the upscaler.
   - The first time that a change needs an AI upscaler, vidcut asks to download its weights.
   - AI takes the picture in the timeline color space (§13). In an SDR timeline, HDR media is tone-mapped first.
-  - In an HDR timeline, AI Slow refuses HDR media, and the Inspector shows a warning (X21).
+  - In an HDR timeline, AI Slow refuses HDR media, and the Inspector shows a warning (X20).
   - vidcut refuses a picture when the picture needs enlarging and the upscaler cannot take it.
     - The viewer and an export use one rule and one message. The message names the file and the reason.
     - An export refuses before it starts. The viewer shows the same message over its picture.
@@ -1543,7 +1543,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Details: D50.
 - **Cut** (p. 759): the edit nearest the playhead becomes a cut again.
 - **Smooth Cut** (p. 759):
-  - The button puts a 0.2-second Smooth Cut centered on the edit nearest the playhead (deviation X22).
+  - The button puts a 0.2-second Smooth Cut centered on the edit nearest the playhead (deviation X21).
   - Its Mode is Better, its Process is AI and its Ease is None.
   - Where the sounds of the clips meet at that edit, a Cross Fade 0 dB of the same length goes on the sound too.
 - **A selected dissolve** (pp. 759, 761):
@@ -1657,7 +1657,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - It has a card for Edge Wipe under Wipe, and cards for Push and Slide under Motion.
   - The Edge Wipe of the card has the Angle 0. It comes in from the bottom.
   - The Push of the card is Push Left. The Slide of the card is Left-Right, In. The Smooth Cut of the card is the Smooth Cut of the button.
-  - A drag of a card onto an edit of a video track adds that transition there, one second long. A Smooth Cut is 0.2 seconds long (X22).
+  - A drag of a card onto an edit of a video track adds that transition there, one second long. A Smooth Cut is 0.2 seconds long (X21).
     - Left of the edit, it ends on the edit. Right of the edit, it starts on it. On the edit, it is centered.
     - The length is shortened to the media ([gotchas](gotchas.md#resolves-edits)).
   - A drag of a card onto a transition changes its type. The length stays.
@@ -2020,7 +2020,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - `markers.list` with `media` lists them. `markers.move`, `markers.set` and `markers.remove` take their ids.
   - On the timeline, Delete takes the words out of every unlocked track (`edit.ripple_delete_words`, D63).
     - With Ripple On, the gap closes. With it off, a gap is left (`lift`).
-    - The edges move to the quiet points around the words (`quiet`, X19).
+    - The edges move to the quiet points around the words (`quiet`, X18).
   - On the timeline, Cut takes the selected words out of every unlocked track and leaves a gap (`edit.cut` with `range`).
   - Copy on the timeline also keeps the selected words for Paste (`edit.copy` with `range`).
   - Paste puts them in at the first selected word, else at the playhead (`edit.paste`).
@@ -2049,7 +2049,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - First, Previous, Next and Last go to the differences.
     - The project keeps the words that it took. They stay when their transcript is removed.
   - `analyze.words`, `media.leave_out`, `media.words.set`, `edit.ripple_delete_words`, `edit.cut`, `edit.copy` and `edit.paste` do the same by request.
-  - Details: D63, D73; deviations X13 and X19.
+  - Details: D63, D73; deviations X13 and X18.
 
 ### 8.14 Titles (pp. 762–764, 1176–1178)
 
@@ -2261,11 +2261,25 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Shift keeps a move on one axis.
   - Its values are Zoom (width and height, linked or not), Position X and Y, and Rotation Angle about the anchor point.
   - Its other values are Pitch, Yaw, and Flip Horizontal and Vertical.
+  - Measured, in the Edit page viewer and the Cut page viewer:
+    - The box has 4 corner handles, 4 side handles, a center handle and a handle above the center.
+    - The center handle moves the anchor point, and the picture does not move. The manual text is not correct here.
+    - The handle above the center turns the picture. A clockwise drag gives a negative angle.
+    - A corner keeps Zoom X and Y the same. A side changes one of them, and the opposite side moves in by the same distance.
+    - Shift inside the box keeps the move on the axis of the larger move.
+    - Shift on the center handle keeps the anchor move on one axis.
+      - Two reads agree. A third read with the same drag also moved Y. It is one odd read.
+    - Shift on a corner lets Zoom X and Y change apart. Shift on a side changes the two by the same amount.
+    - Shift on the handle above the center turns the picture as with no key.
+    - Alt on the handle above the center does not turn the picture. The anchor point goes to the release point.
+    - Alt on the other handles, and Ctrl on each handle, give the values of no key.
+    - No drag changes Pitch or Yaw, with no key, Shift, Alt or Ctrl.
   - vidcut: a title has handles of its own ([§8.14](#814-titles-pp-762764-11761178)).
   - vidcut: the Inspector shows Position X and Y in timeline pixels, Zoom as a factor and Rotation in degrees.
   - vidcut: Anchor X and Y are pixels of the mapped picture from its middle, with Y up.
   - vidcut: the zoom and the rotation work about the anchor point, and a cross marks it in the viewer (D92).
-  - vidcut: Pitch and Yaw are in the Inspector, and the viewer does not set them (D93, X17).
+  - vidcut: the handles do the same with Shift, Alt and Ctrl. Alt with Shift is not measured.
+  - vidcut: Pitch and Yaw are in the Inspector, and the viewer does not set them, as measured (D93).
   - Details: D75.
 - **Crop** (p. 768):
   - A handle on each side crops that side.
@@ -2332,7 +2346,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Cropping has Left, Right, Top and Bottom in pixels, Softness, and Retain Image Position.
   - Dynamic Zoom has Ease and Swap.
   - Retime and Scaling has Retime Process, Motion Estimation, Scaling and Resize Filter (pp. 739–740).
-  - vidcut: Retime Process is in its Speed section, with AI models in the place of Optical Flow (X20).
+  - vidcut: Retime Process is in its Speed section, with AI models in the place of Optical Flow (X19).
     - Its values are Project Settings, the default, Nearest, Frame Blend, AI Fast and AI Slow. On macOS, they are Project Settings, Nearest, Frame Blend and AI.
     - `clip.set` sets it too. The Change Clip Speed window also sets it ([§8.6](#86-trimming-pp-693-716-718-726732)).
     - AI Fast (RIFE 4.25) and AI Slow (EMA-VFI) are AI models on the GPU. Each makes the frame from the motion between the two source frames.
@@ -2343,7 +2357,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - An export on another system refuses AI. An export on macOS refuses AI Fast and AI Slow.
     - Between two source frames with a shot change, the frame is the nearer source frame.
     - On OTIO import, Optical Flow with modes 0 to 4 reads as the AI of this computer: AI on macOS and AI Fast elsewhere.
-  - vidcut: the project's Retime Process is in Project Settings. Its default is Auto, not Nearest (X20).
+  - vidcut: the project's Retime Process is in Project Settings. Its default is Auto, not Nearest (X19).
     - Its values are Auto, Nearest, Frame Blend, AI Fast and AI Slow. On macOS, they are Auto, Nearest, Frame Blend and AI.
     - Auto gives slow motion the AI of the computer that plays or exports: AI on macOS, AI Fast elsewhere.
     - Auto gives Nearest to clips at 100% or faster, and to frozen and backward clips.
@@ -2443,8 +2457,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Zoom X and Zoom Y multiply the sigma by √(Zoom X × Zoom Y), in both directions.
   - Across and down are the directions of the frame. A rotated clip thus blurs across the frame, not across the clip.
   - It also blurs the alpha. Over a lower track, the edge of a smaller picture fades into that track.
-  - Reflect and Wrap-Around match a blur of one pass. Black and Replicate do not ([X23](deviations.md#x23-some-effects-use-a-known-method-and-come-close-to-resolve)).
-  - A portrait timeline gives a sigma 3% smaller than the rule ([X23](deviations.md#x23-some-effects-use-a-known-method-and-come-close-to-resolve)).
+  - Reflect and Wrap-Around match a blur of one pass. Black and Replicate do not ([X22](deviations.md#x22-some-effects-use-a-known-method-and-come-close-to-resolve)).
+  - A portrait timeline gives a sigma 3% smaller than the rule ([X22](deviations.md#x22-some-effects-use-a-known-method-and-come-close-to-resolve)).
 - **Mosaic Blur** (p. 3538). Its values and their defaults:
   - Pixel Frequency goes from 0.1 to 4000 and is 100.
   - Smooth Strength goes from 0 to 1 and is 0.
@@ -2585,8 +2599,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 - **Glow in vidcut:**
   - With Use Alpha on, the alpha of the output is the larger of `a` and the brightest color of the output. Thus the tracks below show around a smaller picture ([gotchas](gotchas.md#resolves-renders)).
     - The colors are those of Resolve. Thus over black, vidcut gives the same picture.
-  - Up to a Spread of 0.1, Resolve's blur has steps of 8 pixels with no known rule. vidcut uses the plain curve, with the coarse grid only at a large sigma ([X23](deviations.md#x23-some-effects-use-a-known-method-and-come-close-to-resolve)).
-  - vidcut makes the Atmosphere noise itself. It has the statistics of Resolve's noise at the defaults, not its pattern ([X23](deviations.md#x23-some-effects-use-a-known-method-and-come-close-to-resolve)).
+  - Up to a Spread of 0.1, Resolve's blur has steps of 8 pixels with no known rule. vidcut uses the plain curve, with the coarse grid only at a large sigma ([X22](deviations.md#x22-some-effects-use-a-known-method-and-come-close-to-resolve)).
+  - vidcut makes the Atmosphere noise itself. It has the statistics of Resolve's noise at the defaults, not its pattern ([X22](deviations.md#x22-some-effects-use-a-known-method-and-come-close-to-resolve)).
     - The noise has one layer of Perlin noise for each octave, with 7 octaves. Detail is the gain from one octave to the next.
     - Its size is proportional to Scale × the height of the picture on the frame. Its middle is the middle of the frame.
     - Follow FX Tracker changes nothing.
@@ -2649,7 +2663,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - A change of Texture, Grain Size, Grain Aspect Ratio or Animate On Every Refresh gives a new pattern.
 - **Film Grain in vidcut:**
   - vidcut has no Optimized Mode, as the Inspector of Resolve has none.
-  - vidcut makes the noise itself. It has the spectrum and the statistics of Resolve's noise, not its pattern ([X23](deviations.md#x23-some-effects-use-a-known-method-and-come-close-to-resolve)).
+  - vidcut makes the noise itself. It has the spectrum and the statistics of Resolve's noise, not its pattern ([X22](deviations.md#x22-some-effects-use-a-known-method-and-come-close-to-resolve)).
     - One picture of noise comes from an inverse Fourier transform at the size of the canvas. Each frame reads it at another random shift.
     - A cubic curve on the noise gives the kurtosis.
   - Symmetry is a table of measured curves, with a step of 0.02 to 0.06. Each curve is a cubic near the middle and a straight line on each side.
@@ -6342,7 +6356,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The scripting API can add the effect, but it cannot read or set its values.
   - At its default values, the effect lowers dialogue by 0.3 to 6.0 dB. Quiet dialogue loses the most.
   - At its default values, it lowers the noise between lines by about 0.4 dB.
-  - vidcut: the Noise Reduction row of the Audio section and `clip.set` set `noise_reduction` ([X23](deviations.md#x23-some-effects-use-a-known-method-and-come-close-to-resolve)).
+  - vidcut: the Noise Reduction row of the Audio section and `clip.set` set `noise_reduction` ([X22](deviations.md#x22-some-effects-use-a-known-method-and-come-close-to-resolve)).
 - **Volume keyframes** (pp. 1109, 1111–1113, 1251, 1255):
   - An Alt-click on the overlay makes a keyframe (pp. 1109, 1112). Two keyframes or more change the level over time (p. 1112).
   - Keyframes of the Inspector's Volume also show on the overlay (p. 1111).
@@ -6519,7 +6533,7 @@ The Audio page follows the Fairlight page of the manual.
     - Straight writes straight colors in a TIFF and in ProRes 4444 and 4444 XQ ([gotchas](gotchas.md#resolves-renders)).
     - OpenEXR takes only Premultiplied. An export refuses Straight with it, and the Export page lists only Premultiplied. Why: the OpenEXR format takes premultiplied colors, so another program reads a straight file wrongly.
     - An export refuses `video.alpha` in another format. It does not change a setting without a word.
-    - DNxHR 444 has no alpha ([X28](deviations.md#x28-dnxhr-444-exports-without-alpha)).
+    - DNxHR 444 has no alpha ([X27](deviations.md#x27-dnxhr-444-exports-without-alpha)).
     - With it off, the export composites over black, and the file has no alpha channel.
     - With it on, what shows nothing is transparent: a gap, a bar beside a picture, and a dip to black.
     - With it on, a composite mode mixes with the layers below as far as they show. Over nothing, the color stays as it is.
@@ -6958,7 +6972,7 @@ The Audio page follows the Fairlight page of the manual.
 - The table gives the default keys. The Keyboard Customization window (p. 121), `keys.set`, `keys.reset` and `keys.use` change them.
 - File > Keyboard Customization… opens that window.
   - An action can have several keys, or no key.
-  - A key belongs to one action. vidcut refuses a key that another action uses, and names that action (X27).
+  - A key belongs to one action. vidcut refuses a key that another action uses, and names that action (X26).
   - A key file can give one key to two actions of one level. The import keeps the key on both, as Resolve does.
     - The row of each such action has a warning mark (p. 125). Its tooltip names the other actions.
     - A click on the mark selects that key on the on-screen keyboard. The Active Key list then shows all its actions (p. 125).
@@ -7582,7 +7596,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - Without ripple, the clip keeps its length. With ripple, it keeps its source, and later clips follow.
   - Each frame shows the source frame in which its stretch of the source starts.
   - Backward, it shows the bottom of the stretch, as Resolve shows it.
-  - This is Retime Process at Nearest. The other processes make the frames between the source frames (deviation X20).
+  - This is Retime Process at Nearest. The other processes make the frames between the source frames (deviation X19).
   - Sound keeps its pitch, and plays reversed when backward. A freeze is silent.
   - Edits count frames through the speed.
   - **A speed under 0.01%, or 0.** These rules are for a clip with no speed keyframes. `speed.set` follows them:
@@ -8665,13 +8679,16 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - Titles keep their own place.
   - **Viewer handles** (those of a title, §8.14):
     - A drag inside moves the picture. Its middle, as drawn, snaps to the middle and thirds of the frame, and a guide shows.
-    - Shift keeps the drag on one axis, and Alt turns snapping off.
+    - Shift keeps the drag on the axis of the larger move, and Alt turns snapping off.
     - A corner zooms both ways in proportion, and a side zooms one way, about the anchor point. The pointer shows the zoom.
+    - With Shift, a corner zooms each way apart, as two sides do. A side zooms both ways by the same factor.
     - A corner reaches Zoom 0 with the pointer on the anchor point. Past that point the zoom grows again, with no mirror.
     - The handles of a picture at Zoom 0 stay on the anchor point. A corner drag from there sets the zoom from the distance to the anchor point.
-    - The handle above the box, or a drag just outside a corner, turns the picture about the anchor point.
-    - A cross marks the anchor point. It has no drag.
-    - Shift turns it in steps of 15°. The pointer shows the angle.
+    - The handle above the box, or a drag just outside a corner, turns the picture about the anchor point. The pointer shows the angle.
+    - With Alt, that drag does not turn the picture. It puts the anchor point at the pointer.
+    - A cross marks the anchor point. A drag of the cross moves the anchor point, and Shift keeps it on the axis of the larger move.
+      - With a zoom or a turn, the picture then zooms and turns about the new point, as the Inspector values do (not measured).
+    - Ctrl does not change a drag.
     - The Crop handles move one side each. The uncropped picture shows dashed.
     - A Crop handle crosses the picture until the crop of its side is 1, the whole picture. The handle stays.
     - When two Crop handles are on the same point, a drag takes the side with the larger crop.
@@ -9054,7 +9071,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - Resolve imports its own file with anchor point keys and gives the same keys.
     - An import reads these keys only without Bezier handles.
   - `picture.set` takes `anchor`. `picture.clear` with `transform` puts it back in the middle.
-- **D93. Pitch and yaw** (§8.15; pp. 735, 767; deviation X17).
+- **D93. Pitch and yaw** (§8.15; pp. 735, 767).
   - The manual lists Pitch and Yaw with the other Transform values (pp. 735, 767).
   - It does not give their units or the order in which they work.
   - The range, the order and the lean come from Resolve's stills and OTIO files ([gotchas](gotchas.md#resolves-otio-files)).
@@ -9069,11 +9086,11 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - With no rotation, yaw keeps vertical edges vertical.
   - With no rotation, pitch keeps horizontal edges horizontal.
   - The viewer and the export use the same map.
-  - The Inspector sets them. The viewer handles do not set them (X17).
+  - The Inspector sets them. The viewer handles do not set them, as measured (§8.15).
   - `picture.set` takes `pitch` and `yaw`. `picture.clear` with `transform` puts both back to 0.
   - An import reads `transformationPitch` and `transformationYaw`. An export writes them back.
   - Each can have keyframes (D75). Their keys have the form of the keys of the rotation, in the units of the plain value.
-- **D98. Render cache** (deviations X24 and X25; the render cache pages, pp. 143–144 and 199–206, are outside the Cut page).
+- **D98. Render cache** (deviations X23 and X24; the render cache pages, pp. 143–144 and 199–206, are outside the Cut page).
   - The render cache keeps on disk the frames that are slow to make. The viewer plays them from there. Exports do not use it.
   - The project has a mode (`render_cache`): Off, Smart or User. A new project has Off, as in Resolve.
     - Playback > Render Cache sets it. `project.set` with `render_cache` also sets it.
@@ -9094,14 +9111,14 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - Smart renders each part of the timeline that has one of these:
     - a clip set to On
     - a checked effect
-    - media that are slow to decode (X24)
+    - media that are slow to decode (X23)
     - a speed change
-    - a Retime Process other than Nearest (X24)
-    - AI Upscale (X24)
+    - a Retime Process other than Nearest (X23)
+    - AI Upscale (X23)
     - a transition
     - an opacity below 100%, or keyframes of the opacity
     - a composite mode other than Normal
-    - a part where frames drop steadily during play (X24)
+    - a part where frames drop steadily during play (X23)
   - Smart marks a part where frames drop steadily:
     - The timeline plays forward, at normal speed.
     - Frames drop in each second of a stretch of at least 5 s. In each of these seconds, a quarter of the frames or more come late or are skipped.
@@ -9131,7 +9148,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - A move, a split, a trim or an edit on another track keeps it.
     - Without a Retime Process or a checked effect, it holds the picture at the size of the media, or of its proxy with proxies on. Effects and Transform come after it.
     - With AI Upscale, it holds the enlarged picture, at the size that the upscaler makes. A change of the zoom or of the timeline size can change that size. Then the clip renders again.
-    - Media with an alpha channel is at the clip level only with Uncompressed 16-bit Float, ProRes 4444 or 4444 XQ (p. 201, X25). Its file then keeps the alpha channel.
+    - Media with an alpha channel is at the clip level only with Uncompressed 16-bit Float, ProRes 4444 or 4444 XQ (p. 201, X24). Its file then keeps the alpha channel.
       - With an Alpha Mode of None, it counts as media with no alpha channel.
       - With an Alpha Mode of Premultiplied, it stays at the timeline level. Why: a file keeps straight alpha, which cannot hold a color at an alpha of 0. An integer file also cannot hold a color above its alpha.
       - With a checked effect, or with a Retime Process while it plays forward, it stays at the timeline level. Why: its file holds only the colors of the placed clip.
@@ -9143,7 +9160,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - Activity is an edit, a play, a seek, a scrub, the preview of a change, or a job.
     - Each activity stops the render at once. The render continues later.
     - It renders from the playhead forward, then from the start of the timeline.
-    - Where the memory keeps the frames that played before the playhead, it starts at the first of them (X24).
+    - Where the memory keeps the frames that played before the playhead, it starts at the first of them (X23).
     - With proxies off, it draws a frame that the memory keeps. It does not make that frame again.
     - At the clip level, it makes these frames again:
       - a frame of a placed clip with a Retime Process
@@ -9151,7 +9168,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
       - a frame of a Smooth Cut
     - A frame of a Smooth Cut comes from two clips. Thus it is not a frame of one clip.
     - `render_cache.background` turns it off. Then the cache keeps what it has, and renders nothing new.
-  - The codec of the cache files is a preference of this computer (X24). Proxies and Render Cache > Advanced > Codec sets it. `render_cache.codec` also sets it.
+  - The codec of the cache files is a preference of this computer (X23). Proxies and Render Cache > Advanced > Codec sets it. `render_cache.codec` also sets it.
     - It is Automatic, unless set. With proxies on, Automatic takes the codec of proxies. With proxies off, it takes ProRes 422 HQ, HEVC or AV1 ([playback](design/playback.md#the-render-cache)).
     - The other choices:
       - Uncompressed 16-bit Float
@@ -9169,7 +9186,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - Proxies and Render Cache > Advanced > Folder sets a folder for the render cache only (`playback_files.render_cache`).
     - Outside the cache dir, the files do not count in the limit of the disk cache. Delete Render Cache removes them.
     - Outside the cache dir, the render stops when the disk of the folder has less than 10% free. `cache.status` then gives the error. In the cache dir, the limit of the disk cache keeps that space free.
-  - Playback does not write the cache (X24).
+  - Playback does not write the cache (X23).
   - Playback > Delete Render Cache has three choices:
     - All empties the cache. It removes the cache files and leaves any other file in the folder.
     - Unused keeps only the frames of the open timeline.
@@ -9213,7 +9230,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
 The manual gives the order in which each picture is processed, on each page, as a chart (Ch. 144, p. 3407). vidcut keeps this order for the stages that it has.
 
 - A different order is a deviation, as for any other behavior.
-- [design](design/README.md#picture-order) gives the order of the code. [Deviation X21](deviations.md#x21-in-an-hdr-timeline-ai-slow-works-before-the-conversion) tells where it is different.
+- [design](design/README.md#picture-order) gives the order of the code. [Deviation X20](deviations.md#x20-in-an-hdr-timeline-ai-slow-works-before-the-conversion) tells where it is different.
 
 Resolve converts each clip into full-range, uncompressed 32-bit float data when it reads it (p. 222). All stages then work on that data.
 

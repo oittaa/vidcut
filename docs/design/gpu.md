@@ -279,11 +279,11 @@ The scaler of macOS (`macos`):
   - Why: a picture of 4 times the source fills the cache of the viewer.
 - Its buffers lose the color labels of the transfers. Why: with labels, it makes less detail.
 - AI Fast and AI Slow are off on macOS (`upscale::off_here`).
-  - Why: macOS has its own AI scaler. Auto takes it there, so a project moves between systems ([X18](../deviations.md#x18-upscale-is-on-or-off-with-ai-by-default)).
+  - Why: macOS has its own AI scaler. Auto takes it there, so a project moves between systems ([X17](../deviations.md#x17-upscale-is-on-or-off-with-ai-by-default)).
 
 ## Frame interpolation
 
-`interpolate` makes the frames of Retime Process and of Smooth Cut ([export](export.md#which-source-frame), [deviation X20](../deviations.md#x20-slow-motion-uses-ai-by-default)).
+`interpolate` makes the frames of Retime Process and of Smooth Cut ([export](export.md#which-source-frame), [deviation X19](../deviations.md#x19-slow-motion-uses-ai-by-default)).
 
 - `interpolate::between` takes two RGB pictures on the GPU and a weight. It gives an RGB picture on the GPU.
 - The pictures are 32-bit float RGB in the timeline color space (`Form`, `Depth`). The kernels read and write 32-bit float pixels (`Ops`).

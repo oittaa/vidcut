@@ -48,18 +48,19 @@ impl Side {
         matches!(self, Side::Left | Side::Right)
     }
 
+    fn factor(axis: Vec2, (from, to): (Vec2, Vec2)) -> Option<f64> {
+        let (s0, s1) = (from.dot(axis), to.dot(axis));
+        (s0.abs() > 1.0).then(|| f64::from(s1 / s0))
+    }
+
     pub(super) fn stretched(
         self,
         axis: Vec2,
-        (from, to): (Vec2, Vec2),
+        held_at: (Vec2, Vec2),
         [zx, zy]: [f64; 2],
         at: impl Fn(f64, f64) -> f64,
     ) -> Option<[f64; 2]> {
-        let (s0, s1) = (from.dot(axis), to.dot(axis));
-        if s0.abs() <= 1.0 {
-            return None;
-        }
-        let k = f64::from(s1 / s0);
+        let k = Self::factor(axis, held_at)?;
         Some(if self.across() {
             [at(zx, k), zy]
         } else {
@@ -93,6 +94,7 @@ impl Boxed {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Hold {
     Move,
+    Anchor,
     Corner,
     Stretch(Side),
     Turn,
@@ -210,6 +212,16 @@ impl Shown {
 
     fn pivot(&self) -> Pos2 {
         self.at(self.anchor)
+    }
+
+    fn anchor_to(&self, p0: &Picture, p: Pos2) -> [f64; 2] {
+        let ([x, y], [ax, ay], [px, py]) = (self.frame_at(p), self.anchor, p0.pivot());
+        let [_, _, fw, fh] = self.fit;
+        let at = |v: f64| rounded(v.clamp(0.5 - Picture::REACH, 0.5 + Picture::REACH), 4);
+        [
+            at(px + (x - ax) / fw.max(1.0)),
+            at(py + (y - ay) / fh.max(1.0)),
+        ]
     }
 
     fn per_frame(&self) -> [f64; 2] {
@@ -343,6 +355,8 @@ impl Shown {
                     Some(Hold::Turn)
                 } else if let Some(s) = Side::ALL.into_iter().find(|s| near(self.side(*s))) {
                     Some(Hold::Stretch(s))
+                } else if near(self.pivot()) {
+                    Some(Hold::Anchor)
                 } else if self.inside(p, GRAB) {
                     Some(Hold::Move)
                 } else {
@@ -395,7 +409,7 @@ impl Shown {
             }
         };
         match hold {
-            Hold::Move | Hold::ZoomMove(_) | Hold::Path(_) => CursorIcon::Move,
+            Hold::Move | Hold::Anchor | Hold::ZoomMove(_) | Hold::Path(_) => CursorIcon::Move,
             Hold::Turn => CursorIcon::PointingHand,
             Hold::Corner => diagonal(p - self.pivot()),
             Hold::ZoomSize(e) => diagonal(p - self.end_middle(e)),
@@ -1144,15 +1158,8 @@ impl Workspace {
         shape_of(&p, c, shown, picture, at)
     }
 
-    fn picture_moved(
-        &self,
-        held: &Held,
-        s: &Shown,
-        to: Pos2,
-        picture: Rect,
-        mods: (bool, bool),
-    ) -> Held {
-        let (shift, free) = mods;
+    fn picture_moved(held: &Held, s: &Shown, to: Pos2, picture: Rect, mods: (bool, bool)) -> Held {
+        let (shift, alt) = mods;
         let mut next = held.clone();
         let p0 = &held.start;
         let pivot = s.pivot();
@@ -1178,7 +1185,7 @@ impl Workspace {
                 let mut x = t0 + f64::from(d.x / picture.width());
                 let mut y = u0 + f64::from(d.y / picture.height());
                 let mut guides = (None, None);
-                if !free {
+                if !alt {
                     let near = |v: f64, span: f32| {
                         LINES
                             .into_iter()
@@ -1209,6 +1216,25 @@ impl Workspace {
                     next.now.put_channel(PictureValue::Position, frame, [x, y]);
                 }
             }
+            Hold::Anchor => {
+                let d = to - held.from;
+                let d = match (shift, d.x.abs() >= d.y.abs()) {
+                    (false, _) => d,
+                    (true, true) => vec2(d.x, 0.0),
+                    (true, false) => vec2(0.0, d.y),
+                };
+                next.now.anchor = Some(s.anchor_to(p0, pivot + d));
+            }
+            Hold::Corner if shift => {
+                let held_at = (held.from - pivot, to - pivot);
+                let at = |z: f64, k: f64| rounded((z * k.max(ZOOM.0)).clamp(ZOOM.0, ZOOM.1), 4);
+                let z = [Side::Left, Side::Top]
+                    .into_iter()
+                    .fold(p0.scale(), |z, side| {
+                        side.stretched(s.axis(side), held_at, z, at).unwrap_or(z)
+                    });
+                next.now.zoom = Some(z);
+            }
             Hold::Corner => {
                 let (d0, d1) = (held.from.distance(pivot), to.distance(pivot));
                 let d1 = f64::from(if d1 < 1.0 { 0.0 } else { d1 });
@@ -1232,18 +1258,24 @@ impl Workspace {
             Hold::Stretch(side) => {
                 let held_at = (held.from - pivot, to - pivot);
                 let at = |z: f64, k: f64| rounded((z * k.max(ZOOM.0)).clamp(ZOOM.0, ZOOM.1), 4);
-                if let Some(z) = side.stretched(s.axis(side), held_at, p0.scale(), at) {
+                let axis = s.axis(side);
+                let z = match shift {
+                    true => Side::factor(axis, held_at).map(|k| p0.scale().map(|z| at(z, k))),
+                    false => side.stretched(axis, held_at, p0.scale(), at),
+                };
+                if let Some(z) = z {
                     next.now.zoom = Some(z);
                 }
+            }
+            Hold::Turn if alt => {
+                next.now.rotation = p0.rotation;
+                next.now.anchor = Some(s.anchor_to(p0, to));
             }
             Hold::Turn => {
                 let turned =
                     f64::from(angle_of(to - pivot) - angle_of(held.from - pivot)).to_degrees();
-                let mut r = p0.turn() + turned;
-                if shift {
-                    r = (r / STEP).round() * STEP;
-                }
-                next.now.rotation = Some(rounded(wrapped(r), 2));
+                next.now.anchor = p0.anchor;
+                next.now.rotation = Some(rounded(wrapped(p0.turn() + turned), 2));
             }
             Hold::Crop(side) => {
                 let at = s.frame_at(to);
@@ -1387,7 +1419,7 @@ impl Workspace {
                 .and_then(|c| shape_of(&p, c, held.start.clone(), picture, at))
         {
             self.timeline.picture_grab.held =
-                Some(self.picture_moved(&held, &s0, to, picture, mods));
+                Some(Self::picture_moved(&held, &s0, to, picture, mods));
         }
         if tool == PictureTool::Transform
             && self.timeline.picture_grab.held.is_none()
@@ -1603,4 +1635,93 @@ pub(super) fn changed(clip: &str, a: &Picture, b: &Picture) -> Option<Value> {
         .as_object()
         .is_some_and(|o| o.len() > 1)
         .then_some(params)
+}
+
+#[cfg(test)]
+mod tests {
+    use vidcut_core::model::{ClipCache, ClipRetime, Settings};
+
+    use super::*;
+
+    fn moved(hold: Hold, (from, to): (Pos2, Pos2), mods: (bool, bool)) -> Picture {
+        let p = Project::new(Settings::default());
+        let c = Clip {
+            id: "c1".into(),
+            media: "m1".into(),
+            start: 0,
+            duration: 100,
+            source_in: 0,
+            phase: 0.0,
+            video: true,
+            audio: None,
+            enabled: true,
+            name: None,
+            effects: None,
+            generator: None,
+            title: None,
+            adjustment: false,
+            picture: None,
+            compound: None,
+            speed: None,
+            retime: ClipRetime::Project,
+            color: None,
+            render_cache: ClipCache::Auto,
+            link: None,
+            linked_at: None,
+            color_group: None,
+        };
+        let picture = Rect::from_min_size(Pos2::ZERO, vec2(960.0, 540.0));
+        let s = shape_of(&p, &c, Picture::default(), picture, 0).expect("shown");
+        let held = Held {
+            clip: c.id.clone(),
+            hold,
+            from,
+            start: Picture::default(),
+            now: Picture::default(),
+            guides: (None, None),
+        };
+        Workspace::picture_moved(&held, &s, to, picture, mods).now
+    }
+
+    #[test]
+    fn shift_on_a_side_zooms_both_ways_by_the_same_amount() {
+        let drag = (pos2(0.0, 270.0), pos2(48.0, 270.0));
+        let p = moved(Hold::Stretch(Side::Left), drag, (true, false));
+        assert_eq!(p.zoom, Some([0.9, 0.9]));
+    }
+
+    #[test]
+    fn shift_on_a_corner_zooms_each_way_apart() {
+        let drag = (pos2(0.0, 0.0), pos2(48.0, 54.0));
+        let p = moved(Hold::Corner, drag, (true, false));
+        assert_eq!(p.zoom, Some([0.9, 0.8]));
+    }
+
+    #[test]
+    fn the_center_handle_moves_the_anchor_point_and_not_the_picture() {
+        let drag = (pos2(480.0, 270.0), pos2(500.0, 276.0));
+        let p = moved(Hold::Anchor, drag, (false, false));
+        assert_eq!((p.anchor, p.position), (Some([0.5208, 0.5111]), None));
+    }
+
+    #[test]
+    fn shift_on_the_center_handle_keeps_the_anchor_move_on_one_axis() {
+        let drag = (pos2(480.0, 270.0), pos2(500.0, 276.0));
+        let p = moved(Hold::Anchor, drag, (true, false));
+        assert_eq!(p.anchor, Some([0.5208, 0.5]));
+    }
+
+    #[test]
+    fn alt_on_the_rotation_handle_puts_the_anchor_point_at_the_release_point() {
+        let drag = (pos2(480.0, -26.0), pos2(502.0, 246.0));
+        let p = moved(Hold::Turn, drag, (false, true));
+        assert_eq!((p.rotation, p.anchor), (None, Some([0.5229, 0.4556])));
+    }
+
+    #[test]
+    fn shift_on_the_rotation_handle_turns_with_no_step() {
+        let drag = (pos2(480.0, 170.0), pos2(524.0, 222.0));
+        let p = moved(Hold::Turn, drag, (true, false));
+        assert_eq!(p.rotation, Some(-42.51));
+    }
 }
