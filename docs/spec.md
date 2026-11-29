@@ -2479,7 +2479,13 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - On an effect with keyframes, the drag puts a keyframe at the playhead, as the Inspector does (not measured).
     - The point stops at the end of its range (not measured).
   - vidcut: a new effect and a pick of an effect do not change the tool of the viewer, as measured.
-  - vidcut: Shift+` hides the handles of the current tool of the viewer, and shows them again.
+  - vidcut: View > Viewer Overlay has Toggle On/Off (Shift+`), then Transform, Crop, Dynamic Zoom, Effects Overlay and Smart Reframe, in the measured order.
+    - A lit row marks the current tool. A click on a tool shows its handles.
+    - vidcut has no Annotations or Immersive mode.
+  - vidcut: Toggle On/Off hides the handles and keeps the tool, as measured. The button of the tool dims. A second Toggle On/Off shows the handles again.
+    - `gui.viewer_overlay` does the same. `gui.state` gives the hidden tool as `hidden_overlay`.
+    - Toggle On/Off also hides the Color tool of the Tools row.
+    - The menu keeps the hidden tool lit (not measured). A click on the dim button shows the handles again (not measured).
   - vidcut has no Fusion Overlay. The handles of a title show without it ([§8.14](#814-titles-pp-762764-11761178)).
 - **Blend** (p. 3526):
   - Each effect has a Blend value under Global Blend, at the bottom of its values. It mixes the effect with the picture that comes in.
@@ -3781,6 +3787,10 @@ The noise:
   - Contrast also multiplies the level of two layers.
 - Seethe Rate changes nothing at frame 0.
   - On a later frame, the level is not the level of Seethe + Seethe Rate × the frame.
+- A mask on the Noise Brightness Map multiplies the level by the mask. Thus with Detail 0 and a mask of 0.5, the level is 0.25.
+- A mask on the Noise Detail Map multiplies Detail by the mask. Thus Detail 2 with a mask of 0.5 gives the noise of Detail 1.
+- A picture reaches a map input only through a mask. A Bitmap mask makes a mask of a picture.
+  - vidcut: there is no Bitmap mask yet ([todo](todo/generator-nodes.md)).
 
 The Color tab (p. 2366):
 
@@ -3800,7 +3810,7 @@ vidcut makes the noise with a widely used method, fractal Perlin noise:
 - Discontinuous makes each layer |n|. The level before Brightness is then Contrast × the sum of the layers. Without Discontinuous, it is 0.5 + Contrast × the sum / 2.
 - Inverted takes the level before Brightness from 1. Without Discontinuous, this changes the sign of n, as above.
 - Seethe Rate × the frame is added to Seethe.
-- A mask on the Noise Brightness Map adds its level − 0.5 to the level. Thus without Discontinuous, it gives the middle level in place of 0.5.
+- The Noise Brightness Map multiplies the level after Brightness is added (not measured).
 - The level is not clamped. Past the ends of a gradient, the colors of its end stops go on.
 
 #### Edits
@@ -4188,6 +4198,12 @@ The Operation of the Tracker (pp. 2848–2854):
   - Apply Mode, Operator and Subtractive/Additive show only with FG Over BG and BG Over FG. They act as on a [Merge](#the-merge) (p. 2849).
   - With nothing on the Foreground input, FG Only and FG Over BG give the background. The background does not move.
   - vidcut: BG Over FG then also gives the background.
+- Blend on the Settings tab mixes the output of Match Move with a picture that comes in. Its row takes keyframes.
+  - In one read with FG Over BG and Blend 0.5, the output was the mean of the merged picture and the background.
+  - In one read with FG Only and Blend 0.5, the output was the mean of the moved foreground and the foreground as it comes in. This was so also where the moved foreground was clear.
+  - With None, the output is the background, also with Blend 0.5.
+  - vidcut: BG Only and BG Over FG mix with the background. This is not measured ([todo](todo/motion-tracking.md)).
+  - vidcut: with FG Only, the masks also mix with the foreground. This is not measured ([todo](todo/motion-tracking.md)).
 - Edges sets what lies around the moved picture (p. 2852). The menu has Black, Wrap, Duplicate and Mirror. The default is Black.
   - Black leaves it clear. Wrap fills it from the other side, and Duplicate repeats the edge pixel. Mirror fills it with the mirrored picture.
   - The Edges act on the moved picture of each Merge choice. With Wrap or Mirror, the foreground of FG Over BG covers the whole frame.
@@ -9073,7 +9089,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - A gap of 100 ms between two sources keeps the full dip, with a Hold of 150 ms.
     - The render has no delay. The source and the target stay aligned with the timeline.
     - A typed value past a limit becomes that limit. For example, a Duck Level of 25 becomes 18, and a Hold of −5 becomes 0.
-    - On a timeline with two audio tracks, Source 1 of a new Ducker is the other track. With three tracks, Source 1 is empty.
+    - On a timeline with two audio tracks, Source 1 of a new Ducker is the other track. With three or four tracks, Source 1 is empty.
     - On a mono target track, the gain follows the rule of Sound level below.
   - **A stereo target track in Resolve** ([gotchas](gotchas.md#resolves-renders)):
     - Rise Time, Hold and Recovery Time act at half their values.
@@ -9135,12 +9151,15 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - `track.set` refuses a value that is not a finite number, and changes no value.
     - The project file keeps only the values that are not the usual ones.
   - **Sources:**
-    - A new ducking has every other audio track as its sources (X11).
+    - A new ducking has the other audio track as its source when the timeline has two audio tracks. With more, it has no source.
+    - Resolve does the same with two, three and four audio tracks. More tracks are not measured.
+    - All Other Tracks, at the top of the sources menu, makes every other audio track a source (`all_other_tracks`).
     - A source is an audio track. A track cannot duck under itself.
     - When a track is removed, it leaves the sources. The other sources follow their new numbers.
   - Each change is one undo step.
   - **Mixer:**
     - The strip of each track has Ducking, its sources (Under …) and its Amount.
+    - The sources menu has All Other Tracks, then a box for each other audio track.
     - Advanced opens the Ducking window: Detect, Threshold, Lookahead, Rise Time, Hold and Recovery Time.
   - **OpenTimelineIO:**
     - Resolve leaves the Ducker out of its OTIO export. Its tracks hold only the audio type, the lock and the solo.

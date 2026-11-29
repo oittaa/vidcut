@@ -100,6 +100,7 @@ pub enum GuiChange {
     Pan(String),
     Leveler(String),
     Close(GuiPanel),
+    ViewerOverlay(Option<bool>),
     Page(Page),
     Grade(GradeLevel),
     Layer(usize),
@@ -216,6 +217,7 @@ pub struct GuiState {
     pub target: String,
     pub timeline: TimelineState,
     pub windows: Vec<GuiPanel>,
+    pub hidden_overlay: Option<GuiPanel>,
     pub jobs: Vec<String>,
     pub job_details: bool,
     pub clips: bool,
@@ -3753,6 +3755,9 @@ impl Live {
             }
             Request::GuiClose { panel } => {
                 self.gui_change(vec![GuiChange::Close(panel)], |s| json!(s))
+            }
+            Request::GuiViewerOverlay { on } => {
+                self.gui_change(vec![GuiChange::ViewerOverlay(on)], |s| json!(s))
             }
             Request::GuiPage {
                 page,

@@ -6,10 +6,11 @@ use vidcut_core::request::{ReframeBox, ReframeMode};
 
 use super::dialog;
 use super::inspector::{Wanted, label, switched_group};
+use super::placing::{Overlay, overlay_button};
 use super::theme;
 use super::workspace::Workspace;
 
-const NAME: &str = "Smart Reframe";
+pub(super) const NAME: &str = "Smart Reframe";
 const SUBJECTS: [(Option<Subject>, &str); 5] = [
     (None, "Auto"),
     (Some(Subject::Person), "Person"),
@@ -218,16 +219,15 @@ impl Workspace {
     }
 
     pub(super) fn show_reframe_tool(&mut self) {
-        let g = &mut self.timeline.picture_grab;
-        (g.tool, g.color, g.reframe, g.effects) = (None, false, true, false);
+        self.timeline.picture_grab.show(Overlay::Reframe);
         self.select_shown();
     }
 
     pub(super) fn reframe_tool_button(&mut self, ui: &mut egui::Ui, clip: Option<&str>) {
         let lit = self.reframe_shown();
+        let dim = self.timeline.picture_grab.hidden() == Some(Overlay::Reframe);
         let found = (self.project_shared()).is_some_and(|p| clip.is_some_and(|id| takes(&p, id)));
-        let b = egui::Button::selectable(lit, NAME);
-        if ui.add_enabled(found || lit, b).clicked() {
+        if overlay_button(ui, NAME, (lit, dim), found).clicked() {
             match lit {
                 true => self.timeline.picture_grab.reframe = false,
                 false => self.show_reframe_tool(),

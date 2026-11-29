@@ -18,7 +18,7 @@ vidcut timeline get --json
 - The method `group.verb` is `vidcut group verb`. Dots become spaces, and underscores become hyphens: `edit.place_on_top` is `vidcut edit place-on-top`.
 - A parameter is the flag of its name: `volume_db` is `--volume-db`.
   - A true/false parameter with the default false is a flag without a value (`--lift`). Other parameters take a value (`--locked true`).
-  - Lists take commas or repeated flags (`--at 1m,1m30s`).
+  - Lists take commas or repeated flags (`--at 1m,1m30s`). An empty value gives an empty list (`--outputs ''`).
   - Objects take JSON inline, `@FILE` or `-` (stdin).
 - The main object of a command (ids, files, the time to seek to) is positional, with no flag: `vidcut media relink m1 new.mp4`.
 - `vidcut apply FILE` runs a batch ([Safe automation](#safe-automation)).

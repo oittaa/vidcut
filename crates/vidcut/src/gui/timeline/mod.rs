@@ -3625,7 +3625,8 @@ impl Workspace {
                     if !(c.start..c.end()).contains(&at) {
                         self.send("player.seek", json!({ "at": c.start }));
                     }
-                    self.timeline.picture_grab.tool = Some(tool);
+                    let shown = crate::gui::placing::Overlay::Tool(tool);
+                    self.timeline.picture_grab.show(shown);
                     ui.close();
                 }
             }
