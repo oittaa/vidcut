@@ -3497,6 +3497,7 @@ The layouts (p. 2387):
   - H Anchor 1 puts the end of each line on the right side. V Anchor 1 puts the bottom of the block on the bottom of the box.
   - The last line of each paragraph does not spread.
   - A word wider than the box keeps a line of its own. The spaces at a break are not drawn.
+  - H Justify does not close the spaces of a line wider than the box.
   - The Size and the Angle of the layout scale and turn the box with the text.
   - Clip to Text Box cuts off the text outside the box.
 

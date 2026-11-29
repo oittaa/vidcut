@@ -256,7 +256,7 @@ fn broken(cells: &[Cell], room: Option<f64>, track: f64) -> Vec<Range<usize>> {
 
 fn spread(cells: &[Cell], xs: &mut [f64], extra: f64) -> f64 {
     let blanks = cells.iter().filter(|c| c.blank).count();
-    if blanks == 0 {
+    if blanks == 0 || extra <= 0.0 {
         return 0.0;
     }
     let share = extra / blanks as f64;
@@ -754,6 +754,13 @@ mod tests {
         let mut xs = [0.0, 10.0, 15.0, 25.0, 30.0];
         assert_eq!(spread(&line, &mut xs, 10.0), 10.0);
         assert_eq!(xs, [0.0, 10.0, 20.0, 30.0, 40.0]);
+    }
+
+    #[test]
+    fn a_line_wider_than_the_box_does_not_close_its_spaces() {
+        let mut xs = [0.0, 10.0, 15.0];
+        assert_eq!(spread(&cells("H H"), &mut xs, -4.0), 0.0);
+        assert_eq!(xs, [0.0, 10.0, 15.0]);
     }
 
     #[test]
