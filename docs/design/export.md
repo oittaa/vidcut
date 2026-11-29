@@ -1415,6 +1415,25 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - For its gradient, it holds the interpolation space, the offset, the repeat and the samples.
   - A mask on a map input first gives a white `Painting` through `place::masked`, in its own register. The `from` of the `Op::Make` holds these registers.
   - `place::masked` then adds the masks and the Blend.
+- A Plasma gives an `Op::Make` with a `place::Rippling`. Each `place::Ring` holds the middle of a circle in pixels, its shape and its size.
+  - The size is 1 ÷ (the width × Scale × Circle Scale). Thus the distance in pixels times the size gives u ([spec](../spec.md#the-plasma-tool)).
+  - The phases hold Phase plus the phase of each channel. `fs_plasma` joins the values of the rings by the operation.
+  - `place::masked` then adds the masks and the Blend.
+- A Mandelbrot gives an `Op::Make` with a `place::Escaping`. It holds the middle of the frame in pixels, the place in the plane and the size of one pixel in the plane.
+  - It also holds the turn, the escape limit, the iterations, the gradient method and the color values.
+  - `Escaping::ACROSS` and `Escaping::ZOOM_STEP` give the size of one pixel from the width and the Zoom.
+  - `fs_mandelbrot_level` steps the point of each pixel until it leaves the set. It writes the level of the point and a flag into the spare texture.
+  - `escape_band` finds the band of the Iterations method by a test of logarithms. Thus 32-bit floats give the same floor as exact numbers.
+  - `cs_escape_span` finds the lowest and the highest level with atomics. Order-preserving bits of the floats go into a storage buffer.
+  - `fs_mandelbrot` scales the levels of Continuous Potential to 0..1 and gives the colors ([spec](../spec.md#the-mandelbrot-tool)).
+  - `place::masked` then adds the masks and the Blend.
+- A Day Sky gives an `Op::Make` with a `place::Skying`. `Skying::of` finds the place of the sun from the latitude, the longitude, the date and the time.
+  - It also holds the values of the sky model for the luminance and the two chromaticities, and the exposure of the tone mapping.
+  - `Skying::HAZE_LEAST` and `Skying::HAZE_SPAN` give the turbidity of the model from the Turbidity.
+  - `fs_day_sky` gives each pixel a direction of view and writes the light of the sky ([spec](../spec.md#the-day-sky-tool)).
+  - With tone mapping, the light goes to the spare texture first. `cs_sky_light` adds the logarithms of the light in each block of 16 × 16 pixels.
+  - `cs_sky_light_sum` adds the sums of the blocks. `fs_sky_tone` then divides by the count of pixels and applies the tone map.
+  - `place::masked` then adds the masks and the Blend.
 - `Working.masks` holds the masks of a tool, a `place::Masks`. Its shapes come from `Composition::masks_of`. A mask with `pass_through` is left out. `Merging.masks` holds the masks of a Merge in the same way.
   - A picture on the effect mask of a tool gives `Masks.picture`, a `place::Picturing`: the register of that picture, its Channel, its range and its Clip.
   - `Composition::mask_picture` names that node, and `Composition::picture_order` runs it first and counts it as a read. A node that gives no picture there gives a clear register.

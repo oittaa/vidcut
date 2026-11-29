@@ -15,16 +15,17 @@ use vidcut_core::generators::{Axis, CENTER};
 use vidcut_core::keyframes::PictureValue;
 use vidcut_core::model::{
     AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping,
-    BlurFilter, Border, BorderLevel, CellShape, Clip, ClipRetime, ClipScaling, CompositeMode,
-    Composition, Connect, DynamicZoom, Ease, EbuLevel, Effect, EffectKind, EffectType, EffectValue,
-    FastNoise, FillMethod, FilmGrain, FilterMethod, FindModel, FindValues, FitCharacters,
-    GaussianBlur, Generator, Glow, GlowAlpha, GlowFraming, GlowOutput, Gradient, GradientRepeat,
-    GradientStop, GradientType, GrainComposite, GrainPreset, InterpolationSpace, JoinStyle,
-    Keyframe, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring,
-    PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType,
-    Project, ReferenceTime, Retime, ShadingElement, Sharpen, Speed, SubPixel, Subject, TextLayout,
-    TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, Upscaler,
-    Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
+    BlurFilter, Border, BorderLevel, CellShape, CircleShape, Clip, ClipRetime, ClipScaling,
+    CompositeMode, Composition, Connect, DaySky, DynamicZoom, Ease, EbuLevel, Effect, EffectKind,
+    EffectType, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod, FindModel, FindValues,
+    FitCharacters, GaussianBlur, Generator, Glow, GlowAlpha, GlowFraming, GlowOutput, Gradient,
+    GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset, InterpolationSpace,
+    JoinStyle, Keyframe, Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Merge, MergeEdges,
+    MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel,
+    PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaOperation, Project, ReferenceTime,
+    Retime, ShadingElement, Sharpen, Speed, SubPixel, Subject, TextLayout, TextPlus, Tool,
+    ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, Upscaler, Vignette, VignetteMode,
+    VignetteShape, WindowMethod, ZoomBox,
 };
 use vidcut_core::ops::picture::{cleared, effect_checked, has_picture};
 use vidcut_core::place::{crop_unit, mapped};
@@ -2242,6 +2243,169 @@ fn noise_rows(
     value(ui, acts, V::Blend, "Blend");
 }
 
+fn sky_rows(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (slot, n, s): (usize, &Node, &DaySky),
+    acts: &mut Vec<Act>,
+) {
+    use EffectValue as V;
+    let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
+        node_value(ui, i, (slot, n), (v, text), acts);
+    };
+    value(ui, acts, V::Latitude, "Latitude");
+    value(ui, acts, V::Longitude, "Longitude");
+    let (day, month) = s.date();
+    let (first, last) = DaySky::DAYS;
+    number_choice_row(ui, (slot, "Day", "day"), (day, first), first..=last, acts);
+    let (first, last) = DaySky::MONTHS;
+    let names = (first..=last).zip(DaySky::MONTH_NAMES);
+    label(ui, "Month", month != first);
+    let shown = DaySky::MONTH_NAMES[usize::from(month.clamp(first, last) - first)];
+    egui::ComboBox::from_id_salt(("inspector-sky-month", slot))
+        .selected_text(shown)
+        .show_ui(ui, |ui| {
+            for (m, name) in names {
+                if ui.selectable_label(m == month, name).clicked() && m != month {
+                    acts.push(Act::EffectSet(slot, json!({ "month": m })));
+                }
+            }
+        });
+    ui.end_row();
+    value(ui, acts, V::Time, "Time");
+    value(ui, acts, V::Turbidity, "Turbidity");
+    check(
+        ui,
+        (slot, "Do Tone Mapping", s.tone_mapping, true),
+        "tone_mapping",
+        acts,
+    );
+    if s.tone_mapping {
+        value(ui, acts, V::Exposure, "Exposure");
+    }
+    value(ui, acts, V::HorizonBrightness, "Horizon Brightness");
+    value(ui, acts, V::HorizonLuminance, "Horizon Luminance Gradient");
+    value(
+        ui,
+        acts,
+        V::CircumsolarIntensity,
+        "Circumsolar Region Intensity",
+    );
+    value(ui, acts, V::CircumsolarWidth, "Circumsolar Region Width");
+    value(ui, acts, V::BackscatteredLight, "Backscattered Light");
+    value(ui, acts, V::Blend, "Blend");
+}
+
+fn number_choice_row(
+    ui: &mut egui::Ui,
+    (slot, name, put): (usize, &str, &str),
+    (now, usual): (u8, u8),
+    all: std::ops::RangeInclusive<u8>,
+    acts: &mut Vec<Act>,
+) {
+    label(ui, name, now != usual);
+    egui::ComboBox::from_id_salt(("inspector-number-choice", slot, put))
+        .selected_text(now.to_string())
+        .show_ui(ui, |ui| {
+            for v in all {
+                if ui.selectable_label(v == now, v.to_string()).clicked() && v != now {
+                    let mut params = json!({});
+                    params[put] = json!(v);
+                    acts.push(Act::EffectSet(slot, params));
+                }
+            }
+        });
+    ui.end_row();
+}
+
+fn mandelbrot_rows(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (slot, n, m): (usize, &Node, &Mandelbrot),
+    acts: &mut Vec<Act>,
+) {
+    use EffectValue as V;
+    let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
+        node_value(ui, i, (slot, n), (v, text), acts);
+    };
+    value(ui, acts, V::XPosition, "X Position");
+    value(ui, acts, V::YPosition, "Y Position");
+    value(ui, acts, V::Zoom, "Zoom");
+    value(ui, acts, V::EscapeLimit, "Escape Limit");
+    value(ui, acts, V::Iterations, "Iterations");
+    value(ui, acts, V::Rotation, "Rotation");
+    let methods = (
+        &MandelbrotGradient::ALL[..],
+        MandelbrotGradient::label as fn(MandelbrotGradient) -> &'static str,
+    );
+    let method = (m.method(), MandelbrotGradient::default());
+    choice_row(
+        ui,
+        (slot, "Grad Method", "gradient_method"),
+        method,
+        methods,
+        acts,
+    );
+    value(ui, acts, V::GradientCurve, "Gradient Curve");
+    let channels = [
+        (V::RedPhase, V::RedRepetitions, "Red"),
+        (V::GreenPhase, V::GreenRepetitions, "Green"),
+        (V::BluePhase, V::BlueRepetitions, "Blue"),
+        (V::AlphaPhase, V::AlphaRepetitions, "Alpha"),
+    ];
+    for (phase, repeats, name) in channels {
+        value(ui, acts, phase, &format!("{name} Phase"));
+        value(ui, acts, repeats, &format!("{name} Repetitions"));
+    }
+    value(ui, acts, V::Blend, "Blend");
+}
+
+fn plasma_rows(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (slot, n, p): (usize, &Node, &Plasma),
+    acts: &mut Vec<Act>,
+) {
+    use EffectValue as V;
+    let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
+        node_value(ui, i, (slot, n), (v, text), acts);
+    };
+    value(ui, acts, V::Scale, "Scale");
+    let operations = (
+        &PlasmaOperation::ALL[..],
+        PlasmaOperation::label as fn(PlasmaOperation) -> &'static str,
+    );
+    let operation = (p.joined(), PlasmaOperation::default());
+    choice_row(
+        ui,
+        (slot, "Operation", "circle_operation"),
+        operation,
+        operations,
+        acts,
+    );
+    let shapes = (
+        &CircleShape::ALL[..],
+        CircleShape::label as fn(CircleShape) -> &'static str,
+    );
+    for k in 0..Plasma::CIRCLES {
+        let Some([center, scale]) = Plasma::circle_values(k) else {
+            continue;
+        };
+        let put = format!("circle{}_shape", k + 1);
+        let name = format!("Circle {} Type", k + 1);
+        let shape = (p.shape(k), Plasma::usual_shape(k));
+        choice_row(ui, (slot, &name, &put), shape, shapes, acts);
+        value(ui, acts, center, &format!("Circle {} Center", k + 1));
+        value(ui, acts, scale, &format!("Circle {} Scale", k + 1));
+    }
+    value(ui, acts, V::Phase, "Phase");
+    value(ui, acts, V::RedPhase, "Red Phase");
+    value(ui, acts, V::GreenPhase, "Green Phase");
+    value(ui, acts, V::BluePhase, "Blue Phase");
+    value(ui, acts, V::AlphaPhase, "Alpha Phase");
+    value(ui, acts, V::Blend, "Blend");
+}
+
 fn node_folds(
     ui: &mut egui::Ui,
     i: &Inspector,
@@ -2355,6 +2519,9 @@ fn node_rows(
         }
         Tool::Background(b) => background_rows(ui, i, (slot, n, b), acts),
         Tool::FastNoise(f) => noise_rows(ui, i, (slot, n, f), acts),
+        Tool::Plasma(p) => plasma_rows(ui, i, (slot, n, p), acts),
+        Tool::Mandelbrot(m) => mandelbrot_rows(ui, i, (slot, n, m), acts),
+        Tool::DaySky(s) => sky_rows(ui, i, (slot, n, s), acts),
         Tool::Merge(m) => {
             center_row(ui, i, (slot, n), sight, acts);
             value(ui, acts, V::Size, "Size");

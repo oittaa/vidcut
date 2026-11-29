@@ -1244,6 +1244,11 @@ These facts come from measurements in Resolve Studio 21.2, by hand.
   - But the next track starts near the last place of the undone track, with the pattern of the undone track. Four reads show it.
   - A drag of the handle again gives the correct start.
   - vidcut: Undo gives back the box and the pattern. The next track starts as if the undone track did not occur ([spec §8.19](spec.md#the-tracker)).
+- **A Day Sky with a Turbidity above 1 has no sun.**
+  - The slider of Turbidity goes from 0 to 1. The field keeps a typed value up to 1000000.
+  - Script renders at Turbidity 1.001, 1.5, 2, 3, 4, 6 and 10 give one color in each row. The color goes smoothly from the top to the bottom.
+  - The sun, the time and the Advanced values do not change these renders. Some values are negative.
+  - vidcut keeps the sky model with T = 2 + 4 × Turbidity ([spec §8.19](spec.md#the-day-sky-tool)).
 - **A typed Pattern Width of 1000000 crashes Resolve.**
   - The slider of Pattern Width goes from 0.001 to 0.5. The field keeps a typed 1000000.
   - About 5 seconds later, Resolve 21.2.0.0006 crashes. The project has the state of its last automatic save.

@@ -6,15 +6,16 @@ use crate::error::{Error, Result};
 use crate::keyframes::PictureValue;
 use crate::model::{
     AdaptiveMode, ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping, BlurFilter,
-    Border, CellShape, Clip, ClipScaling, CompositeMode, Composition, Crop, DynamicZoom, Effect,
-    EffectKeys, EffectKind, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod,
+    Border, CellShape, Clip, ClipScaling, CompositeMode, Composition, Crop, DaySky, DynamicZoom,
+    Effect, EffectKeys, EffectKind, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod,
     FindValues, FitCharacters, GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput,
     GradientRepeat, GradientStop, GradientType, GrainComposite, ImageFormat, InterpolationSpace,
-    Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring,
-    PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType,
-    Project, ReferenceTime, ShadingElement, Sharpen, Stabilization, Stabilizing, SubPixel,
-    TextLayout, TextPlus, Tool, TrackKind, Tracker, TrackerMerge, TrackerOperation, Vignette,
-    VignetteMode, VignetteShape, WindowMethod, ZoomBox,
+    Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Merge, MergeEdges, MergeOperator,
+    MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind,
+    Picture, PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation, Project, ReferenceTime,
+    ShadingElement, Sharpen, Stabilization, Stabilizing, SubPixel, TextLayout, TextPlus, Tool,
+    TrackKind, Tracker, TrackerMerge, TrackerOperation, Vignette, VignetteMode, VignetteShape,
+    WindowMethod, ZoomBox,
 };
 use crate::request::{DynamicZoomSet, NodeInput, StabilizationSet};
 
@@ -614,6 +615,9 @@ fn plain_node_checked(n: &Node) -> Result<Node> {
         Tool::TextPlus(t) => Tool::TextPlus(text_checked(t)?),
         Tool::Background(b) => Tool::Background(background_checked(b)?),
         Tool::FastNoise(f) => Tool::FastNoise(noise_checked(f)?),
+        Tool::Plasma(p) => Tool::Plasma(plasma_checked(p)?),
+        Tool::Mandelbrot(m) => Tool::Mandelbrot(mandelbrot_checked(m)?),
+        Tool::DaySky(s) => Tool::DaySky(sky_checked(s)?),
         t => t.clone(),
     };
     Ok(Node {
@@ -762,6 +766,179 @@ fn noise_checked(f: &FastNoise) -> Result<FastNoise> {
         repeat: f.repeat.filter(|r| *r != GradientRepeat::default()),
         sub_pixel: f.sub_pixel.filter(|s| *s != SubPixel::default()),
         ..f.clone()
+    })
+}
+
+fn plasma_checked(p: &Plasma) -> Result<Plasma> {
+    within(
+        p.scale,
+        Plasma::SIZES,
+        "a plasma's scale is from 0.0000001 to 1000000",
+    )?;
+    for v in p.circles.iter().map(|c| c.scale) {
+        within(
+            v,
+            Plasma::SCALES,
+            "a plasma's circle scales are from 0 to 1000000",
+        )?;
+    }
+    for v in p.circles.iter().filter_map(|c| c.center).flatten() {
+        let why = "a plasma circle's center is two fractions, each from -10 to 10";
+        within(Some(v), Mask::PLACES, why)?;
+    }
+    let phases = [
+        p.phase,
+        p.red_phase,
+        p.green_phase,
+        p.blue_phase,
+        p.alpha_phase,
+    ];
+    for v in phases {
+        let why = "a plasma's phases are from -1000000 to 1000000";
+        within(v, Plasma::PHASES, why)?;
+    }
+    image_checked(&p.image)?;
+    let circles = std::array::from_fn(|i| {
+        let c = p.circles[i];
+        PlasmaCircle {
+            shape: c.shape.filter(|s| *s != Plasma::usual_shape(i)),
+            center: c.center.filter(|v| *v != Plasma::CENTERS[i]),
+            scale: c.scale.filter(|v| *v != Plasma::SCALE),
+        }
+    });
+    let [r, g, b, a] = Plasma::CHANNEL_PHASES;
+    Ok(Plasma {
+        scale: p.scale.filter(|v| *v != Plasma::SCALE),
+        circle_operation: p
+            .circle_operation
+            .filter(|o| *o != PlasmaOperation::default()),
+        circles,
+        phase: p.phase.filter(|v| *v != 0.0),
+        red_phase: p.red_phase.filter(|v| *v != r),
+        green_phase: p.green_phase.filter(|v| *v != g),
+        blue_phase: p.blue_phase.filter(|v| *v != b),
+        alpha_phase: p.alpha_phase.filter(|v| *v != a),
+        image: p.image,
+    })
+}
+
+fn sky_checked(s: &DaySky) -> Result<DaySky> {
+    let values = [
+        (s.latitude, "latitude"),
+        (s.longitude, "longitude"),
+        (s.time, "time"),
+        (s.turbidity, "turbidity"),
+        (s.exposure, "exposure"),
+        (s.horizon_brightness, "horizon brightness"),
+        (s.horizon_luminance, "horizon luminance"),
+        (s.circumsolar_intensity, "circumsolar intensity"),
+        (s.circumsolar_width, "circumsolar width"),
+        (s.backscattered_light, "backscattered light"),
+    ];
+    for (v, name) in values {
+        let why = format!("a day sky's {name} is from 0 to 1000000");
+        within(v, DaySky::VALUES, &why)?;
+    }
+    let (first, last) = DaySky::DAYS;
+    if s.day.is_some_and(|d| !(first..=last).contains(&d)) {
+        return Err(Error::invalid("a day sky's day is from 1 to 31"));
+    }
+    let (first, last) = DaySky::MONTHS;
+    if s.month.is_some_and(|m| !(first..=last).contains(&m)) {
+        return Err(Error::invalid("a day sky's month is from 1 to 12"));
+    }
+    image_checked(&s.image)?;
+    Ok(DaySky {
+        latitude: s.latitude.filter(|v| *v != DaySky::LATITUDE),
+        longitude: s.longitude.filter(|v| *v != DaySky::LONGITUDE),
+        time: s.time.filter(|v| *v != DaySky::TIME),
+        turbidity: s.turbidity.filter(|v| *v != DaySky::TURBIDITY),
+        exposure: s.exposure.filter(|v| *v != DaySky::EXPOSURE),
+        horizon_brightness: s.horizon_brightness.filter(|v| *v != DaySky::ONE),
+        horizon_luminance: s.horizon_luminance.filter(|v| *v != DaySky::ONE),
+        circumsolar_intensity: s.circumsolar_intensity.filter(|v| *v != DaySky::ONE),
+        circumsolar_width: s.circumsolar_width.filter(|v| *v != DaySky::ONE),
+        backscattered_light: s.backscattered_light.filter(|v| *v != DaySky::ONE),
+        day: s.day.filter(|d| *d != 1),
+        month: s.month.filter(|m| *m != 1),
+        ..s.clone()
+    })
+}
+
+fn mandelbrot_checked(m: &Mandelbrot) -> Result<Mandelbrot> {
+    let ranges = [
+        (
+            m.x_position,
+            Mandelbrot::X_POSITIONS,
+            "x position is from -3 to 2",
+        ),
+        (
+            m.y_position,
+            Mandelbrot::Y_POSITIONS,
+            "y position is from -2.1 to 2.1",
+        ),
+        (m.zoom, Mandelbrot::ZOOMS, "zoom is from 1 to 1000000"),
+        (
+            m.escape_limit,
+            Mandelbrot::ESCAPE_LIMITS,
+            "escape limit is from 2 to 1000000",
+        ),
+        (
+            m.iterations,
+            Mandelbrot::ITERATION_RANGE,
+            "iterations are from 1 to 1000000",
+        ),
+        (
+            m.rotation,
+            Mandelbrot::TURNS,
+            "rotation is from -1000000 to 1000000",
+        ),
+        (
+            m.gradient_curve,
+            Mandelbrot::CURVES,
+            "gradient curve is from 0 to 1",
+        ),
+    ];
+    for (v, range, why) in ranges {
+        within(v, range, &format!("a mandelbrot's {why}"))?;
+    }
+    let colors = [
+        m.red_repetitions,
+        m.green_repetitions,
+        m.blue_repetitions,
+        m.alpha_repetitions,
+        m.red_phase,
+        m.green_phase,
+        m.blue_phase,
+        m.alpha_phase,
+    ];
+    for v in colors {
+        let why = "a mandelbrot's repetitions and phases are from -1000000 to 1000000";
+        within(v, Mandelbrot::REPEATS, why)?;
+    }
+    image_checked(&m.image)?;
+    let one = |v: Option<f64>| v.filter(|v| *v != 1.0);
+    let zero = |v: Option<f64>| v.filter(|v| *v != 0.0);
+    Ok(Mandelbrot {
+        x_position: m.x_position.filter(|v| *v != Mandelbrot::X_POSITION),
+        y_position: zero(m.y_position),
+        zoom: one(m.zoom),
+        escape_limit: m.escape_limit.filter(|v| *v != Mandelbrot::ESCAPE_LIMIT),
+        iterations: m.iterations.filter(|v| *v != Mandelbrot::ITERATIONS),
+        rotation: zero(m.rotation),
+        gradient_method: m
+            .gradient_method
+            .filter(|g| *g != MandelbrotGradient::default()),
+        gradient_curve: m.gradient_curve.filter(|v| *v != Mandelbrot::CURVE),
+        red_repetitions: one(m.red_repetitions),
+        green_repetitions: one(m.green_repetitions),
+        blue_repetitions: one(m.blue_repetitions),
+        alpha_repetitions: one(m.alpha_repetitions),
+        red_phase: zero(m.red_phase),
+        green_phase: zero(m.green_phase),
+        blue_phase: zero(m.blue_phase),
+        alpha_phase: zero(m.alpha_phase),
+        image: m.image,
     })
 }
 
