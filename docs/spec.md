@@ -6646,11 +6646,18 @@ The Audio page follows the Fairlight page of the manual.
   - The undo of `bus.remove` also gives back the outputs of the tracks to that bus ([gotchas](gotchas.md#resolves-edits)).
 - **The Bus Format window** (p. 3810):
   - Fairlight > Bus Format opens the window. vidcut: Audio > Bus Format.
-  - The list has a row for each bus, with its name, its format and its channels. A click selects a row. The name is a text field, and the format is a menu.
-  - Add Bus, Duplicate and Remove are below the list. The Used text shows the buses and the channels.
-  - OK applies the changes. Cancel closes the window without the changes.
-  - vidcut: Remove does not remove Bus 1. The window has no Duplicate and no color yet ([todo](todo/audio-page.md)).
-  - `bus.format` applies the rows of the window as one undo step. Each row keeps a bus or adds one. A bus that no row keeps is removed, as with `bus.remove`.
+  - The list has the columns Name, Format, Channels and Color, with a row for each bus. A click selects a row. Ctrl+Click and Shift+Click select more rows.
+  - A double-click on a name gives a text field. A click on a format opens the menu of the formats and selects the row.
+  - Below the list are Add Bus, the Used text, Duplicate, Remove and OK. The Used text shows the buses and the channels.
+  - The manual gives the window OK and Cancel. The window has no Cancel.
+  - Each change applies at once, also with the window open. OK closes the window.
+  - Add Bus, Remove, Duplicate and a change of the format are one undo step each. A Remove of several rows is one step.
+  - A rename is not an undo step ([gotchas](gotchas.md#resolves-edits)). vidcut: a rename is one undo step.
+  - After Add Bus and Duplicate, no row is selected.
+  - Remove stays grey while Bus 1 is selected.
+  - Remove of a bus in use asks first: "Remove Selected Bus?", with Cancel and Remove.
+  - vidcut: the window sends `bus.add`, `bus.remove` and `bus.set` for its changes.
+  - vidcut: the window has no Color, Duplicate, selection of several rows and question before Remove yet ([todo](todo/audio-page.md)).
 - **The Mixer** (pp. 3930, 3812, 3960):
   - With buses, the Mixer has the strips of the tracks at the left and the strips of the buses at the right (p. 3930).
   - vidcut: a bus strip has the name, the fader, the mute, the format and the Bus Outputs. It has no meter yet ([todo](todo/audio-page.md)).

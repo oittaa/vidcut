@@ -54,58 +54,6 @@ fn new_bus(buses: &[Bus], format: Option<TrackFormat>, name: Option<String>) -> 
     bus
 }
 
-pub fn format(p: &mut Project, rows: &[crate::request::BusRow]) -> Result<()> {
-    let old = p.buses().into_owned();
-    let mut kept = Vec::new();
-    for r in rows {
-        if let Some(id) = &r.bus {
-            kept.push(index_in(&old, id)?);
-        }
-    }
-    if kept.first() != Some(&0) {
-        return Err(Error::invalid("the first row keeps B1"));
-    }
-    let added = rows.iter().skip_while(|r| r.bus.is_some());
-    if !kept.windows(2).all(|w| w[0] < w[1]) || added.clone().any(|r| r.bus.is_some()) {
-        return Err(Error::invalid(
-            "the kept buses come first, in their order, and the new buses after them",
-        ));
-    }
-    let mut to = vec![None; old.len()];
-    for (new, &k) in kept.iter().enumerate() {
-        to[k] = Some(new);
-    }
-    let moved = |outputs: &[String]| -> Vec<String> {
-        (outputs.iter())
-            .filter_map(|o| to.get(Bus::index(o)?).copied().flatten().map(Bus::id))
-            .collect()
-    };
-    let mut buses = Vec::new();
-    for (r, &k) in rows.iter().zip(&kept) {
-        let mut b = old[k].clone();
-        if let Some(n) = &r.name {
-            b.name = checked_name(n)?;
-        }
-        if let Some(f) = r.format {
-            b.format = f;
-        }
-        b.outputs = moved(&b.outputs);
-        buses.push(b);
-    }
-    for r in added {
-        let name = r.name.as_deref().map(checked_name).transpose()?;
-        buses.push(new_bus(&buses, r.format, name));
-    }
-    if let Some(why) = problem(&buses) {
-        return Err(Error::invalid(why));
-    }
-    *p.buses_mut()? = buses;
-    for t in p.tracks.iter_mut().filter(|t| t.kind == TrackKind::Audio) {
-        t.outputs = moved(&t.outputs);
-    }
-    Ok(())
-}
-
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BusProps {
     pub name: Option<String>,

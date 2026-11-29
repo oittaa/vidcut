@@ -114,66 +114,6 @@ fn removing_a_bus_takes_it_out_of_the_outputs() {
     assert_eq!(outputs(&f, "A1"), Vec::<String>::new());
 }
 
-fn three_buses() -> Fixture {
-    let mut f = with_sound();
-    f.ok(req("bus.add", json!({})));
-    f.ok(req("bus.add", json!({"format": "mono"})));
-    f
-}
-
-#[test]
-fn bus_format_keeps_renames_removes_and_adds() {
-    let mut f = three_buses();
-    let rows = json!([{"bus": "B1"}, {"bus": "B3", "name": "Music"}, {"format": "5.1"}]);
-    f.ok(req("bus.format", json!({"buses": rows})));
-    assert_eq!(
-        names(&mut f),
-        [
-            "\"B1\" \"Bus 1\" \"stereo\"",
-            "\"B2\" \"Music\" \"mono\"",
-            "\"B3\" \"Bus 3\" \"5.1\"",
-        ]
-    );
-}
-
-#[test]
-fn bus_format_renumbers_the_outputs_of_the_tracks() {
-    let mut f = three_buses();
-    f.ok(req(
-        "track.set",
-        json!({"track": "A1", "outputs": ["B2", "B3"]}),
-    ));
-    let rows = json!([{"bus": "B1"}, {"bus": "B3"}]);
-    f.ok(req("bus.format", json!({"buses": rows})));
-    assert_eq!(outputs(&f, "A1"), ["B2"]);
-}
-
-#[test]
-fn bus_format_is_one_undo_step() {
-    let mut f = three_buses();
-    f.ok(req("bus.format", json!({"buses": [{"bus": "B1"}, {}]})));
-    f.ok(req("history.undo", json!({})));
-    assert_eq!(names(&mut f).len(), 3);
-}
-
-#[test]
-fn bus_format_refuses_a_kept_bus_after_a_new_bus() {
-    let mut f = three_buses();
-    let rows = json!([{"bus": "B1"}, {}, {"bus": "B2"}]);
-    let e = f.err(req("bus.format", json!({"buses": rows})));
-    assert_eq!(
-        e.message,
-        "the kept buses come first, in their order, and the new buses after them"
-    );
-}
-
-#[test]
-fn bus_format_keeps_bus_1_first() {
-    let mut f = three_buses();
-    let e = f.err(req("bus.format", json!({"buses": [{"bus": "B2"}]})));
-    assert_eq!(e.message, "the first row keeps B1");
-}
-
 #[test]
 fn bus_1_cannot_be_removed() {
     let mut f = with_sound();
