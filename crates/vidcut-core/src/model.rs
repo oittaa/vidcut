@@ -7186,7 +7186,8 @@ pub struct TextPlus {
     /// -1000000 to 1000000. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_spacing: Option<f64>,
-    /// The point of the text that goes on `center`, down, from -1 to 1. At
+    /// The point of the text that goes on `center`, down, from -1000000 to
+    /// 1000000. At
     /// -1 the top of the block, which is one em less the descent of the font
     /// above the first baseline. At 1 the last baseline. In between, a
     /// straight blend; 0 is the middle. In a text box, where the lines lie
@@ -7194,7 +7195,8 @@ pub struct TextPlus {
     /// its bottom. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vertical_anchor: Option<f64>,
-    /// The point of each line that goes on `center`, across, from -1 to 1.
+    /// The point of each line that goes on `center`, across, from -1000000
+    /// to 1000000.
     /// At -1 the start of the line, at 1 the end of its last character's
     /// advance, 0 the middle. In a text box, where each line lies across the
     /// box: -1 its start on the left side, 1 its end on the right side.
@@ -7202,12 +7204,13 @@ pub struct TextPlus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub horizontal_anchor: Option<f64>,
     /// In a `text_box`, how far the lines spread down to fill the box, from
-    /// 0 to 1. At 1 the block is as high as the box. Usual: 0.
+    /// -1000000 to 1000000. At 1 the block is as high as the box. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vertical_justify: Option<f64>,
     /// In a `text_box`, how far each line spreads across to fill the box,
-    /// from 0 to 1. The spaces of the line take the room. The last line of
-    /// each paragraph does not spread. Usual: 0.
+    /// from -1000000 to 1000000. At 1 the line is as wide as the box. The
+    /// spaces of the line take the room. Below 0 it does not spread. The
+    /// last line of each paragraph does not spread. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub horizontal_justify: Option<f64>,
     /// How the lines lie. Usual: `point`.
@@ -7229,11 +7232,11 @@ pub struct TextPlus {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clip_to_box: bool,
     /// Where the text goes, `[x, y]` as fractions of the picture from its
-    /// bottom left, each from -10 to 10. Usual: `[0.5, 0.5]`.
+    /// bottom left, each from -1000000 to 1000000. Usual: `[0.5, 0.5]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub center: Option<[f64; 2]>,
-    /// How large the laid out text is, about `center`, from 0 to 1000000.
-    /// Usual: 1.
+    /// How large the laid out text is, about `center`, from -1000000 to
+    /// 1000000. Below 0 the text also turns half a turn. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_size: Option<f64>,
     /// Degrees the text is turned counterclockwise about `center`. Usual: 0.
@@ -7265,7 +7268,8 @@ pub struct ShadingElement {
     /// for element 4, else `text_fill`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub appearance: Option<Appearance>,
-    /// Its color, `[r, g, b]`, each from 0. Usual: `[1, 0, 0]` for element 2,
+    /// Its color, `[r, g, b]`, each from -1000000 to 1000000. Usual:
+    /// `[1, 0, 0]` for element 2,
     /// `[0, 0, 0]` for element 3, `[0, 0, 1]` for element 4, else `[1, 1, 1]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<[f64; 3]>,

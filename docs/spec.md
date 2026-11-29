@@ -3486,6 +3486,14 @@ The controls:
 - The size is relative to the width of the picture (p. 2383).
 - The Text tab has Tracking, Line Spacing, V Anchor, V Justify, H Anchor and H Justify (pp. 2383–2384).
 - The Layout tab has Type, Center, Size and Angle (p. 2387). A Text Box also has Wrap to Text Box, Clip to Text Box, Width and Height.
+- A typed value can go past the end of a slider. The program takes:
+  - Size, the Width and Height of a Text Box, Thickness, Round and Softness: 0 to 1000000.
+  - Opacity: 0 to 1.
+  - Each other number, also each part of Center and Color: −1000000 to 1000000.
+- vidcut, past the ends of a slider (not measured):
+  - The anchors and V Justify go on in a straight line past −1 and 1.
+  - H Justify below 0 changes nothing.
+  - A Layout Size below 0 also turns the text half a turn.
 
 The size and the place of the text, with S the Size:
 

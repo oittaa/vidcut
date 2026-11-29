@@ -920,9 +920,7 @@ impl GradientRepeat {
 impl TextPlus {
     pub const SIZE: f64 = 0.08;
     pub const STYLE: &str = "Bold";
-    pub const SPACINGS: (f64, f64) = (-1e6, 1e6);
-    pub const ANCHORS: (f64, f64) = (-1.0, 1.0);
-    pub const JUSTIFIES: (f64, f64) = (0.0, 1.0);
+    pub const VALUES: (f64, f64) = (-1e6, 1e6);
     pub const BOX: f64 = 0.5;
 
     pub fn scale(&self) -> f64 {
@@ -1107,7 +1105,7 @@ impl ShadingElement {
     pub const EXTEND: f64 = 0.2;
     pub const SOFTNESS: f64 = 0.000589;
     pub const SOFT_EDGE: f64 = 0.3;
-    pub const COLORS: (f64, f64) = (0.0, 1e6);
+    pub const COLORS: (f64, f64) = (-1e6, 1e6);
     pub const OPACITIES: (f64, f64) = (0.0, 1.0);
     pub const AMOUNTS: (f64, f64) = (0.0, 1e6);
     pub const SHIFTS: (f64, f64) = (-1e6, 1e6);

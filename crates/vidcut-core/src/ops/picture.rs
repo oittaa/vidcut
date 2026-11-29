@@ -840,40 +840,27 @@ fn merge_checked(m: &Merge) -> Result<Merge> {
 
 fn text_checked(t: &TextPlus) -> Result<TextPlus> {
     for v in t.center.into_iter().flatten() {
-        let why = "a text's center is two fractions, each from -10 to 10";
-        within(Some(v), Mask::PLACES, why)?;
+        let why = "a text's center is two fractions, each from -1000000 to 1000000";
+        within(Some(v), TextPlus::VALUES, why)?;
     }
     within(t.size, Mask::SIZES, "a text's size is from 0 to 1000000")?;
-    let spacings = [("tracking", t.tracking), ("line spacing", t.line_spacing)];
-    for (what, v) in spacings {
+    let values = [
+        ("tracking", t.tracking),
+        ("line spacing", t.line_spacing),
+        ("vertical anchor", t.vertical_anchor),
+        ("horizontal anchor", t.horizontal_anchor),
+        ("vertical justify", t.vertical_justify),
+        ("horizontal justify", t.horizontal_justify),
+        ("layout size", t.layout_size),
+    ];
+    for (what, v) in values {
         let why = format!("a text's {what} is from -1000000 to 1000000");
-        within(v, TextPlus::SPACINGS, &why)?;
-    }
-    let anchors = [
-        ("vertical", t.vertical_anchor),
-        ("horizontal", t.horizontal_anchor),
-    ];
-    for (what, v) in anchors {
-        let why = format!("a text's {what} anchor is from -1 to 1");
-        within(v, TextPlus::ANCHORS, &why)?;
-    }
-    let justifies = [
-        ("vertical", t.vertical_justify),
-        ("horizontal", t.horizontal_justify),
-    ];
-    for (what, v) in justifies {
-        let why = format!("a text's {what} justify is from 0 to 1");
-        within(v, TextPlus::JUSTIFIES, &why)?;
+        within(v, TextPlus::VALUES, &why)?;
     }
     for (what, v) in [("width", t.width), ("height", t.height)] {
         let why = format!("a text box's {what} is from 0 to 1000000");
         within(v, Mask::SIZES, &why)?;
     }
-    within(
-        t.layout_size,
-        Mask::SIZES,
-        "a text's layout size is from 0 to 1000000",
-    )?;
     within(
         t.angle,
         Mask::TURNS,
@@ -926,7 +913,7 @@ fn plain_shading_checked(s: &ShadingElement) -> Result<ShadingElement> {
         return Err(Error::invalid("a text's shading elements are 1 to 8"));
     }
     for v in s.color.into_iter().flatten() {
-        let why = "a shading element's color is from 0 to 1000000";
+        let why = "a shading element's color is from -1000000 to 1000000";
         within(Some(v), ShadingElement::COLORS, why)?;
     }
     let why = "a shading element's opacity is from 0 to 1";
@@ -1976,4 +1963,29 @@ pub fn violation(p: &Project, ti: usize, c: &Clip) -> Option<String> {
     checked(picture)
         .err()
         .map(|e| format!("{}: {}", c.id, e.message))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::model::TextPlus;
+
+    #[test]
+    fn a_text_anchor_past_the_end_of_its_slider_is_kept() {
+        let t = TextPlus {
+            horizontal_anchor: Some(2.0),
+            ..TextPlus::default()
+        };
+        let checked = super::text_checked(&t).map(|t| t.horizontal_anchor);
+        assert_eq!(checked.ok(), Some(Some(2.0)));
+    }
+
+    #[test]
+    fn a_text_layout_size_below_zero_is_kept() {
+        let t = TextPlus {
+            layout_size: Some(-1.0),
+            ..TextPlus::default()
+        };
+        let checked = super::text_checked(&t).map(|t| t.layout_size);
+        assert_eq!(checked.ok(), Some(Some(-1.0)));
+    }
 }
