@@ -776,6 +776,12 @@ impl OnFrame {
         (w != 0.0 && h != 0.0).then(|| [0.5 + ax / w, 0.5 - ay / h])
     }
 
+    pub fn zoom(&self) -> [f64; 2] {
+        let [w, h] = self.size;
+        let [_, _, fw, fh] = self.fit;
+        [(w, fw), (h, fh)].map(|(n, d)| if d > 0.0 { n / d } else { 1.0 })
+    }
+
     fn cells(&self) -> [f64; 2] {
         let [_, _, fw, fh] = self.fit;
         [fw, fh].map(|v| (v - Shading::EXACT).ceil())
@@ -2969,5 +2975,11 @@ mod tests {
         let on = framed([1920.0, 1080.0], 0.0, [0.0, 0.0, 1920.0, 1080.0]);
         let kind = EffectKind::GaussianBlur(crate::model::GaussianBlur::default());
         assert_eq!(on.point_of(&kind), None);
+    }
+
+    #[test]
+    fn the_zoom_is_the_picture_over_its_fit() {
+        let on = framed([2880.0, 1080.0], 0.0, [240.0, 0.0, 1440.0, 1080.0]);
+        assert_eq!(on.zoom(), [2.0, 1.0]);
     }
 }

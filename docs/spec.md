@@ -2254,7 +2254,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The right-click menu of the clip has Transform, Crop, Reset Transform and Reset Crop.
     - Dynamic Zoom has no switch.
     - The Color tool comes after them ([§8.25](#825-auto-color-pp-117-771-31283129)).
-    - Effects Overlay comes after Color. It shows the handles of the effects of the selected clip ([§8.16](#816-effects-pp-765-3526-3536)).
+    - Effects Overlay comes after Color. It shows the handle of the selected effect of the Inspector's clip ([§8.16](#816-effects-pp-765-3526-3536)).
 - **Transform** (p. 767):
   - A drag inside the box of the clip moves it.
   - A drag on a corner resizes it in proportion. A drag on a side stretches or squeezes it in one direction.
@@ -2467,19 +2467,18 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The Tools row has Transform, Crop, Dynamic Zoom, Composite, Speed, Stabilization, Lens Correction, Color, Audio and Effects Overlay.
     - A click on Effects Overlay lights it. A row comes under it: a switch, and Open FX Overlay and Fusion Overlay as two parts of one switch.
     - A second click on Effects Overlay leaves it lit. The switch off hides the controls.
-  - vidcut: the Tools row has Effects Overlay. It is lit while the handles show. `gui.show` with `effects_overlay` shows them too.
-    - A second click hides the handles. In Resolve, a second click leaves Effects Overlay lit.
-  - vidcut: the handles are on the selected clip at the playhead, as for Transform. This is not the measured rule of the clip.
-  - vidcut: each effect that is on and has a point has a handle on it: a cross in a circle.
-    - Resolve shows one control only, on the selected effect: the measured asterisk.
-    - Mosaic Blur has one on Position. Vignette has one on Center in Advanced mode. The other effects have none, as measured.
+  - vidcut: the Tools row has Effects Overlay. A click shows the handles, and a second click leaves them. `gui.show` with `effects_overlay` shows them too.
+  - vidcut: the handle is on the selected effect of the Inspector. On a clip that the Inspector has not shown, it is on the first effect (not measured).
+  - vidcut: the handle is on the clip of the Inspector, by the measured rule.
+  - vidcut: the handle is the measured asterisk, in points. The Zoom of the clip scales it.
+    - Mosaic Blur has one on Position. Vignette has one on Center in Advanced mode. The other effects have none.
     - The Mosaic Blur handle is on the grid, after Zoom and Position. The Vignette handle is on the shape, which does not follow them.
+    - Whether the size follows the zoom of the viewer is not measured. Whether the asterisk turns with the Rotation of the clip is not measured.
   - vidcut: a drag on a handle moves the point with the pointer. Shift, Alt and Ctrl do not change it (not measured).
     - On release, the drag sends one `effects.set`, as the Inspector does. Thus one undo undoes it.
     - On an effect with keyframes, the drag puts a keyframe at the playhead, as the Inspector does (not measured).
     - The point stops at the end of its range (not measured).
-  - vidcut: a pick of an effect with a handle in the Inspector shows the handles. A new effect with a handle shows them too.
-    - Resolve 21.2 does not change the mode for a pick or a new effect.
+  - vidcut: a new effect and a pick of an effect do not change the tool of the viewer, as measured.
   - vidcut: Shift+` hides the handles of the current tool of the viewer, and shows them again.
   - vidcut has no Fusion Overlay. The handles of a title show without it ([§8.14](#814-titles-pp-762764-11761178)).
 - **Blend** (p. 3526):
