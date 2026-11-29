@@ -15,9 +15,9 @@ use crate::model::{
     GradientType, GrainComposite, GrainPreset, Handle, JoinStyle, LowerThirdLine, MaskChannel,
     MergeEdges, MergeOperator, Node, NoiseColoring, PaintMode, PathCenter, PathSample,
     PatternChannel, PictureTool, PictureTransition, PivotType, Place, ReferenceTime, Stabilization,
-    StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle, TitleAlign, TitleAnchor,
-    TitleKind, TitleStyle, ToolType, TrackClip, TrackWay, TrackerMerge, TrackerOperation,
-    VignetteMode, VignetteShape, WindowKind, ZoomBox,
+    StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle, TextLayout, TitleAlign,
+    TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay, TrackerMerge,
+    TrackerOperation, VignetteMode, VignetteShape, WindowKind, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -8223,10 +8223,12 @@ pub struct NodeChange {
     /// Off, the viewer shows no handles of a mask.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_view_controls: Option<bool>,
-    /// The width of an ellipse or a rectangle mask.
+    /// The width of an ellipse or a rectangle mask, or of the text box of a
+    /// `text_plus`, as a part of the width of the picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<f64>,
-    /// The height of an ellipse or a rectangle mask.
+    /// The height of an ellipse or a rectangle mask, or of the text box of
+    /// a `text_plus`, as a part of the height of the picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<f64>,
     /// Degrees an ellipse or a rectangle mask, the foreground of a merge,
@@ -8317,6 +8319,24 @@ pub struct NodeChange {
     /// across: -1 its start, 0 its middle, 1 its end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub horizontal_anchor: Option<f64>,
+    /// How far the lines of a `text_plus` in a text box spread down to
+    /// fill the box, from 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertical_justify: Option<f64>,
+    /// How far each line of a `text_plus` in a text box spreads across to
+    /// fill the box, from 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizontal_justify: Option<f64>,
+    /// How the lines of a `text_plus` lie.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout_type: Option<TextLayout>,
+    /// On, the lines of a `text_plus` in a text box break at spaces to fit
+    /// its width.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrap_to_box: Option<bool>,
+    /// On, a `text_plus` in a text box cuts off the text outside the box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip_to_box: Option<bool>,
     /// How large the laid out text of a `text_plus` is, about its center,
     /// from 0 to 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
