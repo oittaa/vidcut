@@ -7,7 +7,6 @@
 - The Blend of a Tracker, with keyframes.
 - Measure whether a track follows the keyframes of Search Width and Search Height.
 - Flatten Transform of the Tracker.
-- Measure whether the Tracker shows Window Method with Sinc and Bessel.
 - Measure the kernels of the Filter Method of a Tracker at Size 8 and 0.25, as for a Merge.
 - The outputs Perspective Position, Steady and Unsteady of the Tracker.
 - The pattern names, Enlarge on Drag and the search scale on the Options tab of the Tracker.
