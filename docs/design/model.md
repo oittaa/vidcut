@@ -582,7 +582,8 @@ Reading:
 Placing:
 
 - `ops::subtitles::import` turns each time into the nearest frame in the time base of the file (`SubtitleTimeBase`). The time base is real time, or timecode labels when the times sit on their grid.
-- A file in timecode then loses the start timecode of the timeline, or 01:00:00:00 ([deviation X10](../deviations.md#x10-subtitle-files-placed-by-their-timecode-or-from-the-timelines-start)).
+- A file in timecode then loses the start timecode of the timeline. A cue that starts before the timeline starts is left out.
+- On a track that has cues, the new cues overwrite them (`overwrite`). The timeline drops a subtitle item on a video or audio track onto the first subtitle track (`subtitle_target`).
 - It keeps the position, the anchor and the alignment of a cue only where they differ from the style of the track.
 - A new track takes the alignment that all the cues of the file share.
 

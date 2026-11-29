@@ -1779,9 +1779,28 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - `.srt`, `.srtx`, `.vtt`, `.xml` and `.ttml` files come into the Media Pool as subtitle clips, with a badge.
   - Any media import, or Import Subtitle, brings them in.
   - They relink as video clips do.
-  - Insert Selected Subtitles to Timeline Using Timecode puts each cue at its timecode.
-  - Drag a subtitle clip onto a subtitle track, or above the video tracks for a new track. Its first cue goes where you drop it.
-  - Details: D58; deviation X10; [gotchas](gotchas.md#resolves-imports).
+  - Insert Selected Subtitles to Timeline Using Timecode puts each cue at its timecode. Measured in Resolve Studio 21.2:
+    - A cue that starts before the start of the timeline is left out. The other cues of the file go in.
+    - Thus a file timed from zero puts nothing on a timeline at 01:00:00:00, and no message shows.
+    - A cue after the end of the timeline goes in, and the timeline gets longer.
+    - The new track has the name Subtitle 1, as a new subtitle track has. It does not take the name of the file.
+    - After the insert, the playhead is at the end of the last cue.
+    - One undo takes back the cues, the move of the playhead and the end of the timeline.
+    - An insert on a timeline that has a subtitle track is not measured.
+  - Drag a subtitle clip onto a subtitle track, or above the video tracks for a new track. Its first cue goes where you drop it. Measured in Resolve Studio 21.2:
+    - The time before the first cue of the file is not kept. The gaps between the cues are kept.
+    - A drop on a video or audio track makes a new subtitle track only when the timeline has none.
+    - With subtitle tracks, the cues go on Subtitle 1, and they overwrite the cues there. The video and audio tracks do not change.
+    - This is so also when Subtitle 1 is disabled and Subtitle 2 is enabled. The destination controls were not read.
+    - A drop on a subtitle track or on the gray area is not measured.
+  - vidcut:
+    - Import Media, Import Media Folder and File > Import Subtitle bring in SRT, WebVTT and TTML files. vidcut does not read `.srtx`.
+    - A subtitle item in the pool shows the text of its first cue, and how many cues it holds.
+    - `subtitles.import` with `media` is Insert Selected Subtitles to Timeline Using Timecode. With no cue to put, it makes no track.
+    - With `timecode` false, it counts the times of the file from the start of the timeline.
+    - A drop on a subtitle track puts the cues on that track, and they overwrite the cues there.
+    - Undo does not put the playhead back after the insert.
+  - Details: D58; [gotchas](gotchas.md#resolves-imports).
 - **Export** (pp. 1247–1248):
   - File > Export Subtitle, or Export Subtitle on a subtitle track header, writes a track as SRT or WebVTT.
   - On the Deliver page, a render can write each selected track as a file beside it (IMSC1, DFXP, SRT, WebVTT).
@@ -7691,7 +7710,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - A subtitle file beside an OpenTimelineIO file is timed in the timecode of that timeline.
   - Insert Selected Subtitles to Timeline Using Timecode needs this:
     - From an SRT in timecode, it puts each cue where it was.
-    - From an SRT timed from zero, it inserts nothing.
+    - From an SRT timed from zero, it inserts nothing on a timeline at 01:00:00:00. On a timeline at 00:00:00:00, each cue goes at its time.
   - An SRT beside a timeline file has no `{\an8}` position tags. Resolve shows these tags as text.
 - **D59. Sorting by timecode** (§3; pp. 666–667).
   - The manual names the order, not how it sorts.

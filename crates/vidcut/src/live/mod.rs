@@ -3039,19 +3039,6 @@ impl Live {
                 format!("Smart Reframe: {keys} keyframes")
             }
             "media.add_folder" => folder_notice(&r.result),
-            "subtitles.import"
-                if r.result["placed"] == "start"
-                    && self
-                        .project
-                        .as_ref()
-                        .is_some_and(|p| p.project().start_tc() > 0) =>
-            {
-                format!(
-                    "{} subtitle(s) on {}, from the timeline's start: the file isn't timed in                      the timeline's timecode",
-                    r.result["cues"],
-                    r.result["track"].as_str().unwrap_or_default()
-                )
-            }
             "edit.ripple_delete_silence" => match count("removed") {
                 0 => "Ripple Delete Silence: no silences in the selected clips".to_string(),
                 n => {
@@ -6415,7 +6402,9 @@ fn is_edit_function(r: &Request) -> bool {
 
 fn moves_playhead(r: &Request, result: &Value) -> bool {
     match r {
-        Request::EditPlaceOnTop { .. } => result.get("playhead").is_some(),
+        Request::EditPlaceOnTop { .. } | Request::SubtitlesImport { .. } => {
+            result.get("playhead").is_some()
+        }
         _ => is_edit_function(r),
     }
 }

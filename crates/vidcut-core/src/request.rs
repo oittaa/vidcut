@@ -2520,10 +2520,11 @@ pub enum Request {
     /// Put a subtitle file's cues on a subtitle track: SRT, WebVTT, or TTML
     /// (`.ttml`, `.dfxp`, `.xml`, IMSC1 too), in UTF-8, UTF-16 or
     /// Windows-1252, a file (`path`) or a subtitle item in the pool (`media`),
-    /// whose file is read again. Each time goes to the nearest frame. The
-    /// answer's `placed` says how: `at`, `timecode` (the file's times read as
-    /// the timeline's timecode) or `start` (counted from the timeline's
-    /// start).
+    /// whose file is read again. Each time goes to the nearest frame. A cue
+    /// that starts before the timeline starts is left out. The answer's
+    /// `placed` says how: `at`, `timecode` (the file's times read as the
+    /// timeline's timecode) or `start` (counted from the timeline's start).
+    /// Without `at`, `playhead` is the end of the last cue.
     #[serde(rename = "subtitles.import")]
     SubtitlesImport {
         #[serde(default)]
@@ -2531,17 +2532,16 @@ pub enum Request {
         /// A subtitle item in the pool, instead of `path`.
         #[serde(default)]
         media: Option<String>,
-        /// The subtitle track to add them to. Default: a new one, named after
-        /// the file, in the file's language when it names one, and shown.
+        /// The subtitle track to add them to. They overwrite the cues there.
+        /// Default: a new one, in the file's language when it names one, and
+        /// shown. With no cue to put, no track is made.
         #[serde(default)]
         track: Option<String>,
         /// Place the first cue here, the others after it as in the file.
         #[serde(default)]
         at: Option<TimeSpec>,
-        /// The file is timed in the timeline's timecode (true) or from the
-        /// timeline's start (false). Default: true when every cue is at or
-        /// after the timeline's start timecode, or, on a timeline starting at
-        /// zero and shorter than an hour, at or after 01:00:00:00.
+        /// The file is timed in the timeline's timecode (true, the default)
+        /// or from the timeline's start (false).
         #[serde(default)]
         timecode: Option<bool>,
         /// How the file's times count frames. Default: `auto`.

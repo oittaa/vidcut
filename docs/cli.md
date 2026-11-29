@@ -264,7 +264,8 @@ The schema describes the parameters, not the results. This list gives the result
   - `left_out`: the source spans that the Transcription window leaves out.
   - `subtitles`, for a subtitle file: `format`, `encoding`, `cues`, `language`, `first` (the text of its first cue), `warnings`.
 - `subtitles import`:
-  - `track` and `cues`.
+  - `track` and `cues`. `track` is `null` when no cue goes in and no track was given.
+  - `playhead`, without `at`: the end of the last cue. The GUI moves the playhead there.
   - `placed`: `at`, `timecode` or `start`.
     - `timecode`: the times of the file, read as the timecode of the timeline.
     - `start`: the times of the file, counted from the start of the timeline.

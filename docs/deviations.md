@@ -152,29 +152,6 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - Two items for one file would split its marks, color and proxy.
   - An agent that imports a folder again would double the pool.
 
-## X10. Subtitle files placed by their timecode, or from the timeline's start
-
-- **Resolve:**
-  - A subtitle file is first a Media Pool clip.
-  - Insert Selected Subtitles to Timeline Using Timecode places its cues by timecode. From a file timed from zero, it inserts nothing.
-  - The user can drag the file onto a subtitle track. Then its first cue goes where the user drops it.
-  - A drop on the gray area above the video tracks makes a new subtitle track. There too, the first cue goes where the user drops it (p. 1230).
-  - These are measurements in Resolve Studio 21.2, on a timeline with one subtitle track:
-    - A drop of a subtitle item on video track 1 makes no new track. Video track 1 does not change.
-    - The cues go on the subtitle track from the drop point. They overwrite the cues there.
-- **vidcut:**
-  - Import Media, Import Media Folder and File > Import Subtitle bring in SRT, WebVTT and TTML files. vidcut does not read `.srtx`.
-  - A subtitle item in the pool shows the text of its first cue, and how many cues it holds.
-  - Insert Selected Subtitles to Timeline Using Timecode (`subtitles.import` with `media`) puts the cues of each file on a new subtitle track. The track has the name of the file.
-  - vidcut reads a file as timecode when all its cues start at or after the start timecode of the timeline.
-  - A second rule is for a timeline that starts at zero and is shorter than an hour. There, vidcut reads a file as timecode when all its cues start after 01:00:00:00.
-  - Both rules use the time base of the file: real time or timecode labels ([D58](spec.md#12-decisions-on-gaps-and-contradictions)).
-  - When neither rule applies, times count from the start of the timeline. On a timeline with a start timecode, the GUI tells this.
-  - When the user drops a subtitle item on the timeline but not on a subtitle track, it makes a new subtitle track.
-- **Why:**
-  - A file timed from zero also goes on the timeline.
-  - A subtitle file can only go on a subtitle track. Thus a drop at another place can only mean a new subtitle track.
-
 ## X11. A scroll rises over the whole clip
 
 - **Resolve:**
