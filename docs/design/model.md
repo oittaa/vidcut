@@ -27,6 +27,7 @@ classDiagram
     id, name, bin
     start_tc
     own: TimelineSettings
+    buses: Bus
   }
   class Compound {
     id, name, bin, removed
@@ -52,7 +53,7 @@ classDiagram
     locked, muted, solo, volume_db
     video_enabled, voice_isolation, dialogue_leveler, duck
     equalizer, pan, pan_on, render_cache
-    format
+    format, outputs
   }
   class Clip {
     id, name, color
@@ -184,6 +185,13 @@ Timelines (spec §3):
   - `Project::checked_out_timeline` and `Project::sheet_key` name what is checked out. Exports while open export that compound clip with no `project` metadata, and `steps::since` reads `sheets_of` including open compounds.
   - The file and the history hold each timeline and compound with its contents (`Project::whole_timeline`, `Project::sheets`, `Project::take_sheets`). Thus a diff names the sheet that changed.
 - `TimelineSettings` (`own`) gives a timeline its own frame rate, size, drop-frame, color space and `Scaling`. Without it, the timeline uses the project's.
+- `Timeline::buses` holds the buses of a timeline (`Bus`): a name, a `TrackFormat`, a fader, a mute and the buses that it outputs to.
+  - Without them, the timeline has one bus: `Project::first_bus`, with the channels of the project. `Project::buses_mut` writes that bus into the timeline before the first change.
+  - Why: the default follows `project.set` with `channels` until the user changes a bus.
+  - A bus has no id of its own. Its id is its place (`Bus::id`, `B1` first). `ops::buses::remove` renumbers the outputs that come after it.
+  - `Track::outputs` names the buses of an audio track. A video track keeps `B1`.
+  - `ops::buses::problem` refuses an output to a missing bus, a repeated output, more than `OUTPUTS_MOST` outputs and a loop (`ops::buses::order`).
+  - While a compound clip is open, `Project::buses` gives the default bus, and `Project::buses_mut` refuses.
   - `Project::fps`, `width`, `height`, `start_tc` and `counts_drop_frame` give the values of the open timeline. `Settings` holds the project's own values.
   - `Project::flat_settings` gives `Settings` with the format of the open timeline. The export, the render cache and ducking use it.
 - A timeline in the project locks the project's frame rate and drop-frame (`project_set`). A timeline with its own settings changes them only while it has no clips (`ops::timelines::set`).

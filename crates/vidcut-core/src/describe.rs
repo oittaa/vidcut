@@ -297,6 +297,9 @@ pub fn describe_at(
         }
         "track.remove" => format!("Remove track {}", d.text("track")),
         "track.set" => d.track_set(),
+        "bus.add" => format!("Add Bus {}", d.text("format")),
+        "bus.set" => d.bus_set(),
+        "bus.remove" => format!("Delete Bus {}", d.text("bus")),
         "clip.set" => d.clip_set(),
         "clip.normalize" => format!("Normalize the audio levels of {}", d.clips("clips")),
         "clip.link" => format!("Link {}", d.clips("clips")),

@@ -3469,6 +3469,7 @@ pub(super) fn audio_tab(ui: &mut egui::Ui, d: &mut Render, can: &Value, audio: (
                     bitrate: None,
                     sample_rate: None,
                     channels: None,
+                    bus: None,
                     loudness: None,
                 });
                 fit_codecs(&mut d.settings);

@@ -91,21 +91,22 @@ pub fn patched(old: Option<DialogueLeveler>, set: &DialogueLevelerSet) -> Result
     Ok(l)
 }
 
-pub fn fits(p: &crate::model::Project, format: TrackFormat) -> bool {
-    p.settings.channels <= TRACK_CHANNELS && format.channels() <= usize::from(TRACK_CHANNELS)
+pub fn fits(mix: TrackFormat, format: TrackFormat) -> bool {
+    let most = usize::from(TRACK_CHANNELS);
+    mix.channels() <= most && format.channels() <= most
 }
 
-pub fn on_track(p: &crate::model::Project, format: TrackFormat) -> Result<()> {
+pub fn on_track(mix: TrackFormat, format: TrackFormat) -> Result<()> {
     if format.channels() > usize::from(TRACK_CHANNELS) {
         return Err(Error::invalid(format!(
             "the Dialogue Leveler needs a track of 1 or 2 channels, not {}",
             format.channels()
         )));
     }
-    if p.settings.channels > TRACK_CHANNELS {
+    if mix.channels() > usize::from(TRACK_CHANNELS) {
         return Err(Error::invalid(format!(
-            "the Dialogue Leveler of a track needs a project of 1 or 2 channels, not {}",
-            p.settings.channels
+            "the Dialogue Leveler of a track needs buses of 1 or 2 channels, not {}",
+            mix.channels()
         )));
     }
     Ok(())

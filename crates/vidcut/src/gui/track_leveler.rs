@@ -44,7 +44,7 @@ impl Workspace {
         if !t.has_sound() {
             return Err(format!("{id} has no sound"));
         }
-        vidcut_core::leveler::on_track(&p, t.format).map_err(|e| e.message)?;
+        vidcut_core::leveler::on_track(p.mix_format(t), t.format).map_err(|e| e.message)?;
         self.track_leveler = TrackLevelerUi {
             open: Some(id.to_string()),
             gain: None,
@@ -68,7 +68,7 @@ impl Workspace {
     }
 
     pub(super) fn leveler_controls(&mut self, ui: &mut egui::Ui, p: &Project, t: &Track) {
-        if !fits(p, t.format) {
+        if !fits(p.mix_format(t), t.format) {
             return;
         }
         let on = t.dialogue_leveler.is_some_and(|l| l.on);
@@ -112,7 +112,10 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
-        let Some(t) = p.track(&id).filter(|t| t.has_sound() && fits(&p, t.format)) else {
+        let Some(t) = p
+            .track(&id)
+            .filter(|t| t.has_sound() && fits(p.mix_format(t), t.format))
+        else {
             self.track_leveler = TrackLevelerUi::default();
             return;
         };

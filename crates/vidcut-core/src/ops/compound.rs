@@ -2300,12 +2300,12 @@ mod tests {
         f.ok(req("compound.close", json!({})));
         f.ok(req("track.set", json!({"track": "A1", "volume_db": -3.0})));
         let plan = crate::render::flatten(f.editor.project(), 0, 10).unwrap();
-        let buses: Vec<_> = plan
-            .buses
+        let strips: Vec<_> = plan
+            .strips
             .iter()
             .map(|b| (b.lanes.clone(), b.into, b.gain_db))
             .collect();
-        assert_eq!(buses, [(vec![], None, -3.0), (vec![0], Some(0), -6.0)]);
+        assert_eq!(strips, [(vec![], None, -3.0), (vec![0], Some(0), -6.0)]);
     }
 
     #[test]

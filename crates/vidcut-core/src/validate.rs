@@ -25,7 +25,8 @@ fn sound_on_video(t: &Track, v: &mut Vec<String>) {
         || t.equalizer.is_some()
         || t.dynamics.is_some()
         || t.pan != 0.0
-        || !t.pan_on;
+        || !t.pan_on
+        || t.outputs != [crate::model::Bus::id(0)];
     if set {
         v.push(format!("video track {} has a sound setting", t.id));
     }
@@ -144,6 +145,7 @@ pub fn violations(p: &Project) -> Vec<String> {
         }
     }
     let mut seen_tracks = HashSet::new();
+    let buses = p.buses();
     for (i, t) in p.tracks.iter().enumerate() {
         if !seen_tracks.insert(t.id.as_str()) {
             v.push(format!("duplicate track {}", t.id));
@@ -159,6 +161,12 @@ pub fn violations(p: &Project) -> Vec<String> {
             v.push(format!("video track {} after audio tracks", t.id));
         }
         sound_on_video(t, &mut v);
+        if t.kind == TrackKind::Audio
+            && p.compound_path.is_empty()
+            && let Some(why) = crate::ops::buses::outputs_problem(&buses, &t.outputs, None)
+        {
+            v.push(format!("track {}: {why}", t.id));
+        }
         if !FADER.contains(&t.volume_db) {
             v.push(format!(
                 "track {} volume {} dB outside -100..10 dB",
@@ -712,6 +720,9 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
         }
         if t.start_tc < 0 {
             v.push(format!("timeline {} starts before 00:00:00:00", t.id));
+        }
+        if let Some(why) = t.buses.as_deref().and_then(crate::ops::buses::problem) {
+            v.push(format!("timeline {}: {why}", t.id));
         }
         if let Some(Err(e)) = t.grade.as_ref().map(crate::ops::grade::checked) {
             v.push(format!("timeline {}: {}", t.id, e.message));

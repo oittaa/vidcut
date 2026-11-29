@@ -322,6 +322,9 @@ pub fn timeline(
     if let Some(message) = otio::unheard_solo_safe(p, span) {
         notes.push(json!({ "code": "solo_safe_kept", "message": message }));
     }
+    if let Some(message) = otio::unheard_bus_outputs(p, span) {
+        notes.push(json!({ "code": "bus_outputs_kept", "message": message }));
+    }
     let Some(writing) = write else {
         return Ok(json!({
             "preset": null, "format": format.name(), "outputs": [summary], "notes": notes,
@@ -1049,13 +1052,17 @@ pub fn prepare(
     }
 
     let mut proj = p.clone();
+    let mut bus = 0;
     if let Some(audio) = &settings.audio {
-        let enc = vidcut_av::export::encode::resolve_audio(
-            audio,
-            p.settings.sample_rate,
-            p.settings.channels,
-        )
-        .map_err(|e| av_error(&e, ErrorCode::Export, String::new()))?;
+        let buses = p.buses();
+        if let Some(id) = &audio.bus {
+            bus = vidcut_core::model::Bus::index(id)
+                .filter(|&i| i < buses.len())
+                .ok_or_else(|| Error::not_found(format!("no bus {id}")))?;
+        }
+        let channels = u16::try_from(buses[bus].format.channels()).unwrap_or(u16::MAX);
+        let enc = vidcut_av::export::encode::resolve_audio(audio, p.settings.sample_rate, channels)
+            .map_err(|e| av_error(&e, ErrorCode::Export, String::new()))?;
         proj.settings.sample_rate = enc.rate;
         proj.settings.channels = enc.channels;
     }
@@ -1153,6 +1160,9 @@ pub fn prepare(
             subtitles: Default::default(),
             more: Vec::new(),
         });
+    }
+    for o in &mut outputs {
+        o.plan.bus = bus;
     }
     add_subtitles(p, params, &settings, &mut outputs)?;
     if let Some(first) = outputs.first_mut() {
@@ -1975,6 +1985,7 @@ pub fn encodable(available: &Availability, gpu: bool) -> Value {
                 bitrate: None,
                 sample_rate: None,
                 channels: None,
+                bus: None,
                 loudness: None,
             };
             let why = vidcut_av::export::encode::resolve_audio(&a, 48_000, 2).err();

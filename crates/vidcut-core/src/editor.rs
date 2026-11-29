@@ -2186,9 +2186,13 @@ fn sound_plan(p: &Project, a: i64, b: i64, heard: &[String]) -> Result<RenderPla
     let mut q = p.clone();
     q.settings.sample_rate = transcript::RATE;
     q.settings.channels = 1;
+    if let Some(t) = q.timeline_mut() {
+        t.buses = None;
+    }
     for t in &mut q.tracks {
         t.muted = !heard.contains(&t.id);
         t.solo = false;
+        t.outputs = vec![crate::model::Bus::id(0)];
     }
     crate::render::flatten(&q, a, b)
 }
@@ -5131,6 +5135,7 @@ fn mutate(
             pan: None,
             pan_on: None,
             format: None,
+            outputs: None,
             video_enabled: None,
             render_cache: None,
             ..
@@ -5192,6 +5197,7 @@ fn mutate(
             pan,
             pan_on,
             format,
+            outputs,
             download,
             video_enabled,
             render_cache,
@@ -5233,7 +5239,35 @@ fn mutate(
                 render_cache: *render_cache,
                 name: name.as_ref().map(|n| (!n.is_empty()).then(|| n.clone())),
             };
+            if let Some(o) = outputs {
+                ops::buses::set_outputs(p, track, o)?;
+            }
             ops::set_track(p, track, &props)?;
+            Value::Null
+        }
+        Request::BusAdd { format, name } => {
+            json!({ "bus": ops::buses::add(p, *format, name.as_deref())? })
+        }
+        Request::BusSet {
+            bus,
+            name,
+            format,
+            volume_db,
+            muted,
+            outputs,
+        } => {
+            let props = ops::buses::BusProps {
+                name: name.clone(),
+                format: *format,
+                volume_db: *volume_db,
+                muted: *muted,
+                outputs: outputs.clone(),
+            };
+            ops::buses::set(p, bus, &props)?;
+            Value::Null
+        }
+        Request::BusRemove { bus } => {
+            ops::buses::remove(p, bus)?;
             Value::Null
         }
         Request::TrackAdd { kind, count } => {
@@ -8721,6 +8755,11 @@ fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -> Result<Va
             {
                 open.grade = Some(grade);
             }
+            if let Some(buses) = t.buses.clone()
+                && let Some(open) = p.timeline_mut()
+            {
+                open.buses = Some(buses);
+            }
             p.settings.auto_format = false;
         }
     }
@@ -8944,6 +8983,15 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
                 track.equalizer = s.equalizer.clone();
                 track.pan = s.pan;
                 track.pan_on = s.pan_on;
+            }
+        }
+        let buses = p.buses().len();
+        for s in &t.tracks {
+            if let Some(track) = p.track_mut(&s.id) {
+                track.outputs = (s.outputs.iter())
+                    .filter(|o| crate::model::Bus::index(o).is_some_and(|i| i < buses))
+                    .cloned()
+                    .collect();
             }
         }
         crate::duck::tidy(p);
@@ -9251,6 +9299,7 @@ fn still_plan(p: &Project, t: i64) -> Result<RenderPlan> {
     let mut plan = crate::render::flatten(p, t, t + 1)?;
     plan.audio.clear();
     plan.ducking.clear();
+    plan.strips.clear();
     plan.buses.clear();
     Ok(plan)
 }
@@ -11010,6 +11059,9 @@ pub fn query(
                         v["format"] = json!(t.format);
                         v["pan"] = json!(t.pan);
                         v["pan_on"] = json!(t.pan_on);
+                        if p.compound_path.is_empty() {
+                            v["outputs"] = json!(t.outputs);
+                        }
                     }
                     if let Some(n) = &t.name {
                         v["name"] = json!(n);
@@ -11028,6 +11080,7 @@ pub fn query(
                 }))
                 .collect::<Vec<_>>()
         ),
+        Request::BusList {} => ops::buses::list(p),
         Request::BinsList {} => json!(p.bins),
         Request::TimelineList {} => ops::timelines::list(p),
         Request::RenderList {} => ops::render::list(p),

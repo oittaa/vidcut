@@ -250,6 +250,10 @@ pub struct Timeline {
     /// `all`.
     #[serde(default)]
     pub clip_filter: ClipFilter,
+    /// Its own buses, `B1` first. Left out, it has one: Bus 1, with the
+    /// channels of the project.
+    #[serde(default)]
+    pub buses: Option<Vec<Bus>>,
     /// Video tracks `V1…` first, then audio tracks `A1…`.
     pub tracks: SharedVec<Track>,
     /// Timeline In/Out marks.
@@ -558,6 +562,8 @@ struct TimelineOut<'a> {
     render: RenderRange,
     #[serde(skip_serializing_if = "ClipFilter::is_all")]
     clip_filter: &'a ClipFilter,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    buses: Option<&'a [Bus]>,
     tracks: &'a [Track],
     #[serde(skip_serializing_if = "Marks::is_empty")]
     marks: &'a Marks,
@@ -578,6 +584,7 @@ impl<'a> TimelineOut<'a> {
             grade: t.grade.as_ref(),
             render: t.render,
             clip_filter: &t.clip_filter,
+            buses: t.buses.as_deref(),
             tracks: s.tracks,
             marks: s.marks,
             markers: s.markers,
@@ -2214,9 +2221,75 @@ impl TrackFormat {
         }
     }
 
+    pub fn of_mix(channels: u16) -> Self {
+        match channels {
+            0 | 1 => Self::Mono,
+            2 => Self::Stereo,
+            6 => Self::FiveOne,
+            8 => Self::SevenOne,
+            n => Self::Adaptive(n.min(u16::from(ADAPTIVE_MOST)) as u8),
+        }
+    }
+
     pub fn is_stereo(&self) -> bool {
         *self == Self::Stereo
     }
+}
+
+/// A bus of a timeline: it mixes the tracks and the buses that output to
+/// it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Bus {
+    /// The name in the Mixer and in the menus of the outputs.
+    pub name: String,
+    /// Its channels, as the type of an audio track.
+    pub format: TrackFormat,
+    /// The fader, in dB, from -100 to 10. -100 stands for the fader's
+    /// bottom, minus infinity: the bus is silent. Left out at 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub volume_db: f64,
+    /// The bus is silent. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub muted: bool,
+    /// The buses that it outputs to (`B2`), never itself. A bus may not
+    /// reach itself through other buses. Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<String>,
+}
+
+pub const OUTPUTS_MOST: usize = 10;
+
+impl Bus {
+    pub fn new(number: usize, format: TrackFormat) -> Self {
+        Self {
+            name: format!("Bus {number}"),
+            format,
+            volume_db: 0.0,
+            muted: false,
+            outputs: Vec::new(),
+        }
+    }
+
+    pub fn id(index: usize) -> String {
+        format!("B{}", index + 1)
+    }
+
+    pub fn index(id: &str) -> Option<usize> {
+        let n: usize = id.strip_prefix('B')?.parse().ok()?;
+        (n >= 1 && id == format!("B{n}")).then(|| n - 1)
+    }
+
+    pub fn heard(&self) -> bool {
+        !self.muted && !crate::validate::fader_silent(self.volume_db)
+    }
+}
+
+fn first_bus() -> Vec<String> {
+    vec![Bus::id(0)]
+}
+
+fn is_first_bus(outputs: &[String]) -> bool {
+    outputs.len() == 1 && outputs[0] == Bus::id(0)
 }
 
 impl std::fmt::Display for TrackFormat {
@@ -2431,6 +2504,12 @@ pub struct Track {
     /// Left out when stereo, and on a video track.
     #[serde(default, skip_serializing_if = "TrackFormat::is_stereo")]
     pub format: TrackFormat,
+    /// The buses of its timeline that an audio track outputs to (`B2`), at
+    /// most 10. A track with none is not heard. Inside a compound clip, the
+    /// track goes to the track that holds the clip instead. Left out when
+    /// it is `B1` alone, as on a new track.
+    #[serde(default = "first_bus", skip_serializing_if = "is_first_bus")]
+    pub outputs: Vec<String>,
     /// A name shown in the track header and the mixer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -11558,6 +11637,7 @@ impl Project {
             grade: None,
             render: RenderRange::Entire,
             clip_filter: ClipFilter::All,
+            buses: None,
             tracks: Self::fresh_tracks(),
             marks: Marks::default(),
             markers: Vec::new(),
@@ -11622,6 +11702,50 @@ impl Project {
         }
         self.timeline()
             .map_or_else(|| self.settings.first_hour(), |t| t.start_tc)
+    }
+
+    pub fn first_bus(&self) -> Bus {
+        Bus::new(1, TrackFormat::of_mix(self.settings.channels))
+    }
+
+    pub fn buses(&self) -> Cow<'_, [Bus]> {
+        let own = match self.compound_path.is_empty() {
+            true => self.timeline().and_then(|t| t.buses.as_deref()),
+            false => None,
+        };
+        match own {
+            Some(b) => Cow::Borrowed(b),
+            None => Cow::Owned(vec![self.first_bus()]),
+        }
+    }
+
+    pub fn mix_format(&self, t: &Track) -> TrackFormat {
+        let buses = self.buses();
+        let first = [Bus::id(0)];
+        let outputs = match self.compound_path.is_empty() {
+            true => t.outputs.as_slice(),
+            false => &first,
+        };
+        let mut widest: Option<TrackFormat> = None;
+        for b in (outputs.iter()).filter_map(|o| buses.get(Bus::index(o)?)) {
+            if widest.is_none_or(|w| b.format.channels() > w.channels()) {
+                widest = Some(b.format);
+            }
+        }
+        widest.unwrap_or(buses[0].format)
+    }
+
+    pub fn buses_mut(&mut self) -> crate::error::Result<&mut Vec<Bus>> {
+        if !self.compound_path.is_empty() {
+            return Err(crate::error::Error::invalid(
+                "close the open compound clip first: the buses are the timeline's",
+            ));
+        }
+        let first = self.first_bus();
+        let t = self.timeline_mut().ok_or_else(|| {
+            crate::error::Error::invalid("the project has no timeline: make one with timeline.new")
+        })?;
+        Ok(t.buses.get_or_insert_with(|| vec![first]))
     }
 
     pub fn timeline_grade(&self) -> Option<&Grade> {
@@ -12160,6 +12284,7 @@ impl Track {
             pan_on: true,
             video_enabled: true,
             format: TrackFormat::Stereo,
+            outputs: first_bus(),
             name: None,
             transitions: Vec::new(),
             render_cache: true,

@@ -768,6 +768,7 @@ impl Words<'_> {
                     "pan": t.pan,
                     "pan_on": t.pan_on,
                     "format": t.format,
+                    "outputs": t.outputs,
                 })),
                 (None, Some(t)) => Some(json!({
                     "locked": t.locked,
@@ -802,6 +803,7 @@ impl Words<'_> {
         s.put("pan", "Pan", &number, |t| t["pan"].clone());
         s.put("pan_on", "Pan On", &raw, |t| t["pan_on"].clone());
         s.put("format", "Track Type", &raw, |t| t["format"].clone());
+        s.put("outputs", "Bus Outputs", &raw, |t| t["outputs"].clone());
         s.put("shown", "Show", &raw, |t| t["shown"].clone());
         s.put("destination", "Destination", &raw, |t| {
             t["destination"].clone()
@@ -821,6 +823,28 @@ impl Words<'_> {
             style(&mut s.f, &before, &p["style"], size, Some(frame));
         }
         s.told("look", "Look", &text);
+        s.f.text()
+    }
+
+    pub(super) fn bus_set(&self) -> String {
+        let id = self.text("bus");
+        let old = self.project.and_then(|pr| {
+            let buses = pr.buses();
+            let b = crate::model::Bus::index(&id).and_then(|i| buses.get(i))?;
+            Some(json!({
+                "name": b.name,
+                "format": b.format,
+                "volume_db": b.volume_db,
+                "muted": b.muted,
+                "outputs": b.outputs,
+            }))
+        });
+        let mut s = Set::new(Fields::new(id, "Bus"), old.iter().collect(), self.params);
+        s.put("name", "Name", &text, |b| b["name"].clone());
+        s.put("format", "Format", &raw, |b| b["format"].clone());
+        s.put("volume_db", "Volume", &decibels, |b| b["volume_db"].clone());
+        s.put("muted", "Mute", &raw, |b| b["muted"].clone());
+        s.put("outputs", "Bus Outputs", &raw, |b| b["outputs"].clone());
         s.f.text()
     }
 

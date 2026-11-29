@@ -6483,6 +6483,40 @@ The Audio page follows the Fairlight page of the manual.
   - A click on the header makes the track the target of the edit functions (not measured).
   - Its right-click menu has Add Audio Track, Remove Track and Change Track Type to (§6).
 
+### 9.2 Buses (pp. 3801, 3809, 3812, 3930, 3937, 4123)
+
+- **Buses** (pp. 3801, 3809):
+  - Each timeline has its own buses. A new timeline has one bus, Bus 1. Each audio track outputs to Bus 1 (p. 3801).
+  - A bus has a name and a format. The formats are the types of an audio track (§6).
+  - vidcut: Bus 1 of a new timeline has the channels of the project (not measured).
+  - `bus.list` gives the buses of the open timeline. For each bus, it gives the id (`B1`, `B2`, …), the name, the format, the fader and the mute. It also gives the outputs and the tracks that output to the bus.
+  - `bus.add` (Add Bus, p. 3809) adds a bus after the others. It needs a format. Left out, the name is Bus and the number of the bus (not measured).
+  - `bus.set` changes the name, the format, the fader, the mute and the outputs of a bus.
+  - `bus.remove` (Delete Bus, p. 3937) removes a bus. The tracks and the buses that output to it lose that output. The buses after it get new numbers.
+  - vidcut: the last bus of a timeline stays (not measured).
+  - vidcut: a compound clip that is open shows the buses of a new timeline. The bus requests refuse to change them.
+  - The project file keeps the buses with their timeline. Each bus request is one undo step.
+- **Bus Outputs** (pp. 3801, 3812):
+  - An audio track outputs to 10 buses at most (p. 3801).
+  - `track.set` with `outputs` sets them, and `track.list` gives them.
+  - A track with no outputs is not heard (not measured).
+  - A track inside a compound clip goes to the track that holds the clip. Its own outputs have no effect.
+- **Bus to bus** (pp. 3801, 3930):
+  - A bus outputs to other buses. It does not output to itself, also not through other buses.
+  - The manual permits six layers of buses. vidcut does not count the layers yet ([todo](todo/audio-page.md)).
+- **The mix:**
+  - The fader of a bus is in dB, from -100 to +10. -100 is the bottom of the fader: the bus is silent. Mute silences the bus.
+  - The fader of a bus applies after the mix of its inputs.
+  - vidcut: a track mixes in the format of the widest bus that it outputs to (not measured). A conversion takes that mix to each other bus of the track.
+  - vidcut: the conversions are the standard downmix of FFmpeg (not measured). A mono mix goes to the two sides of a stereo bus at 0 dB, as a mono clip does on a stereo track.
+  - The Dialogue Leveler of a track needs buses of one or two channels (§9).
+  - Playback plays Bus 1 (not measured).
+  - A transcription hears the tracks, not a bus. Thus the outputs and the buses do not change what it hears.
+- **Export** (p. 4123):
+  - Output Track 1 chooses the bus that the export renders. `audio.bus` gives it. Left out, it is Bus 1.
+  - The channels field of the Output Track shows the channels of the bus. `audio.channels` changes them. Left out, the export has the channels of the bus.
+  - vidcut: an OTIO export keeps the buses in the vidcut metadata of the timeline, and the outputs of each track in its own track metadata. A track that does not output to Bus 1 alone gives the note `bus_outputs_kept`.
+
 ## 10. Quick Export (Ch. 39, pp. 788–790, 4095–4096, 4104–4109)
 
 - **Flow:** File > Quick Export or the toolbar button. Then a preset from the icon row, Export, a file name and a progress dialog.
