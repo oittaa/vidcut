@@ -1378,6 +1378,7 @@ The stills of the Color page ([spec §8.31](../spec.md#831-gallery-and-apply-gra
   - `apply` places the keyframes of a copy of the clip grade for each target (`placed`). `shift` gives the frames that they move. `held` gives a node the values of its last keyframe at or before a frame.
   - The source timecode is in seconds in the still. `shift` compares it in frames of the open timeline. Why: a distance stays the same count of frames at another frame rate.
   - `ops::grade::apply` keeps the first nodes of each clip with `preserved`, one node stack layer at a time (`kept_nodes`). A kept node takes the inputs and the place of the node that it replaces.
+  - A number that the clip does not have gets an empty corrector. It keeps the label of the node of the still.
   - `apply` refuses a timeline grade with keyframes. Why: the measurements cover the clip grade only.
   - `append` adds the nodes of one layer of the still to each target with `ops::grade::append_graph`. A link from the picture that comes in moves to the output of the target.
     - The keyframes of a clip grade stay as they are. Thus they keep the frames of the still in each mode of Apply Grades Using.

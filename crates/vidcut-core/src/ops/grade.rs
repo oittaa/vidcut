@@ -1898,8 +1898,10 @@ fn kept_nodes(s: &Grade, t: &Grade, n: usize, frame: [f64; 2]) -> Result<Grade> 
     let corrector = |d: &GradeNode| matches!(d.tool, GradeTool::Corrector(_));
     let mut out = s.clone();
     for k in 1..=n.min(count) {
-        let from = (t.nodes.get(k - 1).cloned())
-            .unwrap_or_else(|| GradeNode::corrector(None, [0.0, 0.0], frame));
+        let from = (t.nodes.get(k - 1).cloned()).unwrap_or_else(|| GradeNode {
+            label: (out.nodes.get(k - 1)).map_or_else(String::new, |d| d.label.clone()),
+            ..GradeNode::corrector(None, [0.0, 0.0], frame)
+        });
         if !corrector(&from) || out.nodes.get(k - 1).is_some_and(|d| !corrector(d)) {
             return Err(Error::invalid(format!(
                 "Preserve Number Of Nodes keeps correctors: node {k} is a mixer"

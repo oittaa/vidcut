@@ -4565,8 +4565,9 @@ pub enum Request {
     /// group of each clip, with the values of the grabbed frame and no
     /// keyframes. With the `timeline` grade, the nodes of the
     /// timeline grade of the still go to the timeline grade of the open
-    /// timeline. The keyframes of a clip grade keep their frames. A
-    /// timeline grade with keyframes is refused.
+    /// timeline. A still with no timeline grade changes nothing there. The
+    /// keyframes of a clip grade keep their frames. A timeline grade with
+    /// keyframes is refused.
     #[serde(rename = "gallery.append")]
     GalleryAppend {
         /// The id of the still (`s1`).

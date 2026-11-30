@@ -10,3 +10,4 @@
 - A click that adds a curve point and a drag of that point as one undo step, as in Resolve.
 - Matte nodes (Add Matte), with their outputs and Use Lum for Alpha Output.
 - Alpha Output: measure a qualifier key, media with alpha, node stack layers, and the timeline and group grades.
+- A new timeline grade with no node, as Resolve has. vidcut starts it with one corrector.
