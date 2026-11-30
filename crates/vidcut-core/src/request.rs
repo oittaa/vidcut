@@ -9,13 +9,13 @@ use crate::export::{EncoderChoice, ExportSettings};
 use crate::looks::{LookKind, SubtitleLook, TitleLook};
 use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, BackgroundFill, BlendMode, BlurClipping, BlurFilter,
-    Border, BorderLevel, CellShape, CircleShape, CompositeMode, Connect, DuckDetect, DynamicZoom,
-    Ease, EbuLevel, EffectType, EffectValue, FillMethod, FilterMethod, FindModel, FindValues,
-    FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade, GradeKeyKind,
-    GradeWindow, GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset, Handle,
-    InterpolationSpace, JoinStyle, LowerThirdLine, MandelbrotGradient, MaskChannel, MergeEdges,
-    MergeOperator, Node, NoiseColoring, PaintMode, PathBend, PathCenter, PathSample,
-    PatternChannel, PictureTool, PictureTransition, PivotType, Place, PlasmaOperation,
+    Border, BorderLevel, CellShape, CircleShape, CompositeMode, Connect, CurvePoint, DuckDetect,
+    DynamicZoom, Ease, EbuLevel, EffectType, EffectValue, FillMethod, FilterMethod, FindModel,
+    FindValues, FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade,
+    GradeKeyKind, GradeWindow, GradientRepeat, GradientStop, GradientType, GrainComposite,
+    GrainPreset, Handle, InterpolationSpace, JoinStyle, LowerThirdLine, MandelbrotGradient,
+    MaskChannel, MergeEdges, MergeOperator, Node, NoiseColoring, PaintMode, PathBend, PathCenter,
+    PathSample, PatternChannel, PictureTool, PictureTransition, PivotType, Place, PlasmaOperation,
     ReferenceTime, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle,
     TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay,
     TrackerMerge, TrackerOperation, TransformGamma, TransformGamutMapping, TransformSpace,
@@ -8569,6 +8569,15 @@ pub struct NodeChange {
     /// from -1000000 to 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_size: Option<f64>,
+    /// The points of the path of a `text_plus`, each `[in handle, point,
+    /// out handle]`, each `[x, y]` in picture widths and heights from its
+    /// center, y up. An empty list removes the path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<Vec<CurvePoint>>,
+    /// Where the anchor of a `text_plus` lies along its path, as a part of
+    /// the length of the path, from -1000000 to 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position_on_path: Option<f64>,
     /// The shading element of a `text_plus` that `color`, `opacity` and the
     /// values of its element change, from 1 to 8. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]

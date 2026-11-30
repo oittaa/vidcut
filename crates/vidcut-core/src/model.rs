@@ -7703,6 +7703,17 @@ pub struct TextPlus {
     /// How the characters fit along the `circle`. Usual: `spacing`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fit_characters: Option<FitCharacters>,
+    /// The points of the `path`, each `[in handle, point, out handle]`, each
+    /// `[x, y]` in picture widths and picture heights from `center`, y up. A
+    /// segment goes from a point by its out handle and the in handle of the
+    /// next point. Usual: no points.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<CurvePoint>,
+    /// Where the anchor of the text lies along the `path`, as a part of its
+    /// length from its first point, from -1000000 to 1000000. Out of 0 to
+    /// 1, the text goes on along the line of the end. Usual: 0.5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position_on_path: Option<f64>,
     /// Where the text goes, `[x, y]` as fractions of the picture from its
     /// bottom left, each from -1000000 to 1000000. Usual: `[0.5, 0.5]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7814,6 +7825,12 @@ pub enum TextLayout {
     /// anchor sets how far out the lines lie: at 1 the last baseline is on
     /// the circle.
     Circle,
+    /// The lines run along `path`. The text is laid out as for `point`,
+    /// with its anchor at `position_on_path`. Each character turns with the
+    /// path at the middle of its advance. The vertical anchor sets how far
+    /// the lines lie from the path: at 1 the last baseline is on the path.
+    /// With fewer than two points, the text lies as for `point`.
+    Path,
 }
 
 /// How the characters of a `text_plus` fit along its `circle`. A character
@@ -8317,8 +8334,8 @@ pub struct EffectKeys {
 /// `angle`, `corner_radius`, `size`, `z_rotation`, `x_rotation` and
 /// `y_rotation` of a mask. A blur and an effect also have `blend`. A
 /// `text_plus` has `size`, `tracking`, `line_spacing`, its two anchors and
-/// its two justifies, `center`, `layout_size`, `angle`, and `width` and
-/// `height` of its text box. A shading element of a `text_plus` has `opacity`, its color, `softness_x`,
+/// its two justifies, `center`, `layout_size`, `angle`, `position_on_path`,
+/// and `width` and `height` of its text box. A shading element of a `text_plus` has `opacity`, its color, `softness_x`,
 /// `softness_y`, `shading_offset` and `priority`, with `thickness` on an
 /// outline, and `extend_horizontal`, `extend_vertical` and `round` on a
 /// border. A `background` has the four channels of each of its four
@@ -8438,6 +8455,7 @@ pub enum EffectValue {
     Tracking,
     LineSpacing,
     LayoutSize,
+    PositionOnPath,
     VerticalAnchor,
     HorizontalAnchor,
     VerticalJustify,
