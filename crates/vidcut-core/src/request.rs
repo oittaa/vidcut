@@ -8955,13 +8955,12 @@ pub struct NodeChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contrast: Option<f64>,
     /// How fine a `fast_noise` is: its cells across the width of the
-    /// picture, and with `lock_xy` also across its height, from 0 to
-    /// 1000000. On a `plasma`, it is the size of all its rings, from 0
-    /// to 1000000.
+    /// picture, from 0 to 1000000. With `lock_xy`, the cells are square.
+    /// On a `plasma`, it is the size of all its rings, from 0 to 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<f64>,
-    /// Without `lock_xy`, the cells of a `fast_noise` across the height of
-    /// the picture, from 0 to 1000000.
+    /// Without `lock_xy`, the cells of a `fast_noise` up a distance of one
+    /// width of the picture, from 0 to 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub y_scale: Option<f64>,
     /// Moves a `fast_noise` along a third axis, from -1000000 to 1000000.

@@ -4015,10 +4015,13 @@ The Noise tab (pp. 2364–2365):
 
 The noise:
 
-- The noise has a grid of Scale cells across the width and Scale cells across the height. A grid point is at Center.
+- The noise has a grid of square cells, with Scale cells across the width. A grid point is at Center.
   - At a grid point, n is about 0.
 - Scale multiplies the distance from Center.
-- The noise follows the frame. A place in the frame gives the same level at each size of the frame.
+- The noise follows the width of the frame. Both directions scale by the width.
+  - Thus a place at the same distance from Center, in widths, gives the same level at each size of the frame.
+  - Renders at 1080x1080 and 3840x2160 agree with 1920x1080 to 0.003. A scale of y by the height gives errors up to 0.36.
+  - The noise of 1920x1080 changes in the same way across and up.
 - With Lock X/Y off, X Scale works across and Y Scale works up.
 - Center moves the noise. Angle turns it counterclockwise about Center, in pixels.
 - The level is 0.5 + Contrast × n / 2 + Brightness / 2. n is the noise, from −1 to 1. Inverted changes the sign of n.

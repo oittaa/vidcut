@@ -7668,12 +7668,12 @@ pub struct FastNoise {
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub lock_xy: bool,
     /// How fine the noise is: the cells of the noise across the width of
-    /// the picture, and with `lock_xy` also across its height, from 0 to
-    /// 1000000. Usual: 2.
+    /// the picture, from 0 to 1000000. With `lock_xy`, the cells are square.
+    /// Usual: 2.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<f64>,
-    /// Without `lock_xy`, the cells of the noise across the height of the
-    /// picture, from 0 to 1000000. Usual: 2.
+    /// Without `lock_xy`, the cells of the noise up a distance of one width
+    /// of the picture, from 0 to 1000000. Usual: 2.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub y_scale: Option<f64>,
     /// Turns the noise counterclockwise about `center`, in degrees, from
