@@ -649,6 +649,26 @@ fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
             given(&mut left.line_shear_y, &mut t.line.shear_y);
             given(&mut left.line_size_x, &mut t.line.size_x);
             given(&mut left.line_size_y, &mut t.line.size_y);
+            given(&mut left.x_rotation, &mut t.x_rotation);
+            given(&mut left.y_rotation, &mut t.y_rotation);
+            given(&mut left.rotation_order, &mut t.rotation_order);
+            given(&mut left.center_z, &mut t.center_z);
+            given(&mut left.perspective, &mut t.perspective);
+            given(&mut left.character_pivot_z, &mut t.character.pivot_z);
+            given(&mut left.character_x_rotation, &mut t.character.x_rotation);
+            given(&mut left.character_y_rotation, &mut t.character.y_rotation);
+            given(
+                &mut left.character_rotation_order,
+                &mut t.character.rotation_order,
+            );
+            given(&mut left.word_pivot_z, &mut t.word.pivot_z);
+            given(&mut left.word_x_rotation, &mut t.word.x_rotation);
+            given(&mut left.word_y_rotation, &mut t.word.y_rotation);
+            given(&mut left.word_rotation_order, &mut t.word.rotation_order);
+            given(&mut left.line_pivot_z, &mut t.line.pivot_z);
+            given(&mut left.line_x_rotation, &mut t.line.x_rotation);
+            given(&mut left.line_y_rotation, &mut t.line.y_rotation);
+            given(&mut left.line_rotation_order, &mut t.line.rotation_order);
             given(&mut left.angle, &mut t.angle);
             shading_applied(t.element_mut(element_of(&mut left)?), &mut left)?;
         }

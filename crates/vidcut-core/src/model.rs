@@ -8015,6 +8015,26 @@ pub struct TextPlus {
     /// Degrees the text is turned counterclockwise about `center`. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub angle: Option<f64>,
+    /// Degrees the text turns about the line across `center`. At 90 its
+    /// top goes away from the viewer. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_rotation: Option<f64>,
+    /// Degrees the text turns about the line up through `center`. At 90 its
+    /// right side comes toward the viewer. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_rotation: Option<f64>,
+    /// The order of the three turns of the text. Usual: `xyz`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation_order: Option<RotationOrder>,
+    /// How far the text goes away from the viewer, in picture widths, from
+    /// -1000000 to 1000000. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub center_z: Option<f64>,
+    /// The viewer looks at `center` from 1 / perspective picture widths in
+    /// front of it, from -1000000 to 1000000. At 0 the depth of a point does
+    /// not move it. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perspective: Option<f64>,
     /// Each space between two words grows by (word spacing - 1) × its own
     /// width, from -1000000 to 1000000. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -8037,6 +8057,26 @@ pub struct TextPlus {
     pub shading: Vec<ShadingElement>,
 }
 
+/// The order of three turns in 3D. `xyz` turns about x first, then about y,
+/// then about z.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RotationOrder {
+    /// X, then y, then z.
+    #[default]
+    Xyz,
+    /// X, then z, then y.
+    Xzy,
+    /// Y, then x, then z.
+    Yxz,
+    /// Y, then z, then x.
+    Yzx,
+    /// Z, then x, then y.
+    Zxy,
+    /// Z, then y, then x.
+    Zyx,
+}
+
 /// How each character, word or line of a `text_plus` changes about its
 /// axis. It is sized, then sheared, then turned. W is the width of the
 /// picture. A field left out is at its usual value.
@@ -8046,9 +8086,24 @@ pub struct TextTransform {
     /// Usual: `[0, 0]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pivot: Option<[f64; 2]>,
+    /// The axis moves away from the viewer by this × W, from -1000000 to
+    /// 1000000. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pivot_z: Option<f64>,
     /// Degrees it turns counterclockwise about the axis. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub angle: Option<f64>,
+    /// Degrees it turns about the line across the axis. At 90 its top goes
+    /// away from the viewer. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_rotation: Option<f64>,
+    /// Degrees it turns about the line up through the axis. At 90 its right
+    /// side comes toward the viewer. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_rotation: Option<f64>,
+    /// The order of its three turns. Usual: `xyz`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation_order: Option<RotationOrder>,
     /// Each point moves left by this × its height above the axis, from
     /// -1000000 to 1000000. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -8671,9 +8726,10 @@ pub struct EffectKeys {
 /// `y_rotation` of a mask. A blur and an effect also have `blend`. A
 /// `text_plus` has `size`, `tracking`, `line_spacing`, its two anchors and
 /// its two justifies, `center`, `layout_size`, `angle`, `position_on_path`,
-/// `width` and `height` of its text box, `word_spacing`, and the pivot, the
-/// angle, the shears and the sizes of its `character`, `word` and `line`
-/// transforms, from `character_pivot` to `line_size_y`. A shading element of a `text_plus` has `opacity`, its color, `softness_x`,
+/// `width` and `height` of its text box, `word_spacing`, `x_rotation`,
+/// `y_rotation`, `center_z`, `perspective`, and the pivots, the angles, the
+/// shears and the sizes of its `character`, `word` and `line` transforms,
+/// from `character_pivot` to `line_y_rotation`. A shading element of a `text_plus` has `opacity`, its color, `softness_x`,
 /// `softness_y`, `shading_offset` and `priority`, with `thickness` on an
 /// outline, and `extend_horizontal`, `extend_vertical` and `round` on a
 /// border. A `background` has the four channels of each of its four
@@ -8813,6 +8869,17 @@ pub enum EffectValue {
     LineShearY,
     LineSizeX,
     LineSizeY,
+    CenterZ,
+    Perspective,
+    CharacterPivotZ,
+    CharacterXRotation,
+    CharacterYRotation,
+    WordPivotZ,
+    WordXRotation,
+    WordYRotation,
+    LinePivotZ,
+    LineXRotation,
+    LineYRotation,
     VerticalAnchor,
     HorizontalAnchor,
     VerticalJustify,

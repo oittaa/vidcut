@@ -5,8 +5,8 @@ use cosmic_text::{
 use std::ops::Range;
 
 use vidcut_core::model::{
-    Appearance, BorderLevel, CurvePoint, FitCharacters, JoinStyle, ShadingElement, TextLayout,
-    TextPlus,
+    Appearance, BorderLevel, CurvePoint, FitCharacters, JoinStyle, RotationOrder, ShadingElement,
+    TextLayout, TextPlus,
 };
 
 use super::{
@@ -49,8 +49,9 @@ pub struct Lettering {
     text: String,
     font: Option<String>,
     style: String,
-    numbers: [u64; 25],
-    moves: [u64; 21],
+    numbers: [u64; 29],
+    moves: [u64; 30],
+    orders: [RotationOrder; 4],
     path: Vec<[u64; 6]>,
     look: Appearance,
     join: JoinStyle,
@@ -72,6 +73,7 @@ impl Lettering {
         let [right, up] = s.shift();
         let [box_w, box_h] = t.boxed();
         let [spread, fill] = t.justifies();
+        let [tilt_x, tilt_y, _] = t.tilts();
         let numbers = [
             t.scale(),
             t.track(),
@@ -98,9 +100,13 @@ impl Lettering {
             fill,
             t.along(),
             t.word_space(),
+            tilt_x,
+            tilt_y,
+            t.depth(),
+            t.view(),
         ];
         let levels = [t.character.numbers(), t.word.numbers(), t.line.numbers()];
-        let moves = std::array::from_fn(|i| levels[i / 7][i % 7].to_bits());
+        let moves = std::array::from_fn(|i| levels[i / 10][i % 10].to_bits());
         let path = (t.path.iter())
             .map(|p| {
                 let f = p.as_flattened();
@@ -113,6 +119,12 @@ impl Lettering {
             style: t.face().to_string(),
             numbers: numbers.map(f64::to_bits),
             moves,
+            orders: [
+                t.order(),
+                t.character.order(),
+                t.word.order(),
+                t.line.order(),
+            ],
             path,
             look: s.look(),
             join: s.join(),
@@ -368,39 +380,58 @@ struct Ring {
 
 #[derive(Debug, Clone, Copy)]
 struct Change {
-    pivot: [f64; 2],
-    sin: f64,
-    cos: f64,
+    pivot: [f64; 3],
+    turn: Turn,
     shear: [f64; 2],
     size: [f64; 2],
 }
 
+type Turn = [[f64; 3]; 3];
+
+const STILL: Turn = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+fn times(a: Turn, b: Turn) -> Turn {
+    std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum()))
+}
+
+fn turned(m: Turn, p: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|i| m[i][0] * p[0] + m[i][1] * p[1] + m[i][2] * p[2])
+}
+
+fn turning(degrees: [f64; 3], order: RotationOrder) -> Turn {
+    let one = |axis: usize| -> Turn {
+        let (s, c) = degrees[axis].to_radians().sin_cos();
+        match axis {
+            0 => [[1.0, 0.0, 0.0], [0.0, c, -s], [0.0, s, c]],
+            1 => [[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]],
+            _ => [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]],
+        }
+    };
+    (order.axes().into_iter()).fold(STILL, |m, axis| times(one(axis), m))
+}
+
 impl Change {
-    fn of(n: &[f64], w: f64) -> Self {
-        let (sin, cos) = n[2].to_radians().sin_cos();
+    fn of(n: &[f64], order: RotationOrder, w: f64) -> Self {
         Self {
-            pivot: [n[0] * w, n[1] * w],
-            sin,
-            cos,
-            shear: [n[3], n[4]],
-            size: [n[5], n[6]],
+            pivot: [n[0] * w, n[1] * w, n[2] * w],
+            turn: turning([n[3], n[4], n[5]], order),
+            shear: [n[6], n[7]],
+            size: [n[8], n[9]],
         }
     }
 
-    fn at(self, [cx, cy]: [f64; 2], [x, y]: [f64; 2]) -> [f64; 2] {
-        let a = [cx + self.pivot[0], cy + self.pivot[1]];
+    fn at(self, [cx, cy]: [f64; 2], [x, y, z]: [f64; 3]) -> [f64; 3] {
+        let a = [cx + self.pivot[0], cy + self.pivot[1], self.pivot[2]];
         let (u, v) = ((x - a[0]) * self.size[0], (y - a[1]) * self.size[1]);
         let (u, v) = (u - self.shear[0] * v, v - self.shear[1] * u);
-        [
-            a[0] + u * self.cos - v * self.sin,
-            a[1] + u * self.sin + v * self.cos,
-        ]
+        let [u, v, d] = turned(self.turn, [u, v, z - a[2]]);
+        [a[0] + u, a[1] + v, a[2] + d]
     }
 }
 
 type Axes = [Option<[f64; 2]>; 3];
 
-fn moved(changes: &[Change; 3], axes: Axes, p: [f64; 2]) -> [f64; 2] {
+fn moved(changes: &[Change; 3], axes: Axes, p: [f64; 3]) -> [f64; 3] {
     (changes.iter().zip(axes)).fold(p, |p, (c, axis)| axis.map_or(p, |a| c.at(a, p)))
 }
 
@@ -756,15 +787,24 @@ fn transformed(
         .collect()
 }
 
-fn bounds(path: &[zeno::Command]) -> Option<[f32; 4]> {
+fn finite(path: Vec<zeno::Command>) -> Option<Vec<zeno::Command>> {
+    let some = points(&path).next().is_some();
+    let fine = some && points(&path).all(|p| p.x.is_finite() && p.y.is_finite());
+    fine.then_some(path)
+}
+
+fn points(path: &[zeno::Command]) -> impl Iterator<Item = zeno::Vector> + '_ {
     use zeno::Command::{Close, CurveTo, LineTo, MoveTo, QuadTo};
-    let points = path.iter().flat_map(|c| match *c {
+    path.iter().flat_map(|c| match *c {
         MoveTo(p) | LineTo(p) => vec![p],
         QuadTo(c, p) => vec![c, p],
         CurveTo(c, d, p) => vec![c, d, p],
         Close => Vec::new(),
-    });
-    points.fold(None, |b, p| {
+    })
+}
+
+fn bounds(path: &[zeno::Command]) -> Option<[f32; 4]> {
+    points(path).fold(None, |b, p| {
         let [x0, y0, x1, y1] = b.unwrap_or([p.x, p.y, p.x, p.y]);
         Some([x0.min(p.x), y0.min(p.y), x1.max(p.x), y1.max(p.y)])
     })
@@ -797,13 +837,18 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
         fill_y,
         along,
         word_space,
+        tilt_x,
+        tilt_y,
+        depth,
+        view,
     ] = key.numbers.map(f64::from_bits);
     let (w, h) = (f64::from(key.size.0), f64::from(key.size.1));
     if key.text.is_empty() || size <= 0.0 || layout == 0.0 || opacity <= 0.0 {
         return None;
     }
     let moves = key.moves.map(f64::from_bits);
-    let changes: [Change; 3] = std::array::from_fn(|i| Change::of(&moves[i * 7..i * 7 + 7], w));
+    let changes: [Change; 3] =
+        std::array::from_fn(|i| Change::of(&moves[i * 10..i * 10 + 10], key.orders[i + 1], w));
     let mut held = fonts().lock().unwrap_or_else(|e| e.into_inner());
     let f = &mut *held;
     f.limit_glyphs();
@@ -873,18 +918,24 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
         }
     }
     let count = lines.len();
-    let (sin, cos) = turn.to_radians().sin_cos();
-    let middle = [x * w, (1.0 - y) * h];
+    let tilt = turning([tilt_x, tilt_y, turn], key.orders[0]);
+    let eye = [w / 2.0, h / 2.0];
+    let shift = [x * w - eye[0], (1.0 - y) * h - eye[1]];
     let unit = size * w;
-    let at = |p: zeno::Vector, [right, up]: [f64; 2]| {
-        let lx = (f64::from(p.x) + right * unit) * layout;
-        let ly = (f64::from(p.y) + up * unit) * layout;
+    let place = |[px, py, pz]: [f64; 3]| {
+        let lifted = [
+            (px + right * unit) * layout,
+            (py + up * unit) * layout,
+            pz * layout,
+        ];
+        let [lx, ly, lz] = turned(tilt, lifted);
+        let d = 1.0 + view * (lz / w + depth);
+        let d = if d.abs() < EDGE { f64::NAN } else { d };
         zeno::Vector::new(
-            (middle[0] + lx * cos - ly * sin) as f32,
-            (middle[1] - lx * sin - ly * cos) as f32,
+            (eye[0] + (shift[0] + lx) / d) as f32,
+            (eye[1] + (shift[1] - ly) / d) as f32,
         )
     };
-    let place = |p: zeno::Vector| at(p, [right, up]);
     let font = [ascent, descent].map(|v| em * v / upm);
     let bases: Vec<f64> = match boxed {
         true => {
@@ -962,12 +1013,12 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
                     };
                     let axes = [Some([middle, base]), word.map(|x| [shift + x, base]), whole];
                     let at = |p: zeno::Vector| {
-                        let flat = [shift + gx + f64::from(p.x), base + gy + f64::from(p.y)];
-                        let flat = moved(&changes, axes, flat);
-                        let [x, y] = stood.map_or(flat, |s| s.at(flat));
-                        place(zeno::Vector::new(x as f32, y as f32))
+                        let flat = [shift + gx + f64::from(p.x), base + gy + f64::from(p.y), 0.0];
+                        let [x, y, z] = moved(&changes, axes, flat);
+                        let [x, y] = stood.map_or([x, y], |s| s.at([x, y]));
+                        place([x, y, z])
                     };
-                    shapes.push(straightened(&transformed(path, at)));
+                    shapes.extend(finite(transformed(path, at)).map(|p| straightened(&p)));
                 }
             }
             shapes
@@ -1005,23 +1056,22 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
                             let axes =
                                 [Some([middle, base]), word.map(|w| [shift + w, base]), whole];
                             let at = |p: zeno::Vector| {
-                                let flat = moved(&changes, axes, [f64::from(p.x), f64::from(p.y)]);
-                                let [x, y] = stood.at(flat);
-                                place(zeno::Vector::new(x as f32, y as f32))
+                                let flat = [f64::from(p.x), f64::from(p.y), 0.0];
+                                let [x, y, z] = moved(&changes, axes, flat);
+                                let [x, y] = stood.at([x, y]);
+                                place([x, y, z])
                             };
-                            shapes.push(straightened(&transformed(&path, at)));
+                            shapes.extend(finite(transformed(&path, at)).map(|p| straightened(&p)));
                         }
                     }
                     shapes
                 }
                 None => (boxes(&placed, key.level, font).into_iter())
-                    .filter_map(|(b, axes)| Some((edge(b)?, axes)))
-                    .map(|(path, axes)| {
+                    .filter_map(|(b, axes)| {
                         let at = |p: zeno::Vector| {
-                            let [x, y] = moved(&changes, axes, [f64::from(p.x), f64::from(p.y)]);
-                            place(zeno::Vector::new(x as f32, y as f32))
+                            place(moved(&changes, axes, [f64::from(p.x), f64::from(p.y), 0.0]))
                         };
-                        straightened(&transformed(&path, at))
+                        Some(straightened(&finite(transformed(&edge(b)?, at))?))
                     })
                     .collect(),
             }

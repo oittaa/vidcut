@@ -13,9 +13,9 @@ use crate::model::{
     InterpolationSpace, Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Merge, MergeEdges,
     MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel,
     PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation, Project,
-    ReferenceTime, ShadingElement, Sharpen, Stabilization, Stabilizing, SubPixel, TextLayout,
-    TextPlus, Tool, TrackKind, Tracker, TrackerMerge, TrackerOperation, Vignette, VignetteMode,
-    VignetteShape, WindowMethod, ZoomBox,
+    ReferenceTime, RotationOrder, ShadingElement, Sharpen, Stabilization, Stabilizing, SubPixel,
+    TextLayout, TextPlus, Tool, TrackKind, Tracker, TrackerMerge, TrackerOperation, Vignette,
+    VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use crate::request::{DynamicZoomSet, NodeInput, StabilizationSet};
 
@@ -1057,6 +1057,8 @@ fn text_checked(t: &TextPlus) -> Result<TextPlus> {
         ("layout size", t.layout_size),
         ("position on path", t.position_on_path),
         ("word spacing", t.word_spacing),
+        ("center z", t.center_z),
+        ("perspective", t.perspective),
     ];
     for (what, v) in values {
         let why = format!("a text's {what} is from -1000000 to 1000000");
@@ -1078,9 +1080,11 @@ fn text_checked(t: &TextPlus) -> Result<TextPlus> {
         ("word", &t.word),
         ("line", &t.line),
     ] {
-        let why = format!("a text's {what} angle is from -1000000 to 1000000 degrees");
-        within(c.angle, Mask::TURNS, &why)?;
-        let parts = [c.shear_x, c.shear_y, c.size_x, c.size_y];
+        let why = format!("a text's {what} angles are from -1000000 to 1000000 degrees");
+        for v in [c.angle, c.x_rotation, c.y_rotation] {
+            within(v, Mask::TURNS, &why)?;
+        }
+        let parts = [c.pivot_z, c.shear_x, c.shear_y, c.size_x, c.size_y];
         for v in c.pivot.into_iter().flatten().map(Some).chain(parts) {
             let why =
                 format!("a text's {what} pivot, shears and sizes are from -1000000 to 1000000");
@@ -1091,11 +1095,13 @@ fn text_checked(t: &TextPlus) -> Result<TextPlus> {
         let why = format!("a text's {what} is from 0 to 1000000");
         within(v, Mask::SIZES, &why)?;
     }
-    within(
-        t.angle,
-        Mask::TURNS,
-        "a text's angle is from -1000000 to 1000000 degrees",
-    )?;
+    for v in [t.angle, t.x_rotation, t.y_rotation] {
+        within(
+            v,
+            Mask::TURNS,
+            "a text's angles are from -1000000 to 1000000 degrees",
+        )?;
+    }
     let mut shading = Vec::new();
     for s in &t.shading {
         let s = shading_checked(s)?;
@@ -1128,6 +1134,11 @@ fn text_checked(t: &TextPlus) -> Result<TextPlus> {
         layout_size: t.layout_size.filter(|v| *v != 1.0),
         position_on_path: t.position_on_path.filter(|v| *v != TextPlus::ALONG),
         word_spacing: t.word_spacing.filter(|v| *v != 1.0),
+        x_rotation: t.x_rotation.filter(|v| *v != 0.0),
+        y_rotation: t.y_rotation.filter(|v| *v != 0.0),
+        rotation_order: t.rotation_order.filter(|o| *o != RotationOrder::Xyz),
+        center_z: t.center_z.filter(|v| *v != 0.0),
+        perspective: t.perspective.filter(|v| *v != 1.0),
         character: t.character.plain(),
         word: t.word.plain(),
         line: t.line.plain(),

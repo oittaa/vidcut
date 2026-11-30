@@ -1562,7 +1562,10 @@ The draw:
     - On a Path, a `Track` cuts each segment into short steps and adds up their lengths. It puts each glyph at the arc length of the middle of its advance, turned to the tangent there.
     - `Bend` is a `Ring` or a `Track`. Each gives a `Stood` for each glyph and each box.
     - `spaced` makes the spaces wider by Word Spacing, after the shaper and before the lines break.
-    - A `Change` sizes, shears and turns about an axis. `moved` applies the `Change` of the character, of the word and of the line in turn. `word_middles` gives the axis of each word.
+    - A `Change` sizes, shears and turns about an axis in 3D. `moved` applies the `Change` of the character, of the word and of the line in turn. `word_middles` gives the axis of each word.
+    - `turning` makes a `Turn` from the three angles, in the order of a `RotationOrder`.
+    - Then `place` turns the layout about Center and adds Center Z. It divides the offset from the middle of the picture by 1 + Perspective × depth.
+    - `finite` drops a shape that has a point at the viewer.
     - A border box takes the `Change` of its level and of each level above it. Thus `boxes` gives each box with its `Axes`.
     - A fill fills the outlines of the glyphs or the boxes. An outline strokes them. Outside Only takes the fill away from the stroke.
     - The texture of the element stays in `Letters`, keyed by `burn::Lettering`. The key holds the text, the font, the values of the text and of the element, and the size of the picture. Thus a still text is laid out once.
