@@ -2464,6 +2464,19 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
       - The Zoom scales the size of the asterisk, but not the width of its lines.
       - Read on a clip at Zoom 0.5 and Position X 400, and on a clip at Zoom 2 and Position X 300.
       - The mosaic works after Zoom and Position. Thus its asterisk is away from the grid ([gotchas](gotchas.md#resolves-edits)).
+    - A drag on the control moves the point by the move of the pointer. A grab does not move the point to the pointer.
+      - The value changes by the move / the width or the height of the clip on the screen. Y goes up when the pointer goes up.
+      - Read on a square clip that fits the frame, at Zoom 1, in 11 drags of 100 to 471 screen pixels.
+    - Each drag is one undo step. One Ctrl+Z gives back the value from before the drag.
+    - Mosaic Blur Position does not stop at 0 or 1 in a drag. Drags gave 1.061 and 1.699.
+    - Vignette Center stops at 0 and at 1, in X and in Y. Center X typed as 1.5 in the Inspector becomes 1.000.
+    - With Shift, Alt or Ctrl, a drag gives the same values as with no key. Whether Resolve got the keys is not measured.
+    - A press 4.3 or 6.0 screen pixels right of the middle of the control grabs it. A press 6.0 right and 5.9 down also grabs it.
+      - A press 7.8, 13.1 or 21.9 pixels right of the middle does not grab it. Then the drag changes nothing.
+      - The area above, below and to the left of the middle is not measured.
+    - On a clip, a drag away from the control changes nothing. The effect and the Transform of the clip stay (1 case, Vignette).
+    - On a value with keyframes, a drag puts a keyframe at the playhead (2 cases). One Ctrl+Z removes the change and the keyframe.
+    - The low end of Mosaic Blur Position, drags on the Cut page and drags at a clip Zoom other than 1 are not measured.
   - Measured in the Cut page viewer:
     - The Tools row has Transform, Crop, Dynamic Zoom, Composite, Speed, Stabilization, Lens Correction, Color, Audio and Effects Overlay.
     - A click on Effects Overlay lights it. A row comes under it: a switch, and Open FX Overlay and Fusion Overlay as two parts of one switch.
@@ -2475,10 +2488,14 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - Mosaic Blur has one on Position. Vignette has one on Center in Advanced mode. The other effects have none.
     - The Mosaic Blur handle is on the grid, after Zoom and Position. The Vignette handle is on the shape, which does not follow them.
     - Whether the size follows the zoom of the viewer is not measured. Whether the asterisk turns with the Rotation of the clip is not measured.
-  - vidcut: a drag on a handle moves the point with the pointer. Shift, Alt and Ctrl do not change it (not measured).
-    - On release, the drag sends one `effects.set`, as the Inspector does. Thus one undo undoes it.
-    - On an effect with keyframes, the drag puts a keyframe at the playhead, as the Inspector does (not measured).
-    - The point stops at the end of its range (not measured).
+  - vidcut: a drag on a handle moves the point by the move of the pointer, by the measured rule. Shift, Alt and Ctrl do not change it.
+    - A press grabs the handle within 7 points across and down from its middle. The Zoom of the clip makes this square larger.
+      - A circle cannot hold the presses that grab and leave out the press at 7.8 pixels. Thus the area is a square.
+      - The exact edge and the sides other than the right are not measured. Neither is the area at a clip Zoom other than 1.
+    - On release, the drag sends one `effects.set`, as the Inspector does. Thus one undo undoes it, as measured.
+    - On an effect with keyframes, the drag puts a keyframe at the playhead, as measured. One undo removes the change and the keyframe.
+    - Vignette Center stops at 0 and 1, as measured. Mosaic Blur Position stops at −1000000 and 1000000 (not measured).
+    - On a clip that is not a title, a drag away from the handle changes nothing, as measured.
   - vidcut: a new effect and a pick of an effect do not change the tool of the viewer, as measured.
   - vidcut: View > Viewer Overlay has Toggle On/Off (Shift+`), then Transform, Crop, Dynamic Zoom, Effects Overlay and Smart Reframe, in the measured order.
     - A lit row marks the current tool. A click on a tool shows its handles.
@@ -2740,7 +2757,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Size goes from 0.01 to 2 and is 0.5.
   - Rotation goes from −360 to 360 and is 0.
   - Anamorphism goes from 0.2 to 5 and is 1.78.
-  - Center goes from −1000000 to 1000000. It is the middle of the picture.
+  - Center goes from 0 to 1 in X and in Y. It is the middle of the picture.
+    - A drag and a typed value stop at 0 and 1 ([§8.16](#816-effects-pp-765-3526-3536), Onscreen controls).
   - Softness goes from 0 to 1 and is 0.5.
   - Transparency goes from 0 to 1 and is 0.
   - Color is black.
