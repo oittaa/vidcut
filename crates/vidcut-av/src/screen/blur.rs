@@ -1,4 +1,4 @@
-use vidcut_core::color_spaces;
+use vidcut_core::color_spaces::{self, Ootf};
 use vidcut_core::grade::{
     CURVE_TABLE, Graded, Grading, HALF_KNOTS, Key, KeyFold, LOG_KNOTS, LogCurve, Masking,
     Pass as GradePass, Qualifying, THUMBNAIL_GRAY, TONE_EPS, TONE_SIZE, Tap, key_blur_spread,
@@ -1295,9 +1295,15 @@ fn sharpen_bytes(sharpening: &Sharpening, effect: &Working) -> Vec<u8> {
 fn convert_bytes(converting: &Converting, effect: &Working) -> Vec<u8> {
     let (into, inward) = converting.input.shader();
     let (onto, outward) = converting.output.shader();
+    let (camera, display) = Ootf::curves();
+    let (camera, camera_shape) = camera.shader();
+    let (display, display_shape) = display.shader();
     let mut out = Vec::new();
     let same = u32::from(converting.matrix == color_spaces::IDENTITY);
-    for v in [into, onto, same, 0] {
+    let steps = u32::from(converting.inverse.is_some())
+        | u32::from(converting.forward.is_some()) << 1
+        | u32::from(converting.clip) << 2;
+    for v in [into, onto, same, steps] {
         out.extend_from_slice(&v.to_le_bytes());
     }
     out.extend(float_bytes(&[
@@ -1311,6 +1317,23 @@ fn convert_bytes(converting: &Converting, effect: &Working) -> Vec<u8> {
     for row in converting.matrix {
         out.extend(float_bytes(&[row[0], row[1], row[2], 0.0]));
     }
+    for v in [camera, display, 0, 0] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend(float_bytes(&camera_shape));
+    out.extend(float_bytes(&display_shape));
+    let unit = Ootf {
+        scale: 1.0,
+        gain: 1.0,
+    };
+    let inverse = converting.inverse.unwrap_or(unit);
+    let forward = converting.forward.unwrap_or(unit);
+    out.extend(float_bytes(&[
+        inverse.scale,
+        inverse.gain,
+        forward.scale,
+        forward.gain,
+    ]));
     out
 }
 

@@ -9,6 +9,13 @@ pub const SMPTE170M: [Xy; 3] = [[0.630, 0.340], [0.310, 0.595], [0.155, 0.070]];
 pub const P3: [Xy; 3] = [[0.680, 0.320], [0.265, 0.690], [0.150, 0.060]];
 pub const BT2020: [Xy; 3] = [[0.708, 0.292], [0.170, 0.797], [0.131, 0.046]];
 pub const IDENTITY: Matrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+pub const BT2020_LUMA: [f64; 3] = [0.2627, 0.6780, 0.0593];
+pub const HLG_GAMMA: f64 = 1.2;
+pub const REFERENCE_WHITE: f64 = 203.0;
+const PQ_PEAK: f64 = 10000.0;
+const HLG_PEAK: f64 = 1000.0;
+const SDR_PEAK: f64 = 100.0;
+const PQ_SCENE: f64 = 59.5208;
 
 pub fn to_xyz(primaries: [Xy; 3], white: Xy) -> Matrix {
     let xyz = |[x, y]: Xy| [x / y, 1.0, (1.0 - x - y) / y];
@@ -96,6 +103,25 @@ pub enum Curve {
         gamma: f64,
         delta: f64,
     },
+    Pq {
+        top: f64,
+    },
+    Hlg,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ootf {
+    pub scale: f64,
+    pub gain: f64,
+}
+
+impl Ootf {
+    pub fn curves() -> (Curve, Curve) {
+        (
+            TransformGamma::Rec709.curve(),
+            TransformGamma::Gamma24.curve(),
+        )
+    }
 }
 
 impl Curve {
@@ -146,6 +172,14 @@ impl Curve {
                 gamma,
                 delta,
             } => (6, vec![start, cut, sigma, beta, gamma, delta]),
+            Curve::Pq { top } => (7, vec![PQ_PEAK / REFERENCE_WHITE, top]),
+            Curve::Hlg => {
+                let floor = f64::from(f32::EPSILON);
+                let [r, g, b] = BT2020_LUMA;
+                let peak = HLG_PEAK / REFERENCE_WHITE;
+                let floors = [floor / 12.0, floor / HLG_PEAK];
+                (8, vec![peak, HLG_GAMMA, floors[0], floors[1], r, g, b])
+            }
         };
         out.resize(12, 0.0);
         (kind, std::array::from_fn(|k| out[k]))
@@ -405,7 +439,35 @@ impl TransformGamma {
             G::SonySLog => s_log(1.0),
             G::SonySLog2 => s_log(155.0 / 219.0),
             G::SonySLog3 => s_log3(),
+            G::AribStdB67Hlg | G::Rec2100Hlg | G::Rec2100HlgScene => Curve::Hlg,
+            G::Rec2100St2084 | G::Rec2100St2084Scene | G::St2084 => pq(PQ_PEAK),
+            G::St2084Nit300 => pq(300.0),
+            G::St2084Nit500 => pq(500.0),
+            G::St2084Nit800 => pq(800.0),
+            G::St2084Nit1000 => pq(1000.0),
+            G::St2084Nit2000 => pq(2000.0),
+            G::St2084Nit3000 => pq(3000.0),
+            G::St2084Nit4000 => pq(4000.0),
         }
+    }
+
+    pub fn ootf(self) -> Ootf {
+        match self.curve() {
+            Curve::Pq { .. } | Curve::Hlg => Ootf {
+                scale: PQ_SCENE * REFERENCE_WHITE / PQ_PEAK,
+                gain: SDR_PEAK / REFERENCE_WHITE,
+            },
+            _ => Ootf {
+                scale: 1.0,
+                gain: 1.0,
+            },
+        }
+    }
+}
+
+fn pq(nits: f64) -> Curve {
+    Curve::Pq {
+        top: nits / REFERENCE_WHITE,
     }
 }
 

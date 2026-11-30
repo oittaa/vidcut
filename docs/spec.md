@@ -2831,6 +2831,11 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Gamut Mapping Method has None, Saturation Compression and Clip (p. 3544). None does no gamut mapping.
   - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation (p. 3544).
     - Advanced also has Use HDR Standard Conversion and Use HDR 203 Nits Diffuse White. They are grey when the output gamma is not HDR.
+  - The OOTF boxes change with the menus. Each case below was seen once, from Rec.709 and Gamma 2.4:
+    - Output Rec.2100 ST2084, Rec.2100 HLG or ST2084 300 nit: both OOTF boxes are grey and off.
+    - Output Rec.2100 ST2084 (Scene): Apply Forward OOTF is grey and off. Apply Inverse OOTF is grey and on.
+    - Input Sony S-Log3 and output Gamma 2.4: Apply Forward OOTF comes on.
+    - With an HDR output, Use HDR Standard Conversion off makes both OOTF boxes active and off.
   - The defaults:
     - The four menus are Use timeline. Tone Mapping Method is DaVinci. Gamut Mapping Method is None.
     - Use Custom Max. Input and Use Custom Max. Output are off. Max. Input and Max. Output are 100 nits.
@@ -2867,11 +2872,38 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - DJI D-Gamut comes from its primaries, not from the rounded matrix of the white paper of DJI.
     - Between two color spaces with a D65 white, Use White Point Adaptation changes nothing.
     - Adobe RGB converts nothing ([gotchas](gotchas.md#resolves-renders)). Adobe RGB to Rec.709, Rec.709 to Adobe RGB and Adobe RGB to Rec.2020 give the picture unchanged.
+  - The HDR gammas, with Rec.709 as both color spaces, both methods at None and both HDR boxes on:
+    - 1.0 in linear light is 203 nits.
+    - ST2084, Rec.2100 ST2084 and Rec.2100 ST2084 (Scene) give the same values. Their curve is the PQ curve of SMPTE ST 2084.
+    - The decode of each ST2084 gamma takes the code values from 0 to 1 only. Thus the light goes from 0 to 10000 nits.
+    - The encode of ST2084 300 nit to ST2084 4000 nit stops the light at the nits of the name. Their decode is that of ST2084.
+    - ARIB STD-B67 HLG, Rec.2100 HLG and Rec.2100 HLG (Scene) give the same values. Their curve is the HLG of BT.2100, for a 1000-nit display.
+    - The HLG decode does the inverse OETF on each value. Then it multiplies the three values by Ys^0.2.
+    - Ys is the BT.2020 luminance of the three values, also with Rec.709 as the color space.
+    - The HLG encode multiplies by Yd^(−1/6), with Yd the luminance of the display light. Then it does the OETF on each value.
+    - Below the code 0.5, the inverse OETF is v × |v| / 3. Below the light 1/12, the OETF is the square root, mirrored below 0.
+    - A luminance below FLT_EPSILON / 12 takes that value in the decode. In the encode the floor is FLT_EPSILON / 1000. The unit is 1000 nits.
+  - Gamut Mapping Clip sets each value below 0 to 0, in the linear light of the output color space. Five pairs show it.
+  - The OOTF boxes, with Tone Mapping None:
+    - Apply Inverse OOTF works after the input decode, before the matrix. Apply Forward OOTF works after the matrix, before the output encode.
+    - The forward OOTF encodes the scene light with the camera curve of Rec.709, then decodes it with Gamma 2.4. The inverse OOTF is its reverse.
+    - The camera curve is a line below its cut, also below 0. Gamma 2.4 mirrors below 0.
+    - Inverse uses the OOTF of the input gamma, and Forward that of the output gamma.
+    - Linear and Gamma 2.4 take the OOTF as it is.
+    - An ST2084 or HLG gamma takes the PQ OOTF of BT.2100. The light × 59.5208 × 203 / 10000 goes in, and the result × 100 / 203 comes out.
+    - The OOTF of the other gammas is not measured.
 - **How the color space transform works in vidcut:**
-  - It decodes the Input Gamma to linear light. A 3 × 3 matrix changes the primaries. Then it encodes the Output Gamma.
+  - It decodes the Input Gamma to linear light, and the inverse OOTF can follow. A 3 × 3 matrix changes the primaries.
+  - Gamut Mapping Clip and the forward OOTF can follow. Then it encodes the Output Gamma.
   - A curve gives full range code values: 0 to 1 is 0 to 1023 of 10 bits.
-  - Each gamma of vidcut is the curve above. vidcut and Resolve give the same values for all 27 gammas, in both directions:
-    - The difference is 3e-6 or less for the values from −1.25 to 1.25, and 6e-5 or less of the value above them.
+  - Each gamma of vidcut is the curve above. vidcut and Resolve give the same values for all 40 gammas, in both directions:
+    - For the 27 gammas without HDR, the difference is 3e-6 or less from −1.25 to 1.25, and 6e-5 or less of the value above.
+    - For the 10 ST2084 gammas, it is 3e-5 or less of the code value, and 6e-7 or less of the linear light.
+    - For the 3 HLG gammas, it is 1.3e-4 or less of the code value, and 8e-6 or less of the linear light.
+    - An HLG code above 13 is past the range of 32-bit floats. Resolve gives NaN or Inf, and vidcut gives the largest float.
+  - The OOTF and Gamut Mapping Clip match within 1.5e-4 of the value, in 23 cases.
+    - One exception is HLG with the forward OOTF, where the luminance is near 0 and a value is below 0.
+    - There, the 32-bit rounding of Resolve moves Yd. The difference is 5e-3 or less, in 240 pixels.
   - The matrix is the RGB to CIE XYZ matrix of the input, then the XYZ to RGB matrix of the output.
   - All the color spaces have a D65 white. Thus vidcut does no white point adaptation.
   - The primaries of each color space are those of the paper of its maker:
@@ -2883,17 +2915,19 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut and Resolve give the same values for the 18 color spaces other than Adobe RGB, within 2e-7.
   - vidcut converts Adobe RGB. Resolve does not.
   - With the same input and output, the picture does not change.
-  - Only the curves above stop the colors. Nothing else stops them at 0 or 1.
+  - Only the curves above and Gamut Mapping Clip stop the colors. Nothing else stops them at 0 or 1.
   - The alpha does not change. Use Alpha on: it works on the premultiplied colors. Off: it works on the colors without their alpha (not measured).
 - **Color Space Transform in vidcut:**
   - The menus have the color spaces of `TransformSpace` and the gammas of `TransformGamma`, with the names and the order of the menus above.
-  - vidcut has 19 of the 48 color spaces and 27 of the 66 gammas ([todo](todo/color-space-transform.md)).
+  - vidcut has 19 of the 48 color spaces and 40 of the 66 gammas ([todo](todo/color-space-transform.md)).
   - The defaults are Rec.709 and Gamma 2.4 for the input and for the output. Thus a new effect changes nothing.
     - vidcut does not have Use timeline ([todo](todo/color-space-transform.md)).
-  - Tone mapping and gamut mapping are always None. vidcut does not have the other methods and Advanced ([todo](todo/color-space-transform.md)).
-  - Swap sets the input to the output and the output to the input, in one undo step.
-  - The menus take no keyframes.
-  - `effects.set` takes `input_color_space`, `input_gamma`, `output_color_space` and `output_gamma`.
+  - Tone mapping is always None. Gamut Mapping Method has None and Clip ([todo](todo/color-space-transform.md)).
+  - Advanced has Apply Forward OOTF and Apply Inverse OOTF. They are always active, and the menus do not change them.
+  - vidcut does not have Use White Point Adaptation and the two HDR boxes. It works as with both HDR boxes on.
+  - Swap sets the input to the output and the output to the input, also the two OOTF boxes, in one undo step.
+  - The menus and the boxes take no keyframes.
+  - `effects.set` takes `input_color_space`, `input_gamma`, `output_color_space`, `output_gamma`, `gamut_mapping`, `forward_ootf` and `inverse_ootf`.
 - **Keyframes of effect values** (pp. 747, 1250–1251):
   - Each group of an applied effect in the Effects panel of the Inspector has a Keyframe button with Previous and Next buttons (p. 747).
   - The button adds or removes a keyframe at the playhead, on each parameter of the group (p. 747).

@@ -907,10 +907,12 @@ The effects of a picture ([spec §8.16](../spec.md#816-effects-pp-765-3526-3536)
   - The fit of the picture sets its size (`OnFrame.fit`). Thus a Zoom and a Pan do not change the shape.
 - `place::Sharpening` holds the gain of each band of a Sharpen, for the brightness and for the colors.
   - A Sharpen with all gains at 0 and Use Alpha on is no work at all (`Sharpening::still`).
-- `place::Converting` holds the two curves and the matrix of a Color Space Transform.
+- `place::Converting` holds the two curves, the matrix, the two OOTFs and the gamut clip of a Color Space Transform.
   - `color_spaces::Curve` gives each curve as a kind and twelve numbers (`Curve::shader`). One kind serves all the curves of one form.
   - `color_spaces::between` makes the matrix through CIE XYZ, from the primaries of `TransformSpace::primaries`.
-  - The same input and output with Use Alpha on is no work at all (`Converting::still`).
+  - `TransformGamma::ootf` gives the scale and the gain of the OOTF of a gamma. `Ootf::curves` gives its two curves: Rec.709 and Gamma 2.4.
+    - Thus the OOTF uses the curves of the menus, and no second copy of them.
+  - The same input and output with Use Alpha on, no OOTF and no clip is no work at all (`Converting::still`).
   - `color_spaces` also has the primaries and the matrices of the scopes and the HDR metadata. Thus each set of primaries is in one place.
 
 The draw:
@@ -966,6 +968,10 @@ The draw:
 - `fs_color_transform` does a Color Space Transform in one pass.
   - `curve_decoded` gives the linear light of a code value. `curve_encoded` gives the code value of the linear light.
   - Each switches on the kind of the curve. The kinds are a power, a power with a linear toe, and four forms with a log.
+  - `decoded` and `encoded` work on the three values. They add the kinds PQ and HLG, because HLG uses the luminance of the three.
+    - PQ uses `decode` of `transfer.wgsl` and `encode` of `picture.wgsl`. HLG uses `hlg_scene` and `hlg_signal` of `transfer.wgsl`.
+    - Thus the timeline and the effect share one copy of each HDR curve.
+  - `scene_to_display` and `display_to_scene` do the OOTF with `encoded` and `decoded`.
   - With the same color space in and out, it skips the matrix. Why: a code value far above 1 can decode past the range of a 32-bit float, and 0 × infinity is NaN.
 - A canvas with fewer pixels than the frame draws a frame with a Sharpen whole, at the frame size (`place::whole_frame`, `Working::at_frame_size`).
   - A second `Screen` draws the layers, the compound clips, the adjustment clips and the timeline grade at the frame size (`Screen::draw_whole`).

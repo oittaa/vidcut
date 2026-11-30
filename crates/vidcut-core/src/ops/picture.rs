@@ -2103,6 +2103,9 @@ pub fn effect_shown(e: &Effect) -> Value {
             "input_gamma": t.input_curve(),
             "output_color_space": t.output_space(),
             "output_gamma": t.output_curve(),
+            "gamut_mapping": t.gamut(),
+            "forward_ootf": t.forward(),
+            "inverse_ootf": t.inverse(),
         }),
     };
     if let (Some(out), Some(more)) = (out.as_object_mut(), more.as_object()) {

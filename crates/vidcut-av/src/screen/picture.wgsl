@@ -250,9 +250,7 @@ fn encode(c_in: vec3<f32>, transfer: u32) -> vec3<f32> {
         let y = pow(c * (203.0 / 10000.0), vec3<f32>(0.1593017578125));
         return pow((vec3<f32>(0.8359375) + 18.8515625 * y) / (vec3<f32>(1.0) + 18.6875 * y), vec3<f32>(78.84375));
     }
-    let l = pow(c * (203.0 / 1000.0), vec3<f32>(1.0 / 1.2));
-    let high = 0.17883277 * log(max(12.0 * l - vec3<f32>(0.28466892), vec3<f32>(1e-30))) + vec3<f32>(0.55991073);
-    return select(high, sqrt(3.0 * l), l <= vec3<f32>(1.0 / 12.0));
+    return hlg_signal(pow(c * (203.0 / 1000.0), vec3<f32>(1.0 / 1.2)));
 }
 
 fn tone_mapped(c_in: vec3<f32>, tone: vec4<f32>) -> vec3<f32> {
