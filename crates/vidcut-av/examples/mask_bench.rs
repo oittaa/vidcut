@@ -308,11 +308,9 @@ fn spawn_child(
         &out.to_string_lossy(),
     ]);
     if ref_mode {
-        cmd.env("VIDCUT_GPU_MATH", "ref")
-            .env("VIDCUT_GPU_CHECKED", "1");
+        cmd.env("VIDCUT_GPU_MATH", "ref");
     } else {
-        cmd.env_remove("VIDCUT_GPU_MATH")
-            .env_remove("VIDCUT_GPU_CHECKED");
+        cmd.env_remove("VIDCUT_GPU_MATH");
     }
     let out = cmd.output().unwrap();
     if !out.status.success() {

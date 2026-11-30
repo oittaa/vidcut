@@ -421,7 +421,7 @@ pub(crate) fn flash_coop_fits(gpu: &Gpu, d: u32) -> bool {
     }
     let dp = d.next_multiple_of(32);
     let skv_elems = (64 * 40).max(16 * (dp + 8));
-    let total = (64 * 40 + skv_elems + 64 * 72) * 2 + 4096 * 4 + (64 * 3 + 1) * 4;
+    let total = (64 * 40 + skv_elems + 64 * 72) * 2 + 4096 * 4 + (64 * 3 + 2) * 4;
     total <= gpu.shared_bytes()
 }
 
@@ -463,13 +463,13 @@ fn flash_coop_source(d: u32) -> String {
     let mut stage2 = String::new();
     for ks in [0u32, 16, 32, 48] {
         stage2.push_str(&format!(
-            r#"        if (sk0 + {ks}u < lk) {{
+            r#"        if (k_base + {ks}u < lk) {{
             for (var e = li; e < 16u * {g_dp}u; e += 256u) {{
                 let vr = e / {g_dp}u;
                 let vc4 = (e % {g_dp}u) * 4u;
                 var v = vec4<f32>(0.0);
-                if (sk0 + {ks}u + vr < lk && vc4 < D) {{
-                    let i = vb + (sk0 + {ks}u + vr) * {vs_str} + vc4;
+                if (k_base + {ks}u + vr < lk && vc4 < D) {{
+                    let i = vb + (k_base + {ks}u + vr) * {vs_str} + vc4;
                     v = vec4<f32>(vs[i], vs[i + 1u], vs[i + 2u], vs[i + 3u]);
                 }}
                 let vh = vec4<f16>(v);
@@ -553,6 +553,7 @@ var<workgroup> sm: array<f32, 64>;
 var<workgroup> sl: array<f32, 64>;
 var<workgroup> scorr: array<f32, 64>;
 var<workgroup> sk0: u32;
+var<workgroup> need_rescale: u32;
 
 @compute @workgroup_size(256)
 fn main(
@@ -577,9 +578,6 @@ fn main(
     if (li < 64u) {{
         sm[li] = -3.0e38;
         sl[li] = 0.0;
-    }}
-    if (li == 0u) {{
-        sk0 = 0u;
     }}
     workgroupBarrier();
 {decl}    for (var k0 = 0u; k0 < lk; k0 += BK) {{
@@ -652,16 +650,16 @@ fn main(
             sl[row] = sl[row] * corr + ltot;
         }}
         workgroupBarrier();
-        if (sk0 > 0u) {{
+        if (li == 0u) {{
+            sk0 = k0;
 {m_groups}            let ma = min(min(mr0, mr1), min(mr2, mr3));
             let mb = min(min(mr4, mr5), min(mr6, mr7));
-            if (min(ma, mb) < 1.0) {{
-{rescale}            }}
+            need_rescale = select(0u, 1u, k0 > 0u && min(ma, mb) < 1.0);
         }}
-{stage2}        if (li == 0u) {{
-            sk0 += BK;
-        }}
-    }}
+        let k_base = workgroupUniformLoad(&sk0);
+        if (workgroupUniformLoad(&need_rescale) != 0u) {{
+{rescale}        }}
+{stage2}    }}
 {store}    }}
 }}
 "#,
