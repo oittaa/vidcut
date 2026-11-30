@@ -139,6 +139,7 @@ pub(super) struct Pipes {
     grade_stats: wgpu::RenderPipeline,
     grade_coef: wgpu::RenderPipeline,
     grade_mix: wgpu::RenderPipeline,
+    soft_over: wgpu::RenderPipeline,
     window_key: wgpu::RenderPipeline,
     window_curves: wgpu::RenderPipeline,
     key_fold: wgpu::RenderPipeline,
@@ -270,6 +271,7 @@ impl Pipes {
             grade_stats: pipeline(&plain, "fs_grade_stats"),
             grade_coef: pipeline(&plain, "fs_grade_coef"),
             grade_mix: pipeline(&plain, "fs_grade_mix"),
+            soft_over: pipeline(&plain, "fs_soft_over"),
             window_key: pipeline(&of(&reading), "fs_window_key"),
             window_curves: pipeline(&of(&reading), "fs_window_curves"),
             key_fold: pipeline(&plain, "fs_key_fold"),
@@ -1477,6 +1479,61 @@ fn lettered(gpu: &Gpu, inked: Inked) -> Lettered {
     }
 }
 
+fn softened(
+    gpu: &Gpu,
+    layers: Vec<Inked>,
+    soft: Option<[f64; 4]>,
+    encoder: &mut wgpu::CommandEncoder,
+) -> Option<Lettered> {
+    let Some([across, down, gain, blend]) = soft else {
+        return layers.into_iter().next().map(|inked| lettered(gpu, inked));
+    };
+    let ends = |i: &Inked| [i.left, i.top, i.left + i.width, i.top + i.height];
+    let all = (layers.iter().map(ends)).reduce(|a, e| {
+        [
+            a[0].min(e[0]),
+            a[1].min(e[1]),
+            a[2].max(e[2]),
+            a[3].max(e[3]),
+        ]
+    })?;
+    let size = (all[2] - all[0], all[3] - all[1]);
+    let mut back = Texture::new(gpu, size);
+    let mut out = Texture::new(gpu, size);
+    drop(begin(encoder, &back.view, Some(wgpu::Color::TRANSPARENT)));
+    let ways: Vec<(Pass, bool)> = (passes([across; 4]).into_iter())
+        .map(|p| (p, false))
+        .chain(passes([down; 4]).into_iter().map(|p| (p, true)))
+        .collect();
+    for inked in layers {
+        let sharp = lettered(gpu, inked);
+        let size = sharp.texture.texture.size();
+        let pair = [0, 1].map(|_| Texture::new(gpu, (size.width, size.height)));
+        let whole = sharp.texture.texture.as_image_copy();
+        encoder.copy_texture_to_texture(whole, pair[0].texture.as_image_copy(), size);
+        let none = ([0.0; 4], [0.0; 4]);
+        let pair = (&pair[0], &pair[1]);
+        let blurred = blurred_between(gpu, (&ways, BORDER_BLACK), none, pair, encoder);
+        let mut bytes = float_bytes(&[gain, blend, 0.0, 0.0]);
+        let at = [sharp.at.0 - all[0], sharp.at.1 - all[1], 0, 0];
+        bytes.extend(at.iter().flat_map(|v| v.to_le_bytes()));
+        let views = Views {
+            source: &blurred.view,
+            start: &sharp.texture.view,
+            second: &back.view,
+            mask: &back.view,
+            cells: None,
+        };
+        let step = (&gpu.blur().soft_over, &bytes[..]);
+        draw_step(gpu, step, views, &out.view, encoder);
+        std::mem::swap(&mut back, &mut out);
+    }
+    Some(Lettered {
+        texture: back,
+        at: (all[0], all[1]),
+    })
+}
+
 fn letters_into(
     gpu: &Gpu,
     letters: &mut Letters,
@@ -1487,7 +1544,8 @@ fn letters_into(
     let size = to.texture.size();
     let key = Lettering::of(&inking.text, &inking.element, (size.width, size.height));
     if !letters.contains(&key) {
-        let made = crate::burn::inked(&key).map(|inked| lettered(gpu, inked));
+        let layers = crate::burn::inked(&key, REACH).unwrap_or_default();
+        let made = softened(gpu, layers, key.softened(), encoder);
         let pixels = made.as_ref().map_or(0, |m| {
             let s = m.texture.texture.size();
             (s.width * s.height) as usize

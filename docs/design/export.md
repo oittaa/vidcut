@@ -1505,7 +1505,6 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - Why: the spec reads the foreground once through the joined transforms ([spec](../spec.md#the-merge)).
 - A Text+ gives one `Op::Text` for each shading element that is on, back to front. The `Inking` of the op holds the text and the element.
   - `TextPlus::drawn` gives the order. With `SortBy::ZPosition`, a stable sort by Offset Z follows the sort by Priority.
-  - An element with softness gets an `Op::Work` with a blur in the same register.
   - An `Op::Merge` puts each element over the elements behind it.
   - With no element on, an `Op::Clear` gives a clear register.
   - The masks and the Blend of the Text+ then go through `place::masked`.
@@ -1608,7 +1607,14 @@ The draw:
     - Then `tinted` draws each shape alone and puts it over the shapes before it. `level_at` gives the place of a pixel on the gradient, and `Background::color_at` its color.
     - The texture of the element stays in `Letters`, keyed by `burn::Lettering`. The key holds the text, the font, the values of the text and of the element, and the size of the picture. Thus a still text is laid out once.
     - The key holds a gradient as a `Tint`: the level, the mapping values and the stops.
-    - The softness is a blur stage of the program, so the GPU blurs the element.
+    - With softness, `layered` puts the shapes into layers. Two shapes go into different layers when their blurs meet.
+      - Why: each shape blurs alone. The blur of a layer is then the sum of the blurs of its shapes.
+      - A shape with a gradient goes into a layer after each layer of an earlier shape that it meets. Thus over keeps the order of the shapes.
+      - With one color, over gives the same result in each order. Thus a shape goes into the first layer of no shape that it meets.
+      - Each layer has room for the reach of the blur (`REACH`).
+    - `softened` blurs each layer on the GPU with the passes of the Gaussian blur, black past its edges (`blurred_between`).
+    - `fs_soft_over` mixes the blurred layer and the sharp layer by the blend, with the glow as a gain. It puts the result over the layers before it.
+    - The key holds the softness as the two spreads, the gain and the blend. `Letters` keeps the soft texture.
     - The text is drawn at the size of the register. Why: all sizes of a Text+ follow the picture. Thus a smaller register gives the same text, smaller.
   - `fs_composed_out` writes the result back into the converted picture, at its stored turn.
 - The converted picture then holds the alpha. Its parameters say so (`COMPOSED_ALPHA`, `COMPOSED_MODE`). Then `opacity` reads the alpha from it, and `placed` takes the colors as premultiplied.

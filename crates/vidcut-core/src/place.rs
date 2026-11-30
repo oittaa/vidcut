@@ -2402,7 +2402,6 @@ pub fn composed(
             Tool::TextPlus(t) => {
                 let mut stack = None;
                 for element in t.drawn() {
-                    let spread = element.soft().map(|s| ShadingElement::spread(s, w));
                     let to = regs.taken();
                     let text = (**t).clone();
                     stages.push(Stage {
@@ -2410,18 +2409,6 @@ pub fn composed(
                         from: Vec::new(),
                         to,
                     });
-                    if spread != [0.0; 2] {
-                        let work = Work::Blur(Blurring {
-                            across: [spread[0]; 4],
-                            down: [spread[1]; 4],
-                            border: Border::Black,
-                        });
-                        stages.push(Stage {
-                            op: Op::Work(Working::plain(work, 1.0)),
-                            from: vec![to],
-                            to,
-                        });
-                    }
                     stack = Some(match stack {
                         None => to,
                         Some(back) => {

@@ -1167,6 +1167,10 @@ fn plain_shading_checked(s: &ShadingElement) -> Result<ShadingElement> {
     }
     let why = "a shading element's opacity is from 0 to 1";
     within(s.opacity, ShadingElement::OPACITIES, why)?;
+    for (what, v) in [("glow", s.softness_glow), ("blend", s.softness_blend)] {
+        let why = format!("a shading element's softness {what} is from 0 to 1");
+        within(v, ShadingElement::PARTS, &why)?;
+    }
     let amounts = [
         ("thickness", s.thickness),
         ("round", s.round),
@@ -1217,6 +1221,8 @@ fn plain_shading_checked(s: &ShadingElement) -> Result<ShadingElement> {
         round: s.round.filter(|v| *v != 0.0),
         softness_x: s.softness_x.filter(|v| *v != usual.usual_soft()),
         softness_y: s.softness_y.filter(|v| *v != usual.usual_soft()),
+        softness_glow: s.softness_glow.filter(|v| *v != 0.0),
+        softness_blend: s.softness_blend.filter(|v| *v != 1.0),
         offset: s.offset.filter(|o| *o != usual.usual_shift()),
         offset_z: s.offset_z.filter(|v| *v != 0.0),
         color_type: s.color_type.filter(|c| *c != ColorType::Solid),
