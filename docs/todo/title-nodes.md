@@ -10,5 +10,4 @@
 - Pictures that reach outside the frame: a Merge or a Tracker with Flatten Transform on keeps its picture there.
 - Measure a chain of two Merges that both move the picture: whose filter and Edges read it.
 - Measure a turned Merge foreground with Cubic at Size 1, with Invert Transform, and with a move of less than one pixel.
-- Measure a Merge at Size 1 with no move, with Gaussian and with Bessel: is the foreground softer?
 - Read the whole kernel of a Merge filter at a Size below 0.125.
