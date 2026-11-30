@@ -8773,7 +8773,7 @@ impl TransformGamutMapping {
 }
 
 /// The primaries of a color space transform, in the order of the menu. Each
-/// has a D65 white.
+/// has a D65 white, unless its doc names another white.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TransformSpace {
