@@ -15,9 +15,10 @@
 - Measure an output to a bus that the track sends to. vidcut refuses it.
 - The VCA Assign window, a timeline track for each VCA, and VCA automation.
 - Alt and Ctrl+Alt in the VCA menu of the Mixer: the selected strips, and all strips.
-- Measure the VCA row of the Mixer and its menu.
+- VCA Assign in the VCA menu of a strip, and the VCA item of the Mixer options menu.
 - Measure a VCA solo with a bus on the VCA, and a click on the M of a member while its VCA is muted.
 - Measure a member that leaves a VCA with a sum above +10, and the field of a nested VCA.
+- Measure a move to another VCA from a VCA that is not at 0, and the VCA box of a strip on no VCA.
 - The color of a bus, and Duplicate of the Bus Format window.
 - The Bus Format window: a selection of several rows, and the question before Remove of a bus in use.
 - The pan of a bus that outputs to another bus.

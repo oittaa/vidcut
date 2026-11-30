@@ -615,7 +615,6 @@ impl Workspace {
         let vca = p.vca_level(t.vca.as_deref());
         ui.vertical(|ui| {
             ui.set_width(meter_column_width(n) + STRIP_SPARE_W);
-            self.vca_row(ui, p, &t.id, t.vca.as_deref());
             let name = t.name.clone().unwrap_or_else(|| t.id.clone());
             ui.label(RichText::new(name).strong());
             let held = self.hold_channels(&t.id, level);
@@ -650,6 +649,7 @@ impl Workspace {
             self.equalizer_controls(ui, p, t);
             self.pan_controls(ui, t);
             self.outputs_row(ui, p, Fader::Track(&t.id), &t.outputs);
+            self.vca_row(ui, p, &t.id, t.vca.as_deref());
             self.sends_row(ui, p, t);
         });
     }
@@ -711,7 +711,6 @@ impl Workspace {
         let vca = p.vca_level(b.vca.as_deref());
         ui.vertical(|ui| {
             ui.set_width(BUS_STRIP_W);
-            self.vca_row(ui, p, &id, b.vca.as_deref());
             ui.add(egui::Label::new(RichText::new(&b.name).strong()).truncate())
                 .on_hover_text(&b.name);
             let (number, _) = ui.allocate_exact_size(
@@ -732,6 +731,7 @@ impl Workspace {
             }
             ui.label(dim(b.format.title()));
             self.outputs_row(ui, p, Fader::Bus(&id), &b.outputs);
+            self.vca_row(ui, p, &id, b.vca.as_deref());
         });
     }
 
@@ -740,7 +740,6 @@ impl Workspace {
         let above = VcaLevel::of(p.vcas(), v.vca.as_deref());
         ui.vertical(|ui| {
             ui.set_width(BUS_STRIP_W);
-            self.vca_row(ui, p, &id, v.vca.as_deref());
             ui.add(egui::Label::new(RichText::new(v.name()).strong()).truncate());
             let (number, _) = ui.allocate_exact_size(
                 vec2(
@@ -770,6 +769,7 @@ impl Workspace {
                     self.send("vca.set", json!({ "vca": id, "solo": !v.solo }));
                 }
             });
+            self.vca_row(ui, p, &id, v.vca.as_deref());
         });
     }
 
@@ -779,16 +779,14 @@ impl Workspace {
         }
         let vcas = p.vcas();
         let text = match on.and_then(Vca::number_of) {
-            Some(n) => RichText::new(Vca::new(n).name()),
+            Some(n) => RichText::new(Vca::new(n).name()).color(theme::colors().ok),
             None => RichText::new("No VCA").weak(),
         };
         let mut chosen = None;
-        let r = ui.menu_button(text.small(), |ui| {
-            vca_menu(ui, vcas, strip, on, &mut chosen)
-        });
-        r.response
-            .context_menu(|ui| vca_menu(ui, vcas, strip, on, &mut chosen));
-        if let Some(vca) = chosen {
+        ui.menu_button(text.small(), |ui| vca_menu(ui, vcas, strip, &mut chosen));
+        if let Some(vca) = chosen
+            && vca.as_deref() != on
+        {
             self.send("vca.assign", json!({ "strip": strip, "vca": vca }));
         }
     }
@@ -1051,28 +1049,19 @@ fn own_fader(shown: f64, above: f64) -> f64 {
     ((shown - above).clamp(*range.start(), *range.end()) * 100.0).round() / 100.0
 }
 
-fn vca_menu(
-    ui: &mut egui::Ui,
-    vcas: &[Vca],
-    strip: &str,
-    on: Option<&str>,
-    chosen: &mut Option<Option<String>>,
-) {
-    if ui
-        .add_enabled(on.is_some(), egui::Button::new("No VCA"))
-        .clicked()
-    {
+fn vca_menu(ui: &mut egui::Ui, vcas: &[Vca], strip: &str, chosen: &mut Option<Option<String>>) {
+    if ui.button("No VCA").clicked() {
         *chosen = Some(None);
         ui.close();
     }
+    ui.separator();
     let highest = vcas.iter().map(|v| v.number).max().unwrap_or(0);
     for n in 1..=(highest + 1).clamp(VCAS_LISTED, VCAS_MOST) {
         let id = Vca::id_of(n);
         if id == strip {
             continue;
         }
-        let pick = egui::Button::selectable(on == Some(id.as_str()), Vca::new(n).name());
-        if ui.add(pick).clicked() {
+        if ui.button(Vca::new(n).name()).clicked() {
             *chosen = Some(Some(id));
             ui.close();
         }

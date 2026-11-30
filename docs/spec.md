@@ -7046,12 +7046,19 @@ The Audio page follows the Fairlight page of the manual.
   - In one case, an assignment that Undo took off came back when the project opened again ([gotchas](gotchas.md#resolves-edits)).
 - **The Mixer** (p. 3963):
   - The manual: a right-click on the VCA label of a strip opens a menu of the VCAs. "No VCA" takes the strip off.
+  - A right-click on the VCA box opens no menu. A left-click opens it (1 timeline).
+  - The Mixer options menu has the ticked items VCA and Track Group, under Bus Outputs. With VCA on, the VCA row is under the Bus Outputs row.
+  - The VCA box of a strip shows the name of its VCA in green. The box of a strip on no VCA is not measured.
+  - The menu has No VCA, a line, VCA 1 to VCA 10, a line and VCA Assign. The current VCA has no tick.
+  - The menu of a VCA strip leaves out that VCA.
   - The manual: the menu shows 10 VCAs at first. It adds more, one at a time, as they are used.
   - The manual: Alt applies the pick to the selected strips. Ctrl+Alt applies it to all strips.
-  - The VCA row of the Mixer is not measured.
-  - vidcut: each track strip and bus strip has a VCA row above its name. It shows the VCA, or No VCA.
-  - vidcut: a click or a right-click on the row opens the menu. The menu has No VCA, then VCA 1 to one after the highest VCA in use, 10 at least.
-  - vidcut: the menu has no Alt and no Ctrl+Alt yet ([todo](todo/audio-page.md)).
+  - A pick of another VCA moves the strip to it. A strip at 0.0 on a VCA at 0.0 stays at 0.0 (1 case).
+  - One undo takes back the move. The new VCA then goes from the timeline (1 case).
+  - vidcut: a strip moved to another VCA keeps its sum with the old VCA as its own fader (not measured).
+  - vidcut: the VCA row of a track strip and of a bus strip is under its Bus Outputs. On a VCA strip, it is under M and S.
+  - vidcut: the box of a strip on no VCA shows No VCA, dim. The menu lists VCAs up to one after the highest in use, 10 at least.
+  - vidcut: the VCA row always shows. The menus have no VCA Assign and no Alt or Ctrl+Alt yet ([todo](todo/audio-page.md)).
   - The strip of a VCA is at the right of the bus strips. It has R, S, M and a fader at 0.0. It has no meter.
   - vidcut: the strip of a VCA has the VCA row, the name, the fader, M and S.
   - The timeline has a track for each VCA, with a field, S and M. vidcut has no VCA tracks yet ([todo](todo/audio-page.md)).
