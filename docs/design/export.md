@@ -1479,6 +1479,8 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
 - A Merge with a foreground gives an `Op::Merge`, which holds a `place::Merging`. Without a foreground, it gives the register of its background.
 - A Tracker with Match Move gives an `Op::Merge`. Its background is the background of the Tracker. Its masks and its Blend are those of the Tracker.
   - `place::match_fit` finds the pivots, the turn and the steady size. It reads the place of each pattern on the frame of the file and at its reference (`place::referred`).
+  - For the outputs, the place on the frame of the file has the offsets of the pattern. For the picture of Match Move, it has none.
+    - Why: the outputs with an offset are measured. The picture of Match Move with an offset is not.
   - `place::matched` makes the map of the move and its inverse from them.
   - It weighs each pattern by its fade (`place::eased`). `place::smoothed` gives the reference place of Start & End: a Catmull-Rom curve through the path.
   - FG Over BG reads the foreground through the inverse map, with the mode, the operator and the slider of the Tracker (`Tracker::merging`).
@@ -1502,6 +1504,7 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - A node with a picture on its effect mask, or with Multiply by Mask and a mask, draws its own picture.
   - Why: the spec reads the foreground once through the joined transforms ([spec](../spec.md#the-merge)).
 - A Text+ gives one `Op::Text` for each shading element that is on, back to front. The `Inking` of the op holds the text and the element.
+  - `TextPlus::drawn` gives the order. With `SortBy::ZPosition`, a stable sort by Offset Z follows the sort by Priority.
   - An element with softness gets an `Op::Work` with a blur in the same register.
   - An `Op::Merge` puts each element over the elements behind it.
   - With no element on, an `Op::Clear` gives a clear register.

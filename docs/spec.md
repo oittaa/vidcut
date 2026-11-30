@@ -3695,6 +3695,8 @@ The transform of the foreground (pp. 2213, 2218):
   - Reads at the sizes 8 and 0.25 give each kernel to 5 decimals.
   - Reads at Size 1, with moves of 0.25 and 0.125 pixel, give Sinc and Bessel to 5 decimals.
   - Catmull-Rom, Mitchell, Lanczos, Sinc and Bessel have negative parts. Next to an edge, the alpha of the read can then be below 0. Clamp Coverage then counts it as 0.
+    - It can also be above 1. Clamp Coverage then counts it as 1.
+    - Measured over an opaque background: the alpha is a + 1 − clamp(a, 0, 1), with a the alpha of the read. Catmull-Rom and Mitchell gave it.
   - With a turn, the read has two steps, also at Size 1. Nearest Neighbor, Linear and Box at Size 1 are the exception. First the filter gives the foreground at its Size, on the pixels of the output.
     - In this step, the middle of the foreground goes to the middle of the frame. The move m of the Center is turned back by the Angle: the move is R(−θ) m.
     - Example: m (0.25, 0.4) px at Angle 30 gives a move of (0.4165, 0.2214) px in the first step.
@@ -3702,7 +3704,7 @@ The transform of the foreground (pp. 2213, 2218):
   - Linear and Box at Size 1 have one step: one Linear read of the foreground at C + R(−θ)(p − C − m).
     - Here p is the pixel of the output, and C is the middle of the frame and of the foreground.
     - Nearest Neighbor at Size 1 also has one step. It takes the nearest pixel of the foreground at that point.
-  - At Size 1 with no move, Linear, Box, Catmull-Rom and Lanczos thus give the same picture. Cubic and Gaussian give a softer picture.
+  - With a turn at Size 1 and no move, Linear, Box, Catmull-Rom and Lanczos thus give the same picture. Cubic and Gaussian give a softer picture.
   - Measured fits of these rules, each to 0.00007 or better:
     - Linear and Box at Size 0.5 and Angle 45, and Cubic at Size 2 and Angle 30.
     - Linear and Box at Size 1 and Angle 45, and Linear at Size 1 and Angle 90.
@@ -3725,7 +3727,11 @@ The transform of the foreground (pp. 2213, 2218):
   - The first step is not cut at the frame. Thus a turn can bring in the foreground at its Size from outside the frame.
   - vidcut: the same, as measured. On a pixel edge, Nearest Neighbor takes the next pixel, to the right and down (not measured).
   - At Size 1, Bessel also makes an axis with no move softer. In the reads, the next row gets 0.105 of the value of the row.
-  - vidcut: a foreground with no move also goes through the filter. Quadratic, Cubic, Gaussian, Mitchell and Bessel then make it softer. This is not measured yet ([todo](todo/title-nodes.md)).
+  - At Size 1 with no move, Quadratic, Cubic, Gaussian, Mitchell and Bessel make the foreground softer, on both axes.
+    - The weights are the kernel at whole pixels, scaled to a sum of 1. Thus a sharp edge gets 0.875 and 0.125 with Quadratic.
+    - Nearest Neighbor, Box, Linear, Catmull-Rom, Lanczos and Sinc leave the foreground as it is.
+    - With a move on one axis only, the axis with no move gets the same values. Measured with 6 filters and a move of 0.25 pixel.
+  - vidcut: the same, as measured. Its formulas give the measured edge values of the 11 filters to 5 decimals.
   - vidcut: a kernel reads 64 pixels of the foreground at most, across and down. A wider kernel reads every second pixel or fewer. Sinc gets there below the Size 0.125 ([todo](todo/title-nodes.md)).
 - Window Method: Hanning. It shows only with Sinc and Bessel. It has Hanning, Hamming, Blackman and Kaiser (p. 2217). t is d over the reach of the filter:
   - Hanning: 0.5 + 0.5 cos(πt). Hamming: 0.54 + 0.46 cos(πt).
@@ -4063,8 +4069,18 @@ The shading elements:
 - Softness X and Softness Y blur the element across and down (p. 2392).
   - The edge then spreads as a Gaussian of 0.000589 × W × Softness + 0.30 px.
   - The Size of the text does not change the spread.
-- An element of a higher Priority draws over an element of a lower Priority. The slider moves an element to the front at the right (p. 2393).
+- Sort By sets the order of the elements (p. 2389). The menu has Priority, Distance and Z Position. Priority is the usual item.
+- With Priority, an element of a higher Priority draws over an element of a lower Priority. The slider moves an element to the front at the right (p. 2393).
   - Of two elements with the same Priority, the lower element draws over.
+  - The manual says that only Priority uses the slider (p. 2393). vidcut shows the slider only then.
+- With Z Position, the element with the larger Offset Z draws behind (3 cases, at Perspective 1 and 5).
+  - Elements at the same Offset Z draw in the order of Priority (1 case).
+- With Distance, each character of each element has its own place in the order (7 cases, at Perspective 0, 1, 2 and 5).
+  - The character that is farthest from the eye draws at the back. The eye is W ÷ Perspective in front of the middle of the picture.
+  - The distance is to the axis of the character: the middle of its advance, on the baseline (46 pairs that overlap, in 5 cases).
+  - With the middle of the ink in place of the axis, 2 of these pairs are in the wrong order.
+  - At Perspective 0, the order is the order of the depth.
+  - vidcut: Distance is not in vidcut ([todo](todo/title-nodes.md)).
 - Opacity sets how much of the element shows (p. 2390).
 
 The values of the shading elements of a new node:
@@ -4806,20 +4822,31 @@ The Operation of the Tracker (pp. 2848–2854):
   - Center > Connect To > Tracker1 has 27 entries. First come the 4 entries of each pattern, in the order of the list. Then come Steady Axis, Steady Position and Unsteady Position.
   - Size > Connect To > Tracker1 has 28 entries. Angle has the same entries. First come 4 entries for each pattern, then Steady Angle, Steady Size, Unsteady Angle and Unsteady Size.
   - The 4 entries of a pattern there are Offset X position, Offset Y position, Perspective Offset X position and Perspective Offset Y position. Each ends in "(3D Space)".
-  - The outputs use the pivot, the reference places and the weights of Match Move. Operation None and Rotation off change no output.
+  - The outputs use the pivot, the reference places and the weights of Match Move. Operation None, Position off, Rotation off and Scaling off change no output.
+  - On the current frame, each place has the offsets of its pattern. At the reference, it has none.
+    - With X Offset 2 = 0.1 on one of 5 patterns, Steady Position moved by (−0.02, 0) on each frame. This was so with Start Time and with End Time.
+    - On the reference frame, Steady Angle was 5.423327 and Steady Size 1.163887, not 0 and 1.
+    - The turns and sizes on frames 0, 15 and 30 fit the rule within the rounding of the tracked places. X Offset 6 = 0.1 also fit it.
+    - vidcut: the picture of Match Move does not take the offsets. Match Move with an offset is not measured ([todo](todo/motion-tracking.md)).
   - Steady Position is (0.5, 0.5) − (the pivot now − the pivot at the reference), in fractions of the picture. Unsteady Position is (0.5, 0.5) + that move.
   - Steady Axis is the pivot on the current frame.
+    - vidcut: it takes the offsets, as the pivot of the outputs does. This is not measured ([todo](todo/motion-tracking.md)).
   - Unsteady Angle is the turn of Match Move, counterclockwise. Steady Angle is the turn with the opposite sign (p. 1793).
   - Steady Size is the mean of |v0| / |v1|. Thus it is 1 / the size of Match Move. Unsteady Size is the size of Match Move.
   - Reads on frames 0, 15 and 30 fit these rules to 6 digits. They were with Start Time, End Time and a Manual pivot at (0.3, 0.6).
+  - On a second track, Position off and Scaling off gave the values of the baseline in all digits.
   - The manual gives Steady Size 0.85 for a size of 1.15 (p. 1794). The reads do not fit this: at frame 30, the size was 0.704987 and Steady Size 1.418465.
-  - The Steady Position of a pattern is (0.5, 0.5) − (its place now − its reference place). Its Unsteady Position is (0.5, 0.5) + that move.
+  - The Steady Position of a pattern is (0.5, 0.5) − (its Tracked Center now − its Tracked Center on frame 0). Its Unsteady Position is (0.5, 0.5) + that move.
+    - It does not follow the Reference Time. With End Time, it kept the values of Start Time on frames 0, 15 and 30.
+    - An X Offset of the pattern does not change it.
+    - vidcut: it refers to the first frame of the path of the pattern. In the reads, each path started on frame 0. Custom Time and Start & End are not measured.
   - With offsets of 0, Perspective Offset position is the Tracked Center. Corner Positioning, Perspective Positioning and None gave the same values, at two patterns on two frames.
+  - With X Offset 6 = 0.1, it is the Tracked Center plus the offset, as Offset position. Perspective Positioning and Match Move gave this on frames 0 and 30.
+    - vidcut: Perspective Offset position is Offset position. A Y Offset, and Corner Positioning with an offset, are not measured.
   - With one pattern, only Steady Position and Unsteady Position act (p. 1794). vidcut: Steady Angle is then 0, and Steady Size is 1.
-  - vidcut: Connect To on a Center lists Offset position, Steady Position and Unsteady Position of each pattern. Then it lists the 3 points of the Tracker.
+  - vidcut: Connect To on a Center lists the 4 entries of each pattern. Then it lists the 3 points of the Tracker.
   - vidcut: Connect To on a number lists the 4 numbers of each Tracker. A node can connect each of its numbers. A Tracker connects none.
-  - vidcut: Perspective Offset position and the entries of 3D Space are not built yet ([todo](todo/motion-tracking.md)).
-  - vidcut: Position off and Scaling off change no output. The Steady Position of a pattern uses the Reference Time of the Tracker. Both are not measured ([todo](todo/motion-tracking.md)).
+  - vidcut: the entries of 3D Space are not built yet ([todo](todo/motion-tracking.md)).
   - vidcut: `motion.list` with `at` gives the outputs. Scripts can also read the outputs in Resolve (p. 2853).
 - In Resolve, FG Only and BG Over FG give a picture of the size of the foreground. In a composition of vidcut, each picture has the size of the frame.
 
