@@ -1357,35 +1357,39 @@ fn fits_track(p: &Project, ti: usize, c: &Clip) -> Result<()> {
     Ok(())
 }
 
-fn sent_to_track(
-    p: &Project,
-    ti: usize,
-    ids: &[String],
-    parts: &linked::Parts,
-) -> Result<Vec<String>> {
-    let fits = |id: &String| p.clip(id).is_some_and(|c| fits_track(p, ti, c).is_ok());
-    if let Some(c) = p.clip(&ids[0])
-        && !ids.iter().any(fits)
-    {
-        fits_track(p, ti, c)?;
-    }
-    if parts.leads.iter().all(fits) {
-        return Ok(Vec::new());
-    }
-    let sent: Vec<String> = parts
-        .rest
+fn track_shift(p: &mut Project, ids: &[String], track: &str) -> Result<isize> {
+    let dest = tracks::resolve(p, track)?;
+    let named = ids
         .iter()
-        .map(|(id, _)| id)
-        .filter(|id| ids.contains(id) && fits(id))
-        .cloned()
-        .collect();
-    let from = |id: &String| p.find_clip(id).map(|(i, _)| i);
-    if sent.iter().any(|id| from(id) != from(&sent[0])) {
-        return Err(Error::usage(
-            "clips from several tracks keep their tracks; move them to another track one track at a time",
-        ));
+        .filter_map(|id| p.find_clip(id))
+        .find(|&(ti, ci)| fits_track(p, dest, &p.tracks[ti].clips[ci]).is_ok());
+    let Some((ti, _)) = named else {
+        let (ti, ci) = locate(p, &ids[0])?;
+        return fits_track(p, dest, &p.tracks[ti].clips[ci]).map(|()| 0);
+    };
+    let at = |t: usize| {
+        let of = p.tracks_of(p.tracks[t].kind);
+        of.iter().position(|&x| x == t).unwrap_or(0) as isize
+    };
+    Ok(at(dest) - at(ti))
+}
+
+fn shifted(p: &mut Project, id: &str, shift: Option<isize>) -> Option<String> {
+    let (ti, _) = p.find_clip(id)?;
+    let kind = p.tracks[ti].kind;
+    let at = p.tracks_of(kind).iter().position(|&t| t == ti)? as isize;
+    let to = tracks::nth(p, kind, usize::try_from(at + shift?).unwrap_or(0));
+    Some(p.tracks[to].id.clone())
+}
+
+fn onto_main(p: &Project, track: Option<&str>, leads: &[String]) -> bool {
+    match track {
+        Some(t) => t == MAIN,
+        None => leads
+            .first()
+            .and_then(|id| p.find_clip(id))
+            .is_some_and(|(ti, _)| ti == main_index(p)),
     }
-    Ok(sent)
 }
 
 pub fn move_clips(
@@ -1396,47 +1400,53 @@ pub fn move_clips(
     track: Option<&str>,
 ) -> Result<()> {
     let parts = linked::parts(p, ids);
-    let to_main = match track {
-        Some(t) => t == MAIN,
-        None => parts
-            .leads
-            .first()
-            .and_then(|id| p.find_clip(id))
-            .is_some_and(|(ti, _)| ti == main_index(p)),
-    };
-    if mode == MoveMode::Insert && to_main {
-        linked::split_main(p, to, &parts.leads);
-    }
     if parts.rest.is_empty() {
+        if mode == MoveMode::Insert && onto_main(p, track, &parts.leads) {
+            linked::split_main(p, to, &parts.leads);
+        }
         return move_leads(p, ids, to, mode, track);
     }
-    let dest = track.map(|id| tracks::resolve(p, id)).transpose()?;
-    let sent = match dest {
-        Some(ti) => sent_to_track(p, ti, ids, &parts)?,
-        None => Vec::new(),
+    let shift = track.map(|t| track_shift(p, ids, t)).transpose()?;
+    for id in &parts.leads {
+        locate(p, id)?;
+    }
+    let lead_track = match parts.leads.first() {
+        Some(l) => shifted(p, l, shift),
+        None => None,
     };
-    let lead_track = track.filter(|_| sent.is_empty());
-    let leaves = dest.is_some_and(|d| {
-        sent.is_empty() && p.find_clip(&parts.leads[0]).is_some_and(|(ti, _)| ti != d)
-    });
-    let dest = dest.map(|ti| p.tracks[ti].id.clone());
+    if mode == MoveMode::Insert && onto_main(p, lead_track.as_deref(), &parts.leads) {
+        linked::split_main(p, to, &parts.leads);
+    }
+    let locked = |p: &Project, t: Option<usize>| t.is_some_and(|ti| p.tracks[ti].locked);
+    let mut rest = Vec::new();
+    let mut goes = Vec::new();
+    for (id, lead) in parts.rest {
+        if locked(p, p.find_clip(&id).map(|(ti, _)| ti)) {
+            continue;
+        }
+        let target = shifted(p, &id, shift);
+        if locked(p, target.as_deref().and_then(|t| p.track_index(t))) {
+            continue;
+        }
+        rest.push((id, lead));
+        goes.push(target);
+    }
+    if rest.is_empty() {
+        return move_leads(p, &parts.leads, to, mode, lead_track.as_deref());
+    }
     let from: HashMap<String, i64> = parts
         .leads
         .iter()
         .filter_map(|id| Some((id.clone(), p.clip(id)?.start)))
         .collect();
-    let taken = linked::take(p, &parts.rest)?;
-    move_leads(p, &parts.leads, to, mode, lead_track)?;
-    for part in taken {
+    let taken = linked::take(p, &rest)?;
+    move_leads(p, &parts.leads, to, mode, lead_track.as_deref())?;
+    for (part, target) in taken.into_iter().zip(goes) {
         let mut c = part.clip;
         if let (Some(l), Some(was)) = (p.clip(&part.lead), from.get(&part.lead)) {
             c.start += l.start - was;
         }
-        match &dest {
-            Some(d) if sent.contains(&c.id) => linked::put(p, d, c),
-            _ if leaves => linked::put_free(p, &part.track, c),
-            _ => linked::put(p, &part.track, c),
-        }
+        linked::put(p, target.as_deref().unwrap_or(&part.track), c);
     }
     Ok(())
 }

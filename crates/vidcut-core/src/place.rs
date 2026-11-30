@@ -4,14 +4,15 @@ use crate::effect_keys::Keyed;
 use crate::keyframes::PictureValue;
 use crate::model::{
     ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping, BlurFilter, Border,
-    CellShape, CircleShape, ColorSpaceTransform, CompositeMode, Composition, DaySky, Effect,
-    EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod, Glow,
-    GlowAlpha, GlowFraming, GlowOutput, Grade, GradientRepeat, GradientStop, GradientType,
+    CellShape, CircleShape, ColorSpaceTransform, CompositeMode, Composition, Connect, DaySky,
+    Effect, EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod,
+    Glow, GlowAlpha, GlowFraming, GlowOutput, Grade, GradientRepeat, GradientStop, GradientType,
     InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Media, Merge,
-    MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, Pattern, Picture,
-    PivotType, Plasma, PlasmaOperation, ReferenceTime, Scaling, ShadingElement, Sharpen, TextPlus,
-    Tool, Tracker, TrackerMerge, TrackerOperation, TransformGamutMapping, TransformToneMapping,
-    VideoInfo, Vignette, VignetteMode, VignetteShape, WindowMethod,
+    MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, NumberOutput, PaintMode, Pattern,
+    Picture, PivotType, Plasma, PlasmaOperation, PointOutput, ReferenceTime, Scaling,
+    ShadingElement, Sharpen, TextPlus, Tool, Tracker, TrackerMerge, TrackerOperation,
+    TransformGamutMapping, TransformToneMapping, VideoInfo, Vignette, VignetteMode, VignetteShape,
+    WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::{Moving, Placed};
@@ -188,7 +189,11 @@ impl MaskBase {
     }
 
     pub fn all(n: &Node, comp: &Composition, (w, h): (f64, f64), areas: &Areas) -> Vec<Self> {
-        let Some(c) = &n.connect else {
+        let Some(c) = n
+            .connect
+            .as_ref()
+            .filter(|c| c.output.unwrap_or_default() == PointOutput::OffsetPosition)
+        else {
             return vec![Self::whole((w, h))];
         };
         let Some(a) = comp.pattern(c).and_then(areas) else {
@@ -2019,7 +2024,32 @@ fn smoothed(
     Some([axis(0), axis(1)])
 }
 
-fn matched(t: &Tracker, (w, h): (f64, f64), (start, now): (i64, f64)) -> [[f64; 6]; 2] {
+struct Fit {
+    from: [f64; 2],
+    to: [f64; 2],
+    turn: f64,
+    steady: f64,
+}
+
+fn referred(
+    t: &Tracker,
+    p: &Pattern,
+    (w, h): (f64, f64),
+    (start, now): (i64, f64),
+) -> Option<[f64; 2]> {
+    let at = |f: f64| p.area_at(f).map(|a| [a.center[0] * w, a.center[1] * h]);
+    match (t.reference(), p.path.as_ref().and_then(|m| m.span())) {
+        (ReferenceTime::Custom, _) => at(t.custom() + start as f64),
+        (_, None) => at(now),
+        (ReferenceTime::Start, Some((a, _))) => at(a as f64),
+        (ReferenceTime::End, Some((_, b))) => at(b as f64),
+        (ReferenceTime::StartEnd, Some((a, b))) => {
+            smoothed(&at, (a as f64, b as f64), t.intermediate(), now)
+        }
+    }
+}
+
+fn match_fit(t: &Tracker, (w, h): (f64, f64), (start, now): (i64, f64)) -> Option<Fit> {
     let place = |a: Area| [a.center[0] * w, a.center[1] * h];
     let span = |p: &Pattern| p.path.as_ref().and_then(|m| m.span());
     let on: Vec<&Pattern> = t.patterns.iter().filter(|p| p.enabled).collect();
@@ -2049,20 +2079,12 @@ fn matched(t: &Tracker, (w, h): (f64, f64), (start, now): (i64, f64)) -> [[f64; 
             rise * fall
         }
     };
-    let custom = t.custom() + start as f64;
-    let reference = |p: &Pattern| {
-        let at = |f: f64| p.area_at(f).map(place);
-        match (t.reference(), span(p)) {
-            (ReferenceTime::Custom, _) => at(custom),
-            (_, None) => at(now),
-            (ReferenceTime::Start, Some((a, _))) => at(a as f64),
-            (ReferenceTime::End, Some((_, b))) => at(b as f64),
-            (ReferenceTime::StartEnd, Some((a, b))) => {
-                smoothed(&at, (a as f64, b as f64), t.intermediate(), now)
-            }
-        }
+    let both = |p: &Pattern| {
+        Some((
+            referred(t, p, (w, h), (start, now))?,
+            place(p.area_at(now)?),
+        ))
     };
-    let both = |p: &Pattern| Some((reference(p)?, place(p.area_at(now)?)));
     let pairs: Vec<Weighed> = on
         .iter()
         .filter_map(|p| Some((both(p)?, weight(p))))
@@ -2079,7 +2101,7 @@ fn matched(t: &Tracker, (w, h): (f64, f64), (start, now): (i64, f64)) -> [[f64; 
     let picked = (t.pivot_pattern() as usize)
         .checked_sub(1)
         .and_then(|k| t.patterns.get(k));
-    let pivots = match t.pivot_kind() {
+    let (from, to) = match t.pivot_kind() {
         PivotType::Average => (total > 0.0).then(|| (mean(|p| p.0), mean(|p| p.1))),
         PivotType::Selected => picked.and_then(both),
         PivotType::Manual => {
@@ -2087,11 +2109,7 @@ fn matched(t: &Tracker, (w, h): (f64, f64), (start, now): (i64, f64)) -> [[f64; 
             let c = [x * w, (1.0 - y) * h];
             Some((c, c))
         }
-    };
-    let still = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
-    let Some((from, to)) = pivots else {
-        return [still, still];
-    };
+    }?;
     let mut turns = (0.0, 0.0);
     let mut ratios = (0.0, 0.0);
     for ((p0, p1), wt) in &pairs {
@@ -2109,15 +2127,90 @@ fn matched(t: &Tracker, (w, h): (f64, f64), (start, now): (i64, f64)) -> [[f64; 
         );
         ratios = (ratios.0 + wt * r0 / r1, ratios.1 + wt);
     }
-    let theta = match t.match_rotation && turns.1 > 0.0 {
-        true => turns.0 / turns.1,
+    Some(Fit {
+        from,
+        to,
+        turn: match turns.1 > 0.0 {
+            true => turns.0 / turns.1,
+            false => 0.0,
+        },
+        steady: match ratios.0 > 0.0 {
+            true => ratios.0 / ratios.1,
+            false => 1.0,
+        },
+    })
+}
+
+pub fn point_output(
+    t: &Tracker,
+    k: &Connect,
+    (w, h): (f64, f64),
+    (start, now): (i64, f64),
+) -> Option<[f64; 2]> {
+    let pattern = || {
+        let i = (k.pattern? as usize).checked_sub(1)?;
+        t.patterns.get(i)
+    };
+    let moved = |(a, b): Places, sign: f64| {
+        [
+            0.5 + sign * (b[0] - a[0]) / w,
+            0.5 - sign * (b[1] - a[1]) / h,
+        ]
+    };
+    let sign = match k.output.unwrap_or_default() {
+        PointOutput::OffsetPosition => return pattern()?.offset_position_at(now),
+        PointOutput::SteadyAxis => {
+            let to = match_fit(t, (w, h), (start, now))?.to;
+            return Some([to[0] / w, 1.0 - to[1] / h]);
+        }
+        PointOutput::SteadyPosition => -1.0,
+        PointOutput::UnsteadyPosition => 1.0,
+    };
+    let places = match k.pattern {
+        Some(_) => {
+            let p = pattern()?;
+            let a = p.area_at(now)?;
+            let then = referred(t, p, (w, h), (start, now))?;
+            (then, [a.center[0] * w, a.center[1] * h])
+        }
+        None => {
+            let f = match_fit(t, (w, h), (start, now))?;
+            (f.from, f.to)
+        }
+    };
+    Some(moved(places, sign))
+}
+
+pub fn number_output(
+    t: &Tracker,
+    output: NumberOutput,
+    size: (f64, f64),
+    (start, now): (i64, f64),
+) -> Option<f64> {
+    let f = match_fit(t, size, (start, now))?;
+    Some(match output {
+        NumberOutput::SteadyAngle => f.turn.to_degrees(),
+        NumberOutput::SteadySize => f.steady,
+        NumberOutput::UnsteadyAngle => -f.turn.to_degrees(),
+        NumberOutput::UnsteadySize => 1.0 / f.steady,
+    })
+}
+
+fn matched(t: &Tracker, size: (f64, f64), (start, now): (i64, f64)) -> [[f64; 6]; 2] {
+    let still = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+    let Some(f) = match_fit(t, size, (start, now)) else {
+        return [still, still];
+    };
+    let theta = match t.match_rotation {
+        true => f.turn,
         false => 0.0,
     };
-    let s = match t.match_scaling && ratios.0 > 0.0 {
-        true => ratios.1 / ratios.0,
+    let s = match t.match_scaling {
+        true => 1.0 / f.steady,
         false => 1.0,
     };
-    let to = if t.match_position { to } else { from };
+    let from = f.from;
+    let to = if t.match_position { f.to } else { from };
     let (sin, cos) = theta.sin_cos();
     let lookup = |a: [[f64; 2]; 2], to: [f64; 2], at: [f64; 2]| {
         let row = |k: usize| [a[k][0], a[k][1], to[k] - a[k][0] * at[0] - a[k][1] * at[1]];
@@ -2836,7 +2929,7 @@ impl Placing {
                             .map_or(0, |k| first_reaching(p.frame, |f| at_clip(f) >= k))
                     })
                     .collect();
-                let sampled = c.sampled(at as f64, frame as f64);
+                let sampled = c.sampled(at as f64, frame as f64, pixels);
                 composed(&sampled, pixels, (p.frame, frame as f64), &held)
             });
         Self {

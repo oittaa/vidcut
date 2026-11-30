@@ -2700,6 +2700,7 @@ mod tests {
                             place: [0.0, 0.0],
                             keys: Vec::new(),
                             connect: None,
+                            connect_numbers: Vec::new(),
                         }],
                         loop_play: true,
                         ping_pong: false,

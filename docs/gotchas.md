@@ -754,6 +754,10 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - A copy in a clip was turned off. The node of the timeline grade did not turn grey.
   - Ctrl+D on that node then turned the copies in the clips on. Thus the node was off, and only its drawing was old.
   - vidcut does not copy this fault. The Node Editor shows each copy as it is.
+- **Undo does not give back the name of a Film Grain stock.**
+  - From 35mm Reversal BW, Texture 0.6 showed Custom in Film Grain Presets.
+  - Two Ctrl+Z gave back Texture 0.502. Film Grain Presets still showed Custom.
+  - vidcut: Undo gives back the stock with its values ([spec §8.16](spec.md#816-effects-pp-765-3526-3536)).
 - **A Magic Mask in a group node is an empty tool.**
   - The Magic Mask palette is open in Group Pre Clip or Group Post Clip. A click on the viewer adds the tool "AI Magic Mask" to the group node.
   - The tool has no point and no mask. Track Forward does nothing, and no message shows.

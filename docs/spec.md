@@ -2299,6 +2299,9 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - Shift on a corner lets Zoom X and Y change apart. Shift on a side changes the two by the same amount.
     - Shift on the handle above the center turns the picture as with no key.
     - Alt on the handle above the center does not turn the picture. The anchor point goes to the release point.
+    - After a drag of the anchor point, Zoom 2 and Rotation 30 zoom and turn the picture about the new point.
+      - The anchor point stays still on the screen, and Position stays 0, 0.
+      - Measured in the Edit page viewer only, on a 3840×2160 timeline, at 2 anchor points, within 1 screen pixel.
     - Alt on the other handles, and Ctrl on each handle, give the values of no key.
     - No drag changes Pitch or Yaw, with no key, Shift, Alt or Ctrl.
   - vidcut: a title has handles of its own ([§8.14](#814-titles-pp-762764-11761178)).
@@ -2713,7 +2716,13 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Invert Effect on a picture with alpha takes the negative of `c`, as the mask does (not measured).
   - Color Filter values go from 0 to 1000000 (not measured).
 - **Film Grain** (p. 3559). Its values and their defaults:
-  - Film Grain Presets has 17 film stocks and Custom. 16mm S1 is the default.
+  - Film Grain Presets has 17 film stocks and Custom. 16mm is the default.
+    - The menu shows 16mm 250D, 16mm 500T, 16mm Archival, 16mm Archival Print, 16mm Reversal, 35mm, 35mm 200T, 35mm 400T and 35mm Reversal BW.
+    - A film stock sets Texture, Grain Size, Grain Strength, Offset, Symmetry, Softness and Saturation.
+    - It keeps Composite Type, Opacity, Grain Aspect Ratio, Detail Loss, the gains and the tones.
+    - Measured with 35mm, 16mm Archival and 35mm Reversal BW. Each of them set Saturation to 0.
+    - A change of Texture or Saturation shows Custom. A change of Opacity, Detail Loss, Red or Grain Aspect Ratio keeps the name of the stock.
+    - Custom stays when the value is typed back. It also stays when Ctrl+Z gives the value back ([gotchas](gotchas.md#resolves-edits)).
   - Composite Type is Overlay, Multiply, Darken, Lighten, Screen, Subtract, Hard Light, Soft Light, Linear Light, Vivid Light, Pin Light or Custom.
     - Overlay is the default. Custom gives the same picture as Linear Light.
   - Opacity goes from 0 to 1 and is 0.5.
@@ -2774,8 +2783,10 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The value at Grain Size 0.2156 comes from the 8mm 100D film stock with Softness 0.
   - A picture with fewer pixels than the frame shows the full-size export, scaled down. The viewer, `frame render --width` and a smaller export draw such pictures.
     - Each of its pixels is the mean of the pixels of the frame that it covers. vidcut puts that mean and Softness into the spectrum of the noise.
-  - A film stock also resets Opacity, Grain Aspect Ratio, Saturation, Detail Loss, the gains and the tones. It keeps Composite Type (not measured).
-  - Film Grain Presets shows Custom when a value differs from each film stock (not measured).
+  - A film stock does the same. Undo gives back the name of the stock with its values.
+    - A change of Grain Size, Grain Strength, Offset, Symmetry or Softness also shows Custom (not measured).
+    - Each film stock sets Saturation to 0. The other 14 stocks are not measured.
+    - The 8mm stocks show the names 8mm S1, 8mm 50D, 8mm 100D, 8mm 250D, 8mm 200T and 8mm 500T. 16mm 50D is in the menu too (not measured).
   - At Grain Strength 1, vidcut's grain has a standard deviation up to 9% larger than Resolve's. At Texture 0.1 and 0.2, it is up to 5% larger.
 - **Vignette.** Its values and their defaults:
   - Operating Mode is Basic or Advanced. Basic is the default.
@@ -4678,6 +4689,8 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
 - A right-click on the Center of a mask has Connect To (pp. 1789, 1804). Its menu names each Tracker, and each pattern as "IntelliTrack 1: Offset position".
   - The Center then follows that point.
   - Remove (vidcut: Disconnect) leaves the Center at the point that it shows on that frame.
+  - The Center can also connect to the other outputs of a Tracker, and a number to its numbers. They are under The Operation of the Tracker, below.
+  - vidcut: Disconnect on a number leaves it at the value that it shows on that frame (not measured).
   - vidcut: the menu of a connected Center also has Disconnect.
   - vidcut: Follow Size makes the mask also grow and shrink with the box of the pattern.
 - vidcut: Find in the Inspector of a Tracker finds the things of a subject in the clip. It is `motion.find`.
@@ -4755,13 +4768,34 @@ The Operation of the Tracker (pp. 2848–2854):
   - A pattern whose path ends before the other paths fades out. Its weight is s((b + 1 − t) / F), with b the last frame of its path.
   - F is the Fade In/Out Frames value, and s(x) = 3x² − 2x³, with x from 0 to 1. Each other pattern has the weight 1.
   - vidcut: a path fades at an end that is not the earliest first frame or the latest last frame of the paths (not measured).
+- The outputs of a Tracker are values that other nodes connect to (pp. 1792–1794, 2853–2854).
+  - Each pattern gives Offset position, Perspective Offset position, Steady Position and Unsteady Position.
+  - The Tracker gives Steady Axis, Steady Position, Unsteady Position, Steady Angle, Steady Size, Unsteady Angle and Unsteady Size.
+  - Center > Connect To > Tracker1 has 27 entries. First come the 4 entries of each pattern, in the order of the list. Then come Steady Axis, Steady Position and Unsteady Position.
+  - Size > Connect To > Tracker1 has 28 entries. Angle has the same entries. First come 4 entries for each pattern, then Steady Angle, Steady Size, Unsteady Angle and Unsteady Size.
+  - The 4 entries of a pattern there are Offset X position, Offset Y position, Perspective Offset X position and Perspective Offset Y position. Each ends in "(3D Space)".
+  - The outputs use the pivot, the reference places and the weights of Match Move. Operation None and Rotation off change no output.
+  - Steady Position is (0.5, 0.5) − (the pivot now − the pivot at the reference), in fractions of the picture. Unsteady Position is (0.5, 0.5) + that move.
+  - Steady Axis is the pivot on the current frame.
+  - Unsteady Angle is the turn of Match Move, counterclockwise. Steady Angle is the turn with the opposite sign (p. 1793).
+  - Steady Size is the mean of |v0| / |v1|. Thus it is 1 / the size of Match Move. Unsteady Size is the size of Match Move.
+  - Reads on frames 0, 15 and 30 fit these rules to 6 digits. They were with Start Time, End Time and a Manual pivot at (0.3, 0.6).
+  - The manual gives Steady Size 0.85 for a size of 1.15 (p. 1794). The reads do not fit this: at frame 30, the size was 0.704987 and Steady Size 1.418465.
+  - The Steady Position of a pattern is (0.5, 0.5) − (its place now − its reference place). Its Unsteady Position is (0.5, 0.5) + that move.
+  - With offsets of 0, Perspective Offset position is the Tracked Center. Corner Positioning, Perspective Positioning and None gave the same values, at two patterns on two frames.
+  - With one pattern, only Steady Position and Unsteady Position act (p. 1794). vidcut: Steady Angle is then 0, and Steady Size is 1.
+  - vidcut: Connect To on a Center lists Offset position, Steady Position and Unsteady Position of each pattern. Then it lists the 3 points of the Tracker.
+  - vidcut: Connect To on a number lists the 4 numbers of each Tracker. A node can connect each of its numbers. A Tracker connects none.
+  - vidcut: Perspective Offset position and the entries of 3D Space are not built yet ([todo](todo/motion-tracking.md)).
+  - vidcut: Position off and Scaling off change no output. The Steady Position of a pattern uses the Reference Time of the Tracker. Both are not measured ([todo](todo/motion-tracking.md)).
+  - vidcut: `motion.list` with `at` gives the outputs. Scripts can also read the outputs in Resolve (p. 2853).
 - In Resolve, FG Only and BG Over FG give a picture of the size of the foreground. In a composition of vidcut, each picture has the size of the frame.
 
 Requests: `comp.add`, `comp.set`, `comp.connect`, `comp.rename`, `comp.remove`, `comp.paste`, `comp.key`, `comp.reset` and `comp.loop`. `picture.clear` with `composition` takes it off. `gui.page` shows the page, and `gui.nodes` selects nodes.
 `gui.viewers` sets the nodes of the two viewers, and shows one viewer or the two viewers.
 `gui.page_time` moves and plays the playhead of the page. `comp.loop` sets Loop and Ping Pong. `player.bounds` holds play of the timeline between two frames.
 `comp.set` and `comp.key` take a `frame` of the composition. Without it, they take the frame at the playhead. `comp.paste` takes `after`, `place` or `replace`.
-`comp.set` with `connect` connects the Center of a mask to a pattern. `comp.set` with `operation` sets the Operation of a Tracker.
+`comp.set` with `connect` connects the Center of a node to an output of a Tracker. `connect_numbers` connects its numbers. `comp.set` with `operation` sets the Operation of a Tracker.
 `motion.track` tracks a pattern of a Tracker, and `motion.find` gives it patterns. Each pattern holds its path: `motion.list` reads it, and `motion.add`, `motion.set` and `motion.remove` change it.
 
 ### 8.20 Primaries palette (pp. 118, 3141–3159)
@@ -5665,23 +5699,34 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - Polygon: an outline with a handle at each corner, a middle dot and a rotate handle. It has no softness handles.
     - Polygon: a click on an edge adds a corner. A middle-click on a corner removes it.
     - Gradient: a line through the middle, 1/3 of the frame width long. An arrow handle is at the softness below the middle.
-    - Circle and linear: a middle dot, and a rotate handle above it at 0.125 of the frame height, times the scale of the size.
+    - Circle and linear: a middle dot and a rotate handle above it.
+      - At Aspect 50, the handle is at 0.125 of the frame height, times the scale of the size.
     - The current window has white handles and magenta softness handles. The other windows are grey.
+    - Measured on a 3840×2160 timeline, in a viewer at 25%, within 3 screen px:
+      - The rotate handle of a linear window grows with the height of the window. At Size 60, it is 137 px at Aspect 40 and 110 px at Aspect 70.
+      - At Size 50, the handle is 68 px from the middle on a linear window at Aspect 50 and on a polygon.
+      - At Size 80, it is 192 px on the same two windows.
+      - It is 55 px on a polygon at Size 40.16, and 110 px on a curve at Size 60.
+      - A drag of the arrow of a gradient puts its tip at the pointer. Rotate follows the direction of the tip, and Soft 1 follows its distance.
   - vidcut: the same. A drag of a corner or a side keeps the other corners where they are in the viewer. A polygon keeps three corners at least.
-    - The rotate handle of a polygon is as far from its middle as on a linear window (not measured).
-    - A drag of the arrow of a gradient turns the gradient and changes Soft 1 (not measured).
+    - The rotate handle of a linear window is at 0.125 of the frame height, times the height scale of the window from Size and Aspect.
+    - A closed curve with points has a rotate handle. It is as far from the middle as on a polygon of the same Size.
 - **Convert to Bezier**:
   - Convert to Bezier in the option menu, with a circle current, gives a curve with four points.
     - The points are at the top, the right, the bottom and the left of the circle.
     - The handles are 0.5519 of the radius. Pan and Tilt stay. The softness is 0. The circle row turns off.
   - Convert to Bezier of an added polygon removes its row. A curve with its corners goes to the end of the list.
     - The curve is on and current. Soft 1, Inside and Outside are 0. The viewer shows the same shape.
+  - Convert to Bezier of a linear window gives a curve with a point at each corner. The middle does not move.
+    - Size, Pan, Tilt, Rotate, Opacity, Invert and Mask stay. Soft 1, Inside and Outside are 0.
+    - Measured with 2 linear windows, at Aspect 40 and 70, with Invert on and off.
   - vidcut: Convert to Bezier works on a circle, a linear window and a polygon. `grade.window.convert` does it.
     - The curve has the same shape and goes to the end of the list, on and current. Its softness is 0.
     - A first row turns off, and an added row goes away.
-    - The curve keeps Size, Rotate, Opacity, Invert and Mask (not measured).
+    - The curve keeps Size, Rotate, Opacity, Invert and Mask. For a circle and a polygon, this is not measured.
     - A circle gives four points about its middle. A polygon keeps its corners.
-    - A linear window gives its corners about their mean. Pan and Tilt move to that mean (not measured).
+    - A linear window gives its corners about their mean. Pan and Tilt move to that mean. For a rectangle, the mean is its middle.
+    - A linear window with a moved corner is not measured.
 - **Draw a curve**:
   - vidcut: drawing works as the manual says. A click in the viewer adds a point while the current curve is on and has no points.
     - Until the curve is closed, the outline is open, and the key fills the points that are there (not measured).
@@ -8824,9 +8869,18 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - A request that names one part acts on each part: `edit.delete`, `edit.cut`, `edit.copy`, `edit.move`, `edit.replace`, `edit.trim`, `edit.roll`, `edit.slip`, `edit.slide`, `edit.split`, `edit.join`, `edit.change_duration` and `edit.change_speed`.
     - The part on V1 leads. The rules of V1 apply to it. The other parts move and change by the same amount.
     - An insert into such a clip on V1 splits each part at that frame.
-    - A move to another video track keeps the sound on its audio track, at the new place. When that track has a clip at the new place, the sound goes on the next free audio track (not measured)
-    - A move of a sound part to another audio track moves its picture to the new place on the picture's own track (not measured)
-    - A part on a locked track refuses the edit (not measured)
+    - A move to another track moves each part by the same count of tracks of its own kind.
+      - Thus a picture from V1 to V2 takes its sound from A1 to A2. A sound from A1 to A2 takes its picture from V1 to V2.
+      - Each part writes over the clips at its new place. A clip on a track that no part goes to is not changed.
+      - Measured in Resolve 21.2 with 4 drags of a linked picture and sound. Two of them had clips in the way on A1, or on A1 and A2.
+      - Each drag changed one track. A change of 2 or more tracks is not measured.
+    - A part on a locked track stays where it is. The other parts move, and they stay linked. Thus they are out of sync.
+      - Measured with a drag of the picture to another track, with the sound on a locked track.
+    - vidcut: a part on a locked track also stays in a move on the same track (not measured).
+    - vidcut: a part whose new track is locked stays where it is (not measured).
+    - vidcut: a part that would go above the first track of its kind goes on that first track. A missing track is added (not measured).
+    - vidcut: a move of a part, while the part on V1 is on a locked track, is refused (not measured).
+    - vidcut: each other edit of a clip with a part on a locked track is refused (not measured).
     - An edit that writes on one track does not write on the other parts: `edit.overwrite`, `edit.ripple_overwrite`, `edit.place_on_top`, `edit.source_overwrite` and `edit.paste`.
     - After such an edit the parts can differ in place or length. They stay in their link group.
     - A timeline drag shows only the part under the pointer. The other parts move when the drag ends.
@@ -10052,7 +10106,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - The handle above the box, or a drag just outside a corner, turns the picture about the anchor point. The pointer shows the angle.
     - With Alt, that drag does not turn the picture. It puts the anchor point at the pointer.
     - A cross marks the anchor point. A drag of the cross moves the anchor point, and Shift keeps it on the axis of the larger move.
-      - With a zoom or a turn, the picture then zooms and turns about the new point, as the Inspector values do (not measured).
+      - With a zoom or a turn, the picture then zooms and turns about the new point, as the Inspector values do. Resolve does the same, as measured ([§8.15](#815-transform-and-crop-pp-766768)).
     - Ctrl does not change a drag.
     - The Crop handles move one side each. The uncropped picture shows dashed.
     - A Crop handle crosses the picture until the crop of its side is 1, the whole picture. The handle stays.

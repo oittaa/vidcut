@@ -1477,7 +1477,8 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - With `blur_alpha` off, a Gaussian Blur has no sigma on the alpha.
 - A Merge with a foreground gives an `Op::Merge`, which holds a `place::Merging`. Without a foreground, it gives the register of its background.
 - A Tracker with Match Move gives an `Op::Merge`. Its background is the background of the Tracker. Its masks and its Blend are those of the Tracker.
-  - `place::matched` gives the map of the move and its inverse. It reads the place of each pattern on the frame of the file and at its reference.
+  - `place::match_fit` finds the pivots, the turn and the steady size. It reads the place of each pattern on the frame of the file and at its reference (`place::referred`).
+  - `place::matched` makes the map of the move and its inverse from them.
   - It weighs each pattern by its fade (`place::eased`). `place::smoothed` gives the reference place of Start & End: a Catmull-Rom curve through the path.
   - FG Over BG reads the foreground through the inverse map, with the mode, the operator and the slider of the Tracker (`Tracker::merging`).
   - BG Only reads the background through the map, and FG Only reads the foreground through the inverse map. Their `Merging.replaces` is on: the result is the moved picture, not a sum.
@@ -1538,9 +1539,12 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - Its `place::Softening` is the blur of its soft edge.
   - A `place::Figure` holds a `place::Outline` and its middle.
   - `Shaping::tilted` turns, tilts and sizes the points of a polygon on the CPU. The shader thus gets the points in pixels.
-- `Placing::over` samples the composition at the frame (`Composition::sampled`). A connected Center then holds the place of its pattern.
+- `Placing::over` samples the composition at the frame (`Composition::sampled`). A connected Center then holds its output (`place::point_output`), and a connected number holds its own (`place::number_output`).
+  - Why: the outputs use `place::match_fit`, so they move as Match Move does. They use all three of its parts, with any Operation.
+  - `Composition::followed` lists the paths that the connected values read. `Composition::hold` keeps them in the key of the render cache.
+  - An `offset_position` keeps the box of its frame. An output that reads a reference place keeps the whole paths.
 - A `place::MaskBase` is the size and the turn that a mask takes as its picture (`MaskBase::all`):
-  - Without `connect`, or with `connect` and no `size`, it is the whole picture (`MaskBase::whole`).
+  - Without `connect`, or with `connect` and no `size`, it is the whole picture (`MaskBase::whole`). So is a mask that follows another output than `offset_position`.
   - With `size`, it is the box of the pattern at the frame (`MaskBase::of`). `place::composed` takes the frame of the file and gives `MaskBase::all` the boxes of the patterns on it (`place::Areas`).
   - With no path at the frame, the mask has no figure. It then covers nothing, and with Invert it covers all.
   - `Shaping::figure` puts the shape of the mask about its center, in the sizes of its base. The turn of the box adds to the turn of the mask.

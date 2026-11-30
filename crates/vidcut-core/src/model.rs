@@ -6880,16 +6880,21 @@ pub struct Node {
     /// with keyframes follows them. Left out when it has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<EffectKeys>,
-    /// The pattern of a tracker that its `center` follows. On each frame,
-    /// the center is then the middle of the pattern plus the `offset` of
-    /// the pattern, and its own center is at its usual value, with no
-    /// keyframes. A path that `motion.track` made keeps its first box
-    /// before it starts and its last box after it ends. On a frame where a
-    /// path of `motion.find` has no box, a mask that follows it has no
-    /// shape. Left out, the node has its own center. When `comp.set` stops
-    /// the connection, the center keeps the point of that frame.
+    /// The output of a tracker that its `center` follows. Its own center
+    /// is then at its usual value, with no keyframes. A path that
+    /// `motion.track` made keeps its first box before it starts and its
+    /// last box after it ends. On a frame where a path of `motion.find` has
+    /// no box, a mask that follows it has no shape. Left out, the node has
+    /// its own center. When `comp.set` stops the connection, the center
+    /// keeps the point of that frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connect: Option<Connect>,
+    /// The numbers of the node that follow outputs of trackers, one for
+    /// each number. Such a number is at its usual value, with no keyframes.
+    /// When `comp.set` takes a number out of the list, the number keeps its
+    /// value of that frame. A tracker takes none. Left out when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connect_numbers: Vec<NumberConnect>,
 }
 
 /// What a node does.
@@ -7299,19 +7304,76 @@ pub struct Pattern {
     pub keys: Vec<EffectKeys>,
 }
 
-/// The pattern of a tracker that the center of a node follows.
+/// An output of a tracker that the center of a node follows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Connect {
     /// The name of the tracker node in the same composition.
     pub tracker: String,
-    /// The number of the pattern in the list of the tracker, from 1.
-    pub pattern: u32,
+    /// The number of the pattern in the list of the tracker, from 1. Left
+    /// out for an output of the whole tracker: `steady_axis`, and its own
+    /// `steady_position` and `unsteady_position`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<u32>,
+    /// Which output of the pattern or of the tracker. Usual:
+    /// `offset_position`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<PointOutput>,
     /// On, a mask also grows, shrinks and turns with the box of the
     /// pattern: its width, its height and its points are then fractions of
-    /// that box. Off, only its center follows. Only a mask takes it.
-    /// Usual: off.
+    /// that box. Off, only its center follows. Only a mask takes it, with
+    /// `offset_position`. Usual: off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub size: bool,
+}
+
+/// An output of a tracker that gives a point, as fractions of the picture
+/// from its bottom left. The reference place of a pattern and the pivot
+/// come from the `reference_time` and the `pivot_type` of the tracker, with
+/// any `operation`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PointOutput {
+    /// The middle of the pattern plus the `offset` of the pattern.
+    #[default]
+    OffsetPosition,
+    /// `[0.5, 0.5]` less the move since the reference place: the move of
+    /// the pattern, or the move of the pivot for the whole tracker. A
+    /// center there counters the move.
+    SteadyPosition,
+    /// `[0.5, 0.5]` plus the move since the reference place.
+    UnsteadyPosition,
+    /// The pivot on the frame. Only the whole tracker gives it.
+    SteadyAxis,
+}
+
+/// A number of a node that follows an output of a tracker.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct NumberConnect {
+    /// The number: one value of the node that is not a point, for example
+    /// `size` or `angle`.
+    pub value: EffectValue,
+    /// The name of the tracker node in the same composition.
+    pub tracker: String,
+    /// Which output of the tracker.
+    pub output: NumberOutput,
+}
+
+/// An output of a tracker that gives a number. The turn and the size are
+/// those of a `match_move`, with `match_rotation` and `match_scaling` on,
+/// with any `operation`. With one pattern, the turn is 0 and the size is 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NumberOutput {
+    /// The degrees that counter the turn: the turn, clockwise.
+    SteadyAngle,
+    /// The size that counters the change of size: the weighted mean of
+    /// |P - C| at the reference / |P - C| now. P is the place of a pattern
+    /// and C the pivot, in pixels.
+    SteadySize,
+    /// The degrees of the turn, counterclockwise.
+    UnsteadyAngle,
+    /// 1 / `steady_size`.
+    UnsteadySize,
 }
 
 /// A merge of the picture on the `foreground` of its node over the
@@ -9888,6 +9950,11 @@ impl GlowFraming {
 /// It works on the code values, after the transform and the crop.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct FilmGrain {
+    /// The film stock that the grain values come from, or `custom` after a
+    /// change of one of them. Left out: `16mm_s1`, the stock of a new Film
+    /// Grain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<GrainPreset>,
     /// How the grain goes over the picture. Usual: `overlay`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grain_composite: Option<GrainComposite>,
@@ -10517,7 +10584,6 @@ impl FilmGrain {
     pub const WHITE: [f64; 3] = [1.0; 3];
     pub const GAINS: (f64, f64) = (-10.0, 10.0);
     pub const TONE: f64 = 0.5;
-    const SAME: f64 = 1e-6;
 
     pub fn over(&self) -> GrainComposite {
         self.grain_composite.unwrap_or_default()
@@ -10572,35 +10638,19 @@ impl FilmGrain {
     }
 
     pub fn preset(&self) -> GrainPreset {
-        let plain = self.shown() == Self::OPACITY
-            && self.stretch() == 1.0
-            && self.colorful() == 0.0
-            && self.lost() == 0.0
-            && self.gains() == Self::WHITE
-            && self.tones() == [Self::TONE; 3];
-        let now = [
+        self.preset.unwrap_or(GrainPreset::S1At16)
+    }
+
+    pub fn stock(&self) -> [f64; 7] {
+        [
             self.rough(),
             self.large(),
             self.strong(),
             self.middle(),
             self.lean(),
             self.soft(),
-        ];
-        let same = |p: &GrainPreset| {
-            p.values().is_some_and(|values| {
-                values
-                    .iter()
-                    .zip(&now)
-                    .all(|(a, b)| (a - b).abs() < Self::SAME)
-            })
-        };
-        match plain {
-            true => GrainPreset::ALL
-                .into_iter()
-                .find(|p| same(p))
-                .unwrap_or(GrainPreset::Custom),
-            false => GrainPreset::Custom,
-        }
+            self.colorful(),
+        ]
     }
 
     pub fn take_preset(&mut self, preset: GrainPreset) {
@@ -10608,17 +10658,15 @@ impl FilmGrain {
             return;
         };
         *self = Self {
-            grain_composite: self.grain_composite,
-            grain_only: self.grain_only,
-            freeze: self.freeze,
-            animate: self.animate,
+            preset: Some(preset),
             texture: Some(texture),
             grain_size: Some(size),
             grain_strength: Some(strength),
             offset: Some(offset),
             symmetry: Some(symmetry),
             softness: Some(softness),
-            ..Self::default()
+            saturation: None,
+            ..self.clone()
         };
     }
 }

@@ -791,11 +791,16 @@ Writing:
     - The `AdaptiveMode` and the Match Tolerance of the `Tracker` act on its `point` patterns.
     - A `Pattern` has its own keyframes (`Pattern.keys`): its offsets, and the search area of a `point` pattern. `comp.set` and `comp.key` reach them with `pattern`.
     - `Node::sampled` samples them with the node. A track takes the search area on its first frame.
-  - The Center of a node can follow a pattern of a Tracker of the same composition (`Node.connect`, a `Connect`).
-    - `Composition::sampled` writes the value of each connected Center on a frame: the middle of the pattern plus its offset (`Pattern::offset_position_at`). Thus each tool reads its Center in one way.
+  - The Center of a node can follow an output of a Tracker of the same composition (`Node.connect`, a `Connect`).
+  - Its numbers can follow the numbers of a Tracker (`Node.connect_numbers`, a `NumberConnect`). `Node::linked` tells whether a value follows a Tracker.
+    - `Composition::sampled` writes each connected value on a frame (`place::point_output`, `place::number_output`). Thus each tool reads its values in one way.
+    - It keeps each value in the range of that value, as a keyframe does.
     - With `size`, a mask also takes the box of the pattern as its picture. Only a mask takes `size`.
     - `ops::picture::connect_checked` refuses a connection to a pattern that is not there, a node with no Center, and a connected node with its own center.
-    - `comp.set` refuses a connection of a Center with keyframes. When it stops a connection, the Center keeps the point of the given frame (`left_point`). A rename of the Tracker renames the connection. A removal of the Tracker or of the pattern takes it off.
+    - It also refuses a number that the node does not have, and a reference size of a Merge while `auto_resolution` is on.
+    - `comp.set` refuses a connection of a value with keyframes. A rename of the Tracker renames the connection. A removal of the Tracker or of the pattern takes it off.
+    - When `comp.set` stops a connection, the value keeps its value of the given frame (`left_point`, `left_numbers`). A value that the request sets wins.
+    - `comp.key` refuses a connected value. A key of the whole node skips the connected values.
   - `input` names the node whose picture comes in. For a Merge, this is the background. `foreground` names the node whose picture a Merge puts on it. `effect_mask` names the last mask of a chain of masks, or on a tool a node that gives a picture.
 - A composition counts the frames of the file of its clip. `Composition::start` is the frame of the file that is its frame 0.
   - `ops::comp` sets it to the In of the clip when it makes the composition. A later trim does not change it.
@@ -1039,6 +1044,7 @@ Import:
   - `linked::parts` selects one part as the lead: the part on V1, else the part that the request names.
   - `linked::take` removes the other parts before the edit, so `follow::follow` does not move them.
   - `linked::put` writes them back. Each part moves and changes by the same amount as the lead.
+  - A move to another track gives each part a new track: the same count of tracks of its kind (`track_shift`, `shifted`). A part on a locked track stays.
   - `linked::split_main` splits each part before an insert on V1, so that the sound keeps its place under the picture.
   - The GUI sends one lead for a selection that holds two parts (`linked::leads`, `edits::Plan::new`), because each part acts on the other parts.
     - With Linked Selection off, it sends each selected clip, because each clip acts alone.

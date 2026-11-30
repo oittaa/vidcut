@@ -14,13 +14,13 @@ use crate::model::{
     FindValues, FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade,
     GradeKeyKind, GradeWindow, GradientRepeat, GradientStop, GradientType, GrainComposite,
     GrainPreset, Handle, InterpolationSpace, JoinStyle, LowerThirdLine, MandelbrotGradient,
-    MaskChannel, MergeEdges, MergeOperator, Node, NoiseColoring, PaintMode, PathBend, PathCenter,
-    PathSample, PatternChannel, PictureTool, PictureTransition, PivotType, Place, PlasmaOperation,
-    ReferenceTime, RotationOrder, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject,
-    SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip,
-    TrackWay, TrackerMerge, TrackerOperation, TransformGamma, TransformGamutMapping,
-    TransformSpace, TransformToneMapping, VignetteMode, VignetteShape, WindowKind, WindowMethod,
-    WindowTrack, ZoomBox,
+    MaskChannel, MergeEdges, MergeOperator, Node, NoiseColoring, NumberConnect, PaintMode,
+    PathBend, PathCenter, PathSample, PatternChannel, PictureTool, PictureTransition, PivotType,
+    Place, PlasmaOperation, ReferenceTime, RotationOrder, Stabilization, StabilizeMode,
+    Stabilizing, SubPixel, Subject, SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind,
+    TitleStyle, ToolType, TrackClip, TrackWay, TrackerMerge, TrackerOperation, TransformGamma,
+    TransformGamutMapping, TransformSpace, TransformToneMapping, VignetteMode, VignetteShape,
+    WindowKind, WindowMethod, WindowTrack, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -1300,7 +1300,9 @@ pub enum Request {
     /// Move clips to an edit point (`insert`) or over whatever is there
     /// (`overwrite`). `to` is where the first clip starts, in the timeline as
     /// it is before the move; `track` moves them to another track (the next
-    /// new track is made). Only V1 inserts; elsewhere clips overwrite.
+    /// new track is made). Each linked clip moves by the same count of tracks
+    /// of its own kind. A linked clip on a locked track stays. Only V1
+    /// inserts; elsewhere clips overwrite.
     #[serde(rename = "edit.move")]
     EditMove {
         clips: OneOrMany<ClipRef>,
@@ -4936,7 +4938,12 @@ pub enum Request {
         clips: Option<OneOrMany<ClipRef>>,
         /// Each pattern with an area at this time also gives its `area`
         /// there: the `frame` of the file that its clip shows, and the
-        /// `center`, `size` and `rotation` of the area on it.
+        /// `center`, `size` and `rotation` of the area on it. It also gives
+        /// its `offset_position`, `steady_position` and `unsteady_position`
+        /// there. Each tracker gives its `outputs` at this time:
+        /// `steady_position`, `unsteady_position`, `steady_axis`,
+        /// `steady_angle`, `steady_size`, `unsteady_angle` and
+        /// `unsteady_size`. An output that the tracker cannot give is null.
         #[serde(default)]
         at: Option<TimeSpec>,
         /// Each path also gives every sample, and its `bends` when it has them.
@@ -9043,18 +9050,28 @@ pub struct NodeChange {
     /// The corners of a polygon mask, each `[x, y]` from its middle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub points: Option<Vec<[f64; 2]>>,
-    /// The pattern of a tracker that the node's center follows, as
-    /// `{"tracker": "Tracker1", "pattern": 1}`. With `"size": true`, a
-    /// mask also grows, shrinks and turns with the box of the pattern. The
-    /// node's own center goes to its usual value. A node with keyframes on
-    /// its center is an error. Null stops it, with `frame`: the center then
-    /// keeps the point that it follows on that frame.
+    /// The output of a tracker that the node's center follows, as
+    /// `{"tracker": "Tracker1", "pattern": 1}` for the offset position of a
+    /// pattern, or `{"tracker": "Tracker1", "output": "steady_position"}`
+    /// for an output of the whole tracker. With `"size": true`, a mask also
+    /// grows, shrinks and turns with the box of the pattern. The node's own
+    /// center goes to its usual value. A node with keyframes on its center
+    /// is an error. Null stops it, with `frame`: the center then keeps the
+    /// point that it follows on that frame.
     #[serde(
         default,
         deserialize_with = "given",
         skip_serializing_if = "Option::is_none"
     )]
     pub connect: Option<Option<Connect>>,
+    /// The numbers of the node that follow outputs of trackers, as
+    /// `[{"value": "angle", "tracker": "Tracker1", "output":
+    /// "steady_angle"}]`. The list takes the place of the old one. Each new
+    /// number goes to its usual value, and a number with keyframes is an
+    /// error. A number that leaves the list needs `frame`: it keeps its
+    /// value on that frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connect_numbers: Option<Vec<NumberConnect>>,
     /// The pattern of a tracker that the pattern values change, from 1.
     /// Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -9629,10 +9646,11 @@ pub struct KindChange {
     /// Takes a Glow away where the picture shines, from 0 to 5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery: Option<f64>,
-    /// Gives a Film Grain the values of a film stock. It also resets its
-    /// `opacity`, `grain_aspect`, `saturation`, `detail_loss`, `channel_gains`
-    /// and tones. The other values of this change go on top. `custom` changes
-    /// nothing.
+    /// Gives a Film Grain the values of a film stock: `texture`, `grain_size`,
+    /// `grain_strength`, `offset`, `symmetry` and `softness`, with
+    /// `saturation` 0. The other values stay. The other values of this change
+    /// go on top. A later change of one of these values makes it `custom`.
+    /// `custom` changes nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<GrainPreset>,
     /// How a Film Grain goes over the picture.
