@@ -3068,7 +3068,7 @@ pub enum Request {
     /// Move, zoom, turn, pitch, yaw, flip, crop, scale, mix or fade clips'
     /// pictures, give them a Dynamic Zoom, or set their stabilization:
     /// footage, stills, image sequences, compound clips, generators and
-    /// titles. Only footage takes a stabilization. On a title, this is the
+    /// titles. Generators and titles take no stabilization. On a title, this is the
     /// picture of the timeline's size that its text is drawn on; its text
     /// has its own place (`titles.set`). Each field given replaces its own.
     /// At its usual values a picture goes into the frame by the scaling of
@@ -3176,10 +3176,12 @@ pub enum Request {
     },
     /// Analyze the motion of the camera in a clip (`c3`, or `V2@15s`) and
     /// steady its picture. Each value given replaces its own first. The
-    /// clip keeps the correction for each frame of its file, and the
+    /// clip keeps the correction for each frame of its source, and the
     /// viewer and an export play it. Each frame of the clip is read when
-    /// the mode changes or the clip has no analysis yet. Only footage
-    /// from a video file takes a stabilization. Returns the zoom and the
+    /// the mode changes or the clip has no analysis yet. A clip of a file
+    /// (footage, a still or an image sequence) and a compound clip take a
+    /// stabilization; a generator, a title and an adjustment clip do not.
+    /// A still has no motion, so its picture does not change. Returns the zoom and the
     /// motion of the picture before and after, in pixels of the picture:
     /// `motion` is the mean move from frame to frame, and `shake` is the
     /// mean change of that move.

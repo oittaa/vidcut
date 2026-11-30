@@ -846,7 +846,7 @@ The bar and the Jobs button:
   - `Act::Drag` stops a drag at the start of `SpeedDialog::PERCENT`.
   - The Ease row shows `ops::speed::section_eases` and sends `speed.ease` for each clip (`Workspace::ease_sections`).
   - `speed_keys` draws the diamond and the arrows of the header. They act as the keyframe buttons of the picture and volume fields.
-- `Workspace::stabilization_section` shows the Stabilization section for the selected clips of video files (`ops::picture::footage`).
+- `Workspace::stabilization_section` shows the Stabilization section for the selected clips that take a stabilization (`ops::picture::steadies`).
   - Each change sends `picture.set` with `stabilization` for all of them. Reset sends `picture.clear`.
   - A dragged number keeps its value in `Drag` until the release. Thus one drag is one undo step.
   - Stabilize sends one `picture.stabilize` for each clip whose correction does not have its values (`Stabilization::ready`).

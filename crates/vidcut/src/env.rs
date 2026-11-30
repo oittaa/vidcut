@@ -287,6 +287,22 @@ fn analysis_file(media: &Media, what: &str) -> (PathBuf, Origin) {
     (Kind::Analysis.file(&origin, what), origin)
 }
 
+fn analysis_of(media: &[Media], what: &str) -> (PathBuf, Origin) {
+    if let [one] = media {
+        return analysis_file(one, what);
+    }
+    let texts: Vec<Arc<str>> = media.iter().map(|m| paths::media_origin(m).text).collect();
+    let text = texts.join(
+        "
+",
+    );
+    let origin = Origin {
+        name: vidcut_core::fingerprint::short_digest(text.as_bytes()).into(),
+        text: text.into(),
+    };
+    (Kind::Analysis.file(&origin, what), origin)
+}
+
 fn looked(name: String, look: &Look) -> String {
     let us = |secs: f64| (secs * 1e6).round() as i64;
     format!(
@@ -583,7 +599,7 @@ impl Env for AvEnv {
         self.track(media, plan, follow, download).map(|(_, v)| v)
     }
 
-    fn shake(&self, media: &Media, plan: &RenderPlan, look: Shaky) -> Result<Arc<Shake>> {
+    fn shake(&self, media: &[Media], plan: &RenderPlan, look: Shaky) -> Result<Arc<Shake>> {
         let picture = serde_json::to_vec(plan).unwrap_or_default();
         let key = format!(
             "{}-{}-{}-{}-{}",
@@ -593,16 +609,17 @@ impl Env for AvEnv {
             look.frames.0,
             look.frames.1,
         );
+        let source = media.first().map(|m| m.path.clone()).unwrap_or_default();
         measured(
             &self.memos.shakes,
-            analysis_file(media, &key),
+            analysis_of(media, &key),
             || {
                 let decoder = crate::preferences::gpu_decoding().own_decoder();
                 vidcut_av::stabilize::measure(
                     plan,
                     &look,
                     decoder.as_ref(),
-                    &media.path,
+                    &source,
                     crate::preferences::gpu_acceleration(),
                 )
             },

@@ -346,6 +346,7 @@ flowchart TD
   - `before` and `after` give the mean motion and the mean shake of five points of the picture, in pixels of the picture height.
 - Where the data is:
   - `AvEnv` keeps the `Shake` in the disk cache (`analysis`). The key has `stabilize::name`, the digest of the plan, the mode and the frames.
+  - The cache file of a clip of a file follows that file. The cache file of a compound clip follows all the files in it, at each depth (`ops::picture::steadies`).
   - Why: the mode changes the measurement. The other values decide again from the same `Shake`, with no new measurement.
   - The correction goes into the project, on the picture of the clip (`Stabilization`), with the values that made it. It holds one map for each frame of the file, from `first`.
   - Why in the project: the render reads it on each frame, with no analysis and no cache. An undo brings it back with the values.
