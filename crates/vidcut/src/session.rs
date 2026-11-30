@@ -622,7 +622,8 @@ pub fn render(
                     "the viewer draws the timeline: leave out generator",
                 ));
             }
-            answer(crate::gui::frame::render(project, at, out, *width, None)?)
+            let p = masks_made(project, path)?;
+            answer(crate::gui::frame::render(&p, at, out, *width, None)?)
         }
         Request::FrameRender {
             at,
@@ -634,8 +635,9 @@ pub fn render(
             viewer: false,
         } => {
             let generator = vidcut_core::ops::generators::source_of(*generator, settings)?;
+            let p = masks_made(project, path)?;
             answer(export::frame(
-                project,
+                &p,
                 at,
                 out,
                 media.as_deref(),
@@ -651,7 +653,7 @@ pub fn render(
             width,
             height,
         } => answer(crate::gui::frame::scope(
-            project,
+            &masks_made(project, path)?,
             at,
             out,
             *scope,
@@ -737,7 +739,11 @@ pub fn export_media(
         return Ok(r);
     }
     export::refuse_written_twice(params)?;
-    let mut prepared = export::prepare(p, params, None, &AvEnv::for_project(path).proxy_dir())?;
+    let env = AvEnv::for_project(path);
+    let mut fresh = p.clone();
+    vidcut_core::editor::masks_refreshed(&mut fresh);
+    let p = &fresh;
+    let mut prepared = export::prepare(p, params, None, &env.proxy_dir())?;
     let subtitles = export::subtitles_beside(p, &prepared, params)?;
     export::refuse_existing(&subtitles, params.overwrite)?;
     if prepared.settings.audio.is_some()
@@ -764,18 +770,9 @@ pub fn export_media(
     )
     .map_err(|e| export::av_error(&e, ErrorCode::Export, String::new()))?;
     if prepared.settings.video.is_some() {
-        let env = AvEnv::for_project(path);
-        let large = crate::preferences::load().is_ok_and(|p| p.color.magic_mask_large);
-        let (clicks, tracks) = vidcut_core::editor::mask_remakes(p, (params.download, large));
-        for need in &clicks {
-            vidcut_core::editor::mask_made(&env, need)?;
-        }
-        for need in &tracks {
-            vidcut_core::editor::mask_tracked(&env, need)?;
-        }
+        masks_remade(p, &env, params.download)?;
     }
     if prepared.settings.audio.is_some() {
-        let env = AvEnv::for_project(path);
         for o in &mut prepared.outputs {
             vidcut_core::duck::hear_with(&mut o.plan, p, &env, params.download)?;
         }
@@ -853,6 +850,25 @@ pub fn export_media(
     }));
     r.rev = p.rev;
     Ok(r)
+}
+
+fn masks_remade(p: &Project, env: &AvEnv, download: bool) -> Result<()> {
+    let (clicks, tracks) = vidcut_core::editor::mask_remakes(p, download);
+    for need in &clicks {
+        vidcut_core::editor::mask_made(env, need)?;
+    }
+    for need in &tracks {
+        vidcut_core::editor::mask_tracked(env, need)?;
+    }
+    Ok(())
+}
+
+fn masks_made(project: &Project, path: &Path) -> Result<Project> {
+    let env = AvEnv::for_project(path);
+    let mut p = project.clone();
+    vidcut_core::editor::masks_refreshed(&mut p);
+    masks_remade(&p, &env, false)?;
+    Ok(p)
 }
 
 fn watches_cancel(request: &Request) -> bool {

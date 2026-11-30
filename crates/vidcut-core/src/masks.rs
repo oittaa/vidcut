@@ -23,23 +23,20 @@ pub const RULES: Rules = Rules {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Size {
     Tiny,
-    BasePlus,
     Large,
 }
 
 impl Size {
-    pub fn of(quality: crate::model::MaskQuality, large: bool) -> Self {
-        match (quality, large) {
-            (crate::model::MaskQuality::Faster, _) => Self::Tiny,
-            (crate::model::MaskQuality::Better, false) => Self::BasePlus,
-            (crate::model::MaskQuality::Better, true) => Self::Large,
+    pub fn of(quality: crate::model::MaskQuality) -> Self {
+        match quality {
+            crate::model::MaskQuality::Faster => Self::Tiny,
+            crate::model::MaskQuality::Better => Self::Large,
         }
     }
 
     pub fn model(self) -> &'static crate::catalog::Model {
         match self {
             Self::Tiny => &crate::catalog::SAM21_TINY,
-            Self::BasePlus => &crate::catalog::SAM21_BASE_PLUS,
             Self::Large => &crate::catalog::SAM21_LARGE,
         }
     }

@@ -464,19 +464,19 @@ impl Workspace {
     }
 
     fn mask_ask(&mut self, asks: Vec<(&'static str, Value)>) {
-        let size = self.project().and_then(|p| {
+        let gpu = vidcut_av::mask::gpu_checked(crate::preferences::gpu_acceleration()).is_ok();
+        let size = self.project().filter(|_| gpu).and_then(|p| {
             let (method, params) = asks.first()?;
             let call = json!({ "method": method, "params": params });
             let request = Envelope::from_json(call).ok()?.request;
             let at = Some(self.snap.timeline.position);
-            let large = crate::preferences::load().is_ok_and(|p| p.color.magic_mask_large);
             match &request {
                 Request::GradeMaskTrack { .. } => {
-                    let looks = vidcut_core::editor::mask_track_looks(p, &request, at, large);
+                    let looks = vidcut_core::editor::mask_track_looks(p, &request, at);
                     looks.first().map(|l| l.size)
                 }
                 _ => {
-                    let looks = vidcut_core::editor::mask_looks(p, &request, at, large);
+                    let looks = vidcut_core::editor::mask_looks(p, &request, at);
                     looks.first().map(|l| l.size)
                 }
             }

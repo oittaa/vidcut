@@ -416,10 +416,24 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - Each changed frame outdates the tracked frames past it, away from the reference frame (`grade_masks::outdated`). Their maps go.
   - A frame that loses the last click of a subject also outdates itself, because it keeps no map of that subject.
   - A change of Quality changes all the subjects of all the frames with clicks, and outdates all the tracked frames.
-  - `masks::Size::of` gives the model from Quality and the preference `ColorPrefs::magic_mask_large`. Each need holds it.
+  - `masks::Size::of` gives the model from Quality: SAM 2.1 tiny for Faster, SAM 2.1 large for Better. Each need holds it.
+    - Why no SAM 2.1 base+: it is slower than tiny, and its masks are not better.
+    - On DAVIS 2017 val, with one click on each object, vidcut's J&F is 70.1 (tiny), 68.0 (base+) and 75.5 (large).
+    - On an RTX 4080 SUPER, one frame takes 0.15 to 0.23 s (tiny), 0.41 to 0.79 s (base+) and 1.19 to 1.84 s (large).
+    - Each time is the median of 3 runs on one clip. The clips are blackswan, dance-twirl and bike-packing.
   - `mask_plan` gives the picture that comes into the corrector: the plan of `solo_plan`, with the input of the node as the output of the grade.
   - The plan leaves out the Magic Mask of the node itself. Thus a click does not change the picture that the next click reads.
-  - The name of a map is a digest of the model, the plan and the clicks of its subject (`masks::name`).
+  - The name of a map is a digest of the model, the input of the node, the frame and the clicks of its subject (`masks::name`).
+  - `mask_input` digests what comes into the node. These are the media and the settings of the timeline that change a picture. Then:
+    - The clip and its picture before the grade. The place of the clip in the timeline, its opacity and its composite mode stay out.
+    - The Pre-Clip grade of its color group, and the node stack layers below.
+    - The nodes before the node: those that its RGB input reaches, numbered in that order, with no place or label.
+    - For a compound clip, each compound clip inside it, at each depth: its frame rate and its tracks (`compounds_seen`).
+    - Also the media of their clips, and the Pre-Clip and Post-Clip grades of their color groups.
+    - The name, the bin, the marks, the markers, the words, the proxy and the metadata of a media file stay out (`media_seen`).
+    - The project setting `use_proxies` stays out.
+  - Why: a move of the clip or a change after the node keeps the names. Any change before the node gives new names.
+  - Why: the model reads the original media, not a proxy. Thus a new proxy and a change of `use_proxies` keep the names.
   - A need lists only the names that the store does not have.
 - `editor::mask_made` runs `Env::subject_masks` for each need and puts the maps into the store.
 - In a GUI, `Live::measuring` makes the maps first (`editor::mask_looks`). The edit then finds them in the store.
@@ -432,7 +446,7 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 - Each frame of the clip that the track reaches gets a `MaskMap` with `from`, the reference frame.
   - The track replaces the maps of the frames that it reaches. It joins its frames to `tracked` and to `current`.
   - A retimed clip can show one frame of the clip on more than one frame of the timeline. The first of them that the track reaches gives the map.
-- The name of a tracked map is a digest of the model, the plan and the clicks of its subject. It also holds its own frame and the frame of the clicks.
+- The name of a tracked map is a digest of the model, the input of the node and the clicks of its subject. It also holds its own frame and the frame of the clicks.
 - `TrackNeed` lists the names with their frames in the plan. `editor::mask_tracked` runs `Env::subject_tracks` when the store lacks a name.
   - `Env::subject_tracks` gives the maps of each frame as it makes them. `mask_tracked` puts them into the store at once.
 - In a GUI, `Live::measuring` tracks first, as a job with progress and a cancel (`editor::mask_track_looks`). The edit then finds the maps in the store.
@@ -487,9 +501,12 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - With more clicks, the first output when it is stable, else the best one.
   - With a negative object score, no mask.
 - `mask::NET` keeps the loaded model for the next frame. A need of another `mask::Size` loads that model in its place.
-- With `gpu.acceleration` on, the model runs on the GPU. With it off, `Gpu::start_soft` gets the software adapter of wgpu.
-  - The same kernels then run on the CPU: WARP on Windows, lavapipe on Linux.
-  - macOS has no software adapter. There the request fails with `gpu.acceleration` off.
+- The model runs only on a GPU. `mask::gpu_checked` refuses a map or a track before the model loads:
+  - with `gpu.acceleration` off,
+  - with no GPU, or with an adapter that runs on the CPU (`wgpu::DeviceType::Cpu`).
+  - Why: on the CPU, the model is too slow to use.
+  - The error says that the Magic Mask needs a GPU. The GUI, the CLI, IPC and MCP give the same error.
+  - Without a GPU, the GUI asks for no model download. It sends the request, and the request gives the error.
 
 **The track engine.** `AvEnv::subject_tracks` gives a `mask::Run` to `mask::track`:
 
@@ -515,16 +532,33 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 **The store.** `masks::put` writes a map to the memory cache and to the `masks` folder of the disk cache (`disk_cache::Kind::Masks`).
 
 - `masks::get` reads the memory cache first, then the disk. The memory cache is a `lru::ByBytes` with the limit `MAPS_BYTES`.
-- The disk cache limit can remove a map. Before an export, `editor::mask_remakes` lists the maps that the store does not have. The export makes them again.
-  - It makes one plan for each frame, with all the missing subjects of that frame.
-  - It skips a clip that is off, a frame outside the clip and a node with no input. Such a map does not show.
-  - For tracked maps, `track_remake` makes one `TrackNeed` for each frame of clicks that has a missing map in the clip.
-    - Its frames go from the first to the last map of that track, with the frame of the clicks. These are the frames of the first track.
-    - Why: the model takes fewer object pointers on a track of fewer than 16 frames. A shorter track gives other maps.
-    - A trim can take some of these frames out of the clip. Thus the plan reads a copy of the clip that covers them (`widened`, `Clip::walk`).
-    - The track runs again from the frame of the clicks, because each tracked map needs the memory of the frames before it.
-  - It also reads each compound clip that the export plays, opened alone in a copy of the project (`ops::compound::open_alone`).
+
+**Current names.** `editor::masks_refreshed` gives each map the name that `mask_names` gives now. The model, the frames and the tracks stay.
+
+- `Editor::apply` runs it after each edit. Thus the project holds current names, also after a change before the node.
+- An export, a frame render and a scope run it on a copy first (`session::masks_made`). Then `masks_remade` makes the missing maps.
+  - Why: the export does not take the names in the project as current. A project changed outside the editor can hold old names.
+- It renames the masks one at a time until none is stale. A rename can make the masks after it stale.
+- It also reads each compound clip that plays, opened alone in a copy. It puts the renamed pictures back into the compound.
+- The viewer runs it on its copy of the project before each plan (`Live::make_masks`).
+  - It makes the missing maps on the thread `vidcut-masks`. Then `Msg::MasksMade` loads the plan again.
+  - The plan holds only the maps that the store has (`editor::masks_made_only`). Thus a new map changes the plan, and the player draws the frame again.
+  - A map that failed is not made again until a preference changes (`MASK_FAILS_KEPT`). The viewer shows a notice.
+  - Why: a change of `gpu.acceleration` can remove the cause of the fault.
+
+**Lost maps.** The disk cache limit can remove a map. `editor::mask_remakes` lists the maps that the store does not have. The export makes them again.
+
+- It makes one plan for each frame, with all the missing subjects of that frame.
+- It skips a clip that is off, a frame outside the clip and a node with no input. Such a map does not show.
+- For tracked maps, `track_remake` makes one `TrackNeed` for each frame of clicks that has a missing map in the clip.
+  - Its frames go from the first to the last map of that track, with the frame of the clicks. These are the frames of the first track.
+  - Why: the model takes fewer object pointers on a track of fewer than 16 frames. A shorter track gives other maps.
+  - A trim can take some of these frames out of the clip. Thus the plan reads a copy of the clip that covers them (`widened`, `Clip::walk`).
+  - The track runs again from the frame of the clicks, because each tracked map needs the memory of the frames before it.
+- It also reads each compound clip that the export plays, opened alone in a copy of the project (`ops::compound::open_alone`).
+- It lists only maps whose names are current (`mask_names`). Thus it never makes a map from a new picture under an old name.
 - A split gives each part all the clicks and maps. A frame outside a part gets no new map (`mask_maps`).
+  - A split, a trim or a slip changes the clip, so its masks get new names. A move does not.
 - `grade_masks::checked` lets a map name be only a digest. Thus a name from a project file stays in the `masks` folder.
 
 **The key.** `Grade::at` keeps only the maps of its frame. `key_steps` adds `KeySource::Mask` after the windows and the qualifier.
@@ -535,15 +569,14 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 
 **Checks.** The scripts and results are in the sam2 folder of the test data.
 
-- On the same input, the masks of vidcut and Meta's network overlap 0.9999 or more on average, with each of the three models.
-  - The worst overlaps are 0.9993 (tiny), 0.9976 (base+) and 0.9997 (large).
+- On the same input, the masks of vidcut and Meta's network overlap 0.9999 or more on average, with each of the two models.
+  - The worst overlaps are 0.9993 (tiny) and 0.9997 (large).
 - The cases are 61 objects of the 30 videos of DAVIS 2017 val, on frame 0. Each object has one positive click.
 - A track on the same input gives the masks of Meta's video predictor: overlap 0.9999 or more on average, with each model.
   - The cases are 12 frames of blackswan, and two objects on 12 frames of bike-packing. The logits differ by 0.06 at most.
   - Meta's predictor keeps its memories in bfloat16. vidcut keeps them in 32-bit float.
 - Two positive clicks, a negative click and a click at the edge of the frame give the masks of Meta's network: overlap 0.9999 or more.
 - One frame each of five clips from 720 × 480 to 3840 × 2160 gives the masks of Meta's network: overlap 1.0000.
-- On the software adapter, the masks match the GPU within 8e-5.
 - The J&F of vidcut's tracks on the 30 videos is near the J&F of Meta's run.
 
 ## In a GUI

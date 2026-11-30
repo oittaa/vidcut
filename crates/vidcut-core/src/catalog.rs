@@ -918,25 +918,6 @@ pub static SAM21_TINY: Model = Model {
     price: None,
 };
 
-pub const SAM21_BASE_PLUS_WEIGHTS: File = File {
-    name: "sam2.1/sam2.1_hiera_base_plus.pt",
-    title: "SAM 2.1 base+ subject mask",
-    url: "https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_base_plus.pt",
-    bytes: 323_606_802,
-    sha256: "a2345aede8715ab1d5d31b4a509fb160c5a4af1970f199d9054ccfb746c004c5",
-};
-
-pub static SAM21_BASE_PLUS: Model = Model {
-    id: "sam2.1-base-plus",
-    times: None,
-    title: "SAM 2.1 base+",
-    files: &[SAM21_BASE_PLUS_WEIGHTS],
-    service: None,
-    languages: &[],
-    limits: &[],
-    price: None,
-};
-
 pub const SAM21_LARGE_WEIGHTS: File = File {
     name: "sam2.1/sam2.1_hiera_large.pt",
     title: "SAM 2.1 large subject mask",
@@ -956,7 +937,7 @@ pub static SAM21_LARGE: Model = Model {
     price: None,
 };
 
-pub static ALL: [&Model; 22] = [
+pub static ALL: [&Model; 21] = [
     &PARAKEET_ULTRA,
     &QWEN3_ASR,
     &WHISPER_LARGE_V3,
@@ -977,7 +958,6 @@ pub static ALL: [&Model; 22] = [
     &RIFE,
     &EMA_VFI,
     &SAM21_TINY,
-    &SAM21_BASE_PLUS,
     &SAM21_LARGE,
 ];
 
