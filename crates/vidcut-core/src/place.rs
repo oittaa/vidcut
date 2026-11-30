@@ -1445,10 +1445,13 @@ pub struct Merging {
 
 impl Merging {
     pub fn of(m: &Merge, blend: f64, (w, h): (f64, f64), masks: Masks) -> Self {
-        let filter = m.filter();
-        let one_read = m.scale() == 1.0 && filter == FilterMethod::Linear;
-        let turned = m.turn() != 0.0 && !m.invert_transform && !one_read;
-        let turn = turned.then(|| m.unturned((w, h)));
+        let turned = m.turn() != 0.0 && !m.invert_transform;
+        let one_read = m.scale() == 1.0 && reads_once(m.filter());
+        let (turn, filter) = match (turned, one_read) {
+            (true, true) => (None, FilterMethod::Linear),
+            (true, false) => (Some(m.unturned((w, h))), m.filter()),
+            (false, _) => (None, m.filter()),
+        };
         let made = Self {
             replaces: false,
             turn,
@@ -1487,16 +1490,16 @@ impl Merging {
                 ..self.clone()
             };
         };
-        let read = |turn: Option<[f64; 6]>| Self {
+        let read = |turn: Option<[f64; 6]>, filter: FilterMethod| Self {
             back: Some(l),
             turn,
-            filter: own,
+            filter,
             ..self.clone()
         };
         let [a, b, _, c, d, _] = l;
         let det = a * d - b * c;
         if !steps || det == 0.0 || !det.is_finite() {
-            return read(None);
+            return read(None, own);
         }
         let s = det.abs().sqrt();
         let flips = match det < 0.0 {
@@ -1505,9 +1508,11 @@ impl Merging {
         };
         let [r0, r1] = flips.map(|[fx, fy]| [fx * a / s, fx * b / s, fy * c / s, fy * d / s]);
         let r = if r1[0] > r0[0] { r1 } else { r0 };
-        let one_read = (s - 1.0).abs() <= NEAR && own == FilterMethod::Linear;
-        if one_read || (r[2].abs() <= NEAR && r[0] >= 0.0) {
-            return read(None);
+        if r[2].abs() <= NEAR && r[0] >= 0.0 {
+            return read(None, own);
+        }
+        if (s - 1.0).abs() <= NEAR && reads_once(own) {
+            return read(None, FilterMethod::Linear);
         }
         let p = [w / 2.0, h / 2.0];
         let turn = [
@@ -1518,8 +1523,12 @@ impl Merging {
             r[3],
             p[1] - r[2] * p[0] - r[3] * p[1],
         ];
-        read(Some(turn))
+        read(Some(turn), own)
     }
+}
+
+fn reads_once(filter: FilterMethod) -> bool {
+    matches!(filter, FilterMethod::Linear | FilterMethod::Box)
 }
 
 const NEAR: f64 = 1e-9;
