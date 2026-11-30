@@ -682,6 +682,7 @@ fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
             given(&mut left.x_rotation, &mut t.x_rotation);
             given(&mut left.y_rotation, &mut t.y_rotation);
             given(&mut left.rotation_order, &mut t.rotation_order);
+            given(&mut left.sort_by, &mut t.sort_by);
             given(&mut left.center_z, &mut t.center_z);
             given(&mut left.perspective, &mut t.perspective);
             given(&mut left.character_pivot_z, &mut t.character.pivot_z);

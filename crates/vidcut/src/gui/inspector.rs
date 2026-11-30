@@ -25,8 +25,8 @@ use vidcut_core::model::{
     MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, NumberConnect,
     NumberOutput, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture,
     PictureTool, PivotType, Plasma, PlasmaOperation, PointOutput, Project, ReferenceTime, Retime,
-    RotationOrder, ShadingElement, Sharpen, Speed, SubPixel, Subject, TextLayout, TextPlus, Tool,
-    ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, TransformGamma,
+    RotationOrder, ShadingElement, Sharpen, SortBy, Speed, SubPixel, Subject, TextLayout, TextPlus,
+    Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, TransformGamma,
     TransformGamutMapping, TransformSpace, TransformToneMapping, Upscaler, Vignette, VignetteMode,
     VignetteShape, WindowMethod, ZoomBox,
 };
@@ -1953,6 +1953,18 @@ fn shading_rows(
     acts: &mut Vec<Act>,
 ) {
     use EffectValue as V;
+    let sorts = (
+        &SortBy::ALL[..],
+        SortBy::label as fn(SortBy) -> &'static str,
+    );
+    let usual = SortBy::default();
+    choice_row(
+        ui,
+        (slot, "Sort By", "sort_by"),
+        (t.sorting(), usual),
+        sorts,
+        acts,
+    );
     element_row(ui, picked, t, acts);
     let s = t.element(picked);
     let e = s.element;
@@ -2023,7 +2035,9 @@ fn shading_rows(
     ink_row(ui, slot, &s, &mut own);
     value(ui, &mut own, V::SoftnessX, "Softness X");
     value(ui, &mut own, V::SoftnessY, "Softness Y");
-    value(ui, &mut own, V::Priority, "Priority");
+    if t.sorting() == SortBy::Priority {
+        value(ui, &mut own, V::Priority, "Priority");
+    }
     value(ui, &mut own, V::ShadingOffset, "Offset");
     value(ui, &mut own, V::ShadingOffsetZ, "Offset Z");
     let turns = [
