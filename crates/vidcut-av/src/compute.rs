@@ -4,6 +4,7 @@ use crate::error::{Error, Result};
 
 mod gpu;
 pub(crate) mod ops;
+pub(crate) mod verify;
 
 pub(crate) use gpu::{Gpu, floats};
 

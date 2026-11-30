@@ -512,6 +512,7 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 
 - `mask::Pictures` renders the frames of the plan in float (`VideoFrames`).
 - Each way starts a new `mask::Track` from the frame of the clicks. The way forward comes first.
+  - Forward tracking decodes the next frame on a helper thread while the GPU runs the current frame.
   - The way back reads parts of at most `PART_BYTES` forward. Then it gives the frames of each part to the model in reverse.
 - `Track::start` encodes the frame of the clicks. `Net::first` decodes each subject with its clicks and remembers the result.
 - `Track::next` encodes the next frame. For each subject, `Net::next` recalls the memory, decodes with no clicks, and remembers the result.
@@ -523,10 +524,9 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 - `Net::remember` encodes the mask of the frame with the features of the frame into a memory (`kernels::memory_mask`).
   - The mask of the frame of the clicks is cut at 0. A tracked mask goes through a sigmoid.
   - With a negative object score, the memory gets an empty mask and the no-object pointer.
-- Attention with many keys is two matrix multiplies and a softmax (`kernels::attend_gemm`).
-  - The memory attention and the global blocks of the image encoder use it.
-  - Why: in the global blocks, two matrix multiplies are faster than `kernels::attend`.
-  - A head of the memory attention has 256 channels. The values of 16 keys fill all the workgroup memory of `ops::SHARED`.
+- The global blocks of the image encoder and the memory attention use fused attention (`kernels::attend`).
+  - They run `flash_coop_source` with cooperative matrices or `flash_source` with 16-bit float shaders (`flash_fits`).
+  - Without 16-bit float shaders, they fall back to `kernels::attend_gemm`, because 256 channels fill `ops::SHARED` in 32-bit float.
 - `tracking::Shown` reports the frames done. A cancel stops the track between two frames.
 
 **The store.** `masks::put` writes a map to the memory cache and to the `masks` folder of the disk cache (`disk_cache::Kind::Masks`).

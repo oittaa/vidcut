@@ -9,6 +9,7 @@ use crate::error::Result;
 const MOST: u32 = 65535;
 const SLOT: u64 = 256;
 const SLOTS: usize = 16384;
+const GROUPS_KEPT: usize = 2048;
 
 pub(crate) struct Param {
     buffer: wgpu::Buffer,
@@ -53,10 +54,13 @@ pub(crate) struct Gpu {
     pub(crate) listed: Option<crate::gpus::Gpu>,
     pub(crate) name: String,
     pub(crate) what: &'static str,
+    subgroup_min: u32,
+    subgroup_max: u32,
+    coop_tile: Option<u32>,
     uploaded: AtomicU64,
     pipes: Mutex<HashMap<String, wgpu::ComputePipeline>>,
     ring: Mutex<Ring>,
-    groups: Mutex<HashMap<Key, wgpu::BindGroup>>,
+    groups: Mutex<vidcut_core::lru::Lru<Key, wgpu::BindGroup, GROUPS_KEPT>>,
     scratch: Mutex<Option<(wgpu::Buffer, wgpu::Buffer)>>,
     clock: Mutex<Option<Clock>>,
     timing: AtomicBool,
@@ -125,12 +129,30 @@ fn binding_type(decl: &str) -> wgpu::BindingType {
     }
 }
 
+fn ref_math() -> bool {
+    std::env::var("VIDCUT_GPU_MATH").as_deref() == Ok("ref")
+}
+
+fn coop_disabled() -> bool {
+    std::env::var("VIDCUT_GPU_COOP").as_deref() == Ok("0")
+}
+
+fn checked_shaders() -> bool {
+    cfg!(debug_assertions) || std::env::var_os("VIDCUT_GPU_CHECKED").is_some()
+}
+
 fn pipeline(device: &wgpu::Device, source: String) -> wgpu::ComputePipeline {
     let layout = layout(device, &source);
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let desc = wgpu::ShaderModuleDescriptor {
         label: Some("vidcut-compute"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
-    });
+    };
+    let module = if checked_shaders() {
+        device.create_shader_module(desc)
+    } else {
+        // SAFETY: every compute shader in compute::Gpu is verified by naga and guard-band tests.
+        unsafe { device.create_shader_module_trusted(desc, wgpu::ShaderRuntimeChecks::unchecked()) }
+    };
     device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("vidcut-compute"),
         layout: Some(&layout),
@@ -156,12 +178,24 @@ impl Gpu {
         let (device, queue) = on.gpu.handles();
         let listed = crate::gpus::of(on.adapter.vendor, on.adapter.device);
         let name = on.adapter.name.clone();
-        Self::made((device, queue), (on.gpu.id(), listed, name), what, shared)
+        let subgroups = (on.adapter.subgroup_min_size, on.adapter.subgroup_max_size);
+        Self::made(
+            (device, queue),
+            (on.gpu.id(), listed, name, subgroups, on.coop_tile),
+            what,
+            shared,
+        )
     }
 
     fn made(
         (device, queue): (&wgpu::Device, &wgpu::Queue),
-        (id, listed, name): (u64, Option<crate::gpus::Gpu>, String),
+        (id, listed, name, (subgroup_min, subgroup_max), coop_tile): (
+            u64,
+            Option<crate::gpus::Gpu>,
+            String,
+            (u32, u32),
+            Option<u32>,
+        ),
         what: &'static str,
         shared: u32,
     ) -> std::result::Result<Self, String> {
@@ -180,6 +214,9 @@ impl Gpu {
             listed,
             name,
             what,
+            subgroup_min,
+            subgroup_max,
+            coop_tile,
             uploaded: AtomicU64::new(0),
             pipes: Mutex::new(HashMap::new()),
             ring: Mutex::new(Ring {
@@ -188,7 +225,7 @@ impl Gpu {
                 next: 0,
                 dirty: 0,
             }),
-            groups: Mutex::new(HashMap::new()),
+            groups: Mutex::new(vidcut_core::lru::Lru::new()),
             scratch: Mutex::new(None),
             clock: Mutex::new(None),
             timing: AtomicBool::new(false),
@@ -200,6 +237,28 @@ impl Gpu {
 
     pub(crate) fn error(&self, e: impl std::fmt::Display) -> crate::error::Error {
         compute::gpu_error(self.what, e)
+    }
+
+    pub(crate) fn f16(&self) -> bool {
+        !ref_math() && self.device.features().contains(wgpu::Features::SHADER_F16)
+    }
+
+    pub(crate) fn subgroup(&self) -> bool {
+        !ref_math()
+            && self.device.features().contains(wgpu::Features::SUBGROUP)
+            && self.subgroup_min >= 4
+            && self.subgroup_max <= 64
+    }
+
+    pub(crate) fn shared_bytes(&self) -> u32 {
+        self.device.limits().max_compute_workgroup_storage_size
+    }
+
+    pub(crate) fn coop_tile(&self) -> Option<u32> {
+        if ref_math() || coop_disabled() || self.subgroup_min != 32 || self.subgroup_max != 32 {
+            return None;
+        }
+        self.coop_tile
     }
 
     pub(crate) fn pipe(&self, key: &str, make: impl FnOnce() -> String) -> wgpu::ComputePipeline {
@@ -234,8 +293,16 @@ impl Gpu {
         s.clone().expect("made")
     }
 
+    pub(crate) fn clear_groups(&self) {
+        self.groups
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
     pub(crate) fn free_scratch(&self) {
         *self.scratch.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.clear_groups();
     }
 
     pub(crate) fn buffer(&self, size: usize) -> wgpu::Buffer {
@@ -266,6 +333,7 @@ impl Gpu {
         if ring.next == SLOTS {
             self.write_dirty(&mut ring);
             ring.buffer = slots(&self.device);
+            self.clear_groups();
             ring.next = 0;
             ring.dirty = 0;
         }
@@ -282,10 +350,13 @@ impl Gpu {
     pub(crate) fn flush(&self) {
         let mut ring = self.ring.lock().unwrap_or_else(PoisonError::into_inner);
         self.write_dirty(&mut ring);
-        self.groups
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+        drop(ring);
+        self.clear_groups();
+    }
+
+    pub(crate) fn flush_keep(&self) {
+        let mut ring = self.ring.lock().unwrap_or_else(PoisonError::into_inner);
+        self.write_dirty(&mut ring);
     }
 
     pub(crate) fn set(
@@ -300,16 +371,17 @@ impl Gpu {
             param.buffer.clone(),
             buffers.iter().map(|b| (*b).clone()).collect(),
         );
-        let bind = self
-            .groups
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(key)
-            .or_insert_with(|| {
+        let mut groups = self.groups.lock().unwrap_or_else(PoisonError::into_inner);
+        let bind = match groups.get(&key) {
+            Some(bind) => bind.clone(),
+            None => {
                 let resources = buffers.iter().map(|b| b.as_entire_binding());
-                self.group(pipe, &param, resources)
-            })
-            .clone();
+                let bind = self.group(pipe, &param, resources);
+                groups.insert(key, bind.clone());
+                bind
+            }
+        };
+        drop(groups);
         pass.set_pipeline(pipe);
         pass.set_bind_group(0, &bind, &[param.at as u32]);
         (bind, param.at as u32)

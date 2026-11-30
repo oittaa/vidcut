@@ -219,6 +219,7 @@ pub(crate) struct Conv {
     pub(crate) dil: (u32, u32),
     pub(crate) cols: u32,
     pub(crate) weights: wgpu::Buffer,
+    pub(crate) weights_f16: Option<wgpu::Buffer>,
     pub(crate) bias: wgpu::Buffer,
     pub(crate) alpha: wgpu::Buffer,
     pub(crate) act: Act,
@@ -277,6 +278,13 @@ pub(crate) fn conv(
     if let Some(alpha) = alpha {
         a[..alpha.len()].copy_from_slice(alpha);
     }
+    let weights_f16 = gpu.coop_tile().is_some().then(|| {
+        let mut half = Vec::with_capacity(laid.len() * 2);
+        for &v in &laid {
+            half.extend_from_slice(&exr::prelude::f16::from_f32(v).to_le_bytes());
+        }
+        gpu.upload(&half)
+    });
     Conv {
         cin: s.cin,
         cout: s.cout,
@@ -287,6 +295,7 @@ pub(crate) fn conv(
         dil: (s.dil, s.dil),
         cols,
         weights: gpu.upload(&bytes(&laid)),
+        weights_f16,
         bias: gpu.upload(&bytes(&b)),
         alpha: gpu.upload(&bytes(&a)),
         act,
@@ -435,6 +444,7 @@ pub(crate) fn deconv(
 pub(crate) struct Kernels {
     conv: wgpu::ComputePipeline,
     conv4: wgpu::ComputePipeline,
+    conv_coop: Option<(u32, wgpu::ComputePipeline)>,
     wino_in: wgpu::ComputePipeline,
     wino_gemm: wgpu::ComputePipeline,
     wino_out: wgpu::ComputePipeline,
@@ -947,6 +957,200 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
     put(m + 67u, n + 32u, c71);
 }
 "#;
+
+fn conv_coop_source(tile: u32) -> String {
+    let pv = |i: u32| format!("p.v[{}u][{}u]", i / 4, i % 4);
+    let bm = 8 * tile;
+    let bn = 8 * tile;
+    let bk = 2 * tile;
+    let sa_stride = bk + 8;
+    let sb_stride = bn + 8;
+    let sa_elems = bm * sa_stride;
+    let sb_elems = bk * sb_stride;
+    let sc_elems = 8 * tile * tile;
+    let gk = bk / 4;
+    let gn = bn / 4;
+    let a_loads = (bm * gk) / 256;
+    let b_loads = (bk * gn) / 256;
+    let tile_sq = tile * tile;
+    let mat = format!("coop_mat{tile}x{tile}");
+    let mut decl_a = String::new();
+    let mut store_a = String::new();
+    let mut fetch_a = String::new();
+    for j in 0..a_loads {
+        let off = j * 256;
+        decl_a.push_str(&format!(
+            "    let ae{j} = li + {off}u;\n\
+             let ar{j} = ae{j} / {gk}u;\n\
+             let ac{j} = (ae{j} % {gk}u) * 4u;\n\
+             var pa{j} = vec4<f32>(0.0);\n\
+             if (m0 + ar{j} < m_all && ac{j} < cin) {{ pa{j} = src[(ib + (m0 + ar{j}) * istr + iat + ac{j}) / 4u]; }}\n"
+        ));
+        store_a.push_str(&format!(
+            "        let ha{j} = vec4<f16>(pa{j});\n\
+             sa[ar{j} * SA_STRIDE + ac{j}] = ha{j}.x;\n\
+             sa[ar{j} * SA_STRIDE + ac{j} + 1u] = ha{j}.y;\n\
+             sa[ar{j} * SA_STRIDE + ac{j} + 2u] = ha{j}.z;\n\
+             sa[ar{j} * SA_STRIDE + ac{j} + 3u] = ha{j}.w;\n"
+        ));
+        fetch_a.push_str(&format!(
+            "            pa{j} = select(vec4<f32>(0.0), src[(ib + (m0 + ar{j}) * istr + iat + kn + ac{j}) / 4u], m0 + ar{j} < m_all && kn + ac{j} < cin);\n"
+        ));
+    }
+    let mut decl_b = String::new();
+    let mut store_b = String::new();
+    let mut fetch_b = String::new();
+    for j in 0..b_loads {
+        let off = j * 256;
+        decl_b.push_str(&format!(
+            "    let be{j} = li + {off}u;\n\
+             let br{j} = be{j} / {gn}u;\n\
+             let bc{j} = (be{j} % {gn}u) * 4u;\n\
+             var pb{j} = vec4<f16>(0.0h);\n\
+             if (br{j} < cin && n0 + bc{j} < cols) {{ pb{j} = wts[(br{j} * cols + n0 + bc{j}) / 4u]; }}\n"
+        ));
+        store_b.push_str(&format!(
+            "        sb[br{j} * SB_STRIDE + bc{j}] = pb{j}.x;\n\
+             sb[br{j} * SB_STRIDE + bc{j} + 1u] = pb{j}.y;\n\
+             sb[br{j} * SB_STRIDE + bc{j} + 2u] = pb{j}.z;\n\
+             sb[br{j} * SB_STRIDE + bc{j} + 3u] = pb{j}.w;\n"
+        ));
+        fetch_b.push_str(&format!(
+            "            pb{j} = select(vec4<f16>(0.0h), wts[((kn + br{j}) * cols + n0 + bc{j}) / 4u], kn + br{j} < cin && n0 + bc{j} < cols);\n"
+        ));
+    }
+    let mut k_step = String::new();
+    for ks in [0u32, tile] {
+        k_step.push_str(&format!(
+            "        {{\n\
+             let a0 = coopLoadT<{mat}<f16, A>>(&sa[(sg_m * 2u * TILE) * SA_STRIDE + {ks}u], SA_STRIDE);\n\
+             let a1 = coopLoadT<{mat}<f16, A>>(&sa[((sg_m * 2u + 1u) * TILE) * SA_STRIDE + {ks}u], SA_STRIDE);\n\
+             let b0 = coopLoadT<{mat}<f16, B>>(&sb[{ks}u * SB_STRIDE + (sg_n * 4u + 0u) * TILE], SB_STRIDE);\n\
+             let b1 = coopLoadT<{mat}<f16, B>>(&sb[{ks}u * SB_STRIDE + (sg_n * 4u + 1u) * TILE], SB_STRIDE);\n\
+             let b2 = coopLoadT<{mat}<f16, B>>(&sb[{ks}u * SB_STRIDE + (sg_n * 4u + 2u) * TILE], SB_STRIDE);\n\
+             let b3 = coopLoadT<{mat}<f16, B>>(&sb[{ks}u * SB_STRIDE + (sg_n * 4u + 3u) * TILE], SB_STRIDE);\n\
+             c00 = coopMultiplyAdd(a0, b0, c00);\n\
+             c01 = coopMultiplyAdd(a0, b1, c01);\n\
+             c02 = coopMultiplyAdd(a0, b2, c02);\n\
+             c03 = coopMultiplyAdd(a0, b3, c03);\n\
+             c10 = coopMultiplyAdd(a1, b0, c10);\n\
+             c11 = coopMultiplyAdd(a1, b1, c11);\n\
+             c12 = coopMultiplyAdd(a1, b2, c12);\n\
+             c13 = coopMultiplyAdd(a1, b3, c13);\n\
+             }}\n"
+        ));
+    }
+    let mut epilogue = String::new();
+    for ti in 0..2u32 {
+        for tj in 0..4u32 {
+            epilogue.push_str(&format!(
+                r#"    coopStoreT(c{ti}{tj}, &sc[sg * {tile_sq}u], {tile}u);
+    workgroupBarrier();
+    for (var q = lane; q < {q_lim}u; q += 32u) {{
+        let off = q * 4u;
+        let rr = off / {tile}u;
+        let cc = off % {tile}u;
+        let m = m0 + (sg_m * 2u + {ti}u) * {tile}u + rr;
+        let co = n0 + (sg_n * 4u + {tj}u) * {tile}u + cc;
+        if (m < m_all && co < cout) {{
+            let sbase = sg * {tile_sq}u + off;
+            var v = vec4<f32>(sc[sbase], sc[sbase + 1u], sc[sbase + 2u], sc[sbase + 3u]) + bias[co / 4u];
+            if (rmode == 1u) {{
+                v += res[(rb + m * rstr + rat + co) / 4u];
+            }}
+            v = act4(v, code, la, alpha[co / 4u]);
+            if (rmode == 2u) {{
+                v += res[(rb + m * rstr + rat + co) / 4u];
+            }}
+            dst[(ob + m * ostr + oat + co) / 4u] = v;
+        }}
+    }}
+    workgroupBarrier();
+"#,
+                q_lim = tile_sq / 4,
+            ));
+        }
+    }
+    let la = format!("bitcast<f32>({})", pv(28));
+    format!(
+        r#"enable f16;
+enable wgpu_cooperative_matrix;
+{HEADER}
+const TILE: u32 = {tile}u;
+const BM: u32 = {bm}u;
+const BN: u32 = {bn}u;
+const BK: u32 = {bk}u;
+const SA_STRIDE: u32 = {sa_stride}u;
+const SB_STRIDE: u32 = {sb_stride}u;
+
+@group(0) @binding(1) var<storage, read> wts: array<vec4<f16>>;
+@group(0) @binding(2) var<storage, read> bias: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> alpha: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read> src: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> dst: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read> res: array<vec4<f32>>;
+
+var<workgroup> sa: array<f16, {sa_elems}>;
+var<workgroup> sb: array<f16, {sb_elems}>;
+var<workgroup> sc: array<f32, {sc_elems}>;
+
+fn act4(v: vec4<f32>, code: u32, la: f32, pa: vec4<f32>) -> vec4<f32> {{
+    return vec4<f32>(act(v.x, code, la, pa.x), act(v.y, code, la, pa.y), act(v.z, code, la, pa.z), act(v.w, code, la, pa.w));
+}}
+
+@compute @workgroup_size(256)
+fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {{
+    let ib = {ib}; let istr = {istr}; let iat = {iat}; let cin = {cin};
+    let ob = {ob}; let ostr = {ostr}; let oat = {oat}; let cout = {cout};
+    let code = {code}; let la = {la}; let rmode = {rmode};
+    let rb = {rb}; let rstr = {rstr}; let rat = {rat};
+    let cols = {cols}; let m_all = {m_all};
+    let tiles_m = (m_all + BM - 1u) / BM;
+    let tiles_n = (cout + BN - 1u) / BN;
+    let g = wg.x + wg.y * nw.x;
+    if (g < tiles_m * tiles_n) {{
+    let m0 = (g % tiles_m) * BM;
+    let n0 = (g / tiles_m) * BN;
+    let sg = li / 32u;
+    let lane = li % 32u;
+    let sg_m = sg / 2u;
+    let sg_n = sg % 2u;
+    var c00 = {mat}<f32, C>();
+    var c01 = {mat}<f32, C>();
+    var c02 = {mat}<f32, C>();
+    var c03 = {mat}<f32, C>();
+    var c10 = {mat}<f32, C>();
+    var c11 = {mat}<f32, C>();
+    var c12 = {mat}<f32, C>();
+    var c13 = {mat}<f32, C>();
+{decl_a}{decl_b}    for (var k0 = 0u; k0 < cin; k0 += BK) {{
+{store_a}{store_b}        workgroupBarrier();
+        if (k0 + BK < cin) {{
+            let kn = k0 + BK;
+{fetch_a}{fetch_b}        }}
+{k_step}        workgroupBarrier();
+    }}
+{epilogue}    }}
+}}
+"#,
+        ib = pv(1),
+        istr = pv(4),
+        iat = pv(5),
+        cin = pv(6),
+        ob = pv(7),
+        ostr = pv(10),
+        oat = pv(11),
+        cout = pv(12),
+        code = pv(27),
+        la = la,
+        rmode = pv(29),
+        rb = pv(30),
+        rstr = pv(33),
+        rat = pv(34),
+        cols = pv(37),
+        m_all = pv(38),
+    )
+}
 
 const WINO_IN: &str = r#"
 @group(0) @binding(1) var<storage, read> src: array<f32>;
@@ -1541,6 +1745,75 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
 }
 "#;
 
+const NORM_SUBGROUP: &str = r#"
+@group(0) @binding(1) var<storage, read> gamma: array<f32>;
+@group(0) @binding(2) var<storage, read> beta: array<f32>;
+@group(0) @binding(3) var<storage, read> src: array<f32>;
+@group(0) @binding(4) var<storage, read_write> dst: array<f32>;
+
+var<workgroup> part: array<f32, 64>;
+
+@compute @workgroup_size(256)
+fn main(
+    @builtin(workgroup_id) wg: vec3<u32>,
+    @builtin(num_workgroups) nw: vec3<u32>,
+    @builtin(local_invocation_index) li: u32,
+    @builtin(subgroup_size) sg_size: u32,
+    @builtin(subgroup_invocation_id) sg_id: u32,
+) {
+    let n = u(0u);
+    let ib = u(1u); let h = u(2u); let w = u(3u); let istr = u(4u); let iat = u(5u); let c = u(6u);
+    let ob = u(7u); let ostr = u(10u); let oat = u(11u);
+    let eps = f(13u);
+    let lane = li % 64u;
+    let row = li / 64u;
+    let px = gid(wg, nw) * 4u + row;
+    let live = px < n * h * w;
+    let sub = lane / sg_size;
+    let subs = 64u / sg_size;
+    var sum = 0.0;
+    if (live) {
+        for (var ch = lane; ch < c; ch += 64u) {
+            sum += src[ib + px * istr + iat + ch];
+        }
+    }
+    let sg_sum = subgroupAdd(sum);
+    if (sg_id == 0u) {
+        part[row * 16u + sub] = sg_sum;
+    }
+    workgroupBarrier();
+    var total = 0.0;
+    for (var s = 0u; s < subs; s++) {
+        total += part[row * 16u + s];
+    }
+    let mean = total / f32(c);
+    workgroupBarrier();
+    var sq = 0.0;
+    if (live) {
+        for (var ch = lane; ch < c; ch += 64u) {
+            let d = src[ib + px * istr + iat + ch] - mean;
+            sq += d * d;
+        }
+    }
+    let sg_sq = subgroupAdd(sq);
+    if (sg_id == 0u) {
+        part[row * 16u + sub] = sg_sq;
+    }
+    workgroupBarrier();
+    var total_sq = 0.0;
+    for (var s = 0u; s < subs; s++) {
+        total_sq += part[row * 16u + s];
+    }
+    let inv = inverseSqrt(total_sq / f32(c) + eps);
+    if (live) {
+        for (var ch = lane; ch < c; ch += 64u) {
+            let d = src[ib + px * istr + iat + ch] - mean;
+            dst[ob + px * ostr + oat + ch] = d * inv * gamma[ch] + beta[ch];
+        }
+    }
+}
+"#;
+
 const FILL: &str = r#"
 @group(0) @binding(1) var<storage, read_write> dst: array<f32>;
 
@@ -1903,6 +2176,15 @@ impl Kernels {
         Self {
             conv: make("ops-conv", CONV),
             conv4: make("ops-conv4", CONV4),
+            conv_coop: gpu
+                .coop_tile()
+                .filter(|&t| gpu.shared_bytes() >= if t == 16 { 27_136 } else { 7_424 })
+                .map(|t| {
+                    (
+                        t,
+                        gpu.pipe(&format!("ops-conv-coop-{t}"), || conv_coop_source(t)),
+                    )
+                }),
             wino_in: make("ops-wino-in", WINO_IN),
             wino_gemm: make("ops-wino-gemm", WINO_GEMM),
             wino_out: make("ops-wino-out", WINO_OUT),
@@ -1913,7 +2195,11 @@ impl Kernels {
             shuffle: make("ops-shuffle", SHUFFLE),
             copy: make("ops-copy", COPY),
             add: make("ops-add", ADD),
-            norm: make("ops-norm", NORM),
+            norm: if gpu.subgroup() {
+                gpu.pipe("ops-norm-sg", || format!("{HEADER}{NORM_SUBGROUP}"))
+            } else {
+                make("ops-norm", NORM)
+            },
             fill: make("ops-fill", FILL),
             finish: make("ops-finish", FINISH),
             load: make("ops-load", LOAD),
@@ -2089,15 +2375,52 @@ impl Ops<'_, '_> {
         p[12] = c.cout;
         let param = self.gpu.uniform(&p);
         let four = |v: &View| [v.base, v.stride, v.at].iter().all(|x| x.is_multiple_of(4));
+        let aligned = four(src) && four(dst) && (mode == 0 || four(&r));
+        let pointwise = self.k.four
+            && shuffle == 1
+            && c.kh == 1
+            && c.kw == 1
+            && c.stride == (1, 1)
+            && c.pad == (0, 0)
+            && oym == 1
+            && oya == 0
+            && oxm == 1
+            && oxa == 0
+            && src.n == dst.n
+            && src.h == qh
+            && src.w == qw
+            && dst.h == qh
+            && dst.w == qw
+            && c.cin.is_multiple_of(4)
+            && c.cout.is_multiple_of(4)
+            && aligned;
+        if pointwise
+            && m >= 32
+            && let Some((tile, pipe)) = &self.k.conv_coop
+            && let Some(wts_f16) = &c.weights_f16
+        {
+            let bm = 8 * tile;
+            let bn = 8 * tile;
+            let tiles = m.div_ceil(bm) * c.cout.div_ceil(bn);
+            self.gpu.dispatch(
+                self.pass,
+                pipe,
+                param,
+                &[wts_f16, &c.bias, &c.alpha, &src.buf, &dst.buf, &r.buf],
+                tiles,
+            );
+            return;
+        }
         let fast = self.k.four
             && shuffle == 1
             && c.cin.is_multiple_of(16)
             && c.cout.is_multiple_of(4)
-            && four(src)
-            && four(dst)
-            && (mode == 0 || four(&r));
-        let tiles = m.div_ceil(128) * c.cout.div_ceil(64);
-        let kernel = if fast { &self.k.conv4 } else { &self.k.conv };
+            && aligned;
+        let (kernel, tiles) = if fast {
+            (&self.k.conv4, m.div_ceil(128) * c.cout.div_ceil(64))
+        } else {
+            (&self.k.conv, m.div_ceil(128) * c.cout.div_ceil(64))
+        };
         self.gpu.dispatch(
             self.pass,
             kernel,
@@ -2599,5 +2922,29 @@ impl Kernels {
             stride: 1,
             at: 0,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CONV, CONV4, HEADER, NORM, NORM_SUBGROUP, conv_coop_source};
+
+    fn compiles(full: &str) {
+        let module = naga::front::wgsl::parse_str(full).unwrap();
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap();
+    }
+
+    #[test]
+    fn conv_shaders_compile() {
+        for body in [CONV, CONV4, NORM, NORM_SUBGROUP] {
+            compiles(&format!("{HEADER}{body}"));
+        }
+        compiles(&conv_coop_source(16));
+        compiles(&conv_coop_source(8));
     }
 }
