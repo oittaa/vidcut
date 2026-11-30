@@ -1,4 +1,4 @@
-use crate::color_spaces::{self, Curve, Matrix};
+use crate::color_spaces::{self, Curve, Matrix, Ootf};
 use crate::composition::Corner;
 use crate::effect_keys::Keyed;
 use crate::keyframes::PictureValue;
@@ -10,8 +10,8 @@ use crate::model::{
     InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Media, Merge,
     MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, Pattern, Picture,
     PivotType, Plasma, PlasmaOperation, ReferenceTime, Scaling, ShadingElement, Sharpen, TextPlus,
-    Tool, Tracker, TrackerMerge, TrackerOperation, VideoInfo, Vignette, VignetteMode,
-    VignetteShape, WindowMethod,
+    Tool, Tracker, TrackerMerge, TrackerOperation, TransformGamutMapping, VideoInfo, Vignette,
+    VignetteMode, VignetteShape, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::{Moving, Placed};
@@ -929,6 +929,9 @@ pub struct Converting {
     pub input: Curve,
     pub output: Curve,
     pub matrix: Matrix,
+    pub inverse: Option<Ootf>,
+    pub forward: Option<Ootf>,
+    pub clip: bool,
 }
 
 impl Converting {
@@ -940,11 +943,18 @@ impl Converting {
                 t.input_space().primaries(),
                 t.output_space().primaries(),
             ),
+            inverse: t.inverse().then(|| t.input_curve().ootf()),
+            forward: t.forward().then(|| t.output_curve().ootf()),
+            clip: t.gamut() == TransformGamutMapping::Clip,
         }
     }
 
     fn still(&self) -> bool {
-        self.input == self.output && self.matrix == color_spaces::IDENTITY
+        self.input == self.output
+            && self.matrix == color_spaces::IDENTITY
+            && self.inverse.is_none()
+            && self.forward.is_none()
+            && !self.clip
     }
 }
 

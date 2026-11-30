@@ -18,8 +18,8 @@ use crate::model::{
     PatternChannel, PictureTool, PictureTransition, PivotType, Place, PlasmaOperation,
     ReferenceTime, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle,
     TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay,
-    TrackerMerge, TrackerOperation, TransformGamma, TransformSpace, VignetteMode, VignetteShape,
-    WindowKind, WindowMethod, WindowTrack, ZoomBox,
+    TrackerMerge, TrackerOperation, TransformGamma, TransformGamutMapping, TransformSpace,
+    VignetteMode, VignetteShape, WindowKind, WindowMethod, WindowTrack, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -9351,6 +9351,16 @@ pub struct KindChange {
     /// The curve of the picture that goes out of a Color Space Transform.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_gamma: Option<TransformGamma>,
+    /// What a Color Space Transform does to colors outside the output gamut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gamut_mapping: Option<TransformGamutMapping>,
+    /// Whether a Color Space Transform applies the OOTF of its output gamma.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forward_ootf: Option<bool>,
+    /// Whether a Color Space Transform applies the inverse OOTF of its input
+    /// gamma.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inverse_ootf: Option<bool>,
 }
 
 /// A change to a clip's Dynamic Zoom: each field given replaces its own,

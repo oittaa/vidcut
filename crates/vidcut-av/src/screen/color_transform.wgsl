@@ -5,6 +5,10 @@ struct Converting {
     inward: array<vec4<f32>, 3>,
     outward: array<vec4<f32>, 3>,
     matrix: array<vec4<f32>, 3>,
+    looks: vec4<u32>,
+    camera: array<vec4<f32>, 3>,
+    display: array<vec4<f32>, 3>,
+    ootf: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> converting: Converting;
@@ -114,32 +118,84 @@ fn curve_encoded(l: f32, kind: u32, a: vec4<f32>, b: vec4<f32>) -> f32 {
     }
 }
 
+fn decoded(c: vec3<f32>, kind: u32, a: vec4<f32>, b: vec4<f32>, e: vec4<f32>) -> vec3<f32> {
+    switch kind {
+        case 7u: {
+            return decode(min(c, vec3<f32>(1.0)), 1u, a.x);
+        }
+        case 8u: {
+            let s = hlg_scene(c);
+            let y = max(dot(s, b.xyz), a.z);
+            return s * pow(y, a.y - 1.0) * a.x;
+        }
+        default: {
+            return vec3<f32>(
+                curve_decoded(c.r, kind, a, b, e),
+                curve_decoded(c.g, kind, a, b, e),
+                curve_decoded(c.b, kind, a, b, e),
+            );
+        }
+    }
+}
+
+fn encoded(l: vec3<f32>, kind: u32, a: vec4<f32>, b: vec4<f32>) -> vec3<f32> {
+    switch kind {
+        case 7u: {
+            return clamp(encode(min(l, vec3<f32>(a.y)), 1u), vec3<f32>(0.0), vec3<f32>(1.0));
+        }
+        case 8u: {
+            let d = l / a.x;
+            let y = max(dot(d, b.xyz), a.w);
+            return hlg_signal(d * pow(y, (1.0 - a.y) / a.y));
+        }
+        default: {
+            return vec3<f32>(
+                curve_encoded(l.r, kind, a, b),
+                curve_encoded(l.g, kind, a, b),
+                curve_encoded(l.b, kind, a, b),
+            );
+        }
+    }
+}
+
+fn scene_to_display(l: vec3<f32>, scale: f32, gain: f32) -> vec3<f32> {
+    let c = converting.camera;
+    let d = converting.display;
+    let coded = encoded(l * scale, converting.looks.x, c[0], c[1]);
+    return decoded(coded, converting.looks.y, d[0], d[1], d[2]) * gain;
+}
+
+fn display_to_scene(l: vec3<f32>, scale: f32, gain: f32) -> vec3<f32> {
+    let c = converting.camera;
+    let d = converting.display;
+    let coded = encoded(l / gain, converting.looks.y, d[0], d[1]);
+    return decoded(coded, converting.looks.x, c[0], c[1], c[2]) / scale;
+}
+
 @fragment
 fn fs_color_transform(in: Out) -> @location(0) vec4<f32> {
     let px = vec2<i32>(in.position.xy);
     let use_alpha = converting.more.y;
     let was = effect_taken(textureLoad(blur_source, px, 0), use_alpha);
-    let into = converting.kinds.x;
-    let a = converting.inward[0];
-    let b = converting.inward[1];
-    let e = converting.inward[2];
-    let lin = vec3<f32>(
-        curve_decoded(was.r, into, a, b, e),
-        curve_decoded(was.g, into, a, b, e),
-        curve_decoded(was.b, into, a, b, e),
-    );
+    let w = converting.inward;
+    let steps = converting.kinds.w;
+    let o = converting.ootf;
+    var lin = decoded(was.rgb, converting.kinds.x, w[0], w[1], w[2]);
+    if (steps & 1u) != 0u {
+        lin = display_to_scene(lin, o.x, o.y);
+    }
     let m = converting.matrix;
     var moved = lin;
     if converting.kinds.z == 0u {
         moved = vec3<f32>(dot(m[0].xyz, lin), dot(m[1].xyz, lin), dot(m[2].xyz, lin));
     }
-    let onto = converting.kinds.y;
-    let c = converting.outward[0];
-    let d = converting.outward[1];
-    let made = vec3<f32>(
-        curve_encoded(moved.r, onto, c, d),
-        curve_encoded(moved.g, onto, c, d),
-        curve_encoded(moved.b, onto, c, d),
-    );
+    if (steps & 4u) != 0u {
+        moved = max(moved, vec3<f32>(0.0));
+    }
+    if (steps & 2u) != 0u {
+        moved = scene_to_display(moved, o.z, o.w);
+    }
+    let v = converting.outward;
+    let made = encoded(moved, converting.kinds.y, v[0], v[1]);
     return effect_mixed(px, vec4<f32>(made, was.a), converting.more.x, use_alpha);
 }

@@ -8712,10 +8712,12 @@ pub struct Sharpen {
 
 /// A color space transform. It decodes `input_gamma` to linear light,
 /// changes the primaries of `input_color_space` to those of
-/// `output_color_space` through CIE XYZ, and encodes `output_gamma`. It does
-/// no white point adaptation. Only Nikon N-Log, Apple Log and the ACEScct
-/// decode stop the colors. The alpha does not change. It works on the code
-/// values, after the transform and the crop.
+/// `output_color_space` through CIE XYZ, and encodes `output_gamma`. The
+/// inverse OOTF works after the decode, the gamut mapping and the forward
+/// OOTF before the encode. It does no white point adaptation. Nikon N-Log,
+/// Apple Log, the ACEScct decode and the PQ curves stop the colors. The alpha
+/// does not change. It works on the code values, after the transform and the
+/// crop.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ColorSpaceTransform {
     /// The primaries of the picture that comes in. Usual: `rec709`.
@@ -8730,6 +8732,40 @@ pub struct ColorSpaceTransform {
     /// The curve of the picture that goes out. Usual: `gamma24`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_gamma: Option<TransformGamma>,
+    /// What happens to colors outside the output gamut. Usual: `none`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gamut_mapping: Option<TransformGamutMapping>,
+    /// Applies the OOTF of `output_gamma` before the encode: scene light to
+    /// display light. Usual: false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forward_ootf: Option<bool>,
+    /// Applies the inverse OOTF of `input_gamma` after the decode: display
+    /// light to scene light. Usual: false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inverse_ootf: Option<bool>,
+}
+
+/// What a color space transform does to colors outside the output gamut, in
+/// the order of the menu.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransformGamutMapping {
+    /// They stay as they are.
+    #[default]
+    None,
+    /// Each value below 0 in the output linear light becomes 0.
+    Clip,
+}
+
+impl TransformGamutMapping {
+    pub const ALL: [TransformGamutMapping; 2] = [Self::None, Self::Clip];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Clip => "Clip",
+        }
+    }
 }
 
 /// The primaries of a color space transform, in the order of the menu. Each
@@ -8839,6 +8875,8 @@ pub enum TransformGamma {
     AdobeRgb,
     /// Apple Log.
     AppleLog,
+    /// The hybrid log-gamma of ARIB STD-B67, as `rec2100_hlg`.
+    AribStdB67Hlg,
     /// ARRI LogC3, at EI 800.
     ArriLogC3,
     /// ARRI LogC4.
@@ -8881,6 +8919,17 @@ pub enum TransformGamma {
     /// The camera curve of ITU-R BT.709. Below its cut it is a line, also
     /// below 0.
     Rec709,
+    /// The hybrid log-gamma of ITU-R BT.2100, for a 1000-nit display. 1.0 in
+    /// linear light is 203 nits. The system gamma of 1.2 works on the BT.2020
+    /// luminance, not on each value.
+    Rec2100Hlg,
+    /// As `rec2100_hlg`.
+    Rec2100HlgScene,
+    /// The PQ curve of SMPTE ST 2084. 1.0 in linear light is 203 nits. The
+    /// code values stop at 0 and 1.
+    Rec2100St2084,
+    /// As `rec2100_st2084`.
+    Rec2100St2084Scene,
     /// RED Log3G10.
     RedLog3G10,
     /// Sony S-Log.
@@ -8892,13 +8941,30 @@ pub enum TransformGamma {
     /// The sRGB curve of IEC 61966-2-1. Below its cut it is a line, also below
     /// 0.
     Srgb,
+    /// As `rec2100_st2084`.
+    St2084,
+    /// As `st2084`, but the encode stops the light at 300 nits.
+    St2084Nit300,
+    /// As `st2084`, but the encode stops the light at 500 nits.
+    St2084Nit500,
+    /// As `st2084`, but the encode stops the light at 800 nits.
+    St2084Nit800,
+    /// As `st2084`, but the encode stops the light at 1000 nits.
+    St2084Nit1000,
+    /// As `st2084`, but the encode stops the light at 2000 nits.
+    St2084Nit2000,
+    /// As `st2084`, but the encode stops the light at 3000 nits.
+    St2084Nit3000,
+    /// As `st2084`, but the encode stops the light at 4000 nits.
+    St2084Nit4000,
 }
 
 impl TransformGamma {
-    pub const ALL: [TransformGamma; 27] = [
+    pub const ALL: [TransformGamma; 40] = [
         Self::Acescct,
         Self::AdobeRgb,
         Self::AppleLog,
+        Self::AribStdB67Hlg,
         Self::ArriLogC3,
         Self::ArriLogC4,
         Self::BlackmagicFilmGen5,
@@ -8918,11 +8984,23 @@ impl TransformGamma {
         Self::NikonNLog,
         Self::PanasonicVLog,
         Self::Rec709,
+        Self::Rec2100Hlg,
+        Self::Rec2100HlgScene,
+        Self::Rec2100St2084,
+        Self::Rec2100St2084Scene,
         Self::RedLog3G10,
         Self::SonySLog,
         Self::SonySLog2,
         Self::SonySLog3,
         Self::Srgb,
+        Self::St2084,
+        Self::St2084Nit300,
+        Self::St2084Nit500,
+        Self::St2084Nit800,
+        Self::St2084Nit1000,
+        Self::St2084Nit2000,
+        Self::St2084Nit3000,
+        Self::St2084Nit4000,
     ];
 
     pub fn title(self) -> &'static str {
@@ -8930,6 +9008,7 @@ impl TransformGamma {
             Self::Acescct => "ACEScct",
             Self::AdobeRgb => "Adobe RGB",
             Self::AppleLog => "Apple Log",
+            Self::AribStdB67Hlg => "ARIB STD-B67 HLG",
             Self::ArriLogC3 => "ARRI LogC3",
             Self::ArriLogC4 => "ARRI LogC4",
             Self::BlackmagicFilmGen5 => "Blackmagic Design Film Gen 5",
@@ -8949,11 +9028,23 @@ impl TransformGamma {
             Self::NikonNLog => "Nikon N-Log",
             Self::PanasonicVLog => "Panasonic V-Log",
             Self::Rec709 => "Rec.709",
+            Self::Rec2100Hlg => "Rec.2100 HLG",
+            Self::Rec2100HlgScene => "Rec.2100 HLG (Scene)",
+            Self::Rec2100St2084 => "Rec.2100 ST2084",
+            Self::Rec2100St2084Scene => "Rec.2100 ST2084 (Scene)",
             Self::RedLog3G10 => "RED Log3G10",
             Self::SonySLog => "Sony S-Log",
             Self::SonySLog2 => "Sony S-Log2",
             Self::SonySLog3 => "Sony S-Log3",
             Self::Srgb => "sRGB",
+            Self::St2084 => "ST2084",
+            Self::St2084Nit300 => "ST2084 300 nit",
+            Self::St2084Nit500 => "ST2084 500 nit",
+            Self::St2084Nit800 => "ST2084 800 nit",
+            Self::St2084Nit1000 => "ST2084 1000 nit",
+            Self::St2084Nit2000 => "ST2084 2000 nit",
+            Self::St2084Nit3000 => "ST2084 3000 nit",
+            Self::St2084Nit4000 => "ST2084 4000 nit",
         }
     }
 }
@@ -10067,6 +10158,18 @@ impl ColorSpaceTransform {
 
     pub fn output_curve(&self) -> TransformGamma {
         self.output_gamma.unwrap_or_default()
+    }
+
+    pub fn gamut(&self) -> TransformGamutMapping {
+        self.gamut_mapping.unwrap_or_default()
+    }
+
+    pub fn forward(&self) -> bool {
+        self.forward_ootf.unwrap_or(false)
+    }
+
+    pub fn inverse(&self) -> bool {
+        self.inverse_ootf.unwrap_or(false)
     }
 }
 

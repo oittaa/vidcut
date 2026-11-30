@@ -25,7 +25,8 @@ use vidcut_core::model::{
     Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaOperation,
     Project, ReferenceTime, Retime, ShadingElement, Sharpen, Speed, SubPixel, Subject, TextLayout,
     TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, TransformGamma,
-    TransformSpace, Upscaler, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
+    TransformGamutMapping, TransformSpace, Upscaler, Vignette, VignetteMode, VignetteShape,
+    WindowMethod, ZoomBox,
 };
 use vidcut_core::ops::picture::{cleared, effect_checked, has_picture};
 use vidcut_core::place::{crop_unit, mapped};
@@ -5511,10 +5512,27 @@ fn transform_main(ui: &mut egui::Ui, (n, t): (usize, &ColorSpaceTransform), acts
             "input_gamma": t.output_curve(),
             "output_color_space": t.input_space(),
             "output_gamma": t.input_curve(),
+            "forward_ootf": t.inverse(),
+            "inverse_ootf": t.forward(),
         });
         acts.push(Act::EffectSet(n, swapped));
     }
     ui.end_row();
+    let maps = (
+        &TransformGamutMapping::ALL[..],
+        TransformGamutMapping::title as fn(_) -> _,
+    );
+    let shown = (n, "gamut_mapping", "Gamut Mapping Method");
+    transform_menu(ui, shown, (t.gamut(), maps), acts);
+}
+
+fn transform_folds(ui: &mut egui::Ui, (n, t): (usize, &ColorSpaceTransform), acts: &mut Vec<Act>) {
+    fold(ui, (n, "Advanced"), |ui| {
+        let shown = (n, "Apply Forward OOTF", t.forward(), false);
+        check(ui, shown, "forward_ootf", acts);
+        let shown = (n, "Apply Inverse OOTF", t.inverse(), false);
+        check(ui, shown, "inverse_ootf", acts);
+    });
 }
 
 type Menu<'a, T> = (T, (&'a [T], fn(T) -> &'static str));
@@ -5549,7 +5567,7 @@ fn effect_folds(ui: &mut egui::Ui, i: &Inspector, (n, e): (usize, &Effect), acts
         EffectKind::FilmGrain(g) => grain_folds(ui, i, (n, e, g), acts),
         EffectKind::Vignette(_) => {}
         EffectKind::Sharpen(_) => sharpen_folds(ui, i, (n, e), acts),
-        EffectKind::ColorSpaceTransform(_) => {}
+        EffectKind::ColorSpaceTransform(t) => transform_folds(ui, (n, t), acts),
     }
 }
 
