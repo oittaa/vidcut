@@ -6081,6 +6081,10 @@ pub enum Request {
         /// Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         curve: Option<CurveEdit>,
+        /// The curve that the Curves palette shows: the Custom curves or one
+        /// of the Hue and Sat curves. Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        curve_mode: Option<CurveMode>,
         /// The window that the Window palette shows, from 0. Left out, it
         /// stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6424,6 +6428,34 @@ pub struct GradeChange {
     /// to 100. 100 for the whole curve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub curve_intensity: Option<[f64; 4]>,
+    /// The Hue vs Hue curve: points `[hue, rotate]`, with hues from 0 to
+    /// below 1 that go up (0 red, 1/6 yellow, 1/3 green, 1/2 cyan, 2/3 blue,
+    /// 5/6 magenta) and rotates from -180 to 180 degrees. `[]` for no point.
+    /// It has 1024 points at most, as each curve below.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hue_vs_hue: Option<Vec<[f64; 2]>>,
+    /// The Hue vs Sat curve: points `[hue, saturation]`, with gains from 0
+    /// to 2. `[]` for no point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hue_vs_sat: Option<Vec<[f64; 2]>>,
+    /// The Hue vs Lum curve: points `[hue, lum]`, with gains of the luma
+    /// from 0 to 2. `[]` for no point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hue_vs_lum: Option<Vec<[f64; 2]>>,
+    /// The Lum vs Sat curve: points `[luma, saturation]`, with lumas from 0
+    /// to 1 that go up, the first at 0 and the last at 1, and gains from 0
+    /// to 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lum_vs_sat: Option<Vec<[f64; 2]>>,
+    /// The Sat vs Sat curve: points `[saturation, gain]`, with saturations
+    /// from 0 to 1 that go up, the first at 0 and the last at 1, and gains
+    /// from 0 to 2. A primary or a secondary color has the saturation 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sat_vs_sat: Option<Vec<[f64; 2]>>,
+    /// The Sat vs Lum curve: points `[saturation, lum]`, as `sat_vs_sat`,
+    /// with gains of the luma from 0 to 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sat_vs_lum: Option<Vec<[f64; 2]>>,
     /// The Auto Color tool of the corrector changes the picture (true), or
     /// keeps its values and does nothing (false). The corrector needs the
     /// tool (`grade.auto_color` with `tool`).
@@ -6590,7 +6622,8 @@ pub enum GradePalette {
     Key,
     /// The HSL qualifier of the corrector.
     Qualifier,
-    /// The Custom curves of the corrector and their Intensity.
+    /// The Custom curves of the corrector and their Intensity, and the Hue
+    /// and Sat curves.
     Curves,
     /// The Magic Mask of the corrector: its clicks, their tracks, Invert
     /// Mask and Quality.
@@ -6613,6 +6646,42 @@ pub enum CurveEdit {
     Green,
     /// The link is off, and the blue curve changes alone.
     Blue,
+}
+
+/// The curve that the Curves palette shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CurveMode {
+    /// The Custom curves and their Intensity.
+    #[default]
+    Custom,
+    /// The Hue vs Hue curve.
+    HueVsHue,
+    /// The Hue vs Sat curve.
+    HueVsSat,
+    /// The Hue vs Lum curve.
+    HueVsLum,
+    /// The Lum vs Sat curve.
+    LumVsSat,
+    /// The Sat vs Sat curve.
+    SatVsSat,
+    /// The Sat vs Lum curve.
+    SatVsLum,
+}
+
+impl CurveMode {
+    pub fn hsl(self) -> Option<crate::model::HslCurve> {
+        use crate::model::HslCurve;
+        match self {
+            CurveMode::Custom => None,
+            CurveMode::HueVsHue => Some(HslCurve::HueVsHue),
+            CurveMode::HueVsSat => Some(HslCurve::HueVsSat),
+            CurveMode::HueVsLum => Some(HslCurve::HueVsLum),
+            CurveMode::LumVsSat => Some(HslCurve::LumVsSat),
+            CurveMode::SatVsSat => Some(HslCurve::SatVsSat),
+            CurveMode::SatVsLum => Some(HslCurve::SatVsLum),
+        }
+    }
 }
 
 /// How the Primaries palette shows the values of a corrector.

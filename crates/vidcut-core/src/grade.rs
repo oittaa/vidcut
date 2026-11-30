@@ -1,6 +1,6 @@
 use crate::model::{
-    BlendMode, Corrector, FULL_INTENSITY, Grade, GradeLink, GradeNode, GradeTool, KeyOutput,
-    NEUTRAL_CURVE, Qualifier, SPLIT_OUTPUTS,
+    BlendMode, Corrector, FULL_INTENSITY, Grade, GradeLink, GradeNode, GradeTool, HslCurve,
+    KeyOutput, NEUTRAL_CURVE, Qualifier, SPLIT_OUTPUTS,
 };
 use crate::tone_tables::{HIGHLIGHTS, SHADOWS, TONE_AMOUNTS};
 use crate::window_key::Keying;
@@ -14,6 +14,10 @@ pub const LOG_KNOTS: usize = 24;
 pub const CURVE_STEPS: usize = 32;
 
 pub const CURVE_TABLE: usize = CURVE_STEPS + 1;
+
+pub const HSL_STEPS: usize = 256;
+
+pub const HSL_TABLE: usize = HSL_STEPS + 1;
 
 const SATURATION_LUMA: [f64; 3] = [0.21, 0.70, 0.09];
 
@@ -227,6 +231,7 @@ pub struct Grading {
     pub color: [[f64; 3]; 3],
     pub auto: Option<ToolGrading>,
     pub curves: Option<[[f64; CURVE_TABLE]; 4]>,
+    pub hsl: Option<[[f64; HSL_TABLE]; 6]>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -330,6 +335,20 @@ fn curve_table(points: &[[f64; 2]], intensity: f64) -> [f64; CURVE_TABLE] {
     std::array::from_fn(|i| {
         let u = i as f64 / CURVE_STEPS as f64;
         weight * (crate::curves::on_chain(&chain, u) - u)
+    })
+}
+
+fn hsl_table(points: &[[f64; 2]], c: HslCurve) -> [f64; HSL_TABLE] {
+    let chain = crate::curves::hsl_chain(points, c);
+    std::array::from_fn(|i| {
+        let v = match points.is_empty() {
+            true => c.neutral(),
+            false => crate::curves::hsl_at(&chain, i as f64 / HSL_STEPS as f64, c),
+        };
+        match c {
+            HslCurve::HueVsHue => -v.to_radians(),
+            _ => v,
+        }
     })
 }
 
@@ -1520,6 +1539,9 @@ impl Grading {
                 .iter()
                 .any(|c| c[..] != NEUTRAL_CURVE[..])
                 .then_some(tables),
+            hsl: g
+                .hsl_changed()
+                .then(|| HslCurve::ALL.map(|c| hsl_table(g.hsl(c), c))),
         }
     }
 }

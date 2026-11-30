@@ -12,8 +12,8 @@ use vidcut_core::ops::color_groups;
 use vidcut_core::ops::grade::{GradeOf, checked, corrector_checked, printed, taken_out};
 use vidcut_core::preferences::SwitchingClips;
 use vidcut_core::request::{
-    GradeAdd, GradeLevel, GradeMixer, GradePalette, GroupGrade, NodeZoom, Page, PrimariesView,
-    PrinterColor,
+    CurveMode, GradeAdd, GradeLevel, GradeMixer, GradePalette, GroupGrade, NodeZoom, Page,
+    PrimariesView, PrinterColor,
 };
 use vidcut_core::shortcuts::{Action, Bindings, Panel};
 
@@ -54,7 +54,16 @@ const NO_BADGE: [&str; 3] = ["pivot", "low_range", "high_range"];
 
 const AUTO_BADGE: &str = "auto_color";
 
-const CURVES_BADGE: [&str; 2] = ["curves", "curve_intensity"];
+const CURVES_BADGE: [&str; 8] = [
+    "curves",
+    "curve_intensity",
+    "hue_vs_hue",
+    "hue_vs_sat",
+    "hue_vs_lum",
+    "lum_vs_sat",
+    "sat_vs_sat",
+    "sat_vs_lum",
+];
 
 pub(super) const SWITCHING: [(SwitchingClips, &str); 4] = [
     (SwitchingClips::LastAdjusted, "Last Adjusted Node"),
@@ -267,6 +276,26 @@ struct Wheel {
 struct Change {
     field: &'static str,
     value: Value,
+}
+
+fn curves_reset(mode: CurveMode) -> Vec<Change> {
+    let usual = Corrector::default();
+    match mode.hsl() {
+        Some(c) => vec![Change {
+            field: c.field(),
+            value: json!(c.usual()),
+        }],
+        None => vec![
+            Change {
+                field: "curves",
+                value: json!(usual.curves),
+            },
+            Change {
+                field: "curve_intensity",
+                value: json!(usual.curve_intensity),
+            },
+        ],
+    }
 }
 
 fn changed_corrector(g: &Corrector, field: &str, value: Value) -> Corrector {
@@ -2351,6 +2380,7 @@ impl Workspace {
         let qualifier_now = qualifier_held(&grade, n, frame).unwrap_or_default();
         let mut window_acts = Vec::new();
         let mut curve_edit = None;
+        let mut curve_mode = None;
         let point = match palette {
             GradePalette::Key => {
                 let input = key_input_held(&grade, n, frame).unwrap_or_default();
@@ -2374,27 +2404,49 @@ impl Workspace {
                 None
             }
             GradePalette::Curves => {
-                let edit = self.effects_page.curve;
-                let out = grade_curves::custom(ui, (&g.curves, g.curve_intensity), edit);
-                if let Some(c) = out.curves {
-                    changes.push(Change {
-                        field: "curves",
-                        value: json!(c),
-                    });
+                let shown = self.effects_page.curve_mode;
+                curve_mode = grade_curves::modes(ui, shown);
+                ui.add_space(4.0);
+                match shown.hsl() {
+                    Some(c) => {
+                        if let Some(points) = grade_curves::hsl(ui, c, g.hsl(c)) {
+                            changes.push(Change {
+                                field: c.field(),
+                                value: json!(points),
+                            });
+                        }
+                    }
+                    None => {
+                        let edit = self.effects_page.curve;
+                        let out = grade_curves::custom(ui, (&g.curves, g.curve_intensity), edit);
+                        if let Some(c) = out.curves {
+                            changes.push(Change {
+                                field: "curves",
+                                value: json!(c),
+                            });
+                        }
+                        if let Some(v) = out.intensity {
+                            changes.push(Change {
+                                field: "curve_intensity",
+                                value: json!(v),
+                            });
+                        }
+                        curve_edit = out.edit;
+                    }
                 }
-                if let Some(v) = out.intensity {
-                    changes.push(Change {
-                        field: "curve_intensity",
-                        value: json!(v),
-                    });
+                if reset {
+                    reset = false;
+                    changes.extend(curves_reset(shown));
                 }
-                curve_edit = out.edit;
                 None
             }
             GradePalette::Primaries => primaries_body(ui, (&g, mode), &mut changes),
         };
         if let Some(e) = curve_edit {
             self.send("gui.page", json!({"page": Page::Color, "curve": e}));
+        }
+        if let Some(m) = curve_mode {
+            self.send("gui.page", json!({"page": Page::Color, "curve_mode": m}));
         }
         let target = named(&of);
         let locked = grade.node(n).is_some_and(|d| d.locked);

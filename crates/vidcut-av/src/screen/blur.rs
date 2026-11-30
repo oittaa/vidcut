@@ -1,8 +1,8 @@
 use vidcut_core::color_spaces::{self, Light, Ootf};
 use vidcut_core::grade::{
-    CURVE_TABLE, Graded, Grading, HALF_KNOTS, Key, KeyFold, LOG_KNOTS, LogCurve, MASK_TINT,
-    MASK_TINT_LEVEL, MATTE_BLUR_STEP, Masking, Pass as GradePass, Qualifying, THUMBNAIL_GRAY,
-    TONE_EPS, TONE_SIZE, Tap, key_blur_spread, tone_filter,
+    CURVE_TABLE, Graded, Grading, HALF_KNOTS, HSL_TABLE, Key, KeyFold, LOG_KNOTS, LogCurve,
+    MASK_TINT, MASK_TINT_LEVEL, MATTE_BLUR_STEP, Masking, Pass as GradePass, Qualifying,
+    THUMBNAIL_GRAY, TONE_EPS, TONE_SIZE, Tap, key_blur_spread, tone_filter,
 };
 use vidcut_core::lru::{ByBytes, Lru};
 use vidcut_core::model::{
@@ -342,7 +342,8 @@ fn auto_floats(g: &Grading) -> Vec<f64> {
 fn grade_bytes(g: &Grading, blend: f64) -> Vec<u8> {
     let row = |r: [f64; 3]| [r[0], r[1], r[2], 0.0];
     let curved = f64::from(u8::from(g.curves.is_some()));
-    let mut floats = vec![g.boost, blend, curved, 0.0];
+    let hsl = f64::from(u8::from(g.hsl.is_some()));
+    let mut floats = vec![g.boost, blend, curved, hsl];
     for r in g.temp {
         floats.extend(row(r));
     }
@@ -389,6 +390,11 @@ fn grade_bytes(g: &Grading, blend: f64) -> Vec<u8> {
         Some(t) => floats.extend(t.iter().flatten()),
         None => floats.extend(std::iter::repeat_n(0.0, 4 * CURVE_TABLE)),
     }
+    match &g.hsl {
+        Some(t) => floats.extend(t.iter().flatten()),
+        None => floats.extend(std::iter::repeat_n(0.0, 6 * HSL_TABLE)),
+    }
+    floats.resize(floats.len().next_multiple_of(4), 0.0);
     float_bytes(&floats)
 }
 

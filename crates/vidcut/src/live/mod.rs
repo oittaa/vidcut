@@ -107,6 +107,7 @@ pub enum GuiChange {
     Palette(GradePalette),
     Primaries(PrimariesView),
     Curve(vidcut_core::request::CurveEdit),
+    CurveMode(vidcut_core::request::CurveMode),
     Window(usize),
     MaskSettings(bool),
     MaskOverlay(bool),
@@ -202,6 +203,7 @@ pub struct GuiState {
     pub palette: GradePalette,
     pub primaries: PrimariesView,
     pub curve: vidcut_core::request::CurveEdit,
+    pub curve_mode: vidcut_core::request::CurveMode,
     pub window: usize,
     pub mask_settings: bool,
     pub mask_overlay: bool,
@@ -3776,6 +3778,7 @@ impl Live {
                 palette,
                 primaries,
                 curve,
+                curve_mode,
                 window,
                 mask_settings,
                 mask_overlay,
@@ -3791,6 +3794,7 @@ impl Live {
                     .chain(palette.map(GuiChange::Palette))
                     .chain(primaries.map(GuiChange::Primaries))
                     .chain(curve.map(GuiChange::Curve))
+                    .chain(curve_mode.map(GuiChange::CurveMode))
                     .chain(window.map(GuiChange::Window))
                     .chain(mask_settings.map(GuiChange::MaskSettings))
                     .chain(mask_overlay.map(GuiChange::MaskOverlay))
