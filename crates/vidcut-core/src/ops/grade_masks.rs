@@ -185,7 +185,18 @@ pub fn checked(mask: &MagicMask) -> Result<()> {
             "the current frames of a Magic Mask go first to last, inside its tracked frames",
         ));
     }
-    Ok(())
+    let f = mask.finesse;
+    let all = FinesseChange {
+        mode: Some(f.mode),
+        shape: Some(f.shape),
+        radius: Some(f.radius),
+        iterations: Some(f.iterations),
+        blur_radius: Some(f.blur_radius),
+        in_out_ratio: Some(f.in_out_ratio),
+        black_clip: Some(f.black_clip),
+        white_clip: Some(f.white_clip),
+    };
+    finessed(f, &all).map(|_| ())
 }
 
 pub fn clicked_subjects(mask: &MagicMask, frame: i64) -> Vec<u32> {

@@ -441,6 +441,8 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 
 **The Matte Finesse.** `grade_masks::finessed` checks the values of `grade.mask.set` and rounds them. A change makes no need and outdates no frame.
 
+- `grade_masks::checked` checks the same ranges for a whole mask, from `grade.set` or a project file.
+
 - `finesse_into` in vidcut-av changes the key on the GPU after `fs_mask_key`:
   - `fs_key_morph` takes the lowest or the highest value under the shape. Mode gives the passes, and Iterations repeats them.
   - `spread_into` blurs the key with the passes of the Key Input blur. `MATTE_BLUR_STEP` gives the sigma.

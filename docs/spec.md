@@ -5987,7 +5987,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Radius counts pixels of the timeline frame. At other frame sizes, this is not measured.
     - Then Blur Radius: a Gaussian blur with a sigma of 0.106 × Blur Radius px at 1080 lines, in proportion to the frame height.
       - This sigma fits the two measured edge widths within 2 %.
-    - Then In/Out Ratio r: below 0 it acts as Black Clip −r, and above 0 as White Clip r.
+    - Then In/Out Ratio r: below 0 it acts as Black Clip −r, and above 0 as White Clip 100 − r.
     - Then Black Clip b and White Clip w, together clamp((A − b) / (w − b)) with b and w from 0 to 1. Both at once are not measured.
   - Smart Refine, Smoothing, Denoise, Clean Black, Clean White and Post Filter come later ([todo](todo/subject-masks.md)).
   - A locked node keeps its Magic Mask. Undo takes back each request.
