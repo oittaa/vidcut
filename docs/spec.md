@@ -6690,6 +6690,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Each keyframe of a corrector holds its curves, also the Hue and Sat curves. The editor shows the keyframe at the playhead or before it.
   - Between two keyframes, each curve is the blend of the two curves at each step of its render table. Thus the render blends as in Resolve.
     - A keyframe added between two keyframes holds that blend, with a point at each step of the table (not measured).
+    - The added keyframe keeps each point in the range of its curve. A blend past the range is cut at the range.
   - The mode row at the top of the palette shows the Custom curves or one of the Hue and Sat curves.
   - A Hue and Sat curve keeps only its anchors: the x of the list, with the value or the rotate. vidcut makes the handles with the rule above.
   - The render reads a table of 257 entries for each Hue and Sat curve, linear between the entries. It follows the rules above.

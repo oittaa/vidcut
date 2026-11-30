@@ -427,6 +427,19 @@ fn blended_hsl(a: &[[f64; 2]], b: &[[f64; 2]], w: f64, c: HslCurve) -> Vec<[f64;
         .collect()
 }
 
+fn storable(mut c: Corrector) -> Corrector {
+    for p in c.curves.iter_mut().flatten() {
+        p[1] = p[1].clamp(0.0, 1.0);
+    }
+    for k in HslCurve::ALL {
+        let (low, high) = k.range();
+        for p in c.hsl_mut(k) {
+            p[1] = p[1].clamp(low, high);
+        }
+    }
+    c
+}
+
 fn kept_list(own: &[[f64; 2]], was: &[[f64; 2]], now: &[[f64; 2]]) -> Vec<[f64; 2]> {
     match was == now {
         true => own.to_vec(),
@@ -958,7 +971,7 @@ impl GradeNode {
             end: profile.end,
             values: self
                 .corrector_at(at)
-                .map(Cow::into_owned)
+                .map(|c| storable(c.into_owned()))
                 .unwrap_or_default(),
             key: self.key_output_at(at),
             key_input: self.key_input_at(at),
