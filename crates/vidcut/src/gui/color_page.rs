@@ -834,7 +834,7 @@ fn window_sets(
     if a.len() != b.len() {
         return Vec::new();
     }
-    let pairs = a.iter().zip(b).enumerate();
+    let pairs = a.iter().zip(&b).enumerate();
     pairs
         .map(|(i, (a, b))| (i, grade_windows::window_changes(a, b)))
         .filter(|(_, m)| !m.is_empty())
@@ -2663,7 +2663,8 @@ impl Workspace {
         (of, n, frame): (&GradeOf, u32, i64),
     ) -> Vec<WindowAct> {
         let node = grade.node(n);
-        let windows = node.map_or(&[][..], |d| d.windows_changed_at(frame));
+        let windows = node.map_or_else(Vec::new, |d| d.windows_changed_at(frame));
+        let windows = windows.as_slice();
         let locked = node.is_some_and(|d| d.locked);
         let current = self
             .effects_page
@@ -2693,9 +2694,7 @@ impl Workspace {
         (n, frame, at): (u32, i64, i64),
         act: WindowAct,
     ) {
-        let windows = grade
-            .node(n)
-            .map_or(&[][..], |d| d.windows_changed_at(frame));
+        let windows = (grade.node(n)).map_or_else(Vec::new, |d| d.windows_changed_at(frame));
         let current = self
             .effects_page
             .window

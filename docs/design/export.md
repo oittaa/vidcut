@@ -1249,11 +1249,11 @@ The keyframes of a grade (`GradeKey`, the `grade.keys` requests, the Keyframes p
 
 - `GradeNode::keys` holds the keyframes of a corrector or a Key Mixer (`GradeNode::takes_keyframes`), in the order of their frames.
   - The other mixers have none.
-  - Each `GradeKey` holds every value of the node, its `GradeKeyKind`, and its `start` and `end`.
-  - The values of a corrector are its `Corrector` values, its `KeyInput`, its `Qualifier`, its `KeyOutput` and its windows.
+  - Each `GradeKey` holds every value of the node but its windows, its `GradeKeyKind`, and its `start` and `end`.
+  - The values of a corrector are its `Corrector` values, its `KeyInput`, its `Qualifier` and its `KeyOutput`.
   - The values of a Key Mixer are a `KeyMix` for each input and its `KeyOutput`.
-  - The window list of each keyframe has the shapes of the window list of the node. `ops::grade::checked` refuses other lists.
-  - The windows of a keyframe have no track (`GradeWindow::untracked`), and `ops::grade::checked` refuses one. Why: the track is separate from the window values.
+  - `GradeWindow::keys` holds the keyframes of each window (`WindowKey`), in the order of their frames. Why: each window has its own keyframe track (spec §8.23).
+  - The window of a `WindowKey` has the shape of its window, and no track, moves, keys or `auto_key` (`GradeWindow::untracked`). `ops::grade::checked` refuses others.
   - The mix list of each keyframe has one `KeyMix` for each input of the node. `ops::grade::checked` refuses other lists.
   - A keyframe of a clip grade is on a source frame, as a `Keyframe` of an effect is. A keyframe of the timeline grade is on a timeline frame.
   - `ops::grade::checked` refuses keyframes on the other mixers, frames out of order, two keyframes on one frame, and a `start` or `end` past `LAST_PROFILE`.
@@ -1266,7 +1266,7 @@ The keyframes of a grade (`GradeKey`, the `grade.keys` requests, the Keyframes p
   - Why: the curve of a frame between keyframes is the blend of the two curves at each input (spec §8.34). A blend point by point gives another curve.
 - `GradeNode::key_output_at` gives the Key Output on a frame in the same way (`KeyOutput::blended`).
   - Invert cannot blend. It keeps the value of the keyframe before the frame.
-- `GradeNode::windows_at` gives the windows on a frame in the same way (`GradeWindow::blended`).
+- `GradeNode::windows_at` gives the windows on a frame in the same way, each from its own keyframes (`GradeWindow::at`, `GradeWindow::blended`).
   - The Size blends by its scale (`circle_scale`, `linear_scale`), and `circle_size` or `linear_size` gives the Size back.
   - Why: on a circle, the radius moves in a straight line (spec §8.23).
   - On, Invert, Mask, the name, and a point list of another length keep the value of the keyframe before the frame.
@@ -1290,15 +1290,18 @@ The keyframes of a grade (`GradeKey`, the `grade.keys` requests, the Keyframes p
   - `at` is a timeline time. On a clip, `Clip::content_at` gives its source frame (`ops::grade::frame_of`).
   - A new keyframe takes the values of the node on its frame, and the `start` and `end` of `Settings::dynamics_profile` (`GradeNode::key_here`).
   - `ops::grade_keys::add_marks` puts a Static keyframe with `edl` on each edit of the video tracks (`edl_frames`). `ops::grade_keys::remove_marks` removes only those.
-  - With `GradeNode::auto_key` on, a change first adds a Dynamic keyframe on its frame (`GradeNode::auto_keyed`). `grade.set`, `grade.printer`, `grade.clear`, `grade.auto_color` and the window changes call it (`ops::grade::auto_keyed`).
+  - With `GradeNode::auto_key` on, a change first adds a Dynamic keyframe on its frame (`GradeNode::auto_keyed`). `grade.set`, `grade.printer`, `grade.clear` and `grade.auto_color` call it (`ops::grade::auto_keyed`).
+  - A change of a window goes to the keyframes of that window (`GradeWindow::change_at`). With `GradeWindow::auto_key` or `GradeNode::auto_key` on, it first adds a Dynamic keyframe to the window (`GradeWindow::key_here`).
+  - `window` limits a request to the keyframes of one window. Without it, a request acts on the node and on each window (`ops::grade_keys`).
+  - The Keyframes panel shows one row for each node, with the keyframes of the node and of its windows (`GradeNode::marks`).
 - `grade.set` and `grade.printer` change the values with `GradeNode::change_at`:
   - The keyframe on or before `at` changes (`GradeNode::changed_key`). Before the first keyframe, the corrector itself changes.
   - A Static keyframe, or the corrector itself, and the Dynamic keyframe right after it are a pair.
   - The other keyframe of the pair takes only the values that changed (`Corrector::carried`). Each channel of a wheel is one value.
 - `key_gain`, `key_offset` and `key_invert` change the Key Output in the same way (`GradeNode::change_key_output_at`, `KeyOutput::carried`).
-- `grade.window.set` changes a window in the same way (`GradeNode::change_window_at`, `GradeWindow::carried`).
+- `grade.window.set` changes a window in the same way, on the keyframes of that window (`GradeWindow::change_at`, `GradeWindow::carried`).
   - Each point of a polygon or a curve is one value, and so is each softness move of a curve.
-  - `grade.window.add`, `grade.window.remove`, `grade.window.convert` and a paste at the end change each window list (`GradeNode::window_lists_mut`).
+  - An added window has no keyframes. A removed window takes its keyframes with it.
 - The `key_input_` fields of `grade.set` change the Key Input in the same way (`GradeNode::change_key_input_at`, `KeyInput::carried`).
 - The `qualifier_` fields change the qualifier in the same way (`GradeNode::change_qualifier_at`, `Qualifier::carried`).
   - A Width or a Soft alone moves the other value by the measured rule (`Qualifier::with_hue_width`, `Qualifier::with_hue_soft`).

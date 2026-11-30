@@ -702,6 +702,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     (
         "grade.keys.add",
         "vidcut grade keys add c3 --at 1s\n  vidcut grade keys add c3 --at 3s --node 2 --kind static\n  \
+         vidcut grade keys add c3 --at 2s --node 1 --window 0\n  \
          vidcut grade set c3 --at 3s --contrast 1.4",
     ),
     (

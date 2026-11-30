@@ -1011,7 +1011,7 @@ impl Workspace {
             return true;
         };
         let keyed = self.grade_frame(&of);
-        let (windows, locked) = (node.windows_changed_at(keyed).to_vec(), node.locked);
+        let (windows, locked) = (node.windows_changed_at(keyed), node.locked);
         let current = self
             .effects_page
             .window
@@ -1206,7 +1206,7 @@ impl Workspace {
             && g.of == of
             && g.node == n
             && let Some(start) =
-                (g.grade.node(n)).and_then(|d| d.windows_changed_at(keyed).get(g.index))
+                (g.grade.node(n)).and_then(|d| d.windows_changed_at(keyed).get(g.index).cloned())
         {
             let moved = (g.from, framing.window(to));
             let held = (self.effects_page.window_points.as_ref()).and_then(|k| k.held);
@@ -1219,9 +1219,9 @@ impl Workspace {
                         k.bound = Some(ordered([map(held[0]), map(held[1])]));
                     }
                     let held = held.unwrap_or_default();
-                    Some(picks_moved(start, &picks, g.grip, moved, (frame, held)))
+                    Some(picks_moved(&start, &picks, g.grip, moved, (frame, held)))
                 }
-                grip => Some(dragged(start, grip, moved, frame)),
+                grip => Some(dragged(&start, grip, moved, frame)),
             };
             let band = (g.grip == Grip::Band)
                 .then(|| egui::Rect::from_two_pos(framing.screen(g.from), to));
@@ -1392,7 +1392,7 @@ impl Workspace {
         let keyed = self.grade_frame(of);
         let Some(w) = grade
             .node(n)
-            .and_then(|d| d.windows_changed_at(keyed).get(current))
+            .and_then(|d| d.windows_changed_at(keyed).get(current).cloned())
         else {
             return;
         };
@@ -1406,7 +1406,7 @@ impl Workspace {
             Some(_) => {}
             None => {
                 let frame = framing.frame;
-                let point = model_point(w, &shaped(w, frame), frame, framing.window(p));
+                let point = model_point(&w, &shaped(&w, frame), frame, framing.window(p));
                 let mut next = points.clone();
                 next.push([point; 3]);
                 self.effects_page.window_drawing = Some(Drawing {
@@ -1428,9 +1428,7 @@ impl Workspace {
     ) {
         let frame = framing.frame;
         let keyed = self.grade_frame(of);
-        let windows = grade
-            .node(n)
-            .map_or(&[][..], |d| d.windows_changed_at(keyed));
+        let windows = (grade.node(n)).map_or_else(Vec::new, |d| d.windows_changed_at(keyed));
         let on_grip = target(seen, current, framing, p).filter(|(_, g)| *g != Grip::Move);
         let mine = seen
             .iter()

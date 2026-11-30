@@ -342,6 +342,9 @@ pub fn corrector_checked(g: &Corrector) -> Result<()> {
 }
 
 fn keys_checked(d: &GradeNode, k: u32) -> Result<()> {
+    for w in &d.windows {
+        super::grade_windows::keys_checked(w, k)?;
+    }
     if d.keys.is_empty() {
         return Ok(());
     }
@@ -383,20 +386,6 @@ fn keys_checked(d: &GradeNode, k: u32) -> Result<()> {
         }
         for m in &key.mix {
             mix_checked(m)?;
-        }
-        let kinds = |l: &[GradeWindow]| l.iter().map(|w| w.shape.kind()).collect::<Vec<_>>();
-        if kinds(&key.windows) != kinds(&d.windows) {
-            return Err(Error::invalid(format!(
-                "each keyframe of node {k} has the windows of the node, of the same shapes"
-            )));
-        }
-        for w in &key.windows {
-            if w.track.is_some() {
-                return Err(Error::invalid(format!(
-                    "the windows of a keyframe of node {k} have no track"
-                )));
-            }
-            super::grade_windows::checked(w)?;
         }
     }
     Ok(())
@@ -1069,7 +1058,7 @@ pub fn clear(
         edited(p, one, |g| match (n, keep_nodes) {
             (Some(n), _) => {
                 auto_keyed(g, n, frame, profile);
-                cleared(g, n, frame, (palette, size))
+                cleared(g, n, frame, (palette, size, profile))
             }
             (None, true) => {
                 let graded: Vec<u32> = (g.nodes.iter().zip(1..))
@@ -1078,7 +1067,7 @@ pub fn clear(
                     .collect();
                 for k in graded {
                     auto_keyed(g, k, frame, profile);
-                    cleared(g, k, frame, (None, size))?;
+                    cleared(g, k, frame, (None, size, profile))?;
                 }
                 Ok(())
             }
@@ -1095,7 +1084,7 @@ fn cleared(
     g: &mut Grade,
     n: u32,
     frame: Option<i64>,
-    (palette, size): (Option<GradePalette>, [f64; 2]),
+    (palette, size, profile): (Option<GradePalette>, [f64; 2], DynamicsProfile),
 ) -> Result<()> {
     let resets = |one: GradePalette| palette.is_none_or(|p| p == one);
     if g.node(n).is_some_and(GradeNode::takes_keys) && resets(GradePalette::Key) {
@@ -1166,13 +1155,16 @@ fn cleared(
         })?;
     }
     if resets(GradePalette::Window) {
-        let (d, frame) = changed_node(g, n, frame)?;
-        for i in 0..d.windows.len() {
-            d.change_window_at(frame, i, |w| GradeWindow {
+        let d = unlocked(g, n)?;
+        if d.tool.is_mixer() {
+            return Err(Error::invalid(format!("node {n} is a mixer")));
+        }
+        let auto = d.auto_key;
+        for (i, w) in d.windows.iter_mut().enumerate() {
+            let frame = super::grade_windows::window_keyed(w, (n, i, auto), (frame, profile))?;
+            w.change_at(frame, |w| GradeWindow {
                 on: false,
                 name: w.name.clone(),
-                track: w.track.clone(),
-                moves: w.moves.clone(),
                 ..GradeWindow::new(w.shape.kind(), size)
             });
         }
@@ -1863,6 +1855,9 @@ pub(super) fn shift_tracks<'a>(windows: impl Iterator<Item = &'a mut GradeWindow
         }
         for m in &mut w.moves {
             m.frame += by;
+        }
+        for k in &mut w.keys {
+            k.frame += by;
         }
     }
 }

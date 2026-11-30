@@ -3824,7 +3824,8 @@ pub enum Request {
     /// Add a keyframe at `at` to a corrector or a key mixer of the grade of
     /// a clip, or with `timeline` of the timeline grade. On a clip, it goes
     /// on the source frame of the clip at `at`. Without `node`, each
-    /// corrector and each key mixer gets one.
+    /// corrector and each key mixer gets one. The node and each of its
+    /// windows get one, or with `window` only that window.
     /// A new keyframe holds the values that the picture gets on its frame,
     /// with the `start` and `end` of the project's `dynamics_profile`. A
     /// keyframe already on that frame takes the `kind`. Returns the `frame`
@@ -3845,6 +3846,11 @@ pub enum Request {
         /// each corrector and each key mixer.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
+        /// With `node`: only the keyframes of this window of the node, in
+        /// its own track. Left out: the keyframes of the node and of each of
+        /// its windows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        window: Option<usize>,
         /// Left out: the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
@@ -3876,6 +3882,11 @@ pub enum Request {
         layer: Option<usize>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
+        /// With `node`: only the keyframes of this window of the node, in
+        /// its own track. Left out: the keyframes of the node and of each of
+        /// its windows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        window: Option<usize>,
         /// The frames of the keyframes: source frames on a clip, timeline
         /// frames on the timeline grade.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3910,6 +3921,11 @@ pub enum Request {
         layer: Option<usize>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
+        /// With `node`: only the keyframes of this window of the node, in
+        /// its own track. Left out: the keyframes of the node and of each of
+        /// its windows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        window: Option<usize>,
         /// The frames of the keyframes: source frames on a clip, timeline
         /// frames on the timeline grade.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3940,6 +3956,11 @@ pub enum Request {
         layer: Option<usize>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
+        /// With `node`: only the keyframes of this window of the node, in
+        /// its own track. Left out: the keyframes of the node and of each of
+        /// its windows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        window: Option<usize>,
         /// The frames of the keyframes: source frames on a clip, timeline
         /// frames on the timeline grade.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4051,6 +4072,11 @@ pub enum Request {
         /// `inner`. `outside` puts them back on an even edge.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         outer: Option<Vec<[f64; 2]>>,
+        /// Auto-Keyframe of the window: on, a change on a frame where the
+        /// window has no keyframe first adds a Dynamic keyframe there. Not
+        /// with `frame_mode`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        auto_key: Option<bool>,
     },
     /// Turn a circle, a linear window or a polygon of a corrector into a
     /// curve of the same shape, with no softness. The curve goes last in

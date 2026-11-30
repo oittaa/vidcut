@@ -208,26 +208,20 @@ fn keyed_nodes(g: &Grade) -> Vec<u32> {
 
 fn keys_of(g: &Grade, track: Option<u32>) -> Vec<(i64, bool)> {
     match track {
-        Some(n) => g.node(n).map_or(Vec::new(), |d| {
-            d.keys.iter().map(|k| (k.frame, !k.is_static())).collect()
-        }),
-        None => g
-            .key_frames()
-            .into_iter()
-            .map(|f| {
-                let moving = (g.nodes.iter())
-                    .filter_map(|d| d.key_on(f))
-                    .any(|k| !k.is_static());
-                (f, moving)
-            })
-            .collect(),
+        Some(n) => g.node(n).map_or(Vec::new(), GradeNode::marks),
+        None => {
+            let mut marks: Vec<(i64, bool)> = g.nodes.iter().flat_map(GradeNode::marks).collect();
+            marks.sort_unstable_by_key(|m| (m.0, !m.1));
+            marks.dedup_by_key(|m| m.0);
+            marks
+        }
     }
 }
 
 fn has_marks(g: &Grade, track: Option<u32>) -> bool {
     (g.nodes.iter().zip(1u32..))
         .filter(|(_, n)| track.is_none_or(|t| t == *n))
-        .any(|(d, _)| d.keys.iter().any(|k| k.edl))
+        .any(|(d, _)| d.has_edl_keys())
 }
 
 fn paint_glyph(painter: &Painter, at: Pos2, glyph: &str, tint: Color32) {
@@ -731,13 +725,13 @@ impl Workspace {
             KeyAct::Attributes(k) => {
                 let key = (g.nodes.iter().zip(1u32..))
                     .filter(|(_, n)| k.node.is_none_or(|m| m == *n))
-                    .find_map(|(d, _)| d.key_on(k.frame));
-                if let Some(key) = key {
+                    .find_map(|(d, _)| d.keys_on(k.frame).first().copied());
+                if let Some((_, start, end)) = key {
                     self.effects_page.grade_keys.dynamics = Some(Dynamics {
                         of: of.clone(),
                         key: k,
-                        start: key.start,
-                        end: key.end,
+                        start,
+                        end,
                     });
                 }
                 return;
@@ -780,8 +774,8 @@ impl Workspace {
 fn key_menu(ui: &mut Ui, g: &Grade, k: Picked, frames: &[i64]) -> Option<KeyAct> {
     let kinds: Vec<bool> = (g.nodes.iter().zip(1u32..))
         .filter(|(_, n)| k.node.is_none_or(|m| m == *n))
-        .flat_map(|(d, _)| frames.iter().filter_map(|f| d.key_on(*f)))
-        .map(|key| key.is_static())
+        .flat_map(|(d, _)| frames.iter().flat_map(|f| d.keys_on(*f)))
+        .map(|(kind, ..)| kind == GradeKeyKind::Static)
         .collect();
     let mut act = None;
     if kinds.iter().any(|s| *s) && ui.button("Change to Dynamic Keyframe").clicked() {
