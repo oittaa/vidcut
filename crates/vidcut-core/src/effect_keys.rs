@@ -6,10 +6,10 @@ use crate::keyframes::{
     scale_channel, split_channel, value_at, value_paired,
 };
 use crate::model::{
-    Background, Blur, Clip, DaySky, Ease, Effect, EffectKeys, EffectKind, EffectValue, FastNoise,
-    FilmGrain, GaussianBlur, Glow, Keyframe, Mandelbrot, Mask, Merge, MosaicBlur, Node, Pattern,
-    PatternKind, Picture, Plasma, ShadingElement, Sharpen, TextPlus, Title, TitleShadow, Tool,
-    Vignette,
+    Background, Blur, Clip, ColorSpaceTransform, DaySky, Ease, Effect, EffectKeys, EffectKind,
+    EffectValue, FastNoise, FilmGrain, GaussianBlur, Glow, Keyframe, Mandelbrot, Mask, Merge,
+    MosaicBlur, Node, Pattern, PatternKind, Picture, Plasma, ShadingElement, Sharpen, TextPlus,
+    Title, TitleShadow, Tool, Vignette,
 };
 
 type Range = (f64, f64);
@@ -246,7 +246,17 @@ fn slot(kind: &mut EffectKind, value: EffectValue) -> Slot<'_> {
         EffectKind::FilmGrain(g) => grain_slot(g, value),
         EffectKind::Vignette(v) => vignette_slot(v, value),
         EffectKind::Sharpen(s) => sharpen_slot(s, value),
-        EffectKind::ColorSpaceTransform(_) => None,
+        EffectKind::ColorSpaceTransform(t) => transform_slot(t, value),
+    }
+}
+
+fn transform_slot(t: &mut ColorSpaceTransform, value: EffectValue) -> Slot<'_> {
+    match value {
+        EffectValue::MaxOutput => Some((
+            t.max_output.get_or_insert(ColorSpaceTransform::MAX_OUTPUT),
+            ColorSpaceTransform::MAX_OUTPUTS,
+        )),
+        _ => None,
     }
 }
 
@@ -264,7 +274,7 @@ fn point_slot(kind: &mut EffectKind, value: EffectValue) -> Point<'_> {
 }
 
 impl EffectValue {
-    pub const ALL: [EffectValue; 183] = [
+    pub const ALL: [EffectValue; 184] = [
         EffectValue::Blend,
         EffectValue::Strength,
         EffectValue::VerticalStrength,
@@ -338,6 +348,7 @@ impl EffectValue {
         EffectValue::MediumDetails,
         EffectValue::LargeDetails,
         EffectValue::SharpenChroma,
+        EffectValue::MaxOutput,
         EffectValue::YSize,
         EffectValue::Level,
         EffectValue::SoftEdge,

@@ -1,4 +1,4 @@
-use crate::color_spaces::{self, Curve, Matrix, Ootf};
+use crate::color_spaces::{self, Curve, Light, Matrix, Ootf};
 use crate::composition::Corner;
 use crate::effect_keys::Keyed;
 use crate::keyframes::PictureValue;
@@ -10,8 +10,8 @@ use crate::model::{
     InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Media, Merge,
     MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, Pattern, Picture,
     PivotType, Plasma, PlasmaOperation, ReferenceTime, Scaling, ShadingElement, Sharpen, TextPlus,
-    Tool, Tracker, TrackerMerge, TrackerOperation, TransformGamutMapping, VideoInfo, Vignette,
-    VignetteMode, VignetteShape, WindowMethod,
+    Tool, Tracker, TrackerMerge, TrackerOperation, TransformGamutMapping, TransformToneMapping,
+    VideoInfo, Vignette, VignetteMode, VignetteShape, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::{Moving, Placed};
@@ -408,7 +408,7 @@ pub enum Work {
     Grain(Box<Graining>),
     Vignette(Shading),
     Sharpen(Sharpening),
-    Convert(Converting),
+    Convert(Box<Converting>),
     Grade {
         graded: Box<crate::grade::Graded>,
         back: [f64; 8],
@@ -928,10 +928,45 @@ impl Shading {
 pub struct Converting {
     pub input: Curve,
     pub output: Curve,
+    pub white: f64,
     pub matrix: Matrix,
     pub inverse: Option<Ootf>,
     pub forward: Option<Ootf>,
     pub clip: bool,
+    pub tone: Option<Toning>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Toning {
+    pub input: Light,
+    pub output: Light,
+    pub to_scene: bool,
+    pub to_display: bool,
+    pub max_output: Option<f64>,
+}
+
+impl Toning {
+    fn of(t: &ColorSpaceTransform) -> Option<Self> {
+        if t.tone() != TransformToneMapping::Clip {
+            return None;
+        }
+        let side = |light: Light, boxed: bool| if boxed { Light::Scene } else { light };
+        let input = side(t.input_curve().light(), t.inverse());
+        let output = side(t.output_curve().light(), t.forward());
+        let linear = input == Light::Linear && output == Light::Linear;
+        let turns = |own: Light, other: Light| match own {
+            Light::Hdr { .. } => true,
+            Light::Scene => false,
+            Light::Display | Light::Linear => other != Light::Scene && !linear,
+        };
+        Some(Self {
+            input,
+            output,
+            to_scene: turns(input, output),
+            to_display: turns(output, input),
+            max_output: t.custom_max().then(|| t.max_nits()),
+        })
+    }
 }
 
 impl Converting {
@@ -941,13 +976,20 @@ impl Converting {
         } else {
             color_spaces::between
         };
+        let white = if t.white_203() {
+            color_spaces::REFERENCE_WHITE
+        } else {
+            color_spaces::SDR_PEAK
+        };
         Self {
             input: t.input_curve().curve(),
             output: t.output_curve().curve(),
+            white,
             matrix: move_primaries(t.input_space().primaries(), t.output_space().primaries()),
-            inverse: t.inverse().then(|| t.input_curve().ootf()),
-            forward: t.forward().then(|| t.output_curve().ootf()),
+            inverse: t.inverse().then(|| t.input_curve().ootf(white)),
+            forward: t.forward().then(|| t.output_curve().ootf(white)),
             clip: t.gamut() == TransformGamutMapping::Clip,
+            tone: Toning::of(t),
         }
     }
 
@@ -957,6 +999,7 @@ impl Converting {
             && self.inverse.is_none()
             && self.forward.is_none()
             && !self.clip
+            && self.tone.is_none()
     }
 }
 
@@ -994,7 +1037,7 @@ impl Working {
                 if converting.still() && e.use_alpha {
                     return None;
                 }
-                Work::Convert(converting)
+                Work::Convert(Box::new(converting))
             }
         };
         Some(Self {

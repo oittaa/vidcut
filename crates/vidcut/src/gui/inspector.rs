@@ -9,6 +9,7 @@ use egui_phosphor::regular::{
     LOCK_SIMPLE_OPEN, STOP, TRASH,
 };
 use serde_json::{Value, json};
+use vidcut_core::color_spaces::Light;
 use vidcut_core::composition::Corner;
 use vidcut_core::effect_keys::Keyed;
 use vidcut_core::generators::{Axis, CENTER};
@@ -25,8 +26,8 @@ use vidcut_core::model::{
     Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaOperation,
     Project, ReferenceTime, Retime, ShadingElement, Sharpen, Speed, SubPixel, Subject, TextLayout,
     TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, TransformGamma,
-    TransformGamutMapping, TransformSpace, Upscaler, Vignette, VignetteMode, VignetteShape,
-    WindowMethod, ZoomBox,
+    TransformGamutMapping, TransformSpace, TransformToneMapping, Upscaler, Vignette, VignetteMode,
+    VignetteShape, WindowMethod, ZoomBox,
 };
 use vidcut_core::ops::picture::{cleared, effect_checked, has_picture};
 use vidcut_core::place::{crop_unit, mapped};
@@ -143,6 +144,7 @@ enum Knob {
     Grain(GrainKnob),
     Vignette(VignetteKnob),
     Sharpen(SharpenKnob),
+    MaxOutput,
     Blend,
 }
 
@@ -707,6 +709,12 @@ impl Knob {
             Knob::Grain(k) => k.dial(),
             Knob::Vignette(k) => k.dial(),
             Knob::Sharpen(k) => k.dial(),
+            Knob::MaxOutput => Dial {
+                label: "Max. Output",
+                usual: ColorSpaceTransform::MAX_OUTPUT,
+                range: pair(ColorSpaceTransform::MAX_OUTPUTS),
+                speed: 1.0,
+            },
             Knob::Blend => Dial {
                 label: "Blend",
                 usual: 1.0,
@@ -724,6 +732,7 @@ impl Knob {
             (Knob::Grain(k), EffectKind::FilmGrain(g)) => k.read(g),
             (Knob::Vignette(k), EffectKind::Vignette(s)) => k.read(s),
             (Knob::Sharpen(k), EffectKind::Sharpen(s)) => k.read(s),
+            (Knob::MaxOutput, EffectKind::ColorSpaceTransform(t)) => t.max_nits(),
             (Knob::Blend, _) => e.mixed(),
             _ => self.dial().usual,
         }
@@ -740,6 +749,7 @@ impl Knob {
             (Knob::Grain(k), EffectKind::FilmGrain(g)) => k.put(g, v),
             (Knob::Vignette(k), EffectKind::Vignette(s)) => k.put(s, v),
             (Knob::Sharpen(k), EffectKind::Sharpen(s)) => k.put(s, v),
+            (Knob::MaxOutput, EffectKind::ColorSpaceTransform(t)) => t.max_output = Some(v),
             (Knob::Blend, _) => out.blend = Some(v),
             _ => {}
         }
@@ -787,6 +797,9 @@ impl Knob {
             (Knob::Grain(k), EffectKind::FilmGrain(g)) => k.param(g),
             (Knob::Vignette(k), EffectKind::Vignette(s)) => k.param(s),
             (Knob::Sharpen(k), EffectKind::Sharpen(s)) => k.param(s),
+            (Knob::MaxOutput, EffectKind::ColorSpaceTransform(t)) => {
+                ("max_output", json!(t.max_nits()))
+            }
             _ => ("blend", json!(e.mixed())),
         }
     }
@@ -4869,10 +4882,14 @@ fn knob(ui: &mut egui::Ui, i: &Inspector, (n, k): (usize, Knob), e: &Effect, act
     );
 }
 
-fn check(
+fn check(ui: &mut egui::Ui, shown: (usize, &str, bool, bool), put: &str, acts: &mut Vec<Act>) {
+    check_if(ui, shown, (put, true), acts);
+}
+
+fn check_if(
     ui: &mut egui::Ui,
     (n, name, now, usual): (usize, &str, bool, bool),
-    put: &str,
+    (put, active): (&str, bool),
     acts: &mut Vec<Act>,
 ) {
     let set = |on: bool| {
@@ -4882,10 +4899,13 @@ fn check(
     };
     label(ui, name, now != usual);
     let mut on = now;
-    if ui.checkbox(&mut on, "").clicked() {
+    if ui
+        .add_enabled(active, egui::Checkbox::new(&mut on, ""))
+        .clicked()
+    {
         acts.push(set(on));
     }
-    if reset(ui, now != usual) {
+    if reset(ui, active && now != usual) {
         acts.push(set(usual));
     }
     ui.end_row();
@@ -5484,11 +5504,16 @@ fn effect_main(ui: &mut egui::Ui, i: &Inspector, (n, e): (usize, &Effect), acts:
         EffectKind::FilmGrain(g) => grain_main(ui, i, (n, e, g), acts),
         EffectKind::Vignette(v) => vignette_main(ui, i, (n, e, v), acts),
         EffectKind::Sharpen(_) => sharpen_main(ui, i, (n, e), acts),
-        EffectKind::ColorSpaceTransform(t) => transform_main(ui, (n, t), acts),
+        EffectKind::ColorSpaceTransform(t) => transform_main(ui, i, (n, e, t), acts),
     }
 }
 
-fn transform_main(ui: &mut egui::Ui, (n, t): (usize, &ColorSpaceTransform), acts: &mut Vec<Act>) {
+fn transform_main(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, e, t): (usize, &Effect, &ColorSpaceTransform),
+    acts: &mut Vec<Act>,
+) {
     let spaces = (
         &TransformSpace::ALL[..],
         TransformSpace::title as fn(_) -> _,
@@ -5518,6 +5543,17 @@ fn transform_main(ui: &mut egui::Ui, (n, t): (usize, &ColorSpaceTransform), acts
         acts.push(Act::EffectSet(n, swapped));
     }
     ui.end_row();
+    let tones = (
+        &TransformToneMapping::ALL[..],
+        TransformToneMapping::title as fn(_) -> _,
+    );
+    let shown = (n, "tone_mapping", "Tone Mapping Method");
+    transform_menu(ui, shown, (t.tone(), tones), acts);
+    if t.tone() == TransformToneMapping::Clip {
+        let shown = (n, "Use Custom Max. Output", t.custom_max(), false);
+        check(ui, shown, "custom_max_output", acts);
+        knob(ui, i, (n, Knob::MaxOutput), e, acts);
+    }
     let maps = (
         &TransformGamutMapping::ALL[..],
         TransformGamutMapping::title as fn(_) -> _,
@@ -5534,6 +5570,9 @@ fn transform_folds(ui: &mut egui::Ui, (n, t): (usize, &ColorSpaceTransform), act
         check(ui, shown, "inverse_ootf", acts);
         let shown = (n, "Use White Point Adaptation", t.adapts(), true);
         check(ui, shown, "white_point_adaptation", acts);
+        let hdr = matches!(t.output_curve().light(), Light::Hdr { .. });
+        let shown = (n, "Use HDR 203 Nits Diffuse White", t.white_203(), true);
+        check_if(ui, shown, ("diffuse_white_203", hdr), acts);
     });
 }
 

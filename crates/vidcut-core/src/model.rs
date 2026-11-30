@@ -8319,7 +8319,7 @@ pub struct EffectKeys {
 /// `tracker` has `x_offset` and `y_offset`, and a `point` pattern also
 /// `search_width` and `search_height`.
 /// `freeze` of a Film Grain is a curve from 0 to 1. Freeze is on where the
-/// curve is 0.5 or more.
+/// curve is 0.5 or more. A Color Space Transform has `max_output`.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -8398,6 +8398,7 @@ pub enum EffectValue {
     MediumDetails,
     LargeDetails,
     SharpenChroma,
+    MaxOutput,
     YSize,
     Level,
     SoftEdge,
@@ -8731,6 +8732,18 @@ pub struct ColorSpaceTransform {
     /// The curve of the picture that goes out. Usual: `gamma24`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_gamma: Option<TransformGamma>,
+    /// How the light of the input fits into the range of the output.
+    /// Usual: `none`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone_mapping: Option<TransformToneMapping>,
+    /// With `tone_mapping` `clip`, `max_output` is the top of the output
+    /// when it is below the peak of `output_gamma`. Usual: false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_max_output: Option<bool>,
+    /// The top of the output in nits, from 48 to 10000, with
+    /// `custom_max_output`. Usual: 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output: Option<f64>,
     /// What happens to colors outside the output gamut. Usual: `none`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gamut_mapping: Option<TransformGamutMapping>,
@@ -8747,6 +8760,33 @@ pub struct ColorSpaceTransform {
     /// and the whites do not. Usual: true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub white_point_adaptation: Option<bool>,
+    /// 1.0 in the linear light of the ST2084 and HLG gammas is 203 nits.
+    /// Off, it is 100 nits. Usual: true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diffuse_white_203: Option<bool>,
+}
+
+/// How a color space transform fits the light of the input into the range
+/// of the output, in the order of the menu.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransformToneMapping {
+    /// The light stays as it is.
+    #[default]
+    None,
+    /// The light stops at the low end and the top of the output gamma.
+    Clip,
+}
+
+impl TransformToneMapping {
+    pub const ALL: [TransformToneMapping; 2] = [Self::None, Self::Clip];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Clip => "Clip",
+        }
+    }
 }
 
 /// What a color space transform does to colors outside the output gamut, in
@@ -10168,6 +10208,9 @@ impl Sharpen {
 }
 
 impl ColorSpaceTransform {
+    pub const MAX_OUTPUT: f64 = 100.0;
+    pub const MAX_OUTPUTS: (f64, f64) = (48.0, 10000.0);
+
     pub fn input_space(&self) -> TransformSpace {
         self.input_color_space.unwrap_or_default()
     }
@@ -10198,6 +10241,22 @@ impl ColorSpaceTransform {
 
     pub fn adapts(&self) -> bool {
         self.white_point_adaptation.unwrap_or(true)
+    }
+
+    pub fn tone(&self) -> TransformToneMapping {
+        self.tone_mapping.unwrap_or_default()
+    }
+
+    pub fn custom_max(&self) -> bool {
+        self.custom_max_output.unwrap_or(false)
+    }
+
+    pub fn max_nits(&self) -> f64 {
+        self.max_output.unwrap_or(Self::MAX_OUTPUT)
+    }
+
+    pub fn white_203(&self) -> bool {
+        self.diffuse_white_203.unwrap_or(true)
     }
 }
 

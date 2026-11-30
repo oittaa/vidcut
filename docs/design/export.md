@@ -907,7 +907,10 @@ The effects of a picture ([spec §8.16](../spec.md#816-effects-pp-765-3526-3536)
   - The fit of the picture sets its size (`OnFrame.fit`). Thus a Zoom and a Pan do not change the shape.
 - `place::Sharpening` holds the gain of each band of a Sharpen, for the brightness and for the colors.
   - A Sharpen with all gains at 0 and Use Alpha on is no work at all (`Sharpening::still`).
-- `place::Converting` holds the two curves, the matrix, the two OOTFs and the gamut clip of a Color Space Transform.
+- `place::Converting` holds the two curves, the matrix, the two OOTFs, the gamut clip and the tone clip of a Color Space Transform.
+  - `Converting::white` is the nits of 1.0 for the ST2084 and HLG curves: `REFERENCE_WHITE`, or `SDR_PEAK` with the 203-nit box off.
+  - `place::Toning` holds Tone Mapping Clip: the `Light` of each side, the two steps between scene and display light, and Max. Output.
+  - `TransformGamma::light` gives the kind of light of each gamma. `Toning::of` decides the steps from the two kinds.
   - `color_spaces::Curve` gives each curve as a kind and twelve numbers (`Curve::shader`). One kind serves all the curves of one form.
   - `color_spaces::between` makes the matrix through CIE XYZ, from the primaries and the white of `TransformSpace::primaries`.
   - `color_spaces::adapted` adds a linear CAT02 between the two whites. `Converting::of` takes it when Use White Point Adaptation is on.
@@ -973,6 +976,10 @@ The draw:
     - PQ uses `decode` of `transfer.wgsl` and `encode` of `picture.wgsl`. HLG uses `hlg_scene` and `hlg_signal` of `transfer.wgsl`.
     - Thus the timeline and the effect share one copy of each HDR curve.
   - `scene_to_display` and `display_to_scene` do the OOTF with `encoded` and `decoded`.
+  - Tone Mapping Clip uses the same two functions for its steps between scene and display light. `reach` gives the scale of an HDR side.
+    - `tone_levels` finds the peaks, the top and the low end from the two curves: `decoded` at the codes 0 and 1.
+    - Why in the shader: the curves are only in WGSL. A second copy in Rust could drift from the first.
+    - `displayed` does the steps after the clip. The code of a gray at the top, through the same steps, is the largest code (`fs_color_transform`).
   - With the same color space in and out, it skips the matrix. Why: a code value far above 1 can decode past the range of a 32-bit float, and 0 × infinity is NaN.
 - A canvas with fewer pixels than the frame draws a frame with a Sharpen whole, at the frame size (`place::whole_frame`, `Working::at_frame_size`).
   - A second `Screen` draws the layers, the compound clips, the adjustment clips and the timeline grade at the frame size (`Screen::draw_whole`).
