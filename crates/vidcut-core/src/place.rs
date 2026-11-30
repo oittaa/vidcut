@@ -936,13 +936,15 @@ pub struct Converting {
 
 impl Converting {
     fn of(t: &ColorSpaceTransform) -> Self {
+        let move_primaries = if t.adapts() {
+            color_spaces::adapted
+        } else {
+            color_spaces::between
+        };
         Self {
             input: t.input_curve().curve(),
             output: t.output_curve().curve(),
-            matrix: color_spaces::between(
-                t.input_space().primaries(),
-                t.output_space().primaries(),
-            ),
+            matrix: move_primaries(t.input_space().primaries(), t.output_space().primaries()),
             inverse: t.inverse().then(|| t.input_curve().ootf()),
             forward: t.forward().then(|| t.output_curve().ootf()),
             clip: t.gamut() == TransformGamutMapping::Clip,

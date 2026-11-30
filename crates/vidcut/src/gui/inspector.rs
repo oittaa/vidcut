@@ -5532,6 +5532,8 @@ fn transform_folds(ui: &mut egui::Ui, (n, t): (usize, &ColorSpaceTransform), act
         check(ui, shown, "forward_ootf", acts);
         let shown = (n, "Apply Inverse OOTF", t.inverse(), false);
         check(ui, shown, "inverse_ootf", acts);
+        let shown = (n, "Use White Point Adaptation", t.adapts(), true);
+        check(ui, shown, "white_point_adaptation", acts);
     });
 }
 

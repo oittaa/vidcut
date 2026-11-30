@@ -6,6 +6,6 @@
 - Gamut Mapping Method: Saturation Compression.
 - Use HDR Standard Conversion and Use HDR 203 Nits Diffuse White. Measure them off.
 - Make the OOTF boxes change with the menus. Measure the rule.
-- Use White Point Adaptation, with the ACES, P3-D60, P3-DCI and XYZ color spaces.
+- DCDM: measure its White Point Adaptation, which is not plain CAT02.
 - Alpha, the Color page node, OTIO and the keyframes of the sliders.
 - The tool on the Effects page.

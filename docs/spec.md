@@ -2867,10 +2867,16 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The decode of ACEScct stops at 65504.
     - A decode past the range of 32-bit floats gives Inf or NaN.
   - The color spaces, with Linear as both gammas and both methods at None:
-    - Each matrix goes through CIE XYZ, from the primaries of the papers of the makers and a D65 white.
+    - Each matrix goes through CIE XYZ, from the primaries and the white of each color space.
     - Blackmagic Design Wide Gamut Gen 4 / 5 has a D65 white too, not the white x 0.312717, y 0.3290312 of its paper.
     - DJI D-Gamut comes from its primaries, not from the rounded matrix of the white paper of DJI.
     - Between two color spaces with a D65 white, Use White Point Adaptation changes nothing.
+    - With Use White Point Adaptation on, a linear CAT02 changes the white of the input to the white of the output. Off, only the primaries change.
+    - ACES (AP0), ACES (AP1), P3-D60, P3-DCI and XYZ (CIE) show it, each with Rec.709 or Rec.2020, in 20 cases.
+    - ACES (AP0) and ACES (AP1) have the ACES white: x 0.32168, y 0.33767.
+    - P3-D60 has the white x 0.32169, y 0.3378. This is not the ACES white. P3-DCI has the white x 0.314, y 0.351.
+    - XYZ (CIE) has the white E: x 1/3, y 1/3.
+    - DCDM has the white E with the box off. With the box on, DCDM to Rec.709 does not give plain CAT02. Its rule is not measured.
     - Adobe RGB converts nothing ([gotchas](gotchas.md#resolves-renders)). Adobe RGB to Rec.709, Rec.709 to Adobe RGB and Adobe RGB to Rec.2020 give the picture unchanged.
   - The HDR gammas, with Rec.709 as both color spaces, both methods at None and both HDR boxes on:
     - 1.0 in linear light is 203 nits.
@@ -2905,29 +2911,32 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - One exception is HLG with the forward OOTF, where the luminance is near 0 and a value is below 0.
     - There, the 32-bit rounding of Resolve moves Yd. The difference is 5e-3 or less, in 240 pixels.
   - The matrix is the RGB to CIE XYZ matrix of the input, then the XYZ to RGB matrix of the output.
-  - All the color spaces have a D65 white. Thus vidcut does no white point adaptation.
+  - With Use White Point Adaptation on, a linear CAT02 between the two whites comes between the two XYZ matrices.
   - The primaries of each color space are those of the paper of its maker:
     - ARRI Wide Gamut 3 and 4: the papers of ARRI. Blackmagic Design Wide Gamut Gen 4 / 5: the Generation 5 Color Science paper.
     - Canon Cinema Gamut: the primaries of Canon. DaVinci Wide Gamut: the paper of Blackmagic Design. DJI D-Gamut: the white paper of DJI.
     - Fujifilm F-Gamut C: the F-Log2 C data sheet. Panasonic V-Gamut: the reference of Panasonic. REDWideGamutRGB: the IPP2 paper of RED.
     - Sony S-Gamut3 and S-Gamut3.Cine: the technical summary of Sony. Sony S-Gamut has the primaries of S-Gamut3.
     - Adobe RGB: Adobe RGB (1998). SMPTE-C: SMPTE RP 145. sRGB has the primaries of BT.709, and Rec.2100 has those of BT.2020.
-  - vidcut and Resolve give the same values for the 18 color spaces other than Adobe RGB, within 2e-7.
+    - ACES (AP0): SMPTE ST 2065-1. ACES (AP1): Academy S-2014-004. P3-D60, P3-D65 and P3-DCI: the primaries of SMPTE EG 432-1.
+    - XYZ (CIE) has the three axes of CIE XYZ as its primaries.
+  - The whites of the color spaces are those above. The other color spaces have a D65 white.
+  - vidcut and Resolve give the same values for the 23 color spaces other than Adobe RGB, within 5e-7, in 90 cases.
   - vidcut converts Adobe RGB. Resolve does not.
   - With the same input and output, the picture does not change.
   - Only the curves above and Gamut Mapping Clip stop the colors. Nothing else stops them at 0 or 1.
   - The alpha does not change. Use Alpha on: it works on the premultiplied colors. Off: it works on the colors without their alpha (not measured).
 - **Color Space Transform in vidcut:**
   - The menus have the color spaces of `TransformSpace` and the gammas of `TransformGamma`, with the names and the order of the menus above.
-  - vidcut has 19 of the 48 color spaces and 40 of the 66 gammas ([todo](todo/color-space-transform.md)).
+  - vidcut has 24 of the 48 color spaces and 40 of the 66 gammas ([todo](todo/color-space-transform.md)).
   - The defaults are Rec.709 and Gamma 2.4 for the input and for the output. Thus a new effect changes nothing.
     - vidcut does not have Use timeline ([todo](todo/color-space-transform.md)).
   - Tone mapping is always None. Gamut Mapping Method has None and Clip ([todo](todo/color-space-transform.md)).
-  - Advanced has Apply Forward OOTF and Apply Inverse OOTF. They are always active, and the menus do not change them.
-  - vidcut does not have Use White Point Adaptation and the two HDR boxes. It works as with both HDR boxes on.
+  - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation. They are always active, and the menus do not change them.
+  - vidcut does not have the two HDR boxes. It works as with both HDR boxes on.
   - Swap sets the input to the output and the output to the input, also the two OOTF boxes, in one undo step.
   - The menus and the boxes take no keyframes.
-  - `effects.set` takes `input_color_space`, `input_gamma`, `output_color_space`, `output_gamma`, `gamut_mapping`, `forward_ootf` and `inverse_ootf`.
+  - `effects.set` takes `input_color_space`, `input_gamma`, `output_color_space`, `output_gamma`, `gamut_mapping`, `forward_ootf`, `inverse_ootf` and `white_point_adaptation`.
 - **Keyframes of effect values** (pp. 747, 1250–1251):
   - Each group of an applied effect in the Effects panel of the Inspector has a Keyframe button with Previous and Next buttons (p. 747).
   - The button adds or removes a keyframe at the playhead, on each parameter of the group (p. 747).
@@ -5434,6 +5443,10 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
   - Invert does not blend. It changes on the frame of the next keyframe.
   - A window that is off on one keyframe and on at the next is off up to the frame of the next keyframe.
   - A change between keyframes goes to the keyframe before the playhead and to its Static partner, as a change of the values.
+  - Mark > Add Keyframe adds a keyframe to each track of the corrector, except Open FX.
+  - Add Dynamic Keyframe in the track of a window adds a keyframe to that track, to the corrector and to Master only.
+    - A change of another value, such as Gain, then changes it on all frames. Its own track has only its keyframe at frame 0.
+  - Automatic Keyframing is a button of each track, kept for each clip. With it on, a change of a value of that track adds a keyframe to it.
   - vidcut: each keyframe of a corrector holds its windows. Thus the windows have no tracks of their own ([todo](todo/gaps.md)).
   - vidcut: the numbers blend in the same way. The scale of the Size blends on each shape (not measured).
   - vidcut: on, Invert, Mask and the name change on the frame of the next keyframe.
@@ -5450,15 +5463,44 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - On a frame with no tracking data, the window stays where it was at the first or the last tracked frame (p. 3310).
     - Copy Track Data and Paste Track Data work between windows of one node. A paste keeps the shape of the window (p. 3311).
   - Measured on a 1920 × 1080 timeline, with circles, linear windows and a polygon:
-    - A track holds a 3 × 3 matrix for each tracked frame. The matrix of the first tracked frame is the identity.
-    - The matrix moves a place on the first tracked frame to its place on that frame.
+    - A track holds a 3 × 3 matrix for each tracked frame.
+    - A track forward has the identity on the frame where it starts. Each matrix moves a place on that frame to its place on its own frame.
+    - Before the first tracked frame, the window is at its place on that frame.
+    - A track in reverse from a frame keeps the matrix of that frame. It goes on from that matrix and replaces the matrices before it.
+      - In the read, no frame then holds the identity. The frame where the track forward started holds a move of 0.13 pixels.
     - A place is in pixels of the timeline, with x to the right and y up from the pixel (960, 540).
-    - The key of a tracked circle or linear window is its own key at the place that the inverse of the matrix gives.
-      - This fits each circle to 0.0005, also with Perspective 3D. It fits a linear window that pans, tilts and turns exactly.
-      - Thus a zoom scales the softness with the shape. The palette keeps its Size and Soft values.
-    - With Perspective 3D, the edges of a linear window are in the same place. Near its corners, its ramp is steeper than that rule gives. This is not solved.
-    - The corners of a polygon move by the matrix, and then go to whole pixels. One read fits this, with Perspective 3D, on frame 47.
-    - The palette values do not change on the tracked frames. A track adds no keyframe.
+    - The key of a tracked circle is its own key at the place that the inverse of the matrix gives. This fits each circle to 0.0005, also with Perspective 3D.
+      - A zoom scales the softness of a circle with its shape. The palette keeps its Size and Soft values.
+    - The corners of a tracked linear window move by the matrix. Each side is the straight line between its two moved corners.
+    - The ramp of a side has one width along the whole side, in pixels of the timeline.
+      - One point sets the width: the outer end of the softness of the side, at the first corner of the side.
+      - The first corner of the left side is its bottom left corner. For the top, the right and the bottom, it is top left, top right and bottom right.
+      - The matrix moves that point. Its distance from the moved side is half the width of the ramp.
+      - A side with Soft 0 has a ramp of one pixel.
+    - Five reads fit this to 0.0001. They have Soft 0, 1.25 and 4 and Rotate 0 and 30, on frames 24 and 47 of one track with Perspective 3D.
+      - The same point at the last corner, at the middle of the side or at the mitred corner gives errors of 0.0009 to 0.064.
+      - A track that only pans, tilts and turns gives the same key as the inverse of the matrix. One read shows this.
+    - The corners of a polygon move by the matrix, and then go to whole pixels. Six reads fit this to 0.00001, with Perspective 3D.
+      - The reads: Inside and Outside 0 on frames 0, 12, 24 and 36, and Inside and Outside 2 on frames 0 and 47.
+    - The graph of the Tracker palette shows Pan, Tilt, Zoom and Rotate for the frame of the playhead.
+      - Pan and Tilt are the move of the matrix, m02 and m12, in pixels.
+      - Zoom is the mean length of the first two columns of the matrix. Four frames with Perspective 3D fit this to two places.
+      - Rotate is the turn in radians. It is positive for a counter-clockwise turn on the screen.
+      - With Perspective 3D, two rules fit Rotate on four frames: the mean angle of the two columns, and atan2(m10 − m01, m00 + m11).
+    - Clear Selected Track Data removes the matrices of the frames in a box that is dragged in the graph.
+      - It removes the whole matrix of each frame, also when the box covers only one curve.
+      - In two reads, the window on those frames is on the straight line between its places at the ends of the gap.
+      - The tracked patch moved on a straight line in both reads. Thus they do not show the rule of the gap.
+    - A trim of the head of the clip does not move the track. The track stays on the source frames.
+    - In Clip mode, a change of a window value moves the window on all frames.
+    - In Frame mode, a change adds a keyframe to the graph, on the frame of the playhead.
+      - The graph has a keyframe on frame 0. A track adds keyframes to the graph on the frame where it starts and on the frame where it stops.
+      - These keyframes keep the Clip mode values. A change blends linearly from the keyframe before it to the keyframe after it.
+      - After the last keyframe, the values hold. A change in Clip mode adds the same change at each keyframe.
+      - Delete Keyframe removes the keyframe at the playhead. The values then blend between the keyframes that stay.
+      - The keyframes of the graph are not in the Keyframes panel.
+    - Reset Track Data on Active Window removes the track and the keyframes of the graph. The window then has its values of frame 0 on all frames.
+    - The palette values do not change on the tracked frames. A track adds no keyframe to the Keyframes panel.
     - Copy Track Data and Paste Track Data copy all matrices.
   - vidcut: `track` of a window holds one matrix for each frame from `first` on. `grade.window.track.set` puts a track on a window.
     - `grade.window.track.clear` takes the track off, as Reset Track Data on Active Window.
@@ -5472,7 +5514,8 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - `grade.get` shows each track. `grade.window.track.set` with that track on another window does Copy Track Data and Paste Track Data.
     - A copy of a node to another clip moves the frames of its tracks as it moves its keyframes (not measured).
     - An applied still moves its tracks in the same way. When it holds its keyframes on the frame of the still, each track holds its matrix of that frame (not measured).
-    - The Tracker palette and the outline of a tracked window in the viewer are not there yet ([todo](todo/window-tracking.md)).
+    - A tracked linear window follows the measured rule, also at an Aspect other than 50 (not measured).
+    - The Tracker palette, gaps in a track and the outline of a tracked window in the viewer are not there yet ([todo](todo/window-tracking.md)).
 
 Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.window.convert`, `grade.window.copy`, `grade.window.paste`, `grade.window.track.set` and `grade.window.track.clear`.
 

@@ -2106,6 +2106,7 @@ pub fn effect_shown(e: &Effect) -> Value {
             "gamut_mapping": t.gamut(),
             "forward_ootf": t.forward(),
             "inverse_ootf": t.inverse(),
+            "white_point_adaptation": t.adapts(),
         }),
     };
     if let (Some(out), Some(more)) = (out.as_object_mut(), more.as_object()) {
