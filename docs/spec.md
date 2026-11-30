@@ -2284,6 +2284,9 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - Shift on a corner lets Zoom X and Y change apart. Shift on a side changes the two by the same amount.
     - Shift on the handle above the center turns the picture as with no key.
     - Alt on the handle above the center does not turn the picture. The anchor point goes to the release point.
+    - After a drag of the anchor point, Zoom 2 and Rotation 30 zoom and turn the picture about the new point.
+      - The anchor point stays still on the screen, and Position stays 0, 0.
+      - Measured on a 3840×2160 timeline, at 2 anchor points, within 1 screen pixel.
     - Alt on the other handles, and Ctrl on each handle, give the values of no key.
     - No drag changes Pitch or Yaw, with no key, Shift, Alt or Ctrl.
   - vidcut: a title has handles of its own ([§8.14](#814-titles-pp-762764-11761178)).
@@ -10008,7 +10011,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - The handle above the box, or a drag just outside a corner, turns the picture about the anchor point. The pointer shows the angle.
     - With Alt, that drag does not turn the picture. It puts the anchor point at the pointer.
     - A cross marks the anchor point. A drag of the cross moves the anchor point, and Shift keeps it on the axis of the larger move.
-      - With a zoom or a turn, the picture then zooms and turns about the new point, as the Inspector values do (not measured).
+      - With a zoom or a turn, the picture then zooms and turns about the new point, as the Inspector values do. Resolve does the same, as measured ([§8.15](#815-transform-and-crop-pp-766768)).
     - Ctrl does not change a drag.
     - The Crop handles move one side each. The uncropped picture shows dashed.
     - A Crop handle crosses the picture until the crop of its side is 1, the whole picture. The handle stays.
