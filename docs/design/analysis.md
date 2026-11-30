@@ -442,8 +442,12 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - When this computer does not have that model, the palette asks to download it (`Wanted::Mask`, `Workspace::ask`).
   - The request goes with `download` only after a yes. After Not Now, the request does not go.
 - `Workspace::mask_controls` draws the clicks of the frame in the viewer. It maps them with the `Framing` of the Window palette.
-  - A click adds a click of the tool. A drag of a dot moves its click, and `grade.mask.set` goes when the mouse button comes up.
+  - A click adds a click of the tool, and selects it. A drag away from a dot adds a click at the press (`Workspace::mask_click`).
+  - A drag of a dot moves its click, and `grade.mask.set` goes when the mouse button comes up.
+- The tracked frames come from the maps that a track made (`magic_mask::tracked_frames`).
 - A track button tracks from the frame of the clicks that the frame at the playhead comes from (`magic_mask::source`).
+  - Track One Frame finds its frame at the edge of the tracked frames (`magic_mask::one_frame`). The `player.seek` goes after the track request.
+  - The jumps to the first and the last frame stop at click frames and at the edges (`magic_mask::stop`).
   - Stop Tracking cancels the jobs of kind `mask_track`.
 - The Delete key deletes the selected click (`Workspace::delete_mask_click`).
 

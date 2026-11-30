@@ -174,9 +174,7 @@ pub fn clicked(
             (Some(s), true) => s,
             (Some(s), false) if masks::RULES.joins => s,
             (_, false) => fresh,
-            (None, true) => last_subject(mask, frame).ok_or_else(|| {
-                Error::invalid("a negative click needs a subject on its frame: click on one first")
-            })?,
+            (None, true) => last_subject(mask, frame).unwrap_or(fresh),
         },
     };
     let on_frame = (mask.clicks.iter())

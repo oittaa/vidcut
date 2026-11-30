@@ -5756,6 +5756,42 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Positive clicks are blue, and negative clicks are red. A drag moves a click (p. 3282).
   - The Click list selects, turns on and off, and deletes each click (p. 3282).
   - The bar of each click shows its tracked frames in blue. A mark shows its reference frame (pp. 3283, 3286).
+- Measured in Resolve Studio 21.2, on the Color page, on one clip of 47 frames:
+  - The palette title is "AI Magic Mask 2". Reset All and a menu are at its right.
+  - The toolbar has the nine tracking controls in the order of the manual.
+    - Then come Add Click, Subtract Click, Add Paint Stroke, Subtract Paint Stroke and Brush Size.
+    - Then come Invert Mask, Toggle Mask Overlay and Mask Settings.
+  - Under the toolbar, the left half has the Click list. The right half has the Mask Settings: Quality, Smart Refine and the Matte Finesse controls.
+  - With no click, the list shows "No Mask" and "Draw a point in the viewer to create a mask."
+  - Add Click is on when the palette first opens. One of Add Click and Subtract Click is always on. The tool stays after a change of palette.
+  - The list has the row Overall Track. Then it has one row for each click: "Click 1", "Click 2". After a delete, the next clicks get new numbers.
+    - The row of a click has its name, a delete button and a bar. The bar has a dot of the click color, 2 pixels across, at the frame of the click.
+    - The bar of Overall Track shows each tracked frame in blue (51, 173, 220), 2 pixels tall. Before a track, it has no blue.
+    - A green check follows Overall Track when all the frames of the clip are tracked.
+    - The bars cover the frames of the clip. A clip with handles was not measured.
+  - A positive click is blue (51, 173, 219), and a negative click is red (242, 0, 33).
+  - A dot is 8 screen pixels across, and 12 when its click is selected.
+  - The new click is the selected click. The name of the selected row is bright.
+  - A pick of a row selects the click. The playhead stays (3 cases).
+  - A click shows only on its own frame, also with its row selected (3 cases).
+  - A drag that starts away from a dot adds a click at the place of the press. The selection stays (1 case).
+  - A drag of a dot on its own frame moves the click to the place of the release (1 case).
+  - The Delete key deletes the selected click, and the node stays. Undo takes back one change of a click at a time.
+  - A negative click as the first click, on a frame with no click, makes Click 1 with no error (1 case).
+  - Track One Frame Forward tracks the frame after the last tracked frame. Track One Frame Reverse tracks the frame before the first one (5 cases).
+    - The playhead goes to that frame. The frame at the playhead does not change which frame is tracked.
+    - When the tracked frames end at the last frame of the clip, Track One Frame Forward tracks nothing (1 case).
+      - The playhead then goes to the last tracked frame.
+    - With one click and no track, the frame of the click is the edge. Five steps from frame 46 tracked frames 41 to 45.
+  - Stop Tracking is not dim while no track runs.
+  - Go To Reference Frame went to frame 46 in 3 cases, with clicks at 10 and 46.
+    - Click 1 was at 46. The frame at the playhead and the selected row did not change the result.
+  - Go To First Frame of Tracked Area goes back to the nearest frame with a click, or to the first tracked frame (6 cases).
+    - With neither before the playhead, the playhead stays.
+  - Go To Last Frame of Tracked Area goes on to the nearest frame with a click, or to the last tracked frame (4 cases).
+  - After a change of a click, some tracked frames show red (255, 0, 0). The Mask Overlay shows no mask on them.
+    - Which frames turn red was not found. The 4 cases do not give one rule.
+  - Clear All Strokes from In to Out moved the playhead to frame 0. It kept the clicks and the track (1 case).
 - vidcut:
   - The Magic Mask is a part of a corrector of the grade of a clip ([design](design/analysis.md#subject-masks)).
   - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality or one click. `grade.mask.clear` deletes one click or all of them.
@@ -5773,6 +5809,8 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The model reads the picture that comes into the corrector, on the frame of the click and on each tracked frame.
   - A positive click outside the mask starts a new subject. A click on the mask of a subject goes to that subject (not measured).
   - A negative click outside the mask goes to the last subject of its frame.
+    - On a frame with no click, it starts a new subject. Thus it makes Click 1 with no error, as measured.
+    - The mask of a subject that has only negative clicks is not measured.
   - For each subject on each frame, the model gives 256 by 256 values over the frame. The values scale to the frame size, bilinear.
   - The mask is 1 where the value of a subject is above 0, and 0 elsewhere (not measured).
   - The mask of a frame is the union of the maps of its subjects. A frame with no clicks and no track has an empty mask.
@@ -5789,23 +5827,29 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Only a corrector of the grade of a clip has a Magic Mask. Each click is from 0 to 1 across and down the frame.
   - A click on a frame outside the clip, for example after a split, makes no mask. An export skips it.
   - The Magic Mask palette of the Color page is between Window and Key. `gui.page` with `palette` `magic_mask` selects it.
-    - Its toolbar has the tracking controls in the order of the manual, the two click tools, Invert Mask and Quality.
-    - The layout, the look of the clicks and the rules below that are marked "not measured" wait for a run ([todo](todo/subject-masks.md)).
-  - A click in the viewer sends `grade.mask.click`. The plus tool makes a positive click, and the minus tool a negative click.
-    - The plus tool is on when the palette opens (not measured).
-  - The viewer shows the clicks of the frame at the playhead: blue, red, or gray when off. A click shows only on its own frame (not measured).
+    - The toolbar, the two halves under it and the empty list are as measured. The toolbar has the controls that vidcut has.
+    - The right half has Quality.
+  - A click in the viewer sends `grade.mask.click`. Add Click makes a positive click, and Subtract Click a negative click.
+    - The click tool, the selection of a new click and a drag away from a dot are as measured.
+  - The viewer shows the clicks of the frame at the playhead, in the measured colors and sizes. A click that is off is gray.
     - A click on a dot selects it. A drag of a dot sends `grade.mask.set` with its new place. Delete deletes the selected click.
-  - The Click list has a row for each click: its switch, its color, its number, its subject, its bar and a delete button.
-    - A pick of a row selects the click and moves the playhead to its frame (not measured).
-  - A track button sends `grade.mask.track` from the frame of the clicks that the frame at the playhead comes from (not measured).
-    - That frame is the frame at the playhead when it has clicks. Else it is the frame of the clicks of its track.
-    - Track One Frame tracks up to the next frame, and the playhead moves to that frame (not measured).
-    - Stop Tracking cancels the job of the track (`jobs.cancel`).
-    - Go To Reference Frame goes to that frame of the clicks. With no such frame, it goes to the frame of the first click.
-    - Go To First Frame of Tracked Area and Go To Last Frame of Tracked Area go to the ends of the track from that frame.
+  - The Click list has Overall Track and the rows of the clicks, as measured. Each row also has the switch of its click (p. 3282).
+    - A tracked frame is a frame that a track reached, or the frame of the clicks that the track came from.
+    - The bar of a click also shows the frames that the track from it reached, in blue (p. 3283).
+    - The bars show the playhead as a line. A pick of a row selects the click, and the playhead stays.
+  - Track Forward, Track Reverse and Track Forward and Reverse send `grade.mask.track` (not measured).
+    - The track starts at the frame at the playhead when that frame has clicks. Else it starts at the frame of the clicks of its track.
+  - Track One Frame tracks at the edge of the tracked frames, as measured. It tracks from the frame of the clicks of the edge frame.
+    - With no tracked frame, the edge is the reference frame. Two clicks and no track are not measured.
+  - Stop Tracking cancels the job of the track (`jobs.cancel`). It is not dim.
+  - Go To Reference Frame goes to the frame of the clicks of the frame at the playhead. With no such frame, it goes to the frame of the first click.
+    - This rule gives frame 46 in the measured cases. The frame of Click 1 and the last frame with a click also give 46.
+    - Thus the rule is not measured.
+  - Go To First Frame of Tracked Area and Go To Last Frame of Tracked Area follow the measured rule.
+    - A click outside the tracked frames is also a stop (not measured).
   - Invert Mask and Quality send `grade.mask.set`. They act after the first click.
   - Reset in the palette sends `grade.clear` with `palette` `magic_mask`. It deletes the Magic Mask of the node (not measured).
-  - Mask Overlay, Smart Refine, Matte Finesse and the paint tools come later ([todo](todo/subject-masks.md)).
+  - The red frames, Mask Overlay, Smart Refine, Matte Finesse, the paint tools, the time ruler and the menu come later ([todo](todo/subject-masks.md)).
 
 ### 8.30 Smart Reframe (pp. 735, 771–772, 815, 920, 956–957, 1208)
 
