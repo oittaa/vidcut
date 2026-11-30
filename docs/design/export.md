@@ -512,7 +512,7 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - A side that the track pan makes silent has the gain 1 on the strip. Its lanes apply the whole gain of the sum. Thus a clip pan toward that side is heard.
   - Why: the track pan comes after the equalizer of the track. A strip mixes the clips of its lanes before it, so it cannot apply the pan of each clip.
   - When `pan_keyed` is present, `AudioMix` reads `Keyed::pan_at` at each sample.
-  - `AudioMix` multiplies the first two channels of a mix of two channels or more by those gains.
+  - `AudioMix` multiplies each left channel of the mix by the left gain and each right channel by the right gain (`channels_of`). A center and the LFE keep their level.
 - A piece has the `noise_reduction` of its clip when it changes the sound.
   - `Denoiser` is a spectral gate with its own short-time Fourier transforms. It reads ahead of the piece, as `Isolator` does.
   - It gets the sound after Voice Isolation and before the Dialogue Leveler.

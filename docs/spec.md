@@ -6566,11 +6566,19 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The curve between pan keyframes is the volume Bezier curve ([gotchas](gotchas.md#resolves-renders)).
   - vidcut: an OpenTimelineIO export writes `Fairlight Clip Pan` with `Enabled` from `pan_on` and `Key Frames` from `pan_keys`.
     - An OpenTimelineIO import reads `Enabled`, `pan` and `Key Frames` back.
-  - vidcut: a clip on a mono track pans by the law of a mono track. On a track of another type, it pans by the law of a stereo track (not measured).
+  - A clip on a 5.1, a 7.1 or an Adaptive 4 track pans into a Stereo bus with the gains of a stereo track.
+    - The near gain acts on each channel that goes to the near side. At a Pan to the left, these are L, Ls and channel 7 of a 7.1 clip.
+    - The far gain acts on each channel that goes to the far side.
+    - The C stays at −3 dB on each side at each Pan. The LFE is not heard.
+    - The cases are in 1 timeline. A 5.1 clip and a 7.1 clip have 9 Pans each.
+    - A 5.1 clip on an Adaptive 4 track has 5 Pans. A stereo clip on a 5.1 track has 3 Pans.
+  - The Pan into a 5.1 or a 7.1 bus, and the Pan with a track pan on these tracks, are not measured.
+  - vidcut: a clip on a mono track pans by the law of a mono track. On a track of another type, it pans by the law of a stereo track.
+    - The law of a stereo track on LRC, LCR, LRCS, LCRS, Quad, 5.0, 7.0 and the Film types is not measured.
     - The mono law has the measured values of the two tables. Between two of them, the square root of each gain changes in a straight line.
     - Each gain is then rounded to 0.1 dB.
   - vidcut: a mix of one channel has no sides. The Pan does not change it.
-  - vidcut: a mix of three channels or more applies the Pan to its first two channels.
+  - vidcut: the Pan acts on each left and each right channel of the mix: the front, the side and the back. It does not act on a center or on the LFE.
   - vidcut: a source of one channel plays at its full level on each side of a stereo mix.
   - vidcut: `clip.set`, `keyframes.*` and an OTIO import set a Pan past −100 or 100 to that limit. The clip keeps the limit.
 - **Clip equalizer** (pp. 743, 745–746, 3950–3952):
@@ -6969,6 +6977,8 @@ The Audio page follows the Fairlight page of the manual.
   - A Stereo bus goes into Stereo, Mono and 5.1 buses as a Stereo track does. A Mono bus goes into a Stereo bus as a Mono track does.
   - A 5.1 bus goes into a Stereo bus as a 5.1 track does, but its surrounds go at −3 dB, not at 0 dB.
   - vidcut: the other pairs of buses follow the rules of the tracks, with the surrounds of a bus at −3 dB (not measured).
+  - An Adaptive 4 track gives only channel 1 to L and channel 2 to R of a Stereo bus. Channels 3 and 4 are not heard (1 case).
+  - vidcut: channels 3 and 4 of an Adaptive 4 track are a C and a back center (§6). They go to L and R of a Stereo bus at −3 dB ([todo](todo/audio-page.md)).
   - vidcut: a channel of an Adaptive track that these rules do not cover follows the downmix of FFmpeg.
   - A bus that outputs to another bus has a pan. It acts on what goes to a Stereo or a 5.1 bus. vidcut has no bus pan yet ([todo](todo/audio-page.md)).
   - The Dialogue Leveler of a track needs a track of one or two channels (§9).

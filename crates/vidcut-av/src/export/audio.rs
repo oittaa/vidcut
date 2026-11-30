@@ -201,6 +201,13 @@ const FRONT: u64 = ffi::AV_CH_FRONT_LEFT | ffi::AV_CH_FRONT_RIGHT;
 const SIDES: u64 = ffi::AV_CH_SIDE_LEFT | ffi::AV_CH_SIDE_RIGHT;
 const BACKS: u64 = ffi::AV_CH_BACK_LEFT | ffi::AV_CH_BACK_RIGHT;
 const LEFTS: u64 = ffi::AV_CH_FRONT_LEFT | ffi::AV_CH_SIDE_LEFT | ffi::AV_CH_BACK_LEFT;
+const RIGHTS: u64 = ffi::AV_CH_FRONT_RIGHT | ffi::AV_CH_SIDE_RIGHT | ffi::AV_CH_BACK_RIGHT;
+
+fn channels_of(mask: u64, speakers: u64) -> u64 {
+    bits(mask & speakers)
+        .iter()
+        .fold(0, |m, s| m | 1 << (mask & (s - 1)).count_ones())
+}
 
 fn surround(mask: u64) -> u64 {
     if mask & BACKS == BACKS {
@@ -1251,6 +1258,7 @@ impl Lane {
                     10f32.powf(*gain_db as f32 / 20.0) * trim
                 };
                 let (track_pan, law) = (self.track_pan, self.track_law);
+                let (lefts, rights) = (channels_of(mask, LEFTS), channels_of(mask, RIGHTS));
                 let flat_sides =
                     (ch >= 2 && pan_keyed.is_none()).then(|| law.clip_gains(*pan, track_pan));
                 let mut block_sides = flat_sides;
@@ -1291,9 +1299,9 @@ impl Lane {
                         block_sides = Some(law.clip_gains(k.pan_at(k.at + p as f64), track_pan));
                     }
                     for c in 0..ch {
-                        let side = match (block_sides, c) {
-                            (Some((left, _)), 0) => left,
-                            (Some((_, right)), 1) => right,
+                        let side = match block_sides {
+                            Some((left, _)) if lefts >> c & 1 == 1 => left,
+                            Some((_, right)) if rights >> c & 1 == 1 => right,
                             _ => 1.0,
                         };
                         out[(done + i) * ch + c] += self.scratch[i * ch + c] * g * side;
