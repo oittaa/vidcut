@@ -5580,10 +5580,12 @@ pub struct WindowTrack {
     /// One matrix for each frame from `first` on: 3 by 3, row by row. It
     /// moves a place of the window to its place on that frame. A place is
     /// in pixels of the timeline, x to the right and y up from the place of
-    /// a window at `pan` 50 and `tilt` 50. A frame before `first` takes the
+    /// a window at `pan` 50 and `tilt` 50. Null for a frame with no data:
+    /// that frame blends the matrices next to it linearly, number by number.
+    /// The first and the last are not null. A frame before `first` takes the
     /// first matrix, and a frame after the last takes the last. From 1 to
     /// 1000000 matrices.
-    pub matrices: Arc<Vec<[f64; 9]>>,
+    pub matrices: Arc<Vec<Option<[f64; 9]>>>,
 }
 
 pub type CurvePoint = [[f64; 2]; 3];

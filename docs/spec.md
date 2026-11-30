@@ -5525,6 +5525,7 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - The tracking data is separate from the window values. A change of the window offsets it from the tracked path (p. 3309).
     - On a frame with no tracking data, the window stays where it was at the first or the last tracked frame (p. 3310).
     - Copy Track Data and Paste Track Data work between windows of one node. A paste keeps the shape of the window (p. 3311).
+    - Clear Selected Track Data deletes the parts of the curves in a box in the graph. Those parts then get linear interpolation (p. 3315).
   - Measured on a 1920 × 1080 timeline, with circles, linear windows and a polygon:
     - A track holds a 3 × 3 matrix for each tracked frame.
     - A track forward has the identity on the frame where it starts. Each matrix moves a place on that frame to its place on its own frame.
@@ -5567,6 +5568,10 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - Copy Track Data and Paste Track Data copy all matrices.
   - vidcut: `track` of a window holds one matrix for each frame from `first` on. `grade.window.track.set` puts a track on a window.
     - `grade.window.track.clear` takes the track off, as Reset Track Data on Active Window.
+    - `grade.window.track.clear` with `frames` does Clear Selected Track Data. Those frames then have no matrix.
+      - A frame in a gap blends the two matrices at the ends of the gap linearly, number by number.
+      - This fits the two reads on a straight path. On other paths, it is not measured.
+      - A clear at the start or at the end of the track makes the track shorter (not measured). A track with no matrix left goes.
     - The window values act on the place of the window before the track. Thus a change of the window offsets it from the tracked path.
     - The track counts source frames, as the keyframes do. Thus it stays on its content through trims, slips and splits.
     - A frame before the first matrix takes the first matrix. A frame after the last matrix takes the last matrix.
@@ -5578,7 +5583,7 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - A copy of a node to another clip moves the frames of its tracks as it moves its keyframes (not measured).
     - An applied still moves its tracks in the same way. When it holds its keyframes on the frame of the still, each track holds its matrix of that frame (not measured).
     - A tracked linear window follows the measured rule, also at an Aspect other than 50 (not measured).
-    - The Tracker palette, gaps in a track and the outline of a tracked window in the viewer are not there yet ([todo](todo/window-tracking.md)).
+    - The Tracker palette and the outline of a tracked window in the viewer are not there yet ([todo](todo/window-tracking.md)).
 
 Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.window.convert`, `grade.window.copy`, `grade.window.paste`, `grade.window.track.set` and `grade.window.track.clear`.
 

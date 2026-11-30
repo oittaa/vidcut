@@ -622,6 +622,8 @@ pub fn describe_at(
                 "grade.window.convert" => "Turn a window into a curve in",
                 "grade.window.paste" => "Paste a window into",
                 "grade.window.track.set" => "Track a window of",
+                "grade.window.track.clear" if d.params.get("frames").is_some() =>
+                    "Clear frames of the track of a window of",
                 "grade.window.track.clear" => "Clear the track of a window of",
                 "grade.mask.click" if d.flag("negative") =>
                     "Take a part away from the Magic Mask of",

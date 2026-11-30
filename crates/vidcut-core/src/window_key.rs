@@ -329,14 +329,21 @@ fn shaped_on(window: &GradeWindow, [w, h]: [f64; 2], tracked: Option<Matrix>) ->
 impl WindowTrack {
     pub fn at(&self, frame: i64) -> Option<Matrix> {
         let last = self.matrices.len().checked_sub(1)?;
-        let i = frame.saturating_sub(self.first).clamp(0, last as i64);
-        Some(self.matrices[i as usize])
+        let i = frame.saturating_sub(self.first).clamp(0, last as i64) as usize;
+        if let Some(m) = self.matrices[i] {
+            return Some(m);
+        }
+        let before = self.matrices[..i].iter().rposition(Option::is_some)?;
+        let after = i + 1 + self.matrices[i + 1..].iter().position(Option::is_some)?;
+        let (a, b) = (self.matrices[before]?, self.matrices[after]?);
+        let t = (i - before) as f64 / (after - before) as f64;
+        Some(std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t))
     }
 
     pub fn held(&self, frame: i64) -> Option<Self> {
         Some(Self {
             first: frame,
-            matrices: Arc::new(vec![self.at(frame)?]),
+            matrices: Arc::new(vec![Some(self.at(frame)?)]),
         })
     }
 }

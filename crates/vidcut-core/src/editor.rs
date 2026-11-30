@@ -6158,9 +6158,13 @@ fn mutate(
             layer,
             node,
             window,
+            frames,
         } => {
             let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
-            ops::grade_windows::track(p, &of, (*node, *window), None)?;
+            match frames {
+                Some(f) => ops::grade_windows::track_cut(p, &of, (*node, *window), *f)?,
+                None => ops::grade_windows::track(p, &of, (*node, *window), None)?,
+            }
             Value::Null
         }
         Request::GradeWindowConvert {
