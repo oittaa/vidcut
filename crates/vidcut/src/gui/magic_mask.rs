@@ -470,14 +470,13 @@ impl Workspace {
             let call = json!({ "method": method, "params": params });
             let request = Envelope::from_json(call).ok()?.request;
             let at = Some(self.snap.timeline.position);
-            let large = crate::preferences::load().is_ok_and(|p| p.color.magic_mask_large);
             match &request {
                 Request::GradeMaskTrack { .. } => {
-                    let looks = vidcut_core::editor::mask_track_looks(p, &request, at, large);
+                    let looks = vidcut_core::editor::mask_track_looks(p, &request, at);
                     looks.first().map(|l| l.size)
                 }
                 _ => {
-                    let looks = vidcut_core::editor::mask_looks(p, &request, at, large);
+                    let looks = vidcut_core::editor::mask_looks(p, &request, at);
                     looks.first().map(|l| l.size)
                 }
             }

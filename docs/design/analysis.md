@@ -414,7 +414,11 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - Each changed frame outdates the tracked frames past it, away from the reference frame (`grade_masks::outdated`). Their maps go.
   - A frame that loses the last click of a subject also outdates itself, because it keeps no map of that subject.
   - A change of Quality changes all the subjects of all the frames with clicks, and outdates all the tracked frames.
-  - `masks::Size::of` gives the model from Quality and the preference `ColorPrefs::magic_mask_large`. Each need holds it.
+  - `masks::Size::of` gives the model from Quality: SAM 2.1 tiny for Faster, SAM 2.1 large for Better. Each need holds it.
+    - Why no SAM 2.1 base+: it is slower than tiny, and its masks are not better.
+    - On DAVIS 2017 val, with one click on each object, vidcut's J&F is 70.1 (tiny), 68.0 (base+) and 75.5 (large).
+    - On an RTX 4080 SUPER, one frame takes 0.15 to 0.23 s (tiny), 0.41 to 0.79 s (base+) and 1.19 to 1.84 s (large).
+    - Each time is the median of 3 runs on one clip. The clips are blackswan, dance-twirl and bike-packing.
   - `mask_plan` gives the picture that comes into the corrector: the plan of `solo_plan`, with the input of the node as the output of the grade.
   - The plan leaves out the Magic Mask of the node itself. Thus a click does not change the picture that the next click reads.
   - The name of a map is a digest of the model, the input of the node, the frame and the clicks of its subject (`masks::name`).
@@ -526,13 +530,14 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 
 - `Editor::apply` runs it after each edit. Thus the project holds current names, also after a change before the node.
 - An export, a frame render and a scope run it on a copy first (`session::masks_made`). Then `masks_remade` makes the missing maps.
-  - Why: the preference `ColorPrefs::magic_mask_large` changes the names with no edit.
+  - Why: the export does not take the names in the project as current. A project changed outside the editor can hold old names.
 - It renames the masks one at a time until none is stale. A rename can make the masks after it stale.
 - It also reads each compound clip that plays, opened alone in a copy. It puts the renamed pictures back into the compound.
 - The viewer runs it on its copy of the project before each plan (`Live::make_masks`).
   - It makes the missing maps on the thread `vidcut-masks`. Then `Msg::MasksMade` loads the plan again.
   - The plan holds only the maps that the store has (`editor::masks_made_only`). Thus a new map changes the plan, and the player draws the frame again.
-  - A map that failed is not made again until the preference changes (`MASK_FAILS_KEPT`). The viewer shows a notice.
+  - A map that failed is not made again until a preference changes (`MASK_FAILS_KEPT`). The viewer shows a notice.
+  - Why: a change of `gpu.acceleration` can remove the cause of the fault.
 
 **Lost maps.** The disk cache limit can remove a map. `editor::mask_remakes` lists the maps that the store does not have. The export makes them again.
 
@@ -557,15 +562,14 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 
 **Checks.** The scripts and results are in the sam2 folder of the test data.
 
-- On the same input, the masks of vidcut and Meta's network overlap 0.9999 or more on average, with each of the three models.
-  - The worst overlaps are 0.9993 (tiny), 0.9976 (base+) and 0.9997 (large).
+- On the same input, the masks of vidcut and Meta's network overlap 0.9999 or more on average, with each of the two models.
+  - The worst overlaps are 0.9993 (tiny) and 0.9997 (large).
 - The cases are 61 objects of the 30 videos of DAVIS 2017 val, on frame 0. Each object has one positive click.
 - A track on the same input gives the masks of Meta's video predictor: overlap 0.9999 or more on average, with each model.
   - The cases are 12 frames of blackswan, and two objects on 12 frames of bike-packing. The logits differ by 0.06 at most.
   - Meta's predictor keeps its memories in bfloat16. vidcut keeps them in 32-bit float.
 - Two positive clicks, a negative click and a click at the edge of the frame give the masks of Meta's network: overlap 0.9999 or more.
 - One frame each of five clips from 720 × 480 to 3840 × 2160 gives the masks of Meta's network: overlap 1.0000.
-- On the software adapter, the masks match the GPU within 8e-5.
 - The J&F of vidcut's tracks on the 30 videos is near the J&F of Meta's run.
 
 ## In a GUI

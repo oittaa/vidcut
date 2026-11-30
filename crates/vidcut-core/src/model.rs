@@ -5887,8 +5887,7 @@ pub enum MaskQuality {
     /// A looser mask, made quickly by SAM 2.1 tiny.
     #[default]
     Faster,
-    /// More detail, made by SAM 2.1 base+. With the preference
-    /// `color.magic_mask_large` on, SAM 2.1 large makes it.
+    /// More detail, made by SAM 2.1 large.
     Better,
 }
 

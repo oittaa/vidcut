@@ -6092,11 +6092,9 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The Magic Mask is a part of a corrector of the grade of a clip ([design](design/analysis.md#subject-masks)).
   - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality, the Matte Finesse or one click. `grade.mask.clear` deletes one click or all of them.
   - Quality selects the model:
-    - Faster: SAM 2.1 tiny. Better: SAM 2.1 base+.
-    - With the preference `color.magic_mask_large` on, SAM 2.1 large makes Better.
+    - Faster: SAM 2.1 tiny. Better: SAM 2.1 large.
     - The usual Quality is Faster (not measured).
     - A change of Quality makes the maps of all the clicks again with the other model.
-    - A change of the preference makes the maps of Better again with the other model.
   - A map or a track needs a GPU. With `gpu.acceleration` off or with no GPU, the request is an error.
   - The first click on a mask with no click gives its reference frame. The reference frame stays after a delete of that click.
     - A mask with no click left takes a new reference frame at its next click (not measured).

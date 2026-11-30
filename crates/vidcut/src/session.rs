@@ -741,7 +741,7 @@ pub fn export_media(
     export::refuse_written_twice(params)?;
     let env = AvEnv::for_project(path);
     let mut fresh = p.clone();
-    vidcut_core::editor::masks_refreshed(&mut fresh, env.printer_lights().magic_mask_large);
+    vidcut_core::editor::masks_refreshed(&mut fresh);
     let p = &fresh;
     let mut prepared = export::prepare(p, params, None, &env.proxy_dir())?;
     let subtitles = export::subtitles_beside(p, &prepared, params)?;
@@ -853,8 +853,7 @@ pub fn export_media(
 }
 
 fn masks_remade(p: &Project, env: &AvEnv, download: bool) -> Result<()> {
-    let large = env.printer_lights().magic_mask_large;
-    let (clicks, tracks) = vidcut_core::editor::mask_remakes(p, (download, large));
+    let (clicks, tracks) = vidcut_core::editor::mask_remakes(p, download);
     for need in &clicks {
         vidcut_core::editor::mask_made(env, need)?;
     }
@@ -867,7 +866,7 @@ fn masks_remade(p: &Project, env: &AvEnv, download: bool) -> Result<()> {
 fn masks_made(project: &Project, path: &Path) -> Result<Project> {
     let env = AvEnv::for_project(path);
     let mut p = project.clone();
-    vidcut_core::editor::masks_refreshed(&mut p, env.printer_lights().magic_mask_large);
+    vidcut_core::editor::masks_refreshed(&mut p);
     masks_remade(&p, &env, false)?;
     Ok(p)
 }

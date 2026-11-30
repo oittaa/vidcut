@@ -978,7 +978,6 @@ impl Env for AvEnv {
 pub(crate) fn mask_size(size: vidcut_core::masks::Size) -> vidcut_av::mask::Size {
     match size {
         vidcut_core::masks::Size::Tiny => vidcut_av::mask::Size::Tiny,
-        vidcut_core::masks::Size::BasePlus => vidcut_av::mask::Size::BasePlus,
         vidcut_core::masks::Size::Large => vidcut_av::mask::Size::Large,
     }
 }

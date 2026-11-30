@@ -829,7 +829,6 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
             .unwrap_or_default()
             .disable_thumbnail_refresh,
         bindings: Arc::new(crate::preferences::bindings()),
-        mask_large: crate::preferences::load().is_ok_and(|p| p.color.magic_mask_large),
         masks_making: false,
         masks_failed: Lru::new(),
         audio_noticed: None,
@@ -1132,7 +1131,6 @@ struct Live {
     show_thumbnails: bool,
     disable_thumbnail_refresh: bool,
     bindings: Arc<vidcut_core::shortcuts::Bindings>,
-    mask_large: bool,
     masks_making: bool,
     masks_failed: Lru<String, (), MASK_FAILS_KEPT>,
     audio_noticed: Option<String>,
@@ -1455,14 +1453,9 @@ impl Live {
                     self.disable_thumbnail_refresh = color.disable_thumbnail_refresh;
                     changed = true;
                 }
-                if self.mask_large != color.magic_mask_large {
-                    self.mask_large = color.magic_mask_large;
+                if !self.masks_failed.is_empty() {
                     self.masks_failed.clear();
                     self.schedule_timeline();
-                    if self.project.is_some() {
-                        self.project_changed(None);
-                    }
-                    changed = true;
                 }
                 let bindings = crate::preferences::bindings();
                 if *self.bindings != bindings {
@@ -2235,8 +2228,7 @@ impl Live {
         | Request::GradeMaskSet { .. }
         | Request::GradeMaskClear { .. } = &envelope.request
         {
-            let large = crate::preferences::load().is_ok_and(|p| p.color.magic_mask_large);
-            let looks = vidcut_core::editor::mask_looks(p, &envelope.request, playhead, large);
+            let looks = vidcut_core::editor::mask_looks(p, &envelope.request, playhead);
             if looks.is_empty() {
                 return None;
             }
@@ -2249,9 +2241,7 @@ impl Live {
             }));
         }
         if let Request::GradeMaskTrack { .. } = &envelope.request {
-            let large = crate::preferences::load().is_ok_and(|p| p.color.magic_mask_large);
-            let looks =
-                vidcut_core::editor::mask_track_looks(p, &envelope.request, playhead, large);
+            let looks = vidcut_core::editor::mask_track_looks(p, &envelope.request, playhead);
             if looks.is_empty() {
                 return None;
             }
@@ -4715,7 +4705,7 @@ impl Live {
         );
         self.proxy_dir = Arc::from(folder);
         let mut fresh = p.clone();
-        vidcut_core::editor::masks_refreshed(&mut fresh, self.mask_large);
+        vidcut_core::editor::masks_refreshed(&mut fresh);
         let project = Arc::new(fresh);
         let path = open.store.path().to_path_buf();
         let history = match self.project.as_mut().map(OpenProject::steps) {
@@ -5037,11 +5027,11 @@ impl Live {
         if !vidcut_core::editor::masked(p) {
             return;
         }
-        vidcut_core::editor::masks_refreshed(p, self.mask_large);
+        vidcut_core::editor::masks_refreshed(p);
         if self.masks_making {
             return;
         }
-        let (clicks, tracks) = vidcut_core::editor::mask_remakes(p, (false, self.mask_large));
+        let (clicks, tracks) = vidcut_core::editor::mask_remakes(p, false);
         let failed = &self.masks_failed;
         let clicks: Vec<_> = (clicks.into_iter())
             .filter(|n| !n.subjects.iter().any(|(v, _)| failed.contains(v)))

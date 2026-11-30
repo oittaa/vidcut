@@ -890,7 +890,7 @@ impl Editor {
         ops::linked::end_lone(&mut working);
         ops::shared::synced(&mut working);
         if masked(&working) {
-            masks_refreshed(&mut working, env.printer_lights().magic_mask_large);
+            masks_refreshed(&mut working);
         }
         need_timeline(&mut working)?;
         let label = match (&request, parts.as_slice()) {
@@ -6224,8 +6224,7 @@ fn mutate(
         Request::GradeMaskClick { .. }
         | Request::GradeMaskSet { .. }
         | Request::GradeMaskClear { .. } => {
-            let large = env.printer_lights().magic_mask_large;
-            let edit = mask_edit(p, request, playhead, large)?;
+            let edit = mask_edit(p, request, playhead)?;
             if !dry_run {
                 for need in &edit.needs {
                     mask_made(env, need)?;
@@ -6235,8 +6234,7 @@ fn mutate(
             edit.out
         }
         Request::GradeMaskTrack { .. } => {
-            let large = env.printer_lights().magic_mask_large;
-            let edit = mask_track(p, request, playhead, large)?;
+            let edit = mask_track(p, request, playhead)?;
             if !dry_run && let Some(need) = &edit.need {
                 mask_tracked(env, need)?;
             }
@@ -9653,10 +9651,9 @@ fn mask_names(
     p: &Project,
     (of, n): (&ops::grade::GradeOf, u32),
     mask: &crate::model::MagicMask,
-    large: bool,
 ) -> Option<Vec<String>> {
     let input = mask_input(p, of, n).ok()?;
-    let model = crate::masks::Size::of(mask.quality, large).model().id;
+    let model = crate::masks::Size::of(mask.quality).model().id;
     let names = (mask.maps.iter()).map(|m| {
         let (seen, clicks) = match m.from {
             None => (format!("{input}\nframe {}", m.frame), m.frame),
@@ -9683,17 +9680,16 @@ pub fn masked(p: &Project) -> bool {
     sheets.map(mask_count).sum::<usize>() > 0
 }
 
-pub fn masks_refreshed(p: &mut Project, large: bool) -> bool {
+pub fn masks_refreshed(p: &mut Project) -> bool {
     if !masked(p) {
         return false;
     }
     let mut changed = false;
     for _ in 0..=p.compounds.len() {
-        let mut renamed = sheet_refreshed(p, large);
+        let mut renamed = sheet_refreshed(p);
         for id in played_compounds(p) {
             let mut inside = p.clone();
-            if ops::compound::open_alone(&mut inside, &id).is_err()
-                || !sheet_refreshed(&mut inside, large)
+            if ops::compound::open_alone(&mut inside, &id).is_err() || !sheet_refreshed(&mut inside)
             {
                 continue;
             }
@@ -9718,12 +9714,12 @@ pub fn masks_refreshed(p: &mut Project, large: bool) -> bool {
     changed
 }
 
-fn sheet_refreshed(p: &mut Project, large: bool) -> bool {
+fn sheet_refreshed(p: &mut Project) -> bool {
     let count = mask_count(&p.tracks);
     let mut failed: Vec<(ops::grade::GradeOf, u32)> = Vec::new();
     let mut renamed = false;
     for _ in 0..count * count + count {
-        let Some((of, n, mut mask, names)) = stale_mask(p, large, &failed) else {
+        let Some((of, n, mut mask, names)) = stale_mask(p, &failed) else {
             break;
         };
         for (m, name) in mask.maps.iter_mut().zip(names) {
@@ -9744,11 +9740,7 @@ type StaleMask = (
     Vec<String>,
 );
 
-fn stale_mask(
-    p: &Project,
-    large: bool,
-    failed: &[(ops::grade::GradeOf, u32)],
-) -> Option<StaleMask> {
+fn stale_mask(p: &Project, failed: &[(ops::grade::GradeOf, u32)]) -> Option<StaleMask> {
     for c in p.tracks.iter().flat_map(|t| &t.clips) {
         let Some(whole) = graded(c) else {
             continue;
@@ -9763,7 +9755,7 @@ fn stale_mask(
                 if failed.iter().any(|(o, m)| *o == of && *m == n) {
                     continue;
                 }
-                let Some(names) = mask_names(p, (&of, n), mask, large) else {
+                let Some(names) = mask_names(p, (&of, n), mask) else {
                     continue;
                 };
                 if !(mask.maps.iter().map(|m| &m.name)).eq(&names) {
@@ -9823,12 +9815,7 @@ struct MaskEdit {
     out: Value,
 }
 
-fn mask_edit(
-    p: &Project,
-    request: &Request,
-    playhead: Option<i64>,
-    large: bool,
-) -> Result<MaskEdit> {
+fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<MaskEdit> {
     use ops::grade_masks::{ClickChange, click_changed, click_removed, clicked, mask_of};
     let opened = |clip: &Option<ClipRef>, layer: &Option<usize>, node: &Option<u32>| {
         let of = grade_of(p, clip, (false, *layer, None), playhead)?;
@@ -9943,7 +9930,7 @@ fn mask_edit(
         }
         _ => return Err(Error::invalid("not a Magic Mask request")),
     };
-    let needs = mask_maps(p, (&of, n), &mut mask, &touched, (download, large))?;
+    let needs = mask_maps(p, (&of, n), &mut mask, &touched, download)?;
     Ok(MaskEdit {
         of,
         n,
@@ -9958,9 +9945,9 @@ fn mask_maps(
     (of, n): (&ops::grade::GradeOf, u32),
     mask: &mut crate::model::MagicMask,
     touched: &[(i64, u32)],
-    (download, large): (bool, bool),
+    download: bool,
 ) -> Result<Vec<MaskNeed>> {
-    let size = crate::masks::Size::of(mask.quality, large);
+    let size = crate::masks::Size::of(mask.quality);
     let mut frames: Vec<i64> = touched.iter().map(|v| v.0).collect();
     frames.sort_unstable();
     frames.dedup();
@@ -10038,12 +10025,7 @@ struct TrackEdit {
     out: Value,
 }
 
-fn mask_track(
-    p: &Project,
-    request: &Request,
-    playhead: Option<i64>,
-    large: bool,
-) -> Result<TrackEdit> {
+fn mask_track(p: &Project, request: &Request, playhead: Option<i64>) -> Result<TrackEdit> {
     let Request::GradeMaskTrack {
         clip,
         layer,
@@ -10058,7 +10040,7 @@ fn mask_track(
     let of = grade_of(p, clip, (false, *layer, None), playhead)?;
     let n = node.unwrap_or(1);
     let mut mask = ops::grade_masks::mask_of(p, &of, n)?;
-    let size = crate::masks::Size::of(mask.quality, large);
+    let size = crate::masks::Size::of(mask.quality);
     let frame = mask.reference.ok_or_else(|| {
         Error::invalid(format!(
             "the Magic Mask of node {n} has no click: click first"
@@ -10184,13 +10166,8 @@ pub fn mask_tracked(env: &dyn Env, need: &TrackNeed) -> Result<()> {
     })
 }
 
-pub fn mask_track_looks(
-    p: &Project,
-    request: &Request,
-    playhead: Option<i64>,
-    large: bool,
-) -> Vec<TrackNeed> {
-    mask_track(p, request, playhead, large)
+pub fn mask_track_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<TrackNeed> {
+    mask_track(p, request, playhead)
         .ok()
         .and_then(|e| e.need)
         .into_iter()
@@ -10222,15 +10199,12 @@ fn played_compounds(p: &Project) -> Vec<String> {
     found
 }
 
-pub fn mask_remakes(
-    p: &Project,
-    (download, large): (bool, bool),
-) -> (Vec<MaskNeed>, Vec<TrackNeed>) {
-    let mut needs = sheet_remakes(p, (download, large));
+pub fn mask_remakes(p: &Project, download: bool) -> (Vec<MaskNeed>, Vec<TrackNeed>) {
+    let mut needs = sheet_remakes(p, download);
     for id in played_compounds(p) {
         let mut inside = p.clone();
         if ops::compound::open_alone(&mut inside, &id).is_ok() {
-            let (clicks, tracks) = sheet_remakes(&inside, (download, large));
+            let (clicks, tracks) = sheet_remakes(&inside, download);
             needs.0.extend(clicks);
             needs.1.extend(tracks);
         }
@@ -10242,7 +10216,7 @@ fn track_remake(
     p: &Project,
     (of, n): (&ops::grade::GradeOf, u32),
     mask: &crate::model::MagicMask,
-    (from, download, large): (i64, bool, bool),
+    (from, download): (i64, bool),
 ) -> Option<TrackNeed> {
     let ops::grade::GradeOf::Clip(id, _) = of else {
         return None;
@@ -10273,7 +10247,7 @@ fn track_remake(
     let source = (p.media(&c.media).map(|m| m.path.clone())).unwrap_or_default();
     Some(TrackNeed {
         plan,
-        size: crate::masks::Size::of(mask.quality, large),
+        size: crate::masks::Size::of(mask.quality),
         source,
         at: from - lo,
         backward: lo < from,
@@ -10294,7 +10268,7 @@ fn widened(p: &Project, id: &str, (lo, hi): (i64, i64)) -> Option<Project> {
     Some(wide)
 }
 
-fn sheet_remakes(p: &Project, (download, large): (bool, bool)) -> (Vec<MaskNeed>, Vec<TrackNeed>) {
+fn sheet_remakes(p: &Project, download: bool) -> (Vec<MaskNeed>, Vec<TrackNeed>) {
     let mut needs = Vec::new();
     let mut tracks = Vec::new();
     let clips = p.tracks.iter().flat_map(|t| &t.clips).filter(|c| c.enabled);
@@ -10310,7 +10284,7 @@ fn sheet_remakes(p: &Project, (download, large): (bool, bool)) -> (Vec<MaskNeed>
                     continue;
                 };
                 let on = (&of, k as u32 + 1);
-                let names = mask_names(p, on, stored, large).unwrap_or_default();
+                let names = mask_names(p, on, stored).unwrap_or_default();
                 let mut mask = stored.clone();
                 mask.maps = (mask.maps.into_iter().zip(names))
                     .filter(|(m, v)| m.name == *v)
@@ -10325,7 +10299,7 @@ fn sheet_remakes(p: &Project, (download, large): (bool, bool)) -> (Vec<MaskNeed>
                 froms.dedup();
                 let remade = froms
                     .into_iter()
-                    .filter_map(|f| track_remake(p, on, mask, (f, download, large)));
+                    .filter_map(|f| track_remake(p, on, mask, (f, download)));
                 tracks.extend(remade);
                 let missing: Vec<&crate::model::MaskMap> = (mask.maps.iter())
                     .filter(|m| m.from.is_none() && !crate::masks::has(&m.name))
@@ -10350,7 +10324,7 @@ fn sheet_remakes(p: &Project, (download, large): (bool, bool)) -> (Vec<MaskNeed>
                     if !subjects.is_empty() {
                         needs.push(MaskNeed {
                             plan,
-                            size: crate::masks::Size::of(mask.quality, large),
+                            size: crate::masks::Size::of(mask.quality),
                             subjects,
                             download,
                         });
@@ -10362,13 +10336,8 @@ fn sheet_remakes(p: &Project, (download, large): (bool, bool)) -> (Vec<MaskNeed>
     (needs, tracks)
 }
 
-pub fn mask_looks(
-    p: &Project,
-    request: &Request,
-    playhead: Option<i64>,
-    large: bool,
-) -> Vec<MaskNeed> {
-    mask_edit(p, request, playhead, large).map_or_else(|_| Vec::new(), |e| e.needs)
+pub fn mask_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<MaskNeed> {
+    mask_edit(p, request, playhead).map_or_else(|_| Vec::new(), |e| e.needs)
 }
 
 pub fn track_looks(p: &Project, request: &Request, playhead: Option<i64>) -> Vec<TrackLook> {

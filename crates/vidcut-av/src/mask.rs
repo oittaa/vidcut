@@ -13,7 +13,6 @@ use crate::models::{self, Fetch, Need};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Size {
     Tiny,
-    BasePlus,
     Large,
 }
 
@@ -37,14 +36,6 @@ impl Size {
                 windows: [8, 4, 14, 7],
                 bkg: 7,
             },
-            Self::BasePlus => Config {
-                embed: 112,
-                heads: 2,
-                stages: [2, 3, 16, 3],
-                global: &[12, 16, 20],
-                windows: [8, 4, 14, 7],
-                bkg: 14,
-            },
             Self::Large => Config {
                 embed: 144,
                 heads: 2,
@@ -59,7 +50,6 @@ impl Size {
     fn model(self) -> &'static catalog::Model {
         match self {
             Self::Tiny => &catalog::SAM21_TINY,
-            Self::BasePlus => &catalog::SAM21_BASE_PLUS,
             Self::Large => &catalog::SAM21_LARGE,
         }
     }
