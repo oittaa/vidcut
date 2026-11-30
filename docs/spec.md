@@ -2807,42 +2807,92 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 - **Color Space Transform** (pp. 3543–3544). Its values:
   - It does the color transforms of a LUT with math, and it does not clip (p. 3543).
   - Four menus set Input Color Space, Input Gamma, Output Color Space and Output Gamma (p. 3543).
+  - The two color space menus have the same 48 items, in this order:
+    - Use timeline, ACES (AP0), ACES (AP1), Adobe RGB, Apple Log 2, ARRI Wide Gamut 3, ARRI Wide Gamut 4.
+    - Blackmagic Design Film Gen 1, Blackmagic Design 4K Film Gen 1, Blackmagic Design 4K Film Gen 3, Blackmagic Design 4K Video Gen 3.
+    - Blackmagic Design 4.6K Film Gen 1, Blackmagic Design 4.6K Film Gen 3, Blackmagic Design 4.6K Video Gen 3, Blackmagic Design Pocket 4K Film Gen 4.
+    - Blackmagic Design Video Gamut Gen 4, Blackmagic Design Wide Gamut Gen 4 / 5, Blackmagic Design Video Gen 5, Canon Cinema Gamut, DaVinci Wide Gamut.
+    - DCDM, DJI D-Gamut, DJI D-Gamut2, DRAGONcolor, DRAGONcolor2, Fujifilm F-Gamut C, HSL, HSV, Lab (CIE), Panasonic V-Gamut, P3-D60, P3-D65, P3-DCI.
+    - Rec.709, Rec.2020, Rec.2100, REDcolor2, REDcolor3, REDcolor4, REDWideGamutRGB, SMPTE-C, Sony S-Gamut, Sony S-Gamut3, Sony S-Gamut3.Cine, sRGB.
+    - Vivo Wide Gamut, XYZ (CIE), Y'UV.
+  - The two gamma menus have the same 66 items, in this order:
+    - Use timeline, ACEScc, ACEScct, Adobe RGB, Apple Log, ARIB STD-B67 HLG, ARRI LogC3, ARRI LogC4, AstroDesign A-Log.
+    - Blackmagic Design Film, Blackmagic Design 4K Film, Blackmagic Design 4.6K Film, Blackmagic Design Broadcast Film Gen 4.
+    - Blackmagic Design Pocket 4K Film Gen 4, Blackmagic Design Pocket 6K Film Gen 4, Blackmagic Design Video, Blackmagic Design Video Gen 4.
+    - Blackmagic Design Extended Video Gen 4, Blackmagic Design Film Gen 5, Blackmagic Design Video Gen 5, Blackmagic Design Extended Video Gen 5.
+    - Canon Log, Canon Log 2, Canon Log 3, Cineon Film Log, DaVinci Intermediate, DCI, DJI D-Log, DJI D-Log2, Fujifilm F-Log, Fujifilm F-Log2.
+    - Gamma 2.2, Gamma 2.4, Gamma 2.5, Gamma 2.6, GoPro GP-Log2, Insta360 I-Log, Leica L-Log, Linear, Nikon N-Log, Panasonic V-Log.
+    - Rec.709, Rec.709-A, Rec.2100 HLG, Rec.2100 HLG (Scene), Rec.2100 ST2084, Rec.2100 ST2084 (Scene), REDgamma3, REDgamma4, RED Log3G10, REDlogFilm.
+    - Samsung Log, Sony S-Log, Sony S-Log2, Sony S-Log3, sRGB, Stops (18% Gray), ST2084, ST2084 300 nit, ST2084 500 nit, ST2084 800 nit.
+    - ST2084 1000 nit, ST2084 2000 nit, ST2084 3000 nit, ST2084 4000 nit, Vivo Log.
   - The Swap button reverses the conversion of the color space and the gamma (p. 3543).
+    - Swap changes the places of the two color spaces, the two gammas and the two OOTF boxes. The other values do not change.
   - Tone Mapping Method has None, Clip, Simple, Luminance Mapping, DaVinci and Saturation Preserving (p. 3543). None does no tone mapping.
   - Gamut Mapping Method has None, Saturation Compression and Clip (p. 3544). None does no gamut mapping.
   - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation (p. 3544).
-  - The manual does not give the items of the four menus, their order or the defaults.
-- **How the color space transform works in vidcut** (not measured):
+    - Advanced also has Use HDR Standard Conversion and Use HDR 203 Nits Diffuse White. They are grey when the output gamma is not HDR.
+  - The defaults:
+    - The four menus are Use timeline. Tone Mapping Method is DaVinci. Gamut Mapping Method is None.
+    - Use Custom Max. Input and Use Custom Max. Output are off. Max. Input and Max. Output are 100 nits.
+    - Adaptation is 9.00. Sat. Rolloff Start is 100 nits, and Sat. Rolloff Limit is 10000 nits.
+    - Saturation Knee is 0.900, and Saturation Max. is 1.000.
+    - Apply Forward OOTF and Apply Inverse OOTF are off.
+    - Use White Point Adaptation, Use HDR Standard Conversion and Use HDR 203 Nits Diffuse White are on.
+  - The ranges:
+    - Max. Input and Max. Output: 48 to 10000 nits. Adaptation: 0.01 to 500.
+    - Sat. Rolloff Start: 1 to 500 nits. Sat. Rolloff Limit: 500 to 20000 nits.
+    - Saturation Knee and Saturation Max.: 0.5 to 1.2.
+  - The controls under each method:
+    - Tone None and Simple have none. Clip has Use Custom Max. Output and Max. Output.
+    - Luminance Mapping and DaVinci have the two Use Custom Max. boxes, Max. Input, Max. Output and Adaptation.
+    - Saturation Preserving has those five, then Sat. Rolloff Start and Sat. Rolloff Limit.
+    - Saturation Compression has Saturation Knee and Saturation Max. Gamut None and Clip have none.
+  - The seven sliders take keyframes. The menus and the boxes take none.
+  - The gammas, with Rec.709 as both color spaces and both methods at None:
+    - Linear to Linear and Gamma 2.4 to Gamma 2.4 give the picture unchanged.
+    - sRGB and Rec.709 are a line below their cut, also below 0. Above it, they are the curves of IEC 61966-2-1 and ITU-R BT.709.
+    - Gamma 2.2, 2.4, 2.5 and 2.6 are pure powers. Adobe RGB is a pure power of 563 / 256. They mirror below 0.
+    - These curves are those of the papers of their makers, also outside 0 to 1:
+      - ACEScct, Apple Log, ARRI LogC3 at EI 800, ARRI LogC4, Blackmagic Design Film Gen 5, DaVinci Intermediate, DJI D-Log.
+      - Fujifilm F-Log2, Leica L-Log, Panasonic V-Log, RED Log3G10, Sony S-Log, Sony S-Log2 and Sony S-Log3.
+    - Canon Log, Canon Log 2 and Canon Log 3 are the v1.2 formulas of Canon. They take the linear light, not the linear light / 0.9.
+    - Fujifilm F-Log: the line below the cut meets the log curve at the cut. Its slope is 8.62222, not the 8.735631 of the data sheet.
+    - Nikon N-Log gives 0 below the linear light −0.0075. Its decode gives −0.0075 below the code 0.
+    - Apple Log gives 0 below the linear light −0.0564. Its decode gives −0.0564 below the code 0.
+    - The decode of ACEScct stops at 65504.
+    - A decode past the range of 32-bit floats gives Inf or NaN.
+  - The color spaces, with Linear as both gammas and both methods at None:
+    - Each matrix goes through CIE XYZ, from the primaries of the papers of the makers and a D65 white.
+    - Blackmagic Design Wide Gamut Gen 4 / 5 has a D65 white too, not the white x 0.312717, y 0.3290312 of its paper.
+    - DJI D-Gamut comes from its primaries, not from the rounded matrix of the white paper of DJI.
+    - Between two color spaces with a D65 white, Use White Point Adaptation changes nothing.
+    - Adobe RGB converts nothing ([gotchas](gotchas.md#resolves-renders)). Adobe RGB to Rec.709, Rec.709 to Adobe RGB and Adobe RGB to Rec.2020 give the picture unchanged.
+- **How the color space transform works in vidcut:**
   - It decodes the Input Gamma to linear light. A 3 × 3 matrix changes the primaries. Then it encodes the Output Gamma.
-  - The matrix is the RGB to CIE XYZ matrix of the input, then the XYZ to RGB matrix of the output.
-  - It does no white point adaptation. All the color spaces have a D65 white.
-    - Blackmagic Wide Gamut is the exception. Its paper gives the white x 0.312717, y 0.3290312.
-  - With the same input and output, the picture does not change.
-  - Nothing stops the colors at 0 or 1.
-  - The alpha does not change. Use Alpha on: it works on the premultiplied colors. Off: it works on the colors without their alpha.
   - A curve gives full range code values: 0 to 1 is 0 to 1023 of 10 bits.
-  - Each camera curve and each gamut is that of its maker's paper:
-    - ARRI LogC3 at EI 800, ARRI LogC4, ARRI Wide Gamut 3 and 4: the papers of ARRI.
-    - Apple Log: the Apple Log Profile White Paper.
-    - Blackmagic Film Generation 5 and Blackmagic Wide Gamut: the Generation 5 Color Science paper of Blackmagic Design.
-    - Canon Log, Canon Log 2 and Canon Log 3: the v1.2 formulas of Canon. Their input is the linear light / 0.9.
-    - Cinema Gamut: the primaries of Canon.
-    - DaVinci Intermediate and DaVinci Wide Gamut: the paper of Blackmagic Design.
-    - DJI D-Log and D-Gamut: the white paper of DJI.
-    - Fujifilm F-Log and F-Log2: the data sheets of Fujifilm. F-Gamut has the BT.2020 primaries.
-    - Nikon N-Log: the specification of Nikon. N-Gamut has the BT.2020 primaries.
-    - Panasonic V-Log and V-Gamut: the reference of Panasonic.
-    - RED Log3G10 and REDWideGamutRGB: the IPP2 paper of RED, version 3.
-    - Sony S-Log3, S-Gamut3 and S-Gamut3.Cine: the technical summary of Sony.
-  - sRGB is the curve of IEC 61966-2-1. Rec.709 is the camera curve of ITU-R BT.709. Gamma 2.2, 2.4 and 2.6 are pure powers.
-  - sRGB, Rec.709 and the pure powers mirror below 0. Below its start, Apple Log gives 0. N-Log takes the signed cube root.
+  - Each gamma of vidcut is the curve above. vidcut and Resolve give the same values for all 27 gammas, in both directions:
+    - The difference is 3e-6 or less for the values from −1.25 to 1.25, and 6e-5 or less of the value above them.
+  - The matrix is the RGB to CIE XYZ matrix of the input, then the XYZ to RGB matrix of the output.
+  - All the color spaces have a D65 white. Thus vidcut does no white point adaptation.
+  - The primaries of each color space are those of the paper of its maker:
+    - ARRI Wide Gamut 3 and 4: the papers of ARRI. Blackmagic Design Wide Gamut Gen 4 / 5: the Generation 5 Color Science paper.
+    - Canon Cinema Gamut: the primaries of Canon. DaVinci Wide Gamut: the paper of Blackmagic Design. DJI D-Gamut: the white paper of DJI.
+    - Fujifilm F-Gamut C: the F-Log2 C data sheet. Panasonic V-Gamut: the reference of Panasonic. REDWideGamutRGB: the IPP2 paper of RED.
+    - Sony S-Gamut3 and S-Gamut3.Cine: the technical summary of Sony. Sony S-Gamut has the primaries of S-Gamut3.
+    - Adobe RGB: Adobe RGB (1998). SMPTE-C: SMPTE RP 145. sRGB has the primaries of BT.709, and Rec.2100 has those of BT.2020.
+  - vidcut and Resolve give the same values for the 18 color spaces other than Adobe RGB, within 2e-7.
+  - vidcut converts Adobe RGB. Resolve does not.
+  - With the same input and output, the picture does not change.
+  - Only the curves above stop the colors. Nothing else stops them at 0 or 1.
+  - The alpha does not change. Use Alpha on: it works on the premultiplied colors. Off: it works on the colors without their alpha (not measured).
 - **Color Space Transform in vidcut:**
-  - The menus have the spaces of `TransformSpace` and the gammas of `TransformGamma`. Their names and order are vidcut's (not measured).
-  - The defaults are Rec.709 and Gamma 2.4 for the input and for the output (not measured). The new effect thus changes nothing.
+  - The menus have the color spaces of `TransformSpace` and the gammas of `TransformGamma`, with the names and the order of the menus above.
+  - vidcut has 19 of the 48 color spaces and 27 of the 66 gammas ([todo](todo/color-space-transform.md)).
+  - The defaults are Rec.709 and Gamma 2.4 for the input and for the output. Thus a new effect changes nothing.
+    - vidcut does not have Use timeline ([todo](todo/color-space-transform.md)).
   - Tone mapping and gamut mapping are always None. vidcut does not have the other methods and Advanced ([todo](todo/color-space-transform.md)).
-  - vidcut does not have the ST 2084, HLG, ACES, P3-D60, DCI-P3 and XYZ items ([todo](todo/color-space-transform.md)).
   - Swap sets the input to the output and the output to the input, in one undo step.
-  - The menus take no keyframes (not measured).
+  - The menus take no keyframes.
   - `effects.set` takes `input_color_space`, `input_gamma`, `output_color_space` and `output_gamma`.
 - **Keyframes of effect values** (pp. 747, 1250–1251):
   - Each group of an applied effect in the Effects panel of the Inspector has a Keyframe button with Previous and Next buttons (p. 747).

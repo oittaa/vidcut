@@ -1198,6 +1198,10 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - Its MaxFALL is 27, 1161 and 529. The HDR report gives a Max FALL of 26.150, 1133.297 and 522.285 for the same pictures.
   - Thus one file gives two sets of light levels. A player can read either.
   - vidcut does not copy this fault. The SEI and the boxes of an export hold the same values (`set_on_encoder`).
+- **Resolve's Color Space Transform does not convert Adobe RGB.**
+  - With Linear as both gammas, Adobe RGB to Rec.709, Rec.709 to Adobe RGB and Adobe RGB to Rec.2020 give the picture unchanged.
+  - The other 18 color spaces of vidcut convert with the primaries of their papers, within 2e-7.
+  - vidcut does not copy this fault. Adobe RGB has the primaries of Adobe RGB (1998) (`TransformSpace::primaries`).
 
 ## Resolve's key files
 
