@@ -1313,11 +1313,16 @@ fn convert_bytes(converting: &Converting, effect: &Working) -> Vec<u8> {
     }
     let units = |nits: f64| nits / color_spaces::SDR_PEAK;
     let custom = tone.and_then(|t| t.max_output).map_or(0.0, units);
+    let (input, output) = tone.map_or((Light::Linear, Light::Linear), |t| (t.input, t.output));
+    let limit = match output {
+        Light::Hdr { limit, .. } => units(limit),
+        _ => 0.0,
+    };
     out.extend(float_bytes(&[
         effect.blend,
         flag(effect.use_alpha),
         custom,
-        0.0,
+        limit,
     ]));
     out.extend(float_bytes(&inward));
     out.extend(float_bytes(&outward));
@@ -1341,15 +1346,22 @@ fn convert_bytes(converting: &Converting, effect: &Working) -> Vec<u8> {
         forward.scale,
         forward.gain,
     ]));
-    let (input, output) = tone.map_or((Light::Linear, Light::Linear), |t| (t.input, t.output));
-    let ((into, in_nits), (onto, out_nits)) = (input.code(), output.code());
+    let level = |light: Light| match light {
+        Light::Hdr { nits, .. } => units(nits),
+        Light::Scene { top } => top.unwrap_or(0.0),
+        Light::Display | Light::Linear => 0.0,
+    };
+    let top = match output {
+        Light::Hdr { nits, .. } => units(nits - color_spaces::HDR_TOP_MARGIN),
+        _ => 0.0,
+    };
     out.extend(float_bytes(&[
         units(white),
-        units(in_nits),
-        units(out_nits),
-        units(out_nits - color_spaces::HDR_TOP_MARGIN),
+        level(input),
+        level(output),
+        top,
     ]));
-    for v in [into, onto, 0, 0] {
+    for v in [input.code(), output.code(), 0, 0] {
         out.extend_from_slice(&v.to_le_bytes());
     }
     out

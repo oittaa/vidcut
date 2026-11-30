@@ -26,6 +26,7 @@ pub const HDR_TOP_MARGIN: f64 = 2.0;
 const PQ_PEAK: f64 = 10000.0;
 const HLG_PEAK: f64 = 1000.0;
 const NOMINAL_PEAK: f64 = 1000.0;
+const ARIB_LIMIT: f64 = 1200.0;
 const PQ_SCENE: f64 = 59.5208;
 
 fn white_xyz([x, y]: Xy) -> [f64; 3] {
@@ -144,17 +145,21 @@ pub enum Curve {
 pub enum Light {
     Display,
     Linear,
-    Scene,
-    Hdr { nits: f64 },
+    Scene { top: Option<f64> },
+    Hdr { nits: f64, limit: f64 },
 }
 
 impl Light {
-    pub fn code(self) -> (u32, f64) {
+    fn hdr(nits: f64) -> Self {
+        Light::Hdr { nits, limit: nits }
+    }
+
+    pub fn code(self) -> u32 {
         match self {
-            Light::Display => (0, 0.0),
-            Light::Linear => (1, 0.0),
-            Light::Scene => (2, 0.0),
-            Light::Hdr { nits } => (3, nits),
+            Light::Display => 0,
+            Light::Linear => 1,
+            Light::Scene { .. } => 2,
+            Light::Hdr { .. } => 3,
         }
     }
 }
@@ -175,6 +180,13 @@ impl Ootf {
 }
 
 impl Curve {
+    pub fn top(self) -> Option<f64> {
+        match self {
+            Curve::Log { top, .. } => top,
+            _ => None,
+        }
+    }
+
     pub fn shader(self, white: f64) -> (u32, [f64; 12]) {
         let (kind, mut out) = match self {
             Curve::Linear => (0, vec![]),
@@ -524,20 +536,25 @@ impl TransformGamma {
             G::Gamma22 | G::Gamma24 | G::Gamma25 | G::Gamma26 | G::Srgb | G::AdobeRgb => {
                 Light::Display
             }
-            G::St2084 => Light::Hdr { nits: PQ_PEAK },
-            G::St2084Nit300 => Light::Hdr { nits: 300.0 },
-            G::St2084Nit500 => Light::Hdr { nits: 500.0 },
-            G::St2084Nit800 => Light::Hdr { nits: 800.0 },
-            G::St2084Nit2000 => Light::Hdr { nits: 2000.0 },
-            G::St2084Nit3000 => Light::Hdr { nits: 3000.0 },
-            G::St2084Nit4000 => Light::Hdr { nits: 4000.0 },
+            G::St2084 => Light::hdr(PQ_PEAK),
+            G::St2084Nit300 => Light::hdr(300.0),
+            G::St2084Nit500 => Light::hdr(500.0),
+            G::St2084Nit800 => Light::hdr(800.0),
+            G::St2084Nit2000 => Light::hdr(2000.0),
+            G::St2084Nit3000 => Light::hdr(3000.0),
+            G::St2084Nit4000 => Light::hdr(4000.0),
+            G::AribStdB67Hlg => Light::Hdr {
+                nits: NOMINAL_PEAK,
+                limit: ARIB_LIMIT,
+            },
             G::Rec2100St2084
             | G::Rec2100St2084Scene
             | G::St2084Nit1000
-            | G::AribStdB67Hlg
             | G::Rec2100Hlg
-            | G::Rec2100HlgScene => Light::Hdr { nits: NOMINAL_PEAK },
-            _ => Light::Scene,
+            | G::Rec2100HlgScene => Light::hdr(NOMINAL_PEAK),
+            _ => Light::Scene {
+                top: self.curve().top(),
+            },
         }
     }
 }

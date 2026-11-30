@@ -192,7 +192,7 @@ fn side_white(light: u32) -> f32 {
 fn peak_of(light: u32, units: f32, kind: u32, c: array<vec4<f32>, 3>) -> f32 {
     switch light {
         case 2u: {
-            return decoded(vec3<f32>(1.0), kind, c[0], c[1], c[2]).x;
+            return select(decoded(vec3<f32>(1.0), kind, c[0], c[1], c[2]).x, units, units > 0.0);
         }
         case 3u: {
             return hdr_scene(units);
@@ -222,22 +222,27 @@ fn tone_levels() -> vec4<f32> {
     let sides = converting.sides;
     let kinds = converting.kinds;
     let custom = converting.more.z;
+    let hdr = sides.y == HDR_LIGHT;
     var cap = NO_TOP;
     if custom > 0.0 {
-        cap = select(custom, hdr_scene(custom), sides.y == HDR_LIGHT);
+        cap = select(custom, hdr_scene(custom), hdr);
     }
-    let out_peak = min(peak_of(sides.y, t.z, kinds.y, converting.outward), cap);
-    var top = out_peak;
-    if sides.y == HDR_LIGHT {
-        top = min(hdr_scene(t.w), cap);
-    }
+    let peak = peak_of(sides.y, t.z, kinds.y, converting.outward);
+    let out_peak = min(peak, cap);
     let in_peak = peak_of(sides.x, t.y, kinds.x, converting.inward);
-    let w = converting.inward;
+    var top = select(peak, hdr_scene(t.w), hdr);
+    if in_peak <= out_peak {
+        top = min(top, cap);
+    }
     let v = converting.outward;
-    let low_in = decoded(vec3<f32>(0.0), kinds.x, w[0], w[1], w[2]).x;
     let low_out = decoded(vec3<f32>(0.0), kinds.y, v[0], v[1], v[2]).x;
-    let low = select(0.0, low_out, low_out < 0.0 && low_out >= low_in);
-    return vec4<f32>(low, top, select(NO_TOP, out_peak, in_peak > out_peak), 0.0);
+    let low = select(0.0, min(low_out, 0.0), in_peak >= out_peak);
+    var limit = NO_TOP;
+    if in_peak < out_peak {
+        let shown = min(converting.more.w, select(NO_TOP, custom, custom > 0.0)) / t.x;
+        limit = select(displayed(vec3<f32>(top)).x, shown, converting.more.w > 0.0);
+    }
+    return vec4<f32>(low, top, select(NO_TOP, out_peak, in_peak > out_peak), limit);
 }
 
 @fragment
@@ -272,14 +277,16 @@ fn fs_color_transform(in: Out) -> @location(0) vec4<f32> {
     if (steps & 4u) != 0u {
         moved = max(moved, vec3<f32>(0.0));
     }
-    if toned {
-        moved = clamp(moved, vec3<f32>(levels.x), vec3<f32>(levels.y));
+    var shown = displayed(moved);
+    if toned && levels.w < NO_TOP {
+        shown = clamp(shown, vec3<f32>(0.0), vec3<f32>(levels.w));
     }
     let v = converting.outward;
-    var made = encoded(displayed(moved), converting.kinds.y, v[0], v[1]);
+    var made = encoded(shown, converting.kinds.y, v[0], v[1]);
     if toned {
+        let low = encoded(displayed(vec3<f32>(levels.x)), converting.kinds.y, v[0], v[1]);
         let top = encoded(displayed(vec3<f32>(levels.y)), converting.kinds.y, v[0], v[1]);
-        made = min(made, top);
+        made = clamp(made, low, top);
     }
     return effect_mixed(px, vec4<f32>(made, was.a), converting.more.x, use_alpha);
 }

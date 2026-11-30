@@ -950,14 +950,20 @@ impl Toning {
         if t.tone() != TransformToneMapping::Clip {
             return None;
         }
-        let side = |light: Light, boxed: bool| if boxed { Light::Scene } else { light };
+        let side = |light: Light, boxed: bool| {
+            if boxed {
+                Light::Scene { top: None }
+            } else {
+                light
+            }
+        };
         let input = side(t.input_curve().light(), t.inverse());
         let output = side(t.output_curve().light(), t.forward());
         let linear = input == Light::Linear && output == Light::Linear;
         let turns = |own: Light, other: Light| match own {
             Light::Hdr { .. } => true,
-            Light::Scene => false,
-            Light::Display | Light::Linear => other != Light::Scene && !linear,
+            Light::Scene { .. } => false,
+            Light::Display | Light::Linear => !matches!(other, Light::Scene { .. }) && !linear,
         };
         Some(Self {
             input,
