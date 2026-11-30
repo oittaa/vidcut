@@ -2143,13 +2143,14 @@ impl Workspace {
                 continue;
             }
             let at = self.snap.timeline.position;
-            let from = self.snap.selection.clips.last();
-            let clip = self.project().and_then(|p| match from {
-                Some(from) => clip_beside(p, from, toward),
-                None => p
-                    .tracks
-                    .iter()
-                    .find_map(|t| t.clip_at(at).map(|i| t.clips[i].id.clone())),
+            let picked = &self.snap.selection.clips;
+            let linked = self.timeline.options.linked_selection;
+            let clip = self.project().and_then(|p| {
+                let chosen = match linked {
+                    true => vidcut_core::ops::linked::with_ties(p, picked),
+                    false => picked.clone(),
+                };
+                clip_beside(p, &chosen, at, toward)
             });
             if let Some(clip) = clip {
                 self.send("selection.set", json!({ "clips": [clip], "cues": [] }));
