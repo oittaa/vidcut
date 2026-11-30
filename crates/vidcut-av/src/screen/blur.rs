@@ -2185,14 +2185,11 @@ fn window_cells(shaped: &[&Shaped], channel: &dyn Fn(usize) -> f64) -> (Vec<f64>
                 shrink,
             } => (0.0, vec![*radius, *soft, shrink[0], shrink[1]]),
             WindowOutline::Linear {
-                corners,
-                scale,
-                soft,
+                quad, ramp, inside, ..
             } => {
-                let [first, _] = placed(corners);
-                let mut v = vec![scale[0], scale[1]];
-                v.extend(soft);
-                v.push(first);
+                let [first, _] = placed(quad);
+                let mut v = ramp.to_vec();
+                v.extend([first, *inside]);
                 (1.0, v)
             }
             WindowOutline::Polygon {
