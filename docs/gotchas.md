@@ -737,6 +737,9 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - Use Legacy Auto Color is on. Two clicks on the A button of the Primaries palette, then one Ctrl+Z, take back both results.
   - Ctrl+Shift+Z then gives nothing back. The Edit menu shows Redo.
   - vidcut: each run of Auto Color is one undo step, and Redo gives it back.
+- **An undo of a Magic Mask click turns all the tracked frames red.**
+  - Red shows the frames that need a track again. The undo of an add, a delete or a move of a click did this (3 cases).
+  - vidcut: Undo gives back the tracked maps of the step ([spec §8.29](spec.md#829-magic-mask-pp-32813289-3292-32963297)).
 - **Undo does not take back Reset All Node Stack Layers.**
   - L1 had an Offset and L2 had two nodes with a Gain. Reset All Node Stack Layers reset both layers.
   - One Ctrl+Z after it did not give back the Offset, the nodes or the Gain.

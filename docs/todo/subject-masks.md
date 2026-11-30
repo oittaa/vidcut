@@ -1,7 +1,6 @@
 # Subject masks
 
-- Magic Mask palette: measure which tracked frames turn red after a click change, then show them.
-- Magic Mask palette: measure Go To Reference Frame with Click 1 on the earlier frame.
+- Magic Mask: measure whether a click on another frame changes a track, then copy it.
 - Mask Overlay and Matte Finesse of the Magic Mask palette.
 - The time ruler and the menu of the Magic Mask palette.
 - Smart Refine and Consistency.

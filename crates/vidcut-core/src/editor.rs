@@ -9600,6 +9600,7 @@ fn mask_edit(
             };
             if let Some(q) = other {
                 mask.quality = q;
+                mask.current = None;
                 touched.extend(mask.clicks.iter().map(|c| (c.frame, c.subject)));
                 touched.sort_unstable();
                 touched.dedup();
@@ -9646,10 +9647,12 @@ fn mask_maps(
     let mut frames: Vec<i64> = touched.iter().map(|v| v.0).collect();
     frames.sort_unstable();
     frames.dedup();
-    if crate::masks::RULES.clicks_drop_tracked {
-        mask.maps
-            .retain(|m| m.from.is_none_or(|f| !touched.contains(&(f, m.subject))));
+    for &f in &frames {
+        mask.current = ops::grade_masks::outdated(mask.current, mask.reference, f);
     }
+    let current = mask.current;
+    mask.maps
+        .retain(|m| m.from.is_none() || current.is_some_and(|[a, b]| (a..=b).contains(&m.frame)));
     let mut needs = Vec::new();
     for frame in frames {
         let Ok(t) = ops::grade_masks::time_at(p, of, frame) else {
@@ -9722,7 +9725,6 @@ fn mask_track(
         clip,
         layer,
         node,
-        at,
         way,
         length,
         download,
@@ -9730,15 +9732,15 @@ fn mask_track(
     else {
         return Err(Error::invalid("not a grade.mask.track request"));
     };
-    if *length == Some(0) {
-        return Err(Error::usage("a track's length is from 1"));
-    }
     let of = grade_of(p, clip, (false, *layer, None), playhead)?;
     let n = node.unwrap_or(1);
     let mut mask = ops::grade_masks::mask_of(p, &of, n)?;
     let size = crate::masks::Size::of(mask.quality, large);
-    let t = time_or_playhead(p, at.as_ref(), playhead)?
-        .ok_or_else(|| Error::usage("grade.mask.track needs `at` (--at): there is no playhead"))?;
+    let frame = mask.reference.ok_or_else(|| {
+        Error::invalid(format!(
+            "the Magic Mask of node {n} has no click: click first"
+        ))
+    })?;
     let ops::grade::GradeOf::Clip(id, _) = &of else {
         return Err(Error::invalid(
             "the Magic Mask works on the grade of a clip",
@@ -9747,16 +9749,15 @@ fn mask_track(
     let c = p
         .clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
-    if t < c.start || t >= c.end() {
-        return Err(Error::invalid(format!(
-            "{id} is not at frame {t}: the Magic Mask tracks from a frame of the clip"
-        )));
-    }
-    let frame = ops::grade::frame_of(p, &of, t)?;
+    let t = ops::grade_masks::time_at(p, &of, frame).map_err(|_| {
+        Error::invalid(format!(
+            "{id} does not show frame {frame}, the reference frame of the Magic Mask"
+        ))
+    })?;
     let subjects = ops::grade_masks::clicked_subjects(&mask, frame);
     if subjects.is_empty() {
         return Err(Error::invalid(format!(
-            "the Magic Mask of node {n} has no click on frame {frame}: click first"
+            "the Magic Mask of node {n} has no click on its reference frame {frame}: click there first"
         )));
     }
     let reach = length.map_or(i64::MAX, i64::from);
@@ -9803,18 +9804,23 @@ fn mask_track(
     }
     let over: std::collections::BTreeSet<(i64, u32)> =
         made.iter().map(|m| (m.frame, m.subject)).collect();
-    mask.maps.retain(|m| {
-        let again = m.from == Some(frame) && subjects.contains(&m.subject);
-        !again && !over.contains(&(m.frame, m.subject))
-    });
+    mask.maps.retain(|m| !over.contains(&(m.frame, m.subject)));
     let count = made.len();
     mask.maps.extend(made);
     mask.maps.sort_by_key(|m| (m.frame, m.subject));
     let ends = reached.iter().map(|v| v.1).chain([frame]);
+    let (first, last) = (
+        ends.clone().min().unwrap_or(frame),
+        ends.max().unwrap_or(frame),
+    );
+    let joined =
+        |v: Option<[i64; 2]>| Some(v.map_or([first, last], |[a, b]| [a.min(first), b.max(last)]));
+    mask.tracked = joined(mask.tracked);
+    mask.current = joined(mask.current);
     let out = json!({
         "subjects": subjects,
-        "first": ends.clone().min(),
-        "last": ends.max(),
+        "first": first,
+        "last": last,
         "maps": count,
     });
     let need = (!names.is_empty()).then(|| TrackNeed {

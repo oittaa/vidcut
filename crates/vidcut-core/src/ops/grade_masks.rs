@@ -150,6 +150,15 @@ fn last_subject(mask: &MagicMask, frame: i64) -> Option<u32> {
         .map(|c| c.subject)
 }
 
+pub fn outdated(current: Option<[i64; 2]>, reference: Option<i64>, frame: i64) -> Option<[i64; 2]> {
+    let [first, last] = current?;
+    match frame.cmp(&reference?) {
+        std::cmp::Ordering::Equal => None,
+        std::cmp::Ordering::Less => Some([first.max(frame), last]),
+        std::cmp::Ordering::Greater => Some([first, last.min(frame)]),
+    }
+}
+
 fn next_subject(mask: &MagicMask) -> u32 {
     mask.clicks.iter().map(|c| c.subject).max().unwrap_or(0) + 1
 }
@@ -184,6 +193,9 @@ pub fn clicked(
         return Err(Error::invalid(format!(
             "a subject takes {MOST_CLICKS} clicks on a frame at most"
         )));
+    }
+    if mask.clicks.is_empty() {
+        mask.reference = Some(frame);
     }
     mask.clicks.push(MaskClick {
         frame,

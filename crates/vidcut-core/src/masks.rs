@@ -13,13 +13,11 @@ pub const MOST_CLICKS: usize = 64;
 pub struct Rules {
     pub joins: bool,
     pub clicked_stays: bool,
-    pub clicks_drop_tracked: bool,
 }
 
 pub const RULES: Rules = Rules {
     joins: true,
     clicked_stays: true,
-    clicks_drop_tracked: true,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
