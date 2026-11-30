@@ -3695,6 +3695,8 @@ The transform of the foreground (pp. 2213, 2218):
   - Reads at the sizes 8 and 0.25 give each kernel to 5 decimals.
   - Reads at Size 1, with moves of 0.25 and 0.125 pixel, give Sinc and Bessel to 5 decimals.
   - Catmull-Rom, Mitchell, Lanczos, Sinc and Bessel have negative parts. Next to an edge, the alpha of the read can then be below 0. Clamp Coverage then counts it as 0.
+    - It can also be above 1. Clamp Coverage then counts it as 1.
+    - Measured over an opaque background: the alpha is a + 1 − clamp(a, 0, 1), with a the alpha of the read. Catmull-Rom and Mitchell gave it.
   - With a turn and a Size other than 1, the read has two steps. First the filter gives the foreground at its Size, on the pixels of the output.
   - Then Linear turns that picture about the Center. It weighs the 4 nearest of those pixels.
   - With a turn at Size 1, Linear reads the foreground itself. Box then gives the same picture as Linear. Nearest Neighbor takes the pixel under the point.
@@ -3704,7 +3706,11 @@ The transform of the foreground (pp. 2213, 2218):
   - vidcut: with Nearest Neighbor and a Size other than 1, the turn also takes the nearest pixel. With Invert Transform, the read has one step. Both are not measured.
   - vidcut: the first step also moves the foreground to the Center. A move of less than one pixel with a turn is not measured.
   - At Size 1, Bessel also makes an axis with no move softer. In the reads, the next row gets 0.105 of the value of the row.
-  - vidcut: a foreground with no move also goes through the filter. Quadratic, Cubic, Gaussian, Mitchell and Bessel then make it softer. This is not measured yet ([todo](todo/title-nodes.md)).
+  - At Size 1 with no move, Quadratic, Cubic, Gaussian, Mitchell and Bessel make the foreground softer, on both axes.
+    - The weights are the kernel at whole pixels, scaled to a sum of 1. Thus a sharp edge gets 0.875 and 0.125 with Quadratic.
+    - Nearest Neighbor, Box, Linear, Catmull-Rom, Lanczos and Sinc leave the foreground as it is.
+    - With a move on one axis only, the axis with no move gets the same values. Measured with 6 filters and a move of 0.25 pixel.
+  - vidcut: the same, as measured. Its formulas give the measured edge values of the 11 filters to 5 decimals.
   - vidcut: a kernel reads 64 pixels of the foreground at most, across and down. A wider kernel reads every second pixel or fewer. Sinc gets there below the Size 0.125 ([todo](todo/title-nodes.md)).
 - Window Method: Hanning. It shows only with Sinc and Bessel. It has Hanning, Hamming, Blackman and Kaiser (p. 2217). t is d over the reach of the filter:
   - Hanning: 0.5 + 0.5 cos(πt). Hamming: 0.54 + 0.46 cos(πt).
