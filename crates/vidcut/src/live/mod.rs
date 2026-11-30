@@ -106,6 +106,7 @@ pub enum GuiChange {
     Layer(usize),
     Palette(GradePalette),
     Primaries(PrimariesView),
+    Curve(vidcut_core::request::CurveEdit),
     Window(usize),
     QueueJobs(Vec<String>),
     JobDetails(bool),
@@ -198,6 +199,7 @@ pub struct GuiState {
     pub layer: usize,
     pub palette: GradePalette,
     pub primaries: PrimariesView,
+    pub curve: vidcut_core::request::CurveEdit,
     pub window: usize,
     pub clip: Option<String>,
     pub nodes: Vec<String>,
@@ -3769,6 +3771,7 @@ impl Live {
                 layer,
                 palette,
                 primaries,
+                curve,
                 window,
                 jobs,
                 job_details,
@@ -3781,6 +3784,7 @@ impl Live {
                     .chain(layer.map(GuiChange::Layer))
                     .chain(palette.map(GuiChange::Palette))
                     .chain(primaries.map(GuiChange::Primaries))
+                    .chain(curve.map(GuiChange::Curve))
                     .chain(window.map(GuiChange::Window))
                     .chain(jobs.map(GuiChange::QueueJobs))
                     .chain(job_details.map(GuiChange::JobDetails))

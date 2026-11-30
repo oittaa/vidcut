@@ -1,6 +1,6 @@
 use crate::model::{
-    BlendMode, Corrector, Grade, GradeLink, GradeNode, GradeTool, KeyOutput, Qualifier,
-    SPLIT_OUTPUTS,
+    BlendMode, Corrector, FULL_INTENSITY, Grade, GradeLink, GradeNode, GradeTool, KeyOutput,
+    NEUTRAL_CURVE, Qualifier, SPLIT_OUTPUTS,
 };
 use crate::tone_tables::{HIGHLIGHTS, SHADOWS, TONE_AMOUNTS};
 use crate::window_key::Keying;
@@ -10,6 +10,10 @@ pub const OFFSET_STEP: f64 = 187.5 / 1023.0;
 pub const HALF_KNOTS: usize = 4;
 
 pub const LOG_KNOTS: usize = 24;
+
+pub const CURVE_STEPS: usize = 32;
+
+pub const CURVE_TABLE: usize = CURVE_STEPS + 1;
 
 const SATURATION_LUMA: [f64; 3] = [0.21, 0.70, 0.09];
 
@@ -222,6 +226,7 @@ pub struct Grading {
     pub logs: [Option<LogCurve>; 3],
     pub color: [[f64; 3]; 3],
     pub auto: Option<ToolGrading>,
+    pub curves: Option<[[f64; CURVE_TABLE]; 4]>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -317,6 +322,15 @@ fn color_matrix(saturation: f64, hue: f64) -> [[f64; 3]; 3] {
     };
     let columns = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(turned);
     std::array::from_fn(|i| std::array::from_fn(|j| columns[j][i]))
+}
+
+fn curve_table(points: &[[f64; 2]], intensity: f64) -> [f64; CURVE_TABLE] {
+    let chain = crate::curves::chain(points);
+    let weight = intensity / FULL_INTENSITY;
+    std::array::from_fn(|i| {
+        let u = i as f64 / CURVE_STEPS as f64;
+        weight * (crate::curves::on_chain(&chain, u) - u)
+    })
 }
 
 fn wheel(lift: f64, gamma: f64, gain: f64) -> (f64, f64, f64) {
@@ -1430,6 +1444,8 @@ impl Grading {
             BOOST_DOWN * g.color_boost
         };
         let channel = |i: usize| [g.log_shadow[i], g.log_midtone[i], g.log_highlight[i]];
+        let tables: [[f64; CURVE_TABLE]; 4] =
+            std::array::from_fn(|i| curve_table(&g.curves[i], g.curve_intensity[i]));
         Self {
             tone: Tone::of(g),
             boost,
@@ -1443,6 +1459,11 @@ impl Grading {
             logs: std::array::from_fn(|i| LogCurve::of(channel(i), g.low_range, g.high_range)),
             color: color_matrix(g.saturation / 50.0, (g.hue - 50.0) / 50.0),
             auto: g.auto_tool().map(ToolGrading::of),
+            curves: g
+                .curves
+                .iter()
+                .any(|c| c[..] != NEUTRAL_CURVE[..])
+                .then_some(tables),
         }
     }
 }

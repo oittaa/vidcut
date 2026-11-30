@@ -17,6 +17,7 @@ use vidcut_core::request::{
 };
 use vidcut_core::shortcuts::{Action, Bindings, Panel};
 
+use super::grade_curves;
 use super::grade_windows::{self, WindowAct};
 use super::node_editor::{
     self, Badge, Dropped, Edge, End, Graph, Inlet, Link, MASK_KNOT, Outlet, Pick, RGB_KNOT,
@@ -52,6 +53,8 @@ const LOG_BADGE: [&str; 4] = ["contrast", "log_shadow", "log_midtone", "log_high
 const NO_BADGE: [&str; 3] = ["pivot", "low_range", "high_range"];
 
 const AUTO_BADGE: &str = "auto_color";
+
+const CURVES_BADGE: [&str; 2] = ["curves", "curve_intensity"];
 
 pub(super) const SWITCHING: [(SwitchingClips, &str); 4] = [
     (SwitchingClips::LastAdjusted, "Last Adjusted Node"),
@@ -339,7 +342,8 @@ fn badges(d: &GradeNode) -> Vec<Badge> {
         .collect();
     let log = |k: &String| LOG_BADGE.contains(&k.as_str());
     let auto = |k: &String| k == AUTO_BADGE;
-    let primary = |k: &String| !log(k) && !auto(k) && !NO_BADGE.contains(&k.as_str());
+    let curved = |k: &String| CURVES_BADGE.contains(&k.as_str());
+    let primary = |k: &String| !log(k) && !auto(k) && !curved(k) && !NO_BADGE.contains(&k.as_str());
     [
         (
             changed.iter().any(primary),
@@ -348,6 +352,7 @@ fn badges(d: &GradeNode) -> Vec<Badge> {
         ),
         (changed.iter().any(log), icon::CIRCLE_HALF, "Log"),
         (changed.iter().any(auto), icon::MAGIC_WAND, "Auto Color"),
+        (changed.iter().any(curved), icon::CHART_LINE, "Curves"),
         (
             std::iter::once(&d.qualifier)
                 .chain(d.keys.iter().map(|k| &k.qualifier))
@@ -2220,6 +2225,7 @@ impl Workspace {
             ui.separator();
             for (p, text) in [
                 (GradePalette::Primaries, "Primaries"),
+                (GradePalette::Curves, "Curves"),
                 (GradePalette::Qualifier, "Qualifier"),
                 (GradePalette::Window, "Window"),
                 (GradePalette::MagicMask, "Magic Mask"),
@@ -2310,6 +2316,7 @@ impl Workspace {
         let key_now = key_output_held(&grade, n, frame).unwrap_or_default();
         let qualifier_now = qualifier_held(&grade, n, frame).unwrap_or_default();
         let mut window_acts = Vec::new();
+        let mut curve_edit = None;
         let point = match palette {
             GradePalette::Key => {
                 let input = key_input_held(&grade, n, frame).unwrap_or_default();
@@ -2332,8 +2339,29 @@ impl Workspace {
                 self.magic_mask_body(ui, &grade, (&of, n, frame));
                 None
             }
+            GradePalette::Curves => {
+                let edit = self.effects_page.curve;
+                let out = grade_curves::custom(ui, (&g.curves, g.curve_intensity), edit);
+                if let Some(c) = out.curves {
+                    changes.push(Change {
+                        field: "curves",
+                        value: json!(c),
+                    });
+                }
+                if let Some(v) = out.intensity {
+                    changes.push(Change {
+                        field: "curve_intensity",
+                        value: json!(v),
+                    });
+                }
+                curve_edit = out.edit;
+                None
+            }
             GradePalette::Primaries => primaries_body(ui, (&g, mode), &mut changes),
         };
+        if let Some(e) = curve_edit {
+            self.send("gui.page", json!({"page": Page::Color, "curve": e}));
+        }
         let target = named(&of);
         let locked = grade.node(n).is_some_and(|d| d.locked);
         if locked {

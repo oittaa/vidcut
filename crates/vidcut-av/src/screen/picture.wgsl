@@ -2891,6 +2891,7 @@ struct Grading {
     auto_how: vec4<f32>,
     auto_tone: vec4<f32>,
     auto_white: vec4<f32>,
+    custom: array<vec4<f32>, 33>,
 };
 
 @group(0) @binding(0) var<uniform> grading: Grading;
@@ -3012,6 +3013,33 @@ fn grade_tone(px: vec2<i32>, c: vec3<f32>) -> vec3<f32> {
 
 const BOOST_POWER: f32 = -0.6;
 
+const CURVE_STEPS: i32 = 32;
+
+const CURVE_SPAN: i32 = 4;
+
+fn custom_entry(c: i32, i: i32) -> f32 {
+    let k = c * (CURVE_STEPS + 1) + i;
+    return grading.custom[k / 4][k % 4];
+}
+
+fn grade_custom(c: i32, v: f32) -> f32 {
+    if grading.boost.z < 0.5 {
+        return v;
+    }
+    let x = v * f32(CURVE_STEPS);
+    if x < 0.0 {
+        let first = custom_entry(c, 0);
+        return v + first + (custom_entry(c, CURVE_SPAN) - first) / f32(CURVE_SPAN) * x;
+    }
+    if x > f32(CURVE_STEPS) {
+        let end = custom_entry(c, CURVE_STEPS);
+        let back = custom_entry(c, CURVE_STEPS - CURVE_SPAN);
+        return v + end + (end - back) / f32(CURVE_SPAN) * (x - f32(CURVE_STEPS));
+    }
+    let i = min(i32(floor(x)), CURVE_STEPS - 1);
+    return v + mix(custom_entry(c, i), custom_entry(c, i + 1), x - f32(i));
+}
+
 const LOG_KNOTS: i32 = 24;
 
 fn grade_hermite(a: vec3<f32>, b: vec3<f32>, x: f32) -> f32 {
@@ -3113,8 +3141,12 @@ fn fs_grade(in: Out) -> @location(0) vec4<f32> {
         grade_spow(w.z * (l.z + (1.0 - l.z) * v.z) + o.z, p.z),
     );
     let ym = grade_spow(w.w * (l.w + (1.0 - l.w) * dot(v, BT709)) + dot(o, BT709), p.w);
-    let ff = vec3<f32>(grade_contrast(f.x), grade_contrast(f.y), grade_contrast(f.z));
-    let mixed = ff + grading.offset.w * (grade_contrast(ym) - dot(ff, BT709));
+    let ff = vec3<f32>(
+        grade_custom(0, grade_contrast(f.x)),
+        grade_custom(1, grade_contrast(f.y)),
+        grade_custom(2, grade_contrast(f.z)),
+    );
+    let mixed = ff + grading.offset.w * (grade_custom(3, grade_contrast(ym)) - dot(ff, BT709));
     let logged = vec3<f32>(grade_log(0u, mixed.x), grade_log(1u, mixed.y), grade_log(2u, mixed.z));
     let made = vec3<f32>(
         dot(grading.color[0].xyz, logged),

@@ -988,6 +988,14 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - With Shadows 100, the ratio of the curve to the smoothed luma enlarges this move near black. Dark colored pixels then move by up to 0.061.
   - The table of the Log wheels is read 1/2048 off. This moves each channel by about 0.0005, also a channel with no Log value.
   - vidcut does not copy this fault. `Tone` reads its table with no shift. `LogCurve` gives the curve with no table.
+- **Resolve reads the table of a Custom curve at 31/32 of its length.**
+  - The table has the change of the curve at i/32, for i from 0 to 31. Resolve reads it at 31 × input.
+  - Thus the input 1 gets the change at 31/32, and the white point is not met. A curve that goes up from the diagonal gives 1.0195 at the input 1.
+  - vidcut does not copy this fault. `grade_custom` reads a table of 33 entries at 32 × input ([spec §8.34](spec.md#834-curves-palette-pp-31893208)).
+- **The Intensity of a Custom curve gives no change at 50, not at 0.**
+  - The window stores Intensity / 50 − 1. The render scales the change of the curve by the stored value.
+  - Thus Intensity 50 gives no change. The manual (p. 3197) says that 0 gives no change.
+  - vidcut does not copy this fault. `curve_table` scales the change by Intensity / 100.
 - **Resolve reads the blend of a color keyframe from a table.**
   - A linear blend renders w = (floor(1024 t) − 1) / 1023. Thus it is below t by up to 2/1024.
   - One frame before the end of a 100-frame blend, w is 1012.99/1024.

@@ -3,9 +3,9 @@ use serde_json::{Value, json};
 use crate::auto_color::AutoResult;
 use crate::error::{Error, Result};
 use crate::model::{
-    AutoColor, COMBINER_INPUTS, Clip, Corrector, DynamicsProfile, Grade, GradeKey, GradeLink,
-    GradeNode, GradeTool, GradeWindow, KeyInput, KeyMix, KeyOutput, Project, Qualifier,
-    SPLIT_OUTPUTS, Track, WindowKind,
+    AutoColor, COMBINER_INPUTS, Clip, Corrector, DynamicsProfile, FULL_INTENSITY, Grade, GradeKey,
+    GradeLink, GradeNode, GradeTool, GradeWindow, KeyInput, KeyMix, KeyOutput, MOST_CURVE_POINTS,
+    Project, Qualifier, SPLIT_OUTPUTS, Track, WindowKind,
 };
 use crate::preferences::ColorPrefs;
 use crate::request::{
@@ -62,6 +62,12 @@ impl GradeChange {
         put(&mut g.midtone_detail, self.midtone_detail);
         put(&mut g.low_range, self.low_range);
         put(&mut g.high_range, self.high_range);
+        if let Some(v) = &self.curves {
+            g.curves = v.clone();
+        }
+        if let Some(v) = self.curve_intensity {
+            g.curve_intensity = v;
+        }
         if let (Some(on), Some(a)) = (self.auto_color_on, &mut g.auto_color) {
             a.on = on;
         }
@@ -215,6 +221,32 @@ fn finite(values: &[f64], what: &str) -> Result<()> {
     }
 }
 
+const CURVE_NAMES: [&str; 4] = ["red", "green", "blue", "luma"];
+
+fn curve_checked(points: &[[f64; 2]], what: &str) -> Result<()> {
+    if points.len() < 2 {
+        return Err(Error::invalid(format!(
+            "the {what} curve needs 2 points at least"
+        )));
+    }
+    if points.len() > MOST_CURVE_POINTS {
+        return Err(Error::invalid(format!(
+            "the {what} curve has more than {MOST_CURVE_POINTS} points"
+        )));
+    }
+    if points.iter().flatten().any(|v| !(0.0..=1.0).contains(v)) {
+        return Err(Error::invalid(format!(
+            "the points of the {what} curve must be from 0 to 1"
+        )));
+    }
+    if points.windows(2).any(|w| w[0][0] >= w[1][0]) {
+        return Err(Error::invalid(format!(
+            "the inputs of the {what} curve must go up"
+        )));
+    }
+    Ok(())
+}
+
 pub fn corrector_checked(g: &Corrector) -> Result<()> {
     finite(&g.lift, "lift")?;
     finite(&g.gamma, "gamma")?;
@@ -238,6 +270,16 @@ pub fn corrector_checked(g: &Corrector) -> Result<()> {
         return Err(Error::invalid(
             "low_range must be above 0, below high_range, and high_range below 1",
         ));
+    }
+    for (curve, what) in g.curves.iter().zip(CURVE_NAMES) {
+        curve_checked(curve, what)?;
+    }
+    for (v, what) in g.curve_intensity.iter().zip(CURVE_NAMES) {
+        within(
+            *v,
+            (0.0, FULL_INTENSITY),
+            &format!("curve_intensity of {what}"),
+        )?;
     }
     if let Some(a) = &g.auto_color {
         finite(&a.exposure, "auto_color.exposure")?;
@@ -1015,7 +1057,17 @@ fn cleared(
         let kept = palette.is_some();
         changed(g, n, frame, |c| Corrector {
             auto_color: c.auto_color.clone().filter(|_| kept),
+            curves: c.curves.clone(),
+            curve_intensity: c.curve_intensity,
             ..Corrector::default()
+        })?;
+    }
+    if resets(GradePalette::Curves) {
+        let usual = Corrector::default();
+        changed(g, n, frame, |c| Corrector {
+            curves: usual.curves.clone(),
+            curve_intensity: usual.curve_intensity,
+            ..c.clone()
         })?;
     }
     if resets(GradePalette::Key) {

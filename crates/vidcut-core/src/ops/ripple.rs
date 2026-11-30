@@ -12,6 +12,7 @@ use super::grade::{self, GradeOf};
 const KEPT: [&str; 2] = ["label", "on"];
 const WHOLE: [&str; 1] = ["keys"];
 const KEYED: [&str; 5] = ["values", "key", "key_input", "qualifier", "windows"];
+const WHOLE_LISTS: [&str; 1] = ["curves"];
 
 #[derive(Debug, Clone)]
 enum Step {
@@ -76,9 +77,18 @@ fn on_keys(target: &mut Value, now: &Value, paths: &[Vec<Step>]) -> Result<()> {
     Ok(())
 }
 
+fn whole(at: &[Step]) -> bool {
+    matches!(at, [.., Step::Key(k), Step::At(_)] if WHOLE_LISTS.contains(&k.as_str()))
+}
+
 fn changes(was: Option<&Value>, now: Option<&Value>, at: &[Step], out: &mut Vec<Vec<Step>>) {
     let deeper = |step: Step| [at, &[step]].concat();
     match (was, now) {
+        (a, b) if whole(at) => {
+            if a != b {
+                out.push(at.to_vec());
+            }
+        }
         (Some(Value::Object(a)), Some(Value::Object(b))) => {
             for k in a.keys().chain(b.keys()).collect::<BTreeSet<_>>() {
                 changes(a.get(k), b.get(k), &deeper(Step::Key(k.clone())), out);
