@@ -9315,7 +9315,7 @@ pub struct KindChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anamorphism: Option<f64>,
     /// The middle of a Vignette's shape, in `advanced`, `[x, y]` as fractions
-    /// of the picture from its bottom left, each from -1000000 to 1000000.
+    /// of the picture from its bottom left, each from 0 to 1.
     /// The middle of a mask node, where a merge puts the middle of its
     /// foreground, the same way, each from -10 to 10. Where a `text_plus`
     /// puts its text, each from -1000000 to 1000000.

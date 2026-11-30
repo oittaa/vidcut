@@ -8676,8 +8676,7 @@ pub struct Vignette {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anamorphism: Option<f64>,
     /// The middle of the shape, in `advanced`, `[x, y]` as fractions of the
-    /// picture from its bottom left, each from -1000000 to 1000000. Usual:
-    /// `[0.5, 0.5]`.
+    /// picture from its bottom left, each from 0 to 1. Usual: `[0.5, 0.5]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub center: Option<[f64; 2]>,
     /// How soft the edge of the shape is, from 0 to 1. Usual: 0.5.
@@ -10146,7 +10145,7 @@ impl Vignette {
     pub const STRETCH: f64 = 1.78;
     pub const STRETCHES: (f64, f64) = (0.2, 5.0);
     pub const MIDDLE: [f64; 2] = [0.5, 0.5];
-    pub const PLACES: (f64, f64) = (-1e6, 1e6);
+    pub const PLACES: (f64, f64) = (0.0, 1.0);
     pub const SOFTNESS: f64 = 0.5;
     pub const SHARES: (f64, f64) = (0.0, 1.0);
     pub const BLACK: [f64; 3] = [0.0; 3];
