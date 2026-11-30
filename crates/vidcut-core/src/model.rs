@@ -6922,7 +6922,7 @@ pub enum Tool {
     Merge(Merge),
     /// Text on a clear picture of the size of the clip's own picture. Its
     /// `effect_mask` crops it.
-    TextPlus(TextPlus),
+    TextPlus(Box<TextPlus>),
     /// A picture of one color or of blended colors. Its `effect_mask` crops
     /// it.
     Background(Background),
@@ -8015,10 +8015,56 @@ pub struct TextPlus {
     /// Degrees the text is turned counterclockwise about `center`. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub angle: Option<f64>,
+    /// Each space between two words grows by (word spacing - 1) × its own
+    /// width, from -1000000 to 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_spacing: Option<f64>,
+    /// How each character changes about its axis: the middle of its
+    /// advance, on its baseline. Usual: no change.
+    #[serde(default, skip_serializing_if = "TextTransform::is_usual")]
+    pub character: TextTransform,
+    /// How each word changes about its axis: the middle of its advance, on
+    /// its baseline. A word changes after its characters. Usual: no change.
+    #[serde(default, skip_serializing_if = "TextTransform::is_usual")]
+    pub word: TextTransform,
+    /// How each line changes about its axis: the middle of its advance, on
+    /// its baseline. A line changes after its words. Usual: no change.
+    #[serde(default, skip_serializing_if = "TextTransform::is_usual")]
+    pub line: TextTransform,
     /// The shading elements that are not at their usual values, one for
     /// each `element` at most. Usual: none, and then only element 1 is on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shading: Vec<ShadingElement>,
+}
+
+/// How each character, word or line of a `text_plus` changes about its
+/// axis. It is sized, then sheared, then turned. W is the width of the
+/// picture. A field left out is at its usual value.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TextTransform {
+    /// The axis moves by `[x, y]` × W, y up, each from -1000000 to 1000000.
+    /// Usual: `[0, 0]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pivot: Option<[f64; 2]>,
+    /// Degrees it turns counterclockwise about the axis. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<f64>,
+    /// Each point moves left by this × its height above the axis, from
+    /// -1000000 to 1000000. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shear_x: Option<f64>,
+    /// Each point moves down by this × its distance to the right of the
+    /// axis, from -1000000 to 1000000. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shear_y: Option<f64>,
+    /// Its width grows by this about the axis, from -1000000 to 1000000.
+    /// Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_x: Option<f64>,
+    /// Its height grows by this about the axis, from -1000000 to 1000000.
+    /// Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_y: Option<f64>,
 }
 
 /// One of the eight shading elements of a `text_plus`: a fill, an outline
@@ -8625,7 +8671,9 @@ pub struct EffectKeys {
 /// `y_rotation` of a mask. A blur and an effect also have `blend`. A
 /// `text_plus` has `size`, `tracking`, `line_spacing`, its two anchors and
 /// its two justifies, `center`, `layout_size`, `angle`, `position_on_path`,
-/// and `width` and `height` of its text box. A shading element of a `text_plus` has `opacity`, its color, `softness_x`,
+/// `width` and `height` of its text box, `word_spacing`, and the pivot, the
+/// angle, the shears and the sizes of its `character`, `word` and `line`
+/// transforms, from `character_pivot` to `line_size_y`. A shading element of a `text_plus` has `opacity`, its color, `softness_x`,
 /// `softness_y`, `shading_offset` and `priority`, with `thickness` on an
 /// outline, and `extend_horizontal`, `extend_vertical` and `round` on a
 /// border. A `background` has the four channels of each of its four
@@ -8746,6 +8794,25 @@ pub enum EffectValue {
     LineSpacing,
     LayoutSize,
     PositionOnPath,
+    CharacterPivot,
+    CharacterAngle,
+    CharacterShearX,
+    CharacterShearY,
+    CharacterSizeX,
+    CharacterSizeY,
+    WordSpacing,
+    WordPivot,
+    WordAngle,
+    WordShearX,
+    WordShearY,
+    WordSizeX,
+    WordSizeY,
+    LinePivot,
+    LineAngle,
+    LineShearX,
+    LineShearY,
+    LineSizeX,
+    LineSizeY,
     VerticalAnchor,
     HorizontalAnchor,
     VerticalJustify,

@@ -630,6 +630,25 @@ fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
             given(&mut left.layout_size, &mut t.layout_size);
             taken(&mut left.path, &mut t.path);
             given(&mut left.position_on_path, &mut t.position_on_path);
+            given(&mut left.word_spacing, &mut t.word_spacing);
+            given(&mut left.character_pivot, &mut t.character.pivot);
+            given(&mut left.character_angle, &mut t.character.angle);
+            given(&mut left.character_shear_x, &mut t.character.shear_x);
+            given(&mut left.character_shear_y, &mut t.character.shear_y);
+            given(&mut left.character_size_x, &mut t.character.size_x);
+            given(&mut left.character_size_y, &mut t.character.size_y);
+            given(&mut left.word_pivot, &mut t.word.pivot);
+            given(&mut left.word_angle, &mut t.word.angle);
+            given(&mut left.word_shear_x, &mut t.word.shear_x);
+            given(&mut left.word_shear_y, &mut t.word.shear_y);
+            given(&mut left.word_size_x, &mut t.word.size_x);
+            given(&mut left.word_size_y, &mut t.word.size_y);
+            given(&mut left.line_pivot, &mut t.line.pivot);
+            given(&mut left.line_angle, &mut t.line.angle);
+            given(&mut left.line_shear_x, &mut t.line.shear_x);
+            given(&mut left.line_shear_y, &mut t.line.shear_y);
+            given(&mut left.line_size_x, &mut t.line.size_x);
+            given(&mut left.line_size_y, &mut t.line.size_y);
             given(&mut left.angle, &mut t.angle);
             shading_applied(t.element_mut(element_of(&mut left)?), &mut left)?;
         }

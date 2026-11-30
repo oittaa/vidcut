@@ -629,7 +629,7 @@ fn plain_node_checked(n: &Node) -> Result<Node> {
         Tool::Polygon(m) => Tool::Polygon(mask_checked(m, "polygon")?),
         Tool::Tracker(t) => Tool::Tracker(tracker_checked(t)?),
         Tool::Merge(m) => Tool::Merge(merge_checked(m)?),
-        Tool::TextPlus(t) => Tool::TextPlus(text_checked(t)?),
+        Tool::TextPlus(t) => Tool::TextPlus(Box::new(text_checked(t)?)),
         Tool::Background(b) => Tool::Background(background_checked(b)?),
         Tool::FastNoise(f) => Tool::FastNoise(noise_checked(f)?),
         Tool::Plasma(p) => Tool::Plasma(plasma_checked(p)?),
@@ -1056,6 +1056,7 @@ fn text_checked(t: &TextPlus) -> Result<TextPlus> {
         ("horizontal justify", t.horizontal_justify),
         ("layout size", t.layout_size),
         ("position on path", t.position_on_path),
+        ("word spacing", t.word_spacing),
     ];
     for (what, v) in values {
         let why = format!("a text's {what} is from -1000000 to 1000000");
@@ -1071,6 +1072,20 @@ fn text_checked(t: &TextPlus) -> Result<TextPlus> {
     for v in t.path.iter().flatten().flatten() {
         let why = "a text's path points are from -1000000 to 1000000";
         within(Some(*v), TextPlus::VALUES, why)?;
+    }
+    for (what, c) in [
+        ("character", &t.character),
+        ("word", &t.word),
+        ("line", &t.line),
+    ] {
+        let why = format!("a text's {what} angle is from -1000000 to 1000000 degrees");
+        within(c.angle, Mask::TURNS, &why)?;
+        let parts = [c.shear_x, c.shear_y, c.size_x, c.size_y];
+        for v in c.pivot.into_iter().flatten().map(Some).chain(parts) {
+            let why =
+                format!("a text's {what} pivot, shears and sizes are from -1000000 to 1000000");
+            within(v, TextPlus::VALUES, &why)?;
+        }
     }
     for (what, v) in [("width", t.width), ("height", t.height)] {
         let why = format!("a text's {what} is from 0 to 1000000");
@@ -1112,6 +1127,10 @@ fn text_checked(t: &TextPlus) -> Result<TextPlus> {
         center: t.center.filter(|c| *c != Mask::MIDDLE),
         layout_size: t.layout_size.filter(|v| *v != 1.0),
         position_on_path: t.position_on_path.filter(|v| *v != TextPlus::ALONG),
+        word_spacing: t.word_spacing.filter(|v| *v != 1.0),
+        character: t.character.plain(),
+        word: t.word.plain(),
+        line: t.line.plain(),
         angle: t.angle.filter(|v| *v != 0.0),
         ..t.clone()
     })

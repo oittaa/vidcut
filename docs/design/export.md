@@ -1561,6 +1561,9 @@ The draw:
     - A border on a Circle is one box for each glyph. The `Ring` turns each box as it turns its glyph.
     - On a Path, a `Track` cuts each segment into short steps and adds up their lengths. It puts each glyph at the arc length of the middle of its advance, turned to the tangent there.
     - `Bend` is a `Ring` or a `Track`. Each gives a `Stood` for each glyph and each box.
+    - `spaced` makes the spaces wider by Word Spacing, after the shaper and before the lines break.
+    - A `Change` sizes, shears and turns about an axis. `moved` applies the `Change` of the character, of the word and of the line in turn. `word_middles` gives the axis of each word.
+    - A border box takes the `Change` of its level and of each level above it. Thus `boxes` gives each box with its `Axes`.
     - A fill fills the outlines of the glyphs or the boxes. An outline strokes them. Outside Only takes the fill away from the stroke.
     - The texture of the element stays in `Letters`, keyed by `burn::Lettering`. The key holds the text, the font, the values of the text and of the element, and the size of the picture. Thus a still text is laid out once.
     - The softness is a blur stage of the program, so the GPU blurs the element.

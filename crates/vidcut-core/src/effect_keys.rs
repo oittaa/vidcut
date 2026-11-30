@@ -274,7 +274,7 @@ fn point_slot(kind: &mut EffectKind, value: EffectValue) -> Point<'_> {
 }
 
 impl EffectValue {
-    pub const ALL: [EffectValue; 185] = [
+    pub const ALL: [EffectValue; 204] = [
         EffectValue::Blend,
         EffectValue::Strength,
         EffectValue::VerticalStrength,
@@ -371,6 +371,25 @@ impl EffectValue {
         EffectValue::LineSpacing,
         EffectValue::LayoutSize,
         EffectValue::PositionOnPath,
+        EffectValue::CharacterPivot,
+        EffectValue::CharacterAngle,
+        EffectValue::CharacterShearX,
+        EffectValue::CharacterShearY,
+        EffectValue::CharacterSizeX,
+        EffectValue::CharacterSizeY,
+        EffectValue::WordSpacing,
+        EffectValue::WordPivot,
+        EffectValue::WordAngle,
+        EffectValue::WordShearX,
+        EffectValue::WordShearY,
+        EffectValue::WordSizeX,
+        EffectValue::WordSizeY,
+        EffectValue::LinePivot,
+        EffectValue::LineAngle,
+        EffectValue::LineShearX,
+        EffectValue::LineShearY,
+        EffectValue::LineSizeX,
+        EffectValue::LineSizeY,
         EffectValue::VerticalAnchor,
         EffectValue::HorizontalAnchor,
         EffectValue::VerticalJustify,
@@ -487,6 +506,9 @@ impl EffectValue {
                 | EffectValue::Circle2Center
                 | EffectValue::Circle3Center
                 | EffectValue::Circle4Center
+                | EffectValue::CharacterPivot
+                | EffectValue::WordPivot
+                | EffectValue::LinePivot
         )
     }
 }
@@ -874,6 +896,22 @@ fn text_slot(t: &mut TextPlus, value: EffectValue) -> Slot<'_> {
             t.position_on_path.get_or_insert(TextPlus::ALONG),
             TextPlus::VALUES,
         ),
+        V::WordSpacing => (t.word_spacing.get_or_insert(1.0), TextPlus::VALUES),
+        V::CharacterAngle => (t.character.angle.get_or_insert(0.0), Mask::TURNS),
+        V::CharacterShearX => (t.character.shear_x.get_or_insert(0.0), TextPlus::VALUES),
+        V::CharacterShearY => (t.character.shear_y.get_or_insert(0.0), TextPlus::VALUES),
+        V::CharacterSizeX => (t.character.size_x.get_or_insert(1.0), TextPlus::VALUES),
+        V::CharacterSizeY => (t.character.size_y.get_or_insert(1.0), TextPlus::VALUES),
+        V::WordAngle => (t.word.angle.get_or_insert(0.0), Mask::TURNS),
+        V::WordShearX => (t.word.shear_x.get_or_insert(0.0), TextPlus::VALUES),
+        V::WordShearY => (t.word.shear_y.get_or_insert(0.0), TextPlus::VALUES),
+        V::WordSizeX => (t.word.size_x.get_or_insert(1.0), TextPlus::VALUES),
+        V::WordSizeY => (t.word.size_y.get_or_insert(1.0), TextPlus::VALUES),
+        V::LineAngle => (t.line.angle.get_or_insert(0.0), Mask::TURNS),
+        V::LineShearX => (t.line.shear_x.get_or_insert(0.0), TextPlus::VALUES),
+        V::LineShearY => (t.line.shear_y.get_or_insert(0.0), TextPlus::VALUES),
+        V::LineSizeX => (t.line.size_x.get_or_insert(1.0), TextPlus::VALUES),
+        V::LineSizeY => (t.line.size_y.get_or_insert(1.0), TextPlus::VALUES),
         V::Angle => (t.angle.get_or_insert(0.0), Mask::TURNS),
         _ => return None,
     })
@@ -1172,11 +1210,20 @@ fn node_point(tool: &mut Tool, value: EffectValue) -> Point<'_> {
         let center = p.circles[i].center.get_or_insert(Plasma::CENTERS[i]);
         return Some((center, Mask::PLACES));
     }
+    if let Tool::TextPlus(t) = tool {
+        let pivot = match value {
+            EffectValue::CharacterPivot => &mut t.character.pivot,
+            EffectValue::WordPivot => &mut t.word.pivot,
+            EffectValue::LinePivot => &mut t.line.pivot,
+            EffectValue::Center => {
+                return Some((t.center.get_or_insert(Mask::MIDDLE), TextPlus::VALUES));
+            }
+            _ => return None,
+        };
+        return Some((pivot.get_or_insert([0.0, 0.0]), TextPlus::VALUES));
+    }
     if value != EffectValue::Center {
         return None;
-    }
-    if let Tool::TextPlus(t) = tool {
-        return Some((t.center.get_or_insert(Mask::MIDDLE), TextPlus::VALUES));
     }
     let center = match tool {
         Tool::Merge(m) => &mut m.center,

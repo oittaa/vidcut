@@ -1886,7 +1886,7 @@ pub fn composed(
                 for element in t.drawn() {
                     let spread = element.soft().map(|s| ShadingElement::spread(s, w));
                     let to = regs.taken();
-                    let text = t.clone();
+                    let text = (**t).clone();
                     stages.push(Stage {
                         op: Op::Text(Box::new(Inking { text, element })),
                         from: Vec::new(),

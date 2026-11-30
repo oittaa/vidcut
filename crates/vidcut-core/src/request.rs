@@ -8782,6 +8782,76 @@ pub struct NodeChange {
     /// the length of the path, from -1000000 to 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position_on_path: Option<f64>,
+    /// Each space between two words of a `text_plus` grows by (word spacing
+    /// - 1) × its own width, from -1000000 to 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_spacing: Option<f64>,
+    /// The move of the axis of each character of a `text_plus`, `[x, y]` in
+    /// picture widths, y up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character_pivot: Option<[f64; 2]>,
+    /// Degrees each character of a `text_plus` turns counterclockwise about its
+    /// axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character_angle: Option<f64>,
+    /// How far each character of a `text_plus` slants to the left, per its
+    /// height above its axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character_shear_x: Option<f64>,
+    /// How far each character of a `text_plus` slants down, per its distance to
+    /// the right of its axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character_shear_y: Option<f64>,
+    /// How wide each character of a `text_plus` is, about its axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character_size_x: Option<f64>,
+    /// How high each character of a `text_plus` is, about its axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character_size_y: Option<f64>,
+    /// The move of the axis of each word of a `text_plus`, `[x, y]` in picture
+    /// widths, y up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_pivot: Option<[f64; 2]>,
+    /// Degrees each word of a `text_plus` turns counterclockwise about its
+    /// axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_angle: Option<f64>,
+    /// How far each word of a `text_plus` slants to the left, per its height
+    /// above its axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_shear_x: Option<f64>,
+    /// How far each word of a `text_plus` slants down, per its distance to the
+    /// right of its axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_shear_y: Option<f64>,
+    /// How wide each word of a `text_plus` is, about its axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_size_x: Option<f64>,
+    /// How high each word of a `text_plus` is, about its axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_size_y: Option<f64>,
+    /// The move of the axis of each line of a `text_plus`, `[x, y]` in picture
+    /// widths, y up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_pivot: Option<[f64; 2]>,
+    /// Degrees each line of a `text_plus` turns counterclockwise about its
+    /// axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_angle: Option<f64>,
+    /// How far each line of a `text_plus` slants to the left, per its height
+    /// above its axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_shear_x: Option<f64>,
+    /// How far each line of a `text_plus` slants down, per its distance to the
+    /// right of its axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_shear_y: Option<f64>,
+    /// How wide each line of a `text_plus` is, about its axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_size_x: Option<f64>,
+    /// How high each line of a `text_plus` is, about its axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_size_y: Option<f64>,
     /// The shading element of a `text_plus` that `color`, `opacity` and the
     /// values of its element change, from 1 to 8. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]

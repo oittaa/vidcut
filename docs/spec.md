@@ -3892,6 +3892,33 @@ The layouts (p. 2387):
   - The path has no keyframes, and the viewer has no tools for the path ([todo](todo/title-nodes.md)). The `path` value of `comp.set` sets the points.
   - vidcut keeps at most 128 points in a path, as in a polygon mask.
 
+The Transform tab (pp. 2388–2389):
+
+- The Transform menu shows the controls of Characters, Words or Lines. The changes of all three levels apply together (p. 2388).
+- Each level has Spacing, Pivot, Rotation with X, Y and Z, Shear X and Y, and Size X and Y.
+- The 29 cases below use Arial at Size 0.08, with one to three words of the letter H on one or two lines.
+- The axis of a character is the middle of its advance, on its baseline (2 cases).
+- The axis of a word is the middle of its advance, on its baseline (2 cases).
+- The axis of a line is the middle of its advance, on its baseline (3 cases).
+- Pivot moves the axis by (X × W, Y × W), with Y up (1 case at each level).
+  - The manual says that Pivot (0.1, 0.1) moves the axis down and to the right. The renders show it up and to the right.
+- Z turns counterclockwise about the axis (1 case at each level).
+- Size X and Size Y scale about the axis (4 cases at the three levels).
+- Shear X 0.5 moves each point left by 0.5 × its height above the axis (1 case).
+- Shear Y 0.5 moves each point down by 0.5 × its distance to the right of the axis (1 case).
+- The Spacing of Characters is Tracking, and the Spacing of Lines is Line Spacing. A script reads the same value from both controls (1 case each).
+- The Spacing of Words makes each space between two words wider. At 2, each space is twice as wide (1 case).
+- vidcut calls Z Angle.
+- A change sizes, then shears, then turns (3 cases: Size with Z, Shear with Z, Size with Shear).
+- A character changes first, then its word, then its line (2 cases).
+- A Character border changes with its character, its word and its line. A Word border changes with its word and its line (1 case each).
+- A Line border changes with its line. A Text border does not change (1 case each).
+- On a Circle, a character changes before it goes to its place on the layout (1 case).
+- In a Text Box, Z and Spacing of Words act on each word, with Wrap on and with Wrap off (2 cases each).
+- vidcut, for the Transform tab (not measured):
+  - On a Path, a character changes before it goes to its place on the layout.
+  - X and Y of Rotation and Pivot Z are not in vidcut ([todo](todo/title-nodes.md)).
+
 The shading elements:
 
 - A Text+ draws its text with eight shading elements. Only element 1 is on in a new node (p. 2389).

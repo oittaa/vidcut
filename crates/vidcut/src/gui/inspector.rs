@@ -1249,7 +1249,10 @@ fn node_speed(v: EffectValue) -> f64 {
         EffectValue::Angle
         | EffectValue::ZRotation
         | EffectValue::XRotation
-        | EffectValue::YRotation => 0.5,
+        | EffectValue::YRotation
+        | EffectValue::CharacterAngle
+        | EffectValue::WordAngle
+        | EffectValue::LineAngle => 0.5,
         EffectValue::Blend
         | EffectValue::SubtractiveAdditive
         | EffectValue::AlphaGain
@@ -1263,6 +1266,19 @@ fn node_speed(v: EffectValue) -> f64 {
         | EffectValue::LineSpacing
         | EffectValue::LayoutSize
         | EffectValue::PositionOnPath
+        | EffectValue::WordSpacing
+        | EffectValue::CharacterShearX
+        | EffectValue::CharacterShearY
+        | EffectValue::CharacterSizeX
+        | EffectValue::CharacterSizeY
+        | EffectValue::WordShearX
+        | EffectValue::WordShearY
+        | EffectValue::WordSizeX
+        | EffectValue::WordSizeY
+        | EffectValue::LineShearX
+        | EffectValue::LineShearY
+        | EffectValue::LineSizeX
+        | EffectValue::LineSizeY
         | EffectValue::VerticalJustify
         | EffectValue::HorizontalJustify
         | EffectValue::ShadingOffset
@@ -1706,6 +1722,26 @@ fn text_layout_rows(ui: &mut egui::Ui, (slot, t): (usize, &TextPlus), acts: &mut
     );
     let clip = (slot, "Clip to Text Box", t.clip_to_box, false);
     check(ui, clip, "clip_to_box", acts);
+}
+
+const TRANSFORM_ROWS: [&str; 7] = [
+    "Spacing", "Pivot", "Angle", "Shear X", "Shear Y", "Size X", "Size Y",
+];
+
+fn transform_level(ui: &mut egui::Ui, (slot, name): (usize, &str)) -> u8 {
+    let id = ui.make_persistent_id(("inspector-text-transform", slot, name));
+    let mut now = ui.data(|d| d.get_temp::<u8>(id)).unwrap_or(0);
+    label(ui, "Transform", false);
+    ui.horizontal(|ui| {
+        for (k, text) in (0..).zip(["Characters", "Words", "Lines"]) {
+            if ui.selectable_label(now == k, text).clicked() {
+                now = k;
+            }
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(id, now));
+    ui.end_row();
+    now
 }
 
 fn element_row(ui: &mut egui::Ui, now: u8, t: &TextPlus, acts: &mut Vec<Act>) {
@@ -2532,6 +2568,38 @@ fn node_rows(
                 value(ui, acts, V::Height, "Height");
             }
             value(ui, acts, V::Angle, "Angle");
+            let rows = match transform_level(ui, (slot, &n.name)) {
+                1 => [
+                    V::WordSpacing,
+                    V::WordPivot,
+                    V::WordAngle,
+                    V::WordShearX,
+                    V::WordShearY,
+                    V::WordSizeX,
+                    V::WordSizeY,
+                ],
+                2 => [
+                    V::LineSpacing,
+                    V::LinePivot,
+                    V::LineAngle,
+                    V::LineShearX,
+                    V::LineShearY,
+                    V::LineSizeX,
+                    V::LineSizeY,
+                ],
+                _ => [
+                    V::Tracking,
+                    V::CharacterPivot,
+                    V::CharacterAngle,
+                    V::CharacterShearX,
+                    V::CharacterShearY,
+                    V::CharacterSizeX,
+                    V::CharacterSizeY,
+                ],
+            };
+            for (v, text) in rows.into_iter().zip(TRANSFORM_ROWS) {
+                value(ui, acts, v, text);
+            }
             value(ui, acts, V::Blend, "Blend");
             shading_rows(ui, i, (slot, n, t, element), acts);
         }
