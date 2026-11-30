@@ -1435,9 +1435,9 @@ fn center_connect_checked(c: &Composition, n: &Node, k: &Connect) -> Result<()> 
         )));
     }
     match (k.pattern, output) {
-        (None, PointOutput::OffsetPosition) => {
+        (None, PointOutput::OffsetPosition | PointOutput::PerspectiveOffsetPosition) => {
             return Err(Error::invalid(format!(
-                "{} follows offset_position of {}: give `pattern`",
+                "{} follows an output of a pattern of {}: give `pattern`",
                 n.name, k.tracker
             )));
         }
