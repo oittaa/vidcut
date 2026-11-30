@@ -5883,26 +5883,33 @@ fn mutate(
         }
         Request::GradeShare {
             clip,
+            timeline,
             layer,
             group,
             node,
         } => {
-            let of = grade_of(p, clip, (false, *layer, *group), playhead)?;
+            let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
             json!({ "shared": ops::shared::share(p, &of, *node)? })
         }
-        Request::GradeUnshare { clip, layer, node } => {
-            let of = grade_of(p, clip, (false, *layer, None), playhead)?;
+        Request::GradeUnshare {
+            clip,
+            timeline,
+            layer,
+            node,
+        } => {
+            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
             ops::shared::unshare(p, &of, *node)?;
             Value::Null
         }
         Request::GradeSharedAdd {
             clip,
+            timeline,
             layer,
             group,
             node,
             shared,
         } => {
-            let of = grade_of(p, clip, (false, *layer, *group), playhead)?;
+            let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
             json!({ "node": ops::shared::add(p, &of, *node, *shared)? })
         }
         Request::GradeSharedDelete { shared } => {
@@ -9115,7 +9122,11 @@ pub fn open_otio(
         (g.pre.iter_mut().chain(&mut g.post)).for_each(crate::model::Grade::unshared);
     }
     p.tape_marks = meta.tape_marks;
-    p.timelines = meta.timelines.into();
+    let mut timelines = meta.timelines;
+    for t in &mut timelines {
+        t.grade.iter_mut().for_each(crate::model::Grade::unshared);
+    }
+    p.timelines = timelines.into();
     p.recent = meta.recent;
     p.compounds = meta.compounds.into();
     if p.timeline().is_none() {

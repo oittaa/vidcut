@@ -5395,18 +5395,36 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - The Delete Shared Node submenu of a copy lists the shared nodes. Each copy of the deleted node stays in its grade, with no effect (p. 3375).
   - A deleted shared node leaves the Add Node submenu (p. 3375).
   - Measured: Delete Shared Node leaves each copy a plain node, with no label, badge, lock or tools. The grade of the copy is lost.
-  - vidcut: `grade.share` makes a corrector of a clip grade or a group grade a shared node. `shared_nodes` in the project keeps its settings, with a number from 1.
+  - Measured in Resolve 21.2 on one timeline of 4 clips, with 2 shared nodes:
+    - Save as Shared Node locks the node. A node with no label gets the label Shared Node 1. The next one gets Shared Node 2.
+    - After that, the menu of each corrector has the Delete Shared Node submenu.
+    - The menu of a corrector has Reset Node Grade, Node Label, Node Color, Lock Node, Add Node, then the shared node items, then Delete Node.
+    - Its Add Node submenu has Add Serial, Add Serial Before, Add Parallel, Add Layer and Add Outside, then each shared node by its label.
+    - A copy from the Add Node submenu goes after the selected node, as Add Serial does. The nodes after it go up one number. The copy is locked.
+    - A window, the label and the on state of one copy go to each copy.
+    - A paste of the copied grade of a clip keeps the links of its copies.
+    - A paste of a copied copy on a node of the timeline grade makes that node a copy. Changes go from it to the clips and back.
+    - An empty label is refused. The label of another shared node is refused. The label then does not change.
+    - Convert to Corrector keeps the place, the lock, the on state and the window. The label is then empty.
+  - vidcut: `grade.share` makes a corrector of a grade a shared node, and locks it. `shared_nodes` in the project keeps its settings, with a number from 1.
+  - vidcut: a node with no label gets the label Shared Node and that number, as measured.
+    - A node with a label keeps it. When another shared node has that label, the request is refused (not measured).
   - vidcut: each copy holds that number in `shared`. The settings of a copy are all but its links, its place and its Magic Mask.
-  - vidcut: thus its keyframes, windows, label, lock and on state go to each copy (not measured).
+  - vidcut: thus its windows, label and on state go to each copy, as measured. Its keyframes and its lock go to each copy too (not measured).
   - vidcut: a change of a copy changes the shared node. After each request, each copy takes the settings of its shared node. One undo step undoes the change in each copy.
-  - vidcut: a copied clip, grade or still keeps the links of its copies. Each copy then takes the settings of its shared node (not measured).
-  - vidcut: `grade.shared.add` adds a copy after a node, as Add Serial does (not measured). The Add Node submenu sends it.
-  - vidcut: a shared node with no label shows as Shared Node and its number (not measured).
-  - vidcut: `grade.unshare` makes a copy a usual corrector. It keeps its settings, and it is unlocked (not measured).
-  - vidcut: `grade.shared.delete` deletes a shared node. Each copy becomes a corrector with no change, as measured.
-  - vidcut: the copy keeps its links, its place and a label that the user gave (not measured).
+  - vidcut: an empty label and the label of another shared node are refused, as measured.
+  - vidcut: a copied grade keeps the links of its copies, as measured. Each copy then takes the settings of its shared node.
+    - A copied clip and a still do the same (not measured).
+  - vidcut: a node copied with `grade.copy` keeps its link. `grade.paste` makes the target node a copy of the same shared node, as measured.
+  - vidcut: `grade.shared.add` adds a copy after a node, as Add Serial does, as measured. The Add Node submenu sends it.
+  - vidcut: the menu of a corrector and its Add Node submenu have these items in this order, as measured.
+    - The menu has no Node Color. It also has Disable Node and Extract Node before Delete Node.
+  - vidcut: `grade.unshare` makes a copy a usual corrector. It keeps its settings and its lock, and its label goes, as measured.
+  - vidcut: `grade.shared.delete` deletes a shared node. Each copy becomes a corrector with no change and no label, as measured. It keeps its links and its place.
   - vidcut: a copy of no shared node becomes a usual corrector that keeps its settings (not measured).
-  - vidcut: the timeline grade has no copies. A copy that goes into it becomes a usual corrector. So does a copy in an imported timeline (not measured).
+  - vidcut: the timeline grade holds copies, as measured. Its node menu has Delete Shared Node and Convert to Corrector, as measured.
+    - Save as Shared Node and the shared nodes of Add Node in the timeline grade are not measured.
+    - A copy in an imported timeline becomes a usual corrector (not measured).
   - vidcut: a group grade holds copies, as measured ([§8.33](#833-color-groups-pp-33763381-3400)).
 
 Requests: `grade.add`, `grade.remove`, `grade.connect`, `grade.input.remove`, `grade.swap`, `grade.copy`, `grade.paste`, `grade.cleanup`, `gui.grade_nodes` and `gui.node_view`.

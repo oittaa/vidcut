@@ -730,9 +730,7 @@ pub(super) fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> 
             if grade.is_masked() {
                 return Err(Error::invalid("the timeline grade has no Magic Mask"));
             }
-            let mut grade = grade.clone();
-            grade.unshared();
-            let grade = (!grade.is_usual(frame)).then_some(grade);
+            let grade = (!grade.is_usual(frame)).then_some(grade.clone());
             p.timeline_mut().ok_or_else(no_timeline)?.grade = grade;
         }
         GradeOf::Clip(id, layer) => {
@@ -1845,6 +1843,7 @@ pub fn copy(p: &Project, of: &GradeOf, n: u32) -> Result<CopiedNode> {
         key_input: d.key_input,
         qualifier: d.qualifier,
         windows: shifted_windows(&d.windows, -start_of(p, of)?),
+        shared: d.shared,
     })
 }
 
@@ -1869,6 +1868,9 @@ fn shifted_windows(windows: &[GradeWindow], by: i64) -> Vec<GradeWindow> {
 }
 
 pub fn paste(p: &mut Project, of: &[GradeOf], n: u32, copied: &CopiedNode) -> Result<()> {
+    let part = (copied.shared)
+        .and_then(|s| p.shared_nodes.iter().find(|x| x.number == s))
+        .map(|x| x.node.clone());
     for one in of {
         let start = start_of(p, one)?;
         edited(p, one, |g| {
@@ -1883,6 +1885,10 @@ pub fn paste(p: &mut Project, of: &[GradeOf], n: u32, copied: &CopiedNode) -> Re
             d.key_input = copied.key_input;
             d.qualifier = copied.qualifier;
             d.windows = shifted_windows(&copied.windows, start);
+            if let Some(part) = &part {
+                d.take_shared(part);
+                d.shared = copied.shared;
+            }
             Ok(())
         })?;
     }

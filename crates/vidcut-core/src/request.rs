@@ -3677,59 +3677,68 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         settings: Option<CopiedNode>,
     },
-    /// Make a corrector of the grade of a clip, or of a group grade, a
-    /// shared node (Save as Shared Node), and lock it. A change of a copy of
-    /// a shared node goes to each copy, in clip grades and in group grades:
-    /// all its settings but its links, its place and its Magic Mask.
-    /// Returns the `shared` number of the new shared node.
+    /// Make a corrector of a grade a shared node (Save as Shared Node), and
+    /// lock it. A node with no label gets the label `Shared Node` and the
+    /// number. Two shared nodes cannot have the same label. A change of a
+    /// copy of a shared node goes to each copy: all its settings but its
+    /// links, its place and its Magic Mask. Returns the `shared` number of
+    /// the new shared node.
     #[serde(rename = "grade.share")]
     GradeShare {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         clip: Option<ClipRef>,
+        /// The timeline grade of the open timeline, in place of a clip.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        timeline: bool,
         /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Left out: layer 1.
+        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         layer: Option<usize>,
         /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `layer`.
+        /// in place of its clip grade. Not with `timeline` or `layer`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         group: Option<GroupGrade>,
         node: u32,
     },
-    /// Make a copy of a shared node in the grade of a clip a usual
-    /// corrector (Convert to Corrector). It keeps its settings and is
-    /// unlocked.
+    /// Make a copy of a shared node in the grade of a clip, or in the
+    /// timeline grade, a usual corrector (Convert to Corrector). It keeps
+    /// its settings and its lock, and its label goes.
     #[serde(rename = "grade.unshare")]
     GradeUnshare {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         clip: Option<ClipRef>,
+        /// The timeline grade of the open timeline, in place of a clip.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        timeline: bool,
         /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Left out: layer 1.
+        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         layer: Option<usize>,
         node: u32,
     },
-    /// Add a copy of shared node `shared` to the grade of a clip, or to a
-    /// group grade, after `node`, as `grade.add` with `serial` does. Returns
-    /// the `node` number of the copy.
+    /// Add a copy of shared node `shared` to a grade, after `node`, as
+    /// `grade.add` with `serial` does. Returns the `node` number of the copy.
     #[serde(rename = "grade.shared.add")]
     GradeSharedAdd {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         clip: Option<ClipRef>,
+        /// The timeline grade of the open timeline, in place of a clip.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        timeline: bool,
         /// The node stack layer of the clip grade, from 1 to the project's
-        /// `node_stack_layers` count. Left out: layer 1.
+        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         layer: Option<usize>,
         /// The Pre-Clip or Post-Clip grade of the color group of the clip,
-        /// in place of its clip grade. Not with `layer`.
+        /// in place of its clip grade. Not with `timeline` or `layer`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         group: Option<GroupGrade>,
         node: u32,
         shared: u64,
     },
     /// Delete shared node `shared` (Delete Shared Node). Each copy stays in
-    /// its grade, with its links, its place and its label, as a corrector
-    /// with no adjustment.
+    /// its grade, with its links and its place, as a corrector with no
+    /// adjustment and no label.
     #[serde(rename = "grade.shared.delete")]
     GradeSharedDelete { shared: u64 },
     /// Ripple Node Changes to Selected Clips: give the changes of a
@@ -7598,6 +7607,10 @@ pub struct CopiedNode {
     /// As `windows` of a grade node. Left out when it has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub windows: Vec<crate::model::GradeWindow>,
+    /// The shared node that the node is a copy of. A paste makes the
+    /// target node a copy of it too. Left out when the node is not a copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared: Option<u64>,
 }
 
 /// A copied keyframe: what `keyframes.copy` returns and `keyframes.paste`

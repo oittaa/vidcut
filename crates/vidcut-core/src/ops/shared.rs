@@ -11,17 +11,26 @@ fn found(p: &Project, number: u64) -> Result<&SharedNode> {
         .ok_or_else(|| Error::not_found(format!("no shared node {number}")))
 }
 
-fn not_timeline(of: &GradeOf) -> Result<()> {
-    match of {
-        GradeOf::Timeline => Err(Error::invalid(
-            "a shared node is in clip and group grades, not in the timeline grade",
-        )),
-        GradeOf::Clip(..) | GradeOf::Group(..) => Ok(()),
+fn labels_free<'a>(p: &Project, parts: impl IntoIterator<Item = (u64, &'a str)>) -> Result<()> {
+    let mut taken: Vec<(u64, &str)> = (p.shared_nodes.iter())
+        .map(|s| (s.number, s.node.label.as_str()))
+        .collect();
+    for (n, label) in parts {
+        if label.is_empty() {
+            return Err(Error::invalid("a shared node needs a label"));
+        }
+        taken.retain(|(m, _)| *m != n);
+        if let Some((m, _)) = taken.iter().find(|(_, l)| *l == label) {
+            return Err(Error::invalid(format!(
+                "shared node {m} has the label {label:?}"
+            )));
+        }
+        taken.push((n, label));
     }
+    Ok(())
 }
 
 pub fn share(p: &mut Project, of: &GradeOf, n: u32) -> Result<u64> {
-    not_timeline(of)?;
     let g = grade::stored(p, of)?;
     let d = g.node(n).ok_or_else(|| grade::no_node(n))?;
     if d.tool.is_mixer() {
@@ -33,9 +42,15 @@ pub fn share(p: &mut Project, of: &GradeOf, n: u32) -> Result<u64> {
         )));
     }
     let number = p.next_id.shared;
+    let label = match d.label.as_str() {
+        "" => format!("Shared Node {number}"),
+        _ => d.label.clone(),
+    };
+    labels_free(p, [(number, label.as_str())])?;
     p.next_id.shared += 1;
     let node = GradeNode {
         locked: true,
+        label: label.clone(),
         ..d.shared_part()
     };
     p.shared_nodes.push(SharedNode { number, node });
@@ -43,6 +58,7 @@ pub fn share(p: &mut Project, of: &GradeOf, n: u32) -> Result<u64> {
         let d = grade::node(g, n)?;
         d.shared = Some(number);
         d.locked = true;
+        d.label = label;
         Ok(())
     })?;
     Ok(number)
@@ -54,13 +70,12 @@ pub fn unshare(p: &mut Project, of: &GradeOf, n: u32) -> Result<()> {
         if d.shared.take().is_none() {
             return Err(Error::invalid(format!("node {n} is not a shared node")));
         }
-        d.locked = false;
+        d.label.clear();
         Ok(())
     })
 }
 
 pub fn add(p: &mut Project, of: &GradeOf, after: u32, number: u64) -> Result<u32> {
-    not_timeline(of)?;
     let part = found(p, number)?.node.clone();
     let added = grade::add(p, of, GradeAdd::Serial, (Some(after), None), None)?;
     let made = (added["node"].as_u64())
@@ -86,7 +101,6 @@ pub fn remove(p: &mut Project, number: u64) -> Result<()> {
             let mut fresh = GradeNode::corrector(None, d.place, frame);
             fresh.inputs = std::mem::take(&mut d.inputs);
             fresh.key_from = d.key_from;
-            fresh.label = std::mem::take(&mut d.label);
             *d = fresh;
         },
     );
@@ -106,6 +120,10 @@ pub(super) fn took(p: &mut Project, was: &Grade, now: &mut Grade) -> Result<()> 
     if changes.is_empty() {
         return Ok(());
     }
+    labels_free(
+        p,
+        (changes.iter()).map(|(i, part)| (p.shared_nodes[*i].number, part.label.as_str())),
+    )?;
     if let Some((i, _)) = (changes.iter())
         .find(|(i, part)| !part.keys.is_empty() && in_group(p, p.shared_nodes[*i].number))
     {
@@ -197,6 +215,16 @@ pub(crate) fn each_node(
     for i in 0..p.compounds.len() {
         if any(&p.compounds[i].tracks) {
             fixed(&mut p.compounds[i].tracks, &pick, &mut fix);
+        }
+    }
+    for i in 0..p.timelines.len() {
+        let holds = |g: &Grade| g.every_node().any(&pick);
+        if p.timelines[i].grade.as_ref().is_some_and(holds) {
+            let grade = p.timelines[i].grade.as_mut().expect("found above");
+            grade
+                .every_node_mut()
+                .filter(|d| pick(d))
+                .for_each(&mut fix);
         }
     }
     for g in p.color_groups.iter_mut() {

@@ -195,12 +195,11 @@ const MIXER_ADD_MENU: [(GradeAdd, &str); 2] = [
     (GradeAdd::Before, "Add Serial Before"),
 ];
 
-const ADD_MENU: [(GradeAdd, &str); 6] = [
+const ADD_MENU: [(GradeAdd, &str); 5] = [
     (GradeAdd::Serial, "Add Serial"),
-    (GradeAdd::Before, "Add Before Current"),
+    (GradeAdd::Before, "Add Serial Before"),
     (GradeAdd::Parallel, "Add Parallel"),
     (GradeAdd::Layer, "Add Layer"),
-    (GradeAdd::Append, "Append Node"),
     (GradeAdd::Outside, "Add Outside"),
 ];
 
@@ -1264,13 +1263,6 @@ fn grade_pick(mut picked: Vec<u32>, current: Option<u32>) -> (Vec<u32>, bool) {
     (picked, loose)
 }
 
-fn shared_name(s: &SharedNode) -> String {
-    match s.node.label.trim() {
-        "" => format!("Shared Node {}", s.number),
-        label => label.to_string(),
-    }
-}
-
 fn node_menu(
     ui: &mut Ui,
     (d, shared, group): (&GradeNode, Option<&[SharedNode]>, bool),
@@ -1284,32 +1276,14 @@ fn node_menu(
             ui.close();
         }
     };
-    let adds: &[(GradeAdd, &str)] = match &d.tool {
-        GradeTool::Corrector(_) => &ADD_MENU,
-        GradeTool::Splitter => &MIXER_ADD_MENU[1..],
-        _ => &MIXER_ADD_MENU,
-    };
-    let keyed = d.takes_keys();
-    if keyed {
+    if d.takes_keys() {
         let reset = egui::Button::new("Reset Node Grade");
         pick(ui, true, reset, NodeAct::Reset);
     }
-    ui.menu_button("Add Node", |ui| {
-        for &(add, text) in adds {
-            let action = ADDS.iter().find(|(_, a)| *a == add && !keyed);
-            let shown = action.map(|(a, _)| key(*a)).unwrap_or_default();
-            let button = egui::Button::new(text).shortcut_text(shown);
-            pick(ui, true, button, NodeAct::Add(add));
-        }
-        let serial = adds.iter().any(|(a, _)| *a == GradeAdd::Serial);
-        if let Some(list) = shared.filter(|l| serial && !l.is_empty()) {
-            ui.separator();
-            for s in list {
-                let item = egui::Button::new(shared_name(s));
-                pick(ui, true, item, NodeAct::AddShared(s.number));
-            }
-        }
-    });
+    let corrector = matches!(d.tool, GradeTool::Corrector(_));
+    if !corrector {
+        add_menu(ui, (d, shared, keys), &mut pick);
+    }
     let delete = || egui::Button::new("Delete Node").shortcut_text(key(Action::DeleteNode));
     let (morph, to) = match &d.tool {
         GradeTool::Corrector(_) => {
@@ -1322,6 +1296,7 @@ fn node_menu(
             pick(ui, true, egui::Button::new("Node Label"), NodeAct::Label);
             let lock = egui::Button::selectable(d.locked, "Lock Node");
             pick(ui, true, lock, NodeAct::Lock);
+            add_menu(ui, (d, shared, keys), &mut pick);
             if let Some(list) = shared {
                 shared_menu(ui, (d, list, group), &mut pick);
             }
@@ -1383,34 +1358,56 @@ fn node_menu(
     }
 }
 
+fn add_menu(
+    ui: &mut Ui,
+    (d, shared, keys): (&GradeNode, Option<&[SharedNode]>, &Bindings),
+    pick: &mut impl FnMut(&mut Ui, bool, egui::Button, NodeAct),
+) {
+    let adds: &[(GradeAdd, &str)] = match &d.tool {
+        GradeTool::Corrector(_) => &ADD_MENU,
+        GradeTool::Splitter => &MIXER_ADD_MENU[1..],
+        _ => &MIXER_ADD_MENU,
+    };
+    let keyed = d.takes_keys();
+    ui.menu_button("Add Node", |ui| {
+        for &(add, text) in adds {
+            let action = ADDS.iter().find(|(_, a)| *a == add && !keyed);
+            let shown = (action.and_then(|(a, _)| keys.first(*a))).unwrap_or_default();
+            let button = egui::Button::new(text).shortcut_text(shown);
+            pick(ui, true, button, NodeAct::Add(add));
+        }
+        let serial = adds.iter().any(|(a, _)| *a == GradeAdd::Serial);
+        if let Some(list) = shared.filter(|l| serial && !l.is_empty()) {
+            ui.separator();
+            for s in list {
+                let item = egui::Button::new(s.node.label.as_str());
+                pick(ui, true, item, NodeAct::AddShared(s.number));
+            }
+        }
+    });
+}
+
 fn shared_menu(
     ui: &mut Ui,
     (d, list, group): (&GradeNode, &[SharedNode], bool),
     pick: &mut impl FnMut(&mut Ui, bool, egui::Button, NodeAct),
 ) {
-    match d.shared {
-        None => {
-            let save = egui::Button::new("Save as Shared Node");
-            pick(ui, true, save, NodeAct::Share);
-            if !group {
-                return;
+    if d.shared.is_none() {
+        let save = egui::Button::new("Save as Shared Node");
+        pick(ui, true, save, NodeAct::Share);
+    }
+    if !list.is_empty() {
+        ui.menu_button("Delete Shared Node", |ui| {
+            for s in list {
+                let item = egui::Button::new(s.node.label.as_str());
+                pick(ui, true, item, NodeAct::DeleteShared(s.number));
             }
-        }
-        Some(_) if !group => {
-            let convert = egui::Button::new("Convert to Corrector");
-            pick(ui, true, convert, NodeAct::Unshare);
-        }
-        Some(_) => {}
+        });
     }
-    if list.is_empty() {
-        return;
+    if d.shared.is_some() && !group {
+        let convert = egui::Button::new("Convert to Corrector");
+        pick(ui, true, convert, NodeAct::Unshare);
     }
-    ui.menu_button("Delete Shared Node", |ui| {
-        for s in list {
-            let item = egui::Button::new(shared_name(s));
-            pick(ui, true, item, NodeAct::DeleteShared(s.number));
-        }
-    });
 }
 
 fn field_menu(ui: &mut Ui, act: &mut Option<FieldAct>, (clip, alpha): (bool, Option<bool>)) {
@@ -3625,7 +3622,7 @@ impl Workspace {
         };
         let mut node_act: Option<(NodeAct, u32)> = None;
         let mut field_act: Option<FieldAct> = None;
-        let shared_nodes = (self.project_shared()).filter(|_| !matches!(of, GradeOf::Timeline));
+        let shared_nodes = self.project_shared();
         let group = matches!(of, GradeOf::Group(..));
         let menu = |ui: &mut Ui, p: &Port| {
             let Port::Node(n) = *p else {

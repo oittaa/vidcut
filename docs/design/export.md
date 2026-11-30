@@ -1047,8 +1047,10 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - After each request, `ops::shared::synced` gives the settings of the shared node to each copy that differs, in each timeline and compound clip. It unlinks a copy of no shared node.
   - Why: a copied clip, grade or still brings its copies. The copies then follow the shared node.
   - `synced` writes only to the tracks that hold such a copy. Thus a request that changes no copy copies no track.
-  - The timeline grade has no copies: `ops::grade::store` and the import of a timeline unlink them (`Grade::unshared`).
-  - A group grade holds copies. `each_node` also walks `ColorGroup::pre` and `ColorGroup::post`.
+  - The timeline grade and a group grade hold copies. `each_node` also walks `Timeline::grade`, `ColorGroup::pre` and `ColorGroup::post`.
+  - The import of a timeline unlinks the copies in its timeline grade and its group grades (`Grade::unshared`). Why: the file has no shared nodes.
+  - Each shared node has a label, and no two have the same label. `share` gives a node with no label one. `took` refuses a change that breaks this (`labels_free`).
+  - `CopiedNode::shared` carries the link of a copied node. `ops::grade::paste` then makes the target a copy (`GradeNode::take_shared`).
   - A group grade has no keyframes. Thus `took` refuses a keyframe on a shared node with a copy in a group grade (`in_group`).
   - `grade.cleanup` sets the place of each node (`cleanup`, `spread`). The column comes from its longest path from the source. The row comes from the nodes that take its picture.
   - With an `area`, `filled` then stretches the columns and the rows to fill it. The nodes never come closer than in the grid.

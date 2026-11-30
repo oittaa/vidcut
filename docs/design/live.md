@@ -666,9 +666,11 @@ The bar and the Jobs button:
   - The Curves badge comes from `curves`, `curve_intensity` and the six Hue and Sat curves of the node and of each keyframe. The Primaries badge does not count them.
   - `Tile::locked` holds the lock of a node, a mixer too (`GradeNode::locked`). The graph shows a lock badge last. In List View, each row has a lock after the eye, and a click on it gives `Done::locked`.
   - The palette of a locked node drops its changes. Lock Node in the menu and the lock of a row send `grade.set` with `locked`.
-  - A copy of a shared node has the Shared Node badge (`GradeNode::shared`). In a clip grade or a group grade, `node_menu` gets the shared nodes of the project (`Project::shared_nodes`).
-  - The menu of a corrector then has Save as Shared Node, or Convert to Corrector and the Delete Shared Node submenu (`shared_menu`). The Add Node submenu lists the shared nodes at its bottom (`shared_name`).
-  - In a group grade, the menu has no Convert to Corrector. It has the Delete Shared Node submenu on each corrector.
+  - A copy of a shared node has the Shared Node badge (`GradeNode::shared`). `node_menu` gets the shared nodes of the project (`Project::shared_nodes`).
+  - `shared_menu` gives the shared node items of the menu of a corrector. A usual node has Save as Shared Node, and a copy has Convert to Corrector.
+  - Each corrector has the Delete Shared Node submenu while the project has a shared node.
+  - The Add Node submenu lists the shared nodes at its bottom, by label (`add_menu`).
+  - In a group grade, the menu has no Convert to Corrector.
   - The option menu at the top right of the Node Editor sets `color.switching_clips` with `preferences.set`.
   - The same menu sets `color.show_thumbnails` and `color.disable_thumbnail_refresh`. `Snapshot::show_thumbnails` and `Snapshot::disable_thumbnail_refresh` hold them.
   - With thumbnails on, the page asks the viewer for them each frame (`Workspace::shots_want`, `ShotsWanted`). The height follows the zoom of the editor and the pixels per point.
