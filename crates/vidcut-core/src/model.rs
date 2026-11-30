@@ -7655,9 +7655,10 @@ pub struct TextPlus {
     /// 1000000. At
     /// -1 the top of the block, which is one em less the descent of the font
     /// above the first baseline. At 1 the last baseline. In between, a
-    /// straight blend; 0 is the middle. In a text box, where the lines lie
-    /// down the box: -1 the first ascent on its top, 1 the last descent on
-    /// its bottom. Usual: 0.
+    /// straight blend; 0 is the middle. In a text box with `wrap_to_box` or
+    /// `clip_to_box`, where the lines lie down the box: -1 the first ascent
+    /// on its top, 1 the last descent on its bottom. Without both, the
+    /// block above lies down the box in the same way. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vertical_anchor: Option<f64>,
     /// The point of each line that goes on `center`, across, from -1000000
@@ -7689,11 +7690,12 @@ pub struct TextPlus {
     /// picture, from 0 to 1000000. Usual: 0.5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<f64>,
-    /// On, the lines of a `text_box` break at spaces to fit its width.
-    /// Usual: on.
+    /// On, the lines of a `text_box` break at spaces to fit its width. A
+    /// word wider than the box breaks between its letters. Usual: on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrap_to_box: Option<bool>,
-    /// On, a `text_box` cuts off the text outside it. Usual: off.
+    /// On, a `text_box` draws only the characters that are fully inside it.
+    /// Usual: off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clip_to_box: bool,
     /// How the characters fit along the `circle`. Usual: `spacing`.
