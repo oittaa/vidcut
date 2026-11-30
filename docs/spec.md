@@ -5582,6 +5582,8 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
   - Add Dynamic Keyframe in the track of a window adds a keyframe to that track, to the corrector and to Master only.
     - A change of another value, such as Gain, then changes it on all frames. Its own track has only its keyframe at frame 0.
   - Automatic Keyframing is a button of each track, kept for each clip. With it on, a change of a value of that track adds a keyframe to it.
+  - The manual: Automatic Keyframing of the corrector track turns it on for each track of the node (p. 3461).
+    - A change then adds a keyframe to the track of the control that changes.
   - vidcut: each window has its own keyframes in `keys`. The keyframes of the corrector hold no windows.
   - vidcut: `grade.keys.add` with `window` adds a keyframe to that window only. Without `window`, it adds one to the corrector and to each window.
   - vidcut: `grade.keys.set`, `grade.keys.move` and `grade.keys.remove` with `window` act on the keyframes of that window only.
@@ -5589,7 +5591,7 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
   - vidcut: the Keyframes panel shows the keyframes of the windows in the row of their corrector ([todo](todo/window-tracking.md)).
   - vidcut: `grade.window.set` with `auto_key` sets Automatic Keyframing of the window.
     - With it on, a change of the window on a frame with no keyframe of the window first adds a Dynamic keyframe there.
-    - Automatic Keyframing of the corrector does the same for a change of its windows (not measured).
+    - Automatic Keyframing of the corrector does the same for a change of its windows.
   - vidcut: EDL marks go also to the windows of a corrector (not measured).
   - vidcut: the numbers blend in the same way. The scale of the Size blends on each shape (not measured).
   - vidcut: on, Invert, Mask and the name change on the frame of the next keyframe.

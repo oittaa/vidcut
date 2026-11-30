@@ -14,5 +14,4 @@
 - Measure a Frame mode change of Tilt and of Rotate, and Frame mode with a keyframe of the corrector.
 - Measure Rotate in the graph with Perspective 3D and a larger turn, to choose between its two rules.
 - Measure the edge of a circle with and without a second circle on, at three Sizes.
-- Measure Automatic Keyframing of a corrector with a change of one of its windows.
 - Measure Add EDL Marks on Tracks with a window on a corrector.
