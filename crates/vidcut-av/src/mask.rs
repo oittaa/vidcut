@@ -132,6 +132,10 @@ pub fn gpu_checked(acceleration: bool) -> Result<()> {
     }
 }
 
+pub fn unload() {
+    *NET.lock().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
 fn loaded(dir: &Path, size: Size) -> Result<MutexGuard<'static, Option<Held>>> {
     get_ready(dir, size, false)?;
     let mut held = NET.lock().unwrap_or_else(PoisonError::into_inner);

@@ -10,7 +10,8 @@
 # CinemaDNG clip: the script keeps that whole folder, and `file` is one file
 # directly in it. A clip with `fetch = "browser"` comes only from a click in a
 # web browser, because its server refuses curl: the script prints where to
-# save the download, and unpacks and checks it on the next run.
+# save the download, and unpacks and checks it on the next run. A clip with
+# `archive_sha256` also has the sha256 of its archive, checked before unzip.
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 root="${VIDCUT_TEST_DATA:-$HOME/Downloads/vidcut-tmp}/media"
@@ -22,20 +23,20 @@ sha256() {
 }
 
 # The manifest's clips, one line each, the fields name file url sha256 dir
-# fetch page split by the unit separator \x1f: each [[clip]] and its
-# key = "text" lines, all the manifest uses.
+# fetch page archive_sha256 split by the unit separator \x1f: each [[clip]]
+# and its key = "text" lines, all the manifest uses.
 clips() {
-  local name="" file="" url="" sha="" dir="" fetch="" page="" line pair='^([a-z0-9_]+) = "(.*)"$'
+  local name="" file="" url="" sha="" dir="" fetch="" page="" archive="" line pair='^([a-z0-9_]+) = "(.*)"$'
   emit() {
     if [[ -n "$name" ]]; then
-      printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$name" "$file" "$url" "$sha" "$dir" "$fetch" "$page"
+      printf '%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\x1f%s\n' "$name" "$file" "$url" "$sha" "$dir" "$fetch" "$page" "$archive"
     fi
   }
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line%$'\r'}"
     if [[ "$line" == "[[clip]]" ]]; then
       emit
-      name="" file="" url="" sha="" dir="" fetch="" page=""
+      name="" file="" url="" sha="" dir="" fetch="" page="" archive=""
     elif [[ "$line" =~ $pair ]]; then
       case "${BASH_REMATCH[1]}" in
         name) name="${BASH_REMATCH[2]}" ;;
@@ -45,6 +46,7 @@ clips() {
         dir) dir="${BASH_REMATCH[2]}" ;;
         fetch) fetch="${BASH_REMATCH[2]}" ;;
         page) page="${BASH_REMATCH[2]}" ;;
+        archive_sha256) archive="${BASH_REMATCH[2]}" ;;
       esac
     fi
   done <"$repo/tests/media-manifest.toml"
@@ -52,7 +54,7 @@ clips() {
 }
 
 manual=0
-while IFS=$'\x1f' read -r name file url sha keep fetch page; do
+while IFS=$'\x1f' read -r name file url sha keep fetch page archive; do
   if [[ $# -gt 0 && " $* " != *" $name "* ]]; then continue; fi
   dir="$root/$name"
   if [[ -n "$keep" ]]; then target="$dir/$keep/$file"; else target="$dir/$file"; fi
@@ -83,6 +85,13 @@ while IFS=$'\x1f' read -r name file url sha keep fetch page; do
     echo "fetch   $name <- $url"
     if [[ -t 2 ]]; then progress=(--progress-bar); else progress=(-sS); fi
     curl -fL --retry 3 "${progress[@]}" -o "$part" "$url"
+  fi
+  if [[ -n "$archive" ]]; then
+    have="$(sha256 "$part")"
+    if [[ "$have" != "$archive" ]]; then
+      echo "error: $name archive sha256 $have does not match manifest $archive" >&2
+      exit 1
+    fi
   fi
   if [[ "$url" == *.zip ]]; then
     unpack="$(mktemp -d "$dir/.unzip.XXXXXX")"

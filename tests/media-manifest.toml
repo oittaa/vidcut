@@ -4,7 +4,8 @@
 # `dir` names a folder in the archive that the clip keeps whole. `file` is one
 # file directly in that folder, and sha256 is of that file. `fetch = "browser"`
 # marks a clip whose server refuses curl: get `url` with a click in a web
-# browser on `page`. The script then unpacks and checks it.
+# browser on `page`. The script then unpacks and checks it. `archive_sha256`
+# is of the downloaded archive: the script checks it before it unpacks.
 
 [[clip]]
 name = "bbb-1080p30"
@@ -344,3 +345,13 @@ url = "https://skulddata.cs.umass.edu/traces/mmsys/2013/jiku/dataset/GT_090912_3
 license = "Jiku Mobile Video Dataset (Saini, Venkatagiri, Ooi, Chan, MMSys 2013) in the UMass Trace Repository: CC BY 4.0 unless otherwise specified; the dataset gives no license of its own"
 purpose = "sync by sound: a phone at event GT_090912 with its own microphone, 480p 30 fps; offsets in protyposis/JikuMVD-SynchronizationGroundTruth"
 sha256 = "a8b29975d2c86cf1c70baa1bdf97083cb90406f75f46fc04aabe13b621442208"
+
+[[clip]]
+name = "davis-2017-480p"
+dir = "DAVIS"
+file = "README.md"
+url = "https://data.vision.ee.ethz.ch/csergi/share/davis/DAVIS-2017-trainval-480p.zip"
+license = "CC BY-NC 4.0 (the Terms of Use in README.md of the archive; the site gives none). SOURCES.md links the source videos and their terms"
+purpose = "Magic Mask benchmark (mask_bench): DAVIS 2017 train and val, 480p frames and hand-drawn object masks"
+sha256 = "e2ff4ffc37fe811e8007c6bdc1646fb97f104d79dcac06668adef8eaf25cfe3c"
+archive_sha256 = "e3d0b5b77c3d031b000a19e0e25e3e2cac65d183755601bc2cf066df1a2aa492"

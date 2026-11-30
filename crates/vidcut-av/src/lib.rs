@@ -150,6 +150,28 @@ pub fn cpu_seconds() -> f64 {
     }
 }
 
+pub fn peak_memory() -> Option<u64> {
+    #[cfg(unix)]
+    // SAFETY: getrusage fills the struct it is given.
+    unsafe {
+        let mut r: libc::rusage = std::mem::zeroed();
+        let unit = if cfg!(target_os = "macos") { 1 } else { 1024 };
+        (libc::getrusage(libc::RUSAGE_SELF, &mut r) == 0).then_some(r.ru_maxrss as u64 * unit)
+    }
+    #[cfg(windows)]
+    // SAFETY: fills the counters it is given, for this process.
+    unsafe {
+        use windows_sys::Win32::System::ProcessStatus::{
+            GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+        };
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        let mut c: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+        c.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        (GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.cb) != 0)
+            .then_some(c.PeakWorkingSetSize as u64)
+    }
+}
+
 #[cfg(test)]
 mod version_tests {
     #[test]

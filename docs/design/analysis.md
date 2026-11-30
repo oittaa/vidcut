@@ -418,9 +418,10 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - A change of Quality changes all the subjects of all the frames with clicks, and outdates all the tracked frames.
   - `masks::Size::of` gives the model from Quality: SAM 2.1 tiny for Faster, SAM 2.1 large for Better. Each need holds it.
     - Why no SAM 2.1 base+: it is slower than tiny, and its masks are not better.
-    - On DAVIS 2017 val, with one click on each object, vidcut's J&F is 70.1 (tiny), 68.0 (base+) and 75.5 (large).
-    - On an RTX 4080 SUPER, one frame takes 0.15 to 0.23 s (tiny), 0.41 to 0.79 s (base+) and 1.19 to 1.84 s (large).
-    - Each time is the median of 3 runs on one clip. The clips are blackswan, dance-twirl and bike-packing.
+    - The [Magic Mask benchmark](../tools.md) (`mask_bench`) gives the numbers below, on Windows 11 with an RTX 4080 SUPER (Vulkan).
+    - J&F on DAVIS 2017 val, with one click on each object: 70.2 (tiny) and 75.4 (large).
+    - The speed has no clean numbers: other programs used the GPU in 35 of the 36 runs.
+    - In those runs, one frame took 0.10 to 0.19 s (tiny) and 0.20 to 0.30 s (large). The peak RAM was 0.6 GB (tiny) and 1.6 GB (large).
   - `mask_plan` gives the picture that comes into the corrector: the plan of `solo_plan`, with the input of the node as the output of the grade.
   - The plan leaves out the Magic Mask of the node itself. Thus a click does not change the picture that the next click reads.
   - The name of a map is a digest of the model, the input of the node, the frame and the clicks of its subject (`masks::name`).
@@ -577,7 +578,7 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - Meta's predictor keeps its memories in bfloat16. vidcut keeps them in 32-bit float.
 - Two positive clicks, a negative click and a click at the edge of the frame give the masks of Meta's network: overlap 0.9999 or more.
 - One frame each of five clips from 720 × 480 to 3840 × 2160 gives the masks of Meta's network: overlap 1.0000.
-- The J&F of vidcut's tracks on the 30 videos is near the J&F of Meta's run.
+- The J&F of vidcut's tracks on the 30 videos is near the J&F of Meta's run. `mask_bench --score` scores the label PNGs of the two runs.
 
 ## In a GUI
 

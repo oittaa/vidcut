@@ -140,6 +140,39 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
 - It checks the clip, the library and the models against their SHA-256.
 - `--json FILE` also writes the results to FILE.
 
+**Magic Mask benchmark:** `cargo run --release -p vidcut-av --example mask_bench -- [--model tiny|large|both] [--runs N] [--download]`.
+
+- It runs the model of the Magic Mask (`mask::Track`) on the GPU, on DAVIS 2017 val at 480p: 30 clips, 1,999 frames and 61 objects.
+- `scripts/fetch-test-media.sh davis-2017-480p` gets the data and checks it against its SHA-256.
+- `--download` gets a missing model as vidcut does, checked against the SHA-256 of the catalog. The models go into the models folder of vidcut (`--models DIR`).
+- The output is one block of text to paste as it is. It has no local paths.
+- The block first names the machine: the OS, the GPU adapter with its wgpu backend and driver, FFmpeg, and the commit of vidcut.
+  - "with changed files" tells that the checkout has changes that no commit holds.
+  - The options of the run and the clips follow.
+- Each object gets one positive click on frame 0, where its hand-drawn mask is farthest from its edge. `--clicks` lists each click.
+  - The distance is OpenCV's `distanceTransform` with `DIST_L2` and mask 5. The frame edge counts as background.
+- **Speed** comes first for each model: N runs (`--runs`, 3) on each of blackswan, bike-packing and dance-twirl (`--speed-clips`).
+  - Each run loads the model again.
+  - `started`: the start of the run, in UTC. Compare it with a log of the other processes on the computer.
+  - `load+first s`: the time to load the model to the GPU and to find the masks on frame 0.
+  - `s/frame`: the median time of one tracked frame. It does not include the read of the frame.
+  - `wall s` and `CPU s`: the whole run, with the reads of the frames.
+  - `peak RAM GB`: the most memory that the process held since it started. This is the peak working set on Windows, and the maximum resident size on macOS and Linux.
+  - The tool reads one frame at a time. Thus the peak is mostly the model.
+  - Each clip then gives the median of its runs.
+- **Quality** then comes from one track of each clip, with three scores in percent against the hand-drawn masks. Higher is better.
+  - `J`: the region overlap, the intersection over the union of the mask and the hand-drawn mask.
+  - `F`: the boundary F-measure. A boundary pixel matches when the other boundary is within 0.8 % of the diagonal of the frame.
+  - `J&F`: the mean of J and F.
+  - Each frame scores each object. The first and the last frame of each clip do not count, as in the DAVIS and SA-V evaluators.
+  - A clip gives the mean of its objects. The total gives the mean of all objects, not the mean of the clips.
+  - `s/frame` is the median time of a tracked frame in this pass.
+- The mask of an object is the 256 × 256 output of the model, scaled bilinear to the frame. A pixel goes to the object with the highest output above 0.
+- The frames come through the picture path of vidcut (`export::still::floats_sized`).
+- `--speed-only` and `--quality-only` run one part. Only the speed runs need a computer with no other load.
+- `--clips A,B` tracks some clips only.
+- `--score DIR` scores the label PNGs in `DIR/CLIP/` of another run, with no GPU. On the PNGs of Meta's SAM 2 code, it gives the totals of Meta's SA-V evaluator.
+
 **Threads:** `scripts/threads.sh [PID] [SECONDS]` (Linux).
 
 - Once a second, it prints the threads of the process by name, with their total and the resident memory.
