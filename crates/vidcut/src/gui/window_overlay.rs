@@ -523,6 +523,8 @@ fn drawn(w: &GradeWindow, s: &Shaped, ([fw, fh], gap, open): ([f64; 2], f64, boo
                         grips.push((Grip::Spread(i, side), Look::Softness, spot));
                     }
                 }
+            }
+            if !open && !controls.is_empty() {
                 let (tip, stem) = turn(linear_scale(w.size));
                 guides.push(stem);
                 grips.push(tip);

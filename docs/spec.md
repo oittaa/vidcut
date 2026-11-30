@@ -5636,15 +5636,18 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - Polygon: an outline with a handle at each corner, a middle dot and a rotate handle. It has no softness handles.
     - Polygon: a click on an edge adds a corner. A middle-click on a corner removes it.
     - Gradient: a line through the middle, 1/3 of the frame width long. An arrow handle is at the softness below the middle.
-    - Circle and linear: a middle dot, and a rotate handle above it at 0.125 of the frame height, times the scale of the size.
+    - Circle and linear: a middle dot and a rotate handle above it.
+      - At Aspect 50, the handle is at 0.125 of the frame height, times the scale of the size.
     - The current window has white handles and magenta softness handles. The other windows are grey.
     - Measured on a 3840×2160 timeline, in a viewer at 25%, within 3 screen px:
       - The rotate handle of a linear window grows with the height of the window. At Size 60, it is 137 px at Aspect 40 and 110 px at Aspect 70.
-      - A polygon and a curve have the rotate handle of a linear window of the same Size at Aspect 50. This held at Size 40.16, 50, 60 and 80.
+      - At Size 50, the handle is 68 px from the middle on a linear window at Aspect 50 and on a polygon.
+      - At Size 80, it is 192 px on the same two windows.
+      - It is 55 px on a polygon at Size 40.16, and 110 px on a curve at Size 60.
       - A drag of the arrow of a gradient puts its tip at the pointer. Rotate follows the direction of the tip, and Soft 1 follows its distance.
   - vidcut: the same. A drag of a corner or a side keeps the other corners where they are in the viewer. A polygon keeps three corners at least.
     - The rotate handle of a linear window is at 0.125 of the frame height, times the height scale of the window from Size and Aspect.
-    - A closed curve has a rotate handle.
+    - A closed curve with points has a rotate handle. It is as far from the middle as on a polygon of the same Size.
 - **Convert to Bezier**:
   - Convert to Bezier in the option menu, with a circle current, gives a curve with four points.
     - The points are at the top, the right, the bottom and the left of the circle.
@@ -5657,7 +5660,7 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
   - vidcut: Convert to Bezier works on a circle, a linear window and a polygon. `grade.window.convert` does it.
     - The curve has the same shape and goes to the end of the list, on and current. Its softness is 0.
     - A first row turns off, and an added row goes away.
-    - The curve keeps Size, Rotate, Opacity, Invert and Mask.
+    - The curve keeps Size, Rotate, Opacity, Invert and Mask. For a circle and a polygon, this is not measured.
     - A circle gives four points about its middle. A polygon keeps its corners.
     - A linear window gives its corners about their mean. Pan and Tilt move to that mean. For a rectangle, the mean is its middle.
     - A linear window with a moved corner is not measured.
