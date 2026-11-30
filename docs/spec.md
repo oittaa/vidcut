@@ -1109,7 +1109,10 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - With an In alone, it goes from the In to the end of the clip.
     - With an Out alone, it goes from the start of the clip to the Out.
     - With an In and an Out, it goes from the In to the Out.
-    - It stops at the end of the clip.
+    - Without an Out, it stops at the end of the clip.
+    - With an In and an Out, it can go past the end of the clip, over a gap and over the next clip.
+      - It then stops at the Out or at the end of the source media. Measured in 3 cases.
+    - An In in a gap, or a lone Out in a gap, changes nothing. The marks stay.
   - **The copy:**
     - At each timeline frame, it shows the same source frame as the clip.
     - It has no sound and no keyframes. Its Zoom, Pan and Tilt replace the picture of the clip.
@@ -1129,6 +1132,15 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - **After the edit,** the timeline marks clear, and the playhead goes to the end of the copy.
     - One undo takes back the copy, the new tracks and the move of the playhead.
   - With no clip at the frame, nothing changes, and no message shows.
+  - **Measured with the Close Up button of the Cut page, on media with no face:**
+    - The copy takes no Zoom, Position, Crop, Opacity, Rotation, flip or Fusion composition of the clip.
+    - The copy takes the grade of the clip, as its own copy. A later change of the grade of the clip does not change it.
+    - On a generator or a title, nothing changes, and no message shows. Two generators and two titles were measured.
+    - A compound clip gives a copy of the same compound clip (1 case).
+    - A disabled clip is not the clip. The clip below it is. With no other clip at the frame, nothing changes.
+    - The disabled clip counts for the track. Thus the copy can go onto a hidden track above it, with no new track.
+    - A clip on a hidden track is the clip. The copy goes onto a new track above it, which shows.
+    - The copy has the Mismatched Resolution of the timeline, not the Scaling of the clip. Measured with Fit and Stretch.
   - It has no default key. The manual names no key for it.
   - vidcut: the Out frame is in the copy, as in the other edits (D16). Resolve leaves it out ([gotchas](gotchas.md#resolves-edits)).
   - vidcut: the `fast` face model of `motion.find` ([§8.19](#the-tracker)) looks at the first frame of the copy.
@@ -1137,12 +1149,11 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The zoom is the largest up to that value at which the box around the faces, 1.1 times as large, fits in the frame. It is never under 1.0. Why: faces spread across the frame give 1.0.
     - The middle of the box around the faces goes to the middle of the frame, up to the limits of Pan and Tilt. The limits are in the size of the picture. Thus a letterboxed picture never shows the track below.
     - A face with a score under 0.7 does not count. A face that the edge of the picture or of the frame cuts does not count. Why: a face cut by the edge does not move the framing.
-  - vidcut:
-    - **A range past the end of the clip:** it stops at the end of the clip (not measured).
-    - **A clip with its own Zoom, Position, effects or grade:** the copy has the usual picture, with no effects and no grade (not measured).
-    - **A generator, a title or a compound clip:** it is copied in the same way (not measured).
-    - **A disabled clip, or a clip on a hidden track:** it does not count. The clip below it counts (not measured).
-    - **Mismatched Resolution Files other than Fit:** the copy has the size of the picture that this setting gives (not measured).
+  - vidcut: the same, as measured.
+    - The copy also has no effects of the Effects library (not measured).
+    - A clip under a generator or a title is not measured. vidcut then changes nothing.
+    - An adjustment clip is copied (not measured).
+    - The Mismatched Resolution Crop and Center Crop are not measured. The copy has the setting of the timeline.
 
 ### 7.3 Drag and drop from the pool or Viewer (pp. 648, 679, 694–695)
 - **Onto an empty timeline, or left of the first clip:** the clip becomes the first clip.
