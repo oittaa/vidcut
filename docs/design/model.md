@@ -1039,6 +1039,7 @@ Import:
   - `linked::parts` selects one part as the lead: the part on V1, else the part that the request names.
   - `linked::take` removes the other parts before the edit, so `follow::follow` does not move them.
   - `linked::put` writes them back. Each part moves and changes by the same amount as the lead.
+  - A move to another track gives each part a new track: the same count of tracks of its kind (`track_shift`, `shifted`). A part on a locked track stays.
   - `linked::split_main` splits each part before an insert on V1, so that the sound keeps its place under the picture.
   - The GUI sends one lead for a selection that holds two parts (`linked::leads`, `edits::Plan::new`), because each part acts on the other parts.
     - With Linked Selection off, it sends each selected clip, because each clip acts alone.

@@ -1300,7 +1300,9 @@ pub enum Request {
     /// Move clips to an edit point (`insert`) or over whatever is there
     /// (`overwrite`). `to` is where the first clip starts, in the timeline as
     /// it is before the move; `track` moves them to another track (the next
-    /// new track is made). Only V1 inserts; elsewhere clips overwrite.
+    /// new track is made). Each linked clip moves by the same count of tracks
+    /// of its own kind. A linked clip on a locked track stays. Only V1
+    /// inserts; elsewhere clips overwrite.
     #[serde(rename = "edit.move")]
     EditMove {
         clips: OneOrMany<ClipRef>,

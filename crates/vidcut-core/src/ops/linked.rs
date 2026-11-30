@@ -207,30 +207,6 @@ pub(super) fn put(p: &mut Project, track: &str, c: Clip) {
     place(p, ti, c);
 }
 
-pub(super) fn put_free(p: &mut Project, track: &str, c: Clip) {
-    let own = p.track_index(track).expect("tracks stay");
-    let kind = p.tracks[own].kind;
-    let mut n = p
-        .tracks_of(kind)
-        .iter()
-        .position(|&ti| ti == own)
-        .unwrap_or(0);
-    loop {
-        let ti = tracks::nth(p, kind, n);
-        let t = &p.tracks[ti];
-        if !t.locked
-            && !t
-                .clips
-                .iter()
-                .any(|o| o.start < c.end() && c.start < o.end())
-        {
-            place(p, ti, c);
-            return;
-        }
-        n += 1;
-    }
-}
-
 fn sound_of(c: &Clip, track: Option<&SoundTrack>) -> Clip {
     Clip {
         video: false,
