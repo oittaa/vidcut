@@ -21,13 +21,13 @@ use vidcut_core::model::{
     Effect, EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod,
     FindModel, FindValues, FitCharacters, GaussianBlur, Generator, Glow, GlowAlpha, GlowFraming,
     GlowOutput, Gradient, GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset,
-    InterpolationSpace, JoinStyle, Keyframe, Mandelbrot, MandelbrotGradient, Mask, MaskChannel,
-    Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter,
-    Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaOperation,
-    Project, ReferenceTime, Retime, ShadingElement, Sharpen, Speed, SubPixel, Subject, TextLayout,
-    TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, TransformGamma,
-    TransformGamutMapping, TransformSpace, TransformToneMapping, Upscaler, Vignette, VignetteMode,
-    VignetteShape, WindowMethod, ZoomBox,
+    Hdr, InterpolationSpace, JoinStyle, Keyframe, Mandelbrot, MandelbrotGradient, Mask,
+    MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode,
+    PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Plasma,
+    PlasmaOperation, Project, ReferenceTime, Retime, ShadingElement, Sharpen, Speed, SubPixel,
+    Subject, TextLayout, TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge,
+    TrackerOperation, TransformGamma, TransformGamutMapping, TransformSpace, TransformToneMapping,
+    Upscaler, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use vidcut_core::ops::picture::{cleared, effect_checked, has_picture};
 use vidcut_core::place::{crop_unit, mapped};
@@ -2982,6 +2982,7 @@ impl Inspector {
 impl Workspace {
     pub(super) fn node_inspector(&mut self, ui: &mut egui::Ui) {
         self.inspector.marks.clear();
+        self.inspector.timeline = self.timeline_colors();
         let Some(p) = self.project_shared() else {
             return;
         };
@@ -3936,6 +3937,7 @@ pub struct Inspector {
     effects_seen: Option<(String, Vec<Effect>)>,
     marks: Vec<(usize, Option<Part>, EffectValue, KeyMark)>,
     watched: Option<(std::sync::Weak<Project>, Vec<String>)>,
+    timeline: Option<Hdr>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -4863,6 +4865,16 @@ fn icon(ui: &mut egui::Ui, text: &str, name: &str, on: bool) -> bool {
 }
 
 fn knob(ui: &mut egui::Ui, i: &Inspector, (n, k): (usize, Knob), e: &Effect, acts: &mut Vec<Act>) {
+    knob_if(ui, i, (n, k, true), e, acts);
+}
+
+fn knob_if(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, k, active): (usize, Knob, bool),
+    e: &Effect,
+    acts: &mut Vec<Act>,
+) {
     let shown = k.read(e);
     let dial = k.dial();
     let values = (shown != dial.usual, shown, dial.range);
@@ -4876,7 +4888,10 @@ fn knob(ui: &mut egui::Ui, i: &Inspector, (n, k): (usize, Knob), e: &Effect, act
         Key::Effect(n, k),
         i,
         values,
-        Look::default(),
+        Look {
+            off: !active,
+            ..Look::default()
+        },
         keys,
         acts,
     );
@@ -5552,7 +5567,7 @@ fn transform_main(
     if t.tone() == TransformToneMapping::Clip {
         let shown = (n, "Use Custom Max. Output", t.custom_max(), false);
         check(ui, shown, "custom_max_output", acts);
-        knob(ui, i, (n, Knob::MaxOutput), e, acts);
+        knob_if(ui, i, (n, Knob::MaxOutput, t.custom_max()), e, acts);
     }
     let maps = (
         &TransformGamutMapping::ALL[..],
@@ -5562,7 +5577,12 @@ fn transform_main(
     transform_menu(ui, shown, (t.gamut(), maps), acts);
 }
 
-fn transform_folds(ui: &mut egui::Ui, (n, t): (usize, &ColorSpaceTransform), acts: &mut Vec<Act>) {
+fn transform_folds(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, t): (usize, &ColorSpaceTransform),
+    acts: &mut Vec<Act>,
+) {
     fold(ui, (n, "Advanced"), |ui| {
         let shown = (n, "Apply Forward OOTF", t.forward(), false);
         check(ui, shown, "forward_ootf", acts);
@@ -5570,7 +5590,7 @@ fn transform_folds(ui: &mut egui::Ui, (n, t): (usize, &ColorSpaceTransform), act
         check(ui, shown, "inverse_ootf", acts);
         let shown = (n, "Use White Point Adaptation", t.adapts(), true);
         check(ui, shown, "white_point_adaptation", acts);
-        let hdr = matches!(t.output_curve().light(), Light::Hdr { .. });
+        let hdr = matches!(t.output_curve().on(i.timeline).light(), Light::Hdr { .. });
         let shown = (n, "Use HDR 203 Nits Diffuse White", t.white_203(), true);
         check_if(ui, shown, ("diffuse_white_203", hdr), acts);
     });
@@ -5608,7 +5628,7 @@ fn effect_folds(ui: &mut egui::Ui, i: &Inspector, (n, e): (usize, &Effect), acts
         EffectKind::FilmGrain(g) => grain_folds(ui, i, (n, e, g), acts),
         EffectKind::Vignette(_) => {}
         EffectKind::Sharpen(_) => sharpen_folds(ui, i, (n, e), acts),
-        EffectKind::ColorSpaceTransform(t) => transform_folds(ui, (n, t), acts),
+        EffectKind::ColorSpaceTransform(t) => transform_folds(ui, i, (n, t), acts),
     }
 }
 
@@ -7538,6 +7558,7 @@ impl Workspace {
 
     pub(super) fn inspector_panel(&mut self, ui: &mut egui::Ui) {
         let focus = ui.ctx().memory(|m| m.focused());
+        self.inspector.timeline = self.timeline_colors();
         let i = &mut self.inspector;
         i.moved |= focus != i.focus;
         i.focus = focus;

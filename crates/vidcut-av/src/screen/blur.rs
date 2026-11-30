@@ -1318,12 +1318,7 @@ fn convert_bytes(converting: &Converting, effect: &Working) -> Vec<u8> {
         Light::Hdr { limit, .. } => units(limit),
         _ => 0.0,
     };
-    out.extend(float_bytes(&[
-        effect.blend,
-        flag(effect.use_alpha),
-        custom,
-        limit,
-    ]));
+    out.extend(float_bytes(&[effect.blend, custom, limit, 0.0]));
     out.extend(float_bytes(&inward));
     out.extend(float_bytes(&outward));
     for row in converting.matrix {

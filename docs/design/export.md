@@ -917,7 +917,11 @@ The effects of a picture ([spec §8.16](../spec.md#816-effects-pp-765-3526-3536)
   - `color_spaces::adapted` adds a linear CAT02 between the two whites. `Converting::of` takes it when Use White Point Adaptation is on.
   - `TransformGamma::ootf` gives the scale and the gain of the OOTF of a gamma. `Ootf::curves` gives its two curves: Rec.709 and Gamma 2.4.
     - Thus the OOTF uses the curves of the menus, and no second copy of them.
-  - The same input and output with Use Alpha on, no OOTF and no clip is no work at all (`Converting::still`).
+  - The same input and output, no OOTF and no clip is no work at all (`Converting::still`).
+  - Use timeline is an item of `TransformSpace` and `TransformGamma`. `TransformSpace::on` and `TransformGamma::on` give the item for a timeline.
+    - `Screen::draw` sets each Use timeline to the timeline color space before it places the layers (`Picture::on_timeline`).
+    - Why there: each picture goes through `Screen::draw`, and only it knows the timeline color space of the frame.
+    - Elsewhere, Use timeline gives the SDR timeline. The size and the bounds of a layer do not change with it.
   - `color_spaces` also has the primaries and the matrices of the scopes and the HDR metadata. Thus each set of primaries is in one place.
 
 The draw:
@@ -984,6 +988,7 @@ The draw:
     - The codes of the low end and of a gray at the top, through the same steps, bound the code (`fs_color_transform`).
     - Why on the code: for each curve without HLG, a stop on the code is a stop on the light. HLG takes its luminance before the stop.
   - With the same color space in and out, it skips the matrix. Why: a code value far above 1 can decode past the range of a 32-bit float, and 0 × infinity is NaN.
+  - It always works on the color without its alpha and multiplies the output by the alpha. Use Alpha does not change it.
 - A canvas with fewer pixels than the frame draws a frame with a Sharpen whole, at the frame size (`place::whole_frame`, `Working::at_frame_size`).
   - A second `Screen` draws the layers, the compound clips, the adjustment clips and the timeline grade at the frame size (`Screen::draw_whole`).
   - `Blurred::scaled` then scales that picture onto the canvas once. The subtitles and the output LUT come after it.
