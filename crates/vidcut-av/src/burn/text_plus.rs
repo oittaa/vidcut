@@ -788,19 +788,23 @@ fn transformed(
 }
 
 fn finite(path: Vec<zeno::Command>) -> Option<Vec<zeno::Command>> {
-    let fine = bounds(&path)?.iter().all(|v| v.is_finite());
+    let some = points(&path).next().is_some();
+    let fine = some && points(&path).all(|p| p.x.is_finite() && p.y.is_finite());
     fine.then_some(path)
 }
 
-fn bounds(path: &[zeno::Command]) -> Option<[f32; 4]> {
+fn points(path: &[zeno::Command]) -> impl Iterator<Item = zeno::Vector> + '_ {
     use zeno::Command::{Close, CurveTo, LineTo, MoveTo, QuadTo};
-    let points = path.iter().flat_map(|c| match *c {
+    path.iter().flat_map(|c| match *c {
         MoveTo(p) | LineTo(p) => vec![p],
         QuadTo(c, p) => vec![c, p],
         CurveTo(c, d, p) => vec![c, d, p],
         Close => Vec::new(),
-    });
-    points.fold(None, |b, p| {
+    })
+}
+
+fn bounds(path: &[zeno::Command]) -> Option<[f32; 4]> {
+    points(path).fold(None, |b, p| {
         let [x0, y0, x1, y1] = b.unwrap_or([p.x, p.y, p.x, p.y]);
         Some([x0.min(p.x), y0.min(p.y), x1.max(p.x), y1.max(p.y)])
     })
