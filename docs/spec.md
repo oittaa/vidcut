@@ -3777,6 +3777,7 @@ The values of a new Text+ node:
 - Layout: Point. Center: (0.5, 0.5). Size: 1. Angle: 0.
 - Text Box: Width 0.5, Height 0.5, Wrap to Text Box on, Clip to Text Box off.
 - Circle: Width 0.5, Fit Characters Adjust Spacing to Fit.
+- Path: Position on Path 0.5, and no path.
 
 The controls:
 
@@ -3787,6 +3788,7 @@ The controls:
 - The Text tab has Tracking, Line Spacing, V Anchor, V Justify, H Anchor and H Justify (pp. 2383–2384).
 - The Layout tab has Type, Center, Size and Angle (p. 2387). A Text Box also has Wrap to Text Box, Clip to Text Box, Width and Height.
 - A Circle also has Width and Fit Characters. The manual shows Height only for a Text Box (p. 2387).
+- A Path also has Position on Path (p. 2387).
 - A typed value can go past the end of a slider. The program takes:
   - Size, the Width and Height of a Text Box, Thickness, Round and Softness: 0 to 1000000.
   - Opacity: 0 to 1.
@@ -3813,7 +3815,6 @@ The size and the place of the text, with S the Size:
 The layouts (p. 2387):
 
 - The Type menu of the Layout tab has Point, Text Box, Circle and Path. The manual calls Text Box "Frame".
-  - vidcut has Point, Text Box and Circle ([todo](todo/title-nodes.md)).
 - Point: the anchors put the text on Center, as above. H Justify changes nothing.
   - vidcut: V Justify changes nothing either. (not measured)
 - Text Box: the text lies in a box of Width × W by Height × H, about Center.
@@ -3860,6 +3861,28 @@ The layouts (p. 2387):
   - Each border level gives the boxes of the Character level, also on two lines and with rounded corners.
   - The Offset of a shading element moves the placed text across the layout.
   - H Justify and V Justify change nothing.
+- Path: the text runs along a path (p. 2387). The 14 cases below use one text of one line.
+  - Each point of the path is an offset from Center, in picture widths and picture heights, y up.
+  - Each point has a left and a right handle, relative to the point. Each segment is a cubic Bezier curve.
+  - The draw in the viewer puts each handle one third of the way to the next point. Thus each segment is straight.
+  - With no path, the text lies as for Point (1 case).
+  - The text is laid out as for Point. The point that Point puts on Center goes on the path at Position on Path.
+  - Position on Path is a part of the arc length of the path, from its first point.
+    - On the curve, a place by the points is 3.4 px away from the place by the arc length (1 case).
+  - Below 0 and above 1, the text goes on along the line of the end of the path (2 cases, p. 2387).
+  - Each character turns with the path about the middle of its advance, as on a Circle.
+  - The advances go along the path itself, also at V Anchor −1 and 1. The characters crowd inside a corner and spread outside it.
+  - H Anchor −1 puts the start of the line on the place, 1 its end (1 case each).
+  - V Anchor −1 puts the top of the block on the path, 1 the baseline (1 case each).
+  - The Size and the Center of the layout scale and move the path with the text (1 case each).
+  - After the draw, the path has a keyframe at frame 0. The menu of "Right-click here for shape animation" animates the path (p. 2388).
+- vidcut, for the Path (not measured):
+  - With one point, the text lies as for Point.
+  - The Angle of the layout turns the path with the text.
+  - A second line follows the path at the distance of its baseline.
+  - A border is one box for each character, as on a Circle.
+  - The path has no keyframes, and the viewer has no tools for the path ([todo](todo/title-nodes.md)). The `path` value of `comp.set` sets the points.
+  - vidcut keeps at most 128 points in a path, as in a polygon mask.
 
 The shading elements:
 
@@ -4015,10 +4038,13 @@ The Noise tab (pp. 2364–2365):
 
 The noise:
 
-- The noise has a grid of Scale cells across the width and Scale cells across the height. A grid point is at Center.
+- The noise has a grid of square cells, with Scale cells across the width. A grid point is at Center.
   - At a grid point, n is about 0.
 - Scale multiplies the distance from Center.
-- The noise follows the frame. A place in the frame gives the same level at each size of the frame.
+- The noise follows the width of the frame. Both directions scale by the width.
+  - Thus a place at the same distance from Center, in widths, gives the same level at each size of the frame.
+  - Renders at 1080x1080 and 3840x2160 agree with 1920x1080 to 0.003. A scale of y by the height gives errors up to 0.36.
+  - The noise of 1920x1080 changes in the same way across and up.
 - With Lock X/Y off, X Scale works across and Y Scale works up.
 - Center moves the noise. Angle turns it counterclockwise about Center, in pixels.
 - The level is 0.5 + Contrast × n / 2 + Brightness / 2. n is the noise, from −1 to 1. Inverted changes the sign of n.
@@ -6627,6 +6653,16 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The option menu has Editable Splines, Default Anchors and Copy to Red, Green and Blue (pp. 3195–3197).
   - The YSFX sliders turn each channel over by an amount (p. 3198).
   - The Soft Clip controls clip and compress the highlights and the shadows of each channel (pp. 3198–3201).
+- **Hue and Sat curves** (pp. 3202–3208):
+  - The Hue and Sat curves are flat by default (p. 3203).
+  - In Hue vs. Hue, Hue vs. Sat and Hue vs. Lum, the horizontal axis is the hue, from red through green and blue back to red (p. 3203).
+  - A change near one edge of a hue curve goes on at the other edge (p. 3203).
+  - Each hue curve takes the hue of the RGB input of the node. A Hue vs. Hue change does not move the range of the other hue curves (p. 3203).
+  - A click or a drag in the viewer samples the picture. It adds three points to the shown curve (p. 3203).
+  - Each of the six patches adds three points for its color: two at the ends of its range and one in the middle (p. 3203).
+  - The Input field and the second field give the values of the selected point. The label of the second field depends on the curve (p. 3203).
+  - Hue vs. Hue changes a hue into another hue (p. 3204). Hue vs. Sat changes the saturation of a hue (p. 3204). Hue vs. Lum changes the lightness of a hue (p. 3205).
+  - Lum vs. Sat changes the saturation by the luma (p. 3205). Sat vs. Sat changes the saturation by the saturation (p. 3206). Sat vs. Lum changes the luma by the saturation (p. 3207).
 - **The window** (Resolve 21.2):
   - The buttons at the top right are the seven modes, Expand, Reset All and an option menu.
   - Expand opens the palette in its own window, with the same controls.
@@ -6650,6 +6686,27 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - A right-click on the black point or the white point does nothing. A right-click on another point removes it.
   - A changed Intensity alone gives the node the Curves badge.
   - A click that adds a point and a drag of that point are one undo step. A click elsewhere between them makes two steps.
+  - The fields of the Hue and Sat curves:
+
+    | Mode | Under the editor | Fields | With no point | Typed range of a middle point |
+    |---|---|---|---|---|
+    | Hue Vs Hue | picker, 6 patches | Input Hue, Hue Rotate | 256.00, 0.00 | 0 to 359.99; −180 to 180 |
+    | Hue Vs Sat | picker, 6 patches | Input Hue, Saturation | 256.00, 1.00 | 0 to 359.99; 0 to 2 |
+    | Hue Vs Lum | picker, 6 patches | Input Hue, Lum Gain | 256.00, 1.00 | 0 to 359.99; 0 to 2 |
+    | Lum Vs Sat | picker, black and white patch | Input Lum, Saturation | 0.00, 1.00 | 0.02 to 0.98; 0 to 2 |
+    | Sat Vs Sat | picker | Input Sat, Output Sat | 0.00, 1.00 | 0.01 to 0.49; 0 to 2 |
+    | Sat Vs Lum | picker | Input Sat, Lum | 0.00, 1.00 | 0.01 to 0.49; 0 to 2 |
+
+  - The patches are red, yellow, green, cyan, blue and magenta, from left to right. They have no tooltip. No mode has a Bezier button.
+  - The option menu of the six modes has only Histograms.
+  - A fresh hue curve is a flat line with no point. A fresh Lum Vs Sat, Sat Vs Sat or Sat Vs Lum curve has a point at each end.
+  - The end points of these three curves move up and down only. Their Input stays 0 or 1. Input Sat shows 0.50 at the right end.
+  - The left edge of a hue curve is red. Input Hue shows 360 × the position − 104, plus 360 below 0. Thus red shows 256.
+  - The Red patch adds points at the left edge, at the yellow line and at the magenta line. The Blue patch adds the cyan and blue points, and selects the blue point.
+  - The black patch adds a point on the curve at Input Lum 0.25. The white patch adds one at 0.75.
+  - A click on the middle line of a flat curve at 1.5 adds a point at the click, at Saturation 1.01 (1 case).
+  - A typed Input Hue that puts a point past its neighbor shows in the field, and the point does not move (1 case).
+  - Reset All at the top right resets the shown curve only. The other curves keep their points.
 - **Stored values**:
   - Each Custom curve is a list of points. Each point is input and output, from 0 to 1023.
   - The list 0x86000506 is red, 0x86000507 green, 0x86000508 blue and 0x86000509 the luma.
@@ -6664,12 +6721,21 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Add Default Anchors on a neutral curve gives anchors at 1/5, 2/5, 3/5 and 4/5.
   - 0x0600002A holds the Intensity of red, 0x0600002B green and 0x0600002D luma. The value is Intensity / 50 − 1.
   - The link is not stored.
+  - The Hue and Sat curves are the lists 0x86000400 (Hue vs Hue) to 0x86000405 (Sat vs Lum). A list has no first point (−1024, −1024).
+  - A point is x and y, from 0 to 1. y is 1 − value / 2 for a gain, and 0.5 − rotate / 360 for Hue Rotate.
+  - The x of a hue curve goes from red at 0 through yellow, green, cyan, blue and magenta at steps of 1/6. The x of Input Sat is 2 × the shown value.
+  - A hue list repeats its last two anchors at x − 1 before its anchors, and its first two at x + 1 after them. With one anchor, it repeats that one.
+  - The handles of 33 lists made in the window follow one rule, within 0.00002:
+    - A handle is |Δx| / 2 long, where Δx is the length of its segment.
+    - At the first and the last anchor of the chain, the handle points along the chord to the next anchor.
+    - At a highest or lowest anchor, or a flat one, the handles are flat.
+    - At another anchor, the handles are parallel to the line from the anchor before to the anchor after.
 - **The render**:
   - At a Lum Mix of 100, the R, G and B curves change each channel. Then each channel gets the difference of two lumas.
   - The difference is the Y curve of the input luma, minus the luma after the R, G and B curves.
   - The luma has the Rec.709 weights. Three cases match within 0.0003.
   - Each curve is a table of 32 entries. Entry i is the Bezier chain at i/32, with y found from x, minus i/32.
-  - Past the black point and the white point, the chain goes on along its end handle ([not measured](todo/color-page.md) for a curved end).
+  - Past the black point and the white point, the chain goes on along its end handle. 2 cases with curved ends match within 0.0004.
   - From 0 to 1, the output is the input plus the table at 31 × input, linear between the entries.
     - Thus the white point is not met. A curve that goes up from the diagonal gives more than 1 at the input 1.
   - Below 0, the line goes on from entry 0 with the slope from entry 0 to entry 4. Above 1, from entry 31 with the slope from entry 27 to entry 31.
@@ -6679,6 +6745,31 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - A list that starts with another point than (−1024, −1024) gives no change. The flags 0x860000BB, BD, BE and BF do not change the picture.
   - In a node, each R, G or B curve acts on its channel after the wheels and Offset of that channel. The Y curve acts on the luma after the master wheels.
   - Then comes the Lum Mix sum, then Saturation. 7 cases with Lift, Gain, Offset and Saturation match within 0.0015.
+  - The curves act after Contrast, and the Log wheels after the Lum Mix sum. 2 cases match within 0.0021.
+  - A Lum Mix of 0 or 50 scales the sum. With Lum Mix 0, the Y curve gives no change. 3 cases match within 0.0010.
+  - The Hue and Sat curves come after the Custom curves and after Saturation. Lum Vs Sat reads the luma after the Gain wheel. 6 cases match within 0.0074.
+  - Each Hue and Sat curve is its Bezier chain, with y found from x. 27 curves made in the window match within 0.0019 rms.
+    - A spike 0.08 wide keeps its full height. Past x = 0 and x = 1, Lum Vs Sat, Sat Vs Sat and Sat Vs Lum stay flat.
+  - Each curve reads one of three measures of its input. The luma is the Rec.709 luma.
+    - The hue is the angle about the gray axis: atan2(√3 (G − B), 2R − G − B) / 360, red at 0. HSV hue matches worse.
+    - The saturation is the length of RGB minus its mean, times √(3/2). A primary or a secondary color has the saturation 1.
+  - The output of each curve. The value is 2 (1 − y) for a gain:
+    - Hue Vs Sat, Lum Vs Sat and Sat Vs Sat: the luma plus the value × (RGB − the luma). The luma stays.
+    - Hue Vs Lum: the luma × (1 + (value − 1) × w), with w = smoothstep(0, 1, 2 × saturation). Cb and Cr stay.
+    - Sat Vs Lum: the luma × value, with no weight. Cb and Cr stay.
+    - Hue Vs Hue: a turn of RGB about the gray axis by 360 (y − 0.5) degrees, then the luma back. Thus +30 moves the hue toward magenta.
+  - The curves of one node read their measures by one rule. 15 cases with two or three curves match within 0.0022 rms:
+    - Hue Vs Sat, Lum Vs Sat, Sat Vs Sat and Sat Vs Lum read the measures of the node input. The gains of the first three multiply.
+    - The hue curves read the hue before Hue Vs Hue.
+    - The w of Hue Vs Lum reads the saturation after Lum Vs Sat and Sat Vs Sat, but before Hue Vs Sat.
+    - The gains of Hue Vs Lum and Sat Vs Lum multiply.
+  - All six curves in one node match the rule within 0.004 rms (1 case).
+  - Between two Dynamic keyframes, the render is the blend of the renders of the two curves: (1 − w) A + w B.
+    - 4 cases on 7 frames match within 0.0003. The cases move a point up or to the side, add a point, or change Hue Vs Sat.
+    - Thus the curves do not blend point by point.
+    - Hue Vs Hue between keyframes is not measured.
+  - With the playhead between two keyframes, the editor shows the curve of the keyframe before the playhead (1 case).
+  - Resolve reads the hue curves about 0.0017 lower than the angle above. Hue Vs Hue turns about 0.27° more. vidcut does not do this ([todo](todo/color-page.md)).
 - vidcut:
   - Curves after Primaries at the top of the palette selects the Curves palette. It has the Custom mode.
   - The Edit row, the Intensity rows, the resets and the Copy items work as in the window.
@@ -6688,19 +6779,35 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - A curve keeps only its anchors. vidcut makes the handles with the rule above, with the exact slope from the anchor before to the anchor after.
   - The render is the table above, with 33 entries, read at 32 × input. Thus the white point is met ([gotchas](gotchas.md)).
     - 7 curves made in the window are within 0.017 of the renders from 0 to 1. The difference is largest near white.
+    - 2 curves of the keyframe cases differ by up to 0.026 on grays and 0.042 in color ([todo](todo/color-page.md)).
   - The Intensity scales the table by Intensity / 100, as the manual says. Thus 0 gives no change.
-  - The curves come after Contrast and before the Log wheels ([not measured](todo/color-page.md)).
+  - The curves come after Contrast and before the Log wheels, as in Resolve.
   - A handle stays between the inputs of its two anchors. Thus each input has one output (not measured).
   - A drag on the curve adds a point and moves it. A drag away from the curve and the points does nothing.
   - A point moves only between its neighbors. The black point and the white point move too.
   - Alt and a drag put the point on the diagonal. Shift and a click add a point on the curve.
   - A double-click on the dot of an Intensity row sets it to 100. A drag on the dot changes the Intensity.
   - Reset at the top of the palette resets the curves and the Intensity values. Reset in the Primaries palette keeps them.
-  - Each keyframe of a corrector holds its curves. Two curves with the same number of points blend point by point. Else the curve changes on the frame of the next keyframe (not measured).
-  - The Hue and Sat curves, Soft Clip, Editable Splines, Add Default Anchors, the histograms and Expand come later ([todo](todo/color-page.md)).
+  - Each keyframe of a corrector holds its curves, also the Hue and Sat curves. The editor shows the keyframe at the playhead or before it.
+  - Between two keyframes, each curve is the blend of the two curves at each step of its render table. Thus the render blends as in Resolve.
+    - A keyframe added between two keyframes holds that blend, with a point at each step of the table (not measured).
+    - The added keyframe keeps each point in the range of its curve. A blend past the range is cut at the range.
+  - The mode row at the top of the palette shows the Custom curves or one of the Hue and Sat curves.
+  - A Hue and Sat curve keeps only its anchors: the x of the list, with the value or the rotate. vidcut makes the handles with the rule above.
+  - The render reads a table of 257 entries for each Hue and Sat curve, linear between the entries. It follows the rules above.
+    - 13 curves made in the window are within 0.0019 rms of the renders. The six curves of `all6` are within 0.004 rms.
+  - The fields, the patches and their points, and the end points work as in the window.
+  - A click adds a point at the click, also away from the curve. A drag of a new point moves it. A right-click removes a point, but not an end point.
+  - With no point selected, the fields show the values of a fresh curve and are grey.
+  - A typed Input that puts a point past its neighbor does not move it. The field then shows the Input of the point.
+  - Reset at the top of the palette resets the shown curve only, as in the window. `grade.clear` with the palette `curves` resets all seven curves.
+  - A changed Hue and Sat curve gives the node the Curves badge (not measured).
+  - The picker, Soft Clip, Editable Splines, Add Default Anchors, the histograms and Expand come later ([todo](todo/color-page.md)).
   - A click that adds a point and a drag of that point are two undo steps ([todo](todo/color-page.md)).
 
-Requests: `grade.set` with `curves` and `curve_intensity`. `grade.clear` with `palette` `curves`. `gui.page` with `curve` selects the curve that the palette changes, and `gui.state` gives it.
+Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sat`, `hue_vs_lum`, `lum_vs_sat`, `sat_vs_sat` and `sat_vs_lum`. `grade.clear` with `palette` `curves`.
+
+`gui.page` with `curve_mode` selects the shown curve, and with `curve` the Custom curve that the palette changes. `gui.state` gives both.
 
 ## 9. Audio (pp. 642, 649–650, 743–744, 771, 773, 778–779)
 

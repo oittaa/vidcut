@@ -1314,6 +1314,7 @@ impl TextPlus {
     pub const STYLE: &str = "Bold";
     pub const VALUES: (f64, f64) = (-1e6, 1e6);
     pub const BOX: f64 = 0.5;
+    pub const ALONG: f64 = 0.5;
 
     pub fn scale(&self) -> f64 {
         self.size.unwrap_or(Self::SIZE)
@@ -1363,6 +1364,10 @@ impl TextPlus {
         self.fit_characters.unwrap_or_default()
     }
 
+    pub fn along(&self) -> f64 {
+        self.position_on_path.unwrap_or(Self::ALONG)
+    }
+
     pub fn turn(&self) -> f64 {
         self.angle.unwrap_or(0.0)
     }
@@ -1394,13 +1399,19 @@ impl TextPlus {
 }
 
 impl TextLayout {
-    pub const ALL: [TextLayout; 3] = [TextLayout::Point, TextLayout::TextBox, TextLayout::Circle];
+    pub const ALL: [TextLayout; 4] = [
+        TextLayout::Point,
+        TextLayout::TextBox,
+        TextLayout::Circle,
+        TextLayout::Path,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             TextLayout::Point => "Point",
             TextLayout::TextBox => "Text Box",
             TextLayout::Circle => "Circle",
+            TextLayout::Path => "Path",
         }
     }
 }

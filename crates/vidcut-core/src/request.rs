@@ -9,13 +9,13 @@ use crate::export::{EncoderChoice, ExportSettings};
 use crate::looks::{LookKind, SubtitleLook, TitleLook};
 use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, BackgroundFill, BlendMode, BlurClipping, BlurFilter,
-    Border, BorderLevel, CellShape, CircleShape, CompositeMode, Connect, DuckDetect, DynamicZoom,
-    Ease, EbuLevel, EffectType, EffectValue, FillMethod, FilterMethod, FindModel, FindValues,
-    FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade, GradeKeyKind,
-    GradeWindow, GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset, Handle,
-    InterpolationSpace, JoinStyle, LowerThirdLine, MandelbrotGradient, MaskChannel, MergeEdges,
-    MergeOperator, Node, NoiseColoring, PaintMode, PathBend, PathCenter, PathSample,
-    PatternChannel, PictureTool, PictureTransition, PivotType, Place, PlasmaOperation,
+    Border, BorderLevel, CellShape, CircleShape, CompositeMode, Connect, CurvePoint, DuckDetect,
+    DynamicZoom, Ease, EbuLevel, EffectType, EffectValue, FillMethod, FilterMethod, FindModel,
+    FindValues, FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade,
+    GradeKeyKind, GradeWindow, GradientRepeat, GradientStop, GradientType, GrainComposite,
+    GrainPreset, Handle, InterpolationSpace, JoinStyle, LowerThirdLine, MandelbrotGradient,
+    MaskChannel, MergeEdges, MergeOperator, Node, NoiseColoring, PaintMode, PathBend, PathCenter,
+    PathSample, PatternChannel, PictureTool, PictureTransition, PivotType, Place, PlasmaOperation,
     ReferenceTime, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle,
     TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay,
     TrackerMerge, TrackerOperation, TransformGamma, TransformGamutMapping, TransformSpace,
@@ -6107,6 +6107,10 @@ pub enum Request {
         /// Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         curve: Option<CurveEdit>,
+        /// The curve that the Curves palette shows: the Custom curves or one
+        /// of the Hue and Sat curves. Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        curve_mode: Option<CurveMode>,
         /// The window that the Window palette shows, from 0. Left out, it
         /// stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6450,6 +6454,34 @@ pub struct GradeChange {
     /// to 100. 100 for the whole curve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub curve_intensity: Option<[f64; 4]>,
+    /// The Hue vs Hue curve: points `[hue, rotate]`, with hues from 0 to
+    /// below 1 that go up (0 red, 1/6 yellow, 1/3 green, 1/2 cyan, 2/3 blue,
+    /// 5/6 magenta) and rotates from -180 to 180 degrees. `[]` for no point.
+    /// It has 1024 points at most, as each curve below.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hue_vs_hue: Option<Vec<[f64; 2]>>,
+    /// The Hue vs Sat curve: points `[hue, saturation]`, with gains from 0
+    /// to 2. `[]` for no point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hue_vs_sat: Option<Vec<[f64; 2]>>,
+    /// The Hue vs Lum curve: points `[hue, lum]`, with gains of the luma
+    /// from 0 to 2. `[]` for no point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hue_vs_lum: Option<Vec<[f64; 2]>>,
+    /// The Lum vs Sat curve: points `[luma, saturation]`, with lumas from 0
+    /// to 1 that go up, the first at 0 and the last at 1, and gains from 0
+    /// to 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lum_vs_sat: Option<Vec<[f64; 2]>>,
+    /// The Sat vs Sat curve: points `[saturation, gain]`, with saturations
+    /// from 0 to 1 that go up, the first at 0 and the last at 1, and gains
+    /// from 0 to 2. A primary or a secondary color has the saturation 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sat_vs_sat: Option<Vec<[f64; 2]>>,
+    /// The Sat vs Lum curve: points `[saturation, lum]`, as `sat_vs_sat`,
+    /// with gains of the luma from 0 to 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sat_vs_lum: Option<Vec<[f64; 2]>>,
     /// The Auto Color tool of the corrector changes the picture (true), or
     /// keeps its values and does nothing (false). The corrector needs the
     /// tool (`grade.auto_color` with `tool`).
@@ -6616,7 +6648,8 @@ pub enum GradePalette {
     Key,
     /// The HSL qualifier of the corrector.
     Qualifier,
-    /// The Custom curves of the corrector and their Intensity.
+    /// The Custom curves of the corrector and their Intensity, and the Hue
+    /// and Sat curves.
     Curves,
     /// The Magic Mask of the corrector: its clicks, their tracks, Invert
     /// Mask and Quality.
@@ -6639,6 +6672,42 @@ pub enum CurveEdit {
     Green,
     /// The link is off, and the blue curve changes alone.
     Blue,
+}
+
+/// The curve that the Curves palette shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CurveMode {
+    /// The Custom curves and their Intensity.
+    #[default]
+    Custom,
+    /// The Hue vs Hue curve.
+    HueVsHue,
+    /// The Hue vs Sat curve.
+    HueVsSat,
+    /// The Hue vs Lum curve.
+    HueVsLum,
+    /// The Lum vs Sat curve.
+    LumVsSat,
+    /// The Sat vs Sat curve.
+    SatVsSat,
+    /// The Sat vs Lum curve.
+    SatVsLum,
+}
+
+impl CurveMode {
+    pub fn hsl(self) -> Option<crate::model::HslCurve> {
+        use crate::model::HslCurve;
+        match self {
+            CurveMode::Custom => None,
+            CurveMode::HueVsHue => Some(HslCurve::HueVsHue),
+            CurveMode::HueVsSat => Some(HslCurve::HueVsSat),
+            CurveMode::HueVsLum => Some(HslCurve::HueVsLum),
+            CurveMode::LumVsSat => Some(HslCurve::LumVsSat),
+            CurveMode::SatVsSat => Some(HslCurve::SatVsSat),
+            CurveMode::SatVsLum => Some(HslCurve::SatVsLum),
+        }
+    }
 }
 
 /// How the Primaries palette shows the values of a corrector.
@@ -8704,6 +8773,15 @@ pub struct NodeChange {
     /// from -1000000 to 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_size: Option<f64>,
+    /// The points of the path of a `text_plus`, each `[in handle, point,
+    /// out handle]`, each `[x, y]` in picture widths and heights from its
+    /// center, y up, at most 128 points. An empty list removes the path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<Vec<CurvePoint>>,
+    /// Where the anchor of a `text_plus` lies along its path, as a part of
+    /// the length of the path, from -1000000 to 1000000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position_on_path: Option<f64>,
     /// The shading element of a `text_plus` that `color`, `opacity` and the
     /// values of its element change, from 1 to 8. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -8981,13 +9059,12 @@ pub struct NodeChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contrast: Option<f64>,
     /// How fine a `fast_noise` is: its cells across the width of the
-    /// picture, and with `lock_xy` also across its height, from 0 to
-    /// 1000000. On a `plasma`, it is the size of all its rings, from 0
-    /// to 1000000.
+    /// picture, from 0 to 1000000. With `lock_xy`, the cells are square.
+    /// On a `plasma`, it is the size of all its rings, from 0 to 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<f64>,
-    /// Without `lock_xy`, the cells of a `fast_noise` across the height of
-    /// the picture, from 0 to 1000000.
+    /// Without `lock_xy`, the cells of a `fast_noise` up a distance of one
+    /// width of the picture, from 0 to 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub y_scale: Option<f64>,
     /// Moves a `fast_noise` along a third axis, from -1000000 to 1000000.

@@ -4,8 +4,8 @@ use crate::auto_color::AutoResult;
 use crate::error::{Error, Result};
 use crate::model::{
     AlphaOutput, AutoColor, COMBINER_INPUTS, Clip, Corrector, DynamicsProfile, FULL_INTENSITY,
-    Grade, GradeKey, GradeLink, GradeNode, GradeTool, GradeWindow, KeyInput, KeyMix, KeyOutput,
-    MOST_CURVE_POINTS, Project, Qualifier, SPLIT_OUTPUTS, Track, WindowKind,
+    Grade, GradeKey, GradeLink, GradeNode, GradeTool, GradeWindow, HslCurve, KeyInput, KeyMix,
+    KeyOutput, MOST_CURVE_POINTS, Project, Qualifier, SPLIT_OUTPUTS, Track, WindowKind,
 };
 use crate::preferences::ColorPrefs;
 use crate::request::{
@@ -67,6 +67,18 @@ impl GradeChange {
         }
         if let Some(v) = self.curve_intensity {
             g.curve_intensity = v;
+        }
+        for (c, v) in HslCurve::ALL.into_iter().zip([
+            &self.hue_vs_hue,
+            &self.hue_vs_sat,
+            &self.hue_vs_lum,
+            &self.lum_vs_sat,
+            &self.sat_vs_sat,
+            &self.sat_vs_lum,
+        ]) {
+            if let Some(v) = v {
+                *g.hsl_mut(c) = v.clone();
+            }
         }
         if let (Some(on), Some(a)) = (self.auto_color_on, &mut g.auto_color) {
             a.on = on;
@@ -247,6 +259,38 @@ fn curve_checked(points: &[[f64; 2]], what: &str) -> Result<()> {
     Ok(())
 }
 
+fn hsl_checked(points: &[[f64; 2]], c: HslCurve) -> Result<()> {
+    let what = c.field();
+    if points.len() > MOST_CURVE_POINTS {
+        return Err(Error::invalid(format!(
+            "{what} has more than {MOST_CURVE_POINTS} points"
+        )));
+    }
+    let (low, high) = c.range();
+    if points.iter().any(|p| !(low..=high).contains(&p[1])) {
+        return Err(Error::invalid(format!(
+            "the values of {what} must be from {low} to {high}"
+        )));
+    }
+    if points.windows(2).any(|w| w[0][0] >= w[1][0]) {
+        return Err(Error::invalid(format!("the inputs of {what} must go up")));
+    }
+    if c.around() {
+        if points.iter().any(|p| !(0.0..1.0).contains(&p[0])) {
+            return Err(Error::invalid(format!(
+                "the hues of {what} must be from 0 to below 1"
+            )));
+        }
+        return Ok(());
+    }
+    match (points.first(), points.last()) {
+        (Some(a), Some(b)) if points.len() >= 2 && a[0] == 0.0 && b[0] == 1.0 => Ok(()),
+        _ => Err(Error::invalid(format!(
+            "{what} needs a first point at 0 and a last point at 1"
+        ))),
+    }
+}
+
 pub fn corrector_checked(g: &Corrector) -> Result<()> {
     finite(&g.lift, "lift")?;
     finite(&g.gamma, "gamma")?;
@@ -280,6 +324,9 @@ pub fn corrector_checked(g: &Corrector) -> Result<()> {
             (0.0, FULL_INTENSITY),
             &format!("curve_intensity of {what}"),
         )?;
+    }
+    for c in HslCurve::ALL {
+        hsl_checked(g.hsl(c), c)?;
     }
     if let Some(a) = &g.auto_color {
         finite(&a.exposure, "auto_color.exposure")?;
@@ -1054,6 +1101,12 @@ fn cleared(
             auto_color: c.auto_color.clone().filter(|_| kept),
             curves: c.curves.clone(),
             curve_intensity: c.curve_intensity,
+            hue_vs_hue: c.hue_vs_hue.clone(),
+            hue_vs_sat: c.hue_vs_sat.clone(),
+            hue_vs_lum: c.hue_vs_lum.clone(),
+            lum_vs_sat: c.lum_vs_sat.clone(),
+            sat_vs_sat: c.sat_vs_sat.clone(),
+            sat_vs_lum: c.sat_vs_lum.clone(),
             ..Corrector::default()
         })?;
     }
@@ -1062,6 +1115,12 @@ fn cleared(
         changed(g, n, frame, |c| Corrector {
             curves: usual.curves.clone(),
             curve_intensity: usual.curve_intensity,
+            hue_vs_hue: usual.hue_vs_hue.clone(),
+            hue_vs_sat: usual.hue_vs_sat.clone(),
+            hue_vs_lum: usual.hue_vs_lum.clone(),
+            lum_vs_sat: usual.lum_vs_sat.clone(),
+            sat_vs_sat: usual.sat_vs_sat.clone(),
+            sat_vs_lum: usual.sat_vs_lum.clone(),
             ..c.clone()
         })?;
     }

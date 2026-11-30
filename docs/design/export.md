@@ -1189,6 +1189,10 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - Each Custom curve gives a table of `CURVE_TABLE` changes (`curve_table`). Entry i is the curve at i / `CURVE_STEPS`, minus that input, times Intensity / 100.
   - `curves::on_chain` gives the curve, with y found from x. Past the end anchors it goes on along the end handle.
   - Neutral curves give no table. The flag in `boost.z` then skips `grade_custom`.
+  - Each Hue and Sat curve gives a table of `HSL_TABLE` values (`hsl_table`). Entry i is the curve at i / `HSL_STEPS`.
+  - `curves::hsl_chain` makes the Bezier chain of a Hue and Sat curve from its anchors. A hue curve gets the repeated anchors before and after it.
+  - The table of Hue vs Hue holds the turn in radians, with the sign of the stored list. The other tables hold the gains.
+  - With all six curves at their usual lists, there is no table. The flag in `boost.w` then skips `grade_hsl`.
 - The tone stage needs a filtered luma. A fast guided filter makes it on a smaller copy of the luma (`grade_into`):
   - `tone_filter` gives the size of the copy and the radius of the box. The scale is the width divided by `TONE_SCALE_WIDTH`, from 1 to `TONE_MOST_SCALE`.
   - The radius is the longer side divided by `TONE_RADIUS_STEP`, rounded up, then divided by the scale. Thus the filter reaches the same part of the picture at each size.
@@ -1213,10 +1217,16 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   6. Contrast, then the Custom curves: the R, G and B curves on each color, the Y curve on the luma of step 5. Lum Mix sets how much of the luma comes from the master values and the Y curve.
   7. The Log wheels.
   8. Saturation and Hue.
+  9. The Hue and Sat curves (`grade_hsl`).
 - The grade works on the colors without their alpha, as an effect with Use Alpha off does.
 - Below 0 and above 1, the Contrast curve and the Log curves continue on straight lines.
 - `grade_custom` reads the table of a curve at `CURVE_STEPS` × input, linear between the entries. Below 0 and above 1 it continues on a line, with the slope of the last `CURVE_SPAN` entries.
   - Why a table: the renders read the curve from a table with the same step. Thus the shape between the entries is the same.
+- `grade_hsl` finds the hue, the saturation and the luma of its input once. Each curve reads its table at one of them, linear between the entries.
+  - The gains of Hue vs Sat, Lum vs Sat and Sat vs Sat multiply into one saturation gain about the luma.
+  - Hue vs Lum and Sat vs Lum give one luma gain. It adds gray, so Cb and Cr stay.
+  - Hue vs Hue then turns the colors about the gray axis, and puts the luma back.
+  - Why a table of `HSL_STEPS`: the renders keep a spike 0.08 wide at its full height. A coarse table cuts the top off.
 
 The timeline grade (`Timeline::grade`, `grade.set` with `timeline`, the Timeline switch of the Color page):
 
@@ -1252,6 +1262,8 @@ The keyframes of a grade (`GradeKey`, the `grade.keys` requests, the Keyframes p
   - After a Static keyframe, or after the last keyframe, the values of that keyframe hold.
   - After a Dynamic keyframe, `Dissolve::at` gives the weight of the next keyframe. `Corrector::blended` then mixes each value linearly.
   - Why linear: the renders of the spec equal a grade with no keyframes at the blended values (spec §8.22).
+  - A curve blends at each step of its render table: `CURVE_STEPS` for the Custom curves, `HSL_STEPS` for the Hue and Sat curves. The blend has a point at each step.
+  - Why: the curve of a frame between keyframes is the blend of the two curves at each input (spec §8.34). A blend point by point gives another curve.
 - `GradeNode::key_output_at` gives the Key Output on a frame in the same way (`KeyOutput::blended`).
   - Invert cannot blend. It keeps the value of the keyframe before the frame.
 - `GradeNode::windows_at` gives the windows on a frame in the same way, each from its own keyframes (`GradeWindow::at`, `GradeWindow::blended`).
@@ -1541,6 +1553,8 @@ The draw:
     - A clipped line then goes from the first to the last glyph that stays. Thus a Line or Text border goes around only these glyphs.
     - On a Circle, the lines are laid out as for Point. Then a `Ring` turns each glyph about Center to its place on the circle.
     - A border on a Circle is one box for each glyph. The `Ring` turns each box as it turns its glyph.
+    - On a Path, a `Track` cuts each segment into short steps and adds up their lengths. It puts each glyph at the arc length of the middle of its advance, turned to the tangent there.
+    - `Bend` is a `Ring` or a `Track`. Each gives a `Stood` for each glyph and each box.
     - A fill fills the outlines of the glyphs or the boxes. An outline strokes them. Outside Only takes the fill away from the stroke.
     - The texture of the element stays in `Letters`, keyed by `burn::Lettering`. The key holds the text, the font, the values of the text and of the element, and the size of the picture. Thus a still text is laid out once.
     - The softness is a blur stage of the program, so the GPU blurs the element.

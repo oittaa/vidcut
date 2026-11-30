@@ -5,7 +5,8 @@ use cosmic_text::{
 use std::ops::Range;
 
 use vidcut_core::model::{
-    Appearance, BorderLevel, FitCharacters, JoinStyle, ShadingElement, TextLayout, TextPlus,
+    Appearance, BorderLevel, CurvePoint, FitCharacters, JoinStyle, ShadingElement, TextLayout,
+    TextPlus,
 };
 
 use super::{
@@ -48,7 +49,8 @@ pub struct Lettering {
     text: String,
     font: Option<String>,
     style: String,
-    numbers: [u64; 23],
+    numbers: [u64; 24],
+    path: Vec<[u64; 6]>,
     look: Appearance,
     join: JoinStyle,
     level: BorderLevel,
@@ -93,12 +95,20 @@ impl Lettering {
             box_h,
             spread,
             fill,
+            t.along(),
         ];
+        let path = (t.path.iter())
+            .map(|p| {
+                let f = p.as_flattened();
+                std::array::from_fn(|i| f[i].to_bits())
+            })
+            .collect();
         Self {
             text: t.text.clone(),
             font: t.font.clone(),
             style: t.face().to_string(),
             numbers: numbers.map(f64::to_bits),
+            path,
             look: s.look(),
             join: s.join(),
             level: s.reach(),
@@ -336,12 +346,45 @@ struct Ring {
 
 #[derive(Debug, Clone, Copy)]
 struct Stood {
+    origin: [f64; 2],
     middle: f64,
     base: f64,
-    reach: f64,
     scale: [f64; 2],
     sin: f64,
     cos: f64,
+}
+
+const STEPS: usize = 64;
+
+#[derive(Debug, Clone)]
+struct Track {
+    parts: Vec<[[f64; 2]; 4]>,
+    marks: Vec<(usize, f64, [f64; 2], f64)>,
+    start: f64,
+}
+
+enum Bend {
+    Ring(Ring),
+    Track(Track),
+}
+
+fn cubic([a, b, c, d]: [[f64; 2]; 4], t: f64) -> [f64; 2] {
+    let u = 1.0 - t;
+    std::array::from_fn(|i| {
+        u * u * u * a[i] + 3.0 * u * u * t * b[i] + 3.0 * u * t * t * c[i] + t * t * t * d[i]
+    })
+}
+
+fn slope([a, b, c, d]: [[f64; 2]; 4], t: f64) -> [f64; 2] {
+    let u = 1.0 - t;
+    std::array::from_fn(|i| {
+        3.0 * u * u * (b[i] - a[i]) + 6.0 * u * t * (c[i] - b[i]) + 3.0 * t * t * (d[i] - c[i])
+    })
+}
+
+fn unit([x, y]: [f64; 2]) -> Option<[f64; 2]> {
+    let l = x.hypot(y);
+    (l > 1e-9 && l.is_finite()).then(|| [x / l, y / l])
 }
 
 impl Ring {
@@ -366,9 +409,9 @@ impl Ring {
         }
         let (sin, cos) = turn.sin_cos();
         Some(Stood {
+            origin: [reach * sin, reach * cos],
             middle,
             base,
-            reach,
             scale,
             sin,
             cos,
@@ -376,11 +419,86 @@ impl Ring {
     }
 }
 
+impl Track {
+    fn of(points: &[CurvePoint], [w, h]: [f64; 2], along: f64) -> Option<Self> {
+        let sized = |p: [f64; 2]| [p[0] * w, p[1] * h];
+        let parts: Vec<[[f64; 2]; 4]> = (points.windows(2))
+            .map(|p| [p[0][1], p[0][2], p[1][0], p[1][1]].map(sized))
+            .collect();
+        let mut marks: Vec<(usize, f64, [f64; 2], f64)> = Vec::new();
+        for (i, &part) in parts.iter().enumerate() {
+            for k in 0..=STEPS {
+                let t = k as f64 / STEPS as f64;
+                let at = cubic(part, t);
+                let run = marks
+                    .last()
+                    .map_or(0.0, |&(_, _, b, r)| r + (at[0] - b[0]).hypot(at[1] - b[1]));
+                if marks.last().is_none_or(|m| run > m.3) {
+                    marks.push((i, t, at, run));
+                }
+            }
+        }
+        let length = marks.last().map_or(0.0, |m| m.3);
+        (marks.len() > 1 && length.is_finite()).then_some(Self {
+            parts,
+            marks,
+            start: along * length,
+        })
+    }
+
+    fn at(&self, run: f64) -> ([f64; 2], [f64; 2]) {
+        let n = self.marks.len();
+        let i = (self.marks.partition_point(|m| m.3 <= run)).clamp(1, n - 1) - 1;
+        let (a, b) = (self.marks[i], self.marks[i + 1]);
+        let chord = [b.2[0] - a.2[0], b.2[1] - a.2[1]];
+        let f = (run - a.3) / (b.3 - a.3);
+        let from = if a.0 == b.0 { a.1 } else { 0.0 };
+        let t = match f {
+            f if f < 0.0 => from,
+            f if f > 1.0 => b.1,
+            f => from + (b.1 - from) * f,
+        };
+        let dir = unit(slope(self.parts[b.0], t))
+            .or(unit(chord))
+            .unwrap_or([1.0, 0.0]);
+        let at = match f {
+            f if f < 0.0 => [a.2[0] + (run - a.3) * dir[0], a.2[1] + (run - a.3) * dir[1]],
+            f if f > 1.0 => [b.2[0] + (run - b.3) * dir[0], b.2[1] + (run - b.3) * dir[1]],
+            f => [a.2[0] + chord[0] * f, a.2[1] + chord[1] * f],
+        };
+        (at, dir)
+    }
+
+    fn stood(&self, middle: f64) -> Stood {
+        let (origin, [cos, sin]) = self.at(self.start + middle);
+        Stood {
+            origin,
+            middle,
+            base: 0.0,
+            scale: [1.0, 1.0],
+            sin: -sin,
+            cos,
+        }
+    }
+}
+
+impl Bend {
+    fn stood(&self, middle: f64, base: f64) -> Option<Stood> {
+        match self {
+            Bend::Ring(ring) => ring.stood(middle, base),
+            Bend::Track(track) => Some(track.stood(middle)),
+        }
+    }
+}
+
 impl Stood {
     fn at(self, [x, y]: [f64; 2]) -> [f64; 2] {
         let u = (x - self.middle) * self.scale[0];
-        let v = self.reach + (y - self.base) * self.scale[1];
-        [u * self.cos + v * self.sin, v * self.cos - u * self.sin]
+        let v = (y - self.base) * self.scale[1];
+        [
+            self.origin[0] + u * self.cos + v * self.sin,
+            self.origin[1] + v * self.cos - u * self.sin,
+        ]
     }
 }
 
@@ -580,6 +698,7 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
         box_h,
         spread_x,
         fill_y,
+        along,
     ] = key.numbers.map(f64::from_bits);
     let (w, h) = (f64::from(key.size.0), f64::from(key.size.1));
     if key.text.is_empty() || size <= 0.0 || layout == 0.0 || opacity <= 0.0 {
@@ -677,10 +796,22 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
             (0..count).map(|i| -(i as f64) * pitch - rise).collect()
         }
     };
-    let ring = (key.arrangement == TextLayout::Circle).then_some(Ring {
-        radius: box_w * w / 2.0,
-        fit: key.fit,
-    });
+    let bend = match key.arrangement {
+        TextLayout::Circle => Some(Bend::Ring(Ring {
+            radius: box_w * w / 2.0,
+            fit: key.fit,
+        })),
+        TextLayout::Path => {
+            let points: Vec<CurvePoint> = (key.path.iter())
+                .map(|b| {
+                    let v = b.map(f64::from_bits);
+                    [[v[0], v[1]], [v[2], v[3]], [v[4], v[5]]]
+                })
+                .collect();
+            Track::of(&points, [w, h], along).map(Bend::Track)
+        }
+        _ => None,
+    };
     let half = frame.map(|v| v / 2.0);
     let shown: Vec<(f64, f64, Line)> = (lines.into_iter().zip(bases))
         .map(|(mut own, base)| {
@@ -714,8 +845,8 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
             for &(shift, base, own) in &placed {
                 for glyph in &own.glyphs {
                     let [gx, gy] = glyph.at;
-                    let stood = match ring.map(|r| r.stood(shift + gx + glyph.advance / 2.0, base))
-                    {
+                    let middle = shift + gx + glyph.advance / 2.0;
+                    let stood = match bend.as_ref().map(|b| b.stood(middle, base)) {
                         Some(None) => continue,
                         s => s.flatten(),
                     };
@@ -744,13 +875,13 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
                     rounded(b, r.max(0.0))
                 })
             };
-            match ring {
-                Some(ring) => {
+            match &bend {
+                Some(bend) => {
                     let mut shapes = Vec::new();
                     for &(shift, base, own) in &placed {
                         for g in own.glyphs.iter().filter(|g| !g.blank) {
                             let x = shift + g.at[0];
-                            let Some(stood) = ring.stood(x + g.advance / 2.0, base) else {
+                            let Some(stood) = bend.stood(x + g.advance / 2.0, base) else {
                                 continue;
                             };
                             let Some(path) =

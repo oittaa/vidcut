@@ -14,6 +14,14 @@ const WHOLE: [&str; 1] = ["keys"];
 const KEYED: [&str; 4] = ["values", "key", "key_input", "qualifier"];
 const UNKEYED: [&str; 4] = ["track", "moves", "keys", "auto_key"];
 const WHOLE_LISTS: [&str; 1] = ["curves"];
+const WHOLE_CURVES: [&str; 6] = [
+    "hue_vs_hue",
+    "hue_vs_sat",
+    "hue_vs_lum",
+    "lum_vs_sat",
+    "sat_vs_sat",
+    "sat_vs_lum",
+];
 
 #[derive(Debug, Clone)]
 enum Step {
@@ -108,8 +116,12 @@ fn on_window_keys(target: &mut Value, now: &Value, paths: &[Vec<Step>]) {
 }
 
 fn whole(at: &[Step]) -> bool {
-    matches!(at, [.., Step::Key(k), Step::At(_)] if WHOLE_LISTS.contains(&k.as_str()))
-        || window_keys(at).is_some()
+    window_keys(at).is_some()
+        || match at {
+            [.., Step::Key(k), Step::At(_)] => WHOLE_LISTS.contains(&k.as_str()),
+            [.., Step::Key(k)] => WHOLE_CURVES.contains(&k.as_str()),
+            _ => false,
+        }
 }
 
 fn changes(was: Option<&Value>, now: Option<&Value>, at: &[Step], out: &mut Vec<Vec<Step>>) {

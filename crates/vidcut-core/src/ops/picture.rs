@@ -1055,10 +1055,22 @@ fn text_checked(t: &TextPlus) -> Result<TextPlus> {
         ("vertical justify", t.vertical_justify),
         ("horizontal justify", t.horizontal_justify),
         ("layout size", t.layout_size),
+        ("position on path", t.position_on_path),
     ];
     for (what, v) in values {
         let why = format!("a text's {what} is from -1000000 to 1000000");
         within(v, TextPlus::VALUES, &why)?;
+    }
+    let most = Mask::POINTS_KEPT;
+    if t.path.len() > most {
+        return Err(Error::invalid(format!(
+            "a text's path has at most {most} points, not {}",
+            t.path.len()
+        )));
+    }
+    for v in t.path.iter().flatten().flatten() {
+        let why = "a text's path points are from -1000000 to 1000000";
+        within(Some(*v), TextPlus::VALUES, why)?;
     }
     for (what, v) in [("width", t.width), ("height", t.height)] {
         let why = format!("a text's {what} is from 0 to 1000000");
@@ -1099,6 +1111,7 @@ fn text_checked(t: &TextPlus) -> Result<TextPlus> {
         fit_characters: t.fit_characters.filter(|f| *f != FitCharacters::Spacing),
         center: t.center.filter(|c| *c != Mask::MIDDLE),
         layout_size: t.layout_size.filter(|v| *v != 1.0),
+        position_on_path: t.position_on_path.filter(|v| *v != TextPlus::ALONG),
         angle: t.angle.filter(|v| *v != 0.0),
         ..t.clone()
     })

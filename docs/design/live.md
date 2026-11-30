@@ -603,19 +603,25 @@ The bar and the Jobs button:
 - The palette shows the current node of the grade of the clip at the playhead. During a drag, it shows the dragged grade (`Graded`).
   - Primaries, Curves, Qualifier, Window, AI Magic Mask 2 and Key at the top select the palette (`GradePalette`). The Key palette draws the Key Input (`key_input`), the Key Output (`key_output`) and the Qualifier row (`qualifier_key`) of the node.
   - The Qualifier palette draws the HSL values of the node (`qualifier_body`).
-  - The Curves palette draws the Custom curves and their Intensity values (`grade_curves::custom`).
+  - The Curves palette draws a row of modes (`grade_curves::modes`). The shown mode (`CurveMode`) is in `EffectsPage`, and a click sends `gui.page` with `curve_mode`.
+  - In the Custom mode, the palette draws the Custom curves and their Intensity values (`grade_curves::custom`).
     - The curve editor (`grade_curves::editor`) changes the anchors of the shown curve: `curves::added` adds one, and `curves::moved` keeps it between its neighbors.
     - `curves::chain` makes the Bezier chain of a curve from its anchors. The editor draws it with `curves::on_chain`, and `Frame::on_curve` finds a click on it.
     - The changed curves go into the dragged grade as the `curves` of the corrector. The sent `grade.set` has `curves` or `curve_intensity`.
     - The shown curve and the link (`CurveEdit`) are in `EffectsPage`. A click on Y, R, G, B or the link button sends `gui.page` with `curve`.
     - The resets and the Copy items of the menu send `curves` and `curve_intensity` together. Thus each is one undo step.
+  - In the other modes, the palette draws one Hue and Sat curve (`grade_curves::hsl`), with its patches and its two fields.
+    - The editor (`grade_curves::hsl_editor`) adds a point at a click and moves a held point between its neighbors. `HslCurve` names the curve and its range.
+    - The editor draws the curve with `curves::hsl_chain` and `curves::hsl_at`, as the render makes its table.
+    - The changed list goes into the dragged grade as the field of that curve, for example `hue_vs_sat`.
+  - Reset in the Curves palette sends the usual list of the shown mode only (`curves_reset`). In the Custom mode it sends `curves` and `curve_intensity`.
   - The palette and the mode of the Primaries palette (`PrimariesView`) are in `EffectsPage`. A click sends `gui.page` with `palette` or `primaries`.
   - A change in the Key palette changes the `key` of the node in the dragged grade. The sent `grade.set` has `key_gain`, `key_offset` or `key_invert`.
   - A Key Input change changes the `key_input` of the node in the same way. The sent `grade.set` has the `key_input_` fields.
   - A qualifier change changes the `qualifier` of the node in the same way (`qualified`). The sent `grade.set` has the `qualifier_` fields.
   - A key mixer has its own palette (`Workspace::key_mixer_palette`). It shows each linked input (`key_mix_row`), then the output.
   - It sends one `grade.set` with `input` for each changed input, and one for the output, in one `apply` (`mixer_sets`).
-  - Reset in a palette sends `grade.clear` with the `palette` of that palette.
+  - Reset in another palette sends `grade.clear` with the `palette` of that palette.
   - The other palettes, and the line for a mixer, keep the height of the last Primaries palette (`primaries_panel`). Thus the page does not move when the palette changes.
 - With the Window palette open, the viewer draws the windows of the current node (`Workspace::window_controls`).
   - `Workspace::window_framing` maps the pixels of the windows to the viewer. It takes the placing of the clip, as the render does (`place::window_back`).
@@ -657,7 +663,7 @@ The bar and the Jobs button:
   - The badges of a corrector (`Badge`) come from the values that differ from the usual values (`badges`). The Keyframes badge comes from `GradeNode::is_animated`. Each grade edit keeps that state in `animated` (`edited`).
   - The Key badge comes from the Key Input, the Key Output and the Qualifier row of the node (`KeyInput::is_usual`, `KeyOutput::is_usual`, `Qualifier::row_usual`).
   - The Qualifier badge comes from the HSL values of the node and of each keyframe (`Qualifier::hsl_usual`).
-  - The Curves badge comes from `curves` and `curve_intensity` of the node and of each keyframe. The Primaries badge does not count them.
+  - The Curves badge comes from `curves`, `curve_intensity` and the six Hue and Sat curves of the node and of each keyframe. The Primaries badge does not count them.
   - `Tile::locked` holds the lock of a node, a mixer too (`GradeNode::locked`). The graph shows a lock badge last. In List View, each row has a lock after the eye, and a click on it gives `Done::locked`.
   - The palette of a locked node drops its changes. Lock Node in the menu and the lock of a row send `grade.set` with `locked`.
   - A copy of a shared node has the Shared Node badge (`GradeNode::shared`). In a clip grade or a group grade, `node_menu` gets the shared nodes of the project (`Project::shared_nodes`).

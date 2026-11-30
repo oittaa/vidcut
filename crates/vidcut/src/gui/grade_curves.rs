@@ -4,8 +4,10 @@ use egui::{
 };
 use egui_phosphor::regular as icon;
 use vidcut_core::curves;
-use vidcut_core::model::{CustomCurves, FULL_INTENSITY, NEUTRAL_CURVE};
-use vidcut_core::request::CurveEdit;
+use vidcut_core::model::{
+    CustomCurves, FULL_INTENSITY, HslCurve, MOST_CURVE_POINTS, NEUTRAL_CURVE,
+};
+use vidcut_core::request::{CurveEdit, CurveMode};
 
 const EDITOR: f32 = 240.0;
 
@@ -323,4 +325,375 @@ fn editor(ui: &mut Ui, all: &CustomCurves, edit: CurveEdit) -> Option<CustomCurv
         _ => out[at] = points,
     }
     Some(out)
+}
+
+const WIDE: f32 = 480.0;
+
+const TALL: f32 = 180.0;
+
+const HUE_SHOWN: f64 = 104.0;
+
+const MOST_HUE: f64 = 359.99;
+
+const SIXTH: f64 = 1.0 / 6.0;
+
+const BAND: f32 = 6.0;
+
+const BAND_STEPS: usize = 48;
+
+const HUES: [(&str, f64, [u8; 3]); 6] = [
+    ("Red", 0.0, [230, 60, 60]),
+    ("Yellow", SIXTH, [230, 220, 60]),
+    ("Green", 2.0 * SIXTH, [70, 200, 80]),
+    ("Cyan", 3.0 * SIXTH, [60, 210, 220]),
+    ("Blue", 4.0 * SIXTH, [70, 100, 240]),
+    ("Magenta", 5.0 * SIXTH, [220, 70, 220]),
+];
+
+const LUM_PATCHES: [(&str, f64, u8); 2] = [("Black", 0.25, 20), ("White", 0.75, 235)];
+
+const EDGE_INPUT: f64 = 0.02;
+
+const MODES: [(CurveMode, &str); 7] = [
+    (CurveMode::Custom, "Custom"),
+    (CurveMode::HueVsHue, "Hue Vs Hue"),
+    (CurveMode::HueVsSat, "Hue Vs Sat"),
+    (CurveMode::HueVsLum, "Hue Vs Lum"),
+    (CurveMode::LumVsSat, "Lum Vs Sat"),
+    (CurveMode::SatVsSat, "Sat Vs Sat"),
+    (CurveMode::SatVsLum, "Sat Vs Lum"),
+];
+
+pub(super) fn modes(ui: &mut Ui, mode: CurveMode) -> Option<CurveMode> {
+    let mut out = None;
+    ui.horizontal(|ui| {
+        for (m, text) in MODES {
+            if ui.selectable_label(mode == m, text).clicked() && mode != m {
+                out = Some(m);
+            }
+        }
+    });
+    out
+}
+
+fn names(c: HslCurve) -> (&'static str, &'static str) {
+    match c {
+        HslCurve::HueVsHue => ("Input Hue", "Hue Rotate"),
+        HslCurve::HueVsSat => ("Input Hue", "Saturation"),
+        HslCurve::HueVsLum => ("Input Hue", "Lum Gain"),
+        HslCurve::LumVsSat => ("Input Lum", "Saturation"),
+        HslCurve::SatVsSat => ("Input Sat", "Output Sat"),
+        HslCurve::SatVsLum => ("Input Sat", "Lum"),
+    }
+}
+
+fn shown_input(c: HslCurve, x: f64) -> f64 {
+    match c {
+        HslCurve::LumVsSat => x,
+        HslCurve::SatVsSat | HslCurve::SatVsLum => x / 2.0,
+        _ => (360.0 * x - HUE_SHOWN).rem_euclid(360.0),
+    }
+}
+
+fn typed_input(c: HslCurve, v: f64) -> f64 {
+    match c {
+        HslCurve::LumVsSat => v,
+        HslCurve::SatVsSat | HslCurve::SatVsLum => 2.0 * v,
+        _ => ((v.clamp(0.0, MOST_HUE) + HUE_SHOWN) / 360.0).rem_euclid(1.0),
+    }
+}
+
+fn input_range(c: HslCurve) -> (f64, f64) {
+    match c {
+        HslCurve::LumVsSat => (EDGE_INPUT, 1.0 - EDGE_INPUT),
+        HslCurve::SatVsSat | HslCurve::SatVsLum => (EDGE_INPUT / 2.0, 0.5 - EDGE_INPUT / 2.0),
+        _ => (0.0, MOST_HUE),
+    }
+}
+
+struct Plot {
+    rect: Rect,
+    low: f64,
+    high: f64,
+}
+
+impl Plot {
+    fn screen(&self, p: [f64; 2]) -> Pos2 {
+        let t = (p[1] - self.low) / (self.high - self.low);
+        pos2(
+            self.rect.left() + p[0] as f32 * self.rect.width(),
+            self.rect.bottom() - t as f32 * self.rect.height(),
+        )
+    }
+
+    fn point(&self, q: Pos2) -> [f64; 2] {
+        let x = ((q.x - self.rect.left()) / self.rect.width()).clamp(0.0, 1.0);
+        let t = ((self.rect.bottom() - q.y) / self.rect.height()).clamp(0.0, 1.0);
+        [
+            f64::from(x),
+            self.low + f64::from(t) * (self.high - self.low),
+        ]
+    }
+}
+
+fn value_at(c: HslCurve, points: &[[f64; 2]], x: f64) -> f64 {
+    match points.is_empty() {
+        true => c.neutral(),
+        false => curves::hsl_at(&curves::hsl_chain(points, c), x, c),
+    }
+}
+
+fn inserted(c: HslCurve, points: &mut Vec<[f64; 2]>, p: [f64; 2]) -> Option<usize> {
+    let x = match c.around() {
+        true => p[0].min(1.0 - curves::LEAST_GAP),
+        false => p[0],
+    };
+    if points.len() >= MOST_CURVE_POINTS
+        || points.iter().any(|q| (q[0] - x).abs() < curves::LEAST_GAP)
+        || (!c.around() && (x <= 0.0 || x >= 1.0))
+    {
+        return None;
+    }
+    let i = points.iter().position(|q| q[0] > x).unwrap_or(points.len());
+    points.insert(i, [x, p[1]]);
+    Some(i)
+}
+
+fn end_point(c: HslCurve, points: &[[f64; 2]], k: usize) -> bool {
+    !c.around() && (k == 0 || k + 1 == points.len())
+}
+
+fn input_room(points: &[[f64; 2]], k: usize) -> (f64, f64) {
+    let floor = k
+        .checked_sub(1)
+        .map_or(0.0, |i| points[i][0] + curves::LEAST_GAP);
+    let top = points
+        .get(k + 1)
+        .map_or(1.0 - curves::LEAST_GAP, |q| q[0] - curves::LEAST_GAP);
+    (floor, top.max(floor))
+}
+
+fn placed(c: HslCurve, points: &mut [[f64; 2]], k: usize, p: [f64; 2]) {
+    let (low, high) = c.range();
+    let value = p[1].clamp(low, high);
+    if end_point(c, points, k) {
+        points[k][1] = value;
+        return;
+    }
+    let (floor, top) = input_room(points, k);
+    points[k] = [p[0].clamp(floor, top), value];
+}
+
+fn band_color(c: HslCurve, t: f64) -> Color32 {
+    let level = |v: f64| (v.clamp(0.0, 1.0) * 255.0) as u8;
+    match c {
+        HslCurve::LumVsSat => Color32::from_gray(level(t)),
+        HslCurve::SatVsSat | HslCurve::SatVsLum => {
+            let low = level(0.5 - 0.4 * t);
+            Color32::from_rgb(level(0.5 + 0.4 * t), low, low)
+        }
+        _ => {
+            let h = t * 6.0;
+            let part = |n: f64| {
+                let k = (n + h).rem_euclid(6.0);
+                level(0.85 - 0.7 * k.min(4.0 - k).clamp(0.0, 1.0))
+            };
+            Color32::from_rgb(part(5.0), part(3.0), part(1.0))
+        }
+    }
+}
+
+fn band(ui: &Ui, c: HslCurve, rect: Rect) {
+    let painter = ui.painter_at(rect);
+    let width = rect.width() / BAND_STEPS as f32;
+    for k in 0..BAND_STEPS {
+        let left = rect.left() + width * k as f32;
+        let cell = Rect::from_min_size(pos2(left, rect.bottom() - BAND), Vec2::new(width, BAND));
+        let t = (k as f64 + 0.5) / BAND_STEPS as f64;
+        painter.rect_filled(cell, 0.0, band_color(c, t));
+    }
+}
+
+fn hsl_editor(
+    ui: &mut Ui,
+    c: HslCurve,
+    all: &[[f64; 2]],
+    picked: &mut Option<usize>,
+) -> Option<Vec<[f64; 2]>> {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(WIDE, TALL), Sense::click_and_drag());
+    let (low, high) = c.range();
+    let f = Plot { rect, low, high };
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 2.0, Color32::from_gray(28));
+    let grid = Stroke::new(1.0, Color32::from_gray(44));
+    let lines = if c.around() { 6 } else { 4 };
+    for k in 1..lines {
+        let t = k as f32 / lines as f32;
+        painter.vline(rect.left() + t * rect.width(), rect.y_range(), grid);
+    }
+    painter.hline(
+        rect.x_range(),
+        f.screen([0.0, c.neutral()]).y,
+        Stroke::new(1.0, Color32::from_gray(70)),
+    );
+    band(ui, c, rect);
+    let drawn: Vec<Pos2> = (0..=DRAWN)
+        .map(|k| {
+            let x = k as f64 / DRAWN as f64;
+            f.screen([x, value_at(c, all, x)])
+        })
+        .collect();
+    let line = color(LUMA, true);
+    painter.add(Shape::line(drawn, Stroke::new(1.5, line)));
+    for (k, p) in all.iter().enumerate() {
+        match *picked == Some(k) {
+            true => painter.circle_stroke(f.screen(*p), KNOT, Stroke::new(1.5, line)),
+            false => painter.circle_filled(f.screen(*p), KNOT, line),
+        };
+    }
+    let mut points = all.to_vec();
+    let pointer = resp.interact_pointer_pos().or(resp.hover_pos());
+    let near =
+        |points: &[[f64; 2]], q: Pos2| points.iter().position(|p| f.screen(*p).distance(q) <= GRAB);
+    let id = resp.id.with("held");
+    let origin = ui.input(|i| i.pointer.press_origin());
+    if resp.drag_started_by(PointerButton::Primary)
+        && let Some(q) = origin.or(pointer)
+    {
+        let k = near(&points, q).or_else(|| inserted(c, &mut points, f.point(q)));
+        ui.data_mut(|d| d.insert_temp(id, k));
+        *picked = k.or(*picked);
+    }
+    let held = ui.data(|d| d.get_temp::<Option<usize>>(id)).flatten();
+    if resp.dragged_by(PointerButton::Primary)
+        && let (Some(k), Some(q)) = (held, pointer)
+        && k < points.len()
+    {
+        placed(c, &mut points, k, f.point(q));
+    }
+    if resp.drag_stopped_by(PointerButton::Primary) {
+        ui.data_mut(|d| d.remove::<Option<usize>>(id));
+    }
+    if resp.clicked()
+        && let Some(q) = pointer
+    {
+        *picked = near(&points, q).or_else(|| inserted(c, &mut points, f.point(q)));
+    }
+    if resp.secondary_clicked()
+        && let Some(k) = pointer.and_then(|q| near(&points, q))
+        && !end_point(c, &points, k)
+    {
+        points.remove(k);
+        *picked = None;
+    }
+    (points != all).then_some(points)
+}
+
+fn patched(c: HslCurve, now: &[[f64; 2]], x: f64) -> (Vec<[f64; 2]>, Option<usize>) {
+    let mut next = now.to_vec();
+    let spots: &[f64] = match c.around() {
+        true => &[x - SIXTH, x + SIXTH, x],
+        false => &[x],
+    };
+    for at in spots {
+        let at = at.rem_euclid(1.0);
+        inserted(c, &mut next, [at, value_at(c, now, at)]);
+    }
+    let k = next
+        .iter()
+        .position(|p| (p[0] - x).abs() < curves::LEAST_GAP);
+    (next, k)
+}
+
+pub(super) fn hsl(ui: &mut Ui, c: HslCurve, all: &[[f64; 2]]) -> Option<Vec<[f64; 2]>> {
+    let id = ui.scope_id().with(("hsl_picked", c.field()));
+    let mut picked = ui
+        .data(|d| d.get_temp::<usize>(id))
+        .filter(|k| *k < all.len());
+    let mut points = hsl_editor(ui, c, all, &mut picked);
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        let now = points.clone().unwrap_or_else(|| all.to_vec());
+        let mut spots: Vec<(&str, f64, Color32)> = Vec::new();
+        if c.around() {
+            spots.extend(
+                HUES.iter()
+                    .map(|(n, x, [r, g, b])| (*n, *x, Color32::from_rgb(*r, *g, *b))),
+            );
+        }
+        if c == HslCurve::LumVsSat {
+            spots.extend(
+                LUM_PATCHES
+                    .iter()
+                    .map(|(n, x, v)| (*n, *x, Color32::from_gray(*v))),
+            );
+        }
+        for (name, x, fill) in spots {
+            if patch(ui, fill).on_hover_text(name).clicked() {
+                let (next, k) = patched(c, &now, x);
+                picked = k;
+                points = Some(next);
+            }
+        }
+    });
+    ui.add_space(4.0);
+    let (input_name, value_name) = names(c);
+    let shown = points.clone().unwrap_or_else(|| all.to_vec());
+    let point = picked.and_then(|k| shown.get(k).copied());
+    ui.horizontal(|ui| {
+        let (low, high) = input_range(c);
+        let mut input = shown_input(c, point.map_or(0.0, |p| p[0]));
+        let fixed = picked.is_none_or(|k| end_point(c, &shown, k));
+        ui.label(input_name);
+        let r = ui.add_enabled(
+            !fixed,
+            DragValue::new(&mut input)
+                .speed(0.01)
+                .range(low..=high)
+                .fixed_decimals(2)
+                .update_while_editing(false),
+        );
+        if r.changed()
+            && let Some(k) = picked
+        {
+            let x = typed_input(c, input);
+            let (floor, top) = input_room(&shown, k);
+            if (floor..=top).contains(&x) {
+                let mut next = shown.clone();
+                next[k][0] = x;
+                points = Some(next);
+            }
+        }
+        let (low, high) = c.range();
+        let mut value = point.map_or(c.neutral(), |p| p[1]);
+        ui.label(value_name);
+        let r = ui.add_enabled(
+            point.is_some(),
+            DragValue::new(&mut value)
+                .speed(0.01)
+                .range(low..=high)
+                .fixed_decimals(2)
+                .update_while_editing(false),
+        );
+        if r.changed()
+            && let Some(k) = picked
+        {
+            let mut next = points.clone().unwrap_or_else(|| shown.clone());
+            next[k][1] = value;
+            points = Some(next);
+        }
+    });
+    ui.data_mut(|d| match picked {
+        Some(k) => {
+            d.insert_temp(id, k);
+        }
+        None => d.remove::<usize>(id),
+    });
+    points.filter(|p| p != all)
+}
+
+fn patch(ui: &mut Ui, fill: Color32) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(4.0 * DOT, 3.0 * DOT), Sense::click());
+    ui.painter().rect_filled(rect, 2.0, fill);
+    resp
 }
