@@ -792,7 +792,7 @@ impl OnFrame {
 
     fn shape_middle(&self) -> [f64; 2] {
         let [x, y, fw, fh] = self.fit;
-        [(x + fw / 2.0).floor(), (y + fh / 2.0).floor()]
+        [x + fw / 2.0, y + fh / 2.0]
     }
 
     fn shape_point(&self, [cx, cy]: [f64; 2]) -> [f64; 2] {

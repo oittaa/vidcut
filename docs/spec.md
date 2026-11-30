@@ -2770,6 +2770,12 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - The radius of the shape is 0.7 × (Size + 0.01) × the height of the picture.
   - The mask has one cell for each 2 pixels, around the middle of the shape. Each cell is 1 inside the shape and 0 outside it.
   - The cells go from −W to W − 2 across and from −H to H − 2 down, in pixels from the middle of the shape.
+  - Measured by script on 6 frame sizes, from 641 × 361 to 1281 × 721, with a flat picture and the default values:
+    - Pixel k has its center at k. The shape is the same as its mirror image about x = W / 2 and about y = H / 2.
+    - Thus the middle of the shape is half a pixel right of the middle of the frame, and half a pixel below it.
+    - This is so for an even and an odd width and height.
+    - The value is 1 only on the 1, 2 or 4 pixels next to those two lines.
+    - Not measured: other values of Size, Softness and Center.
   - Rotation turns the shape. Then Anamorphism stretches it across the frame. A rotated rectangle is thus a parallelogram.
   - Three box blurs go across and then three go down, the widest first. Beyond the cells they take 0.
   - The sigma of the blurs is (966 / 1080) × the height × √Size × (0.05 + Softness²), in pixels.
@@ -2785,7 +2791,9 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - A source that fits with a half pixel takes the next whole pixel as its size.
   - The GUI shows only the values that work in the Operating Mode.
   - Beyond the cells, a pixel takes the value of the nearest cell (not measured).
-  - With an odd width or height, B0 is the cell one pixel to the left of or above the middle (not measured).
+  - With an odd width or height, no cell is at the middle of the shape. B0 is the cell one pixel to the left of or above the middle.
+    - The cell on the other side of the middle has the same value. Thus the pixels next to the middle have the value 1.
+    - On the 6 measured sizes, vidcut gives the measured values within 0.000003.
   - Hue gives the fixed hue at each gray between 0 and 1. A gray of 0 or less, or of 1 or more, takes the hue of red (not measured).
   - Color takes any number. The GUI gives 0 to 1. Divide takes a Color below 0 as 0 (not measured).
   - On a compound clip, the size of the picture is the size of the frame (not measured).
