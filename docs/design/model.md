@@ -997,7 +997,7 @@ The metadata:
 | `Resolve_OTIO` on clips | `Link Group ID`, `Channels`; volume with `Key Frames` and the fades (`effects::sound`), pan with `Enabled` and `Key Frames`, and equalizer (`effects::sound`); `Media In` on reversed clips |
 | `Resolve_OTIO` on placed clips | Transform, Cropping, Dynamic Zoom, and Retime and Scaling with the `scale` of `ClipScaling` (`otio::picture`), in place of carried ones; `ClipRetime` on clips via `picture::take_retime` and `picture::with_retime` |
 | `Resolve_OTIO` on compound clips | a `Sequence ID`, kept or made from the compound's content |
-| `Resolve_OTIO` on tracks | `Locked`, `SoloOn` and `Audio Type`, the title of the `TrackFormat` |
+| `Resolve_OTIO` on tracks | `Locked`, `SoloOn` and `Audio Type` (`audio_type`). A type that writes `Unsupported` keeps its `TrackFormat` in the `vidcut` metadata as `format` |
 | `Resolve_OTIO` on markers | `Note` |
 
 - Other editors read the `Resolve_OTIO` metadata.

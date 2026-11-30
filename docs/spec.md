@@ -921,13 +921,24 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - A file has a sound track for each audio stream of one to four channels.
     - The sound track is Mono for one channel, Stereo for two, and Adaptive 3 or 4 for more.
   - A stream of five channels or more has a Mono sound track for each channel.
-    - vidcut: so does a stream of seven channels or of more than eight (not measured).
+    - Measured by script on MOV streams of 7, 10, 12, 16 and 24 channels.
+    - Measured by script on WAV streams of 5 to 10, 12, 16, 24 and 32 channels.
+    - vidcut does the same.
+  - Measured by script: a WAV stream of 3 or 4 channels with no channel mask has a Mono sound track for each channel.
+    - A MOV stream of 3.0 or quad has one Adaptive 3 or Adaptive 4 sound track.
+    - Not measured: a WAV with a channel mask of 3 or 4 channels, and a MOV stream of 3 or 4 channels with no layout. Thus the rule is not known.
+    - vidcut: a stream of 3 or 4 channels has one Adaptive sound track, in each kind of file ([todo](todo/gaps.md)).
   - An edit makes one sound clip for each sound track of the file, all linked with the picture. Each clip goes on the next audio track (D24).
   - A new audio track gets the type of its sound track. An audio track that is there keeps its type. Thus A1 stays Stereo with a Mono clip.
     - vidcut: a new timeline has no A1. The edit that makes A1 makes it Stereo, as the A1 of a new timeline in Resolve is.
   - A clip of a stream of three or four channels holds them all, on one track.
-  - An OTIO export writes `Audio Type` on each audio track: `Mono` or `Stereo`.
-    - vidcut: the other types write their names, as `5.1` and `Adaptive 4` (not measured).
+  - An OTIO export writes `Audio Type` on each audio track. Measured by script for each type:
+    - Mono, Stereo, 5.0, 5.1, 7.0 and 7.1 write their names. 5.1 Film and 7.1 Film write `5.1 Film` and `7.1 Film`.
+    - LRC writes `3.0`. Adaptive n writes `Adaptive n`.
+    - LCR, LRCS, LCRS, Quad, 5.0 Film and 7.0 Film write `Unsupported`.
+    - An import gives each named type back. `Unsupported` comes back as Adaptive 16.
+    - vidcut writes and reads `Audio Type` in the same way.
+    - vidcut: a track that writes `Unsupported` keeps its type in the vidcut metadata. A vidcut import reads it there first.
   - The `Channels` of a clip name each channel by its sound track of the file (`Source Track ID`) and its channel in that track.
   - vidcut: its metadata keeps `stream` and `channels`. An import reads them first, and else the `Channels`.
 - **Audio Channel** (clip menu):
