@@ -4,14 +4,15 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::error::{Error, Result};
-use crate::model::{Corrector, GradeWindow, KeyInput, KeyOutput, Project, Qualifier};
+use crate::model::{Corrector, KeyInput, KeyOutput, Project, Qualifier};
 use crate::request::CopiedNode;
 
 use super::grade::{self, GradeOf};
 
 const KEPT: [&str; 2] = ["label", "on"];
 const WHOLE: [&str; 1] = ["keys"];
-const KEYED: [&str; 5] = ["values", "key", "key_input", "qualifier", "windows"];
+const KEYED: [&str; 4] = ["values", "key", "key_input", "qualifier"];
+const UNKEYED: [&str; 4] = ["track", "moves", "keys", "auto_key"];
 const WHOLE_LISTS: [&str; 1] = ["curves"];
 
 #[derive(Debug, Clone)]
@@ -62,7 +63,6 @@ fn on_keys(target: &mut Value, now: &Value, paths: &[Vec<Step>]) -> Result<()> {
         ("key", json(&KeyOutput::default())?),
         ("key_input", json(&KeyInput::default())?),
         ("qualifier", json(&Qualifier::default())?),
-        ("windows", json(&Vec::<GradeWindow>::new())?),
     ];
     for key in keys {
         if let Some(o) = key.as_object_mut() {
@@ -77,8 +77,39 @@ fn on_keys(target: &mut Value, now: &Value, paths: &[Vec<Step>]) -> Result<()> {
     Ok(())
 }
 
+fn window_keys(path: &[Step]) -> Option<usize> {
+    match path {
+        [Step::Key(w), Step::At(i), Step::Key(k)] if w == "windows" && k == "keys" => Some(*i),
+        _ => None,
+    }
+}
+
+fn on_window_keys(target: &mut Value, now: &Value, paths: &[Vec<Step>]) {
+    let whole: BTreeSet<usize> = paths.iter().filter_map(|p| window_keys(p)).collect();
+    for path in paths {
+        let [Step::Key(w), Step::At(i), Step::Key(f), ..] = path.as_slice() else {
+            continue;
+        };
+        if w != "windows" || UNKEYED.contains(&f.as_str()) || whole.contains(i) {
+            continue;
+        }
+        let Some(source) = now.get("windows").and_then(|v| v.get(i)) else {
+            continue;
+        };
+        let keys = (target.get_mut("windows").and_then(|v| v.get_mut(i)))
+            .and_then(|v| v.get_mut("keys"))
+            .and_then(Value::as_array_mut);
+        for key in keys.into_iter().flatten() {
+            if let Some(window) = key.get_mut("window") {
+                took(window, source, &path[2..]);
+            }
+        }
+    }
+}
+
 fn whole(at: &[Step]) -> bool {
     matches!(at, [.., Step::Key(k), Step::At(_)] if WHOLE_LISTS.contains(&k.as_str()))
+        || window_keys(at).is_some()
 }
 
 fn changes(was: Option<&Value>, now: Option<&Value>, at: &[Step], out: &mut Vec<Vec<Step>>) {
@@ -183,6 +214,7 @@ pub fn ripple(
         if !keys_whole {
             on_keys(&mut v, &now, &paths)?;
         }
+        on_window_keys(&mut v, &now, &paths);
         let settings: CopiedNode = serde_json::from_value(v).map_err(|e| {
             Error::invalid(format!("node {n} of {id} does not take the changes: {e}"))
         })?;

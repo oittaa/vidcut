@@ -5990,11 +5990,15 @@ fn mutate(
             timeline,
             layer,
             node,
+            window,
             at,
             kind,
             edl,
         } => {
             let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
+            if *edl && window.is_some() {
+                return Err(Error::usage("`edl` takes no `window`"));
+            }
             if *edl {
                 if of != ops::grade::GradeOf::Timeline {
                     return Err(Error::usage(
@@ -6008,13 +6012,14 @@ fn mutate(
             }
             let at = time_or_playhead(p, at.as_ref(), playhead)?
                 .ok_or_else(|| Error::usage("give `at`: there is no playhead"))?;
-            ops::grade_keys::add(p, &of, *node, at, *kind)?
+            ops::grade_keys::add(p, &of, (*node, *window), at, *kind)?
         }
         Request::GradeKeysSet {
             clip,
             timeline,
             layer,
             node,
+            window,
             frames,
             at,
             kind,
@@ -6028,7 +6033,7 @@ fn mutate(
                 start: *start,
                 end: *end,
             };
-            ops::grade_keys::set(p, &of, *node, &pick, &change)?;
+            ops::grade_keys::set(p, &of, (*node, *window), &pick, &change)?;
             Value::Null
         }
         Request::GradeKeysMove {
@@ -6036,6 +6041,7 @@ fn mutate(
             timeline,
             layer,
             node,
+            window,
             frames,
             at,
             by,
@@ -6044,7 +6050,7 @@ fn mutate(
             let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
             let pick = key_pick(p, frames, at, playhead)?;
             let to = to.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
-            ops::grade_keys::shift(p, &of, *node, &pick, (*by, to))?;
+            ops::grade_keys::shift(p, &of, (*node, *window), &pick, (*by, to))?;
             Value::Null
         }
         Request::GradeKeysRemove {
@@ -6052,20 +6058,21 @@ fn mutate(
             timeline,
             layer,
             node,
+            window,
             frames,
             at,
             edl,
         } => {
             let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
             if *edl {
-                if frames.is_some() || at.is_some() {
-                    return Err(Error::usage("`edl` takes no `frames` or `at`"));
+                if frames.is_some() || at.is_some() || window.is_some() {
+                    return Err(Error::usage("`edl` takes no `frames`, `at` or `window`"));
                 }
                 ops::grade_keys::remove_marks(p, &of, *node)?;
                 return Ok(Value::Null);
             }
             let pick = key_pick(p, frames, at, playhead)?;
-            ops::grade_keys::remove(p, &of, *node, &pick)?;
+            ops::grade_keys::remove(p, &of, (*node, *window), &pick)?;
             Value::Null
         }
         Request::GradeWindowAdd {
@@ -6103,6 +6110,7 @@ fn mutate(
             points,
             inner,
             outer,
+            auto_key,
             at,
             frame_mode,
         } => {
@@ -6125,6 +6133,7 @@ fn mutate(
                 points: points.clone(),
                 inner: inner.clone(),
                 outer: outer.clone(),
+                auto_key: *auto_key,
             };
             match frame_mode {
                 true => ops::grade_windows::set_frame(p, &of, (*node, *window), &change, at)?,

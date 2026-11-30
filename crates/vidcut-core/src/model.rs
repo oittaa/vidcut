@@ -5386,9 +5386,9 @@ pub struct GradeNode {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
     /// The keyframes of a corrector or a key mixer, in the order of their
-    /// frames, one at most on a frame. Each holds every value of the node.
-    /// Before the first keyframe, the node has its own values. Left out
-    /// when it has none.
+    /// frames, one at most on a frame. Each holds every value of the node
+    /// but its windows, which have keyframes of their own. Before the first
+    /// keyframe, the node has its own values. Left out when it has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<GradeKey>,
     /// Its keyframes have held different values since its first keyframe
@@ -5531,9 +5531,10 @@ impl GradeNode {
                 || k.key != self.key
                 || k.key_input != self.key_input
                 || k.qualifier != self.qualifier
-                || k.windows != self.windows
         };
-        !self.keys.is_empty() && (self.animated || self.keys.iter().any(changes))
+        let keyed = |w: &GradeWindow| w.keys.iter().any(|k| k.window != w.untracked());
+        (!self.keys.is_empty() && (self.animated || self.keys.iter().any(changes)))
+            || self.windows.iter().any(keyed)
     }
 }
 
@@ -5585,6 +5586,42 @@ pub struct GradeWindow {
     /// `windows` of a node have them. Left out when the window has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moves: Vec<WindowMove>,
+    /// The keyframes of the window, in the order of their frames, one at
+    /// most on a frame. Before the first keyframe, the window has its own
+    /// values. Only the `windows` of a node have them. Left out when it has
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<WindowKey>,
+    /// Auto-Keyframe of the window: a change to it on a frame where it has
+    /// no keyframe first adds a Dynamic keyframe there. Only the `windows`
+    /// of a node have it. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_key: bool,
+}
+
+/// A keyframe of a window: the window values on one frame. The numbers
+/// blend as the values of a corrector do. `on`, `invert`, `mask` and `name`
+/// change on the frame of the next keyframe, and so do the points of a
+/// list of another length.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct WindowKey {
+    /// On a clip, the source frame, counted as the `frame` of a `Keyframe`
+    /// is. On the timeline grade, the frame of the timeline.
+    pub frame: i64,
+    pub kind: GradeKeyKind,
+    /// How the blend to the next keyframe starts, as the `start` of a
+    /// `GradeKey`.
+    pub start: u8,
+    /// How the blend to the next keyframe ends, as the `end` of a
+    /// `GradeKey`.
+    pub end: u8,
+    /// The window on this frame, with no `track`, `moves`, `keys` or
+    /// `auto_key`.
+    pub window: GradeWindow,
+    /// A mark of Add EDL Marks on Tracks, as the `edl` of a `GradeKey`.
+    /// Left out when not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edl: bool,
 }
 
 /// A keyframe of Frame mode: what it adds to the window values on its frame.
@@ -5759,6 +5796,8 @@ impl GradeWindow {
             opacity: 100.0,
             track: None,
             moves: Vec::new(),
+            keys: Vec::new(),
+            auto_key: false,
         }
     }
 
@@ -6249,7 +6288,7 @@ impl KeyMix {
 }
 
 /// A keyframe of a corrector or a key mixer: every value of the node on
-/// one frame.
+/// one frame, but the windows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct GradeKey {
     /// On a clip, the source frame, counted as the `frame` of a `Keyframe`
@@ -6290,13 +6329,6 @@ pub struct GradeKey {
     /// leaves it out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mix: Vec<KeyMix>,
-    /// The windows of a corrector on this frame, in the order of the
-    /// `windows` of the node. The numbers blend as the values do. `on`,
-    /// `invert`, `mask` and `name` change on the frame of the next
-    /// keyframe, and so do the points of a list of another length. A key
-    /// mixer leaves it out.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub windows: Vec<GradeWindow>,
     /// A mark of Add EDL Marks on Tracks, on an edit of the timeline.
     /// Delete EDL Marks on Tracks removes only these marks. Left out when
     /// not.

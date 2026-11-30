@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Album, ApplyKeys, Clip, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool, GradeWindow,
-    Memory, Project, Still, StillSource, TrackKind,
+    Album, ApplyKeys, Clip, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool, Memory, Project,
+    Still, StillSource, TrackKind,
 };
 use crate::request::{GradeLevel, GroupGrade};
 
@@ -396,13 +396,19 @@ fn nodes_mut(g: &mut Grade) -> impl Iterator<Item = &mut GradeNode> {
 
 fn held(d: &mut GradeNode, frame: i64) {
     let k = d.changed_key(frame).map(|i| d.keys[i].clone());
+    for w in &mut d.windows {
+        *w = w.held_at(frame);
+    }
     fixed(d, k);
 }
 
 fn frozen(p: &Project, mut g: Grade, frame: i64) -> Grade {
     let profile = p.settings.dynamics_profile;
-    for d in nodes_mut(&mut g).filter(|d| d.shared.is_none() && !d.keys.is_empty()) {
+    for d in nodes_mut(&mut g).filter(|d| d.shared.is_none() && !d.key_frames().is_empty()) {
         let k = d.key_here(frame, GradeKeyKind::Static, profile);
+        for w in &mut d.windows {
+            *w = w.frozen_at(frame);
+        }
         fixed(d, Some(k));
     }
     g
@@ -416,10 +422,6 @@ fn fixed(d: &mut GradeNode, k: Option<GradeKey>) {
                 **c = k.values;
                 d.key_input = k.key_input;
                 d.qualifier = k.qualifier;
-                let tracks: Vec<_> = d.windows.iter().map(|w| w.track.clone()).collect();
-                d.windows = (k.windows.into_iter().zip(tracks))
-                    .map(|(w, track)| GradeWindow { track, ..w })
-                    .collect();
             }
             GradeTool::KeyMixer { mix } => *mix = k.mix,
             _ => {}
@@ -460,7 +462,7 @@ fn placed(g: &mut Grade, from: &StillSource, to: &StillSource, by: Option<i64>) 
             }
         }
     }
-    for d in nodes_mut(g).filter(|d| !d.keys.is_empty()) {
+    for d in nodes_mut(g).filter(|d| !d.key_frames().is_empty()) {
         let Some(by) = by else {
             held(d, from.at);
             continue;
@@ -468,7 +470,7 @@ fn placed(g: &mut Grade, from: &StillSource, to: &StillSource, by: Option<i64>) 
         for k in &mut d.keys {
             k.frame += by;
         }
-        if !(d.keys.iter()).any(|k| (to.first..=to.last).contains(&k.frame)) {
+        if !(d.key_frames().iter()).any(|f| (to.first..=to.last).contains(f)) {
             held(d, to.first);
         }
     }

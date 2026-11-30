@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use crate::model::{
     Corrector, DynamicsProfile, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool, GradeWindow,
-    KeyInput, KeyMix, KeyOutput, Qualifier, WindowMove, WindowShape,
+    KeyInput, KeyMix, KeyOutput, Qualifier, WindowKey, WindowMove, WindowShape,
 };
 use crate::window_key::{circle_scale, circle_size, linear_scale, linear_size};
 
@@ -414,7 +414,80 @@ impl GradeWindow {
         GradeWindow {
             track: None,
             moves: Vec::new(),
+            keys: Vec::new(),
+            auto_key: false,
             ..self.clone()
+        }
+    }
+
+    pub fn at(&self, frame: f64) -> Cow<'_, GradeWindow> {
+        match span(&self.keys, frame) {
+            None => Cow::Borrowed(self),
+            Some((k, Some((n, w)))) => Cow::Owned(k.window.blended(&n.window, w)),
+            Some((k, None)) => Cow::Borrowed(&k.window),
+        }
+    }
+
+    pub fn changed_at(&self, frame: i64) -> &GradeWindow {
+        changed_key(&self.keys, frame).map_or(self, |i| &self.keys[i].window)
+    }
+
+    fn values_mut(&mut self, key: Option<usize>) -> &mut GradeWindow {
+        match key {
+            Some(i) => &mut self.keys[i].window,
+            None => self,
+        }
+    }
+
+    pub fn change_at(&mut self, frame: i64, change: impl FnOnce(&GradeWindow) -> GradeWindow) {
+        let key = changed_key(&self.keys, frame);
+        let was = self.values_mut(key).untracked();
+        let now = change(&was).untracked();
+        if let Some(k) = paired_key(&self.keys, key) {
+            let other = self.values_mut(k);
+            *other = other.carried(&was, &now);
+        }
+        let to = self.values_mut(key);
+        *to = GradeWindow {
+            track: to.track.take(),
+            moves: std::mem::take(&mut to.moves),
+            keys: std::mem::take(&mut to.keys),
+            auto_key: to.auto_key,
+            ..now
+        };
+    }
+
+    pub fn key_here(&self, frame: i64, kind: GradeKeyKind, profile: DynamicsProfile) -> WindowKey {
+        WindowKey {
+            frame,
+            kind,
+            start: profile.start,
+            end: profile.end,
+            window: self.at(frame as f64).untracked(),
+            edl: false,
+        }
+    }
+
+    pub fn put_key(&mut self, key: WindowKey) {
+        match self.keys.binary_search_by_key(&key.frame, |k| k.frame) {
+            Ok(i) => self.keys[i] = key,
+            Err(i) => self.keys.insert(i, key),
+        }
+    }
+
+    pub fn held_at(&self, frame: i64) -> GradeWindow {
+        GradeWindow {
+            track: self.track.clone(),
+            moves: self.moves.clone(),
+            ..self.changed_at(frame).untracked()
+        }
+    }
+
+    pub fn frozen_at(&self, frame: i64) -> GradeWindow {
+        GradeWindow {
+            track: self.track.clone(),
+            moves: self.moves.clone(),
+            ..self.at(frame as f64).untracked()
         }
     }
 
@@ -528,6 +601,8 @@ impl GradeWindow {
             opacity: one(self.opacity, to.opacity),
             track: self.track.clone(),
             moves: self.moves.clone(),
+            keys: self.keys.clone(),
+            auto_key: self.auto_key,
         }
     }
 
@@ -636,6 +711,8 @@ impl GradeWindow {
             opacity: one(self.opacity, was.opacity, now.opacity),
             track: self.track.clone(),
             moves: self.moves.clone(),
+            keys: self.keys.clone(),
+            auto_key: self.auto_key,
         }
     }
 }
@@ -644,6 +721,66 @@ impl GradeKey {
     pub fn is_static(&self) -> bool {
         self.kind == GradeKeyKind::Static
     }
+}
+
+trait Keyed {
+    fn frame(&self) -> i64;
+    fn kind(&self) -> GradeKeyKind;
+    fn ease(&self) -> (u8, u8);
+}
+
+impl Keyed for GradeKey {
+    fn frame(&self) -> i64 {
+        self.frame
+    }
+    fn kind(&self) -> GradeKeyKind {
+        self.kind
+    }
+    fn ease(&self) -> (u8, u8) {
+        (self.start, self.end)
+    }
+}
+
+impl Keyed for WindowKey {
+    fn frame(&self) -> i64 {
+        self.frame
+    }
+    fn kind(&self) -> GradeKeyKind {
+        self.kind
+    }
+    fn ease(&self) -> (u8, u8) {
+        (self.start, self.end)
+    }
+}
+
+fn changed_key<K: Keyed>(keys: &[K], frame: i64) -> Option<usize> {
+    keys.partition_point(|k| k.frame() <= frame).checked_sub(1)
+}
+
+fn paired_key<K: Keyed>(keys: &[K], key: Option<usize>) -> Option<Option<usize>> {
+    let fixed = |k: &K| k.kind() == GradeKeyKind::Static;
+    match key {
+        Some(i) if !fixed(&keys[i]) => match i.checked_sub(1) {
+            None => Some(None),
+            Some(j) => fixed(&keys[j]).then_some(Some(j)),
+        },
+        _ => {
+            let next = key.map_or(0, |i| i + 1);
+            let dynamic = keys.get(next).is_some_and(|k| !fixed(k));
+            dynamic.then_some(Some(next))
+        }
+    }
+}
+
+fn span<K: Keyed>(keys: &[K], frame: f64) -> Option<(&K, Option<(&K, f64)>)> {
+    let i = keys.partition_point(|k| k.frame() as f64 <= frame);
+    let k = &keys[i.checked_sub(1)?];
+    let next = (keys.get(i).filter(|_| k.kind() != GradeKeyKind::Static)).map(|n| {
+        let u = (frame - k.frame() as f64) / (n.frame() - k.frame()) as f64;
+        let (start, end) = k.ease();
+        (n, Dissolve::of(start, end).at(u))
+    });
+    Some((k, next.filter(|(_, w)| *w > 0.0)))
 }
 
 impl GradeNode {
@@ -655,23 +792,7 @@ impl GradeNode {
     }
 
     pub fn changed_key(&self, frame: i64) -> Option<usize> {
-        self.keys
-            .partition_point(|k| k.frame <= frame)
-            .checked_sub(1)
-    }
-
-    fn paired_key(&self, key: Option<usize>) -> Option<Option<usize>> {
-        match key {
-            Some(i) if !self.keys[i].is_static() => match i.checked_sub(1) {
-                None => Some(None),
-                Some(j) => self.keys[j].is_static().then_some(Some(j)),
-            },
-            _ => {
-                let next = key.map_or(0, |i| i + 1);
-                let dynamic = self.keys.get(next).is_some_and(|k| !k.is_static());
-                dynamic.then_some(Some(next))
-            }
-        }
+        changed_key(&self.keys, frame)
     }
 
     fn keyed_change<T: Clone>(
@@ -684,7 +805,7 @@ impl GradeNode {
         let key = self.changed_key(frame);
         let was = part(self, key)?.clone();
         let now = change(&was);
-        if let Some(other) = self.paired_key(key).and_then(|k| part(self, k)) {
+        if let Some(other) = paired_key(&self.keys, key).and_then(|k| part(self, k)) {
             *other = carried(other, &was, &now);
         }
         *part(self, key)? = now;
@@ -699,31 +820,26 @@ impl GradeNode {
         }
     }
 
-    fn windows_mut(&mut self, key: Option<usize>) -> Option<&mut Vec<GradeWindow>> {
-        match key {
-            _ if self.tool.is_mixer() => None,
-            Some(i) => Some(&mut self.keys[i].windows),
-            None => Some(&mut self.windows),
-        }
-    }
-
-    pub fn window_lists_mut(&mut self) -> impl Iterator<Item = &mut Vec<GradeWindow>> {
-        std::iter::once(&mut self.windows).chain(self.keys.iter_mut().map(|k| &mut k.windows))
-    }
-
     pub fn fold_moves(&mut self, i: usize, frame: f64) {
-        let Some(m) = self.windows.get(i).and_then(|w| w.move_at(frame)) else {
+        let Some(w) = self.windows.get_mut(i) else {
             return;
         };
-        for w in self.window_lists_mut().filter_map(|list| list.get_mut(i)) {
-            *w = w.moved(&m);
+        let Some(m) = w.move_at(frame) else {
+            return;
+        };
+        let mut folded = w.moved(&m);
+        for k in &mut folded.keys {
+            k.window = k.window.moved(&m);
         }
-        self.windows[i].moves.clear();
+        folded.moves.clear();
+        *w = folded;
     }
 
-    pub fn windows_changed_at(&self, frame: i64) -> &[GradeWindow] {
-        self.changed_key(frame)
-            .map_or(&self.windows, |i| &self.keys[i].windows)
+    pub fn windows_changed_at(&self, frame: i64) -> Vec<GradeWindow> {
+        match self.tool.is_mixer() {
+            true => Vec::new(),
+            false => (self.windows.iter()).map(|w| w.held_at(frame)).collect(),
+        }
     }
 
     pub fn change_window_at(
@@ -732,24 +848,53 @@ impl GradeNode {
         i: usize,
         change: impl FnOnce(&GradeWindow) -> GradeWindow,
     ) -> Option<()> {
-        self.keyed_change(
-            frame,
-            |d, k| d.windows_mut(k).and_then(|w| w.get_mut(i)),
-            change,
-            GradeWindow::carried,
-        )
+        if self.tool.is_mixer() {
+            return None;
+        }
+        self.windows.get_mut(i)?.change_at(frame, change);
+        Some(())
     }
 
-    pub fn windows_at(&self, frame: f64) -> Cow<'_, [GradeWindow]> {
-        match self.span(frame) {
-            None => Cow::Borrowed(&self.windows),
-            Some((k, Some((n, w)))) => Cow::Owned(
-                (k.windows.iter().zip(&n.windows))
-                    .map(|(a, b)| a.blended(b, w))
-                    .collect(),
-            ),
-            Some((k, None)) => Cow::Borrowed(&k.windows),
-        }
+    pub fn windows_at(&self, frame: f64) -> Vec<GradeWindow> {
+        (self.windows.iter())
+            .map(|w| w.at(frame).into_owned())
+            .collect()
+    }
+
+    pub fn key_frames(&self) -> Vec<i64> {
+        let mut frames: Vec<i64> = (self.keys.iter().map(|k| k.frame))
+            .chain(
+                self.windows
+                    .iter()
+                    .flat_map(|w| w.keys.iter().map(|k| k.frame)),
+            )
+            .collect();
+        frames.sort_unstable();
+        frames.dedup();
+        frames
+    }
+
+    pub fn marks(&self) -> Vec<(i64, bool)> {
+        let node = self.keys.iter().map(|k| (k.frame, k.kind));
+        let windows = (self.windows.iter()).flat_map(|w| w.keys.iter().map(|k| (k.frame, k.kind)));
+        let mut marks: Vec<(i64, bool)> = (node.chain(windows))
+            .map(|(f, kind)| (f, kind != GradeKeyKind::Static))
+            .collect();
+        marks.sort_unstable_by_key(|m| (m.0, !m.1));
+        marks.dedup_by_key(|m| m.0);
+        marks
+    }
+
+    pub fn keys_on(&self, frame: i64) -> Vec<(GradeKeyKind, u8, u8)> {
+        let node = self.key_on(frame).map(|k| (k.kind, k.start, k.end));
+        let windows = (self.windows.iter())
+            .filter_map(|w| w.keys.iter().find(|k| k.frame == frame))
+            .map(|k| (k.kind, k.start, k.end));
+        node.into_iter().chain(windows).collect()
+    }
+
+    pub fn has_edl_keys(&self) -> bool {
+        self.keys.iter().any(|k| k.edl) || self.windows.iter().any(|w| w.keys.iter().any(|k| k.edl))
     }
 
     fn key_output_mut(&mut self, key: Option<usize>) -> Option<&mut KeyOutput> {
@@ -908,13 +1053,7 @@ impl GradeNode {
     }
 
     fn span(&self, frame: f64) -> Option<(&GradeKey, Option<(&GradeKey, f64)>)> {
-        let i = self.keys.partition_point(|k| k.frame as f64 <= frame);
-        let k = &self.keys[i.checked_sub(1)?];
-        let next = self.keys.get(i).filter(|_| !k.is_static()).map(|n| {
-            let u = (frame - k.frame as f64) / (n.frame - k.frame) as f64;
-            (n, Dissolve::of(k.start, k.end).at(u))
-        });
-        Some((k, next.filter(|(_, w)| *w > 0.0)))
+        span(&self.keys, frame)
     }
 
     pub fn corrector_at(&self, frame: f64) -> Option<Cow<'_, Corrector>> {
@@ -949,11 +1088,6 @@ impl GradeNode {
             key_input: self.key_input_at(at),
             qualifier: self.qualifier_at(at),
             mix: self.mix_at(at).map_or_else(Vec::new, Cow::into_owned),
-            windows: self
-                .windows_at(at)
-                .iter()
-                .map(GradeWindow::untracked)
-                .collect(),
             edl: false,
         }
     }
@@ -979,7 +1113,9 @@ impl GradeNode {
 
 impl Grade {
     pub fn is_keyed(&self) -> bool {
-        self.nodes.iter().any(|d| !d.keys.is_empty()) || self.layers.iter().any(Grade::is_keyed)
+        let keyed =
+            |d: &GradeNode| !d.keys.is_empty() || d.windows.iter().any(|w| !w.keys.is_empty());
+        self.nodes.iter().any(keyed) || self.layers.iter().any(Grade::is_keyed)
     }
 
     pub fn is_masked(&self) -> bool {
@@ -1014,13 +1150,13 @@ impl Grade {
             d.key = from.key_output_at(frame);
             d.key_input = from.key_input_at(frame);
             d.qualifier = from.qualifier_at(frame);
-            d.windows = from.windows_at(frame).into_owned();
+            d.windows = from.windows_at(frame);
             for (w, own) in d.windows.iter_mut().zip(&from.windows) {
+                *w = w.untracked();
                 w.track = own.track.as_ref().and_then(|t| t.held(whole));
                 if let Some(m) = own.move_at(frame) {
                     *w = w.moved(&m);
                 }
-                w.moves.clear();
             }
             d.keys.clear();
             d.animated = false;
@@ -1035,6 +1171,9 @@ impl Grade {
         for d in &mut self.nodes {
             d.keys.clear();
             d.animated = false;
+            for w in &mut d.windows {
+                w.keys.clear();
+            }
         }
         for layer in self.layers.iter_mut().chain(&mut self.kept_layers) {
             layer.clear_keys();
@@ -1042,11 +1181,7 @@ impl Grade {
     }
 
     pub fn key_frames(&self) -> Vec<i64> {
-        let mut frames: Vec<i64> = self
-            .nodes
-            .iter()
-            .flat_map(|d| d.keys.iter().map(|k| k.frame))
-            .collect();
+        let mut frames: Vec<i64> = self.nodes.iter().flat_map(GradeNode::key_frames).collect();
         frames.sort_unstable();
         frames.dedup();
         frames
@@ -1063,6 +1198,13 @@ impl Grade {
             }
             d.keys.sort_by_key(|k| k.frame);
             d.keys.dedup_by_key(|k| k.frame);
+            for w in &mut d.windows {
+                for k in &mut w.keys {
+                    k.frame = map(k.frame);
+                }
+                w.keys.sort_by_key(|k| k.frame);
+                w.keys.dedup_by_key(|k| k.frame);
+            }
         }
         for layer in self.layers.iter_mut().chain(&mut self.kept_layers) {
             layer.map_frames(map);

@@ -614,6 +614,14 @@ pub fn describe_at(
                 "grade.input.remove" => "Remove a mixer input from",
                 "grade.swap" => "Swap two nodes of",
                 "grade.cleanup" => "Clean up the nodes of",
+                "grade.keys.add" if d.params.get("window").is_some() =>
+                    "Add a keyframe to a window of",
+                "grade.keys.set" if d.params.get("window").is_some() =>
+                    "Change keyframes of a window of",
+                "grade.keys.move" if d.params.get("window").is_some() =>
+                    "Move keyframes of a window of",
+                "grade.keys.remove" if d.params.get("window").is_some() =>
+                    "Remove keyframes of a window of",
                 "grade.keys.add" => "Add a keyframe to",
                 "grade.keys.set" => "Change keyframes of",
                 "grade.keys.move" => "Move keyframes of",

@@ -4971,7 +4971,8 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
     - A changed Custom curve of one channel goes whole (not measured).
     - The qualifier, the key output and the key input go the same way (not measured).
     - The values on each keyframe of a target take the changes too.
-    - The key output, the key input, the qualifier and the windows on each keyframe do the same (not measured).
+    - The key output, the key input and the qualifier on each keyframe do the same (not measured).
+    - So do the values on each keyframe of a window, unless the keyframes of that window changed (not measured).
     - With no change, no clip takes anything.
     - Changed keyframes go whole, each on its frame from the start of the clip (not measured).
     - The label and the on state of the node do not go (not measured).
@@ -5518,7 +5519,7 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - The copy has the shape, the softness and the Transform values. It also has Invert and Mask (not measured).
     - A window that takes a copy keeps its name, and stays on or off. A copy at the end has no name (not measured).
 - **Keyframes**:
-  - Each window of a corrector has its own keyframe track. An added window gets a track after Gradient Win.
+  - Each window of a corrector has its own keyframe track. An added window gets a track after Gradient Win, with no keyframes.
   - Each number of a window blends linearly from a keyframe to the next, on the time curve of the color values.
     - This holds for Pan, Tilt, Aspect, Rotate, Opacity, the softness, the points of a polygon and a curve, and the corners of a linear window.
     - On a circle, the scale of the Size blends, not the Size number. The radius then moves in a straight line.
@@ -5529,13 +5530,20 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
   - Add Dynamic Keyframe in the track of a window adds a keyframe to that track, to the corrector and to Master only.
     - A change of another value, such as Gain, then changes it on all frames. Its own track has only its keyframe at frame 0.
   - Automatic Keyframing is a button of each track, kept for each clip. With it on, a change of a value of that track adds a keyframe to it.
-  - vidcut: each keyframe of a corrector holds its windows. Thus the windows have no tracks of their own ([todo](todo/gaps.md)).
+  - vidcut: each window has its own keyframes in `keys`. The keyframes of the corrector hold no windows.
+  - vidcut: `grade.keys.add` with `window` adds a keyframe to that window only. Without `window`, it adds one to the corrector and to each window.
+  - vidcut: `grade.keys.set`, `grade.keys.move` and `grade.keys.remove` with `window` act on the keyframes of that window only.
+    - Without `window`, they act on the keyframes of the corrector and of each window on the given frames.
+  - vidcut: the Keyframes panel shows the keyframes of the windows in the row of their corrector ([todo](todo/window-tracking.md)).
+  - vidcut: `grade.window.set` with `auto_key` sets Automatic Keyframing of the window.
+    - With it on, a change of the window on a frame with no keyframe of the window first adds a Dynamic keyframe there.
+    - Automatic Keyframing of the corrector does the same for a change of its windows (not measured).
+  - vidcut: EDL marks go also to the windows of a corrector (not measured).
   - vidcut: the numbers blend in the same way. The scale of the Size blends on each shape (not measured).
   - vidcut: on, Invert, Mask and the name change on the frame of the next keyframe.
     - So do the points of a polygon or a curve when the next keyframe has another number of points (not measured).
-  - vidcut: a change of a window goes to a keyframe by the rule of the values. `grade.window.set`, `grade.window.copy` and `grade.window.paste` take `at`.
-  - vidcut: an added, removed or converted window changes the window list of each keyframe.
-  - vidcut: the Window palette and the viewer show the windows of the keyframe that a change goes to.
+  - vidcut: a change of a window goes to a keyframe of that window by the rule of the values. `grade.window.set`, `grade.window.copy` and `grade.window.paste` take `at`.
+  - vidcut: the Window palette and the viewer show the window of the keyframe that a change goes to.
 
 - **Tracking** (pp. 3307–3315):
   - The manual:
@@ -5605,11 +5613,11 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
       - Six reads fit this, with and without a track. On the keyframes and after the last one, the key is within the 8-bit step.
       - Between two keyframes, the window lags the straight line by about 0.05 % of the change. This is 0.13 pixels at most in the reads.
       - Tilt and Rotate are in Frame mode, as the manual says. Their changes are not measured.
-      - The Frame mode keyframes add to the window values of the keyframes of the corrector (not measured).
+      - The Frame mode keyframes add to the values of the keyframes of the window (not measured).
       - After a trim of the head of the clip, the keyframes stay on their source frames (not measured).
       - `grade.window.track.set` adds its keyframes also as a paste of track data (not measured).
       - Reset Track Data keeps the values of the first keyframe. On the first frame of the clip, these are the values of frame 0.
-    - The keyframes of a corrector hold no track. A tracked window keeps its track between its keyframes and after them.
+    - The keyframes of a window hold no track. A tracked window keeps its track between its keyframes and after them.
     - `grade.window.copy` copies no track. A window that takes a paste keeps its track (not measured).
     - `grade.get` shows each track. `grade.window.track.set` with that track on another window does Copy Track Data and Paste Track Data.
     - A copy of a node to another clip moves the frames of its tracks as it moves its keyframes (not measured).
