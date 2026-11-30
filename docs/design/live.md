@@ -601,7 +601,7 @@ The bar and the Jobs button:
 **The Color page** (`Workspace::primaries_panel`).
 
 - The palette shows the current node of the grade of the clip at the playhead. During a drag, it shows the dragged grade (`Graded`).
-  - Primaries, Curves, Qualifier, Window, Magic Mask and Key at the top select the palette (`GradePalette`). The Key palette draws the Key Input (`key_input`), the Key Output (`key_output`) and the Qualifier row (`qualifier_key`) of the node.
+  - Primaries, Curves, Qualifier, Window, AI Magic Mask 2 and Key at the top select the palette (`GradePalette`). The Key palette draws the Key Input (`key_input`), the Key Output (`key_output`) and the Qualifier row (`qualifier_key`) of the node.
   - The Qualifier palette draws the HSL values of the node (`qualifier_body`).
   - The Curves palette draws the Custom curves and their Intensity values (`grade_curves::custom`).
     - The curve editor (`grade_curves::editor`) changes the anchors of the shown curve: `curves::added` adds one, and `curves::moved` keeps it between its neighbors.

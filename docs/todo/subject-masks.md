@@ -1,7 +1,9 @@
 # Subject masks
 
-- Magic Mask palette: copy the measured layout, click look and track rules when the run comes.
+- Magic Mask palette: measure which tracked frames turn red after a click change, then show them.
+- Magic Mask palette: measure Go To Reference Frame with Click 1 on the earlier frame.
 - Mask Overlay and Matte Finesse of the Magic Mask palette.
+- The time ruler and the menu of the Magic Mask palette.
 - Smart Refine and Consistency.
 - Paint on the mask.
 - The Alpha Output of the Node Editor.
