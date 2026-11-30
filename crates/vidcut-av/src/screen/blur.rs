@@ -144,6 +144,7 @@ pub(super) struct Pipes {
     key_fold: wgpu::RenderPipeline,
     key_luma: wgpu::RenderPipeline,
     key_gray: wgpu::RenderPipeline,
+    key_alpha: wgpu::RenderPipeline,
     key_qualify: wgpu::RenderPipeline,
     mask_key: wgpu::RenderPipeline,
     key_morph: wgpu::RenderPipeline,
@@ -274,6 +275,7 @@ impl Pipes {
             key_fold: pipeline(&plain, "fs_key_fold"),
             key_luma: pipeline(&plain, "fs_key_luma"),
             key_gray: pipeline(&plain, "fs_key_gray"),
+            key_alpha: pipeline(&plain, "fs_key_alpha"),
             key_qualify: pipeline(&plain, "fs_key_qualify"),
             mask_key: pipeline(&of(&reading), "fs_mask_key"),
             key_morph: pipeline(&plain, "fs_key_morph"),
@@ -2708,7 +2710,7 @@ fn pass_into(
         ),
         GradePass::Luma { from, to } => draw_step(
             gpu,
-            (&gpu.blur().key_luma, &float_bytes(&[0.0; 4])[..]),
+            (&gpu.blur().key_luma, &float_bytes(&[0.0; 16])[..]),
             Views::same(&at[*from].view),
             &at[*to].view,
             encoder,
@@ -2719,6 +2721,18 @@ fn pass_into(
             let views = Views::with(map.unwrap_or(&at[*alpha].view), &at[*alpha].view);
             let step = (&gpu.blur().key_gray, &bytes[..]);
             draw_step(gpu, step, views, &at[*to].view, encoder);
+        }
+        GradePass::Alpha { on, key } => {
+            let (k, map) = key_parts(key, at);
+            let bytes = float_bytes(&[k, flag(map.is_some()), 0.0, 0.0]);
+            let views = Views::with(map.unwrap_or(&at[*on].view), &at[*on].view);
+            let step = (&gpu.blur().key_alpha, &bytes[..]);
+            draw_step(gpu, step, views, &scratch[0].view, encoder);
+            encoder.copy_texture_to_texture(
+                scratch[0].texture.as_image_copy(),
+                at[*on].texture.as_image_copy(),
+                at[*on].texture.size(),
+            );
         }
         GradePass::Copy { from, to } => encoder.copy_texture_to_texture(
             at[*from].texture.as_image_copy(),

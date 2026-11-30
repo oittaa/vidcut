@@ -1014,12 +1014,17 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - A link also holds the order in which it was made (`made`). Two links are the same when they leave the same output, whatever their order.
   - A link from a splitter also holds which of its three RGB outputs it leaves (`GradeLink::output`).
   - `Grade::output` is the link that goes out.
+  - `Grade::alpha` is the Alpha Output of a clip grade (`AlphaOutput`), with the link that gives the alpha of the clip.
+    - `Grade::ends_mut` gives both links. Thus a renumber, a removed node and `stamped` change the alpha link as they change the output.
+    - A splitter output does not go to the alpha link, as it does not go to a key input. The key slot of a link reads channel 0 only.
+      - Thus `ops::grade::checked` refuses it, and a removed node whose input is a splitter leaves the alpha link empty.
+    - `Grade::stacked` keeps the alpha link of the last layer that has one.
   - Why: a key output can go to an RGB input, and an RGB output to a key input. The place of a link gives only the kind of its input.
   - `ops::grade::checked` refuses a number past the last node, a node on its own input and a loop.
   - It also refuses a key from a node with no key output, and a picture from a key mixer (`gives`).
   - It also refuses a corrector without one input and a mixer without an input.
   - It also refuses a splitter without one input, a combiner without three inputs and a link from a splitter into a key input.
-  - `ops::grade` changes the tree for `grade.add`, `grade.remove`, `grade.connect` and `grade.input.remove`. A removed node gives each node after it one number less (`renumbered`).
+  - `ops::grade` changes the tree for `grade.add`, `grade.remove`, `grade.connect`, `grade.input.remove`, `grade.alpha.add` and `grade.alpha.remove`. A removed node gives each node after it one number less (`renumbered`).
   - After `grade.add` and `grade.connect`, `stamped` gives each new link the next `made` number. After `grade.add`, `walked` numbers the nodes again, in the order of a walk from the source.
   - Why: the node numbers then follow the measured rule of the spec (§8.21).
 - A clip grade holds node stack layer 1 in its own nodes and the layers after it in `Grade::layers`. Each layer is a `Grade` of its own.
@@ -1082,6 +1087,10 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
     - The stages after them read the slot as any picture or key. Thus no stage looks at the kind of the link on its input.
     - A gray picture reads the source for its alpha. Thus the source stays until the last `Gray` pass.
     - `grade::passed` takes a gray picture as a picture from the source. A Parallel Mixer with a gray picture on an input thus has the source as its base.
+  - The link of the Alpha Output counts as one more reader of a key slot. After the last node, an `Alpha` pass changes the output with `fs_key_alpha`.
+    - It clamps the key to 0 to 1 and multiplies the alpha of the picture by it. The colors without their alpha stay.
+    - Why: the picture of a clip is premultiplied, and its alpha holds the crop and the soft edge. The placement then composites it as any clip with alpha.
+    - The plans that read the picture into a node for analysis leave the Alpha Output out (`mask_plan`, `solo_plan`).
   - `key_steps` gives the steps of the key of a node. Each step folds one key into the key so far (`KeyFold`, `key_join`), in the order of the spec ([spec §8.21](../spec.md#821-color-page-nodes-pp-33853399-34093415)).
     - A corrector folds the key of its windows first, then the key of its qualifier, its Magic Mask and the key on its key input. A key mixer folds its Mask inputs, then its Matte inputs.
     - A qualifier at its usual values is no step. The Matte of the Qualifier row folds as a Matte input. The Mask of the row folds as a Mask input.

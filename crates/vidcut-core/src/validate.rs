@@ -531,6 +531,9 @@ fn color_groups(p: &Project, v: &mut Vec<String>) {
                     g.id
                 ));
             }
+            if grade.alpha.is_some() {
+                v.push(format!("the {which} grade of {} has an Alpha Output", g.id));
+            }
             if grade.every_node().any(|d| !d.keys.is_empty()) {
                 v.push(format!("the {which} grade of {} has keyframes", g.id));
             }
@@ -650,6 +653,9 @@ fn held(
             "the timeline grade of {name} has layers or a Magic Mask"
         ));
     }
+    if timeline_grade.as_ref().is_some_and(|g| g.alpha.is_some()) {
+        v.push(format!("the timeline grade of {name} has an Alpha Output"));
+    }
 }
 
 fn shared(p: &Project, v: &mut Vec<String>) {
@@ -729,6 +735,12 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
         }
         if (t.grade.as_ref()).is_some_and(crate::model::Grade::is_masked) {
             v.push(format!("the grade of timeline {} has a Magic Mask", t.id));
+        }
+        if (t.grade.as_ref()).is_some_and(|g| g.alpha.is_some()) {
+            v.push(format!(
+                "the grade of timeline {} has an Alpha Output",
+                t.id
+            ));
         }
         if (t.grade.as_ref()).is_some_and(|g| !g.layers.is_empty() || !g.kept_layers.is_empty()) {
             v.push(format!(
