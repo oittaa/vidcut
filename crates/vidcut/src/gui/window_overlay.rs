@@ -438,7 +438,7 @@ fn drawn(w: &GradeWindow, s: &Shaped, ([fw, fh], gap, open): ([f64; 2], f64, boo
                     guides.push(vec![scaled(quad[i]), scaled(quad[(i + 1) % 4])]);
                 }
             }
-            let (tip, stem) = turn(linear_scale(w.size));
+            let (tip, stem) = turn(*sy);
             guides.push(stem);
             let mut grips: Vec<_> = (0..4)
                 .map(|i| (Grip::Corner(i), Look::Handle, outline[i]))
@@ -523,6 +523,9 @@ fn drawn(w: &GradeWindow, s: &Shaped, ([fw, fh], gap, open): ([f64; 2], f64, boo
                         grips.push((Grip::Spread(i, side), Look::Softness, spot));
                     }
                 }
+                let (tip, stem) = turn(linear_scale(w.size));
+                guides.push(stem);
+                grips.push(tip);
             }
             if !controls.is_empty() {
                 grips.push(middle);
@@ -1468,5 +1471,24 @@ impl Workspace {
         if let Some((index, _)) = target(seen, current, framing, p) {
             self.effects_page.window = index;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vidcut_core::model::WindowKind;
+
+    #[test]
+    fn the_rotate_handle_of_a_linear_window_follows_its_height() {
+        let frame = [3840.0, 2160.0];
+        let mut w = GradeWindow::new(WindowKind::Linear, frame);
+        w.size = 60.0;
+        w.aspect = 40.0;
+        let s = shaped(&w, frame);
+        let d = drawn(&w, &s, (frame, 0.0, false));
+        let tip = d.grips.iter().find(|g| g.0 == Grip::Turn).unwrap().2;
+        let reach = (tip[0] - s.middle[0]).hypot(tip[1] - s.middle[1]);
+        assert_eq!(reach.round(), 540.0);
     }
 }
