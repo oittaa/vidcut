@@ -3729,6 +3729,10 @@ The transform of the foreground (pp. 2213, 2218):
     - 41 cases at the Sizes 0.25, 0.5 and 0.7 fit, on X and Y. In each case, a side of the area was near a pixel edge.
   - Not measured: the band with Box, Linear, Quadratic, Gaussian, Mitchell and Nearest Neighbor, and the band with a turn.
   - vidcut: the read uses the full kernel, as measured. The read does not stop at the area of the foreground ([todo](todo/title-nodes.md)).
+    - These reads had the Canvas edges. With Wrap, Duplicate or Mirror, the full kernel is not measured.
+    - vidcut: with those edges, a kernel reads 64 pixels of the foreground at most, across and down. A wider kernel reads every second pixel or fewer.
+    - vidcut: a kernel reads the pixels from −1048576 to 1048576 at most.
+    - Only a Size under 0.000004 reaches past them, or a Size over 250000 with Invert Transform.
     - The picture of a node has no area in vidcut. Only the area of a Background with a Rectangle on its effect mask is measured.
 - Window Method: Hanning. It shows only with Sinc and Bessel. It has Hanning, Hamming, Blackman and Kaiser (p. 2217). t is d over the reach of the filter:
   - Hanning: 0.5 + 0.5 cos(πt). Hamming: 0.54 + 0.46 cos(πt).

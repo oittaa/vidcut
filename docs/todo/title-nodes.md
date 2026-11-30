@@ -13,4 +13,5 @@
 - Measure a Merge at Size 1 with no move, with Gaussian and with Bessel: is the foreground softer?
 - Measure the area of other pictures: other masks, a Text+, and the output of a Merge or a Blur.
 - Then give the picture of each node its area, and stop a Merge read outside that area and its band.
-- Read a wide Merge kernel in two passes, across and then down. With Wrap, Duplicate or Mirror, a small Size reads the whole kernel at each pixel.
+- Measure a wide Merge kernel with Wrap, Duplicate and Mirror.
+- Read a wide Merge kernel in two passes, across and then down. Then Wrap, Duplicate and Mirror can read the full kernel.
