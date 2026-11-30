@@ -4886,7 +4886,9 @@ Requests: `comp.add`, `comp.set`, `comp.connect`, `comp.rename`, `comp.remove`, 
   - At an edge with partial alpha, the result differs from a clip grade. The timeline grade works after the alpha mix.
   - Burned-in subtitles come after the grade.
   - The OTIO export of Resolve has no timeline grade. An OTIO import gives no timeline grade.
+  - Measured: the timeline grade of a new timeline has no node. Alt+S in the empty Node Editor then adds node 01.
   - vidcut: each timeline has one grade of nodes, as a clip has. The project file and the undo history keep it.
+  - vidcut: a new timeline grade has one corrector ([todo](todo/color-page.md)).
   - vidcut: the Color page has a Clip and Timeline switch at its top right. Timeline shows the timeline grade in the palette.
   - vidcut: an OTIO file of vidcut keeps the timeline grade in the vidcut metadata of the timeline. Resolve does not read it.
 
@@ -6514,6 +6516,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The mode of the Node Editor selects the grade that changes: Clip or Timeline (pp. 3362, 3405).
   - The grade replaces the grade of each target clip (p. 3365).
   - Append Node Graph in the menu of a still adds its node graph after the end of the node tree of the current clip. The grade of the clip stays (p. 3366).
+    - Measured: in the Timeline mode, the menu of a still also has Add Correction (Clip), after Apply Active Layer. What it does is not measured.
   - The nodes of the still go in series after the last node of the clip. They go after a Layer Mixer too.
   - The keyframes of the added nodes keep the frames of the still, in each mode of Apply Grades Using.
   - A drop of a still onto a link adds its nodes at that link. A Command-drag adds them as one compound node (pp. 3366–3367).
@@ -6582,7 +6585,10 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The number of nodes of the clip becomes the larger of two numbers. One is the number of nodes of the still.
   - The other is the smaller of N and the number of nodes of the clip.
   - Nodes 1 to N come from the clip. An empty node fills a number that the clip does not have. The nodes after N come from the still.
+    - That empty node has the label of the node of the still (1 case).
   - The tree is that of the still. The mixers of the clip do not stay.
+    - Measured with N 2 and a Parallel Mixer as node 3, in the still or in the clip. No message came.
+  - A paste of the grade of a clip (Ctrl+C, Ctrl+V) keeps the nodes in the same way, in 3 cases.
   - A kept node keeps its keyframes.
   - With two node stack layers and N 1, node 1 of layer 2 of the clip stays.
 - **The Albums list**:
@@ -6623,14 +6629,16 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - It acts as the rules above say, on each node stack layer.
     - With fewer nodes in the still, the kept nodes of the clip go after its last node, in a chain.
     - A kept node keeps its links and place in the tree of the still. It takes all the other settings of the clip node.
-    - `grade.apply` and a paste of a whole grade keep the nodes too (p. 3361) (not measured).
+    - A number that the clip does not have gets an empty corrector with the label of the node of the still, as measured.
+    - `grade.apply` and a paste of a whole grade keep the nodes too, as measured.
     - A mixer among nodes 1 to N, in the still or in the clip, gives an error (not measured).
   - The Apply Grade submenu of the viewer comes later ([todo](todo/color-gallery.md)).
   - `gallery.append` adds the nodes of a still after the output of a grade. Append Node Graph in the menu of a still does it, on the clip at the playhead.
     - The nodes of the still take the picture that the grade gave out. The output of the still becomes the output of the grade.
     - Then all nodes get their numbers again, as after each new node.
-    - In the Clip mode, the clip takes the nodes of the same node stack layer of the still (not measured).
-    - In the Timeline mode, the timeline grade takes the nodes of the timeline grade of the still (not measured).
+    - In the Clip mode, the clip takes the nodes of the same node stack layer of the still, as measured.
+    - In the Timeline mode, the timeline grade takes the nodes of the timeline grade of the still, as measured. The clips do not change.
+    - A still with no timeline grade changes nothing in the Timeline mode, as measured.
     - The keyframes of a clip grade keep their frames.
     - A timeline grade with keyframes does not append. The request gives an error.
     - It is one undo step.

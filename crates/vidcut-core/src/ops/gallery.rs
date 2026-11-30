@@ -586,7 +586,9 @@ pub fn append(p: &mut Project, id: &str, to: &[GradeOf]) -> Result<()> {
                 frozen(p, g, still.source.at)
             }
             GradeOf::Timeline => {
-                let g = (still.timeline_grade.clone()).unwrap_or_else(|| Grade::usual(size));
+                let Some(g) = still.timeline_grade.clone() else {
+                    continue;
+                };
                 if keyed(&g) {
                     return Err(refused(id, "timeline grade", "Append Node Graph"));
                 }
