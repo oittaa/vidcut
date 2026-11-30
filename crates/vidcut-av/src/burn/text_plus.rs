@@ -50,8 +50,8 @@ pub struct Lettering {
     font: Option<String>,
     style: String,
     numbers: [u64; 29],
-    moves: [u64; 30],
-    orders: [RotationOrder; 4],
+    moves: [u64; 40],
+    orders: [RotationOrder; 5],
     path: Vec<[u64; 6]>,
     look: Appearance,
     join: JoinStyle,
@@ -105,7 +105,12 @@ impl Lettering {
             t.depth(),
             t.view(),
         ];
-        let levels = [t.character.numbers(), t.word.numbers(), t.line.numbers()];
+        let levels = [
+            s.transform.numbers(),
+            t.character.numbers(),
+            t.word.numbers(),
+            t.line.numbers(),
+        ];
         let moves = std::array::from_fn(|i| levels[i / 10][i % 10].to_bits());
         let path = (t.path.iter())
             .map(|p| {
@@ -121,6 +126,7 @@ impl Lettering {
             moves,
             orders: [
                 t.order(),
+                s.transform.order(),
                 t.character.order(),
                 t.word.order(),
                 t.line.order(),
@@ -411,9 +417,9 @@ fn turning(degrees: [f64; 3], order: RotationOrder) -> Turn {
 }
 
 impl Change {
-    fn of(n: &[f64], order: RotationOrder, w: f64) -> Self {
+    fn of(n: &[f64], order: RotationOrder, unit: f64) -> Self {
         Self {
-            pivot: [n[0] * w, n[1] * w, n[2] * w],
+            pivot: [n[0] * unit, n[1] * unit, n[2] * unit],
             turn: turning([n[3], n[4], n[5]], order),
             shear: [n[6], n[7]],
             size: [n[8], n[9]],
@@ -429,9 +435,9 @@ impl Change {
     }
 }
 
-type Axes = [Option<[f64; 2]>; 3];
+type Axes = [Option<[f64; 2]>; 4];
 
-fn moved(changes: &[Change; 3], axes: Axes, p: [f64; 3]) -> [f64; 3] {
+fn moved(changes: &[Change; 4], axes: Axes, p: [f64; 3]) -> [f64; 3] {
     (changes.iter().zip(axes)).fold(p, |p, (c, axis)| axis.map_or(p, |a| c.at(a, p)))
 }
 
@@ -665,12 +671,15 @@ fn boxes(
         for [a, b] in spans(line, level, fall) {
             let axes = match level {
                 BorderLevel::Character => match middles.next() {
-                    Some((x, w)) => [Some(at(x)), w.map(at), whole],
-                    None => [None, None, whole],
+                    Some((x, w)) => [Some(at(x)), Some(at(x)), w.map(at), whole],
+                    None => [None, None, None, whole],
                 },
-                BorderLevel::Word => [None, Some(at((a + b) / 2.0)), whole],
-                BorderLevel::Line => [None, None, whole],
-                BorderLevel::Text => [None, None, None],
+                BorderLevel::Word => {
+                    let word = Some(at((a + b) / 2.0));
+                    [word, None, word, whole]
+                }
+                BorderLevel::Line => [whole, None, None, whole],
+                BorderLevel::Text => [Some([0.0, 0.0]), None, None, None],
             };
             out.push(([shift + a, base - fall, shift + b, base + rise], axes));
         }
@@ -686,7 +695,10 @@ fn boxes(
             a[3].max(b[3]),
         ]
     });
-    whole.into_iter().map(|b| (b, [None, None, None])).collect()
+    whole
+        .into_iter()
+        .map(|b| (b, [Some([0.0, 0.0]), None, None, None]))
+        .collect()
 }
 
 fn rounded([x0, y0, x1, y1]: [f64; 4], r: f64) -> Vec<zeno::Command> {
@@ -847,8 +859,11 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
         return None;
     }
     let moves = key.moves.map(f64::from_bits);
-    let changes: [Change; 3] =
-        std::array::from_fn(|i| Change::of(&moves[i * 10..i * 10 + 10], key.orders[i + 1], w));
+    let unit = size * w;
+    let changes: [Change; 4] = std::array::from_fn(|i| {
+        let scale = if i == 0 { unit } else { w };
+        Change::of(&moves[i * 10..i * 10 + 10], key.orders[i + 1], scale)
+    });
     let mut held = fonts().lock().unwrap_or_else(|e| e.into_inner());
     let f = &mut *held;
     f.limit_glyphs();
@@ -921,7 +936,6 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
     let tilt = turning([tilt_x, tilt_y, turn], key.orders[0]);
     let eye = [w / 2.0, h / 2.0];
     let shift = [x * w - eye[0], (1.0 - y) * h - eye[1]];
-    let unit = size * w;
     let place = |[px, py, pz]: [f64; 3]| {
         let lifted = [
             (px + right * unit) * layout,
@@ -1011,7 +1025,8 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
                     let Some(path) = f.cache.get_outline_commands(&mut f.system, glyph.key) else {
                         continue;
                     };
-                    let axes = [Some([middle, base]), word.map(|x| [shift + x, base]), whole];
+                    let own_axis = Some([middle, base]);
+                    let axes = [own_axis, own_axis, word.map(|x| [shift + x, base]), whole];
                     let at = |p: zeno::Vector| {
                         let flat = [shift + gx + f64::from(p.x), base + gy + f64::from(p.y), 0.0];
                         let [x, y, z] = moved(&changes, axes, flat);
@@ -1053,8 +1068,8 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
                             else {
                                 continue;
                             };
-                            let axes =
-                                [Some([middle, base]), word.map(|w| [shift + w, base]), whole];
+                            let own_axis = Some([middle, base]);
+                            let axes = [own_axis, own_axis, word.map(|w| [shift + w, base]), whole];
                             let at = |p: zeno::Vector| {
                                 let flat = [f64::from(p.x), f64::from(p.y), 0.0];
                                 let [x, y, z] = moved(&changes, axes, flat);

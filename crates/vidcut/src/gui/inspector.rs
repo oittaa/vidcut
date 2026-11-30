@@ -1258,7 +1258,10 @@ fn node_speed(v: EffectValue) -> f64 {
         | EffectValue::WordXRotation
         | EffectValue::WordYRotation
         | EffectValue::LineXRotation
-        | EffectValue::LineYRotation => 0.5,
+        | EffectValue::LineYRotation
+        | EffectValue::ShadingAngle
+        | EffectValue::ShadingXRotation
+        | EffectValue::ShadingYRotation => 0.5,
         EffectValue::Blend
         | EffectValue::SubtractiveAdditive
         | EffectValue::AlphaGain
@@ -1293,6 +1296,12 @@ fn node_speed(v: EffectValue) -> f64 {
         | EffectValue::VerticalJustify
         | EffectValue::HorizontalJustify
         | EffectValue::ShadingOffset
+        | EffectValue::ShadingPivot
+        | EffectValue::ShadingPivotZ
+        | EffectValue::ShadingShearX
+        | EffectValue::ShadingShearY
+        | EffectValue::ShadingSizeX
+        | EffectValue::ShadingSizeY
         | EffectValue::ExtendHorizontal
         | EffectValue::ExtendVertical
         | EffectValue::Round => 0.005,
@@ -1891,6 +1900,20 @@ fn shading_rows(
     value(ui, &mut own, V::SoftnessY, "Softness Y");
     value(ui, &mut own, V::Priority, "Priority");
     value(ui, &mut own, V::ShadingOffset, "Offset");
+    let turns = [
+        V::ShadingPivot,
+        V::ShadingPivotZ,
+        V::ShadingXRotation,
+        V::ShadingYRotation,
+        V::ShadingAngle,
+        V::ShadingShearX,
+        V::ShadingShearY,
+        V::ShadingSizeX,
+        V::ShadingSizeY,
+    ];
+    for (v, text) in turns.into_iter().zip(&TRANSFORM_ROWS[1..]) {
+        value(ui, &mut own, v, text);
+    }
     acts.extend(of_element(e, own));
 }
 

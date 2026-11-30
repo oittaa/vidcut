@@ -3991,6 +3991,14 @@ The shading elements:
 - Offset moves the element by Offset × S × W, with Y up.
   - The manual says that an Offset Y of 0.1 moves the element down by 10 percent of the picture (p. 2393). The render moves it up, by 0.1 × S × W.
   - The offset turns with the Angle and scales with the Size of the layout.
+- Each element also has Pivot X, Y and Z, Rotation X, Y and Z, Shear X and Y, and Size X and Y (p. 2393).
+  - Size X 2, Angle Z 30 and Shear X 0.5 of element 3 give the same pixels as these values of Characters (3 cases).
+  - Pivot (0.1, 0.1) moves the axis by 0.1 × S × W up and to the right (1 case, at S 0.08). The manual says down and to the right (p. 2393).
+  - vidcut, for the transforms of an element (not measured):
+    - The element changes before the change of Characters.
+    - The Pivot follows S.
+    - A border changes about the axis of its Level. A Text border changes about Center.
+    - Offset Z is not in vidcut ([todo](todo/title-nodes.md)).
 - Softness X and Softness Y blur the element across and down (p. 2392).
   - The edge then spreads as a Gaussian of 0.000589 × W × Softness + 0.30 px.
   - The Size of the text does not change the spread.

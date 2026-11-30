@@ -14,8 +14,8 @@ use crate::model::{
     MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel,
     PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation, Project,
     ReferenceTime, RotationOrder, ShadingElement, Sharpen, Stabilization, Stabilizing, SubPixel,
-    TextLayout, TextPlus, Tool, TrackKind, Tracker, TrackerMerge, TrackerOperation, Vignette,
-    VignetteMode, VignetteShape, WindowMethod, ZoomBox,
+    TextLayout, TextPlus, TextTransform, Tool, TrackKind, Tracker, TrackerMerge, TrackerOperation,
+    Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use crate::request::{DynamicZoomSet, NodeInput, StabilizationSet};
 
@@ -1187,6 +1187,16 @@ fn plain_shading_checked(s: &ShadingElement) -> Result<ShadingElement> {
         let why = format!("a shading element's {what} is from -1000000 to 1000000");
         within(v, ShadingElement::SHIFTS, &why)?;
     }
+    let c = &s.transform;
+    let why = "a shading element's angles are from -1000000 to 1000000 degrees";
+    for v in [c.angle, c.x_rotation, c.y_rotation] {
+        within(v, Mask::TURNS, why)?;
+    }
+    let parts = [c.pivot_z, c.shear_x, c.shear_y, c.size_x, c.size_y];
+    for v in c.pivot.into_iter().flatten().map(Some).chain(parts) {
+        let why = "a shading element's pivot, shears and sizes are from -1000000 to 1000000";
+        within(v, ShadingElement::SHIFTS, why)?;
+    }
     let usual = ShadingElement::new(s.element);
     Ok(ShadingElement {
         enabled: s.enabled.filter(|on| *on != usual.on()),
@@ -1203,6 +1213,10 @@ fn plain_shading_checked(s: &ShadingElement) -> Result<ShadingElement> {
         softness_x: s.softness_x.filter(|v| *v != usual.usual_soft()),
         softness_y: s.softness_y.filter(|v| *v != usual.usual_soft()),
         offset: s.offset.filter(|o| *o != usual.usual_shift()),
+        transform: TextTransform {
+            rotation_order: None,
+            ..s.transform.plain()
+        },
         priority: s.priority.filter(|v| *v != usual.usual_rank()),
         ..s.clone()
     })

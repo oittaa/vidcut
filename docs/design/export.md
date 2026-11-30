@@ -1580,6 +1580,7 @@ The draw:
     - `turning` makes a `Turn` from the three angles, in the order of a `RotationOrder`.
     - Then `place` turns the layout about Center and adds Center Z. It divides the offset from the middle of the picture by 1 + Perspective × depth.
     - `finite` drops a shape that has a point at the viewer.
+    - The shading element has a `Change` too, about the axis of each character. It applies before the `Change` of the character.
     - A border box takes the `Change` of its level and of each level above it. Thus `boxes` gives each box with its `Axes`.
     - A fill fills the outlines of the glyphs or the boxes. An outline strokes them. Outside Only takes the fill away from the stroke.
     - The texture of the element stays in `Letters`, keyed by `burn::Lettering`. The key holds the text, the font, the values of the text and of the element, and the size of the picture. Thus a still text is laid out once.

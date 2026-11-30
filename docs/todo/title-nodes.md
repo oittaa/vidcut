@@ -5,7 +5,7 @@
 - Keyframes on the path of a Text+, for an animated shape.
 - Measure the Text+ border on a circle at the Line and the Character level, on two lines.
 - Measure the Text Box of Text+ with Wrap off and Clip on, at V Anchor -1 and 1.
-- The Size, Angle, Pivot and Shear of a Text+ shading element.
+- Offset Z of a Text+ shading element.
 - Character Level Styling and the text modifiers of Text+.
 - Text edits and Center handles of Text+ in the viewer.
 - Pictures that reach outside the frame: a Merge or a Tracker with Flatten Transform on keeps its picture there.
