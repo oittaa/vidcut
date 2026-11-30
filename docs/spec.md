@@ -4061,6 +4061,32 @@ The shading elements:
   - At Perspective 0, the order is the order of the depth.
   - vidcut: Distance is not in vidcut ([todo](todo/title-nodes.md)).
 - Opacity sets how much of the element shows (p. 2390).
+- Type sets how the element is colored (p. 2390). The menu has Solid, Image and Gradient. Solid is the usual type.
+  - Solid colors the element with Color.
+  - Gradient colors it with the stops of a bar. The usual stops are black (0, 0, 0, 1) at 0 and white (1, 1, 1, 1) at 1.
+- A gradient goes from the bottom (0) to the top (1) of a box. The 29 cases below use Size 0.15 and one or two lines.
+  - Mapping Level sets the box (p. 2391). Character is the usual level.
+  - Character: the advance of the character, from the descent to the ascent of the font (2 cases).
+  - Word and Line: the advance of the word or the line, with the descent of the font added at each side (2 cases each). This is the box of a border.
+  - Text: as wide as the widest line, from the last baseline up to the top of the first line (4 cases, 1 in Times).
+  - The top of the first line is one em less the descent of the font above its baseline.
+  - Full Image: the picture (1 case).
+  - Mapping Angle turns the gradient counterclockwise in the box, as in a square (1 case at 45, 5 at 90). At 90 it goes from the right (0) to the left (1) of the box.
+  - Mapping Size 2 makes the gradient twice as long about the middle of the box (1 case).
+  - Mapping Aspect 2 makes the gradient twice as long along its own line (2 cases, at 0 and 90).
+  - The colors of three stops blend in RGB (1 case).
+  - Past its ends, the gradient keeps the color of the end stop (1 case, at Mapping Size 0.5).
+  - An outline takes the box of its character (1 case).
+  - A border takes the box of the text at Mapping Level Text (1 case). At the Level of the border, it takes the box of the border (2 cases).
+  - A Character border gives the same pixels at Mapping Level Character and Line (2 cases).
+  - At Mapping Level Character, a Word, Line or Text border does not follow the Size of the text (5 cases, [gotchas](gotchas.md#resolves-fusion-page)).
+  - vidcut: each border takes its own box at Mapping Level Character.
+  - Softness blurs the colored element. Apply Softness to Fill Color changes nothing with a gradient (2 cases).
+- vidcut, for the gradient (not measured):
+  - The box goes with the characters as they change, bend and turn.
+  - A border at Mapping Level Word or Line takes its own box, also at another Level. At Full Image it takes the picture.
+  - The stops have no keyframes, and the bar has no Interpolation Space.
+  - Image and Apply Softness to Fill Color are not in vidcut ([todo](todo/title-nodes.md)).
 
 The values of the shading elements of a new node:
 
