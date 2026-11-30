@@ -39,9 +39,10 @@
 - The Sidechain meter of the Dynamics window.
 - User presets of the Dynamics window: save, load and delete.
 - Automation of the fader, the pan, the mute and the effects.
-- Measure the track pan of a 5.1, a 7.1 and an Adaptive track. vidcut applies the stereo law to its first two channels.
-- Measure the clip pan into a 5.1 and a 7.1 bus, and a clip pan with a track pan on these tracks.
-- Measure Adaptive tracks of 1, 2, 3, 6 and 8 channels in Stereo, Mono and 5.1 buses. Then route their channels as measured.
+- Measure the clip pan into a 7.1 bus, and a clip pan plus a track pan past 100.
+- Measure Adaptive tracks of 1, 2, 3, 6 and 8 channels in Stereo, Mono, 5.1 and 7.1 buses. Then route their channels as measured.
+- Measure a side of a 7.1 track into a 5.1 bus at more pans. Resolve gives 0.1 dB more on the near side.
+- Front/Back, Rotate, Spread, Divergence and Boom of the Pan window.
 - The audio effects of the Effects Library.
 - VST and AU plugins.
 - Bus meters and Loudness History.

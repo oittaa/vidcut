@@ -6398,16 +6398,29 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - A track of type mono has no Spread.
   - Typed Left/Right text such as `50R`, `100L` or `C` sets the pan:
     - `150R` gives 100R.
-    - `150`, `50`, `-50`, `R50` and `L50` change nothing.
+    - `150`, `50`, `-50`, `R50`, `L50` and `0` change nothing.
   - On a stereo track, Left/Right has the law of the clip Pan. Each channel stays on its own side.
   - On a mono track, C gives −3 dB on each side. 100L gives 0 dB on the left and silence on the right.
   - On a mono track, Left/Right has the law of the clip Pan on a mono track (§9, Clip pan).
   - The pan of a clip adds to the pan of its track. The law applies to the sum:
     - A clip at −50 on a track at 50R plays as at C.
     - A clip at −100 on a track at 50R plays as at 50L.
+    - The same is true on a 5.1 and an Adaptive 4 track. A clip at −50 on a 5.1 track at 25R plays as at 25L.
+    - A product of the two gains does not give these values.
+  - A 5.1, a 7.1 and an Adaptive 4 track pan with the law of a stereo track. This is true in a Stereo, a 5.1 and a 7.1 bus (3 timelines).
+    - Left/Right acts on each channel of a side, as the clip Pan does. The C and the LFE do not change.
+    - In a 5.1 or a 7.1 bus, each channel of the track keeps the gain of its side. The C and the LFE stay at 0 dB.
+    - A side of a 7.1 track goes into a 5.1 bus at its pan gain and −3 dB. On the near side, the level is 0.1 dB above that sum (2 Pans).
+    - An Adaptive 4 track pans only its channels 1 and 2.
+    - Front/Back at 100B gives the same sound as 100F on these three tracks, in a Stereo and a 7.1 bus (1 timeline).
+  - The Pan window of a 5.1 track shows 5 dots, and that of a 7.1 track shows 7 dots. All three types have the same controls.
+    - An Adaptive 4 track shows 2 green dots at the top corners. At 100B, they go to the bottom corners.
   - vidcut: each audio track has a pan from −100 to 100, and a switch. `track.set` sets `pan` and `pan_on`.
   - vidcut: the switch off keeps the pan, and the sound plays as at 0.
-  - vidcut: a mono track pans by the law of a mono track. A track of another type pans by the law of a stereo track (not measured).
+  - vidcut: a mono track pans by the law of a mono track. A track of another type pans by the law of a stereo track.
+    - The law of LRC, LCR, LRCS, LCRS, Quad, 5.0, 7.0 and the Film types is not measured.
+  - vidcut: the pan acts on each left and each right channel of the track: the front, the side and the back. It does not act on a center or on the LFE.
+  - vidcut: a side of a 7.1 track goes into a 5.1 bus at the sum of the two gains, without the 0.1 dB.
   - vidcut: the pan of a clip adds to the pan of its track. A sum past 100 plays as at 100.
   - vidcut: `track.set` sets a pan past −100 or 100 to that limit, as `clip.set` does.
   - vidcut: the strip of a track in the Mixer has a Pan indicator. A drag moves the pan, and a double click opens the Pan window.
@@ -6572,7 +6585,9 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The C stays at −3 dB on each side at each Pan. The LFE is not heard.
     - The cases are in 1 timeline. A 5.1 clip and a 7.1 clip have 9 Pans each.
     - A 5.1 clip on an Adaptive 4 track has 5 Pans. A stereo clip on a 5.1 track has 3 Pans.
-  - The Pan into a 5.1 or a 7.1 bus, and the Pan with a track pan on these tracks, are not measured.
+  - Into a 5.1 bus, a clip Pan acts as the same track pan. This is true on a 5.1 and an Adaptive 4 track (1 timeline).
+  - The Inspector of a 5.1 clip on a 5.1 or an Adaptive 4 track has a section Pan with one slider, Pan. It has no Front/Back.
+  - The Pan into a 7.1 bus is not measured.
   - vidcut: a clip on a mono track pans by the law of a mono track. On a track of another type, it pans by the law of a stereo track.
     - The law of a stereo track on LRC, LCR, LRCS, LCRS, Quad, 5.0, 7.0 and the Film types is not measured.
     - The mono law has the measured values of the two tables. Between two of them, the square root of each gain changes in a straight line.
@@ -6991,8 +7006,10 @@ The Audio page follows the Fairlight page of the manual.
   - A 7.1 bus goes into a Mono bus with L, R, C and its sides at 0 dB, and its surrounds at −12 dB. The LFE is dropped.
   - The pairs of buses above have 1 timeline for each format of the bus that outputs: Mono, 5.1 and 7.1.
   - vidcut: the other pairs of buses follow the rules of the tracks, with the surrounds of a bus at −3 dB (not measured).
-  - An Adaptive 4 track gives only channel 1 to L and channel 2 to R of a Stereo bus. Channels 3 and 4 are not heard (1 case).
-  - vidcut: channels 3 and 4 of an Adaptive 4 track are a C and a back center (§6). They go to L and R of a Stereo bus at −3 dB ([todo](todo/audio-page.md)).
+  - An Adaptive 4 track gives only channel 1 to L and channel 2 to R of a Stereo bus. Channels 3 and 4 are not heard (3 timelines).
+  - In a 5.1 and a 7.1 bus, channels 3 and 4 of an Adaptive 4 track both go to the C at 0 dB. The other channels of the bus get nothing (2 timelines).
+  - vidcut: channels 3 and 4 of an Adaptive 4 track are a C and a back center (§6). The rules above place them ([todo](todo/audio-page.md)).
+    - Thus a Stereo bus gets both at −3 dB on L and on R. A 5.1 and a 7.1 bus get the back center at −3 dB on each surround.
   - vidcut: a channel of an Adaptive track that these rules do not cover follows the downmix of FFmpeg.
   - A bus that outputs to another bus has a pan. It acts on what goes to a Stereo or a 5.1 bus. vidcut has no bus pan yet ([todo](todo/audio-page.md)).
     - The strip of that bus shows one pan in the layout of its own format (3 timelines). This is a 7.1 grid, a 5.1 grid, or one dot for Mono.

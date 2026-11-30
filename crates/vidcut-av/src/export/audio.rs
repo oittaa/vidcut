@@ -209,6 +209,19 @@ fn channels_of(mask: u64, speakers: u64) -> u64 {
         .fold(0, |m, s| m | 1 << (mask & (s - 1)).count_ones())
 }
 
+fn pan_sides(sum: &mut [f32], mask: u64, (left, right): (f32, f32)) {
+    let (lefts, rights) = (channels_of(mask, LEFTS), channels_of(mask, RIGHTS));
+    for frame in sum.chunks_exact_mut(mask.count_ones() as usize) {
+        for (c, s) in frame.iter_mut().enumerate() {
+            if lefts >> c & 1 == 1 {
+                *s *= left;
+            } else if rights >> c & 1 == 1 {
+                *s *= right;
+            }
+        }
+    }
+}
+
 fn surround(mask: u64) -> u64 {
     if mask & BACKS == BACKS {
         BACKS
@@ -1578,10 +1591,7 @@ impl Mixed {
         }
         let (left, right) = self.law.track_gains(self.pan);
         if !self.routed && self.channels >= 2 && (left, right) != (1.0, 1.0) {
-            for frame in sum.chunks_exact_mut(self.channels) {
-                frame[0] *= left;
-                frame[1] *= right;
-            }
+            pan_sides(sum, self.mask, (left, right));
         }
         Ok(())
     }
@@ -1622,10 +1632,7 @@ fn feed_into(sum: &[f32], strip: &Mixed, fed: &Fed, pan: f64, pans: &[f64], into
             let (left, right) = strip.law.track_gains(pan);
             if fed.sides && (left, right) != (1.0, 1.0) {
                 let mut panned = sum.to_vec();
-                for frame in panned.chunks_exact_mut(ch) {
-                    frame[0] *= left;
-                    frame[1] *= right;
-                }
+                pan_sides(&mut panned, strip.mask, (left, right));
                 add_converted(&panned, ch, into, fed.channels, m.as_deref());
             } else {
                 add_converted(sum, ch, into, fed.channels, m.as_deref());
