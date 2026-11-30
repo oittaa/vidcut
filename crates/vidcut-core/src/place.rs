@@ -1525,6 +1525,16 @@ impl Merging {
         ];
         read(Some(turn), own)
     }
+
+    pub fn step_map(&self) -> Option<[f64; 6]> {
+        let back = self.back?;
+        Some(match self.turn {
+            None => back,
+            Some([a, b, x, c, d, y]) => {
+                after(back, [a, c, -(a * x + c * y), b, d, -(b * x + d * y)])
+            }
+        })
+    }
 }
 
 fn read_once(filter: FilterMethod) -> Option<FilterMethod> {
