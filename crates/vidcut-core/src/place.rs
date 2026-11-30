@@ -1445,9 +1445,10 @@ pub struct Merging {
 
 impl Merging {
     pub fn of(m: &Merge, blend: f64, (w, h): (f64, f64), masks: Masks) -> Self {
-        let turned = m.turn() != 0.0 && !m.invert_transform;
-        let turn = turned.then(|| m.unturned((w, h)));
         let filter = m.filter();
+        let one_read = m.scale() == 1.0 && filter == FilterMethod::Linear;
+        let turned = m.turn() != 0.0 && !m.invert_transform && !one_read;
+        let turn = turned.then(|| m.unturned((w, h)));
         let made = Self {
             replaces: false,
             turn,
@@ -1504,7 +1505,8 @@ impl Merging {
         };
         let [r0, r1] = flips.map(|[fx, fy]| [fx * a / s, fx * b / s, fy * c / s, fy * d / s]);
         let r = if r1[0] > r0[0] { r1 } else { r0 };
-        if r[2].abs() <= NEAR && r[0] >= 0.0 {
+        let one_read = (s - 1.0).abs() <= NEAR && own == FilterMethod::Linear;
+        if one_read || (r[2].abs() <= NEAR && r[0] >= 0.0) {
             return read(None);
         }
         let p = [w / 2.0, h / 2.0];

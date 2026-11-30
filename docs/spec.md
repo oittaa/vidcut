@@ -3695,27 +3695,35 @@ The transform of the foreground (pp. 2213, 2218):
   - Reads at the sizes 8 and 0.25 give each kernel to 5 decimals.
   - Reads at Size 1, with moves of 0.25 and 0.125 pixel, give Sinc and Bessel to 5 decimals.
   - Catmull-Rom, Mitchell, Lanczos, Sinc and Bessel have negative parts. Next to an edge, the alpha of the read can then be below 0. Clamp Coverage then counts it as 0.
-  - With a turn, the read has two steps, also at Size 1. First the filter gives the foreground at its Size, on the pixels of the output.
-    - In this step, the move m of the Center is turned back by the Angle: the move is R(−θ) m.
+  - With a turn, the read has two steps, also at Size 1. Linear at Size 1 is an exception. First the filter gives the foreground at its Size, on the pixels of the output.
+    - In this step, the middle of the foreground goes to the middle of the frame. The move m of the Center is turned back by the Angle: the move is R(−θ) m.
     - Example: m (0.25, 0.4) px at Angle 30 gives a move of (0.4165, 0.2214) px in the first step.
   - Then Linear turns that picture about the middle of the frame. It weighs the 4 nearest of those pixels.
+  - Linear at Size 1 has one step: one Linear read of the foreground at C + R(−θ)(p − C − m).
+    - Here p is the pixel of the output, and C is the middle of the frame and of the foreground.
   - At Size 1 with no move, Linear, Box, Catmull-Rom and Lanczos thus give the same picture. Cubic and Gaussian give a softer picture.
   - Measured fits of these rules, each to 0.00007 or better:
     - Linear and Box at Size 0.5 and Angle 45, and Cubic at Size 2 and Angle 30.
     - Linear and Box at Size 1 and Angle 45, and Linear at Size 1 and Angle 90.
     - Linear, Cubic, Catmull-Rom, Gaussian and Lanczos at Size 1 and Angle 30.
     - Moves of less than one pixel: Linear at Size 2 and at Size 0.5, and Cubic at Size 2.
-  - In these reads, the foreground had the size of the frame. Thus its middle was the middle of the frame.
-  - A foreground of another size and a move of whole pixels with a turn are not measured ([todo](todo/title-nodes.md)).
+    - A move of whole pixels: Linear at Size 2.
+    - A foreground of 1000 x 600 on a frame of 1920 x 1080: Linear at Size 2 with a move.
+    - Linear, Cubic and Gaussian at Size 1, with moves of whole pixels and of less than one pixel.
+  - Not measured: a move at Size 1 with Nearest Neighbor, Box, Quadratic, Catmull-Rom, Mitchell, Lanczos, Sinc or Bessel.
+  - Not measured: Linear at a Size near 1 ([todo](todo/title-nodes.md)).
   - At Size 1 with no move, Nearest Neighbor takes the pixel under the point.
   - With Nearest Neighbor and a Size other than 1, the turn takes the nearest pixel of the first step. Measured at Size 0.5 and 0.7.
     - A point of the first step on a pixel edge took the pixel above at both Sizes.
     - Across, it took the right pixel at Size 0.5, and the left pixel in 94 % of the points at Size 0.7. The rule is not measured.
   - With Invert Transform, the read has the two steps of the inverse transform: first Size 1 / s, then a turn by −θ.
     - Measured with Linear and Cubic in 3 cases, each with the Center in the middle. Each pixel fit to 0.0011.
+    - With the Center out of the middle, each Invert case gives the picture of a forward case in all pixels. 4 cases are measured.
+    - That forward case has Size 1 / s, Angle −θ and the move −R(−θ) m / s.
+    - Thus the turn is about the middle of the frame, and Linear at Size 1 has one read, as without Invert.
   - The first step is not cut at the frame. Thus a turn can bring in the foreground at its Size from outside the frame.
   - vidcut: the same, as measured. On a pixel edge, Nearest Neighbor takes the next pixel, to the right and down (not measured).
-    - With Invert Transform, the turn is also about the middle of the frame. With the Center out of the middle, this is not measured.
+    - The other filters at Size 1 with a move have the two steps. Linear reads in one step only at Size 1 exactly.
   - At Size 1, Bessel also makes an axis with no move softer. In the reads, the next row gets 0.105 of the value of the row.
   - vidcut: a foreground with no move also goes through the filter. Quadratic, Cubic, Gaussian, Mitchell and Bessel then make it softer. This is not measured yet ([todo](todo/title-nodes.md)).
   - vidcut: a kernel reads 64 pixels of the foreground at most, across and down. A wider kernel reads every second pixel or fewer. Sinc gets there below the Size 0.125 ([todo](todo/title-nodes.md)).

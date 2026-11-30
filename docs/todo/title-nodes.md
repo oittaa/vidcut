@@ -9,7 +9,7 @@
 - Text edits and Center handles of Text+ in the viewer.
 - Pictures that reach outside the frame: a Merge or a Tracker with Flatten Transform on keeps its picture there.
 - Measure a chain of two Merges that both move the picture: whose filter and Edges read it.
-- Measure a turned Merge with a foreground of another size than the frame, and with a move of whole pixels.
-- Measure a turned Merge with Invert Transform and the Center out of the middle.
+- Measure a turned Merge at Size 1 with a move, with Nearest Neighbor, Box, Quadratic, Catmull-Rom, Mitchell, Lanczos, Sinc and Bessel.
+- Measure a turned Merge with Linear at a Size near 1.
 - Measure a Merge at Size 1 with no move, with Gaussian and with Bessel: is the foreground softer?
 - Read the whole kernel of a Merge filter at a Size below 0.125.
