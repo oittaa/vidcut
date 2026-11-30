@@ -2397,6 +2397,15 @@ impl Node {
     pub const MASK_RANGE: [f64; 2] = [0.0, 1.0];
     pub const MASK_RANGES: (f64, f64) = (-1e6, 1e6);
 
+    pub fn linked(&self, v: EffectValue) -> bool {
+        (v == EffectValue::Center && self.connect.is_some())
+            || self.connect_numbers.iter().any(|k| k.value == v)
+    }
+
+    fn kept_in(&self, v: EffectValue, x: f64) -> f64 {
+        self.range_of(v).map_or(x, |(low, high)| x.clamp(low, high))
+    }
+
     pub fn new(name: &str, tool: Tool, place: [f64; 2]) -> Self {
         Self {
             name: name.to_string(),
@@ -2798,9 +2807,11 @@ impl Composition {
             .collect();
         for ((n, to), values) in out.nodes.iter_mut().zip(points).zip(numbers) {
             if let Some(to) = to {
+                let to = to.map(|x| n.kept_in(EffectValue::Center, x));
                 n.write_point(EffectValue::Center, to);
             }
             for (v, x) in values {
+                let x = n.kept_in(v, x);
                 n.write(v, x);
             }
         }

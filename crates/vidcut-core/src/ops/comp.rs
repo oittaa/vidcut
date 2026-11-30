@@ -1030,7 +1030,7 @@ pub fn set(
         }
         _ => {}
     }
-    for (v, x) in left.into_iter().filter(|(v, _)| !named.contains(v)) {
+    for (v, x) in left {
         next.write(v, x);
     }
     *n = node_checked(&next)?;
@@ -1208,9 +1208,10 @@ fn left_numbers(
     let (Some(numbers), Some(n)) = (&change.connect_numbers, node_of(p, id, name)) else {
         return Ok(Vec::new());
     };
+    let (named, _) = named_values(n, change)?;
     let gone: Vec<EffectValue> = (n.connect_numbers.iter())
         .map(|k| k.value)
-        .filter(|v| !numbers.iter().any(|k| k.value == *v))
+        .filter(|v| !numbers.iter().any(|k| k.value == *v) && !named.contains(v))
         .collect();
     let Some(first) = gone.first() else {
         return Ok(Vec::new());
@@ -1409,6 +1410,14 @@ pub fn key(
         && m.locks(v)
     {
         return Err(reference_locked(name));
+    }
+    if let (KeyPart::Node, Some(v)) = (&part, value)
+        && n.linked(v)
+    {
+        return Err(Error::invalid(format!(
+            "{name}'s {} follows a tracker, so it takes no keyframes",
+            v.name().replace('_', " ")
+        )));
     }
     let label = n.tool.label().to_string();
     let keyed = match part {

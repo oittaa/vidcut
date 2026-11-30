@@ -821,10 +821,7 @@ fn grip_value(grip: Grip) -> Option<EffectValue> {
 }
 
 fn pinned(n: &Node, grip: Grip) -> bool {
-    let v = grip_value(grip);
-    n.locked
-        || (n.connect.is_some() && v == Some(EffectValue::Center))
-        || n.connect_numbers.iter().any(|k| Some(k.value) == v)
+    n.locked || grip_value(grip).is_some_and(|v| n.linked(v))
 }
 
 fn reach(grip: Grip, at: Pos2, press: Pos2, middle: Pos2) -> f32 {

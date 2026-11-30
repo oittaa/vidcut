@@ -1359,7 +1359,7 @@ impl Keyed for Node {
         let locked = |v: EffectValue| matches!(&self.tool, Tool::Merge(m) if m.locks(v));
         EffectValue::ALL
             .into_iter()
-            .filter(|v| self.read_point(*v).is_some() && !locked(*v))
+            .filter(|v| self.read_point(*v).is_some() && !locked(*v) && !self.linked(*v))
             .collect()
     }
 

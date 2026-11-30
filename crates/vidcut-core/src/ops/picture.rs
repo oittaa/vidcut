@@ -1368,6 +1368,14 @@ fn connect_checked(c: &Composition, n: &Node) -> Result<()> {
                 n.tool.label()
             )));
         }
+        if let Tool::Merge(m) = &n.tool
+            && m.locks(k.value)
+        {
+            return Err(Error::invalid(format!(
+                "{}'s {what} is the size of the picture while auto_resolution is on",
+                n.name
+            )));
+        }
         if n.connect_numbers[..i].iter().any(|o| o.value == k.value) {
             return Err(Error::invalid(format!(
                 "{} follows two outputs with its {what}: give one",
