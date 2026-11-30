@@ -1550,6 +1550,8 @@ The draw:
     - A clipped line then goes from the first to the last glyph that stays. Thus a Line or Text border goes around only these glyphs.
     - On a Circle, the lines are laid out as for Point. Then a `Ring` turns each glyph about Center to its place on the circle.
     - A border on a Circle is one box for each glyph. The `Ring` turns each box as it turns its glyph.
+    - On a Path, a `Track` cuts each segment into short steps and adds up their lengths. It puts each glyph at the arc length of the middle of its advance, turned to the tangent there.
+    - `Bend` is a `Ring` or a `Track`. Each gives a `Stood` for each glyph and each box.
     - A fill fills the outlines of the glyphs or the boxes. An outline strokes them. Outside Only takes the fill away from the stroke.
     - The texture of the element stays in `Letters`, keyed by `burn::Lettering`. The key holds the text, the font, the values of the text and of the element, and the size of the picture. Thus a still text is laid out once.
     - The softness is a blur stage of the program, so the GPU blurs the element.

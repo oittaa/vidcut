@@ -1262,6 +1262,7 @@ fn node_speed(v: EffectValue) -> f64 {
         | EffectValue::Tracking
         | EffectValue::LineSpacing
         | EffectValue::LayoutSize
+        | EffectValue::PositionOnPath
         | EffectValue::VerticalJustify
         | EffectValue::HorizontalJustify
         | EffectValue::ShadingOffset
@@ -2521,7 +2522,10 @@ fn node_rows(
             text_layout_rows(ui, (slot, t), acts);
             center_row(ui, i, (slot, n), sight, acts);
             value(ui, acts, V::LayoutSize, "Layout Size");
-            if t.arrangement() != TextLayout::Point {
+            if t.arrangement() == TextLayout::Path {
+                value(ui, acts, V::PositionOnPath, "Position on Path");
+            }
+            if matches!(t.arrangement(), TextLayout::TextBox | TextLayout::Circle) {
                 value(ui, acts, V::Width, "Width");
             }
             if t.arrangement() == TextLayout::TextBox {

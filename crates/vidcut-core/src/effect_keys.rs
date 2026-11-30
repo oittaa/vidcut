@@ -274,7 +274,7 @@ fn point_slot(kind: &mut EffectKind, value: EffectValue) -> Point<'_> {
 }
 
 impl EffectValue {
-    pub const ALL: [EffectValue; 184] = [
+    pub const ALL: [EffectValue; 185] = [
         EffectValue::Blend,
         EffectValue::Strength,
         EffectValue::VerticalStrength,
@@ -370,6 +370,7 @@ impl EffectValue {
         EffectValue::Tracking,
         EffectValue::LineSpacing,
         EffectValue::LayoutSize,
+        EffectValue::PositionOnPath,
         EffectValue::VerticalAnchor,
         EffectValue::HorizontalAnchor,
         EffectValue::VerticalJustify,
@@ -869,6 +870,10 @@ fn text_slot(t: &mut TextPlus, value: EffectValue) -> Slot<'_> {
         V::Width => (t.width.get_or_insert(TextPlus::BOX), Mask::SIZES),
         V::Height => (t.height.get_or_insert(TextPlus::BOX), Mask::SIZES),
         V::LayoutSize => (t.layout_size.get_or_insert(1.0), TextPlus::VALUES),
+        V::PositionOnPath => (
+            t.position_on_path.get_or_insert(TextPlus::ALONG),
+            TextPlus::VALUES,
+        ),
         V::Angle => (t.angle.get_or_insert(0.0), Mask::TURNS),
         _ => return None,
     })

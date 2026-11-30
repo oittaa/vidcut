@@ -3777,6 +3777,7 @@ The values of a new Text+ node:
 - Layout: Point. Center: (0.5, 0.5). Size: 1. Angle: 0.
 - Text Box: Width 0.5, Height 0.5, Wrap to Text Box on, Clip to Text Box off.
 - Circle: Width 0.5, Fit Characters Adjust Spacing to Fit.
+- Path: Position on Path 0.5, and no path.
 
 The controls:
 
@@ -3787,6 +3788,7 @@ The controls:
 - The Text tab has Tracking, Line Spacing, V Anchor, V Justify, H Anchor and H Justify (pp. 2383–2384).
 - The Layout tab has Type, Center, Size and Angle (p. 2387). A Text Box also has Wrap to Text Box, Clip to Text Box, Width and Height.
 - A Circle also has Width and Fit Characters. The manual shows Height only for a Text Box (p. 2387).
+- A Path also has Position on Path (p. 2387).
 - A typed value can go past the end of a slider. The program takes:
   - Size, the Width and Height of a Text Box, Thickness, Round and Softness: 0 to 1000000.
   - Opacity: 0 to 1.
@@ -3813,7 +3815,6 @@ The size and the place of the text, with S the Size:
 The layouts (p. 2387):
 
 - The Type menu of the Layout tab has Point, Text Box, Circle and Path. The manual calls Text Box "Frame".
-  - vidcut has Point, Text Box and Circle ([todo](todo/title-nodes.md)).
 - Point: the anchors put the text on Center, as above. H Justify changes nothing.
   - vidcut: V Justify changes nothing either. (not measured)
 - Text Box: the text lies in a box of Width × W by Height × H, about Center.
@@ -3860,6 +3861,28 @@ The layouts (p. 2387):
   - Each border level gives the boxes of the Character level, also on two lines and with rounded corners.
   - The Offset of a shading element moves the placed text across the layout.
   - H Justify and V Justify change nothing.
+- Path: the text runs along a path (p. 2387). The 14 cases below use one text of one line.
+  - Each point of the path is an offset from Center, in picture widths and picture heights, y up.
+  - Each point has a left and a right handle, relative to the point. Each segment is a cubic Bezier curve.
+  - The draw in the viewer puts each handle one third of the way to the next point. Thus each segment is straight.
+  - With no path, the text lies as for Point (1 case).
+  - The text is laid out as for Point. The point that Point puts on Center goes on the path at Position on Path.
+  - Position on Path is a part of the arc length of the path, from its first point.
+    - On the curve, a place by the points is 3.4 px away from the place by the arc length (1 case).
+  - Below 0 and above 1, the text goes on along the line of the end of the path (2 cases, p. 2387).
+  - Each character turns with the path about the middle of its advance, as on a Circle.
+  - The advances go along the path itself, also at V Anchor −1 and 1. The characters crowd inside a corner and spread outside it.
+  - H Anchor −1 puts the start of the line on the place, 1 its end (1 case each).
+  - V Anchor −1 puts the top of the block on the path, 1 the baseline (1 case each).
+  - The Size and the Center of the layout scale and move the path with the text (1 case each).
+  - After the draw, the path has a keyframe at frame 0. The menu of "Right-click here for shape animation" animates the path (p. 2388).
+- vidcut, for the Path (not measured):
+  - With one point, the text lies as for Point.
+  - The Angle of the layout turns the path with the text.
+  - A second line follows the path at the distance of its baseline.
+  - A border is one box for each character, as on a Circle.
+  - The path has no keyframes, and the viewer has no tools for the path ([todo](todo/title-nodes.md)). The `path` value of `comp.set` sets the points.
+  - vidcut keeps at most 128 points in a path, as in a polygon mask.
 
 The shading elements:
 

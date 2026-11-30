@@ -628,6 +628,8 @@ fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
             taken(&mut left.clip_to_box, &mut t.clip_to_box);
             given(&mut left.fit_characters, &mut t.fit_characters);
             given(&mut left.layout_size, &mut t.layout_size);
+            taken(&mut left.path, &mut t.path);
+            given(&mut left.position_on_path, &mut t.position_on_path);
             given(&mut left.angle, &mut t.angle);
             shading_applied(t.element_mut(element_of(&mut left)?), &mut left)?;
         }
