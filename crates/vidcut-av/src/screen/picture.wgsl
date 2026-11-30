@@ -1694,7 +1694,7 @@ fn merge_texel(at: vec2<i32>, size: vec2<i32>, edges: i32) -> vec4<f32> {
 }
 
 const MERGE_PI: f32 = 3.14159265;
-const MERGE_TAPS: i32 = 64;
+const MERGE_CHUNK: i32 = 64;
 const MERGE_BESSEL: f32 = 3.2383154;
 const MERGE_KAISER: f32 = 106.29285824;
 
@@ -1854,39 +1854,44 @@ fn merge_filtered(q: vec2<f32>, size: vec2<i32>, edges: i32) -> vec4<f32> {
         lo = vec2<i32>(i32(floor(q.x - 0.5 - reach.x)) + 1, i32(ceil(q.y - 1.5 - reach.y)));
         hi = vec2<i32>(i32(floor(q.x + 0.5 + reach.x)), i32(ceil(q.y - 0.5 + reach.y)) - 1);
     }
-    let step = max((hi - lo) / MERGE_TAPS + 1, vec2<i32>(1));
-    var across: array<f32, 65>;
     var total_x = 0.0;
-    var n = 0;
-    for (var i = lo.x; i <= hi.x && n < 65; i += step.x) {
-        let w = merge_weight((f32(i) + 0.5 - q.x) / wide.x, kernel, window);
-        across[n] = w;
-        total_x += w;
-        n++;
+    for (var i = lo.x; i <= hi.x; i++) {
+        total_x += merge_weight((f32(i) + 0.5 - q.x) / wide.x, kernel, window);
     }
-    var color = vec4<f32>(0.0);
     var total_y = 0.0;
-    var m = 0;
-    for (var j = lo.y; j <= hi.y && m < 65; j += step.y) {
-        let wy = merge_weight((f32(j) + 0.5 - q.y) / wide.y, kernel, window);
-        total_y += wy;
-        m++;
-        if wy == 0.0 {
-            continue;
-        }
-        var row = vec4<f32>(0.0);
-        var k = 0;
-        for (var i = lo.x; k < n; i += step.x) {
-            if across[k] != 0.0 {
-                row += across[k] * merge_texel(vec2<i32>(i, j), size, edges);
-            }
-            k++;
-        }
-        color += wy * row;
+    for (var j = lo.y; j <= hi.y; j++) {
+        total_y += merge_weight((f32(j) + 0.5 - q.y) / wide.y, kernel, window);
     }
     let total = total_x * total_y;
     if abs(total) < 1e-6 {
         return vec4<f32>(0.0);
+    }
+    var first = lo;
+    var last = hi;
+    if edges == 0 {
+        first = max(lo, vec2<i32>(0));
+        last = min(hi, size - 1);
+    }
+    var color = vec4<f32>(0.0);
+    var across: array<f32, 64>;
+    for (var c = first.x; c <= last.x; c += MERGE_CHUNK) {
+        let n = min(MERGE_CHUNK, last.x - c + 1);
+        for (var k = 0; k < n; k++) {
+            across[k] = merge_weight((f32(c + k) + 0.5 - q.x) / wide.x, kernel, window);
+        }
+        for (var j = first.y; j <= last.y; j++) {
+            let wy = merge_weight((f32(j) + 0.5 - q.y) / wide.y, kernel, window);
+            if wy == 0.0 {
+                continue;
+            }
+            var row = vec4<f32>(0.0);
+            for (var k = 0; k < n; k++) {
+                if across[k] != 0.0 {
+                    row += across[k] * merge_texel(vec2<i32>(c + k, j), size, edges);
+                }
+            }
+            color += wy * row;
+        }
     }
     return color / total;
 }

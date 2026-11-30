@@ -3705,7 +3705,16 @@ The transform of the foreground (pp. 2213, 2218):
   - vidcut: the first step also moves the foreground to the Center. A move of less than one pixel with a turn is not measured.
   - At Size 1, Bessel also makes an axis with no move softer. In the reads, the next row gets 0.105 of the value of the row.
   - vidcut: a foreground with no move also goes through the filter. Quadratic, Cubic, Gaussian, Mitchell and Bessel then make it softer. This is not measured yet ([todo](todo/title-nodes.md)).
-  - vidcut: a kernel reads 64 pixels of the foreground at most, across and down. A wider kernel reads every second pixel or fewer. Sinc gets there below the Size 0.125 ([todo](todo/title-nodes.md)).
+  - A wide kernel reads each pixel in its reach. Sinc at the Sizes 0.2, 0.1 and 0.05 reads 40, 80 and 160 pixels across.
+    - These reads fit the full kernel to 0.000001. Lanczos at 0.05 and Linear at 0.04 and 0.02 fit too. The X and Y axes give the same.
+    - A read of every second or every third pixel is off by 0.005 to 0.064.
+  - Outside the area of the foreground, the output shows only the background. A band of about one pixel outside the area keeps the read.
+    - The foreground was a Background with a Rectangle on its effect mask. Its area is the area of the Rectangle, not the white of the picture.
+    - Sinc at Size 0.1 and 0.05, and Lanczos at 0.05: pixels with their centers 0.5 pixel outside the area keep the read. The next pixels show only the background.
+    - With the Rectangle inverted, the area is the whole frame. The ringing of the kernel then shows in the clear part.
+    - At Size 1 with a move of 0.25 pixel, a pixel with its center 1.25 pixel outside kept its read. Thus the width of the band is not measured.
+    - In an inverted Merge at Size 2, two pixels just outside the frame of the foreground showed only the background.
+  - vidcut: the read uses the full kernel, as measured. The read does not stop at the area of the foreground ([todo](todo/title-nodes.md)).
 - Window Method: Hanning. It shows only with Sinc and Bessel. It has Hanning, Hamming, Blackman and Kaiser (p. 2217). t is d over the reach of the filter:
   - Hanning: 0.5 + 0.5 cos(πt). Hamming: 0.54 + 0.46 cos(πt).
   - Blackman: 0.42 + 0.5 cos(πt) + 0.08 cos(2πt). Kaiser: I0(6.5 √(1 − t²)) / I0(6.5).

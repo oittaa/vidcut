@@ -1565,7 +1565,9 @@ The draw:
     - Where the foreground gets smaller, the kernel gets wider: the length of each row of the map widens it on that axis.
     - `merge_mask` reads the mask of the stage. With `Merging.mask_map`, it reads the mask through that map, as Linear does, and it is 0 outside the picture.
     - Bessel reads one more pixel to the right and to the top, and its window goes on past its reach (`merge_weight`).
-    - It reads at most `MERGE_TAPS` pixels across and down. Where the kernel is wider, it reads every n-th pixel. Why: a very small foreground would otherwise read thousands of pixels for each pixel of the output.
+    - It reads each pixel in the reach of the kernel, as the spec does. It keeps the weights across in parts of `MERGE_CHUNK`.
+    - With the Canvas edges, it reads only the pixels of the foreground, because the others are 0. The sum of the weights still counts them.
+    - Thus with Canvas, the work for one pixel of the output is at most the size of the foreground. With the other edges, the work grows as 1 / Size².
   - `merge_cover` stops the coverage of Normal and Screen at 1 when `Merging.clamp` is on.
   - The masks of a Merge go into one picture before the draw (`mask_room`, `mask_made`). `fs_merge` then mixes the background and the result by the mask and Blend.
   - With `Merging.replaces`, the result of `fs_merge` is the foreground that `merge_fore` reads, with no mode.
