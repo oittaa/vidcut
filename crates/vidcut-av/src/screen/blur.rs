@@ -15,7 +15,10 @@ use vidcut_core::model::{
     QUALIFIER_LUMA, QUALIFIER_SAT_SCALE,
 };
 use vidcut_core::place::{
-    Blurring, Boxing, Converting, Escaping, Figure, GlowSpread, Glowing, GrainTile, Graining, Inking, Level, Making, Masks, Merging, Noising, Op, Outline, Painting, Picturing, Placing, Program, Rippling, Shading, Shaping, Sharpening, Skying, Softening, Tiling, Work, Working, Lookup,
+    Blurring, Boxing, Converting, Escaping, Figure, GlowSpread, Glowing, GrainTile, Graining,
+    Inking, Level, Lookup, Making, Masks, Merging, Noising, Op, Outline, Painting, Picturing,
+    Placing, Program, Rippling, Shading, Shaping, Sharpening, Skying, Softening, Tiling, Work,
+    Working,
 };
 use vidcut_core::window_key::{
     CURVE_SAMPLE, FAR_OUTSIDE, Keying, Outline as WindowOutline, Shaped, texel_map,
@@ -570,7 +573,7 @@ fn merge_bytes(m: &Merging, masked: bool) -> Vec<u8> {
         g,
         h,
         i,
-        0.0,
+        flag(m.widens),
     ];
     floats.extend(corners.iter().flatten());
     float_bytes(&floats)
@@ -3078,6 +3081,7 @@ mod tests {
                 affine: [10.0, 0.0, 0.5, 0.0, 20.0, -0.5],
                 inverse: true,
             }),
+            widens: false,
             ..usual
         };
         let bytes = super::merge_bytes(&m, false);

@@ -4,7 +4,9 @@ use crate::composition::{Corner, Frames, cleaned};
 use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::model::{
-    Background, Composition, Connect, DaySky, Ease, EffectValue, FastNoise, ImageFormat, Mandelbrot, MotionPath, Node, PathSample, Pattern, PatternKind, Plasma, Project, ShadingElement, Tool, ToolType, Tracker, TrackerOperation,
+    Background, Composition, Connect, DaySky, Ease, EffectValue, FastNoise, ImageFormat,
+    Mandelbrot, MotionPath, Node, PathSample, Pattern, PatternKind, Plasma, Project,
+    ShadingElement, Tool, ToolType, Tracker, TrackerOperation,
 };
 use crate::request::{NodeChange, NodeInput, PatternTrim};
 

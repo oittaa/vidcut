@@ -6,10 +6,16 @@ use crate::error::{Error, Result};
 use crate::keyframes::PictureValue;
 use crate::model::{
     AdaptiveMode, ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping, BlurFilter,
-    Border, CellShape, Clip, ClipScaling, CompositeMode, Composition, Crop, DaySky, DynamicZoom, Effect, EffectKeys, EffectKind, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod, FindValues, FitCharacters, GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput, GradientRepeat, GradientStop, GradientType, GrainComposite, ImageFormat, InterpolationSpace, Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation, Project, ReferenceTime, MappingType,
-    ShadingElement, Sharpen, Stabilization, Stabilizing, SubPixel, TextLayout, TextPlus, Tool,
-    TrackKind, Tracker, TrackerMerge, TrackerOperation, Vignette, VignetteMode, VignetteShape,
-    WindowMethod, ZoomBox,
+    Border, CellShape, Clip, ClipScaling, CompositeMode, Composition, Crop, DaySky, DynamicZoom,
+    Effect, EffectKeys, EffectKind, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod,
+    FindValues, FitCharacters, GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput,
+    GradientRepeat, GradientStop, GradientType, GrainComposite, ImageFormat, InterpolationSpace,
+    Mandelbrot, MandelbrotGradient, MappingType, Mask, MaskChannel, Merge, MergeEdges,
+    MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel,
+    PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation, Project,
+    ReferenceTime, ShadingElement, Sharpen, Stabilization, Stabilizing, SubPixel, TextLayout,
+    TextPlus, Tool, TrackKind, Tracker, TrackerMerge, TrackerOperation, Vignette, VignetteMode,
+    VignetteShape, WindowMethod, ZoomBox,
 };
 use crate::request::{DynamicZoomSet, NodeInput, StabilizationSet};
 

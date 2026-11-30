@@ -1959,15 +1959,13 @@ fn merge_map(at: vec2<f32>) -> vec3<f32> {
 }
 
 fn merge_wide(at: vec2<f32>, q: vec2<f32>) -> vec2<f32> {
-    if i32(merging.more.w) == 0 {
-        let w = dot(merging.z.xy, at) + merging.z.z;
-        let across = (merging.x.xy - q.x * merging.z.xy) / w;
-        let down = (merging.y.xy - q.y * merging.z.xy) / w;
-        return vec2<f32>(length(across), length(down));
+    if merging.z.w < 0.5 {
+        return vec2<f32>(1.0);
     }
-    let dx = merge_map(at + vec2<f32>(0.5, 0.0)).xy - merge_map(at - vec2<f32>(0.5, 0.0)).xy;
-    let dy = merge_map(at + vec2<f32>(0.0, 0.5)).xy - merge_map(at - vec2<f32>(0.0, 0.5)).xy;
-    return vec2<f32>(length(vec2<f32>(dx.x, dy.x)), length(vec2<f32>(dx.y, dy.y)));
+    let w = dot(merging.z.xy, at) + merging.z.z;
+    let across = (merging.x.xy - q.x * merging.z.xy) / w;
+    let down = (merging.y.xy - q.y * merging.z.xy) / w;
+    return vec2<f32>(length(across), length(down));
 }
 
 fn merge_fore(at: vec2<f32>) -> vec4<f32> {

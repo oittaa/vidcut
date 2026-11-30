@@ -5,6 +5,7 @@
 - Number plates, animals and screens as subjects.
 - Measure the Blend of a Tracker with BG Only and BG Over FG, and with FG Only on two more frames and with a mask.
 - Measure whether a track follows the keyframes of Search Width and Search Height.
+- Measure the foreground alone at the hard edge of the filter test of Corner Positioning, to check the partial pixel.
 - Flatten Transform of the Tracker.
 - Measure the kernels of the Filter Method of a Tracker at Size 8 and 0.25, as for a Merge.
 - The outputs Perspective Position, Steady and Unsteady of the Tracker.

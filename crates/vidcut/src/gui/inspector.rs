@@ -15,7 +15,18 @@ use vidcut_core::generators::{Axis, CENTER};
 use vidcut_core::keyframes::PictureValue;
 use vidcut_core::model::{
     AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping,
-    BlurFilter, Border, BorderLevel, CellShape, CircleShape, Clip, ClipRetime, ClipScaling, ColorSpaceTransform, CompositeMode, Composition, Connect, DaySky, DynamicZoom, Ease, EbuLevel, Effect, EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod, FindModel, FindValues, FitCharacters, GaussianBlur, Generator, Glow, GlowAlpha, GlowFraming, GlowOutput, Gradient, GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset, InterpolationSpace, JoinStyle, Keyframe, Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaOperation, Project, ReferenceTime, Retime, ShadingElement, Sharpen, Speed, SubPixel, Subject, TextLayout, TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, TransformGamma, TransformSpace, Upscaler, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox, MappingType,
+    BlurFilter, Border, BorderLevel, CellShape, CircleShape, Clip, ClipRetime, ClipScaling,
+    ColorSpaceTransform, CompositeMode, Composition, Connect, DaySky, DynamicZoom, Ease, EbuLevel,
+    Effect, EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod,
+    FindModel, FindValues, FitCharacters, GaussianBlur, Generator, Glow, GlowAlpha, GlowFraming,
+    GlowOutput, Gradient, GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset,
+    InterpolationSpace, JoinStyle, Keyframe, Mandelbrot, MandelbrotGradient, MappingType, Mask,
+    MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode,
+    PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Plasma,
+    PlasmaOperation, Project, ReferenceTime, Retime, ShadingElement, Sharpen, Speed, SubPixel,
+    Subject, TextLayout, TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge,
+    TrackerOperation, TransformGamma, TransformSpace, Upscaler, Vignette, VignetteMode,
+    VignetteShape, WindowMethod, ZoomBox,
 };
 use vidcut_core::ops::picture::{cleared, effect_checked, has_picture};
 use vidcut_core::place::{crop_unit, mapped};

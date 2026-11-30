@@ -3,7 +3,13 @@ use std::collections::HashSet;
 use crate::effect_keys::Keyed;
 use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, Blur, BlurClipping,
-    BlurFilter, BorderLevel, CircleShape, Clip, Composition, Connect, DaySky, EffectKind, EffectType, EffectValue, FastNoise, FilterMethod, FitCharacters, GradientRepeat, GradientStop, GradientType, ImageFormat, InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MotionPath, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Plasma, PlasmaCircle, PlasmaOperation, Project, ReferenceTime, ShadingElement, SubPixel, TextLayout, TextPlus, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation, WindowMethod, MappingType,
+    BlurFilter, BorderLevel, CircleShape, Clip, Composition, Connect, DaySky, EffectKind,
+    EffectType, EffectValue, FastNoise, FilterMethod, FitCharacters, GradientRepeat, GradientStop,
+    GradientType, ImageFormat, InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient,
+    MappingType, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MotionPath, Node,
+    NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Plasma,
+    PlasmaCircle, PlasmaOperation, Project, ReferenceTime, ShadingElement, SubPixel, TextLayout,
+    TextPlus, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::FileClock;

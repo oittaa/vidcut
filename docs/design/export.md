@@ -1428,7 +1428,7 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - `place::cornered` reads the place of each corner pattern on the frame of the file.
   - With Perspective, `place::squared` gives the projective map from the unit square to the four places. The lookup is a `Lookup::Plane`, a 3 × 3 matrix.
   - With Bi-Linear, the lookup is a `Lookup::Bilinear`: the four places and an affine map. Perspective Positioning reads at the bilinear point. Corner Positioning solves for it in the shader.
-  - The filter is Linear, whatever the Filter Method of the Tracker holds.
+  - It reads the foreground with the Linear filter and the Canvas edges, whatever the Tracker holds. `Merging.widens` is off: the kernel does not get wider where the foreground gets smaller.
   - BG Only gives the register of the background. BG Over FG reads the background with no move.
 - A Text+ gives one `Op::Text` for each shading element that is on, back to front. The `Inking` of the op holds the text and the element.
   - An element with softness gets an `Op::Work` with a blur in the same register.
@@ -1488,7 +1488,7 @@ The draw:
     - Where the foreground gets smaller, the kernel gets wider: the length of each row of the map widens it on that axis.
     - Bessel reads one more pixel to the right and to the top, and its window goes on past its reach (`merge_weight`).
     - `merge_map` gives the pixel of the foreground for each kind of `place::Lookup`. `merge_unit` solves the bilinear map of Corner Positioning.
-    - `merge_wide` gives the rows of the map: from the matrix for a `Lookup::Plane`, and by steps of half a pixel for a `Lookup::Bilinear`.
+    - `merge_wide` gives the length of each row of the map, from its matrix. With `Merging.widens` off, it gives 1.
     - It reads at most `MERGE_TAPS` pixels across and down. Where the kernel is wider, it reads every n-th pixel. Why: a very small foreground would otherwise read thousands of pixels for each pixel of the output.
   - `merge_cover` stops the coverage of Normal and Screen at 1 when `Merging.clamp` is on.
   - The masks of a Merge go into one picture before the draw (`mask_room`, `mask_made`). `fs_merge` then mixes the background and the result by the mask and Blend.

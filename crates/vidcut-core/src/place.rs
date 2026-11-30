@@ -5,7 +5,14 @@ use crate::grade::{inverse, product};
 use crate::keyframes::PictureValue;
 use crate::model::{
     ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping, BlurFilter, Border,
-    CellShape, CircleShape, ColorSpaceTransform, CompositeMode, Composition, DaySky, Effect, EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod, Glow, GlowAlpha, GlowFraming, GlowOutput, Grade, GradientRepeat, GradientStop, GradientType, InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Media, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, Pattern, Picture, PivotType, Plasma, PlasmaOperation, ReferenceTime, Scaling, ShadingElement, Sharpen, TextPlus, Tool, Tracker, TrackerMerge, TrackerOperation, VideoInfo, Vignette, VignetteMode, VignetteShape, WindowMethod, MappingType,
+    CellShape, CircleShape, ColorSpaceTransform, CompositeMode, Composition, DaySky, Effect,
+    EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod, Glow,
+    GlowAlpha, GlowFraming, GlowOutput, Grade, GradientRepeat, GradientStop, GradientType,
+    InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, MappingType, Mask, MaskChannel,
+    Media, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, Pattern,
+    Picture, PivotType, Plasma, PlasmaOperation, ReferenceTime, Scaling, ShadingElement, Sharpen,
+    TextPlus, Tool, Tracker, TrackerMerge, TrackerOperation, VideoInfo, Vignette, VignetteMode,
+    VignetteShape, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::{Moving, Placed};
@@ -1380,12 +1387,14 @@ pub struct Merging {
     pub clamp: bool,
     pub masks: Masks,
     pub replaces: bool,
+    pub widens: bool,
 }
 
 impl Merging {
     pub fn of(m: &Merge, blend: f64, (w, h): (f64, f64), masks: Masks) -> Self {
         Self {
             replaces: false,
+            widens: true,
             back: m.lookup((w, h)).map(Lookup::affine),
             edges: m.edges(),
             filter: m.filter(),
@@ -2008,8 +2017,10 @@ pub fn composed(
                     }
                     return b;
                 };
-                let base = match t.operation().takes_corners() {
+                let corners = t.operation().takes_corners();
+                let base = match corners {
                     true => Merge {
+                        edges: Some(MergeEdges::Canvas),
                         filter_method: None,
                         window_method: None,
                         ..t.merging()
@@ -2019,6 +2030,7 @@ pub fn composed(
                 let moved = |back: Lookup, replaces: bool, shaped: Masks, mix: f64| Merging {
                     back: Some(back),
                     replaces,
+                    widens: !corners,
                     ..Merging::of(&base, mix, (w, h), shaped)
                 };
                 let picture = fore.unwrap_or(b);
