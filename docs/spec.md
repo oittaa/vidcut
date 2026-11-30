@@ -5922,7 +5922,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Stabilize after a speed of 50 % moves the picture the same way, with a smaller zoom.
 - vidcut:
   - `picture.stabilize` analyzes the clip and stores the correction on the clip, with the values that it used.
-    - It reads each frame of the file from the In to the Out of the clip.
+    - It reads each frame of the source from the In to the Out of the clip. The source is the file, or the content of a compound clip.
     - It reads the picture after the composition of the Effects page, before the crop and the transform. Thus it refers back to the source, as on p. 295.
     - `mode`, `camera_lock`, `zoom`, `cropping_ratio`, `smooth` and `strength` set the values first.
     - It returns the frames, the zoom, and the motion and the shake before and after the correction.
@@ -5937,7 +5937,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Camera Lock greys out Cropping Ratio, Smooth and Strength.
   - The correction comes first, then the crop, then the transform.
     - The correction moves the source under the crop. The crop keeps its place, and the zoom of the correction does not scale it.
-    - A trim, a split, a slip or a speed change keeps the correction of each frame of the file.
+    - A trim, a split, a slip or a speed change keeps the correction of each frame of the source.
   - With Zoom on, one zoom for the whole clip keeps the black edges out of each frame.
   - Camera Lock holds the view of the first frame of the clip.
   - Measured by script, with `Stabilize()` of the scripting API and a source that shakes:

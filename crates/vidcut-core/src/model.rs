@@ -5030,13 +5030,14 @@ impl StabilizeMode {
     }
 }
 
-/// The correction of each frame of the file that a stabilization made.
+/// The correction of each frame of the source that a stabilization made.
+/// The source is the file of a clip, or the content of a compound clip.
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Stabilized {
     /// The values that made it.
     #[serde(flatten)]
     pub with: Stabilizing,
-    /// The frame of the file of the first correction. The frames before it
+    /// The frame of the source of the first correction. The frames before it
     /// take the first correction, and the frames after the last take the
     /// last.
     pub first: i64,
