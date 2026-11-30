@@ -5827,6 +5827,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Only a corrector of the grade of a clip has a Magic Mask. Each click is from 0 to 1 across and down the frame.
   - A click on a frame outside the clip, for example after a split, makes no mask. An export skips it.
   - The Magic Mask palette of the Color page is between Window and Key. `gui.page` with `palette` `magic_mask` selects it.
+    - Its tab is "AI Magic Mask 2", the measured title.
     - The toolbar, the two halves under it and the empty list are as measured. The toolbar has the controls that vidcut has.
     - The right half has Quality.
   - A click in the viewer sends `grade.mask.click`. Add Click makes a positive click, and Subtract Click a negative click.
