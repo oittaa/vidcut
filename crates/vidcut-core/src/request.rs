@@ -4154,6 +4154,9 @@ pub enum Request {
     },
     /// Take the track off a window of a corrector of the grade of a clip,
     /// or with `timeline` of the timeline grade. The window values stay.
+    /// With `frames`, take off only the matrices of those frames. A frame
+    /// in a gap then blends the matrices at the ends of the gap linearly.
+    /// A track with no matrix left goes.
     #[serde(rename = "grade.window.track.clear")]
     GradeWindowTrackClear {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4169,6 +4172,10 @@ pub enum Request {
         node: u32,
         /// The number of the window in the window list, from 0.
         window: usize,
+        /// The first and the last source frame to clear, counted as the
+        /// `first` of the track is. Left out: the whole track.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frames: Option<[i64; 2]>,
     },
     /// Magic Mask: click on a person or a thing in the frame, to add it to
     /// the mask of a corrector of the grade of a clip. A negative click

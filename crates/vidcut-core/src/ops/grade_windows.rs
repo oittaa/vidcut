@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::error::{Error, Result};
 use crate::model::{
     CurvePoint, DynamicsProfile, Grade, GradeNode, GradeWindow, Project, WindowKind, WindowShape,
@@ -292,10 +294,26 @@ fn track_checked(t: &WindowTrack) -> Result<()> {
             t.matrices.len()
         )));
     }
-    if t.matrices.iter().flatten().any(|v| !v.is_finite()) {
+    if t.matrices.first().is_some_and(Option::is_none)
+        || t.matrices.last().is_some_and(Option::is_none)
+    {
+        return Err(Error::invalid(
+            "the first and the last matrix of a track are not null",
+        ));
+    }
+    if t.matrices
+        .iter()
+        .flatten()
+        .flatten()
+        .any(|v| !v.is_finite())
+    {
         return Err(Error::invalid("each matrix of a track takes nine numbers"));
     }
-    match t.matrices.iter().position(|m| !invertible(m)) {
+    match t
+        .matrices
+        .iter()
+        .position(|m| m.is_some_and(|m| !invertible(&m)))
+    {
         Some(i) => Err(Error::invalid(format!(
             "matrix {i} of the track has no inverse"
         ))),
@@ -427,6 +445,43 @@ pub fn track(
             )));
         }
         w.track = t.cloned();
+        Ok(())
+    })
+}
+
+pub fn track_cut(
+    p: &mut Project,
+    of: &GradeOf,
+    (n, i): (u32, usize),
+    [from, to]: [i64; 2],
+) -> Result<()> {
+    if from > to {
+        return Err(Error::invalid(format!("`from` {from} is after `to` {to}")));
+    }
+    edited(p, of, |g| {
+        let d = corrector(g, n)?;
+        let w = window(d, n, i)?;
+        let Some(t) = w.track.as_ref() else {
+            return Err(Error::invalid(format!(
+                "window {i} of node {n} has no track"
+            )));
+        };
+        let (first, mut all) = (t.first, t.matrices.to_vec());
+        let at = |frame: i64| frame.saturating_sub(first).clamp(0, all.len() as i64) as usize;
+        let cut = at(from)..at(to.saturating_add(1));
+        if all[cut.clone()].iter().all(Option::is_none) {
+            return Err(Error::invalid(format!(
+                "the track of window {i} of node {n} has no matrix from frame {from} to frame {to}"
+            )));
+        }
+        all[cut].fill(None);
+        w.track = all.iter().position(Option::is_some).map(|start| {
+            let end = all.iter().rposition(Option::is_some).unwrap_or(start) + 1;
+            WindowTrack {
+                first: first.saturating_add(start as i64),
+                matrices: Arc::new(all[start..end].to_vec()),
+            }
+        });
         Ok(())
     })
 }

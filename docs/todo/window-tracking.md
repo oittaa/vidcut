@@ -3,11 +3,11 @@
 - The Tracker palette of the Color page in Window mode: the five boxes, the track buttons, the graph and its numbers.
 - The tracker run that makes the matrices of the windows of a node, forward and in reverse.
 - The outline of a tracked window in the viewer, at its tracked place.
-- Gaps in a track, from Clear Selected Track Data.
 - Clip and Frame modes, with the keyframes of the Tracker graph.
 - The keyframe track of each window in the Keyframes panel.
 - The Point Tracker and the FX mode of the palette.
 - Measure a gap in a track over a patch that does not move on a straight line.
+- Measure Clear Selected Track Data at the start and at the end of a track.
 - Measure a tracked linear window at an Aspect other than 50.
 - Measure a tracked linear window on a second track with Perspective 3D, with the perspective in another direction.
 - Measure a curve and a gradient window with a track.
