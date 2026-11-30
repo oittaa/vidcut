@@ -1001,6 +1001,8 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - `Grade::output` is the link that goes out.
   - `Grade::alpha` is the Alpha Output of a clip grade (`AlphaOutput`), with the link that gives the alpha of the clip.
     - `Grade::ends_mut` gives both links. Thus a renumber, a removed node and `stamped` change the alpha link as they change the output.
+    - A splitter output does not go to the alpha link, as it does not go to a key input. The key slot of a link reads channel 0 only.
+      - Thus `ops::grade::checked` refuses it, and a removed node whose input is a splitter leaves the alpha link empty.
     - `Grade::stacked` keeps the alpha link of the last layer that has one.
   - Why: a key output can go to an RGB input, and an RGB output to a key input. The place of a link gives only the kind of its input.
   - `ops::grade::checked` refuses a number past the last node, a node on its own input and a loop.

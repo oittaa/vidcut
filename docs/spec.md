@@ -5096,6 +5096,8 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
       - Add Alpha Output is grey while the grade has one (not measured).
     - The Alpha Output is a point under the output. A drag puts a link on it, as on the output.
     - `grade.connect` with `node` 0 and `input` 1 links it. A key goes in as it is, clamped to 0 to 1. A picture gives its Rec. 709 luma.
+      - A splitter output does not link to it, as it does not link to a key input (not measured).
+      - A deleted node whose input comes from a splitter leaves the Alpha Output with no link (not measured).
     - The alpha of the clip becomes that value × the alpha that the clip had: its crop, its soft edge and the alpha of its media.
       - Media with alpha is not measured.
     - The colors stay as the output gives them. Thus the composite, the viewer and an export with alpha give the measured values.

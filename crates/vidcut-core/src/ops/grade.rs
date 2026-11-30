@@ -481,6 +481,12 @@ pub fn checked(g: &Grade) -> Result<()> {
         }
         gives(g, o)?;
     }
+    if let Some(l) = g.alpha.and_then(|a| a.link).filter(|l| split(g, l.node)) {
+        return Err(Error::invalid(format!(
+            "splitter {} gives no alpha: link an RGB output or a key to the Alpha Output",
+            l.node
+        )));
+    }
     for (n, k) in g.nodes.iter().zip(1..) {
         links_checked(g, n, k)?;
         finite(&n.place, "place")?;
@@ -1239,8 +1245,15 @@ fn retake(g: &mut Grade, from: GradeLink, to: Option<GradeLink>, except: u32) {
             }
         }
     }
-    for v in g.ends_mut().filter(|v| **v == Some(from)) {
-        *v = to;
+    ends_moved(g, |v| *v == Some(from), to);
+}
+
+fn ends_moved(g: &mut Grade, from: impl Fn(&Option<GradeLink>) -> bool, to: Option<GradeLink>) {
+    let unsplit = to.filter(|l| !split(g, l.node));
+    for (v, t) in g.ends_mut().zip([to, unsplit]) {
+        if from(v) {
+            *v = t;
+        }
     }
 }
 
@@ -1698,9 +1711,7 @@ pub fn taken_out(g: &mut Grade, n: u32) -> Result<Vec<u32>> {
             }
         }
     }
-    for v in g.ends_mut().filter(|v| picture(v)) {
-        *v = input;
-    }
+    ends_moved(g, picture, input);
     let mut gone = vec![n];
     for m in fed {
         if let Some(v) = lone_input(g, m) {
