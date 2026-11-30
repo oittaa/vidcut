@@ -213,6 +213,7 @@ fn transform_values(c: &mut KindChange, t: &mut ColorSpaceTransform) {
     given(&mut c.gamut_mapping, &mut t.gamut_mapping);
     given(&mut c.forward_ootf, &mut t.forward_ootf);
     given(&mut c.inverse_ootf, &mut t.inverse_ootf);
+    given(&mut c.white_point_adaptation, &mut t.white_point_adaptation);
 }
 
 fn applied(e: &Effect, change: &EffectChange) -> Result<Effect> {

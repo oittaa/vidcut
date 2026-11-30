@@ -909,7 +909,8 @@ The effects of a picture ([spec §8.16](../spec.md#816-effects-pp-765-3526-3536)
   - A Sharpen with all gains at 0 and Use Alpha on is no work at all (`Sharpening::still`).
 - `place::Converting` holds the two curves, the matrix, the two OOTFs and the gamut clip of a Color Space Transform.
   - `color_spaces::Curve` gives each curve as a kind and twelve numbers (`Curve::shader`). One kind serves all the curves of one form.
-  - `color_spaces::between` makes the matrix through CIE XYZ, from the primaries of `TransformSpace::primaries`.
+  - `color_spaces::between` makes the matrix through CIE XYZ, from the primaries and the white of `TransformSpace::primaries`.
+  - `color_spaces::adapted` adds a linear CAT02 between the two whites. `Converting::of` takes it when Use White Point Adaptation is on.
   - `TransformGamma::ootf` gives the scale and the gain of the OOTF of a gamma. `Ootf::curves` gives its two curves: Rec.709 and Gamma 2.4.
     - Thus the OOTF uses the curves of the menus, and no second copy of them.
   - The same input and output with Use Alpha on, no OOTF and no clip is no work at all (`Converting::still`).

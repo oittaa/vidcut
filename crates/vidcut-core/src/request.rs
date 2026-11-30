@@ -9360,6 +9360,10 @@ pub struct KindChange {
     /// gamma.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inverse_ootf: Option<bool>,
+    /// Whether a Color Space Transform changes the white of its input to
+    /// that of its output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub white_point_adaptation: Option<bool>,
 }
 
 /// A change to a clip's Dynamic Zoom: each field given replaces its own,
