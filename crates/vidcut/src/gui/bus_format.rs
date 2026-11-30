@@ -132,6 +132,17 @@ impl Workspace {
                     d.selected = None;
                 }
                 ui.label(used(&buses));
+                let chosen = (d.selected.as_deref())
+                    .and_then(|id| buses.iter().find(|b| b.id() == id))
+                    .map(|b| b.format);
+                if ui
+                    .add_enabled(chosen.is_some(), egui::Button::new("Duplicate"))
+                    .clicked()
+                    && let Some(format) = chosen
+                {
+                    asked.push(("bus.add", json!({ "format": format })));
+                    d.selected = None;
+                }
                 let can = removable(d.selected.as_deref());
                 if ui.add_enabled(can, egui::Button::new("Remove")).clicked()
                     && let Some(bus) = d.selected.take()

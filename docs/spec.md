@@ -6866,7 +6866,12 @@ The Audio page follows the Fairlight page of the manual.
   - Bus 1 of a new timeline is Stereo. This is also true in a timeline that has only 5.1 tracks.
   - A bus has a name and a format. The formats are the types of an audio track (§6), but not Adaptive.
   - The Bus Format window shows the buses and their channels as "Used: 1/256 (2/512)".
-  - vidcut: a timeline has 256 buses at most, with 512 channels in all (not measured).
+  - A timeline has 256 buses at most, with 512 channels in all (1 timeline).
+    - At a limit, nothing in the Bus Format window goes grey. A change past a limit opens the message "Out of Bus resources", and nothing changes.
+    - Add Bus gives "There are no free buses." Duplicate gives "There are not enough free buses to create this duplicate."
+    - A change of the format gives "There are not enough free buses to change to this format." The bus keeps its format.
+    - Add Bus gave "There are no free buses." also at 67 buses, with all 512 channels used.
+  - vidcut: `bus.add` and `bus.set` refuse a change past a limit. The error names the limit.
   - `bus.list` gives the buses of the open timeline. For each bus, it gives the id (`B1`, `B2`, …), the name, the format, the fader and the mute. It also gives the outputs and the tracks that output to the bus.
   - `bus.add` (Add Bus, p. 3810) adds a bus at the end of the list. The bus is Stereo. `format` gives another format.
   - A new bus takes the lowest number that no bus has. Its id is B and that number. Its name is Bus and that number (4 cases).
@@ -6890,11 +6895,13 @@ The Audio page follows the Fairlight page of the manual.
   - Add Bus in the window follows the rule of `bus.add`, also after a Remove in the same window.
   - Add Bus, Remove, Duplicate and a change of the format are one undo step each. A Remove of several rows is one step.
   - A rename is not an undo step ([gotchas](gotchas.md#resolves-edits)). vidcut: a rename is one undo step.
-  - After Add Bus and Duplicate, no row is selected.
+  - Duplicate adds a bus at the end of the list, with the format of the selected row. The new bus has the name of a bus that Add Bus makes (1 timeline).
+  - After Add Bus and Duplicate, no row is selected. Duplicate and Remove are grey while no row is selected.
   - Remove stays grey while Bus 1 is selected.
   - Remove of a bus in use asks first: "Remove Selected Bus?", with Cancel and Remove.
-  - vidcut: the window sends `bus.add`, `bus.remove` and `bus.set` for its changes.
-  - vidcut: the window has no Color, Duplicate, selection of several rows and question before Remove yet ([todo](todo/audio-page.md)).
+  - The timeline shows the tracks of a new bus while the window is open.
+  - vidcut: the window sends `bus.add`, `bus.remove` and `bus.set` for its changes. Duplicate sends `bus.add` with the format of the row.
+  - vidcut: the window has no Color, selection of several rows and question before Remove yet ([todo](todo/audio-page.md)).
 - **The Mixer** (pp. 3930, 3812, 3960):
   - With buses, the Mixer has the strips of the tracks at the left and the strips of the buses at the right (p. 3930).
   - vidcut: a bus strip has the name, the fader, the mute, the format and the Bus Outputs. It has no meter yet ([todo](todo/audio-page.md)).
@@ -6974,13 +6981,22 @@ The Audio page follows the Fairlight page of the manual.
     - A 7.1 track has sides (channels 5 and 6) and surrounds (channels 7 and 8).
     - A 5.1 bus gets the surrounds of a 7.1 track on Ls and Rs at 0 dB. It gets each side at −3 dB on the front and on the surround of that side.
     - A 7.1 bus gets the surrounds of a 5.1 track on channels 7 and 8. Channels 5 and 6 get nothing.
-  - A Stereo bus goes into Stereo, Mono and 5.1 buses as a Stereo track does. A Mono bus goes into a Stereo bus as a Mono track does.
+  - A Stereo bus goes into Stereo, Mono and 5.1 buses as a Stereo track does.
+  - A Mono bus goes into Stereo, 5.1 and 7.1 buses as a Mono track does. A Stereo bus gets −3 dB on L and on R. A 5.1 and a 7.1 bus get the C at 0 dB.
   - A 5.1 bus goes into a Stereo bus as a 5.1 track does, but its surrounds go at −3 dB, not at 0 dB.
+  - A 5.1 bus goes into a 7.1 bus as a 5.1 track does. Its surrounds go on channels 7 and 8 at 0 dB.
+  - A 5.1 bus goes into a Mono bus with L, R and C at 0 dB, and its surrounds at −6 dB. The LFE is dropped.
+  - A 7.1 bus goes into a Stereo bus with its sides at 0 dB and its surrounds at −6 dB, on their side. The C is at −3 dB on L and on R. The LFE is dropped.
+  - A 7.1 bus goes into a 5.1 bus as a 7.1 track does.
+  - A 7.1 bus goes into a Mono bus with L, R, C and its sides at 0 dB, and its surrounds at −12 dB. The LFE is dropped.
+  - The pairs of buses above have 1 timeline for each format of the bus that outputs: Mono, 5.1 and 7.1.
   - vidcut: the other pairs of buses follow the rules of the tracks, with the surrounds of a bus at −3 dB (not measured).
   - An Adaptive 4 track gives only channel 1 to L and channel 2 to R of a Stereo bus. Channels 3 and 4 are not heard (1 case).
   - vidcut: channels 3 and 4 of an Adaptive 4 track are a C and a back center (§6). They go to L and R of a Stereo bus at −3 dB ([todo](todo/audio-page.md)).
   - vidcut: a channel of an Adaptive track that these rules do not cover follows the downmix of FFmpeg.
   - A bus that outputs to another bus has a pan. It acts on what goes to a Stereo or a 5.1 bus. vidcut has no bus pan yet ([todo](todo/audio-page.md)).
+    - The strip of that bus shows one pan in the layout of its own format (3 timelines). This is a 7.1 grid, a 5.1 grid, or one dot for Mono.
+    - A bus that outputs to no bus has no pan. The pan of a track with one bus shows the layout of that bus.
   - The Dialogue Leveler of a track needs a track of one or two channels (§9).
   - Playback plays one bus: the bus that the monitor menu of the toolbar selects. A track that goes only to other buses is not heard.
   - With one bus, the monitor label of the toolbar shows the name of Bus 1, as "Main -> Auto". With more buses, the label has a menu of the buses. A tick marks the bus that plays.
@@ -7004,6 +7020,7 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: a WAV, MP3, FLAC, M4A or Ogg file holds one Output Track (not measured).
   - The Output Tracks keep their count when another timeline opens. On a timeline with only Bus 1, each becomes Bus 1 (5 cases).
   - In one case, a row of Bus 2 stayed Bus 2 on another timeline with a Bus 2.
+  - In 3 other timelines with 4 buses each, each row became Bus 1 when another of them opened. The rule is not known.
   - vidcut: `export` refuses an Output Track whose bus is not in the timeline.
   - vidcut: the Export page has a row for each Output Track, with the bus menu, the channels, the plus button and the minus button. A new row is Bus 1 (not measured).
   - vidcut: a WAV, MP3, FLAC, M4A or Ogg file has no plus button. A switch to one of them keeps the first Output Track only.

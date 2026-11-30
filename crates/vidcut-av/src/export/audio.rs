@@ -245,6 +245,16 @@ fn placed(from: u64, to: u64, fold: f64) -> Option<Vec<f32>> {
         ffi::AV_CH_LOW_FREQUENCY,
         ffi::AV_CH_BACK_CENTER,
     );
+    if to == c {
+        let n = from.count_ones() as usize;
+        let front = placed(from, FRONT, fold).unwrap_or_else(|| vec![1.0, 0.0, 0.0, 1.0]);
+        return Some(
+            (0..n)
+                .map(|i| front[i].powi(2) + front[n + i].powi(2))
+                .collect(),
+        );
+    }
+    let deep = if sides(from) != 0 { fold * fold } else { fold };
     let (ins, outs) = (bits(from), bits(to));
     let mut m = vec![0.0f32; ins.len() * outs.len()];
     let mut other = Vec::new();
@@ -256,22 +266,18 @@ fn placed(from: u64, to: u64, fold: f64) -> Option<Vec<f32>> {
         };
         for (i, &s) in ins.iter().enumerate() {
             let pair = |p: u64| half_of(p, s);
-            if to == c {
-                if s != lfe {
-                    put(i, c, 1.0);
-                }
-            } else if s == lfe || s & FRONT != 0 || (s == c && to & c != 0) {
+            if s == lfe || s & FRONT != 0 || (s == c && to & c != 0) {
                 put(i, s, 1.0);
             } else if s == c {
                 put(i, FRONT, HALF);
             } else if s & surround(from) != 0 {
                 match surround(to) {
-                    0 => put(i, pair(FRONT), fold),
+                    0 => put(i, pair(FRONT), deep),
                     t => put(i, pair(t), 1.0),
                 }
             } else if s & sides(from) != 0 {
                 match (sides(to), surround(to)) {
-                    (0, 0) => put(i, pair(FRONT), fold),
+                    (0, 0) => put(i, pair(FRONT), 1.0),
                     (0, t) => {
                         put(i, pair(FRONT), HALF);
                         put(i, pair(t), HALF);
