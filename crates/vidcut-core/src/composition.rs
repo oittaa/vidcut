@@ -6,10 +6,11 @@ use crate::model::{
     BlurFilter, BorderLevel, CircleShape, Clip, Composition, Connect, DaySky, EffectKind,
     EffectType, EffectValue, FastNoise, FilterMethod, FitCharacters, GradientRepeat, GradientStop,
     GradientType, ImageFormat, InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, Mask,
-    MaskChannel, Merge, MergeEdges, MergeOperator, MotionPath, Node, NoiseColoring, PaintMode,
-    PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Plasma, PlasmaCircle,
-    PlasmaOperation, Project, ReferenceTime, RotationOrder, ShadingElement, SubPixel, TextLayout,
-    TextPlus, TextTransform, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation, WindowMethod,
+    MaskChannel, Merge, MergeEdges, MergeOperator, MotionPath, Node, NoiseColoring, NumberConnect,
+    PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Plasma, PlasmaCircle,
+    PlasmaOperation, PointOutput, Project, ReferenceTime, RotationOrder, ShadingElement, SubPixel,
+    TextLayout, TextPlus, TextTransform, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation,
+    WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::FileClock;
@@ -2416,6 +2417,7 @@ impl Node {
             place,
             keys: Vec::new(),
             connect: None,
+            connect_numbers: Vec::new(),
         }
     }
 
@@ -2441,8 +2443,12 @@ impl Node {
     }
 
     pub fn center_to_usual(&mut self) {
-        if let Some(to) = self.usual_point(EffectValue::Center) {
-            self.write_point(EffectValue::Center, to);
+        self.value_to_usual(EffectValue::Center);
+    }
+
+    pub fn value_to_usual(&mut self, value: EffectValue) {
+        if let Some(to) = self.usual_point(value) {
+            self.write_point(value, to);
         }
     }
 
@@ -2680,6 +2686,7 @@ impl Composition {
                     .map(str::to_string),
             );
             next.extend(n.connect.as_ref().map(|c| c.tracker.clone()));
+            next.extend(n.connect_numbers.iter().map(|c| c.tracker.clone()));
         }
         self.nodes
             .retain(|n| n.tool == Tool::MediaOut || kept.contains(&n.name));
@@ -2700,50 +2707,101 @@ impl Composition {
 
     pub fn pattern(&self, c: &Connect) -> Option<&Pattern> {
         let t = self.node(&c.tracker)?.tool.tracker()?;
-        t.patterns.get((c.pattern as usize).checked_sub(1)?)
+        t.patterns.get((c.pattern? as usize).checked_sub(1)?)
+    }
+
+    fn follows(&self) -> Vec<(&str, Option<u32>, bool)> {
+        let mut out = Vec::new();
+        for n in &self.nodes {
+            if let Some(k) = &n.connect {
+                let whole = k.output.unwrap_or_default() != PointOutput::OffsetPosition;
+                out.push((k.tracker.as_str(), k.pattern, whole));
+            }
+            out.extend(
+                n.connect_numbers
+                    .iter()
+                    .map(|k| (k.tracker.as_str(), None, true)),
+            );
+        }
+        out
     }
 
     pub fn followed(&self) -> Vec<(&str, u32, &MotionPath)> {
-        let connects = self.nodes.iter().filter_map(|n| n.connect.as_ref());
-        let path = |k: &Connect| self.pattern(k)?.path.as_ref();
-        connects
-            .filter_map(|k| Some((k.tracker.as_str(), k.pattern, path(k)?)))
-            .collect()
+        let mut out = Vec::new();
+        for (name, pattern, _) in self.follows() {
+            let Some(t) = self.node(name).and_then(|n| n.tool.tracker()) else {
+                continue;
+            };
+            for (i, p) in t.patterns.iter().enumerate() {
+                let k = i as u32 + 1;
+                if let Some(m) = p.path.as_ref().filter(|_| pattern.is_none_or(|q| q == k)) {
+                    out.push((name, k, m));
+                }
+            }
+        }
+        out
     }
 
     pub fn hold(&mut self, frame: Option<f64>) {
-        let connects = self.nodes.iter().filter_map(|n| n.connect.as_ref());
-        let on: Vec<(String, u32)> = connects.map(|k| (k.tracker.clone(), k.pattern)).collect();
+        let on: Vec<(String, Option<u32>, bool)> = (self.follows().into_iter())
+            .map(|(t, k, whole)| (t.to_string(), k, whole))
+            .collect();
         for n in &mut self.nodes {
             let name = n.name.clone();
             let Tool::Tracker(t) = &mut n.tool else {
                 continue;
             };
             for (i, pattern) in t.patterns.iter_mut().enumerate() {
-                let followed = on.iter().any(|(t, k)| *t == name && *k as usize == i + 1);
+                let k = i as u32 + 1;
+                let uses = (on.iter()).filter(|(t, q, _)| *t == name && q.is_none_or(|q| q == k));
+                let (followed, whole) =
+                    uses.fold((false, false), |(_, w), (_, _, x)| (true, w || *x));
                 let path = pattern.path.take().filter(|_| followed);
                 pattern.path = match frame {
-                    Some(frame) => path.map(|m| m.held(frame)),
-                    None => path,
+                    Some(frame) if !whole => path.map(|m| m.held(frame)),
+                    _ => path,
                 };
             }
         }
     }
 
-    pub fn sampled(&self, at: f64, frame: f64) -> Composition {
+    pub fn point_of(&self, k: &Connect, size: (f64, f64), frame: f64) -> Option<[f64; 2]> {
+        let t = self.node(&k.tracker)?.tool.tracker()?;
+        crate::place::point_output(t, k, size, (self.start, frame))
+    }
+
+    pub fn number_of(&self, k: &NumberConnect, size: (f64, f64), frame: f64) -> Option<f64> {
+        let t = self.node(&k.tracker)?.tool.tracker()?;
+        crate::place::number_output(t, k.output, size, (self.start, frame))
+    }
+
+    pub fn sampled(&self, at: f64, frame: f64, size: (f64, f64)) -> Composition {
         let mut out = Composition {
             nodes: self.nodes.iter().map(|n| n.sampled(at)).collect(),
             loop_play: self.loop_play,
             ping_pong: self.ping_pong,
             start: self.start,
         };
-        let followed: Vec<Option<[f64; 2]>> = (out.nodes.iter())
-            .map(|n| n.connect.as_ref().and_then(|c| out.pattern(c)))
-            .map(|p| p.and_then(|p| p.offset_position_at(frame)))
+        let points: Vec<Option<[f64; 2]>> = (out.nodes.iter())
+            .map(|n| {
+                n.connect
+                    .as_ref()
+                    .and_then(|k| out.point_of(k, size, frame))
+            })
             .collect();
-        for (n, to) in out.nodes.iter_mut().zip(followed) {
+        let numbers: Vec<Vec<(EffectValue, f64)>> = (out.nodes.iter())
+            .map(|n| {
+                (n.connect_numbers.iter())
+                    .filter_map(|k| Some((k.value, out.number_of(k, size, frame)?)))
+                    .collect()
+            })
+            .collect();
+        for ((n, to), values) in out.nodes.iter_mut().zip(points).zip(numbers) {
             if let Some(to) = to {
                 n.write_point(EffectValue::Center, to);
+            }
+            for (v, x) in values {
+                n.write(v, x);
             }
         }
         out
