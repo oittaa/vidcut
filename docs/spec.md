@@ -3721,22 +3721,26 @@ The layouts (p. 2387):
 - Point: the anchors put the text on Center, as above. H Justify changes nothing.
   - vidcut: V Justify changes nothing either. (not measured)
 - Text Box: the text lies in a box of Width × W by Height × H, about Center.
-  - Wrap to Text Box breaks a line at a space where the next word does not fit in the width of the box.
-  - H Anchor sets where each line lies across the box: −1 its start on the left side, 0 its middle on the middle.
+  - Wrap to Text Box breaks a line at a space where the next word does not fit in the width of the box. The spaces at a break are not drawn.
+  - A word wider than the box breaks between its letters. Each line takes as many letters as fit (3 cases).
+    - The word starts on the line where the word before it ends, when one of its letters fits there.
+  - H Anchor sets where each line lies across the box.
+    - At −1, the start of each line is on the left side. At 0, its middle is on the middle. At 1, its end is on the right side.
   - H Justify spreads each line toward the width of the box. The spaces take the room, and the letters of a word keep their places. At 0.5, a line spreads half of the way.
-  - The last line does not spread. It keeps the place that H Anchor gives it.
-  - The block goes from the hhea ascent of the first line to the hhea descent of the last line.
-  - V Anchor sets where the block lies down the box: −1 its top on the top of the box, 0 its middle on the middle.
+  - The last line of each paragraph does not spread. It keeps the place that H Anchor gives it.
+  - The block goes from the hhea ascent of the first line to the hhea descent of the last line, also at Line Spacing 1.5.
+  - V Anchor sets where the block lies down the box.
+    - At −1, the top of the block is on the top of the box. At 0, its middle is on the middle. At 1, its bottom is on the bottom.
   - V Justify spreads the lines down. At 1, the descent of the last line is on the bottom of the box.
-- vidcut, for the Text Box (not measured):
-  - H Anchor 1 puts the end of each line on the right side. V Anchor 1 puts the bottom of the block on the bottom of the box.
-  - The last line of each paragraph does not spread.
-  - A word wider than the box keeps a line of its own. The spaces at a break are not drawn.
-  - A line breaks only at a space. Thus a text with no space, for example Chinese, stays one line.
-  - At a Line Spacing other than 1, the block still goes from the first ascent to the last descent.
-  - H Justify does not close the spaces of a line wider than the box.
+  - With Wrap and Clip both off, the block is the block of Point (5 cases). V Anchor puts it in the box in the same way.
+  - With Wrap off and Clip on, the block is as with Wrap on (1 case).
+  - Clip to Text Box draws only the characters that are fully inside the box (4 cases). It cuts no character.
   - The Size and the Angle of the layout scale and turn the box with the text.
-  - Clip to Text Box cuts off the text outside the box.
+- vidcut, for the Text Box (not measured):
+  - A text with no space, for example Chinese, breaks between its characters as a long word does.
+  - H Justify does not close the spaces of a line wider than the box.
+  - Clip tests the advance of a character and the ascent and the descent of the font, not its ink.
+  - Clip does not change a border. A border around clipped characters goes around the characters that stay.
 - Circle: the text runs clockwise along a circle about Center. Its diameter is Width × W.
   - The text is laid out as for Point. The point that Point puts on Center goes on the top of the circle.
   - H Anchor −1 puts the start of the line on the top. 1 puts the end of the line there.
@@ -3744,21 +3748,21 @@ The layouts (p. 2387):
   - Each character stands upright on the circle. It turns about Center to the middle of its advance.
   - At Line Spacing 1, the baselines of two lines are 0.8 × S × W apart. The first line is outside the second.
   - The Size of the layout scales the circle with the text. The Angle turns the circle about Center.
+  - Line Spacing 1.5 moves the baselines of two lines apart as for Point.
+  - Height does not change the circle.
+  - A text longer than the circle goes on around it, over its start.
 - Fit Characters sets how the characters fit along the circle (p. 2387):
   - Adjust Spacing to Fit: the advances go along the baseline of the line. This is the usual item.
-  - This holds at V Anchor −1, 0 and 1, and for each of two lines.
-  - The other items were measured with one line at V Anchor 0.
   - None: the advances go along the circle.
   - Adjust Horizontal Size to Fit: as None. Each character is also narrower by the ratio of its baseline radius to the circle radius.
   - Adjust Size to Fit: as Adjust Horizontal Size to Fit. The character is also lower by the same ratio, about its baseline.
+  - Each item holds with two lines, each line with the radius of its own baseline. Spacing, None and Adjust Horizontal Size also hold at two or three V Anchor values.
+- A border on a circle is one box for each character (1 text, at the Text and the Word level).
+  - Each box is the box of the Character level. It stands upright on the circle as its character does.
+  - Thus small gaps open between the boxes outside the baseline. The ends of the border are straight.
 - vidcut, for the Circle (not measured):
-  - Height does not change the circle.
-  - With two lines, V Anchor −1 and 1 work as for Point. Line Spacing sets the distance of the baselines as for Point.
-  - None and the two Size items use the circle at each V Anchor, not the middle of the block.
-  - The two Size items use the ratio of the baseline radius of each line.
-  - A text longer than the circle goes on around it, over its start.
-  - A border bends along the circle. A box of the Text level goes from the first to the last angle of its lines.
-  - The Offset of a shading element moves the bent text across the layout.
+  - Each border level gives the boxes of the Character level, also on two lines and with rounded corners.
+  - The Offset of a shading element moves the placed text across the layout.
   - H Justify and V Justify change nothing.
 
 The shading elements:

@@ -8547,10 +8547,11 @@ pub struct NodeChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout_type: Option<TextLayout>,
     /// On, the lines of a `text_plus` in a text box break at spaces to fit
-    /// its width.
+    /// its width. A word wider than the box breaks between its letters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrap_to_box: Option<bool>,
-    /// On, a `text_plus` in a text box cuts off the text outside the box.
+    /// On, a `text_plus` in a text box draws only the characters that are
+    /// fully inside the box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip_to_box: Option<bool>,
     /// How the characters of a `text_plus` fit along its circle.

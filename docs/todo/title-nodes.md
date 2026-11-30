@@ -2,8 +2,8 @@
 
 - Sort By Z, the Gradient and Image color types, and the softness of the Text+ shading elements.
 - The Path layout of Text+.
-- Measure the Circle of Text+: Height, two lines with each Fit Characters item, a text longer than the circle, and borders.
-- Measure the Text Box of Text+: V Anchor 1, long words, Clip, and the Size and Angle of the layout.
+- Measure the Text+ border on a circle at the Line and the Character level, on two lines.
+- Measure the Text Box of Text+ with Wrap off and Clip on, at V Anchor -1 and 1.
 - The Transform tab of Text+.
 - Character Level Styling and the text modifiers of Text+.
 - Text edits and Center handles of Text+ in the viewer.
