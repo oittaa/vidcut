@@ -113,6 +113,7 @@ pub fn describe_at(
                 Some("entire") => "Render Entire Timeline".to_string(),
                 Some(_) => "Render In/Out Range".to_string(),
                 None if params["clip_filter"].is_object() => "Filter the clips".to_string(),
+                None if params["monitor"].is_string() => format!("Monitor {}", d.text("monitor")),
                 None => "Change the timeline settings".to_string(),
             }
         }

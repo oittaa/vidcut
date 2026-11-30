@@ -58,6 +58,9 @@ pub fn list(p: &Project) -> Value {
             if !t.render.is_entire() {
                 v["render"] = json!(t.render);
             }
+            if let Some(m) = &t.monitor {
+                v["monitor"] = json!(m);
+            }
             v
         })
         .collect();
@@ -275,6 +278,15 @@ pub fn set(p: &mut Project, s: &TimelineSet) -> Result<()> {
     if let Some(f) = &s.clip_filter {
         super::clip_filter::check(f)?;
     }
+    if let Some(m) = &s.monitor {
+        let buses = t
+            .buses
+            .clone()
+            .unwrap_or_else(|| vec![crate::model::Bus::first()]);
+        if crate::model::Bus::position(&buses, m).is_none() {
+            return Err(Error::not_found(format!("no bus {m}")));
+        }
+    }
     let span = match s.render {
         Some(RenderRange::Filtered) => {
             let filter = s.clip_filter.as_ref().unwrap_or(&t.clip_filter);
@@ -308,6 +320,9 @@ pub fn set(p: &mut Project, s: &TimelineSet) -> Result<()> {
     }
     if let Some(f) = &s.clip_filter {
         t.clip_filter = f.clone();
+    }
+    if let Some(m) = &s.monitor {
+        t.monitor = (m != crate::model::FIRST_BUS).then(|| m.clone());
     }
     if t.clip_filter.is_all() && t.render == RenderRange::Filtered {
         t.render = RenderRange::InOut;

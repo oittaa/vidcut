@@ -1597,13 +1597,14 @@ impl Workspace {
             left: match page {
                 vidcut_core::request::Page::Export => &[T::Title, T::Render, T::Clips],
                 vidcut_core::request::Page::Color => &[T::Title, T::Clips, T::Filter],
+                vidcut_core::request::Page::Audio => &[T::Title, T::Monitor],
                 _ => &[T::Title],
             },
             fill: None,
             right: &[T::Marks, T::ZoomOut, T::ZoomIn, T::Summary],
             leaving: &[T::Marks, T::Summary, T::ZoomOut, T::ZoomIn],
             group: |t| match t {
-                T::Title | T::Render | T::Clips | T::Filter => 0,
+                T::Title | T::Render | T::Clips | T::Filter | T::Monitor => 0,
                 T::Marks | T::ZoomOut | T::ZoomIn => 1,
                 T::Summary => 2,
             },
@@ -1632,6 +1633,7 @@ impl Workspace {
                     }
                     r.response
                 }
+                T::Monitor => ws.monitor_menu(ui, p),
                 T::Summary => ui.label(dim(format!(
                     "{} clips, {}",
                     p.tracks.iter().map(|t| t.clips.len()).sum::<usize>(),
@@ -5044,6 +5046,7 @@ enum Toolbar {
     Render,
     Clips,
     Filter,
+    Monitor,
     Marks,
     ZoomOut,
     ZoomIn,

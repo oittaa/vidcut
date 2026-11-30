@@ -1187,6 +1187,12 @@ fn export_with(
     {
         ours["buses"] = json!(buses);
     }
+    if let Some(m) = (p.timeline())
+        .filter(|_| p.compound_path.is_empty())
+        .and_then(|t| t.monitor.as_deref())
+    {
+        ours["monitor"] = json!(m);
+    }
     if !p.vcas().is_empty() {
         ours["vcas"] = json!(p.vcas());
     }
@@ -1882,6 +1888,7 @@ pub struct Imported {
     pub marks: Marks,
     pub grade: Option<Grade>,
     pub buses: Option<Vec<Bus>>,
+    pub monitor: Option<String>,
     pub vcas: Vec<crate::model::Vca>,
     pub has_audio_tracks: bool,
     pub project: Option<ProjectMeta>,
@@ -2796,6 +2803,12 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
         .get("buses")
         .and_then(|v| serde_json::from_value::<Vec<Bus>>(v.clone()).ok())
         .filter(|b| crate::ops::buses::problem(b).is_none());
+    let monitor = (tl["metadata"][VIDCUT]["monitor"].as_str())
+        .filter(|m| {
+            let all = buses.clone().unwrap_or_else(|| vec![Bus::first()]);
+            crate::ops::buses::monitor_problem(&all, Some(m)).is_none()
+        })
+        .map(str::to_string);
     let vcas: Vec<crate::model::Vca> = tl["metadata"][VIDCUT]
         .get("vcas")
         .and_then(|v| serde_json::from_value(v.clone()).ok())
@@ -2838,6 +2851,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
         marks,
         grade,
         buses,
+        monitor,
         vcas,
         has_audio_tracks: !audio_tracks.is_empty(),
         project,

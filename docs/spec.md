@@ -6881,7 +6881,7 @@ The Audio page follows the Fairlight page of the manual.
   - Bus 1 of a new timeline is Stereo. This is also true in a timeline that has only 5.1 tracks.
   - A bus has a name and a format. The formats are the types of an audio track (§6), but not Adaptive.
   - The Bus Format window shows the buses and their channels as "Used: 1/256 (2/512)".
-  - A timeline has 256 buses at most, with 512 channels in all (1 timeline).
+  - The Used text gives 256 buses and 512 channels as the limits. The limit of 512 channels is measured (1 timeline). A count of 256 buses is not measured.
     - At a limit, nothing in the Bus Format window goes grey. A change past a limit opens the message "Out of Bus resources", and nothing changes.
     - Add Bus gives "There are no free buses." Duplicate gives "There are not enough free buses to create this duplicate."
     - A change of the format gives "There are not enough free buses to change to this format." The bus keeps its format.
@@ -7018,7 +7018,14 @@ The Audio page follows the Fairlight page of the manual.
   - Playback plays one bus: the bus that the monitor menu of the toolbar selects. A track that goes only to other buses is not heard.
   - With one bus, the monitor label of the toolbar shows the name of Bus 1, as "Main -> Auto". With more buses, the label has a menu of the buses. A tick marks the bus that plays.
   - In the one timeline measured, the menu stayed on Bus 1 when Bus 2 was added.
-  - vidcut: playback plays Bus 1. The toolbar has no monitor menu yet ([todo](todo/audio-page.md)).
+  - Each timeline keeps its own monitor bus (2 timelines). The choice stays after a save and a load (1 case).
+  - With Bus 2 selected, the label reads "Bus 2".
+  - vidcut: `timeline.set` with `monitor` selects the bus that plays. `timeline.list` gives it when it is not Bus 1.
+  - vidcut: the toolbar of the timeline on the Audio page has the monitor label. With more buses, it is a menu with a tick at the bus that plays.
+  - vidcut: a change of the monitor is one undo step. The undo of this change in Resolve is not measured.
+  - vidcut: when the bus that plays is removed, Bus 1 plays (not measured). An open compound clip plays Bus 1.
+  - vidcut: `analyze.loudness` and the loudness meter measure the bus that plays. An export plays its Output Tracks.
+  - vidcut: an OTIO file keeps the monitor bus in the metadata of vidcut.
   - A transcription hears the tracks, not a bus. Thus the outputs and the buses do not change what it hears.
 - **Export** (pp. 4124–4125):
   - An export has one or more Output Tracks. Each Output Track is one bus as one audio stream of the file.

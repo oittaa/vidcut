@@ -3803,7 +3803,7 @@ fn plan_lanes(p: &Project, a: i64, b: i64) -> Result<(RenderPlan, Vec<LaneTrack>
         ducking,
         strips,
         buses,
-        bus: 0,
+        bus: p.monitor(),
         range: (a, b),
         name: "timeline".into(),
         colors: None,
@@ -4862,6 +4862,7 @@ fn alone(p: &Project, clip: &str, input: Option<&str>) -> Result<RenderPlan> {
     plan.audio.clear();
     plan.strips.clear();
     plan.buses.clear();
+    plan.bus = 0;
     plan.colors = timeline_colors(p);
     Ok(plan)
 }

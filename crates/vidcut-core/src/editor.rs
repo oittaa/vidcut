@@ -8832,6 +8832,7 @@ fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -> Result<Va
                 && let Some(open) = p.timeline_mut()
             {
                 open.buses = Some(buses);
+                open.monitor = t.monitor.clone();
             }
             if !t.vcas.is_empty()
                 && let Some(open) = p.timeline_mut()

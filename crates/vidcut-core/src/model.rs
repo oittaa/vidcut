@@ -253,6 +253,9 @@ pub struct Timeline {
     /// Its own buses, `B1` first. Left out, it has one: Bus 1, in Stereo.
     #[serde(default)]
     pub buses: Option<Vec<Bus>>,
+    /// The bus that playback plays, as its id. Left out when it is `B1`.
+    #[serde(default)]
+    pub monitor: Option<String>,
     /// Its VCAs in the order of their numbers. A VCA is made when it gets
     /// its first member, and it stays when its members go. Left out when
     /// there are none.
@@ -568,6 +571,8 @@ struct TimelineOut<'a> {
     clip_filter: &'a ClipFilter,
     #[serde(skip_serializing_if = "Option::is_none")]
     buses: Option<&'a [Bus]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    monitor: Option<&'a str>,
     #[serde(skip_serializing_if = "<[Vca]>::is_empty")]
     vcas: &'a [Vca],
     tracks: &'a [Track],
@@ -591,6 +596,7 @@ impl<'a> TimelineOut<'a> {
             render: t.render,
             clip_filter: &t.clip_filter,
             buses: t.buses.as_deref(),
+            monitor: t.monitor.as_deref(),
             vcas: &t.vcas,
             tracks: s.tracks,
             marks: s.marks,
@@ -12530,6 +12536,7 @@ impl Project {
             render: RenderRange::Entire,
             clip_filter: ClipFilter::All,
             buses: None,
+            monitor: None,
             vcas: Vec::new(),
             tracks: Self::fresh_tracks(),
             marks: Marks::default(),
@@ -12606,6 +12613,15 @@ impl Project {
             Some(b) => Cow::Borrowed(b),
             None => Cow::Owned(vec![Bus::first()]),
         }
+    }
+
+    pub fn monitor(&self) -> usize {
+        let id = match self.compound_path.is_empty() {
+            true => self.timeline().and_then(|t| t.monitor.as_deref()),
+            false => None,
+        };
+        id.and_then(|id| Bus::position(&self.buses(), id))
+            .unwrap_or(0)
     }
 
     pub fn buses_mut(&mut self) -> crate::error::Result<&mut Vec<Bus>> {

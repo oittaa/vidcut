@@ -551,6 +551,7 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - A strip with no host goes to the buses of its track. In a mix with no buses, such as a `SidechainMix`, it goes into the mix of the plan.
   - Why: the Dynamics are not linear. They must hear the mix of the track, after the faders of its inner tracks.
 - The plan holds the buses of the timeline (`BusMix`) with their ids, `B1` first, and the index of the bus that is its sound (`RenderPlan::bus`).
+  - `render::flatten` sets that index to the monitor bus of the timeline (`Project::monitor`). Thus playback and `analyze.loudness` hear that bus. An export sets it to its first Output Track.
   - The plan holds the buses also when no track has sound. Thus each Output Track of a silent range has its bus and its channels.
   - `Project::buses` gives the buses of the open timeline. A timeline with none of its own has one: `Bus::first`, a stereo Bus 1.
   - `render::planned_buses` gives each bus its format, its fader, `silent` for a mute, and its outputs.

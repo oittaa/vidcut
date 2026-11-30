@@ -750,6 +750,9 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
         if let Some(why) = crate::ops::vcas::problem(&t.vcas, &buses) {
             v.push(format!("timeline {}: {why}", t.id));
         }
+        if let Some(why) = crate::ops::buses::monitor_problem(&buses, t.monitor.as_deref()) {
+            v.push(format!("timeline {}: {why}", t.id));
+        }
         if let Some(Err(e)) = t.grade.as_ref().map(crate::ops::grade::checked) {
             v.push(format!("timeline {}: {}", t.id, e.message));
         }

@@ -27,7 +27,6 @@
 - Count the layers of buses that output to buses: six at most.
 - Measure the formats of three and four channels in a bus.
 - Measure more pairs of buses: Stereo to 7.1, and the formats other than Mono, Stereo, 5.1 and 7.1.
-- The monitor menu of the toolbar: playback plays the bus that it selects. Measure where the choice is kept.
 - Measure the channels of an Output Track in an MP4 or MXF file, and two Output Tracks in a WAV file and in Individual Clips.
 - Measure Audio Normalization with two Output Tracks: one gain for all, or one gain for each.
 - The Output Tracks of the Export page after a switch of the timeline. Measure why one row kept Bus 2 and others became Bus 1.

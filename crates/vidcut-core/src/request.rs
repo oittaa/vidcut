@@ -8193,6 +8193,11 @@ pub struct TimelineSet {
     /// `{"kind": "clip_color", "color": "orange"}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clip_filter: Option<crate::model::ClipFilter>,
+    /// The bus that playback plays, as its id (`B2`): the monitor menu of
+    /// the toolbar. Each timeline keeps its own. An export plays its Output
+    /// Tracks instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monitor: Option<String>,
 }
 
 /// Settings of a timeline. The frame rate and drop-frame change only while

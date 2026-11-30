@@ -47,6 +47,37 @@ fn format_menu(ui: &mut egui::Ui, id: &str, now: TrackFormat) -> (Option<TrackFo
 }
 
 impl Workspace {
+    pub(super) fn monitor_menu(
+        &self,
+        ui: &mut egui::Ui,
+        p: &vidcut_core::model::Project,
+    ) -> egui::Response {
+        let buses = p.buses();
+        let now = p.monitor();
+        let name = buses.get(now).map_or("", |b| b.name.as_str());
+        if buses.len() < 2 || !p.compound_path.is_empty() {
+            return ui.label(name);
+        }
+        let mut to = None;
+        let r = ui.menu_button(name, |ui| {
+            for (i, b) in buses.iter().enumerate() {
+                let tick = if i == now {
+                    egui_phosphor::regular::CHECK
+                } else {
+                    "   "
+                };
+                if ui.button(format!("{tick}  {}", b.name)).clicked() {
+                    to = Some(b.id());
+                    ui.close();
+                }
+            }
+        });
+        if let Some(bus) = to.filter(|b| buses.get(now).is_none_or(|n| n.id() != *b)) {
+            self.send("timeline.set", json!({ "monitor": bus }));
+        }
+        r.response
+    }
+
     pub(super) fn audio_menu(&mut self, ui: &mut egui::Ui) {
         let can = self.project().is_some_and(|p| p.compound_path.is_empty());
         if ui
