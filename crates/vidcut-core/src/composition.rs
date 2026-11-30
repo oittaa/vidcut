@@ -1714,6 +1714,10 @@ impl ShadingElement {
         self.offset.unwrap_or(self.usual_shift())
     }
 
+    pub fn lift(&self) -> f64 {
+        self.offset_z.unwrap_or(0.0)
+    }
+
     pub fn usual_rank(&self) -> f64 {
         9.0 - f64::from(self.element)
     }

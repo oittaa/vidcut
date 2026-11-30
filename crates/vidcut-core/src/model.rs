@@ -8198,6 +8198,17 @@ pub struct ShadingElement {
     /// for element 3, else `[0, 0]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<[f64; 2]>,
+    /// How far it moves away from the viewer, in units of S × W, from
+    /// -1000000 to 1000000. It turns and sizes with the text. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset_z: Option<f64>,
+    /// How each character changes about its axis, before its own
+    /// `character` change. Its `pivot` and `pivot_z` are in units of S × W.
+    /// A border changes about the axis of its `border_level`, a `text`
+    /// border about `center`. Its `rotation_order` stays `xyz`. Usual: no
+    /// change.
+    #[serde(default, skip_serializing_if = "TextTransform::is_usual")]
+    pub transform: TextTransform,
     /// Its place in the stack, from -1000000 to 1000000. Usual: 9 less its
     /// element.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -8740,9 +8751,10 @@ pub struct EffectKeys {
 /// `y_rotation`, `center_z`, `perspective`, and the pivots, the angles, the
 /// shears and the sizes of its `character`, `word` and `line` transforms,
 /// from `character_pivot` to `line_y_rotation`. A shading element of a `text_plus` has `opacity`, its color, `softness_x`,
-/// `softness_y`, `shading_offset` and `priority`, with `thickness` on an
+/// `softness_y`, `shading_offset`, `shading_offset_z` and `priority`, with `thickness` on an
 /// outline, and `extend_horizontal`, `extend_vertical` and `round` on a
-/// border. A `background` has the four channels of each of its four
+/// border, and the pivot, the angles, the shears and the sizes of its
+/// `transform`, from `shading_pivot` to `shading_size_y`. A `background` has the four channels of each of its four
 /// colors, from `top_left_red` to `bottom_right_alpha`, and `start`, `end`
 /// and `offset` of its gradient. A `fast_noise` has `center`, `detail`,
 /// `brightness`, `contrast`, `scale`, `y_scale`, `angle`, `seethe`,
@@ -8901,6 +8913,16 @@ pub enum EffectValue {
     SoftnessX,
     SoftnessY,
     ShadingOffset,
+    ShadingOffsetZ,
+    ShadingPivot,
+    ShadingPivotZ,
+    ShadingAngle,
+    ShadingXRotation,
+    ShadingYRotation,
+    ShadingShearX,
+    ShadingShearY,
+    ShadingSizeX,
+    ShadingSizeY,
     Priority,
     TopLeftRed,
     TopLeftGreen,

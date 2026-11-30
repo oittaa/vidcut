@@ -274,7 +274,7 @@ fn point_slot(kind: &mut EffectKind, value: EffectValue) -> Point<'_> {
 }
 
 impl EffectValue {
-    pub const ALL: [EffectValue; 215] = [
+    pub const ALL: [EffectValue; 225] = [
         EffectValue::Blend,
         EffectValue::Strength,
         EffectValue::VerticalStrength,
@@ -412,6 +412,16 @@ impl EffectValue {
         EffectValue::SoftnessX,
         EffectValue::SoftnessY,
         EffectValue::ShadingOffset,
+        EffectValue::ShadingOffsetZ,
+        EffectValue::ShadingPivot,
+        EffectValue::ShadingPivotZ,
+        EffectValue::ShadingAngle,
+        EffectValue::ShadingXRotation,
+        EffectValue::ShadingYRotation,
+        EffectValue::ShadingShearX,
+        EffectValue::ShadingShearY,
+        EffectValue::ShadingSizeX,
+        EffectValue::ShadingSizeY,
         EffectValue::Priority,
         EffectValue::TopLeftRed,
         EffectValue::TopLeftGreen,
@@ -509,6 +519,7 @@ impl EffectValue {
             EffectValue::Position
                 | EffectValue::Center
                 | EffectValue::ShadingOffset
+                | EffectValue::ShadingPivot
                 | EffectValue::Start
                 | EffectValue::End
                 | EffectValue::ShadowOffset
@@ -963,6 +974,30 @@ fn shading_slot(s: &mut ShadingElement, value: EffectValue) -> Slot<'_> {
         V::SoftnessX => (s.softness_x.get_or_insert(soft), ShadingElement::AMOUNTS),
         V::SoftnessY => (s.softness_y.get_or_insert(soft), ShadingElement::AMOUNTS),
         V::Priority => (s.priority.get_or_insert(rank), ShadingElement::SHIFTS),
+        V::ShadingOffsetZ => (s.offset_z.get_or_insert(0.0), ShadingElement::SHIFTS),
+        V::ShadingPivotZ => (
+            s.transform.pivot_z.get_or_insert(0.0),
+            ShadingElement::SHIFTS,
+        ),
+        V::ShadingAngle => (s.transform.angle.get_or_insert(0.0), Mask::TURNS),
+        V::ShadingXRotation => (s.transform.x_rotation.get_or_insert(0.0), Mask::TURNS),
+        V::ShadingYRotation => (s.transform.y_rotation.get_or_insert(0.0), Mask::TURNS),
+        V::ShadingShearX => (
+            s.transform.shear_x.get_or_insert(0.0),
+            ShadingElement::SHIFTS,
+        ),
+        V::ShadingShearY => (
+            s.transform.shear_y.get_or_insert(0.0),
+            ShadingElement::SHIFTS,
+        ),
+        V::ShadingSizeX => (
+            s.transform.size_x.get_or_insert(1.0),
+            ShadingElement::SHIFTS,
+        ),
+        V::ShadingSizeY => (
+            s.transform.size_y.get_or_insert(1.0),
+            ShadingElement::SHIFTS,
+        ),
         _ => return None,
     })
 }
@@ -978,8 +1013,14 @@ fn shown(s: &ShadingElement, value: EffectValue) -> bool {
 
 fn shading_point(s: &mut ShadingElement, value: EffectValue) -> Point<'_> {
     let shift = s.usual_shift();
-    (value == EffectValue::ShadingOffset)
-        .then(|| (s.offset.get_or_insert(shift), ShadingElement::SHIFTS))
+    match value {
+        EffectValue::ShadingOffset => Some((s.offset.get_or_insert(shift), ShadingElement::SHIFTS)),
+        EffectValue::ShadingPivot => Some((
+            s.transform.pivot.get_or_insert([0.0, 0.0]),
+            ShadingElement::SHIFTS,
+        )),
+        _ => None,
+    }
 }
 
 impl Keyed for ShadingElement {

@@ -864,6 +864,16 @@ fn shading_applied(s: &mut ShadingElement, left: &mut NodeChange) -> Result<()> 
     given(&mut left.softness_x, &mut s.softness_x);
     given(&mut left.softness_y, &mut s.softness_y);
     given(&mut left.shading_offset, &mut s.offset);
+    given(&mut left.shading_offset_z, &mut s.offset_z);
+    given(&mut left.shading_pivot, &mut s.transform.pivot);
+    given(&mut left.shading_pivot_z, &mut s.transform.pivot_z);
+    given(&mut left.shading_angle, &mut s.transform.angle);
+    given(&mut left.shading_x_rotation, &mut s.transform.x_rotation);
+    given(&mut left.shading_y_rotation, &mut s.transform.y_rotation);
+    given(&mut left.shading_shear_x, &mut s.transform.shear_x);
+    given(&mut left.shading_shear_y, &mut s.transform.shear_y);
+    given(&mut left.shading_size_x, &mut s.transform.size_x);
+    given(&mut left.shading_size_y, &mut s.transform.size_y);
     given(&mut left.priority, &mut s.priority);
     Ok(())
 }

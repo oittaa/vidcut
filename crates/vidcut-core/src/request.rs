@@ -8965,6 +8965,45 @@ pub struct NodeChange {
     /// 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shading_offset: Option<[f64; 2]>,
+    /// How far the shading element moves away from the viewer, as a part of
+    /// the size of the text x the width of the picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shading_offset_z: Option<f64>,
+    /// The move of the axis of each character of the shading element, `[x,
+    /// y]` as parts of the size of the text x the width of the picture, up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shading_pivot: Option<[f64; 2]>,
+    /// How far the axis of each character of the shading element moves away
+    /// from the viewer, as a part of the size of the text x the width of the
+    /// picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shading_pivot_z: Option<f64>,
+    /// Degrees each character of the shading element turns counterclockwise
+    /// about its axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shading_angle: Option<f64>,
+    /// Degrees each character of the shading element turns about the line
+    /// across its axis. At 90 its top goes away from the viewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shading_x_rotation: Option<f64>,
+    /// Degrees each character of the shading element turns about the line up
+    /// through its axis. At 90 its right side comes toward the viewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shading_y_rotation: Option<f64>,
+    /// How far each character of the shading element slants to the left, per
+    /// its height above its axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shading_shear_x: Option<f64>,
+    /// How far each character of the shading element slants down, per its
+    /// distance to the right of its axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shading_shear_y: Option<f64>,
+    /// How wide each character of the shading element is, about its axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shading_size_x: Option<f64>,
+    /// How high each character of the shading element is, about its axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shading_size_y: Option<f64>,
     /// The place of the shading element in the stack, from -1000000 to
     /// 1000000. A higher priority draws over a lower one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
