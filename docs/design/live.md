@@ -330,9 +330,14 @@ The bar and the Jobs button:
   - On these rows, a drag on the edge of a linked sound clip is a trim, not a J/L roll (`hit_clips`).
 - `audio_headers` draws the headers. The fader value (`fader_field`) sends what the fader of the Mixer sends.
 - `meter_row` draws the meters of the meter panel, and the loudness meter (`loudness_meter`) at their right.
+  - In the Mixer, the loudness meter is as tall as the Mix strip (`master_strip`).
   - While the meter panel shows, `mixer_panel` leaves out the loudness meter. Thus the page shows it once.
   - The headers, the meter panel and the Mixer read their levels from `timeline_levels`.
   - They share one peak hold for each track.
+- A resizable panel keeps the size that its content had in the frame before. Thus content that is larger than its panel makes the panel grow on each frame.
+  - `loudness_meter` gets the height of the whole meter. It measures its buttons in an invisible sizing pass and gives the rest to the bars.
+  - The label over each loudness bar counts in the height of that bar.
+  - `viewer_meter` puts its mute button past the right edge of the meter. The button takes no space in the panel.
 - The Export page and the Audio page hold the viewer on the timeline (`hold_timeline_viewer`). A switch to another page sets the earlier mode again (`free_viewer`).
 
 **The Effects page** ([spec §8.19](../spec.md#819-compositions-pp-1332-1385-1403-1420-21082111-2472-2480-2483-24902492-2500)).
