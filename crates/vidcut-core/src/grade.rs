@@ -537,6 +537,7 @@ pub struct KeyFold {
     pub offset: f64,
     pub invert: bool,
     pub matte: bool,
+    pub alone: bool,
     pub finish: Option<(bool, KeyOutput)>,
 }
 
@@ -544,9 +545,10 @@ impl KeyFold {
     pub fn of(&self, acc: f64, key: f64) -> f64 {
         let v = self.gain * key + self.offset;
         let x = if self.invert { 1.0 - v } else { v };
-        let v = match self.matte {
-            true => 1.0 - key_join(1.0 - acc, 1.0 - x),
-            false => key_join(acc, x),
+        let v = match (self.alone, self.matte) {
+            (true, _) => x,
+            (false, true) => 1.0 - key_join(1.0 - acc, 1.0 - x),
+            (false, false) => key_join(acc, x),
         };
         match self.finish {
             Some((true, out)) => out.of(v.clamp(0.0, 1.0)),
@@ -589,6 +591,7 @@ fn key_steps(node: &GradeNode, off: &[bool]) -> Vec<(KeySource, KeyFold)> {
         offset,
         invert,
         matte,
+        alone: false,
         finish: None,
     };
     let (mut steps, first) = match &node.tool {
@@ -632,6 +635,9 @@ fn key_steps(node: &GradeNode, off: &[bool]) -> Vec<(KeySource, KeyFold)> {
         }
         _ => (Vec::new(), false),
     };
+    if let [(KeySource::Mask, how)] = &mut steps[..] {
+        how.alone = true;
+    }
     if let Some(last) = steps.last_mut() {
         last.1.finish = Some((first, node.key));
     }
@@ -755,12 +761,24 @@ pub enum Pass {
         to: usize,
         masking: Box<Masking>,
     },
+    Tint {
+        from: usize,
+        to: usize,
+        key: Key,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Masking {
     pub maps: Vec<String>,
+    pub finesse: crate::model::MaskFinesse,
 }
+
+pub const MASK_TINT: [f64; 3] = [1.0, 0.0, 0.0];
+
+pub const MASK_TINT_LEVEL: f64 = 0.2;
+
+pub const MATTE_BLUR_STEP: f64 = 0.106 / 1080.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Qualifying {
@@ -1056,7 +1074,9 @@ impl Uses {
                     let maps = (node.magic_mask.iter())
                         .flat_map(|m| m.maps.iter().map(|v| v.name.clone()))
                         .collect();
-                    let masking = Box::new(Masking { maps });
+                    let finesse =
+                        (node.magic_mask.as_ref()).map_or_else(Default::default, |m| m.finesse);
+                    let masking = Box::new(Masking { maps, finesse });
                     passes.push(Pass::Mask { to, masking });
                     Key::Map(to)
                 }
@@ -1233,6 +1253,27 @@ impl Graded {
 
     pub fn tapped(g: &Grade) -> Option<Self> {
         Self::made(g, true)
+    }
+
+    pub fn overlaid(g: &Grade, node: u32) -> Option<Self> {
+        let stacked = g.stacked();
+        let masked = stacked.node(node).is_some_and(|d| {
+            d.on && matches!(d.tool, GradeTool::Corrector(_))
+                && (d.magic_mask.as_ref()).is_some_and(|m| m.clicks.iter().any(|c| c.on))
+        });
+        if !masked {
+            return Self::of(g);
+        }
+        let mut made = Self::made(g, true)?;
+        let tap = made.taps.iter().find(|t| t.node == node)?.clone();
+        made.passes.truncate(tap.after);
+        made.passes.push(Pass::Tint {
+            from: tap.from?,
+            to: 0,
+            key: tap.key,
+        });
+        made.taps.clear();
+        Some(made)
     }
 
     fn uses(g: &Grade, (order, through): (&[u32], &[Vec<usize>]), tapped: bool) -> Option<Uses> {

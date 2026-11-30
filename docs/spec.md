@@ -5071,6 +5071,7 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - The Add Node submenu of a corrector has Add Outside as its last item. Color > Nodes > Add Outside Node shows no shortcut, and Alt+O adds no node.
   - The menu of a Key Mixer has Reset Node Grade, Add Node, Lock Node, Delete Node, Add One Input and Remove One Input. Its Add Node submenu has Add Serial and Add Serial Before.
   - vidcut: the keys combine in the same way. Blur Radius is a Gaussian blur with the same sigma. A Blur Radius below 0 sharpens in the same way.
+  - vidcut: a node whose only key is its Magic Mask has that key, with no Q ([§8.29](#829-magic-mask-pp-32813289-3292-32963297)).
   - vidcut: a key link from a corrector that is off, an off Key Mixer and the inputs with no link act the same.
   - vidcut: a Key Mixer with no linked input gives its Key Output of a key of 1 (not measured).
   - vidcut: `grade.connect` with `key` links the key output of a node. Input 1 of a corrector is its key input. `grade.add` with `key_mixer` and `outside` adds the nodes.
@@ -5985,9 +5986,46 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The trash button of a row moves the playhead to the frame of its click (5 cases).
   - The bar of a click is a grey line with a dot at its frame. Only the Overall Track bar shows the tracked frames (3 states).
   - Mask Settings hides the right half, and the Click list takes the full width. A second press shows it again.
+- Measured in a third run, on the same clip and on a white disk of radius 270 px in a 1920×1080 frame:
+  - Mask Overlay shows the picture inside the key of the selected node as 0.8 × the picture + 0.2 × (255, 0, 0).
+    - The values are 8-bit codes of the viewer.
+    - The fit has an rms of 0.38 codes over 22254 px. Outside the key, the picture does not change.
+    - With Invert Mask on, the tint is on the inverted key.
+    - The viewer shows the picture of the selected node. A node after it does not show (1 case).
+    - With the Primaries palette open, the viewer shows no tint (1 case). The other palettes were not measured.
+    - In the first run, frames with no mask showed the whole picture tinted in 2 cases, and no tint in 1 case.
+    - Frames with a mask showed no tint in 3 cases of the first run. These cases were not explained.
+  - The Mask Settings have these rows, left and right:
+    - Quality and Smart Refine. Mode and Shape. Radius and Iterations. Smoothing and Denoise.
+    - Blur Radius and In/Out Ratio. Clean Black and Black Clip. Clean White and White Clip. Post Filter.
+  - The values, with their defaults and ranges:
+    - Smart Refine 30, from 1 to 100. It is grey in Faster.
+    - Mode: Shrink, Grow, Opening or Closing. Shape: Square, Circle or Diamond. The defaults are Shrink and Circle.
+    - Radius 0, from 0 to 5. Iterations 1, from 1 to 30. Smoothing 0, from 0 to 2.
+    - Blur Radius 0.0, from 0 to 2000. In/Out Ratio 0.0, from −100 to 100.
+    - Denoise, Clean Black, Black Clip, Clean White and Post Filter 0.0, and White Clip 100.0. Each goes from 0 to 100.
+    - Smart Refine, Radius, Iterations and Smoothing take whole numbers. The others have one decimal place.
+    - A typed value outside the range gives the limit.
+  - The panel has no Consistency control, which the manual names (p. 3287).
+  - A change of these values keeps the track. A change from Faster to Better turns all the tracked frames red.
+  - The key output of the node, with one control changed at a time, on the disk:
+    - Faster gives the disk exactly, with values 0 and 1.
+    - Better gives a soft edge. It goes from 10 % to 90 % in 1.81 px, with 0.5 on the edge of the disk.
+    - White Clip w gives min(1, A / (w / 100)), where A is the key at the defaults. Exact, for 3 values.
+    - Black Clip b gives max(0, (A − b / 100) / (1 − b / 100)). Exact, for 3 values.
+    - In/Out Ratio −50 gives the key of Black Clip 50, and 50 that of White Clip 50. In/Out Ratio 100 gives 1 where A is above 0.
+    - Shrink and Grow move the edge in and out by Radius pixels across and down (Radius 1, 3 and 5).
+    - The diagonal moves fit a filter that takes the lowest value (Shrink) or the highest value (Grow) over the shape:
+      - Circle: the pixels no more than Radius from the middle. Square: a square of side 2 × Radius + 1.
+      - Diamond: the pixels whose steps across and down add up to no more than Radius.
+    - Radius 1 with Iterations n moves the edge as n passes of the filter do (n is 2, 5 and 30).
+    - Opening and Closing with Radius 3 do not move the edge of the disk.
+    - Smoothing 1 and 2, and Blur Radius 1, do not change the key of one frame.
+    - Blur Radius 10 and 100 give edges of 3.54 px and 27.77 px, from 10 % to 90 %. The 0.5 edge stays within 0.3 px.
+    - Clean Black, Clean White, Denoise, Post Filter and Smart Refine change the soft parts of the edge. Their formulas were not found.
 - vidcut:
   - The Magic Mask is a part of a corrector of the grade of a clip ([design](design/analysis.md#subject-masks)).
-  - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality or one click. `grade.mask.clear` deletes one click or all of them.
+  - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality, the Matte Finesse or one click. `grade.mask.clear` deletes one click or all of them.
   - Quality selects the model:
     - Faster: SAM 2.1 tiny. Better: SAM 2.1 base+.
     - With the preference `color.magic_mask_large` on, SAM 2.1 large makes Better.
@@ -6010,7 +6048,8 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - On a frame with no click, it starts a new subject. Thus it makes Click 1 with no error, as measured.
     - The mask of a subject that has only negative clicks is not measured.
   - For each subject on each frame, the model gives 256 by 256 values over the frame. The values scale to the frame size, bilinear.
-  - The mask is 1 where the value of a subject is above 0, and 0 elsewhere (not measured).
+  - The mask is 1 where the value of a subject is above 0, and 0 elsewhere.
+    - Faster gives such a mask, as measured. Better gives a soft edge in the measurement ([todo](todo/subject-masks.md)).
   - The mask of a frame is the union of the maps of its subjects. A frame with no clicks and no track has an empty mask.
   - The rules of a track:
     - A frame with clicks of a subject keeps the map of its clicks. A track does not replace it (not measured).
@@ -6025,6 +6064,19 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The mask folds into the key of the corrector after the windows and the qualifier, with Matte when a window or a qualifier is on.
     - With a window and a qualifier, the key is the intersection of all three. The manual names two at a time ([todo](todo/subject-masks.md)).
   - Invert Mask inverts the mask before the fold.
+  - A node whose only key is its Magic Mask has that key, with no Q.
+    - With Q, the measured White Clip formula could not be exact. Also Blur Radius 100 would move the 0.5 edge in by 1.7 px.
+  - `grade.mask.set` with `mode`, `shape`, `radius`, `iterations`, `blur_radius`, `in_out_ratio`, `black_clip` and `white_clip` sets the Matte Finesse.
+    - They have the measured defaults and ranges. A value outside its range is an error. The values with decimals round to one place.
+    - A change keeps the maps and the tracks, as measured.
+  - The Matte Finesse changes the mask of each frame before Invert Mask. The order and Invert Mask are not measured.
+    - First Mode, with the measured filters, Iterations times. Opening is Shrink, then Grow. Closing is Grow, then Shrink.
+    - Radius counts pixels of the timeline frame. At other frame sizes, this is not measured.
+    - Then Blur Radius: a Gaussian blur with a sigma of 0.106 × Blur Radius px at 1080 lines, in proportion to the frame height.
+      - This sigma fits the two measured edge widths within 2 %.
+    - Then In/Out Ratio r: below 0 it acts as Black Clip −r, and above 0 as White Clip 100 − r.
+    - Then Black Clip b and White Clip w, together clamp((A − b) / (w − b)) with b and w from 0 to 1. Both at once are not measured.
+  - Smart Refine, Smoothing, Denoise, Clean Black, Clean White and Post Filter come later ([todo](todo/subject-masks.md)).
   - A locked node keeps its Magic Mask. Undo takes back each request.
   - `grade.clear` of a node, or of all nodes with `keep_nodes`, also deletes the Magic Mask.
   - Only a corrector of the grade of a clip has a Magic Mask. Each click is from 0 to 1 across and down the frame.
@@ -6032,7 +6084,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The Magic Mask palette of the Color page is between Window and Key. `gui.page` with `palette` `magic_mask` selects it.
     - Its tab is "AI Magic Mask 2", the measured title.
     - The toolbar, the two halves under it and the empty list are as measured. The toolbar has the controls that vidcut has.
-    - The right half has Quality.
+    - The right half has Quality and the Matte Finesse controls of vidcut, each in its measured row and column.
   - A click in the viewer sends `grade.mask.click`. Add Click makes a positive click, and Subtract Click a negative click.
     - The click tool, the selection of a new click and a drag away from a dot are as measured.
   - The viewer shows the clicks of the frame at the playhead, in the measured colors and sizes.
@@ -6052,7 +6104,12 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Mask Settings shows and hides the right half. `gui.page` with `mask_settings` does the same.
   - Invert Mask and Quality send `grade.mask.set`. They act after the first click.
   - Reset in the palette sends `grade.clear` with `palette` `magic_mask`. It deletes the Magic Mask of the node (not measured).
-  - Mask Overlay, Smart Refine, Matte Finesse, the paint tools, the time ruler and the menu come later ([todo](todo/subject-masks.md)).
+  - Mask Overlay is a button between Invert Mask and Mask Settings. `gui.page` with `mask_overlay` sets it too. It starts off (not measured).
+    - While the palette is open, the viewer shows the picture of the current node, with the measured tint where its key is.
+    - The tint is 0.2 × k toward red, with k the key. A soft key is not measured.
+    - The tint is on the values of the picture of the node. With color management, this is not measured.
+    - A node with no click that is on shows the output of the grade, with no tint.
+  - The reset button of the Mask Settings, the paint tools, the time ruler and the menu come later ([todo](todo/subject-masks.md)).
 
 ### 8.30 Smart Reframe (pp. 735, 771–772, 815, 920, 956–957, 1208)
 

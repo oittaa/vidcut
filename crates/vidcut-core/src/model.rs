@@ -5337,6 +5337,16 @@ impl Grade {
         self.nodes.get((number as usize).checked_sub(1)?)
     }
 
+    pub fn stacked_node(&self, layer: usize, node: u32) -> u32 {
+        let below = (self.layers.iter().take(layer.saturating_sub(2)))
+            .map(|l| l.nodes.len())
+            .sum::<usize>();
+        match layer {
+            0 | 1 => node,
+            _ => node + (self.nodes.len() + below) as u32,
+        }
+    }
+
     pub fn node_mut(&mut self, number: u32) -> Option<&mut GradeNode> {
         self.nodes.get_mut((number as usize).checked_sub(1)?)
     }
@@ -5800,6 +5810,10 @@ pub struct MagicMask {
     /// Quality: the model that makes the maps. Left out for `faster`.
     #[serde(default, skip_serializing_if = "MaskQuality::is_usual")]
     pub quality: MaskQuality,
+    /// Matte Finesse: the changes of the mask after the maps. Left out when
+    /// all its values are the defaults.
+    #[serde(default, skip_serializing_if = "MaskFinesse::is_usual")]
+    pub finesse: MaskFinesse,
     /// The reference frame: the frame of the first click on the mask when
     /// it had no click. Tracks start on it. It stays after a delete of that
     /// click. Left out before the first click.
@@ -5837,6 +5851,80 @@ impl MaskQuality {
     pub fn is_usual(&self) -> bool {
         *self == Self::default()
     }
+}
+
+/// The Matte Finesse of a Magic Mask. Mode works first, then Blur Radius,
+/// then In/Out Ratio, then Black Clip and White Clip.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MaskFinesse {
+    /// Mode: what Radius does to the edge of the mask.
+    pub mode: MorphMode,
+    /// Shape: the shape that the edge moves by.
+    pub shape: MorphShape,
+    /// Radius: how many pixels of the timeline frame the edge moves, from 0
+    /// to 5. 0 for no change.
+    pub radius: u32,
+    /// Iterations: how many times Mode works, from 1 to 30.
+    pub iterations: u32,
+    /// Blur Radius: a blur of the mask, from 0 to 2000. 0 for none.
+    pub blur_radius: f64,
+    /// In/Out Ratio, from -100 to 100. Below 0 the soft edge goes toward 0,
+    /// as Black Clip does. Above 0 it goes toward 1, as White Clip does.
+    pub in_out_ratio: f64,
+    /// Black Clip, from 0 to 100: the values below it go to 0, and the
+    /// others spread out to 1.
+    pub black_clip: f64,
+    /// White Clip, from 0 to 100: the values above it go to 1, and the
+    /// others spread out from 0.
+    pub white_clip: f64,
+}
+
+impl Default for MaskFinesse {
+    fn default() -> Self {
+        Self {
+            mode: MorphMode::Shrink,
+            shape: MorphShape::Circle,
+            radius: 0,
+            iterations: 1,
+            blur_radius: 0.0,
+            in_out_ratio: 0.0,
+            black_clip: 0.0,
+            white_clip: 100.0,
+        }
+    }
+}
+
+impl MaskFinesse {
+    pub fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// What the Radius of a Matte Finesse does to the edge of a mask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MorphMode {
+    /// The mask gets smaller: each value is the lowest under the shape.
+    Shrink,
+    /// The mask gets larger: each value is the highest under the shape.
+    Grow,
+    /// Shrink, then Grow: small light parts go.
+    Opening,
+    /// Grow, then Shrink: small dark holes go.
+    Closing,
+}
+
+/// The shape that the edge of a mask moves by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MorphShape {
+    /// A square of side 2 × Radius + 1.
+    Square,
+    /// The pixels no more than Radius from the middle.
+    Circle,
+    /// The pixels whose steps across and down add up to no more than
+    /// Radius.
+    Diamond,
 }
 
 /// A click of the Magic Mask.

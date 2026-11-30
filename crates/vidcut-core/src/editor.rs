@@ -9571,6 +9571,14 @@ fn mask_edit(
             node,
             invert,
             quality,
+            mode,
+            shape,
+            radius,
+            iterations,
+            blur_radius,
+            in_out_ratio,
+            black_clip,
+            white_clip,
             click,
             on,
             place,
@@ -9583,7 +9591,18 @@ fn mask_edit(
                 place: *place,
                 negative: *negative,
             };
-            if (invert.is_some() || quality.is_some()) && mask.clicks.is_empty() {
+            let finesse = ops::grade_masks::FinesseChange {
+                mode: *mode,
+                shape: *shape,
+                radius: *radius,
+                iterations: *iterations,
+                blur_radius: *blur_radius,
+                in_out_ratio: *in_out_ratio,
+                black_clip: *black_clip,
+                white_clip: *white_clip,
+            };
+            let settings = invert.is_some() || quality.is_some() || !finesse.is_empty();
+            if settings && mask.clicks.is_empty() {
                 return Err(Error::invalid(format!(
                     "the Magic Mask of node {n} has no click: click first"
                 )));
@@ -9591,14 +9610,17 @@ fn mask_edit(
             if let Some(v) = invert {
                 mask.invert = *v;
             }
+            mask.finesse = ops::grade_masks::finessed(mask.finesse, &finesse)?;
             let other = quality.filter(|q| *q != mask.quality);
             let mut touched = match click {
                 Some(k) => vec![click_changed(&mut mask, *k, &change)?],
                 None if change != ClickChange::default() => {
                     return Err(Error::usage("`on`, `place` and `negative` need `click`"));
                 }
-                None if invert.is_none() && quality.is_none() => {
-                    return Err(Error::usage("give `invert`, `quality` or `click`"));
+                None if !settings => {
+                    return Err(Error::usage(
+                        "give `invert`, `quality`, a Matte Finesse value or `click`",
+                    ));
                 }
                 None => Vec::new(),
             };
