@@ -1942,12 +1942,9 @@ pub fn composed(
                 let picture = fore.unwrap_or(b);
                 let last = [regs.read(b), f.is_some_and(|f| regs.read(f))];
                 let mut to = regs.taken();
-                let partner = match merge {
-                    TrackerMerge::BgOverFg => Some(b),
-                    TrackerMerge::FgOnly => fore,
-                    _ => None,
-                }
-                .filter(|_| !shaped.is_empty() || mix != 1.0);
+                let partner = fore
+                    .filter(|_| merge == TrackerMerge::FgOnly)
+                    .filter(|_| !shaped.is_empty() || mix != 1.0);
                 let (inner, outer) = match partner {
                     Some(p) => ((Masks::default(), 1.0), Some((p, shaped))),
                     None => ((shaped, mix), None),
