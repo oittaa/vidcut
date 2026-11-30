@@ -5107,6 +5107,9 @@ pub struct Grade {
     /// What goes out. Left out when nothing goes out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<GradeLink>,
+    /// The Alpha Output of a clip grade. Left out when the grade has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha: Option<AlphaOutput>,
     /// The grades of node stack layers 2 and up of a clip grade, in order.
     /// This grade is layer 1. Each layer takes the picture that the layer
     /// before it gives. A layer that is not here has one corrector at its
@@ -5144,6 +5147,19 @@ pub struct GradeLink {
     /// 2 blue. Left out at 0, the one RGB output of the other nodes.
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub output: u8,
+}
+
+/// An Alpha Output: its link gives the alpha of the clip. A key goes in as
+/// it is, clamped to 0 to 1, and a picture gives its Rec. 709 luma. The
+/// colors stay as the output gives them, and the clip goes over the tracks
+/// below as color x alpha + below x (1 - alpha). The node stack layers
+/// after it keep that alpha.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct AlphaOutput {
+    /// What goes in. Left out when nothing goes in: then the Alpha Output
+    /// does not change the picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<GradeLink>,
 }
 
 impl PartialEq for GradeLink {
@@ -5198,6 +5214,7 @@ impl Grade {
         Self {
             nodes: vec![GradeNode::corrector(source, [0.0, 0.0], frame)],
             output: Some(GradeLink::picture(1)),
+            alpha: None,
             layers: Vec::new(),
             kept_layers: Vec::new(),
         }
@@ -5234,6 +5251,7 @@ impl Grade {
         Grade {
             nodes: self.nodes.clone(),
             output: self.output,
+            alpha: self.alpha,
             layers: Vec::new(),
             kept_layers: Vec::new(),
         }
@@ -5242,7 +5260,9 @@ impl Grade {
     pub fn with_layer(&self, n: usize, grade: Grade, frame: [f64; 2]) -> Grade {
         let mut whole = self.padded(n, frame);
         match n {
-            0 | 1 => (whole.nodes, whole.output) = (grade.nodes, grade.output),
+            0 | 1 => {
+                (whole.nodes, whole.output, whole.alpha) = (grade.nodes, grade.output, grade.alpha)
+            }
             _ => whole.layers[n - 2] = grade,
         }
         whole.trim(frame);
@@ -5262,7 +5282,7 @@ impl Grade {
         whole.layers.truncate(n.saturating_sub(1));
         whole.kept_layers.clear();
         match n {
-            0 | 1 => (whole.nodes, whole.output) = (top.nodes, top.output),
+            0 | 1 => (whole.nodes, whole.output, whole.alpha) = (top.nodes, top.output, top.alpha),
             _ => whole.layers[n - 2] = top,
         }
         whole
@@ -5309,6 +5329,10 @@ impl Grade {
         }
     }
 
+    pub fn ends_mut(&mut self) -> impl Iterator<Item = &mut Option<GradeLink>> {
+        std::iter::once(&mut self.output).chain(self.alpha.as_mut().map(|a| &mut a.link))
+    }
+
     pub fn stacked(&self) -> Cow<'_, Grade> {
         if self.layers.is_empty() {
             return Cow::Borrowed(self);
@@ -5328,6 +5352,9 @@ impl Grade {
                 key_from: d.key_from.and_then(moved),
                 ..d.clone()
             }));
+            if let Some(l) = layer.alpha.and_then(|a| a.link) {
+                whole.alpha = Some(AlphaOutput { link: moved(l) });
+            }
             whole.output = layer.output.and_then(moved);
         }
         Cow::Owned(whole)

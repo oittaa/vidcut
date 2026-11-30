@@ -5853,6 +5853,16 @@ fn mutate(
             ops::grade::remove_input(p, &of, *node)?;
             Value::Null
         }
+        Request::GradeAlphaAdd { clip, layer } => {
+            let of = grade_of(p, clip, (false, *layer, None), playhead)?;
+            ops::grade::alpha_output(p, &of, true)?;
+            Value::Null
+        }
+        Request::GradeAlphaRemove { clip, layer } => {
+            let of = grade_of(p, clip, (false, *layer, None), playhead)?;
+            ops::grade::alpha_output(p, &of, false)?;
+            Value::Null
+        }
         Request::GradePaste {
             clips,
             timeline,
@@ -9403,6 +9413,7 @@ fn auto_color_plan(
         None => return Err(ops::grade::no_node(n)),
     }
     g.output = Some(crate::model::GradeLink::picture(n));
+    g.alpha = None;
     solo_plan(p, of, (Some(frame), (t, t + 1)), g)
 }
 
@@ -9489,6 +9500,7 @@ fn mask_plan(p: &Project, of: &ops::grade::GradeOf, n: u32, t: i64) -> Result<Re
     let input = (d.inputs.first().copied().flatten())
         .ok_or_else(|| Error::invalid(format!("nothing comes into node {n}")))?;
     g.output = Some(input);
+    g.alpha = None;
     solo_plan(p, of, (Some(frame), (t, t + 1)), g)
 }
 
@@ -9509,6 +9521,7 @@ fn mask_track_plan(
     let input = (d.inputs.first().copied().flatten())
         .ok_or_else(|| Error::invalid(format!("nothing comes into node {n}")))?;
     g.output = Some(input);
+    g.alpha = None;
     solo_plan(p, of, (None, frames), g)
 }
 

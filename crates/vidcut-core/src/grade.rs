@@ -717,6 +717,10 @@ pub enum Pass {
         alpha: usize,
         to: usize,
     },
+    Alpha {
+        on: usize,
+        key: Key,
+    },
     Correct {
         on: usize,
         grading: Box<Grading>,
@@ -1281,6 +1285,9 @@ impl Graded {
             uses.all[picture_of(*l, count)] += 1;
         }
         uses.all[picture_of(g.output?, count)] += 1;
+        if let Some(l) = g.alpha.and_then(|a| a.link) {
+            uses.counts[key_of(l, count)] += 1;
+        }
         for &k in order {
             let node = g.node(k)?;
             if let (GradeTool::Splitter, Some(Some(x))) = (&node.tool, node.inputs.first()) {
@@ -1415,6 +1422,14 @@ impl Graded {
                 }
             }
             converted(k, &mut uses, &mut r, &mut passes);
+        }
+        if let Some(l) = g.alpha.and_then(|a| a.link) {
+            let key = uses.keys[key_of(l, count)].clone();
+            r.used(&key);
+            passes.push(Pass::Alpha {
+                on: r.holder[out],
+                key,
+            });
         }
         if r.holder[out] != 0 {
             passes.push(Pass::Copy {

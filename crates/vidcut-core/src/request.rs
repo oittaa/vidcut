@@ -3525,7 +3525,8 @@ pub enum Request {
     /// no link. The inputs of a key mixer are key inputs. A key on an RGB
     /// input is a gray picture: R, G and B are the key. A picture on a key
     /// input gives its Rec. 709 luma as the key. A splitter gives no key. A
-    /// link that makes a loop is an error.
+    /// link that makes a loop is an error. Input 1 of the output is the
+    /// Alpha Output of a clip grade (`grade.alpha.add`).
     #[serde(rename = "grade.connect")]
     GradeConnect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3577,6 +3578,29 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         group: Option<GroupGrade>,
         node: u32,
+    },
+    /// Add an Alpha Output to the grade of a clip (Add Alpha Output). Then
+    /// `grade.connect` with `node` 0 and `input` 1 links a key or a picture
+    /// to it. A grade with an Alpha Output is an error.
+    #[serde(rename = "grade.alpha.add")]
+    GradeAlphaAdd {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Left out: layer 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+    },
+    /// Remove the Alpha Output of the grade of a clip, with its link
+    /// (Remove Alpha Output). A grade with no Alpha Output is an error.
+    #[serde(rename = "grade.alpha.remove")]
+    GradeAlphaRemove {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Left out: layer 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
     },
     /// Copy the settings of a corrector of the grade of a clip, or with
     /// `timeline` of the timeline grade (Ctrl+C on the Color page): its

@@ -119,6 +119,8 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("grade.remove", &["node", "clip"]),
     ("grade.connect", &["node", "clip"]),
     ("grade.input.remove", &["node", "clip"]),
+    ("grade.alpha.add", &["clip"]),
+    ("grade.alpha.remove", &["clip"]),
     ("grade.copy", &["node", "clip"]),
     ("grade.paste", &["node", "clips"]),
     ("grade.share", &["node", "clip"]),
@@ -306,6 +308,10 @@ const GROUPS: &[(&str, &str)] = &[
     (
         "grade",
         "The grades of clips and of the timeline: nodes of primary corrections and mixers",
+    ),
+    (
+        "grade.alpha",
+        "The Alpha Output of a clip grade: the alpha of the clip",
     ),
     ("grade.input", "Inputs of the mixers of a grade"),
     (

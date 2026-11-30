@@ -5073,6 +5073,38 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
     - Their Add Node submenu has Add Serial (Alt+S) and Add Serial Before (Shift+S).
   - vidcut: the Add Node submenu of a Splitter has only Add Serial Before ([todo](todo/color-page.md)).
 
+- **Alpha Output** (pp. 3390, 3422, 3446–3449):
+  - A link from a key output to the optional Alpha Output makes parts of the clip transparent (p. 3390).
+  - The clips on the lower tracks then show through (p. 3446).
+  - Add Alpha Output in the menu of the Node Editor adds it under the output of the node tree (p. 3447).
+  - A matte node of an RGB matte has the setting Use Lum for Alpha Output. It gives the luma of the matte as the matte (p. 3422).
+  - Measured, with a flat clip on V2 over a flat clip on V1, in EXR renders of 32-bit float RGBA:
+    - The composite is fg × a + bg × (1 − a), with a the alpha. The largest error is 6e-7, in 6 cases.
+    - The key output of a corrector with Key Output Gain 1, 0.5, 0.25 and 0 gives that alpha.
+    - The RGB output of a corrector gives the Rec. 709 luma of its RGB as the alpha (2 cases).
+    - The clip alone renders fg × a in RGB and a in A. Thus the render is premultiplied. Where a is 0, the RGB is 0.
+    - The viewer and the thumbnails of the Color page show fg × a over black.
+    - An Alpha Output with no link does not change the picture. The RGB is fg, and A is 1.
+    - With an Alpha Output, the menu of the empty Node Editor has Remove Alpha Output after Add Alpha Output.
+    - A right-click on the Alpha Output gives the same menu. Remove Alpha Output removes it (1 case, with no link).
+    - The menu of a corrector has no Use Lum for Alpha Output. A new matte node has it on.
+    - The matte output Alpha of an RGB matte gives the Rec. 709 luma of the matte with Use Lum on, and 1 with it off.
+    - A qualifier key, a key that changes over the picture and media with alpha are not measured.
+  - vidcut:
+    - `grade.alpha.add` adds an Alpha Output to the clip grade of a clip. `grade.alpha.remove` removes it with its link.
+    - The menu of the empty Node Editor has Add Alpha Output after Add Node. Remove Alpha Output follows while the grade has one.
+      - Add Alpha Output is grey while the grade has one (not measured).
+    - The Alpha Output is a point under the output. A drag puts a link on it, as on the output.
+    - `grade.connect` with `node` 0 and `input` 1 links it. A key goes in as it is, clamped to 0 to 1. A picture gives its Rec. 709 luma.
+    - The alpha of the clip becomes that value × the alpha that the clip had: its crop, its soft edge and the alpha of its media.
+      - Media with alpha is not measured.
+    - The colors stay as the output gives them. Thus the composite, the viewer and an export with alpha give the measured values.
+    - Only a clip grade has an Alpha Output. The timeline grade and the grades of a color group have none (not measured).
+    - Each node stack layer can have an Alpha Output. The last layer with a linked Alpha Output gives the alpha (not measured).
+    - A deleted node gives its picture link to the Alpha Output as it gives it to the output. A link from its key goes (not measured).
+    - Reset All Grades and Nodes removes the Alpha Output (not measured).
+    - vidcut has no matte nodes. Thus it has no Use Lum for Alpha Output ([todo](todo/color-page.md)).
+
 - **Node Stack Layers** (pp. 3400–3401):
   - Node Stack Layers split the grade of a clip into node graphs that act one after the other (p. 3400).
   - Project Settings > General Options > Color sets the number of layers and their names (p. 3400).
