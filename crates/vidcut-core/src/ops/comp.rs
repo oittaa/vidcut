@@ -5,7 +5,7 @@ use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::model::{
     Background, Composition, Connect, DaySky, Ease, EffectValue, FastNoise, ImageFormat,
-    Mandelbrot, MotionPath, Node, PathSample, Pattern, PatternKind, Plasma, Project,
+    Mandelbrot, MotionPath, Node, NumberConnect, PathSample, Pattern, PatternKind, Plasma, Project,
     ShadingElement, Tool, ToolType,
 };
 use crate::request::{NodeChange, NodeInput, PatternTrim};
@@ -190,14 +190,26 @@ fn kept_paths(n: &mut Node, takes: bool) {
     }
 }
 
-fn kept_connect(d: &Composition, n: &mut Node, to: Option<String>) {
+fn kept_connect(d: &Composition, n: &mut Node, copied: &dyn Fn(&str) -> Option<String>) {
     let tracker = |name: &str| d.node(name).and_then(|t| t.tool.tracker()).is_some();
+    let moved =
+        |old: &str| Some(copied(old).unwrap_or_else(|| old.to_string())).filter(|t| tracker(t));
     n.connect = n.connect.take().and_then(|k| {
-        let name = to.unwrap_or(k.tracker);
-        tracker(&name).then_some(Connect { tracker: name, ..k })
+        let tracker = moved(&k.tracker)?;
+        Some(Connect { tracker, ..k })
     });
     if n.connect.is_some() {
         n.center_to_usual();
+    }
+    n.connect_numbers = (std::mem::take(&mut n.connect_numbers).into_iter())
+        .filter_map(|k| {
+            let tracker = moved(&k.tracker)?;
+            Some(NumberConnect { tracker, ..k })
+        })
+        .collect();
+    let values: Vec<EffectValue> = n.connect_numbers.iter().map(|k| k.value).collect();
+    for v in values {
+        n.value_to_usual(v);
     }
 }
 
@@ -219,7 +231,7 @@ fn replaced(c: &mut Composition, mut node: Node, name: &str) {
         let kept = old.join(input).filter(|_| node.tool.takes(input));
         *node.join_mut(input) = kept.map(str::to_string);
     }
-    let patterns = node.tool.tracker().map_or(0, |t| t.patterns.len());
+    let patterns = node.tool.tracker().map(|t| t.patterns.len());
     for n in &mut c.nodes {
         for input in NodeInput::ALL {
             if n.join(input) == Some(name) {
@@ -228,10 +240,16 @@ fn replaced(c: &mut Composition, mut node: Node, name: &str) {
             }
         }
         if let Some(k) = n.connect.as_mut().filter(|k| k.tracker == name) {
-            match (k.pattern as usize) <= patterns {
+            let kept = patterns.is_some_and(|m| k.pattern.is_none_or(|q| q as usize <= m));
+            match kept {
                 true => k.tracker = node.name.clone(),
                 false => n.connect = None,
             }
+        }
+        n.connect_numbers
+            .retain(|k| k.tracker != name || patterns.is_some());
+        for k in n.connect_numbers.iter_mut().filter(|k| k.tracker == name) {
+            k.tracker = node.name.clone();
         }
     }
     c.nodes.insert(i, node);
@@ -279,8 +297,7 @@ pub fn paste(p: &mut Project, id: &str, nodes: Vec<Node>, to: Landing) -> Result
     for k in start..d.nodes.len() {
         let mut node = d.nodes[k].clone();
         kept_paths(&mut node, takes);
-        let to = node.connect.as_ref().and_then(|t| copied(&t.tracker));
-        kept_connect(&d, &mut node, to);
+        kept_connect(&d, &mut node, &copied);
         d.nodes[k] = node;
     }
     if let [_] = names.as_slice()
@@ -380,6 +397,9 @@ pub fn rename(p: &mut Project, id: &str, name: &str, to: &str) -> Result<Value> 
         if let Some(k) = n.connect.as_mut().filter(|k| k.tracker == name) {
             k.tracker = next.clone();
         }
+        for k in n.connect_numbers.iter_mut().filter(|k| k.tracker == name) {
+            k.tracker = next.clone();
+        }
     }
     c.nodes[i].name = next.clone();
     Ok(json!({ "clip": id, "node": next }))
@@ -398,6 +418,7 @@ pub fn remove(p: &mut Project, id: &str, name: &str) -> Result<()> {
         if n.connect.as_ref().is_some_and(|k| k.tracker == name) {
             n.connect = None;
         }
+        n.connect_numbers.retain(|k| k.tracker != name);
         for input in NodeInput::ALL {
             if n.join(input) == Some(name) {
                 let fits = next_tool
@@ -433,6 +454,13 @@ fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
         next.connect = connect;
         if next.connect.is_some() {
             next.center_to_usual();
+        }
+    }
+    if let Some(numbers) = left.connect_numbers.take() {
+        next.connect_numbers = numbers;
+        let values: Vec<EffectValue> = next.connect_numbers.iter().map(|k| k.value).collect();
+        for v in values {
+            next.value_to_usual(v);
         }
     }
     if next.tool.works() {
@@ -970,6 +998,7 @@ pub fn set(
     let cleared = trimmed(p, id, name, &mut change, frame)?;
     moved_path(p, id, name, &mut change, frame)?;
     left_point(p, id, name, &mut change, frame)?;
+    let left = left_numbers(p, id, name, &change, frame)?;
     let pattern = change.pattern.unwrap_or(1);
     let size = p.clip(id).map(|c| crate::render::composition_size(p, c));
     let c = kept(p, id)?;
@@ -980,6 +1009,16 @@ pub fn set(
     if matches!(change.connect, Some(Some(_))) && !n.keys_of(EffectValue::Center).is_empty() {
         return Err(Error::invalid(format!(
             "{name}'s center has keyframes: first remove them (comp.key), then connect it"
+        )));
+    }
+    let added = change.connect_numbers.iter().flatten();
+    if let Some(k) = added
+        .filter(|k| !n.connect_numbers.contains(k))
+        .find(|k| !n.keys_of(k.value).is_empty())
+    {
+        return Err(Error::invalid(format!(
+            "{name}'s {} has keyframes: first remove them (comp.key), then connect it",
+            k.value.name()
         )));
     }
     let mut next = applied(n, change)?;
@@ -1000,6 +1039,9 @@ pub fn set(
             }
         }
         _ => {}
+    }
+    for (v, x) in left {
+        next.write(v, x);
     }
     *n = node_checked(&next)?;
     if change.remove_pattern {
@@ -1131,6 +1173,15 @@ fn reference_kept(n: &Node, change: &mut NodeChange, size: Option<(u32, u32)>) -
     Ok(())
 }
 
+fn shown_at(p: &Project, id: &str, name: &str, frame: i64) -> Option<Node> {
+    let c = p.clip(id)?;
+    let comp = c.picture.as_ref()?.composition.as_ref()?;
+    let at = Frames::of(p, c).file(frame) as f64;
+    let (w, h) = crate::render::composition_size(p, c);
+    let size = (f64::from(w), f64::from(h));
+    comp.sampled(frame as f64, at, size).node(name).cloned()
+}
+
 fn left_point(
     p: &Project,
     id: &str,
@@ -1141,14 +1192,7 @@ fn left_point(
     if change.connect != Some(None) || change.values.center.is_some() {
         return Ok(());
     }
-    let Some(c) = p.clip(id) else {
-        return Ok(());
-    };
-    let comp = c.picture.as_ref().and_then(|x| x.composition.as_ref());
-    let Some(k) = comp
-        .and_then(|x| x.node(name))
-        .and_then(|n| n.connect.as_ref())
-    else {
+    let Some(k) = node_of(p, id, name).and_then(|n| n.connect.as_ref()) else {
         return Ok(());
     };
     let Some(frame) = frame else {
@@ -1157,14 +1201,44 @@ fn left_point(
             k.tracker
         )));
     };
-    let at = Frames::of(p, c).file(frame) as f64;
-    let to = comp
-        .and_then(|x| x.pattern(k))
-        .and_then(|t| t.adopted(frame as f64).offset_position_at(at));
-    if let Some([x, y]) = to {
+    let shown = shown_at(p, id, name, frame);
+    if let Some(([x, y], _)) = shown.and_then(|n| n.read_point(EffectValue::Center)) {
         change.values.center = Some(vec![x, y]);
     }
     Ok(())
+}
+
+fn left_numbers(
+    p: &Project,
+    id: &str,
+    name: &str,
+    change: &NodeChange,
+    frame: Option<i64>,
+) -> Result<Vec<(EffectValue, f64)>> {
+    let (Some(numbers), Some(n)) = (&change.connect_numbers, node_of(p, id, name)) else {
+        return Ok(Vec::new());
+    };
+    let (named, _) = named_values(n, change)?;
+    let gone: Vec<EffectValue> = (n.connect_numbers.iter())
+        .map(|k| k.value)
+        .filter(|v| !numbers.iter().any(|k| k.value == *v) && !named.contains(v))
+        .collect();
+    let Some(first) = gone.first() else {
+        return Ok(Vec::new());
+    };
+    let Some(frame) = frame else {
+        return Err(Error::usage(format!(
+            "{name}'s {} stops following a tracker: give `frame`, whose value it keeps",
+            first.name()
+        )));
+    };
+    let Some(shown) = shown_at(p, id, name, frame) else {
+        return Ok(Vec::new());
+    };
+    Ok(gone
+        .into_iter()
+        .filter_map(|v| Some((v, shown.read(v)?.0)))
+        .collect())
 }
 
 fn unhooked(c: &mut Composition, tracker: &str, gone: u32) {
@@ -1172,10 +1246,10 @@ fn unhooked(c: &mut Composition, tracker: &str, gone: u32) {
         let Some(k) = n.connect.as_mut().filter(|k| k.tracker == tracker) else {
             continue;
         };
-        match k.pattern.cmp(&gone) {
-            std::cmp::Ordering::Equal => n.connect = None,
-            std::cmp::Ordering::Greater => k.pattern -= 1,
-            std::cmp::Ordering::Less => {}
+        match k.pattern.map(|q| q.cmp(&gone)) {
+            Some(std::cmp::Ordering::Equal) => n.connect = None,
+            Some(std::cmp::Ordering::Greater) => k.pattern = k.pattern.map(|q| q - 1),
+            _ => {}
         }
     }
 }
@@ -1347,6 +1421,14 @@ pub fn key(
     {
         return Err(reference_locked(name));
     }
+    if let (KeyPart::Node, Some(v)) = (&part, value)
+        && n.linked(v)
+    {
+        return Err(Error::invalid(format!(
+            "{name}'s {} follows a tracker, so it takes no keyframes",
+            v.name().replace('_', " ")
+        )));
+    }
     let label = n.tool.label().to_string();
     let keyed = match part {
         KeyPart::Node => toggled(n, (name, &label), frame, (value, ease))?,
@@ -1455,6 +1537,7 @@ pub fn reset(p: &mut Project, id: &str, name: &str) -> Result<()> {
         brightness_map: n.brightness_map.take(),
         pass_through: n.pass_through,
         connect: n.connect.take(),
+        connect_numbers: std::mem::take(&mut n.connect_numbers),
         ..Node::new(&n.name, Tool::MediaIn, n.place)
     };
     Ok(())

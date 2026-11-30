@@ -880,7 +880,7 @@ fn a_mask_that_follows_a_pattern_takes_the_keyed_offset_of_the_frame() {
         .as_ref()
         .and_then(|x| x.composition.as_ref())
         .unwrap();
-    let shown = comp.sampled(10.0, 10.0);
+    let shown = comp.sampled(10.0, 10.0, (1920.0, 1080.0));
     let center = shown.node("Ellipse1").unwrap().tool.mask().unwrap().center;
     let center = center.map(|c| c.map(|v| (v * 1e6).round() / 1e6));
     assert_eq!(center, Some([0.25, 0.8]));

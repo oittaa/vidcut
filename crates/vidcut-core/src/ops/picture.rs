@@ -6,16 +6,16 @@ use crate::error::{Error, Result};
 use crate::keyframes::PictureValue;
 use crate::model::{
     AdaptiveMode, ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping, BlurFilter,
-    Border, CellShape, Clip, ClipScaling, ColorSpaceTransform, CompositeMode, Composition, Crop,
-    DaySky, DynamicZoom, Effect, EffectKeys, EffectKind, EffectValue, FastNoise, FillMethod,
+    Border, CellShape, Clip, ClipScaling, ColorSpaceTransform, CompositeMode, Composition, Connect,
+    Crop, DaySky, DynamicZoom, Effect, EffectKeys, EffectKind, EffectValue, FastNoise, FillMethod,
     FilmGrain, FilterMethod, FindValues, FitCharacters, GaussianBlur, Glow, GlowAlpha, GlowFraming,
     GlowOutput, GradientRepeat, GradientStop, GradientType, GrainComposite, ImageFormat,
     InterpolationSpace, Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Merge, MergeEdges,
     MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel,
-    PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation, Project,
-    ReferenceTime, RotationOrder, ShadingElement, Sharpen, Stabilization, Stabilizing, SubPixel,
-    TextLayout, TextPlus, TextTransform, Tool, TrackKind, Tracker, TrackerMerge, TrackerOperation,
-    Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
+    PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation,
+    PointOutput, Project, ReferenceTime, RotationOrder, ShadingElement, Sharpen, Stabilization,
+    Stabilizing, SubPixel, TextLayout, TextPlus, TextTransform, Tool, TrackKind, Tracker,
+    TrackerMerge, TrackerOperation, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use crate::request::{DynamicZoomSet, NodeInput, StabilizationSet};
 
@@ -1356,9 +1356,63 @@ fn plain_pattern_checked(p: &Pattern) -> Result<Pattern> {
 }
 
 fn connect_checked(c: &Composition, n: &Node) -> Result<()> {
-    let Some(k) = &n.connect else {
-        return Ok(());
+    let tracked = |t: &str| c.node(t).and_then(|x| x.tool.tracker()).is_some();
+    let no_tracker = |t: &str| {
+        Error::invalid(format!(
+            "{} follows {t}, but the composition has no tracker {t}",
+            n.name
+        ))
     };
+    if let Some(k) = &n.connect {
+        center_connect_checked(c, n, k)?;
+        if !tracked(&k.tracker) {
+            return Err(no_tracker(&k.tracker));
+        }
+    }
+    if !n.connect_numbers.is_empty() && n.tool.tracker().is_some() {
+        return Err(Error::invalid(format!(
+            "{} is a tracker: its numbers follow no tracker",
+            n.name
+        )));
+    }
+    for (i, k) in n.connect_numbers.iter().enumerate() {
+        let what = k.value.name();
+        if k.value.pair() || k.value.switch() || !n.takes(k.value) {
+            return Err(Error::invalid(format!(
+                "{} ({}) has no number {what} to follow a tracker",
+                n.name,
+                n.tool.label()
+            )));
+        }
+        if let Tool::Merge(m) = &n.tool
+            && m.locks(k.value)
+        {
+            return Err(Error::invalid(format!(
+                "{}'s {what} is the size of the picture while auto_resolution is on",
+                n.name
+            )));
+        }
+        if n.connect_numbers[..i].iter().any(|o| o.value == k.value) {
+            return Err(Error::invalid(format!(
+                "{} follows two outputs with its {what}: give one",
+                n.name
+            )));
+        }
+        if !tracked(&k.tracker) {
+            return Err(no_tracker(&k.tracker));
+        }
+        let usual = n.usual_point(k.value).map(|[x, _]| x);
+        if n.read(k.value).map(|(x, _)| x) != usual || !n.keys_of(k.value).is_empty() {
+            return Err(Error::invalid(format!(
+                "{} follows a tracker with its {what}, so it is at its usual value, with no keyframes",
+                n.name
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn center_connect_checked(c: &Composition, n: &Node, k: &Connect) -> Result<()> {
     let Some((own, _)) = n.read_point(EffectValue::Center) else {
         return Err(Error::invalid(format!(
             "{} ({}) has no center to follow a tracker",
@@ -1366,6 +1420,7 @@ fn connect_checked(c: &Composition, n: &Node) -> Result<()> {
             n.tool.label()
         )));
     };
+    let output = k.output.unwrap_or_default();
     if k.size && !n.tool.is_mask() {
         return Err(Error::invalid(format!(
             "{} ({}) is no mask: only a mask grows and turns with a pattern",
@@ -1373,17 +1428,32 @@ fn connect_checked(c: &Composition, n: &Node) -> Result<()> {
             n.tool.label()
         )));
     }
-    if c.node(&k.tracker).and_then(|t| t.tool.tracker()).is_none() {
+    if k.size && output != PointOutput::OffsetPosition {
         return Err(Error::invalid(format!(
-            "{} follows {}, but the composition has no tracker {}",
-            n.name, k.tracker, k.tracker
+            "{} grows and turns with a pattern only when it follows offset_position",
+            n.name
         )));
     }
-    if c.pattern(k).is_none() {
-        return Err(Error::invalid(format!(
-            "{} follows pattern {} of {}, but {} has no pattern {}",
-            n.name, k.pattern, k.tracker, k.tracker, k.pattern
-        )));
+    match (k.pattern, output) {
+        (None, PointOutput::OffsetPosition) => {
+            return Err(Error::invalid(format!(
+                "{} follows offset_position of {}: give `pattern`",
+                n.name, k.tracker
+            )));
+        }
+        (Some(_), PointOutput::SteadyAxis) => {
+            return Err(Error::invalid(format!(
+                "{} follows steady_axis, an output of all of {}: leave out `pattern`",
+                n.name, k.tracker
+            )));
+        }
+        (Some(q), _) if c.node(&k.tracker).is_some() && c.pattern(k).is_none() => {
+            return Err(Error::invalid(format!(
+                "{} follows pattern {q} of {}, but {} has no pattern {q}",
+                n.name, k.tracker, k.tracker
+            )));
+        }
+        _ => {}
     }
     let mut usual = n.clone();
     usual.center_to_usual();

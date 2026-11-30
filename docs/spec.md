@@ -4689,6 +4689,8 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
 - A right-click on the Center of a mask has Connect To (pp. 1789, 1804). Its menu names each Tracker, and each pattern as "IntelliTrack 1: Offset position".
   - The Center then follows that point.
   - Remove (vidcut: Disconnect) leaves the Center at the point that it shows on that frame.
+  - The Center can also connect to the other outputs of a Tracker, and a number to its numbers. They are under The Operation of the Tracker, below.
+  - vidcut: Disconnect on a number leaves it at the value that it shows on that frame (not measured).
   - vidcut: the menu of a connected Center also has Disconnect.
   - vidcut: Follow Size makes the mask also grow and shrink with the box of the pattern.
 - vidcut: Find in the Inspector of a Tracker finds the things of a subject in the clip. It is `motion.find`.
@@ -4766,13 +4768,34 @@ The Operation of the Tracker (pp. 2848–2854):
   - A pattern whose path ends before the other paths fades out. Its weight is s((b + 1 − t) / F), with b the last frame of its path.
   - F is the Fade In/Out Frames value, and s(x) = 3x² − 2x³, with x from 0 to 1. Each other pattern has the weight 1.
   - vidcut: a path fades at an end that is not the earliest first frame or the latest last frame of the paths (not measured).
+- The outputs of a Tracker are values that other nodes connect to (pp. 1792–1794, 2853–2854).
+  - Each pattern gives Offset position, Perspective Offset position, Steady Position and Unsteady Position.
+  - The Tracker gives Steady Axis, Steady Position, Unsteady Position, Steady Angle, Steady Size, Unsteady Angle and Unsteady Size.
+  - Center > Connect To > Tracker1 has 27 entries. First come the 4 entries of each pattern, in the order of the list. Then come Steady Axis, Steady Position and Unsteady Position.
+  - Size > Connect To > Tracker1 has 28 entries. Angle has the same entries. First come 4 entries for each pattern, then Steady Angle, Steady Size, Unsteady Angle and Unsteady Size.
+  - The 4 entries of a pattern there are Offset X position, Offset Y position, Perspective Offset X position and Perspective Offset Y position. Each ends in "(3D Space)".
+  - The outputs use the pivot, the reference places and the weights of Match Move. Operation None and Rotation off change no output.
+  - Steady Position is (0.5, 0.5) − (the pivot now − the pivot at the reference), in fractions of the picture. Unsteady Position is (0.5, 0.5) + that move.
+  - Steady Axis is the pivot on the current frame.
+  - Unsteady Angle is the turn of Match Move, counterclockwise. Steady Angle is the turn with the opposite sign (p. 1793).
+  - Steady Size is the mean of |v0| / |v1|. Thus it is 1 / the size of Match Move. Unsteady Size is the size of Match Move.
+  - Reads on frames 0, 15 and 30 fit these rules to 6 digits. They were with Start Time, End Time and a Manual pivot at (0.3, 0.6).
+  - The manual gives Steady Size 0.85 for a size of 1.15 (p. 1794). The reads do not fit this: at frame 30, the size was 0.704987 and Steady Size 1.418465.
+  - The Steady Position of a pattern is (0.5, 0.5) − (its place now − its reference place). Its Unsteady Position is (0.5, 0.5) + that move.
+  - With offsets of 0, Perspective Offset position is the Tracked Center. Corner Positioning, Perspective Positioning and None gave the same values, at two patterns on two frames.
+  - With one pattern, only Steady Position and Unsteady Position act (p. 1794). vidcut: Steady Angle is then 0, and Steady Size is 1.
+  - vidcut: Connect To on a Center lists Offset position, Steady Position and Unsteady Position of each pattern. Then it lists the 3 points of the Tracker.
+  - vidcut: Connect To on a number lists the 4 numbers of each Tracker. A node can connect each of its numbers. A Tracker connects none.
+  - vidcut: Perspective Offset position and the entries of 3D Space are not built yet ([todo](todo/motion-tracking.md)).
+  - vidcut: Position off and Scaling off change no output. The Steady Position of a pattern uses the Reference Time of the Tracker. Both are not measured ([todo](todo/motion-tracking.md)).
+  - vidcut: `motion.list` with `at` gives the outputs. Scripts can also read the outputs in Resolve (p. 2853).
 - In Resolve, FG Only and BG Over FG give a picture of the size of the foreground. In a composition of vidcut, each picture has the size of the frame.
 
 Requests: `comp.add`, `comp.set`, `comp.connect`, `comp.rename`, `comp.remove`, `comp.paste`, `comp.key`, `comp.reset` and `comp.loop`. `picture.clear` with `composition` takes it off. `gui.page` shows the page, and `gui.nodes` selects nodes.
 `gui.viewers` sets the nodes of the two viewers, and shows one viewer or the two viewers.
 `gui.page_time` moves and plays the playhead of the page. `comp.loop` sets Loop and Ping Pong. `player.bounds` holds play of the timeline between two frames.
 `comp.set` and `comp.key` take a `frame` of the composition. Without it, they take the frame at the playhead. `comp.paste` takes `after`, `place` or `replace`.
-`comp.set` with `connect` connects the Center of a mask to a pattern. `comp.set` with `operation` sets the Operation of a Tracker.
+`comp.set` with `connect` connects the Center of a node to an output of a Tracker. `connect_numbers` connects its numbers. `comp.set` with `operation` sets the Operation of a Tracker.
 `motion.track` tracks a pattern of a Tracker, and `motion.find` gives it patterns. Each pattern holds its path: `motion.list` reads it, and `motion.add`, `motion.set` and `motion.remove` change it.
 
 ### 8.20 Primaries palette (pp. 118, 3141–3159)

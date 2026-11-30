@@ -821,7 +821,7 @@ fn grip_value(grip: Grip) -> Option<EffectValue> {
 }
 
 fn pinned(n: &Node, grip: Grip) -> bool {
-    n.locked || (n.connect.is_some() && grip_value(grip) == Some(EffectValue::Center))
+    n.locked || grip_value(grip).is_some_and(|v| n.linked(v))
 }
 
 fn reach(grip: Grip, at: Pos2, press: Pos2, middle: Pos2) -> f32 {
@@ -2205,7 +2205,7 @@ impl Workspace {
             .filter(|x| x.sent.is_none() && x.clip == clip.id && x.grip.turns())
             .map(|x| x.node.clone());
         let mut shown = Vec::new();
-        let sampled = comp.sampled(source, frame);
+        let sampled = comp.sampled(source, frame, (w, h));
         for name in &self.effects_page.nodes {
             let Some(node) = sampled.node(name) else {
                 continue;
@@ -2332,7 +2332,7 @@ impl Workspace {
             }
             let Some(tool) = held
                 .composition
-                .sampled(source, frame)
+                .sampled(source, frame, (w, h))
                 .node(&name)
                 .map(|x| x.tool.clone())
             else {

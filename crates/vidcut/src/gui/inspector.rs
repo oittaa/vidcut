@@ -22,12 +22,13 @@ use vidcut_core::model::{
     FindModel, FindValues, FitCharacters, GaussianBlur, Generator, Glow, GlowAlpha, GlowFraming,
     GlowOutput, Gradient, GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset,
     Hdr, InterpolationSpace, JoinStyle, Keyframe, Mandelbrot, MandelbrotGradient, Mask,
-    MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode,
-    PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Plasma,
-    PlasmaOperation, Project, ReferenceTime, Retime, RotationOrder, ShadingElement, Sharpen, Speed,
-    SubPixel, Subject, TextLayout, TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge,
-    TrackerOperation, TransformGamma, TransformGamutMapping, TransformSpace, TransformToneMapping,
-    Upscaler, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
+    MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, NumberConnect,
+    NumberOutput, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture,
+    PictureTool, PivotType, Plasma, PlasmaOperation, PointOutput, Project, ReferenceTime, Retime,
+    RotationOrder, ShadingElement, Sharpen, Speed, SubPixel, Subject, TextLayout, TextPlus, Tool,
+    ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, TransformGamma,
+    TransformGamutMapping, TransformSpace, TransformToneMapping, Upscaler, Vignette, VignetteMode,
+    VignetteShape, WindowMethod, ZoomBox,
 };
 use vidcut_core::ops::picture::{cleared, effect_checked, has_picture};
 use vidcut_core::place::{crop_unit, mapped};
@@ -1380,12 +1381,105 @@ fn of_element(e: u8, acts: Vec<Act>) -> impl Iterator<Item = Act> {
 
 fn node_value(
     ui: &mut egui::Ui,
-    i: &Inspector,
+    (i, trackers): (&Inspector, &[Hooked]),
     (slot, n): (usize, &Node),
     (v, text): (EffectValue, &str),
     acts: &mut Vec<Act>,
-) -> Option<egui::Response> {
-    node_value_in(ui, i, (slot, n), (v, text), None, acts)
+) {
+    if let Some(k) = n.connect_numbers.iter().find(|k| k.value == v) {
+        linked_row(ui, (slot, n, k), text, trackers, acts);
+        return;
+    }
+    let r = node_value_in(ui, i, (slot, n), (v, text), None, acts);
+    let Some(r) = r.filter(|_| n.tool.tracker().is_none() && !v.pair() && !v.switch()) else {
+        return;
+    };
+    r.context_menu(|ui| {
+        if let Some(to) = number_menu(ui, (n, v), trackers) {
+            acts.push(node_set(slot, "connect_numbers", to));
+        }
+    });
+}
+
+const NUMBER_OUTPUTS: [(NumberOutput, &str); 4] = [
+    (NumberOutput::SteadyAngle, "Steady Angle"),
+    (NumberOutput::SteadySize, "Steady Size"),
+    (NumberOutput::UnsteadyAngle, "Unsteady Angle"),
+    (NumberOutput::UnsteadySize, "Unsteady Size"),
+];
+
+fn number_label(o: NumberOutput) -> &'static str {
+    NUMBER_OUTPUTS
+        .iter()
+        .find(|(x, _)| *x == o)
+        .map_or("", |(_, text)| text)
+}
+
+fn number_menu(
+    ui: &mut egui::Ui,
+    (n, v): (&Node, EffectValue),
+    trackers: &[Hooked],
+) -> Option<Value> {
+    let now = n.connect_numbers.iter().find(|k| k.value == v);
+    let others = || -> Vec<NumberConnect> {
+        (n.connect_numbers.iter())
+            .filter(|k| k.value != v)
+            .cloned()
+            .collect()
+    };
+    let mut put = None;
+    ui.menu_button("Connect To", |ui| {
+        if trackers.is_empty() {
+            ui.label(dim("No Tracker"));
+        }
+        for t in trackers {
+            ui.menu_button(&t.name, |ui| {
+                for (output, text) in NUMBER_OUTPUTS {
+                    let on = now.is_some_and(|k| k.tracker == t.name && k.output == output);
+                    if ui.radio(on, text).clicked() {
+                        let mut list = others();
+                        list.push(NumberConnect {
+                            value: v,
+                            tracker: t.name.clone(),
+                            output,
+                        });
+                        put = Some(json!(list));
+                        ui.close();
+                    }
+                }
+            });
+        }
+    });
+    if now.is_some() && ui.button("Disconnect").clicked() {
+        put = Some(json!(others()));
+        ui.close();
+    }
+    put
+}
+
+fn linked_row(
+    ui: &mut egui::Ui,
+    (slot, n, k): (usize, &Node, &NumberConnect),
+    text: &str,
+    trackers: &[Hooked],
+    acts: &mut Vec<Act>,
+) {
+    let accent = theme::colors().accent;
+    let r = ui.add(egui::Label::new(RichText::new(text).color(accent)).sense(egui::Sense::click()));
+    r.context_menu(|ui| {
+        if let Some(to) = number_menu(ui, (n, k.value), trackers) {
+            acts.push(node_set(slot, "connect_numbers", to));
+        }
+    });
+    ui.label(dim(format!("{}: {}", k.tracker, number_label(k.output))));
+    if reset(ui, true) {
+        let list: Vec<NumberConnect> = (n.connect_numbers.iter())
+            .filter(|o| o.value != k.value)
+            .cloned()
+            .collect();
+        acts.push(node_set(slot, "connect_numbers", json!(list)));
+    }
+    ui.end_row();
 }
 
 fn node_value_in(
@@ -1603,6 +1697,24 @@ fn hooks(comp: &Composition) -> Vec<Hooked> {
         .collect()
 }
 
+const PATTERN_POINTS: [(PointOutput, &str); 3] = [
+    (PointOutput::OffsetPosition, "Offset position"),
+    (PointOutput::SteadyPosition, "Steady Position"),
+    (PointOutput::UnsteadyPosition, "Unsteady Position"),
+];
+
+const TRACKER_POINTS: [(PointOutput, &str); 3] = [
+    (PointOutput::SteadyAxis, "Steady Axis"),
+    (PointOutput::SteadyPosition, "Steady Position"),
+    (PointOutput::UnsteadyPosition, "Unsteady Position"),
+];
+
+fn point_label(o: PointOutput) -> &'static str {
+    (PATTERN_POINTS.iter().chain(&TRACKER_POINTS))
+        .find(|(x, _)| *x == o)
+        .map_or("", |(_, text)| text)
+}
+
 fn connect_menu(ui: &mut egui::Ui, now: Option<&Connect>, trackers: &[Hooked]) -> Option<Value> {
     let mut put = None;
     ui.menu_button("Connect To", |ui| {
@@ -1611,19 +1723,31 @@ fn connect_menu(ui: &mut egui::Ui, now: Option<&Connect>, trackers: &[Hooked]) -
         }
         for t in trackers {
             ui.menu_button(&t.name, |ui| {
-                for (k, name) in t.patterns.iter().enumerate() {
+                let mut item = |ui: &mut egui::Ui, pattern: Option<u32>, output, text: String| {
+                    let offset = output == PointOutput::OffsetPosition;
                     let to = Connect {
                         tracker: t.name.clone(),
-                        pattern: k as u32 + 1,
-                        size: now.is_some_and(|c| c.size),
+                        pattern,
+                        output: (!offset).then_some(output),
+                        size: offset && now.is_some_and(|c| c.size),
                     };
-                    let on =
-                        now.is_some_and(|c| c.tracker == to.tracker && c.pattern == to.pattern);
-                    let text = format!("{name}: Offset position");
+                    let on = now.is_some_and(|c| {
+                        c.tracker == to.tracker
+                            && c.pattern == to.pattern
+                            && c.output.unwrap_or_default() == output
+                    });
                     if ui.radio(on, text).clicked() {
                         put = Some(json!(to));
                         ui.close();
                     }
+                };
+                for (k, name) in t.patterns.iter().enumerate() {
+                    for (output, text) in PATTERN_POINTS {
+                        item(ui, Some(k as u32 + 1), output, format!("{name}: {text}"));
+                    }
+                }
+                for (output, text) in TRACKER_POINTS {
+                    item(ui, None, output, text.to_string());
                 }
             });
         }
@@ -1951,14 +2075,28 @@ fn center_row(
         }
     });
     let hooked = trackers.iter().find(|t| t.name == k.tracker);
-    let name = hooked.and_then(|t| t.patterns.get(k.pattern as usize - 1));
-    let shown = format!("{}: {}", k.tracker, name.map_or("", String::as_str));
+    let output = k.output.unwrap_or_default();
+    let pattern = k
+        .pattern
+        .and_then(|q| hooked?.patterns.get((q as usize).checked_sub(1)?));
+    let shown = match (k.pattern, output) {
+        (Some(_), PointOutput::OffsetPosition) => {
+            format!("{}: {}", k.tracker, pattern.map_or("", String::as_str))
+        }
+        (Some(_), _) => format!(
+            "{}: {}: {}",
+            k.tracker,
+            pattern.map_or("", String::as_str),
+            point_label(output)
+        ),
+        (None, _) => format!("{}: {}", k.tracker, point_label(output)),
+    };
     ui.label(dim(shown));
     if reset(ui, true) {
         acts.push(node_set(slot, "connect", Value::Null));
     }
     ui.end_row();
-    if !n.tool.is_mask() {
+    if !n.tool.is_mask() || output != PointOutput::OffsetPosition {
         return;
     }
     label(ui, "Follow Size", k.size);
@@ -2213,13 +2351,13 @@ fn gradient_rows(
 
 fn background_rows(
     ui: &mut egui::Ui,
-    i: &Inspector,
+    (i, trackers): (&Inspector, &[Hooked]),
     (slot, n, b): (usize, &Node, &Background),
     acts: &mut Vec<Act>,
 ) {
     use EffectValue as V;
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, i, (slot, n), (v, text), acts);
+        node_value(ui, (i, trackers), (slot, n), (v, text), acts);
     };
     let fills = (
         &BackgroundFill::ALL[..],
@@ -2283,13 +2421,13 @@ fn sub_pixel_row(ui: &mut egui::Ui, slot: usize, now: SubPixel, acts: &mut Vec<A
 
 fn noise_rows(
     ui: &mut egui::Ui,
-    i: &Inspector,
+    (i, trackers): (&Inspector, &[Hooked]),
     (slot, n, f): (usize, &Node, &FastNoise),
     acts: &mut Vec<Act>,
 ) {
     use EffectValue as V;
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, i, (slot, n), (v, text), acts);
+        node_value(ui, (i, trackers), (slot, n), (v, text), acts);
     };
     let discontinuous = (slot, "Discontinuous", f.discontinuous, false);
     check(ui, discontinuous, "discontinuous", acts);
@@ -2347,13 +2485,13 @@ fn noise_rows(
 
 fn sky_rows(
     ui: &mut egui::Ui,
-    i: &Inspector,
+    (i, trackers): (&Inspector, &[Hooked]),
     (slot, n, s): (usize, &Node, &DaySky),
     acts: &mut Vec<Act>,
 ) {
     use EffectValue as V;
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, i, (slot, n), (v, text), acts);
+        node_value(ui, (i, trackers), (slot, n), (v, text), acts);
     };
     value(ui, acts, V::Latitude, "Latitude");
     value(ui, acts, V::Longitude, "Longitude");
@@ -2422,13 +2560,13 @@ fn number_choice_row(
 
 fn mandelbrot_rows(
     ui: &mut egui::Ui,
-    i: &Inspector,
+    (i, trackers): (&Inspector, &[Hooked]),
     (slot, n, m): (usize, &Node, &Mandelbrot),
     acts: &mut Vec<Act>,
 ) {
     use EffectValue as V;
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, i, (slot, n), (v, text), acts);
+        node_value(ui, (i, trackers), (slot, n), (v, text), acts);
     };
     value(ui, acts, V::XPosition, "X Position");
     value(ui, acts, V::YPosition, "Y Position");
@@ -2464,13 +2602,13 @@ fn mandelbrot_rows(
 
 fn plasma_rows(
     ui: &mut egui::Ui,
-    i: &Inspector,
+    (i, trackers): (&Inspector, &[Hooked]),
     (slot, n, p): (usize, &Node, &Plasma),
     acts: &mut Vec<Act>,
 ) {
     use EffectValue as V;
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, i, (slot, n), (v, text), acts);
+        node_value(ui, (i, trackers), (slot, n), (v, text), acts);
     };
     value(ui, acts, V::Scale, "Scale");
     let operations = (
@@ -2523,7 +2661,7 @@ fn node_folds(
         return;
     };
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, i, (slot, n), (v, text), acts);
+        node_value(ui, (i, &sight.trackers), (slot, n), (v, text), acts);
     };
     fold(ui, (slot, "Reference Size"), |ui| {
         if m.auto_resolution {
@@ -2554,7 +2692,7 @@ fn node_rows(
 ) {
     use EffectValue as V;
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, i, (slot, n), (v, text), acts);
+        node_value(ui, (i, &sight.trackers), (slot, n), (v, text), acts);
     };
     let filters = (
         &BlurFilter::ALL[..],
@@ -2683,11 +2821,11 @@ fn node_rows(
             value(ui, acts, V::Blend, "Blend");
             shading_rows(ui, i, (slot, n, t, element), acts);
         }
-        Tool::Background(b) => background_rows(ui, i, (slot, n, b), acts),
-        Tool::FastNoise(f) => noise_rows(ui, i, (slot, n, f), acts),
-        Tool::Plasma(p) => plasma_rows(ui, i, (slot, n, p), acts),
-        Tool::Mandelbrot(m) => mandelbrot_rows(ui, i, (slot, n, m), acts),
-        Tool::DaySky(s) => sky_rows(ui, i, (slot, n, s), acts),
+        Tool::Background(b) => background_rows(ui, (i, &sight.trackers), (slot, n, b), acts),
+        Tool::FastNoise(f) => noise_rows(ui, (i, &sight.trackers), (slot, n, f), acts),
+        Tool::Plasma(p) => plasma_rows(ui, (i, &sight.trackers), (slot, n, p), acts),
+        Tool::Mandelbrot(m) => mandelbrot_rows(ui, (i, &sight.trackers), (slot, n, m), acts),
+        Tool::DaySky(s) => sky_rows(ui, (i, &sight.trackers), (slot, n, s), acts),
         Tool::Merge(m) => {
             center_row(ui, i, (slot, n), sight, acts);
             value(ui, acts, V::Size, "Size");
@@ -3533,7 +3671,13 @@ impl Workspace {
             }
             let moved = operation_rows(ui, (slot, &clip.id, &node.name), (t, at), acts);
             go = go.or(moved);
-            node_value(ui, i, (slot, node), (EffectValue::Blend, "Blend"), acts);
+            node_value(
+                ui,
+                (i, &[]),
+                (slot, node),
+                (EffectValue::Blend, "Blend"),
+                acts,
+            );
             let multiply = (slot, "Multiply by Mask", node.multiply_by_mask, false);
             check(ui, multiply, "multiply_by_mask", acts);
             if comp.mask_picture(node).is_some() {
