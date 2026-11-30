@@ -7527,24 +7527,29 @@ The Audio page follows the Fairlight page of the manual.
   - The Preset menu shows them as one item. Its submenu has 720p and 1080p.
   - On a 1920×1080 timeline, they give 1280×720 and 1920×1080. Use Vertical Resolution is off.
   - On a 1080×1920 timeline, they turn on Use Vertical Resolution. Then they give 720×1280 and 1080×1920.
+  - Measured by script on 7 timeline sizes, from 1280×720 to 3840×2160:
+    - A timeline that is wider than high, or square, gives 1280×720 and 1920×1080. These timelines are 1280×720, 1440×1080, 2560×1080, 3840×2160 and 1080×1080.
+    - A timeline that is higher than wide gives 720×1280 and 1080×1920. These timelines are 1080×1920 and 1080×1350.
+    - The whole frame of the timeline fits into the file with one factor, and it is centered. No part of the frame is cut.
+    - Thus a 16:9 clip on a 1080×1080 timeline is a box of 720×406 in the 1280×720 file, with black around it.
+    - Not measured: Use Vertical Resolution as the Deliver page shows it on these timelines.
   - The files are H.264 High, yuv420p, at the frame rate of the timeline. The audio is AAC at 48 kHz, in stereo.
   - The Quick Export TikTok item has no resolution menu while no account is signed in.
   - Then the item shows "Sign in to publish directly to TikTok" and a Sign In button.
   - The item shows the timeline size, not 720p or 1080p. This is so on timelines of 1920×1080, 1080×1920, 1280×720 and 3840×2160.
-  - The file of the Quick Export TikTok item is 1920×1080 on a 1920×1080 timeline, and 1080×1920 on a 1080×1920 timeline.
-    - These sizes are also those of TikTok - 1080p on these timelines.
+  - The file of the Quick Export TikTok item has the size of the timeline. This is so on 8 timeline sizes, from 1280×720 to 3840×2160, square and 1080×1350 too.
     - The file is H.264 High, yuv420p, at the frame rate of the timeline, with AAC at 48 kHz in stereo at 320 kb/s.
     - Export asks for the path of the file. With no account signed in, nothing is uploaded.
-  - Not measured: the file on a timeline of another size, such as 1280×720 or 3840×2160, and a timeline that is not 16:9 or 9:16.
 - **In vidcut:**
   - The Quick Export row is AV1, H.264 Master, H.265 Master, ProRes 422 HQ, YouTube, Vimeo and TikTok.
   - The Deliver page has the presets TikTok 720p and TikTok 1080p. Their names are tiktok-720p and tiktok-1080p.
   - On a timeline higher than wide, these two presets change the places of the width and the height, as Use Vertical Resolution does.
-  - On a square timeline, they give 1280×720 and 1920×1080 (not measured).
+  - On a square timeline, they give 1280×720 and 1920×1080.
+  - The whole frame of the timeline fits into the file, centered, as with each custom size of another shape.
   - Under a custom size, the Resolution row of the Deliver page has Use Vertical Resolution.
     - It is on when the height is more than the width.
     - A click on it changes the places of the width and the height.
-  - The Quick Export TikTok item is the preset tiktok. It has no menu. Its file has the size of the timeline. On 1920×1080 and 1080×1920 timelines, this is the size of the file of Resolve.
+  - The Quick Export TikTok item is the preset tiktok. It has no menu. Its file has the size of the timeline.
   - vidcut has no HyperDeck, Presentations, Dropbox or Replay preset, and it does not upload.
   - In a running GUI, an export is a job ([design/export.md](design/export.md#the-guis-exports)). No progress dialog opens.
   - Jobs shows the progress of each job, and can cancel it ([design/live.md](design/live.md#jobs)).
@@ -7560,13 +7565,15 @@ The Audio page follows the Fairlight page of the manual.
   - H.264 and H.265 round an odd side up to even. The side is of the timeline or of a custom size.
     - A size of 1281 x 721 gives a file of 1282 x 722. A size of 1281 x 720 gives a file of 1282 x 720.
     - With a timeline of an odd side, one factor scales the whole picture on both axes, and the picture stays centered. Thus part of a pixel can stay black at two edges.
-    - With a custom size, the picture fits into the rounded size with one draw.
+    - With a custom size of the timeline's shape, the picture fits into the rounded size with one draw.
+    - With a custom size of another shape, the whole frame of the timeline fits into the file with one factor, centered. Each clip keeps its place in that frame.
     - In Resolve, H.264 and H.265 on the CPU also round each odd side up by one, on a timeline and as a custom size.
     - In Resolve, the picture follows these rules, at Fill and at Fit:
       - The factor for a timeline is the smaller of file width / timeline width and file height / timeline height. The picture stays centered.
       - With one odd side, the factor is 1. The picture moves by half a pixel, and the edge rows or columns of that axis read 0.5 of their value.
       - With two odd sides, the width fills. The top and bottom rows then read part of their value.
       - A custom size fits the timeline picture into the file size with one draw.
+      - With a custom size of another shape, the whole frame of the timeline fits, with its bars. A clip does not fit into the file alone.
       - An OpenEXR file keeps the odd size. The picture fits into that size, centered.
     - The Export page and the report of the export show both sizes.
   - DNxHR LB, SQ, HQ and HQX round an odd width up to even. They keep an odd height.
