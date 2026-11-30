@@ -9866,6 +9866,11 @@ impl GlowFraming {
 /// It works on the code values, after the transform and the crop.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct FilmGrain {
+    /// The film stock that the grain values come from, or `custom` after a
+    /// change of one of them. Left out: `16mm_s1`, the stock of a new Film
+    /// Grain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<GrainPreset>,
     /// How the grain goes over the picture. Usual: `overlay`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grain_composite: Option<GrainComposite>,
@@ -10495,7 +10500,6 @@ impl FilmGrain {
     pub const WHITE: [f64; 3] = [1.0; 3];
     pub const GAINS: (f64, f64) = (-10.0, 10.0);
     pub const TONE: f64 = 0.5;
-    const SAME: f64 = 1e-6;
 
     pub fn over(&self) -> GrainComposite {
         self.grain_composite.unwrap_or_default()
@@ -10550,35 +10554,19 @@ impl FilmGrain {
     }
 
     pub fn preset(&self) -> GrainPreset {
-        let plain = self.shown() == Self::OPACITY
-            && self.stretch() == 1.0
-            && self.colorful() == 0.0
-            && self.lost() == 0.0
-            && self.gains() == Self::WHITE
-            && self.tones() == [Self::TONE; 3];
-        let now = [
+        self.preset.unwrap_or(GrainPreset::S1At16)
+    }
+
+    pub fn stock(&self) -> [f64; 7] {
+        [
             self.rough(),
             self.large(),
             self.strong(),
             self.middle(),
             self.lean(),
             self.soft(),
-        ];
-        let same = |p: &GrainPreset| {
-            p.values().is_some_and(|values| {
-                values
-                    .iter()
-                    .zip(&now)
-                    .all(|(a, b)| (a - b).abs() < Self::SAME)
-            })
-        };
-        match plain {
-            true => GrainPreset::ALL
-                .into_iter()
-                .find(|p| same(p))
-                .unwrap_or(GrainPreset::Custom),
-            false => GrainPreset::Custom,
-        }
+            self.colorful(),
+        ]
     }
 
     pub fn take_preset(&mut self, preset: GrainPreset) {
@@ -10586,17 +10574,15 @@ impl FilmGrain {
             return;
         };
         *self = Self {
-            grain_composite: self.grain_composite,
-            grain_only: self.grain_only,
-            freeze: self.freeze,
-            animate: self.animate,
+            preset: Some(preset),
             texture: Some(texture),
             grain_size: Some(size),
             grain_strength: Some(strength),
             offset: Some(offset),
             symmetry: Some(symmetry),
             softness: Some(softness),
-            ..Self::default()
+            saturation: None,
+            ..self.clone()
         };
     }
 }

@@ -4,7 +4,7 @@ use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::model::{
     ColorSpaceTransform, Ease, Effect, EffectKind, EffectType, EffectValue, FilmGrain,
-    GaussianBlur, Glow, MosaicBlur, Project, Sharpen, Vignette,
+    GaussianBlur, Glow, GrainPreset, MosaicBlur, Project, Sharpen, Vignette,
 };
 use crate::request::{EffectChange, KindChange};
 
@@ -153,6 +153,7 @@ fn grain_values(c: &mut KindChange, g: &mut FilmGrain) -> Result<()> {
     if let Some(preset) = c.preset.take() {
         g.take_preset(preset);
     }
+    let stock = g.stock();
     given(&mut c.grain_composite, &mut g.grain_composite);
     given(&mut c.opacity, &mut g.opacity);
     taken(&mut c.grain_only, &mut g.grain_only);
@@ -175,6 +176,9 @@ fn grain_values(c: &mut KindChange, g: &mut FilmGrain) -> Result<()> {
     given(&mut c.midtones, &mut g.midtones);
     given(&mut c.highlights, &mut g.highlights);
     taken(&mut c.animate, &mut g.animate);
+    if g.stock() != stock {
+        g.preset = Some(GrainPreset::Custom);
+    }
     Ok(())
 }
 

@@ -224,6 +224,29 @@ fn a_clip_moved_to_another_track_is_modified() {
 }
 
 #[test]
+fn a_film_stock_stays_custom_when_its_value_comes_back() {
+    let mut f = Fixture::new(&[(10.0, true)]);
+    f.append("m1", 0, 100);
+    f.ok(req(
+        "effects.add",
+        json!({"clips": "c1", "kind": "film_grain"}),
+    ));
+    for texture in [0.6, 0.704] {
+        f.ok(req(
+            "effects.set",
+            json!({"clip": "c1", "effect": 0, "texture": texture}),
+        ));
+    }
+    let kind = (f.editor.project().clip("c1"))
+        .and_then(|c| c.picture.clone())
+        .map(|p| p.effects[0].kind.clone());
+    let Some(crate::model::EffectKind::FilmGrain(g)) = kind else {
+        panic!("a film grain");
+    };
+    assert_eq!(g.preset(), crate::model::GrainPreset::Custom);
+}
+
+#[test]
 fn dry_run_reports_without_committing() {
     let mut f = three_clips();
     let before = f.editor.project().clone();

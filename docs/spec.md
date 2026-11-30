@@ -2713,7 +2713,13 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Invert Effect on a picture with alpha takes the negative of `c`, as the mask does (not measured).
   - Color Filter values go from 0 to 1000000 (not measured).
 - **Film Grain** (p. 3559). Its values and their defaults:
-  - Film Grain Presets has 17 film stocks and Custom. 16mm S1 is the default.
+  - Film Grain Presets has 17 film stocks and Custom. 16mm is the default.
+    - The menu shows 16mm 250D, 16mm 500T, 16mm Archival, 16mm Archival Print, 16mm Reversal, 35mm, 35mm 200T, 35mm 400T and 35mm Reversal BW.
+    - A film stock sets Texture, Grain Size, Grain Strength, Offset, Symmetry, Softness and Saturation.
+    - It keeps Composite Type, Opacity, Grain Aspect Ratio, Detail Loss, the gains and the tones.
+    - Measured with 35mm, 16mm Archival and 35mm Reversal BW. Each of them set Saturation to 0.
+    - A change of Texture or Saturation shows Custom. A change of Opacity, Detail Loss, Red or Grain Aspect Ratio keeps the name of the stock.
+    - Custom stays when the value is typed back. It also stays when Ctrl+Z gives the value back ([gotchas](gotchas.md#resolves-edits)).
   - Composite Type is Overlay, Multiply, Darken, Lighten, Screen, Subtract, Hard Light, Soft Light, Linear Light, Vivid Light, Pin Light or Custom.
     - Overlay is the default. Custom gives the same picture as Linear Light.
   - Opacity goes from 0 to 1 and is 0.5.
@@ -2774,8 +2780,10 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The value at Grain Size 0.2156 comes from the 8mm 100D film stock with Softness 0.
   - A picture with fewer pixels than the frame shows the full-size export, scaled down. The viewer, `frame render --width` and a smaller export draw such pictures.
     - Each of its pixels is the mean of the pixels of the frame that it covers. vidcut puts that mean and Softness into the spectrum of the noise.
-  - A film stock also resets Opacity, Grain Aspect Ratio, Saturation, Detail Loss, the gains and the tones. It keeps Composite Type (not measured).
-  - Film Grain Presets shows Custom when a value differs from each film stock (not measured).
+  - A film stock does the same. Undo gives back the name of the stock with its values.
+    - A change of Grain Size, Grain Strength, Offset, Symmetry or Softness also shows Custom (not measured).
+    - Each film stock sets Saturation to 0. The other 14 stocks are not measured.
+    - The 8mm stocks show the names 8mm S1, 8mm 50D, 8mm 100D, 8mm 250D, 8mm 200T and 8mm 500T. 16mm 50D is in the menu too (not measured).
   - At Grain Strength 1, vidcut's grain has a standard deviation up to 9% larger than Resolve's. At Texture 0.1 and 0.2, it is up to 5% larger.
 - **Vignette.** Its values and their defaults:
   - Operating Mode is Basic or Advanced. Basic is the default.
