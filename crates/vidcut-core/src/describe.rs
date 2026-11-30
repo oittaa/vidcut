@@ -586,6 +586,8 @@ pub fn describe_at(
         | "grade.remove"
         | "grade.connect"
         | "grade.input.remove"
+        | "grade.alpha.add"
+        | "grade.alpha.remove"
         | "grade.swap"
         | "grade.cleanup"
         | "grade.keys.add"
@@ -612,6 +614,8 @@ pub fn describe_at(
                 "grade.add" => "Add a node to",
                 "grade.remove" => "Remove a node from",
                 "grade.input.remove" => "Remove a mixer input from",
+                "grade.alpha.add" => "Add an Alpha Output to",
+                "grade.alpha.remove" => "Remove the Alpha Output of",
                 "grade.swap" => "Swap two nodes of",
                 "grade.cleanup" => "Clean up the nodes of",
                 "grade.keys.add" if d.params.get("window").is_some() =>

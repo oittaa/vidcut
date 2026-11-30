@@ -200,6 +200,7 @@ pub(super) enum Port {
     Source,
     Node(u32),
     Output,
+    Alpha,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -233,6 +234,8 @@ enum FieldAct {
     Zoom(NodeZoom),
     Wide,
     Cleanup,
+    AlphaAdd,
+    AlphaRemove,
 }
 
 pub(super) struct Graded {
@@ -879,14 +882,14 @@ fn from_number(p: Port) -> Option<u32> {
     match p {
         Port::Source => Some(0),
         Port::Node(n) => Some(n),
-        Port::Output => None,
+        Port::Output | Port::Alpha => None,
     }
 }
 
 fn to_number(p: Port) -> Option<u32> {
     match p {
         Port::Node(n) => Some(n),
-        Port::Output => Some(0),
+        Port::Output | Port::Alpha => Some(0),
         Port::Source => None,
     }
 }
@@ -1039,6 +1042,24 @@ fn tiles(g: &Grade, shots: Option<(&NodeShots, ShotPlace)>) -> Vec<Tile<Port>> {
         shot: None,
         views: None,
     });
+    if g.alpha.is_some() {
+        out.push(Tile {
+            key: Port::Alpha,
+            label: "Alpha Output".into(),
+            place: [0.0; 2],
+            faded: false,
+            switch: false,
+            drops: false,
+            note: String::new(),
+            badges: Vec::new(),
+            locked: None,
+            outlets: Vec::new(),
+            inlets: vec![key_input(0, "Alpha Output".into())],
+            edge: Some(Edge::Under),
+            shot: None,
+            views: None,
+        });
+    }
     out
 }
 
@@ -1073,6 +1094,9 @@ fn wires(g: &Grade) -> Vec<Wire<Port>> {
     if let Some(l) = g.output {
         out.push(wire(l, (Port::Output, 0)));
     }
+    if let Some(l) = g.alpha.and_then(|a| a.link) {
+        out.push(wire(l, (Port::Alpha, 0)));
+    }
     out
 }
 
@@ -1084,6 +1108,7 @@ fn inlet(g: &Grade, to: Port, slot: usize) -> Option<bool> {
             _ => false,
         }),
         Port::Output => Some(false),
+        Port::Alpha => g.alpha.map(|_| true),
         Port::Source => None,
     }
 }
@@ -1119,6 +1144,7 @@ fn linked_now(g: &Grade, to: Port, slot: usize) -> Option<GradeLink> {
             }
         }
         Port::Output => g.output,
+        Port::Alpha => g.alpha.and_then(|a| a.link),
         Port::Source => None,
     }
 }
@@ -1128,6 +1154,7 @@ fn connect(
     (to, slot): (Port, Option<usize>),
     from: Option<GradeLink>,
 ) -> Option<Value> {
+    let slot = if to == Port::Alpha { Some(1) } else { slot };
     let mut more = json!({ "node": to_number(to)? });
     if let Some(s) = slot {
         more["input"] = json!(s);
@@ -1149,6 +1176,7 @@ fn grade_links(g: &Grade, of: &GradeOf, l: &Link<Port>) -> Vec<Value> {
         let tool = match dst {
             Port::Node(n) => &g.node(n)?.tool,
             Port::Output => return (!key).then_some(Some(0)),
+            Port::Alpha => return g.alpha.map(|_| Some(0)),
             Port::Source => return None,
         };
         match (tool, key) {
@@ -1356,7 +1384,7 @@ fn shared_menu(
     });
 }
 
-fn field_menu(ui: &mut Ui, act: &mut Option<FieldAct>, clip: bool) {
+fn field_menu(ui: &mut Ui, act: &mut Option<FieldAct>, (clip, alpha): (bool, Option<bool>)) {
     let mut pick = |ui: &mut Ui, text: &str, a: FieldAct| {
         if ui.button(text).clicked() {
             *act = Some(a);
@@ -1374,6 +1402,12 @@ fn field_menu(ui: &mut Ui, act: &mut Option<FieldAct>, clip: bool) {
         pick(ui, "Splitter", FieldAct::Splitter);
         pick(ui, "Combiner", FieldAct::Combiner);
     });
+    ui.add_enabled_ui(alpha == Some(false), |ui| {
+        pick(ui, "Add Alpha Output", FieldAct::AlphaAdd);
+    });
+    if alpha == Some(true) {
+        pick(ui, "Remove Alpha Output", FieldAct::AlphaRemove);
+    }
     ui.separator();
     for (text, zoom) in [
         ("Zoom In", NodeZoom::In),
@@ -3397,6 +3431,8 @@ impl Workspace {
                 let area = self.effects_page.grade_view.area();
                 ("grade.cleanup", json!({ "area": area }))
             }
+            FieldAct::AlphaAdd => ("grade.alpha.add", json!({})),
+            FieldAct::AlphaRemove => ("grade.alpha.remove", json!({})),
             FieldAct::Corrector | FieldAct::KeyMixer | FieldAct::Splitter | FieldAct::Combiner => {
                 let at = self.effects_page.grade_spot.unwrap_or_default();
                 let add = match act {
@@ -3430,7 +3466,7 @@ impl Workspace {
             }
         };
         let field = match method {
-            "grade.add" | "grade.cleanup" => "clip",
+            "grade.add" | "grade.cleanup" | "grade.alpha.add" | "grade.alpha.remove" => "clip",
             _ => "clips",
         };
         self.effects_page.graded = None;
@@ -3555,10 +3591,11 @@ impl Workspace {
         };
         let room = ui.available_rect_before_wrap();
         let clip = matches!(of, GradeOf::Clip(..));
+        let alpha = clip.then_some(stored.alpha.is_some());
         let done = match listed {
             true => node_editor::list(ui, &mut self.effects_page.grade_view, &graph, menu),
             false => node_editor::show(ui, &mut self.effects_page.grade_view, &graph, menu, |ui| {
-                field_menu(ui, &mut field_act, clip)
+                field_menu(ui, &mut field_act, (clip, alpha))
             }),
         };
         if let Some(to) = layer_dots(ui, room, &self.grade_choice()) {

@@ -3,9 +3,9 @@ use serde_json::{Value, json};
 use crate::auto_color::AutoResult;
 use crate::error::{Error, Result};
 use crate::model::{
-    AutoColor, COMBINER_INPUTS, Clip, Corrector, DynamicsProfile, FULL_INTENSITY, Grade, GradeKey,
-    GradeLink, GradeNode, GradeTool, GradeWindow, KeyInput, KeyMix, KeyOutput, MOST_CURVE_POINTS,
-    Project, Qualifier, SPLIT_OUTPUTS, Track, WindowKind,
+    AlphaOutput, AutoColor, COMBINER_INPUTS, Clip, Corrector, DynamicsProfile, FULL_INTENSITY,
+    Grade, GradeKey, GradeLink, GradeNode, GradeTool, GradeWindow, KeyInput, KeyMix, KeyOutput,
+    MOST_CURVE_POINTS, Project, Qualifier, SPLIT_OUTPUTS, Track, WindowKind,
 };
 use crate::preferences::ColorPrefs;
 use crate::request::{
@@ -464,11 +464,17 @@ pub fn checked(g: &Grade) -> Result<()> {
         }
         checked(layer)?;
     }
-    if let Some(o) = g.output {
+    for o in g.output.into_iter().chain(g.alpha.and_then(|a| a.link)) {
         if o.node > g.last() {
             return Err(no_node(o.node));
         }
         gives(g, o)?;
+    }
+    if let Some(l) = g.alpha.and_then(|a| a.link).filter(|l| split(g, l.node)) {
+        return Err(Error::invalid(format!(
+            "splitter {} gives no alpha: link an RGB output or a key to the Alpha Output",
+            l.node
+        )));
     }
     for (n, k) in g.nodes.iter().zip(1..) {
         links_checked(g, n, k)?;
@@ -1232,8 +1238,15 @@ fn retake(g: &mut Grade, from: GradeLink, to: Option<GradeLink>, except: u32) {
             }
         }
     }
-    if g.output == Some(from) {
-        g.output = to;
+    ends_moved(g, |v| *v == Some(from), to);
+}
+
+fn ends_moved(g: &mut Grade, from: impl Fn(&Option<GradeLink>) -> bool, to: Option<GradeLink>) {
+    let unsplit = to.filter(|l| !split(g, l.node));
+    for (v, t) in g.ends_mut().zip([to, unsplit]) {
+        if from(v) {
+            *v = t;
+        }
     }
 }
 
@@ -1322,7 +1335,8 @@ fn stamped(before: &Grade, g: &mut Grade) {
         .nodes
         .iter()
         .flat_map(|d| d.links())
-        .chain(before.output);
+        .chain(before.output)
+        .chain(before.alpha.and_then(|a| a.link));
     let mut next = made.map(|l| l.made + 1).max().unwrap_or(0);
     let mut fresh = |v: &mut Option<GradeLink>, was: Option<GradeLink>| {
         if let Some(l) = v {
@@ -1343,6 +1357,9 @@ fn stamped(before: &Grade, g: &mut Grade) {
         fresh(&mut d.key_from, old.and_then(|o| o.key_from));
     }
     fresh(&mut g.output, before.output);
+    if let Some(a) = &mut g.alpha {
+        fresh(&mut a.link, before.alpha.and_then(|a| a.link));
+    }
 }
 
 fn walked(g: &mut Grade) -> Vec<u32> {
@@ -1389,7 +1406,7 @@ fn walked(g: &mut Grade) -> Vec<u32> {
         d.inputs.iter_mut().for_each(moved);
         moved(&mut d.key_from);
     }
-    moved(&mut g.output);
+    g.ends_mut().for_each(moved);
     number
 }
 
@@ -1575,6 +1592,7 @@ pub fn append_node(p: &mut Project, from: &GradeOf, n: u32, to: &[GradeOf]) -> R
             ..d.clone()
         }],
         output: Some(GradeLink::picture(1)),
+        alpha: None,
         layers: Vec::new(),
         kept_layers: Vec::new(),
     };
@@ -1640,7 +1658,7 @@ fn renumbered(g: &mut Grade, gone: u32) {
         d.inputs.iter_mut().for_each(after);
         after(&mut d.key_from);
     }
-    after(&mut g.output);
+    g.ends_mut().for_each(after);
 }
 
 pub fn remove(p: &mut Project, of: &GradeOf, n: u32, extract: bool) -> Result<()> {
@@ -1686,9 +1704,7 @@ pub fn taken_out(g: &mut Grade, n: u32) -> Result<Vec<u32>> {
             }
         }
     }
-    if picture(&g.output) {
-        g.output = input;
-    }
+    ends_moved(g, picture, input);
     let mut gone = vec![n];
     for m in fed {
         if let Some(v) = lone_input(g, m) {
@@ -1717,8 +1733,8 @@ fn unkeyed(g: &mut Grade, n: u32) {
             *v = None;
         }
     }
-    if gone(&g.output, false) {
-        g.output = None;
+    for v in g.ends_mut().filter(|v| gone(v, false)) {
+        *v = None;
     }
 }
 
@@ -1847,6 +1863,7 @@ fn kept_nodes(s: &Grade, t: &Grade, n: usize, frame: [f64; 2]) -> Result<Grade> 
                         ..from
                     }],
                     output: Some(GradeLink::picture(1)),
+                    alpha: None,
                     layers: Vec::new(),
                     kept_layers: Vec::new(),
                 };
@@ -2075,6 +2092,26 @@ pub fn remove_input(p: &mut Project, of: &GradeOf, n: u32) -> Result<()> {
     })
 }
 
+pub fn alpha_output(p: &mut Project, of: &GradeOf, on: bool) -> Result<()> {
+    if !matches!(of, GradeOf::Clip(..)) {
+        return Err(Error::invalid(
+            "only the clip grade of a clip has an Alpha Output",
+        ));
+    }
+    edited(p, of, |g| match (on, g.alpha.is_some()) {
+        (true, true) => Err(Error::invalid("the grade has an Alpha Output")),
+        (false, false) => Err(Error::invalid("the grade has no Alpha Output")),
+        (true, false) => {
+            g.alpha = Some(AlphaOutput::default());
+            Ok(())
+        }
+        (false, true) => {
+            g.alpha = None;
+            Ok(())
+        }
+    })
+}
+
 pub fn connect(
     p: &mut Project,
     of: &GradeOf,
@@ -2095,10 +2132,22 @@ pub fn connect(
             return Err(no_node(f.node));
         }
         if n == 0 {
-            if input.is_some_and(|i| i > 0) {
-                return Err(Error::invalid("the output has one input"));
+            match input.unwrap_or(0) {
+                0 => g.output = from,
+                1 => {
+                    let alpha = g.alpha.as_mut().ok_or_else(|| {
+                        Error::invalid(
+                            "the grade has no Alpha Output: add one with `grade.alpha.add`",
+                        )
+                    })?;
+                    alpha.link = from;
+                }
+                _ => {
+                    return Err(Error::invalid(
+                        "the output has input 0, and input 1 for the Alpha Output",
+                    ));
+                }
             }
-            g.output = from;
             stamped(&before, g);
             return Ok(());
         }
