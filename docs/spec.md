@@ -5462,8 +5462,11 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - On a frame with no tracking data, the window stays where it was at the first or the last tracked frame (p. 3310).
     - Copy Track Data and Paste Track Data work between windows of one node. A paste keeps the shape of the window (p. 3311).
   - Measured on a 1920 × 1080 timeline, with circles, linear windows and a polygon:
-    - A track holds a 3 × 3 matrix for each tracked frame. The matrix of the first tracked frame is the identity.
-    - The matrix moves a place on the first tracked frame to its place on that frame.
+    - A track holds a 3 × 3 matrix for each tracked frame.
+    - A track forward has the identity on the frame where it starts. Each matrix moves a place on that frame to its place on its own frame.
+    - Before the first tracked frame, the window is at its place on that frame.
+    - A track in reverse from a frame keeps the matrix of that frame. It goes on from that matrix and replaces the matrices before it.
+      - In the read, no frame then holds the identity. The frame where the track forward started holds a move of 0.13 pixels.
     - A place is in pixels of the timeline, with x to the right and y up from the pixel (960, 540).
     - The key of a tracked circle is its own key at the place that the inverse of the matrix gives. This fits each circle to 0.0005, also with Perspective 3D.
       - A zoom scales the softness of a circle with its shape. The palette keeps its Size and Soft values.
@@ -5473,7 +5476,7 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
       - The first corner of the left side is its bottom left corner. For the top, the right and the bottom, it is top left, top right and bottom right.
       - The matrix moves that point. Its distance from the moved side is half the width of the ramp.
       - A side with Soft 0 has a ramp of one pixel.
-    - Five reads fit this to 0.0001. They have Soft 0, 1.25 and 4 and Rotate 0 and 30, on frames 24 and 47 of a track with Perspective 3D.
+    - Five reads fit this to 0.0001. They have Soft 0, 1.25 and 4 and Rotate 0 and 30, on frames 24 and 47 of one track with Perspective 3D.
       - The same point at the last corner, at the middle of the side or at the mitred corner gives errors of 0.0009 to 0.064.
       - A track that only pans, tilts and turns gives the same key as the inverse of the matrix. One read shows this.
     - The corners of a polygon move by the matrix, and then go to whole pixels. Six reads fit this to 0.00001, with Perspective 3D.
@@ -5483,8 +5486,6 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
       - Zoom is the mean length of the first two columns of the matrix. Four frames with Perspective 3D fit this to two places.
       - Rotate is the turn in radians. It is positive for a counter-clockwise turn on the screen.
       - With Perspective 3D, two rules fit Rotate on four frames: the mean angle of the two columns, and atan2(m10 − m01, m00 + m11).
-    - A track forward from a later frame starts with the identity on that frame. Before that frame, the window is at its place on that frame.
-    - A track in reverse from a frame keeps the matrix of that frame. It goes on from that matrix and replaces the matrices before it.
     - Clear Selected Track Data removes the matrices of the frames in a box that is dragged in the graph.
       - It removes the whole matrix of each frame, also when the box covers only one curve.
       - In two reads, the window on those frames is on the straight line between its places at the ends of the gap.
@@ -5492,13 +5493,13 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - A trim of the head of the clip does not move the track. The track stays on the source frames.
     - In Clip mode, a change of a window value moves the window on all frames.
     - In Frame mode, a change adds a keyframe to the graph, on the frame of the playhead.
-      - The graph has a keyframe on frame 0. A track adds keyframes on the frame where it starts and on the frame where it stops.
+      - The graph has a keyframe on frame 0. A track adds keyframes to the graph on the frame where it starts and on the frame where it stops.
       - These keyframes keep the Clip mode values. A change blends linearly from the keyframe before it to the keyframe after it.
       - After the last keyframe, the values hold. A change in Clip mode adds the same change at each keyframe.
       - Delete Keyframe removes the keyframe at the playhead. The values then blend between the keyframes that stay.
       - The keyframes of the graph are not in the Keyframes panel.
     - Reset Track Data on Active Window removes the track and the keyframes of the graph. The window then has its values of frame 0 on all frames.
-    - The palette values do not change on the tracked frames. A track adds no keyframe.
+    - The palette values do not change on the tracked frames. A track adds no keyframe to the Keyframes panel.
     - Copy Track Data and Paste Track Data copy all matrices.
   - vidcut: `track` of a window holds one matrix for each frame from `first` on. `grade.window.track.set` puts a track on a window.
     - `grade.window.track.clear` takes the track off, as Reset Track Data on Active Window.

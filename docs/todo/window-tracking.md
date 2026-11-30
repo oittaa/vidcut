@@ -9,6 +9,7 @@
 - The Point Tracker and the FX mode of the palette.
 - Measure a gap in a track over a patch that does not move on a straight line.
 - Measure a tracked linear window at an Aspect other than 50.
+- Measure a tracked linear window on a second track with Perspective 3D, with the perspective in another direction.
 - Measure a curve and a gradient window with a track.
 - Measure Rotate in the graph with Perspective 3D and a larger turn, to choose between its two rules.
 - Measure the edge of a circle with and without a second circle on, at three Sizes.
