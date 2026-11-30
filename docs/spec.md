@@ -2867,10 +2867,16 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The decode of ACEScct stops at 65504.
     - A decode past the range of 32-bit floats gives Inf or NaN.
   - The color spaces, with Linear as both gammas and both methods at None:
-    - Each matrix goes through CIE XYZ, from the primaries of the papers of the makers and a D65 white.
+    - Each matrix goes through CIE XYZ, from the primaries and the white of each color space.
     - Blackmagic Design Wide Gamut Gen 4 / 5 has a D65 white too, not the white x 0.312717, y 0.3290312 of its paper.
     - DJI D-Gamut comes from its primaries, not from the rounded matrix of the white paper of DJI.
     - Between two color spaces with a D65 white, Use White Point Adaptation changes nothing.
+    - With Use White Point Adaptation on, a linear CAT02 changes the white of the input to the white of the output. Off, only the primaries change.
+    - ACES (AP0), ACES (AP1), P3-D60, P3-DCI and XYZ (CIE) show it, each with Rec.709 or Rec.2020, in 20 cases.
+    - ACES (AP0) and ACES (AP1) have the ACES white: x 0.32168, y 0.33767.
+    - P3-D60 has the white x 0.32169, y 0.3378. This is not the ACES white. P3-DCI has the white x 0.314, y 0.351.
+    - XYZ (CIE) has the white E: x 1/3, y 1/3.
+    - DCDM has the white E with the box off. With the box on, DCDM to Rec.709 does not give plain CAT02. Its rule is not measured.
     - Adobe RGB converts nothing ([gotchas](gotchas.md#resolves-renders)). Adobe RGB to Rec.709, Rec.709 to Adobe RGB and Adobe RGB to Rec.2020 give the picture unchanged.
   - The HDR gammas, with Rec.709 as both color spaces, both methods at None and both HDR boxes on:
     - 1.0 in linear light is 203 nits.
@@ -2905,29 +2911,32 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - One exception is HLG with the forward OOTF, where the luminance is near 0 and a value is below 0.
     - There, the 32-bit rounding of Resolve moves Yd. The difference is 5e-3 or less, in 240 pixels.
   - The matrix is the RGB to CIE XYZ matrix of the input, then the XYZ to RGB matrix of the output.
-  - All the color spaces have a D65 white. Thus vidcut does no white point adaptation.
+  - With Use White Point Adaptation on, a linear CAT02 between the two whites comes between the two XYZ matrices.
   - The primaries of each color space are those of the paper of its maker:
     - ARRI Wide Gamut 3 and 4: the papers of ARRI. Blackmagic Design Wide Gamut Gen 4 / 5: the Generation 5 Color Science paper.
     - Canon Cinema Gamut: the primaries of Canon. DaVinci Wide Gamut: the paper of Blackmagic Design. DJI D-Gamut: the white paper of DJI.
     - Fujifilm F-Gamut C: the F-Log2 C data sheet. Panasonic V-Gamut: the reference of Panasonic. REDWideGamutRGB: the IPP2 paper of RED.
     - Sony S-Gamut3 and S-Gamut3.Cine: the technical summary of Sony. Sony S-Gamut has the primaries of S-Gamut3.
     - Adobe RGB: Adobe RGB (1998). SMPTE-C: SMPTE RP 145. sRGB has the primaries of BT.709, and Rec.2100 has those of BT.2020.
-  - vidcut and Resolve give the same values for the 18 color spaces other than Adobe RGB, within 2e-7.
+    - ACES (AP0): SMPTE ST 2065-1. ACES (AP1): Academy S-2014-004. P3-D60, P3-D65 and P3-DCI: the primaries of SMPTE EG 432-1.
+    - XYZ (CIE) has the three axes of CIE XYZ as its primaries.
+  - The whites of the color spaces are those above. The other color spaces have a D65 white.
+  - vidcut and Resolve give the same values for the 23 color spaces other than Adobe RGB, within 5e-7, in 90 cases.
   - vidcut converts Adobe RGB. Resolve does not.
   - With the same input and output, the picture does not change.
   - Only the curves above and Gamut Mapping Clip stop the colors. Nothing else stops them at 0 or 1.
   - The alpha does not change. Use Alpha on: it works on the premultiplied colors. Off: it works on the colors without their alpha (not measured).
 - **Color Space Transform in vidcut:**
   - The menus have the color spaces of `TransformSpace` and the gammas of `TransformGamma`, with the names and the order of the menus above.
-  - vidcut has 19 of the 48 color spaces and 40 of the 66 gammas ([todo](todo/color-space-transform.md)).
+  - vidcut has 24 of the 48 color spaces and 40 of the 66 gammas ([todo](todo/color-space-transform.md)).
   - The defaults are Rec.709 and Gamma 2.4 for the input and for the output. Thus a new effect changes nothing.
     - vidcut does not have Use timeline ([todo](todo/color-space-transform.md)).
   - Tone mapping is always None. Gamut Mapping Method has None and Clip ([todo](todo/color-space-transform.md)).
-  - Advanced has Apply Forward OOTF and Apply Inverse OOTF. They are always active, and the menus do not change them.
-  - vidcut does not have Use White Point Adaptation and the two HDR boxes. It works as with both HDR boxes on.
+  - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation. They are always active, and the menus do not change them.
+  - vidcut does not have the two HDR boxes. It works as with both HDR boxes on.
   - Swap sets the input to the output and the output to the input, also the two OOTF boxes, in one undo step.
   - The menus and the boxes take no keyframes.
-  - `effects.set` takes `input_color_space`, `input_gamma`, `output_color_space`, `output_gamma`, `gamut_mapping`, `forward_ootf` and `inverse_ootf`.
+  - `effects.set` takes `input_color_space`, `input_gamma`, `output_color_space`, `output_gamma`, `gamut_mapping`, `forward_ootf`, `inverse_ootf` and `white_point_adaptation`.
 - **Keyframes of effect values** (pp. 747, 1250–1251):
   - Each group of an applied effect in the Effects panel of the Inspector has a Keyframe button with Previous and Next buttons (p. 747).
   - The button adds or removes a keyframe at the playhead, on each parameter of the group (p. 747).

@@ -8714,9 +8714,8 @@ pub struct Sharpen {
 /// changes the primaries of `input_color_space` to those of
 /// `output_color_space` through CIE XYZ, and encodes `output_gamma`. The
 /// inverse OOTF works after the decode, the gamut mapping and the forward
-/// OOTF before the encode. It does no white point adaptation. Nikon N-Log,
-/// Apple Log, the ACEScct decode and the PQ curves stop the colors. The alpha
-/// does not change. It works on the code values, after the transform and the
+/// OOTF before the encode. Nikon N-Log, Apple Log, the ACEScct decode and the
+/// PQ curves stop the colors. The alpha does not change. It works on the code values, after the transform and the
 /// crop.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ColorSpaceTransform {
@@ -8743,6 +8742,11 @@ pub struct ColorSpaceTransform {
     /// light to scene light. Usual: false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inverse_ootf: Option<bool>,
+    /// Changes the white of `input_color_space` to that of
+    /// `output_color_space` with a linear CAT02. Off, the primaries change
+    /// and the whites do not. Usual: true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub white_point_adaptation: Option<bool>,
 }
 
 /// What a color space transform does to colors outside the output gamut, in
@@ -8769,10 +8773,14 @@ impl TransformGamutMapping {
 }
 
 /// The primaries of a color space transform, in the order of the menu. Each
-/// has a D65 white.
+/// has a D65 white, unless its doc names another white.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TransformSpace {
+    /// ACES AP0, of ACES2065-1, with the ACES white.
+    AcesAp0,
+    /// ACES AP1, of ACEScg and ACEScct, with the ACES white.
+    AcesAp1,
     /// Adobe RGB (1998).
     AdobeRgb,
     /// ARRI Wide Gamut 3, of ALEXA cameras with LogC3.
@@ -8792,8 +8800,12 @@ pub enum TransformSpace {
     FujifilmFGamutC,
     /// Panasonic V-Gamut.
     PanasonicVGamut,
+    /// P3 with a D60 white: x 0.32169, y 0.3378.
+    P3D60,
     /// P3 with a D65 white.
     P3D65,
+    /// P3 with the DCI white: x 0.314, y 0.351.
+    P3Dci,
     /// ITU-R BT.709, as HD video is.
     #[default]
     Rec709,
@@ -8813,10 +8825,14 @@ pub enum TransformSpace {
     SonySGamut3Cine,
     /// sRGB: the primaries of BT.709.
     Srgb,
+    /// CIE XYZ, with the white E.
+    XyzCie,
 }
 
 impl TransformSpace {
-    pub const ALL: [TransformSpace; 19] = [
+    pub const ALL: [TransformSpace; 24] = [
+        Self::AcesAp0,
+        Self::AcesAp1,
         Self::AdobeRgb,
         Self::ArriWideGamut3,
         Self::ArriWideGamut4,
@@ -8826,7 +8842,9 @@ impl TransformSpace {
         Self::DjiDGamut,
         Self::FujifilmFGamutC,
         Self::PanasonicVGamut,
+        Self::P3D60,
         Self::P3D65,
+        Self::P3Dci,
         Self::Rec709,
         Self::Rec2020,
         Self::Rec2100,
@@ -8836,10 +8854,13 @@ impl TransformSpace {
         Self::SonySGamut3,
         Self::SonySGamut3Cine,
         Self::Srgb,
+        Self::XyzCie,
     ];
 
     pub fn title(self) -> &'static str {
         match self {
+            Self::AcesAp0 => "ACES (AP0)",
+            Self::AcesAp1 => "ACES (AP1)",
             Self::AdobeRgb => "Adobe RGB",
             Self::ArriWideGamut3 => "ARRI Wide Gamut 3",
             Self::ArriWideGamut4 => "ARRI Wide Gamut 4",
@@ -8849,7 +8870,9 @@ impl TransformSpace {
             Self::DjiDGamut => "DJI D-Gamut",
             Self::FujifilmFGamutC => "Fujifilm F-Gamut C",
             Self::PanasonicVGamut => "Panasonic V-Gamut",
+            Self::P3D60 => "P3-D60",
             Self::P3D65 => "P3-D65",
+            Self::P3Dci => "P3-DCI",
             Self::Rec709 => "Rec.709",
             Self::Rec2020 => "Rec.2020",
             Self::Rec2100 => "Rec.2100",
@@ -8859,6 +8882,7 @@ impl TransformSpace {
             Self::SonySGamut3 => "Sony S-Gamut3",
             Self::SonySGamut3Cine => "Sony S-Gamut3.Cine",
             Self::Srgb => "sRGB",
+            Self::XyzCie => "XYZ (CIE)",
         }
     }
 }
@@ -10170,6 +10194,10 @@ impl ColorSpaceTransform {
 
     pub fn inverse(&self) -> bool {
         self.inverse_ootf.unwrap_or(false)
+    }
+
+    pub fn adapts(&self) -> bool {
+        self.white_point_adaptation.unwrap_or(true)
     }
 }
 
