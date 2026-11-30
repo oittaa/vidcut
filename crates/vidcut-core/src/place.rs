@@ -1446,10 +1446,10 @@ pub struct Merging {
 impl Merging {
     pub fn of(m: &Merge, blend: f64, (w, h): (f64, f64), masks: Masks) -> Self {
         let turned = m.turn() != 0.0 && !m.invert_transform;
-        let one_read = m.scale() == 1.0 && reads_once(m.filter());
-        let (turn, filter) = match (turned, one_read) {
-            (true, true) => (None, FilterMethod::Linear),
-            (true, false) => (Some(m.unturned((w, h))), m.filter()),
+        let once = read_once(m.filter()).filter(|_| m.scale() == 1.0);
+        let (turn, filter) = match (turned, once) {
+            (true, Some(f)) => (None, f),
+            (true, None) => (Some(m.unturned((w, h))), m.filter()),
             (false, _) => (None, m.filter()),
         };
         let made = Self {
@@ -1511,8 +1511,8 @@ impl Merging {
         if r[2].abs() <= NEAR && r[0] >= 0.0 {
             return read(None, own);
         }
-        if (s - 1.0).abs() <= NEAR && reads_once(own) {
-            return read(None, FilterMethod::Linear);
+        if let Some(f) = read_once(own).filter(|_| (s - 1.0).abs() <= NEAR) {
+            return read(None, f);
         }
         let p = [w / 2.0, h / 2.0];
         let turn = [
@@ -1527,8 +1527,12 @@ impl Merging {
     }
 }
 
-fn reads_once(filter: FilterMethod) -> bool {
-    matches!(filter, FilterMethod::Linear | FilterMethod::Box)
+fn read_once(filter: FilterMethod) -> Option<FilterMethod> {
+    match filter {
+        FilterMethod::NearestNeighbor => Some(FilterMethod::NearestNeighbor),
+        FilterMethod::Linear | FilterMethod::Box => Some(FilterMethod::Linear),
+        _ => None,
+    }
 }
 
 const NEAR: f64 = 1e-9;

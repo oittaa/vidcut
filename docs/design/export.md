@@ -1560,7 +1560,7 @@ The draw:
     - Linear on a foreground that does not get smaller reads the four nearest pixels. Nearest Neighbor reads one pixel.
     - With `Merging.turn`, `merge_fore` reads in two steps. The turn maps the pixel to a point of the picture with no turn.
     - `merge_unturned` reads the 4 pixel centers around that point through the map, each with the filter (`merge_read`). Then `merge_fore` weighs them as Linear does.
-    - `Merging::of` gives the turn of a turned Merge (`Merge::unturned`). The turn is about the middle of the frame. Linear and Box at Size 1 have no turn step and read with Linear, as measured.
+    - `Merging::of` gives the turn of a turned Merge (`Merge::unturned`). The turn is about the middle of the frame. At Size 1, Nearest Neighbor, Linear and Box have no turn step, as measured (`read_once`). Box then reads with Linear.
     - With Invert Transform, `Merging::of` splits the inverse map with `Merging::read_through`. Thus the inverse read has the same two steps.
     - `merge_filtered` reads each other case. It weighs each pixel in the reach of the kernel, across and down, and divides by the sum of the weights.
     - Where the foreground gets smaller, the kernel gets wider: the length of each row of the map widens it on that axis.
