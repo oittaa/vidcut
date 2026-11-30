@@ -445,8 +445,8 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 
 - `finesse_into` in vidcut-av changes the key on the GPU after `fs_mask_key`:
   - `fs_key_morph` takes the lowest or the highest value under the shape. Mode gives the passes, and Iterations repeats them.
-  - `spread_into` blurs the key with the passes of the Key Input blur. `MATTE_BLUR_STEP` gives the sigma.
-  - `fs_key_levels` applies In/Out Ratio, then Black Clip and White Clip.
+  - `fs_key_levels` applies Black Clip and White Clip as one change, then In/Out Ratio.
+  - `spread_into` then blurs the key with the passes of the Key Input blur. `MATTE_BLUR_STEP` gives the sigma.
 - A node whose only key is its Magic Mask takes the key with no join (`KeyFold::alone`).
 
 **The palette.** `Workspace::magic_mask_body` draws the Magic Mask palette of the Color page (`GradePalette::MagicMask`):

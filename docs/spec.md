@@ -5936,6 +5936,20 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Smoothing 1 and 2, and Blur Radius 1, do not change the key of one frame.
     - Blur Radius 10 and 100 give edges of 3.54 px and 27.77 px, from 10 % to 90 %. The 0.5 edge stays within 0.3 px.
     - Clean Black, Clean White, Denoise, Post Filter and Smart Refine change the soft parts of the edge. Their formulas were not found.
+      - On the Blur Radius 100 key, Clean Black, Clean White, Denoise and Post Filter at 10, 50 and 100 give no function of it.
+      - Pixels with one key value get values of A up to 0.041 apart.
+  - Two controls together, 1 case each, against the key at the defaults (A):
+    - Black Clip 30 with White Clip 70 gives clamp((A − 0.3) / (0.7 − 0.3)) exactly. Two clips one after the other are 0.108 away.
+    - In/Out Ratio 50 with Black Clip 50 gives min(1, max(0, (A − 0.5) / 0.5) / 0.5) exactly. This is Black Clip first, then In/Out Ratio.
+      - In/Out Ratio first, then Black Clip, is 0.051 away.
+    - Shrink Circle Radius 3 is exactly the lowest A over the pixels with dx² + dy² ≤ 9.
+    - Blur Radius 10 fits a Gaussian blur of A with a sigma of 1.1 px, within 0.0077. The kernel itself is not measured.
+    - White Clip 50 with Blur Radius 10: the clip, then the blur, fits within 0.009. The blur, then the clip, is 0.43 away.
+    - Shrink Radius 3 with Blur Radius 10: the shrink, then the blur, fits within 0.009. The blur, then the shrink, is 0.049 away.
+    - Invert Mask gives 1 − A, within 1/255. With Shrink Radius 3, it gives 1 − the Shrink Radius 3 key, within 1/255.
+      - The subject gets smaller, and the inverted key gets larger.
+    - Faster with Radius 3 gives exactly the Better Radius 3 key cut at 0.5, with only the values 0 and 1.
+    - Faster with Blur Radius 10 gives a soft edge of 2.77 px, from 10 % to 90 %.
 - vidcut:
   - The Magic Mask is a part of a corrector of the grade of a clip ([design](design/analysis.md#subject-masks)).
   - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality, the Matte Finesse or one click. `grade.mask.clear` deletes one click or all of them.
@@ -5982,13 +5996,15 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - `grade.mask.set` with `mode`, `shape`, `radius`, `iterations`, `blur_radius`, `in_out_ratio`, `black_clip` and `white_clip` sets the Matte Finesse.
     - They have the measured defaults and ranges. A value outside its range is an error. The values with decimals round to one place.
     - A change keeps the maps and the tracks, as measured.
-  - The Matte Finesse changes the mask of each frame before Invert Mask. The order and Invert Mask are not measured.
+  - The Matte Finesse changes the mask of each frame before Invert Mask, as measured.
     - First Mode, with the measured filters, Iterations times. Opening is Shrink, then Grow. Closing is Grow, then Shrink.
     - Radius counts pixels of the timeline frame. At other frame sizes, this is not measured.
+    - Then Black Clip b and White Clip w, together clamp((A − b) / (w − b)) with b and w from 0 to 1, as measured.
+    - Then In/Out Ratio r: below 0 it acts as Black Clip −r, and above 0 as White Clip 100 − r. The order is as measured.
+    - Mode and the clips give the same key in either order, because the clips keep the order of the values.
     - Then Blur Radius: a Gaussian blur with a sigma of 0.106 × Blur Radius px at 1080 lines, in proportion to the frame height.
       - This sigma fits the two measured edge widths within 2 %.
-    - Then In/Out Ratio r: below 0 it acts as Black Clip −r, and above 0 as White Clip 100 − r.
-    - Then Black Clip b and White Clip w, together clamp((A − b) / (w − b)) with b and w from 0 to 1. Both at once are not measured.
+      - The shrink and the clips come before the blur, as measured. In/Out Ratio before the blur is not measured.
   - Smart Refine, Smoothing, Denoise, Clean Black, Clean White and Post Filter come later ([todo](todo/subject-masks.md)).
   - A locked node keeps its Magic Mask. Undo takes back each request.
   - `grade.clear` of a node, or of all nodes with `keep_nodes`, also deletes the Magic Mask.

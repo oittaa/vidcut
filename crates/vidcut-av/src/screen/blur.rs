@@ -2544,16 +2544,12 @@ fn finesse_into(
             );
         }
     }
-    if f.blur_radius > 0.0 {
-        let s = MATTE_BLUR_STEP * f.blur_radius * spot.frame[1];
-        spread_into(gpu, on, ([s, s], spot), scratch, encoder);
-    }
     let ratio = f.in_out_ratio / 100.0;
     let levels = [
-        (-ratio).max(0.0),
-        1.0 - ratio.max(0.0),
         f.black_clip / 100.0,
         f.white_clip / 100.0,
+        (-ratio).max(0.0),
+        1.0 - ratio.max(0.0),
     ];
     if levels != [0.0, 1.0, 0.0, 1.0] {
         let bytes = float_bytes(&levels);
@@ -2570,6 +2566,10 @@ fn finesse_into(
             on.texture.as_image_copy(),
             on.texture.size(),
         );
+    }
+    if f.blur_radius > 0.0 {
+        let s = MATTE_BLUR_STEP * f.blur_radius * spot.frame[1];
+        spread_into(gpu, on, ([s, s], spot), scratch, encoder);
     }
 }
 
