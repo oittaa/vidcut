@@ -1040,7 +1040,7 @@ impl Working {
             }
             EffectKind::ColorSpaceTransform(t) => {
                 let converting = Converting::of(t);
-                if converting.still() && e.use_alpha {
+                if converting.still() {
                     return None;
                 }
                 Work::Convert(Box::new(converting))

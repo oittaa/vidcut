@@ -1979,7 +1979,7 @@ impl Screen {
                     .map(|o| (&o.picture, Some(f64::from(o.level()))))
             }))
             .collect();
-        let placed = &within(&layers, given);
+        let placed = &within(&layers, given, colors);
         let in_frame = self.frame.unwrap_or(size);
         let colored = layers
             .iter()
@@ -2089,9 +2089,10 @@ impl Screen {
                     return (LayerBind::Adj(Box::new(layer)), level, true, mode);
                 }
                 let made_with = match picture.sampling() {
-                    Sampling::Placed { placed, .. } => Some(&placed[..]),
+                    Sampling::Placed { placed, .. } => Some(on_timeline(&placed[..], colors)),
                     _ => None,
                 };
+                let made_with = made_with.as_deref();
                 let full = placed.get(i).map(Vec::as_slice);
                 let mut placing = made_with.or(full).filter(|p| !p.is_empty()).map(|p| {
                     let (frame, fitted, pixels) = picture.placed_in(size);
@@ -2721,17 +2722,36 @@ fn looked_up(
     pass.draw(0..3, 0..1);
 }
 
-fn within(layers: &[(&Arc<Picture>, Option<f64>)], given: &[Vec<Placed>]) -> Vec<Vec<Placed>> {
+fn within(
+    layers: &[(&Arc<Picture>, Option<f64>)],
+    given: &[Vec<Placed>],
+    timeline: Option<Hdr>,
+) -> Vec<Vec<Placed>> {
     let n = layers.len().max(given.len());
     (0..n)
         .map(|i| {
             let own = layers.get(i).and_then(|(p, _)| match p.sampling() {
-                Sampling::Within(placed) => Some((**placed).clone()),
+                Sampling::Within(placed) => Some(&**placed),
                 _ => None,
             });
-            own.into_iter()
-                .chain(given.get(i).into_iter().flatten().cloned())
-                .collect()
+            on_timeline(
+                own.into_iter().chain(given.get(i).into_iter().flatten()),
+                timeline,
+            )
+        })
+        .collect()
+}
+
+fn on_timeline<'a>(
+    placed: impl IntoIterator<Item = &'a Placed>,
+    timeline: Option<Hdr>,
+) -> Vec<Placed> {
+    placed
+        .into_iter()
+        .map(|p| {
+            let mut p = p.clone();
+            p.picture.on_timeline(timeline);
+            p
         })
         .collect()
 }

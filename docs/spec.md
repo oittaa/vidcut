@@ -2870,7 +2870,10 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - Luminance Mapping and DaVinci have the two Use Custom Max. boxes, Max. Input, Max. Output and Adaptation.
     - Saturation Preserving has those five, then Sat. Rolloff Start and Sat. Rolloff Limit.
     - Saturation Compression has Saturation Knee and Saturation Max. Gamut None and Clip have none.
-  - The seven sliders take keyframes. The menus and the boxes take none.
+  - The seven sliders take keyframes. The menus, Swap and the boxes take none.
+  - Each row has a reset button. The reset button of the effect sets each control to its default.
+  - With DaVinci and Luminance Mapping, Max. Input and Max. Output are grey until their Use Custom box is on.
+  - On a node of the Color page, the effect has the same defaults. One case gives the values of the effect on the clip.
   - The gammas, with Rec.709 as both color spaces and both methods at None:
     - Linear to Linear and Gamma 2.4 to Gamma 2.4 give the picture unchanged.
     - sRGB and Rec.709 are a line below their cut, also below 0. Above it, they are the curves of IEC 61966-2-1 and ITU-R BT.709.
@@ -2896,6 +2899,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - XYZ (CIE) has the white E: x 1/3, y 1/3.
     - DCDM has the white E with the box off. With the box on, DCDM to Rec.709 does not give plain CAT02. Its rule is not measured.
     - Adobe RGB converts nothing ([gotchas](gotchas.md#resolves-renders)). Adobe RGB to Rec.709, Rec.709 to Adobe RGB and Adobe RGB to Rec.2020 give the picture unchanged.
+    - A setting by hand in the Inspector gives the same. Rec.709 to Rec.2020 by hand gives the values of the script.
   - The HDR gammas, with Rec.709 as both color spaces, both methods at None and both HDR boxes on:
     - 1.0 in linear light is 203 nits.
     - ST2084, Rec.2100 ST2084 and Rec.2100 ST2084 (Scene) give the same values. Their curve is the PQ curve of SMPTE ST 2084.
@@ -2999,22 +3003,36 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - ARRI LogC3 to ARRI LogC3 differs only at a code whose decode overflows. vidcut gives the top there.
   - vidcut and Resolve give the same values with Use HDR 203 Nits Diffuse White off within 2.6e-4, in 6 cases.
   - Only the curves above, Gamut Mapping Clip and Tone Mapping Clip stop the colors. Nothing else stops them at 0 or 1.
-  - The alpha does not change. Use Alpha on: it works on the premultiplied colors. Off: it works on the colors without their alpha (not measured).
+  - The alpha, with Use Alpha on: the effect works on the color without its alpha. Then the output is multiplied by the alpha.
+    - The alpha does not change. Where the alpha is 0, the output is 0.
+    - Two renders of a picture with 460080 pixels of partial alpha show it. Use Alpha off is not measured.
+  - Use timeline is the color space and the gamma of the timeline. Three timelines show it, as the input:
+    - Rec.709 Gamma 2.4: Rec.709 and Gamma 2.4. Rec.2020 Gamma 2.4: Rec.2020 and Gamma 2.4.
+    - Rec.2100 ST2084: Rec.2020 and Rec.2100 ST2084.
+    - In each, the menus at Use timeline and the menus of the timeline give the same values within 7.6e-6.
+    - Use timeline as the output and the HLG timelines are not measured. p. 3543 does not tell what Use timeline is.
+  - An OTIO export of Resolve does not hold the effect. Each of 21 clips with the effect has only a Dynamic Zoom effect, off.
 - **Color Space Transform in vidcut:**
   - The menus have the color spaces of `TransformSpace` and the gammas of `TransformGamma`, with the names and the order of the menus above.
-  - vidcut has 24 of the 48 color spaces and 40 of the 66 gammas ([todo](todo/color-space-transform.md)).
-  - The defaults are Rec.709 and Gamma 2.4 for the input and for the output. Thus a new effect changes nothing.
-    - vidcut does not have Use timeline ([todo](todo/color-space-transform.md)).
+  - vidcut has 25 of the 48 color spaces and 41 of the 66 gammas ([todo](todo/color-space-transform.md)).
+  - The four menus are Use timeline by default. Thus a new effect changes nothing.
+  - Use timeline is the timeline color space of the project (D50):
+    - SDR: Rec.709 and Gamma 2.4. vidcut and Resolve give the same values within 7.9e-8 in that timeline.
+    - HDR PQ: Rec.2100 and Rec.2100 ST2084. HDR HLG: Rec.2100 and Rec.2100 HLG (not measured).
+    - The output takes the same rule (not measured). vidcut has no Rec.2020 Gamma 2.4 timeline.
   - Tone Mapping Method has None and Clip, and its default is None. Gamut Mapping Method has None and Clip ([todo](todo/color-space-transform.md)).
-    - Clip has Use Custom Max. Output and Max. Output.
+    - Clip has Use Custom Max. Output and Max. Output. Max. Output is grey until Use Custom Max. Output is on.
   - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation. They are always active, and the menus do not change them.
   - Advanced also has Use HDR 203 Nits Diffuse White. It is grey when the output gamma is not HDR. Its value works also then.
+    - An output at Use timeline is HDR in an HDR timeline.
   - vidcut does not have Use HDR Standard Conversion. It works as with that box on.
   - Swap sets the input to the output and the output to the input, also the two OOTF boxes, in one undo step.
   - Max. Output takes keyframes. The menus and the boxes take none.
   - `effects.set` takes these values:
     - `input_color_space`, `input_gamma`, `output_color_space`, `output_gamma`, `tone_mapping`, `custom_max_output` and `max_output`.
     - `gamut_mapping`, `forward_ootf`, `inverse_ootf`, `white_point_adaptation` and `diffuse_white_203`.
+  - The alpha works as in Resolve with Use Alpha on, within 1.9e-6 in two cases. Use Alpha off works the same (not measured).
+  - An OTIO file holds the effect in the vidcut metadata of the clip, as the other effects.
 - **Keyframes of effect values** (pp. 747, 1250–1251):
   - Each group of an applied effect in the Effects panel of the Inspector has a Keyframe button with Previous and Next buttons (p. 747).
   - The button adds or removes a keyframe at the playhead, on each parameter of the group (p. 747).

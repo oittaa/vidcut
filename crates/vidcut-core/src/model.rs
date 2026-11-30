@@ -8843,16 +8843,16 @@ pub struct Sharpen {
 /// crop.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ColorSpaceTransform {
-    /// The primaries of the picture that comes in. Usual: `rec709`.
+    /// The primaries of the picture that comes in. Usual: `use_timeline`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_color_space: Option<TransformSpace>,
-    /// The curve of the picture that comes in. Usual: `gamma24`.
+    /// The curve of the picture that comes in. Usual: `use_timeline`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_gamma: Option<TransformGamma>,
-    /// The primaries of the picture that goes out. Usual: `rec709`.
+    /// The primaries of the picture that goes out. Usual: `use_timeline`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_color_space: Option<TransformSpace>,
-    /// The curve of the picture that goes out. Usual: `gamma24`.
+    /// The curve of the picture that goes out. Usual: `use_timeline`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_gamma: Option<TransformGamma>,
     /// How the light of the input fits into the range of the output.
@@ -8940,6 +8940,10 @@ impl TransformGamutMapping {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TransformSpace {
+    /// The color space of the timeline: `rec709` in an SDR timeline and
+    /// `rec2100` in an HDR timeline.
+    #[default]
+    UseTimeline,
     /// ACES AP0, of ACES2065-1, with the ACES white.
     AcesAp0,
     /// ACES AP1, of ACEScg and ACEScct, with the ACES white.
@@ -8970,7 +8974,6 @@ pub enum TransformSpace {
     /// P3 with the DCI white: x 0.314, y 0.351.
     P3Dci,
     /// ITU-R BT.709, as HD video is.
-    #[default]
     Rec709,
     /// ITU-R BT.2020. Fujifilm F-Gamut and Nikon N-Gamut are the same.
     Rec2020,
@@ -8993,7 +8996,8 @@ pub enum TransformSpace {
 }
 
 impl TransformSpace {
-    pub const ALL: [TransformSpace; 24] = [
+    pub const ALL: [TransformSpace; 25] = [
+        Self::UseTimeline,
         Self::AcesAp0,
         Self::AcesAp1,
         Self::AdobeRgb,
@@ -9022,6 +9026,7 @@ impl TransformSpace {
 
     pub fn title(self) -> &'static str {
         match self {
+            Self::UseTimeline => "Use Timeline",
             Self::AcesAp0 => "ACES (AP0)",
             Self::AcesAp1 => "ACES (AP1)",
             Self::AdobeRgb => "Adobe RGB",
@@ -9055,6 +9060,11 @@ impl TransformSpace {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TransformGamma {
+    /// The curve of the timeline: `gamma24` in an SDR timeline,
+    /// `rec2100_st2084` in a PQ timeline and `rec2100_hlg` in an HLG
+    /// timeline.
+    #[default]
+    UseTimeline,
     /// ACEScct, of Academy S-2016-001.
     Acescct,
     /// A pure power of 256 / 563, as Adobe RGB (1998) is. It mirrors
@@ -9089,7 +9099,6 @@ pub enum TransformGamma {
     Gamma22,
     /// A pure power of 1 / 2.4, as the BT.1886 display is. It mirrors below
     /// 0.
-    #[default]
     Gamma24,
     /// A pure power of 1 / 2.5. It mirrors below 0.
     Gamma25,
@@ -9147,7 +9156,8 @@ pub enum TransformGamma {
 }
 
 impl TransformGamma {
-    pub const ALL: [TransformGamma; 40] = [
+    pub const ALL: [TransformGamma; 41] = [
+        Self::UseTimeline,
         Self::Acescct,
         Self::AdobeRgb,
         Self::AppleLog,
@@ -9192,6 +9202,7 @@ impl TransformGamma {
 
     pub fn title(self) -> &'static str {
         match self {
+            Self::UseTimeline => "Use Timeline",
             Self::Acescct => "ACEScct",
             Self::AdobeRgb => "Adobe RGB",
             Self::AppleLog => "Apple Log",
@@ -10381,6 +10392,16 @@ impl ColorSpaceTransform {
     pub fn white_203(&self) -> bool {
         self.diffuse_white_203.unwrap_or(true)
     }
+
+    pub fn on_timeline(&self, timeline: Option<Hdr>) -> Self {
+        Self {
+            input_color_space: Some(self.input_space().on(timeline)),
+            input_gamma: Some(self.input_curve().on(timeline)),
+            output_color_space: Some(self.output_space().on(timeline)),
+            output_gamma: Some(self.output_curve().on(timeline)),
+            ..self.clone()
+        }
+    }
 }
 
 /// Dynamic Zoom: the part of the picture that fills its place goes from
@@ -10821,6 +10842,20 @@ pub enum PictureTool {
 }
 
 impl Picture {
+    pub fn on_timeline(&mut self, timeline: Option<Hdr>) {
+        let nodes = (self.composition.iter_mut())
+            .flat_map(|c| &mut c.nodes)
+            .filter_map(|n| match &mut n.tool {
+                Tool::Effect(kind) => Some(kind),
+                _ => None,
+            });
+        for kind in self.effects.iter_mut().map(|e| &mut e.kind).chain(nodes) {
+            if let EffectKind::ColorSpaceTransform(t) = kind {
+                *t = t.on_timeline(timeline);
+            }
+        }
+    }
+
     pub const MIDDLE: [f64; 2] = [0.5, 0.5];
     pub const REACH: f64 = 4.0;
     pub const ZOOM: (f64, f64) = (0.0, 100.0);
