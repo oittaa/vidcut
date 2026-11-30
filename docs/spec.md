@@ -5722,7 +5722,10 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
   - Each number of a window blends linearly from a keyframe to the next, on the time curve of the color values.
     - This holds for Pan, Tilt, Aspect, Rotate, Opacity, the softness, the points of a polygon and a curve, and the corners of a linear window.
     - On a circle, the scale of the Size blends, not the Size number. The radius then moves in a straight line.
+    - Measured: a circle from Size 50 to Size 100 had the radius of a still circle at Size 62.5 at 1/4 of the way. It had that of Size 75 at 1/2. Each was within 0.8 px.
   - Invert does not blend. It changes on the frame of the next keyframe.
+  - A polygon or a curve can have 4 points on one keyframe and 5 on the next. It then keeps its 4 points up to the frame of the next keyframe.
+    - On that frame, it has the 5 points. Measured with one polygon and one curve, at 3 frames between the keyframes.
   - A window that is off on one keyframe and on at the next is off up to the frame of the next keyframe.
   - A change between keyframes goes to the keyframe before the playhead and to its Static partner, as a change of the values.
   - Mark > Add Keyframe adds a keyframe to each track of the corrector, except Open FX.
@@ -5742,7 +5745,7 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
   - vidcut: EDL marks go also to the windows of a corrector (not measured).
   - vidcut: the numbers blend in the same way. The scale of the Size blends on each shape (not measured).
   - vidcut: on, Invert, Mask and the name change on the frame of the next keyframe.
-    - So do the points of a polygon or a curve when the next keyframe has another number of points (not measured).
+    - So do the points of a polygon or a curve when the next keyframe has another number of points, as measured.
   - vidcut: a change of a window goes to a keyframe of that window by the rule of the values. `grade.window.set`, `grade.window.copy` and `grade.window.paste` take `at`.
   - vidcut: the Window palette and the viewer show the window of the keyframe that a change goes to.
 
