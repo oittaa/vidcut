@@ -4944,8 +4944,8 @@ pub enum Request {
         /// Each pattern with an area at this time also gives its `area`
         /// there: the `frame` of the file that its clip shows, and the
         /// `center`, `size` and `rotation` of the area on it. It also gives
-        /// its `offset_position`, `steady_position` and `unsteady_position`
-        /// there. Each tracker gives its `outputs` at this time:
+        /// its `offset_position`, `perspective_offset_position`,
+        /// `steady_position` and `unsteady_position` there. Each tracker gives its `outputs` at this time:
         /// `steady_position`, `unsteady_position`, `steady_axis`,
         /// `steady_angle`, `steady_size`, `unsteady_angle` and
         /// `unsteady_size`. An output that the tracker cannot give is null.

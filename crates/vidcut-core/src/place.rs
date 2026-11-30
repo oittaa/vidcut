@@ -2049,8 +2049,17 @@ fn referred(
     }
 }
 
-fn match_fit(t: &Tracker, (w, h): (f64, f64), (start, now): (i64, f64)) -> Option<Fit> {
-    let place = |a: Area| [a.center[0] * w, a.center[1] * h];
+fn match_fit(
+    t: &Tracker,
+    (w, h): (f64, f64),
+    (start, now): (i64, f64),
+    offsets: bool,
+) -> Option<Fit> {
+    let place = |p: &Pattern| {
+        let a = p.area_at(now)?;
+        let [x, y] = if offsets { p.shift() } else { [0.0, 0.0] };
+        Some([(a.center[0] + x) * w, (a.center[1] - y) * h])
+    };
     let span = |p: &Pattern| p.path.as_ref().and_then(|m| m.span());
     let on: Vec<&Pattern> = t.patterns.iter().filter(|p| p.enabled).collect();
     let spans: Vec<(i64, i64)> = on.iter().filter_map(|p| span(p)).collect();
@@ -2079,12 +2088,7 @@ fn match_fit(t: &Tracker, (w, h): (f64, f64), (start, now): (i64, f64)) -> Optio
             rise * fall
         }
     };
-    let both = |p: &Pattern| {
-        Some((
-            referred(t, p, (w, h), (start, now))?,
-            place(p.area_at(now)?),
-        ))
-    };
+    let both = |p: &Pattern| Some((referred(t, p, (w, h), (start, now))?, place(p)?));
     let pairs: Vec<Weighed> = on
         .iter()
         .filter_map(|p| Some((both(p)?, weight(p))))
@@ -2158,9 +2162,11 @@ pub fn point_output(
         ]
     };
     let sign = match k.output.unwrap_or_default() {
-        PointOutput::OffsetPosition => return pattern()?.offset_position_at(now),
+        PointOutput::OffsetPosition | PointOutput::PerspectiveOffsetPosition => {
+            return pattern()?.offset_position_at(now);
+        }
         PointOutput::SteadyAxis => {
-            let to = match_fit(t, (w, h), (start, now))?.to;
+            let to = match_fit(t, (w, h), (start, now), true)?.to;
             return Some([to[0] / w, 1.0 - to[1] / h]);
         }
         PointOutput::SteadyPosition => -1.0,
@@ -2169,12 +2175,16 @@ pub fn point_output(
     let places = match k.pattern {
         Some(_) => {
             let p = pattern()?;
-            let a = p.area_at(now)?;
-            let then = referred(t, p, (w, h), (start, now))?;
-            (then, [a.center[0] * w, a.center[1] * h])
+            let first = p
+                .path
+                .as_ref()
+                .and_then(|m| m.span())
+                .map(|(a, _)| a as f64);
+            let at = |f: f64| p.area_at(f).map(|a| [a.center[0] * w, a.center[1] * h]);
+            (at(first.unwrap_or(now))?, at(now)?)
         }
         None => {
-            let f = match_fit(t, (w, h), (start, now))?;
+            let f = match_fit(t, (w, h), (start, now), true)?;
             (f.from, f.to)
         }
     };
@@ -2187,7 +2197,7 @@ pub fn number_output(
     size: (f64, f64),
     (start, now): (i64, f64),
 ) -> Option<f64> {
-    let f = match_fit(t, size, (start, now))?;
+    let f = match_fit(t, size, (start, now), true)?;
     Some(match output {
         NumberOutput::SteadyAngle => f.turn.to_degrees(),
         NumberOutput::SteadySize => f.steady,
@@ -2198,7 +2208,7 @@ pub fn number_output(
 
 fn matched(t: &Tracker, size: (f64, f64), (start, now): (i64, f64)) -> [[f64; 6]; 2] {
     let still = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
-    let Some(f) = match_fit(t, size, (start, now)) else {
+    let Some(f) = match_fit(t, size, (start, now), false) else {
         return [still, still];
     };
     let theta = match t.match_rotation {

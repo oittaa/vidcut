@@ -2727,7 +2727,10 @@ impl Composition {
         let mut out = Vec::new();
         for n in &self.nodes {
             if let Some(k) = &n.connect {
-                let whole = k.output.unwrap_or_default() != PointOutput::OffsetPosition;
+                let whole = !matches!(
+                    k.output.unwrap_or_default(),
+                    PointOutput::OffsetPosition | PointOutput::PerspectiveOffsetPosition
+                );
                 out.push((k.tracker.as_str(), k.pattern, whole));
             }
             out.extend(

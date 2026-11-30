@@ -1697,8 +1697,12 @@ fn hooks(comp: &Composition) -> Vec<Hooked> {
         .collect()
 }
 
-const PATTERN_POINTS: [(PointOutput, &str); 3] = [
+const PATTERN_POINTS: [(PointOutput, &str); 4] = [
     (PointOutput::OffsetPosition, "Offset position"),
+    (
+        PointOutput::PerspectiveOffsetPosition,
+        "Perspective Offset position",
+    ),
     (PointOutput::SteadyPosition, "Steady Position"),
     (PointOutput::UnsteadyPosition, "Unsteady Position"),
 ];

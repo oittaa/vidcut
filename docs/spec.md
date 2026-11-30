@@ -4785,20 +4785,31 @@ The Operation of the Tracker (pp. 2848–2854):
   - Center > Connect To > Tracker1 has 27 entries. First come the 4 entries of each pattern, in the order of the list. Then come Steady Axis, Steady Position and Unsteady Position.
   - Size > Connect To > Tracker1 has 28 entries. Angle has the same entries. First come 4 entries for each pattern, then Steady Angle, Steady Size, Unsteady Angle and Unsteady Size.
   - The 4 entries of a pattern there are Offset X position, Offset Y position, Perspective Offset X position and Perspective Offset Y position. Each ends in "(3D Space)".
-  - The outputs use the pivot, the reference places and the weights of Match Move. Operation None and Rotation off change no output.
+  - The outputs use the pivot, the reference places and the weights of Match Move. Operation None, Position off, Rotation off and Scaling off change no output.
+  - On the current frame, each place has the offsets of its pattern. At the reference, it has none.
+    - With X Offset 2 = 0.1 on one of 5 patterns, Steady Position moved by (−0.02, 0) on each frame. This was so with Start Time and with End Time.
+    - On the reference frame, Steady Angle was 5.423327 and Steady Size 1.163887, not 0 and 1.
+    - The turns and sizes on frames 0, 15 and 30 fit the rule within the rounding of the tracked places. X Offset 6 = 0.1 also fit it.
+    - vidcut: the picture of Match Move does not take the offsets. Match Move with an offset is not measured ([todo](todo/motion-tracking.md)).
   - Steady Position is (0.5, 0.5) − (the pivot now − the pivot at the reference), in fractions of the picture. Unsteady Position is (0.5, 0.5) + that move.
   - Steady Axis is the pivot on the current frame.
+    - vidcut: it takes the offsets, as the pivot of the outputs does. This is not measured ([todo](todo/motion-tracking.md)).
   - Unsteady Angle is the turn of Match Move, counterclockwise. Steady Angle is the turn with the opposite sign (p. 1793).
   - Steady Size is the mean of |v0| / |v1|. Thus it is 1 / the size of Match Move. Unsteady Size is the size of Match Move.
   - Reads on frames 0, 15 and 30 fit these rules to 6 digits. They were with Start Time, End Time and a Manual pivot at (0.3, 0.6).
+  - On a second track, Position off and Scaling off gave the values of the baseline in all digits.
   - The manual gives Steady Size 0.85 for a size of 1.15 (p. 1794). The reads do not fit this: at frame 30, the size was 0.704987 and Steady Size 1.418465.
-  - The Steady Position of a pattern is (0.5, 0.5) − (its place now − its reference place). Its Unsteady Position is (0.5, 0.5) + that move.
+  - The Steady Position of a pattern is (0.5, 0.5) − (its Tracked Center now − its Tracked Center on frame 0). Its Unsteady Position is (0.5, 0.5) + that move.
+    - It does not follow the Reference Time. With End Time, it kept the values of Start Time on frames 0, 15 and 30.
+    - An X Offset of the pattern does not change it.
+    - vidcut: it refers to the first frame of the path of the pattern. In the reads, each path started on frame 0. Custom Time and Start & End are not measured.
   - With offsets of 0, Perspective Offset position is the Tracked Center. Corner Positioning, Perspective Positioning and None gave the same values, at two patterns on two frames.
+  - With X Offset 6 = 0.1, it is the Tracked Center plus the offset, as Offset position. Perspective Positioning and Match Move gave this on frames 0 and 30.
+    - vidcut: Perspective Offset position is Offset position. A Y Offset, and Corner Positioning with an offset, are not measured.
   - With one pattern, only Steady Position and Unsteady Position act (p. 1794). vidcut: Steady Angle is then 0, and Steady Size is 1.
-  - vidcut: Connect To on a Center lists Offset position, Steady Position and Unsteady Position of each pattern. Then it lists the 3 points of the Tracker.
+  - vidcut: Connect To on a Center lists the 4 entries of each pattern. Then it lists the 3 points of the Tracker.
   - vidcut: Connect To on a number lists the 4 numbers of each Tracker. A node can connect each of its numbers. A Tracker connects none.
-  - vidcut: Perspective Offset position and the entries of 3D Space are not built yet ([todo](todo/motion-tracking.md)).
-  - vidcut: Position off and Scaling off change no output. The Steady Position of a pattern uses the Reference Time of the Tracker. Both are not measured ([todo](todo/motion-tracking.md)).
+  - vidcut: the entries of 3D Space are not built yet ([todo](todo/motion-tracking.md)).
   - vidcut: `motion.list` with `at` gives the outputs. Scripts can also read the outputs in Resolve (p. 2853).
 - In Resolve, FG Only and BG Over FG give a picture of the size of the foreground. In a composition of vidcut, each picture has the size of the frame.
 

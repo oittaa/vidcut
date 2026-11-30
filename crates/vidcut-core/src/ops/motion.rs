@@ -303,6 +303,7 @@ fn outputs_of(
     let points = match pattern {
         Some(_) => &[
             PointOutput::OffsetPosition,
+            PointOutput::PerspectiveOffsetPosition,
             PointOutput::SteadyPosition,
             PointOutput::UnsteadyPosition,
         ][..],
