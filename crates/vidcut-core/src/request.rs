@@ -1099,12 +1099,16 @@ pub enum Request {
         use_marks: bool,
     },
 
-    /// Close Up: a copy of the top clip at a frame, in sync and with no
-    /// sound, on the first video track above every clip in its span (made
-    /// if needed, with one new audio track for each new video track). The
-    /// frame is the timeline In, else the Out, else `at`. It runs from the
-    /// In, else the clip's start, to the Out, else the clip's end. With no
-    /// marks it runs 5 seconds from `at`. It stays in the clip. The face
+    /// Close Up: a copy of the top enabled clip at a frame, in sync and
+    /// with no sound, on the first video track above every clip in its
+    /// span (made if needed, with one new audio track for each new video
+    /// track). The frame is the timeline In, else the Out, else `at`. It
+    /// runs from the In, else the clip's start, to the Out, else the clip's
+    /// end. With no marks it runs 5 seconds from `at`. Without an Out it
+    /// stays in the clip. With an In and an Out it stops at the Out or at
+    /// the end of the source media. The copy keeps the grade of the clip,
+    /// and no other picture setting. A generator or a title changes
+    /// nothing. The face
     /// model looks at the first frame of the copy. With no face, the copy
     /// has zoom 2 at the middle. With faces, it has the largest zoom up to
     /// `zoom`, and at least 1, at which the box around the faces, a tenth

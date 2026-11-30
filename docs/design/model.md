@@ -458,6 +458,7 @@ Ranges and resolution:
 `ops::close_up` holds `edit.close_up`. The behavior is in [spec §7.2](../spec.md#72-edit-functions).
 
 - `ops::close_up::target` gives the copy: a clone of the clip. `Clip::move_head` moves its start, so it stays in sync.
+  - With an In and an Out, the end can pass the end of the clip. The tail handle of the media limits it (`Project::handles`).
 - The editor finds the faces on the first frame of the copy with `Env::subjects`. `ops::close_up::framing` turns them into the zoom and the position.
   - The faces are fractions of the picture. `place::mapped` puts them in the frame, by the timeline's `Scaling`.
   - In the app, `close_up_looks` gives the frame to the background step that runs the face model first, as for `motion.find`. The edit then reads the found faces from the cache.
