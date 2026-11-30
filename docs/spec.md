@@ -36,7 +36,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - a clip's Transform, Crop, Dynamic Zoom, composite mode and opacity (§8.15)
 - Auto Color, with neural network by default and Use Legacy Auto Color preference (§8.25)
 - the Magic Mask of a corrector: a mask of a person or a thing from clicks on one frame (§8.29)
-- stabilization of a clip of a video file (§8.27)
+- stabilization of a clip of a file or of a compound clip (§8.27)
 - Smart Reframe of a clip of a video file (§8.30)
 - video effects: the four groups of the Effects tab, with keyframes of their values (§8.16)
 - generators: the twelve kinds of the Generators section (§8.17)
@@ -5978,7 +5978,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Stabilize after a speed of 50 % moves the picture the same way, with a smaller zoom.
 - vidcut:
   - `picture.stabilize` analyzes the clip and stores the correction on the clip, with the values that it used.
-    - It reads each frame of the file from the In to the Out of the clip.
+    - It reads each frame of the source from the In to the Out of the clip. The source is the file, or the content of a compound clip.
     - It reads the picture after the composition of the Effects page, before the crop and the transform. Thus it refers back to the source, as on p. 295.
     - `mode`, `camera_lock`, `zoom`, `cropping_ratio`, `smooth` and `strength` set the values first.
     - It returns the frames, the zoom, and the motion and the shake before and after the correction.
@@ -5993,10 +5993,19 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Camera Lock greys out Cropping Ratio, Smooth and Strength.
   - The correction comes first, then the crop, then the transform.
     - The correction moves the source under the crop. The crop keeps its place, and the zoom of the correction does not scale it.
-    - A trim, a split, a slip or a speed change keeps the correction of each frame of the file.
+    - A trim, a split, a slip or a speed change keeps the correction of each frame of the source.
   - With Zoom on, one zoom for the whole clip keeps the black edges out of each frame.
   - Camera Lock holds the view of the first frame of the clip.
-  - Only a clip of a video file takes a stabilization (not measured).
+  - Measured by script, with `Stabilize()` of the scripting API and a source that shakes:
+    - A clip of a video file, a compound clip, a Fusion clip and a clip of an image sequence take a stabilization. The shake goes from 6.2 px to 2.0 to 2.7 px.
+    - In some frames, the correction of the compound clip and of the Fusion clip is not the same as on the file.
+    - A still and a Text+ title take it too. With no motion, their picture does not change.
+    - A Solid Color generator, a Text title, an Adjustment Clip and a sound clip refuse it.
+    - Not measured: whether the Inspector shows the Stabilization section for each kind of clip.
+  - vidcut: a clip of a file and a compound clip take a stabilization. The file can be a video, an image sequence or a still.
+    - A generator, a title and an adjustment clip refuse it.
+    - The correction of a compound clip is the same as on its file.
+    - vidcut has no Fusion clip. Text+ titles are open work ([todo](todo/titles.md)).
   - The viewer Tools have no Stabilization tool. The Color page has no Tracker palette.
   - An OpenTimelineIO file of vidcut keeps the stabilization in the vidcut metadata of the picture. Other editors read nothing of it.
   - [design](design/analysis.md#stabilization) gives the method.

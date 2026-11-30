@@ -703,7 +703,7 @@ Writing:
   - its `composite_mode` (`CompositeMode`, `Picture::mode`) and its `opacity` (`Picture::opaque`). Effects (`Glow`, `Vignette`, `GrainComposite`) and `GradeTool::LayerMixer` take `BlendMode`, which has only the 27 blend modes.
   - its `effects`, in their order: each an `Effect` with an `EffectKind`, a `GaussianBlur`, a `MosaicBlur`, a `Glow`, a `FilmGrain`, a `Vignette` or a `Sharpen` ([export](export.md#effects))
   - its `composition`: the nodes that work on its own picture before all of the above ([compositions](#compositions))
-  - its `stabilization` (`Stabilization`): the values (`Stabilizing`), the switch, and the correction that `picture.stabilize` made (`Stabilized`, [analysis](analysis.md#stabilization)). Only footage takes it (`ops::picture::footage`).
+  - its `stabilization` (`Stabilization`): the values (`Stabilizing`), the switch, and the correction that `picture.stabilize` made (`Stabilized`, [analysis](analysis.md#stabilization)). A clip of a file and a compound clip take it (`ops::picture::steadies`). A generator, a title and an adjustment clip do not.
 - Each value is left out at its usual value. A picture that `Picture::is_usual` accepts only goes into the frame by the timeline's `Scaling`.
 - Each value of `keyframes::PictureValue` can hold `Keyframe`s beside the plain value. `Picture::is_usual` is false while a value has keyframes.
   - These values are position, zoom, rotation, the anchor point, pitch, yaw, each crop side, the crop softness and the opacity.

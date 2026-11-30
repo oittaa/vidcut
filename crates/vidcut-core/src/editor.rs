@@ -245,7 +245,7 @@ pub trait Env {
 
     fn shake(
         &self,
-        media: &Media,
+        media: &[Media],
         plan: &RenderPlan,
         look: crate::analysis::Shaky,
     ) -> Result<Arc<crate::analysis::Shake>> {
@@ -10236,7 +10236,7 @@ pub fn find_subject(p: &Project, request: &Request, playhead: Option<i64>) -> Op
 
 struct StabilizePlan {
     id: String,
-    media: Media,
+    media: Vec<Media>,
     plan: RenderPlan,
     look: crate::analysis::Shaky,
     stabilization: crate::model::Stabilization,
@@ -10294,7 +10294,7 @@ fn stabilize_plan(p: &Project, request: &Request, playhead: Option<i64>) -> Resu
     })
 }
 
-pub type StabilizeLook = (Media, RenderPlan, crate::analysis::Shaky);
+pub type StabilizeLook = (Vec<Media>, RenderPlan, crate::analysis::Shaky);
 
 pub fn stabilize_looks(
     p: &Project,

@@ -741,6 +741,20 @@ fn an_anchor_past_100_is_refused() {
 }
 
 #[test]
+fn a_compound_clip_takes_a_stabilization() {
+    let mut f = Fixture::new(&[(10.0, false)]);
+    let c = f.append("m1", 0, 100);
+    f.ok(req("edit.compound", json!({"clips": [c]})));
+    let k = f.v1()[0].0.clone();
+    let set = json!({"clips": k, "stabilization": {"strength": 0.5}});
+    f.ok(req("picture.set", set));
+    let picture = &f.editor.project().clip(&k).unwrap().picture;
+    let stabilization = picture.as_ref().and_then(|x| x.stabilization.as_ref());
+    let strength = stabilization.map(|s| s.values.strength);
+    assert_eq!(strength, Some(Some(0.5)));
+}
+
+#[test]
 fn a_picture_keeps_the_pitch_and_yaw_it_is_given() {
     let mut f = three_clips();
     f.ok(req(

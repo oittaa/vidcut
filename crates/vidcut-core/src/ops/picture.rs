@@ -1578,27 +1578,52 @@ fn stabilization_checked(s: &Stabilization) -> Result<Option<Stabilization>> {
     Ok((!out.is_usual()).then_some(out))
 }
 
-pub fn footage(p: &Project, ti: usize, c: &Clip) -> Result<crate::model::Media> {
+pub fn steadies(p: &Project, ti: usize, c: &Clip) -> Result<Vec<crate::model::Media>> {
     takes(p, ti, c)?;
-    let media = p
-        .media(&c.media)
-        .filter(|m| !c.is_block() && m.info.video.is_some() && !m.is_still());
-    media.cloned().ok_or_else(|| {
+    let shown = match p.clip_compound(c) {
+        Some(_) if !c.is_generator() => {
+            let mut all = Vec::new();
+            inside(p, c, &mut all);
+            Some(all)
+        }
+        _ => p
+            .media(&c.media)
+            .filter(|m| !c.is_block() && m.info.video.is_some())
+            .map(|m| vec![m.clone()]),
+    };
+    shown.ok_or_else(|| {
         Error::invalid(format!(
-            "{} is not footage: only a clip from a video file takes a stabilization",
+            "{} takes no stabilization: only a clip of a file or a compound clip does",
             c.id
         ))
     })
+}
+
+fn inside(p: &Project, c: &Clip, all: &mut Vec<crate::model::Media>) {
+    match p.clip_compound(c) {
+        Some(k) => {
+            for inner in p.compound_tracks(k).iter().flat_map(|t| &t.clips) {
+                inside(p, inner, all);
+            }
+        }
+        None => {
+            if let Some(m) = p.media(&c.media)
+                && !all.iter().any(|a| a.id == m.id)
+            {
+                all.push(m.clone());
+            }
+        }
+    }
 }
 
 pub fn stabilizable(
     p: &Project,
     id: &str,
     set: &StabilizationSet,
-) -> Result<(crate::model::Media, Stabilization)> {
+) -> Result<(Vec<crate::model::Media>, Stabilization)> {
     let (ti, ci) = locate(p, id)?;
     let c = &p.tracks[ti].clips[ci];
-    let media = footage(p, ti, c)?;
+    let media = steadies(p, ti, c)?;
     let old = c.picture.as_ref().and_then(|x| x.stabilization.clone());
     let next = set.on(&old.unwrap_or_default());
     let checked = stabilization_checked(&next)?.unwrap_or_default();
@@ -1829,7 +1854,7 @@ pub fn set(p: &mut Project, ids: &[String], change: &PictureChange, at: Option<i
         let c = &p.tracks[ti].clips[ci];
         takes(p, ti, c)?;
         if change.stabilization.is_some() {
-            footage(p, ti, c)?;
+            steadies(p, ti, c)?;
         }
         let old = c.picture.clone().unwrap_or_default();
         let next = changed(&old, change);
@@ -2210,7 +2235,7 @@ pub fn violation(p: &Project, ti: usize, c: &Clip) -> Option<String> {
         return Some(format!("{} is a generator, which has no composition", c.id));
     }
     if picture.stabilization.is_some()
-        && let Err(e) = footage(p, ti, c)
+        && let Err(e) = steadies(p, ti, c)
     {
         return Some(e.message);
     }
