@@ -1478,6 +1478,9 @@ The draw:
   - `blur::run` runs the stages. The other registers are textures of the same size, which the `blur::Composer` keeps for the next frame. `blur::effects_into` runs the work of a stage, as it runs the effects of a layer.
   - `fs_merge` draws an `Op::Merge`. `merge_fore` reads the foreground through the map, with the filter of the merge and the edges. `merge_mode` gives the sum of the mode and the operator.
     - Linear on a foreground that does not get smaller reads the four nearest pixels. Nearest Neighbor reads one pixel.
+    - With `Merging.turn`, `merge_fore` reads in two steps. The turn maps the pixel to a point of the picture with no turn.
+    - `merge_unturned` reads the 4 pixel centers around that point through the map, each with the filter (`merge_read`). Then `merge_fore` weighs them as Linear does.
+    - `Merging::of` gives the turn of a Merge with a turn and a Size other than 1 (`Merge::unturned`). At Size 1, it gives Linear in place of the filter.
     - `merge_filtered` reads each other case. It weighs each pixel in the reach of the kernel, across and down, and divides by the sum of the weights.
     - Where the foreground gets smaller, the kernel gets wider: the length of each row of the map widens it on that axis.
     - Bessel reads one more pixel to the right and to the top, and its window goes on past its reach (`merge_weight`).

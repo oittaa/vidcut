@@ -3484,8 +3484,14 @@ The transform of the foreground (pp. 2213, 2218):
   - Reads at the sizes 8 and 0.25 give each kernel to 5 decimals.
   - Reads at Size 1, with moves of 0.25 and 0.125 pixel, give Sinc and Bessel to 5 decimals.
   - Catmull-Rom, Mitchell, Lanczos, Sinc and Bessel have negative parts. Next to an edge, the alpha of the read can then be below 0. Clamp Coverage then counts it as 0.
-  - With a turn, the reads do not fit a kernel on the axes of the foreground. At Size 0.5 and Angle 45, Box and Linear give the same picture.
-  - vidcut: with a turn, the kernel stays on the axes of the foreground. The rule of the reads is not known yet ([todo](todo/title-nodes.md)).
+  - With a turn and a Size other than 1, the read has two steps. First the filter gives the foreground at its Size, on the pixels of the output.
+  - Then Linear turns that picture about the Center. It weighs the 4 nearest of those pixels.
+  - With a turn at Size 1, Linear reads the foreground itself. Box then gives the same picture as Linear. Nearest Neighbor takes the pixel under the point.
+  - Five sets of reads fit these rules to 0.00002. They are Linear and Box at Size 0.5 and Angle 45, and Cubic at Size 2 and Angle 30.
+  - The other two are Linear and Box at Size 1 and Angle 45. Linear at Size 1 and Angle 90 also fits.
+  - vidcut: at Size 1 with a turn, each filter other than Nearest Neighbor reads with Linear. Only Linear and Box are measured there ([todo](todo/title-nodes.md)).
+  - vidcut: with Nearest Neighbor and a Size other than 1, the turn also takes the nearest pixel. With Invert Transform, the read has one step. Both are not measured.
+  - vidcut: the first step also moves the foreground to the Center. A move of less than one pixel with a turn is not measured.
   - At Size 1, Bessel also makes an axis with no move softer. In the reads, the next row gets 0.105 of the value of the row.
   - vidcut: a foreground with no move also goes through the filter. Quadratic, Cubic, Gaussian, Mitchell and Bessel then make it softer. This is not measured yet ([todo](todo/title-nodes.md)).
   - vidcut: a kernel reads 64 pixels of the foreground at most, across and down. A wider kernel reads every second pixel or fewer. Sinc gets there below the Size 0.125 ([todo](todo/title-nodes.md)).
@@ -4441,7 +4447,7 @@ The Operation of the Tracker (pp. 2848–2854):
   - The Edges act on the moved picture of each Merge choice. With Wrap or Mirror, the foreground of FG Over BG covers the whole frame.
 - Filter Method: Linear (p. 2852). The menu has the 11 filters of the Filter Method of a [Merge](#the-merge), in the same order. The manual does not list Nearest Neighbor.
   - Window Method shows under Filter Method with Sinc and Bessel. It has the 4 windows of a Merge, and its default is Hanning.
-  - vidcut: it reads the moved picture with the kernels of a Merge. This is not measured yet ([todo](todo/motion-tracking.md)).
+  - vidcut: it reads the moved picture with the kernels of a Merge, in one step, also with a turn. This is not measured yet ([todo](todo/motion-tracking.md)).
   - vidcut: Flatten Transform is not built yet ([todo](todo/motion-tracking.md)).
 - Reference Time sets the reference place of each pattern (pp. 2853–2854). The default is Start Time.
   - Start Time: the place on the first frame of the path of that pattern. End Time: the place on the last frame of its path.
