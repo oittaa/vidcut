@@ -490,9 +490,12 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - With more clicks, the first output when it is stable, else the best one.
   - With a negative object score, no mask.
 - `mask::NET` keeps the loaded model for the next frame. A need of another `mask::Size` loads that model in its place.
-- With `gpu.acceleration` on, the model runs on the GPU. With it off, `Gpu::start_soft` gets the software adapter of wgpu.
-  - The same kernels then run on the CPU: WARP on Windows, lavapipe on Linux.
-  - macOS has no software adapter. There the request fails with `gpu.acceleration` off.
+- The model runs only on a GPU. `mask::gpu_checked` refuses a map or a track before the model loads:
+  - with `gpu.acceleration` off,
+  - with no GPU, or with an adapter that runs on the CPU (`wgpu::DeviceType::Cpu`).
+  - Why: on the CPU, the model is too slow to use.
+  - The error says that the Magic Mask needs a GPU. The GUI, the CLI, IPC and MCP give the same error.
+  - Without a GPU, the GUI asks for no model download. It sends the request, and the request gives the error.
 
 **The track engine.** `AvEnv::subject_tracks` gives a `mask::Run` to `mask::track`:
 

@@ -464,7 +464,8 @@ impl Workspace {
     }
 
     fn mask_ask(&mut self, asks: Vec<(&'static str, Value)>) {
-        let size = self.project().and_then(|p| {
+        let gpu = vidcut_av::mask::gpu_checked(crate::preferences::gpu_acceleration()).is_ok();
+        let size = self.project().filter(|_| gpu).and_then(|p| {
             let (method, params) = asks.first()?;
             let call = json!({ "method": method, "params": params });
             let request = Envelope::from_json(call).ok()?.request;

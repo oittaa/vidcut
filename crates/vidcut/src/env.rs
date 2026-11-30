@@ -623,6 +623,7 @@ impl Env for AvEnv {
                 "the picture changed while the Magic Mask read it; click again",
             ));
         }
+        vidcut_av::mask::gpu_checked(crate::preferences::gpu_acceleration()).map_err(av_error)?;
         let dir = paths::models_dir();
         let size = mask_size(size);
         vidcut_av::mask::get_ready(&dir, size, download).map_err(av_error)?;
@@ -651,9 +652,8 @@ impl Env for AvEnv {
                     .collect()
             })
             .collect();
-        let model = (size, crate::preferences::gpu_acceleration());
         let found =
-            vidcut_av::mask::find(&dir, model, (w, h, &pixels), &clicks).map_err(av_error)?;
+            vidcut_av::mask::find(&dir, size, (w, h, &pixels), &clicks).map_err(av_error)?;
         Ok(found.into_iter().map(|f| f.logits.into()).collect())
     }
 
@@ -667,6 +667,7 @@ impl Env for AvEnv {
                 "the picture changed while the Magic Mask tracked it; track again",
             ));
         }
+        vidcut_av::mask::gpu_checked(crate::preferences::gpu_acceleration()).map_err(av_error)?;
         let dir = paths::models_dir();
         let size = mask_size(need.size);
         vidcut_av::mask::get_ready(&dir, size, need.download).map_err(av_error)?;
@@ -689,9 +690,8 @@ impl Env for AvEnv {
                     .collect()
             })
             .collect();
-        let model = (size, crate::preferences::gpu_acceleration());
         let mut failed = None;
-        let tracked = vidcut_av::mask::track(&dir, model, &run, &subjects, |f, found| {
+        let tracked = vidcut_av::mask::track(&dir, size, &run, &subjects, |f, found| {
             let maps = found.into_iter().map(|v| v.logits.into()).collect();
             each(f, maps).map_err(|e| {
                 let text = e.to_string();

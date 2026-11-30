@@ -637,12 +637,8 @@ fn read_view(gpu: &Gpu, v: &View) -> Result<Vec<f32>> {
 }
 
 impl Net {
-    pub(super) fn load(path: &Path, title: &'static str, c: &Config, on_gpu: bool) -> Result<Self> {
-        let gpu = match on_gpu {
-            true => Gpu::start(title, ops::SHARED),
-            false => Gpu::start_soft(title, ops::SHARED),
-        };
-        let gpu = gpu.map_err(Error::Invalid)?;
+    pub(super) fn load(path: &Path, title: &'static str, c: &Config) -> Result<Self> {
+        let gpu = Gpu::start(title, ops::SHARED).map_err(Error::Invalid)?;
         let t = Torch::open(path, title)?;
         let device = gpu.device.clone();
         let m = compute::checked(&device, title, || {

@@ -9,4 +9,3 @@
 - Paint on the mask.
 - Render in Place of a Magic Mask.
 - A Magic Mask node on the Effects page.
-- Tracks without a GPU are not usable yet.
