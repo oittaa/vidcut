@@ -426,9 +426,12 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
     - The clip and its picture before the grade. The place of the clip in the timeline, its opacity and its composite mode stay out.
     - The Pre-Clip grade of its color group, and the node stack layers below.
     - The nodes before the node: those that its RGB input reaches, numbered in that order, with no place or label.
-    - For a compound clip, the tracks of each compound clip inside it, at each depth, and the media of their clips (`compounds_seen`).
-    - The name, the bin, the marks, the markers, the words and the metadata of a media file stay out (`media_seen`).
+    - For a compound clip, each compound clip inside it, at each depth: its frame rate and its tracks (`compounds_seen`).
+    - Also the media of their clips, and the Pre-Clip and Post-Clip grades of their color groups.
+    - The name, the bin, the marks, the markers, the words, the proxy and the metadata of a media file stay out (`media_seen`).
+    - The project setting `use_proxies` stays out.
   - Why: a move of the clip or a change after the node keeps the names. Any change before the node gives new names.
+  - Why: the model reads the original media, not a proxy. Thus a new proxy and a change of `use_proxies` keep the names.
   - A need lists only the names that the store does not have.
 - `editor::mask_made` runs `Env::subject_masks` for each need and puts the maps into the store.
 - In a GUI, `Live::measuring` makes the maps first (`editor::mask_looks`). The edit then finds them in the store.

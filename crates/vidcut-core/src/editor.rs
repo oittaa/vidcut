@@ -9628,7 +9628,6 @@ fn mask_input(p: &Project, of: &ops::grade::GradeOf, n: u32) -> Result<String> {
             json!(s.retime),
             json!(s.upscaler),
             json!(s.input_lut),
-            json!(s.use_proxies),
         ],
         "media": media,
         "compound": compounds_seen(p, c),
@@ -9646,7 +9645,7 @@ fn mask_input(p: &Project, of: &ops::grade::GradeOf, n: u32) -> Result<String> {
 
 fn media_seen(m: &crate::model::Media) -> crate::model::Media {
     let mut m = m.clone();
-    (m.name, m.bin) = (String::new(), String::new());
+    (m.name, m.bin, m.proxy) = (String::new(), String::new(), None);
     (m.marks, m.words, m.markers) = (Default::default(), Vec::new(), Vec::new());
     (m.color, m.camera, m.created) = (None, None, None);
     (m.scene, m.shot, m.take, m.comment) = (None, None, None, None);
@@ -9656,6 +9655,7 @@ fn media_seen(m: &crate::model::Media) -> crate::model::Media {
 fn compounds_seen(p: &Project, c: &crate::model::Clip) -> Value {
     let mut found: Vec<&crate::model::Compound> = Vec::new();
     let mut media: Vec<crate::model::Media> = Vec::new();
+    let mut groups: Vec<&crate::model::ColorGroup> = Vec::new();
     let mut next: Vec<&crate::model::Compound> = p.clip_compound(c).into_iter().collect();
     while let Some(k) = next.pop() {
         if found.iter().any(|f| f.id == k.id) {
@@ -9670,10 +9670,20 @@ fn compounds_seen(p: &Project, c: &crate::model::Clip) -> Value {
             {
                 media.push(media_seen(m));
             }
+            if let Some(g) =
+                ops::color_groups::acting(p, x).filter(|g| !groups.iter().any(|v| v.id == g.id))
+            {
+                groups.push(g);
+            }
         }
     }
-    let tracks: Vec<&[crate::model::Track]> = found.iter().map(|k| p.compound_tracks(k)).collect();
-    json!({ "tracks": tracks, "media": media })
+    let tracks: Vec<Value> = (found.iter())
+        .map(|k| json!([k.fps, p.compound_tracks(k)]))
+        .collect();
+    let groups: Vec<Value> = (groups.iter())
+        .map(|g| json!([g.id, g.pre, g.post]))
+        .collect();
+    json!({ "tracks": tracks, "media": media, "groups": groups })
 }
 
 fn mask_names(
