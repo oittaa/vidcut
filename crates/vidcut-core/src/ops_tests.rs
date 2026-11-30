@@ -220,7 +220,31 @@ fn a_clip_moved_to_another_track_is_modified() {
         "edit.move",
         json!({"clips": "c5", "to": "150f", "track": "V2"}),
     ));
-    assert_eq!(r.changes.modified, vec!["c5"]);
+    assert_eq!(r.changes.modified, vec!["c5", "c6"]);
+}
+
+#[test]
+fn a_linked_sound_changes_track_by_the_count_of_its_picture() {
+    let mut f = Fixture::new(&[(10.0, true), (20.0, true)]);
+    let pic = f.append("m1", 0, 71);
+    f.ok(req("track.add", json!({"kind": "video"})));
+    f.ok(req("track.add", json!({"kind": "audio", "count": 2})));
+    for t in ["A1", "A2"] {
+        let at = json!({"media": "m2", "audio_only": true, "track": t, "range": "200f..309f", "at": "86f", "use_marks": false});
+        f.ok(req("edit.overwrite", at));
+    }
+    let moved = json!({"clips": [pic], "to": 94, "mode": "overwrite", "track": "V2"});
+    f.ok(req("edit.move", moved));
+    assert_eq!(f.track("A1"), vec![row("c3", 86, 109, 200)]);
+    assert_eq!(
+        f.track("A2"),
+        vec![
+            row("c4", 86, 8, 200),
+            row("c2", 94, 71, 0),
+            row("c6", 165, 30, 279)
+        ]
+    );
+    assert_eq!(f.track("A3"), vec![]);
 }
 
 #[test]
