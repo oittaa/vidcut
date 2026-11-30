@@ -6350,6 +6350,35 @@ pub struct Corrector {
     /// The Intensity of each Custom curve, red, green, blue and luma, from 0
     /// (no change) to 100 (the whole curve). Usual: 100.
     pub curve_intensity: [f64; 4],
+    /// The Hue vs Hue curve: a list of points `[hue, rotate]`, with hues
+    /// that go up. A hue is from 0 to below 1: 0 red, 1/6 yellow, 1/3
+    /// green, 1/2 cyan, 2/3 blue and 5/6 magenta. The rotate is from -180
+    /// to 180 degrees. The curve goes on past 1 to the first point. With no
+    /// point, the curve changes nothing. Usual: no point.
+    pub hue_vs_hue: Vec<[f64; 2]>,
+    /// The Hue vs Sat curve: a list of points `[hue, saturation]`, with the
+    /// hues of `hue_vs_hue`. The saturation is a gain from 0 to 2, 1 for no
+    /// change. Usual: no point.
+    pub hue_vs_sat: Vec<[f64; 2]>,
+    /// The Hue vs Lum curve: a list of points `[hue, lum]`, with the hues of
+    /// `hue_vs_hue`. The lum is a gain of the luma from 0 to 2, 1 for no
+    /// change. Usual: no point.
+    pub hue_vs_lum: Vec<[f64; 2]>,
+    /// The Lum vs Sat curve: a list of points `[luma, saturation]`, with
+    /// lumas from 0 to 1 that go up. The first point is at 0 and the last
+    /// point at 1. The saturation is a gain from 0 to 2. Usual: `[0, 1]` and
+    /// `[1, 1]`.
+    pub lum_vs_sat: Vec<[f64; 2]>,
+    /// The Sat vs Sat curve: a list of points `[saturation, gain]`, with
+    /// saturations from 0 to 1 that go up. A primary or a secondary color
+    /// has the saturation 1. The first point is at 0 and the last point is
+    /// at 1. The gain of the saturation is from 0 to 2. Usual: `[0, 1]` and
+    /// `[1, 1]`.
+    pub sat_vs_sat: Vec<[f64; 2]>,
+    /// The Sat vs Lum curve: a list of points `[saturation, lum]`, with the
+    /// saturations of `sat_vs_sat`. The lum is a gain of the luma, from 0
+    /// to 2. Usual: `[0, 1]` and `[1, 1]`.
+    pub sat_vs_lum: Vec<[f64; 2]>,
     /// The Auto Color tool of the node or viewer Tools. Left out until
     /// Auto Color runs on this corrector, and after its reset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6393,6 +6422,12 @@ impl Default for Corrector {
             high_range: 0.55,
             curves: std::array::from_fn(|_| NEUTRAL_CURVE.to_vec()),
             curve_intensity: [FULL_INTENSITY; 4],
+            hue_vs_hue: Vec::new(),
+            hue_vs_sat: Vec::new(),
+            hue_vs_lum: Vec::new(),
+            lum_vs_sat: FLAT_CURVE.to_vec(),
+            sat_vs_sat: FLAT_CURVE.to_vec(),
+            sat_vs_lum: FLAT_CURVE.to_vec(),
             auto_color: None,
         }
     }
@@ -6405,6 +6440,70 @@ pub const NEUTRAL_CURVE: [[f64; 2]; 2] = [[0.0, 0.0], [1.0, 1.0]];
 pub const FULL_INTENSITY: f64 = 100.0;
 
 pub const MOST_CURVE_POINTS: usize = 1024;
+
+pub const FLAT_CURVE: [[f64; 2]; 2] = [[0.0, 1.0], [1.0, 1.0]];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HslCurve {
+    HueVsHue,
+    HueVsSat,
+    HueVsLum,
+    LumVsSat,
+    SatVsSat,
+    SatVsLum,
+}
+
+impl HslCurve {
+    pub const ALL: [HslCurve; 6] = [
+        HslCurve::HueVsHue,
+        HslCurve::HueVsSat,
+        HslCurve::HueVsLum,
+        HslCurve::LumVsSat,
+        HslCurve::SatVsSat,
+        HslCurve::SatVsLum,
+    ];
+
+    pub fn field(self) -> &'static str {
+        match self {
+            HslCurve::HueVsHue => "hue_vs_hue",
+            HslCurve::HueVsSat => "hue_vs_sat",
+            HslCurve::HueVsLum => "hue_vs_lum",
+            HslCurve::LumVsSat => "lum_vs_sat",
+            HslCurve::SatVsSat => "sat_vs_sat",
+            HslCurve::SatVsLum => "sat_vs_lum",
+        }
+    }
+
+    pub fn around(self) -> bool {
+        matches!(
+            self,
+            HslCurve::HueVsHue | HslCurve::HueVsSat | HslCurve::HueVsLum
+        )
+    }
+
+    pub fn range(self) -> (f64, f64) {
+        match self {
+            HslCurve::HueVsHue => (-HALF_TURN, HALF_TURN),
+            _ => (0.0, 2.0),
+        }
+    }
+
+    pub fn neutral(self) -> f64 {
+        match self {
+            HslCurve::HueVsHue => 0.0,
+            _ => 1.0,
+        }
+    }
+
+    pub fn usual(self) -> Vec<[f64; 2]> {
+        match self.around() {
+            true => Vec::new(),
+            false => FLAT_CURVE.to_vec(),
+        }
+    }
+}
+
+pub const HALF_TURN: f64 = 180.0;
 
 impl Corrector {
     pub fn is_usual(&self) -> bool {
@@ -6421,6 +6520,32 @@ impl Corrector {
 
     pub fn auto_tool(&self) -> Option<&AutoColor> {
         self.auto_color.as_ref().filter(|a| a.on)
+    }
+
+    pub fn hsl(&self, c: HslCurve) -> &Vec<[f64; 2]> {
+        match c {
+            HslCurve::HueVsHue => &self.hue_vs_hue,
+            HslCurve::HueVsSat => &self.hue_vs_sat,
+            HslCurve::HueVsLum => &self.hue_vs_lum,
+            HslCurve::LumVsSat => &self.lum_vs_sat,
+            HslCurve::SatVsSat => &self.sat_vs_sat,
+            HslCurve::SatVsLum => &self.sat_vs_lum,
+        }
+    }
+
+    pub fn hsl_mut(&mut self, c: HslCurve) -> &mut Vec<[f64; 2]> {
+        match c {
+            HslCurve::HueVsHue => &mut self.hue_vs_hue,
+            HslCurve::HueVsSat => &mut self.hue_vs_sat,
+            HslCurve::HueVsLum => &mut self.hue_vs_lum,
+            HslCurve::LumVsSat => &mut self.lum_vs_sat,
+            HslCurve::SatVsSat => &mut self.sat_vs_sat,
+            HslCurve::SatVsLum => &mut self.sat_vs_lum,
+        }
+    }
+
+    pub fn hsl_changed(&self) -> bool {
+        HslCurve::ALL.iter().any(|c| *self.hsl(*c) != c.usual())
     }
 }
 

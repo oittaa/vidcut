@@ -441,6 +441,7 @@ impl Workspace {
                 }
                 live::GuiChange::Primaries(view) => self.effects_page.primaries = view,
                 live::GuiChange::Curve(edit) => self.effects_page.curve = edit,
+                live::GuiChange::CurveMode(mode) => self.effects_page.curve_mode = mode,
                 live::GuiChange::Window(w) => self.effects_page.window = w,
                 live::GuiChange::MaskSettings(on) => self.effects_page.mask.hide_settings = !on,
                 live::GuiChange::QueueJobs(jobs) => self.select_queue_jobs(jobs)?,
@@ -622,6 +623,7 @@ impl Workspace {
             palette: self.effects_page.palette,
             primaries: self.effects_page.primaries,
             curve: self.effects_page.curve,
+            curve_mode: self.effects_page.curve_mode,
             window: self.effects_page.window,
             mask_settings: !self.effects_page.mask.hide_settings,
             clip: match (page, self.shown_level()) {

@@ -1,3 +1,5 @@
+use crate::model::HslCurve;
+
 pub const LEAST_GAP: f64 = 1.0 / 1023.0;
 
 const STEPS: usize = 48;
@@ -107,4 +109,64 @@ pub fn moved(points: &mut [[f64; 2]], k: usize, p: [f64; 2]) {
         points[k + 1][0] - LEAST_GAP
     };
     points[k] = [p[0].clamp(low, high.max(low)), p[1].clamp(0.0, 1.0)];
+}
+
+fn hsl_handle(anchors: &[[f64; 2]], i: usize, back: bool) -> [f64; 2] {
+    let p = anchors[i];
+    let q = match back {
+        true => anchors[i - 1],
+        false => anchors[i + 1],
+    };
+    let length = (q[0] - p[0]).abs() / 2.0;
+    let sign = if back { -1.0 } else { 1.0 };
+    let d = match (i.checked_sub(1), anchors.get(i + 1)) {
+        (Some(a), Some(b)) => {
+            let a = anchors[a];
+            match (p[1] - a[1]) * (b[1] - p[1]) <= 0.0 {
+                true => [sign, 0.0],
+                false => {
+                    let u = unit(a, *b);
+                    [sign * u[0], sign * u[1]]
+                }
+            }
+        }
+        _ => unit(p, q),
+    };
+    [p[0] + length * d[0], p[1] + length * d[1]]
+}
+
+fn span(c: HslCurve) -> f64 {
+    let (low, high) = c.range();
+    high - low
+}
+
+pub fn hsl_chain(points: &[[f64; 2]], c: HslCurve) -> Vec<[f64; 2]> {
+    let points: Vec<[f64; 2]> = (points.iter()).map(|p| [p[0], p[1] / span(c)]).collect();
+    let n = points.len();
+    let w = n.min(2);
+    let anchors: Vec<[f64; 2]> = match c.around() {
+        true => (points[n - w..].iter().map(|p| [p[0] - 1.0, p[1]]))
+            .chain(points.iter().copied())
+            .chain(points[..w].iter().map(|p| [p[0] + 1.0, p[1]]))
+            .collect(),
+        false => points,
+    };
+    let Some(first) = anchors.first() else {
+        return Vec::new();
+    };
+    let mut out = vec![*first];
+    for i in 0..anchors.len() - 1 {
+        out.push(hsl_handle(&anchors, i, false));
+        out.push(hsl_handle(&anchors, i + 1, true));
+        out.push(anchors[i + 1]);
+    }
+    out
+}
+
+pub fn hsl_at(chain: &[[f64; 2]], x: f64, c: HslCurve) -> f64 {
+    let x = match c.around() {
+        true => x.rem_euclid(1.0),
+        false => x.clamp(0.0, 1.0),
+    };
+    on_chain(chain, x) * span(c)
 }

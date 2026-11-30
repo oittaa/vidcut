@@ -1,8 +1,10 @@
 use std::borrow::Cow;
 
+use crate::curves;
+use crate::grade::{CURVE_STEPS, HSL_STEPS};
 use crate::model::{
     Corrector, DynamicsProfile, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool, GradeWindow,
-    KeyInput, KeyMix, KeyOutput, Qualifier, WindowShape,
+    HslCurve, KeyInput, KeyMix, KeyOutput, Qualifier, WindowShape,
 };
 use crate::window_key::{circle_scale, circle_size, linear_scale, linear_size};
 
@@ -182,8 +184,14 @@ impl Corrector {
             log_highlight: mixed(&self.log_highlight, &to.log_highlight, w),
             low_range: one(self.low_range, to.low_range),
             high_range: one(self.high_range, to.high_range),
-            curves: std::array::from_fn(|i| mixed_list(&self.curves[i], &to.curves[i], w)),
+            curves: std::array::from_fn(|i| blended_curve(&self.curves[i], &to.curves[i], w)),
             curve_intensity: mixed(&self.curve_intensity, &to.curve_intensity, w),
+            hue_vs_hue: blended_hsl(&self.hue_vs_hue, &to.hue_vs_hue, w, HslCurve::HueVsHue),
+            hue_vs_sat: blended_hsl(&self.hue_vs_sat, &to.hue_vs_sat, w, HslCurve::HueVsSat),
+            hue_vs_lum: blended_hsl(&self.hue_vs_lum, &to.hue_vs_lum, w, HslCurve::HueVsLum),
+            lum_vs_sat: blended_hsl(&self.lum_vs_sat, &to.lum_vs_sat, w, HslCurve::LumVsSat),
+            sat_vs_sat: blended_hsl(&self.sat_vs_sat, &to.sat_vs_sat, w, HslCurve::SatVsSat),
+            sat_vs_lum: blended_hsl(&self.sat_vs_lum, &to.sat_vs_lum, w, HslCurve::SatVsLum),
             auto_color: self.auto_color.clone(),
         }
     }
@@ -222,6 +230,12 @@ impl Corrector {
                 &was.curve_intensity,
                 &now.curve_intensity,
             ),
+            hue_vs_hue: kept_list(&self.hue_vs_hue, &was.hue_vs_hue, &now.hue_vs_hue),
+            hue_vs_sat: kept_list(&self.hue_vs_sat, &was.hue_vs_sat, &now.hue_vs_sat),
+            hue_vs_lum: kept_list(&self.hue_vs_lum, &was.hue_vs_lum, &now.hue_vs_lum),
+            lum_vs_sat: kept_list(&self.lum_vs_sat, &was.lum_vs_sat, &now.lum_vs_sat),
+            sat_vs_sat: kept_list(&self.sat_vs_sat, &was.sat_vs_sat, &now.sat_vs_sat),
+            sat_vs_lum: kept_list(&self.sat_vs_lum, &was.sat_vs_lum, &now.sat_vs_lum),
             auto_color: match was.auto_color == now.auto_color {
                 true => self.auto_color.clone(),
                 false => now.auto_color.clone(),
@@ -373,6 +387,50 @@ fn mixed_list<const N: usize>(a: &[[f64; N]], b: &[[f64; N]], w: f64) -> Vec<[f6
     match a.len() == b.len() {
         true => a.iter().zip(b).map(|(p, q)| mixed(p, q, w)).collect(),
         false => a.to_vec(),
+    }
+}
+
+fn blended_curve(a: &[[f64; 2]], b: &[[f64; 2]], w: f64) -> Vec<[f64; 2]> {
+    if a == b {
+        return a.to_vec();
+    }
+    let (a, b) = (curves::chain(a), curves::chain(b));
+    (0..=CURVE_STEPS)
+        .map(|i| {
+            let u = i as f64 / CURVE_STEPS as f64;
+            [
+                u,
+                curves::on_chain(&a, u) * (1.0 - w) + curves::on_chain(&b, u) * w,
+            ]
+        })
+        .collect()
+}
+
+fn blended_hsl(a: &[[f64; 2]], b: &[[f64; 2]], w: f64, c: HslCurve) -> Vec<[f64; 2]> {
+    if a == b {
+        return a.to_vec();
+    }
+    let at = |points: &[[f64; 2]]| {
+        let chain = curves::hsl_chain(points, c);
+        move |x: f64| match chain.is_empty() {
+            true => c.neutral(),
+            false => curves::hsl_at(&chain, x, c),
+        }
+    };
+    let (a, b) = (at(a), at(b));
+    let last = if c.around() { HSL_STEPS - 1 } else { HSL_STEPS };
+    (0..=last)
+        .map(|i| {
+            let x = i as f64 / HSL_STEPS as f64;
+            [x, a(x) * (1.0 - w) + b(x) * w]
+        })
+        .collect()
+}
+
+fn kept_list(own: &[[f64; 2]], was: &[[f64; 2]], now: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    match was == now {
+        true => own.to_vec(),
+        false => now.to_vec(),
     }
 }
 

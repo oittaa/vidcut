@@ -2921,6 +2921,7 @@ struct Grading {
     auto_tone: vec4<f32>,
     auto_white: vec4<f32>,
     custom: array<vec4<f32>, 33>,
+    hsl: array<vec4<f32>, 386>,
 };
 
 @group(0) @binding(0) var<uniform> grading: Grading;
@@ -3051,6 +3052,48 @@ fn custom_entry(c: i32, i: i32) -> f32 {
     return grading.custom[k / 4][k % 4];
 }
 
+const HSL_STEPS: i32 = 256;
+const HUE_VS_HUE: i32 = 0;
+const HUE_VS_SAT: i32 = 1;
+const HUE_VS_LUM: i32 = 2;
+const LUM_VS_SAT: i32 = 3;
+const SAT_VS_SAT: i32 = 4;
+const SAT_VS_LUM: i32 = 5;
+const SAT_SCALE: f32 = 1.2247449;
+const HUE_TURN: f32 = 6.2831853;
+const GRAY_AXIS = vec3<f32>(0.57735027, 0.57735027, 0.57735027);
+
+fn hsl_entry(c: i32, i: i32) -> f32 {
+    let k = c * (HSL_STEPS + 1) + i;
+    return grading.hsl[k / 4][k % 4];
+}
+
+fn hsl_read(c: i32, x: f32) -> f32 {
+    let u = clamp(x, 0.0, 1.0) * f32(HSL_STEPS);
+    let i = min(i32(floor(u)), HSL_STEPS - 1);
+    return mix(hsl_entry(c, i), hsl_entry(c, i + 1), u - f32(i));
+}
+
+fn grade_hsl(v: vec3<f32>) -> vec3<f32> {
+    if grading.boost.w < 0.5 {
+        return v;
+    }
+    let y = dot(v, BT709);
+    let chroma = v - vec3<f32>((v.r + v.g + v.b) / 3.0);
+    let s = length(chroma) * SAT_SCALE;
+    let h = fract(atan2(sqrt(3.0) * (v.g - v.b), 2.0 * v.r - v.g - v.b) / HUE_TURN + 1.0);
+    let by_lum = hsl_read(LUM_VS_SAT, y);
+    let by_sat = hsl_read(SAT_VS_SAT, s);
+    let gain = hsl_read(HUE_VS_SAT, h) * by_lum * by_sat;
+    let weight = smoothstep(0.0, 1.0, 2.0 * s * by_lum * by_sat);
+    let lum = (1.0 + (hsl_read(HUE_VS_LUM, h) - 1.0) * weight) * hsl_read(SAT_VS_LUM, s);
+    let graded = vec3<f32>(y * lum) + gain * (v - vec3<f32>(y));
+    let t = hsl_read(HUE_VS_HUE, h);
+    let part = graded - vec3<f32>((graded.r + graded.g + graded.b) / 3.0);
+    let turned = graded - part + part * cos(t) + cross(GRAY_AXIS, part) * sin(t);
+    return turned + vec3<f32>(dot(graded - turned, BT709));
+}
+
 fn grade_custom(c: i32, v: f32) -> f32 {
     if grading.boost.z < 0.5 {
         return v;
@@ -3177,11 +3220,11 @@ fn fs_grade(in: Out) -> @location(0) vec4<f32> {
     );
     let mixed = ff + grading.offset.w * (grade_custom(3, grade_contrast(ym)) - dot(ff, BT709));
     let logged = vec3<f32>(grade_log(0u, mixed.x), grade_log(1u, mixed.y), grade_log(2u, mixed.z));
-    let made = vec3<f32>(
+    let made = grade_hsl(vec3<f32>(
         dot(grading.color[0].xyz, logged),
         dot(grading.color[1].xyz, logged),
         dot(grading.color[2].xyz, logged),
-    );
+    ));
     return effect_mixed(px, vec4<f32>(made, was.a), grading.boost.y, 0.0);
 }
 
