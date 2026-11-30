@@ -1817,7 +1817,11 @@ fn materialize(
 fn plain(stages: &mut Vec<Stage>, regs: &mut Registers, m: Fore, size: (f64, f64)) -> usize {
     match m {
         Fore::Reg(r) => r,
-        Fore::Chain(ch) => materialize(stages, regs, &ch, size),
+        Fore::Chain(ch) => {
+            let r = materialize(stages, regs, &ch, size);
+            regs.hold(r, 1);
+            r
+        }
     }
 }
 
