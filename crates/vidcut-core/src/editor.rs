@@ -9614,11 +9614,8 @@ fn mask_input(p: &Project, of: &ops::grade::GradeOf, n: u32) -> Result<String> {
     (clip.link, clip.linked_at, clip.audio) = (None, None, None);
     clip.render_cache = Default::default();
     let media = p.media(&c.media).map(|m| {
-        let mut m = m.clone();
-        (m.id, m.name, m.bin) = (String::new(), String::new(), String::new());
-        (m.marks, m.words) = (Default::default(), Vec::new());
-        (m.color, m.camera, m.created) = (None, None, None);
-        (m.scene, m.shot, m.take, m.comment) = (None, None, None, None);
+        let mut m = media_seen(m);
+        m.id = String::new();
         m
     });
     let s = &p.settings;
@@ -9634,7 +9631,7 @@ fn mask_input(p: &Project, of: &ops::grade::GradeOf, n: u32) -> Result<String> {
             json!(s.use_proxies),
         ],
         "media": media,
-        "compound": p.clip_compound(c).map(|k| p.compound_tracks(k)),
+        "compound": compounds_seen(p, c),
         "clip": clip,
         "picture": picture,
         "group": ops::color_groups::of_clip(p, id).ok().and_then(|k| k.pre.as_ref()),
@@ -9645,6 +9642,38 @@ fn mask_input(p: &Project, of: &ops::grade::GradeOf, n: u32) -> Result<String> {
     Ok(crate::fingerprint::digest(
         &serde_json::to_vec(&view).unwrap_or_default(),
     ))
+}
+
+fn media_seen(m: &crate::model::Media) -> crate::model::Media {
+    let mut m = m.clone();
+    (m.name, m.bin) = (String::new(), String::new());
+    (m.marks, m.words, m.markers) = (Default::default(), Vec::new(), Vec::new());
+    (m.color, m.camera, m.created) = (None, None, None);
+    (m.scene, m.shot, m.take, m.comment) = (None, None, None, None);
+    m
+}
+
+fn compounds_seen(p: &Project, c: &crate::model::Clip) -> Value {
+    let mut found: Vec<&crate::model::Compound> = Vec::new();
+    let mut media: Vec<crate::model::Media> = Vec::new();
+    let mut next: Vec<&crate::model::Compound> = p.clip_compound(c).into_iter().collect();
+    while let Some(k) = next.pop() {
+        if found.iter().any(|f| f.id == k.id) {
+            continue;
+        }
+        found.push(k);
+        for x in p.compound_tracks(k).iter().flat_map(|t| &t.clips) {
+            next.extend(p.clip_compound(x));
+            if let Some(m) = p
+                .media(&x.media)
+                .filter(|m| !media.iter().any(|v| v.id == m.id))
+            {
+                media.push(media_seen(m));
+            }
+        }
+    }
+    let tracks: Vec<&[crate::model::Track]> = found.iter().map(|k| p.compound_tracks(k)).collect();
+    json!({ "tracks": tracks, "media": media })
 }
 
 fn mask_names(
