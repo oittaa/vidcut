@@ -412,6 +412,7 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - The first click on a mask with no click sets the reference frame.
 - `editor::mask_maps` makes the needs of the subjects that the request changed (`MaskNeed`).
   - Each changed frame outdates the tracked frames past it, away from the reference frame (`grade_masks::outdated`). Their maps go.
+  - A frame that loses the last click of a subject also outdates itself, because it keeps no map of that subject.
   - A change of Quality changes all the subjects of all the frames with clicks, and outdates all the tracked frames.
   - `masks::Size::of` gives the model from Quality and the preference `ColorPrefs::magic_mask_large`. Each need holds it.
   - `mask_plan` gives the picture that comes into the corrector: the plan of `solo_plan`, with the input of the node as the output of the grade.

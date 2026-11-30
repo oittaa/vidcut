@@ -9648,7 +9648,12 @@ fn mask_maps(
     frames.sort_unstable();
     frames.dedup();
     for &f in &frames {
-        mask.current = ops::grade_masks::outdated(mask.current, mask.reference, f);
+        let emptied = (touched.iter()).any(|&(g, s)| {
+            g == f
+                && ops::grade_masks::points(mask, f, s).is_empty()
+                && (mask.maps.iter()).any(|m| m.frame == f && m.subject == s)
+        });
+        mask.current = ops::grade_masks::outdated(mask.current, mask.reference, (f, !emptied));
     }
     let current = mask.current;
     mask.maps

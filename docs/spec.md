@@ -5886,7 +5886,8 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - A frame with clicks of a subject keeps the map of its clicks. A track does not replace it (not measured).
     - A track replaces the maps of the earlier tracks of its subjects on the frames that it reaches (not measured).
     - A change of a click outdates the tracked frames past it, away from the reference frame, as measured. Their maps go.
-      - The frame of the click stays current. A change on the reference frame outdates all the tracked frames.
+      - The frame of the click stays current (not measured). A change on the reference frame outdates all the tracked frames.
+      - A change that removes the last click of a subject on a tracked frame outdates that frame too. The frame then has no map of that subject.
     - A change of Quality outdates all the tracked frames (not measured).
     - A track uses only the clicks of the reference frame. Whether a click on another frame changes a track is not measured.
     - Undo gives back the tracked maps of the step ([gotchas](gotchas.md#resolves-edits)).
