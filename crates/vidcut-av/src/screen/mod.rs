@@ -185,9 +185,7 @@ fn checked<T>(device: &wgpu::Device, f: impl FnOnce() -> T) -> Result<T, String>
 
 pub fn features(adapter: &wgpu::Adapter) -> wgpu::Features {
     let wanted = wgpu::Features::TEXTURE_FORMAT_16BIT_NORM
-        | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
-        | wgpu::Features::SHADER_F16
-        | wgpu::Features::SUBGROUP;
+        | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES;
     #[cfg(target_os = "linux")]
     let wanted = wanted | wgpu::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF;
     #[cfg(windows)]
@@ -221,8 +219,16 @@ impl Offscreen {
 }
 
 fn coop_tile(adapter: &wgpu::Adapter) -> Option<u32> {
-    let needed = wgpu::Features::EXPERIMENTAL_COOPERATIVE_MATRIX | wgpu::Features::SHADER_F16;
+    let needed = wgpu::Features::EXPERIMENTAL_COOPERATIVE_MATRIX
+        | wgpu::Features::SHADER_F16
+        | wgpu::Features::SUBGROUP;
     if !adapter.features().contains(needed) {
+        return None;
+    }
+    let info = adapter.get_info();
+    let fixed_32 = (info.subgroup_min_size == 32 && info.subgroup_max_size == 32)
+        || (info.backend == wgpu::Backend::Metal && cfg!(target_arch = "aarch64"));
+    if !fixed_32 {
         return None;
     }
     let props = adapter.cooperative_matrix_properties();
@@ -406,7 +412,8 @@ pub(crate) fn device(
         ));
     }
     let use_coop = coop_tile(&adapter).is_some();
-    let mut required_features = features(&adapter);
+    let compute_only = wgpu::Features::SHADER_F16 | wgpu::Features::SUBGROUP;
+    let mut required_features = features(&adapter) | (adapter.features() & compute_only);
     let experimental_features = if use_coop {
         required_features |= wgpu::Features::EXPERIMENTAL_COOPERATIVE_MATRIX;
         // SAFETY: cooperative matrix shaders are validated by naga and tested against an FP64 reference.

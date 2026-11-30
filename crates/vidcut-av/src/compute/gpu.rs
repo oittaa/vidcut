@@ -138,19 +138,19 @@ fn coop_disabled() -> bool {
 }
 
 fn checked_shaders() -> bool {
-    cfg!(debug_assertions) || std::env::var_os("VIDCUT_GPU_CHECKED").is_some()
+    cfg!(debug_assertions) || std::env::var("VIDCUT_GPU_CHECKED").as_deref() == Ok("1")
 }
 
-fn pipeline(device: &wgpu::Device, source: String) -> wgpu::ComputePipeline {
+fn pipeline(device: &wgpu::Device, source: String, unchecked: bool) -> wgpu::ComputePipeline {
     let layout = layout(device, &source);
     let desc = wgpu::ShaderModuleDescriptor {
         label: Some("vidcut-compute"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     };
-    let module = if checked_shaders() {
+    let module = if !unchecked || checked_shaders() {
         device.create_shader_module(desc)
     } else {
-        // SAFETY: every compute shader in compute::Gpu is verified by naga and guard-band tests.
+        // SAFETY: pipe_unchecked callers audit finite loops, non-zero divisors and in-bounds indices and test via verify_kernels.
         unsafe { device.create_shader_module_trusted(desc, wgpu::ShaderRuntimeChecks::unchecked()) }
     };
     device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -255,7 +255,7 @@ impl Gpu {
     }
 
     pub(crate) fn coop_tile(&self) -> Option<u32> {
-        if ref_math() || coop_disabled() || self.subgroup_min != 32 || self.subgroup_max != 32 {
+        if ref_math() || coop_disabled() {
             return None;
         }
         self.coop_tile
@@ -265,7 +265,19 @@ impl Gpu {
         let mut pipes = self.pipes.lock().unwrap_or_else(PoisonError::into_inner);
         pipes
             .entry(key.to_string())
-            .or_insert_with(|| pipeline(&self.device, make()))
+            .or_insert_with(|| pipeline(&self.device, make(), false))
+            .clone()
+    }
+
+    pub(crate) fn pipe_unchecked(
+        &self,
+        key: &str,
+        make: impl FnOnce() -> String,
+    ) -> wgpu::ComputePipeline {
+        let mut pipes = self.pipes.lock().unwrap_or_else(PoisonError::into_inner);
+        pipes
+            .entry(key.to_string())
+            .or_insert_with(|| pipeline(&self.device, make(), true))
             .clone()
     }
 

@@ -132,7 +132,7 @@ impl Load<'_> {
             dwb: self.gpu.upload(&bytes(&dwb)),
             norm: self.norm(&format!("{at}.norm"), DIM, TRUNK_EPS)?,
             up: self.linear(&format!("{at}.pwconv1"), (DIM, FUSED), Act::Gelu)?,
-            down: ops::conv(self.gpu, shape, &w, Some(&b), Act::None, None),
+            down: ops::conv_half(self.gpu, shape, &w, Some(&b), Act::None, None),
         })
     }
 
@@ -165,7 +165,7 @@ impl Load<'_> {
             let w = self.floats(&format!("{ds}.{}.weight", 3 * i), &[cout, cin, 3, 3])?;
             let b = self.floats(&format!("{ds}.{}.bias", 3 * i), &[cout])?;
             let shape = Shape::square(cin, cout, 3, 2, 1);
-            let conv = ops::conv(self.gpu, shape, &w, Some(&b), Act::None, None);
+            let conv = ops::conv_half(self.gpu, shape, &w, Some(&b), Act::None, None);
             down.push((
                 conv,
                 self.norm(&format!("{ds}.{}", 3 * i + 1), cout, TRUNK_EPS)?,
@@ -178,7 +178,7 @@ impl Load<'_> {
         let eb: Vec<f32> = ob.iter().zip(&empty).map(|(a, b)| a + b).collect();
         let out = |b: &[f32]| {
             let shape = Shape::square(DIM, MEM, 1, 1, 0);
-            ops::conv(self.gpu, shape, &ow, Some(b), Act::None, None)
+            ops::conv_half(self.gpu, shape, &ow, Some(b), Act::None, None)
         };
         let levels = (0..LEVELS)
             .map(|i| self.level(&format!("memory_attention.layers.{i}")))

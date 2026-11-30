@@ -555,15 +555,19 @@ var<workgroup> scorr: array<f32, 64>;
 var<workgroup> sk0: u32;
 
 @compute @workgroup_size(256)
-fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {{
+fn main(
+    @builtin(workgroup_id) wg: vec3<u32>,
+    @builtin(num_workgroups) nw: vec3<u32>,
+    @builtin(local_invocation_index) li: u32,
+    @builtin(subgroup_id) sg: u32,
+    @builtin(subgroup_invocation_id) lane: u32,
+) {{
     let batches = {batches}; let lq = {lq}; let lk = {lk}; let heads = {heads}; let scale = {scale}; let tiles = {tiles};
     let g = wg.x + wg.y * nw.x;
     if (g < batches * heads * tiles) {{
     let tile = g % tiles;
     let h = (g / tiles) % heads;
     let b = g / (tiles * heads);
-    let sg = li / 32u;
-    let lane = li % 32u;
     let sg_m = sg / 2u;
     let sg_n = sg % 2u;
     let q0 = tile * BQ;
@@ -619,8 +623,9 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
         coopStoreT(s0, &ss[sg_m * 16u * 64u + sg_n * 32u + 0u], 64u);
         coopStoreT(s1, &ss[sg_m * 16u * 64u + sg_n * 32u + 16u], 64u);
         workgroupBarrier();
-        let row = li / 4u;
-        let part = li % 4u;
+        let tid = sg * 32u + lane;
+        let row = tid / 4u;
+        let part = tid % 4u;
         var lm = -3.0e38;
         for (var j = 0u; j < 16u; j++) {{
             if (k0 + part * 16u + j < lk) {{
@@ -971,17 +976,21 @@ pub(crate) struct Heads {
 }
 
 pub(crate) fn attend(ops: &mut Ops, h: &Heads, q: Rows, k: Rows, v: Rows, out: Rows) {
+    if h.batches == 0 || h.heads == 0 || h.lq == 0 || h.lk == 0 {
+        return;
+    }
     let d = h.dim;
     let (bq, pipe) = if h.lq >= 32 && flash_coop_fits(ops.gpu, d) {
         (
             64,
             ops.gpu
-                .pipe(&format!("mask-flash-coop-{d}"), || flash_coop_source(d)),
+                .pipe_unchecked(&format!("mask-flash-coop-{d}"), || flash_coop_source(d)),
         )
     } else if h.lq >= 32 && flash_fits(ops.gpu, d) {
         (
             32,
-            ops.gpu.pipe(&format!("mask-flash-{d}"), || flash_source(d)),
+            ops.gpu
+                .pipe_unchecked(&format!("mask-flash-{d}"), || flash_source(d)),
         )
     } else {
         let bq = match h.lq >= 64 {

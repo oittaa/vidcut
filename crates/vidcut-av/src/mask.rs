@@ -306,8 +306,10 @@ pub fn track(
     if run.forward && run.at + 1 < frames {
         let (mut track, _) = Track::start(dir, size, picture(&first), subjects, count)?;
         let (tx, rx) = std::sync::mpsc::sync_channel::<Result<Picture>>(1);
+        let cancel = crate::cancel::current();
         std::thread::scope(|scope| {
             let reader = scope.spawn(|| {
+                let _guard = cancel.map(crate::cancel::Guard::set);
                 let mut pictures = match Pictures::read(run.plan, (run.at + 1, frames), run.decoder)
                 {
                     Ok(p) => p,

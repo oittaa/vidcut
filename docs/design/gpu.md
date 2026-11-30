@@ -327,7 +327,8 @@ Each kept picture tells its own process, source frames and position (`Origin`, [
 - A `View` is a part of a buffer of 32-bit floats. The channels of a pixel are next to each other.
 - `Ops::conv` is a convolution as a matrix multiply. The bias, a residual and the activation are in the same pass.
   - A `Res` adds the residual before the activation or after it. A ResNet block adds it before. A YOLOX bottleneck adds it after.
-  - Aligned 1×1 convolutions use `conv_coop_source` when the off-screen device has `EXPERIMENTAL_COOPERATIVE_MATRIX`. It multiplies 16-bit float matrices into 32-bit float sums.
+  - Aligned 1×1 convolutions of `ops::conv_half` use `conv_coop_source` with `Kernels::with_half` when the off-screen device has `EXPERIMENTAL_COOPERATIVE_MATRIX`.
+  - They read 16-bit floats and keep 32-bit float sums. The Magic Mask uses them, while other models keep 32-bit floats (`ops::conv`).
   - `CONV4` loads four channels at a time. `Ops::conv` uses it when the input has a multiple of 16 channels and the output a multiple of 4.
   - Each `View` of a `CONV4` pass starts on a multiple of 4 floats, with a multiple of 4 floats for each pixel. Other convolutions use `CONV`.
 - `ops::layer` makes a `Layer` from the weights of a convolution.
@@ -342,7 +343,7 @@ Each kept picture tells its own process, source frames and position (`Origin`, [
 - `Ops::norm` normalizes across channels. It uses `NORM_SUBGROUP` when the device has `SUBGROUP`.
 - `Kernels` compiles the shaders once for each `compute::Gpu`. The device must have the workgroup memory of `ops::SHARED`.
 - `compute::Gpu` caches bind groups in an `Lru` of `GROUPS_KEPT` entries. `Gpu::flush` clears it, while `Gpu::flush_keep` keeps it until `Gpu::clear_groups`.
-- Release builds omit shader bounds checks (`ShaderRuntimeChecks::unchecked`).
+- `Gpu::pipe_unchecked` omits shader bounds, loop-limit and division guards (`ShaderRuntimeChecks::unchecked`) in release builds for the audited kernels of `verify::run_all`. `Gpu::pipe` keeps them on.
 - A layer never reads and writes one buffer in one pass. Why: wgpu refuses a buffer that is bound as read-only and as writable in one dispatch.
 - `Ops::conv_shuffled` gives a transposed convolution with a stride of 2 as a 1×1 convolution and a pixel shuffle. The Magic Mask uses it.
 - `kernels::attend` gives attention in one pass. All attention blocks of the Magic Mask use it.

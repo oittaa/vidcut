@@ -255,6 +255,29 @@ pub(crate) fn conv(
     act: Act,
     alpha: Option<&[f32]>,
 ) -> Conv {
+    conv_inner(gpu, s, weights, bias, act, alpha, false)
+}
+
+pub(crate) fn conv_half(
+    gpu: &Gpu,
+    s: Shape,
+    weights: &[f32],
+    bias: Option<&[f32]>,
+    act: Act,
+    alpha: Option<&[f32]>,
+) -> Conv {
+    conv_inner(gpu, s, weights, bias, act, alpha, true)
+}
+
+fn conv_inner(
+    gpu: &Gpu,
+    s: Shape,
+    weights: &[f32],
+    bias: Option<&[f32]>,
+    act: Act,
+    alpha: Option<&[f32]>,
+    half: bool,
+) -> Conv {
     let (kh, kw) = s.k;
     let k = (kh * kw * s.cin) as usize;
     let cols = s.cout.next_multiple_of(64);
@@ -278,7 +301,15 @@ pub(crate) fn conv(
     if let Some(alpha) = alpha {
         a[..alpha.len()].copy_from_slice(alpha);
     }
-    let weights_f16 = gpu.coop_tile().is_some().then(|| {
+    let weights_f16 = (half
+        && gpu.coop_tile().is_some()
+        && kh == 1
+        && kw == 1
+        && s.stride == 1
+        && s.pad == (0, 0)
+        && s.cin.is_multiple_of(4)
+        && s.cout.is_multiple_of(4))
+    .then(|| {
         let mut half = Vec::with_capacity(laid.len() * 2);
         for &v in &laid {
             half.extend_from_slice(&exr::prelude::f16::from_f32(v).to_le_bytes());
@@ -467,6 +498,7 @@ pub(crate) struct Kernels {
     attend: wgpu::ComputePipeline,
     pub(crate) dummy: wgpu::Buffer,
     four: bool,
+    norm_sg: bool,
 }
 
 pub(crate) const HEADER: &str = r#"
@@ -994,7 +1026,11 @@ fn conv_coop_source(tile: u32) -> String {
              sa[ar{j} * SA_STRIDE + ac{j} + 3u] = ha{j}.w;\n"
         ));
         fetch_a.push_str(&format!(
-            "            pa{j} = select(vec4<f32>(0.0), src[(ib + (m0 + ar{j}) * istr + iat + kn + ac{j}) / 4u], m0 + ar{j} < m_all && kn + ac{j} < cin);\n"
+            "            if (m0 + ar{j} < m_all && kn + ac{j} < cin) {{\n\
+             pa{j} = src[(ib + (m0 + ar{j}) * istr + iat + kn + ac{j}) / 4u];\n\
+             }} else {{\n\
+             pa{j} = vec4<f32>(0.0);\n\
+             }}\n"
         ));
     }
     let mut decl_b = String::new();
@@ -1016,7 +1052,11 @@ fn conv_coop_source(tile: u32) -> String {
              sb[br{j} * SB_STRIDE + bc{j} + 3u] = pb{j}.w;\n"
         ));
         fetch_b.push_str(&format!(
-            "            pb{j} = select(vec4<f16>(0.0h), wts[((kn + br{j}) * cols + n0 + bc{j}) / 4u], kn + br{j} < cin && n0 + bc{j} < cols);\n"
+            "            if (kn + br{j} < cin && n0 + bc{j} < cols) {{\n\
+             pb{j} = wts[((kn + br{j}) * cols + n0 + bc{j}) / 4u];\n\
+             }} else {{\n\
+             pb{j} = vec4<f16>(0.0h);\n\
+             }}\n"
         ));
     }
     let mut k_step = String::new();
@@ -1099,7 +1139,13 @@ fn act4(v: vec4<f32>, code: u32, la: f32, pa: vec4<f32>) -> vec4<f32> {{
 }}
 
 @compute @workgroup_size(256)
-fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {{
+fn main(
+    @builtin(workgroup_id) wg: vec3<u32>,
+    @builtin(num_workgroups) nw: vec3<u32>,
+    @builtin(local_invocation_index) li: u32,
+    @builtin(subgroup_id) sg: u32,
+    @builtin(subgroup_invocation_id) lane: u32,
+) {{
     let ib = {ib}; let istr = {istr}; let iat = {iat}; let cin = {cin};
     let ob = {ob}; let ostr = {ostr}; let oat = {oat}; let cout = {cout};
     let code = {code}; let la = {la}; let rmode = {rmode};
@@ -1111,8 +1157,6 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
     if (g < tiles_m * tiles_n) {{
     let m0 = (g % tiles_m) * BM;
     let n0 = (g / tiles_m) * BN;
-    let sg = li / 32u;
-    let lane = li % 32u;
     let sg_m = sg / 2u;
     let sg_n = sg % 2u;
     var c00 = {mat}<f32, C>();
@@ -1753,63 +1797,56 @@ const NORM_SUBGROUP: &str = r#"
 
 var<workgroup> part: array<f32, 64>;
 
-@compute @workgroup_size(256)
+@compute @workgroup_size(64)
 fn main(
     @builtin(workgroup_id) wg: vec3<u32>,
     @builtin(num_workgroups) nw: vec3<u32>,
     @builtin(local_invocation_index) li: u32,
-    @builtin(subgroup_size) sg_size: u32,
+    @builtin(subgroup_id) sg: u32,
+    @builtin(num_subgroups) nsg: u32,
     @builtin(subgroup_invocation_id) sg_id: u32,
 ) {
     let n = u(0u);
     let ib = u(1u); let h = u(2u); let w = u(3u); let istr = u(4u); let iat = u(5u); let c = u(6u);
     let ob = u(7u); let ostr = u(10u); let oat = u(11u);
     let eps = f(13u);
-    let lane = li % 64u;
-    let row = li / 64u;
-    let px = gid(wg, nw) * 4u + row;
-    let live = px < n * h * w;
-    let sub = lane / sg_size;
-    let subs = 64u / sg_size;
+    let px = gid(wg, nw);
+    if (px >= n * h * w) {
+        return;
+    }
     var sum = 0.0;
-    if (live) {
-        for (var ch = lane; ch < c; ch += 64u) {
-            sum += src[ib + px * istr + iat + ch];
-        }
+    for (var ch = li; ch < c; ch += 64u) {
+        sum += src[ib + px * istr + iat + ch];
     }
     let sg_sum = subgroupAdd(sum);
     if (sg_id == 0u) {
-        part[row * 16u + sub] = sg_sum;
+        part[sg] = sg_sum;
     }
     workgroupBarrier();
     var total = 0.0;
-    for (var s = 0u; s < subs; s++) {
-        total += part[row * 16u + s];
+    for (var s = 0u; s < nsg; s++) {
+        total += part[s];
     }
     let mean = total / f32(c);
     workgroupBarrier();
     var sq = 0.0;
-    if (live) {
-        for (var ch = lane; ch < c; ch += 64u) {
-            let d = src[ib + px * istr + iat + ch] - mean;
-            sq += d * d;
-        }
+    for (var ch = li; ch < c; ch += 64u) {
+        let d = src[ib + px * istr + iat + ch] - mean;
+        sq += d * d;
     }
     let sg_sq = subgroupAdd(sq);
     if (sg_id == 0u) {
-        part[row * 16u + sub] = sg_sq;
+        part[sg] = sg_sq;
     }
     workgroupBarrier();
     var total_sq = 0.0;
-    for (var s = 0u; s < subs; s++) {
-        total_sq += part[row * 16u + s];
+    for (var s = 0u; s < nsg; s++) {
+        total_sq += part[s];
     }
     let inv = inverseSqrt(total_sq / f32(c) + eps);
-    if (live) {
-        for (var ch = lane; ch < c; ch += 64u) {
-            let d = src[ib + px * istr + iat + ch] - mean;
-            dst[ob + px * ostr + oat + ch] = d * inv * gamma[ch] + beta[ch];
-        }
+    for (var ch = li; ch < c; ch += 64u) {
+        let d = src[ib + px * istr + iat + ch] - mean;
+        dst[ob + px * ostr + oat + ch] = d * inv * gamma[ch] + beta[ch];
     }
 }
 "#;
@@ -2172,17 +2209,28 @@ fn groups(items: u64) -> u32 {
 
 impl Kernels {
     pub(crate) fn new(gpu: &Gpu) -> Self {
+        Self::made(gpu, false)
+    }
+
+    pub(crate) fn with_half(gpu: &Gpu) -> Self {
+        Self::made(gpu, true)
+    }
+
+    fn made(gpu: &Gpu, half: bool) -> Self {
         let make = |key: &str, body: &str| gpu.pipe(key, || format!("{HEADER}{body}"));
+        let fast = |key: &str, body: &str| gpu.pipe_unchecked(key, || format!("{HEADER}{body}"));
+        let norm_sg = gpu.subgroup();
         Self {
-            conv: make("ops-conv", CONV),
-            conv4: make("ops-conv4", CONV4),
-            conv_coop: gpu
-                .coop_tile()
+            conv: fast("ops-conv", CONV),
+            conv4: fast("ops-conv4", CONV4),
+            conv_coop: half
+                .then(|| gpu.coop_tile())
+                .flatten()
                 .filter(|&t| gpu.shared_bytes() >= if t == 16 { 27_136 } else { 7_424 })
                 .map(|t| {
                     (
                         t,
-                        gpu.pipe(&format!("ops-conv-coop-{t}"), || conv_coop_source(t)),
+                        gpu.pipe_unchecked(&format!("ops-conv-coop-{t}"), || conv_coop_source(t)),
                     )
                 }),
             wino_in: make("ops-wino-in", WINO_IN),
@@ -2195,8 +2243,8 @@ impl Kernels {
             shuffle: make("ops-shuffle", SHUFFLE),
             copy: make("ops-copy", COPY),
             add: make("ops-add", ADD),
-            norm: if gpu.subgroup() {
-                gpu.pipe("ops-norm-sg", || format!("{HEADER}{NORM_SUBGROUP}"))
+            norm: if norm_sg {
+                fast("ops-norm-sg", NORM_SUBGROUP)
             } else {
                 make("ops-norm", NORM)
             },
@@ -2211,6 +2259,7 @@ impl Kernels {
             attend: make("ops-attend", ATTEND),
             dummy: gpu.upload(&[0u8; 16]),
             four: allowed() != Allowed::Plain,
+            norm_sg,
         }
     }
 }
@@ -2345,13 +2394,17 @@ impl Ops<'_, '_> {
         shuffle: u32,
     ) {
         debug_assert_eq!(src.c, c.cin);
+        let m = src.n * qh * qw;
+        if m == 0 || c.cout == 0 {
+            return;
+        }
+        assert!(qh > 0 && qw > 0 && c.cin > 0 && c.kh > 0 && c.kw > 0 && c.cols > 0 && shuffle > 0);
         let (code, leak) = c.act.code();
         let (mode, r) = match res {
             Res::None => (0, self.k.dummy_view()),
             Res::Before(v) => (1, v.clone()),
             Res::After(v) => (2, v.clone()),
         };
-        let m = src.n * qh * qw;
         let mut p = words(&[
             &[src.n],
             &src.words(),
@@ -2416,11 +2469,8 @@ impl Ops<'_, '_> {
             && c.cin.is_multiple_of(16)
             && c.cout.is_multiple_of(4)
             && aligned;
-        let (kernel, tiles) = if fast {
-            (&self.k.conv4, m.div_ceil(128) * c.cout.div_ceil(64))
-        } else {
-            (&self.k.conv, m.div_ceil(128) * c.cout.div_ceil(64))
-        };
+        let kernel = if fast { &self.k.conv4 } else { &self.k.conv };
+        let tiles = m.div_ceil(128) * c.cout.div_ceil(64);
         self.gpu.dispatch(
             self.pass,
             kernel,
@@ -2610,15 +2660,24 @@ impl Ops<'_, '_> {
         src: &View,
         dst: &View,
     ) {
+        let pixels = src.n * src.h * src.w;
+        if pixels == 0 {
+            return;
+        }
+        assert!(src.c > 0);
         let p = words(&[&[src.n], &src.words(), &dst.words(), &[eps.to_bits()]]);
         let param = self.gpu.uniform(&p);
-        let pixels = src.n * src.h * src.w;
+        let groups = if self.k.norm_sg {
+            pixels
+        } else {
+            pixels.div_ceil(4)
+        };
         self.gpu.dispatch(
             self.pass,
             &self.k.norm,
             param,
             &[gamma, beta, &src.buf, &dst.buf],
-            pixels.div_ceil(4),
+            groups,
         );
     }
 

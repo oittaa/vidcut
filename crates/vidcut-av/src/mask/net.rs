@@ -293,7 +293,7 @@ impl Load<'_> {
         let w = self.floats(&format!("{name}.weight"), &[cout, cin])?;
         let b = self.floats(&format!("{name}.bias"), &[cout])?;
         let shape = Shape::square(cin, cout, 1, 1, 0);
-        Ok(ops::conv(self.gpu, shape, &w, Some(&b), act, None))
+        Ok(ops::conv_half(self.gpu, shape, &w, Some(&b), act, None))
     }
 
     fn pointwise(&self, name: &str, (cin, cout): (u32, u32), shift: &[f32]) -> Result<Conv> {
@@ -303,7 +303,14 @@ impl Load<'_> {
             *v += s;
         }
         let shape = Shape::square(cin, cout, 1, 1, 0);
-        Ok(ops::conv(self.gpu, shape, &w, Some(&b), Act::None, None))
+        Ok(ops::conv_half(
+            self.gpu,
+            shape,
+            &w,
+            Some(&b),
+            Act::None,
+            None,
+        ))
     }
 
     fn transposed(&self, name: &str, (cin, cout): (u32, u32), act: Act) -> Result<Conv> {
@@ -322,7 +329,14 @@ impl Load<'_> {
             }
         }
         let shape = Shape::square(cin, cout * 4, 1, 1, 0);
-        Ok(ops::conv(self.gpu, shape, &laid, Some(&bias), act, None))
+        Ok(ops::conv_half(
+            self.gpu,
+            shape,
+            &laid,
+            Some(&bias),
+            act,
+            None,
+        ))
     }
 
     fn norm(&self, name: &str, c: u32, eps: f32) -> Result<Norm> {
@@ -762,7 +776,7 @@ impl Net {
                 .collect::<Result<Vec<_>>>()?;
             let staging = gpu.staging(u64::from(MAP * MAP * MASKS + MASKS + 1 + MASKS * DIM) * 4);
             Ok(Model {
-                basic: Basic::new(&gpu),
+                basic: Basic::with_half(&gpu),
                 own: Kernels::new(&gpu),
                 patch,
                 pos,

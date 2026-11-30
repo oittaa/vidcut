@@ -261,8 +261,6 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
 - `mask_bench [tiny|large|all] [--download] [--frames N] [--subjects 1|2] [--models DIR] [--compare]` times Magic Mask tracking on a synthetic 1280×720 scene.
   - It prints the adapter and active compute features, with no clip files needed.
   - `--compare` compares the fast path against `VIDCUT_GPU_MATH=ref` and prints speedup and IoU.
-- `mask_bench track ...` writes Magic Mask tracking masks for verification scripts with SAM 2.1 models.
-- `mask_bench profile MODEL_DIR SIZE CLIP_DIR FRAMES CLICKS...` times Magic Mask tracking across frames of a clip.
 
 **The viewer's picture:** `vidcut frame render --at TIME --out F.png --viewer` draws a frame of the timeline as the viewer draws it, with no window.
 
@@ -329,7 +327,7 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
   - `masks-N.npy` and `scores-N.npy`, for each subject: the 256 × 256 logits of the four outputs, then their predicted overlaps and the object score.
   - `N` counts the decodes of the run, from 0.
   - The scripts in the sam2 folder of the test data compare them with the official SAM 2.1 code.
-- `VIDCUT_MASK_PROFILE=1` prints GPU stage times for Magic Mask passes.
+- `VIDCUT_MASK_PROFILE=1` prints GPU stage times for step 9 of a Magic Mask run. `all` prints each step, and a number prints that step.
 - `VIDCUT_SUBJECTS_DUMP=DIR` makes `motion.find` write what the model gets and what it finds as `.npy` files into `DIR`.
   - `NNNNN.npy`: each picture at the size of the model, as blue, green and red planes of 8 bits, `[3, H, W]`.
   - `boxes.npy`: one row for each found box, `[K, 6]`: the picture, the center, the size and the score. The center and the size are fractions of the picture content.

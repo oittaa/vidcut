@@ -2,10 +2,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-use vidcut_av::decode::VideoReader;
-use vidcut_av::ffmpeg::format::Pixel;
-use vidcut_av::ffmpeg::frame;
-use vidcut_av::ffmpeg::software::scaling::{Context, Flags};
 use vidcut_av::mask::{Click, Found, Size, Track, get_ready, needed};
 
 const SYNTH_W: u32 = 1280;
@@ -25,139 +21,6 @@ fn size_name(s: Size) -> &'static str {
         Size::Tiny => "tiny",
         Size::Large => "large",
     }
-}
-
-fn parse_subjects(args: &[String]) -> Vec<Vec<Click>> {
-    args.iter()
-        .map(|s| {
-            s.split(';')
-                .map(|c| {
-                    let p: Vec<&str> = c.split(',').collect();
-                    Click {
-                        at: [p[0].parse().unwrap(), p[1].parse().unwrap()],
-                        positive: p[2] == "+",
-                    }
-                })
-                .collect()
-        })
-        .collect()
-}
-
-fn load_image(path: &Path) -> (u32, u32, Vec<[f32; 3]>) {
-    let mut reader = VideoReader::open(path).unwrap();
-    let src = reader.next_frame().unwrap().unwrap();
-    let (w, h) = (src.width(), src.height());
-    let mut sws =
-        Context::get(src.format(), w, h, Pixel::GBRPF32LE, w, h, Flags::BILINEAR).unwrap();
-    let mut dst = frame::Video::empty();
-    sws.run(&src, &mut dst).unwrap();
-    let (w_u, h_u) = (w as usize, h as usize);
-    let val = |plane: usize, x: usize, y: usize| {
-        let at = y * dst.stride(plane) + 4 * x;
-        let b = &dst.data(plane)[at..at + 4];
-        f32::from_le_bytes([b[0], b[1], b[2], b[3]])
-    };
-    let mut pixels = Vec::with_capacity(w_u * h_u);
-    for y in 0..h_u {
-        for x in 0..w_u {
-            pixels.push([val(2, x, y), val(0, x, y), val(1, x, y)]);
-        }
-    }
-    (w, h, pixels)
-}
-
-fn load_davis(dir: &Path, count: usize) -> (u32, u32, Vec<Vec<[f32; 3]>>) {
-    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
-        .unwrap()
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("png"))
-        })
-        .collect();
-    paths.sort();
-    paths.truncate(count);
-    let mut size = (0, 0);
-    let frames = paths
-        .iter()
-        .map(|p| {
-            let (w, h, px) = load_image(p);
-            size = (w, h);
-            px
-        })
-        .collect();
-    (size.0, size.1, frames)
-}
-
-fn run_track(args: &[String]) {
-    let dir = PathBuf::from(&args[0]);
-    let size = parse_size(&args[1]);
-    let raw = std::fs::read(&args[2]).unwrap();
-    let w: u32 = args[3].parse().unwrap();
-    let h: u32 = args[4].parse().unwrap();
-    let n: usize = args[5].parse().unwrap();
-    let out = PathBuf::from(&args[6]);
-    let rest = match args.get(7).map(String::as_str) {
-        Some("gpu" | "cpu") => &args[8..],
-        _ => &args[7..],
-    };
-    let subjects = parse_subjects(rest);
-    let f = |c: &[u8], i: usize| f32::from_le_bytes([c[i], c[i + 1], c[i + 2], c[i + 3]]);
-    let px: Vec<[f32; 3]> = raw
-        .as_chunks::<12>()
-        .0
-        .iter()
-        .map(|c| [f(c, 0), f(c, 4), f(c, 8)])
-        .collect();
-    let per = (w * h) as usize;
-    std::fs::create_dir_all(&out).unwrap();
-    let write = |frame: usize, found: &[Found]| {
-        for (i, s) in found.iter().enumerate() {
-            let b: Vec<u8> = s.logits.iter().flat_map(|v| v.to_le_bytes()).collect();
-            std::fs::write(out.join(format!("{frame:05}-{i}.f32")), b).unwrap();
-        }
-    };
-    let t = Instant::now();
-    let (mut track, found) = Track::start(&dir, size, (w, h, &px[..per]), &subjects, n).unwrap();
-    write(0, &found);
-    for frame in 1..n {
-        let found = track
-            .next((w, h, &px[frame * per..(frame + 1) * per]))
-            .unwrap();
-        write(frame, &found);
-    }
-    eprintln!(
-        "{n} frames, {} subjects: {:.3} s per frame",
-        subjects.len(),
-        t.elapsed().as_secs_f64() / n as f64
-    );
-}
-
-fn run_profile(args: &[String]) {
-    let dir = PathBuf::from(&args[0]);
-    let size = parse_size(&args[1]);
-    let davis = PathBuf::from(&args[2]);
-    let n: usize = args[3].parse().unwrap();
-    let subjects = parse_subjects(&args[4..]);
-    let (w, h, frames) = load_davis(&davis, n);
-    let t0 = Instant::now();
-    let (mut track, _) = Track::start(&dir, size, (w, h, &frames[0]), &subjects, n).unwrap();
-    let first_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    let t1 = Instant::now();
-    for frame in frames.iter().skip(1) {
-        let _ = track.next((w, h, frame)).unwrap();
-    }
-    let steady_total_ms = t1.elapsed().as_secs_f64() * 1000.0;
-    let steady_frames = (frames.len() - 1).max(1) as f64;
-    let steady_ms = steady_total_ms / steady_frames;
-    let fps = 1000.0 / steady_ms;
-    println!(
-        "{} ({w}x{h}, {} frames, {} subjects): frame0={first_ms:.2}ms steady={steady_ms:.2}ms/frame ({fps:.2} fps)",
-        args[1],
-        frames.len(),
-        subjects.len()
-    );
 }
 
 fn synthetic_frames(count: usize, two_subjects: bool) -> (Vec<Vec<[f32; 3]>>, Vec<Vec<Click>>) {
@@ -606,10 +469,7 @@ fn run_bench(args: &[String]) {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("track") => run_track(&args[1..]),
-        Some("profile") => run_profile(&args[1..]),
         Some("bench-dump") => run_bench_dump(&args[1..]),
-        Some(_) if args.len() >= 8 && !args.iter().any(|a| a.starts_with("--")) => run_track(&args),
         _ => run_bench(&args),
     }
 }

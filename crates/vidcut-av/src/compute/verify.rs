@@ -1,4 +1,4 @@
-use crate::compute::ops::{Act, Kernels, Ops, Res, Shape, View, conv};
+use crate::compute::ops::{Act, Kernels, Ops, Res, Shape, View, conv_half};
 use crate::compute::{self, Gpu, bytes};
 use crate::error::{Error, Result};
 use crate::mask::kernels as mk;
@@ -216,7 +216,7 @@ fn check_conv_case(
     let wt_data = rng.vec((cout * cin * kh * kh) as usize, -0.4, 0.4);
     let bias_data = rng.vec(cout as usize, -0.5, 0.5);
     let res_data = rng.vec(pixels * cout as usize, -0.8, 0.8);
-    let c = conv(
+    let c = conv_half(
         gpu,
         Shape::square(cin, cout, kh, 1, pad),
         &wt_data,
@@ -510,7 +510,7 @@ fn check_attend_case(
 
 pub fn run_all() -> Result<()> {
     let gpu = Gpu::start("kernel_check", crate::compute::ops::SHARED).map_err(Error::Invalid)?;
-    let basic = Kernels::new(&gpu);
+    let basic = Kernels::with_half(&gpu);
     let own = mk::Kernels::new(&gpu);
     let mut rng = Rng(0x5EED_CAFE_1234_5678);
 
