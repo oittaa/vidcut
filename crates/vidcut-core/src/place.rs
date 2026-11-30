@@ -1446,12 +1446,8 @@ pub struct Merging {
 impl Merging {
     pub fn of(m: &Merge, blend: f64, (w, h): (f64, f64), masks: Masks) -> Self {
         let turned = m.turn() != 0.0 && !m.invert_transform;
-        let (turn, filter) = match (turned, m.scale() == 1.0, m.filter()) {
-            (true, false, f) => (Some(m.unturned((w, h))), f),
-            (true, true, FilterMethod::NearestNeighbor) => (None, FilterMethod::NearestNeighbor),
-            (true, true, _) => (None, FilterMethod::Linear),
-            (false, _, f) => (None, f),
-        };
+        let turn = turned.then(|| m.unturned((w, h)));
+        let filter = m.filter();
         let made = Self {
             replaces: false,
             turn,
@@ -1490,16 +1486,16 @@ impl Merging {
                 ..self.clone()
             };
         };
-        let read = |turn: Option<[f64; 6]>, filter: FilterMethod| Self {
+        let read = |turn: Option<[f64; 6]>| Self {
             back: Some(l),
             turn,
-            filter,
+            filter: own,
             ..self.clone()
         };
-        let [a, b, tx, c, d, ty] = l;
+        let [a, b, _, c, d, _] = l;
         let det = a * d - b * c;
         if !steps || det == 0.0 || !det.is_finite() {
-            return read(None, own);
+            return read(None);
         }
         let s = det.abs().sqrt();
         let flips = match det < 0.0 {
@@ -1508,27 +1504,19 @@ impl Merging {
         };
         let [r0, r1] = flips.map(|[fx, fy]| [fx * a / s, fx * b / s, fy * c / s, fy * d / s]);
         let r = if r1[0] > r0[0] { r1 } else { r0 };
-        let turned = r[2].abs() > NEAR || r[0] < 0.0;
-        match (turned, (s - 1.0).abs() <= NEAR, own) {
-            (false, _, f) => read(None, f),
-            (true, true, FilterMethod::NearestNeighbor) => {
-                read(None, FilterMethod::NearestNeighbor)
-            }
-            (true, true, _) => read(None, FilterMethod::Linear),
-            (true, false, f) => {
-                let (u, v) = (w / 2.0 - tx, h / 2.0 - ty);
-                let p = [(d * u - b * v) / det, (a * v - c * u) / det];
-                let turn = [
-                    r[0],
-                    r[1],
-                    p[0] - r[0] * p[0] - r[1] * p[1],
-                    r[2],
-                    r[3],
-                    p[1] - r[2] * p[0] - r[3] * p[1],
-                ];
-                read(Some(turn), f)
-            }
+        if r[2].abs() <= NEAR && r[0] >= 0.0 {
+            return read(None);
         }
+        let p = [w / 2.0, h / 2.0];
+        let turn = [
+            r[0],
+            r[1],
+            p[0] - r[0] * p[0] - r[1] * p[1],
+            r[2],
+            r[3],
+            p[1] - r[2] * p[0] - r[3] * p[1],
+        ];
+        read(Some(turn))
     }
 }
 
@@ -1870,8 +1858,7 @@ impl Merge {
     }
 
     pub fn unturned(&self, (w, h): (f64, f64)) -> [f64; 6] {
-        let [cx, cy] = self.middle();
-        let c = [cx * w, (1.0 - cy) * h];
+        let c = [w / 2.0, h / 2.0];
         let (sin, cos) = self.turn().to_radians().sin_cos();
         [
             cos,

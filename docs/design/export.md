@@ -1498,7 +1498,7 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - The background of the kept node goes through the map of the node that takes it, with the filter and the edges of that node.
   - The masks of the kept node read through the same map (`Merging.mask_map`).
   - The kept node draws its sum on those pixels. The node that takes it reads that picture with no move.
-  - `Merging::read_through` gives the filter and the turn of the joined map. It applies the rule of `Merging::of` to the angle and the size of the map. The read of a Tracker has one step.
+  - `Merging::read_through` gives the filter and the turn of the joined map. It applies the rule of `Merging::of` to the angle of the map. The read of a Tracker has one step.
   - A node with a picture on its effect mask, or with Multiply by Mask and a mask, draws its own picture.
   - Why: the spec reads the foreground once through the joined transforms ([spec](../spec.md#the-merge)).
 - A Text+ gives one `Op::Text` for each shading element that is on, back to front. The `Inking` of the op holds the text and the element.
@@ -1560,7 +1560,7 @@ The draw:
     - Linear on a foreground that does not get smaller reads the four nearest pixels. Nearest Neighbor reads one pixel.
     - With `Merging.turn`, `merge_fore` reads in two steps. The turn maps the pixel to a point of the picture with no turn.
     - `merge_unturned` reads the 4 pixel centers around that point through the map, each with the filter (`merge_read`). Then `merge_fore` weighs them as Linear does.
-    - `Merging::of` gives the turn of a Merge with a turn and a Size other than 1 (`Merge::unturned`). At Size 1, it gives Linear in place of the filter.
+    - `Merging::of` gives the turn of a turned Merge (`Merge::unturned`), also at Size 1. The turn is about the middle of the frame.
     - With Invert Transform, `Merging::of` splits the inverse map with `Merging::read_through`. Thus the inverse read has the same two steps.
     - `merge_filtered` reads each other case. It weighs each pixel in the reach of the kernel, across and down, and divides by the sum of the weights.
     - Where the foreground gets smaller, the kernel gets wider: the length of each row of the map widens it on that axis.
