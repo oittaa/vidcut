@@ -122,7 +122,7 @@ fn button_text(r: &Reading) -> &'static str {
 }
 
 impl Workspace {
-    pub(super) fn loudness_meter(&mut self, ui: &mut egui::Ui, bars: f32) {
+    pub(super) fn loudness_meter(&mut self, ui: &mut egui::Ui, height: f32) {
         let reading = (self.snap.loudness.lock())
             .unwrap_or_else(|e| e.into_inner())
             .reading();
@@ -131,9 +131,9 @@ impl Workspace {
         });
         let absolute = self.snap.loudness_absolute;
         let scale = Scale::new(target, scale, absolute);
-        let text = |ui: &egui::Ui| ui.text_style_height(&egui::TextStyle::Small);
         ui.vertical(|ui| {
-            ui.horizontal(|ui| {
+            let gap = ui.spacing().item_spacing.y;
+            let head = ui.horizontal(|ui| {
                 ui.add(egui::Label::new(RichText::new("Loudness").strong()).extend());
                 ui.label(
                     RichText::new(scale.unit())
@@ -148,12 +148,15 @@ impl Workspace {
                     }
                 });
             });
+            let mut sizer = ui.new_child(egui::UiBuilder::new().sizing_pass().invisible());
+            let foot = self.loudness_buttons(&mut sizer, &reading);
+            let bars = (height - head.response.rect.height() - foot - 2.0 * gap).max(1.0);
             let zero = scale.place(Some(target));
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("M").small());
-                    let tall = (bars - text(ui)).max(1.0);
+                    let label = ui.label(RichText::new("M").small()).rect.height();
+                    let tall = (bars - label - gap).max(1.0);
                     ui.horizontal_top(|ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
                         for level in &reading.channels {
@@ -164,8 +167,9 @@ impl Workspace {
                 });
                 ui.vertical(|ui| {
                     let max = reading.momentary_max;
-                    ui.label(RichText::new(scale.text(max)).small().monospace());
-                    let tall = (bars - text(ui)).max(1.0);
+                    let text = RichText::new(scale.text(max)).small().monospace();
+                    let label = ui.label(text).rect.height();
+                    let tall = (bars - label - gap).max(1.0);
                     let place = scale.place(reading.momentary);
                     meter_bar(ui, vec2(SUM_W, tall), place, zero, "momentary loudness sum");
                 });
@@ -189,15 +193,22 @@ impl Workspace {
                         readout(ui, "True Peak", peak, theme::colors().text);
                     });
             });
-            ui.horizontal(|ui| {
-                if ui.button(button_text(&reading)).clicked() {
-                    let running = !reading.running;
-                    self.send("loudness.set", json!({ "running": running }));
-                }
-                if ui.button("Reset").clicked() {
-                    self.send("loudness.reset", json!({}));
-                }
-            });
+            self.loudness_buttons(ui, &reading);
         });
+    }
+
+    fn loudness_buttons(&mut self, ui: &mut egui::Ui, reading: &Reading) -> f32 {
+        ui.horizontal(|ui| {
+            if ui.button(button_text(reading)).clicked() {
+                let running = !reading.running;
+                self.send("loudness.set", json!({ "running": running }));
+            }
+            if ui.button("Reset").clicked() {
+                self.send("loudness.reset", json!({}));
+            }
+        })
+        .response
+        .rect
+        .height()
     }
 }

@@ -519,7 +519,6 @@ impl Workspace {
         let gap = ui.spacing().item_spacing.y;
         let label = ui.text_style_height(&egui::TextStyle::Small) + gap;
         let height = (full - label).max(1.0);
-        let rows = 2.0 * (ui.spacing().interact_size.y + gap) + gap;
         egui::ScrollArea::horizontal().show(ui, |ui| {
             ui.horizontal_top(|ui| {
                 for t in p.tracks.iter().filter(|t| t.has_sound()) {
@@ -528,7 +527,7 @@ impl Workspace {
                 ui.separator();
                 self.labeled_meter(ui, "mix", "Mix", &meters.mix, height);
                 ui.separator();
-                self.loudness_meter(ui, (full - rows).max(1.0));
+                self.loudness_meter(ui, full);
             });
         });
         self.keep_meters_live(ui.ctx(), &meters.mix);
@@ -598,10 +597,10 @@ impl Workspace {
                         ui.separator();
                     }
                 }
-                self.master_strip(ui, &meters.mix, height);
+                let mix = self.master_strip(ui, &meters.mix, height);
                 if !(self.effects_page.page == Page::Audio && self.audio_page.meters) {
                     ui.separator();
-                    self.loudness_meter(ui, height - STRIP_ROOM);
+                    self.loudness_meter(ui, mix);
                 }
             });
         });
@@ -943,7 +942,7 @@ impl Workspace {
         put
     }
 
-    fn master_strip(&mut self, ui: &mut egui::Ui, level: &[f32], height: f32) {
+    fn master_strip(&mut self, ui: &mut egui::Ui, level: &[f32], height: f32) -> f32 {
         ui.vertical(|ui| {
             ui.set_width(meter_column_width(level.len()).max(48.0));
             ui.add(egui::Label::new(RichText::new("Mix").strong()).extend());
@@ -957,7 +956,10 @@ impl Workspace {
                 "-∞ dB".into()
             };
             ui.add(egui::Label::new(RichText::new(text).small().monospace()).extend());
-        });
+        })
+        .response
+        .rect
+        .height()
     }
 
     fn channel_bars(
@@ -992,7 +994,7 @@ impl Workspace {
             pos2(rect.left() - 4.0, rect.bottom() - 20.0),
             rect.max + vec2(4.0, 0.0),
         );
-        let r = ui.put(
+        let r = ui.place(
             button,
             egui::Button::selectable(muted, if muted { "🔇" } else { "🔊" }).small(),
         );
