@@ -417,7 +417,12 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - `masks::Size::of` gives the model from Quality and the preference `ColorPrefs::magic_mask_large`. Each need holds it.
   - `mask_plan` gives the picture that comes into the corrector: the plan of `solo_plan`, with the input of the node as the output of the grade.
   - The plan leaves out the Magic Mask of the node itself. Thus a click does not change the picture that the next click reads.
-  - The name of a map is a digest of the model, the plan and the clicks of its subject (`masks::name`).
+  - The name of a map is a digest of the model, the input of the node, the frame and the clicks of its subject (`masks::name`).
+  - `mask_input` digests what comes into the node. These are the media and the settings of the timeline that change a picture. Then:
+    - The clip and its picture before the grade. The place of the clip in the timeline, its opacity and its composite mode stay out.
+    - The Pre-Clip grade of its color group, and the node stack layers below.
+    - The nodes before the node: those that its RGB input reaches, numbered in that order, with no place or label.
+  - Why: a move of the clip or a change after the node keeps the names. Any change before the node gives new names.
   - A need lists only the names that the store does not have.
 - `editor::mask_made` runs `Env::subject_masks` for each need and puts the maps into the store.
 - In a GUI, `Live::measuring` makes the maps first (`editor::mask_looks`). The edit then finds them in the store.
@@ -430,7 +435,7 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 - Each frame of the clip that the track reaches gets a `MaskMap` with `from`, the reference frame.
   - The track replaces the maps of the frames that it reaches. It joins its frames to `tracked` and to `current`.
   - A retimed clip can show one frame of the clip on more than one frame of the timeline. The first of them that the track reaches gives the map.
-- The name of a tracked map is a digest of the model, the plan and the clicks of its subject. It also holds its own frame and the frame of the clicks.
+- The name of a tracked map is a digest of the model, the input of the node and the clicks of its subject. It also holds its own frame and the frame of the clicks.
 - `TrackNeed` lists the names with their frames in the plan. `editor::mask_tracked` runs `Env::subject_tracks` when the store lacks a name.
   - `Env::subject_tracks` gives the maps of each frame as it makes them. `mask_tracked` puts them into the store at once.
 - In a GUI, `Live::measuring` tracks first, as a job with progress and a cancel (`editor::mask_track_looks`). The edit then finds the maps in the store.
@@ -513,16 +518,32 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 **The store.** `masks::put` writes a map to the memory cache and to the `masks` folder of the disk cache (`disk_cache::Kind::Masks`).
 
 - `masks::get` reads the memory cache first, then the disk. The memory cache is a `lru::ByBytes` with the limit `MAPS_BYTES`.
-- The disk cache limit can remove a map. Before an export, `editor::mask_remakes` lists the maps that the store does not have. The export makes them again.
-  - It makes one plan for each frame, with all the missing subjects of that frame.
-  - It skips a clip that is off, a frame outside the clip and a node with no input. Such a map does not show.
-  - For tracked maps, `track_remake` makes one `TrackNeed` for each frame of clicks that has a missing map in the clip.
-    - Its frames go from the first to the last map of that track, with the frame of the clicks. These are the frames of the first track.
-    - Why: the model takes fewer object pointers on a track of fewer than 16 frames. A shorter track gives other maps.
-    - A trim can take some of these frames out of the clip. Thus the plan reads a copy of the clip that covers them (`widened`, `Clip::walk`).
-    - The track runs again from the frame of the clicks, because each tracked map needs the memory of the frames before it.
-  - It also reads each compound clip that the export plays, opened alone in a copy of the project (`ops::compound::open_alone`).
+
+**Current names.** `editor::masks_refreshed` gives each map the name that `mask_names` gives now. The model, the frames and the tracks stay.
+
+- `Editor::apply` runs it after each edit. Thus the project holds current names, also after a change before the node.
+- An export, a frame render and a scope run it on a copy first (`session::masks_made`). Then `masks_remade` makes the missing maps.
+  - Why: the preference `ColorPrefs::magic_mask_large` changes the names with no edit.
+- It renames the masks one at a time until none is stale. A rename can make the masks after it stale.
+- It also reads each compound clip that plays, opened alone in a copy. It puts the renamed pictures back into the compound.
+- The viewer runs it on its copy of the project before each plan (`Live::make_masks`).
+  - It makes the missing maps on the thread `vidcut-masks`. Then `Msg::MasksMade` loads the plan again.
+  - The plan holds only the maps that the store has (`editor::masks_made_only`). Thus a new map changes the plan, and the player draws the frame again.
+  - A map that failed is not made again until the preference changes (`MASK_FAILS_KEPT`). The viewer shows a notice.
+
+**Lost maps.** The disk cache limit can remove a map. `editor::mask_remakes` lists the maps that the store does not have. The export makes them again.
+
+- It makes one plan for each frame, with all the missing subjects of that frame.
+- It skips a clip that is off, a frame outside the clip and a node with no input. Such a map does not show.
+- For tracked maps, `track_remake` makes one `TrackNeed` for each frame of clicks that has a missing map in the clip.
+  - Its frames go from the first to the last map of that track, with the frame of the clicks. These are the frames of the first track.
+  - Why: the model takes fewer object pointers on a track of fewer than 16 frames. A shorter track gives other maps.
+  - A trim can take some of these frames out of the clip. Thus the plan reads a copy of the clip that covers them (`widened`, `Clip::walk`).
+  - The track runs again from the frame of the clicks, because each tracked map needs the memory of the frames before it.
+- It also reads each compound clip that the export plays, opened alone in a copy of the project (`ops::compound::open_alone`).
+- It lists only maps whose names are current (`mask_names`). Thus it never makes a map from a new picture under an old name.
 - A split gives each part all the clicks and maps. A frame outside a part gets no new map (`mask_maps`).
+  - A split, a trim or a slip changes the clip, so its masks get new names. A move does not.
 - `grade_masks::checked` lets a map name be only a digest. Thus a name from a project file stays in the `masks` folder.
 
 **The key.** `Grade::at` keeps only the maps of its frame. `key_steps` adds `KeySource::Mask` after the windows and the qualifier.

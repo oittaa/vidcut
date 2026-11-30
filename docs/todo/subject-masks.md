@@ -9,5 +9,4 @@
 - Paint on the mask.
 - Render in Place of a Magic Mask.
 - A Magic Mask node on the Effects page.
-- After a change before the node and a lost map, the export can show another mask than the viewer.
 - Tracks without a GPU are not usable yet.

@@ -369,6 +369,10 @@ pub(crate) enum Msg {
         project: Option<PathBuf>,
         playhead: Option<i64>,
     },
+    MasksMade {
+        failed: Vec<String>,
+        error: Option<String>,
+    },
     DuckHeard {
         measured: Vec<Unmeasured>,
         kept: Vec<(crate::env::MeasureKey, vidcut_core::duck::Measured)>,
@@ -825,6 +829,9 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
             .unwrap_or_default()
             .disable_thumbnail_refresh,
         bindings: Arc::new(crate::preferences::bindings()),
+        mask_large: crate::preferences::load().is_ok_and(|p| p.color.magic_mask_large),
+        masks_making: false,
+        masks_failed: Lru::new(),
         audio_noticed: None,
         playing: false,
         waits: Vec::new(),
@@ -948,6 +955,8 @@ const CLIENT_POLL: Duration = Duration::from_millis(50);
 const JOBS_KEPT: usize = 50;
 
 const POSITIONS_KEPT: usize = 4096;
+
+const MASK_FAILS_KEPT: usize = 4096;
 
 const LOG_CAP: usize = 500;
 const NOTICE_CAP: usize = 20;
@@ -1123,6 +1132,9 @@ struct Live {
     show_thumbnails: bool,
     disable_thumbnail_refresh: bool,
     bindings: Arc<vidcut_core::shortcuts::Bindings>,
+    mask_large: bool,
+    masks_making: bool,
+    masks_failed: Lru<String, (), MASK_FAILS_KEPT>,
     audio_noticed: Option<String>,
     playing: bool,
     waits: Vec<Wait>,
@@ -1350,6 +1362,16 @@ impl Live {
                 self.finish(job, result);
                 self.refresh_transcribed(ended);
             }
+            Msg::MasksMade { failed, error } => {
+                self.masks_making = false;
+                for name in failed {
+                    self.masks_failed.insert(name, ());
+                }
+                if let Some(e) = error {
+                    self.notice(format!("The Magic Mask isn't made: {e}"), true);
+                }
+                self.refresh_timeline();
+            }
             Msg::DuckHeard {
                 measured,
                 kept,
@@ -1431,6 +1453,15 @@ impl Live {
                 }
                 if self.disable_thumbnail_refresh != color.disable_thumbnail_refresh {
                     self.disable_thumbnail_refresh = color.disable_thumbnail_refresh;
+                    changed = true;
+                }
+                if self.mask_large != color.magic_mask_large {
+                    self.mask_large = color.magic_mask_large;
+                    self.masks_failed.clear();
+                    self.schedule_timeline();
+                    if self.project.is_some() {
+                        self.project_changed(None);
+                    }
                     changed = true;
                 }
                 let bindings = crate::preferences::bindings();
@@ -4683,7 +4714,9 @@ impl Live {
                 .collect(),
         );
         self.proxy_dir = Arc::from(folder);
-        let project = Arc::new(p.clone());
+        let mut fresh = p.clone();
+        vidcut_core::editor::masks_refreshed(&mut fresh, self.mask_large);
+        let project = Arc::new(fresh);
         let path = open.store.path().to_path_buf();
         let history = match self.project.as_mut().map(OpenProject::steps) {
             Some(Ok(steps)) => Arc::new(steps),
@@ -5000,6 +5033,47 @@ impl Live {
         self.player.audition(plan, a.at, a.speed, a.skips).is_some()
     }
 
+    fn make_masks(&mut self, p: &mut Project) {
+        if !vidcut_core::editor::masked(p) {
+            return;
+        }
+        vidcut_core::editor::masks_refreshed(p, self.mask_large);
+        if self.masks_making {
+            return;
+        }
+        let (clicks, tracks) = vidcut_core::editor::mask_remakes(p, (false, self.mask_large));
+        let failed = &self.masks_failed;
+        let clicks: Vec<_> = (clicks.into_iter())
+            .filter(|n| !n.subjects.iter().any(|(v, _)| failed.contains(v)))
+            .collect();
+        let tracks: Vec<_> = (tracks.into_iter())
+            .filter(|n| !n.names.iter().any(|(_, _, v)| failed.contains(v)))
+            .collect();
+        if clicks.is_empty() && tracks.is_empty() {
+            return;
+        }
+        self.masks_making = true;
+        let tx = self.tx.clone();
+        let _ = crate::threads::spawn("vidcut-masks", Work::Job, move || {
+            let env = AvEnv::new();
+            let mut failed = Vec::new();
+            let mut error = None;
+            for need in &clicks {
+                if let Err(e) = vidcut_core::editor::mask_made(&env, need) {
+                    error.get_or_insert(e.message);
+                    failed.extend(need.subjects.iter().map(|(v, _)| v.clone()));
+                }
+            }
+            for need in &tracks {
+                if let Err(e) = vidcut_core::editor::mask_tracked(&env, need) {
+                    error.get_or_insert(e.message);
+                    failed.extend(need.names.iter().map(|(_, _, v)| v.clone()));
+                }
+            }
+            let _ = tx.send(Msg::MasksMade { failed, error });
+        });
+    }
+
     fn hear_ducking(&mut self, plan: &mut RenderPlan, p: &Project) {
         if plan.ducking.is_empty() {
             return;
@@ -5144,6 +5218,7 @@ impl Live {
 
     fn refresh_timeline_at(&mut self, at: Option<i64>) -> Option<u64> {
         let mut p = self.project.as_ref()?.project().clone();
+        self.make_masks(&mut p);
         for (id, picture) in &self.free_pictures {
             if let Some((t, c)) = p.find_clip(id) {
                 p.tracks[t].clips[c].picture =
@@ -5177,6 +5252,7 @@ impl Live {
             self.player.unload(TIMELINE);
             return None;
         }
+        vidcut_core::editor::masks_made_only(&mut p);
         let (mut plan, lanes) = match render::flatten_lanes(&p, 0, end) {
             Ok(planned) => planned,
             Err(e) => {

@@ -6096,7 +6096,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - With the preference `color.magic_mask_large` on, SAM 2.1 large makes Better.
     - The usual Quality is Faster (not measured).
     - A change of Quality makes the maps of all the clicks again with the other model.
-    - A change of the preference acts on the maps that come after it.
+    - A change of the preference makes the maps of Better again with the other model.
   - The first click on a mask with no click gives its reference frame. The reference frame stays after a delete of that click.
     - A mask with no click left takes a new reference frame at its next click (not measured).
   - `grade.mask.track` carries the subjects of the clicks on the reference frame to the frames before and after it.
@@ -6108,6 +6108,12 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Each frame that the track reaches gets a map of each subject.
     - A track is a job with progress. A cancel stops it, and the clip keeps no map of it.
   - The model reads the picture that comes into the corrector, on the frame of the click and on each tracked frame.
+  - The viewer and the export always use the same maps:
+    - A change before the node makes all the maps of the mask again from the new picture, the tracked maps too.
+    - A move of the clip and a change after the node keep the maps. A trim, a slip and a split make them again.
+    - The viewer makes the missing maps in the background. Until then, it shows no mask on their frames.
+    - An export, `frame.render` and `frame.scope` make the missing maps first. Without the model, they are an error.
+    - What Resolve does after a change before the node is not measured.
   - A positive click outside the mask starts a new subject. A click on the mask of a subject goes to that subject (not measured).
   - A negative click outside the mask goes to the last subject of its frame.
     - On a frame with no click, it starts a new subject. Thus it makes Click 1 with no error, as measured.
@@ -6125,7 +6131,6 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - A change of Quality outdates all the tracked frames (not measured).
     - A track uses only the clicks of the reference frame. Whether a click on another frame changes a track is not measured.
     - Undo gives back the tracked maps of the step ([gotchas](gotchas.md#resolves-edits)).
-    - A change before the node keeps the tracked maps. A track again reads the new picture (not measured).
   - The mask folds into the key of the corrector after the windows and the qualifier, with Matte when a window or a qualifier is on.
     - With a window and a qualifier, the key is the intersection of all three. The manual names two at a time ([todo](todo/subject-masks.md)).
   - Invert Mask inverts the mask before the fold.

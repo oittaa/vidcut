@@ -79,7 +79,7 @@ pub fn remove(p: &mut Project, number: u64) -> Result<()> {
     found(p, number)?;
     p.shared_nodes.retain(|s| s.number != number);
     let frame = p.frame_size();
-    each_copy(
+    each_node(
         p,
         |d| d.shared == Some(number),
         |d| {
@@ -145,7 +145,7 @@ pub fn synced(p: &mut Project) {
     let part = |n: u64| (registry.iter()).find(|s| s.number == n).map(|s| &s.node);
     let stale =
         |d: &GradeNode| (d.shared).is_some_and(|n| part(n).is_none_or(|s| *s != d.shared_part()));
-    each_copy(p, stale, |d| match d.shared.and_then(part) {
+    each_node(p, stale, |d| match d.shared.and_then(part) {
         Some(s) => d.take_shared(s),
         None => d.shared = None,
     });
@@ -176,7 +176,7 @@ fn fixed(
     }
 }
 
-fn each_copy(
+pub(crate) fn each_node(
     p: &mut Project,
     pick: impl Fn(&GradeNode) -> bool,
     mut fix: impl FnMut(&mut GradeNode),
