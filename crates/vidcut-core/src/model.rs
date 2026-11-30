@@ -6977,6 +6977,11 @@ pub struct Tracker {
     /// take it. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtractive_additive: Option<f64>,
+    /// On, a merge or a tracker that takes the picture of a `match_move`
+    /// reads it as this tracker made it. Off, it reads the moved picture,
+    /// once, through the two transforms. Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flatten_transform: bool,
     /// Off, a `match_move` does not follow the move of the pivot. Usual:
     /// on.
     #[serde(default = "on", skip_serializing_if = "is_on")]
@@ -7339,6 +7344,11 @@ pub struct Merge {
     /// undoes its `center`, `angle` and `size`. Usual: off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub invert_transform: bool,
+    /// On, a merge or a tracker that takes this picture reads it as this
+    /// merge made it. Off, it reads the foreground of this merge, once,
+    /// through the two transforms. Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flatten_transform: bool,
     /// What lies around the foreground. Usual: `canvas`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edges: Option<MergeEdges>,

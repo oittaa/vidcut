@@ -1658,6 +1658,8 @@ struct Merging {
     more: vec4<f32>,
     turn_x: vec4<f32>,
     turn_y: vec4<f32>,
+    mask_x: vec4<f32>,
+    mask_y: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> merging: Merging;
@@ -2198,9 +2200,33 @@ fn fs_merge(in: Out) -> @location(0) vec4<f32> {
     let merged = select(merge_mode(fore, back), taken, merging.how.w > 0.5);
     var amount = merging.slide.w;
     if merging.how.z > 0.5 {
-        amount = amount * textureLoad(tool_mask, px, 0).r;
+        amount = amount * merge_mask(in.position.xy, px);
     }
     return back * (1.0 - amount) + merged * amount;
+}
+
+fn merge_mask(at: vec2<f32>, px: vec2<i32>) -> f32 {
+    if merging.mask_x.w < 0.5 {
+        return textureLoad(tool_mask, px, 0).r;
+    }
+    let q = vec2<f32>(
+        dot(merging.mask_x.xy, at) + merging.mask_x.z,
+        dot(merging.mask_y.xy, at) + merging.mask_y.z,
+    ) - 0.5;
+    let size = vec2<i32>(textureDimensions(tool_mask));
+    let base = floor(q);
+    let t = q - base;
+    let i = vec2<i32>(base);
+    var corners = array<f32, 4>(0.0, 0.0, 0.0, 0.0);
+    for (var k = 0; k < 4; k++) {
+        let p = i + vec2<i32>(k % 2, k / 2);
+        if all(p >= vec2<i32>(0)) && all(p < size) {
+            corners[k] = textureLoad(tool_mask, p, 0).r;
+        }
+    }
+    let top = mix(corners[0], corners[1], t.x);
+    let bottom = mix(corners[2], corners[3], t.x);
+    return mix(top, bottom, t.y);
 }
 
 struct Painting {

@@ -392,6 +392,7 @@ impl Tracker {
             apply_mode: None,
             operator: None,
             subtractive_additive: None,
+            flatten_transform: false,
             match_position: true,
             match_rotation: true,
             match_scaling: true,
