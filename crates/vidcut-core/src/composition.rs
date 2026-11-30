@@ -8,8 +8,8 @@ use crate::model::{
     GradientType, ImageFormat, InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, Mask,
     MaskChannel, Merge, MergeEdges, MergeOperator, MotionPath, Node, NoiseColoring, PaintMode,
     PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Plasma, PlasmaCircle,
-    PlasmaOperation, Project, ReferenceTime, ShadingElement, SubPixel, TextLayout, TextPlus, Tool,
-    ToolType, Tracker, TrackerMerge, TrackerOperation, WindowMethod,
+    PlasmaOperation, Project, ReferenceTime, ShadingElement, SubPixel, TextLayout, TextPlus,
+    TextTransform, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::FileClock;
@@ -1368,6 +1368,10 @@ impl TextPlus {
         self.position_on_path.unwrap_or(Self::ALONG)
     }
 
+    pub fn word_space(&self) -> f64 {
+        self.word_spacing.unwrap_or(1.0)
+    }
+
     pub fn turn(&self) -> f64 {
         self.angle.unwrap_or(0.0)
     }
@@ -1395,6 +1399,36 @@ impl TextPlus {
             .collect();
         on.sort_by(|a, b| (a.rank().total_cmp(&b.rank())).then(b.element.cmp(&a.element)));
         on
+    }
+}
+
+impl TextTransform {
+    pub fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn plain(&self) -> Self {
+        Self {
+            pivot: self.pivot.filter(|p| *p != [0.0, 0.0]),
+            angle: self.angle.filter(|v| *v != 0.0),
+            shear_x: self.shear_x.filter(|v| *v != 0.0),
+            shear_y: self.shear_y.filter(|v| *v != 0.0),
+            size_x: self.size_x.filter(|v| *v != 1.0),
+            size_y: self.size_y.filter(|v| *v != 1.0),
+        }
+    }
+
+    pub fn numbers(&self) -> [f64; 7] {
+        let [x, y] = self.pivot.unwrap_or([0.0, 0.0]);
+        [
+            x,
+            y,
+            self.angle.unwrap_or(0.0),
+            self.shear_x.unwrap_or(0.0),
+            self.shear_y.unwrap_or(0.0),
+            self.size_x.unwrap_or(1.0),
+            self.size_y.unwrap_or(1.0),
+        ]
     }
 }
 
@@ -2269,7 +2303,7 @@ impl Tool {
                 )
             }),
             Tool::Merge(_) => Tool::Merge(Merge::default()),
-            Tool::TextPlus(_) => Tool::TextPlus(TextPlus::default()),
+            Tool::TextPlus(_) => Tool::TextPlus(Box::default()),
             Tool::Background(_) => Tool::Background(Background::default()),
             Tool::FastNoise(_) => Tool::FastNoise(FastNoise::default()),
             Tool::Plasma(_) => Tool::Plasma(Plasma::default()),
@@ -2806,7 +2840,7 @@ impl ToolType {
             ToolType::Polygon => Tool::Polygon(Mask::default()),
             ToolType::Tracker => Tool::Tracker(Tracker::made()),
             ToolType::Merge => Tool::Merge(Merge::default()),
-            ToolType::TextPlus => Tool::TextPlus(TextPlus::default()),
+            ToolType::TextPlus => Tool::TextPlus(Box::default()),
             ToolType::Background => Tool::Background(Background::default()),
             ToolType::FastNoise => Tool::FastNoise(FastNoise::default()),
             ToolType::Plasma => Tool::Plasma(Plasma::default()),
