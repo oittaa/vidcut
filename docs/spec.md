@@ -3712,15 +3712,19 @@ The transform of the foreground (pp. 2213, 2218):
     - The foreground was a Background with a Rectangle on its effect mask. Its area is the area of the Rectangle, not the white of the picture.
     - With the Rectangle inverted, the area is the whole frame. The ringing of the kernel then shows in the clear part.
     - In an inverted Merge at Size 2, two pixels just outside the frame of the foreground showed only the background.
-  - Measured with Sinc on X: the last pixel with the read, as the distance of its center from the area, in output pixels.
+  - Measured with Sinc: the last pixel with the read, as the distance of its center from the area, in output pixels.
     - Size 0.1 and 0.05: 0.5 on each side. Lanczos at 0.05 gives the same.
     - Size 0.5 with a move of 0.3: 1.8 on the left and 2.2 on the right.
     - Size 0.7: 2.5 on the left. On the right, the pixel at 3.5 has the read, and the kernel is 0 past it.
     - Size 1 with moves of 0.25, 0.5 and 0.75, and Size 3: each pixel where the kernel is not 0 has the read.
-  - At Size 0.7, the two sides are mirror images in the kernel. The right side reads one more pixel. Thus the band is wider on the right.
-  - The rule for the width of the band is not measured. Y and the other filters are not measured.
-    - One rule fits the 8 sides: grow the area by R pixels of the foreground on the left and R + 1 on the right.
-    - Then the band goes out to whole output pixels. Other rules can fit too.
+  - The bottom is the same as the left, and the top is the same as the right. Seven cases on both axes show it.
+  - At Size 0.7, the two sides are mirror images in the kernel. The right side reads one more pixel. Thus the band is wider on the right and on the top.
+  - Bessel at Size 0.7: 2.5 on the left and the bottom. On the right and the top, each pixel where the kernel is not 0 has the read.
+  - Lanczos at 0.7 and 0.5, and Catmull-Rom and Cubic at 0.5: each pixel where the kernel is not 0 has the read, on each side.
+  - The rule for the width of the band is not measured.
+    - One rule fits each measured side. It grows the area by R pixels of the foreground on the left and the bottom.
+    - On the right and the top, it grows the area by R + 1. Then the band goes out to whole output pixels.
+    - R is the reach of the kernel. Other rules can fit too.
   - vidcut: the read uses the full kernel, as measured. The read does not stop at the area of the foreground ([todo](todo/title-nodes.md)).
 - Window Method: Hanning. It shows only with Sinc and Bessel. It has Hanning, Hamming, Blackman and Kaiser (p. 2217). t is d over the reach of the filter:
   - Hanning: 0.5 + 0.5 cos(πt). Hamming: 0.54 + 0.46 cos(πt).
