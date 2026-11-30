@@ -1,6 +1,6 @@
 # Text+ and Merge nodes
 
-- Sort By Z, the Gradient and Image color types, and the softness of the Text+ shading elements.
+- Sort By Distance, the Gradient and Image color types, and the softness of the Text+ shading elements.
 - Draw and edit the path of a Text+ in the viewer, with the tools of a polyline.
 - Keyframes on the path of a Text+, for an animated shape.
 - Measure the Text+ border on a circle at the Line and the Character level, on two lines.
@@ -10,7 +10,6 @@
 - Pictures that reach outside the frame: a Merge or a Tracker with Flatten Transform on keeps its picture there.
 - Measure a chain of two Merges that both move the picture: whose filter and Edges read it.
 - Measure a turned Merge foreground with Cubic at Size 1, with Invert Transform, and with a move of less than one pixel.
-- Measure a Merge at Size 1 with no move, with Gaussian and with Bessel: is the foreground softer?
 - Measure the area of a Text+, of a Blur and of the output of a Merge.
 - Find why a Text+ at Size 0.5 in a Merge is not the full kernel of the Text+ at Size 1.
 - Give the picture of each node its area, and stop a Merge read outside that area and its band.

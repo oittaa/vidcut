@@ -7,9 +7,8 @@
 - Measure a mask on the effect mask input of a Tracker with BG Only, FG Over BG and BG Over FG.
 - Measure whether a track follows the keyframes of Search Width and Search Height.
 - Measure the kernels of the Filter Method of a Tracker at Size 8 and 0.25, as for a Merge.
-- Perspective Offset position and the entries of 3D Space of the Tracker. Measure Perspective Positioning with X Offset 6 = 0.1 first.
-- Measure the outputs of the Tracker with Position off and with Scaling off.
-- Measure the Steady Position of a pattern with End Time and with an X Offset.
+- The entries of 3D Space of the Tracker.
+- Measure the picture of Match Move and the Steady Axis with an X Offset on one pattern.
 - The pattern names, Enlarge on Drag and the search scale on the Options tab of the Tracker.
 - The flipbook and the confidence bar of a Point pattern. Measure the rate of Play first.
 - The other tools of a selected path in the viewer, for example Smooth, Linear and Show Key Points.
