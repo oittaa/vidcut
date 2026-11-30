@@ -2909,6 +2909,10 @@ pub fn unheard_track_leveler(p: &Project, span: Option<(i64, i64)>) -> Option<St
     })
 }
 
+pub fn unheard_track_fader(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
+    track_kept(p, span, "The track fader", |t| t.volume_db != 0.0)
+}
+
 pub fn unheard_track_pan(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
     track_kept(p, span, "The track pan", |t| t.heard_pan() != 0.0)
 }

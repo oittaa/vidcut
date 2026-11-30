@@ -6154,6 +6154,8 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - vidcut: the menu of the Mixer has the Exclusive Solo switch. The switch stays between runs, and `gui.timeline` sets it.
   - vidcut: `track.set` takes `solo_safe`, and `exclusive` with `solo`.
   - vidcut: an OTIO export keeps Solo Safe in vidcut's own track metadata. While a track is soloed, the export gives the note `solo_safe_kept`.
+  - An OTIO export of Resolve has no track fader. An OTIO import into Resolve sets each track fader to 0 dB (1 case).
+  - vidcut: an OTIO export keeps the fader in vidcut's own track metadata. A fader that is not at 0 dB gives the note `track_fader_kept`.
   - FX other than the Ducker and the Dialogue Leveler: out.
 - **Voice Isolation** (p. 774):
   - It has a switch and an Amount from 0 to 100.
@@ -6996,8 +6998,11 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: the Export page has a row for each Output Track, with the bus menu, the channels, the plus button and the minus button. A new row is Bus 1 (not measured).
   - vidcut: a WAV, MP3, FLAC, M4A or Ogg file has no plus button. A switch to one of them keeps the first Output Track only.
   - An OTIO export of Resolve has no buses and no outputs.
+  - An OTIO import into Resolve gives the new timeline one Stereo Bus 1. The 4 buses of the source were lost (2 timelines).
   - vidcut: an OTIO export keeps the buses in the vidcut metadata of the timeline, and the outputs of each track in its own track metadata. A track that does not output to Bus 1 alone gives the note `bus_outputs_kept`.
   - vidcut: the sends of a track also go in its track metadata. A track with sends gives the note `bus_sends_kept`.
+  - A DRT export of Resolve keeps the names of the buses, and a DRT import brings them back (2 timelines). The track faders also come back (1 case).
+  - The routes after a DRT import are not measured. vidcut reads and writes only OTIO (D40).
 
 ### 9.3 VCAs (pp. 3963–3964)
 
