@@ -631,6 +631,7 @@ The bar and the Jobs button:
   - A drag from a new point pulls its handles out (`Grip::Pull`). Alt and a drag on a corner do the same.
   - A drag of a Bezier handle turns the opposite handle with it (`turned_with`). With Alt, the opposite handle stays.
 - With the Magic Mask palette open, the viewer draws the clicks of the current node (`Workspace::mask_controls`, [analysis](analysis.md#subject-masks)).
+  - `gui.page` with `mask_settings` shows or hides the Mask Settings of the palette (`MaskPalette`).
 - The Node Editor of the grade is at the right of the viewer (`Workspace::grade_nodes_panel`).
   - A corrector is a tile with its number, and a mixer is a tile with its kind. The Source and the Output are tiles at the left and the right edge (`Port`, `Edge`).
   - A corrector has an RGB input and a key input at its left (`Inlet`). It has an RGB output and a key output at its right (`Outlet`).

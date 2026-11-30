@@ -5502,6 +5502,10 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
   - Invert does not blend. It changes on the frame of the next keyframe.
   - A window that is off on one keyframe and on at the next is off up to the frame of the next keyframe.
   - A change between keyframes goes to the keyframe before the playhead and to its Static partner, as a change of the values.
+  - Mark > Add Keyframe adds a keyframe to each track of the corrector, except Open FX.
+  - Add Dynamic Keyframe in the track of a window adds a keyframe to that track, to the corrector and to Master only.
+    - A change of another value, such as Gain, then changes it on all frames. Its own track has only its keyframe at frame 0.
+  - Automatic Keyframing is a button of each track, kept for each clip. With it on, a change of a value of that track adds a keyframe to it.
   - vidcut: each keyframe of a corrector holds its windows. Thus the windows have no tracks of their own ([todo](todo/gaps.md)).
   - vidcut: the numbers blend in the same way. The scale of the Size blends on each shape (not measured).
   - vidcut: on, Invert, Mask and the name change on the frame of the next keyframe.
@@ -5518,15 +5522,44 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - On a frame with no tracking data, the window stays where it was at the first or the last tracked frame (p. 3310).
     - Copy Track Data and Paste Track Data work between windows of one node. A paste keeps the shape of the window (p. 3311).
   - Measured on a 1920 × 1080 timeline, with circles, linear windows and a polygon:
-    - A track holds a 3 × 3 matrix for each tracked frame. The matrix of the first tracked frame is the identity.
-    - The matrix moves a place on the first tracked frame to its place on that frame.
+    - A track holds a 3 × 3 matrix for each tracked frame.
+    - A track forward has the identity on the frame where it starts. Each matrix moves a place on that frame to its place on its own frame.
+    - Before the first tracked frame, the window is at its place on that frame.
+    - A track in reverse from a frame keeps the matrix of that frame. It goes on from that matrix and replaces the matrices before it.
+      - In the read, no frame then holds the identity. The frame where the track forward started holds a move of 0.13 pixels.
     - A place is in pixels of the timeline, with x to the right and y up from the pixel (960, 540).
-    - The key of a tracked circle or linear window is its own key at the place that the inverse of the matrix gives.
-      - This fits each circle to 0.0005, also with Perspective 3D. It fits a linear window that pans, tilts and turns exactly.
-      - Thus a zoom scales the softness with the shape. The palette keeps its Size and Soft values.
-    - With Perspective 3D, the edges of a linear window are in the same place. Near its corners, its ramp is steeper than that rule gives. This is not solved.
-    - The corners of a polygon move by the matrix, and then go to whole pixels. One read fits this, with Perspective 3D, on frame 47.
-    - The palette values do not change on the tracked frames. A track adds no keyframe.
+    - The key of a tracked circle is its own key at the place that the inverse of the matrix gives. This fits each circle to 0.0005, also with Perspective 3D.
+      - A zoom scales the softness of a circle with its shape. The palette keeps its Size and Soft values.
+    - The corners of a tracked linear window move by the matrix. Each side is the straight line between its two moved corners.
+    - The ramp of a side has one width along the whole side, in pixels of the timeline.
+      - One point sets the width: the outer end of the softness of the side, at the first corner of the side.
+      - The first corner of the left side is its bottom left corner. For the top, the right and the bottom, it is top left, top right and bottom right.
+      - The matrix moves that point. Its distance from the moved side is half the width of the ramp.
+      - A side with Soft 0 has a ramp of one pixel.
+    - Five reads fit this to 0.0001. They have Soft 0, 1.25 and 4 and Rotate 0 and 30, on frames 24 and 47 of one track with Perspective 3D.
+      - The same point at the last corner, at the middle of the side or at the mitred corner gives errors of 0.0009 to 0.064.
+      - A track that only pans, tilts and turns gives the same key as the inverse of the matrix. One read shows this.
+    - The corners of a polygon move by the matrix, and then go to whole pixels. Six reads fit this to 0.00001, with Perspective 3D.
+      - The reads: Inside and Outside 0 on frames 0, 12, 24 and 36, and Inside and Outside 2 on frames 0 and 47.
+    - The graph of the Tracker palette shows Pan, Tilt, Zoom and Rotate for the frame of the playhead.
+      - Pan and Tilt are the move of the matrix, m02 and m12, in pixels.
+      - Zoom is the mean length of the first two columns of the matrix. Four frames with Perspective 3D fit this to two places.
+      - Rotate is the turn in radians. It is positive for a counter-clockwise turn on the screen.
+      - With Perspective 3D, two rules fit Rotate on four frames: the mean angle of the two columns, and atan2(m10 − m01, m00 + m11).
+    - Clear Selected Track Data removes the matrices of the frames in a box that is dragged in the graph.
+      - It removes the whole matrix of each frame, also when the box covers only one curve.
+      - In two reads, the window on those frames is on the straight line between its places at the ends of the gap.
+      - The tracked patch moved on a straight line in both reads. Thus they do not show the rule of the gap.
+    - A trim of the head of the clip does not move the track. The track stays on the source frames.
+    - In Clip mode, a change of a window value moves the window on all frames.
+    - In Frame mode, a change adds a keyframe to the graph, on the frame of the playhead.
+      - The graph has a keyframe on frame 0. A track adds keyframes to the graph on the frame where it starts and on the frame where it stops.
+      - These keyframes keep the Clip mode values. A change blends linearly from the keyframe before it to the keyframe after it.
+      - After the last keyframe, the values hold. A change in Clip mode adds the same change at each keyframe.
+      - Delete Keyframe removes the keyframe at the playhead. The values then blend between the keyframes that stay.
+      - The keyframes of the graph are not in the Keyframes panel.
+    - Reset Track Data on Active Window removes the track and the keyframes of the graph. The window then has its values of frame 0 on all frames.
+    - The palette values do not change on the tracked frames. A track adds no keyframe to the Keyframes panel.
     - Copy Track Data and Paste Track Data copy all matrices.
   - vidcut: `track` of a window holds one matrix for each frame from `first` on. `grade.window.track.set` puts a track on a window.
     - `grade.window.track.clear` takes the track off, as Reset Track Data on Active Window.
@@ -5540,7 +5573,8 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - `grade.get` shows each track. `grade.window.track.set` with that track on another window does Copy Track Data and Paste Track Data.
     - A copy of a node to another clip moves the frames of its tracks as it moves its keyframes (not measured).
     - An applied still moves its tracks in the same way. When it holds its keyframes on the frame of the still, each track holds its matrix of that frame (not measured).
-    - The Tracker palette and the outline of a tracked window in the viewer are not there yet ([todo](todo/window-tracking.md)).
+    - A tracked linear window follows the measured rule, also at an Aspect other than 50 (not measured).
+    - The Tracker palette, gaps in a track and the outline of a tracked window in the viewer are not there yet ([todo](todo/window-tracking.md)).
 
 Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.window.convert`, `grade.window.copy`, `grade.window.paste`, `grade.window.track.set` and `grade.window.track.clear`.
 
@@ -5900,9 +5934,30 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Go To First Frame of Tracked Area goes back to the nearest frame with a click, or to the first tracked frame (6 cases).
     - With neither before the playhead, the playhead stays.
   - Go To Last Frame of Tracked Area goes on to the nearest frame with a click, or to the last tracked frame (4 cases).
-  - After a change of a click, some tracked frames show red (255, 0, 0). The Mask Overlay shows no mask on them.
-    - Which frames turn red was not found. The 4 cases do not give one rule.
+  - Red (255, 0, 0) shows tracked frames that need a track again. The Mask Overlay shows no mask on them.
   - Clear All Strokes from In to Out moved the playhead to frame 0. It kept the clicks and the track (1 case).
+- Measured in a second run, on the same clip:
+  - The reference frame is the frame of the first click on the mask when it has no click (9 states).
+    - Go To Reference Frame goes to it. It stays after a delete of that click.
+    - After Clear All Strokes, the next first click gives the reference frame (1 case).
+    - With no click on the reference frame, no track button tracks a frame (4 cases).
+  - A change of a click turns red the tracked frames past it, away from the reference frame (6 cases).
+    - The color changes at the marker of the click frame. The side of the marker that the click frame is on was not measured.
+    - A change of a click on the reference frame turns all the tracked frames red (2 cases).
+    - Each undo of a change of a click turns all the tracked frames red (3 cases).
+    - A new click outside the tracked frames changes no color (1 case).
+  - The tracked frames are one run. Two runs with a gap could not be made (3 tries).
+  - Track Forward ends with the playhead on the last frame of the clip, and Track Reverse on the first frame.
+    - Track Forward and Reverse ends on the first frame. When the blue frames already start there, it ends on the last frame (5 cases).
+  - Track One Frame with no blue frame, from another frame: it tracks only the reference frame. The playhead goes there (3 cases).
+    - From the reference frame, it also tracks the next frame in its direction (2 cases).
+  - With blue frames, Track One Frame extends the blue run at its end or its start, also from a red frame (9 cases).
+    - In the first run, Track One Frame Reverse did nothing next to red frames (2 cases). This was not explained.
+  - Go To First Frame of Tracked Area also stops at a click outside the tracked frames (2 cases).
+  - A row has no switch. A right-click on its name or its bar opens a menu with one item, "Delete Stroke".
+  - The trash button of a row moves the playhead to the frame of its click (5 cases).
+  - The bar of a click is a grey line with a dot at its frame. Only the Overall Track bar shows the tracked frames (3 states).
+  - Mask Settings hides the right half, and the Click list takes the full width. A second press shows it again.
 - vidcut:
   - The Magic Mask is a part of a corrector of the grade of a clip ([design](design/analysis.md#subject-masks)).
   - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality or one click. `grade.mask.clear` deletes one click or all of them.
@@ -5912,8 +5967,13 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The usual Quality is Faster (not measured).
     - A change of Quality makes the maps of all the clicks again with the other model.
     - A change of the preference acts on the maps that come after it.
-  - `grade.mask.track` carries the subjects of the clicks on one frame to the frames before and after it.
+  - The first click on a mask with no click gives its reference frame. The reference frame stays after a delete of that click.
+    - A mask with no click left takes a new reference frame at its next click (not measured).
+  - `grade.mask.track` carries the subjects of the clicks on the reference frame to the frames before and after it.
     - `way` and `length` select the frames, as for `motion.track`. Without `length`, the track goes to the start or the end of the clip.
+    - With `length` 0, the track reaches only the reference frame.
+    - With no click on the reference frame, the track is an error.
+    - The mask keeps the first and the last frame that the tracks reached, and the current part of them.
     - The model remembers each subject on the frames that it saw. It finds the subject again on the next frame.
     - Each frame that the track reaches gets a map of each subject.
     - A track is a job with progress. A cancel stops it, and the clip keeps no map of it.
@@ -5928,7 +5988,12 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The rules of a track:
     - A frame with clicks of a subject keeps the map of its clicks. A track does not replace it (not measured).
     - A track replaces the maps of the earlier tracks of its subjects on the frames that it reaches (not measured).
-    - A change of the clicks of a subject on a frame removes the maps that a track carried from them. A change of Quality does the same on all the frames with clicks (not measured).
+    - A change of a click outdates the tracked frames past it, away from the reference frame, as measured. Their maps go.
+      - The frame of the click stays current (not measured). A change on the reference frame outdates all the tracked frames.
+      - A change that removes the last click of a subject on a tracked frame outdates that frame too. The frame then has no map of that subject.
+    - A change of Quality outdates all the tracked frames (not measured).
+    - A track uses only the clicks of the reference frame. Whether a click on another frame changes a track is not measured.
+    - Undo gives back the tracked maps of the step ([gotchas](gotchas.md#resolves-edits)).
     - A change before the node keeps the tracked maps. A track again reads the new picture (not measured).
   - The mask folds into the key of the corrector after the windows and the qualifier, with Matte when a window or a qualifier is on.
     - With a window and a qualifier, the key is the intersection of all three. The manual names two at a time ([todo](todo/subject-masks.md)).
@@ -5943,25 +6008,24 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The right half has Quality.
   - A click in the viewer sends `grade.mask.click`. Add Click makes a positive click, and Subtract Click a negative click.
     - The click tool, the selection of a new click and a drag away from a dot are as measured.
-  - The viewer shows the clicks of the frame at the playhead, in the measured colors and sizes. A click that is off is gray.
+  - The viewer shows the clicks of the frame at the playhead, in the measured colors and sizes.
+    - A click that `grade.mask.set` turned off is gray.
     - A click on a dot selects it. A drag of a dot sends `grade.mask.set` with its new place. Delete deletes the selected click.
-  - The Click list has Overall Track and the rows of the clicks, as measured. Each row also has the switch of its click (p. 3282).
-    - A tracked frame is a frame that a track reached, or the frame of the clicks that the track came from.
-    - The bar of a click also shows the frames that the track from it reached, in blue (p. 3283).
+  - The Click list has Overall Track and a row for each click, as measured.
+    - The Overall Track bar shows the current tracked frames in blue, and the other tracked frames in red.
+    - A row has its name, a delete button and its bar. A right-click on the name or the bar opens Delete Stroke.
+    - The delete button also moves the playhead to the frame of the click. Delete Stroke leaves the playhead (not measured).
     - The bars show the playhead as a line. A pick of a row selects the click, and the playhead stays.
-  - Track Forward, Track Reverse and Track Forward and Reverse send `grade.mask.track` (not measured).
-    - The track starts at the frame at the playhead when that frame has clicks. Else it starts at the frame of the clicks of its track.
-  - Track One Frame tracks at the edge of the tracked frames, as measured. It tracks from the frame of the clicks of the edge frame.
-    - With no tracked frame, the edge is the reference frame. Two clicks and no track are not measured.
+  - The track buttons follow the measured rules. Each sends `grade.mask.track`, then `player.seek` to the measured end frame.
+    - Track One Frame sends the `length` that reaches one frame past the current frames.
+    - The track buttons are off while the reference frame has no click that is on.
   - Stop Tracking cancels the job of the track (`jobs.cancel`). It is not dim.
-  - Go To Reference Frame goes to the frame of the clicks of the frame at the playhead. With no such frame, it goes to the frame of the first click.
-    - This rule gives frame 46 in the measured cases. The frame of Click 1 and the last frame with a click also give 46.
-    - Thus the rule is not measured.
+  - Go To Reference Frame goes to the reference frame.
   - Go To First Frame of Tracked Area and Go To Last Frame of Tracked Area follow the measured rule.
-    - A click outside the tracked frames is also a stop (not measured).
+  - Mask Settings shows and hides the right half. `gui.page` with `mask_settings` does the same.
   - Invert Mask and Quality send `grade.mask.set`. They act after the first click.
   - Reset in the palette sends `grade.clear` with `palette` `magic_mask`. It deletes the Magic Mask of the node (not measured).
-  - The red frames, Mask Overlay, Smart Refine, Matte Finesse, the paint tools, the time ruler and the menu come later ([todo](todo/subject-masks.md)).
+  - Mask Overlay, Smart Refine, Matte Finesse, the paint tools, the time ruler and the menu come later ([todo](todo/subject-masks.md)).
 
 ### 8.30 Smart Reframe (pp. 735, 771–772, 815, 920, 956–957, 1208)
 

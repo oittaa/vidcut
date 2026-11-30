@@ -1105,8 +1105,13 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - `Keying::shaped` gives each window in pixels of the timeline frame, in the order of the join ([spec §8.23](../spec.md#823-windows-pp-32653279)). `fs_window_key` makes the key, with the Key Output.
   - `track_on` gives the matrix of a tracked window in pixels of the timeline frame, with y down.
     - `Shaped::track` holds its inverse. `window_moved` maps each pixel with it before `window_one` and `window_curve` read the pixel.
-    - Why: the key of a tracked window is its own key at the place that the inverse of the matrix gives ([spec §8.23](../spec.md#823-windows-pp-32653279)).
+    - Why: the key of a tracked circle is its own key at the place that the inverse of the matrix gives ([spec §8.23](../spec.md#823-windows-pp-32653279)).
     - A polygon has the identity as `Shaped::track`. `moved` moves its corners before they go to whole pixels. Why: the measured polygon fits this.
+    - A linear window has the identity too. `shaped_on` puts its corners in pixels of the frame and moves them (`Outline::Linear`, `quad`).
+      - `ramp` holds half the width of the ramp of each side, in pixels of the frame.
+      - It is the distance from the moved side to the moved outer end of the softness at the first corner of the side.
+      - `inside` is the sign that makes the distance to a side positive inside. It changes when the matrix mirrors the window.
+      - Why: each measured ramp has one width along its side. Without a track, this gives the key that the window has in its own frame.
   - A curve goes to the GPU as two closed paths of lines: the inner and the outer path (`flattened`, `mitred`).
   - A curve with dragged softness points gets each path from its own points: the curve points with their moves (`inner`, `outer`).
     - `flatten_into` halves each Bezier segment until its handles are within `FLAT_ERROR` pixel of the chord, `FLAT_DEPTH` times at most.

@@ -427,6 +427,7 @@ fn drawn(w: &GradeWindow, s: &Shaped, ([fw, fh], gap, open): ([f64; 2], f64, boo
             corners,
             scale: [sx, sy],
             soft,
+            ..
         } => {
             let scaled = |[x, y]: [f64; 2]| at([x * sx, y * sy]);
             let outline: Vec<[f64; 2]> = corners.iter().map(|c| scaled(*c)).collect();
@@ -770,6 +771,7 @@ fn dragged(
                 corners,
                 scale: [sx, sy],
                 soft: s0,
+                ..
             },
             WindowShape::Linear { soft, .. },
         ) => {

@@ -3329,8 +3329,8 @@ fn window_one(b: u32, q: vec2<f32>) -> f32 {
             return smoothstep(0.0, 1.0, (p.x + p.y - d) / (2.0 * p.y));
         }
         case 1u: {
-            let w = vec2<f32>(u / p.x, v / p.y);
-            let first = u32(window_cell(b, 13u));
+            let first = u32(window_cell(b, 11u));
+            let inside = window_cell(b, 12u);
             var j = 0.0;
             var sides = 0u;
             for (var i = 0u; i < 4u; i++) {
@@ -3340,9 +3340,8 @@ fn window_one(b: u32, q: vec2<f32>) -> f32 {
                 if n < 1e-6 {
                     continue;
                 }
-                let d = ((w.x - a.x) * e.y - (w.y - a.y) * e.x) / n;
-                let least = length(vec2<f32>(e.y / (n * p.x), e.x / (n * p.y)));
-                let o = window_side(d, window_cell(b, 9u + i), least);
+                let d = inside * ((q.x - a.x) * e.y - (q.y - a.y) * e.x) / n;
+                let o = window_side(d, window_cell(b, 7u + i), 1.0);
                 j = select(window_join(j, o), o, sides == 0u);
                 sides++;
             }
