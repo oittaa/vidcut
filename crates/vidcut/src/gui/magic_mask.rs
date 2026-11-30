@@ -5,9 +5,12 @@ use eframe::egui::{
 };
 use egui_phosphor::regular as icon;
 use serde_json::{Map, Value, json};
-use vidcut_core::model::{Clip, Grade, MagicMask, MaskClick, MaskQuality, Project};
+use vidcut_core::model::{
+    Clip, Grade, MagicMask, MaskClick, MaskFinesse, MaskQuality, MorphMode, MorphShape, Project,
+};
 use vidcut_core::ops::grade::GradeOf;
 use vidcut_core::ops::grade_masks::time_at;
+use vidcut_core::ops::grade_masks::{MOST_BLUR, MOST_ITERATIONS, MOST_RADIUS};
 use vidcut_core::request::{Envelope, GradePalette, Page, Request};
 
 use super::inspector::Wanted;
@@ -44,7 +47,17 @@ pub(super) struct MaskPalette {
     tool: Tool,
     picked: Option<Picked>,
     held: Option<Held>,
+    finessing: Option<Finessing>,
     pub(super) hide_settings: bool,
+    pub(super) overlay: bool,
+}
+
+#[derive(Debug, Clone)]
+struct Finessing {
+    of: GradeOf,
+    node: u32,
+    finesse: MaskFinesse,
+    sent: Option<Instant>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -258,20 +271,157 @@ fn click_list(ui: &mut Ui, mask: &MagicMask, rows: &Rows, sends: &mut Vec<Asks>)
     pick
 }
 
-fn mask_settings(ui: &mut Ui, mask: &MagicMask, rows: &Rows, sends: &mut Vec<Asks>) {
-    ui.horizontal(|ui| {
-        ui.label("Quality");
-        for (q, text) in [
-            (MaskQuality::Faster, "Faster"),
-            (MaskQuality::Better, "Better"),
-        ] {
-            let b = egui::Button::selectable(mask.quality == q, text);
-            if ui.add_enabled(has_clicks(mask, rows.locked), b).clicked() && mask.quality != q {
-                let params = Workspace::mask_target(rows.of, rows.n, json!({ "quality": q }));
-                sends.push(vec![("grade.mask.set", params)]);
-            }
-        }
+const MODES: [(MorphMode, &str); 4] = [
+    (MorphMode::Shrink, "Shrink"),
+    (MorphMode::Grow, "Grow"),
+    (MorphMode::Opening, "Opening"),
+    (MorphMode::Closing, "Closing"),
+];
+
+const SHAPES: [(MorphShape, &str); 3] = [
+    (MorphShape::Square, "Square"),
+    (MorphShape::Circle, "Circle"),
+    (MorphShape::Diamond, "Diamond"),
+];
+
+fn named<T: PartialEq + Copy>(names: &[(T, &'static str)], v: T) -> &'static str {
+    names.iter().find(|(x, _)| *x == v).map_or("", |(_, n)| n)
+}
+
+fn finesse_label(ui: &mut Ui, text: &str, on: bool) -> bool {
+    let label = egui::Label::new(text).sense(Sense::click());
+    ui.add_enabled(on, label).double_clicked()
+}
+
+fn choice<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    (text, names, on): (&str, &[(T, &'static str)], bool),
+    v: &mut T,
+    usual: T,
+) {
+    if finesse_label(ui, text, on) {
+        *v = usual;
+    }
+    ui.add_enabled_ui(on, |ui| {
+        egui::ComboBox::from_id_salt(text)
+            .selected_text(named(names, *v))
+            .show_ui(ui, |ui| {
+                for &(x, name) in names {
+                    ui.selectable_value(v, x, name);
+                }
+            });
     });
+}
+
+fn count(ui: &mut Ui, (text, on): (&str, bool), v: &mut u32, (low, high, usual): (u32, u32, u32)) {
+    if finesse_label(ui, text, on) {
+        *v = usual;
+    }
+    ui.add_enabled(on, egui::DragValue::new(v).range(low..=high).speed(0.05));
+}
+
+fn amount(ui: &mut Ui, (text, on): (&str, bool), v: &mut f64, (low, high, usual): (f64, f64, f64)) {
+    if finesse_label(ui, text, on) {
+        *v = usual;
+    }
+    let speed = (high - low) / 400.0;
+    let d = egui::DragValue::new(v)
+        .range(low..=high)
+        .speed(speed)
+        .fixed_decimals(1)
+        .update_while_editing(false);
+    ui.add_enabled(on, d);
+}
+
+fn finesse_changes(from: &MaskFinesse, to: &MaskFinesse) -> Map<String, Value> {
+    let fields = [
+        ("mode", from.mode != to.mode, json!(to.mode)),
+        ("shape", from.shape != to.shape, json!(to.shape)),
+        ("radius", from.radius != to.radius, json!(to.radius)),
+        (
+            "iterations",
+            from.iterations != to.iterations,
+            json!(to.iterations),
+        ),
+        (
+            "blur_radius",
+            from.blur_radius != to.blur_radius,
+            json!(to.blur_radius),
+        ),
+        (
+            "in_out_ratio",
+            from.in_out_ratio != to.in_out_ratio,
+            json!(to.in_out_ratio),
+        ),
+        (
+            "black_clip",
+            from.black_clip != to.black_clip,
+            json!(to.black_clip),
+        ),
+        (
+            "white_clip",
+            from.white_clip != to.white_clip,
+            json!(to.white_clip),
+        ),
+    ];
+    (fields.into_iter())
+        .filter(|(_, changed, _)| *changed)
+        .map(|(k, _, v)| (k.to_string(), v))
+        .collect()
+}
+
+fn mask_settings(
+    ui: &mut Ui,
+    (mask, shown): (&MagicMask, MaskFinesse),
+    rows: &Rows,
+    sends: &mut Vec<Asks>,
+) -> Option<MaskFinesse> {
+    let has = has_clicks(mask, rows.locked);
+    let usual = MaskFinesse::default();
+    let mut f = shown;
+    egui::Grid::new("mask_settings")
+        .num_columns(4)
+        .show(ui, |ui| {
+            ui.label("Quality");
+            ui.horizontal(|ui| {
+                for (q, text) in [
+                    (MaskQuality::Faster, "Faster"),
+                    (MaskQuality::Better, "Better"),
+                ] {
+                    let b = egui::Button::selectable(mask.quality == q, text);
+                    if ui.add_enabled(has, b).clicked() && mask.quality != q {
+                        let params =
+                            Workspace::mask_target(rows.of, rows.n, json!({ "quality": q }));
+                        sends.push(vec![("grade.mask.set", params)]);
+                    }
+                }
+            });
+            ui.end_row();
+            choice(ui, ("Mode", &MODES, has), &mut f.mode, usual.mode);
+            choice(ui, ("Shape", &SHAPES, has), &mut f.shape, usual.shape);
+            ui.end_row();
+            let radius = (0, MOST_RADIUS, usual.radius);
+            count(ui, ("Radius", has), &mut f.radius, radius);
+            let iterations = (1, MOST_ITERATIONS, usual.iterations);
+            count(ui, ("Iterations", has), &mut f.iterations, iterations);
+            ui.end_row();
+            let blur = (0.0, MOST_BLUR, usual.blur_radius);
+            amount(ui, ("Blur Radius", has), &mut f.blur_radius, blur);
+            let ratio = (-100.0, 100.0, usual.in_out_ratio);
+            amount(ui, ("In/Out Ratio", has), &mut f.in_out_ratio, ratio);
+            ui.end_row();
+            ui.label("");
+            ui.label("");
+            let black = (0.0, 100.0, usual.black_clip);
+            amount(ui, ("Black Clip", has), &mut f.black_clip, black);
+            ui.end_row();
+            ui.label("");
+            ui.label("");
+            let white = (0.0, 100.0, usual.white_clip);
+            amount(ui, ("White Clip", has), &mut f.white_clip, white);
+            ui.end_row();
+        });
+    (f != shown).then_some(f)
 }
 
 fn tool_button(ui: &mut Ui, tool: &mut Tool, (t, sign, name): (Tool, &str, &str)) {
@@ -397,6 +547,7 @@ impl Workspace {
         let mut go = None;
         let mut tool = self.effects_page.mask.tool;
         let mut hide = self.effects_page.mask.hide_settings;
+        let mut overlay = self.effects_page.mask.overlay;
         let mut sends: Vec<Asks> = Vec::new();
         ui.horizontal(|ui| {
             let buttons = [
@@ -436,6 +587,12 @@ impl Workspace {
                 sends.push(vec![("grade.mask.set", params)]);
             }
             if ui
+                .add(egui::Button::selectable(overlay, "Mask Overlay"))
+                .clicked()
+            {
+                overlay = !overlay;
+            }
+            if ui
                 .add(egui::Button::selectable(!hide, "Mask Settings"))
                 .clicked()
             {
@@ -444,6 +601,12 @@ impl Workspace {
         });
         self.effects_page.mask.tool = tool;
         self.effects_page.mask.hide_settings = hide;
+        self.effects_page.mask.overlay = overlay;
+        let here = |h: &Finessing| h.of == *of && h.node == n;
+        if !self.effects_page.mask.finessing.as_ref().is_some_and(here) {
+            self.effects_page.mask.finessing = None;
+        }
+        let shown = (self.effects_page.mask.finessing.as_ref()).map_or(mask.finesse, |h| h.finesse);
         let rows = Rows {
             p: &p,
             of,
@@ -454,12 +617,38 @@ impl Workspace {
             picked: self.picked_click(of, n, mask.clicks.len()),
         };
         let mut pick = None;
+        let mut finessed = None;
         match hide {
             true => pick = click_list(ui, &mask, &rows, &mut sends),
             false => ui.columns(2, |cols| {
                 pick = click_list(&mut cols[0], &mask, &rows, &mut sends);
-                mask_settings(&mut cols[1], &mask, &rows, &mut sends);
+                finessed = mask_settings(&mut cols[1], (&mask, shown), &rows, &mut sends);
             }),
+        }
+        if let Some(finesse) = finessed {
+            self.effects_page.mask.finessing = Some(Finessing {
+                of: of.clone(),
+                node: n,
+                finesse,
+                sent: None,
+            });
+        }
+        let down = ui.input(|i| i.pointer.any_down());
+        if let Some(h) = &mut self.effects_page.mask.finessing {
+            if h.sent.is_none() && !down {
+                h.sent = Some(Instant::now());
+                let set = finesse_changes(&mask.finesse, &h.finesse);
+                if !set.is_empty() {
+                    let params = Self::mask_target(of, n, Value::Object(set));
+                    sends.push(vec![("grade.mask.set", params)]);
+                }
+            }
+            let landed = h
+                .sent
+                .is_some_and(|t| t.elapsed() > LANDING || mask.finesse == h.finesse);
+            if landed {
+                self.effects_page.mask.finessing = None;
+            }
         }
         if let Some(k) = pick {
             self.effects_page.mask.picked = Some(Picked {
@@ -491,6 +680,22 @@ impl Workspace {
             }
             None => {}
         }
+    }
+
+    pub(super) fn mask_overlay(&self) -> Option<(String, u32)> {
+        let open = self.effects_page.page == Page::Color
+            && self.effects_page.palette == GradePalette::MagicMask;
+        if !open || !self.effects_page.mask.overlay {
+            return None;
+        }
+        let (of, _, stored) = self.grade_shown()?;
+        let n = self.current_grade_node(&stored)?;
+        let GradeOf::Clip(id, layer) = &of else {
+            return None;
+        };
+        let picture = self.project()?.clip(id)?.picture.clone()?;
+        let whole = picture.grade.as_ref()?;
+        Some((id.clone(), whole.stacked_node(*layer, n)))
     }
 
     pub(super) fn mask_controls(&mut self, ui: &egui::Ui, resp: &Response, picture: Rect) -> bool {

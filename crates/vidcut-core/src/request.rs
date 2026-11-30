@@ -4211,9 +4211,10 @@ pub enum Request {
         download: bool,
     },
     /// Change the Magic Mask of a corrector of the grade of a clip: Invert
-    /// Mask, Quality, or one click. The masks of the changed click's subject
-    /// come again from its clicks. A change of Quality makes the masks of
-    /// all the clicks again with the other model.
+    /// Mask, Quality, the Matte Finesse, or one click. The masks of the
+    /// changed click's subject come again from its clicks. A change of
+    /// Quality makes the masks of all the clicks again with the other model.
+    /// A change of the Matte Finesse keeps the masks and the tracks.
     #[serde(rename = "grade.mask.set")]
     GradeMaskSet {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4232,6 +4233,30 @@ pub enum Request {
         /// detail.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         quality: Option<crate::model::MaskQuality>,
+        /// Matte Finesse Mode: `shrink`, `grow`, `opening` or `closing`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<crate::model::MorphMode>,
+        /// Matte Finesse Shape: `square`, `circle` or `diamond`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shape: Option<crate::model::MorphShape>,
+        /// Matte Finesse Radius, from 0 to 5.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        radius: Option<u32>,
+        /// Matte Finesse Iterations, from 1 to 30.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        iterations: Option<u32>,
+        /// Matte Finesse Blur Radius, from 0 to 2000, in steps of 0.1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        blur_radius: Option<f64>,
+        /// Matte Finesse In/Out Ratio, from -100 to 100, in steps of 0.1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        in_out_ratio: Option<f64>,
+        /// Matte Finesse Black Clip, from 0 to 100, in steps of 0.1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        black_clip: Option<f64>,
+        /// Matte Finesse White Clip, from 0 to 100, in steps of 0.1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        white_clip: Option<f64>,
         /// The number of the click that changes, from 1, in the order of the
         /// clicks.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5973,10 +5998,15 @@ pub enum Request {
         /// stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<usize>,
-        /// Show the Mask Settings of the Magic Mask palette: Quality. Left
-        /// out, it stays.
+        /// Show the Mask Settings of the Magic Mask palette: Quality and
+        /// Matte Finesse. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mask_settings: Option<bool>,
+        /// The Mask Overlay of the Magic Mask palette. While the palette is
+        /// open, the viewer shows the picture of the current node, with its
+        /// key tinted red. Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mask_overlay: Option<bool>,
         /// The selected jobs of the render queue (`r1`). Render then renders
         /// them, and with none, all jobs. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]

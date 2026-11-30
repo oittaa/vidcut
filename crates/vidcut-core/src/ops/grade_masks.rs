@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::{Error, Result};
 use crate::masks::{self, MOST_CLICKS, Point};
-use crate::model::{GradeTool, MagicMask, MaskClick, Project};
+use crate::model::{GradeTool, MagicMask, MaskClick, MaskFinesse, MorphMode, MorphShape, Project};
 
 use super::grade::{GradeOf, edited, node, stored, unlocked};
 use super::locate;
@@ -12,6 +12,70 @@ pub struct ClickChange {
     pub on: Option<bool>,
     pub place: Option<[f64; 2]>,
     pub negative: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FinesseChange {
+    pub mode: Option<MorphMode>,
+    pub shape: Option<MorphShape>,
+    pub radius: Option<u32>,
+    pub iterations: Option<u32>,
+    pub blur_radius: Option<f64>,
+    pub in_out_ratio: Option<f64>,
+    pub black_clip: Option<f64>,
+    pub white_clip: Option<f64>,
+}
+
+impl FinesseChange {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+pub const MOST_RADIUS: u32 = 5;
+
+pub const MOST_ITERATIONS: u32 = 30;
+
+pub const MOST_BLUR: f64 = 2000.0;
+
+fn tenths(v: Option<f64>, (low, high): (f64, f64), what: &str) -> Result<Option<f64>> {
+    let Some(v) = v else {
+        return Ok(None);
+    };
+    match v.is_finite() && (low..=high).contains(&v) {
+        true => Ok(Some((v * 10.0).round() / 10.0)),
+        false => Err(Error::invalid(format!(
+            "{what} must be from {low} to {high}"
+        ))),
+    }
+}
+
+fn counted(v: Option<u32>, (low, high): (u32, u32), what: &str) -> Result<Option<u32>> {
+    match v {
+        Some(v) if !(low..=high).contains(&v) => Err(Error::invalid(format!(
+            "{what} must be from {low} to {high}"
+        ))),
+        v => Ok(v),
+    }
+}
+
+pub fn finessed(f: MaskFinesse, c: &FinesseChange) -> Result<MaskFinesse> {
+    let radius = counted(c.radius, (0, MOST_RADIUS), "radius")?;
+    let iterations = counted(c.iterations, (1, MOST_ITERATIONS), "iterations")?;
+    let blur = tenths(c.blur_radius, (0.0, MOST_BLUR), "blur_radius")?;
+    let in_out = tenths(c.in_out_ratio, (-100.0, 100.0), "in_out_ratio")?;
+    let black = tenths(c.black_clip, (0.0, 100.0), "black_clip")?;
+    let white = tenths(c.white_clip, (0.0, 100.0), "white_clip")?;
+    Ok(MaskFinesse {
+        mode: c.mode.unwrap_or(f.mode),
+        shape: c.shape.unwrap_or(f.shape),
+        radius: radius.unwrap_or(f.radius),
+        iterations: iterations.unwrap_or(f.iterations),
+        blur_radius: blur.unwrap_or(f.blur_radius),
+        in_out_ratio: in_out.unwrap_or(f.in_out_ratio),
+        black_clip: black.unwrap_or(f.black_clip),
+        white_clip: white.unwrap_or(f.white_clip),
+    })
 }
 
 fn clip_only(of: &GradeOf) -> Result<()> {
