@@ -12,6 +12,7 @@
 - Measure a turned Merge foreground with Cubic at Size 1, with Invert Transform, and with a move of less than one pixel.
 - Measure the area of a Text+, of a Blur and of the output of a Merge.
 - Find why a Text+ at Size 0.5 in a Merge is not the full kernel of the Text+ at Size 1.
-- Give the picture of each node its area, and stop a Merge read outside that area and its band.
+- Measure the band outside the area of a Merge foreground: the other filters and Sizes, a turn, and mask edges on the left and bottom.
+- When the area and the band are measured, give the picture of each node its area. Then stop a Merge read outside them.
 - Measure a wide Merge kernel with Wrap, Duplicate and Mirror.
 - Read a wide Merge kernel in two passes, across and then down. Then Wrap, Duplicate and Mirror can read the full kernel.
