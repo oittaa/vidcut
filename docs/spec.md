@@ -3846,6 +3846,7 @@ The layouts (p. 2387):
   - A second line follows the path at the distance of its baseline.
   - A border is one box for each character, as on a Circle.
   - The path has no keyframes, and the viewer has no tools for the path ([todo](todo/title-nodes.md)). The `path` value of `comp.set` sets the points.
+  - vidcut keeps at most 128 points in a path, as in a polygon mask.
 
 The shading elements:
 

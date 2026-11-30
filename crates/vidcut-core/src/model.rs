@@ -7706,7 +7706,7 @@ pub struct TextPlus {
     /// The points of the `path`, each `[in handle, point, out handle]`, each
     /// `[x, y]` in picture widths and picture heights from `center`, y up. A
     /// segment goes from a point by its out handle and the in handle of the
-    /// next point. Usual: no points.
+    /// next point. At most 128 points. Usual: no points.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<CurvePoint>,
     /// Where the anchor of the text lies along the `path`, as a part of its

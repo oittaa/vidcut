@@ -8571,7 +8571,7 @@ pub struct NodeChange {
     pub layout_size: Option<f64>,
     /// The points of the path of a `text_plus`, each `[in handle, point,
     /// out handle]`, each `[x, y]` in picture widths and heights from its
-    /// center, y up. An empty list removes the path.
+    /// center, y up, at most 128 points. An empty list removes the path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<Vec<CurvePoint>>,
     /// Where the anchor of a `text_plus` lies along its path, as a part of

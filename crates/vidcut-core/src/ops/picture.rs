@@ -1061,6 +1061,13 @@ fn text_checked(t: &TextPlus) -> Result<TextPlus> {
         let why = format!("a text's {what} is from -1000000 to 1000000");
         within(v, TextPlus::VALUES, &why)?;
     }
+    let most = Mask::POINTS_KEPT;
+    if t.path.len() > most {
+        return Err(Error::invalid(format!(
+            "a text's path has at most {most} points, not {}",
+            t.path.len()
+        )));
+    }
     for v in t.path.iter().flatten().flatten() {
         let why = "a text's path points are from -1000000 to 1000000";
         within(Some(*v), TextPlus::VALUES, why)?;
