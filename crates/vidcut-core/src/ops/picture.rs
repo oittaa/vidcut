@@ -1095,11 +1095,13 @@ fn text_checked(t: &TextPlus) -> Result<TextPlus> {
         let why = format!("a text's {what} is from 0 to 1000000");
         within(v, Mask::SIZES, &why)?;
     }
-    within(
-        t.angle,
-        Mask::TURNS,
-        "a text's angle is from -1000000 to 1000000 degrees",
-    )?;
+    for v in [t.angle, t.x_rotation, t.y_rotation] {
+        within(
+            v,
+            Mask::TURNS,
+            "a text's angles are from -1000000 to 1000000 degrees",
+        )?;
+    }
     let mut shading = Vec::new();
     for s in &t.shading {
         let s = shading_checked(s)?;
