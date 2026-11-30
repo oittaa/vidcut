@@ -3701,7 +3701,15 @@ The transform of the foreground (pp. 2213, 2218):
   - Five sets of reads fit these rules to 0.00002. They are Linear and Box at Size 0.5 and Angle 45, and Cubic at Size 2 and Angle 30.
   - The other two are Linear and Box at Size 1 and Angle 45. Linear at Size 1 and Angle 90 also fits.
   - vidcut: at Size 1 with a turn, each filter other than Nearest Neighbor reads with Linear. Only Linear and Box are measured there ([todo](todo/title-nodes.md)).
-  - vidcut: with Nearest Neighbor and a Size other than 1, the turn also takes the nearest pixel. With Invert Transform, the read has one step. Both are not measured.
+  - With Nearest Neighbor and a Size other than 1, the turn takes the nearest pixel of the first step. Measured at Size 0.5 and 0.7.
+    - A point of the first step on a pixel edge took the pixel above at both Sizes.
+    - Across, it took the right pixel at Size 0.5, and the left pixel in 94 % of the points at Size 0.7. The rule is not measured.
+  - With Invert Transform, the read has the two steps of the inverse transform: first Size 1 / s, then a turn by −θ.
+    - Measured with Linear and Cubic in 3 cases, each with the Center in the middle. Each pixel fit to 0.0011.
+  - The first step is not cut at the frame. Thus a turn can bring in the foreground at its Size from outside the frame.
+  - vidcut: the same, as measured. On a pixel edge, Nearest Neighbor takes the next pixel, to the right and down (not measured).
+    - With Invert Transform and the Center out of the middle, the turn is about the point that shows the middle of the foreground.
+    - This case is not measured.
   - vidcut: the first step also moves the foreground to the Center. A move of less than one pixel with a turn is not measured.
   - At Size 1, Bessel also makes an axis with no move softer. In the reads, the next row gets 0.105 of the value of the row.
   - vidcut: a foreground with no move also goes through the filter. Quadratic, Cubic, Gaussian, Mitchell and Bessel then make it softer. This is not measured yet ([todo](todo/title-nodes.md)).

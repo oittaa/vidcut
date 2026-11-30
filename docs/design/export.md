@@ -1561,6 +1561,7 @@ The draw:
     - With `Merging.turn`, `merge_fore` reads in two steps. The turn maps the pixel to a point of the picture with no turn.
     - `merge_unturned` reads the 4 pixel centers around that point through the map, each with the filter (`merge_read`). Then `merge_fore` weighs them as Linear does.
     - `Merging::of` gives the turn of a Merge with a turn and a Size other than 1 (`Merge::unturned`). At Size 1, it gives Linear in place of the filter.
+    - With Invert Transform, `Merging::of` splits the inverse map with `Merging::read_through`. Thus the inverse read has the same two steps.
     - `merge_filtered` reads each other case. It weighs each pixel in the reach of the kernel, across and down, and divides by the sum of the weights.
     - Where the foreground gets smaller, the kernel gets wider: the length of each row of the map widens it on that axis.
     - `merge_mask` reads the mask of the stage. With `Merging.mask_map`, it reads the mask through that map, as Linear does, and it is 0 outside the picture.

@@ -1452,7 +1452,7 @@ impl Merging {
             (true, true, _) => (None, FilterMethod::Linear),
             (false, _, f) => (None, f),
         };
-        Self {
+        let made = Self {
             replaces: false,
             turn,
             mask_map: None,
@@ -1468,6 +1468,10 @@ impl Merging {
             blend,
             clamp: m.clamps(),
             masks,
+        };
+        match m.invert_transform {
+            true => made.read_through(made.back, (filter, true), (w, h)),
+            false => made,
         }
     }
 }
@@ -1646,7 +1650,7 @@ fn merge_tree(
         fore: f,
         merging: Merging::of(m, mix, size, shaped),
         filter: m.filter(),
-        steps: !m.invert_transform,
+        steps: true,
         reads,
     }
 }
