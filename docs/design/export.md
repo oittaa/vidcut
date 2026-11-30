@@ -472,10 +472,16 @@ To the encoder:
 The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-40954096-41044109)):
 
 - `VideoSettings::written_size` gives the size that the encoder gets. H.264 and HEVC round an odd side up. DNxHR rounds an odd width up, but DNxHR 444 keeps it. The other codecs keep the side.
-- `VideoSettings::drawn_size` gives the size of the draw: the written size with a `video.width` and `video.height`, or else the size of the timeline.
-  - Why: a custom size fits the picture into the file's size with one draw ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-40954096-41044109)).
+- `VideoSettings::drawn_size` gives the size of the draw:
+  - With no `video.width` and `video.height`, the size of the timeline.
+  - With a custom size of the timeline's shape, the written size.
+    - Why: a custom size fits the picture into the file's size with one draw ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-40954096-41044109)).
+  - With a custom size of another shape, the smallest size of the timeline's shape that covers the fit of the frame in the file (`frame_drawn`).
+    - Why: the whole frame of the timeline fits into the file, centered, with its bars ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-40954096-41044109)).
+    - Where the fit has whole sides, the draw has the size of the fit, and `scale_whole` uses the factor 1.
 - `export::validate` refuses a `video.width` or `video.height` outside `TIMELINE_SIDE`.
-- With a rounded side of the timeline, the draw stays at the size of the timeline (`VideoFrames::written_at`, `Screen::write_at`).
+- When the draw is not at the written size, `VideoFrames::written_at` and `Screen::write_at` keep the written size.
+  - This occurs with a rounded side of the timeline, and with a custom size of another shape.
 - `Screen::encoded` then draws that `Wide` as one picture into a second `Wide` at the written size (`scale_whole`). `fs_encode` reads the second `Wide`.
   - Why: the fit of a layer is at the size of the timeline ([spec §13](../spec.md#the-fit-to-the-timeline)). A draw at the written size gives another factor and other bars.
   - `Level::centered` gives one factor for both axes and centers the picture. It takes the smaller factor, so that the whole picture fits.

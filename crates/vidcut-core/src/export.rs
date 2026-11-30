@@ -717,9 +717,12 @@ impl VideoSettings {
     }
 
     pub fn drawn_size(&self, timeline: (u32, u32)) -> (u32, u32) {
+        let (w, h) = self.asked_size(timeline);
+        let (tw, th) = (u64::from(timeline.0), u64::from(timeline.1));
         match self.width {
-            Some(_) => self.written_size(timeline),
             None => timeline,
+            Some(_) if u64::from(w) * th == u64::from(h) * tw => self.written_size(timeline),
+            Some(_) => frame_drawn(timeline, self.written_size(timeline)),
         }
     }
 
@@ -1128,6 +1131,16 @@ pub fn turned(
         (v.width, v.height) = (Some(h), Some(w));
     }
     settings
+}
+
+fn frame_drawn((tw, th): (u32, u32), (fw, fh): (u32, u32)) -> (u32, u32) {
+    let (mut a, mut b) = (tw, th);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    let (uw, uh) = (tw / a, th / a);
+    let n = fw.div_ceil(uw).min(fh.div_ceil(uh)).max(1);
+    (n * uw, n * uh)
 }
 
 fn video(codec: VideoCodec, quality: Option<u32>) -> VideoSettings {
@@ -1856,6 +1869,29 @@ mod tests {
             size_on("tiktok-1080p", (1080, 1080)),
             (Some(1920), Some(1080))
         );
+    }
+
+    #[test]
+    fn a_size_of_another_shape_draws_the_timeline_frame_at_its_fit() {
+        let drawn = |name: &str, timeline: (u32, u32)| {
+            let p = builtin_presets().into_iter().find(|p| p.name == name);
+            p.unwrap()
+                .settings_for(timeline)
+                .video
+                .unwrap()
+                .drawn_size(timeline)
+        };
+        assert_eq!(drawn("tiktok-720p", (1080, 1080)), (720, 720));
+        assert_eq!(drawn("tiktok-1080p", (1080, 1080)), (1080, 1080));
+        assert_eq!(drawn("tiktok-720p", (2560, 1080)), (1280, 540));
+        assert_eq!(drawn("tiktok-720p", (1080, 1350)), (720, 900));
+        assert_eq!(drawn("tiktok-720p", (3840, 2160)), (1280, 720));
+        let custom = VideoSettings {
+            width: Some(2001),
+            height: Some(1600),
+            ..video(VideoCodec::H264, None)
+        };
+        assert_eq!(custom.drawn_size((1280, 720)), (2016, 1134));
     }
 
     #[test]
