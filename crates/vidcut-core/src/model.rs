@@ -5798,6 +5798,20 @@ pub struct MagicMask {
     /// Quality: the model that makes the maps. Left out for `faster`.
     #[serde(default, skip_serializing_if = "MaskQuality::is_usual")]
     pub quality: MaskQuality,
+    /// The reference frame: the frame of the first click on the mask when
+    /// it had no click. Tracks start on it. It stays after a delete of that
+    /// click. Left out before the first click.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<i64>,
+    /// The first and the last frame that the tracks reached. Left out
+    /// before a track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tracked: Option<[i64; 2]>,
+    /// The first and the last tracked frame whose maps are current. The
+    /// other tracked frames need a track again. Left out when no tracked
+    /// frame is current.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<[i64; 2]>,
     /// One map for each subject on each frame that has clicks of it that
     /// are on, and on each frame that a track of it reached. Left out when
     /// there is none.

@@ -402,14 +402,18 @@ flowchart TD
 The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292-32963297)) has three parts:
 
 - The project keeps the clicks, Invert Mask, Quality and the names of the maps (`MagicMask`, `MaskClick`, `MaskMap`).
+  - It also keeps the reference frame, the frames that the tracks reached and the current part of them.
 - `vidcut_core::masks` keeps the maps. Each map holds the logits of one subject on one frame.
 - The key stage scales each map to the frame on the GPU, and cuts it at 0.
 
 **A request.** `grade.mask.click`, `grade.mask.set` and `grade.mask.clear` go through `editor::mask_edit`:
 
 - `ops::grade_masks` changes the clicks. `clicked` chooses the subject of a new click with `subject_at`, which reads the maps of its frame.
+  - The first click on a mask with no click sets the reference frame.
 - `editor::mask_maps` makes the needs of the subjects that the request changed (`MaskNeed`).
-  - A change of Quality changes all the subjects of all the frames with clicks.
+  - Each changed frame outdates the tracked frames past it, away from the reference frame (`grade_masks::outdated`). Their maps go.
+  - A frame that loses the last click of a subject also outdates itself, because it keeps no map of that subject.
+  - A change of Quality changes all the subjects of all the frames with clicks, and outdates all the tracked frames.
   - `masks::Size::of` gives the model from Quality and the preference `ColorPrefs::magic_mask_large`. Each need holds it.
   - `mask_plan` gives the picture that comes into the corrector: the plan of `solo_plan`, with the input of the node as the output of the grade.
   - The plan leaves out the Magic Mask of the node itself. Thus a click does not change the picture that the next click reads.
@@ -420,10 +424,11 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 
 **A track.** `grade.mask.track` goes through `editor::mask_track`:
 
-- The subjects are those with clicks that are on, on the frame of `at` (`grade_masks::clicked_subjects`).
+- The subjects are those with clicks that are on, on the reference frame (`grade_masks::clicked_subjects`).
 - `mask_track_plan` gives the picture that comes into the corrector on all the frames of the track.
   - It is the plan of `solo_plan` over a range of frames. The grade keeps its keyframes, and the renderer resolves them on each frame.
-- Each frame of the clip that the track reaches gets a `MaskMap` with `from`, the frame of the clicks.
+- Each frame of the clip that the track reaches gets a `MaskMap` with `from`, the reference frame.
+  - The track replaces the maps of the frames that it reaches. It joins its frames to `tracked` and to `current`.
   - A retimed clip can show one frame of the clip on more than one frame of the timeline. The first of them that the track reaches gives the map.
 - The name of a tracked map is a digest of the model, the plan and the clicks of its subject. It also holds its own frame and the frame of the clicks.
 - `TrackNeed` lists the names with their frames in the plan. `editor::mask_tracked` runs `Env::subject_tracks` when the store lacks a name.
@@ -432,7 +437,6 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 - `masks::RULES` holds the rules that the runs measure later. Until then they are vidcut's choice:
   - `joins`: a positive click on the mask of a subject goes to that subject.
   - `clicked_stays`: a frame with clicks of a subject keeps the map of its clicks.
-  - `clicks_drop_tracked`: a change of the clicks on a frame removes the maps tracked from them (`mask_maps`).
 - The edge of the mask is `MASK_CUT` in the key shader.
 
 **The palette.** `Workspace::magic_mask_body` draws the Magic Mask palette of the Color page (`GradePalette::MagicMask`):
@@ -444,11 +448,13 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 - `Workspace::mask_controls` draws the clicks of the frame in the viewer. It maps them with the `Framing` of the Window palette.
   - A click adds a click of the tool, and selects it. A drag away from a dot adds a click at the press (`Workspace::mask_click`).
   - A drag of a dot moves its click, and `grade.mask.set` goes when the mouse button comes up.
-- The tracked frames come from the maps that a track made (`magic_mask::tracked_frames`).
-- A track button tracks from the frame of the clicks that the frame at the playhead comes from (`magic_mask::source`).
-  - Track One Frame finds its frame at the edge of the tracked frames (`magic_mask::one_frame`). The `player.seek` goes after the track request.
-  - The jumps to the first and the last frame stop at click frames and at the edges (`magic_mask::stop`).
+- The Overall Track bar draws `tracked` in red and `current` in blue over it (`magic_mask::overall`).
+- A track button sends the track, then a `player.seek` to its end frame (`magic_mask::track_end`).
+  - Track One Frame finds its `length` and its frame from `current` and the reference frame (`magic_mask::one_frame`).
+  - The jumps to the first and the last frame stop at click frames and at the ends of `current` (`magic_mask::stop`).
   - Stop Tracking cancels the jobs of kind `mask_track`.
+- The delete button of a row also sends a `player.seek` to the frame of the click. A right-click opens Delete Stroke.
+- Mask Settings hides the right half (`MaskPalette::hide_settings`).
 - The Delete key deletes the selected click (`Workspace::delete_mask_click`).
 
 **The model.** `AvEnv::subject_masks` renders the frame of the plan in float with `floats_sized`. Then `mask::find` in vidcut-av runs SAM 2.1:

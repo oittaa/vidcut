@@ -4176,7 +4176,8 @@ pub enum Request {
     /// into the corrector on that frame. A positive click outside the mask
     /// starts a new subject. A click on the mask of a subject changes that
     /// subject. A negative click outside the mask changes the last subject
-    /// of the frame. On a frame with no click, it starts a new subject.
+    /// of the frame. On a frame with no click, it starts a new subject. The
+    /// first click on a mask with no click gives its reference frame.
     /// Returns the `subject` and the number of the `click`.
     #[serde(rename = "grade.mask.click")]
     GradeMaskClick {
@@ -4272,13 +4273,14 @@ pub enum Request {
         #[serde(default)]
         download: bool,
     },
-    /// Magic Mask: carry the subjects of the clicks on a frame through the
-    /// frames before and after it. The model remembers each subject on the
-    /// frames that it has seen, and finds it again on the next frame. Each
-    /// frame that the track reaches gets a map of each subject. A frame
-    /// with clicks of a subject keeps the map of its clicks. A track again
-    /// from the same frame replaces the maps of the last one. A change of
-    /// the clicks on that frame removes them. Returns the `subjects`, the
+    /// Magic Mask: carry the subjects of the clicks on the reference frame
+    /// through the frames before and after it. The model remembers each
+    /// subject on the frames that it has seen, and finds it again on the
+    /// next frame. Each frame that the track reaches gets a map of each
+    /// subject. A frame with clicks of a subject keeps the map of its
+    /// clicks. A track replaces the maps of the frames that it reaches. A
+    /// change of a click makes the tracked frames past it, away from the
+    /// reference frame, need a track again. Returns the `subjects`, the
     /// first and the last frame of the track (`first`, `last`), and the
     /// count of the new `maps`.
     #[serde(rename = "grade.mask.track")]
@@ -4292,15 +4294,12 @@ pub enum Request {
         /// The number of the corrector, from 1. Left out: node 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
-        /// The frame of the clicks that the track starts from. Left out:
-        /// the playhead.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at: Option<TimeSpec>,
-        /// The ways the track goes from that frame. Usual: `both`.
+        /// The ways the track goes from the reference frame. Usual: `both`.
         #[serde(default)]
         way: TrackWay,
-        /// The most frames that the track goes in each `way`, from 1.
-        /// Without it, the track goes to the start or the end of the clip.
+        /// The most frames that the track goes in each `way`. With 0, the
+        /// track reaches only the reference frame. Without it, the track
+        /// goes to the start or the end of the clip.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         length: Option<u32>,
         /// Download the model of the Quality when it is not on this
@@ -5974,6 +5973,10 @@ pub enum Request {
         /// stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<usize>,
+        /// Show the Mask Settings of the Magic Mask palette: Quality. Left
+        /// out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mask_settings: Option<bool>,
         /// The selected jobs of the render queue (`r1`). Render then renders
         /// them, and with none, all jobs. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
