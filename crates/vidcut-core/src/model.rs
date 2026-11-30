@@ -7036,6 +7036,17 @@ pub struct Tracker {
     /// Where a track puts the new part of a path. Usual: `pattern_center`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path_center: Option<PathCenter>,
+    /// Off, the viewer shows no name over the box of a pattern. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub show_pattern_names: bool,
+    /// On, the viewer shows the picture under a pattern enlarged while the
+    /// box of the pattern moves. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub enlarge_pattern: bool,
+    /// How many times larger than its box the viewer shows a moved pattern,
+    /// from 2 to 1000000. Usual: 5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enlargement_scale: Option<f64>,
     /// The values of Find of the tracker. `motion.find` takes each value
     /// that its request leaves out from them. Usual: none, which gives the
     /// usual values.

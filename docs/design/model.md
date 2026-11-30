@@ -789,6 +789,8 @@ Writing:
     - `Tracker.path_center` tells where a track puts the new part of a path (`PathCenter`, [analysis](analysis.md#tracks)).
     - Why: a track from Select Time starts from the box of the last handle drag, also where the path has a box. The viewer and the track take the same box.
     - The `AdaptiveMode` and the Match Tolerance of the `Tracker` act on its `point` patterns.
+    - `Tracker.show_pattern_names`, `Tracker.enlarge_pattern` and `Tracker.enlargement_scale` change only the viewer. `Composition::hold` sets them to their usual values.
+    - Why: a change of them then makes no new key of the render cache.
     - A `Pattern` has its own keyframes (`Pattern.keys`): its offsets, and the search area of a `point` pattern. `comp.set` and `comp.key` reach them with `pattern`.
     - `Node::sampled` samples them with the node. A track takes the search area on its first frame.
   - The Center of a node can follow a pattern of a Tracker of the same composition (`Node.connect`, a `Connect`).

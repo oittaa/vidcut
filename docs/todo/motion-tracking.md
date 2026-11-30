@@ -8,7 +8,8 @@
 - Measure whether a track follows the keyframes of Search Width and Search Height.
 - Measure the kernels of the Filter Method of a Tracker at Size 8 and 0.25, as for a Merge.
 - The outputs Perspective Position, Steady and Unsteady of the Tracker.
-- The pattern names, Enlarge on Drag and the search scale on the Options tab of the Tracker.
+- Measure the rule of Search Scale of the Tracker, then build it.
+- Check Show Pattern Names and the enlarged view of the Tracker in the GUI.
 - The flipbook and the confidence bar of a Point pattern. Measure the rate of Play first.
 - The other tools of a selected path in the viewer, for example Smooth, Linear and Show Key Points.
 - Measure what Delete does to the first and the last frame point of a tracked part, and to a key in a gap.

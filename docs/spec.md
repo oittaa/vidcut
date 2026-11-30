@@ -4542,6 +4542,23 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
     - A drag of an edge of the search area, or Search Width and Search Height in the Inspector, change its size (p. 2847).
     - vidcut: a drag resizes the search area from its middle, as for the box. Each side is from 0.001 to 1.
   - vidcut: a found path has no box before its first frame and after its last frame. There, the viewer shows no box for its pattern. Its masks have no effect there.
+- The Display Options tab of the Tracker sets how the viewer shows the patterns (p. 2854).
+  - Show Pattern Names: on. Off, the viewer shows no name of a pattern. The boxes stay.
+  - During a drag of the handle of a pattern, its name does not show. This is so with Enlarge Pattern on Dragging on and off.
+  - Enlarge Pattern on Dragging: on. On, a drag that places a box shows an enlarged view of the picture under the box (p. 2854).
+    - The drag of the handle of a Point pattern shows it. So does a drag from the middle of the first pattern.
+    - The enlarged view is the box at rest times Enlargement Scale. It is centered on the current center of the box.
+    - It shows the picture under the box where the box is now. It has a solid edge and a dashed cross through its center. No other box shows in it.
+    - Off, the drag shows the box at its usual size and the dashed search area.
+  - Enlargement Scale: 5. The slider goes from 2 to 15. A typed value goes up to 1000000, and a typed value below 2 gives 2.
+    - At 2, 5 and 10, the enlarged view had the size of the box times the scale, within 2 screen pixels.
+    - vidcut: the Inspector keeps the value from 2 to 1000000. `comp.set` refuses a value outside.
+  - Search Scale [Point Only]: 1. The slider goes from 0.001 to 5. A typed value goes up to 1000000, and a typed value below 0.001 gives 0.001.
+    - The manual says that it controls the scale of the search area of a Point pattern (p. 2854).
+    - The dashed search area does not change on the screen. Search Width and Search Height do not change.
+    - It changes a track. It is not a factor on the search area: Search Width × 2 gives another path than Search Scale 2.
+    - It does not change a track of the first pattern.
+    - vidcut: Search Scale is not built. Its rule is not known ([todo](todo/motion-tracking.md)).
 - A track of a Point pattern looks for the pixels of its box (pp. 1785–1787, 2842–2847):
   - On the next frame, the track looks for the pattern only in the search area (p. 2842). A larger area follows a faster move, and it takes longer.
   - The manual says that the Tracker picks the channel from the contrast, the clarity and the reliability of each channel (pp. 1785, 2846). The user can pick a color channel, the luminance or the alpha instead (p. 1785).
@@ -4736,6 +4753,7 @@ Requests: `comp.add`, `comp.set`, `comp.connect`, `comp.rename`, `comp.remove`, 
 `gui.page_time` moves and plays the playhead of the page. `comp.loop` sets Loop and Ping Pong. `player.bounds` holds play of the timeline between two frames.
 `comp.set` and `comp.key` take a `frame` of the composition. Without it, they take the frame at the playhead. `comp.paste` takes `after`, `place` or `replace`.
 `comp.set` with `connect` connects the Center of a mask to a pattern. `comp.set` with `operation` sets the Operation of a Tracker.
+`comp.set` with `show_pattern_names`, `enlarge_pattern` and `enlargement_scale` sets the Display Options of a Tracker.
 `motion.track` tracks a pattern of a Tracker, and `motion.find` gives it patterns. Each pattern holds its path: `motion.list` reads it, and `motion.add`, `motion.set` and `motion.remove` change it.
 
 ### 8.20 Primaries palette (pp. 118, 3141–3159)

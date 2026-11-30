@@ -1230,6 +1230,8 @@ fn tracker_checked(t: &Tracker) -> Result<Tracker> {
     within(t.custom_time, Tracker::TIMES, why)?;
     let why = "a tracker's fade frames are from 0 to 1000000";
     within(t.fade_frames, Tracker::FADES, why)?;
+    let why = "a tracker's enlargement scale is from 2 to 1000000";
+    within(t.enlargement_scale, Tracker::ENLARGEMENTS, why)?;
     if let Some(why) = t.find.as_ref().and_then(FindValues::problem) {
         return Err(Error::invalid(format!("a tracker's find values: {why}")));
     }
@@ -1271,6 +1273,7 @@ fn tracker_checked(t: &Tracker) -> Result<Tracker> {
         adaptive_mode: t.adaptive_mode.filter(|a| *a != AdaptiveMode::default()),
         match_tolerance: t.match_tolerance.filter(|v| *v != Tracker::TOLERANCE),
         path_center: t.path_center.filter(|c| *c != PathCenter::default()),
+        enlargement_scale: t.enlargement_scale.filter(|v| *v != Tracker::ENLARGEMENT),
         find: t.find.filter(|f| *f != FindValues::default()),
         made: t.made.filter(|m| *m as usize > t.patterns.len()),
         ..t.clone()

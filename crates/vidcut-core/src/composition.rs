@@ -380,6 +380,8 @@ impl Tracker {
     pub const MOST_POINTS: u32 = 1000;
     pub const FADE: f64 = 25.0;
     pub const FADES: (f64, f64) = (0.0, 1e6);
+    pub const ENLARGEMENT: f64 = 5.0;
+    pub const ENLARGEMENTS: (f64, f64) = (2.0, 1e6);
 
     pub fn of(patterns: Vec<Pattern>) -> Self {
         Self {
@@ -406,6 +408,9 @@ impl Tracker {
             adaptive_mode: None,
             match_tolerance: None,
             path_center: None,
+            show_pattern_names: true,
+            enlarge_pattern: true,
+            enlargement_scale: None,
             find: None,
             made: None,
         }
@@ -461,6 +466,10 @@ impl Tracker {
 
     pub fn fade(&self) -> f64 {
         self.fade_frames.unwrap_or(Self::FADE)
+    }
+
+    pub fn enlargement(&self) -> f64 {
+        self.enlargement_scale.unwrap_or(Self::ENLARGEMENT)
     }
 }
 
@@ -2719,6 +2728,9 @@ impl Composition {
             let Tool::Tracker(t) = &mut n.tool else {
                 continue;
             };
+            t.show_pattern_names = true;
+            t.enlarge_pattern = true;
+            t.enlargement_scale = None;
             for (i, pattern) in t.patterns.iter_mut().enumerate() {
                 let followed = on.iter().any(|(t, k)| *t == name && *k as usize == i + 1);
                 let path = pattern.path.take().filter(|_| followed);

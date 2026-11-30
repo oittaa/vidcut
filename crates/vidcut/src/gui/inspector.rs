@@ -3514,6 +3514,16 @@ impl Workspace {
             if comp.mask_picture(node).is_some() {
                 picture_mask_rows(ui, slot, node, acts);
             }
+            let names = (slot, "Show Pattern Names", t.show_pattern_names, true);
+            check(ui, names, "show_pattern_names", acts);
+            let enlarge = (slot, "Enlarge Pattern on Dragging", t.enlarge_pattern, true);
+            check(ui, enlarge, "enlarge_pattern", acts);
+            let id = ui.scope_id().with(("enlargement", &clip.id, &node.name));
+            let now = (t.enlargement(), Tracker::ENLARGEMENT);
+            let range = (Tracker::ENLARGEMENTS, 0.1);
+            if let Some(v) = number_row(ui, (id, "Enlargement Scale"), now, range) {
+                acts.push(node_set(slot, "enlargement_scale", json!(v)));
+            }
             if !moving {
                 return;
             }

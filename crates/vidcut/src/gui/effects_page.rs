@@ -1897,7 +1897,7 @@ impl Workspace {
             FontId::proportional(11.0),
             theme::colors().text_dim,
         );
-        self.pattern_handles(ui, area_resp, picture, (c, &comp));
+        self.pattern_handles(ui, area_resp, (picture, texture), (c, &comp));
         self.node_handles(ui, area_resp, picture, c, &comp, size);
         self.tracker_paths(ui, area_resp, picture, (c, &comp));
     }
@@ -1911,7 +1911,7 @@ impl Workspace {
         &mut self,
         ui: &mut egui::Ui,
         resp: &egui::Response,
-        picture: Rect,
+        (picture, texture): (Rect, Option<egui::TextureId>),
         (clip, comp): (&Clip, &Composition),
     ) {
         let rev = self.project().map_or(0, |p| p.rev);
@@ -1971,27 +1971,59 @@ impl Workspace {
                     .as_ref()
                     .is_some_and(|(c, n, i)| *c == clip.id && n == name && *i == k);
                 let color = if on { colors.accent } else { Color32::WHITE };
-                painter.rect_stroke(
-                    r,
-                    CornerRadius::ZERO,
-                    Stroke::new(1.0, color),
-                    StrokeKind::Middle,
-                );
-                let (c, stroke) = (screen(crossed.center), Stroke::new(1.0, color));
+                let stroke = Stroke::new(1.0, color);
+                let point = pattern.kind() == PatternKind::Point;
+                let dragged = moved.filter(|b| b.sent.is_none());
+                let lifted = dragged.is_some_and(|b| b.edge == Edge::Handle);
+                let placing =
+                    lifted || dragged.is_some_and(|b| b.edge == Edge::Middle && !point && together);
+                let enlarged = (placing && t.enlarge_pattern)
+                    .then(|| Rect::from_center_size(r.center(), r.size() * t.enlargement() as f32));
+                match enlarged {
+                    Some(big) => {
+                        if let Some(texture) = texture {
+                            let uv = Rect::from_min_max(
+                                pos2(
+                                    (area.center[0] - half[0]) as f32,
+                                    (area.center[1] - half[1]) as f32,
+                                ),
+                                pos2(
+                                    (area.center[0] + half[0]) as f32,
+                                    (area.center[1] + half[1]) as f32,
+                                ),
+                            );
+                            painter.image(texture, big, uv, Color32::WHITE);
+                        }
+                        painter.rect_stroke(big, CornerRadius::ZERO, stroke, StrokeKind::Middle);
+                        for line in [
+                            [big.left_center(), big.right_center()],
+                            [big.center_top(), big.center_bottom()],
+                        ] {
+                            painter.extend(egui::Shape::dashed_line(&line, stroke, DASH, DASH));
+                        }
+                    }
+                    None => {
+                        painter.rect_stroke(r, CornerRadius::ZERO, stroke, StrokeKind::Middle);
+                    }
+                }
+                let c = screen(crossed.center);
                 painter.line_segment([c - vec2(HANDLE, 0.0), c + vec2(HANDLE, 0.0)], stroke);
                 painter.line_segment([c - vec2(0.0, HANDLE), c + vec2(0.0, HANDLE)], stroke);
-                let point = pattern.kind() == PatternKind::Point;
-                let indent = if point { 2.0 * HANDLE + 2.0 } else { 0.0 };
-                painter.text(
-                    r.left_top() + vec2(indent, -(HANDLE + 2.0)),
-                    Align2::LEFT_BOTTOM,
-                    &pattern.name,
-                    FontId::proportional(11.0),
-                    color,
-                );
+                if t.show_pattern_names && !lifted {
+                    let indent = if point { 2.0 * HANDLE + 2.0 } else { 0.0 };
+                    painter.text(
+                        r.left_top() + vec2(indent, -(HANDLE + 2.0)),
+                        Align2::LEFT_BOTTOM,
+                        &pattern.name,
+                        FontId::proportional(11.0),
+                        color,
+                    );
+                }
                 if point {
                     let handle = handle_of(r);
-                    painter.rect_filled(handle, CornerRadius::ZERO, color);
+                    if enlarged.is_none() {
+                        painter.rect_filled(handle, CornerRadius::ZERO, color);
+                    }
                     handles.push((name.clone(), k, handle, area));
                     let search = match held.and_then(|b| b.search) {
                         Some(s) => s,
@@ -2003,7 +2035,7 @@ impl Workspace {
                         screen([area.center[0] + half[0], area.center[1] + half[1]]),
                     );
                     let near = hover.is_some_and(|h| outer.expand(GRIP).contains(h));
-                    if near || held.is_some() {
+                    if (near || held.is_some()) && enlarged.is_none() {
                         let corners = [
                             outer.left_top(),
                             outer.right_top(),

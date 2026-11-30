@@ -572,6 +572,9 @@ fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
             given(&mut left.adaptive_mode, &mut t.adaptive_mode);
             given(&mut left.match_tolerance, &mut t.match_tolerance);
             given(&mut left.path_center, &mut t.path_center);
+            taken(&mut left.show_pattern_names, &mut t.show_pattern_names);
+            taken(&mut left.enlarge_pattern, &mut t.enlarge_pattern);
+            given(&mut left.enlargement_scale, &mut t.enlargement_scale);
             given(&mut left.find, &mut t.find);
         }
         Tool::Merge(m) => {
