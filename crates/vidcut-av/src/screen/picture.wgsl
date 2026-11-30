@@ -1658,6 +1658,8 @@ struct Merging {
     how: vec4<f32>,
     slide: vec4<f32>,
     more: vec4<f32>,
+    turn_x: vec4<f32>,
+    turn_y: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> merging: Merging;
@@ -1890,6 +1892,35 @@ fn merge_filtered(q: vec2<f32>, size: vec2<i32>, edges: i32) -> vec4<f32> {
 }
 
 fn merge_fore(at: vec2<f32>) -> vec4<f32> {
+    if merging.turn_x.w < 0.5 {
+        return merge_read(at);
+    }
+    let p = vec2<f32>(
+        dot(merging.turn_x.xy, at) + merging.turn_x.z,
+        dot(merging.turn_y.xy, at) + merging.turn_y.z,
+    );
+    let g = floor(p - 0.5) + 0.5;
+    let t = p - g;
+    if i32(merging.more.y) == 0 {
+        return merge_unturned(g + select(vec2<f32>(0.0), vec2<f32>(1.0), t >= vec2<f32>(0.5)));
+    }
+    let a = merge_unturned(g);
+    let b = merge_unturned(g + vec2<f32>(1.0, 0.0));
+    let c = merge_unturned(g + vec2<f32>(0.0, 1.0));
+    let d = merge_unturned(g + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
+}
+
+fn merge_unturned(g: vec2<f32>) -> vec4<f32> {
+    let r = g - vec2<f32>(merging.turn_x.z, merging.turn_y.z);
+    let back = vec2<f32>(
+        merging.turn_x.x * r.x + merging.turn_y.x * r.y,
+        merging.turn_x.y * r.x + merging.turn_y.y * r.y,
+    );
+    return merge_read(back);
+}
+
+fn merge_read(at: vec2<f32>) -> vec4<f32> {
     if merging.x.w < 0.5 {
         return vec4<f32>(0.0);
     }

@@ -8,6 +8,6 @@
 - Character Level Styling and the text modifiers of Text+.
 - Text edits and Center handles of Text+ in the viewer.
 - Flatten Transform of the Merge tool.
-- Find the rule of the filters of the Merge tool on a turned foreground. Two reads do not fit a kernel on the axes of the foreground.
+- Measure a turned Merge foreground with Cubic at Size 1, with Invert Transform, and with a move of less than one pixel.
 - Measure a Merge at Size 1 with no move, with Gaussian and with Bessel: is the foreground softer?
 - Read the whole kernel of a Merge filter at a Size below 0.125.

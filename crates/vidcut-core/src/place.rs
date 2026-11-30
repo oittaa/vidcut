@@ -1365,15 +1365,24 @@ pub struct Merging {
     pub clamp: bool,
     pub masks: Masks,
     pub replaces: bool,
+    pub turn: Option<[f64; 6]>,
 }
 
 impl Merging {
     pub fn of(m: &Merge, blend: f64, (w, h): (f64, f64), masks: Masks) -> Self {
+        let turned = m.turn() != 0.0 && !m.invert_transform;
+        let (turn, filter) = match (turned, m.scale() == 1.0, m.filter()) {
+            (true, false, f) => (Some(m.unturned((w, h))), f),
+            (true, true, FilterMethod::NearestNeighbor) => (None, FilterMethod::NearestNeighbor),
+            (true, true, _) => (None, FilterMethod::Linear),
+            (false, _, f) => (None, f),
+        };
         Self {
             replaces: false,
+            turn,
             back: m.lookup((w, h)),
             edges: m.edges(),
-            filter: m.filter(),
+            filter,
             window: m.window(),
             mode: m.mode(),
             operator: m.operator(),
@@ -1420,6 +1429,20 @@ impl Merge {
         };
         let [x, y] = [row(0), row(1)];
         Some([x[0], x[1], x[2], y[0], y[1], y[2]])
+    }
+
+    pub fn unturned(&self, (w, h): (f64, f64)) -> [f64; 6] {
+        let [cx, cy] = self.middle();
+        let c = [cx * w, (1.0 - cy) * h];
+        let (sin, cos) = self.turn().to_radians().sin_cos();
+        [
+            cos,
+            -sin,
+            c[0] - cos * c[0] + sin * c[1],
+            sin,
+            cos,
+            c[1] - sin * c[0] - cos * c[1],
+        ]
     }
 }
 
