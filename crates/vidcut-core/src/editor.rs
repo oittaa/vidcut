@@ -6104,6 +6104,7 @@ fn mutate(
             inner,
             outer,
             at,
+            frame_mode,
         } => {
             let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
             let at = time_or_playhead(p, at.as_ref(), playhead)?;
@@ -6125,7 +6126,10 @@ fn mutate(
                 inner: inner.clone(),
                 outer: outer.clone(),
             };
-            ops::grade_windows::set(p, &of, (*node, *window), &change, at)?;
+            match frame_mode {
+                true => ops::grade_windows::set_frame(p, &of, (*node, *window), &change, at)?,
+                false => ops::grade_windows::set(p, &of, (*node, *window), &change, at)?,
+            }
             Value::Null
         }
         Request::GradeWindowRemove {
@@ -6150,6 +6154,32 @@ fn mutate(
         } => {
             let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
             ops::grade_windows::track(p, &of, (*node, *window), Some(track))?;
+            Value::Null
+        }
+        Request::GradeWindowMoveAdd {
+            clip,
+            timeline,
+            layer,
+            node,
+            window,
+            at,
+        } => {
+            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
+            let at = time_or_playhead(p, at.as_ref(), playhead)?;
+            ops::grade_windows::move_add(p, &of, (*node, *window), at)?;
+            Value::Null
+        }
+        Request::GradeWindowMoveRemove {
+            clip,
+            timeline,
+            layer,
+            node,
+            window,
+            at,
+        } => {
+            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
+            let at = time_or_playhead(p, at.as_ref(), playhead)?;
+            ops::grade_windows::move_remove(p, &of, (*node, *window), at)?;
             Value::Null
         }
         Request::GradeWindowTrackClear {

@@ -1107,6 +1107,7 @@ fn cleared(
                 on: false,
                 name: w.name.clone(),
                 track: w.track.clone(),
+                moves: w.moves.clone(),
                 ..GradeWindow::new(w.shape.kind(), size)
             });
         }
@@ -1781,8 +1782,13 @@ pub fn copy(p: &Project, of: &GradeOf, n: u32) -> Result<CopiedNode> {
 }
 
 pub(super) fn shift_tracks<'a>(windows: impl Iterator<Item = &'a mut GradeWindow>, by: i64) {
-    for t in windows.filter_map(|w| w.track.as_mut()) {
-        t.first += by;
+    for w in windows {
+        if let Some(t) = w.track.as_mut() {
+            t.first += by;
+        }
+        for m in &mut w.moves {
+            m.frame += by;
+        }
     }
 }
 
