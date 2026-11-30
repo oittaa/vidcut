@@ -8784,12 +8784,14 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
       - Thus a picture from V1 to V2 takes its sound from A1 to A2. A sound from A1 to A2 takes its picture from V1 to V2.
       - Each part writes over the clips at its new place. A clip on a track that no part goes to is not changed.
       - Measured in Resolve 21.2 with 4 drags of a linked picture and sound. Two of them had clips in the way on A1, or on A1 and A2.
+      - Each drag changed one track. A change of 2 or more tracks is not measured.
     - A part on a locked track stays where it is. The other parts move, and they stay linked. Thus they are out of sync.
       - Measured with a drag of the picture to another track, with the sound on a locked track.
     - vidcut: a part on a locked track also stays in a move on the same track (not measured).
     - vidcut: a part whose new track is locked stays where it is (not measured).
     - vidcut: a part that would go above the first track of its kind goes on that first track. A missing track is added (not measured).
     - vidcut: a move of a part, while the part on V1 is on a locked track, is refused (not measured).
+    - vidcut: each other edit of a clip with a part on a locked track is refused (not measured).
     - An edit that writes on one track does not write on the other parts: `edit.overwrite`, `edit.ripple_overwrite`, `edit.place_on_top`, `edit.source_overwrite` and `edit.paste`.
     - After such an edit the parts can differ in place or length. They stay in their link group.
     - A timeline drag shows only the part under the pointer. The other parts move when the drag ends.

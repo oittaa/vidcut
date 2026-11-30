@@ -1375,12 +1375,21 @@ fn track_shift(p: &mut Project, ids: &[String], track: &str) -> Result<isize> {
 }
 
 fn shifted(p: &mut Project, id: &str, shift: Option<isize>) -> Option<String> {
-    let shift = shift.filter(|&s| s != 0)?;
     let (ti, _) = p.find_clip(id)?;
     let kind = p.tracks[ti].kind;
     let at = p.tracks_of(kind).iter().position(|&t| t == ti)? as isize;
-    let to = tracks::nth(p, kind, usize::try_from(at + shift).unwrap_or(0));
+    let to = tracks::nth(p, kind, usize::try_from(at + shift?).unwrap_or(0));
     Some(p.tracks[to].id.clone())
+}
+
+fn onto_main(p: &Project, track: Option<&str>, leads: &[String]) -> bool {
+    match track {
+        Some(t) => t == MAIN,
+        None => leads
+            .first()
+            .and_then(|id| p.find_clip(id))
+            .is_some_and(|(ti, _)| ti == main_index(p)),
+    }
 }
 
 pub fn move_clips(
@@ -1391,30 +1400,32 @@ pub fn move_clips(
     track: Option<&str>,
 ) -> Result<()> {
     let parts = linked::parts(p, ids);
+    if parts.rest.is_empty() {
+        if mode == MoveMode::Insert && onto_main(p, track, &parts.leads) {
+            linked::split_main(p, to, &parts.leads);
+        }
+        return move_leads(p, ids, to, mode, track);
+    }
     let shift = track.map(|t| track_shift(p, ids, t)).transpose()?;
+    for id in &parts.leads {
+        locate(p, id)?;
+    }
     let lead_track = match parts.leads.first() {
         Some(l) => shifted(p, l, shift),
         None => None,
     };
-    let to_main = match &lead_track {
-        Some(t) => t == MAIN,
-        None => parts
-            .leads
-            .first()
-            .and_then(|id| p.find_clip(id))
-            .is_some_and(|(ti, _)| ti == main_index(p)),
-    };
-    if mode == MoveMode::Insert && to_main {
+    if mode == MoveMode::Insert && onto_main(p, lead_track.as_deref(), &parts.leads) {
         linked::split_main(p, to, &parts.leads);
     }
     let locked = |p: &Project, t: Option<usize>| t.is_some_and(|ti| p.tracks[ti].locked);
     let mut rest = Vec::new();
     let mut goes = Vec::new();
     for (id, lead) in parts.rest {
+        if locked(p, p.find_clip(&id).map(|(ti, _)| ti)) {
+            continue;
+        }
         let target = shifted(p, &id, shift);
-        let own = p.find_clip(&id).map(|(ti, _)| ti);
-        let into = target.as_deref().and_then(|t| p.track_index(t));
-        if locked(p, own) || locked(p, into) {
+        if locked(p, target.as_deref().and_then(|t| p.track_index(t))) {
             continue;
         }
         rest.push((id, lead));
