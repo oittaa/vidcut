@@ -9616,10 +9616,11 @@ pub struct KindChange {
     /// Takes a Glow away where the picture shines, from 0 to 5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery: Option<f64>,
-    /// Gives a Film Grain the values of a film stock. It also resets its
-    /// `opacity`, `grain_aspect`, `saturation`, `detail_loss`, `channel_gains`
-    /// and tones. The other values of this change go on top. `custom` changes
-    /// nothing.
+    /// Gives a Film Grain the values of a film stock: `texture`, `grain_size`,
+    /// `grain_strength`, `offset`, `symmetry` and `softness`, with
+    /// `saturation` 0. The other values stay. The other values of this change
+    /// go on top. A later change of one of these values makes it `custom`.
+    /// `custom` changes nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<GrainPreset>,
     /// How a Film Grain goes over the picture.
