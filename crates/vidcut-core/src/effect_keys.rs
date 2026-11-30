@@ -274,7 +274,7 @@ fn point_slot(kind: &mut EffectKind, value: EffectValue) -> Point<'_> {
 }
 
 impl EffectValue {
-    pub const ALL: [EffectValue; 204] = [
+    pub const ALL: [EffectValue; 215] = [
         EffectValue::Blend,
         EffectValue::Strength,
         EffectValue::VerticalStrength,
@@ -390,6 +390,17 @@ impl EffectValue {
         EffectValue::LineShearY,
         EffectValue::LineSizeX,
         EffectValue::LineSizeY,
+        EffectValue::CenterZ,
+        EffectValue::Perspective,
+        EffectValue::CharacterPivotZ,
+        EffectValue::CharacterXRotation,
+        EffectValue::CharacterYRotation,
+        EffectValue::WordPivotZ,
+        EffectValue::WordXRotation,
+        EffectValue::WordYRotation,
+        EffectValue::LinePivotZ,
+        EffectValue::LineXRotation,
+        EffectValue::LineYRotation,
         EffectValue::VerticalAnchor,
         EffectValue::HorizontalAnchor,
         EffectValue::VerticalJustify,
@@ -912,6 +923,19 @@ fn text_slot(t: &mut TextPlus, value: EffectValue) -> Slot<'_> {
         V::LineShearY => (t.line.shear_y.get_or_insert(0.0), TextPlus::VALUES),
         V::LineSizeX => (t.line.size_x.get_or_insert(1.0), TextPlus::VALUES),
         V::LineSizeY => (t.line.size_y.get_or_insert(1.0), TextPlus::VALUES),
+        V::XRotation => (t.x_rotation.get_or_insert(0.0), Mask::TURNS),
+        V::YRotation => (t.y_rotation.get_or_insert(0.0), Mask::TURNS),
+        V::CenterZ => (t.center_z.get_or_insert(0.0), TextPlus::VALUES),
+        V::Perspective => (t.perspective.get_or_insert(1.0), TextPlus::VALUES),
+        V::CharacterPivotZ => (t.character.pivot_z.get_or_insert(0.0), TextPlus::VALUES),
+        V::CharacterXRotation => (t.character.x_rotation.get_or_insert(0.0), Mask::TURNS),
+        V::CharacterYRotation => (t.character.y_rotation.get_or_insert(0.0), Mask::TURNS),
+        V::WordPivotZ => (t.word.pivot_z.get_or_insert(0.0), TextPlus::VALUES),
+        V::WordXRotation => (t.word.x_rotation.get_or_insert(0.0), Mask::TURNS),
+        V::WordYRotation => (t.word.y_rotation.get_or_insert(0.0), Mask::TURNS),
+        V::LinePivotZ => (t.line.pivot_z.get_or_insert(0.0), TextPlus::VALUES),
+        V::LineXRotation => (t.line.x_rotation.get_or_insert(0.0), Mask::TURNS),
+        V::LineYRotation => (t.line.y_rotation.get_or_insert(0.0), Mask::TURNS),
         V::Angle => (t.angle.get_or_insert(0.0), Mask::TURNS),
         _ => return None,
     })

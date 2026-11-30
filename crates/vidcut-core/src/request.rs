@@ -16,11 +16,11 @@ use crate::model::{
     GrainPreset, Handle, InterpolationSpace, JoinStyle, LowerThirdLine, MandelbrotGradient,
     MaskChannel, MergeEdges, MergeOperator, Node, NoiseColoring, PaintMode, PathBend, PathCenter,
     PathSample, PatternChannel, PictureTool, PictureTransition, PivotType, Place, PlasmaOperation,
-    ReferenceTime, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle,
-    TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay,
-    TrackerMerge, TrackerOperation, TransformGamma, TransformGamutMapping, TransformSpace,
-    TransformToneMapping, VignetteMode, VignetteShape, WindowKind, WindowMethod, WindowTrack,
-    ZoomBox,
+    ReferenceTime, RotationOrder, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject,
+    SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip,
+    TrackWay, TrackerMerge, TrackerOperation, TransformGamma, TransformGamutMapping,
+    TransformSpace, TransformToneMapping, VignetteMode, VignetteShape, WindowKind, WindowMethod,
+    WindowTrack, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -8854,6 +8854,62 @@ pub struct NodeChange {
     /// How high each line of a `text_plus` is, about its axis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_size_y: Option<f64>,
+    /// How far a `text_plus` goes away from the viewer, in picture widths.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub center_z: Option<f64>,
+    /// The viewer looks at the center of a `text_plus` from 1 / perspective
+    /// picture widths in front of it. At 0 the depth of a point does not
+    /// move it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perspective: Option<f64>,
+    /// The order of the three turns of a `text_plus`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation_order: Option<RotationOrder>,
+    /// How far the axis of each character of a `text_plus` moves away from the
+    /// viewer, in picture widths.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character_pivot_z: Option<f64>,
+    /// Degrees each character of a `text_plus` turns about the line across its
+    /// axis. At 90 its top goes away from the viewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character_x_rotation: Option<f64>,
+    /// Degrees each character of a `text_plus` turns about the line up through
+    /// its axis. At 90 its right side comes toward the viewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character_y_rotation: Option<f64>,
+    /// The order of the three turns of each character of a `text_plus`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character_rotation_order: Option<RotationOrder>,
+    /// How far the axis of each word of a `text_plus` moves away from the
+    /// viewer, in picture widths.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_pivot_z: Option<f64>,
+    /// Degrees each word of a `text_plus` turns about the line across its
+    /// axis. At 90 its top goes away from the viewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_x_rotation: Option<f64>,
+    /// Degrees each word of a `text_plus` turns about the line up through
+    /// its axis. At 90 its right side comes toward the viewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_y_rotation: Option<f64>,
+    /// The order of the three turns of each word of a `text_plus`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_rotation_order: Option<RotationOrder>,
+    /// How far the axis of each line of a `text_plus` moves away from the
+    /// viewer, in picture widths.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_pivot_z: Option<f64>,
+    /// Degrees each line of a `text_plus` turns about the line across its
+    /// axis. At 90 its top goes away from the viewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_x_rotation: Option<f64>,
+    /// Degrees each line of a `text_plus` turns about the line up through
+    /// its axis. At 90 its right side comes toward the viewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_y_rotation: Option<f64>,
+    /// The order of the three turns of each line of a `text_plus`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_rotation_order: Option<RotationOrder>,
     /// The shading element of a `text_plus` that `color`, `opacity` and the
     /// values of its element change, from 1 to 8. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -8913,9 +8969,13 @@ pub struct NodeChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub z_rotation: Option<f64>,
     /// Degrees a polygon mask is tilted about its horizontal axis, second.
+    /// Degrees a `text_plus` turns about the line across its center: at 90
+    /// its top goes away from the viewer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x_rotation: Option<f64>,
     /// Degrees a polygon mask is tilted about its vertical axis, last.
+    /// Degrees a `text_plus` turns about the line up through its center: at
+    /// 90 its right side comes toward the viewer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub y_rotation: Option<f64>,
     /// How round the corners of a rectangle mask are, from 0 to 1.

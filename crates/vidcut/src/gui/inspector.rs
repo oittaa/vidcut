@@ -24,8 +24,8 @@ use vidcut_core::model::{
     Hdr, InterpolationSpace, JoinStyle, Keyframe, Mandelbrot, MandelbrotGradient, Mask,
     MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode,
     PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Plasma,
-    PlasmaOperation, Project, ReferenceTime, Retime, ShadingElement, Sharpen, Speed, SubPixel,
-    Subject, TextLayout, TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge,
+    PlasmaOperation, Project, ReferenceTime, Retime, RotationOrder, ShadingElement, Sharpen, Speed,
+    SubPixel, Subject, TextLayout, TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge,
     TrackerOperation, TransformGamma, TransformGamutMapping, TransformSpace, TransformToneMapping,
     Upscaler, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
@@ -1252,7 +1252,13 @@ fn node_speed(v: EffectValue) -> f64 {
         | EffectValue::YRotation
         | EffectValue::CharacterAngle
         | EffectValue::WordAngle
-        | EffectValue::LineAngle => 0.5,
+        | EffectValue::LineAngle
+        | EffectValue::CharacterXRotation
+        | EffectValue::CharacterYRotation
+        | EffectValue::WordXRotation
+        | EffectValue::WordYRotation
+        | EffectValue::LineXRotation
+        | EffectValue::LineYRotation => 0.5,
         EffectValue::Blend
         | EffectValue::SubtractiveAdditive
         | EffectValue::AlphaGain
@@ -1279,6 +1285,11 @@ fn node_speed(v: EffectValue) -> f64 {
         | EffectValue::LineShearY
         | EffectValue::LineSizeX
         | EffectValue::LineSizeY
+        | EffectValue::CenterZ
+        | EffectValue::Perspective
+        | EffectValue::CharacterPivotZ
+        | EffectValue::WordPivotZ
+        | EffectValue::LinePivotZ
         | EffectValue::VerticalJustify
         | EffectValue::HorizontalJustify
         | EffectValue::ShadingOffset
@@ -1724,9 +1735,24 @@ fn text_layout_rows(ui: &mut egui::Ui, (slot, t): (usize, &TextPlus), acts: &mut
     check(ui, clip, "clip_to_box", acts);
 }
 
-const TRANSFORM_ROWS: [&str; 7] = [
-    "Spacing", "Pivot", "Angle", "Shear X", "Shear Y", "Size X", "Size Y",
+const TRANSFORM_ROWS: [&str; 10] = [
+    "Spacing", "Pivot", "Pivot Z", "Angle X", "Angle Y", "Angle Z", "Shear X", "Shear Y", "Size X",
+    "Size Y",
 ];
+
+fn order_row(
+    ui: &mut egui::Ui,
+    (slot, put): (usize, &str),
+    now: RotationOrder,
+    acts: &mut Vec<Act>,
+) {
+    let orders = (
+        &RotationOrder::ALL[..],
+        RotationOrder::label as fn(RotationOrder) -> &'static str,
+    );
+    let row = (slot, "Rotation", put);
+    choice_row(ui, row, (now, RotationOrder::default()), orders, acts);
+}
 
 fn transform_level(ui: &mut egui::Ui, (slot, name): (usize, &str)) -> u8 {
     let id = ui.make_persistent_id(("inspector-text-transform", slot, name));
@@ -2557,7 +2583,9 @@ fn node_rows(
             value(ui, acts, V::HorizontalJustify, "H Justify");
             text_layout_rows(ui, (slot, t), acts);
             center_row(ui, i, (slot, n), sight, acts);
+            value(ui, acts, V::CenterZ, "Center Z");
             value(ui, acts, V::LayoutSize, "Layout Size");
+            value(ui, acts, V::Perspective, "Perspective");
             if t.arrangement() == TextLayout::Path {
                 value(ui, acts, V::PositionOnPath, "Position on Path");
             }
@@ -2567,37 +2595,64 @@ fn node_rows(
             if t.arrangement() == TextLayout::TextBox {
                 value(ui, acts, V::Height, "Height");
             }
-            value(ui, acts, V::Angle, "Angle");
-            let rows = match transform_level(ui, (slot, &n.name)) {
-                1 => [
-                    V::WordSpacing,
-                    V::WordPivot,
-                    V::WordAngle,
-                    V::WordShearX,
-                    V::WordShearY,
-                    V::WordSizeX,
-                    V::WordSizeY,
-                ],
-                2 => [
-                    V::LineSpacing,
-                    V::LinePivot,
-                    V::LineAngle,
-                    V::LineShearX,
-                    V::LineShearY,
-                    V::LineSizeX,
-                    V::LineSizeY,
-                ],
-                _ => [
-                    V::Tracking,
-                    V::CharacterPivot,
-                    V::CharacterAngle,
-                    V::CharacterShearX,
-                    V::CharacterShearY,
-                    V::CharacterSizeX,
-                    V::CharacterSizeY,
-                ],
+            order_row(ui, (slot, "rotation_order"), t.order(), acts);
+            value(ui, acts, V::XRotation, "Angle X");
+            value(ui, acts, V::YRotation, "Angle Y");
+            value(ui, acts, V::Angle, "Angle Z");
+            let (rows, put, now) = match transform_level(ui, (slot, &n.name)) {
+                1 => (
+                    [
+                        V::WordSpacing,
+                        V::WordPivot,
+                        V::WordPivotZ,
+                        V::WordXRotation,
+                        V::WordYRotation,
+                        V::WordAngle,
+                        V::WordShearX,
+                        V::WordShearY,
+                        V::WordSizeX,
+                        V::WordSizeY,
+                    ],
+                    "word_rotation_order",
+                    t.word.order(),
+                ),
+                2 => (
+                    [
+                        V::LineSpacing,
+                        V::LinePivot,
+                        V::LinePivotZ,
+                        V::LineXRotation,
+                        V::LineYRotation,
+                        V::LineAngle,
+                        V::LineShearX,
+                        V::LineShearY,
+                        V::LineSizeX,
+                        V::LineSizeY,
+                    ],
+                    "line_rotation_order",
+                    t.line.order(),
+                ),
+                _ => (
+                    [
+                        V::Tracking,
+                        V::CharacterPivot,
+                        V::CharacterPivotZ,
+                        V::CharacterXRotation,
+                        V::CharacterYRotation,
+                        V::CharacterAngle,
+                        V::CharacterShearX,
+                        V::CharacterShearY,
+                        V::CharacterSizeX,
+                        V::CharacterSizeY,
+                    ],
+                    "character_rotation_order",
+                    t.character.order(),
+                ),
             };
-            for (v, text) in rows.into_iter().zip(TRANSFORM_ROWS) {
+            for (k, (v, text)) in rows.into_iter().zip(TRANSFORM_ROWS).enumerate() {
+                if k == 3 {
+                    order_row(ui, (slot, put), now, acts);
+                }
                 value(ui, acts, v, text);
             }
             value(ui, acts, V::Blend, "Blend");

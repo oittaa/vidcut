@@ -3805,7 +3805,7 @@ The controls:
 - Color sets the fill color of the text (p. 2383). It is the color of shading element 1.
 - The size is relative to the width of the picture (p. 2383).
 - The Text tab has Tracking, Line Spacing, V Anchor, V Justify, H Anchor and H Justify (pp. 2383–2384).
-- The Layout tab has Type, Center, Size and Angle (p. 2387). A Text Box also has Wrap to Text Box, Clip to Text Box, Width and Height.
+- The Layout tab has Type, Center, Center Z, Size, Perspective, Rotation and Angle X, Y and Z (p. 2387). A Text Box also has Wrap to Text Box, Clip to Text Box, Width and Height.
 - A Circle also has Width and Fit Characters. The manual shows Height only for a Text Box (p. 2387).
 - A Path also has Position on Path (p. 2387).
 - A typed value can go past the end of a slider. The program takes:
@@ -3919,7 +3919,7 @@ The Transform tab (pp. 2388–2389):
 - Shear Y 0.5 moves each point down by 0.5 × its distance to the right of the axis (1 case).
 - The Spacing of Characters is Tracking, and the Spacing of Lines is Line Spacing. A script reads the same value from both controls (1 case each).
 - The Spacing of Words makes each space between two words wider. At 2, each space is twice as wide (1 case).
-- vidcut calls Z Angle.
+- In scripts, vidcut calls Z `angle`, and X and Y `x_rotation` and `y_rotation`.
 - A change sizes, then shears, then turns (3 cases: Size with Z, Shear with Z, Size with Shear).
 - A character changes first, then its word, then its line (2 cases).
 - A Character border changes with its character, its word and its line. A Word border changes with its word and its line (1 case each).
@@ -3928,7 +3928,32 @@ The Transform tab (pp. 2388–2389):
 - In a Text Box, Z and Spacing of Words act on each word, with Wrap on and with Wrap off (2 cases each).
 - vidcut, for the Transform tab (not measured):
   - On a Path, a character changes before it goes to its place on the layout.
-  - X and Y of Rotation and Pivot Z are not in vidcut ([todo](todo/title-nodes.md)).
+
+The 3D turns (pp. 2387–2389):
+
+- Rotation sets the order of the turns, and the angles X, Y and Z set the turns. The Layout tab and each level of the Transform tab have both.
+- The cases below use Arial at Size 0.08, with one or two lines of the letter H.
+- X turns about the line across the axis. A positive X takes the top away from the viewer (2 cases of the layout, 1 of characters, 1 of lines).
+- Y turns about the line up through the axis. A positive Y brings the right side toward the viewer (12 cases of the layout, 5 of characters, 1 of words).
+- Rotation XYZ turns about X, then Y, then Z, as the manual says (p. 2389). ZYX turns in the reverse order (1 case each).
+- The Rotation of a level acts as the Rotation of the layout (1 case, ZYX).
+- A character, a word and a line turn in 3D about their own axes (3 cases of characters, 1 of words, 1 of lines).
+- Pivot Z moves the axis away from the viewer by Pivot Z × W (1 case). The manual says that a positive value moves the axis away (p. 2388).
+- Center Z moves the text away from the viewer by Center Z × W (5 cases).
+- The Size of the layout also scales the depth (1 case).
+- On a Circle, a character keeps its depth at its place on the layout (1 case).
+- A Character border turns in 3D with its character (1 case).
+- A shading element moves by its Offset before the turns of the layout (1 case).
+- The perspective (30 cases, at Perspective 0, 1, 2, 2.5 and 5):
+  - z is the depth of a point after the turns, in W, with Center Z added.
+  - A point at (x, y) from the middle of the picture goes to the middle + (x, y) / (1 + Perspective × z).
+  - x and y include the offset of Center from the middle of the picture (8 cases, at 4 places of Center).
+  - The layout turns about Center. At Center (0.3, 0.6), Y 45 and Perspective 5, the plane of the text then goes through the viewer, and no text shows (1 case).
+  - At Perspective 0, a point stays at (x, y) (2 cases).
+  - When 1 + Perspective × z is below 0, the point is behind the viewer. The text then shows upside down and reversed (1 case).
+- vidcut, for the 3D turns (not measured):
+  - A character turns in 3D before the layout turns.
+  - On a Path, a character keeps its depth at its place on the layout.
 
 The shading elements:
 

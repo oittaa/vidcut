@@ -8,8 +8,8 @@ use crate::model::{
     GradientType, ImageFormat, InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, Mask,
     MaskChannel, Merge, MergeEdges, MergeOperator, MotionPath, Node, NoiseColoring, PaintMode,
     PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Plasma, PlasmaCircle,
-    PlasmaOperation, Project, ReferenceTime, ShadingElement, SubPixel, TextLayout, TextPlus,
-    TextTransform, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation, WindowMethod,
+    PlasmaOperation, Project, ReferenceTime, RotationOrder, ShadingElement, SubPixel, TextLayout,
+    TextPlus, TextTransform, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::FileClock;
@@ -1372,6 +1372,26 @@ impl TextPlus {
         self.word_spacing.unwrap_or(1.0)
     }
 
+    pub fn tilts(&self) -> [f64; 3] {
+        [
+            self.x_rotation.unwrap_or(0.0),
+            self.y_rotation.unwrap_or(0.0),
+            self.turn(),
+        ]
+    }
+
+    pub fn depth(&self) -> f64 {
+        self.center_z.unwrap_or(0.0)
+    }
+
+    pub fn view(&self) -> f64 {
+        self.perspective.unwrap_or(1.0)
+    }
+
+    pub fn order(&self) -> RotationOrder {
+        self.rotation_order.unwrap_or_default()
+    }
+
     pub fn turn(&self) -> f64 {
         self.angle.unwrap_or(0.0)
     }
@@ -1410,7 +1430,11 @@ impl TextTransform {
     pub fn plain(&self) -> Self {
         Self {
             pivot: self.pivot.filter(|p| *p != [0.0, 0.0]),
+            pivot_z: self.pivot_z.filter(|v| *v != 0.0),
             angle: self.angle.filter(|v| *v != 0.0),
+            x_rotation: self.x_rotation.filter(|v| *v != 0.0),
+            y_rotation: self.y_rotation.filter(|v| *v != 0.0),
+            rotation_order: self.rotation_order.filter(|o| *o != RotationOrder::Xyz),
             shear_x: self.shear_x.filter(|v| *v != 0.0),
             shear_y: self.shear_y.filter(|v| *v != 0.0),
             size_x: self.size_x.filter(|v| *v != 1.0),
@@ -1418,17 +1442,57 @@ impl TextTransform {
         }
     }
 
-    pub fn numbers(&self) -> [f64; 7] {
+    pub fn order(&self) -> RotationOrder {
+        self.rotation_order.unwrap_or_default()
+    }
+
+    pub fn numbers(&self) -> [f64; 10] {
         let [x, y] = self.pivot.unwrap_or([0.0, 0.0]);
         [
             x,
             y,
+            self.pivot_z.unwrap_or(0.0),
+            self.x_rotation.unwrap_or(0.0),
+            self.y_rotation.unwrap_or(0.0),
             self.angle.unwrap_or(0.0),
             self.shear_x.unwrap_or(0.0),
             self.shear_y.unwrap_or(0.0),
             self.size_x.unwrap_or(1.0),
             self.size_y.unwrap_or(1.0),
         ]
+    }
+}
+
+impl RotationOrder {
+    pub const ALL: [RotationOrder; 6] = [
+        RotationOrder::Xyz,
+        RotationOrder::Xzy,
+        RotationOrder::Yxz,
+        RotationOrder::Yzx,
+        RotationOrder::Zxy,
+        RotationOrder::Zyx,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RotationOrder::Xyz => "XYZ",
+            RotationOrder::Xzy => "XZY",
+            RotationOrder::Yxz => "YXZ",
+            RotationOrder::Yzx => "YZX",
+            RotationOrder::Zxy => "ZXY",
+            RotationOrder::Zyx => "ZYX",
+        }
+    }
+
+    pub fn axes(self) -> [usize; 3] {
+        match self {
+            RotationOrder::Xyz => [0, 1, 2],
+            RotationOrder::Xzy => [0, 2, 1],
+            RotationOrder::Yxz => [1, 0, 2],
+            RotationOrder::Yzx => [1, 2, 0],
+            RotationOrder::Zxy => [2, 0, 1],
+            RotationOrder::Zyx => [2, 1, 0],
+        }
     }
 }
 
