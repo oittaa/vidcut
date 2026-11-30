@@ -44,6 +44,7 @@ struct State {
     scope_targets: Vec<(Scope, Target)>,
     shots: Option<ShotsWanted>,
     shots_shown: Option<ShotsShown>,
+    overlay: Option<(String, u32)>,
     luts: Asked,
     lut_why: Option<String>,
     colors: Option<Hdr>,
@@ -287,6 +288,15 @@ impl Viewer {
         ScopePictures { textures, colors }
     }
 
+    pub fn sync_overlay(&self, overlay: Option<(String, u32)>) {
+        let mut s = self.shared.lock();
+        if s.overlay != overlay {
+            s.overlay = overlay;
+            s.woken = true;
+            self.shared.wake.notify_all();
+        }
+    }
+
     pub fn sync_shots(&mut self, render: &RenderState, wanted: Option<&ShotsWanted>) -> NodeShots {
         let shown = {
             let mut s = self.shared.lock();
@@ -432,7 +442,7 @@ fn run(shared: &Shared, gpu: &Gpu, repaint: &dyn Fn()) {
     let mut generation = 0u64;
     let mut next: Option<Instant> = None;
     loop {
-        let (tasks, engine, want, upscale, scopes, prefs, shots, asked) = {
+        let (tasks, engine, want, upscale, scopes, prefs, shots, asked, overlay) = {
             let mut s = shared.lock();
             while !s.woken && !s.stop {
                 let wait = next.map_or(IDLE, |n| n.saturating_duration_since(Instant::now()));
@@ -458,6 +468,7 @@ fn run(shared: &Shared, gpu: &Gpu, repaint: &dyn Fn()) {
                 s.scope_prefs,
                 s.shots.clone(),
                 s.luts.clone(),
+                s.overlay.clone(),
             )
         };
         if let Some(why) = luts.ask(asked) {
@@ -487,12 +498,24 @@ fn run(shared: &Shared, gpu: &Gpu, repaint: &dyn Fn()) {
         screen.set_frame_size(shown.as_ref().map(|s| s.size));
         screen.scoping(!scopes.is_empty());
         screen.set_shots(shots);
+        let placed = shown.as_ref().map_or(&[][..], |s| &s.placed[..]);
+        let overlaid = overlay.and_then(|(clip, node)| {
+            (placed.iter().flatten().any(|p| p.clip == clip)).then(|| {
+                let marked = |p: &vidcut_core::render::Placed| vidcut_core::render::Placed {
+                    overlay: (p.clip == clip).then_some(node),
+                    ..p.clone()
+                };
+                (placed.iter())
+                    .map(|chain| chain.iter().map(marked).collect())
+                    .collect::<Vec<Vec<_>>>()
+            })
+        });
         let drawn = screen.draw(
             gpu,
             shown.as_ref().map(|s| &s.picture),
             shown.as_ref().map_or(&[][..], |s| &s.titles),
             (
-                shown.as_ref().map_or(&[][..], |s| &s.placed),
+                overlaid.as_deref().unwrap_or(placed),
                 &kernels,
                 shown.as_ref().and_then(|s| s.colors),
             ),

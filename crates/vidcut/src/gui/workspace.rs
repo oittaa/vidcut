@@ -444,6 +444,7 @@ impl Workspace {
                 live::GuiChange::CurveMode(mode) => self.effects_page.curve_mode = mode,
                 live::GuiChange::Window(w) => self.effects_page.window = w,
                 live::GuiChange::MaskSettings(on) => self.effects_page.mask.hide_settings = !on,
+                live::GuiChange::MaskOverlay(on) => self.effects_page.mask.overlay = on,
                 live::GuiChange::QueueJobs(jobs) => self.select_queue_jobs(jobs)?,
                 live::GuiChange::JobDetails(on) => self.export.job_details = on,
                 live::GuiChange::Clips(on) => self.export.hide_clips = !on,
@@ -626,6 +627,7 @@ impl Workspace {
             curve_mode: self.effects_page.curve_mode,
             window: self.effects_page.window,
             mask_settings: !self.effects_page.mask.hide_settings,
+            mask_overlay: self.effects_page.mask.overlay,
             clip: match (page, self.shown_level()) {
                 (Page::Effects, _) => self.effects_clip(),
                 (Page::Color, GradeLevel::Timeline)

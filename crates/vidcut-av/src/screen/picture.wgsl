@@ -3540,6 +3540,82 @@ fn fs_mask_key(in: Out) -> @location(0) vec4<f32> {
     return vec4<f32>(key);
 }
 
+struct KeyMorphing {
+    reach: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> key_morphing: KeyMorphing;
+
+const MORPH_EDGE: f32 = 1e-4;
+
+fn morph_inside(d: vec2<f32>, shape: f32) -> bool {
+    if shape < 0.5 {
+        return true;
+    }
+    if shape < 1.5 {
+        return dot(d, d) <= 1.0 + MORPH_EDGE;
+    }
+    return abs(d.x) + abs(d.y) <= 1.0 + MORPH_EDGE;
+}
+
+@fragment
+fn fs_key_morph(in: Out) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.position.xy);
+    let last = vec2<i32>(textureDimensions(blur_source)) - vec2<i32>(1);
+    let m = key_morphing.reach;
+    let reach = vec2<i32>(floor(m.xy + vec2<f32>(MORPH_EDGE)));
+    let grow = m.w > 0.5;
+    var v = textureLoad(blur_source, px, 0).r;
+    for (var j = -reach.y; j <= reach.y; j++) {
+        for (var i = -reach.x; i <= reach.x; i++) {
+            let d = vec2<f32>(f32(i), f32(j)) / max(m.xy, vec2<f32>(MORPH_EDGE));
+            if morph_inside(d, m.z) {
+                let s = textureLoad(blur_source, clamp(px + vec2<i32>(i, j), vec2<i32>(0), last), 0).r;
+                v = select(min(v, s), max(v, s), grow);
+            }
+        }
+    }
+    return vec4<f32>(v);
+}
+
+struct KeyLeveling {
+    levels: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> key_leveling: KeyLeveling;
+
+fn key_level(v: f32, low: f32, high: f32) -> f32 {
+    if high <= low {
+        return select(0.0, 1.0, v > low);
+    }
+    return clamp((v - low) / (high - low), 0.0, 1.0);
+}
+
+@fragment
+fn fs_key_levels(in: Out) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.position.xy);
+    let l = key_leveling.levels;
+    let v = key_level(textureLoad(blur_source, px, 0).r, l.x, l.y);
+    return vec4<f32>(key_level(v, l.z, l.w));
+}
+
+struct MaskTinting {
+    tint: vec4<f32>,
+    flat: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> mask_tinting: MaskTinting;
+
+@fragment
+fn fs_mask_tint(in: Out) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.position.xy);
+    let c = textureLoad(blur_source, px, 0);
+    let f = mask_tinting.flat;
+    let k = clamp(select(f.x, textureLoad(blur_start, px, 0).r, f.y > 0.5), 0.0, 1.0);
+    let t = mask_tinting.tint;
+    return vec4<f32>(c.rgb + t.w * k * (t.rgb - c.rgb), c.a);
+}
+
 struct KeyFolding {
     scale: vec4<f32>,
     flat: vec4<f32>,
@@ -3563,6 +3639,9 @@ fn fs_key_fold(in: Out) -> @location(0) vec4<f32> {
     var v = window_join(acc, x);
     if s.w > 0.5 {
         v = 1.0 - window_join(1.0 - acc, 1.0 - x);
+    }
+    if key_folding.out.y > 0.5 {
+        v = x;
     }
     let e = key_folding.finish;
     if e.x > 0.5 {

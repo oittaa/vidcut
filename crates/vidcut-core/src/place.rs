@@ -1064,7 +1064,15 @@ impl Working {
     }
 
     pub fn graded(g: &crate::model::Grade, back: [f64; 8]) -> Option<Self> {
-        crate::grade::Graded::of(g).map(|graded| Self {
+        crate::grade::Graded::of(g).map(|graded| Self::of_graded(graded, back))
+    }
+
+    pub fn overlaid(g: &crate::model::Grade, node: u32, back: [f64; 8]) -> Option<Self> {
+        crate::grade::Graded::overlaid(g, node).map(|graded| Self::of_graded(graded, back))
+    }
+
+    fn of_graded(graded: crate::grade::Graded, back: [f64; 8]) -> Self {
+        Self {
             work: Work::Grade {
                 graded: Box::new(graded),
                 back,
@@ -1072,7 +1080,7 @@ impl Working {
             blend: 1.0,
             use_alpha: false,
             masks: Masks::default(),
-        })
+        }
     }
 
     pub fn at_frame_size(&self) -> bool {
@@ -2462,7 +2470,11 @@ impl Placing {
                 Working::of(&e.sampled(p.source as f64), &OnFrame { held, ..on })
             }))
             .collect();
-        effects.extend(graded(p.picture.grade.as_ref()));
+        effects.extend(match p.overlay {
+            Some(node) => (p.picture.grade.as_ref())
+                .and_then(|g| Working::overlaid(&g.at(p.source as f64), node, windows)),
+            None => graded(p.picture.grade.as_ref()),
+        });
         let [u0, v0, u1, v1] = own.edge;
         let quad = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(|c| ahead(own.area(), c));
         let at = p.source as f64;
@@ -2989,6 +3001,7 @@ mod tests {
             moving: None,
             clock: Default::default(),
             adjustment: false,
+            overlay: None,
         };
         let frame = (1920.0, 1080.0);
         let level = Placing::whole(&[placed], frame).level;
@@ -3025,6 +3038,7 @@ mod tests {
             moving: None,
             clock: Default::default(),
             adjustment: false,
+            overlay: None,
         };
         let placing = Placing::whole(&[placed], (1920.0, 1080.0));
         let Work::Blur(b) = &placing.effects[0].work else {
@@ -3052,6 +3066,7 @@ mod tests {
             moving: None,
             clock: Default::default(),
             adjustment: false,
+            overlay: None,
         };
         let placing = Placing::whole(&[placed], (1080.0, 1920.0));
         let Work::Blur(b) = &placing.effects[0].work else {
@@ -3095,6 +3110,7 @@ mod tests {
             moving: None,
             clock: Default::default(),
             adjustment: false,
+            overlay: None,
         };
         assert_eq!(detail(&[placed]), 0.4);
     }
@@ -3117,6 +3133,7 @@ mod tests {
             moving: None,
             clock: Default::default(),
             adjustment: false,
+            overlay: None,
         };
         Placing::whole(&[placed], (1280.0, 720.0)).level
     }

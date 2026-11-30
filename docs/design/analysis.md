@@ -401,10 +401,10 @@ flowchart TD
 
 The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292-32963297)) has three parts:
 
-- The project keeps the clicks, Invert Mask, Quality and the names of the maps (`MagicMask`, `MaskClick`, `MaskMap`).
+- The project keeps the clicks, Invert Mask, Quality, the Matte Finesse and the names of the maps (`MagicMask`, `MaskClick`, `MaskFinesse`, `MaskMap`).
   - It also keeps the reference frame, the frames that the tracks reached and the current part of them.
 - `vidcut_core::masks` keeps the maps. Each map holds the logits of one subject on one frame.
-- The key stage scales each map to the frame on the GPU, and cuts it at 0.
+- The key stage scales each map to the frame on the GPU, and cuts it at 0. Then it applies the Matte Finesse.
 
 **A request.** `grade.mask.click`, `grade.mask.set` and `grade.mask.clear` go through `editor::mask_edit`:
 
@@ -439,6 +439,16 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - `clicked_stays`: a frame with clicks of a subject keeps the map of its clicks.
 - The edge of the mask is `MASK_CUT` in the key shader.
 
+**The Matte Finesse.** `grade_masks::finessed` checks the values of `grade.mask.set` and rounds them. A change makes no need and outdates no frame.
+
+- `grade_masks::checked` checks the same ranges for a whole mask, from `grade.set` or a project file.
+
+- `finesse_into` in vidcut-av changes the key on the GPU after `fs_mask_key`:
+  - `fs_key_morph` takes the lowest or the highest value under the shape. Mode gives the passes, and Iterations repeats them.
+  - `spread_into` blurs the key with the passes of the Key Input blur. `MATTE_BLUR_STEP` gives the sigma.
+  - `fs_key_levels` applies In/Out Ratio, then Black Clip and White Clip.
+- A node whose only key is its Magic Mask takes the key with no join (`KeyFold::alone`).
+
 **The palette.** `Workspace::magic_mask_body` draws the Magic Mask palette of the Color page (`GradePalette::MagicMask`):
 
 - Each control sends one of the requests above. `MaskPalette` keeps the click tool, the selected click and a dragged click.
@@ -455,6 +465,12 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - Stop Tracking cancels the jobs of kind `mask_track`.
 - The delete button of a row also sends a `player.seek` to the frame of the click. A right-click opens Delete Stroke.
 - Mask Settings hides the right half (`MaskPalette::hide_settings`).
+- The right half draws Quality and the Matte Finesse (`magic_mask::mask_settings`).
+  - `MaskPalette` holds a changed value while the mouse button is down. Then `grade.mask.set` goes with the changed fields.
+- Mask Overlay is a switch of `MaskPalette`. `Workspace::mask_overlay` gives the clip and the node.
+  - The node counts the nodes of all the node stack layers (`Grade::stacked_node`).
+  - `Viewer::sync_overlay` hands them to the viewer thread. That thread sets `overlay` on the `Placed` of the clip.
+  - Such a clip takes `Graded::overlaid`: the passes up to the tap of the node, then `Pass::Tint` with its key (`fs_mask_tint`).
 - The Delete key deletes the selected click (`Workspace::delete_mask_click`).
 
 **The model.** `AvEnv::subject_masks` renders the frame of the plan in float with `floats_sized`. Then `mask::find` in vidcut-av runs SAM 2.1:

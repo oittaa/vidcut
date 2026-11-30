@@ -407,7 +407,7 @@ fn vignette_checked(v: &Vignette) -> Result<Vignette> {
         within(
             Some(c),
             Vignette::PLACES,
-            "a Vignette's center is from -1000000 to 1000000",
+            "a Vignette's center is from 0 to 1",
         )?;
     }
     within(
