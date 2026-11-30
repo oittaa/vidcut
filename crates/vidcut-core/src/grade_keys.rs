@@ -4,7 +4,7 @@ use crate::curves;
 use crate::grade::{CURVE_STEPS, HSL_STEPS};
 use crate::model::{
     Corrector, DynamicsProfile, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool, GradeWindow,
-    HslCurve, KeyInput, KeyMix, KeyOutput, Qualifier, WindowShape,
+    HslCurve, KeyInput, KeyMix, KeyOutput, Qualifier, WindowMove, WindowShape,
 };
 use crate::window_key::{circle_scale, circle_size, linear_scale, linear_size};
 
@@ -484,6 +484,37 @@ impl GradeWindow {
     pub fn untracked(&self) -> GradeWindow {
         GradeWindow {
             track: None,
+            moves: Vec::new(),
+            ..self.clone()
+        }
+    }
+
+    pub fn move_at(&self, frame: f64) -> Option<WindowMove> {
+        let (a, b) = match self.moves.iter().position(|m| m.frame as f64 > frame) {
+            None => (self.moves.last()?, None),
+            Some(0) => (self.moves.first()?, None),
+            Some(i) => (&self.moves[i - 1], Some(&self.moves[i])),
+        };
+        let Some(b) = b else {
+            return Some(*a);
+        };
+        let t = (frame - a.frame as f64) / (b.frame - a.frame) as f64;
+        let one = |x: f64, y: f64| x + (y - x) * t;
+        Some(WindowMove {
+            frame: frame.floor() as i64,
+            size: one(a.size, b.size),
+            pan: one(a.pan, b.pan),
+            tilt: one(a.tilt, b.tilt),
+            rotate: one(a.rotate, b.rotate),
+        })
+    }
+
+    pub fn moved(&self, by: &WindowMove) -> GradeWindow {
+        GradeWindow {
+            size: (self.size + by.size).max(0.0),
+            pan: self.pan + by.pan,
+            tilt: self.tilt + by.tilt,
+            rotate: self.rotate + by.rotate,
             ..self.clone()
         }
     }
@@ -567,6 +598,7 @@ impl GradeWindow {
             rotate: one(self.rotate, to.rotate),
             opacity: one(self.opacity, to.opacity),
             track: self.track.clone(),
+            moves: self.moves.clone(),
         }
     }
 
@@ -674,6 +706,7 @@ impl GradeWindow {
             rotate: one(self.rotate, was.rotate, now.rotate),
             opacity: one(self.opacity, was.opacity, now.opacity),
             track: self.track.clone(),
+            moves: self.moves.clone(),
         }
     }
 }
@@ -747,6 +780,16 @@ impl GradeNode {
 
     pub fn window_lists_mut(&mut self) -> impl Iterator<Item = &mut Vec<GradeWindow>> {
         std::iter::once(&mut self.windows).chain(self.keys.iter_mut().map(|k| &mut k.windows))
+    }
+
+    pub fn fold_moves(&mut self, i: usize, frame: f64) {
+        let Some(m) = self.windows.get(i).and_then(|w| w.move_at(frame)) else {
+            return;
+        };
+        for w in self.window_lists_mut().filter_map(|list| list.get_mut(i)) {
+            *w = w.moved(&m);
+        }
+        self.windows[i].moves.clear();
     }
 
     pub fn windows_changed_at(&self, frame: i64) -> &[GradeWindow] {
@@ -1016,7 +1059,8 @@ impl Grade {
     }
 
     pub fn is_tracked(&self) -> bool {
-        (self.nodes.iter()).any(|d| d.windows.iter().any(|w| w.track.is_some()))
+        (self.nodes.iter())
+            .any(|d| (d.windows.iter()).any(|w| w.track.is_some() || !w.moves.is_empty()))
             || self.layers.iter().any(Grade::is_tracked)
     }
 
@@ -1044,6 +1088,10 @@ impl Grade {
             d.windows = from.windows_at(frame).into_owned();
             for (w, own) in d.windows.iter_mut().zip(&from.windows) {
                 w.track = own.track.as_ref().and_then(|t| t.held(whole));
+                if let Some(m) = own.move_at(frame) {
+                    *w = w.moved(&m);
+                }
+                w.moves.clear();
             }
             d.keys.clear();
             d.animated = false;

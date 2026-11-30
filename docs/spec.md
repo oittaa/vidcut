@@ -2870,7 +2870,10 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - Luminance Mapping and DaVinci have the two Use Custom Max. boxes, Max. Input, Max. Output and Adaptation.
     - Saturation Preserving has those five, then Sat. Rolloff Start and Sat. Rolloff Limit.
     - Saturation Compression has Saturation Knee and Saturation Max. Gamut None and Clip have none.
-  - The seven sliders take keyframes. The menus and the boxes take none.
+  - The seven sliders take keyframes. The menus, Swap and the boxes take none.
+  - Each row has a reset button. The reset button of the effect sets each control to its default.
+  - With DaVinci and Luminance Mapping, Max. Input and Max. Output are grey until their Use Custom box is on.
+  - On a node of the Color page, the effect has the same defaults. One case gives the values of the effect on the clip.
   - The gammas, with Rec.709 as both color spaces and both methods at None:
     - Linear to Linear and Gamma 2.4 to Gamma 2.4 give the picture unchanged.
     - sRGB and Rec.709 are a line below their cut, also below 0. Above it, they are the curves of IEC 61966-2-1 and ITU-R BT.709.
@@ -2896,6 +2899,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - XYZ (CIE) has the white E: x 1/3, y 1/3.
     - DCDM has the white E with the box off. With the box on, DCDM to Rec.709 does not give plain CAT02. Its rule is not measured.
     - Adobe RGB converts nothing ([gotchas](gotchas.md#resolves-renders)). Adobe RGB to Rec.709, Rec.709 to Adobe RGB and Adobe RGB to Rec.2020 give the picture unchanged.
+    - A setting by hand in the Inspector gives the same. Rec.709 to Rec.2020 by hand gives the values of the script.
   - The HDR gammas, with Rec.709 as both color spaces, both methods at None and both HDR boxes on:
     - 1.0 in linear light is 203 nits.
     - ST2084, Rec.2100 ST2084 and Rec.2100 ST2084 (Scene) give the same values. Their curve is the PQ curve of SMPTE ST 2084.
@@ -2999,22 +3003,36 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - ARRI LogC3 to ARRI LogC3 differs only at a code whose decode overflows. vidcut gives the top there.
   - vidcut and Resolve give the same values with Use HDR 203 Nits Diffuse White off within 2.6e-4, in 6 cases.
   - Only the curves above, Gamut Mapping Clip and Tone Mapping Clip stop the colors. Nothing else stops them at 0 or 1.
-  - The alpha does not change. Use Alpha on: it works on the premultiplied colors. Off: it works on the colors without their alpha (not measured).
+  - The alpha, with Use Alpha on: the effect works on the color without its alpha. Then the output is multiplied by the alpha.
+    - The alpha does not change. Where the alpha is 0, the output is 0.
+    - Two renders of a picture with 460080 pixels of partial alpha show it. Use Alpha off is not measured.
+  - Use timeline is the color space and the gamma of the timeline. Three timelines show it, as the input:
+    - Rec.709 Gamma 2.4: Rec.709 and Gamma 2.4. Rec.2020 Gamma 2.4: Rec.2020 and Gamma 2.4.
+    - Rec.2100 ST2084: Rec.2020 and Rec.2100 ST2084.
+    - In each, the menus at Use timeline and the menus of the timeline give the same values within 7.6e-6.
+    - Use timeline as the output and the HLG timelines are not measured. p. 3543 does not tell what Use timeline is.
+  - An OTIO export of Resolve does not hold the effect. Each of 21 clips with the effect has only a Dynamic Zoom effect, off.
 - **Color Space Transform in vidcut:**
   - The menus have the color spaces of `TransformSpace` and the gammas of `TransformGamma`, with the names and the order of the menus above.
-  - vidcut has 24 of the 48 color spaces and 40 of the 66 gammas ([todo](todo/color-space-transform.md)).
-  - The defaults are Rec.709 and Gamma 2.4 for the input and for the output. Thus a new effect changes nothing.
-    - vidcut does not have Use timeline ([todo](todo/color-space-transform.md)).
+  - vidcut has 25 of the 48 color spaces and 41 of the 66 gammas ([todo](todo/color-space-transform.md)).
+  - The four menus are Use timeline by default. Thus a new effect changes nothing.
+  - Use timeline is the timeline color space of the project (D50):
+    - SDR: Rec.709 and Gamma 2.4. vidcut and Resolve give the same values within 7.9e-8 in that timeline.
+    - HDR PQ: Rec.2100 and Rec.2100 ST2084. HDR HLG: Rec.2100 and Rec.2100 HLG (not measured).
+    - The output takes the same rule (not measured). vidcut has no Rec.2020 Gamma 2.4 timeline.
   - Tone Mapping Method has None and Clip, and its default is None. Gamut Mapping Method has None and Clip ([todo](todo/color-space-transform.md)).
-    - Clip has Use Custom Max. Output and Max. Output.
+    - Clip has Use Custom Max. Output and Max. Output. Max. Output is grey until Use Custom Max. Output is on.
   - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation. They are always active, and the menus do not change them.
   - Advanced also has Use HDR 203 Nits Diffuse White. It is grey when the output gamma is not HDR. Its value works also then.
+    - An output at Use timeline is HDR in an HDR timeline.
   - vidcut does not have Use HDR Standard Conversion. It works as with that box on.
   - Swap sets the input to the output and the output to the input, also the two OOTF boxes, in one undo step.
   - Max. Output takes keyframes. The menus and the boxes take none.
   - `effects.set` takes these values:
     - `input_color_space`, `input_gamma`, `output_color_space`, `output_gamma`, `tone_mapping`, `custom_max_output` and `max_output`.
     - `gamut_mapping`, `forward_ootf`, `inverse_ootf`, `white_point_adaptation` and `diffuse_white_203`.
+  - The alpha works as in Resolve with Use Alpha on, within 1.9e-6 in two cases. Use Alpha off works the same (not measured).
+  - An OTIO file holds the effect in the vidcut metadata of the clip, as the other effects.
 - **Keyframes of effect values** (pp. 747, 1250–1251):
   - Each group of an applied effect in the Effects panel of the Inspector has a Keyframe button with Previous and Next buttons (p. 747).
   - The button adds or removes a keyframe at the playhead, on each parameter of the group (p. 747).
@@ -5156,6 +5174,40 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
     - Their Add Node submenu has Add Serial (Alt+S) and Add Serial Before (Shift+S).
   - vidcut: the Add Node submenu of a Splitter has only Add Serial Before ([todo](todo/color-page.md)).
 
+- **Alpha Output** (pp. 3390, 3422, 3446–3449):
+  - A link from a key output to the optional Alpha Output makes parts of the clip transparent (p. 3390).
+  - The clips on the lower tracks then show through (p. 3446).
+  - Add Alpha Output in the menu of the Node Editor adds it under the output of the node tree (p. 3447).
+  - A matte node of an RGB matte has the setting Use Lum for Alpha Output. It gives the luma of the matte as the matte (p. 3422).
+  - Measured, with a flat clip on V2 over a flat clip on V1, in EXR renders of 32-bit float RGBA:
+    - The composite is fg × a + bg × (1 − a), with a the alpha. The largest error is 6e-7, in 6 cases.
+    - The key output of a corrector with Key Output Gain 1, 0.5, 0.25 and 0 gives that alpha.
+    - The RGB output of a corrector gives the Rec. 709 luma of its RGB as the alpha (2 cases).
+    - The clip alone renders fg × a in RGB and a in A. Thus the render is premultiplied. Where a is 0, the RGB is 0.
+    - The viewer and the thumbnails of the Color page show fg × a over black.
+    - An Alpha Output with no link does not change the picture. The RGB is fg, and A is 1.
+    - With an Alpha Output, the menu of the empty Node Editor has Remove Alpha Output after Add Alpha Output.
+    - A right-click on the Alpha Output gives the same menu. Remove Alpha Output removes it (1 case, with no link).
+    - The menu of a corrector has no Use Lum for Alpha Output. A new matte node has it on.
+    - The matte output Alpha of an RGB matte gives the Rec. 709 luma of the matte with Use Lum on, and 1 with it off.
+    - A qualifier key, a key that changes over the picture and media with alpha are not measured.
+  - vidcut:
+    - `grade.alpha.add` adds an Alpha Output to the clip grade of a clip. `grade.alpha.remove` removes it with its link.
+    - The menu of the empty Node Editor has Add Alpha Output after Add Node. Remove Alpha Output follows while the grade has one.
+      - Add Alpha Output is grey while the grade has one (not measured).
+    - The Alpha Output is a point under the output. A drag puts a link on it, as on the output.
+    - `grade.connect` with `node` 0 and `input` 1 links it. A key goes in as it is, clamped to 0 to 1. A picture gives its Rec. 709 luma.
+      - A splitter output does not link to it, as it does not link to a key input (not measured).
+      - A deleted node whose input comes from a splitter leaves the Alpha Output with no link (not measured).
+    - The alpha of the clip becomes that value × the alpha that the clip had: its crop, its soft edge and the alpha of its media.
+      - Media with alpha is not measured.
+    - The colors stay as the output gives them. Thus the composite, the viewer and an export with alpha give the measured values.
+    - Only a clip grade has an Alpha Output. The timeline grade and the grades of a color group have none (not measured).
+    - Each node stack layer can have an Alpha Output. The last layer with a linked Alpha Output gives the alpha (not measured).
+    - A deleted node gives its picture link to the Alpha Output as it gives it to the output. A link from its key goes (not measured).
+    - Reset All Grades and Nodes removes the Alpha Output (not measured).
+    - vidcut has no matte nodes. Thus it has no Use Lum for Alpha Output ([todo](todo/color-page.md)).
+
 - **Node Stack Layers** (pp. 3400–3401):
   - Node Stack Layers split the grade of a clip into node graphs that act one after the other (p. 3400).
   - Project Settings > General Options > Color sets the number of layers and their names (p. 3400).
@@ -5596,6 +5648,19 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - A frame before the first matrix takes the first matrix. A frame after the last matrix takes the last matrix.
     - The pixel (960, 540) is the place of a window at Pan 50 and Tilt 50. vidcut uses that place on each timeline size (not measured).
     - A curve and a gradient window take the rule of the circle (not measured).
+    - `grade.window.set` with `frame_mode` makes a change in Frame mode. Without it, a change acts as in Clip mode.
+      - The `moves` of a window are its Frame mode keyframes. Each holds what it adds to Size, Pan, Tilt and Rotate on its frame.
+      - A change in Frame mode goes to the keyframe on its frame. A new keyframe first takes the values that the window has there.
+      - The first keyframe goes on the first frame of the clip. `grade.window.track.set` adds keyframes on the first and the last frame of the track.
+      - A change in Clip mode changes the window values. Thus each keyframe moves by the same change.
+      - `grade.window.move.add` does Add Keyframe, and `grade.window.move.remove` does Delete Keyframe.
+      - Six reads fit this, with and without a track. On the keyframes and after the last one, the key is within the 8-bit step.
+      - Between two keyframes, the window lags the straight line by about 0.05 % of the change. This is 0.13 pixels at most in the reads.
+      - Tilt and Rotate are in Frame mode, as the manual says. Their changes are not measured.
+      - The Frame mode keyframes add to the window values of the keyframes of the corrector (not measured).
+      - After a trim of the head of the clip, the keyframes stay on their source frames (not measured).
+      - `grade.window.track.set` adds its keyframes also as a paste of track data (not measured).
+      - Reset Track Data keeps the values of the first keyframe. On the first frame of the clip, these are the values of frame 0.
     - The keyframes of a corrector hold no track. A tracked window keeps its track between its keyframes and after them.
     - `grade.window.copy` copies no track. A window that takes a paste keeps its track (not measured).
     - `grade.get` shows each track. `grade.window.track.set` with that track on another window does Copy Track Data and Paste Track Data.
@@ -5604,7 +5669,7 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - A tracked linear window follows the measured rule, also at an Aspect other than 50 (not measured).
     - The Tracker palette and the outline of a tracked window in the viewer are not there yet ([todo](todo/window-tracking.md)).
 
-Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.window.convert`, `grade.window.copy`, `grade.window.paste`, `grade.window.track.set` and `grade.window.track.clear`.
+Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.window.convert`, `grade.window.copy`, `grade.window.paste`, `grade.window.track.set`, `grade.window.track.clear`, `grade.window.move.add` and `grade.window.move.remove`.
 
 ### 8.24 Adjustment clips (pp. 1145, 1154, 3375–3376)
 

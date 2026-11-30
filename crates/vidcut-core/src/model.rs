@@ -5107,6 +5107,9 @@ pub struct Grade {
     /// What goes out. Left out when nothing goes out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<GradeLink>,
+    /// The Alpha Output of a clip grade. Left out when the grade has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha: Option<AlphaOutput>,
     /// The grades of node stack layers 2 and up of a clip grade, in order.
     /// This grade is layer 1. Each layer takes the picture that the layer
     /// before it gives. A layer that is not here has one corrector at its
@@ -5144,6 +5147,19 @@ pub struct GradeLink {
     /// 2 blue. Left out at 0, the one RGB output of the other nodes.
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub output: u8,
+}
+
+/// An Alpha Output: its link gives the alpha of the clip. A key goes in as
+/// it is, clamped to 0 to 1, and a picture gives its Rec. 709 luma. The
+/// colors stay as the output gives them, and the clip goes over the tracks
+/// below as color x alpha + below x (1 - alpha). The node stack layers
+/// after it keep that alpha.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct AlphaOutput {
+    /// What goes in. Left out when nothing goes in: then the Alpha Output
+    /// does not change the picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<GradeLink>,
 }
 
 impl PartialEq for GradeLink {
@@ -5198,6 +5214,7 @@ impl Grade {
         Self {
             nodes: vec![GradeNode::corrector(source, [0.0, 0.0], frame)],
             output: Some(GradeLink::picture(1)),
+            alpha: None,
             layers: Vec::new(),
             kept_layers: Vec::new(),
         }
@@ -5234,6 +5251,7 @@ impl Grade {
         Grade {
             nodes: self.nodes.clone(),
             output: self.output,
+            alpha: self.alpha,
             layers: Vec::new(),
             kept_layers: Vec::new(),
         }
@@ -5242,7 +5260,9 @@ impl Grade {
     pub fn with_layer(&self, n: usize, grade: Grade, frame: [f64; 2]) -> Grade {
         let mut whole = self.padded(n, frame);
         match n {
-            0 | 1 => (whole.nodes, whole.output) = (grade.nodes, grade.output),
+            0 | 1 => {
+                (whole.nodes, whole.output, whole.alpha) = (grade.nodes, grade.output, grade.alpha)
+            }
             _ => whole.layers[n - 2] = grade,
         }
         whole.trim(frame);
@@ -5262,7 +5282,7 @@ impl Grade {
         whole.layers.truncate(n.saturating_sub(1));
         whole.kept_layers.clear();
         match n {
-            0 | 1 => (whole.nodes, whole.output) = (top.nodes, top.output),
+            0 | 1 => (whole.nodes, whole.output, whole.alpha) = (top.nodes, top.output, top.alpha),
             _ => whole.layers[n - 2] = top,
         }
         whole
@@ -5309,6 +5329,10 @@ impl Grade {
         }
     }
 
+    pub fn ends_mut(&mut self) -> impl Iterator<Item = &mut Option<GradeLink>> {
+        std::iter::once(&mut self.output).chain(self.alpha.as_mut().map(|a| &mut a.link))
+    }
+
     pub fn stacked(&self) -> Cow<'_, Grade> {
         if self.layers.is_empty() {
             return Cow::Borrowed(self);
@@ -5328,6 +5352,9 @@ impl Grade {
                 key_from: d.key_from.and_then(moved),
                 ..d.clone()
             }));
+            if let Some(l) = layer.alpha.and_then(|a| a.link) {
+                whole.alpha = Some(AlphaOutput { link: moved(l) });
+            }
             whole.output = layer.output.and_then(moved);
         }
         Cow::Owned(whole)
@@ -5579,6 +5606,23 @@ pub struct GradeWindow {
     /// the window has no track.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track: Option<WindowTrack>,
+    /// The keyframes of Frame mode, by frame. Each adds to the window
+    /// values on its frame. Between two keyframes, the change blends
+    /// linearly. Before the first and after the last, it holds. Only the
+    /// `windows` of a node have them. Left out when the window has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<WindowMove>,
+}
+
+/// A keyframe of Frame mode: what it adds to the window values on its frame.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct WindowMove {
+    /// The source frame, counted as the `frame` of a `GradeKey` is.
+    pub frame: i64,
+    pub size: f64,
+    pub pan: f64,
+    pub tilt: f64,
+    pub rotate: f64,
 }
 
 /// The track of a window: one matrix for each frame.
@@ -5741,6 +5785,7 @@ impl GradeWindow {
             rotate: 0.0,
             opacity: 100.0,
             track: None,
+            moves: Vec::new(),
         }
     }
 
@@ -8950,16 +8995,16 @@ pub struct Sharpen {
 /// crop.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ColorSpaceTransform {
-    /// The primaries of the picture that comes in. Usual: `rec709`.
+    /// The primaries of the picture that comes in. Usual: `use_timeline`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_color_space: Option<TransformSpace>,
-    /// The curve of the picture that comes in. Usual: `gamma24`.
+    /// The curve of the picture that comes in. Usual: `use_timeline`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_gamma: Option<TransformGamma>,
-    /// The primaries of the picture that goes out. Usual: `rec709`.
+    /// The primaries of the picture that goes out. Usual: `use_timeline`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_color_space: Option<TransformSpace>,
-    /// The curve of the picture that goes out. Usual: `gamma24`.
+    /// The curve of the picture that goes out. Usual: `use_timeline`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_gamma: Option<TransformGamma>,
     /// How the light of the input fits into the range of the output.
@@ -9047,6 +9092,10 @@ impl TransformGamutMapping {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TransformSpace {
+    /// The color space of the timeline: `rec709` in an SDR timeline and
+    /// `rec2100` in an HDR timeline.
+    #[default]
+    UseTimeline,
     /// ACES AP0, of ACES2065-1, with the ACES white.
     AcesAp0,
     /// ACES AP1, of ACEScg and ACEScct, with the ACES white.
@@ -9077,7 +9126,6 @@ pub enum TransformSpace {
     /// P3 with the DCI white: x 0.314, y 0.351.
     P3Dci,
     /// ITU-R BT.709, as HD video is.
-    #[default]
     Rec709,
     /// ITU-R BT.2020. Fujifilm F-Gamut and Nikon N-Gamut are the same.
     Rec2020,
@@ -9100,7 +9148,8 @@ pub enum TransformSpace {
 }
 
 impl TransformSpace {
-    pub const ALL: [TransformSpace; 24] = [
+    pub const ALL: [TransformSpace; 25] = [
+        Self::UseTimeline,
         Self::AcesAp0,
         Self::AcesAp1,
         Self::AdobeRgb,
@@ -9129,6 +9178,7 @@ impl TransformSpace {
 
     pub fn title(self) -> &'static str {
         match self {
+            Self::UseTimeline => "Use Timeline",
             Self::AcesAp0 => "ACES (AP0)",
             Self::AcesAp1 => "ACES (AP1)",
             Self::AdobeRgb => "Adobe RGB",
@@ -9162,6 +9212,11 @@ impl TransformSpace {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TransformGamma {
+    /// The curve of the timeline: `gamma24` in an SDR timeline,
+    /// `rec2100_st2084` in a PQ timeline and `rec2100_hlg` in an HLG
+    /// timeline.
+    #[default]
+    UseTimeline,
     /// ACEScct, of Academy S-2016-001.
     Acescct,
     /// A pure power of 256 / 563, as Adobe RGB (1998) is. It mirrors
@@ -9196,7 +9251,6 @@ pub enum TransformGamma {
     Gamma22,
     /// A pure power of 1 / 2.4, as the BT.1886 display is. It mirrors below
     /// 0.
-    #[default]
     Gamma24,
     /// A pure power of 1 / 2.5. It mirrors below 0.
     Gamma25,
@@ -9254,7 +9308,8 @@ pub enum TransformGamma {
 }
 
 impl TransformGamma {
-    pub const ALL: [TransformGamma; 40] = [
+    pub const ALL: [TransformGamma; 41] = [
+        Self::UseTimeline,
         Self::Acescct,
         Self::AdobeRgb,
         Self::AppleLog,
@@ -9299,6 +9354,7 @@ impl TransformGamma {
 
     pub fn title(self) -> &'static str {
         match self {
+            Self::UseTimeline => "Use Timeline",
             Self::Acescct => "ACEScct",
             Self::AdobeRgb => "Adobe RGB",
             Self::AppleLog => "Apple Log",
@@ -10488,6 +10544,16 @@ impl ColorSpaceTransform {
     pub fn white_203(&self) -> bool {
         self.diffuse_white_203.unwrap_or(true)
     }
+
+    pub fn on_timeline(&self, timeline: Option<Hdr>) -> Self {
+        Self {
+            input_color_space: Some(self.input_space().on(timeline)),
+            input_gamma: Some(self.input_curve().on(timeline)),
+            output_color_space: Some(self.output_space().on(timeline)),
+            output_gamma: Some(self.output_curve().on(timeline)),
+            ..self.clone()
+        }
+    }
 }
 
 /// Dynamic Zoom: the part of the picture that fills its place goes from
@@ -10928,6 +10994,20 @@ pub enum PictureTool {
 }
 
 impl Picture {
+    pub fn on_timeline(&mut self, timeline: Option<Hdr>) {
+        let nodes = (self.composition.iter_mut())
+            .flat_map(|c| &mut c.nodes)
+            .filter_map(|n| match &mut n.tool {
+                Tool::Effect(kind) => Some(kind),
+                _ => None,
+            });
+        for kind in self.effects.iter_mut().map(|e| &mut e.kind).chain(nodes) {
+            if let EffectKind::ColorSpaceTransform(t) = kind {
+                *t = t.on_timeline(timeline);
+            }
+        }
+    }
+
     pub const MIDDLE: [f64; 2] = [0.5, 0.5];
     pub const REACH: f64 = 4.0;
     pub const ZOOM: (f64, f64) = (0.0, 100.0);

@@ -5853,6 +5853,16 @@ fn mutate(
             ops::grade::remove_input(p, &of, *node)?;
             Value::Null
         }
+        Request::GradeAlphaAdd { clip, layer } => {
+            let of = grade_of(p, clip, (false, *layer, None), playhead)?;
+            ops::grade::alpha_output(p, &of, true)?;
+            Value::Null
+        }
+        Request::GradeAlphaRemove { clip, layer } => {
+            let of = grade_of(p, clip, (false, *layer, None), playhead)?;
+            ops::grade::alpha_output(p, &of, false)?;
+            Value::Null
+        }
         Request::GradePaste {
             clips,
             timeline,
@@ -6104,6 +6114,7 @@ fn mutate(
             inner,
             outer,
             at,
+            frame_mode,
         } => {
             let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
             let at = time_or_playhead(p, at.as_ref(), playhead)?;
@@ -6125,7 +6136,10 @@ fn mutate(
                 inner: inner.clone(),
                 outer: outer.clone(),
             };
-            ops::grade_windows::set(p, &of, (*node, *window), &change, at)?;
+            match frame_mode {
+                true => ops::grade_windows::set_frame(p, &of, (*node, *window), &change, at)?,
+                false => ops::grade_windows::set(p, &of, (*node, *window), &change, at)?,
+            }
             Value::Null
         }
         Request::GradeWindowRemove {
@@ -6150,6 +6164,32 @@ fn mutate(
         } => {
             let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
             ops::grade_windows::track(p, &of, (*node, *window), Some(track))?;
+            Value::Null
+        }
+        Request::GradeWindowMoveAdd {
+            clip,
+            timeline,
+            layer,
+            node,
+            window,
+            at,
+        } => {
+            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
+            let at = time_or_playhead(p, at.as_ref(), playhead)?;
+            ops::grade_windows::move_add(p, &of, (*node, *window), at)?;
+            Value::Null
+        }
+        Request::GradeWindowMoveRemove {
+            clip,
+            timeline,
+            layer,
+            node,
+            window,
+            at,
+        } => {
+            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
+            let at = time_or_playhead(p, at.as_ref(), playhead)?;
+            ops::grade_windows::move_remove(p, &of, (*node, *window), at)?;
             Value::Null
         }
         Request::GradeWindowTrackClear {
@@ -9407,6 +9447,7 @@ fn auto_color_plan(
         None => return Err(ops::grade::no_node(n)),
     }
     g.output = Some(crate::model::GradeLink::picture(n));
+    g.alpha = None;
     solo_plan(p, of, (Some(frame), (t, t + 1)), g)
 }
 
@@ -9493,6 +9534,7 @@ fn mask_plan(p: &Project, of: &ops::grade::GradeOf, n: u32, t: i64) -> Result<Re
     let input = (d.inputs.first().copied().flatten())
         .ok_or_else(|| Error::invalid(format!("nothing comes into node {n}")))?;
     g.output = Some(input);
+    g.alpha = None;
     solo_plan(p, of, (Some(frame), (t, t + 1)), g)
 }
 
@@ -9513,6 +9555,7 @@ fn mask_track_plan(
     let input = (d.inputs.first().copied().flatten())
         .ok_or_else(|| Error::invalid(format!("nothing comes into node {n}")))?;
     g.output = Some(input);
+    g.alpha = None;
     solo_plan(p, of, (None, frames), g)
 }
 

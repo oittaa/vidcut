@@ -3753,6 +3753,23 @@ fn fs_key_gray(in: Out) -> @location(0) vec4<f32> {
     return vec4<f32>(vec3<f32>(k * a), a);
 }
 
+struct KeyAlphaing {
+    flat: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> key_alphaing: KeyAlphaing;
+
+@fragment
+fn fs_key_alpha(in: Out) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.position.xy);
+    let f = key_alphaing.flat;
+    let k = clamp(select(f.x, textureLoad(blur_source, px, 0).r, f.y > 0.5), 0.0, 1.0);
+    let c = textureLoad(blur_start, px, 0);
+    let rgb = select(vec3<f32>(0.0), c.rgb / max(c.a, 1e-6), c.a > 0.0);
+    let a = k * c.a;
+    return vec4<f32>(rgb * a, a);
+}
+
 struct Shot {
     size: vec4<f32>,
     fit: vec4<f32>,

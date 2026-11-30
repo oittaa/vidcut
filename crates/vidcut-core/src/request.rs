@@ -3526,7 +3526,8 @@ pub enum Request {
     /// no link. The inputs of a key mixer are key inputs. A key on an RGB
     /// input is a gray picture: R, G and B are the key. A picture on a key
     /// input gives its Rec. 709 luma as the key. A splitter gives no key. A
-    /// link that makes a loop is an error.
+    /// link that makes a loop is an error. Input 1 of the output is the
+    /// Alpha Output of a clip grade (`grade.alpha.add`).
     #[serde(rename = "grade.connect")]
     GradeConnect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3578,6 +3579,29 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         group: Option<GroupGrade>,
         node: u32,
+    },
+    /// Add an Alpha Output to the grade of a clip (Add Alpha Output). Then
+    /// `grade.connect` with `node` 0 and `input` 1 links a key or a picture
+    /// to it. A grade with an Alpha Output is an error.
+    #[serde(rename = "grade.alpha.add")]
+    GradeAlphaAdd {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Left out: layer 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+    },
+    /// Remove the Alpha Output of the grade of a clip, with its link
+    /// (Remove Alpha Output). A grade with no Alpha Output is an error.
+    #[serde(rename = "grade.alpha.remove")]
+    GradeAlphaRemove {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Left out: layer 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
     },
     /// Copy the settings of a corrector of the grade of a clip, or with
     /// `timeline` of the timeline grade (Ctrl+C on the Color page): its
@@ -3951,7 +3975,10 @@ pub enum Request {
     },
     /// Change values of a window of a corrector of the grade of a clip, or
     /// with `timeline` of the timeline grade. Each value given replaces its
-    /// own, as `GradeWindow` says.
+    /// own, as `GradeWindow` says. With `frame_mode`, the change goes to the
+    /// Frame mode keyframe of the window on `at` and blends to the keyframes
+    /// next to it. A window with no Frame mode keyframe first gets one on
+    /// the first frame of the clip.
     #[serde(rename = "grade.window.set")]
     GradeWindowSet {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3974,6 +4001,11 @@ pub enum Request {
         /// The time whose keyframe changes. Left out: the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
+        /// Frame mode: change the window on `at` only. It takes `size`,
+        /// `pan`, `tilt` and `rotate`. Off: the change acts on all frames, as
+        /// in Clip mode.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        frame_mode: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4135,7 +4167,8 @@ pub enum Request {
     /// Put a track on a window of a corrector of the grade of a clip, or
     /// with `timeline` of the timeline grade. The key of the window then
     /// moves with it. The new track takes the place of the old one. The
-    /// window values stay. `grade.get` shows the track of each window.
+    /// window values stay. The window gets Frame mode keyframes on the first
+    /// and the last frame of the track, and on the first frame of the clip. `grade.get` shows the track of each window.
     #[serde(rename = "grade.window.track.set")]
     GradeWindowTrackSet {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4153,11 +4186,57 @@ pub enum Request {
         window: usize,
         track: WindowTrack,
     },
+    /// Add a Frame mode keyframe to a window of a corrector of the grade of
+    /// a clip, or with `timeline` of the timeline grade. It keeps the values
+    /// that the window has on its frame. A window with no Frame mode
+    /// keyframe also gets one on the first frame of the clip.
+    #[serde(rename = "grade.window.move.add")]
+    GradeWindowMoveAdd {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// The timeline grade of the open timeline, in place of a clip.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        timeline: bool,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        /// The number of the corrector, from 1.
+        node: u32,
+        /// The number of the window in the window list, from 0.
+        window: usize,
+        /// The frame of the keyframe. Left out: the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+    },
+    /// Delete the Frame mode keyframe of a window on a frame. The window
+    /// values then blend between the keyframes that stay.
+    #[serde(rename = "grade.window.move.remove")]
+    GradeWindowMoveRemove {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// The timeline grade of the open timeline, in place of a clip.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        timeline: bool,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Not with `timeline`. Left out: layer 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        /// The number of the corrector, from 1.
+        node: u32,
+        /// The number of the window in the window list, from 0.
+        window: usize,
+        /// The frame of the keyframe. Left out: the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+    },
     /// Take the track off a window of a corrector of the grade of a clip,
-    /// or with `timeline` of the timeline grade. The window values stay.
-    /// With `frames`, take off only the matrices of those frames. A frame
-    /// in a gap then blends the matrices at the ends of the gap linearly.
-    /// A track with no matrix left goes.
+    /// or with `timeline` of the timeline grade. The Frame mode keyframes
+    /// go too. The window then keeps the values of the first one on all
+    /// frames. With `frames`, take off only the matrices of those frames,
+    /// and keep the Frame mode keyframes. A frame in a gap then blends the
+    /// matrices at the ends of the gap linearly. A track with no matrix left
+    /// goes.
     #[serde(rename = "grade.window.track.clear")]
     GradeWindowTrackClear {
         #[serde(default, skip_serializing_if = "Option::is_none")]

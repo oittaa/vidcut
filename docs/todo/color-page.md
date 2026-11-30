@@ -8,3 +8,5 @@
 - Soft Clip of the Custom curves.
 - Editable Splines, Add Default Anchors, the histograms and Expand of the Curves palette.
 - A click that adds a curve point and a drag of that point as one undo step, as in Resolve.
+- Matte nodes (Add Matte), with their outputs and Use Lum for Alpha Output.
+- Alpha Output: measure a qualifier key, media with alpha, node stack layers, and the timeline and group grades.

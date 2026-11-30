@@ -1,4 +1,4 @@
-use crate::model::{TransformGamma, TransformSpace};
+use crate::model::{Hdr, TransformGamma, TransformSpace};
 
 pub type Xy = [f64; 2];
 pub type Matrix = [[f64; 3]; 3];
@@ -333,9 +333,19 @@ fn canon(a: f64, c: f64, high: f64, low: f64, line: (f64, f64, f64)) -> Curve {
 }
 
 impl TransformGamma {
+    pub fn on(self, timeline: Option<Hdr>) -> Self {
+        match (self, timeline) {
+            (Self::UseTimeline, None) => Self::Gamma24,
+            (Self::UseTimeline, Some(Hdr::Pq)) => Self::Rec2100St2084,
+            (Self::UseTimeline, Some(Hdr::Hlg)) => Self::Rec2100Hlg,
+            (gamma, _) => gamma,
+        }
+    }
+
     pub fn curve(self) -> Curve {
         use TransformGamma as G;
         match self {
+            G::UseTimeline => self.on(None).curve(),
             G::Linear => Curve::Linear,
             G::Gamma22 => Curve::Power { gamma: 2.2 },
             G::Gamma24 => Curve::Power { gamma: 2.4 },
@@ -532,6 +542,7 @@ impl TransformGamma {
     pub fn light(self) -> Light {
         use TransformGamma as G;
         match self {
+            G::UseTimeline => self.on(None).light(),
             G::Linear => Light::Linear,
             G::Gamma22 | G::Gamma24 | G::Gamma25 | G::Gamma26 | G::Srgb | G::AdobeRgb => {
                 Light::Display
@@ -560,6 +571,14 @@ impl TransformGamma {
 }
 
 impl TransformSpace {
+    pub fn on(self, timeline: Option<Hdr>) -> Self {
+        match (self, timeline) {
+            (Self::UseTimeline, None) => Self::Rec709,
+            (Self::UseTimeline, Some(_)) => Self::Rec2100,
+            (space, _) => space,
+        }
+    }
+
     pub fn primaries(self) -> ([Xy; 3], Xy) {
         use TransformSpace as S;
         let white = match self {
@@ -573,6 +592,7 @@ impl TransformSpace {
             S::AcesAp0 => [[0.7347, 0.2653], [0.0, 1.0], [0.0001, -0.077]],
             S::AcesAp1 => [[0.713, 0.293], [0.165, 0.830], [0.128, 0.044]],
             S::XyzCie => [[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]],
+            S::UseTimeline => return self.on(None).primaries(),
             S::Rec709 | S::Srgb => BT709,
             S::Rec2020 | S::Rec2100 => BT2020,
             S::P3D60 | S::P3D65 | S::P3Dci => P3,

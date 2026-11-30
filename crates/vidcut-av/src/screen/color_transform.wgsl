@@ -221,7 +221,7 @@ fn tone_levels() -> vec4<f32> {
     let t = converting.tone;
     let sides = converting.sides;
     let kinds = converting.kinds;
-    let custom = converting.more.z;
+    let custom = converting.more.y;
     let hdr = sides.y == HDR_LIGHT;
     var cap = NO_TOP;
     if custom > 0.0 {
@@ -239,8 +239,8 @@ fn tone_levels() -> vec4<f32> {
     let low = select(0.0, min(low_out, 0.0), in_peak >= out_peak);
     var limit = NO_TOP;
     if in_peak < out_peak {
-        let shown = min(converting.more.w, select(NO_TOP, custom, custom > 0.0)) / t.x;
-        limit = select(displayed(vec3<f32>(top)).x, shown, converting.more.w > 0.0);
+        let shown = min(converting.more.z, select(NO_TOP, custom, custom > 0.0)) / t.x;
+        limit = select(displayed(vec3<f32>(top)).x, shown, converting.more.z > 0.0);
     }
     return vec4<f32>(low, top, select(NO_TOP, out_peak, in_peak > out_peak), limit);
 }
@@ -248,8 +248,7 @@ fn tone_levels() -> vec4<f32> {
 @fragment
 fn fs_color_transform(in: Out) -> @location(0) vec4<f32> {
     let px = vec2<i32>(in.position.xy);
-    let use_alpha = converting.more.y;
-    let was = effect_taken(textureLoad(blur_source, px, 0), use_alpha);
+    let was = effect_taken(textureLoad(blur_source, px, 0), 0.0);
     let w = converting.inward;
     let steps = converting.kinds.w;
     let o = converting.ootf;
@@ -288,5 +287,5 @@ fn fs_color_transform(in: Out) -> @location(0) vec4<f32> {
         let top = encoded(displayed(vec3<f32>(levels.y)), converting.kinds.y, v[0], v[1]);
         made = clamp(made, low, top);
     }
-    return effect_mixed(px, vec4<f32>(made, was.a), converting.more.x, use_alpha);
+    return effect_mixed(px, vec4<f32>(made, was.a), converting.more.x, 0.0);
 }

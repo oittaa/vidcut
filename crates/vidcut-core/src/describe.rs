@@ -586,6 +586,8 @@ pub fn describe_at(
         | "grade.remove"
         | "grade.connect"
         | "grade.input.remove"
+        | "grade.alpha.add"
+        | "grade.alpha.remove"
         | "grade.swap"
         | "grade.cleanup"
         | "grade.keys.add"
@@ -599,6 +601,8 @@ pub fn describe_at(
         | "grade.window.paste"
         | "grade.window.track.set"
         | "grade.window.track.clear"
+        | "grade.window.move.add"
+        | "grade.window.move.remove"
         | "grade.mask.click"
         | "grade.mask.set"
         | "grade.mask.clear"
@@ -610,6 +614,8 @@ pub fn describe_at(
                 "grade.add" => "Add a node to",
                 "grade.remove" => "Remove a node from",
                 "grade.input.remove" => "Remove a mixer input from",
+                "grade.alpha.add" => "Add an Alpha Output to",
+                "grade.alpha.remove" => "Remove the Alpha Output of",
                 "grade.swap" => "Swap two nodes of",
                 "grade.cleanup" => "Clean up the nodes of",
                 "grade.keys.add" => "Add a keyframe to",
@@ -617,7 +623,10 @@ pub fn describe_at(
                 "grade.keys.move" => "Move keyframes of",
                 "grade.keys.remove" => "Remove keyframes of",
                 "grade.window.add" => "Add a window to",
+                "grade.window.set" if d.flag("frame_mode") => "Change a window on one frame of",
                 "grade.window.set" => "Change a window of",
+                "grade.window.move.add" => "Add a Frame mode keyframe to a window of",
+                "grade.window.move.remove" => "Delete a Frame mode keyframe of a window of",
                 "grade.window.remove" => "Remove a window from",
                 "grade.window.convert" => "Turn a window into a curve in",
                 "grade.window.paste" => "Paste a window into",

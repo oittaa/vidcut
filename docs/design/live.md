@@ -641,6 +641,7 @@ The bar and the Jobs button:
   - `gui.page` with `mask_overlay` turns the Mask Overlay on or off (`Viewer::sync_overlay`).
 - The Node Editor of the grade is at the right of the viewer (`Workspace::grade_nodes_panel`).
   - A corrector is a tile with its number, and a mixer is a tile with its kind. The Source and the Output are tiles at the left and the right edge (`Port`, `Edge`).
+    - An Alpha Output is a tile under the Output (`Port::Alpha`, `Edge::Under`). Its input takes a key or a picture.
   - A corrector has an RGB input and a key input at its left (`Inlet`). It has an RGB output and a key output at its right (`Outlet`).
   - A key mixer has a key input for each input, and a key output.
   - A splitter has an RGB input and three RGB outputs. A combiner has three RGB inputs and an RGB output.
@@ -695,7 +696,7 @@ The bar and the Jobs button:
   - An Alt-drag builds the settings with `ops::grade::copy` from the shown project. Ctrl+C sends `grade.copy`; the live core keeps its answer (`node_clipboard`) for `grade.paste`.
   - Ctrl+C with the Thumbnail timeline in focus sends `grade.copy` without a node. The live core keeps the whole grade (`grade_clipboard`) for `grade.apply`.
   - `EffectsPage::ripple_base` keeps the settings of the current corrector from when it became current (`Workspace::keep_ripple_base`). Ripple Node Changes to Selected Clips sends them as `before`, then clears them.
-  - The menus send `grade.add`, `grade.remove`, `grade.connect`, `grade.input.remove`, `grade.set` and `grade.clear`.
+  - The menus send `grade.add`, `grade.remove`, `grade.connect`, `grade.input.remove`, `grade.alpha.add`, `grade.alpha.remove`, `grade.set` and `grade.clear`.
   - The keys of `Panel::Color` work only on the page (`Workspace::color_keys`): add, append, extract, delete, off and on, reset, and the previous and the next node.
   - The Nodes submenu of the Color menu (`Workspace::nodes_menu`) runs the same actions (`Workspace::grade_keys_struck`). Its Delete Current Node and Label Selected Node act on the current node.
   - Ctrl+D and Alt+D send one `grade.set` with `on` for each node that changes (`Workspace::switch_grade_nodes`).
