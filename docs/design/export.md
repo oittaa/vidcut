@@ -1508,6 +1508,7 @@ The draw:
     - It shapes each paragraph as one line. In a Text Box with Wrap, it then breaks the paragraph into lines (`broken`). Why: the tracking adds to the width of a line, and the shaper does not know it.
     - `broken` breaks at spaces. It breaks a word wider than the box between its letters.
     - In a Text Box with Clip, it keeps only the glyphs whose advance and font height are inside the box. It cuts no pixels.
+    - A clipped line then goes from the first to the last glyph that stays. Thus a Line or Text border goes around only these glyphs.
     - On a Circle, the lines are laid out as for Point. Then a `Ring` turns each glyph about Center to its place on the circle.
     - A border on a Circle is one box for each glyph. The `Ring` turns each box as it turns its glyph.
     - A fill fills the outlines of the glyphs or the boxes. An outline strokes them. Outside Only takes the fill away from the stroke.

@@ -684,7 +684,7 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
     let half = frame.map(|v| v / 2.0);
     let shown: Vec<(f64, f64, Line)> = (lines.into_iter().zip(bases))
         .map(|(mut own, base)| {
-            let shift = match boxed {
+            let mut shift = match boxed {
                 true => -half[0] + (1.0 + across) / 2.0 * (frame[0] - own.end),
                 false => -(1.0 + across) / 2.0 * own.end,
             };
@@ -694,6 +694,15 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
                     let x = shift + g.at[0];
                     rows && x >= -half[0] - EDGE && x + g.advance <= half[0] + EDGE
                 });
+                let first = own.glyphs.iter().map(|g| g.at[0]).reduce(f64::min);
+                let last = (own.glyphs.iter())
+                    .map(|g| g.at[0] + g.advance)
+                    .reduce(f64::max);
+                if let (Some(first), Some(last)) = (first, last) {
+                    own.glyphs.iter_mut().for_each(|g| g.at[0] -= first);
+                    own.end = last - first;
+                    shift += first;
+                }
             }
             (shift, base, own)
         })
