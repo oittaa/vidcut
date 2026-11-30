@@ -1,24 +1,29 @@
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Color32, PointerButton, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{
+    self, Color32, PointerButton, Pos2, Rect, Response, RichText, Sense, Stroke, Ui, Vec2,
+};
 use egui_phosphor::regular as icon;
 use serde_json::{Map, Value, json};
-use vidcut_core::model::{Clip, Grade, MagicMask, MaskClick, MaskQuality, Project};
+use vidcut_core::model::{Clip, Grade, MagicMask, MaskClick, MaskMap, MaskQuality, Project};
 use vidcut_core::ops::grade::GradeOf;
 use vidcut_core::ops::grade_masks::time_at;
 use vidcut_core::request::{Envelope, GradePalette, Page, Request};
 
 use super::inspector::Wanted;
+use super::theme;
 use super::workspace::Workspace;
 
-const DOT: f32 = 5.0;
-const RIM: f32 = 1.5;
+const DOT: f32 = 4.0;
+const DOT_PICKED: f32 = 6.0;
 const REACH: f32 = 10.0;
-const POSITIVE: Color32 = Color32::from_rgb(60, 130, 235);
-const NEGATIVE: Color32 = Color32::from_rgb(230, 60, 60);
+const POSITIVE: Color32 = Color32::from_rgb(51, 173, 219);
+const NEGATIVE: Color32 = Color32::from_rgb(242, 0, 33);
 const OFF: Color32 = Color32::from_rgb(140, 140, 140);
-const PICKED: Color32 = Color32::WHITE;
+const TRACKED: Color32 = Color32::from_rgb(51, 173, 220);
+const DONE: Color32 = Color32::from_rgb(90, 190, 90);
 const BAR: Vec2 = Vec2::new(160.0, 8.0);
+const STRIP: f32 = 2.0;
 const BAR_BACK: Color32 = Color32::from_rgb(50, 50, 50);
 const LANDING: Duration = Duration::from_secs(2);
 const MASK_TRACK: &str = "mask_track";
@@ -53,7 +58,7 @@ struct Held {
 }
 
 enum Go {
-    Track(i64, &'static str, Option<i64>),
+    Track(i64, &'static str, Option<i64>, Option<i64>),
     Seek(i64),
     Stop,
 }
@@ -77,29 +82,55 @@ fn reference(mask: &MagicMask, frame: i64) -> Option<i64> {
     source(mask, frame).or_else(|| mask.clicks.first().map(|c| c.frame))
 }
 
-fn tracked(mask: &MagicMask, from: i64) -> (i64, i64) {
-    let frames = (mask.maps.iter())
-        .filter(|m| m.from == Some(from))
-        .map(|m| m.frame);
-    frames.fold((from, from), |(lo, hi), f| (lo.min(f), hi.max(f)))
-}
-
-fn runs(mask: &MagicMask, c: &MaskClick) -> Vec<(i64, i64)> {
+fn tracked_frames(mask: &MagicMask, keep: impl Fn(&MaskMap) -> bool) -> Vec<i64> {
     let mut frames: Vec<i64> = (mask.maps.iter())
-        .filter(|m| m.subject == c.subject && m.from == Some(c.frame))
-        .map(|m| m.frame)
-        .chain([c.frame])
+        .filter(|m| keep(m))
+        .filter_map(|m| m.from.map(|f| [m.frame, f]))
+        .flatten()
         .collect();
     frames.sort_unstable();
     frames.dedup();
+    frames
+}
+
+fn runs(frames: &[i64]) -> Vec<(i64, i64)> {
     let mut out: Vec<(i64, i64)> = Vec::new();
-    for f in frames {
+    for &f in frames {
         match out.last_mut() {
             Some((_, hi)) if *hi + 1 == f => *hi = f,
             _ => out.push((f, f)),
         }
     }
     out
+}
+
+fn stop(mask: &MagicMask, tracked: &[i64], frame: i64, forward: bool) -> Option<i64> {
+    let clicks = mask.clicks.iter().map(|c| c.frame);
+    match forward {
+        true => (clicks.chain(tracked.last().copied()))
+            .filter(|f| *f > frame)
+            .min(),
+        false => (clicks.chain(tracked.first().copied()))
+            .filter(|f| *f < frame)
+            .max(),
+    }
+}
+
+fn one_frame(
+    mask: &MagicMask,
+    (lo, hi): (i64, i64),
+    (first, last): (i64, i64),
+    forward: bool,
+) -> Option<(Option<(i64, i64)>, i64)> {
+    let (edge, next) = match forward {
+        true => (hi, hi + 1),
+        false => (lo, lo - 1),
+    };
+    if !(first..=last).contains(&next) {
+        return Some((None, edge));
+    }
+    let from = source(mask, edge)?;
+    Some((Some((from, (next - from).abs())), next))
 }
 
 fn color_of(c: &MaskClick) -> Color32 {
@@ -111,36 +142,40 @@ fn color_of(c: &MaskClick) -> Color32 {
 }
 
 fn dot(painter: &egui::Painter, at: Pos2, c: &MaskClick, picked: bool) {
-    let rim = match picked {
-        true => PICKED,
-        false => Color32::BLACK,
+    let radius = match picked {
+        true => DOT_PICKED,
+        false => DOT,
     };
-    painter.circle(at, DOT, color_of(c), Stroke::new(RIM, rim));
+    painter.circle_filled(at, radius, color_of(c));
 }
 
 fn clip_frames(c: &Clip) -> (i64, i64) {
     (c.content_at(c.start), c.content_at(c.end() - 1))
 }
 
-fn track_bar(ui: &mut Ui, (lo, hi): (i64, i64), mask: &MagicMask, c: &MaskClick, now: i64) {
+fn track_bar(
+    ui: &mut Ui,
+    (lo, hi): (i64, i64),
+    now: i64,
+    (frames, mark): (&[i64], Option<(i64, Color32)>),
+) {
     let (rect, _) = ui.allocate_exact_size(BAR, Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, BAR_BACK);
     let span = (hi - lo + 1).max(1) as f32;
     let x = |f: f32| rect.left() + (f - lo as f32) / span * rect.width();
-    for (a, b) in runs(mask, c) {
-        let r = Rect::from_x_y_ranges(x(a as f32)..=x(b as f32 + 1.0), rect.y_range());
-        painter.rect_filled(r, 0.0, POSITIVE);
+    let strip = Rect::from_center_size(rect.center(), Vec2::new(rect.width(), STRIP));
+    for (a, b) in runs(frames) {
+        let r = Rect::from_x_y_ranges(x(a as f32)..=x(b as f32 + 1.0), strip.y_range());
+        painter.rect_filled(r, 0.0, TRACKED);
     }
-    let mark = x(c.frame as f32 + 0.5);
-    let stroke = Stroke::new(2.0, color_of(c));
-    painter.vline(mark, rect.y_range(), stroke);
+    if let Some((f, color)) = mark {
+        let at = Pos2::new(x(f as f32 + 0.5), rect.center().y);
+        painter.circle_filled(at, STRIP / 2.0, color);
+    }
     if (lo..=hi).contains(&now) {
-        painter.vline(
-            x(now as f32 + 0.5),
-            rect.y_range(),
-            Stroke::new(1.0, PICKED),
-        );
+        let line = Stroke::new(1.0, theme::colors().playhead);
+        painter.vline(x(now as f32 + 0.5), rect.y_range(), line);
     }
 }
 
@@ -163,6 +198,10 @@ fn go_button(ui: &mut Ui, (glyph, name): (&str, &str), go: Option<Go>, out: &mut
     {
         *out = go;
     }
+}
+
+fn has_clicks(mask: &MagicMask, locked: bool) -> bool {
+    !locked && !mask.clicks.is_empty()
 }
 
 fn time_of(p: &Project, of: &GradeOf, frame: i64) -> Option<i64> {
@@ -207,6 +246,12 @@ impl Workspace {
         }
     }
 
+    fn mask_click(&mut self, of: &GradeOf, n: u32, at: [f64; 2], negative: bool) {
+        let extra = json!({ "place": at, "negative": negative });
+        let params = Self::mask_target(of, n, extra);
+        self.mask_ask(vec![("grade.mask.click", params)]);
+    }
+
     fn mask_tracks_running(&self) -> Vec<String> {
         let jobs = self.snap.jobs.iter();
         let tracks = jobs.filter(|j| j.unfinished() && j.kind == MASK_TRACK);
@@ -241,14 +286,28 @@ impl Workspace {
         let running = !self.mask_tracks_running().is_empty();
         let from = source(&mask, frame);
         let can = !locked && !running;
+        let tracked = tracked_frames(&mask, |_| true);
+        let edges = (tracked.first().zip(tracked.last()))
+            .map(|(a, b)| (*a, *b))
+            .or_else(|| reference(&mask, frame).map(|r| (r, r)));
         let track = |way: &'static str, length: Option<i64>| {
             let from = from.filter(|_| can)?;
-            time_of(&p, of, from).map(|at| Go::Track(at, way, length))
+            time_of(&p, of, from).map(|at| Go::Track(at, way, length, None))
         };
         let seek = |f: Option<i64>| time_of(&p, of, f?).map(Go::Seek);
-        let range = from.map(|r| tracked(&mask, r));
-        let back = from.filter(|r| frame <= *r && time_of(&p, of, frame - 1).is_some());
-        let ahead = from.filter(|r| frame >= *r && time_of(&p, of, frame + 1).is_some());
+        let one = |forward: bool| {
+            let (job, to) = one_frame(&mask, edges?, frames, forward)?;
+            let to = time_of(&p, of, to)?;
+            match job {
+                None => Some(Go::Seek(to)),
+                Some((from, length)) if can => {
+                    let way = if forward { "forward" } else { "backward" };
+                    time_of(&p, of, from).map(|at| Go::Track(at, way, Some(length), Some(to)))
+                }
+                Some(_) => None,
+            }
+        };
+        let done = (frames.0..=frames.1).all(|f| tracked.binary_search(&f).is_ok());
         let mut go = None;
         let mut tool = self.effects_page.mask.tool;
         let mut sends: Vec<(&'static str, Value)> = Vec::new();
@@ -260,17 +319,14 @@ impl Workspace {
                 ),
                 (
                     (icon::ARROW_LINE_LEFT, "Go To First Frame of Tracked Area"),
-                    seek(range.map(|r| r.0)),
+                    seek(stop(&mask, &tracked, frame, false)),
                 ),
-                (
-                    (icon::CARET_LEFT, "Track One Frame Reverse"),
-                    back.and_then(|r| track("backward", Some(r - frame + 1))),
-                ),
+                ((icon::CARET_LEFT, "Track One Frame Reverse"), one(false)),
                 (
                     (icon::CARET_LINE_LEFT, "Track Reverse"),
                     track("backward", None),
                 ),
-                ((icon::STOP, "Stop Tracking"), running.then_some(Go::Stop)),
+                ((icon::STOP, "Stop Tracking"), Some(Go::Stop)),
                 (
                     (icon::ARROWS_LEFT_RIGHT, "Track Forward and Reverse"),
                     track("both", None),
@@ -279,105 +335,112 @@ impl Workspace {
                     (icon::CARET_LINE_RIGHT, "Track Forward"),
                     track("forward", None),
                 ),
-                (
-                    (icon::CARET_RIGHT, "Track One Frame Forward"),
-                    ahead.and_then(|r| track("forward", Some(frame - r + 1))),
-                ),
+                ((icon::CARET_RIGHT, "Track One Frame Forward"), one(true)),
                 (
                     (icon::ARROW_LINE_RIGHT, "Go To Last Frame of Tracked Area"),
-                    seek(range.map(|r| r.1)),
+                    seek(stop(&mask, &tracked, frame, true)),
                 ),
             ];
             for (face, act) in buttons {
                 go_button(ui, face, act, &mut go);
             }
             ui.separator();
-            tool_button(ui, &mut tool, (Tool::Add, "+", "Add to Mask"));
-            tool_button(ui, &mut tool, (Tool::Subtract, "−", "Subtract From Mask"));
+            tool_button(ui, &mut tool, (Tool::Add, "+", "Add Click"));
+            tool_button(ui, &mut tool, (Tool::Subtract, "−", "Subtract Click"));
             ui.separator();
-            let has = !locked && !mask.clicks.is_empty();
+            let has = has_clicks(&mask, locked);
             let invert = egui::Button::selectable(mask.invert, "Invert Mask");
             if ui.add_enabled(has, invert).clicked() {
                 let params = Self::mask_target(of, n, json!({ "invert": !mask.invert }));
                 sends.push(("grade.mask.set", params));
             }
-            ui.separator();
-            ui.label("Quality");
-            for (q, text) in [
-                (MaskQuality::Faster, "Faster"),
-                (MaskQuality::Better, "Better"),
-            ] {
-                let b = egui::Button::selectable(mask.quality == q, text);
-                if ui.add_enabled(has, b).clicked() && mask.quality != q {
-                    let params = Self::mask_target(of, n, json!({ "quality": q }));
-                    sends.push(("grade.mask.set", params));
-                }
-            }
         });
         self.effects_page.mask.tool = tool;
         let picked = self.picked_click(of, n, mask.clicks.len());
         let mut pick = None;
-        if mask.clicks.is_empty() {
-            ui.label("Click in the Viewer to Add a Mask");
-        }
-        egui::Grid::new("magic-mask-clicks").show(ui, |ui| {
-            for (i, c) in mask.clicks.iter().enumerate() {
-                let k = i + 1;
-                let mut on = c.on;
-                let switch = egui::Checkbox::without_text(&mut on);
-                if ui.add_enabled(!locked, switch).clicked() {
-                    let params = Self::mask_target(of, n, json!({ "click": k, "on": on }));
-                    sends.push(("grade.mask.set", params));
-                }
-                let (spot, _) =
-                    ui.allocate_exact_size(Vec2::splat(2.0 * DOT + 4.0), Sense::hover());
-                dot(ui.painter(), spot.center(), c, false);
-                let row = ui.selectable_label(picked == Some(k), format!("Click {k}"));
-                if row.clicked() {
-                    pick = Some((k, c.frame));
-                }
-                ui.label(format!("Subject {}", c.subject));
-                track_bar(ui, frames, &mask, c, frame);
-                let trash = egui::Button::new(icon::TRASH).frame(false);
-                if ui
-                    .add_enabled(!locked, trash)
-                    .on_hover_text("Delete Click")
-                    .clicked()
-                {
-                    let params = Self::mask_target(of, n, json!({ "click": k }));
-                    sends.push(("grade.mask.clear", params));
-                }
-                ui.end_row();
+        let (bright, dim) = (theme::colors().text, theme::colors().text_dim);
+        ui.columns(2, |cols| {
+            let list = &mut cols[0];
+            if mask.clicks.is_empty() {
+                list.label(RichText::new("No Mask").color(bright));
+                list.label(RichText::new("Draw a Point in the Viewer to Create a Mask").color(dim));
+            } else {
+                egui::Grid::new("magic-mask-clicks").show(list, |ui| {
+                    ui.label("");
+                    ui.horizontal(|ui| {
+                        ui.label("Overall Track");
+                        if done {
+                            ui.label(RichText::new(icon::CHECK).color(DONE));
+                        }
+                    });
+                    ui.label("");
+                    track_bar(ui, frames, frame, (&tracked, None));
+                    ui.end_row();
+                    for (i, c) in mask.clicks.iter().enumerate() {
+                        let k = i + 1;
+                        let mut on = c.on;
+                        let switch = egui::Checkbox::without_text(&mut on);
+                        if ui.add_enabled(!locked, switch).clicked() {
+                            let params = Self::mask_target(of, n, json!({ "click": k, "on": on }));
+                            sends.push(("grade.mask.set", params));
+                        }
+                        let color = if picked == Some(k) { bright } else { dim };
+                        let name = RichText::new(format!("Click {k}")).color(color);
+                        if ui
+                            .add(egui::Label::new(name).sense(Sense::click()))
+                            .clicked()
+                        {
+                            pick = Some(k);
+                        }
+                        let trash = egui::Button::new(icon::TRASH).frame(false);
+                        if ui
+                            .add_enabled(!locked, trash)
+                            .on_hover_text("Delete Click")
+                            .clicked()
+                        {
+                            let params = Self::mask_target(of, n, json!({ "click": k }));
+                            sends.push(("grade.mask.clear", params));
+                        }
+                        let own = |m: &MaskMap| m.subject == c.subject && m.from == Some(c.frame);
+                        let own = tracked_frames(&mask, own);
+                        track_bar(ui, frames, frame, (&own, Some((c.frame, color_of(c)))));
+                        ui.end_row();
+                    }
+                });
             }
+            let settings = &mut cols[1];
+            settings.horizontal(|ui| {
+                ui.label("Quality");
+                for (q, text) in [
+                    (MaskQuality::Faster, "Faster"),
+                    (MaskQuality::Better, "Better"),
+                ] {
+                    let b = egui::Button::selectable(mask.quality == q, text);
+                    if ui.add_enabled(has_clicks(&mask, locked), b).clicked() && mask.quality != q {
+                        let params = Self::mask_target(of, n, json!({ "quality": q }));
+                        sends.push(("grade.mask.set", params));
+                    }
+                }
+            });
         });
-        if let Some((k, f)) = pick {
+        if let Some(k) = pick {
             self.effects_page.mask.picked = Some(Picked {
                 of: of.clone(),
                 node: n,
                 click: k,
             });
-            if f != frame
-                && let Some(at) = time_of(&p, of, f)
-            {
-                go = Some(Go::Seek(at));
-            }
         }
         for send in sends {
             self.mask_ask(vec![send]);
         }
         match go {
-            Some(Go::Track(at, way, length)) => {
+            Some(Go::Track(at, way, length, then)) => {
                 let mut extra = json!({ "at": at, "way": way });
                 if let Some(l) = length {
                     extra["length"] = json!(l);
                 }
                 let mut asks = vec![("grade.mask.track", Self::mask_target(of, n, extra))];
-                let next = match (way, length) {
-                    ("forward", Some(_)) => time_of(&p, of, frame + 1),
-                    ("backward", Some(_)) => time_of(&p, of, frame - 1),
-                    _ => None,
-                };
-                if let Some(t) = next {
+                if let Some(t) = then {
                     asks.push(("player.seek", json!({ "at": t })));
                 }
                 self.mask_ask(asks);
@@ -479,20 +542,28 @@ impl Workspace {
             node: n,
             click: k,
         };
-        let state = &mut self.effects_page.mask;
+        let negative = self.effects_page.mask.tool == Tool::Subtract;
         if resp.drag_started_by(PointerButton::Primary)
-            && let Some(k) = press.and_then(hit)
+            && let Some(p) = press
         {
-            state.picked = Some(pick_at(k));
-            if !locked {
-                state.held = Some(Held {
-                    pick: pick_at(k),
-                    at: mask.clicks[k - 1].at,
-                    moved: false,
-                    sent: None,
-                });
+            match hit(p) {
+                Some(k) => {
+                    let state = &mut self.effects_page.mask;
+                    state.picked = Some(pick_at(k));
+                    if !locked {
+                        state.held = Some(Held {
+                            pick: pick_at(k),
+                            at: mask.clicks[k - 1].at,
+                            moved: false,
+                            sent: None,
+                        });
+                    }
+                }
+                None if !locked => self.mask_click(&of, n, place(p), negative),
+                None => {}
             }
         }
+        let state = &mut self.effects_page.mask;
         if let Some(h) = state.held.as_mut().filter(|h| h.sent.is_none()) {
             if down {
                 if let Some(p) = pointer {
@@ -518,10 +589,8 @@ impl Workspace {
             match hit(p) {
                 Some(k) => state.picked = Some(pick_at(k)),
                 None if !locked => {
-                    let negative = state.tool == Tool::Subtract;
-                    let extra = json!({ "place": place(p), "negative": negative });
-                    let params = Self::mask_target(&of, n, extra);
-                    self.mask_ask(vec![("grade.mask.click", params)]);
+                    state.picked = Some(pick_at(mask.clicks.len() + 1));
+                    self.mask_click(&of, n, place(p), negative);
                 }
                 None => {}
             }

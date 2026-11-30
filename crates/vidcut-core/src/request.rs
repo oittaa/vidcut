@@ -4176,7 +4176,8 @@ pub enum Request {
     /// into the corrector on that frame. A positive click outside the mask
     /// starts a new subject. A click on the mask of a subject changes that
     /// subject. A negative click outside the mask changes the last subject
-    /// of the frame. Returns the `subject` and the number of the `click`.
+    /// of the frame. On a frame with no click, it starts a new subject.
+    /// Returns the `subject` and the number of the `click`.
     #[serde(rename = "grade.mask.click")]
     GradeMaskClick {
         #[serde(default, skip_serializing_if = "Option::is_none")]

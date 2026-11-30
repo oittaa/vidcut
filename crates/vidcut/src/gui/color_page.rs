@@ -2228,7 +2228,7 @@ impl Workspace {
                 (GradePalette::Curves, "Curves"),
                 (GradePalette::Qualifier, "Qualifier"),
                 (GradePalette::Window, "Window"),
-                (GradePalette::MagicMask, "Magic Mask"),
+                (GradePalette::MagicMask, "AI Magic Mask 2"),
                 (GradePalette::Key, "Key"),
             ] {
                 if ui.selectable_label(palette == p, text).clicked() && palette != p {
