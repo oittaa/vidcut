@@ -1258,6 +1258,8 @@ The keyframes of a grade (`GradeKey`, the `grade.keys` requests, the Keyframes p
   - `frame.render` and the storyboard give `Finish` the timeline grade of their frame.
   - `Grade::at` also keeps only the maps of a Magic Mask on its frame (`Grade::is_masked`).
   - `Grade::at` also keeps only the matrix of each window track on its frame (`WindowTrack::held`, `Grade::is_tracked`).
+  - `Grade::at` adds the Frame mode keyframes of each window on its frame to the window values (`GradeWindow::move_at`). The result has no `moves`.
+    - Why: a keyframe of Frame mode holds a change, not the values. A change in Clip mode then moves the window on all keyframes, as the measurements show.
 - `ops::grade_keys` changes the keyframes for `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.remove`.
   - `at` is a timeline time. On a clip, `Clip::content_at` gives its source frame (`ops::grade::frame_of`).
   - A new keyframe takes the values of the node on its frame, and the `start` and `end` of `Settings::dynamics_profile` (`GradeNode::key_here`).

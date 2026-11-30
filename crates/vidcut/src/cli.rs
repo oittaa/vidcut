@@ -146,6 +146,8 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("grade.window.paste", &["clip"]),
     ("grade.window.track.set", &["window", "clip"]),
     ("grade.window.track.clear", &["window", "clip"]),
+    ("grade.window.move.add", &["window", "clip"]),
+    ("grade.window.move.remove", &["window", "clip"]),
     ("gallery.remove", &["stills"]),
     ("gallery.move", &["album", "stills"]),
     ("gallery.album.add", &["name"]),
@@ -324,6 +326,10 @@ const GROUPS: &[(&str, &str)] = &[
     (
         "grade.window.track",
         "Tracks of windows: where the picture under a window moves",
+    ),
+    (
+        "grade.window.move",
+        "Frame mode keyframes of windows: changes on one frame that blend",
     ),
     (
         "gui",

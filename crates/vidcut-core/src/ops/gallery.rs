@@ -448,12 +448,15 @@ fn shift(keys: ApplyKeys, from: &StillSource, to: &StillSource, fps: f64) -> Opt
 }
 
 fn placed(g: &mut Grade, from: &StillSource, to: &StillSource, by: Option<i64>) {
-    let windows = nodes_mut(g).flat_map(|d| &mut d.windows);
     match by {
-        Some(by) => grade::shift_tracks(windows, by),
+        Some(by) => grade::shift_tracks(nodes_mut(g).flat_map(|d| &mut d.windows), by),
         None => {
-            for w in windows {
-                w.track = w.track.as_ref().and_then(|t| t.held(from.at));
+            for d in nodes_mut(g) {
+                for i in 0..d.windows.len() {
+                    d.fold_moves(i, from.at as f64);
+                    let w = &mut d.windows[i];
+                    w.track = w.track.as_ref().and_then(|t| t.held(from.at));
+                }
             }
         }
     }

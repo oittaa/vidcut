@@ -5596,6 +5596,19 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - A frame before the first matrix takes the first matrix. A frame after the last matrix takes the last matrix.
     - The pixel (960, 540) is the place of a window at Pan 50 and Tilt 50. vidcut uses that place on each timeline size (not measured).
     - A curve and a gradient window take the rule of the circle (not measured).
+    - `grade.window.set` with `frame_mode` makes a change in Frame mode. Without it, a change acts as in Clip mode.
+      - The `moves` of a window are its Frame mode keyframes. Each holds what it adds to Size, Pan, Tilt and Rotate on its frame.
+      - A change in Frame mode goes to the keyframe on its frame. A new keyframe first takes the values that the window has there.
+      - The first keyframe goes on the first frame of the clip. `grade.window.track.set` adds keyframes on the first and the last frame of the track.
+      - A change in Clip mode changes the window values. Thus each keyframe moves by the same change.
+      - `grade.window.move.add` does Add Keyframe, and `grade.window.move.remove` does Delete Keyframe.
+      - Six reads fit this, with and without a track. On the keyframes and after the last one, the key is within the 8-bit step.
+      - Between two keyframes, the window lags the straight line by about 0.05 % of the change. This is 0.13 pixels at most in the reads.
+      - Tilt and Rotate are in Frame mode, as the manual says. Their changes are not measured.
+      - The Frame mode keyframes add to the window values of the keyframes of the corrector (not measured).
+      - After a trim of the head of the clip, the keyframes stay on their source frames (not measured).
+      - `grade.window.track.set` adds its keyframes also as a paste of track data (not measured).
+      - Reset Track Data keeps the values of the first keyframe. On the first frame of the clip, these are the values of frame 0.
     - The keyframes of a corrector hold no track. A tracked window keeps its track between its keyframes and after them.
     - `grade.window.copy` copies no track. A window that takes a paste keeps its track (not measured).
     - `grade.get` shows each track. `grade.window.track.set` with that track on another window does Copy Track Data and Paste Track Data.
@@ -5604,7 +5617,7 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - A tracked linear window follows the measured rule, also at an Aspect other than 50 (not measured).
     - The Tracker palette and the outline of a tracked window in the viewer are not there yet ([todo](todo/window-tracking.md)).
 
-Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.window.convert`, `grade.window.copy`, `grade.window.paste`, `grade.window.track.set` and `grade.window.track.clear`.
+Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.window.convert`, `grade.window.copy`, `grade.window.paste`, `grade.window.track.set`, `grade.window.track.clear`, `grade.window.move.add` and `grade.window.move.remove`.
 
 ### 8.24 Adjustment clips (pp. 1145, 1154, 3375–3376)
 

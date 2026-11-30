@@ -5579,6 +5579,23 @@ pub struct GradeWindow {
     /// the window has no track.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track: Option<WindowTrack>,
+    /// The keyframes of Frame mode, by frame. Each adds to the window
+    /// values on its frame. Between two keyframes, the change blends
+    /// linearly. Before the first and after the last, it holds. Only the
+    /// `windows` of a node have them. Left out when the window has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<WindowMove>,
+}
+
+/// A keyframe of Frame mode: what it adds to the window values on its frame.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct WindowMove {
+    /// The source frame, counted as the `frame` of a `GradeKey` is.
+    pub frame: i64,
+    pub size: f64,
+    pub pan: f64,
+    pub tilt: f64,
+    pub rotate: f64,
 }
 
 /// The track of a window: one matrix for each frame.
@@ -5741,6 +5758,7 @@ impl GradeWindow {
             rotate: 0.0,
             opacity: 100.0,
             track: None,
+            moves: Vec::new(),
         }
     }
 
