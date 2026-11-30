@@ -1504,6 +1504,7 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - A node with a picture on its effect mask, or with Multiply by Mask and a mask, draws its own picture.
   - Why: the spec reads the foreground once through the joined transforms ([spec](../spec.md#the-merge)).
 - A Text+ gives one `Op::Text` for each shading element that is on, back to front. The `Inking` of the op holds the text and the element.
+  - `TextPlus::drawn` gives the order. With `SortBy::ZPosition`, a stable sort by Offset Z follows the sort by Priority.
   - An element with softness gets an `Op::Work` with a blur in the same register.
   - An `Op::Merge` puts each element over the elements behind it.
   - With no element on, an `Op::Clear` gives a clear register.

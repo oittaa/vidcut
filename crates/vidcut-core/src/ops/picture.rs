@@ -13,9 +13,10 @@ use crate::model::{
     InterpolationSpace, Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Merge, MergeEdges,
     MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel,
     PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation,
-    PointOutput, Project, ReferenceTime, RotationOrder, ShadingElement, Sharpen, Stabilization,
-    Stabilizing, SubPixel, TextLayout, TextPlus, TextTransform, Tool, TrackKind, Tracker,
-    TrackerMerge, TrackerOperation, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
+    PointOutput, Project, ReferenceTime, RotationOrder, ShadingElement, Sharpen, SortBy,
+    Stabilization, Stabilizing, SubPixel, TextLayout, TextPlus, TextTransform, Tool, TrackKind,
+    Tracker, TrackerMerge, TrackerOperation, Vignette, VignetteMode, VignetteShape, WindowMethod,
+    ZoomBox,
 };
 use crate::request::{DynamicZoomSet, NodeInput, StabilizationSet};
 
@@ -1137,6 +1138,7 @@ fn text_checked(t: &TextPlus) -> Result<TextPlus> {
         x_rotation: t.x_rotation.filter(|v| *v != 0.0),
         y_rotation: t.y_rotation.filter(|v| *v != 0.0),
         rotation_order: t.rotation_order.filter(|o| *o != RotationOrder::Xyz),
+        sort_by: t.sort_by.filter(|s| *s != SortBy::Priority),
         center_z: t.center_z.filter(|v| *v != 0.0),
         perspective: t.perspective.filter(|v| *v != 1.0),
         character: t.character.plain(),

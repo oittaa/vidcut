@@ -16,7 +16,7 @@ use crate::model::{
     GrainPreset, Handle, InterpolationSpace, JoinStyle, LowerThirdLine, MandelbrotGradient,
     MaskChannel, MergeEdges, MergeOperator, Node, NoiseColoring, NumberConnect, PaintMode,
     PathBend, PathCenter, PathSample, PatternChannel, PictureTool, PictureTransition, PivotType,
-    Place, PlasmaOperation, ReferenceTime, RotationOrder, Stabilization, StabilizeMode,
+    Place, PlasmaOperation, ReferenceTime, RotationOrder, SortBy, Stabilization, StabilizeMode,
     Stabilizing, SubPixel, Subject, SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind,
     TitleStyle, ToolType, TrackClip, TrackWay, TrackerMerge, TrackerOperation, TransformGamma,
     TransformGamutMapping, TransformSpace, TransformToneMapping, VignetteMode, VignetteShape,
@@ -8894,6 +8894,9 @@ pub struct NodeChange {
     /// The order of the three turns of a `text_plus`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation_order: Option<RotationOrder>,
+    /// The order in which the shading elements of a `text_plus` draw.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort_by: Option<SortBy>,
     /// How far the axis of each character of a `text_plus` moves away from the
     /// viewer, in picture widths.
     #[serde(default, skip_serializing_if = "Option::is_none")]

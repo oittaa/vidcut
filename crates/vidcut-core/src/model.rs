@@ -8129,10 +8129,27 @@ pub struct TextPlus {
     /// its baseline. A line changes after its words. Usual: no change.
     #[serde(default, skip_serializing_if = "TextTransform::is_usual")]
     pub line: TextTransform,
+    /// The order in which the shading elements draw. Usual: `priority`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort_by: Option<SortBy>,
     /// The shading elements that are not at their usual values, one for
     /// each `element` at most. Usual: none, and then only element 1 is on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shading: Vec<ShadingElement>,
+}
+
+/// The order in which the shading elements of a text draw, from the back to
+/// the front.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SortBy {
+    /// By the `priority` of each element. Of two elements with the same
+    /// priority, the lower `element` draws over.
+    #[default]
+    Priority,
+    /// By the `offset_z` of each element: the farthest element draws at the
+    /// back. Elements at the same depth draw in the order of `priority`.
+    ZPosition,
 }
 
 /// The order of three turns in 3D. `xyz` turns about x first, then about y,

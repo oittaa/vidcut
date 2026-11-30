@@ -8,9 +8,9 @@ use crate::model::{
     GradientType, ImageFormat, InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, Mask,
     MaskChannel, Merge, MergeEdges, MergeOperator, MotionPath, Node, NoiseColoring, NumberConnect,
     PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Plasma, PlasmaCircle,
-    PlasmaOperation, PointOutput, Project, ReferenceTime, RotationOrder, ShadingElement, SubPixel,
-    TextLayout, TextPlus, TextTransform, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation,
-    WindowMethod,
+    PlasmaOperation, PointOutput, Project, ReferenceTime, RotationOrder, ShadingElement, SortBy,
+    SubPixel, TextLayout, TextPlus, TextTransform, Tool, ToolType, Tracker, TrackerMerge,
+    TrackerOperation, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::FileClock;
@@ -1420,7 +1420,14 @@ impl TextPlus {
             .filter(ShadingElement::on)
             .collect();
         on.sort_by(|a, b| (a.rank().total_cmp(&b.rank())).then(b.element.cmp(&a.element)));
+        if self.sorting() == SortBy::ZPosition {
+            on.sort_by(|a, b| b.lift().total_cmp(&a.lift()));
+        }
         on
+    }
+
+    pub fn sorting(&self) -> SortBy {
+        self.sort_by.unwrap_or_default()
     }
 }
 
@@ -1494,6 +1501,17 @@ impl RotationOrder {
             RotationOrder::Yzx => [1, 2, 0],
             RotationOrder::Zxy => [2, 0, 1],
             RotationOrder::Zyx => [2, 1, 0],
+        }
+    }
+}
+
+impl SortBy {
+    pub const ALL: [SortBy; 2] = [SortBy::Priority, SortBy::ZPosition];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SortBy::Priority => "Priority",
+            SortBy::ZPosition => "Z Position",
         }
     }
 }
