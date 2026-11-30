@@ -2286,7 +2286,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - Alt on the handle above the center does not turn the picture. The anchor point goes to the release point.
     - After a drag of the anchor point, Zoom 2 and Rotation 30 zoom and turn the picture about the new point.
       - The anchor point stays still on the screen, and Position stays 0, 0.
-      - Measured on a 3840×2160 timeline, at 2 anchor points, within 1 screen pixel.
+      - Measured in the Edit page viewer only, on a 3840×2160 timeline, at 2 anchor points, within 1 screen pixel.
     - Alt on the other handles, and Ctrl on each handle, give the values of no key.
     - No drag changes Pitch or Yaw, with no key, Shift, Alt or Ctrl.
   - vidcut: a title has handles of its own ([§8.14](#814-titles-pp-762764-11761178)).
