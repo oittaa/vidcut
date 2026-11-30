@@ -21,9 +21,12 @@ pub const IDENTITY: Matrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
 pub const BT2020_LUMA: [f64; 3] = [0.2627, 0.6780, 0.0593];
 pub const HLG_GAMMA: f64 = 1.2;
 pub const REFERENCE_WHITE: f64 = 203.0;
+pub const SDR_PEAK: f64 = 100.0;
+pub const HDR_TOP_MARGIN: f64 = 2.0;
 const PQ_PEAK: f64 = 10000.0;
 const HLG_PEAK: f64 = 1000.0;
-const SDR_PEAK: f64 = 100.0;
+const NOMINAL_PEAK: f64 = 1000.0;
+const ARIB_LIMIT: f64 = 1200.0;
 const PQ_SCENE: f64 = 59.5208;
 
 fn white_xyz([x, y]: Xy) -> [f64; 3] {
@@ -133,9 +136,32 @@ pub enum Curve {
         delta: f64,
     },
     Pq {
-        top: f64,
+        nits: f64,
     },
     Hlg,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Light {
+    Display,
+    Linear,
+    Scene { top: Option<f64> },
+    Hdr { nits: f64, limit: f64 },
+}
+
+impl Light {
+    fn hdr(nits: f64) -> Self {
+        Light::Hdr { nits, limit: nits }
+    }
+
+    pub fn code(self) -> u32 {
+        match self {
+            Light::Display => 0,
+            Light::Linear => 1,
+            Light::Scene { .. } => 2,
+            Light::Hdr { .. } => 3,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -154,7 +180,14 @@ impl Ootf {
 }
 
 impl Curve {
-    pub fn shader(self) -> (u32, [f64; 12]) {
+    pub fn top(self) -> Option<f64> {
+        match self {
+            Curve::Log { top, .. } => top,
+            _ => None,
+        }
+    }
+
+    pub fn shader(self, white: f64) -> (u32, [f64; 12]) {
         let (kind, mut out) = match self {
             Curve::Linear => (0, vec![]),
             Curve::Power { gamma } => (1, vec![gamma]),
@@ -201,11 +234,14 @@ impl Curve {
                 gamma,
                 delta,
             } => (6, vec![start, cut, sigma, beta, gamma, delta]),
-            Curve::Pq { top } => (7, vec![PQ_PEAK / REFERENCE_WHITE, top]),
+            Curve::Pq { nits } => (
+                7,
+                vec![PQ_PEAK / white, nits / white, white / REFERENCE_WHITE],
+            ),
             Curve::Hlg => {
                 let floor = f64::from(f32::EPSILON);
                 let [r, g, b] = BT2020_LUMA;
-                let peak = HLG_PEAK / REFERENCE_WHITE;
+                let peak = HLG_PEAK / white;
                 let floors = [floor / 12.0, floor / HLG_PEAK];
                 (8, vec![peak, HLG_GAMMA, floors[0], floors[1], r, g, b])
             }
@@ -469,22 +505,22 @@ impl TransformGamma {
             G::SonySLog2 => s_log(155.0 / 219.0),
             G::SonySLog3 => s_log3(),
             G::AribStdB67Hlg | G::Rec2100Hlg | G::Rec2100HlgScene => Curve::Hlg,
-            G::Rec2100St2084 | G::Rec2100St2084Scene | G::St2084 => pq(PQ_PEAK),
-            G::St2084Nit300 => pq(300.0),
-            G::St2084Nit500 => pq(500.0),
-            G::St2084Nit800 => pq(800.0),
-            G::St2084Nit1000 => pq(1000.0),
-            G::St2084Nit2000 => pq(2000.0),
-            G::St2084Nit3000 => pq(3000.0),
-            G::St2084Nit4000 => pq(4000.0),
+            G::Rec2100St2084 | G::Rec2100St2084Scene | G::St2084 => Curve::Pq { nits: PQ_PEAK },
+            G::St2084Nit300 => Curve::Pq { nits: 300.0 },
+            G::St2084Nit500 => Curve::Pq { nits: 500.0 },
+            G::St2084Nit800 => Curve::Pq { nits: 800.0 },
+            G::St2084Nit1000 => Curve::Pq { nits: 1000.0 },
+            G::St2084Nit2000 => Curve::Pq { nits: 2000.0 },
+            G::St2084Nit3000 => Curve::Pq { nits: 3000.0 },
+            G::St2084Nit4000 => Curve::Pq { nits: 4000.0 },
         }
     }
 
-    pub fn ootf(self) -> Ootf {
+    pub fn ootf(self, white: f64) -> Ootf {
         match self.curve() {
             Curve::Pq { .. } | Curve::Hlg => Ootf {
-                scale: PQ_SCENE * REFERENCE_WHITE / PQ_PEAK,
-                gain: SDR_PEAK / REFERENCE_WHITE,
+                scale: PQ_SCENE * white / PQ_PEAK,
+                gain: SDR_PEAK / white,
             },
             _ => Ootf {
                 scale: 1.0,
@@ -492,11 +528,34 @@ impl TransformGamma {
             },
         }
     }
-}
 
-fn pq(nits: f64) -> Curve {
-    Curve::Pq {
-        top: nits / REFERENCE_WHITE,
+    pub fn light(self) -> Light {
+        use TransformGamma as G;
+        match self {
+            G::Linear => Light::Linear,
+            G::Gamma22 | G::Gamma24 | G::Gamma25 | G::Gamma26 | G::Srgb | G::AdobeRgb => {
+                Light::Display
+            }
+            G::St2084 => Light::hdr(PQ_PEAK),
+            G::St2084Nit300 => Light::hdr(300.0),
+            G::St2084Nit500 => Light::hdr(500.0),
+            G::St2084Nit800 => Light::hdr(800.0),
+            G::St2084Nit2000 => Light::hdr(2000.0),
+            G::St2084Nit3000 => Light::hdr(3000.0),
+            G::St2084Nit4000 => Light::hdr(4000.0),
+            G::AribStdB67Hlg => Light::Hdr {
+                nits: NOMINAL_PEAK,
+                limit: ARIB_LIMIT,
+            },
+            G::Rec2100St2084
+            | G::Rec2100St2084Scene
+            | G::St2084Nit1000
+            | G::Rec2100Hlg
+            | G::Rec2100HlgScene => Light::hdr(NOMINAL_PEAK),
+            _ => Light::Scene {
+                top: self.curve().top(),
+            },
+        }
     }
 }
 

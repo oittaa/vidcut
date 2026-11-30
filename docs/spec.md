@@ -2898,6 +2898,52 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - Linear and Gamma 2.4 take the OOTF as it is.
     - An ST2084 or HLG gamma takes the PQ OOTF of BT.2100. The light × 59.5208 × 203 / 10000 goes in, and the result × 100 / 203 comes out.
     - The OOTF of the other gammas is not measured.
+  - Tone Mapping Clip, in 121 cases. "y" is scene light, and 1.0 is 100 nits:
+    - The steps, in order: the decode, Apply Inverse OOTF, the step to scene light, the clip of the input and the matrix.
+    - Then the step to display light, Apply Forward OOTF, the clip of the display light, the encode and the clip of the code.
+    - Each gamma has a kind of light. Each of the 40 gammas of vidcut is measured as an input and as an output:
+      - Display: Gamma 2.2, Gamma 2.4, Gamma 2.5, Gamma 2.6, sRGB and Adobe RGB. Linear is a kind of its own.
+      - HDR: each ST2084 item and each HLG item.
+      - Scene: ACEScct, the camera curves, Rec.709 and DaVinci Intermediate.
+      - With Apply Inverse OOTF on, the input is scene light. With Apply Forward OOTF on, the output is scene light (not measured).
+    - An HDR side always takes its step. Sony S-Log3 to Rec.2100 ST2084 shows it.
+    - A display or Linear side takes its step when the other side is not scene light. Linear to Linear takes no step.
+    - For a display or Linear side, the step to scene light is the inverse OOTF of Gamma 2.4. The step to display light is the forward OOTF.
+    - An HDR side uses the same curves with a scale S = inv(2.03): y = inv(L × 2.03) / S, and L = fwd(S × y) / 2.03.
+    - Thus the white of SDR, 1.0 in y, is 203 nits. L is the linear light of the HDR gamma.
+    - The peak of a side, in y:
+      - Display and Linear: 1. A scene gamma: the decode of its code 1, for example 38.42 for Sony S-Log3.
+      - ACEScct is different. Its output does not stop at the decode of its code 1, 222.86. It passes 247.9, the largest value of the test.
+      - Rec.2100 ST2084, Rec.2100 ST2084 (Scene) and each HLG item: 1000 nits. ST2084: 10000 nits.
+      - The other ST2084 items: the nits of their names.
+      - With a Gamma 2.4 output, each ST2084 input gives the same values. Thus the peak of an ST2084 input is not measured.
+    - The top of the output is its peak. An HDR output stops near 2 nits below its peak. The cause is not known:
+      - 998.006 nits for Rec.2100 ST2084 and Rec.2100 ST2084 (Scene), 997.9997 for Rec.2100 HLG and 3997.987 for ST2084 4000 nit.
+      - 298.001 nits for ST2084 300 nit, 1998.004 for ST2084 2000 nit and 9997.757 for ST2084.
+    - With Use Custom Max. Output on, Max. Output is the peak of the output when it is below the peak of the output gamma.
+    - When the peak of the input is above the peak of the output, the input stops at 0 and at the peak of the output.
+      - This occurs in the input gamut. Sony S-Log3 to Rec.2100 ST2084 stops at 1000 nits here, not at 998.
+      - The top of the output then stays the top of the output gamma, also with Max. Output. Two cases show it.
+      - Else Max. Output is also the top of the output.
+    - The low end of the output is 0, or the decode of the code 0 of the output gamma.
+      - It is that decode when the decode is below 0 and the peak of the input is not below the peak of the output.
+      - The pairs with a log output show it, for example Canon Log to Sony S-Log3 and ACEScct to Sony S-Log3.
+    - When the peak of the input is below the peak of the output, the display light stops at 0 and at a limit.
+      - The limit of a display, Linear or scene output is its top.
+      - The limit of Rec.2100 HLG and Rec.2100 HLG (Scene) is 1000 nits. The limit of ARIB STD-B67 HLG is 1200 nits.
+      - The limit shows only in an HLG output, because the HLG curve uses the luminance of the three values.
+    - When the peak of the input is not below the peak of the output, the display light does not stop.
+      - Thus an HLG output takes the luminance of the colors before any stop. Sony S-Log3 and Rec.2100 ST2084 to Rec.2100 HLG show it.
+    - Last, each code stops at the codes of the low end and of the top. For an HLG output, the top is 0.999694.
+    - As an input, ARIB STD-B67 HLG gives the same values as Rec.2100 HLG (Scene).
+    - The camera curve of Rec.709 uses 1.099 and 0.018 here too.
+    - Resolve gives 0 for a log code whose decode overflows 32-bit floats ([gotchas](gotchas.md#resolves-renders)).
+    - The limit of an HLG output with Max. Output on is not measured.
+  - Use HDR 203 Nits Diffuse White off, in 6 cases: 1.0 in linear light is 100 nits, in each step.
+    - The ST2084 and HLG curves take 100 nits as 1.0. The scale of the HDR step of Tone Mapping Clip is 1.
+    - The OOTF of an ST2084 or HLG gamma takes the light × 59.5208 × 100 / 10000, and the result comes out as it is.
+    - A grey box keeps its value, and the value works: an HLG input to a Linear output shows it.
+  - Use HDR Standard Conversion off changes nothing with Tone Mapping None and the OOTF boxes off, in 2 cases.
 - **How the color space transform works in vidcut:**
   - It decodes the Input Gamma to linear light, and the inverse OOTF can follow. A 3 × 3 matrix changes the primaries.
   - Gamut Mapping Clip and the forward OOTF can follow. Then it encodes the Output Gamma.
@@ -2924,19 +2970,33 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut and Resolve give the same values for the 23 color spaces other than Adobe RGB, within 5e-7, in 90 cases.
   - vidcut converts Adobe RGB. Resolve does not.
   - With the same input and output, the picture does not change.
-  - Only the curves above and Gamut Mapping Clip stop the colors. Nothing else stops them at 0 or 1.
+  - Tone Mapping Clip does the steps above (`place::Toning`). The shader finds the peaks and the low ends from the curves.
+    - The peak of ACEScct is the top of its curve, 65504. Values above 247.9 are not measured.
+    - The top of an HDR output is 2 nits below its peak.
+    - With Max. Output on, the limit of an HLG output is the lower of its limit and Max. Output (not measured).
+    - vidcut and Resolve give the same values for Tone Mapping Clip within 2.6e-4, in 119 of 121 cases.
+    - Only one gray of 32 pixels is above 1e-4 in each case. It is at the cut of the Rec.709 camera curve.
+    - Sony S-Log3 to Rec.2100 HLG is within 4.5e-4. Its 14 pixels above 2.6e-4 have a luminance near 0.
+    - There, a small change of the luminance gives a large change of the HLG code.
+    - ARRI LogC3 to ARRI LogC3 differs only at a code whose decode overflows. vidcut gives the top there.
+  - vidcut and Resolve give the same values with Use HDR 203 Nits Diffuse White off within 2.6e-4, in 6 cases.
+  - Only the curves above, Gamut Mapping Clip and Tone Mapping Clip stop the colors. Nothing else stops them at 0 or 1.
   - The alpha does not change. Use Alpha on: it works on the premultiplied colors. Off: it works on the colors without their alpha (not measured).
 - **Color Space Transform in vidcut:**
   - The menus have the color spaces of `TransformSpace` and the gammas of `TransformGamma`, with the names and the order of the menus above.
   - vidcut has 24 of the 48 color spaces and 40 of the 66 gammas ([todo](todo/color-space-transform.md)).
   - The defaults are Rec.709 and Gamma 2.4 for the input and for the output. Thus a new effect changes nothing.
     - vidcut does not have Use timeline ([todo](todo/color-space-transform.md)).
-  - Tone mapping is always None. Gamut Mapping Method has None and Clip ([todo](todo/color-space-transform.md)).
+  - Tone Mapping Method has None and Clip, and its default is None. Gamut Mapping Method has None and Clip ([todo](todo/color-space-transform.md)).
+    - Clip has Use Custom Max. Output and Max. Output.
   - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation. They are always active, and the menus do not change them.
-  - vidcut does not have the two HDR boxes. It works as with both HDR boxes on.
+  - Advanced also has Use HDR 203 Nits Diffuse White. It is grey when the output gamma is not HDR. Its value works also then.
+  - vidcut does not have Use HDR Standard Conversion. It works as with that box on.
   - Swap sets the input to the output and the output to the input, also the two OOTF boxes, in one undo step.
-  - The menus and the boxes take no keyframes.
-  - `effects.set` takes `input_color_space`, `input_gamma`, `output_color_space`, `output_gamma`, `gamut_mapping`, `forward_ootf`, `inverse_ootf` and `white_point_adaptation`.
+  - Max. Output takes keyframes. The menus and the boxes take none.
+  - `effects.set` takes these values:
+    - `input_color_space`, `input_gamma`, `output_color_space`, `output_gamma`, `tone_mapping`, `custom_max_output` and `max_output`.
+    - `gamut_mapping`, `forward_ootf`, `inverse_ootf`, `white_point_adaptation` and `diffuse_white_203`.
 - **Keyframes of effect values** (pp. 747, 1250–1251):
   - Each group of an applied effect in the Effects panel of the Inspector has a Keyframe button with Previous and Next buttons (p. 747).
   - The button adds or removes a keyframe at the playhead, on each parameter of the group (p. 747).

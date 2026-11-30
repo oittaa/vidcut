@@ -1213,6 +1213,11 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - With Linear as both gammas, Adobe RGB to Rec.709, Rec.709 to Adobe RGB and Adobe RGB to Rec.2020 give the picture unchanged.
   - The other 18 color spaces of vidcut convert with the primaries of their papers, within 2e-7.
   - vidcut does not copy this fault. Adobe RGB has the primaries of Adobe RGB (1998) (`TransformSpace::primaries`).
+- **With Tone Mapping Clip, Resolve's Color Space Transform gives 0 for a log code whose decode overflows 32-bit floats.**
+  - Resolve then gives 0 in place of the top of the output.
+  - Sony S-Log3 at a code of 10.27 or more shows it, to Sony S-Log3 and to ARRI LogC3.
+  - ARRI LogC3 at a code of 9.94 shows it, to ARRI LogC3.
+  - vidcut does not copy this fault. Such a value stops at the top of the output, as all large values do.
 
 ## Resolve's key files
 

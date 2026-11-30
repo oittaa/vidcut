@@ -9,6 +9,8 @@ struct Converting {
     camera: array<vec4<f32>, 3>,
     display: array<vec4<f32>, 3>,
     ootf: vec4<f32>,
+    tone: vec4<f32>,
+    sides: vec4<u32>,
 };
 
 @group(0) @binding(0) var<uniform> converting: Converting;
@@ -141,7 +143,7 @@ fn decoded(c: vec3<f32>, kind: u32, a: vec4<f32>, b: vec4<f32>, e: vec4<f32>) ->
 fn encoded(l: vec3<f32>, kind: u32, a: vec4<f32>, b: vec4<f32>) -> vec3<f32> {
     switch kind {
         case 7u: {
-            return clamp(encode(min(l, vec3<f32>(a.y)), 1u), vec3<f32>(0.0), vec3<f32>(1.0));
+            return clamp(encode(min(l, vec3<f32>(a.y)) * a.z, 1u), vec3<f32>(0.0), vec3<f32>(1.0));
         }
         case 8u: {
             let d = l / a.x;
@@ -172,6 +174,77 @@ fn display_to_scene(l: vec3<f32>, scale: f32, gain: f32) -> vec3<f32> {
     return decoded(coded, converting.looks.x, c[0], c[1], c[2]) / scale;
 }
 
+const HDR_LIGHT: u32 = 3u;
+const NO_TOP: f32 = 3.4e38;
+
+fn reach(units: f32) -> f32 {
+    return display_to_scene(vec3<f32>(units), 1.0, 1.0).x;
+}
+
+fn hdr_scene(units: f32) -> f32 {
+    return reach(units) / reach(converting.tone.x);
+}
+
+fn side_white(light: u32) -> f32 {
+    return select(1.0, converting.tone.x, light == HDR_LIGHT);
+}
+
+fn peak_of(light: u32, units: f32, kind: u32, c: array<vec4<f32>, 3>) -> f32 {
+    switch light {
+        case 2u: {
+            return select(decoded(vec3<f32>(1.0), kind, c[0], c[1], c[2]).x, units, units > 0.0);
+        }
+        case 3u: {
+            return hdr_scene(units);
+        }
+        default: {
+            return 1.0;
+        }
+    }
+}
+
+fn displayed(c: vec3<f32>) -> vec3<f32> {
+    let steps = converting.kinds.w;
+    let o = converting.ootf;
+    var out = c;
+    if (steps & 16u) != 0u {
+        let k = side_white(converting.sides.y);
+        out = scene_to_display(out, reach(k), 1.0 / k);
+    }
+    if (steps & 2u) != 0u {
+        out = scene_to_display(out, o.z, o.w);
+    }
+    return out;
+}
+
+fn tone_levels() -> vec4<f32> {
+    let t = converting.tone;
+    let sides = converting.sides;
+    let kinds = converting.kinds;
+    let custom = converting.more.z;
+    let hdr = sides.y == HDR_LIGHT;
+    var cap = NO_TOP;
+    if custom > 0.0 {
+        cap = select(custom, hdr_scene(custom), hdr);
+    }
+    let peak = peak_of(sides.y, t.z, kinds.y, converting.outward);
+    let out_peak = min(peak, cap);
+    let in_peak = peak_of(sides.x, t.y, kinds.x, converting.inward);
+    var top = select(peak, hdr_scene(t.w), hdr);
+    if in_peak <= out_peak {
+        top = min(top, cap);
+    }
+    let v = converting.outward;
+    let low_out = decoded(vec3<f32>(0.0), kinds.y, v[0], v[1], v[2]).x;
+    let low = select(0.0, min(low_out, 0.0), in_peak >= out_peak);
+    var limit = NO_TOP;
+    if in_peak < out_peak {
+        let shown = min(converting.more.w, select(NO_TOP, custom, custom > 0.0)) / t.x;
+        limit = select(displayed(vec3<f32>(top)).x, shown, converting.more.w > 0.0);
+    }
+    return vec4<f32>(low, top, select(NO_TOP, out_peak, in_peak > out_peak), limit);
+}
+
 @fragment
 fn fs_color_transform(in: Out) -> @location(0) vec4<f32> {
     let px = vec2<i32>(in.position.xy);
@@ -180,9 +253,21 @@ fn fs_color_transform(in: Out) -> @location(0) vec4<f32> {
     let w = converting.inward;
     let steps = converting.kinds.w;
     let o = converting.ootf;
+    let toned = (steps & 32u) != 0u;
     var lin = decoded(was.rgb, converting.kinds.x, w[0], w[1], w[2]);
     if (steps & 1u) != 0u {
         lin = display_to_scene(lin, o.x, o.y);
+    }
+    var levels = vec4<f32>(0.0, NO_TOP, NO_TOP, 0.0);
+    if toned {
+        levels = tone_levels();
+    }
+    if (steps & 8u) != 0u {
+        let k = side_white(converting.sides.x);
+        lin = display_to_scene(lin, reach(k), 1.0 / k);
+    }
+    if levels.z < NO_TOP {
+        lin = clamp(lin, vec3<f32>(0.0), vec3<f32>(levels.z));
     }
     let m = converting.matrix;
     var moved = lin;
@@ -192,10 +277,16 @@ fn fs_color_transform(in: Out) -> @location(0) vec4<f32> {
     if (steps & 4u) != 0u {
         moved = max(moved, vec3<f32>(0.0));
     }
-    if (steps & 2u) != 0u {
-        moved = scene_to_display(moved, o.z, o.w);
+    var shown = displayed(moved);
+    if toned && levels.w < NO_TOP {
+        shown = clamp(shown, vec3<f32>(0.0), vec3<f32>(levels.w));
     }
     let v = converting.outward;
-    let made = encoded(moved, converting.kinds.y, v[0], v[1]);
+    var made = encoded(shown, converting.kinds.y, v[0], v[1]);
+    if toned {
+        let low = encoded(displayed(vec3<f32>(levels.x)), converting.kinds.y, v[0], v[1]);
+        let top = encoded(displayed(vec3<f32>(levels.y)), converting.kinds.y, v[0], v[1]);
+        made = clamp(made, low, top);
+    }
     return effect_mixed(px, vec4<f32>(made, was.a), converting.more.x, use_alpha);
 }

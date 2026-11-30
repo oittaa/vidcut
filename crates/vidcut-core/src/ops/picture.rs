@@ -6,16 +6,16 @@ use crate::error::{Error, Result};
 use crate::keyframes::PictureValue;
 use crate::model::{
     AdaptiveMode, ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping, BlurFilter,
-    Border, CellShape, Clip, ClipScaling, CompositeMode, Composition, Crop, DaySky, DynamicZoom,
-    Effect, EffectKeys, EffectKind, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod,
-    FindValues, FitCharacters, GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput,
-    GradientRepeat, GradientStop, GradientType, GrainComposite, ImageFormat, InterpolationSpace,
-    Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Merge, MergeEdges, MergeOperator,
-    MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind,
-    Picture, PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation, Project, ReferenceTime,
-    ShadingElement, Sharpen, Stabilization, Stabilizing, SubPixel, TextLayout, TextPlus, Tool,
-    TrackKind, Tracker, TrackerMerge, TrackerOperation, Vignette, VignetteMode, VignetteShape,
-    WindowMethod, ZoomBox,
+    Border, CellShape, Clip, ClipScaling, ColorSpaceTransform, CompositeMode, Composition, Crop,
+    DaySky, DynamicZoom, Effect, EffectKeys, EffectKind, EffectValue, FastNoise, FillMethod,
+    FilmGrain, FilterMethod, FindValues, FitCharacters, GaussianBlur, Glow, GlowAlpha, GlowFraming,
+    GlowOutput, GradientRepeat, GradientStop, GradientType, GrainComposite, ImageFormat,
+    InterpolationSpace, Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Merge, MergeEdges,
+    MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel,
+    PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation, Project,
+    ReferenceTime, ShadingElement, Sharpen, Stabilization, Stabilizing, SubPixel, TextLayout,
+    TextPlus, Tool, TrackKind, Tracker, TrackerMerge, TrackerOperation, Vignette, VignetteMode,
+    VignetteShape, WindowMethod, ZoomBox,
 };
 use crate::request::{DynamicZoomSet, NodeInput, StabilizationSet};
 
@@ -561,7 +561,23 @@ fn kind_checked(kind: &EffectKind) -> Result<EffectKind> {
         EffectKind::FilmGrain(g) => EffectKind::FilmGrain(Box::new(grain_checked(g)?)),
         EffectKind::Vignette(v) => EffectKind::Vignette(vignette_checked(v)?),
         EffectKind::Sharpen(s) => EffectKind::Sharpen(sharpen_checked(s)?),
-        EffectKind::ColorSpaceTransform(t) => EffectKind::ColorSpaceTransform(t.clone()),
+        EffectKind::ColorSpaceTransform(t) => {
+            EffectKind::ColorSpaceTransform(transform_checked(t)?)
+        }
+    })
+}
+
+fn transform_checked(t: &ColorSpaceTransform) -> Result<ColorSpaceTransform> {
+    within(
+        t.max_output,
+        ColorSpaceTransform::MAX_OUTPUTS,
+        "a Color Space Transform's max output is from 48 to 10000 nits",
+    )?;
+    Ok(ColorSpaceTransform {
+        max_output: t
+            .max_output
+            .filter(|m| *m != ColorSpaceTransform::MAX_OUTPUT),
+        ..t.clone()
     })
 }
 
@@ -2103,10 +2119,14 @@ pub fn effect_shown(e: &Effect) -> Value {
             "input_gamma": t.input_curve(),
             "output_color_space": t.output_space(),
             "output_gamma": t.output_curve(),
+            "tone_mapping": t.tone(),
+            "custom_max_output": t.custom_max(),
+            "max_output": t.max_nits(),
             "gamut_mapping": t.gamut(),
             "forward_ootf": t.forward(),
             "inverse_ootf": t.inverse(),
             "white_point_adaptation": t.adapts(),
+            "diffuse_white_203": t.white_203(),
         }),
     };
     if let (Some(out), Some(more)) = (out.as_object_mut(), more.as_object()) {

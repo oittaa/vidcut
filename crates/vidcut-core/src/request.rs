@@ -19,7 +19,8 @@ use crate::model::{
     ReferenceTime, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle,
     TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay,
     TrackerMerge, TrackerOperation, TransformGamma, TransformGamutMapping, TransformSpace,
-    VignetteMode, VignetteShape, WindowKind, WindowMethod, WindowTrack, ZoomBox,
+    TransformToneMapping, VignetteMode, VignetteShape, WindowKind, WindowMethod, WindowTrack,
+    ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -9354,6 +9355,18 @@ pub struct KindChange {
     /// The curve of the picture that goes out of a Color Space Transform.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_gamma: Option<TransformGamma>,
+    /// How a Color Space Transform fits the light into the range of its
+    /// output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone_mapping: Option<TransformToneMapping>,
+    /// Whether `max_output` sets the top of a Color Space Transform's
+    /// output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_max_output: Option<bool>,
+    /// The top of a Color Space Transform's output in nits, from 48 to
+    /// 10000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output: Option<f64>,
     /// What a Color Space Transform does to colors outside the output gamut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gamut_mapping: Option<TransformGamutMapping>,
@@ -9368,6 +9381,10 @@ pub struct KindChange {
     /// that of its output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub white_point_adaptation: Option<bool>,
+    /// Whether 1.0 in the linear light of a Color Space Transform's ST2084
+    /// and HLG gammas is 203 nits, not 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diffuse_white_203: Option<bool>,
 }
 
 /// A change to a clip's Dynamic Zoom: each field given replaces its own,

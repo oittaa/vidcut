@@ -1,4 +1,4 @@
-use vidcut_core::color_spaces::{self, Ootf};
+use vidcut_core::color_spaces::{self, Light, Ootf};
 use vidcut_core::grade::{
     CURVE_TABLE, Graded, Grading, HALF_KNOTS, Key, KeyFold, LOG_KNOTS, LogCurve, Masking,
     Pass as GradePass, Qualifying, THUMBNAIL_GRAY, TONE_EPS, TONE_SIZE, Tap, key_blur_spread,
@@ -1293,24 +1293,36 @@ fn sharpen_bytes(sharpening: &Sharpening, effect: &Working) -> Vec<u8> {
 }
 
 fn convert_bytes(converting: &Converting, effect: &Working) -> Vec<u8> {
-    let (into, inward) = converting.input.shader();
-    let (onto, outward) = converting.output.shader();
+    let white = converting.white;
+    let (into, inward) = converting.input.shader(white);
+    let (onto, outward) = converting.output.shader(white);
     let (camera, display) = Ootf::curves();
-    let (camera, camera_shape) = camera.shader();
-    let (display, display_shape) = display.shader();
+    let (camera, camera_shape) = camera.shader(white);
+    let (display, display_shape) = display.shader(white);
+    let tone = converting.tone;
     let mut out = Vec::new();
     let same = u32::from(converting.matrix == color_spaces::IDENTITY);
     let steps = u32::from(converting.inverse.is_some())
         | u32::from(converting.forward.is_some()) << 1
-        | u32::from(converting.clip) << 2;
+        | u32::from(converting.clip) << 2
+        | u32::from(tone.is_some_and(|t| t.to_scene)) << 3
+        | u32::from(tone.is_some_and(|t| t.to_display)) << 4
+        | u32::from(tone.is_some()) << 5;
     for v in [into, onto, same, steps] {
         out.extend_from_slice(&v.to_le_bytes());
     }
+    let units = |nits: f64| nits / color_spaces::SDR_PEAK;
+    let custom = tone.and_then(|t| t.max_output).map_or(0.0, units);
+    let (input, output) = tone.map_or((Light::Linear, Light::Linear), |t| (t.input, t.output));
+    let limit = match output {
+        Light::Hdr { limit, .. } => units(limit),
+        _ => 0.0,
+    };
     out.extend(float_bytes(&[
         effect.blend,
         flag(effect.use_alpha),
-        0.0,
-        0.0,
+        custom,
+        limit,
     ]));
     out.extend(float_bytes(&inward));
     out.extend(float_bytes(&outward));
@@ -1334,6 +1346,24 @@ fn convert_bytes(converting: &Converting, effect: &Working) -> Vec<u8> {
         forward.scale,
         forward.gain,
     ]));
+    let level = |light: Light| match light {
+        Light::Hdr { nits, .. } => units(nits),
+        Light::Scene { top } => top.unwrap_or(0.0),
+        Light::Display | Light::Linear => 0.0,
+    };
+    let top = match output {
+        Light::Hdr { nits, .. } => units(nits - color_spaces::HDR_TOP_MARGIN),
+        _ => 0.0,
+    };
+    out.extend(float_bytes(&[
+        units(white),
+        level(input),
+        level(output),
+        top,
+    ]));
+    for v in [input.code(), output.code(), 0, 0] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
     out
 }
 
