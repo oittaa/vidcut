@@ -1484,6 +1484,19 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - FG Only with masks or a Blend also gives two stages. The second puts the moved foreground into the foreground as it comes in.
   - With nothing on the Foreground input, FG Only, FG Over BG and BG Over FG give the register of the background.
   - A path gives the reference frame on frames of the file. `Composition::start` makes a Custom Time of the composition into a frame of the file.
+- A Merge with a foreground and a moving Tracker first give a `place::Chained`. It holds the background register, the foreground, the `Merging` and the registers that it reads.
+  - `place::materialize` draws a `Chained` into a free register (`place::expand`).
+  - A node keeps its `Chained` when each node that takes its picture moves it, and Flatten Transform is off (`place::held_back`).
+  - Those inputs are the foreground of a Merge, the foreground of FG Over BG and FG Only, and the background of BG Over FG (`place::chain_input`).
+  - The registers of a kept `Chained` stay held for each node that takes it.
+  - At such an input, the node holds the `Chained` as its foreground (`place::Fore`). At another input, it draws it first (`place::plain`).
+  - `place::expand` draws a kept foreground on the pixels of the node that takes it. The two maps join into one (`place::after`). Thus the foreground is read once.
+  - The background of the kept node goes through the map of the node that takes it, with the filter and the edges of that node.
+  - The masks of the kept node read through the same map (`Merging.mask_map`).
+  - The kept node draws its sum on those pixels. The node that takes it reads that picture with no move.
+  - `Merging::read_through` gives the filter and the turn of the joined map. It applies the rule of `Merging::of` to the angle and the size of the map. The read of a Tracker has one step.
+  - A node with a picture on its effect mask, or with Multiply by Mask and a mask, draws its own picture.
+  - Why: the spec reads the foreground once through the joined transforms ([spec](../spec.md#the-merge)).
 - A Text+ gives one `Op::Text` for each shading element that is on, back to front. The `Inking` of the op holds the text and the element.
   - An element with softness gets an `Op::Work` with a blur in the same register.
   - An `Op::Merge` puts each element over the elements behind it.
@@ -1543,6 +1556,7 @@ The draw:
     - `Merging::of` gives the turn of a Merge with a turn and a Size other than 1 (`Merge::unturned`). At Size 1, it gives Linear in place of the filter.
     - `merge_filtered` reads each other case. It weighs each pixel in the reach of the kernel, across and down, and divides by the sum of the weights.
     - Where the foreground gets smaller, the kernel gets wider: the length of each row of the map widens it on that axis.
+    - `merge_mask` reads the mask of the stage. With `Merging.mask_map`, it reads the mask through that map, as Linear does, and it is 0 outside the picture.
     - Bessel reads one more pixel to the right and to the top, and its window goes on past its reach (`merge_weight`).
     - It reads at most `MERGE_TAPS` pixels across and down. Where the kernel is wider, it reads every n-th pixel. Why: a very small foreground would otherwise read thousands of pixels for each pixel of the output.
   - `merge_cover` stops the coverage of Normal and Screen at 1 when `Merging.clamp` is on.

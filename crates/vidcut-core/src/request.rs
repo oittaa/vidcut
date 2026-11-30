@@ -8666,6 +8666,10 @@ pub struct NodeChange {
     /// On, a merge moves, turns and sizes its foreground the other way.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invert_transform: Option<bool>,
+    /// On, a merge or a tracker gives its picture as made. Off, the next
+    /// merge or tracker reads its moved picture through the two transforms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flatten_transform: Option<bool>,
     /// What lies around the foreground of a merge, or around the moved
     /// picture of a tracker.
     #[serde(default, skip_serializing_if = "Option::is_none")]

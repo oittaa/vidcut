@@ -2710,6 +2710,8 @@ fn node_rows(
             filter_rows(ui, slot, m, acts);
             let invert = (slot, "Invert Transform", m.invert_transform, false);
             check(ui, invert, "invert_transform", acts);
+            let flat = (slot, "Flatten Transform", m.flatten_transform, false);
+            check(ui, flat, "flatten_transform", acts);
         }
         t => {
             let Some(m) = t.mask() else {
@@ -2933,6 +2935,8 @@ fn operation_rows(
     for (name, now, put) in follows {
         check(ui, (slot, name, now, true), put, acts);
     }
+    let flat = (slot, "Flatten Transform", t.flatten_transform, false);
+    check(ui, flat, "flatten_transform", acts);
     let pivots = (
         &PivotType::ALL[..],
         PivotType::label as fn(PivotType) -> &'static str,

@@ -550,6 +550,7 @@ fn mask_room<'a>(
 fn merge_bytes(m: &Merging, masked: bool) -> Vec<u8> {
     let [a, b, tx, c, d, ty] = m.back.unwrap_or_default();
     let [u0, u1, u2, u3, u4, u5] = m.turn.unwrap_or_default();
+    let [k0, k1, k2, k3, k4, k5] = m.mask_map.unwrap_or_default();
     let place = |k: Option<usize>| k.unwrap_or_default() as f64;
     let edges = place(MergeEdges::ALL.iter().position(|e| *e == m.edges));
     let mode = place(ApplyMode::ALL.iter().position(|e| *e == m.mode));
@@ -582,6 +583,14 @@ fn merge_bytes(m: &Merging, masked: bool) -> Vec<u8> {
         u3,
         u4,
         u5,
+        0.0,
+        k0,
+        k1,
+        k2,
+        flag(m.mask_map.is_some()),
+        k3,
+        k4,
+        k5,
         0.0,
     ])
 }

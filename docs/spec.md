@@ -3624,6 +3624,22 @@ The transform of the foreground (pp. 2213, 2218):
   - On, a point q of the foreground goes to F × R⁻¹ × (q − c) / s of the background. Thus the flip acts last.
   - q, c and the result are in pixels from the middle of the frame, with y up. The foreground has the size of the frame.
   - c is the Center, s is the Size, R turns by the Angle and F is the flip.
+- Flatten Transform: off. On, the node does not concatenate its transformation with the node at its output (p. 2218).
+  - The node may still concatenate the transforms from its input (p. 2218).
+  - Merge A with Size 0.1 on the foreground of Merge B with Size 10 gives a hard edge. Thus B reads the foreground of A once, through the two transforms.
+  - With Flatten Transform on in A, the edge is soft: A reads its foreground, and B reads that picture. On in B only, the edge stays hard.
+  - A Blur with Blur Size 0 between A and B ends the chain. A Merge at its defaults between them keeps it.
+  - A Blend of 0.5 on A keeps the chain. A mask on A that covers the frame also keeps it.
+  - The Edges of A act on the read through the two transforms. With Wrap on A, the foreground fills the frame of B, also with Canvas on B.
+  - In a chain, the foreground of A shows in B also outside the frame of A.
+  - In the reads of a chain where B does not move the picture, the read used the filter of A.
+  - The picture of A outside its frame stays also with Flatten Transform on. Four setups show it, with a Merge and with a Tracker.
+  - vidcut: B reads the foreground of A through the two transforms, with the filter and the Edges of A.
+  - vidcut: the background of A goes through the transform of B, with the filter and the Edges of B (not measured).
+  - vidcut: a picture with Flatten Transform on ends at the frame of its node ([todo](todo/title-nodes.md)).
+  - vidcut: a node joins its transform only when each node that takes its picture moves it (not measured).
+  - vidcut: a node with a picture on its effect mask, or with Multiply by Mask and a mask, draws its own picture (not measured).
+  - vidcut: with a turn and a Size other than 1, the read through the joined transforms has the two steps below (not measured).
 - Filter Method: Linear. It sets how the foreground is read between its pixels (p. 2217).
   - The menu has Nearest Neighbor, Box, Linear, Quadratic, Cubic, Catmull-Rom, Gaussian, Mitchell, Lanczos, Sinc and Bessel.
   - Nearest Neighbor takes the pixel under the point.
@@ -4690,7 +4706,15 @@ The Operation of the Tracker (pp. 2848–2854):
 - Filter Method: Linear (p. 2852). The menu has the 11 filters of the Filter Method of a [Merge](#the-merge), in the same order. The manual does not list Nearest Neighbor.
   - Window Method shows under Filter Method with Sinc and Bessel. It has the 4 windows of a Merge, and its default is Hanning.
   - vidcut: it reads the moved picture with the kernels of a Merge, in one step, also with a turn. This is not measured yet ([todo](todo/motion-tracking.md)).
-  - vidcut: Flatten Transform is not built yet ([todo](todo/motion-tracking.md)).
+- Flatten Transform: off. It shows only with Match Move. On, the Tracker applies its transform at once and breaks the concatenation (p. 2852).
+  - A Merge with Size 0.5 after a Tracker with FG Only reads the foreground once, through the two transforms.
+  - The moved foreground then shows outside the frame of the Tracker.
+  - With Flatten Transform on in the Tracker, only the edge rows change. The two reads make them softer.
+  - A Merge with Size 2 on the foreground of the Tracker: its picture outside its frame fills the rows that the move uncovers.
+  - Flatten Transform on in that Merge gives the same reads.
+  - vidcut: the Tracker joins the transforms of the picture that it moves, as a [Merge](#the-merge) does.
+  - vidcut: that picture is the foreground of FG Over BG and FG Only, and the background of BG Over FG.
+  - vidcut: BG Only, and FG Only with masks or a Blend, read a joined picture as it is (not measured).
 - Reference Time sets the reference place of each pattern (pp. 2853–2854). The default is Start Time.
   - Start Time: the place on the first frame of the path of that pattern. End Time: the place on the last frame of its path.
   - Custom Time: the place on the frame in the Custom Time field. Set puts the frame of the playhead there, and Go moves the playhead to it.

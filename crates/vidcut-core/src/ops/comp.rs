@@ -558,6 +558,7 @@ fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
             given(&mut left.apply_mode, &mut t.apply_mode);
             given(&mut left.operator, &mut t.operator);
             given(&mut left.subtractive_additive, &mut t.subtractive_additive);
+            taken(&mut left.flatten_transform, &mut t.flatten_transform);
             taken(&mut left.match_position, &mut t.match_position);
             taken(&mut left.match_rotation, &mut t.match_rotation);
             taken(&mut left.match_scaling, &mut t.match_scaling);
@@ -585,6 +586,7 @@ fn applied(n: &Node, change: &NodeChange) -> Result<Node> {
             taken(&mut left.flip_horizontal, &mut m.flip_horizontal);
             taken(&mut left.flip_vertical, &mut m.flip_vertical);
             taken(&mut left.invert_transform, &mut m.invert_transform);
+            taken(&mut left.flatten_transform, &mut m.flatten_transform);
             given(&mut left.edges, &mut m.edges);
             given(&mut left.filter_method, &mut m.filter_method);
             given(&mut left.window_method, &mut m.window_method);

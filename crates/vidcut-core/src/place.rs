@@ -1435,6 +1435,7 @@ pub struct Merging {
     pub masks: Masks,
     pub replaces: bool,
     pub turn: Option<[f64; 6]>,
+    pub mask_map: Option<[f64; 6]>,
 }
 
 impl Merging {
@@ -1449,6 +1450,7 @@ impl Merging {
         Self {
             replaces: false,
             turn,
+            mask_map: None,
             back: m.lookup((w, h)),
             edges: m.edges(),
             filter,
@@ -1461,6 +1463,364 @@ impl Merging {
             blend,
             clamp: m.clamps(),
             masks,
+        }
+    }
+}
+
+impl Merging {
+    fn read_through(
+        &self,
+        lookup: Option<[f64; 6]>,
+        (own, steps): (FilterMethod, bool),
+        (w, h): (f64, f64),
+    ) -> Self {
+        let Some(l) = lookup else {
+            return Self {
+                back: None,
+                turn: None,
+                ..self.clone()
+            };
+        };
+        let read = |turn: Option<[f64; 6]>, filter: FilterMethod| Self {
+            back: Some(l),
+            turn,
+            filter,
+            ..self.clone()
+        };
+        let [a, b, tx, c, d, ty] = l;
+        let det = a * d - b * c;
+        if !steps || det == 0.0 || !det.is_finite() {
+            return read(None, own);
+        }
+        let s = det.abs().sqrt();
+        let flips = match det < 0.0 {
+            true => [[-1.0, 1.0], [1.0, -1.0]],
+            false => [[1.0, 1.0], [1.0, 1.0]],
+        };
+        let [r0, r1] = flips.map(|[fx, fy]| [fx * a / s, fx * b / s, fy * c / s, fy * d / s]);
+        let r = if r1[0] > r0[0] { r1 } else { r0 };
+        let turned = r[2].abs() > NEAR || r[0] < 0.0;
+        match (turned, (s - 1.0).abs() <= NEAR, own) {
+            (false, _, f) => read(None, f),
+            (true, true, FilterMethod::NearestNeighbor) => {
+                read(None, FilterMethod::NearestNeighbor)
+            }
+            (true, true, _) => read(None, FilterMethod::Linear),
+            (true, false, f) => {
+                let (u, v) = (w / 2.0 - tx, h / 2.0 - ty);
+                let p = [(d * u - b * v) / det, (a * v - c * u) / det];
+                let turn = [
+                    r[0],
+                    r[1],
+                    p[0] - r[0] * p[0] - r[1] * p[1],
+                    r[2],
+                    r[3],
+                    p[1] - r[2] * p[0] - r[3] * p[1],
+                ];
+                read(Some(turn), f)
+            }
+        }
+    }
+}
+
+const NEAR: f64 = 1e-9;
+const UNMOVED: [f64; 6] = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+
+fn after(l: [f64; 6], m: [f64; 6]) -> [f64; 6] {
+    let [a, b, c, d, e, f] = l;
+    let [p, q, r, s, t, u] = m;
+    [
+        a * p + b * s,
+        a * q + b * t,
+        a * r + b * u + c,
+        d * p + e * s,
+        d * q + e * t,
+        d * r + e * u + f,
+    ]
+}
+
+#[derive(Debug, Clone)]
+enum Fore {
+    Reg(usize),
+    Chain(Box<Chained>),
+}
+
+#[derive(Debug, Clone)]
+struct Chained {
+    back: usize,
+    fore: Fore,
+    merging: Merging,
+    filter: FilterMethod,
+    steps: bool,
+    reads: Vec<usize>,
+}
+
+impl Chained {
+    fn all_reads(&self) -> Vec<usize> {
+        let mut reads = self.reads.clone();
+        if let Fore::Chain(inner) = &self.fore {
+            reads.extend(inner.all_reads());
+        }
+        reads
+    }
+}
+
+fn reg_of(m: &Fore) -> Option<usize> {
+    match m {
+        Fore::Reg(r) => Some(*r),
+        Fore::Chain(_) => None,
+    }
+}
+
+fn chain_input(n: &Node) -> Option<NodeInput> {
+    if n.pass_through {
+        return None;
+    }
+    match &n.tool {
+        Tool::Merge(_) => Some(NodeInput::Foreground),
+        Tool::Tracker(t) if t.operation() == TrackerOperation::MatchMove => match t.merged() {
+            TrackerMerge::FgOverBg | TrackerMerge::FgOnly => Some(NodeInput::Foreground),
+            TrackerMerge::BgOverFg => Some(NodeInput::Input),
+            TrackerMerge::BgOnly => None,
+        },
+        _ => None,
+    }
+}
+
+fn passes_on(n: &Node) -> bool {
+    !n.pass_through
+        && match &n.tool {
+            Tool::Merge(m) => !m.flatten_transform,
+            Tool::Tracker(t) => {
+                t.operation() == TrackerOperation::MatchMove && !t.flatten_transform
+            }
+            _ => false,
+        }
+}
+
+fn held_back(c: &Composition, order: &[usize], uses: &[usize]) -> Vec<bool> {
+    let mut takes = vec![0; c.nodes.len()];
+    for &i in order {
+        let n = &c.nodes[i];
+        let from = chain_input(n).and_then(|input| n.join(input));
+        if let Some(j) = from.and_then(|name| c.index(name)) {
+            takes[j] += 1;
+        }
+    }
+    let held = |(j, n): (usize, &Node)| uses[j] > 0 && takes[j] == uses[j] && passes_on(n);
+    c.nodes.iter().enumerate().map(held).collect()
+}
+
+fn chain_slot(n: &Node, inputs: &[Option<Fore>], (shaped, mix): (&Masks, f64)) -> Option<usize> {
+    let k = match chain_input(n)? {
+        NodeInput::Foreground => 1,
+        _ => 0,
+    };
+    let has = |k: usize| inputs.get(k).is_some_and(Option::is_some);
+    let chained = matches!(inputs.get(k), Some(Some(Fore::Chain(_))));
+    let fits = match &n.tool {
+        Tool::Tracker(t) => match t.merged() {
+            TrackerMerge::FgOnly => has(0) && shaped.is_empty() && mix == 1.0,
+            TrackerMerge::BgOverFg => has(1),
+            _ => has(0),
+        },
+        _ => has(0),
+    };
+    (chained && fits).then_some(k)
+}
+
+fn merge_tree(
+    m: &Merge,
+    (b, f): (usize, Fore),
+    (shaped, mix): (Masks, f64),
+    size: (f64, f64),
+) -> Chained {
+    let reads = [Some(b), reg_of(&f)].into_iter().flatten().collect();
+    Chained {
+        back: b,
+        fore: f,
+        merging: Merging::of(m, mix, size, shaped),
+        filter: m.filter(),
+        steps: !m.invert_transform,
+        reads,
+    }
+}
+
+fn tracker_tree(
+    t: &Tracker,
+    (b, f): (Fore, Option<Fore>),
+    [undo, redo]: [[f64; 6]; 2],
+    (shaped, mix): (Masks, f64),
+    size: (f64, f64),
+) -> Option<Chained> {
+    let base = t.merging();
+    let moved = |back: [f64; 6], replaces: bool, shaped: Masks, mix: f64| Merging {
+        back: Some(back),
+        replaces,
+        ..Merging::of(&base, mix, size, shaped)
+    };
+    let tree = |back: usize, fore: Fore, merging: Merging, reads: Vec<usize>| Chained {
+        back,
+        fore,
+        merging,
+        filter: base.filter(),
+        steps: false,
+        reads,
+    };
+    let merge = t.merged();
+    match merge {
+        TrackerMerge::BgOverFg => {
+            let back = reg_of(f.as_ref()?)?;
+            let reads = [Some(back), reg_of(&b)].into_iter().flatten().collect();
+            Some(tree(back, b, moved(redo, false, shaped, mix), reads))
+        }
+        TrackerMerge::BgOnly => {
+            let back = reg_of(&b)?;
+            let unused = f.as_ref().and_then(reg_of);
+            let reads = [Some(back), unused].into_iter().flatten().collect();
+            Some(tree(
+                back,
+                Fore::Reg(back),
+                moved(redo, true, shaped, mix),
+                reads,
+            ))
+        }
+        TrackerMerge::FgOverBg | TrackerMerge::FgOnly => {
+            let back = reg_of(&b)?;
+            let f = f?;
+            let only = merge == TrackerMerge::FgOnly;
+            if !only || (shaped.is_empty() && mix == 1.0) {
+                let reads = [Some(back), reg_of(&f)].into_iter().flatten().collect();
+                return Some(tree(back, f, moved(undo, only, shaped, mix), reads));
+            }
+            let p = reg_of(&f)?;
+            let inner = tree(
+                back,
+                Fore::Reg(p),
+                moved(undo, true, Masks::default(), 1.0),
+                vec![back, p],
+            );
+            let kept = Merging {
+                replaces: true,
+                ..Merging::of(&Merge::default(), mix, size, shaped)
+            };
+            Some(Chained {
+                back: p,
+                fore: Fore::Chain(Box::new(inner)),
+                merging: kept,
+                filter: FilterMethod::default(),
+                steps: true,
+                reads: Vec::new(),
+            })
+        }
+    }
+}
+
+fn expand(
+    stages: &mut Vec<Stage>,
+    regs: &mut Registers,
+    ch: &Chained,
+    (map, by): (Option<[f64; 6]>, Option<&Chained>),
+    size: (f64, f64),
+) -> usize {
+    let map = map.filter(|l| *l != UNMOVED);
+    let m = &ch.merging;
+    let wants_back = !(m.replaces && m.blend == 1.0 && m.masks.is_empty());
+    let back = match (map, by) {
+        (Some(l), Some(p)) if wants_back => {
+            let to = regs.taken();
+            let plain = Merging {
+                replaces: true,
+                edges: p.merging.edges,
+                window: p.merging.window,
+                ..Merging::of(&Merge::default(), 1.0, size, Masks::default())
+            };
+            let read = plain.read_through(Some(l), (p.filter, p.steps), size);
+            stages.push(Stage {
+                op: Op::Merge(read),
+                from: vec![ch.back, ch.back],
+                to,
+            });
+            Some(to)
+        }
+        _ => None,
+    };
+    let lookup = match map {
+        None => m.back,
+        Some(l) => m.back.map(|b| after(b, l)),
+    };
+    let (fore, merging, temp) = match (&ch.fore, map) {
+        (Fore::Reg(f), None) => (*f, m.clone(), false),
+        (Fore::Reg(f), Some(l)) => {
+            let read = m.read_through(lookup, (ch.filter, ch.steps), size);
+            let merging = Merging {
+                mask_map: Some(l),
+                ..read
+            };
+            (*f, merging, false)
+        }
+        (Fore::Chain(inner), _) => match lookup {
+            None => {
+                let merging = Merging {
+                    back: None,
+                    turn: None,
+                    mask_map: map,
+                    ..m.clone()
+                };
+                (ch.back, merging, false)
+            }
+            Some(l) => {
+                let f = expand(stages, regs, inner, (Some(l), Some(ch)), size);
+                let merging = Merging {
+                    back: Some(UNMOVED),
+                    turn: None,
+                    filter: FilterMethod::NearestNeighbor,
+                    mask_map: map,
+                    ..m.clone()
+                };
+                (f, merging, true)
+            }
+        },
+    };
+    let to = regs.taken();
+    stages.push(Stage {
+        op: Op::Merge(merging),
+        from: vec![back.unwrap_or(ch.back), fore],
+        to,
+    });
+    if let Some(b) = back {
+        regs.freed(b, true);
+    }
+    regs.freed(fore, temp);
+    to
+}
+
+fn materialize(
+    stages: &mut Vec<Stage>,
+    regs: &mut Registers,
+    ch: &Chained,
+    size: (f64, f64),
+) -> usize {
+    let reads = ch.all_reads();
+    let last: Vec<bool> = reads.iter().map(|&r| regs.read(r)).collect();
+    let out = expand(stages, regs, ch, (None, None), size);
+    let mut freed = Vec::new();
+    for (r, last) in reads.into_iter().zip(last) {
+        if last && !freed.contains(&r) {
+            regs.freed(r, true);
+            freed.push(r);
+        }
+    }
+    out
+}
+
+fn plain(stages: &mut Vec<Stage>, regs: &mut Registers, m: Fore, size: (f64, f64)) -> usize {
+    match m {
+        Fore::Reg(r) => r,
+        Fore::Chain(ch) => {
+            let r = materialize(stages, regs, &ch, size);
+            regs.hold(r, 1);
+            r
         }
     }
 }
@@ -1837,20 +2197,23 @@ pub fn composed(
     };
     let media = order.iter().any(|&i| c.nodes[i].tool == Tool::MediaIn);
     let mut regs = Registers::new(media);
-    let mut made: Vec<Option<usize>> = vec![None; c.nodes.len()];
+    let holds = held_back(c, &order, &uses);
+    let mut made: Vec<Option<Fore>> = vec![None; c.nodes.len()];
     let mut stages = Vec::new();
     let mut out = None;
     for i in order {
         let n = &c.nodes[i];
-        let came: Vec<Option<usize>> = n
+        let inputs: Vec<Option<Fore>> = n
             .pictures()
-            .map(|from| from.and_then(|name| c.index(name)).and_then(|j| made[j]))
+            .map(|from| {
+                from.and_then(|name| c.index(name))
+                    .and_then(|j| made[j].clone())
+            })
             .collect();
-        let first = came.first().copied().flatten();
-        let gives: Vec<bool> = came.iter().map(Option::is_some).collect();
         let pictured = c
             .mask_picture(n)
-            .map(|p| c.index(&p.name).and_then(|j| made[j]));
+            .map(|p| c.index(&p.name).and_then(|j| made[j].clone()));
+        let pictured = pictured.map(|m| m.map(|m| plain(&mut stages, &mut regs, m, (w, h))));
         let picture = pictured.map(|r| match r {
             Some(r) => (r, false),
             None => {
@@ -1873,7 +2236,43 @@ pub fn composed(
             true => (Masks::default(), 1.0, Some((shaped, n.mixed()))),
             false => (shaped, n.mixed(), None),
         };
+        let slot = chain_slot(n, &inputs, (&shaped, mix));
+        let mut chain = None;
+        let mut came: Vec<Option<usize>> = Vec::new();
+        for (k, input) in inputs.into_iter().enumerate() {
+            came.push(match input {
+                Some(Fore::Chain(ch)) if Some(k) == slot => {
+                    chain = Some(Fore::Chain(ch));
+                    None
+                }
+                Some(m) => Some(plain(&mut stages, &mut regs, m, (w, h))),
+                None => None,
+            });
+        }
+        let first = came.first().copied().flatten();
+        let gives: Vec<bool> = came.iter().map(Option::is_some).collect();
+        let mut taken = |k: usize| match Some(k) == slot {
+            true => chain.take(),
+            false => came.get(k).copied().flatten().map(Fore::Reg),
+        };
+        let built = match &n.tool {
+            Tool::Merge(m) if !n.pass_through => match (first, taken(1)) {
+                (Some(b), Some(f)) => Some(merge_tree(m, (b, f), (shaped.clone(), mix), (w, h))),
+                _ => None,
+            },
+            Tool::Tracker(t) if t.operation() == TrackerOperation::MatchMove && !n.pass_through => {
+                match (taken(0), taken(1)) {
+                    (Some(b), f) if t.merged() == TrackerMerge::BgOnly || f.is_some() => {
+                        let undone = matched(t, (w, h), (c.start, source));
+                        tracker_tree(t, (b, f), undone, (shaped.clone(), mix), (w, h))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
         let result = match &n.tool {
+            _ if built.is_some() => None,
             Tool::MediaIn if n.pass_through => Some(0),
             Tool::MediaIn => Some(masked(&mut stages, &mut regs, 0, (shaped, mix), (w, h))),
             Tool::MediaOut => {
@@ -2011,93 +2410,11 @@ pub fn composed(
                 Some(masked(&mut stages, &mut regs, to, (shaped, mix), (w, h)))
             }
             t if !t.gives_from(&gives) => None,
-            Tool::Tracker(t) => first.map(|b| {
-                let f = came.get(1).copied().flatten();
-                let merge = t.merged();
-                let moving = t.operation() == TrackerOperation::MatchMove && !n.pass_through;
-                let fore = f.filter(|_| merge != TrackerMerge::BgOnly);
-                if !moving || (merge != TrackerMerge::BgOnly && f.is_none()) {
-                    regs.read(b);
-                    if let Some(f) = f {
-                        let last = regs.read(f);
-                        regs.freed(f, last && f != b);
-                    }
-                    return b;
-                }
-                let [undo, redo] = matched(t, (w, h), (c.start, source));
-                let base = t.merging();
-                let moved = |back: [f64; 6], replaces: bool, shaped: Masks, mix: f64| Merging {
-                    back: Some(back),
-                    replaces,
-                    ..Merging::of(&base, mix, (w, h), shaped)
-                };
-                let picture = fore.unwrap_or(b);
-                let last = [regs.read(b), f.is_some_and(|f| regs.read(f))];
-                let mut to = regs.taken();
-                let partner = fore
-                    .filter(|_| merge == TrackerMerge::FgOnly)
-                    .filter(|_| !shaped.is_empty() || mix != 1.0);
-                let (inner, outer) = match partner {
-                    Some(p) => ((Masks::default(), 1.0), Some((p, shaped))),
-                    None => ((shaped, mix), None),
-                };
-                match merge {
-                    TrackerMerge::BgOverFg => stages.push(Stage {
-                        op: Op::Merge(moved(redo, false, inner.0, inner.1)),
-                        from: vec![picture, b],
-                        to,
-                    }),
-                    _ => {
-                        let lookup = if fore.is_some() { undo } else { redo };
-                        let replaces = merge != TrackerMerge::FgOverBg;
-                        stages.push(Stage {
-                            op: Op::Merge(moved(lookup, replaces, inner.0, inner.1)),
-                            from: vec![b, picture],
-                            to,
-                        });
-                    }
-                }
-                if let Some((p, shaped)) = outer {
-                    let out = regs.taken();
-                    let kept = Merging {
-                        replaces: true,
-                        ..Merging::of(&Merge::default(), mix, (w, h), shaped)
-                    };
-                    stages.push(Stage {
-                        op: Op::Merge(kept),
-                        from: vec![p, to],
-                        to: out,
-                    });
-                    regs.freed(to, true);
-                    to = out;
-                }
-                regs.freed(b, last[0] && f != Some(b));
-                if let Some(f) = f {
-                    regs.freed(f, last[1]);
-                }
-                to
-            }),
-            Tool::Merge(m) => first.map(|b| match came.get(1).copied().flatten() {
-                Some(f) if !n.pass_through => {
-                    let last = [regs.read(b), regs.read(f)];
-                    let to = regs.taken();
-                    let merging = Merging::of(m, mix, (w, h), shaped);
-                    stages.push(Stage {
-                        op: Op::Merge(merging),
-                        from: vec![b, f],
-                        to,
-                    });
-                    regs.freed(b, last[0] && f != b);
-                    regs.freed(f, last[1]);
-                    to
-                }
-                other => {
-                    regs.read(b);
-                    if let Some(f) = other {
-                        let last = regs.read(f);
-                        regs.freed(f, last && f != b);
-                    }
-                    b
+            Tool::Merge(_) | Tool::Tracker(_) => first.inspect(|&b| {
+                regs.read(b);
+                if let Some(f) = came.get(1).copied().flatten() {
+                    let last = regs.read(f);
+                    regs.freed(f, last && f != b);
                 }
             }),
             _ => first.map(
@@ -2118,15 +2435,33 @@ pub fn composed(
                 },
             ),
         };
+        let result = match built {
+            Some(tree) if holds[i] && outer.is_none() && picture.is_none() => {
+                for r in tree.all_reads() {
+                    regs.hold(r, uses[i] - 1);
+                }
+                Some(Fore::Chain(Box::new(tree)))
+            }
+            Some(tree) => Some(Fore::Reg(materialize(
+                &mut stages,
+                &mut regs,
+                &tree,
+                (w, h),
+            ))),
+            None => result.map(Fore::Reg),
+        };
         let result = match (result, outer) {
-            (Some(r), Some(outer)) => Some(masked(&mut stages, &mut regs, r, outer, (w, h))),
+            (Some(Fore::Reg(r)), Some(outer)) => {
+                Some(Fore::Reg(masked(&mut stages, &mut regs, r, outer, (w, h))))
+            }
             (result, _) => result,
         };
         if let Some((r, own)) = picture {
             let last = own || regs.read(r);
-            regs.freed(r, last && result != Some(r));
+            let kept = matches!(result, Some(Fore::Reg(k)) if k == r);
+            regs.freed(r, last && !kept);
         }
-        if let Some(r) = result {
+        if let Some(Fore::Reg(r)) = result {
             regs.hold(r, uses[i]);
         }
         made[i] = result;
