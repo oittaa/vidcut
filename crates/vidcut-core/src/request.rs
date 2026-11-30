@@ -8965,6 +8965,10 @@ pub struct NodeChange {
     /// 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shading_offset: Option<[f64; 2]>,
+    /// How far the shading element moves away from the viewer, as a part of
+    /// the size of the text x the width of the picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shading_offset_z: Option<f64>,
     /// The move of the axis of each character of the shading element, `[x,
     /// y]` as parts of the size of the text x the width of the picture, up.
     #[serde(default, skip_serializing_if = "Option::is_none")]

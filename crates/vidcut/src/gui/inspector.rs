@@ -1296,6 +1296,7 @@ fn node_speed(v: EffectValue) -> f64 {
         | EffectValue::VerticalJustify
         | EffectValue::HorizontalJustify
         | EffectValue::ShadingOffset
+        | EffectValue::ShadingOffsetZ
         | EffectValue::ShadingPivot
         | EffectValue::ShadingPivotZ
         | EffectValue::ShadingShearX
@@ -1900,6 +1901,7 @@ fn shading_rows(
     value(ui, &mut own, V::SoftnessY, "Softness Y");
     value(ui, &mut own, V::Priority, "Priority");
     value(ui, &mut own, V::ShadingOffset, "Offset");
+    value(ui, &mut own, V::ShadingOffsetZ, "Offset Z");
     let turns = [
         V::ShadingPivot,
         V::ShadingPivotZ,

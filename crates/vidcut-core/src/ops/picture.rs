@@ -1182,6 +1182,7 @@ fn plain_shading_checked(s: &ShadingElement) -> Result<ShadingElement> {
         ("priority", s.priority),
         ("offset", x),
         ("offset", y),
+        ("offset z", s.offset_z),
     ];
     for (what, v) in shifts {
         let why = format!("a shading element's {what} is from -1000000 to 1000000");
@@ -1213,6 +1214,7 @@ fn plain_shading_checked(s: &ShadingElement) -> Result<ShadingElement> {
         softness_x: s.softness_x.filter(|v| *v != usual.usual_soft()),
         softness_y: s.softness_y.filter(|v| *v != usual.usual_soft()),
         offset: s.offset.filter(|o| *o != usual.usual_shift()),
+        offset_z: s.offset_z.filter(|v| *v != 0.0),
         transform: TextTransform {
             rotation_order: None,
             ..s.transform.plain()

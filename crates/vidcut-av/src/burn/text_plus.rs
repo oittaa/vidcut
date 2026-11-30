@@ -49,7 +49,7 @@ pub struct Lettering {
     text: String,
     font: Option<String>,
     style: String,
-    numbers: [u64; 29],
+    numbers: [u64; 30],
     moves: [u64; 40],
     orders: [RotationOrder; 5],
     path: Vec<[u64; 6]>,
@@ -104,6 +104,7 @@ impl Lettering {
             tilt_y,
             t.depth(),
             t.view(),
+            s.lift(),
         ];
         let levels = [
             s.transform.numbers(),
@@ -853,6 +854,7 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
         tilt_y,
         depth,
         view,
+        lift,
     ] = key.numbers.map(f64::from_bits);
     let (w, h) = (f64::from(key.size.0), f64::from(key.size.1));
     if key.text.is_empty() || size <= 0.0 || layout == 0.0 || opacity <= 0.0 {
@@ -940,7 +942,7 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
         let lifted = [
             (px + right * unit) * layout,
             (py + up * unit) * layout,
-            pz * layout,
+            (pz + lift * unit) * layout,
         ];
         let [lx, ly, lz] = turned(tilt, lifted);
         let d = 1.0 + view * (lz / w + depth);

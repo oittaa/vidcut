@@ -3991,14 +3991,17 @@ The shading elements:
 - Offset moves the element by Offset × S × W, with Y up.
   - The manual says that an Offset Y of 0.1 moves the element down by 10 percent of the picture (p. 2393). The render moves it up, by 0.1 × S × W.
   - The offset turns with the Angle and scales with the Size of the layout.
+- Offset Z moves the element away from the viewer by Offset Z × S × W (3 cases, at Perspective 1 and 5).
+  - The manual says first that a positive value moves the element away, then that it brings it closer (p. 2393). The renders show it away.
+  - The third value of Offset has no effect (1 case). vidcut has no third value of Offset.
+  - vidcut: Offset Z turns with the turns of the layout (not measured).
 - Each element also has Pivot X, Y and Z, Rotation X, Y and Z, Shear X and Y, and Size X and Y (p. 2393).
   - Size X 2, Angle Z 30 and Shear X 0.5 of element 3 give the same pixels as these values of Characters (3 cases).
-  - Pivot (0.1, 0.1) moves the axis by 0.1 × S × W up and to the right (1 case, at S 0.08). The manual says down and to the right (p. 2393).
+  - Pivot (0.1, 0.1) moves the axis by 0.1 × S × W up and to the right (2 cases, at S 0.08 and 0.04). The manual says down and to the right (p. 2393).
+  - The element changes before the change of Characters (1 case).
+  - A Word border changes about the axis of its word (1 case).
   - vidcut, for the transforms of an element (not measured):
-    - The element changes before the change of Characters.
-    - The Pivot follows S.
-    - A border changes about the axis of its Level. A Text border changes about Center.
-    - Offset Z is not in vidcut ([todo](todo/title-nodes.md)).
+    - A Character border and a Line border change about the axis of their Level. A Text border changes about Center.
 - Softness X and Softness Y blur the element across and down (p. 2392).
   - The edge then spreads as a Gaussian of 0.000589 × W × Softness + 0.30 px.
   - The Size of the text does not change the spread.
