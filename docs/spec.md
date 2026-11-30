@@ -4432,10 +4432,12 @@ The Operation of the Tracker (pp. 2848–2854):
   - vidcut: BG Over FG then also gives the background.
 - Blend on the Settings tab mixes the output of Match Move with a picture that comes in. Its row takes keyframes.
   - In one read with FG Over BG and Blend 0.5, the output was the mean of the merged picture and the background.
-  - In one read with FG Only and Blend 0.5, the output was the mean of the moved foreground and the foreground as it comes in. This was so also where the moved foreground was clear.
+  - FG Only mixes with the foreground as it comes in. Blend b gives b × the moved foreground + (1 − b) × that foreground.
+  - This held for b 0.25 and 0.5, at two pixels on two frames. It also held where the moved foreground was clear.
+  - BG Only mixes with the background as it comes in. BG Over FG mixes with the foreground as it comes in. Each was read at Blend 0.5, at two pixels.
   - With None, the output is the background, also with Blend 0.5.
-  - vidcut: BG Only and BG Over FG mix with the background. This is not measured ([todo](todo/motion-tracking.md)).
-  - vidcut: with FG Only, the masks also mix with the foreground. This is not measured ([todo](todo/motion-tracking.md)).
+  - With FG Only, a mask on the effect mask input mixes in the same way. Outside the mask, the output is the foreground as it comes in.
+  - vidcut: with BG Only, FG Over BG and BG Over FG, the masks mix with the picture of the Blend. This is not measured ([todo](todo/motion-tracking.md)).
 - Edges sets what lies around the moved picture (p. 2852). The menu has Black, Wrap, Duplicate and Mirror. The default is Black.
   - Black leaves it clear. Wrap fills it from the other side, and Duplicate repeats the edge pixel. Mirror fills it with the mirrored picture.
   - The Edges act on the moved picture of each Merge choice. With Wrap or Mirror, the foreground of FG Over BG covers the whole frame.

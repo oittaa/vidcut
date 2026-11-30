@@ -4,7 +4,7 @@
 - Face finds on the GPU, and faces under 10 pixels.
 - Number plates, animals and screens as subjects.
 - Corner Positioning and Perspective Positioning of the Tracker.
-- Measure the Blend of a Tracker with BG Only and BG Over FG, and with FG Only on two more frames and with a mask.
+- Measure a mask on the effect mask input of a Tracker with BG Only, FG Over BG and BG Over FG.
 - Measure whether a track follows the keyframes of Search Width and Search Height.
 - Flatten Transform of the Tracker.
 - Measure the kernels of the Filter Method of a Tracker at Size 8 and 0.25, as for a Merge.

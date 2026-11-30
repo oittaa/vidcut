@@ -1420,7 +1420,7 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - FG Over BG reads the foreground through the inverse map, with the mode, the operator and the slider of the Tracker (`Tracker::merging`).
   - BG Only reads the background through the map, and FG Only reads the foreground through the inverse map. Their `Merging.replaces` is on: the result is the moved picture, not a sum.
   - Why: the masks of the spec limit where the moved picture replaces the background. In BG Only and FG Only, a clear part of the moved picture stays clear there.
-  - BG Over FG gives two stages. The first puts the background, through the map, over the foreground. With masks or a Blend, a second `Op::Merge` with `Merging.replaces` puts that result into the background.
+  - BG Over FG puts the background, through the map, over the foreground. The masks and the Blend mix the result with the foreground, as in a Merge.
   - FG Only with masks or a Blend also gives two stages. The second puts the moved foreground into the foreground as it comes in.
   - With nothing on the Foreground input, FG Only, FG Over BG and BG Over FG give the register of the background.
   - A path gives the reference frame on frames of the file. `Composition::start` makes a Custom Time of the composition into a frame of the file.
