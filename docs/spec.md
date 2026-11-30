@@ -3721,11 +3721,15 @@ The transform of the foreground (pp. 2213, 2218):
   - At Size 0.7, the two sides are mirror images in the kernel. The right side reads one more pixel. Thus the band is wider on the right and on the top.
   - Bessel at Size 0.7: 2.5 on the left and the bottom. On the right and the top, each pixel where the kernel is not 0 has the read.
   - Lanczos at 0.7 and 0.5, and Catmull-Rom and Cubic at 0.5: each pixel where the kernel is not 0 has the read, on each side.
-  - The rule for the width of the band is not measured.
-    - One rule fits each measured side. It grows the area by R pixels of the foreground on the left and the bottom.
-    - On the right and the top, it grows the area by R + 1. Then the band goes out to whole output pixels.
-    - R is the reach of the kernel. Other rules can fit too.
+  - The band grows the area by g pixels of the foreground. Then its edges go out to the next pixel edges of the output.
+    - On the left and the bottom, g is the reach R of the kernel.
+    - R is 4 for Sinc, 3 for Lanczos, and 2 for Catmull-Rom and Cubic.
+    - On the right and the top, g is R + 1.
+    - Bessel has R 3.2383, but g is 4 on the left and the bottom, and 5 on the right and the top.
+    - 41 cases at the Sizes 0.25, 0.5 and 0.7 fit, on X and Y. In each case, a side of the area was near a pixel edge.
+  - Not measured: the band with Box, Linear, Quadratic, Gaussian, Mitchell and Nearest Neighbor, and the band with a turn.
   - vidcut: the read uses the full kernel, as measured. The read does not stop at the area of the foreground ([todo](todo/title-nodes.md)).
+    - The picture of a node has no area in vidcut. Only the area of a Background with a Rectangle on its effect mask is measured.
 - Window Method: Hanning. It shows only with Sinc and Bessel. It has Hanning, Hamming, Blackman and Kaiser (p. 2217). t is d over the reach of the filter:
   - Hanning: 0.5 + 0.5 cos(πt). Hamming: 0.54 + 0.46 cos(πt).
   - Blackman: 0.42 + 0.5 cos(πt) + 0.08 cos(2πt). Kaiser: I0(6.5 √(1 − t²)) / I0(6.5).

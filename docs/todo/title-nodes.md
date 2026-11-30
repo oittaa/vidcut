@@ -11,5 +11,6 @@
 - Measure a chain of two Merges that both move the picture: whose filter and Edges read it.
 - Measure a turned Merge foreground with Cubic at Size 1, with Invert Transform, and with a move of less than one pixel.
 - Measure a Merge at Size 1 with no move, with Gaussian and with Bessel: is the foreground softer?
-- Find the rule for the band outside the area of a Merge foreground. Then stop the read there.
+- Measure the area of other pictures: other masks, a Text+, and the output of a Merge or a Blur.
+- Then give the picture of each node its area, and stop a Merge read outside that area and its band.
 - Read a wide Merge kernel in two passes, across and then down. With Wrap, Duplicate or Mirror, a small Size reads the whole kernel at each pixel.
