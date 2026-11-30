@@ -674,6 +674,12 @@ fn shared(p: &Project, v: &mut Vec<String>) {
         if s.node.tool.is_mixer() || s.node != s.node.shared_part() {
             v.push(format!("shared node {} is not a lone corrector", s.number));
         }
+        if s.node.label.is_empty() {
+            v.push(format!("shared node {} has no label", s.number));
+        }
+        if (p.shared_nodes.iter()).any(|o| o.number < s.number && o.node.label == s.node.label) {
+            v.push(format!("shared node {} has the label of another", s.number));
+        }
     }
     let part = |n: u64| (p.shared_nodes.iter()).find(|s| s.number == n);
     let clips = (p.tracks.iter()).flat_map(|t| &t.clips).filter_map(|c| {
@@ -686,7 +692,9 @@ fn shared(p: &Project, v: &mut Vec<String>) {
             .flatten()
             .map(move |x| ("color group", g.id.as_str(), x))
     });
-    for (kind, id, g) in clips.chain(groups) {
+    let timelines =
+        (p.timelines.iter()).filter_map(|t| Some(("timeline", t.id.as_str(), t.grade.as_ref()?)));
+    for (kind, id, g) in clips.chain(groups).chain(timelines) {
         for d in g.every_node() {
             let Some(n) = d.shared else { continue };
             match part(n) {
@@ -697,10 +705,6 @@ fn shared(p: &Project, v: &mut Vec<String>) {
                 Some(_) => {}
             }
         }
-    }
-    let timeline = (p.timelines.iter()).filter_map(|t| t.grade.as_ref());
-    if timeline.flat_map(|g| &g.nodes).any(|d| d.shared.is_some()) {
-        v.push("a timeline grade has a shared node".into());
     }
 }
 

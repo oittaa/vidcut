@@ -750,6 +750,10 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
     - Add into a New Group, Assign to Group, Remove from Group, Delete of a group and Collapse Group Grades.
   - Ctrl+Z took back the grade edit before the item, where there was one.
   - vidcut: each of these edits is an undo step, and Undo takes it back ([spec §8.31](spec.md#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405), [spec §8.33](spec.md#833-color-groups-pp-33763381-3400)).
+- **A copy of a shared node in the timeline grade does not show a change from a clip.**
+  - A copy in a clip was turned off. The node of the timeline grade did not turn grey.
+  - Ctrl+D on that node then turned the copies in the clips on. Thus the node was off, and only its drawing was old.
+  - vidcut does not copy this fault. The Node Editor shows each copy as it is.
 - **Undo does not give back the name of a Film Grain stock.**
   - From 35mm Reversal BW, Texture 0.6 showed Custom in Film Grain Presets.
   - Two Ctrl+Z gave back Texture 0.502. Film Grain Presets still showed Custom.
