@@ -7399,9 +7399,11 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
     - Mix 50 and Mix 100 of one setting add the input to the compressed sound. The input has the gain (Mix/100)². Thus Mix 100 adds the full input.
     - The Limiter is a Compressor with the ratio 20, no Knee, and its own threshold and times.
     - An Expander lowers the gain by (ratio − 1) dB for each dB of the level below the threshold, down to the Range.
-    - A Gate lowers the gain by 4 dB for each dB of the level below the threshold, down to the Range. A Gate also lowers the gain by 0.1 dB.
+    - A Gate lowers the gain by 4 dB for each dB of the level below the threshold, down to the Range.
     - The order is the Expander or Gate, the Compressor, the Limiter and Make Up.
     - With each module off, a Make Up of 20 dB does not change the sound (1 case).
+    - Some tracks keep a fixed loss of 0.1 dB, also with the Dynamics off. It is a fault ([gotchas](gotchas.md#resolves-renders)).
+      - vidcut does not copy it. A Gate and a Limiter have no fixed loss.
     - The window shows rounded times and ratios. The processor uses values near them. For example, a shown Attack of 17 ms is 16.818 ms.
   - The Sidechain has these rules:
     - On is gray and cannot be clicked until a Source is set. A Source with On off changes nothing.
@@ -7414,8 +7416,8 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
       - The order of the equalizer and the Dynamics in the Source is not measured.
     - The Sidechain feeds only the Compressor. The Expander or Gate reads its own track.
     - The Limiter reads its own track after the Compressor, also with On (4 renders).
-    - With the Limiter on, the gain is 0.1 dB lower, also below its threshold (1 timeline, thresholds −10 and −20).
-      - Above the threshold, the gain falls 0.95 dB for each dB, as the rules above give (4 levels).
+    - A Limiter below its threshold does not change the gain (4 timelines, 3 frame rates, 3 thresholds).
+      - Above the threshold, the gain falls 0.95 dB for each dB, as the rules above give (4 levels at one threshold).
     - The reset button sets the values of the Fairlight page. It turns On off and keeps the Source (1 case).
     - On stays on while the Compressor is off.
     - Listen adds the bus B2 Listen to the timeline and gives the track a Bus Send to it.
@@ -7462,7 +7464,6 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
   - vidcut: `dynamics.preset` applies a named preset before the other fields. A preset also turns the Dynamics on.
   - vidcut: the Preset menu shows the matching preset, Default or Custom.
   - vidcut: a number field of the window also takes its unit. Thus the Ratio takes "4:1" and "4", and Make Up takes "3 dB".
-  - vidcut: the Limiter has no loss of 0.1 dB ([todo](todo/audio-page.md)).
   - vidcut: Reset of the window keeps the Source of the Sidechain and turns it off. With no Source, it takes the Dynamics off the track.
   - vidcut: a Compressor at −30 dB and 4:1 gives gains 0.8% larger than the measured gains, with and without the Sidechain.
     - Example: a constant −12.04 dBFS gives −13.47 dB, and Resolve gives −13.36 dB. The Sidechain at −6 dBFS gives −17.94 dB, and Resolve gives −17.80 dB.
