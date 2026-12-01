@@ -42,8 +42,8 @@
 - User presets of the Dynamics window: save, load and delete.
 - Automation of the fader, the pan, the mute and the effects.
 - Measure the clip pan into a 7.1 bus, and a clip pan plus a track pan past 100.
-- Measure Adaptive tracks of 3, 5, 6 and 7 channels in a Mono, a 5.1 and a 7.1 bus. Then route their channels as measured.
-- Adaptive 4 gives channels 3 and 4 to the C of a 5.1 and a 7.1 bus. vidcut gives channel 4 to the LFE.
+- Measure Adaptive tracks of 3 to 7 channels, with a tone on each channel, in a Mono, a 5.1 and a 7.1 bus. Then route them as measured.
+- Read the track signal of a 5.1 clip on an Adaptive 4 track: the track channel that holds the LFE of the clip.
 - Measure a side of a 7.1 track into a 5.1 bus at more pans. Resolve gives 0.1 dB more on the near side.
 - Front/Back, Rotate, Spread, Divergence and Boom of the Pan window.
 - The audio effects of the Effects Library.

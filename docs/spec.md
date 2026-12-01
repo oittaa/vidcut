@@ -8209,8 +8209,11 @@ The Audio page follows the Fairlight page of the manual.
   - The pairs of buses above have 1 timeline for each format of the bus that outputs: Mono, 5.1 and 7.1.
   - vidcut: the other pairs of buses follow the rules of the tracks, with the surrounds of a bus at −3 dB (not measured).
   - An Adaptive 4 track gives only channel 1 to L and channel 2 to R of a Stereo bus. Channels 3 and 4 are not heard (3 timelines).
-  - In a 5.1 and a 7.1 bus, channels 3 and 4 of an Adaptive 4 track both go to the C at 0 dB. The other channels of the bus get nothing (2 timelines).
-    - vidcut: channel 4 of an Adaptive 4 track goes to the LFE, by the rule of channel k above ([todo](todo/audio-page.md)).
+  - A 5.1 clip on an Adaptive 4 track goes into a 5.1 and a 7.1 bus. Its L and R go to L and R.
+    - Its C and its LFE both go to the C at 0 dB. Its Ls and Rs are not heard (3 timelines: 2 with a 5.1 bus, 1 with a 7.1 bus).
+    - The 3 timelines have the same clip on the same track. The track signal was not read.
+    - Thus it is not measured whether channel 4 of the track goes to the C, or the LFE of the clip goes to channel 3.
+    - vidcut: the LFE of the clip is channel 4 of the track. It goes to the LFE of the bus by the rule of channel k (not measured, [todo](todo/audio-page.md)).
   - A bus that outputs to another bus has a pan. It acts on what goes to a Stereo or a 5.1 bus. vidcut has no bus pan yet ([todo](todo/audio-page.md)).
     - The strip of that bus shows one pan in the layout of its own format (3 timelines). This is a 7.1 grid, a 5.1 grid, or one dot for Mono.
     - A bus that outputs to no bus has no pan. The pan of a track with one bus shows the layout of that bus.
