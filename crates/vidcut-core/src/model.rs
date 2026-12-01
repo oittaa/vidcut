@@ -7051,6 +7051,17 @@ pub struct Tracker {
     /// the patterns from the pivot. Usual: on.
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub match_scaling: bool,
+    /// How a `corner_positioning` or a `perspective_positioning` maps the
+    /// foreground. Usual: `perspective`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping_type: Option<MappingType>,
+    /// The patterns at the top left, top right, bottom left and bottom
+    /// right corner of a `corner_positioning` or a
+    /// `perspective_positioning`, by their numbers in the list, from 1
+    /// to 256. While a corner has no pattern, the tracker gives its
+    /// background as it is. Usual: `[1, 2, 3, 4]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corners: Option<[u32; 4]>,
     /// The point that a `match_move` turns and sizes about. Usual:
     /// `average`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7228,6 +7239,29 @@ pub enum TrackerOperation {
     /// over the weighted sum of |P - C| at the reference / |P - C| now. A
     /// pattern at the pivot is not counted.
     MatchMove,
+    /// It puts the corners of the foreground on the four patterns of
+    /// `corners`, as they are on each frame. A pattern place `[x, y]` is at
+    /// pixel `[x × width, y × height]` from the bottom left, with the pixel
+    /// centers at whole numbers. The foreground uses the same rule.
+    CornerPositioning,
+    /// It stretches the foreground so that the four patterns of `corners`
+    /// go to the corners of the picture. It uses the pixel rule of
+    /// `corner_positioning`.
+    PerspectivePositioning,
+}
+
+/// How a `corner_positioning` or a `perspective_positioning` tracker maps
+/// the foreground between its four corners.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MappingType {
+    /// The foreground spreads evenly between the four corners. A line
+    /// along its width or its height stays straight.
+    Bilinear,
+    /// A straight line stays straight, as on a flat picture seen at a
+    /// slant.
+    #[default]
+    Perspective,
 }
 
 /// Which pictures the `match_move` of a `tracker` moves and gives.

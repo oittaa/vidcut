@@ -4942,7 +4942,6 @@ The Operation of the Tracker (pp. 2848–2854):
 
 - The Operation menu has None, Match Move, Corner Positioning and Perspective Positioning (p. 2848). The default is None.
   - With None, the output is the background.
-  - vidcut: Corner Positioning and Perspective Positioning are not built yet ([todo](todo/motion-tracking.md)).
 - Match Move moves a picture with the patterns (pp. 2848–2849). It compares the place of each enabled pattern on the current frame with its reference place.
   - A place q from 0 to 1 is at q × size − 0.5 pixels. Thus 0 and 1 are the outer edges of the picture.
   - Each pattern has a weight. The weights are below, under Reference Time.
@@ -4985,6 +4984,41 @@ The Operation of the Tracker (pp. 2848–2854):
   - vidcut: the Tracker joins the transforms of the picture that it moves, as a [Merge](#the-merge) does.
   - vidcut: that picture is the foreground of FG Over BG and FG Only, and the background of BG Over FG.
   - vidcut: BG Only, and FG Only with masks or a Blend, read a joined picture as it is (not measured).
+- The manual says that Corner Positioning tracks the corners of a rectangle and puts a new picture in it (p. 2849).
+  - With fewer than four patterns, the choice adds patterns until the Tracker has four (p. 2849).
+  - With one pattern, the new patterns 2, 3 and 4 are at (0.75, 0.75), (0.25, 0.25) and (0.75, 0.25).
+  - The new patterns are IntelliTrack patterns. With two patterns, the new patterns 3 and 4 are at (0.25, 0.25) and (0.75, 0.25). With six patterns, it adds none.
+  - The menus Top Left, Top Right, Bottom Left and Bottom Right select the pattern of each corner (p. 2853). Their defaults are the patterns 1 to 4.
+  - Each menu lists each pattern of the Tracker.
+  - Each corner of the foreground goes onto the place of the pattern of its menu. The viewer draws a red quad through the four places.
+  - A place q from 0 to 1 is at q × size pixels, on the output and on the foreground. Match Move uses q × size − 0.5.
+  - With Mapping Type Perspective, the default, the map is projective. With Bi-Linear, it is bilinear.
+  - The manual says that Bi-Linear does not correct for perspective (p. 2853).
+  - Rotate Clockwise gives each corner the pattern of the next corner, clockwise (p. 2853). The foreground then turns 90° clockwise.
+  - Rotate Counter-Clockwise gives the menus back.
+  - The rows are Merge, Apply Mode, Operator, Subtractive/Additive, Edges, Mapping Type, the four corner menus and the two Rotate buttons. The Match Move Settings follow.
+  - Corner Positioning has no Filter Method, Position, Rotation, Scaling or Flatten Transform.
+  - The corners use the places on the current frame. Reference Time and the check box of a pattern do not change them.
+  - The manual says that Custom Time sets the origin of Corner Positioning and Perspective Positioning (p. 2854). Custom Time 0 and 30 give the same picture.
+  - A hard edge of the foreground gives one partial pixel. This holds where one output pixel spans 1.6 and 1.9 pixels of the foreground.
+  - In that pixel, the foreground covers the background by its alpha.
+  - vidcut: it reads the four nearest pixels of the foreground, also where the foreground gets smaller. The foreground alone at the edge is not measured ([todo](todo/motion-tracking.md)).
+  - Outside the corners, Black, Wrap, Duplicate and Mirror give the same picture. FG Only gives clear pixels there, and FG Over BG gives the background.
+  - vidcut: it reads the foreground as Black does, whatever Edges holds. Next to the edges of the quad, inside it, this is not measured.
+  - With FG Only, the rows Apply Mode, Operator and Subtractive/Additive go.
+  - With an opaque background, BG Only and BG Over FG give the background at its own pixel.
+  - vidcut: BG Over FG puts the background over the foreground, and neither moves. With a background that is not opaque, this is not measured.
+  - vidcut: while a corner menu has no pattern, the Tracker gives the background as it is.
+  - vidcut: with two corners on one pattern, the red lines join the three places. Two corners on one pattern are not measured.
+    - With Perspective, the map of Corner Positioning then has no inverse. The Tracker gives the background as it is.
+- The manual says that Perspective Positioning is the inverse of Corner Positioning (p. 2849). It maps the four patterns to the four corners of the frame.
+  - The manual says that it is mostly for taking the perspective out of a picture (p. 2849).
+  - It adds patterns as Corner Positioning does (p. 2849). It shows the rows of Corner Positioning.
+  - The manual says that Mapping Type shows only with Corner Positioning (p. 2852). It shows and acts also with Perspective Positioning.
+  - With Mapping Type Perspective, it uses the pixel rule of Corner Positioning.
+  - With Bi-Linear, the output pixel at the place (u, v) reads the foreground at a bilinear mix of the four places. (u, v) gives the weights.
+  - BG Only gives the background as it is. With an opaque background, BG Over FG gives the background at its own pixel.
+  - vidcut: it reads the foreground as Corner Positioning does, also outside the frame of the foreground (not measured).
 - Reference Time sets the reference place of each pattern (pp. 2853–2854). The default is Start Time.
   - Start Time: the place on the first frame of the path of that pattern. End Time: the place on the last frame of its path.
   - Custom Time: the place on the frame in the Custom Time field. Set puts the frame of the playhead there, and Go moves the playhead to it.
@@ -5038,6 +5072,7 @@ Requests: `comp.add`, `comp.set`, `comp.connect`, `comp.rename`, `comp.remove`, 
 `gui.page_time` moves and plays the playhead of the page. `comp.loop` sets Loop and Ping Pong. `player.bounds` holds play of the timeline between two frames.
 `comp.set` and `comp.key` take a `frame` of the composition. Without it, they take the frame at the playhead. `comp.paste` takes `after`, `place` or `replace`.
 `comp.set` with `connect` connects the Center of a node to an output of a Tracker. `connect_numbers` connects its numbers. `comp.set` with `operation` sets the Operation of a Tracker.
+`comp.set` with `mapping_type` sets the Mapping Type, and `corners` sets the four corner menus.
 `motion.track` tracks a pattern of a Tracker, and `motion.find` gives it patterns. Each pattern holds its path: `motion.list` reads it, and `motion.add`, `motion.set` and `motion.remove` change it.
 
 ### 8.20 Primaries palette (pp. 118, 3141–3159)

@@ -755,6 +755,8 @@ Writing:
   - `Tool::Tracker` holds a `Tracker`: its list of `Pattern` values and its Operation (`TrackerOperation`).
     - Match Move takes a `TrackerMerge`, the edges, mode, operator and slider of a Merge, three switches, a `PivotType`, a `ReferenceTime` and the fade.
     - `pivot_tracker` names a pattern by its number. A removal of an earlier pattern makes the number one less. A removal of that pattern sets it back to 1.
+    - Corner Positioning and Perspective Positioning take a `MappingType` and `corners`, four pattern numbers. `Tracker::corners_without` keeps them on their patterns after a removal, as for `pivot_tracker`.
+    - `Tracker::turned_corners` gives the corners after Rotate Clockwise or Rotate Counter-Clockwise. The Inspector sends them with `comp.set`.
     - `Tracker.find` holds the values of Find (`FindValues`). `motion.find` takes each value that its request leaves out from them (`FindValues::over`).
     - `comp.set` with `find` replaces all of them. It keeps each given value, also one at its usual value.
   - `Tool::Merge` holds a `Merge`: the transform of its foreground, its `MergeEdges`, its `FilterMethod`, its `WindowMethod`, its `ApplyMode`, its `MergeOperator` and its sliders.
