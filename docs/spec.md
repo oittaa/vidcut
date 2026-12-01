@@ -8222,7 +8222,8 @@ The Audio page follows the Fairlight page of the manual.
     - A 7.1 bus gets the surrounds of a 5.1 track on channels 7 and 8. Channels 5 and 6 get nothing.
     - An Adaptive track gives its channel k to channel k of a bus, at 0 dB, as far as the bus has channels. Its other channels are not on the bus. There is no downmix.
       - Thus a Stereo bus gets channels 1 and 2 on L and R. A 5.1 bus gets channels 1 to 6 on L, R, C, LFE, Ls and Rs.
-      - Measured with Adaptive 8, 24 and 36, on a Stereo bus and on a 5.1 bus. Channel 1 was also measured with Adaptive 1, 2 and 4 on a Stereo bus (§6, What a track plays).
+      - Measured with Adaptive 3 to 8, 24 and 36 on a Stereo bus, and with Adaptive 8, 24 and 36 on a 5.1 bus.
+      - Channel 1 was also measured with Adaptive 1 and 2 on a Stereo bus (§6, What a track plays).
       - vidcut: the same on a bus of each type. The channels of a bus are in the order of its type (§6, Track types). Other types are not measured.
       - vidcut: the pan of an Adaptive 1 track has no effect on a bus (not measured).
   - A Stereo bus goes into Stereo, Mono and 5.1 buses as a Stereo track does.
@@ -8241,7 +8242,8 @@ The Audio page follows the Fairlight page of the manual.
     - These buses get no LFE. LCR and LRC give the same gains, and LRCS and LCRS give the same gains.
     - With a pan, S holds Ls at the left gain and Rs at the right gain.
   - vidcut: the other pairs of buses follow the rules of the tracks, with the surrounds of a bus at −3 dB (not measured).
-  - An Adaptive 4 track gives only channel 1 to L and channel 2 to R of a Stereo bus. Channels 3 and 4 are not heard (3 timelines).
+  - A 5.1 or a 7.1 clip on an Adaptive track gives only its L and R to a Stereo bus. Its other channels are not heard.
+    - Measured with a 5.1 clip on Adaptive 4 (4 timelines) and on Adaptive 6, and with a 7.1 clip on Adaptive 4.
   - A 5.1 clip on an Adaptive 4 track goes into a 5.1 and a 7.1 bus. Its L and R go to L and R.
     - Its C and its LFE both go to the C at 0 dB. Its Ls and Rs are not heard (3 timelines: 2 with a 5.1 bus, 1 with a 7.1 bus).
     - The 3 timelines have the same clip on the same track. The track signal was not read.
