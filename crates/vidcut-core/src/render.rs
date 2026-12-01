@@ -162,19 +162,20 @@ pub struct Strip {
     pub muted: bool,
 }
 
-/// A Bus Send of a strip: its sound to one more bus, at the level and the
-/// pan of the send. The pan of the strip does not act on it.
+/// A Bus Send of a strip: its sound to one more bus, at the level of the
+/// send.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StripSend {
     /// The bus, as an index of the plan's `buses`.
     pub bus: usize,
     /// The level of the send, in dB.
     pub gain_db: f64,
-    /// The pan of the send, from -100 to 100, by the pan law of the strip.
-    /// The pan of each clip of its lanes adds to it. 0 on a strip of more
-    /// than one channel. Left out at 0.
-    #[serde(default, skip_serializing_if = "is_centered")]
-    pub pan: f64,
+    /// The pan of a send of a Mono track, from -100 to 100, by the mono pan
+    /// law. The pans of the strip and of its clips do not act on it. Left
+    /// out on a strip of more than one channel: the send then takes the pan
+    /// of the strip and of its clips, as the outputs do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pan: Option<f64>,
     /// It takes the sound before the fader and the mute of the strip. Left
     /// out when false: it takes the sound after them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -4549,11 +4550,7 @@ fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Resu
                     Some(StripSend {
                         bus: crate::model::Bus::position(&buses, &s.bus)?,
                         gain_db: s.level_db,
-                        pan: if t.format == TrackFormat::Mono {
-                            s.pan
-                        } else {
-                            0.0
-                        },
+                        pan: (t.format == TrackFormat::Mono).then_some(s.pan),
                         pre: s.pre,
                     })
                 })

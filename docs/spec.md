@@ -8034,27 +8034,37 @@ The Audio page follows the Fairlight page of the manual.
   - The order of a strip is the Track FX, the effects, the Dynamics, the EQ, and then the pan and the buses (p. 3938).
   - A send with Pre takes the sound after the EQ (1 case). vidcut: also after the Dynamics.
   - A send after the fader follows the fader and the mute of the track (2 timelines).
-  - A send with Pre follows neither the fader nor the mute (2 timelines). A solo of another track did not silence it (1 case).
-  - vidcut: a solo of another track silences a send after the fader, as it silences the outputs (not measured).
-  - vidcut: a track with its fader at -inf gives no sound to its outputs and its sends after the fader. Its sends with Pre still get its sound.
+  - A send with Pre follows neither the fader nor the mute (2 timelines). A solo of another track does not silence it (6 cases).
+  - A solo of another track silences a send after the fader, as it silences the outputs (4 cases).
+  - With the fader of the track at -inf, the outputs and the sends after the fader get no sound. A send with Pre keeps its full level (3 cases).
+  - A 5.1 track lost the LFE of its send with Pre while another track was soloed (2 cases). vidcut keeps the LFE ([todo](todo/audio-page.md)).
   - The pan of a send:
     - The Pan field is bright on a send of a Mono track, also to a Mono and a 5.1 bus.
     - It is dim on a send of a Stereo track. A dim field takes no value. Mute also dims it.
     - A send of a Mono track at C gives -3 dB on each side of a Stereo bus (2 timelines). The pan of the track gives the same.
     - From a tone at -20 dBFS, a send pan of 50L gives L -20.40 and R -31.80. A track pan of 50L gives the same.
-    - The pan of the track does not act on the send. The pan of the send does not act on the outputs (1 timeline).
+    - The pan of a Mono track does not act on its send. The pan of the send does not act on the outputs (1 timeline).
+    - The clip pan of a Mono track acts on the outputs only. The send keeps its own pan (3 cases).
     - A send of a Stereo track keeps L and R apart (2 timelines).
+    - On a Stereo track, the track pan and the clip pan act on the sends to a Stereo and a 5.1 bus (3 cases). They act as on the outputs.
+    - The track pan of a 5.1 track acts on its sends to a Stereo and a 5.1 bus, as on its outputs (1 case). It does not move C or the LFE.
+    - vidcut: a send with Pre takes these pans too (not measured).
+    - The track pan does not act on a send to a Mono bus (3 cases). A Stereo track gives L and R at 0 dB each to a Mono bus (2 cases).
+    - The clip pan of a Stereo track did not act on its send to a Mono bus (1 case). vidcut: it acts there ([todo](todo/audio-page.md)).
   - vidcut: only a send of a Mono track has a pan. `send.add` and `send.set` refuse a pan on a send of another track.
-  - vidcut: the pan of a Stereo track does not act on its sends either (not measured). A send of a Stereo track gets the pan of each clip alone.
-  - vidcut: the pan of each clip adds to the pan of the send, as it adds to the pan of the track (not measured).
-  - vidcut: a send goes into its bus by the rules of the mix below, with its own pan.
-  - vidcut: a track with no outputs is heard through its sends (not measured).
+  - A send of a 5.1 track has the LFE (4 renders of 1 track). It is at -3 dB on L and on R of a Stereo bus, and at 0 dB on a Mono bus.
+  - The outputs of that track drop the LFE.
+  - vidcut: a send drops the LFE, as the outputs do ([todo](todo/audio-page.md)).
+  - vidcut: a send goes into its bus by the rules of the mix below.
+  - A track with no outputs is heard through its sends, after the fader and with Pre (3 tracks).
   - `send.add`, `send.set` and `send.remove` change the sends of a track. `track.list` gives them, and `bus.list` gives the tracks that send to each bus.
   - An add and a remove of a send are undo steps. A change of the level is not an undo step ([gotchas](gotchas.md#resolves-edits)).
   - vidcut: each send request is one undo step.
   - vidcut: the send requests refuse the tracks of a compound clip that is open, as the outputs do.
   - vidcut: `bus.remove` removes the sends to the removed bus, as it removes the outputs (not measured).
-  - A bus also has Bus Sends (1 timeline). vidcut: a bus has no Bus Sends yet ([todo](todo/audio-page.md)).
+  - A bus also has Bus Sends (2 timelines). vidcut: a bus has no Bus Sends yet ([todo](todo/audio-page.md)).
+    - A Stereo bus sent to a Mono bus gives each channel at -3 dB (5 cases, 2 timelines).
+    - A bus that sends to another bus shows a Pan in the Mixer.
   - vidcut: the Sends row of a track strip has a button for each send, with the name of its bus, and the plus menu.
   - vidcut: the menu of a send has Mute, Pre, Level, Pan and Remove Bus Send. A send that is muted, or at -inf, is dim.
   - vidcut: the menu of a send stays open on a click inside it. A click outside it, or Remove Bus Send, closes it.
