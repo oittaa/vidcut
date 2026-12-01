@@ -138,7 +138,8 @@ pub struct Strip {
     /// `stereo`, the law of every other track.
     #[serde(default, skip_serializing_if = "PanLaw::is_stereo")]
     pub law: PanLaw,
-    /// The fader of its track, in dB.
+    /// The fader of its track, in dB. At the bottom of the fader, its
+    /// outputs and its sends without `pre` get no sound.
     pub gain_db: f64,
     /// The channels that it mixes in: those of the widest bus that its
     /// track goes to. Left out in a mix with no buses, which mixes in the
@@ -155,9 +156,8 @@ pub struct Strip {
     /// buses.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sends: Vec<StripSend>,
-    /// Its track is muted, its fader is at the bottom, or a solo of another
-    /// track silences it. Only its sends with `pre` get its sound. Left out
-    /// when false.
+    /// Its track is muted, or a solo of another track silences it. Only its
+    /// sends with `pre` get its sound. Left out when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub muted: bool,
 }
@@ -4534,7 +4534,7 @@ fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Resu
             && strips[b].into.is_none()
         {
             let t = &p.tracks[ti];
-            let live = t.audible(any_solo);
+            let live = t.in_mix(any_solo);
             strips[b].muted = !live;
             strips[b].outputs = match routed {
                 true => (t.outputs.iter())

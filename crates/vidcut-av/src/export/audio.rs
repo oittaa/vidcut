@@ -1472,6 +1472,7 @@ struct Mixed {
     up: Option<Fed>,
     routed: bool,
     muted: bool,
+    silent: bool,
     at: i64,
     top: usize,
     leveler: Option<Leveler>,
@@ -1496,6 +1497,7 @@ impl Mixed {
             up: None,
             routed: false,
             muted: false,
+            silent: false,
             at: 0,
             top: 0,
             leveler: bus.leveler.map(|l| Leveler::track(l, rate, channels)),
@@ -1920,6 +1922,7 @@ impl AudioMix {
         for (m, b) in self.strips.iter_mut().zip(strips) {
             m.routed = routed;
             m.muted = b.muted;
+            m.silent = vidcut_core::validate::fader_silent(b.gain_db);
             m.outputs = (b.outputs.iter())
                 .filter_map(|&k| Some(Fed::new(k, m.mask, self.buses.get(k)?.mask)))
                 .collect();
@@ -2114,7 +2117,7 @@ impl AudioMix {
                     &mut sums[sent.fed.to],
                 );
             }
-            if strip.muted {
+            if strip.muted || (strip.silent && trims[strip.top] == 1.0) {
                 continue;
             }
             scale(&mut sum, gain);

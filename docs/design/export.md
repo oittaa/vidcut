@@ -565,10 +565,12 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - `AudioMix::mix` gives a send with `pre` the mix of the strip before the fader. The outputs and the other sends get the mix after the fader.
   - `feed_into` adds the mix of a strip to a bus. It applies the level of a send to each sample as it adds, with no copy of the mix.
   - A muted track, or a track that a solo silences, stays in the plan when it has a heard send with `pre`. Its strip is `muted`.
-  - A track with its fader at the bottom also has a `muted` strip (`Track::audible`). Thus its outputs and its sends after the fader get no sound.
     - A `muted` strip has no outputs and only its sends with `pre`. `AudioMix::mix` gives it no meter.
     - The inner tracks of its compound clips go into it, unless they are silent inside the clip (`Inner::quiet`).
-    - Its own fader does not make its pieces `silent`. The fader still acts on the outputs and the sends after it.
+  - A track with its fader at the bottom keeps its outputs and its sends (`Track::in_mix`).
+    - Its strip is `silent` (`Mixed::silent`). `AudioMix::mix` gives its outputs and its sends without `pre` no sound and no meter, until a fader preview moves the fader.
+    - Why: a fader that starts at the bottom is heard at once in a preview, with no new plan.
+  - The fader of a track with a heard send with `pre` does not make its pieces `silent`. The fader still acts on the outputs and the sends after it.
   - A send has its own pan. `feed_into` takes the pan of the send in place of the pan of the strip. The pan of the clip adds to both.
   - The pan of a send is 0 on a track that is not Mono (`planned_audio`).
   - The `format` of a strip is the format of its track. Its lanes convert each source to that layout (`Resampler::heard_in`), and the strip runs in it.
