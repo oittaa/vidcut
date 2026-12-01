@@ -1453,6 +1453,13 @@ fn rows([a, b, e, c, d, f]: [f64; 6]) -> [[f64; 3]; 3] {
     [[a, b, e], [c, d, f], [0.0, 0.0, 1.0]]
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fold {
+    pub place: [f64; 6],
+    pub edges: MergeEdges,
+    pub after: [f64; 6],
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Merging {
     pub back: Option<Lookup>,
@@ -1471,6 +1478,7 @@ pub struct Merging {
     pub widens: bool,
     pub turn: Option<[f64; 6]>,
     pub mask_map: Option<[f64; 6]>,
+    pub fold: Option<Box<Fold>>,
 }
 
 impl Merging {
@@ -1486,6 +1494,7 @@ impl Merging {
             replaces: false,
             turn,
             mask_map: None,
+            fold: None,
             widens: true,
             back: m.lookup((w, h)).map(Lookup::affine),
             edges: m.edges(),
@@ -1560,13 +1569,23 @@ impl Merging {
     pub fn step_map(&self) -> Option<Lookup> {
         let back = self.back?;
         Some(match (back, self.turn) {
-            (Lookup::Plane(m), Some([a, b, x, c, d, y])) => {
-                let unturn = [a, c, -(a * x + c * y), b, d, -(b * x + d * y)];
-                Lookup::Plane(product(&m, &rows(unturn)))
-            }
+            (Lookup::Plane(m), Some(t)) => Lookup::Plane(product(&m, &rows(unturn(t)))),
             (back, _) => back,
         })
     }
+
+    pub fn fold_map(&self) -> Option<([f64; 6], MergeEdges, [f64; 6])> {
+        let f = self.fold.as_deref()?;
+        let place = match self.turn {
+            Some(t) => Lookup::Plane(product(&rows(f.place), &rows(unturn(t)))).flat()?,
+            None => f.place,
+        };
+        Some((place, f.edges, f.after))
+    }
+}
+
+fn unturn([a, b, x, c, d, y]: [f64; 6]) -> [f64; 6] {
+    [a, c, -(a * x + c * y), b, d, -(b * x + d * y)]
 }
 
 fn read_once(filter: FilterMethod) -> Option<FilterMethod> {
@@ -1774,7 +1793,7 @@ fn expand(
     stages: &mut Vec<Stage>,
     regs: &mut Registers,
     ch: &Chained,
-    (map, by): (Option<[f64; 6]>, Option<&Chained>),
+    (map, by, fold): (Option<[f64; 6]>, Option<&Chained>, Option<Fold>),
     size: (f64, f64),
 ) -> usize {
     let map = map.filter(|l| *l != UNMOVED);
@@ -1789,7 +1808,10 @@ fn expand(
                 window: p.merging.window,
                 ..Merging::of(&Merge::default(), 1.0, size, Masks::default())
             };
-            let read = plain.read_through(Some(l), (p.filter, p.steps), size);
+            let read = Merging {
+                fold: fold.map(Box::new),
+                ..plain.read_through(Some(l), (p.filter, p.steps), size)
+            };
             stages.push(Stage {
                 op: Op::Merge(read),
                 from: vec![ch.back, ch.back],
@@ -1804,12 +1826,17 @@ fn expand(
         None => own,
         Some(l) => own.map(|b| after(b, l)),
     };
+    let carried = fold.zip(own).map(|(f, b)| Fold {
+        after: after(b, f.after),
+        ..f
+    });
     let (fore, merging, temp) = match (&ch.fore, map) {
         (Fore::Reg(f), None) => (*f, m.clone(), false),
         (Fore::Reg(f), Some(l)) => {
             let read = m.read_through(lookup, (ch.filter, ch.steps), size);
             let merging = Merging {
                 mask_map: Some(l),
+                fold: carried.map(Box::new),
                 ..read
             };
             (*f, merging, false)
@@ -1824,8 +1851,24 @@ fn expand(
                 };
                 (ch.back, merging, false)
             }
+            Some(_) if carried.is_some() && m.edges != MergeEdges::Canvas => {
+                let f = expand(stages, regs, inner, (None, None, None), size);
+                let read = m.read_through(lookup, (ch.filter, ch.steps), size);
+                let merging = Merging {
+                    mask_map: map,
+                    fold: carried.map(Box::new),
+                    ..read
+                };
+                (f, merging, true)
+            }
             Some(l) => {
-                let f = expand(stages, regs, inner, (Some(l), Some(ch)), size);
+                let made = (m.edges != MergeEdges::Canvas).then_some(Fold {
+                    place: l,
+                    edges: m.edges,
+                    after: UNMOVED,
+                });
+                let fold = carried.or(made);
+                let f = expand(stages, regs, inner, (Some(l), Some(ch), fold), size);
                 let merging = Merging {
                     back: Some(Lookup::affine(UNMOVED)),
                     turn: None,
@@ -1858,7 +1901,7 @@ fn materialize(
 ) -> usize {
     let reads = ch.all_reads();
     let last: Vec<bool> = reads.iter().map(|&r| regs.read(r)).collect();
-    let out = expand(stages, regs, ch, (None, None), size);
+    let out = expand(stages, regs, ch, (None, None, None), size);
     let mut freed = Vec::new();
     for (r, last) in reads.into_iter().zip(last) {
         if last && !freed.contains(&r) {

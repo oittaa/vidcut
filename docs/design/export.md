@@ -1518,6 +1518,10 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - The registers of a kept `Chained` stay held for each node that takes it.
   - At such an input, the node holds the `Chained` as its foreground (`place::Fore`). At another input, it draws it first (`place::plain`).
   - `place::expand` draws a kept foreground on the pixels of the node that takes it. The two maps join into one (`place::after`). Thus the foreground is read once.
+  - Edges other than Canvas on the node that takes it give a `place::Fold` in `Merging.fold`. It holds the map into the frame of the kept node, the edges and the map after them.
+    - The shader applies those edges between the two maps (`merge_fold`). Then the read applies the edges of the kept node.
+    - A read has one fold. Where a second fold comes, the kept node draws its own picture first.
+    - Why: each Merge applies its edges to the place in its own input ([spec](../spec.md#the-merge)).
   - The background of the kept node goes through the map of the node that takes it, with the filter and the edges of that node.
   - The masks of the kept node read through the same map (`Merging.mask_map`).
   - The kept node draws its sum on those pixels. The node that takes it reads that picture with no move.
@@ -1609,6 +1613,7 @@ The draw:
     - The work picture has a column for each column of the first step, also outside the frame with a turn. It has the rows of the foreground.
     - Then `merge_read` reads down that picture, with `merge_along`. Each pass reads at most `MERGE_ALONG_MOST` pixels. Where the kernel is wider, it reads every n-th pixel.
     - A read through a corner pin is not along the axes. It reads at most `MERGE_CHUNK` pixels across and down, in one pass.
+    - A read with a `place::Fold` also goes in one pass. Why: the work picture holds the columns of one map, and the fold breaks that map.
     - The reach ends at `MERGE_SPAN` pixels from the corner of the foreground. Why: a Size near 0 would otherwise overflow the pixel numbers.
   - `merge_cover` stops the coverage of Normal and Screen at 1 when `Merging.clamp` is on.
   - The masks of a Merge go into one picture before the draw (`mask_room`, `mask_made`). `fs_merge` then mixes the background and the result by the mask and Blend.

@@ -1663,6 +1663,10 @@ struct Merging {
     z: vec4<f32>,
     near: vec4<f32>,
     far: vec4<f32>,
+    fold_x: vec4<f32>,
+    fold_y: vec4<f32>,
+    post_x: vec4<f32>,
+    post_y: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> merging: Merging;
@@ -2016,11 +2020,42 @@ fn merge_map(at: vec2<f32>) -> vec3<f32> {
             return vec3<f32>(merge_affine(st.xy), st.z);
         }
         default: {
+            if merging.fold_x.w > 0.5 {
+                let u = vec2<f32>(
+                    dot(merging.fold_x.xy, at) + merging.fold_x.z,
+                    dot(merging.fold_y.xy, at) + merging.fold_y.z,
+                );
+                let n = vec2<f32>(textureDimensions(blur_source));
+                let f = merge_fold(u, n, i32(merging.fold_y.w));
+                let q = vec2<f32>(
+                    dot(merging.post_x.xy, f) + merging.post_x.z,
+                    dot(merging.post_y.xy, f) + merging.post_y.z,
+                );
+                return vec3<f32>(q, 1.0);
+            }
             let w = dot(merging.z.xy, at) + merging.z.z;
             if w <= 0.0 {
                 return vec3<f32>(0.0);
             }
             return vec3<f32>(merge_affine(at) / w, 1.0);
+        }
+    }
+}
+
+fn merge_fold(u: vec2<f32>, n: vec2<f32>, edges: i32) -> vec2<f32> {
+    switch edges {
+        case 1: {
+            return u - n * floor(u / n);
+        }
+        case 2: {
+            return clamp(u, vec2<f32>(0.5), n - 0.5);
+        }
+        case 3: {
+            let m = u - 2.0 * n * floor(u / (2.0 * n));
+            return select(m, 2.0 * n - m, m > n);
+        }
+        default: {
+            return u;
         }
     }
 }

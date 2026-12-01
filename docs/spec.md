@@ -3685,11 +3685,20 @@ The transform of the foreground (pp. 2213, 2218):
   - With Flatten Transform on in A, the edge is soft: A reads its foreground, and B reads that picture. On in B only, the edge stays hard.
   - A Blur with Blur Size 0 between A and B ends the chain. A Merge at its defaults between them keeps it.
   - A Blend of 0.5 on A keeps the chain. A mask on A that covers the frame also keeps it.
-  - The Edges of A act on the read through the two transforms. With Wrap on A, the foreground fills the frame of B, also with Canvas on B.
   - In a chain, the foreground of A shows in B also outside the frame of A.
-  - In the reads of a chain where B does not move the picture, the read used the filter of A.
+  - The read uses the filter of A, with the sum of the moves of A and B. 3 cases with moves under a pixel show it.
+    - Example: Nearest Neighbor on A and Linear on B, with moves of 0.3 and 0.4 pixels. Pixel 960 is 1. Two reads give 0.4.
+    - The read also uses the filter of A where B does not move the picture.
+  - Each Merge applies its own Edges to the place in its own input. Then A reads its foreground once, at the place that results (4 cases).
+    - Example: Wrap on B and Canvas on A, each with a move of −100 pixels. Pixel 1868 of B reads place 1968 of A.
+    - That place wraps to 48, and A reads place 148 of its foreground.
+    - The Canvas of B does not clear the places outside the frame of A. There, A gives the picture of its own Edges.
+    - The Edges of A alone, or the Edges of B alone, do not fit the cases.
+    - The cases have Wrap and Canvas on B, and each of the four Edges on A. Duplicate and Mirror on B are not measured.
   - The picture of A outside its frame stays also with Flatten Transform on. Four setups show it, with a Merge and with a Tracker.
-  - vidcut: B reads the foreground of A through the two transforms, with the filter and the Edges of A.
+  - vidcut: B reads the foreground of A once, through the two transforms, with the filter of A. The Edges act as measured.
+    - vidcut: Duplicate and Mirror on B act by the same rule (not measured).
+    - vidcut: when the outer two of three chained Merges have Edges other than Canvas, the inner one draws its picture first (not measured).
   - vidcut: the background of A goes through the transform of B, with the filter and the Edges of B (not measured).
   - vidcut: a picture with Flatten Transform on ends at the frame of its node ([todo](todo/title-nodes.md)).
   - vidcut: a node joins its transform only when each node that takes its picture moves it (not measured).
@@ -3776,6 +3785,7 @@ The transform of the foreground (pp. 2213, 2218):
     - vidcut: with Wrap, Duplicate or Mirror, a foreground that gets smaller is read across, then down. Each pass reads 4096 pixels at most.
     - A wider kernel reads every second pixel or fewer. Only a Size under 0.002 makes a kernel that wide.
     - vidcut: a read through a corner pin, with those Edges, reads 64 pixels at most across and down (not measured).
+    - vidcut: so does a read of a chain where both Merges have Edges other than Canvas (not measured).
     - vidcut: a kernel reads the pixels from −1048576 to 1048576 at most.
     - Only a Size under 0.000004 reaches past them, or a Size over 250000 with Invert Transform.
 - Window Method: Hanning. It shows only with Sinc and Bessel. It has Hanning, Hamming, Blackman and Kaiser (p. 2217). t is d over the reach of the filter:
