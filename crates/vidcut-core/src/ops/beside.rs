@@ -10,17 +10,24 @@ pub enum Toward {
     Below,
 }
 
+fn of(p: &Project, kind: TrackKind) -> impl DoubleEndedIterator<Item = usize> + '_ {
+    p.tracks
+        .iter()
+        .enumerate()
+        .filter(move |(_, t)| t.kind == kind)
+        .map(|(i, _)| i)
+}
+
 fn rows(p: &Project) -> Vec<usize> {
-    let of = |kind: TrackKind| {
-        p.tracks
-            .iter()
-            .enumerate()
-            .filter(move |(_, t)| t.kind == kind)
-            .map(|(i, _)| i)
-    };
-    of(TrackKind::Video)
+    of(p, TrackKind::Video)
         .rev()
-        .chain(of(TrackKind::Audio))
+        .chain(of(p, TrackKind::Audio))
+        .collect()
+}
+
+fn numbered(p: &Project) -> Vec<usize> {
+    of(p, TrackKind::Video)
+        .chain(of(p, TrackKind::Audio))
         .collect()
 }
 
@@ -34,42 +41,52 @@ fn distance(c: &Clip, at: i64) -> i64 {
     }
 }
 
+fn gap(c: &Clip, at: i64) -> i64 {
+    (c.start - at).max(at - c.end()).max(0)
+}
+
 pub fn clip_beside(p: &Project, chosen: &[String], at: i64, toward: Toward) -> Option<String> {
-    let rows = rows(p);
+    let (rows, numbered) = (rows(p), numbered(p));
+    let all: Vec<(i64, usize, &Clip)> = numbered
+        .iter()
+        .enumerate()
+        .flat_map(|(n, &t)| p.tracks[t].clips.iter().map(move |c| (c.start, n, c)))
+        .collect();
     if chosen.is_empty() {
-        return rows.iter().find_map(|&r| {
+        let under = rows.iter().find_map(|&r| {
             let t = &p.tracks[r];
             t.clip_at(at).map(|i| t.clips[i].id.clone())
         });
+        return under.or_else(|| {
+            (all.iter())
+                .min_by_key(|&&(s, n, c)| (gap(c, at), s, n))
+                .map(|(_, _, c)| c.id.clone())
+        });
     }
-    let all: Vec<(i64, usize, &Clip)> = rows
-        .iter()
-        .enumerate()
-        .flat_map(|(row, &r)| p.tracks[r].clips.iter().map(move |c| (c.start, row, c)))
-        .collect();
+    let row_of = |n: usize| rows.iter().position(|&r| r == numbered[n]);
     let chosen: HashSet<&str> = chosen.iter().map(String::as_str).collect();
     let picked = all
         .iter()
         .filter(|(_, _, c)| chosen.contains(c.id.as_str()));
-    let &(start, row, from) = match toward {
-        Toward::Previous => picked.min_by_key(|&&(s, r, _)| (s, r)),
-        Toward::Next => picked.max_by_key(|&&(s, r, _)| (s, r)),
-        Toward::Above => picked.min_by_key(|&&(s, r, _)| (r, s)),
-        Toward::Below => picked.max_by_key(|&&(s, r, _)| (r, s)),
+    let &(start, n, from) = match toward {
+        Toward::Previous => picked.min_by_key(|&&(s, n, _)| (s, n)),
+        Toward::Next => picked.max_by_key(|&&(s, n, _)| (s, n)),
+        Toward::Above => picked.min_by_key(|&&(s, n, _)| (row_of(n), s)),
+        Toward::Below => picked.max_by_key(|&&(s, n, _)| (row_of(n), s)),
     }?;
-    let track = &p.tracks[rows[row]];
+    let track = &p.tracks[numbered[n]];
     let ci = track.clips.iter().position(|c| c.id == from.id)?;
     let found = match toward {
         Toward::Previous => ci.checked_sub(1).map(|i| &track.clips[i]).or_else(|| {
             all.iter()
-                .filter(|&&(s, r, _)| (s, r) < (start, row))
-                .max_by_key(|&&(s, r, _)| (s, r))
+                .filter(|&&(s, m, _)| (s, m) < (start, n))
+                .max_by_key(|&&(s, m, _)| (s, m))
                 .map(|&(_, _, c)| c)
         }),
         Toward::Next => track.clips.get(ci + 1).or_else(|| {
             all.iter()
-                .filter(|&&(s, r, _)| (s, r) > (start, row))
-                .min_by_key(|&&(s, r, _)| (s, r))
+                .filter(|&&(s, m, _)| (s, m) > (start, n))
+                .min_by_key(|&&(s, m, _)| (s, m))
                 .map(|&(_, _, c)| c)
         }),
         Toward::Above | Toward::Below => {
@@ -78,7 +95,7 @@ pub fn clip_beside(p: &Project, chosen: &[String], at: i64, toward: Toward) -> O
                 .copied()
                 .filter(|&r| p.tracks[r].kind == track.kind)
                 .collect();
-            let at_row = kin.iter().position(|&r| r == rows[row])?;
+            let at_row = kin.iter().position(|&r| r == numbered[n])?;
             let order: Vec<usize> = match toward {
                 Toward::Above => kin[..at_row].iter().rev().copied().collect(),
                 _ => kin[at_row + 1..].to_vec(),

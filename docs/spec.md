@@ -902,13 +902,17 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - The type gives the channels of the track and their order (pp. 3804–3805):
     - 5.0 and 5.1 put L, R and C first. 5.0 Film and 5.1 Film put L, C and R first. Then come the surrounds, with the LFE fourth in 5.1 and last in 5.1 Film.
     - 7.0, 7.0 Film, 7.1 and 7.1 Film are in the same order, with the back surrounds after the side surrounds.
-    - vidcut: the S of LRCS and LCRS is a back center. Quad has two back surrounds. Adaptive n has the usual layout of n channels (not measured).
+    - The S of LCRS is a center surround. A file names it Cs (§9.2, Export). vidcut: it is the back center, the same channel.
+    - vidcut: the S of LRCS is a back center. Quad has two back surrounds. Adaptive n has the usual layout of n channels.
+      - A file gives these channels no places. Thus they are not measured.
   - The menu of the track header has Change Track Type to (p. 3807).
     - Its submenu has Mono, Stereo, 3.0, 4.0, 5.x, 7.x and Adaptive.
     - 3.0 opens LRC and LCR. 4.0 opens LRCS, LCRS and Quad. 5.x and 7.x open their four types. Adaptive opens 1 to 36.
   - A change of type keeps the clips with their lengths, links and channels.
-  - The track header shows the type: 1.0 for Mono, 2.0 for Stereo, 5.1, 7.1, and (4) for Adaptive 4.
-    - vidcut: the other types show 3.0, 4.0, 5.0, 7.0 and (n) (not measured).
+  - The track header shows the type: 1.0 for Mono, 2.0 for Stereo and (n) for Adaptive n.
+    - LRC, LCR, LRCS, LCRS, Quad, 5.0, 5.1, 7.0 and 7.1 show their names.
+    - 5.0 Film, 5.1 Film, 7.0 Film and 7.1 Film show 5.0F, 5.1F, 7.0F and 7.1F.
+    - Measured with each type, and with Adaptive 1 to 6, 8, 24 and 36.
   - vidcut: `track.set` with `format` changes the type. `track.add` makes Stereo tracks.
 - **What a track plays** (p. 1099):
   - A track plays the first channels of each clip, as many as the track has. The other channels of the clip are not heard.
@@ -947,7 +951,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - A choice gives the clip and each linked sound clip of one channel that channel. Their lengths and links do not change.
   - One undo gives each clip its channel back.
   - vidcut: `clip.set` with `channel` chooses it.
-  - vidcut: a linked clip of another file keeps its channel (not measured).
+  - A linked clip of another file keeps its channel. Measured in 4 cases, also when that file has fewer channels than the choice.
 - **Track header** (p. 647):
   - A click makes the track the target (D3).
   - A right-click adds a video or audio track, or removes one (D27). On an audio track it also has Change Track Type to.
@@ -1135,12 +1139,15 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - **Measured with the Close Up button of the Cut page, on media with no face:**
     - The copy takes no Zoom, Position, Crop, Opacity, Rotation, flip or Fusion composition of the clip.
     - The copy takes the grade of the clip, as its own copy. A later change of the grade of the clip does not change it.
-    - On a generator or a title, nothing changes, and no message shows. Two generators and two titles were measured.
+    - A generator, a title or an adjustment clip on top is not the clip. The clip under it is.
+      - The copy then goes onto the first track above the generator, the title or the adjustment clip. Measured with a generator, a title and an adjustment clip over a clip.
+      - With no clip under it, nothing changes, and no message shows. Two generators, two titles and one adjustment clip were measured.
     - A compound clip gives a copy of the same compound clip (1 case).
     - A disabled clip is not the clip. The clip below it is. With no other clip at the frame, nothing changes.
     - The disabled clip counts for the track. Thus the copy can go onto a hidden track above it, with no new track.
     - A clip on a hidden track is the clip. The copy goes onto a new track above it, which shows.
-    - The copy has the Mismatched Resolution of the timeline, not the Scaling of the clip. Measured with Fit and Stretch.
+    - The copy has the Mismatched Resolution of the timeline, not the Scaling of the clip. Measured with Fit, Stretch, Crop and Center Crop.
+    - The copy has no effects of the Effects library. Measured with Gaussian Blur and Vignette.
   - It has no default key. The manual names no key for it.
   - vidcut: the Out frame is in the copy, as in the other edits (D16). Resolve leaves it out ([gotchas](gotchas.md#resolves-edits)).
   - vidcut: the `fast` face model of `motion.find` ([§8.19](#the-tracker)) looks at the first frame of the copy.
@@ -1150,10 +1157,6 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The middle of the box around the faces goes to the middle of the frame, up to the limits of Pan and Tilt. The limits are in the size of the picture. Thus a letterboxed picture never shows the track below.
     - A face with a score under 0.7 does not count. A face that the edge of the picture or of the frame cuts does not count. Why: a face cut by the edge does not move the framing.
   - vidcut: the same, as measured.
-    - The copy also has no effects of the Effects library (not measured).
-    - A clip under a generator or a title is not measured. vidcut then changes nothing.
-    - An adjustment clip is copied (not measured).
-    - The Mismatched Resolution Crop and Center Crop are not measured. The copy has the setting of the timeline.
 
 ### 7.3 Drag and drop from the pool or Viewer (pp. 648, 679, 694–695)
 - **Onto an empty timeline, or left of the first clip:** the clip becomes the first clip.
@@ -1326,14 +1329,17 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
       - With Linked Selection on, the new clip comes with its linked clips.
         - From a linked pair, Ctrl+Down went on from the audio clip. Ctrl+Up and Ctrl+Left went on from the video clip.
       - The keys do not move the playhead or a clip.
+    - Ctrl+Up and Ctrl+Down go past a track with no clips. Measured past one and two empty tracks, on video and on audio tracks.
+    - Clips of the same start go in the order of the track numbers. Ctrl+Right went from V1 to V2 and V3, and Ctrl+Left back (1 timeline).
+    - With no clip selected and no clip under the playhead, each key selects the clip nearest to the playhead. Thus Ctrl+Left can select a clip after the playhead (3 timelines).
+      - Of clips at the same distance, it took the earlier clip, then the lower track (2 cases).
+      - Not measured: an audio clip as the nearest clip, and whether the distance counts from the end of a clip or from its last frame.
     - vidcut does the same. After the key, only the new clip is selected.
-      - The tracks are in the order of the screen: the highest video track first, then V1, A1 and the next audio tracks.
-      - Among the selected clips, Ctrl+Right starts from the latest start, and Ctrl+Left from the earliest. For the same start, the order of the tracks decides.
+      - For the same start, the video tracks go by number, then the audio tracks by number. Thus V1 comes before A1, as measured. A V2 against an A1 is not measured.
+      - Among the selected clips, Ctrl+Right starts from the latest start, and Ctrl+Left from the earliest. For the same start, that order of the tracks decides.
       - Ctrl+Up starts from the highest selected clip, and Ctrl+Down from the lowest.
+      - The distance to the playhead counts from the end of a clip. Of clips at the same distance, the earlier start wins, then the order of the tracks above.
       - With Linked Selection on, the linked clips of the selection count as selected.
-    - vidcut: Ctrl+Up and Ctrl+Down go past a track with no clips (not measured).
-    - vidcut: two video tracks with clips of the same start are in the order of the screen (not measured).
-    - vidcut: with no clip selected and no clip under the playhead, the keys change nothing (not measured).
 - **Edit points:**
   - The pointer at the center of an edit selects both sides (a roll).
   - The pointer just left or right of the edit selects one side (a resize).
@@ -3307,7 +3313,7 @@ The Cut page chapters do not tell about compound clips. The Edit page has them (
   - Thus V2 and V3 become V1 and V2. V1 and V3 become V1, an empty V2 and V3.
   - They have default names.
   - They are enabled, also when the outer track is disabled.
-  - vidcut: an inner audio track has the type of the track that its clips come from (not measured).
+  - An inner audio track has the type of the track that its clips come from. Measured with 5.1, Mono, Adaptive 2, Adaptive 4, LRCS and 7.1 Film.
 - **Where it goes:**
   - The picture goes on the lowest selected video track.
   - A clip on that track in the span that is not selected puts the picture on a new track directly above. Higher tracks move up.
@@ -3461,8 +3467,8 @@ The Cut page chapters do not tell about compound clips. The Edit page has them (
   - Cuts stay. A clip that was cut at In comes back as two pieces.
   - A free track is used as it is, and no track is added.
   - Where a clip is in the way, a new track goes in at the target. The clip in the way and all higher tracks move up.
-  - vidcut: a new audio track has the type of its inner track (not measured).
   - This is the same on video tracks and on audio tracks.
+  - A new audio track has the type of its inner track. Measured with LRCS, 7.1 Film and Adaptive 2, with a clip in the way and with no track there.
   - The settings of the compound clip itself are dropped:
     - Transform, Crop, Opacity, Composite, Dynamic Zoom and their keyframes.
     - Its effects, its grade and its volume.
@@ -8166,6 +8172,12 @@ The Audio page follows the Fairlight page of the manual.
   - The menu lists each bus with its format, as "Bus 1 (Stereo)", and then Timeline Track.
   - In Single Clip mode, the manual adds All Timeline Tracks (p. 4124). It showed in one timeline of four tracks. It did not show in five timelines of one to three tracks.
   - vidcut: Timeline Track and All Timeline Tracks are not in the menu yet ([todo](todo/audio-page.md)).
+  - All Timeline Tracks gives one stream for each audio track, in the order of the tracks. Each stream has the channels of its track.
+    - In a QuickTime file with Linear PCM, LCR, LCRS, 5.0 Film and 7.1 Film name each channel.
+    - The S of LCRS is Cs. The back surrounds of 7.1 Film are Rls and Rrs.
+    - 5.1, 5.1 Film and 7.1 have the layout tags MPEG_5_1_A, MPEG_5_1_C and MPEG_7_1_C. Mono and Adaptive 1 have the Mono tag. Stereo has the Stereo tag.
+    - LRC, LRCS, Quad, 5.0, 7.0 and 7.0 Film have only channel numbers, with no places. The numbers count the channels of the whole file from 0.
+    - Adaptive 2 and more have the label Mono on each channel.
   - `audio.tracks` gives the Output Tracks in order, each with its `bus`. Left out, the export has one Output Track: Bus 1.
   - The audio streams of the file are in the order of the Output Tracks. In an MP4 file, each has the handler SoundHandler, the language und and no title.
   - The manual gives an Output Track of several channels a channel field with a slider (p. 4124). An Output Track of a QuickTime file with Linear PCM has no channel field.
