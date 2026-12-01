@@ -1124,7 +1124,11 @@ fn export_with(
         }
         let mut sound = json!({ "Locked": t.locked, "SoloOn": t.solo });
         if t.kind == TrackKind::Audio {
-            sound["Audio Type"] = json!(t.format.title());
+            let written = audio_type(t.format);
+            if written == UNSUPPORTED {
+                meta["format"] = json!(t.format.name());
+            }
+            sound["Audio Type"] = json!(written);
         }
         let sound = json!({ VIDCUT: meta, EDITOR: sound });
         let named = |kind: &str, n: usize| t.name.clone().unwrap_or(format!("{kind} {n}"));
@@ -1232,6 +1236,26 @@ fn export_with(
             ),
         ],
     ))
+}
+
+const UNSUPPORTED: &str = "Unsupported";
+
+fn audio_type(f: crate::model::TrackFormat) -> String {
+    use crate::model::TrackFormat as F;
+    match f {
+        F::Lrc => "3.0".into(),
+        F::Lcr | F::Lrcs | F::Lcrs | F::Quad | F::FiveFilm | F::SevenFilm => UNSUPPORTED.into(),
+        _ => f.title(),
+    }
+}
+
+fn audio_type_read(s: &str) -> Option<crate::model::TrackFormat> {
+    use crate::model::TrackFormat as F;
+    match s {
+        "3.0" => Some(F::Lrc),
+        UNSUPPORTED => Some(F::Adaptive(16)),
+        _ => F::parse(s).filter(|f| audio_type(*f) == s),
+    }
 }
 
 fn compound_of(item: &Value, host_fps: Rational) -> ImportedCompound {
@@ -1794,9 +1818,10 @@ impl ImportedTrack {
             pan_on: !audio || meta["pan_on"].as_bool().unwrap_or(true),
             video_enabled: meta["video_enabled"].as_bool().unwrap_or(audio || enabled),
             render_cache: meta["render_cache"].as_bool().unwrap_or(true),
-            format: editor["Audio Type"]
+            format: meta["format"]
                 .as_str()
                 .and_then(crate::model::TrackFormat::parse)
+                .or_else(|| editor["Audio Type"].as_str().and_then(audio_type_read))
                 .filter(|_| audio)
                 .unwrap_or_default(),
             outputs: serde_json::from_value(meta["outputs"].clone())

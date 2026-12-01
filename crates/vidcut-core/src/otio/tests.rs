@@ -1483,3 +1483,23 @@ fn adjustment_clip_round_trips_through_otio() {
     let imported = &f2.editor.project().tracks[1].clips[0];
     assert_eq!((imported.adjustment, &imported.picture), (true, &picture));
 }
+
+#[test]
+fn an_audio_type_with_no_otio_name_reads_back_as_adaptive_16() {
+    use crate::model::TrackFormat as F;
+    let written: Vec<String> = [F::Lrc, F::Quad, F::FiveOneFilm, F::Adaptive(4)]
+        .into_iter()
+        .map(audio_type)
+        .collect();
+    assert_eq!(written, ["3.0", "Unsupported", "5.1 Film", "Adaptive 4"]);
+    let read: Vec<Option<F>> = written.iter().map(|s| audio_type_read(s)).collect();
+    assert_eq!(
+        read,
+        [
+            Some(F::Lrc),
+            Some(F::Adaptive(16)),
+            Some(F::FiveOneFilm),
+            Some(F::Adaptive(4))
+        ]
+    );
+}

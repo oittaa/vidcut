@@ -38,6 +38,9 @@ pub enum Outline {
         corners: [[f64; 2]; 4],
         scale: [f64; 2],
         soft: [f64; 4],
+        quad: [[f64; 2]; 4],
+        ramp: [f64; 4],
+        inside: f64,
     },
     Polygon {
         points: Vec<[f64; 2]>,
@@ -194,11 +197,44 @@ fn shaped_on(window: &GradeWindow, [w, h]: [f64; 2], tracked: Option<Matrix>) ->
                 shrink: aspect_shrink(window.aspect),
             }
         }
-        WindowShape::Linear { soft, points } => Outline::Linear {
-            corners: points.map(|[px, py]| [px * w - turned[0], py * h - turned[1]]),
-            scale: linear_scales(window.size, window.aspect),
-            soft: soft.map(|s| SOFT_STEP * s),
-        },
+        WindowShape::Linear { soft, points } => {
+            let corners = points.map(|[px, py]| [px * w - turned[0], py * h - turned[1]]);
+            let scale = linear_scales(window.size, window.aspect);
+            let soft = soft.map(|s| SOFT_STEP * s);
+            let placed = |[a, b]: [f64; 2]| {
+                let (u, v) = (a * scale[0], b * scale[1]);
+                let (x, y) = (u * cos + v * sin, v * cos - u * sin);
+                [middle[0] + x, middle[1] - y]
+            };
+            let on = |at: [f64; 2]| tracked.map_or(at, |m| moved(&m, at));
+            let flat = corners.map(placed);
+            let quad = flat.map(on);
+            let ramp = std::array::from_fn(|i| {
+                let (a, b) = (corners[i], corners[(i + 1) % 4]);
+                let long = (b[0] - a[0]).hypot(b[1] - a[1]);
+                if long < SAME_POINT {
+                    return 0.0;
+                }
+                let g = [
+                    (b[1] - a[1]) / (long * scale[0]),
+                    (a[0] - b[0]) / (long * scale[1]),
+                ];
+                let k = soft[i] / (g[0] * g[0] + g[1] * g[1]);
+                let out = [a[0] - k * g[0] / scale[0], a[1] - k * g[1] / scale[1]];
+                off_chord(on(placed(out)), quad[i], quad[(i + 1) % 4])
+            });
+            Outline::Linear {
+                corners,
+                scale,
+                soft,
+                quad,
+                ramp,
+                inside: match area(&quad) * area(&flat) < 0.0 {
+                    true => 1.0,
+                    false => -1.0,
+                },
+            }
+        }
         WindowShape::Polygon {
             points,
             inside,
@@ -284,7 +320,7 @@ fn shaped_on(window: &GradeWindow, [w, h]: [f64; 2], tracked: Option<Matrix>) ->
         starts: true,
         ends: true,
         track: match (&window.shape, tracked) {
-            (WindowShape::Polygon { .. }, _) | (_, None) => SAME,
+            (WindowShape::Polygon { .. } | WindowShape::Linear { .. }, _) | (_, None) => SAME,
             (_, Some(m)) => inverse(&m),
         },
     }
@@ -293,14 +329,21 @@ fn shaped_on(window: &GradeWindow, [w, h]: [f64; 2], tracked: Option<Matrix>) ->
 impl WindowTrack {
     pub fn at(&self, frame: i64) -> Option<Matrix> {
         let last = self.matrices.len().checked_sub(1)?;
-        let i = frame.saturating_sub(self.first).clamp(0, last as i64);
-        Some(self.matrices[i as usize])
+        let i = frame.saturating_sub(self.first).clamp(0, last as i64) as usize;
+        if let Some(m) = self.matrices[i] {
+            return Some(m);
+        }
+        let before = self.matrices[..i].iter().rposition(Option::is_some)?;
+        let after = i + 1 + self.matrices[i + 1..].iter().position(Option::is_some)?;
+        let (a, b) = (self.matrices[before]?, self.matrices[after]?);
+        let t = (i - before) as f64 / (after - before) as f64;
+        Some(std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t))
     }
 
     pub fn held(&self, frame: i64) -> Option<Self> {
         Some(Self {
             first: frame,
-            matrices: Arc::new(vec![self.at(frame)?]),
+            matrices: Arc::new(vec![Some(self.at(frame)?)]),
         })
     }
 }

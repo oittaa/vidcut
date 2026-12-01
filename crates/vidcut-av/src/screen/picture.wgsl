@@ -250,9 +250,7 @@ fn encode(c_in: vec3<f32>, transfer: u32) -> vec3<f32> {
         let y = pow(c * (203.0 / 10000.0), vec3<f32>(0.1593017578125));
         return pow((vec3<f32>(0.8359375) + 18.8515625 * y) / (vec3<f32>(1.0) + 18.6875 * y), vec3<f32>(78.84375));
     }
-    let l = pow(c * (203.0 / 1000.0), vec3<f32>(1.0 / 1.2));
-    let high = 0.17883277 * log(max(12.0 * l - vec3<f32>(0.28466892), vec3<f32>(1e-30))) + vec3<f32>(0.55991073);
-    return select(high, sqrt(3.0 * l), l <= vec3<f32>(1.0 / 12.0));
+    return hlg_signal(pow(c * (203.0 / 1000.0), vec3<f32>(1.0 / 1.2)));
 }
 
 fn tone_mapped(c_in: vec3<f32>, tone: vec4<f32>) -> vec3<f32> {
@@ -1658,6 +1656,10 @@ struct Merging {
     how: vec4<f32>,
     slide: vec4<f32>,
     more: vec4<f32>,
+    turn_x: vec4<f32>,
+    turn_y: vec4<f32>,
+    mask_x: vec4<f32>,
+    mask_y: vec4<f32>,
     z: vec4<f32>,
     near: vec4<f32>,
     far: vec4<f32>,
@@ -1695,7 +1697,8 @@ fn merge_texel(at: vec2<i32>, size: vec2<i32>, edges: i32) -> vec4<f32> {
 }
 
 const MERGE_PI: f32 = 3.14159265;
-const MERGE_TAPS: i32 = 64;
+const MERGE_CHUNK: i32 = 64;
+const MERGE_SPAN: f32 = 1048576.0;
 const MERGE_BESSEL: f32 = 3.2383154;
 const MERGE_KAISER: f32 = 106.29285824;
 
@@ -1848,45 +1851,62 @@ fn merge_filtered(q: vec2<f32>, size: vec2<i32>, edges: i32, wide: vec2<f32>) ->
     let kernel = i32(merging.more.y);
     let window = i32(merging.more.z);
     let reach = merge_reach(kernel) * wide;
-    var lo = vec2<i32>(ceil(q - 0.5 - reach));
-    var hi = vec2<i32>(floor(q - 0.5 + reach));
+    var low = ceil(q - 0.5 - reach);
+    var high = floor(q - 0.5 + reach);
     if kernel == 10 {
-        lo = vec2<i32>(i32(floor(q.x - 0.5 - reach.x)) + 1, i32(ceil(q.y - 1.5 - reach.y)));
-        hi = vec2<i32>(i32(floor(q.x + 0.5 + reach.x)), i32(ceil(q.y - 0.5 + reach.y)) - 1);
+        low = vec2<f32>(floor(q.x - 0.5 - reach.x) + 1.0, ceil(q.y - 1.5 - reach.y));
+        high = vec2<f32>(floor(q.x + 0.5 + reach.x), ceil(q.y - 0.5 + reach.y) - 1.0);
     }
-    let step = max((hi - lo) / MERGE_TAPS + 1, vec2<i32>(1));
-    var across: array<f32, 65>;
+    let lo = vec2<i32>(clamp(low, vec2<f32>(-MERGE_SPAN), vec2<f32>(MERGE_SPAN)));
+    let hi = vec2<i32>(clamp(high, vec2<f32>(-MERGE_SPAN), vec2<f32>(MERGE_SPAN)));
+    var first = lo;
+    var last = hi;
+    var step = vec2<i32>(1);
+    if edges == 0 {
+        first = max(lo, vec2<i32>(0));
+        last = min(hi, size - 1);
+        if any(first > last) {
+            return vec4<f32>(0.0);
+        }
+    } else {
+        step = max((hi - lo) / MERGE_CHUNK + 1, vec2<i32>(1));
+    }
     var total_x = 0.0;
-    var n = 0;
-    for (var i = lo.x; i <= hi.x && n < 65; i += step.x) {
-        let w = merge_weight((f32(i) + 0.5 - q.x) / wide.x, kernel, window);
-        across[n] = w;
-        total_x += w;
-        n++;
+    for (var i = lo.x; i <= hi.x; i += step.x) {
+        total_x += merge_weight((f32(i) + 0.5 - q.x) / wide.x, kernel, window);
     }
-    var color = vec4<f32>(0.0);
     var total_y = 0.0;
-    var m = 0;
-    for (var j = lo.y; j <= hi.y && m < 65; j += step.y) {
-        let wy = merge_weight((f32(j) + 0.5 - q.y) / wide.y, kernel, window);
-        total_y += wy;
-        m++;
-        if wy == 0.0 {
-            continue;
-        }
-        var row = vec4<f32>(0.0);
-        var k = 0;
-        for (var i = lo.x; k < n; i += step.x) {
-            if across[k] != 0.0 {
-                row += across[k] * merge_texel(vec2<i32>(i, j), size, edges);
-            }
-            k++;
-        }
-        color += wy * row;
+    for (var j = lo.y; j <= hi.y; j += step.y) {
+        total_y += merge_weight((f32(j) + 0.5 - q.y) / wide.y, kernel, window);
     }
     let total = total_x * total_y;
     if abs(total) < 1e-6 {
         return vec4<f32>(0.0);
+    }
+    let count = (last - first) / step + 1;
+    var color = vec4<f32>(0.0);
+    var across: array<f32, 64>;
+    for (var c = 0; c < count.x; c += MERGE_CHUNK) {
+        let n = min(MERGE_CHUNK, count.x - c);
+        for (var k = 0; k < n; k++) {
+            let i = first.x + (c + k) * step.x;
+            across[k] = merge_weight((f32(i) + 0.5 - q.x) / wide.x, kernel, window);
+        }
+        for (var m = 0; m < count.y; m++) {
+            let j = first.y + m * step.y;
+            let wy = merge_weight((f32(j) + 0.5 - q.y) / wide.y, kernel, window);
+            if wy == 0.0 {
+                continue;
+            }
+            var row = vec4<f32>(0.0);
+            for (var k = 0; k < n; k++) {
+                if across[k] != 0.0 {
+                    let i = first.x + (c + k) * step.x;
+                    row += across[k] * merge_texel(vec2<i32>(i, j), size, edges);
+                }
+            }
+            color += wy * row;
+        }
     }
     return color / total;
 }
@@ -1969,6 +1989,26 @@ fn merge_wide(at: vec2<f32>, q: vec2<f32>) -> vec2<f32> {
 }
 
 fn merge_fore(at: vec2<f32>) -> vec4<f32> {
+    if merging.turn_x.w < 0.5 {
+        return merge_read(at);
+    }
+    let p = vec2<f32>(
+        dot(merging.turn_x.xy, at) + merging.turn_x.z,
+        dot(merging.turn_y.xy, at) + merging.turn_y.z,
+    );
+    let g = floor(p - 0.5) + 0.5;
+    let t = p - g;
+    if i32(merging.more.y) == 0 {
+        return merge_read(g + select(vec2<f32>(0.0), vec2<f32>(1.0), t >= vec2<f32>(0.5)));
+    }
+    let a = merge_read(g);
+    let b = merge_read(g + vec2<f32>(1.0, 0.0));
+    let c = merge_read(g + vec2<f32>(0.0, 1.0));
+    let d = merge_read(g + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
+}
+
+fn merge_read(at: vec2<f32>) -> vec4<f32> {
     if merging.x.w < 0.5 {
         return vec4<f32>(0.0);
     }
@@ -1981,7 +2021,7 @@ fn merge_fore(at: vec2<f32>) -> vec4<f32> {
     let edges = i32(merging.y.w);
     let kernel = i32(merging.more.y);
     if kernel == 0 {
-        return merge_texel(vec2<i32>(floor(q)), size, edges);
+        return merge_texel(vec2<i32>(i32(floor(q.x)), i32(ceil(q.y)) - 1), size, edges);
     }
     let wide = merge_wide(at, q);
     if kernel != 2 || wide.x > 1.0 || wide.y > 1.0 {
@@ -2252,9 +2292,33 @@ fn fs_merge(in: Out) -> @location(0) vec4<f32> {
     let merged = select(merge_mode(fore, back), taken, merging.how.w > 0.5);
     var amount = merging.slide.w;
     if merging.how.z > 0.5 {
-        amount = amount * textureLoad(tool_mask, px, 0).r;
+        amount = amount * merge_mask(in.position.xy, px);
     }
     return back * (1.0 - amount) + merged * amount;
+}
+
+fn merge_mask(at: vec2<f32>, px: vec2<i32>) -> f32 {
+    if merging.mask_x.w < 0.5 {
+        return textureLoad(tool_mask, px, 0).r;
+    }
+    let q = vec2<f32>(
+        dot(merging.mask_x.xy, at) + merging.mask_x.z,
+        dot(merging.mask_y.xy, at) + merging.mask_y.z,
+    ) - 0.5;
+    let size = vec2<i32>(textureDimensions(tool_mask));
+    let base = floor(q);
+    let t = q - base;
+    let i = vec2<i32>(base);
+    var corners = array<f32, 4>(0.0, 0.0, 0.0, 0.0);
+    for (var k = 0; k < 4; k++) {
+        let p = i + vec2<i32>(k % 2, k / 2);
+        if all(p >= vec2<i32>(0)) && all(p < size) {
+            corners[k] = textureLoad(tool_mask, p, 0).r;
+        }
+    }
+    let top = mix(corners[0], corners[1], t.x);
+    let bottom = mix(corners[2], corners[3], t.x);
+    return mix(top, bottom, t.y);
 }
 
 struct Painting {
@@ -2975,6 +3039,7 @@ struct Grading {
     auto_tone: vec4<f32>,
     auto_white: vec4<f32>,
     custom: array<vec4<f32>, 33>,
+    hsl: array<vec4<f32>, 386>,
 };
 
 @group(0) @binding(0) var<uniform> grading: Grading;
@@ -3105,6 +3170,48 @@ fn custom_entry(c: i32, i: i32) -> f32 {
     return grading.custom[k / 4][k % 4];
 }
 
+const HSL_STEPS: i32 = 256;
+const HUE_VS_HUE: i32 = 0;
+const HUE_VS_SAT: i32 = 1;
+const HUE_VS_LUM: i32 = 2;
+const LUM_VS_SAT: i32 = 3;
+const SAT_VS_SAT: i32 = 4;
+const SAT_VS_LUM: i32 = 5;
+const SAT_SCALE: f32 = 1.2247449;
+const HUE_TURN: f32 = 6.2831853;
+const GRAY_AXIS = vec3<f32>(0.57735027, 0.57735027, 0.57735027);
+
+fn hsl_entry(c: i32, i: i32) -> f32 {
+    let k = c * (HSL_STEPS + 1) + i;
+    return grading.hsl[k / 4][k % 4];
+}
+
+fn hsl_read(c: i32, x: f32) -> f32 {
+    let u = clamp(x, 0.0, 1.0) * f32(HSL_STEPS);
+    let i = min(i32(floor(u)), HSL_STEPS - 1);
+    return mix(hsl_entry(c, i), hsl_entry(c, i + 1), u - f32(i));
+}
+
+fn grade_hsl(v: vec3<f32>) -> vec3<f32> {
+    if grading.boost.w < 0.5 {
+        return v;
+    }
+    let y = dot(v, BT709);
+    let chroma = v - vec3<f32>((v.r + v.g + v.b) / 3.0);
+    let s = length(chroma) * SAT_SCALE;
+    let h = fract(atan2(sqrt(3.0) * (v.g - v.b), 2.0 * v.r - v.g - v.b) / HUE_TURN + 1.0);
+    let by_lum = hsl_read(LUM_VS_SAT, y);
+    let by_sat = hsl_read(SAT_VS_SAT, s);
+    let gain = hsl_read(HUE_VS_SAT, h) * by_lum * by_sat;
+    let weight = smoothstep(0.0, 1.0, 2.0 * s * by_lum * by_sat);
+    let lum = (1.0 + (hsl_read(HUE_VS_LUM, h) - 1.0) * weight) * hsl_read(SAT_VS_LUM, s);
+    let graded = vec3<f32>(y * lum) + gain * (v - vec3<f32>(y));
+    let t = hsl_read(HUE_VS_HUE, h);
+    let part = graded - vec3<f32>((graded.r + graded.g + graded.b) / 3.0);
+    let turned = graded - part + part * cos(t) + cross(GRAY_AXIS, part) * sin(t);
+    return turned + vec3<f32>(dot(graded - turned, BT709));
+}
+
 fn grade_custom(c: i32, v: f32) -> f32 {
     if grading.boost.z < 0.5 {
         return v;
@@ -3231,11 +3338,11 @@ fn fs_grade(in: Out) -> @location(0) vec4<f32> {
     );
     let mixed = ff + grading.offset.w * (grade_custom(3, grade_contrast(ym)) - dot(ff, BT709));
     let logged = vec3<f32>(grade_log(0u, mixed.x), grade_log(1u, mixed.y), grade_log(2u, mixed.z));
-    let made = vec3<f32>(
+    let made = grade_hsl(vec3<f32>(
         dot(grading.color[0].xyz, logged),
         dot(grading.color[1].xyz, logged),
         dot(grading.color[2].xyz, logged),
-    );
+    ));
     return effect_mixed(px, vec4<f32>(made, was.a), grading.boost.y, 0.0);
 }
 
@@ -3278,6 +3385,27 @@ fn fs_grade_mix(in: Out) -> @location(0) vec4<f32> {
     let m = mixed(u32(grade_mixing.how.y + 0.5), top.rgb / a, under.rgb / a);
     let key = select(1.0, textureLoad(tool_mask, px, 0).r, grade_mixing.how.w > 0.5);
     return mix(under, vec4<f32>(m * a, a), grade_mixing.how.z * key);
+}
+
+struct SoftOver {
+    how: vec4<f32>,
+    at: vec4<i32>,
+};
+
+@group(0) @binding(0) var<uniform> soft_over: SoftOver;
+
+@fragment
+fn fs_soft_over(in: Out) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.position.xy);
+    let back = textureLoad(grade_base, px, 0);
+    let q = px - soft_over.at.xy;
+    if any(q < vec2<i32>(0)) || any(q >= soft_over.at.zw) {
+        return back;
+    }
+    let blurred = textureLoad(blur_source, q, 0);
+    let sharp = textureLoad(blur_start, q, 0);
+    let p = soft_over.how.y * soft_over.how.x * blurred + (1.0 - soft_over.how.y) * sharp;
+    return p + back * (1.0 - p.a);
 }
 
 struct WindowKeying {
@@ -3383,8 +3511,8 @@ fn window_one(b: u32, q: vec2<f32>) -> f32 {
             return smoothstep(0.0, 1.0, (p.x + p.y - d) / (2.0 * p.y));
         }
         case 1u: {
-            let w = vec2<f32>(u / p.x, v / p.y);
-            let first = u32(window_cell(b, 13u));
+            let first = u32(window_cell(b, 11u));
+            let inside = window_cell(b, 12u);
             var j = 0.0;
             var sides = 0u;
             for (var i = 0u; i < 4u; i++) {
@@ -3394,9 +3522,8 @@ fn window_one(b: u32, q: vec2<f32>) -> f32 {
                 if n < 1e-6 {
                     continue;
                 }
-                let d = ((w.x - a.x) * e.y - (w.y - a.y) * e.x) / n;
-                let least = length(vec2<f32>(e.y / (n * p.x), e.x / (n * p.y)));
-                let o = window_side(d, window_cell(b, 9u + i), least);
+                let d = inside * ((q.x - a.x) * e.y - (q.y - a.y) * e.x) / n;
+                let o = window_side(d, window_cell(b, 7u + i), 1.0);
                 j = select(window_join(j, o), o, sides == 0u);
                 sides++;
             }
@@ -3552,6 +3679,82 @@ fn fs_mask_key(in: Out) -> @location(0) vec4<f32> {
     return vec4<f32>(key);
 }
 
+struct KeyMorphing {
+    reach: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> key_morphing: KeyMorphing;
+
+const MORPH_EDGE: f32 = 1e-4;
+
+fn morph_inside(d: vec2<f32>, shape: f32) -> bool {
+    if shape < 0.5 {
+        return true;
+    }
+    if shape < 1.5 {
+        return dot(d, d) <= 1.0 + MORPH_EDGE;
+    }
+    return abs(d.x) + abs(d.y) <= 1.0 + MORPH_EDGE;
+}
+
+@fragment
+fn fs_key_morph(in: Out) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.position.xy);
+    let last = vec2<i32>(textureDimensions(blur_source)) - vec2<i32>(1);
+    let m = key_morphing.reach;
+    let reach = vec2<i32>(floor(m.xy + vec2<f32>(MORPH_EDGE)));
+    let grow = m.w > 0.5;
+    var v = textureLoad(blur_source, px, 0).r;
+    for (var j = -reach.y; j <= reach.y; j++) {
+        for (var i = -reach.x; i <= reach.x; i++) {
+            let d = vec2<f32>(f32(i), f32(j)) / max(m.xy, vec2<f32>(MORPH_EDGE));
+            if morph_inside(d, m.z) {
+                let s = textureLoad(blur_source, clamp(px + vec2<i32>(i, j), vec2<i32>(0), last), 0).r;
+                v = select(min(v, s), max(v, s), grow);
+            }
+        }
+    }
+    return vec4<f32>(v);
+}
+
+struct KeyLeveling {
+    levels: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> key_leveling: KeyLeveling;
+
+fn key_level(v: f32, low: f32, high: f32) -> f32 {
+    if high <= low {
+        return select(0.0, 1.0, v > low);
+    }
+    return clamp((v - low) / (high - low), 0.0, 1.0);
+}
+
+@fragment
+fn fs_key_levels(in: Out) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.position.xy);
+    let l = key_leveling.levels;
+    let v = key_level(textureLoad(blur_source, px, 0).r, l.x, l.y);
+    return vec4<f32>(key_level(v, l.z, l.w));
+}
+
+struct MaskTinting {
+    tint: vec4<f32>,
+    flat: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> mask_tinting: MaskTinting;
+
+@fragment
+fn fs_mask_tint(in: Out) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.position.xy);
+    let c = textureLoad(blur_source, px, 0);
+    let f = mask_tinting.flat;
+    let k = clamp(select(f.x, textureLoad(blur_start, px, 0).r, f.y > 0.5), 0.0, 1.0);
+    let t = mask_tinting.tint;
+    return vec4<f32>(c.rgb + t.w * k * (t.rgb - c.rgb), c.a);
+}
+
 struct KeyFolding {
     scale: vec4<f32>,
     flat: vec4<f32>,
@@ -3575,6 +3778,9 @@ fn fs_key_fold(in: Out) -> @location(0) vec4<f32> {
     var v = window_join(acc, x);
     if s.w > 0.5 {
         v = 1.0 - window_join(1.0 - acc, 1.0 - x);
+    }
+    if key_folding.out.y > 0.5 {
+        v = x;
     }
     let e = key_folding.finish;
     if e.x > 0.5 {
@@ -3684,6 +3890,23 @@ fn fs_key_gray(in: Out) -> @location(0) vec4<f32> {
     let k = select(f.x, textureLoad(blur_source, px, 0).r, f.y > 0.5);
     let a = textureLoad(blur_start, px, 0).a;
     return vec4<f32>(vec3<f32>(k * a), a);
+}
+
+struct KeyAlphaing {
+    flat: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> key_alphaing: KeyAlphaing;
+
+@fragment
+fn fs_key_alpha(in: Out) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.position.xy);
+    let f = key_alphaing.flat;
+    let k = clamp(select(f.x, textureLoad(blur_source, px, 0).r, f.y > 0.5), 0.0, 1.0);
+    let c = textureLoad(blur_start, px, 0);
+    let rgb = select(vec3<f32>(0.0), c.rgb / max(c.a, 1e-6), c.a > 0.0);
+    let a = k * c.a;
+    return vec4<f32>(rgb * a, a);
 }
 
 struct Shot {

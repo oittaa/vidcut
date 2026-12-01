@@ -1,14 +1,15 @@
-use vidcut_core::color_spaces;
+use vidcut_core::color_spaces::{self, Light, Ootf};
 use vidcut_core::grade::{
-    CURVE_TABLE, Graded, Grading, HALF_KNOTS, Key, KeyFold, LOG_KNOTS, LogCurve, Masking,
-    Pass as GradePass, Qualifying, THUMBNAIL_GRAY, TONE_EPS, TONE_SIZE, Tap, key_blur_spread,
-    tone_filter,
+    CURVE_TABLE, Graded, Grading, HALF_KNOTS, HSL_TABLE, Key, KeyFold, LOG_KNOTS, LogCurve,
+    MASK_TINT, MASK_TINT_LEVEL, MATTE_BLUR_STEP, Masking, Pass as GradePass, Qualifying,
+    THUMBNAIL_GRAY, TONE_EPS, TONE_SIZE, Tap, key_blur_spread, tone_filter,
 };
 use vidcut_core::lru::{ByBytes, Lru};
 use vidcut_core::model::{
     ApplyMode, BackgroundFill, CircleShape, FilterMethod, GradientRepeat, GradientStop,
-    GradientType, InterpolationSpace, JoinStyle, MandelbrotGradient, MaskChannel, MergeEdges,
-    MergeOperator, NoiseColoring, PaintMode, PlasmaOperation, WindowMethod,
+    GradientType, InterpolationSpace, JoinStyle, MandelbrotGradient, MaskChannel, MaskFinesse,
+    MergeEdges, MergeOperator, MorphMode, MorphShape, NoiseColoring, PaintMode, PlasmaOperation,
+    WindowMethod,
 };
 use vidcut_core::model::{
     BlendMode, GlowOutput, KeyOutput, QUALIFIER_CHROMA, QUALIFIER_LUM_MIDDLE, QUALIFIER_LUM_SCALE,
@@ -25,7 +26,7 @@ use vidcut_core::window_key::{
 };
 
 use super::{Gpu, MIXING, begin, grain, sharpen, vignette};
-use crate::burn::{Inked, Lettering};
+use crate::burn::{Inked, Inks, Lettering};
 
 const KERNEL: usize = 35;
 
@@ -139,13 +140,18 @@ pub(super) struct Pipes {
     grade_stats: wgpu::RenderPipeline,
     grade_coef: wgpu::RenderPipeline,
     grade_mix: wgpu::RenderPipeline,
+    soft_over: wgpu::RenderPipeline,
     window_key: wgpu::RenderPipeline,
     window_curves: wgpu::RenderPipeline,
     key_fold: wgpu::RenderPipeline,
     key_luma: wgpu::RenderPipeline,
     key_gray: wgpu::RenderPipeline,
+    key_alpha: wgpu::RenderPipeline,
     key_qualify: wgpu::RenderPipeline,
     mask_key: wgpu::RenderPipeline,
+    key_morph: wgpu::RenderPipeline,
+    key_levels: wgpu::RenderPipeline,
+    mask_tint: wgpu::RenderPipeline,
     shot: wgpu::RenderPipeline,
 }
 
@@ -266,13 +272,18 @@ impl Pipes {
             grade_stats: pipeline(&plain, "fs_grade_stats"),
             grade_coef: pipeline(&plain, "fs_grade_coef"),
             grade_mix: pipeline(&plain, "fs_grade_mix"),
+            soft_over: pipeline(&plain, "fs_soft_over"),
             window_key: pipeline(&of(&reading), "fs_window_key"),
             window_curves: pipeline(&of(&reading), "fs_window_curves"),
             key_fold: pipeline(&plain, "fs_key_fold"),
             key_luma: pipeline(&plain, "fs_key_luma"),
             key_gray: pipeline(&plain, "fs_key_gray"),
+            key_alpha: pipeline(&plain, "fs_key_alpha"),
             key_qualify: pipeline(&plain, "fs_key_qualify"),
             mask_key: pipeline(&of(&reading), "fs_mask_key"),
+            key_morph: pipeline(&plain, "fs_key_morph"),
+            key_levels: pipeline(&plain, "fs_key_levels"),
+            mask_tint: pipeline(&plain, "fs_mask_tint"),
             shot: pipeline(&plain, "fs_shot"),
             layout,
             reading,
@@ -334,7 +345,8 @@ fn auto_floats(g: &Grading) -> Vec<f64> {
 fn grade_bytes(g: &Grading, blend: f64) -> Vec<u8> {
     let row = |r: [f64; 3]| [r[0], r[1], r[2], 0.0];
     let curved = f64::from(u8::from(g.curves.is_some()));
-    let mut floats = vec![g.boost, blend, curved, 0.0];
+    let hsl = f64::from(u8::from(g.hsl.is_some()));
+    let mut floats = vec![g.boost, blend, curved, hsl];
     for r in g.temp {
         floats.extend(row(r));
     }
@@ -381,6 +393,11 @@ fn grade_bytes(g: &Grading, blend: f64) -> Vec<u8> {
         Some(t) => floats.extend(t.iter().flatten()),
         None => floats.extend(std::iter::repeat_n(0.0, 4 * CURVE_TABLE)),
     }
+    match &g.hsl {
+        Some(t) => floats.extend(t.iter().flatten()),
+        None => floats.extend(std::iter::repeat_n(0.0, 6 * HSL_TABLE)),
+    }
+    floats.resize(floats.len().next_multiple_of(4), 0.0);
     float_bytes(&floats)
 }
 
@@ -535,7 +552,7 @@ fn mask_room<'a>(
 
 fn merge_bytes(m: &Merging, masked: bool) -> Vec<u8> {
     let flat = |[a, b, e, c, d, f]: [f64; 6]| [[a, b, e], [c, d, f], [0.0, 0.0, 1.0]];
-    let (rows, kind, corners) = match m.back {
+    let (rows, kind, corners) = match m.step_map() {
         None => ([[0.0; 3]; 3], 0.0, [[0.0; 2]; 4]),
         Some(Lookup::Plane(rows)) => (rows, 0.0, [[0.0; 2]; 4]),
         Some(Lookup::Bilinear {
@@ -545,6 +562,8 @@ fn merge_bytes(m: &Merging, masked: bool) -> Vec<u8> {
         }) => (flat(affine), if inverse { 2.0 } else { 1.0 }, corners),
     };
     let [[a, b, tx], [c, d, ty], [g, h, i]] = rows;
+    let [u0, u1, u2, u3, u4, u5] = m.turn.unwrap_or_default();
+    let [k0, k1, k2, k3, k4, k5] = m.mask_map.unwrap_or_default();
     let place = |k: Option<usize>| k.unwrap_or_default() as f64;
     let edges = place(MergeEdges::ALL.iter().position(|e| *e == m.edges));
     let mode = place(ApplyMode::ALL.iter().position(|e| *e == m.mode));
@@ -570,6 +589,22 @@ fn merge_bytes(m: &Merging, masked: bool) -> Vec<u8> {
         place(FilterMethod::ALL.iter().position(|f| *f == m.filter)),
         place(WindowMethod::ALL.iter().position(|w| *w == m.window)),
         kind,
+        u0,
+        u1,
+        u2,
+        flag(m.turn.is_some()),
+        u3,
+        u4,
+        u5,
+        0.0,
+        k0,
+        k1,
+        k2,
+        flag(m.mask_map.is_some()),
+        k3,
+        k4,
+        k5,
+        0.0,
         g,
         h,
         i,
@@ -1301,23 +1336,71 @@ fn sharpen_bytes(sharpening: &Sharpening, effect: &Working) -> Vec<u8> {
 }
 
 fn convert_bytes(converting: &Converting, effect: &Working) -> Vec<u8> {
-    let (into, inward) = converting.input.shader();
-    let (onto, outward) = converting.output.shader();
+    let white = converting.white;
+    let (into, inward) = converting.input.shader(white);
+    let (onto, outward) = converting.output.shader(white);
+    let (camera, display) = Ootf::curves();
+    let (camera, camera_shape) = camera.shader(white);
+    let (display, display_shape) = display.shader(white);
+    let tone = converting.tone;
     let mut out = Vec::new();
     let same = u32::from(converting.matrix == color_spaces::IDENTITY);
-    for v in [into, onto, same, 0] {
+    let steps = u32::from(converting.inverse.is_some())
+        | u32::from(converting.forward.is_some()) << 1
+        | u32::from(converting.clip) << 2
+        | u32::from(tone.is_some_and(|t| t.to_scene)) << 3
+        | u32::from(tone.is_some_and(|t| t.to_display)) << 4
+        | u32::from(tone.is_some()) << 5;
+    for v in [into, onto, same, steps] {
         out.extend_from_slice(&v.to_le_bytes());
     }
-    out.extend(float_bytes(&[
-        effect.blend,
-        flag(effect.use_alpha),
-        0.0,
-        0.0,
-    ]));
+    let units = |nits: f64| nits / color_spaces::SDR_PEAK;
+    let custom = tone.and_then(|t| t.max_output).map_or(0.0, units);
+    let (input, output) = tone.map_or((Light::Linear, Light::Linear), |t| (t.input, t.output));
+    let limit = match output {
+        Light::Hdr { limit, .. } => units(limit),
+        _ => 0.0,
+    };
+    out.extend(float_bytes(&[effect.blend, custom, limit, 0.0]));
     out.extend(float_bytes(&inward));
     out.extend(float_bytes(&outward));
     for row in converting.matrix {
         out.extend(float_bytes(&[row[0], row[1], row[2], 0.0]));
+    }
+    for v in [camera, display, 0, 0] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend(float_bytes(&camera_shape));
+    out.extend(float_bytes(&display_shape));
+    let unit = Ootf {
+        scale: 1.0,
+        gain: 1.0,
+    };
+    let inverse = converting.inverse.unwrap_or(unit);
+    let forward = converting.forward.unwrap_or(unit);
+    out.extend(float_bytes(&[
+        inverse.scale,
+        inverse.gain,
+        forward.scale,
+        forward.gain,
+    ]));
+    let level = |light: Light| match light {
+        Light::Hdr { nits, .. } => units(nits),
+        Light::Scene { top } => top.unwrap_or(0.0),
+        Light::Display | Light::Linear => 0.0,
+    };
+    let top = match output {
+        Light::Hdr { nits, .. } => units(nits - color_spaces::HDR_TOP_MARGIN),
+        _ => 0.0,
+    };
+    out.extend(float_bytes(&[
+        units(white),
+        level(input),
+        level(output),
+        top,
+    ]));
+    for v in [input.code(), output.code(), 0, 0] {
+        out.extend_from_slice(&v.to_le_bytes());
     }
     out
 }
@@ -1388,9 +1471,7 @@ struct Worked {
     padded: Option<[Texture; 2]>,
 }
 
-fn lettered(gpu: &Gpu, inked: Inked) -> Lettered {
-    let size = (inked.width, inked.height);
-    let texture = Texture::new(gpu, size);
+fn uploaded(gpu: &Gpu, texture: &Texture, inked: &Inked) {
     let bytes: Vec<u8> = inked
         .rgba
         .iter()
@@ -1402,15 +1483,101 @@ fn lettered(gpu: &Gpu, inked: Inked) -> Lettered {
         &bytes,
         wgpu::TexelCopyBufferLayout {
             offset: 0,
-            bytes_per_row: Some(size.0 * 16),
-            rows_per_image: Some(size.1),
+            bytes_per_row: Some(inked.width * 16),
+            rows_per_image: Some(inked.height),
         },
-        texture.texture.size(),
+        wgpu::Extent3d {
+            width: inked.width,
+            height: inked.height,
+            depth_or_array_layers: 1,
+        },
     );
+}
+
+fn lettered(gpu: &Gpu, inked: Inked) -> Lettered {
+    let texture = Texture::new(gpu, (inked.width, inked.height));
+    uploaded(gpu, &texture, &inked);
     Lettered {
         texture,
         at: (inked.left, inked.top),
     }
+}
+
+fn softened(gpu: &Gpu, inks: Inks, soft: Option<[f64; 4]>) -> Option<Lettered> {
+    let Some([across, down, gain, blend]) = soft else {
+        return inks.drawn().next().map(|inked| lettered(gpu, inked));
+    };
+    let all = inks.bounds()?;
+    let size = (all[2] - all[0], all[3] - all[1]);
+    let mut back = Texture::new(gpu, size);
+    let mut out = Texture::new(gpu, size);
+    let largest = inks.largest();
+    let sharp = Texture::new(gpu, largest);
+    let pair = [0, 1].map(|_| Texture::new(gpu, largest));
+    let ways: Vec<(Pass, bool)> = (passes([across; 4]).into_iter())
+        .map(|p| (p, false))
+        .chain(passes([down; 4]).into_iter().map(|p| (p, true)))
+        .collect();
+    let mut done: Option<wgpu::SubmissionIndex> = None;
+    for (k, inked) in inks.drawn().enumerate() {
+        if let Some(index) = done.take() {
+            let _ = gpu.device.poll(wgpu::PollType::Wait {
+                submission_index: Some(index),
+                timeout: None,
+            });
+        }
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        if k == 0 {
+            drop(begin(
+                &mut encoder,
+                &back.view,
+                Some(wgpu::Color::TRANSPARENT),
+            ));
+        }
+        uploaded(gpu, &sharp, &inked);
+        let region = wgpu::Extent3d {
+            width: inked.width,
+            height: inked.height,
+            depth_or_array_layers: 1,
+        };
+        let at = [
+            inked.left - all[0],
+            inked.top - all[1],
+            inked.width,
+            inked.height,
+        ];
+        drop(inked);
+        drop(begin(
+            &mut encoder,
+            &pair[0].view,
+            Some(wgpu::Color::TRANSPARENT),
+        ));
+        encoder.copy_texture_to_texture(
+            sharp.texture.as_image_copy(),
+            pair[0].texture.as_image_copy(),
+            region,
+        );
+        let none = ([0.0; 4], [0.0; 4]);
+        let between = (&pair[0], &pair[1]);
+        let blurred = blurred_between(gpu, (&ways, BORDER_BLACK), none, between, &mut encoder);
+        let mut bytes = float_bytes(&[gain, blend, 0.0, 0.0]);
+        bytes.extend(at.iter().flat_map(|v| v.to_le_bytes()));
+        let views = Views {
+            source: &blurred.view,
+            start: &sharp.view,
+            second: &back.view,
+            mask: &back.view,
+            cells: None,
+        };
+        let step = (&gpu.blur().soft_over, &bytes[..]);
+        draw_step(gpu, step, views, &out.view, &mut encoder);
+        done = Some(gpu.submit([encoder.finish()]));
+        std::mem::swap(&mut back, &mut out);
+    }
+    Some(Lettered {
+        texture: back,
+        at: (all[0], all[1]),
+    })
 }
 
 fn letters_into(
@@ -1423,7 +1590,8 @@ fn letters_into(
     let size = to.texture.size();
     let key = Lettering::of(&inking.text, &inking.element, (size.width, size.height));
     if !letters.contains(&key) {
-        let made = crate::burn::inked(&key).map(|inked| lettered(gpu, inked));
+        let made =
+            crate::burn::inked(&key, REACH).and_then(|inks| softened(gpu, inks, key.softened()));
         let pixels = made.as_ref().map_or(0, |m| {
             let s = m.texture.texture.size();
             (s.width * s.height) as usize
@@ -2170,14 +2338,11 @@ fn window_cells(shaped: &[&Shaped], channel: &dyn Fn(usize) -> f64) -> (Vec<f64>
                 shrink,
             } => (0.0, vec![*radius, *soft, shrink[0], shrink[1]]),
             WindowOutline::Linear {
-                corners,
-                scale,
-                soft,
+                quad, ramp, inside, ..
             } => {
-                let [first, _] = placed(corners);
-                let mut v = vec![scale[0], scale[1]];
-                v.extend(soft);
-                v.push(first);
+                let [first, _] = placed(quad);
+                let mut v = ramp.to_vec();
+                v.extend([first, *inside]);
                 (1.0, v)
             }
             WindowOutline::Polygon {
@@ -2390,7 +2555,7 @@ fn key_fold_into(
         out.gain,
         out.offset,
         flag(out.invert),
-        0.0,
+        flag(fold.alone),
         0.0,
         0.0,
     ]);
@@ -2477,6 +2642,109 @@ fn mask_into(
         &to.view,
         encoder,
     );
+    finesse_into(gpu, to, (&masking.finesse, spot), scratch, encoder);
+}
+
+fn finesse_into(
+    gpu: &Gpu,
+    on: &Texture,
+    (f, spot): (&MaskFinesse, &Spot),
+    scratch: &Texture,
+    encoder: &mut wgpu::CommandEncoder,
+) {
+    let size = on.texture.size();
+    let [rx, ry] = texel_spread(spot, (size.width, size.height), f64::from(f.radius));
+    if f.radius > 0 && rx.max(ry) >= 1.0 {
+        let ways: &[bool] = match f.mode {
+            MorphMode::Shrink => &[false],
+            MorphMode::Grow => &[true],
+            MorphMode::Opening => &[false, true],
+            MorphMode::Closing => &[true, false],
+        };
+        let shape = match f.shape {
+            MorphShape::Square => 0.0,
+            MorphShape::Circle => 1.0,
+            MorphShape::Diamond => 2.0,
+        };
+        let mut from = on;
+        for &grow in ways {
+            for _ in 0..f.iterations {
+                let to = if std::ptr::eq(from, on) { scratch } else { on };
+                let bytes = float_bytes(&[rx, ry, shape, flag(grow)]);
+                let views = Views::same(&from.view);
+                draw_step(
+                    gpu,
+                    (&gpu.blur().key_morph, &bytes[..]),
+                    views,
+                    &to.view,
+                    encoder,
+                );
+                from = to;
+            }
+        }
+        if !std::ptr::eq(from, on) {
+            encoder.copy_texture_to_texture(
+                from.texture.as_image_copy(),
+                on.texture.as_image_copy(),
+                on.texture.size(),
+            );
+        }
+    }
+    if f.blur_radius > 0.0 {
+        let s = MATTE_BLUR_STEP * f.blur_radius * spot.frame[1];
+        spread_into(gpu, on, ([s, s], spot), scratch, encoder);
+    }
+    let ratio = f.in_out_ratio / 100.0;
+    let levels = [
+        (-ratio).max(0.0),
+        1.0 - ratio.max(0.0),
+        f.black_clip / 100.0,
+        f.white_clip / 100.0,
+    ];
+    if levels != [0.0, 1.0, 0.0, 1.0] {
+        let bytes = float_bytes(&levels);
+        let views = Views::same(&on.view);
+        draw_step(
+            gpu,
+            (&gpu.blur().key_levels, &bytes[..]),
+            views,
+            &scratch.view,
+            encoder,
+        );
+        encoder.copy_texture_to_texture(
+            scratch.texture.as_image_copy(),
+            on.texture.as_image_copy(),
+            on.texture.size(),
+        );
+    }
+}
+
+fn tint_into(
+    gpu: &Gpu,
+    (from, to): (&Texture, &Texture),
+    key: &Key,
+    (at, scratch): (&[&Texture], &Texture),
+    encoder: &mut wgpu::CommandEncoder,
+) {
+    let (k, map) = key_parts(key, at);
+    let [r, g, b] = MASK_TINT;
+    let bytes = float_bytes(&[r, g, b, MASK_TINT_LEVEL, k, flag(map.is_some()), 0.0, 0.0]);
+    let views = Views::with(&from.view, map.unwrap_or(&from.view));
+    let into = if std::ptr::eq(from, to) { scratch } else { to };
+    draw_step(
+        gpu,
+        (&gpu.blur().mask_tint, &bytes[..]),
+        views,
+        &into.view,
+        encoder,
+    );
+    if !std::ptr::eq(into, to) {
+        encoder.copy_texture_to_texture(
+            into.texture.as_image_copy(),
+            to.texture.as_image_copy(),
+            to.texture.size(),
+        );
+    }
 }
 
 fn key_blur_into(
@@ -2486,9 +2754,24 @@ fn key_blur_into(
     scratch: &Texture,
     encoder: &mut wgpu::CommandEncoder,
 ) {
+    spread_into(
+        gpu,
+        on,
+        (key_blur_spread(blur, spot.frame[1]), spot),
+        scratch,
+        encoder,
+    );
+}
+
+fn spread_into(
+    gpu: &Gpu,
+    on: &Texture,
+    ([sx, sy], spot): ([f64; 2], &Spot),
+    scratch: &Texture,
+    encoder: &mut wgpu::CommandEncoder,
+) {
     let size = on.texture.size();
     let size = (size.width, size.height);
-    let [sx, sy] = key_blur_spread(blur, spot.frame[1]);
     let across = texel_spread(spot, size, sx)[0];
     let down = texel_spread(spot, size, sy)[1];
     let ways: Vec<(Pass, bool)> = (passes([across; 4]).into_iter().map(|p| (p, false)))
@@ -2534,6 +2817,9 @@ fn pass_into(
         GradePass::KeyBlur { on, blur } => {
             key_blur_into(gpu, at[*on], (*blur, spot), &scratch[0], encoder);
         }
+        GradePass::Tint { from, to, key } => {
+            tint_into(gpu, (at[*from], at[*to]), key, (at, &scratch[0]), encoder);
+        }
         GradePass::KeySharpen { on, from } => mix_into(
             gpu,
             at[*on],
@@ -2543,7 +2829,7 @@ fn pass_into(
         ),
         GradePass::Luma { from, to } => draw_step(
             gpu,
-            (&gpu.blur().key_luma, &float_bytes(&[0.0; 4])[..]),
+            (&gpu.blur().key_luma, &float_bytes(&[0.0; 16])[..]),
             Views::same(&at[*from].view),
             &at[*to].view,
             encoder,
@@ -2554,6 +2840,18 @@ fn pass_into(
             let views = Views::with(map.unwrap_or(&at[*alpha].view), &at[*alpha].view);
             let step = (&gpu.blur().key_gray, &bytes[..]);
             draw_step(gpu, step, views, &at[*to].view, encoder);
+        }
+        GradePass::Alpha { on, key } => {
+            let (k, map) = key_parts(key, at);
+            let bytes = float_bytes(&[k, flag(map.is_some()), 0.0, 0.0]);
+            let views = Views::with(map.unwrap_or(&at[*on].view), &at[*on].view);
+            let step = (&gpu.blur().key_alpha, &bytes[..]);
+            draw_step(gpu, step, views, &scratch[0].view, encoder);
+            encoder.copy_texture_to_texture(
+                scratch[0].texture.as_image_copy(),
+                at[*on].texture.as_image_copy(),
+                at[*on].texture.size(),
+            );
         }
         GradePass::Copy { from, to } => encoder.copy_texture_to_texture(
             at[*from].texture.as_image_copy(),
@@ -3088,7 +3386,7 @@ mod tests {
         let floats: Vec<f32> = (0..bytes.len() / 4)
             .map(|k| f32::from_le_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap()))
             .collect();
-        let sent = [&floats[..8], &floats[19..]].concat();
+        let sent = [&floats[..8], &floats[19..20], &floats[36..]].concat();
         assert_eq!(
             sent,
             [

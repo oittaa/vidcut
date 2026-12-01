@@ -195,6 +195,7 @@ pub(crate) fn placed(origin: [i32; 2], made: (u32, u32), size: (u32, u32), m: Mo
         moving: None,
         clock: Default::default(),
         adjustment: false,
+        overlay: None,
     }
 }
 

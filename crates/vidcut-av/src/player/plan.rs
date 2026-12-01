@@ -534,6 +534,7 @@ mod tests {
                 moving: None,
                 clock: Default::default(),
                 adjustment: false,
+                overlay: None,
             }],
             cache: Default::default(),
             excluded: false,

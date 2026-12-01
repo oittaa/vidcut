@@ -67,6 +67,7 @@ mod subclip;
 mod subtitles;
 mod sync_bin;
 mod sync_clips;
+mod text_plus_text;
 mod theme;
 mod thumbnail_timeline;
 mod tiles;

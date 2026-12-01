@@ -13,7 +13,7 @@ use super::workspace::Workspace;
 
 const ARM: f32 = 8.5;
 const SLANT: f32 = 6.0;
-const GRAB: f32 = 10.0;
+const GRAB: f32 = 7.0;
 const LINE: f32 = 2.0;
 const PLACES: i32 = 4;
 
@@ -71,7 +71,7 @@ fn spot(on: &OnFrame, e: &Effect, frame: i64, screen: impl Fn([f64; 2]) -> Pos2)
 }
 
 fn reach(s: &Spot) -> f32 {
-    GRAB.max(ARM * s.zoom.x.max(s.zoom.y))
+    GRAB * s.zoom.x.max(s.zoom.y).max(1.0)
 }
 
 fn asterisk(painter: &egui::Painter, s: &Spot) {
@@ -194,7 +194,7 @@ impl Workspace {
         let picked = self.effect_in_view(&c.id, shown.effects.len());
         let on = effect_frame(p, c, shown.clone(), at);
         let mark = picked.and_then(|k| Some((k, spot(&on, shown.effects.get(k)?, frame, screen)?)));
-        let near = |q: Pos2| mark.filter(|(_, s)| s.at.distance(q) <= reach(s));
+        let near = |q: Pos2| mark.filter(|(_, s)| (q - s.at).abs().max_elem() <= reach(s));
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let g = &mut self.timeline.picture_grab.effect;
         if resp.drag_started()
@@ -331,7 +331,7 @@ mod tests {
     #[test]
     fn a_drag_far_past_the_frame_stops_at_the_end_of_the_range() {
         let now = moved(&held(advanced(), 0), vec2(1e9, 0.0), vec2(0.5, 0.5)).expect("moved");
-        assert_eq!(now.effects[0].point(EffectValue::Center), [1e6, 0.5]);
+        assert_eq!(now.effects[0].point(EffectValue::Center), [1.0, 0.5]);
     }
 
     #[test]

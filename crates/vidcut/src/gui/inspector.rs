@@ -9,6 +9,7 @@ use egui_phosphor::regular::{
     LOCK_SIMPLE, LOCK_SIMPLE_OPEN, STOP, TRASH,
 };
 use serde_json::{Value, json};
+use vidcut_core::color_spaces::Light;
 use vidcut_core::composition::Corner;
 use vidcut_core::effect_keys::Keyed;
 use vidcut_core::generators::{Axis, CENTER};
@@ -16,17 +17,18 @@ use vidcut_core::keyframes::PictureValue;
 use vidcut_core::model::{
     AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping,
     BlurFilter, Border, BorderLevel, CellShape, CircleShape, Clip, ClipRetime, ClipScaling,
-    ColorSpaceTransform, CompositeMode, Composition, Connect, DaySky, DynamicZoom, Ease, EbuLevel,
-    Effect, EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod,
-    FindModel, FindValues, FitCharacters, GaussianBlur, Generator, Glow, GlowAlpha, GlowFraming,
-    GlowOutput, Gradient, GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset,
-    InterpolationSpace, JoinStyle, Keyframe, Mandelbrot, MandelbrotGradient, MappingType, Mask,
-    MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode,
-    PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Plasma,
-    PlasmaOperation, Project, ReferenceTime, Retime, ShadingElement, Sharpen, Speed, SubPixel,
-    Subject, TextLayout, TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge,
-    TrackerOperation, TransformGamma, TransformSpace, Upscaler, Vignette, VignetteMode,
-    VignetteShape, WindowMethod, ZoomBox,
+    ColorSpaceTransform, ColorType, CompositeMode, Composition, Connect, DaySky, DynamicZoom, Ease,
+    EbuLevel, Effect, EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain,
+    FilterMethod, FindModel, FindValues, FitCharacters, GaussianBlur, Generator, Glow, GlowAlpha,
+    GlowFraming, GlowOutput, Gradient, GradientRepeat, GradientStop, GradientType, GrainComposite,
+    GrainPreset, Hdr, InterpolationSpace, JoinStyle, Keyframe, Mandelbrot, MandelbrotGradient,
+    MappingLevel, MappingType, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur,
+    Node, NoiseColoring, NumberConnect, NumberOutput, PaintMode, PathCenter, Pattern,
+    PatternChannel, PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaOperation,
+    PointOutput, Project, ReferenceTime, Retime, RotationOrder, ShadingElement, Sharpen, SortBy,
+    Speed, SubPixel, Subject, TextLayout, TextPlus, Tool, ToolType, TrackKind, Tracker,
+    TrackerMerge, TrackerOperation, TransformGamma, TransformGamutMapping, TransformSpace,
+    TransformToneMapping, Upscaler, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use vidcut_core::ops::picture::{cleared, effect_checked, has_picture};
 use vidcut_core::place::{crop_unit, mapped};
@@ -143,6 +145,7 @@ enum Knob {
     Grain(GrainKnob),
     Vignette(VignetteKnob),
     Sharpen(SharpenKnob),
+    MaxOutput,
     Blend,
 }
 
@@ -707,6 +710,12 @@ impl Knob {
             Knob::Grain(k) => k.dial(),
             Knob::Vignette(k) => k.dial(),
             Knob::Sharpen(k) => k.dial(),
+            Knob::MaxOutput => Dial {
+                label: "Max. Output",
+                usual: ColorSpaceTransform::MAX_OUTPUT,
+                range: pair(ColorSpaceTransform::MAX_OUTPUTS),
+                speed: 1.0,
+            },
             Knob::Blend => Dial {
                 label: "Blend",
                 usual: 1.0,
@@ -724,6 +733,7 @@ impl Knob {
             (Knob::Grain(k), EffectKind::FilmGrain(g)) => k.read(g),
             (Knob::Vignette(k), EffectKind::Vignette(s)) => k.read(s),
             (Knob::Sharpen(k), EffectKind::Sharpen(s)) => k.read(s),
+            (Knob::MaxOutput, EffectKind::ColorSpaceTransform(t)) => t.max_nits(),
             (Knob::Blend, _) => e.mixed(),
             _ => self.dial().usual,
         }
@@ -740,6 +750,7 @@ impl Knob {
             (Knob::Grain(k), EffectKind::FilmGrain(g)) => k.put(g, v),
             (Knob::Vignette(k), EffectKind::Vignette(s)) => k.put(s, v),
             (Knob::Sharpen(k), EffectKind::Sharpen(s)) => k.put(s, v),
+            (Knob::MaxOutput, EffectKind::ColorSpaceTransform(t)) => t.max_output = Some(v),
             (Knob::Blend, _) => out.blend = Some(v),
             _ => {}
         }
@@ -787,6 +798,9 @@ impl Knob {
             (Knob::Grain(k), EffectKind::FilmGrain(g)) => k.param(g),
             (Knob::Vignette(k), EffectKind::Vignette(s)) => k.param(s),
             (Knob::Sharpen(k), EffectKind::Sharpen(s)) => k.param(s),
+            (Knob::MaxOutput, EffectKind::ColorSpaceTransform(t)) => {
+                ("max_output", json!(t.max_nits()))
+            }
             _ => ("blend", json!(e.mixed())),
         }
     }
@@ -1236,7 +1250,20 @@ fn node_speed(v: EffectValue) -> f64 {
         EffectValue::Angle
         | EffectValue::ZRotation
         | EffectValue::XRotation
-        | EffectValue::YRotation => 0.5,
+        | EffectValue::YRotation
+        | EffectValue::CharacterAngle
+        | EffectValue::WordAngle
+        | EffectValue::LineAngle
+        | EffectValue::CharacterXRotation
+        | EffectValue::CharacterYRotation
+        | EffectValue::WordXRotation
+        | EffectValue::WordYRotation
+        | EffectValue::LineXRotation
+        | EffectValue::LineYRotation
+        | EffectValue::ShadingAngle
+        | EffectValue::MappingAngle
+        | EffectValue::ShadingXRotation
+        | EffectValue::ShadingYRotation => 0.5,
         EffectValue::Blend
         | EffectValue::SubtractiveAdditive
         | EffectValue::AlphaGain
@@ -1249,9 +1276,37 @@ fn node_speed(v: EffectValue) -> f64 {
         | EffectValue::Tracking
         | EffectValue::LineSpacing
         | EffectValue::LayoutSize
+        | EffectValue::PositionOnPath
+        | EffectValue::WordSpacing
+        | EffectValue::CharacterShearX
+        | EffectValue::CharacterShearY
+        | EffectValue::CharacterSizeX
+        | EffectValue::CharacterSizeY
+        | EffectValue::WordShearX
+        | EffectValue::WordShearY
+        | EffectValue::WordSizeX
+        | EffectValue::WordSizeY
+        | EffectValue::LineShearX
+        | EffectValue::LineShearY
+        | EffectValue::LineSizeX
+        | EffectValue::LineSizeY
+        | EffectValue::CenterZ
+        | EffectValue::Perspective
+        | EffectValue::CharacterPivotZ
+        | EffectValue::WordPivotZ
+        | EffectValue::LinePivotZ
         | EffectValue::VerticalJustify
         | EffectValue::HorizontalJustify
         | EffectValue::ShadingOffset
+        | EffectValue::ShadingOffsetZ
+        | EffectValue::ShadingPivot
+        | EffectValue::ShadingPivotZ
+        | EffectValue::ShadingShearX
+        | EffectValue::ShadingShearY
+        | EffectValue::ShadingSizeX
+        | EffectValue::ShadingSizeY
+        | EffectValue::MappingSize
+        | EffectValue::MappingAspect
         | EffectValue::ExtendHorizontal
         | EffectValue::ExtendVertical
         | EffectValue::Round => 0.005,
@@ -1329,12 +1384,105 @@ fn of_element(e: u8, acts: Vec<Act>) -> impl Iterator<Item = Act> {
 
 fn node_value(
     ui: &mut egui::Ui,
-    i: &Inspector,
+    (i, trackers): (&Inspector, &[Hooked]),
     (slot, n): (usize, &Node),
     (v, text): (EffectValue, &str),
     acts: &mut Vec<Act>,
-) -> Option<egui::Response> {
-    node_value_in(ui, i, (slot, n), (v, text), None, acts)
+) {
+    if let Some(k) = n.connect_numbers.iter().find(|k| k.value == v) {
+        linked_row(ui, (slot, n, k), text, trackers, acts);
+        return;
+    }
+    let r = node_value_in(ui, i, (slot, n), (v, text), None, acts);
+    let Some(r) = r.filter(|_| n.tool.tracker().is_none() && !v.pair() && !v.switch()) else {
+        return;
+    };
+    r.context_menu(|ui| {
+        if let Some(to) = number_menu(ui, (n, v), trackers) {
+            acts.push(node_set(slot, "connect_numbers", to));
+        }
+    });
+}
+
+const NUMBER_OUTPUTS: [(NumberOutput, &str); 4] = [
+    (NumberOutput::SteadyAngle, "Steady Angle"),
+    (NumberOutput::SteadySize, "Steady Size"),
+    (NumberOutput::UnsteadyAngle, "Unsteady Angle"),
+    (NumberOutput::UnsteadySize, "Unsteady Size"),
+];
+
+fn number_label(o: NumberOutput) -> &'static str {
+    NUMBER_OUTPUTS
+        .iter()
+        .find(|(x, _)| *x == o)
+        .map_or("", |(_, text)| text)
+}
+
+fn number_menu(
+    ui: &mut egui::Ui,
+    (n, v): (&Node, EffectValue),
+    trackers: &[Hooked],
+) -> Option<Value> {
+    let now = n.connect_numbers.iter().find(|k| k.value == v);
+    let others = || -> Vec<NumberConnect> {
+        (n.connect_numbers.iter())
+            .filter(|k| k.value != v)
+            .cloned()
+            .collect()
+    };
+    let mut put = None;
+    ui.menu_button("Connect To", |ui| {
+        if trackers.is_empty() {
+            ui.label(dim("No Tracker"));
+        }
+        for t in trackers {
+            ui.menu_button(&t.name, |ui| {
+                for (output, text) in NUMBER_OUTPUTS {
+                    let on = now.is_some_and(|k| k.tracker == t.name && k.output == output);
+                    if ui.radio(on, text).clicked() {
+                        let mut list = others();
+                        list.push(NumberConnect {
+                            value: v,
+                            tracker: t.name.clone(),
+                            output,
+                        });
+                        put = Some(json!(list));
+                        ui.close();
+                    }
+                }
+            });
+        }
+    });
+    if now.is_some() && ui.button("Disconnect").clicked() {
+        put = Some(json!(others()));
+        ui.close();
+    }
+    put
+}
+
+fn linked_row(
+    ui: &mut egui::Ui,
+    (slot, n, k): (usize, &Node, &NumberConnect),
+    text: &str,
+    trackers: &[Hooked],
+    acts: &mut Vec<Act>,
+) {
+    let accent = theme::colors().accent;
+    let r = ui.add(egui::Label::new(RichText::new(text).color(accent)).sense(egui::Sense::click()));
+    r.context_menu(|ui| {
+        if let Some(to) = number_menu(ui, (n, k.value), trackers) {
+            acts.push(node_set(slot, "connect_numbers", to));
+        }
+    });
+    ui.label(dim(format!("{}: {}", k.tracker, number_label(k.output))));
+    if reset(ui, true) {
+        let list: Vec<NumberConnect> = (n.connect_numbers.iter())
+            .filter(|o| o.value != k.value)
+            .cloned()
+            .collect();
+        acts.push(node_set(slot, "connect_numbers", json!(list)));
+    }
+    ui.end_row();
 }
 
 fn node_value_in(
@@ -1552,6 +1700,28 @@ fn hooks(comp: &Composition) -> Vec<Hooked> {
         .collect()
 }
 
+const PATTERN_POINTS: [(PointOutput, &str); 4] = [
+    (PointOutput::OffsetPosition, "Offset position"),
+    (
+        PointOutput::PerspectiveOffsetPosition,
+        "Perspective Offset position",
+    ),
+    (PointOutput::SteadyPosition, "Steady Position"),
+    (PointOutput::UnsteadyPosition, "Unsteady Position"),
+];
+
+const TRACKER_POINTS: [(PointOutput, &str); 3] = [
+    (PointOutput::SteadyAxis, "Steady Axis"),
+    (PointOutput::SteadyPosition, "Steady Position"),
+    (PointOutput::UnsteadyPosition, "Unsteady Position"),
+];
+
+fn point_label(o: PointOutput) -> &'static str {
+    (PATTERN_POINTS.iter().chain(&TRACKER_POINTS))
+        .find(|(x, _)| *x == o)
+        .map_or("", |(_, text)| text)
+}
+
 fn connect_menu(ui: &mut egui::Ui, now: Option<&Connect>, trackers: &[Hooked]) -> Option<Value> {
     let mut put = None;
     ui.menu_button("Connect To", |ui| {
@@ -1560,19 +1730,31 @@ fn connect_menu(ui: &mut egui::Ui, now: Option<&Connect>, trackers: &[Hooked]) -
         }
         for t in trackers {
             ui.menu_button(&t.name, |ui| {
-                for (k, name) in t.patterns.iter().enumerate() {
+                let mut item = |ui: &mut egui::Ui, pattern: Option<u32>, output, text: String| {
+                    let offset = output == PointOutput::OffsetPosition;
                     let to = Connect {
                         tracker: t.name.clone(),
-                        pattern: k as u32 + 1,
-                        size: now.is_some_and(|c| c.size),
+                        pattern,
+                        output: (!offset).then_some(output),
+                        size: offset && now.is_some_and(|c| c.size),
                     };
-                    let on =
-                        now.is_some_and(|c| c.tracker == to.tracker && c.pattern == to.pattern);
-                    let text = format!("{name}: Offset position");
+                    let on = now.is_some_and(|c| {
+                        c.tracker == to.tracker
+                            && c.pattern == to.pattern
+                            && c.output.unwrap_or_default() == output
+                    });
                     if ui.radio(on, text).clicked() {
                         put = Some(json!(to));
                         ui.close();
                     }
+                };
+                for (k, name) in t.patterns.iter().enumerate() {
+                    for (output, text) in PATTERN_POINTS {
+                        item(ui, Some(k as u32 + 1), output, format!("{name}: {text}"));
+                    }
+                }
+                for (output, text) in TRACKER_POINTS {
+                    item(ui, None, output, text.to_string());
                 }
             });
         }
@@ -1694,6 +1876,41 @@ fn text_layout_rows(ui: &mut egui::Ui, (slot, t): (usize, &TextPlus), acts: &mut
     check(ui, clip, "clip_to_box", acts);
 }
 
+const TRANSFORM_ROWS: [&str; 10] = [
+    "Spacing", "Pivot", "Pivot Z", "Angle X", "Angle Y", "Angle Z", "Shear X", "Shear Y", "Size X",
+    "Size Y",
+];
+
+fn order_row(
+    ui: &mut egui::Ui,
+    (slot, put): (usize, &str),
+    now: RotationOrder,
+    acts: &mut Vec<Act>,
+) {
+    let orders = (
+        &RotationOrder::ALL[..],
+        RotationOrder::label as fn(RotationOrder) -> &'static str,
+    );
+    let row = (slot, "Rotation", put);
+    choice_row(ui, row, (now, RotationOrder::default()), orders, acts);
+}
+
+fn transform_level(ui: &mut egui::Ui, (slot, name): (usize, &str)) -> u8 {
+    let id = ui.make_persistent_id(("inspector-text-transform", slot, name));
+    let mut now = ui.data(|d| d.get_temp::<u8>(id)).unwrap_or(0);
+    label(ui, "Transform", false);
+    ui.horizontal(|ui| {
+        for (k, text) in (0..).zip(["Characters", "Words", "Lines"]) {
+            if ui.selectable_label(now == k, text).clicked() {
+                now = k;
+            }
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(id, now));
+    ui.end_row();
+    now
+}
+
 fn element_row(ui: &mut egui::Ui, now: u8, t: &TextPlus, acts: &mut Vec<Act>) {
     label(ui, "Shading Element", false);
     ui.horizontal(|ui| {
@@ -1743,6 +1960,18 @@ fn shading_rows(
     acts: &mut Vec<Act>,
 ) {
     use EffectValue as V;
+    let sorts = (
+        &SortBy::ALL[..],
+        SortBy::label as fn(SortBy) -> &'static str,
+    );
+    let usual = SortBy::default();
+    choice_row(
+        ui,
+        (slot, "Sort By", "sort_by"),
+        (t.sorting(), usual),
+        sorts,
+        acts,
+    );
     element_row(ui, picked, t, acts);
     let s = t.element(picked);
     let e = s.element;
@@ -1810,11 +2039,58 @@ fn shading_rows(
         value(ui, &mut own, V::ExtendVertical, "Extend Vertical");
         value(ui, &mut own, V::Round, "Round");
     }
-    ink_row(ui, slot, &s, &mut own);
+    let types = (
+        &ColorType::ALL[..],
+        ColorType::label as fn(ColorType) -> &'static str,
+    );
+    let now = (s.coloring(), ColorType::default());
+    choice_row(ui, (slot, "Type", "color_type"), now, types, &mut own);
+    match s.coloring() {
+        ColorType::Solid => ink_row(ui, slot, &s, &mut own),
+        ColorType::Gradient => {
+            let stops = (s.colors(), !s.stops.is_empty(), None);
+            let name = format!("{} {e}", n.name);
+            gradient_rows(ui, (slot, &name), stops, &mut own);
+            let levels = (
+                &MappingLevel::ALL[..],
+                MappingLevel::label as fn(MappingLevel) -> &'static str,
+            );
+            let now = (s.mapped(), MappingLevel::default());
+            choice_row(
+                ui,
+                (slot, "Mapping Level", "mapping_level"),
+                now,
+                levels,
+                &mut own,
+            );
+            value(ui, &mut own, V::MappingAngle, "Mapping Angle");
+            value(ui, &mut own, V::MappingSize, "Mapping Size");
+            value(ui, &mut own, V::MappingAspect, "Mapping Aspect");
+        }
+    }
     value(ui, &mut own, V::SoftnessX, "Softness X");
     value(ui, &mut own, V::SoftnessY, "Softness Y");
-    value(ui, &mut own, V::Priority, "Priority");
+    value(ui, &mut own, V::SoftnessGlow, "Softness Glow");
+    value(ui, &mut own, V::SoftnessBlend, "Softness Blend");
+    if t.sorting() == SortBy::Priority {
+        value(ui, &mut own, V::Priority, "Priority");
+    }
     value(ui, &mut own, V::ShadingOffset, "Offset");
+    value(ui, &mut own, V::ShadingOffsetZ, "Offset Z");
+    let turns = [
+        V::ShadingPivot,
+        V::ShadingPivotZ,
+        V::ShadingXRotation,
+        V::ShadingYRotation,
+        V::ShadingAngle,
+        V::ShadingShearX,
+        V::ShadingShearY,
+        V::ShadingSizeX,
+        V::ShadingSizeY,
+    ];
+    for (v, text) in turns.into_iter().zip(&TRANSFORM_ROWS[1..]) {
+        value(ui, &mut own, v, text);
+    }
     acts.extend(of_element(e, own));
 }
 
@@ -1850,14 +2126,28 @@ fn center_row(
         }
     });
     let hooked = trackers.iter().find(|t| t.name == k.tracker);
-    let name = hooked.and_then(|t| t.patterns.get(k.pattern as usize - 1));
-    let shown = format!("{}: {}", k.tracker, name.map_or("", String::as_str));
+    let output = k.output.unwrap_or_default();
+    let pattern = k
+        .pattern
+        .and_then(|q| hooked?.patterns.get((q as usize).checked_sub(1)?));
+    let shown = match (k.pattern, output) {
+        (Some(_), PointOutput::OffsetPosition) => {
+            format!("{}: {}", k.tracker, pattern.map_or("", String::as_str))
+        }
+        (Some(_), _) => format!(
+            "{}: {}: {}",
+            k.tracker,
+            pattern.map_or("", String::as_str),
+            point_label(output)
+        ),
+        (None, _) => format!("{}: {}", k.tracker, point_label(output)),
+    };
     ui.label(dim(shown));
     if reset(ui, true) {
         acts.push(node_set(slot, "connect", Value::Null));
     }
     ui.end_row();
-    if !n.tool.is_mask() {
+    if !n.tool.is_mask() || output != PointOutput::OffsetPosition {
         return;
     }
     label(ui, "Follow Size", k.size);
@@ -1959,7 +2249,7 @@ fn channels_folded(tool: &Tool, mut params: Value) -> Value {
 fn gradient_rows(
     ui: &mut egui::Ui,
     (slot, name): (usize, &str),
-    (colors, set, space): (&[GradientStop], bool, InterpolationSpace),
+    (colors, set, space): (&[GradientStop], bool, Option<InterpolationSpace>),
     acts: &mut Vec<Act>,
 ) {
     let id = ui.make_persistent_id(("inspector-gradient", slot, name));
@@ -1990,7 +2280,7 @@ fn gradient_rows(
         painter.rect_filled(
             column,
             0.0,
-            shown_color(Background::color_at(&stops, t, space)),
+            shown_color(Background::color_at(&stops, t, space.unwrap_or_default())),
         );
     }
     let x_of = |s: &GradientStop| bar.left() + s.position as f32 * width;
@@ -2036,7 +2326,7 @@ fn gradient_rows(
                 let mut more = stops.clone();
                 more.push(GradientStop {
                     position: t,
-                    color: Background::color_at(&stops, t, space),
+                    color: Background::color_at(&stops, t, space.unwrap_or_default()),
                 });
                 let (more, k) = stops_sorted(more, stops.len());
                 ui.data_mut(|d| d.insert_temp(picked_id, k));
@@ -2101,6 +2391,9 @@ fn gradient_rows(
         }
         ui.end_row();
     }
+    let Some(space) = space else {
+        return;
+    };
     let spaces = (
         &InterpolationSpace::ALL[..],
         InterpolationSpace::label as fn(InterpolationSpace) -> &'static str,
@@ -2112,13 +2405,13 @@ fn gradient_rows(
 
 fn background_rows(
     ui: &mut egui::Ui,
-    i: &Inspector,
+    (i, trackers): (&Inspector, &[Hooked]),
     (slot, n, b): (usize, &Node, &Background),
     acts: &mut Vec<Act>,
 ) {
     use EffectValue as V;
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, i, (slot, n), (v, text), acts);
+        node_value(ui, (i, trackers), (slot, n), (v, text), acts);
     };
     let fills = (
         &BackgroundFill::ALL[..],
@@ -2157,7 +2450,7 @@ fn background_rows(
         );
         value(ui, acts, V::Start, "Start");
         value(ui, acts, V::End, "End");
-        let stops = (b.colors(), !b.stops.is_empty(), b.space());
+        let stops = (b.colors(), !b.stops.is_empty(), Some(b.space()));
         gradient_rows(ui, (slot, &n.name), stops, acts);
         value(ui, acts, V::Offset, "Offset");
         let repeats = (
@@ -2182,13 +2475,13 @@ fn sub_pixel_row(ui: &mut egui::Ui, slot: usize, now: SubPixel, acts: &mut Vec<A
 
 fn noise_rows(
     ui: &mut egui::Ui,
-    i: &Inspector,
+    (i, trackers): (&Inspector, &[Hooked]),
     (slot, n, f): (usize, &Node, &FastNoise),
     acts: &mut Vec<Act>,
 ) {
     use EffectValue as V;
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, i, (slot, n), (v, text), acts);
+        node_value(ui, (i, trackers), (slot, n), (v, text), acts);
     };
     let discontinuous = (slot, "Discontinuous", f.discontinuous, false);
     check(ui, discontinuous, "discontinuous", acts);
@@ -2229,7 +2522,7 @@ fn noise_rows(
             }
         }
         NoiseColoring::Gradient => {
-            let stops = (f.colors(), !f.stops.is_empty(), f.space());
+            let stops = (f.colors(), !f.stops.is_empty(), Some(f.space()));
             gradient_rows(ui, (slot, &n.name), stops, acts);
             value(ui, acts, V::Offset, "Offset");
             let repeats = (
@@ -2246,13 +2539,13 @@ fn noise_rows(
 
 fn sky_rows(
     ui: &mut egui::Ui,
-    i: &Inspector,
+    (i, trackers): (&Inspector, &[Hooked]),
     (slot, n, s): (usize, &Node, &DaySky),
     acts: &mut Vec<Act>,
 ) {
     use EffectValue as V;
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, i, (slot, n), (v, text), acts);
+        node_value(ui, (i, trackers), (slot, n), (v, text), acts);
     };
     value(ui, acts, V::Latitude, "Latitude");
     value(ui, acts, V::Longitude, "Longitude");
@@ -2321,13 +2614,13 @@ fn number_choice_row(
 
 fn mandelbrot_rows(
     ui: &mut egui::Ui,
-    i: &Inspector,
+    (i, trackers): (&Inspector, &[Hooked]),
     (slot, n, m): (usize, &Node, &Mandelbrot),
     acts: &mut Vec<Act>,
 ) {
     use EffectValue as V;
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, i, (slot, n), (v, text), acts);
+        node_value(ui, (i, trackers), (slot, n), (v, text), acts);
     };
     value(ui, acts, V::XPosition, "X Position");
     value(ui, acts, V::YPosition, "Y Position");
@@ -2363,13 +2656,13 @@ fn mandelbrot_rows(
 
 fn plasma_rows(
     ui: &mut egui::Ui,
-    i: &Inspector,
+    (i, trackers): (&Inspector, &[Hooked]),
     (slot, n, p): (usize, &Node, &Plasma),
     acts: &mut Vec<Act>,
 ) {
     use EffectValue as V;
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, i, (slot, n), (v, text), acts);
+        node_value(ui, (i, trackers), (slot, n), (v, text), acts);
     };
     value(ui, acts, V::Scale, "Scale");
     let operations = (
@@ -2422,7 +2715,7 @@ fn node_folds(
         return;
     };
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, i, (slot, n), (v, text), acts);
+        node_value(ui, (i, &sight.trackers), (slot, n), (v, text), acts);
     };
     fold(ui, (slot, "Reference Size"), |ui| {
         if m.auto_resolution {
@@ -2453,7 +2746,7 @@ fn node_rows(
 ) {
     use EffectValue as V;
     let value = |ui: &mut egui::Ui, acts: &mut Vec<Act>, v: V, text: &str| {
-        node_value(ui, i, (slot, n), (v, text), acts);
+        node_value(ui, (i, &sight.trackers), (slot, n), (v, text), acts);
     };
     let filters = (
         &BlurFilter::ALL[..],
@@ -2507,22 +2800,86 @@ fn node_rows(
             value(ui, acts, V::HorizontalJustify, "H Justify");
             text_layout_rows(ui, (slot, t), acts);
             center_row(ui, i, (slot, n), sight, acts);
+            value(ui, acts, V::CenterZ, "Center Z");
             value(ui, acts, V::LayoutSize, "Layout Size");
-            if t.arrangement() != TextLayout::Point {
+            value(ui, acts, V::Perspective, "Perspective");
+            if t.arrangement() == TextLayout::Path {
+                value(ui, acts, V::PositionOnPath, "Position on Path");
+            }
+            if matches!(t.arrangement(), TextLayout::TextBox | TextLayout::Circle) {
                 value(ui, acts, V::Width, "Width");
             }
             if t.arrangement() == TextLayout::TextBox {
                 value(ui, acts, V::Height, "Height");
             }
-            value(ui, acts, V::Angle, "Angle");
+            order_row(ui, (slot, "rotation_order"), t.order(), acts);
+            value(ui, acts, V::XRotation, "Angle X");
+            value(ui, acts, V::YRotation, "Angle Y");
+            value(ui, acts, V::Angle, "Angle Z");
+            let (rows, put, now) = match transform_level(ui, (slot, &n.name)) {
+                1 => (
+                    [
+                        V::WordSpacing,
+                        V::WordPivot,
+                        V::WordPivotZ,
+                        V::WordXRotation,
+                        V::WordYRotation,
+                        V::WordAngle,
+                        V::WordShearX,
+                        V::WordShearY,
+                        V::WordSizeX,
+                        V::WordSizeY,
+                    ],
+                    "word_rotation_order",
+                    t.word.order(),
+                ),
+                2 => (
+                    [
+                        V::LineSpacing,
+                        V::LinePivot,
+                        V::LinePivotZ,
+                        V::LineXRotation,
+                        V::LineYRotation,
+                        V::LineAngle,
+                        V::LineShearX,
+                        V::LineShearY,
+                        V::LineSizeX,
+                        V::LineSizeY,
+                    ],
+                    "line_rotation_order",
+                    t.line.order(),
+                ),
+                _ => (
+                    [
+                        V::Tracking,
+                        V::CharacterPivot,
+                        V::CharacterPivotZ,
+                        V::CharacterXRotation,
+                        V::CharacterYRotation,
+                        V::CharacterAngle,
+                        V::CharacterShearX,
+                        V::CharacterShearY,
+                        V::CharacterSizeX,
+                        V::CharacterSizeY,
+                    ],
+                    "character_rotation_order",
+                    t.character.order(),
+                ),
+            };
+            for (k, (v, text)) in rows.into_iter().zip(TRANSFORM_ROWS).enumerate() {
+                if k == 3 {
+                    order_row(ui, (slot, put), now, acts);
+                }
+                value(ui, acts, v, text);
+            }
             value(ui, acts, V::Blend, "Blend");
             shading_rows(ui, i, (slot, n, t, element), acts);
         }
-        Tool::Background(b) => background_rows(ui, i, (slot, n, b), acts),
-        Tool::FastNoise(f) => noise_rows(ui, i, (slot, n, f), acts),
-        Tool::Plasma(p) => plasma_rows(ui, i, (slot, n, p), acts),
-        Tool::Mandelbrot(m) => mandelbrot_rows(ui, i, (slot, n, m), acts),
-        Tool::DaySky(s) => sky_rows(ui, i, (slot, n, s), acts),
+        Tool::Background(b) => background_rows(ui, (i, &sight.trackers), (slot, n, b), acts),
+        Tool::FastNoise(f) => noise_rows(ui, (i, &sight.trackers), (slot, n, f), acts),
+        Tool::Plasma(p) => plasma_rows(ui, (i, &sight.trackers), (slot, n, p), acts),
+        Tool::Mandelbrot(m) => mandelbrot_rows(ui, (i, &sight.trackers), (slot, n, m), acts),
+        Tool::DaySky(s) => sky_rows(ui, (i, &sight.trackers), (slot, n, s), acts),
         Tool::Merge(m) => {
             center_row(ui, i, (slot, n), sight, acts);
             value(ui, acts, V::Size, "Size");
@@ -2570,6 +2927,8 @@ fn node_rows(
             filter_rows(ui, slot, m, acts);
             let invert = (slot, "Invert Transform", m.invert_transform, false);
             check(ui, invert, "invert_transform", acts);
+            let flat = (slot, "Flatten Transform", m.flatten_transform, false);
+            check(ui, flat, "flatten_transform", acts);
         }
         t => {
             let Some(m) = t.mask() else {
@@ -2854,6 +3213,8 @@ fn operation_rows(
             check(ui, (slot, name, now, true), put, acts);
         }
     }
+    let flat = (slot, "Flatten Transform", t.flatten_transform, false);
+    check(ui, flat, "flatten_transform", acts);
     let pivots = (
         &PivotType::ALL[..],
         PivotType::label as fn(PivotType) -> &'static str,
@@ -3030,6 +3391,7 @@ impl Inspector {
 impl Workspace {
     pub(super) fn node_inspector(&mut self, ui: &mut egui::Ui) {
         self.inspector.marks.clear();
+        self.inspector.timeline = self.timeline_colors();
         let Some(p) = self.project_shared() else {
             return;
         };
@@ -3038,7 +3400,8 @@ impl Workspace {
             ui.label(dim("No clip at the playhead"));
             return;
         };
-        let comp = super::effects_page::stored_composition(&clip);
+        let mut comp = super::effects_page::stored_composition(&clip);
+        self.typed_text_plus(&mut comp, &clip.id);
         let picked: Vec<usize> = self
             .effects_page
             .nodes
@@ -3424,7 +3787,13 @@ impl Workspace {
             }
             let moved = operation_rows(ui, (slot, &clip.id, &node.name), (t, at), acts);
             go = go.or(moved);
-            node_value(ui, i, (slot, node), (EffectValue::Blend, "Blend"), acts);
+            node_value(
+                ui,
+                (i, &[]),
+                (slot, node),
+                (EffectValue::Blend, "Blend"),
+                acts,
+            );
             let multiply = (slot, "Multiply by Mask", node.multiply_by_mask, false);
             check(ui, multiply, "multiply_by_mask", acts);
             if comp.mask_picture(node).is_some() {
@@ -3984,6 +4353,7 @@ pub struct Inspector {
     effects_seen: Option<(String, Vec<Effect>)>,
     marks: Vec<(usize, Option<Part>, EffectValue, KeyMark)>,
     watched: Option<(std::sync::Weak<Project>, Vec<String>)>,
+    timeline: Option<Hdr>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -4911,6 +5281,16 @@ fn icon(ui: &mut egui::Ui, text: &str, name: &str, on: bool) -> bool {
 }
 
 fn knob(ui: &mut egui::Ui, i: &Inspector, (n, k): (usize, Knob), e: &Effect, acts: &mut Vec<Act>) {
+    knob_if(ui, i, (n, k, true), e, acts);
+}
+
+fn knob_if(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, k, active): (usize, Knob, bool),
+    e: &Effect,
+    acts: &mut Vec<Act>,
+) {
     let shown = k.read(e);
     let dial = k.dial();
     let values = (shown != dial.usual, shown, dial.range);
@@ -4924,16 +5304,23 @@ fn knob(ui: &mut egui::Ui, i: &Inspector, (n, k): (usize, Knob), e: &Effect, act
         Key::Effect(n, k),
         i,
         values,
-        Look::default(),
+        Look {
+            off: !active,
+            ..Look::default()
+        },
         keys,
         acts,
     );
 }
 
-fn check(
+fn check(ui: &mut egui::Ui, shown: (usize, &str, bool, bool), put: &str, acts: &mut Vec<Act>) {
+    check_if(ui, shown, (put, true), acts);
+}
+
+fn check_if(
     ui: &mut egui::Ui,
     (n, name, now, usual): (usize, &str, bool, bool),
-    put: &str,
+    (put, active): (&str, bool),
     acts: &mut Vec<Act>,
 ) {
     let set = |on: bool| {
@@ -4943,10 +5330,13 @@ fn check(
     };
     label(ui, name, now != usual);
     let mut on = now;
-    if ui.checkbox(&mut on, "").clicked() {
+    if ui
+        .add_enabled(active, egui::Checkbox::new(&mut on, ""))
+        .clicked()
+    {
         acts.push(set(on));
     }
-    if reset(ui, now != usual) {
+    if reset(ui, active && now != usual) {
         acts.push(set(usual));
     }
     ui.end_row();
@@ -5293,14 +5683,14 @@ fn grain_preset_label(p: GrainPreset) -> &'static str {
         GrainPreset::D250At8 => "8mm 250D",
         GrainPreset::T200At8 => "8mm 200T",
         GrainPreset::T500At8 => "8mm 500T",
-        GrainPreset::S1At16 => "16mm S1",
+        GrainPreset::S1At16 => "16mm",
         GrainPreset::D50At16 => "16mm 50D",
         GrainPreset::D250At16 => "16mm 250D",
         GrainPreset::T500At16 => "16mm 500T",
         GrainPreset::ArchivalAt16 => "16mm Archival",
         GrainPreset::ArchivalPrintAt16 => "16mm Archival Print",
         GrainPreset::ReversalAt16 => "16mm Reversal",
-        GrainPreset::S1At35 => "35mm S1",
+        GrainPreset::S1At35 => "35mm",
         GrainPreset::T200At35 => "35mm 200T",
         GrainPreset::T400At35 => "35mm 400T",
         GrainPreset::ReversalBwAt35 => "35mm Reversal BW",
@@ -5545,11 +5935,16 @@ fn effect_main(ui: &mut egui::Ui, i: &Inspector, (n, e): (usize, &Effect), acts:
         EffectKind::FilmGrain(g) => grain_main(ui, i, (n, e, g), acts),
         EffectKind::Vignette(v) => vignette_main(ui, i, (n, e, v), acts),
         EffectKind::Sharpen(_) => sharpen_main(ui, i, (n, e), acts),
-        EffectKind::ColorSpaceTransform(t) => transform_main(ui, (n, t), acts),
+        EffectKind::ColorSpaceTransform(t) => transform_main(ui, i, (n, e, t), acts),
     }
 }
 
-fn transform_main(ui: &mut egui::Ui, (n, t): (usize, &ColorSpaceTransform), acts: &mut Vec<Act>) {
+fn transform_main(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, e, t): (usize, &Effect, &ColorSpaceTransform),
+    acts: &mut Vec<Act>,
+) {
     let spaces = (
         &TransformSpace::ALL[..],
         TransformSpace::title as fn(_) -> _,
@@ -5573,10 +5968,48 @@ fn transform_main(ui: &mut egui::Ui, (n, t): (usize, &ColorSpaceTransform), acts
             "input_gamma": t.output_curve(),
             "output_color_space": t.input_space(),
             "output_gamma": t.input_curve(),
+            "forward_ootf": t.inverse(),
+            "inverse_ootf": t.forward(),
         });
         acts.push(Act::EffectSet(n, swapped));
     }
     ui.end_row();
+    let tones = (
+        &TransformToneMapping::ALL[..],
+        TransformToneMapping::title as fn(_) -> _,
+    );
+    let shown = (n, "tone_mapping", "Tone Mapping Method");
+    transform_menu(ui, shown, (t.tone(), tones), acts);
+    if t.tone() == TransformToneMapping::Clip {
+        let shown = (n, "Use Custom Max. Output", t.custom_max(), false);
+        check(ui, shown, "custom_max_output", acts);
+        knob_if(ui, i, (n, Knob::MaxOutput, t.custom_max()), e, acts);
+    }
+    let maps = (
+        &TransformGamutMapping::ALL[..],
+        TransformGamutMapping::title as fn(_) -> _,
+    );
+    let shown = (n, "gamut_mapping", "Gamut Mapping Method");
+    transform_menu(ui, shown, (t.gamut(), maps), acts);
+}
+
+fn transform_folds(
+    ui: &mut egui::Ui,
+    i: &Inspector,
+    (n, t): (usize, &ColorSpaceTransform),
+    acts: &mut Vec<Act>,
+) {
+    fold(ui, (n, "Advanced"), |ui| {
+        let shown = (n, "Apply Forward OOTF", t.forward(), false);
+        check(ui, shown, "forward_ootf", acts);
+        let shown = (n, "Apply Inverse OOTF", t.inverse(), false);
+        check(ui, shown, "inverse_ootf", acts);
+        let shown = (n, "Use White Point Adaptation", t.adapts(), true);
+        check(ui, shown, "white_point_adaptation", acts);
+        let hdr = matches!(t.output_curve().on(i.timeline).light(), Light::Hdr { .. });
+        let shown = (n, "Use HDR 203 Nits Diffuse White", t.white_203(), true);
+        check_if(ui, shown, ("diffuse_white_203", hdr), acts);
+    });
 }
 
 type Menu<'a, T> = (T, (&'a [T], fn(T) -> &'static str));
@@ -5611,7 +6044,7 @@ fn effect_folds(ui: &mut egui::Ui, i: &Inspector, (n, e): (usize, &Effect), acts
         EffectKind::FilmGrain(g) => grain_folds(ui, i, (n, e, g), acts),
         EffectKind::Vignette(_) => {}
         EffectKind::Sharpen(_) => sharpen_folds(ui, i, (n, e), acts),
-        EffectKind::ColorSpaceTransform(_) => {}
+        EffectKind::ColorSpaceTransform(t) => transform_folds(ui, i, (n, t), acts),
     }
 }
 
@@ -7541,6 +7974,7 @@ impl Workspace {
 
     pub(super) fn inspector_panel(&mut self, ui: &mut egui::Ui) {
         let focus = ui.ctx().memory(|m| m.focused());
+        self.inspector.timeline = self.timeline_colors();
         let i = &mut self.inspector;
         i.moved |= focus != i.focus;
         i.focus = focus;

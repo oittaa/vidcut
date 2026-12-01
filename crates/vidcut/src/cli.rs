@@ -119,6 +119,8 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("grade.remove", &["node", "clip"]),
     ("grade.connect", &["node", "clip"]),
     ("grade.input.remove", &["node", "clip"]),
+    ("grade.alpha.add", &["clip"]),
+    ("grade.alpha.remove", &["clip"]),
     ("grade.copy", &["node", "clip"]),
     ("grade.paste", &["node", "clips"]),
     ("grade.share", &["node", "clip"]),
@@ -146,6 +148,8 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("grade.window.paste", &["clip"]),
     ("grade.window.track.set", &["window", "clip"]),
     ("grade.window.track.clear", &["window", "clip"]),
+    ("grade.window.move.add", &["window", "clip"]),
+    ("grade.window.move.remove", &["window", "clip"]),
     ("gallery.remove", &["stills"]),
     ("gallery.move", &["album", "stills"]),
     ("gallery.album.add", &["name"]),
@@ -307,6 +311,10 @@ const GROUPS: &[(&str, &str)] = &[
         "grade",
         "The grades of clips and of the timeline: nodes of primary corrections and mixers",
     ),
+    (
+        "grade.alpha",
+        "The Alpha Output of a clip grade: the alpha of the clip",
+    ),
     ("grade.input", "Inputs of the mixers of a grade"),
     (
         "grade.keys",
@@ -324,6 +332,10 @@ const GROUPS: &[(&str, &str)] = &[
     (
         "grade.window.track",
         "Tracks of windows: where the picture under a window moves",
+    ),
+    (
+        "grade.window.move",
+        "Frame mode keyframes of windows: changes on one frame that blend",
     ),
     (
         "gui",
@@ -690,6 +702,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     (
         "grade.keys.add",
         "vidcut grade keys add c3 --at 1s\n  vidcut grade keys add c3 --at 3s --node 2 --kind static\n  \
+         vidcut grade keys add c3 --at 2s --node 1 --window 0\n  \
          vidcut grade set c3 --at 3s --contrast 1.4",
     ),
     (

@@ -3,9 +3,9 @@ use serde_json::{Value, json};
 use crate::auto_color::AutoResult;
 use crate::error::{Error, Result};
 use crate::model::{
-    AutoColor, COMBINER_INPUTS, Clip, Corrector, DynamicsProfile, FULL_INTENSITY, Grade, GradeKey,
-    GradeLink, GradeNode, GradeTool, GradeWindow, KeyInput, KeyMix, KeyOutput, MOST_CURVE_POINTS,
-    Project, Qualifier, SPLIT_OUTPUTS, Track, WindowKind,
+    AlphaOutput, AutoColor, COMBINER_INPUTS, Clip, Corrector, DynamicsProfile, FULL_INTENSITY,
+    Grade, GradeKey, GradeLink, GradeNode, GradeTool, GradeWindow, HslCurve, KeyInput, KeyMix,
+    KeyOutput, MOST_CURVE_POINTS, Project, Qualifier, SPLIT_OUTPUTS, Track, WindowKind,
 };
 use crate::preferences::ColorPrefs;
 use crate::request::{
@@ -67,6 +67,18 @@ impl GradeChange {
         }
         if let Some(v) = self.curve_intensity {
             g.curve_intensity = v;
+        }
+        for (c, v) in HslCurve::ALL.into_iter().zip([
+            &self.hue_vs_hue,
+            &self.hue_vs_sat,
+            &self.hue_vs_lum,
+            &self.lum_vs_sat,
+            &self.sat_vs_sat,
+            &self.sat_vs_lum,
+        ]) {
+            if let Some(v) = v {
+                *g.hsl_mut(c) = v.clone();
+            }
         }
         if let (Some(on), Some(a)) = (self.auto_color_on, &mut g.auto_color) {
             a.on = on;
@@ -247,6 +259,38 @@ fn curve_checked(points: &[[f64; 2]], what: &str) -> Result<()> {
     Ok(())
 }
 
+fn hsl_checked(points: &[[f64; 2]], c: HslCurve) -> Result<()> {
+    let what = c.field();
+    if points.len() > MOST_CURVE_POINTS {
+        return Err(Error::invalid(format!(
+            "{what} has more than {MOST_CURVE_POINTS} points"
+        )));
+    }
+    let (low, high) = c.range();
+    if points.iter().any(|p| !(low..=high).contains(&p[1])) {
+        return Err(Error::invalid(format!(
+            "the values of {what} must be from {low} to {high}"
+        )));
+    }
+    if points.windows(2).any(|w| w[0][0] >= w[1][0]) {
+        return Err(Error::invalid(format!("the inputs of {what} must go up")));
+    }
+    if c.around() {
+        if points.iter().any(|p| !(0.0..1.0).contains(&p[0])) {
+            return Err(Error::invalid(format!(
+                "the hues of {what} must be from 0 to below 1"
+            )));
+        }
+        return Ok(());
+    }
+    match (points.first(), points.last()) {
+        (Some(a), Some(b)) if points.len() >= 2 && a[0] == 0.0 && b[0] == 1.0 => Ok(()),
+        _ => Err(Error::invalid(format!(
+            "{what} needs a first point at 0 and a last point at 1"
+        ))),
+    }
+}
+
 pub fn corrector_checked(g: &Corrector) -> Result<()> {
     finite(&g.lift, "lift")?;
     finite(&g.gamma, "gamma")?;
@@ -281,6 +325,9 @@ pub fn corrector_checked(g: &Corrector) -> Result<()> {
             &format!("curve_intensity of {what}"),
         )?;
     }
+    for c in HslCurve::ALL {
+        hsl_checked(g.hsl(c), c)?;
+    }
     if let Some(a) = &g.auto_color {
         finite(&a.exposure, "auto_color.exposure")?;
         finite(&a.white, "auto_color.white")?;
@@ -295,6 +342,9 @@ pub fn corrector_checked(g: &Corrector) -> Result<()> {
 }
 
 fn keys_checked(d: &GradeNode, k: u32) -> Result<()> {
+    for w in &d.windows {
+        super::grade_windows::keys_checked(w, k)?;
+    }
     if d.keys.is_empty() {
         return Ok(());
     }
@@ -336,20 +386,6 @@ fn keys_checked(d: &GradeNode, k: u32) -> Result<()> {
         }
         for m in &key.mix {
             mix_checked(m)?;
-        }
-        let kinds = |l: &[GradeWindow]| l.iter().map(|w| w.shape.kind()).collect::<Vec<_>>();
-        if kinds(&key.windows) != kinds(&d.windows) {
-            return Err(Error::invalid(format!(
-                "each keyframe of node {k} has the windows of the node, of the same shapes"
-            )));
-        }
-        for w in &key.windows {
-            if w.track.is_some() {
-                return Err(Error::invalid(format!(
-                    "the windows of a keyframe of node {k} have no track"
-                )));
-            }
-            super::grade_windows::checked(w)?;
         }
     }
     Ok(())
@@ -475,11 +511,17 @@ pub fn checked(g: &Grade) -> Result<()> {
         }
         checked(layer)?;
     }
-    if let Some(o) = g.output {
+    for o in g.output.into_iter().chain(g.alpha.and_then(|a| a.link)) {
         if o.node > g.last() {
             return Err(no_node(o.node));
         }
         gives(g, o)?;
+    }
+    if let Some(l) = g.alpha.and_then(|a| a.link).filter(|l| split(g, l.node)) {
+        return Err(Error::invalid(format!(
+            "splitter {} gives no alpha: link an RGB output or a key to the Alpha Output",
+            l.node
+        )));
     }
     for (n, k) in g.nodes.iter().zip(1..) {
         links_checked(g, n, k)?;
@@ -688,9 +730,7 @@ pub(super) fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> 
             if grade.is_masked() {
                 return Err(Error::invalid("the timeline grade has no Magic Mask"));
             }
-            let mut grade = grade.clone();
-            grade.unshared();
-            let grade = (!grade.is_usual(frame)).then_some(grade);
+            let grade = (!grade.is_usual(frame)).then_some(grade.clone());
             p.timeline_mut().ok_or_else(no_timeline)?.grade = grade;
         }
         GradeOf::Clip(id, layer) => {
@@ -1016,7 +1056,7 @@ pub fn clear(
         edited(p, one, |g| match (n, keep_nodes) {
             (Some(n), _) => {
                 auto_keyed(g, n, frame, profile);
-                cleared(g, n, frame, (palette, size))
+                cleared(g, n, frame, (palette, size, profile))
             }
             (None, true) => {
                 let graded: Vec<u32> = (g.nodes.iter().zip(1..))
@@ -1025,7 +1065,7 @@ pub fn clear(
                     .collect();
                 for k in graded {
                     auto_keyed(g, k, frame, profile);
-                    cleared(g, k, frame, (None, size))?;
+                    cleared(g, k, frame, (None, size, profile))?;
                 }
                 Ok(())
             }
@@ -1042,7 +1082,7 @@ fn cleared(
     g: &mut Grade,
     n: u32,
     frame: Option<i64>,
-    (palette, size): (Option<GradePalette>, [f64; 2]),
+    (palette, size, profile): (Option<GradePalette>, [f64; 2], DynamicsProfile),
 ) -> Result<()> {
     let resets = |one: GradePalette| palette.is_none_or(|p| p == one);
     if g.node(n).is_some_and(GradeNode::takes_keys) && resets(GradePalette::Key) {
@@ -1059,6 +1099,12 @@ fn cleared(
             auto_color: c.auto_color.clone().filter(|_| kept),
             curves: c.curves.clone(),
             curve_intensity: c.curve_intensity,
+            hue_vs_hue: c.hue_vs_hue.clone(),
+            hue_vs_sat: c.hue_vs_sat.clone(),
+            hue_vs_lum: c.hue_vs_lum.clone(),
+            lum_vs_sat: c.lum_vs_sat.clone(),
+            sat_vs_sat: c.sat_vs_sat.clone(),
+            sat_vs_lum: c.sat_vs_lum.clone(),
             ..Corrector::default()
         })?;
     }
@@ -1067,6 +1113,12 @@ fn cleared(
         changed(g, n, frame, |c| Corrector {
             curves: usual.curves.clone(),
             curve_intensity: usual.curve_intensity,
+            hue_vs_hue: usual.hue_vs_hue.clone(),
+            hue_vs_sat: usual.hue_vs_sat.clone(),
+            hue_vs_lum: usual.hue_vs_lum.clone(),
+            lum_vs_sat: usual.lum_vs_sat.clone(),
+            sat_vs_sat: usual.sat_vs_sat.clone(),
+            sat_vs_lum: usual.sat_vs_lum.clone(),
             ..c.clone()
         })?;
     }
@@ -1101,12 +1153,16 @@ fn cleared(
         })?;
     }
     if resets(GradePalette::Window) {
-        let (d, frame) = changed_node(g, n, frame)?;
-        for i in 0..d.windows.len() {
-            d.change_window_at(frame, i, |w| GradeWindow {
+        let d = unlocked(g, n)?;
+        if d.tool.is_mixer() {
+            return Err(Error::invalid(format!("node {n} is a mixer")));
+        }
+        let auto = d.auto_key;
+        for (i, w) in d.windows.iter_mut().enumerate() {
+            let frame = super::grade_windows::window_keyed(w, (n, i, auto), (frame, profile))?;
+            w.change_at(frame, |w| GradeWindow {
                 on: false,
                 name: w.name.clone(),
-                track: w.track.clone(),
                 ..GradeWindow::new(w.shape.kind(), size)
             });
         }
@@ -1239,8 +1295,15 @@ fn retake(g: &mut Grade, from: GradeLink, to: Option<GradeLink>, except: u32) {
             }
         }
     }
-    if g.output == Some(from) {
-        g.output = to;
+    ends_moved(g, |v| *v == Some(from), to);
+}
+
+fn ends_moved(g: &mut Grade, from: impl Fn(&Option<GradeLink>) -> bool, to: Option<GradeLink>) {
+    let unsplit = to.filter(|l| !split(g, l.node));
+    for (v, t) in g.ends_mut().zip([to, unsplit]) {
+        if from(v) {
+            *v = t;
+        }
     }
 }
 
@@ -1329,7 +1392,8 @@ fn stamped(before: &Grade, g: &mut Grade) {
         .nodes
         .iter()
         .flat_map(|d| d.links())
-        .chain(before.output);
+        .chain(before.output)
+        .chain(before.alpha.and_then(|a| a.link));
     let mut next = made.map(|l| l.made + 1).max().unwrap_or(0);
     let mut fresh = |v: &mut Option<GradeLink>, was: Option<GradeLink>| {
         if let Some(l) = v {
@@ -1350,6 +1414,9 @@ fn stamped(before: &Grade, g: &mut Grade) {
         fresh(&mut d.key_from, old.and_then(|o| o.key_from));
     }
     fresh(&mut g.output, before.output);
+    if let Some(a) = &mut g.alpha {
+        fresh(&mut a.link, before.alpha.and_then(|a| a.link));
+    }
 }
 
 fn walked(g: &mut Grade) -> Vec<u32> {
@@ -1396,7 +1463,7 @@ fn walked(g: &mut Grade) -> Vec<u32> {
         d.inputs.iter_mut().for_each(moved);
         moved(&mut d.key_from);
     }
-    moved(&mut g.output);
+    g.ends_mut().for_each(moved);
     number
 }
 
@@ -1582,6 +1649,7 @@ pub fn append_node(p: &mut Project, from: &GradeOf, n: u32, to: &[GradeOf]) -> R
             ..d.clone()
         }],
         output: Some(GradeLink::picture(1)),
+        alpha: None,
         layers: Vec::new(),
         kept_layers: Vec::new(),
     };
@@ -1647,7 +1715,7 @@ fn renumbered(g: &mut Grade, gone: u32) {
         d.inputs.iter_mut().for_each(after);
         after(&mut d.key_from);
     }
-    after(&mut g.output);
+    g.ends_mut().for_each(after);
 }
 
 pub fn remove(p: &mut Project, of: &GradeOf, n: u32, extract: bool) -> Result<()> {
@@ -1693,9 +1761,7 @@ pub fn taken_out(g: &mut Grade, n: u32) -> Result<Vec<u32>> {
             }
         }
     }
-    if picture(&g.output) {
-        g.output = input;
-    }
+    ends_moved(g, picture, input);
     let mut gone = vec![n];
     for m in fed {
         if let Some(v) = lone_input(g, m) {
@@ -1724,8 +1790,8 @@ fn unkeyed(g: &mut Grade, n: u32) {
             *v = None;
         }
     }
-    if gone(&g.output, false) {
-        g.output = None;
+    for v in g.ends_mut().filter(|v| gone(v, false)) {
+        *v = None;
     }
 }
 
@@ -1777,12 +1843,21 @@ pub fn copy(p: &Project, of: &GradeOf, n: u32) -> Result<CopiedNode> {
         key_input: d.key_input,
         qualifier: d.qualifier,
         windows: shifted_windows(&d.windows, -start_of(p, of)?),
+        shared: d.shared,
     })
 }
 
 pub(super) fn shift_tracks<'a>(windows: impl Iterator<Item = &'a mut GradeWindow>, by: i64) {
-    for t in windows.filter_map(|w| w.track.as_mut()) {
-        t.first += by;
+    for w in windows {
+        if let Some(t) = w.track.as_mut() {
+            t.first += by;
+        }
+        for m in &mut w.moves {
+            m.frame += by;
+        }
+        for k in &mut w.keys {
+            k.frame += by;
+        }
     }
 }
 
@@ -1793,6 +1868,9 @@ fn shifted_windows(windows: &[GradeWindow], by: i64) -> Vec<GradeWindow> {
 }
 
 pub fn paste(p: &mut Project, of: &[GradeOf], n: u32, copied: &CopiedNode) -> Result<()> {
+    let part = (copied.shared)
+        .and_then(|s| p.shared_nodes.iter().find(|x| x.number == s))
+        .map(|x| x.node.clone());
     for one in of {
         let start = start_of(p, one)?;
         edited(p, one, |g| {
@@ -1807,6 +1885,10 @@ pub fn paste(p: &mut Project, of: &[GradeOf], n: u32, copied: &CopiedNode) -> Re
             d.key_input = copied.key_input;
             d.qualifier = copied.qualifier;
             d.windows = shifted_windows(&copied.windows, start);
+            if let Some(part) = &part {
+                d.take_shared(part);
+                d.shared = copied.shared;
+            }
             Ok(())
         })?;
     }
@@ -1822,8 +1904,10 @@ fn kept_nodes(s: &Grade, t: &Grade, n: usize, frame: [f64; 2]) -> Result<Grade> 
     let corrector = |d: &GradeNode| matches!(d.tool, GradeTool::Corrector(_));
     let mut out = s.clone();
     for k in 1..=n.min(count) {
-        let from = (t.nodes.get(k - 1).cloned())
-            .unwrap_or_else(|| GradeNode::corrector(None, [0.0, 0.0], frame));
+        let from = (t.nodes.get(k - 1).cloned()).unwrap_or_else(|| GradeNode {
+            label: (out.nodes.get(k - 1)).map_or_else(String::new, |d| d.label.clone()),
+            ..GradeNode::corrector(None, [0.0, 0.0], frame)
+        });
         if !corrector(&from) || out.nodes.get(k - 1).is_some_and(|d| !corrector(d)) {
             return Err(Error::invalid(format!(
                 "Preserve Number Of Nodes keeps correctors: node {k} is a mixer"
@@ -1846,6 +1930,7 @@ fn kept_nodes(s: &Grade, t: &Grade, n: usize, frame: [f64; 2]) -> Result<Grade> 
                         ..from
                     }],
                     output: Some(GradeLink::picture(1)),
+                    alpha: None,
                     layers: Vec::new(),
                     kept_layers: Vec::new(),
                 };
@@ -2074,6 +2159,26 @@ pub fn remove_input(p: &mut Project, of: &GradeOf, n: u32) -> Result<()> {
     })
 }
 
+pub fn alpha_output(p: &mut Project, of: &GradeOf, on: bool) -> Result<()> {
+    if !matches!(of, GradeOf::Clip(..)) {
+        return Err(Error::invalid(
+            "only the clip grade of a clip has an Alpha Output",
+        ));
+    }
+    edited(p, of, |g| match (on, g.alpha.is_some()) {
+        (true, true) => Err(Error::invalid("the grade has an Alpha Output")),
+        (false, false) => Err(Error::invalid("the grade has no Alpha Output")),
+        (true, false) => {
+            g.alpha = Some(AlphaOutput::default());
+            Ok(())
+        }
+        (false, true) => {
+            g.alpha = None;
+            Ok(())
+        }
+    })
+}
+
 pub fn connect(
     p: &mut Project,
     of: &GradeOf,
@@ -2094,10 +2199,22 @@ pub fn connect(
             return Err(no_node(f.node));
         }
         if n == 0 {
-            if input.is_some_and(|i| i > 0) {
-                return Err(Error::invalid("the output has one input"));
+            match input.unwrap_or(0) {
+                0 => g.output = from,
+                1 => {
+                    let alpha = g.alpha.as_mut().ok_or_else(|| {
+                        Error::invalid(
+                            "the grade has no Alpha Output: add one with `grade.alpha.add`",
+                        )
+                    })?;
+                    alpha.link = from;
+                }
+                _ => {
+                    return Err(Error::invalid(
+                        "the output has input 0, and input 1 for the Alpha Output",
+                    ));
+                }
             }
-            g.output = from;
             stamped(&before, g);
             return Ok(());
         }

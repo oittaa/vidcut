@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 use crate::model::{
-    Album, ApplyKeys, Clip, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool, GradeWindow,
-    Memory, Project, Still, StillSource, TrackKind,
+    Album, ApplyKeys, Clip, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool, Memory, Project,
+    Still, StillSource, TrackKind,
 };
 use crate::request::{GradeLevel, GroupGrade};
 
@@ -396,13 +396,19 @@ fn nodes_mut(g: &mut Grade) -> impl Iterator<Item = &mut GradeNode> {
 
 fn held(d: &mut GradeNode, frame: i64) {
     let k = d.changed_key(frame).map(|i| d.keys[i].clone());
+    for w in &mut d.windows {
+        *w = w.held_at(frame);
+    }
     fixed(d, k);
 }
 
 fn frozen(p: &Project, mut g: Grade, frame: i64) -> Grade {
     let profile = p.settings.dynamics_profile;
-    for d in nodes_mut(&mut g).filter(|d| d.shared.is_none() && !d.keys.is_empty()) {
+    for d in nodes_mut(&mut g).filter(|d| d.shared.is_none() && !d.key_frames().is_empty()) {
         let k = d.key_here(frame, GradeKeyKind::Static, profile);
+        for w in &mut d.windows {
+            *w = w.frozen_at(frame);
+        }
         fixed(d, Some(k));
     }
     g
@@ -416,10 +422,6 @@ fn fixed(d: &mut GradeNode, k: Option<GradeKey>) {
                 **c = k.values;
                 d.key_input = k.key_input;
                 d.qualifier = k.qualifier;
-                let tracks: Vec<_> = d.windows.iter().map(|w| w.track.clone()).collect();
-                d.windows = (k.windows.into_iter().zip(tracks))
-                    .map(|(w, track)| GradeWindow { track, ..w })
-                    .collect();
             }
             GradeTool::KeyMixer { mix } => *mix = k.mix,
             _ => {}
@@ -448,16 +450,19 @@ fn shift(keys: ApplyKeys, from: &StillSource, to: &StillSource, fps: f64) -> Opt
 }
 
 fn placed(g: &mut Grade, from: &StillSource, to: &StillSource, by: Option<i64>) {
-    let windows = nodes_mut(g).flat_map(|d| &mut d.windows);
     match by {
-        Some(by) => grade::shift_tracks(windows, by),
+        Some(by) => grade::shift_tracks(nodes_mut(g).flat_map(|d| &mut d.windows), by),
         None => {
-            for w in windows {
-                w.track = w.track.as_ref().and_then(|t| t.held(from.at));
+            for d in nodes_mut(g) {
+                for i in 0..d.windows.len() {
+                    d.fold_moves(i, from.at as f64);
+                    let w = &mut d.windows[i];
+                    w.track = w.track.as_ref().and_then(|t| t.held(from.at));
+                }
             }
         }
     }
-    for d in nodes_mut(g).filter(|d| !d.keys.is_empty()) {
+    for d in nodes_mut(g).filter(|d| !d.key_frames().is_empty()) {
         let Some(by) = by else {
             held(d, from.at);
             continue;
@@ -465,7 +470,7 @@ fn placed(g: &mut Grade, from: &StillSource, to: &StillSource, by: Option<i64>) 
         for k in &mut d.keys {
             k.frame += by;
         }
-        if !(d.keys.iter()).any(|k| (to.first..=to.last).contains(&k.frame)) {
+        if !(d.key_frames().iter()).any(|f| (to.first..=to.last).contains(f)) {
             held(d, to.first);
         }
     }
@@ -581,7 +586,9 @@ pub fn append(p: &mut Project, id: &str, to: &[GradeOf]) -> Result<()> {
                 frozen(p, g, still.source.at)
             }
             GradeOf::Timeline => {
-                let g = (still.timeline_grade.clone()).unwrap_or_else(|| Grade::usual(size));
+                let Some(g) = still.timeline_grade.clone() else {
+                    continue;
+                };
                 if keyed(&g) {
                     return Err(refused(id, "timeline grade", "Append Node Graph"));
                 }

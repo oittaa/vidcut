@@ -2,6 +2,7 @@ use std::ops::RangeInclusive;
 
 use serde_json::{Value, json};
 
+use crate::color_spaces::{BT2020_LUMA, HLG_GAMMA};
 use crate::error::{Error, Result};
 use crate::keyframes::{checked_handle, value_at};
 use crate::model::{Chart, EbuLevel, Generator, Gradient, Hdr, Keyframe};
@@ -11,8 +12,6 @@ const BT709_TO_BT2020: [[f64; 3]; 3] = [
     [0.06909729, 0.91954040, 0.01136232],
     [0.01639144, 0.08801331, 0.89559525],
 ];
-
-const BT2020_LUMA: [f64; 3] = [0.2627, 0.6780, 0.0593];
 
 const PQ_M1: f64 = 2610.0 / 16384.0;
 const PQ_M2: f64 = 2523.0 / 32.0;
@@ -24,7 +23,6 @@ const PQ_WHITE: f64 = 0.01;
 const HLG_A: f64 = 0.17883277;
 const HLG_B: f64 = 0.28466892;
 const HLG_C: f64 = 0.55991073;
-const HLG_GAMMA: f64 = 1.2;
 const HLG_WHITE: f64 = 0.1;
 
 pub const CENTER: RangeInclusive<f64> = -1.0..=1.0;

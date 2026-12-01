@@ -5030,13 +5030,14 @@ impl StabilizeMode {
     }
 }
 
-/// The correction of each frame of the file that a stabilization made.
+/// The correction of each frame of the source that a stabilization made.
+/// The source is the file of a clip, or the content of a compound clip.
 #[derive(Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Stabilized {
     /// The values that made it.
     #[serde(flatten)]
     pub with: Stabilizing,
-    /// The frame of the file of the first correction. The frames before it
+    /// The frame of the source of the first correction. The frames before it
     /// take the first correction, and the frames after the last take the
     /// last.
     pub first: i64,
@@ -5107,6 +5108,9 @@ pub struct Grade {
     /// What goes out. Left out when nothing goes out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<GradeLink>,
+    /// The Alpha Output of a clip grade. Left out when the grade has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha: Option<AlphaOutput>,
     /// The grades of node stack layers 2 and up of a clip grade, in order.
     /// This grade is layer 1. Each layer takes the picture that the layer
     /// before it gives. A layer that is not here has one corrector at its
@@ -5144,6 +5148,19 @@ pub struct GradeLink {
     /// 2 blue. Left out at 0, the one RGB output of the other nodes.
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub output: u8,
+}
+
+/// An Alpha Output: its link gives the alpha of the clip. A key goes in as
+/// it is, clamped to 0 to 1, and a picture gives its Rec. 709 luma. The
+/// colors stay as the output gives them, and the clip goes over the tracks
+/// below as color x alpha + below x (1 - alpha). The node stack layers
+/// after it keep that alpha.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct AlphaOutput {
+    /// What goes in. Left out when nothing goes in: then the Alpha Output
+    /// does not change the picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<GradeLink>,
 }
 
 impl PartialEq for GradeLink {
@@ -5198,6 +5215,7 @@ impl Grade {
         Self {
             nodes: vec![GradeNode::corrector(source, [0.0, 0.0], frame)],
             output: Some(GradeLink::picture(1)),
+            alpha: None,
             layers: Vec::new(),
             kept_layers: Vec::new(),
         }
@@ -5234,6 +5252,7 @@ impl Grade {
         Grade {
             nodes: self.nodes.clone(),
             output: self.output,
+            alpha: self.alpha,
             layers: Vec::new(),
             kept_layers: Vec::new(),
         }
@@ -5242,7 +5261,9 @@ impl Grade {
     pub fn with_layer(&self, n: usize, grade: Grade, frame: [f64; 2]) -> Grade {
         let mut whole = self.padded(n, frame);
         match n {
-            0 | 1 => (whole.nodes, whole.output) = (grade.nodes, grade.output),
+            0 | 1 => {
+                (whole.nodes, whole.output, whole.alpha) = (grade.nodes, grade.output, grade.alpha)
+            }
             _ => whole.layers[n - 2] = grade,
         }
         whole.trim(frame);
@@ -5262,7 +5283,7 @@ impl Grade {
         whole.layers.truncate(n.saturating_sub(1));
         whole.kept_layers.clear();
         match n {
-            0 | 1 => (whole.nodes, whole.output) = (top.nodes, top.output),
+            0 | 1 => (whole.nodes, whole.output, whole.alpha) = (top.nodes, top.output, top.alpha),
             _ => whole.layers[n - 2] = top,
         }
         whole
@@ -5309,6 +5330,10 @@ impl Grade {
         }
     }
 
+    pub fn ends_mut(&mut self) -> impl Iterator<Item = &mut Option<GradeLink>> {
+        std::iter::once(&mut self.output).chain(self.alpha.as_mut().map(|a| &mut a.link))
+    }
+
     pub fn stacked(&self) -> Cow<'_, Grade> {
         if self.layers.is_empty() {
             return Cow::Borrowed(self);
@@ -5328,6 +5353,9 @@ impl Grade {
                 key_from: d.key_from.and_then(moved),
                 ..d.clone()
             }));
+            if let Some(l) = layer.alpha.and_then(|a| a.link) {
+                whole.alpha = Some(AlphaOutput { link: moved(l) });
+            }
             whole.output = layer.output.and_then(moved);
         }
         Cow::Owned(whole)
@@ -5335,6 +5363,16 @@ impl Grade {
 
     pub fn node(&self, number: u32) -> Option<&GradeNode> {
         self.nodes.get((number as usize).checked_sub(1)?)
+    }
+
+    pub fn stacked_node(&self, layer: usize, node: u32) -> u32 {
+        let below = (self.layers.iter().take(layer.saturating_sub(2)))
+            .map(|l| l.nodes.len())
+            .sum::<usize>();
+        match layer {
+            0 | 1 => node,
+            _ => node + (self.nodes.len() + below) as u32,
+        }
     }
 
     pub fn node_mut(&mut self, number: u32) -> Option<&mut GradeNode> {
@@ -5376,9 +5414,9 @@ pub struct GradeNode {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
     /// The keyframes of a corrector or a key mixer, in the order of their
-    /// frames, one at most on a frame. Each holds every value of the node.
-    /// Before the first keyframe, the node has its own values. Left out
-    /// when it has none.
+    /// frames, one at most on a frame. Each holds every value of the node
+    /// but its windows, which have keyframes of their own. Before the first
+    /// keyframe, the node has its own values. Left out when it has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<GradeKey>,
     /// Its keyframes have held different values since its first keyframe
@@ -5521,9 +5559,10 @@ impl GradeNode {
                 || k.key != self.key
                 || k.key_input != self.key_input
                 || k.qualifier != self.qualifier
-                || k.windows != self.windows
         };
-        !self.keys.is_empty() && (self.animated || self.keys.iter().any(changes))
+        let keyed = |w: &GradeWindow| w.keys.iter().any(|k| k.window != w.untracked());
+        (!self.keys.is_empty() && (self.animated || self.keys.iter().any(changes)))
+            || self.windows.iter().any(keyed)
     }
 }
 
@@ -5569,6 +5608,59 @@ pub struct GradeWindow {
     /// the window has no track.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track: Option<WindowTrack>,
+    /// The keyframes of Frame mode, by frame. Each adds to the window
+    /// values on its frame. Between two keyframes, the change blends
+    /// linearly. Before the first and after the last, it holds. Only the
+    /// `windows` of a node have them. Left out when the window has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<WindowMove>,
+    /// The keyframes of the window, in the order of their frames, one at
+    /// most on a frame. Before the first keyframe, the window has its own
+    /// values. Only the `windows` of a node have them. Left out when it has
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<WindowKey>,
+    /// Auto-Keyframe of the window: a change to it on a frame where it has
+    /// no keyframe first adds a Dynamic keyframe there. Only the `windows`
+    /// of a node have it. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_key: bool,
+}
+
+/// A keyframe of a window: the window values on one frame. The numbers
+/// blend as the values of a corrector do. `on`, `invert`, `mask` and `name`
+/// change on the frame of the next keyframe, and so do the points of a
+/// list of another length.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct WindowKey {
+    /// On a clip, the source frame, counted as the `frame` of a `Keyframe`
+    /// is. On the timeline grade, the frame of the timeline.
+    pub frame: i64,
+    pub kind: GradeKeyKind,
+    /// How the blend to the next keyframe starts, as the `start` of a
+    /// `GradeKey`.
+    pub start: u8,
+    /// How the blend to the next keyframe ends, as the `end` of a
+    /// `GradeKey`.
+    pub end: u8,
+    /// The window on this frame, with no `track`, `moves`, `keys` or
+    /// `auto_key`.
+    pub window: GradeWindow,
+    /// A mark of Add EDL Marks on Tracks, as the `edl` of a `GradeKey`.
+    /// Left out when not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edl: bool,
+}
+
+/// A keyframe of Frame mode: what it adds to the window values on its frame.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct WindowMove {
+    /// The source frame, counted as the `frame` of a `GradeKey` is.
+    pub frame: i64,
+    pub size: f64,
+    pub pan: f64,
+    pub tilt: f64,
+    pub rotate: f64,
 }
 
 /// The track of a window: one matrix for each frame.
@@ -5580,10 +5672,12 @@ pub struct WindowTrack {
     /// One matrix for each frame from `first` on: 3 by 3, row by row. It
     /// moves a place of the window to its place on that frame. A place is
     /// in pixels of the timeline, x to the right and y up from the place of
-    /// a window at `pan` 50 and `tilt` 50. A frame before `first` takes the
+    /// a window at `pan` 50 and `tilt` 50. Null for a frame with no data:
+    /// that frame blends the matrices next to it linearly, number by number.
+    /// The first and the last are not null. A frame before `first` takes the
     /// first matrix, and a frame after the last takes the last. From 1 to
     /// 1000000 matrices.
-    pub matrices: Arc<Vec<[f64; 9]>>,
+    pub matrices: Arc<Vec<Option<[f64; 9]>>>,
 }
 
 pub type CurvePoint = [[f64; 2]; 3];
@@ -5729,6 +5823,9 @@ impl GradeWindow {
             rotate: 0.0,
             opacity: 100.0,
             track: None,
+            moves: Vec::new(),
+            keys: Vec::new(),
+            auto_key: false,
         }
     }
 
@@ -5798,6 +5895,24 @@ pub struct MagicMask {
     /// Quality: the model that makes the maps. Left out for `faster`.
     #[serde(default, skip_serializing_if = "MaskQuality::is_usual")]
     pub quality: MaskQuality,
+    /// Matte Finesse: the changes of the mask after the maps. Left out when
+    /// all its values are the defaults.
+    #[serde(default, skip_serializing_if = "MaskFinesse::is_usual")]
+    pub finesse: MaskFinesse,
+    /// The reference frame: the frame of the first click on the mask when
+    /// it had no click. Tracks start on it. It stays after a delete of that
+    /// click. Left out before the first click.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<i64>,
+    /// The first and the last frame that the tracks reached. Left out
+    /// before a track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tracked: Option<[i64; 2]>,
+    /// The first and the last tracked frame whose maps are current. The
+    /// other tracked frames need a track again. Left out when no tracked
+    /// frame is current.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<[i64; 2]>,
     /// One map for each subject on each frame that has clicks of it that
     /// are on, and on each frame that a track of it reached. Left out when
     /// there is none.
@@ -5812,8 +5927,7 @@ pub enum MaskQuality {
     /// A looser mask, made quickly by SAM 2.1 tiny.
     #[default]
     Faster,
-    /// More detail, made by SAM 2.1 base+. With the preference
-    /// `color.magic_mask_large` on, SAM 2.1 large makes it.
+    /// More detail, made by SAM 2.1 large.
     Better,
 }
 
@@ -5821,6 +5935,80 @@ impl MaskQuality {
     pub fn is_usual(&self) -> bool {
         *self == Self::default()
     }
+}
+
+/// The Matte Finesse of a Magic Mask. Mode works first, then Blur Radius,
+/// then In/Out Ratio, then Black Clip and White Clip.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MaskFinesse {
+    /// Mode: what Radius does to the edge of the mask.
+    pub mode: MorphMode,
+    /// Shape: the shape that the edge moves by.
+    pub shape: MorphShape,
+    /// Radius: how many pixels of the timeline frame the edge moves, from 0
+    /// to 5. 0 for no change.
+    pub radius: u32,
+    /// Iterations: how many times Mode works, from 1 to 30.
+    pub iterations: u32,
+    /// Blur Radius: a blur of the mask, from 0 to 2000. 0 for none.
+    pub blur_radius: f64,
+    /// In/Out Ratio, from -100 to 100. Below 0 the soft edge goes toward 0,
+    /// as Black Clip does. Above 0 it goes toward 1, as White Clip does.
+    pub in_out_ratio: f64,
+    /// Black Clip, from 0 to 100: the values below it go to 0, and the
+    /// others spread out to 1.
+    pub black_clip: f64,
+    /// White Clip, from 0 to 100: the values above it go to 1, and the
+    /// others spread out from 0.
+    pub white_clip: f64,
+}
+
+impl Default for MaskFinesse {
+    fn default() -> Self {
+        Self {
+            mode: MorphMode::Shrink,
+            shape: MorphShape::Circle,
+            radius: 0,
+            iterations: 1,
+            blur_radius: 0.0,
+            in_out_ratio: 0.0,
+            black_clip: 0.0,
+            white_clip: 100.0,
+        }
+    }
+}
+
+impl MaskFinesse {
+    pub fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// What the Radius of a Matte Finesse does to the edge of a mask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MorphMode {
+    /// The mask gets smaller: each value is the lowest under the shape.
+    Shrink,
+    /// The mask gets larger: each value is the highest under the shape.
+    Grow,
+    /// Shrink, then Grow: small light parts go.
+    Opening,
+    /// Grow, then Shrink: small dark holes go.
+    Closing,
+}
+
+/// The shape that the edge of a mask moves by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MorphShape {
+    /// A square of side 2 × Radius + 1.
+    Square,
+    /// The pixels no more than Radius from the middle.
+    Circle,
+    /// The pixels whose steps across and down add up to no more than
+    /// Radius.
+    Diamond,
 }
 
 /// A click of the Magic Mask.
@@ -6127,7 +6315,7 @@ impl KeyMix {
 }
 
 /// A keyframe of a corrector or a key mixer: every value of the node on
-/// one frame.
+/// one frame, but the windows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct GradeKey {
     /// On a clip, the source frame, counted as the `frame` of a `Keyframe`
@@ -6168,13 +6356,6 @@ pub struct GradeKey {
     /// leaves it out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mix: Vec<KeyMix>,
-    /// The windows of a corrector on this frame, in the order of the
-    /// `windows` of the node. The numbers blend as the values do. `on`,
-    /// `invert`, `mask` and `name` change on the frame of the next
-    /// keyframe, and so do the points of a list of another length. A key
-    /// mixer leaves it out.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub windows: Vec<GradeWindow>,
     /// A mark of Add EDL Marks on Tracks, on an edit of the timeline.
     /// Delete EDL Marks on Tracks removes only these marks. Left out when
     /// not.
@@ -6334,6 +6515,35 @@ pub struct Corrector {
     /// The Intensity of each Custom curve, red, green, blue and luma, from 0
     /// (no change) to 100 (the whole curve). Usual: 100.
     pub curve_intensity: [f64; 4],
+    /// The Hue vs Hue curve: a list of points `[hue, rotate]`, with hues
+    /// that go up. A hue is from 0 to below 1: 0 red, 1/6 yellow, 1/3
+    /// green, 1/2 cyan, 2/3 blue and 5/6 magenta. The rotate is from -180
+    /// to 180 degrees. The curve goes on past 1 to the first point. With no
+    /// point, the curve changes nothing. Usual: no point.
+    pub hue_vs_hue: Vec<[f64; 2]>,
+    /// The Hue vs Sat curve: a list of points `[hue, saturation]`, with the
+    /// hues of `hue_vs_hue`. The saturation is a gain from 0 to 2, 1 for no
+    /// change. Usual: no point.
+    pub hue_vs_sat: Vec<[f64; 2]>,
+    /// The Hue vs Lum curve: a list of points `[hue, lum]`, with the hues of
+    /// `hue_vs_hue`. The lum is a gain of the luma from 0 to 2, 1 for no
+    /// change. Usual: no point.
+    pub hue_vs_lum: Vec<[f64; 2]>,
+    /// The Lum vs Sat curve: a list of points `[luma, saturation]`, with
+    /// lumas from 0 to 1 that go up. The first point is at 0 and the last
+    /// point at 1. The saturation is a gain from 0 to 2. Usual: `[0, 1]` and
+    /// `[1, 1]`.
+    pub lum_vs_sat: Vec<[f64; 2]>,
+    /// The Sat vs Sat curve: a list of points `[saturation, gain]`, with
+    /// saturations from 0 to 1 that go up. A primary or a secondary color
+    /// has the saturation 1. The first point is at 0 and the last point is
+    /// at 1. The gain of the saturation is from 0 to 2. Usual: `[0, 1]` and
+    /// `[1, 1]`.
+    pub sat_vs_sat: Vec<[f64; 2]>,
+    /// The Sat vs Lum curve: a list of points `[saturation, lum]`, with the
+    /// saturations of `sat_vs_sat`. The lum is a gain of the luma, from 0
+    /// to 2. Usual: `[0, 1]` and `[1, 1]`.
+    pub sat_vs_lum: Vec<[f64; 2]>,
     /// The Auto Color tool of the node or viewer Tools. Left out until
     /// Auto Color runs on this corrector, and after its reset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6377,6 +6587,12 @@ impl Default for Corrector {
             high_range: 0.55,
             curves: std::array::from_fn(|_| NEUTRAL_CURVE.to_vec()),
             curve_intensity: [FULL_INTENSITY; 4],
+            hue_vs_hue: Vec::new(),
+            hue_vs_sat: Vec::new(),
+            hue_vs_lum: Vec::new(),
+            lum_vs_sat: FLAT_CURVE.to_vec(),
+            sat_vs_sat: FLAT_CURVE.to_vec(),
+            sat_vs_lum: FLAT_CURVE.to_vec(),
             auto_color: None,
         }
     }
@@ -6389,6 +6605,70 @@ pub const NEUTRAL_CURVE: [[f64; 2]; 2] = [[0.0, 0.0], [1.0, 1.0]];
 pub const FULL_INTENSITY: f64 = 100.0;
 
 pub const MOST_CURVE_POINTS: usize = 1024;
+
+pub const FLAT_CURVE: [[f64; 2]; 2] = [[0.0, 1.0], [1.0, 1.0]];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HslCurve {
+    HueVsHue,
+    HueVsSat,
+    HueVsLum,
+    LumVsSat,
+    SatVsSat,
+    SatVsLum,
+}
+
+impl HslCurve {
+    pub const ALL: [HslCurve; 6] = [
+        HslCurve::HueVsHue,
+        HslCurve::HueVsSat,
+        HslCurve::HueVsLum,
+        HslCurve::LumVsSat,
+        HslCurve::SatVsSat,
+        HslCurve::SatVsLum,
+    ];
+
+    pub fn field(self) -> &'static str {
+        match self {
+            HslCurve::HueVsHue => "hue_vs_hue",
+            HslCurve::HueVsSat => "hue_vs_sat",
+            HslCurve::HueVsLum => "hue_vs_lum",
+            HslCurve::LumVsSat => "lum_vs_sat",
+            HslCurve::SatVsSat => "sat_vs_sat",
+            HslCurve::SatVsLum => "sat_vs_lum",
+        }
+    }
+
+    pub fn around(self) -> bool {
+        matches!(
+            self,
+            HslCurve::HueVsHue | HslCurve::HueVsSat | HslCurve::HueVsLum
+        )
+    }
+
+    pub fn range(self) -> (f64, f64) {
+        match self {
+            HslCurve::HueVsHue => (-HALF_TURN, HALF_TURN),
+            _ => (0.0, 2.0),
+        }
+    }
+
+    pub fn neutral(self) -> f64 {
+        match self {
+            HslCurve::HueVsHue => 0.0,
+            _ => 1.0,
+        }
+    }
+
+    pub fn usual(self) -> Vec<[f64; 2]> {
+        match self.around() {
+            true => Vec::new(),
+            false => FLAT_CURVE.to_vec(),
+        }
+    }
+}
+
+pub const HALF_TURN: f64 = 180.0;
 
 impl Corrector {
     pub fn is_usual(&self) -> bool {
@@ -6405,6 +6685,32 @@ impl Corrector {
 
     pub fn auto_tool(&self) -> Option<&AutoColor> {
         self.auto_color.as_ref().filter(|a| a.on)
+    }
+
+    pub fn hsl(&self, c: HslCurve) -> &Vec<[f64; 2]> {
+        match c {
+            HslCurve::HueVsHue => &self.hue_vs_hue,
+            HslCurve::HueVsSat => &self.hue_vs_sat,
+            HslCurve::HueVsLum => &self.hue_vs_lum,
+            HslCurve::LumVsSat => &self.lum_vs_sat,
+            HslCurve::SatVsSat => &self.sat_vs_sat,
+            HslCurve::SatVsLum => &self.sat_vs_lum,
+        }
+    }
+
+    pub fn hsl_mut(&mut self, c: HslCurve) -> &mut Vec<[f64; 2]> {
+        match c {
+            HslCurve::HueVsHue => &mut self.hue_vs_hue,
+            HslCurve::HueVsSat => &mut self.hue_vs_sat,
+            HslCurve::HueVsLum => &mut self.hue_vs_lum,
+            HslCurve::LumVsSat => &mut self.lum_vs_sat,
+            HslCurve::SatVsSat => &mut self.sat_vs_sat,
+            HslCurve::SatVsLum => &mut self.sat_vs_lum,
+        }
+    }
+
+    pub fn hsl_changed(&self) -> bool {
+        HslCurve::ALL.iter().any(|c| *self.hsl(*c) != c.usual())
     }
 }
 
@@ -6574,16 +6880,21 @@ pub struct Node {
     /// with keyframes follows them. Left out when it has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<EffectKeys>,
-    /// The pattern of a tracker that its `center` follows. On each frame,
-    /// the center is then the middle of the pattern plus the `offset` of
-    /// the pattern, and its own center is at its usual value, with no
-    /// keyframes. A path that `motion.track` made keeps its first box
-    /// before it starts and its last box after it ends. On a frame where a
-    /// path of `motion.find` has no box, a mask that follows it has no
-    /// shape. Left out, the node has its own center. When `comp.set` stops
-    /// the connection, the center keeps the point of that frame.
+    /// The output of a tracker that its `center` follows. Its own center
+    /// is then at its usual value, with no keyframes. A path that
+    /// `motion.track` made keeps its first box before it starts and its
+    /// last box after it ends. On a frame where a path of `motion.find` has
+    /// no box, a mask that follows it has no shape. Left out, the node has
+    /// its own center. When `comp.set` stops the connection, the center
+    /// keeps the point of that frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connect: Option<Connect>,
+    /// The numbers of the node that follow outputs of trackers, one for
+    /// each number. Such a number is at its usual value, with no keyframes.
+    /// When `comp.set` takes a number out of the list, the number keeps its
+    /// value of that frame. A tracker takes none. Left out when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connect_numbers: Vec<NumberConnect>,
 }
 
 /// What a node does.
@@ -6616,7 +6927,7 @@ pub enum Tool {
     Merge(Merge),
     /// Text on a clear picture of the size of the clip's own picture. Its
     /// `effect_mask` crops it.
-    TextPlus(TextPlus),
+    TextPlus(Box<TextPlus>),
     /// A picture of one color or of blended colors. Its `effect_mask` crops
     /// it.
     Background(Background),
@@ -6671,6 +6982,11 @@ pub struct Tracker {
     /// take it. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtractive_additive: Option<f64>,
+    /// On, a merge or a tracker that takes the picture of a `match_move`
+    /// reads it as this tracker made it. Off, it reads the moved picture,
+    /// once, through the two transforms. Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flatten_transform: bool,
     /// Off, a `match_move` does not follow the move of the pivot. Usual:
     /// on.
     #[serde(default = "on", skip_serializing_if = "is_on")]
@@ -7022,19 +7338,82 @@ pub struct Pattern {
     pub keys: Vec<EffectKeys>,
 }
 
-/// The pattern of a tracker that the center of a node follows.
+/// An output of a tracker that the center of a node follows.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Connect {
     /// The name of the tracker node in the same composition.
     pub tracker: String,
-    /// The number of the pattern in the list of the tracker, from 1.
-    pub pattern: u32,
+    /// The number of the pattern in the list of the tracker, from 1. Left
+    /// out for an output of the whole tracker: `steady_axis`, and its own
+    /// `steady_position` and `unsteady_position`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<u32>,
+    /// Which output of the pattern or of the tracker. Usual:
+    /// `offset_position`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<PointOutput>,
     /// On, a mask also grows, shrinks and turns with the box of the
     /// pattern: its width, its height and its points are then fractions of
-    /// that box. Off, only its center follows. Only a mask takes it.
-    /// Usual: off.
+    /// that box. Off, only its center follows. Only a mask takes it, with
+    /// `offset_position`. Usual: off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub size: bool,
+}
+
+/// An output of a tracker that gives a point, as fractions of the picture
+/// from its bottom left, with any `operation`. The output of a pattern
+/// refers to its place on the first frame of its path. The output of the
+/// whole tracker refers to the places at its `reference_time`, about the
+/// pivot of its `pivot_type`. On the current frame, each place there has
+/// the `offset` of its pattern.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PointOutput {
+    /// The middle of the pattern plus the `offset` of the pattern.
+    #[default]
+    OffsetPosition,
+    /// The same point as `offset_position`.
+    PerspectiveOffsetPosition,
+    /// `[0.5, 0.5]` less the move since the reference place: the move of
+    /// the pattern, or the move of the pivot for the whole tracker. A
+    /// center there counters the move.
+    SteadyPosition,
+    /// `[0.5, 0.5]` plus the move since the reference place.
+    UnsteadyPosition,
+    /// The pivot on the frame. Only the whole tracker gives it.
+    SteadyAxis,
+}
+
+/// A number of a node that follows an output of a tracker.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct NumberConnect {
+    /// The number: one value of the node that is not a point, for example
+    /// `size` or `angle`.
+    pub value: EffectValue,
+    /// The name of the tracker node in the same composition.
+    pub tracker: String,
+    /// Which output of the tracker.
+    pub output: NumberOutput,
+}
+
+/// An output of a tracker that gives a number, with any `operation`. The
+/// turn and the size come from the places of the patterns, as for a
+/// `match_move` with `match_rotation` and `match_scaling` on. On the
+/// current frame, each place has the `offset` of its pattern. With one
+/// pattern, the turn is 0 and the size is 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NumberOutput {
+    /// The degrees that counter the turn: the turn, clockwise.
+    SteadyAngle,
+    /// The size that counters the change of size: the weighted mean of
+    /// |P - C| at the reference / |P - C| now. P is the place of a pattern
+    /// and C the pivot, in pixels.
+    SteadySize,
+    /// The degrees of the turn, counterclockwise.
+    UnsteadyAngle,
+    /// 1 / `steady_size`.
+    UnsteadySize,
 }
 
 /// A merge of the picture on the `foreground` of its node over the
@@ -7067,6 +7446,11 @@ pub struct Merge {
     /// undoes its `center`, `angle` and `size`. Usual: off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub invert_transform: bool,
+    /// On, a merge or a tracker that takes this picture reads it as this
+    /// merge made it. Off, it reads the foreground of this merge, once,
+    /// through the two transforms. Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flatten_transform: bool,
     /// What lies around the foreground. Usual: `canvas`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edges: Option<MergeEdges>,
@@ -7553,12 +7937,12 @@ pub struct FastNoise {
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub lock_xy: bool,
     /// How fine the noise is: the cells of the noise across the width of
-    /// the picture, and with `lock_xy` also across its height, from 0 to
-    /// 1000000. Usual: 2.
+    /// the picture, from 0 to 1000000. With `lock_xy`, the cells are square.
+    /// Usual: 2.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<f64>,
-    /// Without `lock_xy`, the cells of the noise across the height of the
-    /// picture, from 0 to 1000000. Usual: 2.
+    /// Without `lock_xy`, the cells of the noise up a distance of one width
+    /// of the picture, from 0 to 1000000. Usual: 2.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub y_scale: Option<f64>,
     /// Turns the noise counterclockwise about `center`, in degrees, from
@@ -7675,9 +8059,10 @@ pub struct TextPlus {
     /// 1000000. At
     /// -1 the top of the block, which is one em less the descent of the font
     /// above the first baseline. At 1 the last baseline. In between, a
-    /// straight blend; 0 is the middle. In a text box, where the lines lie
-    /// down the box: -1 the first ascent on its top, 1 the last descent on
-    /// its bottom. Usual: 0.
+    /// straight blend; 0 is the middle. In a text box with `wrap_to_box` or
+    /// `clip_to_box`, where the lines lie down the box: -1 the first ascent
+    /// on its top, 1 the last descent on its bottom. Without both, the
+    /// block above lies down the box in the same way. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vertical_anchor: Option<f64>,
     /// The point of each line that goes on `center`, across, from -1000000
@@ -7709,16 +8094,28 @@ pub struct TextPlus {
     /// picture, from 0 to 1000000. Usual: 0.5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub height: Option<f64>,
-    /// On, the lines of a `text_box` break at spaces to fit its width.
-    /// Usual: on.
+    /// On, the lines of a `text_box` break at spaces to fit its width. A
+    /// word wider than the box breaks between its letters. Usual: on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrap_to_box: Option<bool>,
-    /// On, a `text_box` cuts off the text outside it. Usual: off.
+    /// On, a `text_box` draws only the characters that are fully inside it.
+    /// Usual: off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub clip_to_box: bool,
     /// How the characters fit along the `circle`. Usual: `spacing`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fit_characters: Option<FitCharacters>,
+    /// The points of the `path`, each `[in handle, point, out handle]`, each
+    /// `[x, y]` in picture widths and picture heights from `center`, y up. A
+    /// segment goes from a point by its out handle and the in handle of the
+    /// next point. At most 128 points. Usual: no points.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<CurvePoint>,
+    /// Where the anchor of the text lies along the `path`, as a part of its
+    /// length from its first point, from -1000000 to 1000000. Out of 0 to
+    /// 1, the text goes on along the line of the end. Usual: 0.5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position_on_path: Option<f64>,
     /// Where the text goes, `[x, y]` as fractions of the picture from its
     /// bottom left, each from -1000000 to 1000000. Usual: `[0.5, 0.5]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7730,10 +8127,162 @@ pub struct TextPlus {
     /// Degrees the text is turned counterclockwise about `center`. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub angle: Option<f64>,
+    /// Degrees the text turns about the line across `center`. At 90 its
+    /// top goes away from the viewer. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_rotation: Option<f64>,
+    /// Degrees the text turns about the line up through `center`. At 90 its
+    /// right side comes toward the viewer. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_rotation: Option<f64>,
+    /// The order of the three turns of the text. Usual: `xyz`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation_order: Option<RotationOrder>,
+    /// How far the text goes away from the viewer, in picture widths, from
+    /// -1000000 to 1000000. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub center_z: Option<f64>,
+    /// The viewer looks at `center` from 1 / perspective picture widths in
+    /// front of it, from -1000000 to 1000000. At 0 the depth of a point does
+    /// not move it. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub perspective: Option<f64>,
+    /// Each space between two words grows by (word spacing - 1) × its own
+    /// width, from -1000000 to 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word_spacing: Option<f64>,
+    /// How each character changes about its axis: the middle of its
+    /// advance, on its baseline. Usual: no change.
+    #[serde(default, skip_serializing_if = "TextTransform::is_usual")]
+    pub character: TextTransform,
+    /// How each word changes about its axis: the middle of its advance, on
+    /// its baseline. A word changes after its characters. Usual: no change.
+    #[serde(default, skip_serializing_if = "TextTransform::is_usual")]
+    pub word: TextTransform,
+    /// How each line changes about its axis: the middle of its advance, on
+    /// its baseline. A line changes after its words. Usual: no change.
+    #[serde(default, skip_serializing_if = "TextTransform::is_usual")]
+    pub line: TextTransform,
+    /// The order in which the shading elements draw. Usual: `priority`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort_by: Option<SortBy>,
     /// The shading elements that are not at their usual values, one for
     /// each `element` at most. Usual: none, and then only element 1 is on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shading: Vec<ShadingElement>,
+}
+
+/// The order in which the shading elements of a text draw, from the back to
+/// the front.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SortBy {
+    /// By the `priority` of each element. Of two elements with the same
+    /// priority, the lower `element` draws over.
+    #[default]
+    Priority,
+    /// By the `offset_z` of each element: the farthest element draws at the
+    /// back. Elements at the same depth draw in the order of `priority`.
+    ZPosition,
+}
+
+/// How a shading element of a `text_plus` is colored.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorType {
+    /// One `color`.
+    #[default]
+    Solid,
+    /// The `stops` of a gradient, from the bottom to the top of the box of
+    /// its `mapping_level`.
+    Gradient,
+}
+
+/// The box that one gradient of a shading element spans. The box goes with
+/// the characters as they move and turn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MappingLevel {
+    /// The picture.
+    FullImage,
+    /// The whole text: from the last baseline up to one em less the descent
+    /// of the font above the first baseline, as wide as the widest line.
+    Text,
+    /// Each line: its advance with the descent of the font added at each
+    /// side, from the descent to the ascent of the font.
+    Line,
+    /// Each word: its advance with the descent of the font added at each
+    /// side, from the descent to the ascent of the font.
+    Word,
+    /// Each character: its advance, from the descent to the ascent of the
+    /// font.
+    #[default]
+    Character,
+}
+
+/// The order of three turns in 3D. `xyz` turns about x first, then about y,
+/// then about z.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RotationOrder {
+    /// X, then y, then z.
+    #[default]
+    Xyz,
+    /// X, then z, then y.
+    Xzy,
+    /// Y, then x, then z.
+    Yxz,
+    /// Y, then z, then x.
+    Yzx,
+    /// Z, then x, then y.
+    Zxy,
+    /// Z, then y, then x.
+    Zyx,
+}
+
+/// How each character, word or line of a `text_plus` changes about its
+/// axis. It is sized, then sheared, then turned. W is the width of the
+/// picture. A field left out is at its usual value.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct TextTransform {
+    /// The axis moves by `[x, y]` × W, y up, each from -1000000 to 1000000.
+    /// Usual: `[0, 0]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pivot: Option<[f64; 2]>,
+    /// The axis moves away from the viewer by this × W, from -1000000 to
+    /// 1000000. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pivot_z: Option<f64>,
+    /// Degrees it turns counterclockwise about the axis. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<f64>,
+    /// Degrees it turns about the line across the axis. At 90 its top goes
+    /// away from the viewer. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_rotation: Option<f64>,
+    /// Degrees it turns about the line up through the axis. At 90 its right
+    /// side comes toward the viewer. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_rotation: Option<f64>,
+    /// The order of its three turns. Usual: `xyz`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation_order: Option<RotationOrder>,
+    /// Each point moves left by this × its height above the axis, from
+    /// -1000000 to 1000000. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shear_x: Option<f64>,
+    /// Each point moves down by this × its distance to the right of the
+    /// axis, from -1000000 to 1000000. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shear_y: Option<f64>,
+    /// Its width grows by this about the axis, from -1000000 to 1000000.
+    /// Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_x: Option<f64>,
+    /// Its height grows by this about the axis, from -1000000 to 1000000.
+    /// Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_y: Option<f64>,
 }
 
 /// One of the eight shading elements of a `text_plus`: a fill, an outline
@@ -7764,6 +8313,28 @@ pub struct ShadingElement {
     /// How much of it shows, from 0 to 1. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opacity: Option<f64>,
+    /// How it is colored. Usual: `solid`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_type: Option<ColorType>,
+    /// The colors of a `gradient`, from 2 to 64 stops. Left out, black at
+    /// 0 and white at 1.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stops: Vec<GradientStop>,
+    /// What one `gradient` spans. Usual: `character`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping_level: Option<MappingLevel>,
+    /// Turns a `gradient` counterclockwise about the middle of its box, in
+    /// degrees, from -1000000 to 1000000. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping_angle: Option<f64>,
+    /// Makes a `gradient` longer about the middle of its box, from -1000000
+    /// to 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping_size: Option<f64>,
+    /// Makes a `gradient` longer along its own line, after `mapping_size`,
+    /// from -1000000 to 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping_aspect: Option<f64>,
     /// The width of an outline, thickness × S × W, from 0 to 1000000. The
     /// outline is centered on the edge. Usual: 0.02.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7789,19 +8360,39 @@ pub struct ShadingElement {
     /// 1000000. It goes up to half of the shorter side. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub round: Option<f64>,
-    /// How soft it is across, from 0 to 1000000. Usual: 5 for element 3,
-    /// else 0.
+    /// How soft it is across, from 0 to 1000000. Each character, outline
+    /// or border blurs alone, and then draws over the ones before it.
+    /// Usual: 5 for element 3, else 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub softness_x: Option<f64>,
     /// How soft it is down, from 0 to 1000000. Usual: 5 for element 3,
     /// else 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub softness_y: Option<f64>,
+    /// Makes the soft element brighter, × 1 ÷ (1 − this), from 0 to 1. The
+    /// values can go above 1. It has no effect without softness. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub softness_glow: Option<f64>,
+    /// How much of the soft element shows, from 0 to 1. The sharp element
+    /// fills the rest. It has no effect without softness. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub softness_blend: Option<f64>,
     /// How far it moves, `[x, y]` in units of S × W, up, each from -1000000
     /// to 1000000. It turns and sizes with the text. Usual: `[0.05, -0.05]`
     /// for element 3, else `[0, 0]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<[f64; 2]>,
+    /// How far it moves away from the viewer, in units of S × W, from
+    /// -1000000 to 1000000. It turns and sizes with the text. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset_z: Option<f64>,
+    /// How each character changes about its axis, before its own
+    /// `character` change. Its `pivot` and `pivot_z` are in units of S × W.
+    /// A border changes about the axis of its `border_level`, a `text`
+    /// border about `center`. Its `rotation_order` stays `xyz`. Usual: no
+    /// change.
+    #[serde(default, skip_serializing_if = "TextTransform::is_usual")]
+    pub transform: TextTransform,
     /// Its place in the stack, from -1000000 to 1000000. Usual: 9 less its
     /// element.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7830,6 +8421,12 @@ pub enum TextLayout {
     /// anchor sets how far out the lines lie: at 1 the last baseline is on
     /// the circle.
     Circle,
+    /// The lines run along `path`. The text is laid out as for `point`,
+    /// with its anchor at `position_on_path`. Each character turns with the
+    /// path at the middle of its advance. The vertical anchor sets how far
+    /// the lines lie from the path: at 1 the last baseline is on the path.
+    /// With fewer than two points, the text lies as for `point`.
+    Path,
 }
 
 /// How the characters of a `text_plus` fit along its `circle`. A character
@@ -8333,11 +8930,16 @@ pub struct EffectKeys {
 /// `angle`, `corner_radius`, `size`, `z_rotation`, `x_rotation` and
 /// `y_rotation` of a mask. A blur and an effect also have `blend`. A
 /// `text_plus` has `size`, `tracking`, `line_spacing`, its two anchors and
-/// its two justifies, `center`, `layout_size`, `angle`, and `width` and
-/// `height` of its text box. A shading element of a `text_plus` has `opacity`, its color, `softness_x`,
-/// `softness_y`, `shading_offset` and `priority`, with `thickness` on an
+/// its two justifies, `center`, `layout_size`, `angle`, `position_on_path`,
+/// `width` and `height` of its text box, `word_spacing`, `x_rotation`,
+/// `y_rotation`, `center_z`, `perspective`, and the pivots, the angles, the
+/// shears and the sizes of its `character`, `word` and `line` transforms,
+/// from `character_pivot` to `line_y_rotation`. A shading element of a `text_plus` has `opacity`, its color, `softness_x`,
+/// `softness_y`, `softness_glow`, `softness_blend`, `shading_offset`, `shading_offset_z` and `priority`, `mapping_angle`,
+/// `mapping_size` and `mapping_aspect` of a gradient, with `thickness` on an
 /// outline, and `extend_horizontal`, `extend_vertical` and `round` on a
-/// border. A `background` has the four channels of each of its four
+/// border, and the pivot, the angles, the shears and the sizes of its
+/// `transform`, from `shading_pivot` to `shading_size_y`. A `background` has the four channels of each of its four
 /// colors, from `top_left_red` to `bottom_right_alpha`, and `start`, `end`
 /// and `offset` of its gradient. A `fast_noise` has `center`, `detail`,
 /// `brightness`, `contrast`, `scale`, `y_scale`, `angle`, `seethe`,
@@ -8353,7 +8955,7 @@ pub struct EffectKeys {
 /// `tracker` has `x_offset` and `y_offset`, and a `point` pattern also
 /// `search_width` and `search_height`.
 /// `freeze` of a Film Grain is a curve from 0 to 1. Freeze is on where the
-/// curve is 0.5 or more.
+/// curve is 0.5 or more. A Color Space Transform has `max_output`.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -8432,6 +9034,7 @@ pub enum EffectValue {
     MediumDetails,
     LargeDetails,
     SharpenChroma,
+    MaxOutput,
     YSize,
     Level,
     SoftEdge,
@@ -8453,6 +9056,37 @@ pub enum EffectValue {
     Tracking,
     LineSpacing,
     LayoutSize,
+    PositionOnPath,
+    CharacterPivot,
+    CharacterAngle,
+    CharacterShearX,
+    CharacterShearY,
+    CharacterSizeX,
+    CharacterSizeY,
+    WordSpacing,
+    WordPivot,
+    WordAngle,
+    WordShearX,
+    WordShearY,
+    WordSizeX,
+    WordSizeY,
+    LinePivot,
+    LineAngle,
+    LineShearX,
+    LineShearY,
+    LineSizeX,
+    LineSizeY,
+    CenterZ,
+    Perspective,
+    CharacterPivotZ,
+    CharacterXRotation,
+    CharacterYRotation,
+    WordPivotZ,
+    WordXRotation,
+    WordYRotation,
+    LinePivotZ,
+    LineXRotation,
+    LineYRotation,
     VerticalAnchor,
     HorizontalAnchor,
     VerticalJustify,
@@ -8463,7 +9097,22 @@ pub enum EffectValue {
     Round,
     SoftnessX,
     SoftnessY,
+    SoftnessGlow,
+    SoftnessBlend,
     ShadingOffset,
+    ShadingOffsetZ,
+    ShadingPivot,
+    ShadingPivotZ,
+    ShadingAngle,
+    ShadingXRotation,
+    ShadingYRotation,
+    ShadingShearX,
+    ShadingShearY,
+    ShadingSizeX,
+    ShadingSizeY,
+    MappingAngle,
+    MappingSize,
+    MappingAspect,
     Priority,
     TopLeftRed,
     TopLeftGreen,
@@ -8691,8 +9340,7 @@ pub struct Vignette {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anamorphism: Option<f64>,
     /// The middle of the shape, in `advanced`, `[x, y]` as fractions of the
-    /// picture from its bottom left, each from -1000000 to 1000000. Usual:
-    /// `[0.5, 0.5]`.
+    /// picture from its bottom left, each from 0 to 1. Usual: `[0.5, 0.5]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub center: Option<[f64; 2]>,
     /// How soft the edge of the shape is, from 0 to 1. Usual: 0.5.
@@ -8746,31 +9394,118 @@ pub struct Sharpen {
 
 /// A color space transform. It decodes `input_gamma` to linear light,
 /// changes the primaries of `input_color_space` to those of
-/// `output_color_space` through CIE XYZ, and encodes `output_gamma`. It does
-/// no white point adaptation. Only Nikon N-Log, Apple Log and the ACEScct
-/// decode stop the colors. The alpha does not change. It works on the code
-/// values, after the transform and the crop.
+/// `output_color_space` through CIE XYZ, and encodes `output_gamma`. The
+/// inverse OOTF works after the decode, the gamut mapping and the forward
+/// OOTF before the encode. Nikon N-Log, Apple Log, the ACEScct decode and the
+/// PQ curves stop the colors. The alpha does not change. It works on the code values, after the transform and the
+/// crop.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ColorSpaceTransform {
-    /// The primaries of the picture that comes in. Usual: `rec709`.
+    /// The primaries of the picture that comes in. Usual: `use_timeline`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_color_space: Option<TransformSpace>,
-    /// The curve of the picture that comes in. Usual: `gamma24`.
+    /// The curve of the picture that comes in. Usual: `use_timeline`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_gamma: Option<TransformGamma>,
-    /// The primaries of the picture that goes out. Usual: `rec709`.
+    /// The primaries of the picture that goes out. Usual: `use_timeline`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_color_space: Option<TransformSpace>,
-    /// The curve of the picture that goes out. Usual: `gamma24`.
+    /// The curve of the picture that goes out. Usual: `use_timeline`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_gamma: Option<TransformGamma>,
+    /// How the light of the input fits into the range of the output.
+    /// Usual: `none`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone_mapping: Option<TransformToneMapping>,
+    /// With `tone_mapping` `clip`, `max_output` is the top of the output
+    /// when it is below the peak of `output_gamma`. Usual: false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_max_output: Option<bool>,
+    /// The top of the output in nits, from 48 to 10000, with
+    /// `custom_max_output`. Usual: 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output: Option<f64>,
+    /// What happens to colors outside the output gamut. Usual: `none`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gamut_mapping: Option<TransformGamutMapping>,
+    /// Applies the OOTF of `output_gamma` before the encode: scene light to
+    /// display light. Usual: false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forward_ootf: Option<bool>,
+    /// Applies the inverse OOTF of `input_gamma` after the decode: display
+    /// light to scene light. Usual: false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inverse_ootf: Option<bool>,
+    /// Changes the white of `input_color_space` to that of
+    /// `output_color_space` with a linear CAT02. Off, the primaries change
+    /// and the whites do not. Usual: true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub white_point_adaptation: Option<bool>,
+    /// 1.0 in the linear light of the ST2084 and HLG gammas is 203 nits.
+    /// Off, it is 100 nits. Usual: true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diffuse_white_203: Option<bool>,
+}
+
+/// How a color space transform fits the light of the input into the range
+/// of the output, in the order of the menu.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransformToneMapping {
+    /// The light stays as it is.
+    #[default]
+    None,
+    /// The light stops at the low end and the top of the output gamma.
+    Clip,
+}
+
+impl TransformToneMapping {
+    pub const ALL: [TransformToneMapping; 2] = [Self::None, Self::Clip];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Clip => "Clip",
+        }
+    }
+}
+
+/// What a color space transform does to colors outside the output gamut, in
+/// the order of the menu.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransformGamutMapping {
+    /// They stay as they are.
+    #[default]
+    None,
+    /// Each value below 0 in the output linear light becomes 0.
+    Clip,
+}
+
+impl TransformGamutMapping {
+    pub const ALL: [TransformGamutMapping; 2] = [Self::None, Self::Clip];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Clip => "Clip",
+        }
+    }
 }
 
 /// The primaries of a color space transform, in the order of the menu. Each
-/// has a D65 white.
+/// has a D65 white, unless its doc names another white.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TransformSpace {
+    /// The color space of the timeline: `rec709` in an SDR timeline and
+    /// `rec2100` in an HDR timeline.
+    #[default]
+    UseTimeline,
+    /// ACES AP0, of ACES2065-1, with the ACES white.
+    AcesAp0,
+    /// ACES AP1, of ACEScg and ACEScct, with the ACES white.
+    AcesAp1,
     /// Adobe RGB (1998).
     AdobeRgb,
     /// ARRI Wide Gamut 3, of ALEXA cameras with LogC3.
@@ -8790,10 +9525,13 @@ pub enum TransformSpace {
     FujifilmFGamutC,
     /// Panasonic V-Gamut.
     PanasonicVGamut,
+    /// P3 with a D60 white: x 0.32169, y 0.3378.
+    P3D60,
     /// P3 with a D65 white.
     P3D65,
+    /// P3 with the DCI white: x 0.314, y 0.351.
+    P3Dci,
     /// ITU-R BT.709, as HD video is.
-    #[default]
     Rec709,
     /// ITU-R BT.2020. Fujifilm F-Gamut and Nikon N-Gamut are the same.
     Rec2020,
@@ -8811,10 +9549,15 @@ pub enum TransformSpace {
     SonySGamut3Cine,
     /// sRGB: the primaries of BT.709.
     Srgb,
+    /// CIE XYZ, with the white E.
+    XyzCie,
 }
 
 impl TransformSpace {
-    pub const ALL: [TransformSpace; 19] = [
+    pub const ALL: [TransformSpace; 25] = [
+        Self::UseTimeline,
+        Self::AcesAp0,
+        Self::AcesAp1,
         Self::AdobeRgb,
         Self::ArriWideGamut3,
         Self::ArriWideGamut4,
@@ -8824,7 +9567,9 @@ impl TransformSpace {
         Self::DjiDGamut,
         Self::FujifilmFGamutC,
         Self::PanasonicVGamut,
+        Self::P3D60,
         Self::P3D65,
+        Self::P3Dci,
         Self::Rec709,
         Self::Rec2020,
         Self::Rec2100,
@@ -8834,10 +9579,14 @@ impl TransformSpace {
         Self::SonySGamut3,
         Self::SonySGamut3Cine,
         Self::Srgb,
+        Self::XyzCie,
     ];
 
     pub fn title(self) -> &'static str {
         match self {
+            Self::UseTimeline => "Use Timeline",
+            Self::AcesAp0 => "ACES (AP0)",
+            Self::AcesAp1 => "ACES (AP1)",
             Self::AdobeRgb => "Adobe RGB",
             Self::ArriWideGamut3 => "ARRI Wide Gamut 3",
             Self::ArriWideGamut4 => "ARRI Wide Gamut 4",
@@ -8847,7 +9596,9 @@ impl TransformSpace {
             Self::DjiDGamut => "DJI D-Gamut",
             Self::FujifilmFGamutC => "Fujifilm F-Gamut C",
             Self::PanasonicVGamut => "Panasonic V-Gamut",
+            Self::P3D60 => "P3-D60",
             Self::P3D65 => "P3-D65",
+            Self::P3Dci => "P3-DCI",
             Self::Rec709 => "Rec.709",
             Self::Rec2020 => "Rec.2020",
             Self::Rec2100 => "Rec.2100",
@@ -8857,6 +9608,7 @@ impl TransformSpace {
             Self::SonySGamut3 => "Sony S-Gamut3",
             Self::SonySGamut3Cine => "Sony S-Gamut3.Cine",
             Self::Srgb => "sRGB",
+            Self::XyzCie => "XYZ (CIE)",
         }
     }
 }
@@ -8866,6 +9618,11 @@ impl TransformSpace {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TransformGamma {
+    /// The curve of the timeline: `gamma24` in an SDR timeline,
+    /// `rec2100_st2084` in a PQ timeline and `rec2100_hlg` in an HLG
+    /// timeline.
+    #[default]
+    UseTimeline,
     /// ACEScct, of Academy S-2016-001.
     Acescct,
     /// A pure power of 256 / 563, as Adobe RGB (1998) is. It mirrors
@@ -8873,6 +9630,8 @@ pub enum TransformGamma {
     AdobeRgb,
     /// Apple Log.
     AppleLog,
+    /// The hybrid log-gamma of ARIB STD-B67, as `rec2100_hlg`.
+    AribStdB67Hlg,
     /// ARRI LogC3, at EI 800.
     ArriLogC3,
     /// ARRI LogC4.
@@ -8898,7 +9657,6 @@ pub enum TransformGamma {
     Gamma22,
     /// A pure power of 1 / 2.4, as the BT.1886 display is. It mirrors below
     /// 0.
-    #[default]
     Gamma24,
     /// A pure power of 1 / 2.5. It mirrors below 0.
     Gamma25,
@@ -8915,6 +9673,17 @@ pub enum TransformGamma {
     /// The camera curve of ITU-R BT.709. Below its cut it is a line, also
     /// below 0.
     Rec709,
+    /// The hybrid log-gamma of ITU-R BT.2100, for a 1000-nit display. 1.0 in
+    /// linear light is 203 nits. The system gamma of 1.2 works on the BT.2020
+    /// luminance, not on each value.
+    Rec2100Hlg,
+    /// As `rec2100_hlg`.
+    Rec2100HlgScene,
+    /// The PQ curve of SMPTE ST 2084. 1.0 in linear light is 203 nits. The
+    /// code values stop at 0 and 1.
+    Rec2100St2084,
+    /// As `rec2100_st2084`.
+    Rec2100St2084Scene,
     /// RED Log3G10.
     RedLog3G10,
     /// Sony S-Log.
@@ -8926,13 +9695,31 @@ pub enum TransformGamma {
     /// The sRGB curve of IEC 61966-2-1. Below its cut it is a line, also below
     /// 0.
     Srgb,
+    /// As `rec2100_st2084`.
+    St2084,
+    /// As `st2084`, but the encode stops the light at 300 nits.
+    St2084Nit300,
+    /// As `st2084`, but the encode stops the light at 500 nits.
+    St2084Nit500,
+    /// As `st2084`, but the encode stops the light at 800 nits.
+    St2084Nit800,
+    /// As `st2084`, but the encode stops the light at 1000 nits.
+    St2084Nit1000,
+    /// As `st2084`, but the encode stops the light at 2000 nits.
+    St2084Nit2000,
+    /// As `st2084`, but the encode stops the light at 3000 nits.
+    St2084Nit3000,
+    /// As `st2084`, but the encode stops the light at 4000 nits.
+    St2084Nit4000,
 }
 
 impl TransformGamma {
-    pub const ALL: [TransformGamma; 27] = [
+    pub const ALL: [TransformGamma; 41] = [
+        Self::UseTimeline,
         Self::Acescct,
         Self::AdobeRgb,
         Self::AppleLog,
+        Self::AribStdB67Hlg,
         Self::ArriLogC3,
         Self::ArriLogC4,
         Self::BlackmagicFilmGen5,
@@ -8952,18 +9739,32 @@ impl TransformGamma {
         Self::NikonNLog,
         Self::PanasonicVLog,
         Self::Rec709,
+        Self::Rec2100Hlg,
+        Self::Rec2100HlgScene,
+        Self::Rec2100St2084,
+        Self::Rec2100St2084Scene,
         Self::RedLog3G10,
         Self::SonySLog,
         Self::SonySLog2,
         Self::SonySLog3,
         Self::Srgb,
+        Self::St2084,
+        Self::St2084Nit300,
+        Self::St2084Nit500,
+        Self::St2084Nit800,
+        Self::St2084Nit1000,
+        Self::St2084Nit2000,
+        Self::St2084Nit3000,
+        Self::St2084Nit4000,
     ];
 
     pub fn title(self) -> &'static str {
         match self {
+            Self::UseTimeline => "Use Timeline",
             Self::Acescct => "ACEScct",
             Self::AdobeRgb => "Adobe RGB",
             Self::AppleLog => "Apple Log",
+            Self::AribStdB67Hlg => "ARIB STD-B67 HLG",
             Self::ArriLogC3 => "ARRI LogC3",
             Self::ArriLogC4 => "ARRI LogC4",
             Self::BlackmagicFilmGen5 => "Blackmagic Design Film Gen 5",
@@ -8983,11 +9784,23 @@ impl TransformGamma {
             Self::NikonNLog => "Nikon N-Log",
             Self::PanasonicVLog => "Panasonic V-Log",
             Self::Rec709 => "Rec.709",
+            Self::Rec2100Hlg => "Rec.2100 HLG",
+            Self::Rec2100HlgScene => "Rec.2100 HLG (Scene)",
+            Self::Rec2100St2084 => "Rec.2100 ST2084",
+            Self::Rec2100St2084Scene => "Rec.2100 ST2084 (Scene)",
             Self::RedLog3G10 => "RED Log3G10",
             Self::SonySLog => "Sony S-Log",
             Self::SonySLog2 => "Sony S-Log2",
             Self::SonySLog3 => "Sony S-Log3",
             Self::Srgb => "sRGB",
+            Self::St2084 => "ST2084",
+            Self::St2084Nit300 => "ST2084 300 nit",
+            Self::St2084Nit500 => "ST2084 500 nit",
+            Self::St2084Nit800 => "ST2084 800 nit",
+            Self::St2084Nit1000 => "ST2084 1000 nit",
+            Self::St2084Nit2000 => "ST2084 2000 nit",
+            Self::St2084Nit3000 => "ST2084 3000 nit",
+            Self::St2084Nit4000 => "ST2084 4000 nit",
         }
     }
 }
@@ -9265,6 +10078,11 @@ impl GlowFraming {
 /// It works on the code values, after the transform and the crop.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct FilmGrain {
+    /// The film stock that the grain values come from, or `custom` after a
+    /// change of one of them. Left out: `16mm_s1`, the stock of a new Film
+    /// Grain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<GrainPreset>,
     /// How the grain goes over the picture. Usual: `overlay`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grain_composite: Option<GrainComposite>,
@@ -9894,7 +10712,6 @@ impl FilmGrain {
     pub const WHITE: [f64; 3] = [1.0; 3];
     pub const GAINS: (f64, f64) = (-10.0, 10.0);
     pub const TONE: f64 = 0.5;
-    const SAME: f64 = 1e-6;
 
     pub fn over(&self) -> GrainComposite {
         self.grain_composite.unwrap_or_default()
@@ -9949,35 +10766,19 @@ impl FilmGrain {
     }
 
     pub fn preset(&self) -> GrainPreset {
-        let plain = self.shown() == Self::OPACITY
-            && self.stretch() == 1.0
-            && self.colorful() == 0.0
-            && self.lost() == 0.0
-            && self.gains() == Self::WHITE
-            && self.tones() == [Self::TONE; 3];
-        let now = [
+        self.preset.unwrap_or(GrainPreset::S1At16)
+    }
+
+    pub fn stock(&self) -> [f64; 7] {
+        [
             self.rough(),
             self.large(),
             self.strong(),
             self.middle(),
             self.lean(),
             self.soft(),
-        ];
-        let same = |p: &GrainPreset| {
-            p.values().is_some_and(|values| {
-                values
-                    .iter()
-                    .zip(&now)
-                    .all(|(a, b)| (a - b).abs() < Self::SAME)
-            })
-        };
-        match plain {
-            true => GrainPreset::ALL
-                .into_iter()
-                .find(|p| same(p))
-                .unwrap_or(GrainPreset::Custom),
-            false => GrainPreset::Custom,
-        }
+            self.colorful(),
+        ]
     }
 
     pub fn take_preset(&mut self, preset: GrainPreset) {
@@ -9985,17 +10786,15 @@ impl FilmGrain {
             return;
         };
         *self = Self {
-            grain_composite: self.grain_composite,
-            grain_only: self.grain_only,
-            freeze: self.freeze,
-            animate: self.animate,
+            preset: Some(preset),
             texture: Some(texture),
             grain_size: Some(size),
             grain_strength: Some(strength),
             offset: Some(offset),
             symmetry: Some(symmetry),
             softness: Some(softness),
-            ..Self::default()
+            saturation: None,
+            ..self.clone()
         };
     }
 }
@@ -10007,7 +10806,7 @@ impl Vignette {
     pub const STRETCH: f64 = 1.78;
     pub const STRETCHES: (f64, f64) = (0.2, 5.0);
     pub const MIDDLE: [f64; 2] = [0.5, 0.5];
-    pub const PLACES: (f64, f64) = (-1e6, 1e6);
+    pub const PLACES: (f64, f64) = (0.0, 1.0);
     pub const SOFTNESS: f64 = 0.5;
     pub const SHARES: (f64, f64) = (0.0, 1.0);
     pub const BLACK: [f64; 3] = [0.0; 3];
@@ -10087,6 +10886,9 @@ impl Sharpen {
 }
 
 impl ColorSpaceTransform {
+    pub const MAX_OUTPUT: f64 = 100.0;
+    pub const MAX_OUTPUTS: (f64, f64) = (48.0, 10000.0);
+
     pub fn input_space(&self) -> TransformSpace {
         self.input_color_space.unwrap_or_default()
     }
@@ -10101,6 +10903,48 @@ impl ColorSpaceTransform {
 
     pub fn output_curve(&self) -> TransformGamma {
         self.output_gamma.unwrap_or_default()
+    }
+
+    pub fn gamut(&self) -> TransformGamutMapping {
+        self.gamut_mapping.unwrap_or_default()
+    }
+
+    pub fn forward(&self) -> bool {
+        self.forward_ootf.unwrap_or(false)
+    }
+
+    pub fn inverse(&self) -> bool {
+        self.inverse_ootf.unwrap_or(false)
+    }
+
+    pub fn adapts(&self) -> bool {
+        self.white_point_adaptation.unwrap_or(true)
+    }
+
+    pub fn tone(&self) -> TransformToneMapping {
+        self.tone_mapping.unwrap_or_default()
+    }
+
+    pub fn custom_max(&self) -> bool {
+        self.custom_max_output.unwrap_or(false)
+    }
+
+    pub fn max_nits(&self) -> f64 {
+        self.max_output.unwrap_or(Self::MAX_OUTPUT)
+    }
+
+    pub fn white_203(&self) -> bool {
+        self.diffuse_white_203.unwrap_or(true)
+    }
+
+    pub fn on_timeline(&self, timeline: Option<Hdr>) -> Self {
+        Self {
+            input_color_space: Some(self.input_space().on(timeline)),
+            input_gamma: Some(self.input_curve().on(timeline)),
+            output_color_space: Some(self.output_space().on(timeline)),
+            output_gamma: Some(self.output_curve().on(timeline)),
+            ..self.clone()
+        }
     }
 }
 
@@ -10542,6 +11386,20 @@ pub enum PictureTool {
 }
 
 impl Picture {
+    pub fn on_timeline(&mut self, timeline: Option<Hdr>) {
+        let nodes = (self.composition.iter_mut())
+            .flat_map(|c| &mut c.nodes)
+            .filter_map(|n| match &mut n.tool {
+                Tool::Effect(kind) => Some(kind),
+                _ => None,
+            });
+        for kind in self.effects.iter_mut().map(|e| &mut e.kind).chain(nodes) {
+            if let EffectKind::ColorSpaceTransform(t) = kind {
+                *t = t.on_timeline(timeline);
+            }
+        }
+    }
+
     pub const MIDDLE: [f64; 2] = [0.5, 0.5];
     pub const REACH: f64 = 4.0;
     pub const ZOOM: (f64, f64) = (0.0, 100.0);

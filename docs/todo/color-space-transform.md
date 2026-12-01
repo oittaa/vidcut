@@ -1,10 +1,13 @@
 # Color Space Transform
 
 - Add the other color spaces and gammas of the menus (spec §8.16). Check each one against a render of Resolve.
-- Add Use timeline to the four menus, and make it their default.
-- Tone Mapping Method: Clip, Simple, Luminance Mapping, DaVinci and Saturation Preserving, with their sliders. Then make DaVinci the default.
-- Gamut Mapping Method: Clip and Saturation Compression.
-- Apply Forward OOTF, Apply Inverse OOTF, the two HDR boxes, and the ST 2084 and HLG gammas.
-- Use White Point Adaptation, with the ACES, P3-D60, P3-DCI and XYZ color spaces.
-- Alpha, the Color page node, OTIO and the keyframes of the sliders.
+- Tone Mapping Method: Simple, Luminance Mapping, DaVinci and Saturation Preserving, with their sliders. Then make DaVinci the default.
+- Tone Mapping Clip: measure the limit of an HLG output with Max. Output on, and ACEScct above 247.9.
+- Gamut Mapping Method: Saturation Compression.
+- Use HDR Standard Conversion. Measure it off with the OOTF boxes on.
+- Make the OOTF boxes change with the menus. Measure the rule.
+- DCDM: measure its White Point Adaptation, which is not plain CAT02.
+- Measure Use timeline as the output, and in an HLG timeline.
+- Measure Use Alpha off.
+- Put the effect on a node of a grade. There it gives the values of the effect on the clip.
 - The tool on the Effects page.

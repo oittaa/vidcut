@@ -220,7 +220,54 @@ fn a_clip_moved_to_another_track_is_modified() {
         "edit.move",
         json!({"clips": "c5", "to": "150f", "track": "V2"}),
     ));
-    assert_eq!(r.changes.modified, vec!["c5"]);
+    assert_eq!(r.changes.modified, vec!["c5", "c6"]);
+}
+
+#[test]
+fn a_linked_sound_changes_track_by_the_count_of_its_picture() {
+    let mut f = Fixture::new(&[(10.0, true), (20.0, true)]);
+    let pic = f.append("m1", 0, 71);
+    f.ok(req("track.add", json!({"kind": "video"})));
+    f.ok(req("track.add", json!({"kind": "audio", "count": 2})));
+    for t in ["A1", "A2"] {
+        let at = json!({"media": "m2", "audio_only": true, "track": t, "range": "200f..309f", "at": "86f", "use_marks": false});
+        f.ok(req("edit.overwrite", at));
+    }
+    let moved = json!({"clips": [pic], "to": 94, "mode": "overwrite", "track": "V2"});
+    f.ok(req("edit.move", moved));
+    assert_eq!(f.track("A1"), vec![row("c3", 86, 109, 200)]);
+    assert_eq!(
+        f.track("A2"),
+        vec![
+            row("c4", 86, 8, 200),
+            row("c2", 94, 71, 0),
+            row("c6", 165, 30, 279)
+        ]
+    );
+    assert_eq!(f.track("A3"), vec![]);
+}
+
+#[test]
+fn a_film_stock_stays_custom_when_its_value_comes_back() {
+    let mut f = Fixture::new(&[(10.0, true)]);
+    f.append("m1", 0, 100);
+    f.ok(req(
+        "effects.add",
+        json!({"clips": "c1", "kind": "film_grain"}),
+    ));
+    for texture in [0.6, 0.704] {
+        f.ok(req(
+            "effects.set",
+            json!({"clip": "c1", "effect": 0, "texture": texture}),
+        ));
+    }
+    let kind = (f.editor.project().clip("c1"))
+        .and_then(|c| c.picture.clone())
+        .map(|p| p.effects[0].kind.clone());
+    let Some(crate::model::EffectKind::FilmGrain(g)) = kind else {
+        panic!("a film grain");
+    };
+    assert_eq!(g.preset(), crate::model::GrainPreset::Custom);
 }
 
 #[test]
@@ -741,6 +788,20 @@ fn an_anchor_past_100_is_refused() {
 }
 
 #[test]
+fn a_compound_clip_takes_a_stabilization() {
+    let mut f = Fixture::new(&[(10.0, false)]);
+    let c = f.append("m1", 0, 100);
+    f.ok(req("edit.compound", json!({"clips": [c]})));
+    let k = f.v1()[0].0.clone();
+    let set = json!({"clips": k, "stabilization": {"strength": 0.5}});
+    f.ok(req("picture.set", set));
+    let picture = &f.editor.project().clip(&k).unwrap().picture;
+    let stabilization = picture.as_ref().and_then(|x| x.stabilization.as_ref());
+    let strength = stabilization.map(|s| s.values.strength);
+    assert_eq!(strength, Some(Some(0.5)));
+}
+
+#[test]
 fn a_picture_keeps_the_pitch_and_yaw_it_is_given() {
     let mut f = three_clips();
     f.ok(req(
@@ -819,7 +880,7 @@ fn a_mask_that_follows_a_pattern_takes_the_keyed_offset_of_the_frame() {
         .as_ref()
         .and_then(|x| x.composition.as_ref())
         .unwrap();
-    let shown = comp.sampled(10.0, 10.0);
+    let shown = comp.sampled(10.0, 10.0, (1920.0, 1080.0));
     let center = shown.node("Ellipse1").unwrap().tool.mask().unwrap().center;
     let center = center.map(|c| c.map(|v| (v * 1e6).round() / 1e6));
     assert_eq!(center, Some([0.25, 0.8]));

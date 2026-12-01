@@ -1,6 +1,7 @@
 # Resolve behavior that vidcut does not have
 
 - EDL, AAF and FCPXML import and export (low priority).
+- Measure a WAV of 3 and 4 channels with a channel mask, and a MOV of 3 and 4 channels with no layout. Then give those streams the sound tracks that Resolve gives.
 - Date Imported clusters by day.
 - Zoom of the waveform in the Source Clip scroll area.
 - Audio Assistant, Voice Convert, Set Color, Add Marker and Add Transition to All Edits in Timeline Actions.

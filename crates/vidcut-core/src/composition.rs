@@ -3,13 +3,14 @@ use std::collections::HashSet;
 use crate::effect_keys::Keyed;
 use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, Blur, BlurClipping,
-    BlurFilter, BorderLevel, CircleShape, Clip, Composition, Connect, DaySky, EffectKind,
-    EffectType, EffectValue, FastNoise, FilterMethod, FitCharacters, GradientRepeat, GradientStop,
-    GradientType, ImageFormat, InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient,
-    MappingType, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MotionPath, Node,
-    NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Plasma,
-    PlasmaCircle, PlasmaOperation, Project, ReferenceTime, ShadingElement, SubPixel, TextLayout,
-    TextPlus, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation, WindowMethod,
+    BlurFilter, BorderLevel, CircleShape, Clip, ColorType, Composition, Connect, DaySky,
+    EffectKind, EffectType, EffectValue, FastNoise, FilterMethod, FitCharacters, GradientRepeat,
+    GradientStop, GradientType, ImageFormat, InterpolationSpace, JoinStyle, Mandelbrot,
+    MandelbrotGradient, MappingLevel, MappingType, Mask, MaskChannel, Merge, MergeEdges,
+    MergeOperator, MotionPath, Node, NoiseColoring, NumberConnect, PaintMode, PathCenter, Pattern,
+    PatternChannel, PatternKind, PivotType, Plasma, PlasmaCircle, PlasmaOperation, PointOutput,
+    Project, ReferenceTime, RotationOrder, ShadingElement, SortBy, SubPixel, TextLayout, TextPlus,
+    TextTransform, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::FileClock;
@@ -393,6 +394,7 @@ impl Tracker {
             apply_mode: None,
             operator: None,
             subtractive_additive: None,
+            flatten_transform: false,
             match_position: true,
             match_rotation: true,
             match_scaling: true,
@@ -1343,6 +1345,7 @@ impl TextPlus {
     pub const STYLE: &str = "Bold";
     pub const VALUES: (f64, f64) = (-1e6, 1e6);
     pub const BOX: f64 = 0.5;
+    pub const ALONG: f64 = 0.5;
 
     pub fn scale(&self) -> f64 {
         self.size.unwrap_or(Self::SIZE)
@@ -1392,6 +1395,34 @@ impl TextPlus {
         self.fit_characters.unwrap_or_default()
     }
 
+    pub fn along(&self) -> f64 {
+        self.position_on_path.unwrap_or(Self::ALONG)
+    }
+
+    pub fn word_space(&self) -> f64 {
+        self.word_spacing.unwrap_or(1.0)
+    }
+
+    pub fn tilts(&self) -> [f64; 3] {
+        [
+            self.x_rotation.unwrap_or(0.0),
+            self.y_rotation.unwrap_or(0.0),
+            self.turn(),
+        ]
+    }
+
+    pub fn depth(&self) -> f64 {
+        self.center_z.unwrap_or(0.0)
+    }
+
+    pub fn view(&self) -> f64 {
+        self.perspective.unwrap_or(1.0)
+    }
+
+    pub fn order(&self) -> RotationOrder {
+        self.rotation_order.unwrap_or_default()
+    }
+
     pub fn turn(&self) -> f64 {
         self.angle.unwrap_or(0.0)
     }
@@ -1418,18 +1449,147 @@ impl TextPlus {
             .filter(ShadingElement::on)
             .collect();
         on.sort_by(|a, b| (a.rank().total_cmp(&b.rank())).then(b.element.cmp(&a.element)));
+        if self.sorting() == SortBy::ZPosition {
+            on.sort_by(|a, b| b.lift().total_cmp(&a.lift()));
+        }
         on
+    }
+
+    pub fn sorting(&self) -> SortBy {
+        self.sort_by.unwrap_or_default()
+    }
+}
+
+impl TextTransform {
+    pub fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn plain(&self) -> Self {
+        Self {
+            pivot: self.pivot.filter(|p| *p != [0.0, 0.0]),
+            pivot_z: self.pivot_z.filter(|v| *v != 0.0),
+            angle: self.angle.filter(|v| *v != 0.0),
+            x_rotation: self.x_rotation.filter(|v| *v != 0.0),
+            y_rotation: self.y_rotation.filter(|v| *v != 0.0),
+            rotation_order: self.rotation_order.filter(|o| *o != RotationOrder::Xyz),
+            shear_x: self.shear_x.filter(|v| *v != 0.0),
+            shear_y: self.shear_y.filter(|v| *v != 0.0),
+            size_x: self.size_x.filter(|v| *v != 1.0),
+            size_y: self.size_y.filter(|v| *v != 1.0),
+        }
+    }
+
+    pub fn order(&self) -> RotationOrder {
+        self.rotation_order.unwrap_or_default()
+    }
+
+    pub fn numbers(&self) -> [f64; 10] {
+        let [x, y] = self.pivot.unwrap_or([0.0, 0.0]);
+        [
+            x,
+            y,
+            self.pivot_z.unwrap_or(0.0),
+            self.x_rotation.unwrap_or(0.0),
+            self.y_rotation.unwrap_or(0.0),
+            self.angle.unwrap_or(0.0),
+            self.shear_x.unwrap_or(0.0),
+            self.shear_y.unwrap_or(0.0),
+            self.size_x.unwrap_or(1.0),
+            self.size_y.unwrap_or(1.0),
+        ]
+    }
+}
+
+impl RotationOrder {
+    pub const ALL: [RotationOrder; 6] = [
+        RotationOrder::Xyz,
+        RotationOrder::Xzy,
+        RotationOrder::Yxz,
+        RotationOrder::Yzx,
+        RotationOrder::Zxy,
+        RotationOrder::Zyx,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RotationOrder::Xyz => "XYZ",
+            RotationOrder::Xzy => "XZY",
+            RotationOrder::Yxz => "YXZ",
+            RotationOrder::Yzx => "YZX",
+            RotationOrder::Zxy => "ZXY",
+            RotationOrder::Zyx => "ZYX",
+        }
+    }
+
+    pub fn axes(self) -> [usize; 3] {
+        match self {
+            RotationOrder::Xyz => [0, 1, 2],
+            RotationOrder::Xzy => [0, 2, 1],
+            RotationOrder::Yxz => [1, 0, 2],
+            RotationOrder::Yzx => [1, 2, 0],
+            RotationOrder::Zxy => [2, 0, 1],
+            RotationOrder::Zyx => [2, 1, 0],
+        }
+    }
+}
+
+impl ColorType {
+    pub const ALL: [ColorType; 2] = [ColorType::Solid, ColorType::Gradient];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ColorType::Solid => "Solid",
+            ColorType::Gradient => "Gradient",
+        }
+    }
+}
+
+impl MappingLevel {
+    pub const ALL: [MappingLevel; 5] = [
+        MappingLevel::FullImage,
+        MappingLevel::Text,
+        MappingLevel::Line,
+        MappingLevel::Word,
+        MappingLevel::Character,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            MappingLevel::FullImage => "Full Image",
+            MappingLevel::Text => "Text",
+            MappingLevel::Line => "Line",
+            MappingLevel::Word => "Word",
+            MappingLevel::Character => "Character",
+        }
+    }
+}
+
+impl SortBy {
+    pub const ALL: [SortBy; 2] = [SortBy::Priority, SortBy::ZPosition];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SortBy::Priority => "Priority",
+            SortBy::ZPosition => "Z Position",
+        }
     }
 }
 
 impl TextLayout {
-    pub const ALL: [TextLayout; 3] = [TextLayout::Point, TextLayout::TextBox, TextLayout::Circle];
+    pub const ALL: [TextLayout; 4] = [
+        TextLayout::Point,
+        TextLayout::TextBox,
+        TextLayout::Circle,
+        TextLayout::Path,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             TextLayout::Point => "Point",
             TextLayout::TextBox => "Text Box",
             TextLayout::Circle => "Circle",
+            TextLayout::Path => "Path",
         }
     }
 }
@@ -1551,6 +1711,8 @@ impl ShadingElement {
     pub const SOFT_EDGE: f64 = 0.3;
     pub const COLORS: (f64, f64) = (-1e6, 1e6);
     pub const OPACITIES: (f64, f64) = (0.0, 1.0);
+    pub const PARTS: (f64, f64) = (0.0, 1.0);
+    pub const DIMMEST: f64 = 1e-5;
     pub const AMOUNTS: (f64, f64) = (0.0, 1e6);
     pub const SHIFTS: (f64, f64) = (-1e6, 1e6);
 
@@ -1597,6 +1759,29 @@ impl ShadingElement {
         self.opacity.unwrap_or(1.0)
     }
 
+    pub fn coloring(&self) -> ColorType {
+        self.color_type.unwrap_or_default()
+    }
+
+    pub fn colors(&self) -> &[GradientStop] {
+        match self.stops.is_empty() {
+            true => &Background::STOPS_USUAL,
+            false => &self.stops,
+        }
+    }
+
+    pub fn mapped(&self) -> MappingLevel {
+        self.mapping_level.unwrap_or_default()
+    }
+
+    pub fn mapping(&self) -> [f64; 3] {
+        [
+            self.mapping_angle.unwrap_or(0.0),
+            self.mapping_size.unwrap_or(1.0),
+            self.mapping_aspect.unwrap_or(1.0),
+        ]
+    }
+
     pub fn width(&self) -> f64 {
         self.thickness.unwrap_or(Self::THICKNESS)
     }
@@ -1625,12 +1810,28 @@ impl ShadingElement {
         [self.softness_x, self.softness_y].map(|s| s.unwrap_or(self.usual_soft()))
     }
 
+    pub fn glow(&self) -> f64 {
+        self.softness_glow.unwrap_or(0.0)
+    }
+
+    pub fn gain(&self) -> f64 {
+        1.0 / (1.0 - self.glow()).max(Self::DIMMEST)
+    }
+
+    pub fn soft_blend(&self) -> f64 {
+        self.softness_blend.unwrap_or(1.0)
+    }
+
     pub fn usual_shift(&self) -> [f64; 2] {
         self.preset().offset
     }
 
     pub fn shift(&self) -> [f64; 2] {
         self.offset.unwrap_or(self.usual_shift())
+    }
+
+    pub fn lift(&self) -> f64 {
+        self.offset_z.unwrap_or(0.0)
     }
 
     pub fn usual_rank(&self) -> f64 {
@@ -2312,7 +2513,7 @@ impl Tool {
                 )
             }),
             Tool::Merge(_) => Tool::Merge(Merge::default()),
-            Tool::TextPlus(_) => Tool::TextPlus(TextPlus::default()),
+            Tool::TextPlus(_) => Tool::TextPlus(Box::default()),
             Tool::Background(_) => Tool::Background(Background::default()),
             Tool::FastNoise(_) => Tool::FastNoise(FastNoise::default()),
             Tool::Plasma(_) => Tool::Plasma(Plasma::default()),
@@ -2340,6 +2541,15 @@ impl Node {
     pub const MASK_RANGE: [f64; 2] = [0.0, 1.0];
     pub const MASK_RANGES: (f64, f64) = (-1e6, 1e6);
 
+    pub fn linked(&self, v: EffectValue) -> bool {
+        (v == EffectValue::Center && self.connect.is_some())
+            || self.connect_numbers.iter().any(|k| k.value == v)
+    }
+
+    fn kept_in(&self, v: EffectValue, x: f64) -> f64 {
+        self.range_of(v).map_or(x, |(low, high)| x.clamp(low, high))
+    }
+
     pub fn new(name: &str, tool: Tool, place: [f64; 2]) -> Self {
         Self {
             name: name.to_string(),
@@ -2360,6 +2570,7 @@ impl Node {
             place,
             keys: Vec::new(),
             connect: None,
+            connect_numbers: Vec::new(),
         }
     }
 
@@ -2385,8 +2596,12 @@ impl Node {
     }
 
     pub fn center_to_usual(&mut self) {
-        if let Some(to) = self.usual_point(EffectValue::Center) {
-            self.write_point(EffectValue::Center, to);
+        self.value_to_usual(EffectValue::Center);
+    }
+
+    pub fn value_to_usual(&mut self, value: EffectValue) {
+        if let Some(to) = self.usual_point(value) {
+            self.write_point(value, to);
         }
     }
 
@@ -2624,6 +2839,7 @@ impl Composition {
                     .map(str::to_string),
             );
             next.extend(n.connect.as_ref().map(|c| c.tracker.clone()));
+            next.extend(n.connect_numbers.iter().map(|c| c.tracker.clone()));
         }
         self.nodes
             .retain(|n| n.tool == Tool::MediaOut || kept.contains(&n.name));
@@ -2644,50 +2860,106 @@ impl Composition {
 
     pub fn pattern(&self, c: &Connect) -> Option<&Pattern> {
         let t = self.node(&c.tracker)?.tool.tracker()?;
-        t.patterns.get((c.pattern as usize).checked_sub(1)?)
+        t.patterns.get((c.pattern? as usize).checked_sub(1)?)
+    }
+
+    fn follows(&self) -> Vec<(&str, Option<u32>, bool)> {
+        let mut out = Vec::new();
+        for n in &self.nodes {
+            if let Some(k) = &n.connect {
+                let whole = !matches!(
+                    k.output.unwrap_or_default(),
+                    PointOutput::OffsetPosition | PointOutput::PerspectiveOffsetPosition
+                );
+                out.push((k.tracker.as_str(), k.pattern, whole));
+            }
+            out.extend(
+                n.connect_numbers
+                    .iter()
+                    .map(|k| (k.tracker.as_str(), None, true)),
+            );
+        }
+        out
     }
 
     pub fn followed(&self) -> Vec<(&str, u32, &MotionPath)> {
-        let connects = self.nodes.iter().filter_map(|n| n.connect.as_ref());
-        let path = |k: &Connect| self.pattern(k)?.path.as_ref();
-        connects
-            .filter_map(|k| Some((k.tracker.as_str(), k.pattern, path(k)?)))
-            .collect()
+        let mut out = Vec::new();
+        for (name, pattern, _) in self.follows() {
+            let Some(t) = self.node(name).and_then(|n| n.tool.tracker()) else {
+                continue;
+            };
+            for (i, p) in t.patterns.iter().enumerate() {
+                let k = i as u32 + 1;
+                if let Some(m) = p.path.as_ref().filter(|_| pattern.is_none_or(|q| q == k)) {
+                    out.push((name, k, m));
+                }
+            }
+        }
+        out
     }
 
     pub fn hold(&mut self, frame: Option<f64>) {
-        let connects = self.nodes.iter().filter_map(|n| n.connect.as_ref());
-        let on: Vec<(String, u32)> = connects.map(|k| (k.tracker.clone(), k.pattern)).collect();
+        let on: Vec<(String, Option<u32>, bool)> = (self.follows().into_iter())
+            .map(|(t, k, whole)| (t.to_string(), k, whole))
+            .collect();
         for n in &mut self.nodes {
             let name = n.name.clone();
             let Tool::Tracker(t) = &mut n.tool else {
                 continue;
             };
             for (i, pattern) in t.patterns.iter_mut().enumerate() {
-                let followed = on.iter().any(|(t, k)| *t == name && *k as usize == i + 1);
+                let k = i as u32 + 1;
+                let uses = (on.iter()).filter(|(t, q, _)| *t == name && q.is_none_or(|q| q == k));
+                let (followed, whole) =
+                    uses.fold((false, false), |(_, w), (_, _, x)| (true, w || *x));
                 let path = pattern.path.take().filter(|_| followed);
                 pattern.path = match frame {
-                    Some(frame) => path.map(|m| m.held(frame)),
-                    None => path,
+                    Some(frame) if !whole => path.map(|m| m.held(frame)),
+                    _ => path,
                 };
             }
         }
     }
 
-    pub fn sampled(&self, at: f64, frame: f64) -> Composition {
+    pub fn point_of(&self, k: &Connect, size: (f64, f64), frame: f64) -> Option<[f64; 2]> {
+        let t = self.node(&k.tracker)?.tool.tracker()?;
+        crate::place::point_output(t, k, size, (self.start, frame))
+    }
+
+    pub fn number_of(&self, k: &NumberConnect, size: (f64, f64), frame: f64) -> Option<f64> {
+        let t = self.node(&k.tracker)?.tool.tracker()?;
+        crate::place::number_output(t, k.output, size, (self.start, frame))
+    }
+
+    pub fn sampled(&self, at: f64, frame: f64, size: (f64, f64)) -> Composition {
         let mut out = Composition {
             nodes: self.nodes.iter().map(|n| n.sampled(at)).collect(),
             loop_play: self.loop_play,
             ping_pong: self.ping_pong,
             start: self.start,
         };
-        let followed: Vec<Option<[f64; 2]>> = (out.nodes.iter())
-            .map(|n| n.connect.as_ref().and_then(|c| out.pattern(c)))
-            .map(|p| p.and_then(|p| p.offset_position_at(frame)))
+        let points: Vec<Option<[f64; 2]>> = (out.nodes.iter())
+            .map(|n| {
+                n.connect
+                    .as_ref()
+                    .and_then(|k| out.point_of(k, size, frame))
+            })
             .collect();
-        for (n, to) in out.nodes.iter_mut().zip(followed) {
+        let numbers: Vec<Vec<(EffectValue, f64)>> = (out.nodes.iter())
+            .map(|n| {
+                (n.connect_numbers.iter())
+                    .filter_map(|k| Some((k.value, out.number_of(k, size, frame)?)))
+                    .collect()
+            })
+            .collect();
+        for ((n, to), values) in out.nodes.iter_mut().zip(points).zip(numbers) {
             if let Some(to) = to {
+                let to = to.map(|x| n.kept_in(EffectValue::Center, x));
                 n.write_point(EffectValue::Center, to);
+            }
+            for (v, x) in values {
+                let x = n.kept_in(v, x);
+                n.write(v, x);
             }
         }
         out
@@ -2849,7 +3121,7 @@ impl ToolType {
             ToolType::Polygon => Tool::Polygon(Mask::default()),
             ToolType::Tracker => Tool::Tracker(Tracker::made()),
             ToolType::Merge => Tool::Merge(Merge::default()),
-            ToolType::TextPlus => Tool::TextPlus(TextPlus::default()),
+            ToolType::TextPlus => Tool::TextPlus(Box::default()),
             ToolType::Background => Tool::Background(Background::default()),
             ToolType::FastNoise => Tool::FastNoise(FastNoise::default()),
             ToolType::Plasma => Tool::Plasma(Plasma::default()),

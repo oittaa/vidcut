@@ -378,6 +378,11 @@ impl Workspace {
                     self.say(format!("Title Text: {e}"));
                 }
             }
+            GuiPanel::TextPlusText => {
+                if let Err(e) = self.type_text_plus_text() {
+                    self.say(format!("Text+: {e}"));
+                }
+            }
             GuiPanel::SelectTool => self.open_select_tool(),
             GuiPanel::EffectsSearch => self.open_effects_search(),
             GuiPanel::Equalizer
@@ -420,6 +425,7 @@ impl Workspace {
                     return Err("The meters are on the Audio page".into());
                 }
                 live::GuiChange::Show(GuiPanel::TitleText) => self.type_title_text()?,
+                live::GuiChange::Show(GuiPanel::TextPlusText) => self.type_text_plus_text()?,
                 live::GuiChange::Show(panel) => self.show_panel(panel, ctx),
                 live::GuiChange::Equalizer(track) => self.open_track_equalizer(&track)?,
                 live::GuiChange::Dynamics(track) => self.open_track_dynamics(&track)?,
@@ -441,7 +447,10 @@ impl Workspace {
                 }
                 live::GuiChange::Primaries(view) => self.effects_page.primaries = view,
                 live::GuiChange::Curve(edit) => self.effects_page.curve = edit,
+                live::GuiChange::CurveMode(mode) => self.effects_page.curve_mode = mode,
                 live::GuiChange::Window(w) => self.effects_page.window = w,
+                live::GuiChange::MaskSettings(on) => self.effects_page.mask.hide_settings = !on,
+                live::GuiChange::MaskOverlay(on) => self.effects_page.mask.overlay = on,
                 live::GuiChange::QueueJobs(jobs) => self.select_queue_jobs(jobs)?,
                 live::GuiChange::JobDetails(on) => self.export.job_details = on,
                 live::GuiChange::Clips(on) => self.export.hide_clips = !on,
@@ -540,6 +549,7 @@ impl Workspace {
             GuiPanel::EffectsOverlay => self.timeline.picture_grab.effects = false,
             GuiPanel::Tools => self.timeline.picture_grab.row = false,
             GuiPanel::TitleText => self.stop_title_text(),
+            GuiPanel::TextPlusText => self.stop_text_plus_text(),
             GuiPanel::SelectTool => self.close_select_tool(),
             GuiPanel::EffectsSearch => self.close_effects_search(),
             GuiPanel::Equalizer => self.close_track_equalizer(),
@@ -604,6 +614,7 @@ impl Workspace {
             (GuiPanel::EffectsOverlay, self.effects_overlay_shown()),
             (GuiPanel::Tools, self.timeline.picture_grab.row),
             (GuiPanel::TitleText, self.typing_title_text()),
+            (GuiPanel::TextPlusText, self.typing_text_plus_text()),
             (GuiPanel::SelectTool, self.select_tool_open()),
             (GuiPanel::EffectsSearch, self.effects_search_open()),
             (GuiPanel::Equalizer, self.track_equalizer_open()),
@@ -621,7 +632,10 @@ impl Workspace {
             palette: self.effects_page.palette,
             primaries: self.effects_page.primaries,
             curve: self.effects_page.curve,
+            curve_mode: self.effects_page.curve_mode,
             window: self.effects_page.window,
+            mask_settings: !self.effects_page.mask.hide_settings,
+            mask_overlay: self.effects_page.mask.overlay,
             clip: match (page, self.shown_level()) {
                 (Page::Effects, _) => self.effects_clip(),
                 (Page::Color, GradeLevel::Timeline)
@@ -2137,13 +2151,14 @@ impl Workspace {
                 continue;
             }
             let at = self.snap.timeline.position;
-            let from = self.snap.selection.clips.last();
-            let clip = self.project().and_then(|p| match from {
-                Some(from) => clip_beside(p, from, toward),
-                None => p
-                    .tracks
-                    .iter()
-                    .find_map(|t| t.clip_at(at).map(|i| t.clips[i].id.clone())),
+            let picked = &self.snap.selection.clips;
+            let linked = self.timeline.options.linked_selection;
+            let clip = self.project().and_then(|p| {
+                let chosen = match linked {
+                    true => vidcut_core::ops::linked::with_ties(p, picked),
+                    false => picked.clone(),
+                };
+                clip_beside(p, &chosen, at, toward)
             });
             if let Some(clip) = clip {
                 self.send("selection.set", json!({ "clips": [clip], "cues": [] }));

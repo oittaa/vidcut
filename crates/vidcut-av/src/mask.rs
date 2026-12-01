@@ -1,4 +1,4 @@
-mod kernels;
+pub(crate) mod kernels;
 mod net;
 
 use std::path::{Path, PathBuf};
@@ -13,7 +13,6 @@ use crate::models::{self, Fetch, Need};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Size {
     Tiny,
-    BasePlus,
     Large,
 }
 
@@ -37,14 +36,6 @@ impl Size {
                 windows: [8, 4, 14, 7],
                 bkg: 7,
             },
-            Self::BasePlus => Config {
-                embed: 112,
-                heads: 2,
-                stages: [2, 3, 16, 3],
-                global: &[12, 16, 20],
-                windows: [8, 4, 14, 7],
-                bkg: 14,
-            },
             Self::Large => Config {
                 embed: 144,
                 heads: 2,
@@ -59,7 +50,6 @@ impl Size {
     fn model(self) -> &'static catalog::Model {
         match self {
             Self::Tiny => &catalog::SAM21_TINY,
-            Self::BasePlus => &catalog::SAM21_BASE_PLUS,
             Self::Large => &catalog::SAM21_LARGE,
         }
     }
@@ -111,7 +101,7 @@ pub fn get_ready(dir: &Path, size: Size, download: bool) -> Result<()> {
     Ok(())
 }
 
-type Held = (Size, bool, net::Net);
+type Held = (Size, net::Net);
 
 static NET: Mutex<Option<Held>> = Mutex::new(None);
 
@@ -125,35 +115,49 @@ fn picture_checked((w, h, pixels): (u32, u32, &[[f32; 3]])) -> Result<()> {
     }
 }
 
-fn loaded(dir: &Path, size: Size, on_gpu: bool) -> Result<MutexGuard<'static, Option<Held>>> {
+pub fn gpu_checked(acceleration: bool) -> Result<()> {
+    if !acceleration {
+        return Err(Error::Invalid(
+            "the Magic Mask needs a GPU: turn on gpu.acceleration".into(),
+        ));
+    }
+    let on = crate::screen::offscreen()
+        .map_err(|e| Error::Invalid(format!("the Magic Mask needs a GPU: {e}")))?;
+    match on.adapter.device_type {
+        wgpu::DeviceType::Cpu => Err(Error::Invalid(format!(
+            "the Magic Mask needs a GPU: {} runs on the CPU",
+            on.adapter.name
+        ))),
+        _ => Ok(()),
+    }
+}
+
+fn loaded(dir: &Path, size: Size) -> Result<MutexGuard<'static, Option<Held>>> {
     get_ready(dir, size, false)?;
     let mut held = NET.lock().unwrap_or_else(PoisonError::into_inner);
-    if held
-        .as_ref()
-        .is_none_or(|(s, g, _)| *s != size || *g != on_gpu)
-    {
+    if held.as_ref().is_none_or(|(s, _)| *s != size) {
         *held = None;
         let path = dir.join(size.file().name);
-        let net = net::Net::load(&path, size.model().title, &size.config(), on_gpu)?;
-        *held = Some((size, on_gpu, net));
+        let net = net::Net::load(&path, size.model().title, &size.config())?;
+        *held = Some((size, net));
     }
     Ok(held)
 }
 
 fn net_of(held: &Option<Held>) -> Result<&net::Net> {
     held.as_ref()
-        .map(|(_, _, n)| n)
+        .map(|(_, n)| n)
         .ok_or_else(|| Error::Invalid("no subject mask model".into()))
 }
 
 pub fn find(
     dir: &Path,
-    (size, on_gpu): (Size, bool),
+    size: Size,
     picture: (u32, u32, &[[f32; 3]]),
     subjects: &[Vec<Click>],
 ) -> Result<Vec<Found>> {
     picture_checked(picture)?;
-    let mut held = loaded(dir, size, on_gpu)?;
+    let mut held = loaded(dir, size)?;
     let found: Result<Vec<Found>> = (|| {
         let net = net_of(&held)?;
         net.encode((picture.0, picture.1), picture.2)?;
@@ -179,13 +183,13 @@ pub struct Track {
 impl Track {
     pub fn start(
         dir: &Path,
-        (size, on_gpu): (Size, bool),
+        size: Size,
         picture: (u32, u32, &[[f32; 3]]),
         subjects: &[Vec<Click>],
         frames: usize,
     ) -> Result<(Self, Vec<Found>)> {
         picture_checked(picture)?;
-        let held = loaded(dir, size, on_gpu)?;
+        let held = loaded(dir, size)?;
         let net = net_of(&held)?;
         let work = net.work();
         let banks = subjects.iter().map(|_| net.bank()).collect();
@@ -237,6 +241,14 @@ impl Track {
     }
 }
 
+impl Drop for Track {
+    fn drop(&mut self) {
+        if let Some((_, net)) = self.held.as_ref() {
+            net.clear_groups();
+        }
+    }
+}
+
 const PART_BYTES: usize = 256 << 20;
 
 type Picture = (u32, u32, Vec<[f32; 3]>);
@@ -262,7 +274,7 @@ pub struct Run<'a> {
 
 pub fn track(
     dir: &Path,
-    model: (Size, bool),
+    size: Size,
     run: &Run,
     subjects: &[Vec<Click>],
     mut each: impl FnMut(i64, Vec<Found>) -> Result<()>,
@@ -292,15 +304,58 @@ pub fn track(
         each(f, found)
     };
     if run.forward && run.at + 1 < frames {
-        let (mut track, _) = Track::start(dir, model, picture(&first), subjects, count)?;
-        let mut pictures = Pictures::read(run.plan, (run.at + 1, frames), run.decoder)?;
-        for f in run.at + 1..frames {
-            let p = pictures.next_picture()?.ok_or_else(|| ended(f))?;
-            each(f, track.next(picture(&p))?)?;
-        }
+        let (mut track, _) = Track::start(dir, size, picture(&first), subjects, count)?;
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Result<Picture>>(1);
+        let cancel = crate::cancel::current();
+        let yields = crate::first::yields();
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                let _guard = cancel.map(crate::cancel::Guard::set);
+                if yields {
+                    crate::first::as_job();
+                }
+                let mut pictures = match Pictures::read(run.plan, (run.at + 1, frames), run.decoder)
+                {
+                    Ok(p) => p,
+                    Err(e) => {
+                        let _ = tx.send(Err(e));
+                        return;
+                    }
+                };
+                for f in run.at + 1..frames {
+                    let next = crate::cancel::stop()
+                        .and_then(|()| pictures.next_picture()?.ok_or_else(|| ended(f)));
+                    let ok = next.is_ok();
+                    if tx.send(next).is_err() || !ok {
+                        break;
+                    }
+                }
+            });
+            let mut result = Ok(());
+            for f in run.at + 1..frames {
+                let p = match rx.recv() {
+                    Ok(Ok(p)) => p,
+                    Ok(Err(e)) => {
+                        result = Err(e);
+                        break;
+                    }
+                    Err(_) => {
+                        result = Err(ended(f));
+                        break;
+                    }
+                };
+                if let Err(e) = track.next(picture(&p)).and_then(|found| each(f, found)) {
+                    result = Err(e);
+                    break;
+                }
+            }
+            drop(rx);
+            let _ = reader.join();
+            result
+        })?;
     }
     if run.backward && run.at > 0 {
-        let (mut track, _) = Track::start(dir, model, picture(&first), subjects, count)?;
+        let (mut track, _) = Track::start(dir, size, picture(&first), subjects, count)?;
         let per = (first.0 as usize * first.1 as usize * 12).max(1);
         let most = (PART_BYTES / per).max(1) as i64;
         let mut end = run.at;
