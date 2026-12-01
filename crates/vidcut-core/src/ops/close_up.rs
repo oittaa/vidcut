@@ -21,15 +21,13 @@ pub fn target(p: &Project, playhead: i64) -> Result<Option<Clip>> {
     let found = (p.tracks_of(TrackKind::Video).into_iter().rev()).find_map(|i| {
         let ci = p.tracks[i].clip_at(at)?;
         let c = &p.tracks[i].clips[ci];
-        (c.enabled && c.video).then_some((i, ci))
+        let made = c.generator.is_some() || c.title.is_some() || c.adjustment;
+        (c.enabled && c.video && !made).then_some((i, ci))
     });
     let Some((ti, ci)) = found else {
         return Ok(None);
     };
     let mut clip = p.tracks[ti].clips[ci].clone();
-    if clip.generator.is_some() || clip.title.is_some() {
-        return Ok(None);
-    }
     let (start, end) = match (mark_in, mark_out) {
         (Some(a), Some(b)) => (a, b.min(clip.end() + p.handles(&clip).1)),
         (Some(a), None) => (a, clip.end()),
