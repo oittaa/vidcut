@@ -3984,8 +3984,9 @@ The layouts (p. 2387):
     - At −1, the top of the block is on the top of the box. At 0, its middle is on the middle. At 1, its bottom is on the bottom.
   - V Justify spreads the lines down. At 1, the descent of the last line is on the bottom of the box.
   - With Wrap and Clip both off, the block is the block of Point (5 cases). V Anchor puts it in the box in the same way.
-  - With Wrap off and Clip on, the block is as with Wrap on (1 case).
-  - Clip to Text Box draws only the characters that are fully inside the box (4 cases). It cuts no character.
+  - With Wrap off and Clip on, the lines do not break. The block is as with Wrap on.
+    - 5 cases show it: V Anchor −1, 0 and 1 at Height 0.5, and V Anchor −1 and 1 at Height 0.12.
+  - Clip to Text Box draws only the characters that are fully inside the box (8 cases). It cuts no character.
   - The Size and the Angle of the layout scale and turn the box with the text.
 - vidcut, for the Text Box (not measured):
   - A text with no space, for example Chinese, breaks between its characters as a long word does.
@@ -4008,11 +4009,14 @@ The layouts (p. 2387):
   - Adjust Horizontal Size to Fit: as None. Each character is also narrower by the ratio of its baseline radius to the circle radius.
   - Adjust Size to Fit: as Adjust Horizontal Size to Fit. The character is also lower by the same ratio, about its baseline.
   - Each item holds with two lines, each line with the radius of its own baseline. Spacing, None and Adjust Horizontal Size also hold at two or three V Anchor values.
-- A border on a circle is one box for each character (1 text, at the Text and the Word level).
+- A border on a circle is one box for each character, at each level (14 cases).
+  - One line at the Text and the Word level (2 cases).
+  - Two lines at the Text, Line, Word and Character level (12 cases). The four levels give the same pixels.
+  - The 12 cases are element 1 at Size 0.05, and element 4 at Size 0.05 and 0.1.
   - Each box is the box of the Character level. It stands upright on the circle as its character does.
   - Thus small gaps open between the boxes outside the baseline. The ends of the border are straight.
 - vidcut, for the Circle (not measured):
-  - Each border level gives the boxes of the Character level, also on two lines and with rounded corners.
+  - With rounded corners, each border level gives the boxes of the Character level.
   - The Offset of a shading element moves the placed text across the layout.
   - H Justify and V Justify change nothing.
 - Path: the text runs along a path (p. 2387). The 14 cases below use one text of one line.
