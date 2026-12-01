@@ -1373,7 +1373,7 @@ const SCALE: &str = r#"
 
 @compute @workgroup_size(256)
 fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {
-    let w_in = u(0u); let w_out = u(1u); let rows = u(2u); let size = u(3u); let down = u(4u);
+    let w_in = u(0u); let w_out = u(1u); let rows = u(2u); let size = u(3u); let down = u(4u); let stride = u(5u);
     let i = gid(wg, nw) * 256u + li;
     if (i >= rows * w_out * 3u) {
         return;
@@ -1387,7 +1387,7 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
         let first = bounds[x * 2u];
         let count = bounds[x * 2u + 1u];
         for (var k = 0i; k < count; k++) {
-            let v = clamp(src[(y * w_in + u32(first + k)) * 3u + ch], 0.0, 1.0);
+            let v = clamp(src[(y * w_in + u32(first + k)) * stride + ch], 0.0, 1.0);
             acc += v * taps[x * size + u32(k)];
         }
         dst[i] = acc;
@@ -1842,30 +1842,40 @@ pub(super) fn unpartition_add(ops: &mut Ops, k: &Kernels, g: &Grid, win: &View, 
     windows_call(ops, k, g, true, (map, win));
 }
 
-pub(super) struct Axis {
-    pub(super) bounds: wgpu::Buffer,
-    pub(super) taps: wgpu::Buffer,
-    pub(super) size: u32,
+pub(crate) struct Axis {
+    pub(crate) bounds: wgpu::Buffer,
+    pub(crate) taps: wgpu::Buffer,
+    pub(crate) size: u32,
 }
 
-pub(super) fn scale_across(
+pub(crate) fn scale_across(
     ops: &mut Ops,
     k: &Kernels,
     a: &Axis,
-    (w_in, rows, w_out): (u32, u32, u32),
-    src: &wgpu::Buffer,
-    dst: &wgpu::Buffer,
+    (w_in, rows, w_out, stride): (u32, u32, u32, u32),
+    (src, dst): (&wgpu::Buffer, &wgpu::Buffer),
+    uncached: bool,
 ) {
-    let p = [w_in, w_out, rows, a.size, 0, 0, 0, 0, 0, 0, 0];
+    let p = [w_in, w_out, rows, a.size, 0, stride, 0, 0, 0, 0, 0];
     let param = ops.gpu.uniform(&p);
     let items = rows * w_out * 3;
-    ops.gpu.dispatch(
-        ops.pass,
-        &k.scale,
-        param,
-        &[src, &a.bounds, &a.taps, dst],
-        items.div_ceil(256),
-    );
+    let groups = items.div_ceil(256);
+    match uncached {
+        true => ops.gpu.dispatch_once(
+            ops.pass,
+            &k.scale,
+            param,
+            &[src, &a.bounds, &a.taps, dst],
+            groups,
+        ),
+        false => ops.gpu.dispatch(
+            ops.pass,
+            &k.scale,
+            param,
+            &[src, &a.bounds, &a.taps, dst],
+            groups,
+        ),
+    }
 }
 
 pub(super) fn scale_down(
