@@ -2,6 +2,7 @@
 
 - Measure Gaussian Blur on a 16:9 picture in a 1080×1920 timeline. One older read gave 9.46 px, and the rule gives 9.72 px.
 - Reverb.
+- Generators, Adjustment Clip, transitions and sound effects in the Effects Search window.
 - Favorites.
 - Hover Scrub Preview of transitions, effects and generators.
 - Effects Overlay: measure the handle size at another viewer zoom, on a turned clip, and Shift, Alt and Ctrl on a drag.
