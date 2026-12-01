@@ -1524,13 +1524,19 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - `Merging::read_through` gives the filter and the turn of the joined map. It applies the rule of `Merging::of` to the angle of the map. The read of a Tracker has one step.
   - A node with a picture on its effect mask, or with Multiply by Mask and a mask, draws its own picture.
   - Why: the spec reads the foreground once through the joined transforms ([spec](../spec.md#the-merge)).
+- A Tracker with Corner Positioning or Perspective Positioning gives an `Op::Merge` as Match Move does. It gives no `place::Chained`. Its map is a `place::Lookup`.
+  - `place::cornered` reads the place of each corner pattern on the frame of the file.
+  - With Perspective, `place::squared` gives the projective map from the unit square to the four places. The lookup is a `Lookup::Plane`, a 3 × 3 matrix.
+  - With Bi-Linear, the lookup is a `Lookup::Bilinear`: the four places and an affine map. Perspective Positioning reads at the bilinear point. Corner Positioning solves for it in the shader.
+  - It reads the foreground with the Linear filter and the Canvas edges, whatever the Tracker holds. `Merging.widens` is off: the kernel does not get wider where the foreground gets smaller.
+  - BG Only gives the register of the background. BG Over FG reads the background with no move.
 - A Text+ gives one `Op::Text` for each shading element that is on, back to front. The `Inking` of the op holds the text and its elements.
   - With `SortBy::Distance`, one `Op::Text` holds all the elements. Why: their characters draw in one order.
   - `TextPlus::drawn` gives the order. With `SortBy::ZPosition`, a stable sort by Offset Z follows the sort by Priority.
   - An `Op::Merge` puts each element over the elements behind it.
   - With no element on, an `Op::Clear` gives a clear register.
   - The masks and the Blend of the Text+ then go through `place::masked`.
-  - `Merge::lookup` gives the affine map from a pixel of the output to a pixel of the foreground. It holds the flip, Size, Angle, Center and Invert Transform.
+  - `Merge::lookup` gives the affine map from a pixel of the output to a pixel of the foreground. It holds the flip, Size, Angle, Center and Invert Transform. `Lookup::affine` makes it a `Lookup::Plane`.
   - The mode, the operator, the edges and the sliders go to the shader as they are.
 - A Background gives an `Op::Make` into a free register. Its `place::Making` holds a `place::Painting`: the fill, the four colors, the gradient line in pixels and the stops. It also holds the interpolation space, the offset, the repeat and the samples.
   - `place::masked` adds the masks and the Blend, as for a Text+.
@@ -1593,6 +1599,8 @@ The draw:
     - Where the foreground gets smaller, the kernel gets wider: the length of each row of the map widens it on that axis.
     - `merge_mask` reads the mask of the stage. With `Merging.mask_map`, it reads the mask through that map, as Linear does, and it is 0 outside the picture.
     - Bessel reads one more pixel to the right and to the top, and its window goes on past its reach (`merge_weight`).
+    - `merge_map` gives the pixel of the foreground for each kind of `place::Lookup`. `merge_unit` solves the bilinear map of Corner Positioning.
+    - `merge_wide` gives the length of each row of the map, from its matrix. With `Merging.widens` off, it gives 1.
     - With the Canvas edges, it reads each pixel of the foreground in the reach of the kernel, as the spec does. It keeps the weights across in parts of `MERGE_CHUNK`.
     - The pixels outside the foreground are 0, and the sum of the weights still counts them. A reach with no pixel of the foreground gives 0 at once.
     - Thus the work for one pixel of the output is at most the size of the foreground.

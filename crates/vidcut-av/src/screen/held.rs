@@ -47,6 +47,10 @@ impl Held {
         &self.buffer
     }
 
+    pub(crate) fn gpu_id(&self) -> u64 {
+        self.gpu
+    }
+
     pub(crate) fn on(&self, gpu: &super::Gpu) -> bool {
         self.gpu == gpu.id
     }

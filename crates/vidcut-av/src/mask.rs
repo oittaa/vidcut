@@ -189,6 +189,28 @@ impl Track {
         frames: usize,
     ) -> Result<(Self, Vec<Found>)> {
         picture_checked(picture)?;
+        Self::start_with(dir, size, subjects, frames, |net| {
+            net.encode((picture.0, picture.1), picture.2)
+        })
+    }
+
+    fn start_frame(
+        dir: &Path,
+        size: Size,
+        frame: &Frame,
+        subjects: &[Vec<Click>],
+        frames: usize,
+    ) -> Result<(Self, Vec<Found>)> {
+        Self::start_with(dir, size, subjects, frames, |net| frame.encode_on(net))
+    }
+
+    fn start_with(
+        dir: &Path,
+        size: Size,
+        subjects: &[Vec<Click>],
+        frames: usize,
+        encode: impl FnOnce(&net::Net) -> Result<()>,
+    ) -> Result<(Self, Vec<Found>)> {
         let held = loaded(dir, size)?;
         let net = net_of(&held)?;
         let work = net.work();
@@ -201,7 +223,7 @@ impl Track {
             step: 0,
         };
         let found = track.run(|net, work, banks, step| {
-            net.encode((picture.0, picture.1), picture.2)?;
+            encode(net)?;
             if let Some(dir) = dumped()? {
                 net.dump(&dir, Some(step))?;
             }
@@ -214,10 +236,18 @@ impl Track {
 
     pub fn next(&mut self, picture: (u32, u32, &[[f32; 3]])) -> Result<Vec<Found>> {
         picture_checked(picture)?;
+        self.next_with(|net| net.encode((picture.0, picture.1), picture.2))
+    }
+
+    fn next_frame(&mut self, frame: &Frame) -> Result<Vec<Found>> {
+        self.next_with(|net| frame.encode_on(net))
+    }
+
+    fn next_with(&mut self, encode: impl FnOnce(&net::Net) -> Result<()>) -> Result<Vec<Found>> {
         crate::cancel::stop()?;
         let frames = self.frames;
         self.run(|net, work, banks, step| {
-            net.encode((picture.0, picture.1), picture.2)?;
+            encode(net)?;
             if let Some(dir) = dumped()? {
                 net.dump(&dir, Some(step))?;
             }
@@ -253,14 +283,63 @@ const PART_BYTES: usize = 256 << 20;
 
 type Picture = (u32, u32, Vec<[f32; 3]>);
 
-fn picture(p: &Picture) -> (u32, u32, &[[f32; 3]]) {
-    (p.0, p.1, &p.2[..])
-}
-
 fn ended(frame: i64) -> Error {
     Error::Invalid(format!(
         "the picture of the Magic Mask track ends before frame {frame}"
     ))
+}
+
+enum Frame {
+    Held(u32, u32, crate::screen::held::Held),
+    Cpu(u32, u32, Vec<[f32; 3]>),
+}
+
+impl Frame {
+    fn byte_size(&self) -> usize {
+        match self {
+            Self::Held(w, h, _) => *w as usize * *h as usize * crate::screen::held::RGBAF32,
+            Self::Cpu(w, h, _) => *w as usize * *h as usize * 12,
+        }
+    }
+
+    fn encode_on(&self, net: &net::Net) -> Result<()> {
+        match self {
+            Self::Held(w, h, held) if held.gpu_id() == net.gpu_id() => {
+                net.encode_held((*w, *h), held.buffer())
+            }
+            Self::Held(w, h, held) => {
+                let pixels = held_to_pixels(*w, *h, held)?;
+                net.encode((*w, *h), &pixels)
+            }
+            Self::Cpu(w, h, pixels) => net.encode((*w, *h), pixels),
+        }
+    }
+}
+
+fn rgba_triples(row: &[u8]) -> impl Iterator<Item = [f32; 3]> + '_ {
+    row.as_chunks::<{ crate::screen::held::RGBAF32 }>()
+        .0
+        .iter()
+        .map(|px| {
+            let f = |i: usize| f32::from_le_bytes([px[i], px[i + 1], px[i + 2], px[i + 3]]);
+            [f(0), f(4), f(8)]
+        })
+}
+
+fn rgba_floats_of(frame: &crate::ffmpeg::frame::Video) -> (u32, u32, Vec<[f32; 3]>) {
+    let (w, h) = (frame.width() as usize, frame.height() as usize);
+    let (stride, data) = (frame.stride(0), frame.data(0));
+    let mut out = Vec::with_capacity(w * h);
+    for y in 0..h {
+        let row = &data[y * stride..y * stride + w * crate::screen::held::RGBAF32];
+        out.extend(rgba_triples(row));
+    }
+    (frame.width(), frame.height(), out)
+}
+
+fn held_to_pixels(w: u32, h: u32, held: &crate::screen::held::Held) -> Result<Vec<[f32; 3]>> {
+    let raw = held.read(w as usize * h as usize * crate::screen::held::RGBAF32)?;
+    Ok(rgba_triples(&raw).collect())
 }
 
 pub struct Run<'a> {
@@ -286,8 +365,8 @@ pub fn track(
             run.at
         )));
     }
-    let first = Pictures::read(run.plan, (run.at, run.at + 1), run.decoder)?
-        .next_picture()?
+    let first = Pictures::read_held(run.plan, (run.at, run.at + 1), run.decoder)?
+        .next_held()?
         .ok_or_else(|| ended(run.at))?;
     let count = frames as usize;
     let ahead = if run.forward { frames - run.at - 1 } else { 0 };
@@ -304,8 +383,8 @@ pub fn track(
         each(f, found)
     };
     if run.forward && run.at + 1 < frames {
-        let (mut track, _) = Track::start(dir, size, picture(&first), subjects, count)?;
-        let (tx, rx) = std::sync::mpsc::sync_channel::<Result<Picture>>(1);
+        let (mut track, _) = Track::start_frame(dir, size, &first, subjects, count)?;
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Result<Frame>>(1);
         let cancel = crate::cancel::current();
         let yields = crate::first::yields();
         std::thread::scope(|scope| {
@@ -314,17 +393,17 @@ pub fn track(
                 if yields {
                     crate::first::as_job();
                 }
-                let mut pictures = match Pictures::read(run.plan, (run.at + 1, frames), run.decoder)
-                {
-                    Ok(p) => p,
-                    Err(e) => {
-                        let _ = tx.send(Err(e));
-                        return;
-                    }
-                };
+                let mut pictures =
+                    match Pictures::read_held(run.plan, (run.at + 1, frames), run.decoder) {
+                        Ok(p) => p,
+                        Err(e) => {
+                            let _ = tx.send(Err(e));
+                            return;
+                        }
+                    };
                 for f in run.at + 1..frames {
                     let next = crate::cancel::stop()
-                        .and_then(|()| pictures.next_picture()?.ok_or_else(|| ended(f)));
+                        .and_then(|()| pictures.next_held()?.ok_or_else(|| ended(f)));
                     let ok = next.is_ok();
                     if tx.send(next).is_err() || !ok {
                         break;
@@ -344,7 +423,7 @@ pub fn track(
                         break;
                     }
                 };
-                if let Err(e) = track.next(picture(&p)).and_then(|found| each(f, found)) {
+                if let Err(e) = track.next_frame(&p).and_then(|found| each(f, found)) {
                     result = Err(e);
                     break;
                 }
@@ -355,19 +434,19 @@ pub fn track(
         })?;
     }
     if run.backward && run.at > 0 {
-        let (mut track, _) = Track::start(dir, size, picture(&first), subjects, count)?;
-        let per = (first.0 as usize * first.1 as usize * 12).max(1);
+        let (mut track, _) = Track::start_frame(dir, size, &first, subjects, count)?;
+        let per = first.byte_size().max(1);
         let most = (PART_BYTES / per).max(1) as i64;
         let mut end = run.at;
         while end > 0 {
             let start = (end - most).max(0);
-            let mut pictures = Pictures::read(run.plan, (start, end), run.decoder)?;
+            let mut pictures = Pictures::read_held(run.plan, (start, end), run.decoder)?;
             let mut part = Vec::new();
             for f in start..end {
-                part.push(pictures.next_picture()?.ok_or_else(|| ended(f))?);
+                part.push(pictures.next_held()?.ok_or_else(|| ended(f))?);
             }
             for (f, p) in (start..end).rev().zip(part.iter().rev()) {
-                each(f, track.next(picture(p))?)?;
+                each(f, track.next_frame(p)?)?;
             }
             end = start;
         }
@@ -399,6 +478,34 @@ impl Pictures {
     pub fn next_picture(&mut self) -> Result<Option<Picture>> {
         let frame = self.frames.next_frame()?;
         Ok(frame.map(|f| crate::export::still::floats_of(&f)))
+    }
+
+    fn read_held(
+        plan: &vidcut_core::render::RenderPlan,
+        (from, to): (i64, i64),
+        decoder: Option<&crate::hw::GpuDecoder>,
+    ) -> Result<Self> {
+        crate::cancel::stop()?;
+        crate::init();
+        let size = (plan.width, plan.height);
+        let colors = (plan.colors, None, None);
+        let pixel = crate::ffmpeg::format::Pixel::RGBAF32LE;
+        let frames = crate::export::renderer::stream(plan.fps, size, pixel, colors, decoder)?
+            .encode_on(Some(crate::export::video::Handoff::Held));
+        let mut frames = frames.in_frame(size);
+        frames.read_pieces(&crate::tracking::pieces(plan, from, to));
+        Ok(Self { frames })
+    }
+
+    fn next_held(&mut self) -> Result<Option<Frame>> {
+        let Some(f) = self.frames.next_frame()? else {
+            return Ok(None);
+        };
+        if let Some(held) = crate::screen::held::of(&f) {
+            return Ok(Some(Frame::Held(f.width(), f.height(), held.clone())));
+        }
+        let (w, h, pixels) = rgba_floats_of(&f);
+        Ok(Some(Frame::Cpu(w, h, pixels)))
     }
 }
 

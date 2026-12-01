@@ -2687,6 +2687,8 @@ mod tests {
                                 match_position: true,
                                 match_rotation: true,
                                 match_scaling: true,
+                                mapping_type: None,
+                                corners: None,
                                 pivot_type: None,
                                 pivot_tracker: None,
                                 pivot: None,

@@ -11,8 +11,8 @@ use crate::model::{
     FastNoise, FillMethod, FilmGrain, FilterMethod, FindValues, FitCharacters, GaussianBlur, Glow,
     GlowAlpha, GlowFraming, GlowOutput, GradientRepeat, GradientStop, GradientType, GrainComposite,
     ImageEdges, ImageFormat, ImageSampling, InterpolationSpace, Mandelbrot, MandelbrotGradient,
-    MappingLevel, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node,
-    NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture,
+    MappingLevel, MappingType, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur,
+    Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture,
     PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation, PointOutput, Project,
     ReferenceTime, RotationOrder, ShadingElement, ShadingMapping, Sharpen, SortBy, Stabilization,
     Stabilizing, SubPixel, TextLayout, TextPlus, TextTransform, Tool, TrackKind, Tracker,
@@ -1288,9 +1288,21 @@ fn tracker_checked(t: &Tracker) -> Result<Tracker> {
             "the tracker has no pattern {k} for its pivot"
         )));
     }
+    if t.corners
+        .into_iter()
+        .flatten()
+        .any(|k| k == 0 || k as usize > Tracker::PATTERNS_KEPT)
+    {
+        return Err(Error::invalid(format!(
+            "a corner of a tracker is a pattern number from 1 to {}",
+            Tracker::PATTERNS_KEPT
+        )));
+    }
     Ok(Tracker {
         patterns,
         operation: t.operation.filter(|o| *o != TrackerOperation::default()),
+        mapping_type: t.mapping_type.filter(|m| *m != MappingType::default()),
+        corners: t.corners.filter(|c| *c != Tracker::CORNER_PATTERNS),
         merge: t.merge.filter(|m| *m != TrackerMerge::default()),
         edges: t.edges.filter(|e| *e != MergeEdges::default()),
         filter_method: t.filter_method.filter(|f| *f != FilterMethod::default()),

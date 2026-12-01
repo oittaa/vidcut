@@ -3,10 +3,10 @@ use std::time::Instant;
 
 use eframe::egui::{self, Align, Layout, RichText, vec2};
 use egui_phosphor::regular::{
-    ARROW_COUNTER_CLOCKWISE, ARROW_DOWN, ARROW_LINE_LEFT, ARROW_LINE_RIGHT, ARROW_UP,
-    ARROWS_LEFT_RIGHT, CARET_DOWN, CARET_LEFT, CARET_LINE_LEFT, CARET_LINE_RIGHT, CARET_RIGHT,
-    CHECK, DIAMOND, FLIP_HORIZONTAL, FLIP_VERTICAL, LINK_SIMPLE, LINK_SIMPLE_BREAK, LOCK_SIMPLE,
-    LOCK_SIMPLE_OPEN, STOP, TRASH,
+    ARROW_CLOCKWISE, ARROW_COUNTER_CLOCKWISE, ARROW_DOWN, ARROW_LINE_LEFT, ARROW_LINE_RIGHT,
+    ARROW_UP, ARROWS_LEFT_RIGHT, CARET_DOWN, CARET_LEFT, CARET_LINE_LEFT, CARET_LINE_RIGHT,
+    CARET_RIGHT, CHECK, DIAMOND, FLIP_HORIZONTAL, FLIP_VERTICAL, LINK_SIMPLE, LINK_SIMPLE_BREAK,
+    LOCK_SIMPLE, LOCK_SIMPLE_OPEN, STOP, TRASH,
 };
 use serde_json::{Value, json};
 use vidcut_core::color_spaces::Light;
@@ -22,12 +22,12 @@ use vidcut_core::model::{
     FilterMethod, FindModel, FindValues, FitCharacters, GaussianBlur, Generator, Glow, GlowAlpha,
     GlowFraming, GlowOutput, Gradient, GradientRepeat, GradientStop, GradientType, GrainComposite,
     GrainPreset, Hdr, ImageEdges, ImageSampling, InterpolationSpace, JoinStyle, Keyframe,
-    Mandelbrot, MandelbrotGradient, MappingLevel, Mask, MaskChannel, Merge, MergeEdges,
-    MergeOperator, MosaicBlur, Node, NoiseColoring, NumberConnect, NumberOutput, PaintMode,
-    PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Plasma,
-    PlasmaOperation, PointOutput, Project, ReferenceTime, Retime, RotationOrder, ShadingElement,
-    ShadingMapping, Sharpen, SortBy, Speed, SubPixel, Subject, TextLayout, TextPlus, Tool,
-    ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, TransformGamma,
+    Mandelbrot, MandelbrotGradient, MappingLevel, MappingType, Mask, MaskChannel, Merge,
+    MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, NumberConnect, NumberOutput,
+    PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType,
+    Plasma, PlasmaOperation, PointOutput, Project, ReferenceTime, Retime, RotationOrder,
+    ShadingElement, ShadingMapping, Sharpen, SortBy, Speed, SubPixel, Subject, TextLayout,
+    TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, TransformGamma,
     TransformGamutMapping, TransformSpace, TransformToneMapping, Upscaler, Vignette, VignetteMode,
     VignetteShape, WindowMethod, ZoomBox,
 };
@@ -3122,6 +3122,60 @@ fn tracker_edge_label(e: MergeEdges) -> &'static str {
     }
 }
 
+fn corner_rows(
+    ui: &mut egui::Ui,
+    (slot, clip, node): (usize, &str, &str),
+    t: &Tracker,
+    acts: &mut Vec<Act>,
+) {
+    let maps = (
+        &MappingType::ALL[..],
+        MappingType::label as fn(MappingType) -> &'static str,
+    );
+    let map = (t.mapping(), MappingType::default());
+    choice_row(ui, (slot, "Mapping Type", "mapping_type"), map, maps, acts);
+    let now = t.corner_patterns();
+    let names = ["Top Left", "Top Right", "Bottom Left", "Bottom Right"];
+    for (i, name) in names.into_iter().enumerate() {
+        let (k, usual) = (now[i], Tracker::CORNER_PATTERNS[i]);
+        let shown = (k as usize).checked_sub(1).and_then(|j| t.patterns.get(j));
+        let mut set = |n: u32| {
+            let mut to = now;
+            to[i] = n;
+            acts.push(node_set(slot, "corners", json!(to)));
+        };
+        label(ui, name, k != usual);
+        egui::ComboBox::from_id_salt(("tracker-corner", clip, node, i))
+            .selected_text(shown.map_or("", |p| p.name.as_str()))
+            .show_ui(ui, |ui| {
+                for (j, p) in t.patterns.iter().enumerate() {
+                    let n = j as u32 + 1;
+                    if ui.selectable_label(n == k, p.name.as_str()).clicked() && n != k {
+                        set(n);
+                    }
+                }
+            });
+        if reset(ui, k != usual) {
+            set(usual);
+        }
+        ui.end_row();
+    }
+    label(ui, "Rotate", false);
+    ui.horizontal(|ui| {
+        let turns = [
+            (ARROW_CLOCKWISE, "Rotate Clockwise", true),
+            (ARROW_COUNTER_CLOCKWISE, "Rotate Counter-Clockwise", false),
+        ];
+        for (icon, tip, clockwise) in turns {
+            if ui.button(icon).on_hover_text(tip).clicked() {
+                let to = t.turned_corners(clockwise);
+                acts.push(node_set(slot, "corners", json!(to)));
+            }
+        }
+    });
+    ui.end_row();
+}
+
 fn operation_rows(
     ui: &mut egui::Ui,
     (slot, clip, node): (usize, &str, &str),
@@ -3134,9 +3188,10 @@ fn operation_rows(
     );
     let op = (t.operation(), TrackerOperation::default());
     choice_row(ui, (slot, "Operation", "operation"), op, ops, acts);
-    if t.operation() != TrackerOperation::MatchMove {
+    if t.operation() == TrackerOperation::None {
         return None;
     }
+    let corners = t.operation().takes_corners();
     let merges = (
         &TrackerMerge::ALL[..],
         TrackerMerge::label as fn(TrackerMerge) -> &'static str,
@@ -3168,23 +3223,29 @@ fn operation_rows(
             acts.push(node_set(slot, "subtractive_additive", json!(v)));
         }
     }
-    filter_rows(ui, slot, &m, acts);
+    if !corners {
+        filter_rows(ui, slot, &m, acts);
+    }
     let edges = (
         &MergeEdges::ALL[..],
         tracker_edge_label as fn(MergeEdges) -> &'static str,
     );
     let edge = (m.edges(), MergeEdges::default());
     choice_row(ui, (slot, "Edges", "edges"), edge, edges, acts);
-    let follows = [
-        ("Position", t.match_position, "match_position"),
-        ("Rotation", t.match_rotation, "match_rotation"),
-        ("Scaling", t.match_scaling, "match_scaling"),
-    ];
-    for (name, now, put) in follows {
-        check(ui, (slot, name, now, true), put, acts);
+    if corners {
+        corner_rows(ui, (slot, clip, node), t, acts);
+    } else {
+        let follows = [
+            ("Position", t.match_position, "match_position"),
+            ("Rotation", t.match_rotation, "match_rotation"),
+            ("Scaling", t.match_scaling, "match_scaling"),
+        ];
+        for (name, now, put) in follows {
+            check(ui, (slot, name, now, true), put, acts);
+        }
+        let flat = (slot, "Flatten Transform", t.flatten_transform, false);
+        check(ui, flat, "flatten_transform", acts);
     }
-    let flat = (slot, "Flatten Transform", t.flatten_transform, false);
-    check(ui, flat, "flatten_transform", acts);
     let pivots = (
         &PivotType::ALL[..],
         PivotType::label as fn(PivotType) -> &'static str,
