@@ -19,7 +19,6 @@ pub const LIMITER_ATTACK_MS: RangeInclusive<f64> = 0.7..=30.0;
 pub const MAKEUP_DB: RangeInclusive<f64> = 0.0..=20.0;
 pub const LIMITER_RATIO: f64 = 20.0;
 pub const GATE_SLOPE: f64 = 4.0;
-pub const OPEN_GATE_DB: f64 = -0.1;
 
 const TICK: u32 = 3;
 const FLOOR_DB: f64 = -100.0;
@@ -359,8 +358,7 @@ pub fn limited_db(l: &Limiter, level_db: f64) -> f64 {
 }
 
 pub fn expanded_db(e: &Expander, level_db: f64) -> f64 {
-    let (slope, open) = expansion(e);
-    (slope * (level_db - e.threshold_db)).clamp(-e.range_db, 0.0) + open
+    (expansion(e) * (level_db - e.threshold_db)).clamp(-e.range_db, 0.0)
 }
 
 pub fn steady_db(d: &TrackDynamics, level_db: f64) -> f64 {
@@ -384,10 +382,10 @@ fn mixed(mix: f64) -> (f64, f64) {
     (1.0 - dry, dry)
 }
 
-fn expansion(e: &Expander) -> (f64, f64) {
+fn expansion(e: &Expander) -> f64 {
     match e.gate {
-        true => (GATE_SLOPE, OPEN_GATE_DB),
-        false => (e.ratio - 1.0, 0.0),
+        true => GATE_SLOPE,
+        false => e.ratio - 1.0,
     }
 }
 
@@ -408,7 +406,6 @@ enum Law {
     Expand {
         threshold: f64,
         slope: f64,
-        open: f64,
     },
     Compress {
         threshold: f64,
@@ -420,11 +417,7 @@ enum Law {
 impl Law {
     fn gain_db(self, level: f64) -> f64 {
         match self {
-            Law::Expand {
-                threshold,
-                slope,
-                open,
-            } => slope * (level - threshold) + open,
+            Law::Expand { threshold, slope } => slope * (level - threshold),
             Law::Compress {
                 threshold,
                 amount,
@@ -478,11 +471,10 @@ impl Stage {
     }
 
     fn expander(e: &Expander, rate: f64) -> Self {
-        let (slope, open) = expansion(e);
+        let slope = expansion(e);
         let law = Law::Expand {
             threshold: e.threshold_db,
             slope,
-            open,
         };
         let low = e.threshold_db - e.range_db / slope;
         let t = Times {

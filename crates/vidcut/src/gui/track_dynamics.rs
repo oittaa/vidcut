@@ -254,6 +254,16 @@ fn stored(p: &Project, id: &str) -> Option<TrackDynamics> {
         .map(|t| t.dynamics.clone().unwrap_or_else(dynamics::first))
 }
 
+fn reset(stored: &TrackDynamics) -> TrackDynamics {
+    TrackDynamics {
+        sidechain: Sidechain {
+            on: false,
+            source: stored.sidechain.source.clone(),
+        },
+        ..dynamics::first()
+    }
+}
+
 fn sources(p: &Project, id: &str) -> Vec<(String, String)> {
     p.tracks
         .iter()
@@ -326,7 +336,7 @@ impl Workspace {
         let name = t.name.clone().unwrap_or_else(|| t.id.clone());
         let sources = sources(&p, &id);
         let mut open = true;
-        let (mut held, mut reset, mut close) = (false, false, false);
+        let (mut held, mut reset_clicked, mut close) = (false, false, false);
         let title = format!("Dynamics - {name}");
         dialog::window_of(ctx, &title, &mut open, WIDTH, |ui| {
             ui.horizontal_top(|ui| {
@@ -350,8 +360,8 @@ impl Workspace {
             });
             dialog::footer(ui, |ui| {
                 close = dialog::main_button(ui, "Close", true);
-                let changed = stored != dynamics::first();
-                reset = ui
+                let changed = stored != reset(&stored);
+                reset_clicked = ui
                     .add_enabled(changed, egui::Button::new("Reset"))
                     .clicked();
             });
@@ -363,9 +373,14 @@ impl Workspace {
             to,
             since,
         };
-        self.track_dynamics.draft = if reset {
-            self.send("track.set", json!({ "track": id, "dynamics": null }));
-            Some(draft_of(stored.clone(), dynamics::first(), now))
+        self.track_dynamics.draft = if reset_clicked {
+            let to = reset(&stored);
+            let set = match to.sidechain.source {
+                Some(_) => change(&stored, &to).unwrap_or(Value::Null),
+                None => Value::Null,
+            };
+            self.send("track.set", json!({ "track": id, "dynamics": set }));
+            Some(draft_of(stored.clone(), to, now))
         } else if held {
             Some(draft_of(stored.clone(), d, None))
         } else if d != shown || draft.as_ref().is_some_and(|d| d.since.is_none()) {

@@ -12211,8 +12211,8 @@ pub enum EqPreset {
 pub struct Expander {
     /// The switch. Off keeps the settings.
     pub on: bool,
-    /// A gate: it lowers the level by 4 dB for each dB below the threshold,
-    /// and by 0.1 dB when it is open. Off, an expander: by its ratio.
+    /// A gate: it lowers the level by 4 dB for each dB below the threshold.
+    /// Off, an expander: by its ratio.
     pub gate: bool,
     /// The level below which it lowers the level, in dB, from -50 to 0.
     pub threshold_db: f64,

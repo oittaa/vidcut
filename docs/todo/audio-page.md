@@ -33,9 +33,8 @@
 - Measure Audio Normalization with two Output Tracks: one gain for all, or one gain for each.
 - The Output Tracks of the Export page after a switch of the timeline. Measure why one row kept Bus 2 and others became Bus 1.
 - Measure a bus as the Source of the Sidechain. vidcut lists only audio tracks.
-- Measure the Sidechain with Dynamics, an equalizer or ducking on the Source track. vidcut takes the Source before them.
+- Measure Make Up with each module off on two more timelines. vidcut applies it.
 - Listen of the Sidechain: the bus Listen, the Bus Send of the track and the monitor source Sidechain. The render does not change.
-- Measure the Sidechain with the Limiter on. vidcut gives the Sidechain only to the Compressor.
 - The Sidechain of a track inside a compound clip. vidcut turns it off.
 - The Sidechain meter of the Dynamics window.
 - User presets of the Dynamics window: save, load and delete.

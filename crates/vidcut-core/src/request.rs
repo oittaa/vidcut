@@ -10286,8 +10286,8 @@ pub struct ExpanderSet {
     /// On or off. Off keeps the settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on: Option<bool>,
-    /// A gate: it lowers the level by 4 dB for each dB below the threshold,
-    /// and by 0.1 dB when it is open. False, an expander: by its ratio.
+    /// A gate: it lowers the level by 4 dB for each dB below the threshold.
+    /// False, an expander: by its ratio.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gate: Option<bool>,
     /// The level below which it lowers the level, in dB, from -50 to 0.
