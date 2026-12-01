@@ -1949,7 +1949,9 @@ impl Workspace {
                 };
                 if let [Some(tl), Some(tr), Some(bl), Some(br)] = t.corner_patterns().map(at) {
                     let stroke = Stroke::new(1.0, CORNER_QUAD);
-                    painter.add(egui::Shape::closed_line(vec![tl, tr, br, bl], stroke));
+                    for side in [[tl, tr], [tr, br], [br, bl], [bl, tl]] {
+                        painter.line_segment(side, stroke);
+                    }
                 }
             }
             for (k, pattern) in t.patterns.iter().enumerate() {

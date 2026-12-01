@@ -4467,6 +4467,8 @@ The Operation of the Tracker (pp. 2848–2854):
   - With an opaque background, BG Only and BG Over FG give the background at its own pixel.
   - vidcut: BG Over FG puts the background over the foreground, and neither moves. With a background that is not opaque, this is not measured.
   - vidcut: while a corner menu has no pattern, the Tracker gives the background as it is.
+  - vidcut: with two corners on one pattern, the red lines join the three places. Two corners on one pattern are not measured.
+    - With Perspective, the map of Corner Positioning then has no inverse. The Tracker gives the background as it is.
 - The manual says that Perspective Positioning is the inverse of Corner Positioning (p. 2849). It maps the four patterns to the four corners of the frame.
   - The manual says that it is mostly for taking the perspective out of a picture (p. 2849).
   - It adds patterns as Corner Positioning does (p. 2849). It shows the rows of Corner Positioning.
