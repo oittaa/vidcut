@@ -13,6 +13,7 @@ use crate::model::{
     Compound, DuckDetect, Generator, Grade, Gradient, Hdr, Keyframe, Media, MediaUpscale, Node,
     Picture, PictureTransition, Project, PushPreset, Retime, Section, Settings, SlidePreset,
     SmoothMode, TimelineColors, Title, Tool, Track, TrackFormat, TrackKind, Transition, Upscale,
+    VcaLevel,
 };
 use crate::otio::transitions;
 use crate::shared::{Shared, SharedVec};
@@ -162,19 +163,20 @@ pub struct Strip {
     pub muted: bool,
 }
 
-/// A Bus Send of a strip: its sound to one more bus, at the level and the
-/// pan of the send. The pan of the strip does not act on it.
+/// A Bus Send of a strip: its sound to one more bus, at the level of the
+/// send.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StripSend {
     /// The bus, as an index of the plan's `buses`.
     pub bus: usize,
     /// The level of the send, in dB.
     pub gain_db: f64,
-    /// The pan of the send, from -100 to 100, by the pan law of the strip.
-    /// The pan of each clip of its lanes adds to it. 0 on a strip of more
-    /// than one channel. Left out at 0.
-    #[serde(default, skip_serializing_if = "is_centered")]
-    pub pan: f64,
+    /// The pan of a send of a Mono track, from -100 to 100, by the mono pan
+    /// law. The pans of the strip and of its clips do not act on it. Left
+    /// out on a strip of more than one channel: the send then takes the pan
+    /// of the strip and of its clips, as the outputs do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pan: Option<f64>,
     /// It takes the sound before the fader and the mute of the strip. Left
     /// out when false: it takes the sound after them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -3141,6 +3143,7 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
                     TrackKind::Audio => crate::ops::compound::sound_tracks(&k.tracks),
                 };
                 let inner_solo = derived.iter().any(|n| n.solo);
+                let host = out.vca_level(t.vca.as_deref());
                 let playing = parts
                     .iter()
                     .flat_map(|part| derived.iter().map(move |n| (part, n)));
@@ -3151,8 +3154,8 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
                     if let Some(d) = v.dynamics.as_mut() {
                         d.sidechain.on = false;
                     }
-                    v.muted |= t.muted || !n.in_mix(inner_solo);
-                    v.solo = t.solo;
+                    v.muted |= t.muted || host.muted || !n.in_mix(VcaLevel::default(), inner_solo);
+                    v.solo = t.solo || host.solo;
                     v.solo_safe = t.solo_safe;
                     v.video_enabled &= t.video_enabled;
                     v.render_cache &= t.render_cache;
@@ -3191,7 +3194,7 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
                             shown,
                             fades,
                             host: Some(at),
-                            quiet: !n.in_mix(inner_solo),
+                            quiet: !n.in_mix(VcaLevel::default(), inner_solo),
                         },
                     ));
                 }
@@ -3813,7 +3816,7 @@ fn plan_lanes(p: &Project, a: i64, b: i64) -> Result<(RenderPlan, Vec<LaneTrack>
         ducking,
         strips,
         buses,
-        bus: 0,
+        bus: p.monitor(),
         range: (a, b),
         name: "timeline".into(),
         colors: None,
@@ -4359,7 +4362,7 @@ fn track_lanes(
     let held = within.and_then(|w| w.get(ti));
     let silent_fader = faders
         .iter()
-        .any(|&i| crate::validate::fader_silent(p.tracks[i].volume_db));
+        .any(|&i| crate::validate::fader_silent(p.fader_db(&p.tracks[i])));
     let window = held.map_or(EVERY_FRAME, |i| i.shown);
     let around = held.map_or(&[][..], |i| i.fades.as_slice());
     let fades = transitions::playing(p, track, |t| transitions::cross_fade(t).is_some());
@@ -4495,7 +4498,7 @@ fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Resu
         let (below, top) = chain.split_at(chain.len() - 1);
         let root = &p.tracks[top[0]];
         let cued = routed && root.sends.iter().any(|s| s.pre && s.heard());
-        if !track.in_mix(any_solo) && !(cued && !below.iter().any(|&i| quiet(i))) {
+        if !p.in_mix(track, any_solo) && !(cued && !below.iter().any(|&i| quiet(i))) {
             continue;
         }
         if routed && root.outputs.is_empty() && !root.sends.iter().any(BusSend::heard) {
@@ -4507,7 +4510,7 @@ fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Resu
             audio.push(lane);
             lanes.push(LaneTrack {
                 track: root.id.clone(),
-                volume_db: root.volume_db,
+                volume_db: p.fader_db(root),
             });
         }
         if audio.len() > first_lane {
@@ -4534,7 +4537,7 @@ fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Resu
             && strips[b].into.is_none()
         {
             let t = &p.tracks[ti];
-            let live = t.in_mix(any_solo);
+            let live = p.in_mix(t, any_solo);
             strips[b].muted = !live;
             strips[b].outputs = match routed {
                 true => (t.outputs.iter())
@@ -4549,11 +4552,7 @@ fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Resu
                     Some(StripSend {
                         bus: crate::model::Bus::position(&buses, &s.bus)?,
                         gain_db: s.level_db,
-                        pan: if t.format == TrackFormat::Mono {
-                            s.pan
-                        } else {
-                            0.0
-                        },
+                        pan: (t.format == TrackFormat::Mono).then_some(s.pan),
                         pre: s.pre,
                     })
                 })
@@ -4569,8 +4568,8 @@ fn planned_buses(p: &Project) -> Vec<BusMix> {
         .map(|b| BusMix {
             id: b.id(),
             format: b.format,
-            gain_db: b.volume_db,
-            silent: !b.heard(),
+            gain_db: p.bus_db(b),
+            silent: !p.bus_heard(b),
             outputs: (b.outputs.iter())
                 .filter_map(|o| crate::model::Bus::position(&buses, o))
                 .collect(),
@@ -4651,7 +4650,7 @@ fn strip_for(
         equalizer: t.equalizer.clone().filter(|e| e.heard()),
         pan: t.heard_pan(),
         law: PanLaw::of(t.format),
-        gain_db: t.volume_db,
+        gain_db: p.fader_db(t),
         format: own.then_some(t.format),
         outputs: Vec::new(),
         sends: Vec::new(),
@@ -4872,6 +4871,7 @@ fn alone(p: &Project, clip: &str, input: Option<&str>) -> Result<RenderPlan> {
     plan.audio.clear();
     plan.strips.clear();
     plan.buses.clear();
+    plan.bus = 0;
     plan.colors = timeline_colors(p);
     Ok(plan)
 }
@@ -5005,6 +5005,7 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
         t.pan_on = true;
         t.outputs = vec![crate::model::FIRST_BUS.to_string()];
         t.sends.clear();
+        t.vca = None;
         for x in &mut t.clips {
             x.enabled = true;
             if let Some(s) = x.audio.as_mut() {

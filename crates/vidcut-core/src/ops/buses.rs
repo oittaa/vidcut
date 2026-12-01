@@ -26,7 +26,7 @@ pub fn list(p: &Project) -> Value {
                 "id": id, "name": b.name, "format": b.format,
                 "channels": b.format.channels(), "volume_db": b.volume_db,
                 "muted": b.muted, "outputs": b.outputs, "tracks": tracks,
-                "sends": sends,
+                "sends": sends, "vca": b.vca,
             })
         })
         .collect();
@@ -108,6 +108,11 @@ pub fn remove(p: &mut Project, id: &str) -> Result<()> {
     let id = buses.remove(gone).id();
     for b in buses.iter_mut() {
         b.outputs.retain(|o| *o != id);
+    }
+    if let Some(t) = p.timeline_mut()
+        && t.monitor.as_deref() == Some(id.as_str())
+    {
+        t.monitor = None;
     }
     for t in p.tracks.iter_mut().filter(|t| t.kind == TrackKind::Audio) {
         t.outputs.retain(|o| *o != id);
@@ -284,6 +289,14 @@ pub fn outputs_problem(buses: &[Bus], outputs: &[String], own: Option<usize>) ->
         }
     }
     None
+}
+
+pub fn monitor_problem(buses: &[Bus], monitor: Option<&str>) -> Option<String> {
+    match monitor {
+        Some(FIRST_BUS) => Some(format!("the monitor {FIRST_BUS} is left out")),
+        Some(id) if Bus::position(buses, id).is_none() => Some(format!("no bus {id} to monitor")),
+        _ => None,
+    }
 }
 
 pub fn problem(buses: &[Bus]) -> Option<String> {

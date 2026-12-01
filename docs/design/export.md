@@ -520,7 +520,7 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - In a mix with buses, each lane applies the gains of its clip pan alone. `feed_into` applies the gains of the sum, divided by the gains of the clip pan, for each block of `Feed::pans`.
   - Why: a send gets the clip pan without the track pan. In an overlap of two clips, a block takes the pan of the first lane that plays.
   - When `pan_keyed` is present, `AudioMix` reads `Keyed::pan_at` at each sample.
-  - `AudioMix` multiplies the first two channels of a mix of two channels or more by those gains.
+  - `AudioMix` multiplies each left channel of the mix by the left gain and each right channel by the right gain (`channels_of`). A center and the LFE keep their level.
 - A piece has the `noise_reduction` of its clip when it changes the sound.
   - `Denoiser` is a spectral gate with its own short-time Fourier transforms. It reads ahead of the piece, as `Isolator` does.
   - It gets the sound after Voice Isolation and before the Dialogue Leveler.
@@ -539,6 +539,8 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - Each band is one biquad filter. The player and the export use the same `AudioMix`, so they give the same sound.
 - Each audio track gets a `Strip` in the plan (`render::flatten_lanes`). It names the lanes of the track, its Dialogue Leveler, its Dynamics, its equalizer, its pan and its fader.
   - A piece carries only the gain of its clip. The fader of its track is the `gain_db` of the strip.
+  - That fader is `Project::fader_db`: the fader of the track with the faders of its VCAs added. -100 in the sum is silent.
+  - The mute and the solo of the VCAs act through `Track::in_mix`, as the mute and the solo of the track do.
   - The inner tracks of a compound clip get the track that holds it as their `host` (`Inner`).
   - The strip of an inner track goes `into` the strip of its host. `render::strip_for` makes the strip of a host before the strips that go into it.
   - A piece is `silent` when a fader in its chain of hosts is at the bottom (`fader_silent`).
@@ -557,9 +559,11 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - A strip with no host goes to the buses of its track. In a mix with no buses, such as a `SidechainMix`, it goes into the mix of the plan.
   - Why: the Dynamics are not linear. They must hear the mix of the track, after the faders of its inner tracks.
 - The plan holds the buses of the timeline (`BusMix`) with their ids, `B1` first, and the index of the bus that is its sound (`RenderPlan::bus`).
+  - `render::flatten` sets that index to the monitor bus of the timeline (`Project::monitor`). Thus playback and `analyze.loudness` hear that bus. An export sets it to its first Output Track.
   - The plan holds the buses also when no track has sound. Thus each Output Track of a silent range has its bus and its channels.
   - `Project::buses` gives the buses of the open timeline. A timeline with none of its own has one: `Bus::first`, a stereo Bus 1.
   - `render::planned_buses` gives each bus its format, its fader, `silent` for a mute, and its outputs.
+  - The fader of a bus is `Project::bus_db`, with the faders of its VCAs added. A mute of one of its VCAs mutes the bus.
   - Each strip of a timeline track gets the `outputs` of its track. A track with no outputs and no heard sends gets no strip and no lanes.
   - Each strip of a timeline track also gets the heard sends of its track (`StripSend`). `AudioMix::arrange` gives each send a `Fed` to its bus.
   - `AudioMix::mix` gives a send with `pre` the mix of the strip before the fader. The outputs and the other sends get the mix after the fader.
@@ -567,16 +571,18 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - A muted track, or a track that a solo silences, stays in the plan when it has a heard send with `pre`. Its strip is `muted`.
     - A `muted` strip has no outputs and only its sends with `pre`. `AudioMix::mix` gives it no meter.
     - The inner tracks of its compound clips go into it, unless they are silent inside the clip (`Inner::quiet`).
-  - A track with its fader at the bottom keeps its outputs and its sends (`Track::in_mix`).
+  - A track with its fader and its VCAs at the bottom keeps its outputs and its sends (`Project::in_mix`).
     - Its strip is `silent` (`Mixed::silent`). `AudioMix::mix` gives its outputs and its sends without `pre` no sound and no meter, until a fader preview moves the fader.
     - Why: a fader that starts at the bottom is heard at once in a preview, with no new plan.
   - The fader of a track with a heard send with `pre` does not make its pieces `silent`. The fader still acts on the outputs and the sends after it.
-  - A send has its own pan. `feed_into` takes the pan of the send in place of the pan of the strip. The pan of the clip adds to both.
-  - The pan of a send is 0 on a track that is not Mono (`planned_audio`).
+  - A send of a Mono track has its own pan (`StripSend`). `feed_into` takes it in place of the pans of the strip and of the clips (`Sent::aim`).
+  - A send of another track has no pan of its own (`planned_audio`). It takes the pans of the strip and of the clips, as the outputs do.
   - The `format` of a strip is the format of its track. Its lanes convert each source to that layout (`Resampler::heard_in`), and the strip runs in it.
   - `AudioMix::arrange` gives each strip a `Fed` for each of its buses, and for the strip that it goes `into`.
   - A `Fed` holds a matrix from `placed`. `placed` puts each speaker of the strip on the speakers of the bus, by the rules of the spec.
+  - Into a mono bus, `placed` gives each speaker the power sum of its two gains into a stereo bus. The measured values of the spec follow from this rule.
   - The pan of a strip acts in `feed_into`, on each `Fed`. Thus the pan does not act on a mono bus.
+  - `pan_sides` multiplies each left channel of the strip by the left gain and each right channel by the right gain. A center and the LFE keep their level.
   - A mono strip into a bus with L and R but no C is `Placing::Panned`. Its gains come from the mono law at the pan of the track plus the pan of the clip.
   - `Feed::pans` gives the clip pan of each block from the lanes (`Lane::pan_at`), at the output sample of the strip (`Mixed::at`). Thus the look ahead of the leveler does not move the pan.
   - `AudioMix::through_buses` adds the buses in the order of their outputs (`render::bus_order`). Each bus applies its fader and then adds its sound to its outputs, with `placed` at the fold of a bus.

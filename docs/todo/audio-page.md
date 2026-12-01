@@ -10,22 +10,28 @@
 - The Normalize switch of each Output Track on the Export page.
 - The level and the bus color in the button of a Bus Send.
 - The Bus Sends window, and the list of the buses in the menu of a send.
-- The Bus Sends of a bus. A Stereo bus sent to a Mono bus gave -3 dB a channel in one case: measure more.
-- Measure Bus Sends: a Stereo track to a Mono bus, a 5.1 track, the pans of a Stereo track and a clip, and a solo.
+- The Bus Sends of a bus, with -3 dB a channel from a Stereo bus to a Mono bus.
+- Measure the LFE of the sends of a 5.1 and a 7.1 track on two more timelines. Then send it as measured.
+- Measure the clip pan of a Stereo track on a send and an output to a Mono bus, on two more timelines.
+- Measure the LFE of a Pre send of a 5.1 track while another track is soloed, on two more timelines.
 - Measure an output to a bus that the track sends to. vidcut refuses it.
-- VCAs.
-- The color of a bus, and Duplicate of the Bus Format window.
+- The VCA Assign window, a timeline track for each VCA, and VCA automation.
+- Alt and Ctrl+Alt in the VCA menu of the Mixer: the selected strips, and all strips.
+- VCA Assign in the VCA menu of a strip, and the VCA item of the Mixer options menu.
+- Measure a VCA solo with a bus on the VCA, and a click on the M of a member while its VCA is muted.
+- Measure a member that leaves a VCA with a sum above +10, and the field of a nested VCA.
+- Measure a move to another VCA from a VCA that is not at 0, and the VCA box of a strip on no VCA.
+- The color of a bus.
 - The Bus Format window: a selection of several rows, and the question before Remove of a bus in use.
 - The pan of a bus that outputs to another bus.
 - The pan of a Mono track into a bus with a C. Measure more places first: only 50L, 100L and 100B are known.
 - Timeline Track and All Timeline Tracks as an Output Track.
 - Count the layers of buses that output to buses: six at most.
 - Measure the formats of three and four channels in a bus.
-- Measure the limits of 256 buses and 512 channels, and more pairs of buses.
-- The monitor menu of the toolbar: playback plays the bus that it selects. Measure where the choice is kept.
+- Measure more pairs of buses: Stereo to 7.1, and the formats other than Mono, Stereo, 5.1 and 7.1.
 - Measure the channels of an Output Track in an MP4 or MXF file, and two Output Tracks in a WAV file and in Individual Clips.
 - Measure Audio Normalization with two Output Tracks: one gain for all, or one gain for each.
-- The Output Tracks of the Export page after a switch of the timeline. Measure a row whose bus is not in the new timeline.
+- The Output Tracks of the Export page after a switch of the timeline. Measure why one row kept Bus 2 and others became Bus 1.
 - Measure a bus as the Source of the Sidechain. vidcut lists only audio tracks.
 - Measure the Sidechain with Dynamics, an equalizer or ducking on the Source track. vidcut takes the Source before them.
 - Listen of the Sidechain: the bus Listen, the Bus Send of the track and the monitor source Sidechain. The render does not change.
@@ -34,7 +40,10 @@
 - The Sidechain meter of the Dynamics window.
 - User presets of the Dynamics window: save, load and delete.
 - Automation of the fader, the pan, the mute and the effects.
-- Measure the Pan law of a track of three channels or more. vidcut applies the stereo law to its first two channels.
+- Measure the clip pan into a 7.1 bus, and a clip pan plus a track pan past 100.
+- Measure Adaptive tracks of 1, 2, 3, 6 and 8 channels in Stereo, Mono, 5.1 and 7.1 buses. Then route their channels as measured.
+- Measure a side of a 7.1 track into a 5.1 bus at more pans. Resolve gives 0.1 dB more on the near side.
+- Front/Back, Rotate, Spread, Divergence and Boom of the Pan window.
 - The audio effects of the Effects Library.
 - VST and AU plugins.
 - Bus meters and Loudness History.

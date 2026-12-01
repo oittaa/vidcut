@@ -543,7 +543,7 @@ impl Hear {
         p.tracks
             .iter()
             .filter(|t| t.clips.iter().any(|c| c.audio.is_some()))
-            .filter(|t| self.0.get(&t.id).copied().unwrap_or(t.audible(solo)))
+            .filter(|t| self.0.get(&t.id).copied().unwrap_or(p.audible(t, solo)))
             .map(|t| t.id.clone())
             .collect()
     }
@@ -561,7 +561,7 @@ impl Hear {
                 ui.label(dim("No track has sound"));
             }
             for t in sounding {
-                let mut on = self.0.get(&t.id).copied().unwrap_or(t.audible(solo));
+                let mut on = self.0.get(&t.id).copied().unwrap_or(p.audible(t, solo));
                 let label = match &t.name {
                     Some(name) => format!("{} {name}", t.id),
                     None => t.id.clone(),

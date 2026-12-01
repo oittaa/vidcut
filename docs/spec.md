@@ -7295,6 +7295,8 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
 - **Mixer** (pp. 649–650):
   - It has a channel strip for each audio track: name, meter, fader in dB, mute and solo.
   - D27 has the law and the ticks of the fader.
+  - A drag of the handle of a fader changes the level. A double-click on the handle sets the level to 0 dB (p. 3965).
+  - vidcut: a drag of the handle moves the level from where it is. A click on the rail away from the handle puts the handle at the pointer.
   - It has a meter for the mix.
   - Solo silences the tracks that are not soloed.
   - Mute and solo apply to the export too (p. 650).
@@ -7307,6 +7309,8 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
   - vidcut: the menu of the Mixer has the Exclusive Solo switch. The switch stays between runs, and `gui.timeline` sets it.
   - vidcut: `track.set` takes `solo_safe`, and `exclusive` with `solo`.
   - vidcut: an OTIO export keeps Solo Safe in vidcut's own track metadata. While a track is soloed, the export gives the note `solo_safe_kept`.
+  - An OTIO export of Resolve has no track fader. An OTIO import into Resolve sets each track fader to 0 dB (1 case).
+  - vidcut: an OTIO export keeps the fader in vidcut's own track metadata. A fader that is not at 0 dB gives the note `track_fader_kept`.
   - FX other than the Ducker and the Dialogue Leveler: out.
 - **Voice Isolation** (p. 774):
   - It has a switch and an Amount from 0 to 100.
@@ -7549,16 +7553,29 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
     - A track of type mono has no Spread.
   - Typed Left/Right text such as `50R`, `100L` or `C` sets the pan:
     - `150R` gives 100R.
-    - `150`, `50`, `-50`, `R50` and `L50` change nothing.
+    - `150`, `50`, `-50`, `R50`, `L50` and `0` change nothing.
   - On a stereo track, Left/Right has the law of the clip Pan. Each channel stays on its own side.
   - On a mono track, C gives −3 dB on each side. 100L gives 0 dB on the left and silence on the right.
   - On a mono track, Left/Right has the law of the clip Pan on a mono track (§9, Clip pan).
   - The pan of a clip adds to the pan of its track. The law applies to the sum:
     - A clip at −50 on a track at 50R plays as at C.
     - A clip at −100 on a track at 50R plays as at 50L.
+    - The same is true on a 5.1 and an Adaptive 4 track. A clip at −50 on a 5.1 track at 25R plays as at 25L.
+    - A product of the two gains does not give these values.
+  - A 5.1, a 7.1 and an Adaptive 4 track pan with the law of a stereo track. This is true in a Stereo, a 5.1 and a 7.1 bus (3 timelines).
+    - Left/Right acts on each channel of a side, as the clip Pan does. The C and the LFE do not change.
+    - In a 5.1 or a 7.1 bus, each channel of the track keeps the gain of its side. The C and the LFE stay at 0 dB.
+    - A side of a 7.1 track goes into a 5.1 bus at its pan gain and −3 dB. On the near side, the level is 0.1 dB above that sum (2 Pans).
+    - An Adaptive 4 track pans only its channels 1 and 2.
+    - Front/Back at 100B gives the same sound as 100F on these three tracks, in a Stereo and a 7.1 bus (1 timeline).
+  - The Pan window of a 5.1 track shows 5 dots, and that of a 7.1 track shows 7 dots. All three types have the same controls.
+    - An Adaptive 4 track shows 2 green dots at the top corners. At 100B, they go to the bottom corners.
   - vidcut: each audio track has a pan from −100 to 100, and a switch. `track.set` sets `pan` and `pan_on`.
   - vidcut: the switch off keeps the pan, and the sound plays as at 0.
-  - vidcut: a mono track pans by the law of a mono track. A track of another type pans by the law of a stereo track (not measured).
+  - vidcut: a mono track pans by the law of a mono track. A track of another type pans by the law of a stereo track.
+    - The law of LRC, LCR, LRCS, LCRS, Quad, 5.0, 7.0 and the Film types is not measured.
+  - vidcut: the pan acts on each left and each right channel of the track: the front, the side and the back. It does not act on a center or on the LFE.
+  - vidcut: a side of a 7.1 track goes into a 5.1 bus at the sum of the two gains, without the 0.1 dB.
   - vidcut: the pan of a clip adds to the pan of its track. A sum past 100 plays as at 100.
   - vidcut: `track.set` sets a pan past −100 or 100 to that limit, as `clip.set` does.
   - vidcut: the strip of a track in the Mixer has a Pan indicator. A drag moves the pan, and a double click opens the Pan window.
@@ -7717,11 +7734,21 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
     - The curve between pan keyframes is the volume Bezier curve ([gotchas](gotchas.md#resolves-renders)).
   - vidcut: an OpenTimelineIO export writes `Fairlight Clip Pan` with `Enabled` from `pan_on` and `Key Frames` from `pan_keys`.
     - An OpenTimelineIO import reads `Enabled`, `pan` and `Key Frames` back.
-  - vidcut: a clip on a mono track pans by the law of a mono track. On a track of another type, it pans by the law of a stereo track (not measured).
+  - A clip on a 5.1, a 7.1 or an Adaptive 4 track pans into a Stereo bus with the gains of a stereo track.
+    - The near gain acts on each channel that goes to the near side. At a Pan to the left, these are L, Ls and channel 7 of a 7.1 clip.
+    - The far gain acts on each channel that goes to the far side.
+    - The C stays at −3 dB on each side at each Pan. The LFE is not heard.
+    - The cases are in 1 timeline. A 5.1 clip and a 7.1 clip have 9 Pans each.
+    - A 5.1 clip on an Adaptive 4 track has 5 Pans. A stereo clip on a 5.1 track has 3 Pans.
+  - Into a 5.1 bus, a clip Pan acts as the same track pan. This is true on a 5.1 and an Adaptive 4 track (1 timeline).
+  - The Inspector of a 5.1 clip on a 5.1 or an Adaptive 4 track has a section Pan with one slider, Pan. It has no Front/Back.
+  - The Pan into a 7.1 bus is not measured.
+  - vidcut: a clip on a mono track pans by the law of a mono track. On a track of another type, it pans by the law of a stereo track.
+    - The law of a stereo track on LRC, LCR, LRCS, LCRS, Quad, 5.0, 7.0 and the Film types is not measured.
     - The mono law has the measured values of the two tables. Between two of them, the square root of each gain changes in a straight line.
     - Each gain is then rounded to 0.1 dB.
   - vidcut: a mix of one channel has no sides. The Pan does not change it.
-  - vidcut: a mix of three channels or more applies the Pan to its first two channels.
+  - vidcut: the Pan acts on each left and each right channel of the mix: the front, the side and the back. It does not act on a center or on the LFE.
   - vidcut: a source of one channel plays at its full level on each side of a stereo mix.
   - vidcut: `clip.set`, `keyframes.*` and an OTIO import set a Pan past −100 or 100 to that limit. The clip keeps the limit.
 - **Clip equalizer** (pp. 743, 745–746, 3950–3952):
@@ -8009,7 +8036,12 @@ The Audio page follows the Fairlight page of the manual.
   - Bus 1 of a new timeline is Stereo. This is also true in a timeline that has only 5.1 tracks.
   - A bus has a name and a format. The formats are the types of an audio track (§6), but not Adaptive.
   - The Bus Format window shows the buses and their channels as "Used: 1/256 (2/512)".
-  - vidcut: a timeline has 256 buses at most, with 512 channels in all (not measured).
+  - The Used text gives 256 buses and 512 channels as the limits. The limit of 512 channels is measured (1 timeline). A count of 256 buses is not measured.
+    - At a limit, nothing in the Bus Format window goes grey. A change past a limit opens the message "Out of Bus resources", and nothing changes.
+    - Add Bus gives "There are no free buses." Duplicate gives "There are not enough free buses to create this duplicate."
+    - A change of the format gives "There are not enough free buses to change to this format." The bus keeps its format.
+    - Add Bus gave "There are no free buses." also at 67 buses, with all 512 channels used.
+  - vidcut: `bus.add` and `bus.set` refuse a change past a limit. The error names the limit.
   - `bus.list` gives the buses of the open timeline. For each bus, it gives the id (`B1`, `B2`, …), the name, the format, the fader and the mute. It also gives the outputs and the tracks that output to the bus.
   - `bus.add` (Add Bus, p. 3810) adds a bus at the end of the list. The bus is Stereo. `format` gives another format.
   - A new bus takes the lowest number that no bus has. Its id is B and that number. Its name is Bus and that number (4 cases).
@@ -8033,17 +8065,19 @@ The Audio page follows the Fairlight page of the manual.
   - Add Bus in the window follows the rule of `bus.add`, also after a Remove in the same window.
   - Add Bus, Remove, Duplicate and a change of the format are one undo step each. A Remove of several rows is one step.
   - A rename is not an undo step ([gotchas](gotchas.md#resolves-edits)). vidcut: a rename is one undo step.
-  - After Add Bus and Duplicate, no row is selected.
+  - Duplicate adds a bus at the end of the list, with the format of the selected row. The new bus has the name of a bus that Add Bus makes (1 timeline).
+  - After Add Bus and Duplicate, no row is selected. Duplicate and Remove are grey while no row is selected.
   - Remove stays grey while Bus 1 is selected.
   - Remove of a bus in use asks first: "Remove Selected Bus?", with Cancel and Remove.
-  - vidcut: the window sends `bus.add`, `bus.remove` and `bus.set` for its changes.
-  - vidcut: the window has no Color, Duplicate, selection of several rows and question before Remove yet ([todo](todo/audio-page.md)).
+  - The timeline shows the tracks of a new bus while the window is open.
+  - vidcut: the window sends `bus.add`, `bus.remove` and `bus.set` for its changes. Duplicate sends `bus.add` with the format of the row.
+  - vidcut: the window has no Color, selection of several rows and question before Remove yet ([todo](todo/audio-page.md)).
 - **The Mixer** (pp. 3930, 3812, 3960):
   - With buses, the Mixer has the strips of the tracks at the left and the strips of the buses at the right (p. 3930).
   - vidcut: a bus strip has the name, the fader, the mute, the format and the Bus Outputs. It has no meter yet ([todo](todo/audio-page.md)).
   - The Bus Outputs of a strip have a plus button. It opens a menu of the buses. A pick adds the bus as an output (p. 3812). Ctrl+Click picks more buses (p. 3960).
   - vidcut: the menu has a box for each bus. A click on a box adds the bus or removes it. The menu of a bus does not list that bus.
-  - `mixer.preview` plays the fader of a strip while it moves. Its `strip` is a track or a bus. `bus.set` keeps the level of a bus.
+  - `mixer.preview` plays the fader of a strip while it moves. Its `strip` is a track, a bus or a VCA (§9.3). `bus.set` keeps the level of a bus.
   - vidcut: a compound clip that is open shows no bus strips, no Bus Outputs and no Bus Sends.
 - **Bus Outputs** (pp. 3802, 3813):
   - An audio track outputs to 10 buses at most (p. 3802).
@@ -8070,27 +8104,37 @@ The Audio page follows the Fairlight page of the manual.
   - The order of a strip is the Track FX, the effects, the Dynamics, the EQ, and then the pan and the buses (p. 3938).
   - A send with Pre takes the sound after the EQ (1 case). vidcut: also after the Dynamics.
   - A send after the fader follows the fader and the mute of the track (2 timelines).
-  - A send with Pre follows neither the fader nor the mute (2 timelines). A solo of another track did not silence it (1 case).
-  - vidcut: a solo of another track silences a send after the fader, as it silences the outputs (not measured).
-  - vidcut: a track with its fader at -inf gives no sound to its outputs and its sends after the fader. Its sends with Pre still get its sound.
+  - A send with Pre follows neither the fader nor the mute (2 timelines). A solo of another track does not silence it (6 cases).
+  - A solo of another track silences a send after the fader, as it silences the outputs (4 cases).
+  - With the fader of the track at -inf, the outputs and the sends after the fader get no sound. A send with Pre keeps its full level (3 cases).
+  - A 5.1 track lost the LFE of its send with Pre while another track was soloed (2 cases). vidcut keeps the LFE ([todo](todo/audio-page.md)).
   - The pan of a send:
     - The Pan field is bright on a send of a Mono track, also to a Mono and a 5.1 bus.
     - It is dim on a send of a Stereo track. A dim field takes no value. Mute also dims it.
     - A send of a Mono track at C gives -3 dB on each side of a Stereo bus (2 timelines). The pan of the track gives the same.
     - From a tone at -20 dBFS, a send pan of 50L gives L -20.40 and R -31.80. A track pan of 50L gives the same.
-    - The pan of the track does not act on the send. The pan of the send does not act on the outputs (1 timeline).
+    - The pan of a Mono track does not act on its send. The pan of the send does not act on the outputs (1 timeline).
+    - The clip pan of a Mono track acts on the outputs only. The send keeps its own pan (3 cases).
     - A send of a Stereo track keeps L and R apart (2 timelines).
+    - On a Stereo track, the track pan and the clip pan act on the sends to a Stereo and a 5.1 bus (3 cases). They act as on the outputs.
+    - The track pan of a 5.1 track acts on its sends to a Stereo and a 5.1 bus, as on its outputs (1 case). It does not move C or the LFE.
+    - vidcut: a send with Pre takes these pans too (not measured).
+    - The track pan does not act on a send to a Mono bus (3 cases). A Stereo track gives L and R at 0 dB each to a Mono bus (2 cases).
+    - The clip pan of a Stereo track did not act on its send to a Mono bus (1 case). vidcut: it acts there ([todo](todo/audio-page.md)).
   - vidcut: only a send of a Mono track has a pan. `send.add` and `send.set` refuse a pan on a send of another track.
-  - vidcut: the pan of a Stereo track does not act on its sends either (not measured). A send of a Stereo track gets the pan of each clip alone.
-  - vidcut: the pan of each clip adds to the pan of the send, as it adds to the pan of the track (not measured).
-  - vidcut: a send goes into its bus by the rules of the mix below, with its own pan.
-  - vidcut: a track with no outputs is heard through its sends (not measured).
+  - A send of a 5.1 track has the LFE (4 renders of 1 track). It is at -3 dB on L and on R of a Stereo bus, and at 0 dB on a Mono bus.
+  - The outputs of that track drop the LFE.
+  - vidcut: a send drops the LFE, as the outputs do ([todo](todo/audio-page.md)).
+  - vidcut: a send goes into its bus by the rules of the mix below.
+  - A track with no outputs is heard through its sends, after the fader and with Pre (3 tracks).
   - `send.add`, `send.set` and `send.remove` change the sends of a track. `track.list` gives them, and `bus.list` gives the tracks that send to each bus.
   - An add and a remove of a send are undo steps. A change of the level is not an undo step ([gotchas](gotchas.md#resolves-edits)).
   - vidcut: each send request is one undo step.
   - vidcut: the send requests refuse the tracks of a compound clip that is open, as the outputs do.
   - vidcut: `bus.remove` removes the sends to the removed bus, as it removes the outputs (not measured).
-  - A bus also has Bus Sends (1 timeline). vidcut: a bus has no Bus Sends yet ([todo](todo/audio-page.md)).
+  - A bus also has Bus Sends (2 timelines). vidcut: a bus has no Bus Sends yet ([todo](todo/audio-page.md)).
+    - A Stereo bus sent to a Mono bus gives each channel at -3 dB (5 cases, 2 timelines).
+    - A bus that sends to another bus shows a Pan in the Mixer.
   - vidcut: the Sends row of a track strip has a button for each send, with the name of its bus, and the plus menu.
   - vidcut: the menu of a send has Mute, Pre, Level, Pan and Remove Bus Send. A send that is muted, or at -inf, is dim.
   - vidcut: the menu of a send stays open on a click inside it. A click outside it, or Remove Bus Send, closes it.
@@ -8120,16 +8164,36 @@ The Audio page follows the Fairlight page of the manual.
     - A 7.1 track has sides (channels 5 and 6) and surrounds (channels 7 and 8).
     - A 5.1 bus gets the surrounds of a 7.1 track on Ls and Rs at 0 dB. It gets each side at −3 dB on the front and on the surround of that side.
     - A 7.1 bus gets the surrounds of a 5.1 track on channels 7 and 8. Channels 5 and 6 get nothing.
-  - A Stereo bus goes into Stereo, Mono and 5.1 buses as a Stereo track does. A Mono bus goes into a Stereo bus as a Mono track does.
+  - A Stereo bus goes into Stereo, Mono and 5.1 buses as a Stereo track does.
+  - A Mono bus goes into Stereo, 5.1 and 7.1 buses as a Mono track does. A Stereo bus gets −3 dB on L and on R. A 5.1 and a 7.1 bus get the C at 0 dB.
   - A 5.1 bus goes into a Stereo bus as a 5.1 track does, but its surrounds go at −3 dB, not at 0 dB.
+  - A 5.1 bus goes into a 7.1 bus as a 5.1 track does. Its surrounds go on channels 7 and 8 at 0 dB.
+  - A 5.1 bus goes into a Mono bus with L, R and C at 0 dB, and its surrounds at −6 dB. The LFE is dropped.
+  - A 7.1 bus goes into a Stereo bus with its sides at 0 dB and its surrounds at −6 dB, on their side. The C is at −3 dB on L and on R. The LFE is dropped.
+  - A 7.1 bus goes into a 5.1 bus as a 7.1 track does.
+  - A 7.1 bus goes into a Mono bus with L, R, C and its sides at 0 dB, and its surrounds at −12 dB. The LFE is dropped.
+  - The pairs of buses above have 1 timeline for each format of the bus that outputs: Mono, 5.1 and 7.1.
   - vidcut: the other pairs of buses follow the rules of the tracks, with the surrounds of a bus at −3 dB (not measured).
+  - An Adaptive 4 track gives only channel 1 to L and channel 2 to R of a Stereo bus. Channels 3 and 4 are not heard (3 timelines).
+  - In a 5.1 and a 7.1 bus, channels 3 and 4 of an Adaptive 4 track both go to the C at 0 dB. The other channels of the bus get nothing (2 timelines).
+  - vidcut: channels 3 and 4 of an Adaptive 4 track are a C and a back center (§6). The rules above place them ([todo](todo/audio-page.md)).
+    - Thus a Stereo bus gets both at −3 dB on L and on R. A 5.1 and a 7.1 bus get the back center at −3 dB on each surround.
   - vidcut: a channel of an Adaptive track that these rules do not cover follows the downmix of FFmpeg.
   - A bus that outputs to another bus has a pan. It acts on what goes to a Stereo or a 5.1 bus. vidcut has no bus pan yet ([todo](todo/audio-page.md)).
+    - The strip of that bus shows one pan in the layout of its own format (3 timelines). This is a 7.1 grid, a 5.1 grid, or one dot for Mono.
+    - A bus that outputs to no bus has no pan. The pan of a track with one bus shows the layout of that bus.
   - The Dialogue Leveler of a track needs a track of one or two channels (§9).
   - Playback plays one bus: the bus that the monitor menu of the toolbar selects. A track that goes only to other buses is not heard.
   - With one bus, the monitor label of the toolbar shows the name of Bus 1, as "Main -> Auto". With more buses, the label has a menu of the buses. A tick marks the bus that plays.
   - In the one timeline measured, the menu stayed on Bus 1 when Bus 2 was added.
-  - vidcut: playback plays Bus 1. The toolbar has no monitor menu yet ([todo](todo/audio-page.md)).
+  - Each timeline keeps its own monitor bus (2 timelines). The choice stays after a save and a load (1 case).
+  - With Bus 2 selected, the label reads "Bus 2".
+  - vidcut: `timeline.set` with `monitor` selects the bus that plays. `timeline.list` gives it when it is not Bus 1.
+  - vidcut: the toolbar of the timeline on the Audio page has the monitor label. With more buses, it is a menu with a tick at the bus that plays.
+  - vidcut: a change of the monitor is one undo step. The undo of this change in Resolve is not measured.
+  - vidcut: when the bus that plays is removed, Bus 1 plays (not measured). An open compound clip plays Bus 1.
+  - vidcut: `analyze.loudness` and the loudness meter measure the bus that plays. An export plays its Output Tracks.
+  - vidcut: an OTIO file keeps the monitor bus in the metadata of vidcut.
   - A transcription hears the tracks, not a bus. Thus the outputs and the buses do not change what it hears.
 - **Export** (pp. 4124–4125):
   - An export has one or more Output Tracks. Each Output Track is one bus as one audio stream of the file.
@@ -8154,12 +8218,87 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: a WAV, MP3, FLAC, M4A or Ogg file holds one Output Track (not measured).
   - The Output Tracks keep their count when another timeline opens. On a timeline with only Bus 1, each becomes Bus 1 (5 cases).
   - In one case, a row of Bus 2 stayed Bus 2 on another timeline with a Bus 2.
+  - In 3 other timelines with 4 buses each, each row became Bus 1 when another of them opened. The rule is not known.
   - vidcut: `export` refuses an Output Track whose bus is not in the timeline.
   - vidcut: the Export page has a row for each Output Track, with the bus menu, the channels, the plus button and the minus button. A new row is Bus 1 (not measured).
   - vidcut: a WAV, MP3, FLAC, M4A or Ogg file has no plus button. A switch to one of them keeps the first Output Track only.
   - An OTIO export of Resolve has no buses and no outputs.
+  - An OTIO import into Resolve gives the new timeline one Stereo Bus 1. The 4 buses of the source were lost (2 timelines).
   - vidcut: an OTIO export keeps the buses in the vidcut metadata of the timeline, and the outputs of each track in its own track metadata. A track that does not output to Bus 1 alone gives the note `bus_outputs_kept`.
   - vidcut: the sends of a track also go in its track metadata. A track with sends gives the note `bus_sends_kept`.
+  - A DRT export of Resolve keeps the names of the buses, and a DRT import brings them back (2 timelines). The track faders also come back (1 case).
+  - The routes after a DRT import are not measured. vidcut reads and writes only OTIO (D40).
+
+### 9.3 VCAs (pp. 3963–3964)
+
+- **VCAs** (pp. 3963–3964):
+  - A VCA is one fader, one mute and one solo for many strips (p. 3964). A strip is an audio track, a bus or another VCA.
+  - Each timeline has its own VCAs. The VCA Assign window lists VCA 1 to VCA 128. The manual gives 64 VCAs (p. 3963).
+  - vidcut: a timeline has the VCAs 1 to 128. The id of a VCA is VCA and its number (`VCA1`). Its name is VCA and its number.
+  - The first member of a VCA makes it, at 0 dB. The VCA Assign window gives one VCA for each strip.
+  - With no members, the VCA keeps its Mixer strip at 0.0, and its timeline track goes (1 case).
+  - vidcut: a VCA with no members stays, with its values.
+  - vidcut: a compound clip that is open has no VCAs. The VCA requests refuse to change its tracks.
+  - `vca.list` gives the VCAs of the open timeline. For each VCA, it gives the id, the name, the fader, the mute and the solo. It also gives the VCA that it is on and its members.
+  - `vca.assign` puts a strip on a VCA or takes it off. `vca.set` changes the fader, the mute and the solo of a VCA.
+  - `track.list` gives the VCA of each audio track. `bus.list` gives the VCA of each bus.
+  - vidcut: the project file keeps the VCAs with their timeline. Each VCA request is one undo step.
+- **The fader** (p. 3964):
+  - The fader of a VCA goes from -inf to +10, as the fader of a track does. "20" gives +10, and "-200" gives -inf.
+  - vidcut: the fader of a VCA goes from -100 to 10. -100 is -inf.
+  - The fader of a VCA adds in dB to the fader of each member (2 timelines, 4 sources).
+  - -inf adds as -100. A member whose sum is -100 or less is silent. A sum of -95 or -90 plays (3 cases).
+  - The field and the fader of a member show the sum, up to +10.
+  - The sum is not stopped at +10. A member at +5 on a VCA at +10 is 15 dB louder (1 case).
+  - A value typed in the field of a member sets the sum. The member keeps the difference as its own fader (2 cases).
+  - vidcut: `track.set` and `bus.set` set the own fader. `track.list` gives the sum as `heard_db`.
+  - A member taken off a VCA keeps the sum as its own fader (1 case).
+  - vidcut: that fader stays in -100 to +10 (not measured).
+  - The manual: while the VCA fader moves, each member keeps its offset from the other members (p. 3964).
+  - vidcut: `mixer.preview` of a VCA moves each member by the same dB. `vca.set` keeps the level.
+- **Mute and solo** (p. 3964):
+  - The mute of a VCA silences its members. It lights M on each member. The other strips do not change (1 timeline).
+  - The solo of a VCA lights S on each member and on the VCA. The members play, and the other strips are silent (1 timeline).
+  - vidcut: the M of a member is lit when the member or one of its VCAs is muted. A click changes the mute of the member only (not measured).
+  - vidcut: the solo of a VCA does not act on a bus on that VCA (not measured).
+- **Nested VCAs** (p. 3964):
+  - A VCA on another VCA is a member of that VCA. The faders add (1 case).
+  - In the VCA Assign window, the tile of the selected VCA is dim.
+  - vidcut: a VCA does not go on itself, also not through other VCAs.
+  - The field of a nested VCA showed 0.0 while the VCA above it was at -6. A value typed in it then set the sum (1 case).
+  - vidcut: the field of a nested VCA shows the sum, as the field of a track does (not measured).
+- **A bus on a VCA:**
+  - The fader of the VCA adds to the fader of the bus (1 case).
+  - A track on the same VCA that outputs to that bus gets the VCA fader two times (1 case).
+- **Undo:**
+  - One undo takes back one change of a VCA fader, or one assignment (1 case each).
+  - In one case, Undo did not take a bus off a VCA ([gotchas](gotchas.md#resolves-edits)).
+  - In one case, an assignment that Undo took off came back when the project opened again ([gotchas](gotchas.md#resolves-edits)).
+- **The Mixer** (p. 3963):
+  - The manual: a right-click on the VCA label of a strip opens a menu of the VCAs. "No VCA" takes the strip off.
+  - A right-click on the VCA box opens no menu. A left-click opens it (1 timeline).
+  - The Mixer options menu has the ticked items VCA and Track Group, under Bus Outputs. With VCA on, the VCA row is under the Bus Outputs row.
+  - The VCA box of a strip shows the name of its VCA in green. The box of a strip on no VCA is not measured.
+  - The menu has No VCA, a line, VCA 1 to VCA 10, a line and VCA Assign. The current VCA has no tick.
+  - The menu of a VCA strip leaves out that VCA.
+  - The manual: the menu shows 10 VCAs at first. It adds more, one at a time, as they are used.
+  - The manual: Alt applies the pick to the selected strips. Ctrl+Alt applies it to all strips.
+  - A pick of another VCA moves the strip to it. A strip at 0.0 on a VCA at 0.0 stays at 0.0 (1 case).
+  - One undo takes back the move. The new VCA then goes from the timeline (1 case).
+  - vidcut: a strip moved to another VCA keeps its sum with the old VCA as its own fader (not measured).
+  - vidcut: the VCA row of a track strip and of a bus strip is under its Bus Outputs. On a VCA strip, it is under M and S.
+  - vidcut: the box of a strip on no VCA shows No VCA, dim. The menu lists VCAs up to one after the highest in use, 10 at least.
+  - vidcut: the VCA row always shows. The menus have no VCA Assign and no Alt or Ctrl+Alt yet ([todo](todo/audio-page.md)).
+  - The strip of a VCA is at the right of the bus strips. It has R, S, M and a fader at 0.0. It has no meter.
+  - vidcut: the strip of a VCA has the VCA row, the name, the fader, M and S.
+  - The timeline has a track for each VCA, with a field, S and M. vidcut has no VCA tracks yet ([todo](todo/audio-page.md)).
+  - vidcut has no VCA Assign window and no VCA automation yet ([todo](todo/audio-page.md)).
+- **Export:**
+  - A render hears the sum of the faders, and the mute and the solo of the VCAs (2 timelines).
+  - vidcut: playback, the meters and ducking hear them too.
+  - vidcut: Normalize Audio Levels measures a clip without the VCA of its track.
+  - vidcut: an OTIO export keeps the VCAs in the vidcut metadata of the timeline, and the VCA of each track in its track metadata.
+  - vidcut: a track on a VCA gives the note `vca_kept`.
 
 ## 10. Quick Export (Ch. 39, pp. 788–790, 4095–4096, 4104–4109)
 

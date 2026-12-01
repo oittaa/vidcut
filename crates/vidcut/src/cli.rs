@@ -73,6 +73,8 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("send.add", &["track", "bus"]),
     ("send.set", &["track", "bus"]),
     ("send.remove", &["track", "bus"]),
+    ("vca.assign", &["strip", "vca"]),
+    ("vca.set", &["vca"]),
     ("clip.set", &["clips"]),
     ("clip.paste_attributes", &["clips"]),
     ("clip.remove_attributes", &["clips"]),
@@ -442,6 +444,10 @@ const GROUPS: &[(&str, &str)] = &[
         "Bus Sends: the sound of an audio track to more buses, each at its own level and pan",
     ),
     (
+        "vca",
+        "VCAs: one fader, mute and solo for many tracks, buses and VCAs",
+    ),
+    (
         "viewer",
         "What the viewer shows. Framing guides and scopes are preferences; the mode needs a running GUI",
     ),
@@ -583,6 +589,11 @@ const EXAMPLES: &[(&str, &str)] = &[
         "send.set",
         "vidcut send add A1 B2 --level-db -6\n  vidcut send set A1 B2 --pre true --pan -50\n  \
          vidcut send set A1 B2 --mute true\n  vidcut send remove A1 B2",
+    ),
+    (
+        "vca.set",
+        "vidcut vca assign A1 VCA1\n  vidcut vca assign B2 VCA1\n  vidcut vca set VCA1 --volume-db -6\n  \
+         vidcut vca set VCA1 --muted true\n  vidcut vca assign A1",
     ),
     (
         "titles.add",

@@ -509,7 +509,7 @@ fn ducking_of(
     for x in p
         .tracks
         .iter()
-        .filter(|x| x.id != target && d.sources.contains(&x.id) && x.audible(any_solo))
+        .filter(|x| x.id != target && d.sources.contains(&x.id) && p.audible(x, any_solo))
     {
         for c in &x.clips {
             let Some(au) = c.audio.as_ref().filter(|au| !au.muted) else {
@@ -539,9 +539,9 @@ fn ducking_of(
                     source_in: c.source_at(a),
                     pace,
                     gain_db: if au.is_keyed() {
-                        x.volume_db
+                        p.fader_db(x)
                     } else {
-                        au.gain_db + x.volume_db
+                        au.gain_db + p.fader_db(x)
                     },
                     keys: au.gain_keys.clone(),
                     key: c.content_at(a),

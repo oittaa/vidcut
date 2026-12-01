@@ -201,6 +201,26 @@ const FRONT: u64 = ffi::AV_CH_FRONT_LEFT | ffi::AV_CH_FRONT_RIGHT;
 const SIDES: u64 = ffi::AV_CH_SIDE_LEFT | ffi::AV_CH_SIDE_RIGHT;
 const BACKS: u64 = ffi::AV_CH_BACK_LEFT | ffi::AV_CH_BACK_RIGHT;
 const LEFTS: u64 = ffi::AV_CH_FRONT_LEFT | ffi::AV_CH_SIDE_LEFT | ffi::AV_CH_BACK_LEFT;
+const RIGHTS: u64 = ffi::AV_CH_FRONT_RIGHT | ffi::AV_CH_SIDE_RIGHT | ffi::AV_CH_BACK_RIGHT;
+
+fn channels_of(mask: u64, speakers: u64) -> u64 {
+    bits(mask & speakers)
+        .iter()
+        .fold(0, |m, s| m | 1 << (mask & (s - 1)).count_ones())
+}
+
+fn pan_sides(sum: &mut [f32], mask: u64, (left, right): (f32, f32)) {
+    let (lefts, rights) = (channels_of(mask, LEFTS), channels_of(mask, RIGHTS));
+    for frame in sum.chunks_exact_mut(mask.count_ones() as usize) {
+        for (c, s) in frame.iter_mut().enumerate() {
+            if lefts >> c & 1 == 1 {
+                *s *= left;
+            } else if rights >> c & 1 == 1 {
+                *s *= right;
+            }
+        }
+    }
+}
 
 fn surround(mask: u64) -> u64 {
     if mask & BACKS == BACKS {
@@ -238,6 +258,16 @@ fn placed(from: u64, to: u64, fold: f64) -> Option<Vec<f32>> {
         ffi::AV_CH_LOW_FREQUENCY,
         ffi::AV_CH_BACK_CENTER,
     );
+    if to == c {
+        let n = from.count_ones() as usize;
+        let front = placed(from, FRONT, fold).unwrap_or_else(|| vec![1.0, 0.0, 0.0, 1.0]);
+        return Some(
+            (0..n)
+                .map(|i| front[i].powi(2) + front[n + i].powi(2))
+                .collect(),
+        );
+    }
+    let deep = if sides(from) != 0 { fold * fold } else { fold };
     let (ins, outs) = (bits(from), bits(to));
     let mut m = vec![0.0f32; ins.len() * outs.len()];
     let mut other = Vec::new();
@@ -249,22 +279,18 @@ fn placed(from: u64, to: u64, fold: f64) -> Option<Vec<f32>> {
         };
         for (i, &s) in ins.iter().enumerate() {
             let pair = |p: u64| half_of(p, s);
-            if to == c {
-                if s != lfe {
-                    put(i, c, 1.0);
-                }
-            } else if s == lfe || s & FRONT != 0 || (s == c && to & c != 0) {
+            if s == lfe || s & FRONT != 0 || (s == c && to & c != 0) {
                 put(i, s, 1.0);
             } else if s == c {
                 put(i, FRONT, HALF);
             } else if s & surround(from) != 0 {
                 match surround(to) {
-                    0 => put(i, pair(FRONT), fold),
+                    0 => put(i, pair(FRONT), deep),
                     t => put(i, pair(t), 1.0),
                 }
             } else if s & sides(from) != 0 {
                 match (sides(to), surround(to)) {
-                    (0, 0) => put(i, pair(FRONT), fold),
+                    (0, 0) => put(i, pair(FRONT), 1.0),
                     (0, t) => {
                         put(i, pair(FRONT), HALF);
                         put(i, pair(t), HALF);
@@ -1251,6 +1277,7 @@ impl Lane {
                     10f32.powf(*gain_db as f32 / 20.0) * trim
                 };
                 let (track_pan, law) = (self.track_pan, self.track_law);
+                let (lefts, rights) = (channels_of(mask, LEFTS), channels_of(mask, RIGHTS));
                 let flat_sides =
                     (ch >= 2 && pan_keyed.is_none()).then(|| law.clip_gains(*pan, track_pan));
                 let mut block_sides = flat_sides;
@@ -1291,9 +1318,9 @@ impl Lane {
                         block_sides = Some(law.clip_gains(k.pan_at(k.at + p as f64), track_pan));
                     }
                     for c in 0..ch {
-                        let side = match (block_sides, c) {
-                            (Some((left, _)), 0) => left,
-                            (Some((_, right)), 1) => right,
+                        let side = match block_sides {
+                            Some((left, _)) if lefts >> c & 1 == 1 => left,
+                            Some((_, right)) if rights >> c & 1 == 1 => right,
                             _ => 1.0,
                         };
                         out[(done + i) * ch + c] += self.scratch[i * ch + c] * g * side;
@@ -1460,8 +1487,17 @@ impl Fed {
 struct Sent {
     fed: Fed,
     gain: f32,
-    pan: f64,
+    pan: Option<f64>,
     pre: bool,
+}
+
+impl Sent {
+    fn aim<'a>(&self, strip: f64, clips: &'a [f64]) -> (f64, &'a [f64]) {
+        match self.pan {
+            Some(own) => (own, &[]),
+            None => (strip, clips),
+        }
+    }
 }
 
 struct Mixed {
@@ -1566,10 +1602,7 @@ impl Mixed {
         }
         let (left, right) = self.law.track_gains(self.pan);
         if !self.routed && self.channels >= 2 && (left, right) != (1.0, 1.0) {
-            for frame in sum.chunks_exact_mut(self.channels) {
-                frame[0] *= left;
-                frame[1] *= right;
-            }
+            pan_sides(sum, self.mask, (left, right));
         }
         Ok(())
     }
@@ -1610,22 +1643,28 @@ fn feed_into(
             }
         }
         Placing::Matrix(m) => {
+            let (lefts, rights) = match fed.sides {
+                true => (
+                    channels_of(strip.mask, LEFTS),
+                    channels_of(strip.mask, RIGHTS),
+                ),
+                false => (0, 0),
+            };
             let blocks = sum
                 .chunks(PAN_STEP * ch)
                 .zip(into.chunks_mut(PAN_STEP * fed.channels));
             for (k, (block, out)) in blocks.enumerate() {
-                let sides = match (fed.sides, ch >= 2 && !pans.is_empty()) {
-                    (false, _) => (1.0, 1.0),
-                    (true, true) => strip.law.clip_gains(pan, pans[k.min(pans.len() - 1)]),
-                    (true, false) => strip.law.track_gains(pan),
+                let (left, right) = match ch >= 2 && !pans.is_empty() {
+                    true => strip.law.clip_gains(pan, pans[k.min(pans.len() - 1)]),
+                    false => strip.law.track_gains(pan),
                 };
                 let frames = block
                     .chunks_exact(ch)
                     .zip(out.chunks_exact_mut(fed.channels));
                 for (frame, mixed) in frames {
-                    let at = |c: usize| match c {
-                        0 => frame[0] * gain * sides.0,
-                        1 => frame[1] * gain * sides.1,
+                    let at = |c: usize| match (lefts >> c & 1, rights >> c & 1) {
+                        (1, _) => frame[c] * gain * left,
+                        (_, 1) => frame[c] * gain * right,
                         _ => frame[c] * gain,
                     };
                     match m.as_deref() {
@@ -2112,7 +2151,7 @@ impl AudioMix {
                     &sum,
                     strip,
                     &sent.fed,
-                    (sent.pan, &pans),
+                    sent.aim(strip.pan, &pans),
                     sent.gain,
                     &mut sums[sent.fed.to],
                 );
@@ -2135,7 +2174,7 @@ impl AudioMix {
                     &sum,
                     strip,
                     &sent.fed,
-                    (sent.pan, &pans),
+                    sent.aim(strip.pan, &pans),
                     sent.gain,
                     &mut sums[sent.fed.to],
                 );

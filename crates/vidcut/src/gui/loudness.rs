@@ -154,7 +154,7 @@ impl Workspace {
             let mut foot = ui.new_child(
                 egui::UiBuilder::new()
                     .max_rect(room)
-                    .layout(egui::Layout::bottom_up(egui::Align::Min)),
+                    .layout(egui::Layout::left_to_right(egui::Align::Max)),
             );
             self.loudness_buttons(&mut foot, &reading);
             let foot = foot.min_rect();
@@ -206,14 +206,12 @@ impl Workspace {
     }
 
     fn loudness_buttons(&mut self, ui: &mut egui::Ui, reading: &Reading) {
-        ui.horizontal(|ui| {
-            if ui.button(button_text(reading)).clicked() {
-                let running = !reading.running;
-                self.send("loudness.set", json!({ "running": running }));
-            }
-            if ui.button("Reset").clicked() {
-                self.send("loudness.reset", json!({}));
-            }
-        });
+        if ui.button(button_text(reading)).clicked() {
+            let running = !reading.running;
+            self.send("loudness.set", json!({ "running": running }));
+        }
+        if ui.button("Reset").clicked() {
+            self.send("loudness.reset", json!({}));
+        }
     }
 }
