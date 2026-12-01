@@ -947,7 +947,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - A choice gives the clip and each linked sound clip of one channel that channel. Their lengths and links do not change.
   - One undo gives each clip its channel back.
   - vidcut: `clip.set` with `channel` chooses it.
-  - vidcut: a linked clip of another file keeps its channel (not measured).
+  - A linked clip of another file keeps its channel. Measured in 4 cases, also when that file has fewer channels than the choice.
 - **Track header** (p. 647):
   - A click makes the track the target (D3).
   - A right-click adds a video or audio track, or removes one (D27). On an audio track it also has Change Track Type to.
