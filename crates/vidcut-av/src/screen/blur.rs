@@ -25,7 +25,7 @@ use vidcut_core::window_key::{
 };
 
 use super::{Gpu, MIXING, begin, grain, sharpen, vignette};
-use crate::burn::{Inked, Lettering};
+use crate::burn::{Inked, Inks, Lettering};
 
 const KERNEL: usize = 35;
 
@@ -139,6 +139,7 @@ pub(super) struct Pipes {
     grade_stats: wgpu::RenderPipeline,
     grade_coef: wgpu::RenderPipeline,
     grade_mix: wgpu::RenderPipeline,
+    soft_over: wgpu::RenderPipeline,
     window_key: wgpu::RenderPipeline,
     window_curves: wgpu::RenderPipeline,
     key_fold: wgpu::RenderPipeline,
@@ -270,6 +271,7 @@ impl Pipes {
             grade_stats: pipeline(&plain, "fs_grade_stats"),
             grade_coef: pipeline(&plain, "fs_grade_coef"),
             grade_mix: pipeline(&plain, "fs_grade_mix"),
+            soft_over: pipeline(&plain, "fs_soft_over"),
             window_key: pipeline(&of(&reading), "fs_window_key"),
             window_curves: pipeline(&of(&reading), "fs_window_curves"),
             key_fold: pipeline(&plain, "fs_key_fold"),
@@ -1452,9 +1454,7 @@ struct Worked {
     padded: Option<[Texture; 2]>,
 }
 
-fn lettered(gpu: &Gpu, inked: Inked) -> Lettered {
-    let size = (inked.width, inked.height);
-    let texture = Texture::new(gpu, size);
+fn uploaded(gpu: &Gpu, texture: &Texture, inked: &Inked) {
     let bytes: Vec<u8> = inked
         .rgba
         .iter()
@@ -1466,15 +1466,101 @@ fn lettered(gpu: &Gpu, inked: Inked) -> Lettered {
         &bytes,
         wgpu::TexelCopyBufferLayout {
             offset: 0,
-            bytes_per_row: Some(size.0 * 16),
-            rows_per_image: Some(size.1),
+            bytes_per_row: Some(inked.width * 16),
+            rows_per_image: Some(inked.height),
         },
-        texture.texture.size(),
+        wgpu::Extent3d {
+            width: inked.width,
+            height: inked.height,
+            depth_or_array_layers: 1,
+        },
     );
+}
+
+fn lettered(gpu: &Gpu, inked: Inked) -> Lettered {
+    let texture = Texture::new(gpu, (inked.width, inked.height));
+    uploaded(gpu, &texture, &inked);
     Lettered {
         texture,
         at: (inked.left, inked.top),
     }
+}
+
+fn softened(gpu: &Gpu, inks: Inks, soft: Option<[f64; 4]>) -> Option<Lettered> {
+    let Some([across, down, gain, blend]) = soft else {
+        return inks.drawn().next().map(|inked| lettered(gpu, inked));
+    };
+    let all = inks.bounds()?;
+    let size = (all[2] - all[0], all[3] - all[1]);
+    let mut back = Texture::new(gpu, size);
+    let mut out = Texture::new(gpu, size);
+    let largest = inks.largest();
+    let sharp = Texture::new(gpu, largest);
+    let pair = [0, 1].map(|_| Texture::new(gpu, largest));
+    let ways: Vec<(Pass, bool)> = (passes([across; 4]).into_iter())
+        .map(|p| (p, false))
+        .chain(passes([down; 4]).into_iter().map(|p| (p, true)))
+        .collect();
+    let mut done: Option<wgpu::SubmissionIndex> = None;
+    for (k, inked) in inks.drawn().enumerate() {
+        if let Some(index) = done.take() {
+            let _ = gpu.device.poll(wgpu::PollType::Wait {
+                submission_index: Some(index),
+                timeout: None,
+            });
+        }
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        if k == 0 {
+            drop(begin(
+                &mut encoder,
+                &back.view,
+                Some(wgpu::Color::TRANSPARENT),
+            ));
+        }
+        uploaded(gpu, &sharp, &inked);
+        let region = wgpu::Extent3d {
+            width: inked.width,
+            height: inked.height,
+            depth_or_array_layers: 1,
+        };
+        let at = [
+            inked.left - all[0],
+            inked.top - all[1],
+            inked.width,
+            inked.height,
+        ];
+        drop(inked);
+        drop(begin(
+            &mut encoder,
+            &pair[0].view,
+            Some(wgpu::Color::TRANSPARENT),
+        ));
+        encoder.copy_texture_to_texture(
+            sharp.texture.as_image_copy(),
+            pair[0].texture.as_image_copy(),
+            region,
+        );
+        let none = ([0.0; 4], [0.0; 4]);
+        let between = (&pair[0], &pair[1]);
+        let blurred = blurred_between(gpu, (&ways, BORDER_BLACK), none, between, &mut encoder);
+        let mut bytes = float_bytes(&[gain, blend, 0.0, 0.0]);
+        bytes.extend(at.iter().flat_map(|v| v.to_le_bytes()));
+        let views = Views {
+            source: &blurred.view,
+            start: &sharp.view,
+            second: &back.view,
+            mask: &back.view,
+            cells: None,
+        };
+        let step = (&gpu.blur().soft_over, &bytes[..]);
+        draw_step(gpu, step, views, &out.view, &mut encoder);
+        done = Some(gpu.submit([encoder.finish()]));
+        std::mem::swap(&mut back, &mut out);
+    }
+    Some(Lettered {
+        texture: back,
+        at: (all[0], all[1]),
+    })
 }
 
 fn letters_into(
@@ -1487,7 +1573,8 @@ fn letters_into(
     let size = to.texture.size();
     let key = Lettering::of(&inking.text, &inking.element, (size.width, size.height));
     if !letters.contains(&key) {
-        let made = crate::burn::inked(&key).map(|inked| lettered(gpu, inked));
+        let made =
+            crate::burn::inked(&key, REACH).and_then(|inks| softened(gpu, inks, key.softened()));
         let pixels = made.as_ref().map_or(0, |m| {
             let s = m.texture.texture.size();
             (s.width * s.height) as usize

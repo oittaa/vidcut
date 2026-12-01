@@ -8994,6 +8994,14 @@ pub struct NodeChange {
     /// How soft the shading element is down, from 0 to 1000000.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub softness_y: Option<f64>,
+    /// Makes the soft shading element brighter, × 1 ÷ (1 − this), from 0
+    /// to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub softness_glow: Option<f64>,
+    /// How much of the soft shading element shows over the sharp one, from
+    /// 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub softness_blend: Option<f64>,
     /// How far the shading element moves, `[x, y]` as parts of the size of
     /// the text x the width of the picture, up, each from -1000000 to
     /// 1000000.

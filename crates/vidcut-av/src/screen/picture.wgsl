@@ -3304,6 +3304,27 @@ fn fs_grade_mix(in: Out) -> @location(0) vec4<f32> {
     return mix(under, vec4<f32>(m * a, a), grade_mixing.how.z * key);
 }
 
+struct SoftOver {
+    how: vec4<f32>,
+    at: vec4<i32>,
+};
+
+@group(0) @binding(0) var<uniform> soft_over: SoftOver;
+
+@fragment
+fn fs_soft_over(in: Out) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.position.xy);
+    let back = textureLoad(grade_base, px, 0);
+    let q = px - soft_over.at.xy;
+    if any(q < vec2<i32>(0)) || any(q >= soft_over.at.zw) {
+        return back;
+    }
+    let blurred = textureLoad(blur_source, q, 0);
+    let sharp = textureLoad(blur_start, q, 0);
+    let p = soft_over.how.y * soft_over.how.x * blurred + (1.0 - soft_over.how.y) * sharp;
+    return p + back * (1.0 - p.a);
+}
+
 struct WindowKeying {
     map0: vec4<f32>,
     map1: vec4<f32>,

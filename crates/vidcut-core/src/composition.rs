@@ -1682,6 +1682,8 @@ impl ShadingElement {
     pub const SOFT_EDGE: f64 = 0.3;
     pub const COLORS: (f64, f64) = (-1e6, 1e6);
     pub const OPACITIES: (f64, f64) = (0.0, 1.0);
+    pub const PARTS: (f64, f64) = (0.0, 1.0);
+    pub const DIMMEST: f64 = 1e-5;
     pub const AMOUNTS: (f64, f64) = (0.0, 1e6);
     pub const SHIFTS: (f64, f64) = (-1e6, 1e6);
 
@@ -1777,6 +1779,18 @@ impl ShadingElement {
 
     pub fn soft(&self) -> [f64; 2] {
         [self.softness_x, self.softness_y].map(|s| s.unwrap_or(self.usual_soft()))
+    }
+
+    pub fn glow(&self) -> f64 {
+        self.softness_glow.unwrap_or(0.0)
+    }
+
+    pub fn gain(&self) -> f64 {
+        1.0 / (1.0 - self.glow()).max(Self::DIMMEST)
+    }
+
+    pub fn soft_blend(&self) -> f64 {
+        self.softness_blend.unwrap_or(1.0)
     }
 
     pub fn usual_shift(&self) -> [f64; 2] {

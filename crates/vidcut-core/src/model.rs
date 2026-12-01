@@ -8326,14 +8326,23 @@ pub struct ShadingElement {
     /// 1000000. It goes up to half of the shorter side. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub round: Option<f64>,
-    /// How soft it is across, from 0 to 1000000. Usual: 5 for element 3,
-    /// else 0.
+    /// How soft it is across, from 0 to 1000000. Each character, outline
+    /// or border blurs alone, and then draws over the ones before it.
+    /// Usual: 5 for element 3, else 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub softness_x: Option<f64>,
     /// How soft it is down, from 0 to 1000000. Usual: 5 for element 3,
     /// else 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub softness_y: Option<f64>,
+    /// Makes the soft element brighter, × 1 ÷ (1 − this), from 0 to 1. The
+    /// values can go above 1. It has no effect without softness. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub softness_glow: Option<f64>,
+    /// How much of the soft element shows, from 0 to 1. The sharp element
+    /// fills the rest. It has no effect without softness. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub softness_blend: Option<f64>,
     /// How far it moves, `[x, y]` in units of S × W, up, each from -1000000
     /// to 1000000. It turns and sizes with the text. Usual: `[0.05, -0.05]`
     /// for element 3, else `[0, 0]`.
@@ -8892,7 +8901,7 @@ pub struct EffectKeys {
 /// `y_rotation`, `center_z`, `perspective`, and the pivots, the angles, the
 /// shears and the sizes of its `character`, `word` and `line` transforms,
 /// from `character_pivot` to `line_y_rotation`. A shading element of a `text_plus` has `opacity`, its color, `softness_x`,
-/// `softness_y`, `shading_offset`, `shading_offset_z` and `priority`, `mapping_angle`,
+/// `softness_y`, `softness_glow`, `softness_blend`, `shading_offset`, `shading_offset_z` and `priority`, `mapping_angle`,
 /// `mapping_size` and `mapping_aspect` of a gradient, with `thickness` on an
 /// outline, and `extend_horizontal`, `extend_vertical` and `round` on a
 /// border, and the pivot, the angles, the shears and the sizes of its
@@ -9054,6 +9063,8 @@ pub enum EffectValue {
     Round,
     SoftnessX,
     SoftnessY,
+    SoftnessGlow,
+    SoftnessBlend,
     ShadingOffset,
     ShadingOffsetZ,
     ShadingPivot,

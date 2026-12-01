@@ -4170,6 +4170,18 @@ The shading elements:
 - Softness X and Softness Y blur the element across and down (p. 2392).
   - The edge then spreads as a Gaussian of 0.000589 × W × Softness + 0.30 px.
   - The Size of the text does not change the spread.
+  - Each character, outline or border blurs alone. It then draws over the shapes before it (5 cases).
+  - A blur of the whole element differs in 3 of these cases: Character borders, Word borders and letters that overlap.
+- Softness Glow makes the blurred element brighter (p. 2392). The blur is multiplied by 1 ÷ (1 − Glow) (4 cases, at 0.25, 0.5, 0.9 and 1).
+  - At Glow 1, the gain is 100000 (1 case).
+  - The values can go above 1. Over then takes them as they are.
+  - With Softness 0, Glow has no effect (1 case). With Softness Y 0, it works on the blur across (1 case).
+- Softness Blend mixes the blurred element with the sharp element (p. 2393). Each shape is Blend × its blur + (1 − Blend) × its sharp shape (2 cases, at 0.5 and 0.25).
+  - The gain is on the blur before the mix.
+- vidcut, for the softness (not measured):
+  - With Outside Only, each outline loses only the fill of its own character.
+  - A shape blurs only from its part inside the picture.
+  - Shapes whose blurs meet blur apart, up to a limit of layers. Past the limit, the last layer blurs its shapes together.
 - Sort By sets the order of the elements (p. 2389). The menu has Priority, Distance and Z Position. Priority is the usual item.
 - With Priority, an element of a higher Priority draws over an element of a lower Priority. The slider moves an element to the front at the right (p. 2393).
   - Of two elements with the same Priority, the lower element draws over.

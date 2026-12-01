@@ -274,7 +274,7 @@ fn point_slot(kind: &mut EffectKind, value: EffectValue) -> Point<'_> {
 }
 
 impl EffectValue {
-    pub const ALL: [EffectValue; 228] = [
+    pub const ALL: [EffectValue; 230] = [
         EffectValue::Blend,
         EffectValue::Strength,
         EffectValue::VerticalStrength,
@@ -411,6 +411,8 @@ impl EffectValue {
         EffectValue::Round,
         EffectValue::SoftnessX,
         EffectValue::SoftnessY,
+        EffectValue::SoftnessGlow,
+        EffectValue::SoftnessBlend,
         EffectValue::ShadingOffset,
         EffectValue::ShadingOffsetZ,
         EffectValue::ShadingPivot,
@@ -976,6 +978,8 @@ fn shading_slot(s: &mut ShadingElement, value: EffectValue) -> Slot<'_> {
         V::Round => (s.round.get_or_insert(0.0), ShadingElement::AMOUNTS),
         V::SoftnessX => (s.softness_x.get_or_insert(soft), ShadingElement::AMOUNTS),
         V::SoftnessY => (s.softness_y.get_or_insert(soft), ShadingElement::AMOUNTS),
+        V::SoftnessGlow => (s.softness_glow.get_or_insert(0.0), ShadingElement::PARTS),
+        V::SoftnessBlend => (s.softness_blend.get_or_insert(1.0), ShadingElement::PARTS),
         V::Priority => (s.priority.get_or_insert(rank), ShadingElement::SHIFTS),
         V::ShadingOffsetZ => (s.offset_z.get_or_insert(0.0), ShadingElement::SHIFTS),
         V::ShadingPivotZ => (
