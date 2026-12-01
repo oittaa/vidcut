@@ -352,6 +352,45 @@ fn conversion(from: u64, to: u64) -> Option<Vec<f32>> {
     Some(m)
 }
 
+fn aimed(from: u64, to: u64, law: PanLaw, pan: f64) -> Option<Vec<f32>> {
+    let c = ffi::AV_CH_FRONT_CENTER;
+    if from == c && to & FRONT == FRONT && to & c == 0 {
+        let (left, right) = law.db(pan);
+        let side = |s: u64| {
+            if s == ffi::AV_CH_FRONT_LEFT {
+                decibels(left)
+            } else if s == ffi::AV_CH_FRONT_RIGHT {
+                decibels(right)
+            } else {
+                0.0
+            }
+        };
+        return Some(bits(to).into_iter().map(side).collect());
+    }
+    let m = placed(from, to, HALF);
+    let (left, right) = law.track_gains(pan);
+    if from.count_ones() < 2 || to.count_ones() < 2 || (left, right) == (1.0, 1.0) {
+        return m;
+    }
+    let n = from.count_ones() as usize;
+    let mut m = m.unwrap_or_else(|| {
+        (0..n * n)
+            .map(|k| if k / n == k % n { 1.0 } else { 0.0 })
+            .collect()
+    });
+    let (lefts, rights) = (channels_of(from, LEFTS), channels_of(from, RIGHTS));
+    for row in m.chunks_exact_mut(n) {
+        for (i, w) in row.iter_mut().enumerate() {
+            if lefts >> i & 1 == 1 {
+                *w *= left;
+            } else if rights >> i & 1 == 1 {
+                *w *= right;
+            }
+        }
+    }
+    Some(m)
+}
+
 fn add_converted(from: &[f32], ins: usize, into: &mut [f32], outs: usize, m: Option<&[f32]>) {
     let Some(m) = m else {
         for (o, s) in into.iter_mut().zip(from) {
@@ -1853,7 +1892,10 @@ impl AudioMix {
         for (k, b) in buses.iter().enumerate() {
             self.buses[k].outputs = (b.outputs.iter())
                 .filter(|&&t| t < buses.len() && t != k)
-                .map(|&t| (t, placed(self.buses[k].mask, self.buses[t].mask, HALF)))
+                .map(|&t| {
+                    let (from, to) = (self.buses[k].mask, self.buses[t].mask);
+                    (t, aimed(from, to, PanLaw::of(b.format), b.pan))
+                })
                 .collect();
         }
         let targets: Vec<Vec<usize>> = (self.buses.iter())
@@ -2348,6 +2390,7 @@ mod tests {
             gain_db,
             silent,
             outputs,
+            pan: 0.0,
         }
     }
 
@@ -2393,7 +2436,7 @@ mod tests {
             bus(TrackFormat::Mono, 0.0, false, vec![0]),
         ];
         let heard = last_frame(&source, routed(TrackFormat::Mono, vec![1]), &buses, 0);
-        assert_eq!(heard, [0.3536, 0.3536]);
+        assert_eq!(heard, [0.354, 0.354]);
     }
 
     #[test]

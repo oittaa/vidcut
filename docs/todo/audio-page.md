@@ -23,8 +23,8 @@
 - Measure a move to another VCA from a VCA that is not at 0, and the VCA box of a strip on no VCA.
 - The color of a bus.
 - The Bus Format window: a selection of several rows, and the question before Remove of a bus in use.
-- The pan of a bus that outputs to another bus.
-- The pan of a Mono track into a bus with a C. Measure more places first: only 50L, 100L and 100B are known.
+- The pan grid of a 5.1 and a 7.1 bus in the Mixer. vidcut shows the bar of a Stereo pan.
+- The pan of a Mono track and a Mono bus into a bus with a C. Seven pans are known on one timeline: measure two more.
 - Timeline Track and All Timeline Tracks as an Output Track.
 - Count the layers of buses that output to buses: six at most.
 - Measure the formats of three and four channels in a bus.

@@ -3806,7 +3806,7 @@ impl Live {
                 track,
             } => match track {
                 Some(t) => self.gui_change(vec![GuiChange::Pan(t)], |s| json!(s)),
-                None => Step::Now(Err(Error::usage("give the track of the pan"))),
+                None => Step::Now(Err(Error::usage("give the track or the bus of the pan"))),
             },
             Request::GuiShow {
                 panel: GuiPanel::DialogueLeveler,

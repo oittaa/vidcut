@@ -8184,7 +8184,16 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: channels 3 and 4 of an Adaptive 4 track are a C and a back center (§6). The rules above place them ([todo](todo/audio-page.md)).
     - Thus a Stereo bus gets both at −3 dB on L and on R. A 5.1 and a 7.1 bus get the back center at −3 dB on each surround.
   - vidcut: a channel of an Adaptive track that these rules do not cover follows the downmix of FFmpeg.
-  - A bus that outputs to another bus has a pan. It acts on what goes to a Stereo or a 5.1 bus. vidcut has no bus pan yet ([todo](todo/audio-page.md)).
+  - A bus that outputs to another bus has a pan. It acts as the pan of a track of the format of the bus (3 timelines, 12 cases).
+    - A Stereo bus pans by the law of a Stereo track. No sound crosses to the other side. A 5.1 bus gets the same gains on L and R (5 cases).
+    - A Mono bus pans into a Stereo bus by the law of a Mono track (4 cases).
+    - A 5.1 bus into a Stereo bus: L and Ls take the left gain, R and Rs the right gain (3 cases).
+    - The surrounds of that 5.1 bus keep their −3 dB. C keeps its level, and the LFE is dropped.
+    - The pan does not act on the sound of the bus itself. It does not act on an output to a Mono bus (5 cases).
+    - vidcut: `bus.set` with `pan` sets it, and `bus.list` gives it. The pan stays when the bus has no outputs, and then it acts on nothing.
+    - vidcut: a Mono bus gives only the C of a bus with a C, as a Mono track does ([todo](todo/audio-page.md)).
+    - vidcut: the pan of a 7.1 bus, and of a 5.1 bus into a 5.1 or a 7.1 bus, follows the same rule (not measured).
+    - vidcut: the strip of the bus has the pan bar of a track strip. A double-click opens its Pan window, with Left/Right and no switch.
     - The strip of that bus shows one pan in the layout of its own format (3 timelines). This is a 7.1 grid, a 5.1 grid, or one dot for Mono.
     - A bus that outputs to no bus has no pan. The pan of a track with one bus shows the layout of that bus.
   - The Dialogue Leveler of a track needs a track of one or two channels (§9).

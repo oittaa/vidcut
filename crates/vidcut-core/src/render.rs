@@ -200,6 +200,10 @@ pub struct BusMix {
     /// out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<usize>,
+    /// Its pan into its `outputs` of two channels or more, from -100 to
+    /// 100, by the pan law of a track of its `format`. Left out at 0.
+    #[serde(default, skip_serializing_if = "is_centered")]
+    pub pan: f64,
 }
 
 fn is_first(bus: &usize) -> bool {
@@ -4573,6 +4577,7 @@ fn planned_buses(p: &Project) -> Vec<BusMix> {
             outputs: (b.outputs.iter())
                 .filter_map(|o| crate::model::Bus::position(&buses, o))
                 .collect(),
+            pan: b.pan,
         })
         .collect()
 }

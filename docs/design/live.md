@@ -124,6 +124,7 @@ Buses:
   - Duplicate sends `bus.add` with the format of the selected row.
 - `Workspace::monitor_menu` puts the monitor label in the toolbar of the timeline on the Audio page. Its menu sends `timeline.set` with `monitor`.
 - `Workspace::bus_strip` puts a strip for each bus at the right of the Mixer. It has the fader, the mute and the Bus Outputs.
+  - A bus that outputs to another bus also has the pan bar of a track strip. `PanOf` holds the pan of a track or a bus for the bar and the Pan window.
 - Each fader and each meter of the Mixer gets the height that the rows under it leave (`mixer_panel`).
   - Each strip measures its rows under the fader. `Mixer` keeps the tallest of them, and all faders end on one line.
   - The rows stop above the horizontal scrollbar. Thus the bar does not cover the last row.
