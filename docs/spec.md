@@ -1135,12 +1135,15 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - **Measured with the Close Up button of the Cut page, on media with no face:**
     - The copy takes no Zoom, Position, Crop, Opacity, Rotation, flip or Fusion composition of the clip.
     - The copy takes the grade of the clip, as its own copy. A later change of the grade of the clip does not change it.
-    - On a generator or a title, nothing changes, and no message shows. Two generators and two titles were measured.
+    - A generator, a title or an adjustment clip on top is not the clip. The clip under it is.
+      - The copy then goes onto the first track above the generator, the title or the adjustment clip. Measured with a generator, a title and an adjustment clip over a clip.
+      - With no clip under it, nothing changes, and no message shows. Two generators, two titles and one adjustment clip were measured.
     - A compound clip gives a copy of the same compound clip (1 case).
     - A disabled clip is not the clip. The clip below it is. With no other clip at the frame, nothing changes.
     - The disabled clip counts for the track. Thus the copy can go onto a hidden track above it, with no new track.
     - A clip on a hidden track is the clip. The copy goes onto a new track above it, which shows.
-    - The copy has the Mismatched Resolution of the timeline, not the Scaling of the clip. Measured with Fit and Stretch.
+    - The copy has the Mismatched Resolution of the timeline, not the Scaling of the clip. Measured with Fit, Stretch, Crop and Center Crop.
+    - The copy has no effects of the Effects library. Measured with Gaussian Blur and Vignette.
   - It has no default key. The manual names no key for it.
   - vidcut: the Out frame is in the copy, as in the other edits (D16). Resolve leaves it out ([gotchas](gotchas.md#resolves-edits)).
   - vidcut: the `fast` face model of `motion.find` ([§8.19](#the-tracker)) looks at the first frame of the copy.
@@ -1150,10 +1153,6 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The middle of the box around the faces goes to the middle of the frame, up to the limits of Pan and Tilt. The limits are in the size of the picture. Thus a letterboxed picture never shows the track below.
     - A face with a score under 0.7 does not count. A face that the edge of the picture or of the frame cuts does not count. Why: a face cut by the edge does not move the framing.
   - vidcut: the same, as measured.
-    - The copy also has no effects of the Effects library (not measured).
-    - A clip under a generator or a title is not measured. vidcut then changes nothing.
-    - An adjustment clip is copied (not measured).
-    - The Mismatched Resolution Crop and Center Crop are not measured. The copy has the setting of the timeline.
 
 ### 7.3 Drag and drop from the pool or Viewer (pp. 648, 679, 694–695)
 - **Onto an empty timeline, or left of the first clip:** the clip becomes the first clip.
