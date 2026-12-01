@@ -3243,9 +3243,9 @@ fn operation_rows(
         for (name, now, put) in follows {
             check(ui, (slot, name, now, true), put, acts);
         }
+        let flat = (slot, "Flatten Transform", t.flatten_transform, false);
+        check(ui, flat, "flatten_transform", acts);
     }
-    let flat = (slot, "Flatten Transform", t.flatten_transform, false);
-    check(ui, flat, "flatten_transform", acts);
     let pivots = (
         &PivotType::ALL[..],
         PivotType::label as fn(PivotType) -> &'static str,
