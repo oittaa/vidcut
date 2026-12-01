@@ -195,12 +195,16 @@ pub(crate) fn flash_fits(gpu: &Gpu, d: u32) -> bool {
     total <= gpu.shared_bytes()
 }
 
-fn flash_source(d: u32) -> String {
+fn flash_source(d: u32, half_in: bool) -> String {
     let g = d / 4;
     let gp = g.next_multiple_of(8);
     let parts = g.div_ceil(16);
     let skv_elems = (64 * 8).max(16 * g);
     let sq_elems = 32 * gp;
+    let in_ty = if half_in { "f16" } else { "f32" };
+    let scale_decl = if half_in { "" } else { " let scale = f(4u);" };
+    let q_scale = if half_in { "" } else { " * scale" };
+    let store_x = if half_in { "x" } else { "vec4<f16>(x)" };
     let mut decl = String::new();
     let mut rescale = String::new();
     let mut mix_v = String::new();
@@ -279,9 +283,9 @@ const GP: u32 = {gp}u;
 const BQ: u32 = 32u;
 const BK: u32 = 64u;
 const T: u32 = 128u;
-@group(0) @binding(1) var<storage, read> qs: array<vec4<f32>>;
-@group(0) @binding(2) var<storage, read> ks: array<vec4<f32>>;
-@group(0) @binding(3) var<storage, read> vs: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read> qs: array<vec4<{in_ty}>>;
+@group(0) @binding(2) var<storage, read> ks: array<vec4<{in_ty}>>;
+@group(0) @binding(3) var<storage, read> vs: array<vec4<{in_ty}>>;
 @group(0) @binding(4) var<storage, read_write> os: array<f32>;
 
 var<workgroup> sq: array<vec4<f16>, {sq_elems}>;
@@ -291,7 +295,7 @@ var<workgroup> red: array<vec4<f32>, 128>;
 
 @compute @workgroup_size(128)
 fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {{
-    let batches = u(0u); let lq = u(1u); let lk = u(2u); let heads = u(3u); let scale = f(4u); let tiles = u(5u);
+    let batches = u(0u); let lq = u(1u); let lk = u(2u); let heads = u(3u);{scale_decl} let tiles = u(5u);
     let g = gid(wg, nw);
     if (g < batches * heads * tiles) {{
     let tile = g % tiles;
@@ -309,11 +313,11 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
     for (var e = li; e < BQ * GP; e += T) {{
         let rq = e / GP;
         let cq = e % GP;
-        var x = vec4<f32>(0.0);
+        var x = vec4<{in_ty}>(0.0);
         if (q0 + rq < lq && cq < G) {{
-            x = qs[qb4 + (q0 + rq) * qs4 + cq] * scale;
+            x = qs[qb4 + (q0 + rq) * qs4 + cq]{q_scale};
         }}
-        sq[rq * GP + cq] = vec4<f16>(x);
+        sq[rq * GP + cq] = {store_x};
     }}
     workgroupBarrier();
     var m = vec4<f32>(-3.0e38);
@@ -327,11 +331,11 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
             for (var e = li; e < BK * 8u; e += T) {{
                 let kr = e / 8u;
                 let kc = e % 8u;
-                var x = vec4<f32>(0.0);
+                var x = vec4<{in_ty}>(0.0);
                 if (k0 + kr < lk && c0 + kc < G) {{
                     x = ks[kb4 + (k0 + kr) * ks4 + c0 + kc];
                 }}
-                skv[kc * BK + kr] = vec4<f16>(x);
+                skv[kc * BK + kr] = {store_x};
             }}
             workgroupBarrier();
 {k_dots}            workgroupBarrier();
@@ -392,11 +396,11 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
             for (var e = li; e < 16u * G; e += T) {{
                 let vr = e / G;
                 let vc = e % G;
-                var x = vec4<f32>(0.0);
+                var x = vec4<{in_ty}>(0.0);
                 if (k0 + ks + vr < lk) {{
                     x = vs[vb4 + (k0 + ks + vr) * vs4 + vc];
                 }}
-                skv[e] = vec4<f16>(x);
+                skv[e] = {store_x};
             }}
             workgroupBarrier();
             for (var kk = 0u; kk < 16u; kk++) {{
@@ -432,8 +436,11 @@ fn flash_coop8_layout(d: u32) -> (bool, u32) {
     if full_kv_bytes <= 32_768 {
         return (true, full_kv_bytes);
     }
-    let chunk_kv = (32 * 40).max(16 * sv_str);
-    let stream_bytes = (64 * 40 + chunk_kv) * 2 + fixed;
+    let dp = d.next_multiple_of(32);
+    let sv_str = dp + 8;
+    let chunk_kv = (64 * 72).max(16 * sv_str);
+    let fixed = 32 * 72 * 2 + 2048 * 4 + (32 * 3 + 2) * 4;
+    let stream_bytes = (32 * 72 + chunk_kv) * 2 + fixed;
     (false, stream_bytes)
 }
 
@@ -466,16 +473,92 @@ pub(crate) fn flash_coop_fits(gpu: &Gpu, d: u32) -> bool {
     }
 }
 
-fn flash_coop_source(d: u32, tile: u32) -> String {
-    match tile {
-        16 => flash_coop16_source(d),
-        _ => flash_coop8_source(d),
+fn flash_coop_bq(tile: u32, d: u32) -> u32 {
+    if tile == 8 && !flash_coop8_layout(d).0 {
+        32
+    } else {
+        64
     }
 }
 
-fn flash_coop16_source(d: u32) -> String {
+fn flash_coop_source(d: u32, tile: u32, half_in: bool) -> String {
+    match tile {
+        16 => flash_coop16_source(d, half_in),
+        _ => flash_coop8_source(d, half_in),
+    }
+}
+
+fn coop_load_half(
+    half_in: bool,
+    cond: &str,
+    src_expr: &str,
+    dst: &str,
+    dst_idx: &str,
+    var: &str,
+) -> String {
+    let ty = if half_in { "f16" } else { "f32" };
+    let h = if half_in {
+        var.to_string()
+    } else {
+        format!("{var}h")
+    };
+    let cast = if half_in {
+        String::new()
+    } else {
+        format!("let {var}h = vec4<f16>({var});\n")
+    };
+    format!(
+        "var {var} = vec4<{ty}>(0.0);\n\
+         if ({cond}) {{\n    {var} = {src_expr};\n}}\n\
+         {cast}let {var}_at = {dst_idx};\n\
+         {dst}[{var}_at] = {h}.x;\n\
+         {dst}[{var}_at + 1u] = {h}.y;\n\
+         {dst}[{var}_at + 2u] = {h}.z;\n\
+         {dst}[{var}_at + 3u] = {h}.w;"
+    )
+}
+
+fn min_scorr_check(rows: u32) -> String {
+    let min4 = |off: u32| {
+        format!(
+            "min(min(scorr[{off}u], scorr[{a}u]), min(scorr[{b}u], scorr[{c}u]))",
+            a = off + 1,
+            b = off + 2,
+            c = off + 3
+        )
+    };
+    let groups = rows / 8;
+    let mut s = String::new();
+    for g in 0..groups {
+        let lo = min4(g * 8);
+        let hi = min4(g * 8 + 4);
+        s.push_str(&format!("            let mr{g} = min({lo}, {hi});\n"));
+    }
+    if groups == 8 {
+        s.push_str(
+            "            let ma = min(min(mr0, mr1), min(mr2, mr3));\n\
+             let mb = min(min(mr4, mr5), min(mr6, mr7));\n\
+             need_rescale = select(0u, 1u, k0 > 0u && min(ma, mb) < 1.0);\n",
+        );
+    } else {
+        s.push_str(
+            "            let ma = min(min(mr0, mr1), min(mr2, mr3));\n\
+             need_rescale = select(0u, 1u, k0 > 0u && ma < 1.0);\n",
+        );
+    }
+    s
+}
+
+fn flash_coop16_source(d: u32, half_in: bool) -> String {
     let (keep_q, full_kv, _) = flash_coop16_layout(d);
     let pv = |i: u32| format!("p.v[{}u][{}u]", i / 4, i % 4);
+    let in_ty = if half_in { "f16" } else { "f32" };
+    let scale_decl = if half_in {
+        String::new()
+    } else {
+        format!(" let scale = bitcast<f32>({});", pv(4))
+    };
+    let q_scale = if half_in { "" } else { " * scale" };
     let dp = d.next_multiple_of(32);
     let t_sg = dp / 32;
     let g_d = d / 4;
@@ -527,20 +610,20 @@ fn flash_coop16_source(d: u32) -> String {
     let mix_v_full = mix_v.replace("{k_base_v}", "ks * SV_STR");
     let mix_v_chunk = mix_v.replace("{k_base_v}", "0u");
     let preload_q = if keep_q {
+        let q_load = coop_load_half(
+            half_in,
+            &format!("q0 + r < lq && cg < {g_d}u"),
+            &format!("qs[qb4 + (q0 + r) * qs4 + cg]{q_scale}"),
+            "sq",
+            "r * SQ_STR + c4",
+            "qv",
+        );
         format!(
             r#"    for (var e = li; e < 64u * {g_dp}u; e += 256u) {{
         let r = e / {g_dp}u;
         let cg = e % {g_dp}u;
         let c4 = cg * 4u;
-        var qv = vec4<f32>(0.0);
-        if (q0 + r < lq && cg < {g_d}u) {{
-            qv = qs[qb4 + (q0 + r) * qs4 + cg] * scale;
-        }}
-        let qh = vec4<f16>(qv);
-        sq[r * SQ_STR + c4] = qh.x;
-        sq[r * SQ_STR + c4 + 1u] = qh.y;
-        sq[r * SQ_STR + c4 + 2u] = qh.z;
-        sq[r * SQ_STR + c4 + 3u] = qh.w;
+        {q_load}
     }}
 "#
         )
@@ -548,20 +631,20 @@ fn flash_coop16_source(d: u32) -> String {
         String::new()
     };
     let stage1 = if full_kv {
+        let k_load = coop_load_half(
+            half_in,
+            &format!("k0 + r < lk && cg < {g_d}u"),
+            "ks[kb4 + (k0 + r) * ks4 + cg]",
+            "skv",
+            "r * SK_STR + c4",
+            "kv",
+        );
         format!(
             r#"        for (var e = li; e < 64u * {g_dp}u; e += 256u) {{
             let r = e / {g_dp}u;
             let cg = e % {g_dp}u;
             let c4 = cg * 4u;
-            var kv = vec4<f32>(0.0);
-            if (k0 + r < lk && cg < {g_d}u) {{
-                kv = ks[kb4 + (k0 + r) * ks4 + cg];
-            }}
-            let kh = vec4<f16>(kv);
-            skv[r * SK_STR + c4] = kh.x;
-            skv[r * SK_STR + c4 + 1u] = kh.y;
-            skv[r * SK_STR + c4 + 2u] = kh.z;
-            skv[r * SK_STR + c4 + 3u] = kh.w;
+            {k_load}
         }}
         workgroupBarrier();
         for (var dk = 0u; dk < DP; dk += 16u) {{
@@ -575,88 +658,90 @@ fn flash_coop16_source(d: u32) -> String {
 "#
         )
     } else if keep_q {
-        r#"        for (var d0 = 0u; d0 < DP; d0 += 32u) {
+        let k_load = coop_load_half(
+            half_in,
+            "k0 + r < lk && d0_4 + cg < G_D",
+            "ks[kb4 + (k0 + r) * ks4 + d0_4 + cg]",
+            "skv",
+            "r * SK_STR + c4",
+            "kv",
+        );
+        format!(
+            r#"        for (var d0 = 0u; d0 < DP; d0 += 32u) {{
             let d0_4 = d0 / 4u;
-            for (var e = li; e < 64u * 8u; e += 256u) {
+            for (var e = li; e < 64u * 8u; e += 256u) {{
                 let r = e / 8u;
                 let cg = e % 8u;
                 let c4 = cg * 4u;
-                var kv = vec4<f32>(0.0);
-                if (k0 + r < lk && d0_4 + cg < G_D) {
-                    kv = ks[kb4 + (k0 + r) * ks4 + d0_4 + cg];
-                }
-                let kh = vec4<f16>(kv);
-                skv[r * SK_STR + c4] = kh.x;
-                skv[r * SK_STR + c4 + 1u] = kh.y;
-                skv[r * SK_STR + c4 + 2u] = kh.z;
-                skv[r * SK_STR + c4 + 3u] = kh.w;
-            }
+                {k_load}
+            }}
             workgroupBarrier();
-            for (var dk = 0u; dk < 32u; dk += 16u) {
+            for (var dk = 0u; dk < 32u; dk += 16u) {{
                 let qa = coopLoadT<coop_mat16x16<f16, A>>(&sq[sg_m * 16u * SQ_STR + d0 + dk], SQ_STR);
                 let kb0 = coopLoad<coop_mat16x16<f16, B>>(&skv[(sg_n * 32u + 0u) * SK_STR + dk], SK_STR);
                 let kb1 = coopLoad<coop_mat16x16<f16, B>>(&skv[(sg_n * 32u + 16u) * SK_STR + dk], SK_STR);
                 s0 = coopMultiplyAdd(qa, kb0, s0);
                 s1 = coopMultiplyAdd(qa, kb1, s1);
-            }
+            }}
             workgroupBarrier();
-        }
+        }}
 "#
-        .to_string()
+        )
     } else {
-        r#"        for (var d0 = 0u; d0 < DP; d0 += 64u) {
+        let q_load = coop_load_half(
+            half_in,
+            "q0 + r < lq && d0_4 + cg < G_D",
+            &format!("qs[qb4 + (q0 + r) * qs4 + d0_4 + cg]{q_scale}"),
+            "sq",
+            "r * SQ_STR + c4",
+            "qv",
+        );
+        let k_load = coop_load_half(
+            half_in,
+            "k0 + r < lk && d0_4 + cg < G_D",
+            "ks[kb4 + (k0 + r) * ks4 + d0_4 + cg]",
+            "skv",
+            "r * SK_STR + c4",
+            "kv",
+        );
+        format!(
+            r#"        for (var d0 = 0u; d0 < DP; d0 += 64u) {{
             let d0_4 = d0 / 4u;
-            for (var e = li; e < 64u * 16u; e += 256u) {
+            for (var e = li; e < 64u * 16u; e += 256u) {{
                 let r = e / 16u;
                 let cg = e % 16u;
                 let c4 = cg * 4u;
-                var qv = vec4<f32>(0.0);
-                if (q0 + r < lq && d0_4 + cg < G_D) {
-                    qv = qs[qb4 + (q0 + r) * qs4 + d0_4 + cg] * scale;
-                }
-                let qh = vec4<f16>(qv);
-                sq[r * SQ_STR + c4] = qh.x;
-                sq[r * SQ_STR + c4 + 1u] = qh.y;
-                sq[r * SQ_STR + c4 + 2u] = qh.z;
-                sq[r * SQ_STR + c4 + 3u] = qh.w;
-                var kv = vec4<f32>(0.0);
-                if (k0 + r < lk && d0_4 + cg < G_D) {
-                    kv = ks[kb4 + (k0 + r) * ks4 + d0_4 + cg];
-                }
-                let kh = vec4<f16>(kv);
-                skv[r * SK_STR + c4] = kh.x;
-                skv[r * SK_STR + c4 + 1u] = kh.y;
-                skv[r * SK_STR + c4 + 2u] = kh.z;
-                skv[r * SK_STR + c4 + 3u] = kh.w;
-            }
+                {q_load}
+                {k_load}
+            }}
             workgroupBarrier();
-            for (var dk = 0u; dk < 64u; dk += 16u) {
+            for (var dk = 0u; dk < 64u; dk += 16u) {{
                 let qa = coopLoadT<coop_mat16x16<f16, A>>(&sq[sg_m * 16u * SQ_STR + dk], SQ_STR);
                 let kb0 = coopLoad<coop_mat16x16<f16, B>>(&skv[(sg_n * 32u + 0u) * SK_STR + dk], SK_STR);
                 let kb1 = coopLoad<coop_mat16x16<f16, B>>(&skv[(sg_n * 32u + 16u) * SK_STR + dk], SK_STR);
                 s0 = coopMultiplyAdd(qa, kb0, s0);
                 s1 = coopMultiplyAdd(qa, kb1, s1);
-            }
+            }}
             workgroupBarrier();
-        }
+        }}
 "#
-        .to_string()
+        )
     };
     let stage2 = if full_kv {
+        let v_load = coop_load_half(
+            half_in,
+            &format!("k_base + vr < lk && cg < {g_d}u"),
+            "vs[vb4 + (k_base + vr) * vs4 + cg]",
+            "skv",
+            "vr * SV_STR + vc4",
+            "v",
+        );
         format!(
             r#"        for (var e = li; e < 64u * {g_dp}u; e += 256u) {{
             let vr = e / {g_dp}u;
             let cg = e % {g_dp}u;
             let vc4 = cg * 4u;
-            var v = vec4<f32>(0.0);
-            if (k_base + vr < lk && cg < {g_d}u) {{
-                v = vs[vb4 + (k_base + vr) * vs4 + cg];
-            }}
-            let vh = vec4<f16>(v);
-            skv[vr * SV_STR + vc4] = vh.x;
-            skv[vr * SV_STR + vc4 + 1u] = vh.y;
-            skv[vr * SV_STR + vc4 + 2u] = vh.z;
-            skv[vr * SV_STR + vc4 + 3u] = vh.w;
+            {v_load}
         }}
         workgroupBarrier();
         for (var ks = 0u; ks < 64u; ks += 16u) {{
@@ -668,21 +753,21 @@ fn flash_coop16_source(d: u32) -> String {
     } else {
         let mut s = String::new();
         for ks in [0u32, 16, 32, 48] {
+            let v_load = coop_load_half(
+                half_in,
+                &format!("k_base + {ks}u + vr < lk && cg < {g_d}u"),
+                &format!("vs[vb4 + (k_base + {ks}u + vr) * vs4 + cg]"),
+                "skv",
+                "vr * SV_STR + vc4",
+                "v",
+            );
             s.push_str(&format!(
                 r#"        if (k_base + {ks}u < lk) {{
             for (var e = li; e < 16u * {g_dp}u; e += 256u) {{
                 let vr = e / {g_dp}u;
                 let cg = e % {g_dp}u;
                 let vc4 = cg * 4u;
-                var v = vec4<f32>(0.0);
-                if (k_base + {ks}u + vr < lk && cg < {g_d}u) {{
-                    v = vs[vb4 + (k_base + {ks}u + vr) * vs4 + cg];
-                }}
-                let vh = vec4<f16>(v);
-                skv[vr * SV_STR + vc4] = vh.x;
-                skv[vr * SV_STR + vc4 + 1u] = vh.y;
-                skv[vr * SV_STR + vc4 + 2u] = vh.z;
-                skv[vr * SV_STR + vc4 + 3u] = vh.w;
+                {v_load}
             }}
             workgroupBarrier();
             let pa = coopLoadT<coop_mat16x16<f16, A>>(&sp[sg_m * 16u * SP_STR + {ks}u], SP_STR);
@@ -693,7 +778,8 @@ fn flash_coop16_source(d: u32) -> String {
         }
         s
     };
-    for batch in (0..t_sg).step_by(2) {
+    let batches: Vec<u32> = (0..t_sg).step_by(2).collect();
+    for (bi, &batch) in batches.iter().enumerate() {
         let len = 2.min(t_sg - batch);
         for j in 0..len {
             let p = batch + j;
@@ -716,23 +802,11 @@ fn flash_coop16_source(d: u32) -> String {
                 "            o_{p} = coopLoadT<coop_mat16x16<f32, C>>(&ss[({j}u * 8u + sg) * 256u], 16u);\n"
             ));
         }
-        rescale.push_str("            workgroupBarrier();\n");
+        if bi + 1 < batches.len() {
+            rescale.push_str("            workgroupBarrier();\n");
+        }
     }
-    let min4 = |off: u32| {
-        format!(
-            "min(min(scorr[{off}u], scorr[{a}u]), min(scorr[{b}u], scorr[{c}u]))",
-            a = off + 1,
-            b = off + 2,
-            c = off + 3
-        )
-    };
-    let mut m_groups = String::new();
-    for g in 0..8u32 {
-        let lo = min4(g * 8);
-        let hi = min4(g * 8 + 4);
-        m_groups.push_str(&format!("            let mr{g} = min({lo}, {hi});\n"));
-    }
-    let scale = format!("bitcast<f32>({})", pv(4));
+    let m_groups = min_scorr_check(64);
     format!(
         r#"enable f16;
 enable wgpu_cooperative_matrix;
@@ -748,9 +822,9 @@ const SV_STR: u32 = {sv_str}u;
 const BQ: u32 = 64u;
 const BK: u32 = 64u;
 
-@group(0) @binding(1) var<storage, read> qs: array<vec4<f32>>;
-@group(0) @binding(2) var<storage, read> ks: array<vec4<f32>>;
-@group(0) @binding(3) var<storage, read> vs: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read> qs: array<vec4<{in_ty}>>;
+@group(0) @binding(2) var<storage, read> ks: array<vec4<{in_ty}>>;
+@group(0) @binding(3) var<storage, read> vs: array<vec4<{in_ty}>>;
 @group(0) @binding(4) var<storage, read_write> os: array<f32>;
 
 var<workgroup> sq: array<f16, {sq_elems}>;
@@ -771,7 +845,7 @@ fn main(
     @builtin(subgroup_id) sg: u32,
     @builtin(subgroup_invocation_id) lane: u32,
 ) {{
-    let batches = {batches}; let lq = {lq}; let lk = {lk}; let heads = {heads}; let scale = {scale}; let tiles = {tiles};
+    let batches = {batches}; let lq = {lq}; let lk = {lk}; let heads = {heads};{scale_decl} let tiles = {tiles};
     let g = wg.x + wg.y * nw.x;
     if (g < batches * heads * tiles) {{
     let tile = g % tiles;
@@ -828,10 +902,7 @@ fn main(
         workgroupBarrier();
         if (li == 0u) {{
             sk0 = k0;
-{m_groups}            let ma = min(min(mr0, mr1), min(mr2, mr3));
-            let mb = min(min(mr4, mr5), min(mr6, mr7));
-            need_rescale = select(0u, 1u, k0 > 0u && min(ma, mb) < 1.0);
-        }}
+{m_groups}        }}
         let k_base = workgroupUniformLoad(&sk0);
         if (workgroupUniformLoad(&need_rescale) != 0u) {{
 {rescale}        }}
@@ -843,7 +914,6 @@ fn main(
         lq = pv(1),
         lk = pv(2),
         heads = pv(3),
-        scale = scale,
         tiles = pv(5),
         qb0 = pv(6),
         qb1 = pv(7),
@@ -860,23 +930,39 @@ fn main(
     )
 }
 
-fn flash_coop8_source(d: u32) -> String {
+fn flash_coop8_source(d: u32, half_in: bool) -> String {
     let (full_kv, _) = flash_coop8_layout(d);
     let pv = |i: u32| format!("p.v[{}u][{}u]", i / 4, i % 4);
-    let dp = d.next_multiple_of(16);
-    let t_sg = dp / 16;
+    let in_ty = if half_in { "f16" } else { "f32" };
+    let scale_decl = if half_in {
+        String::new()
+    } else {
+        format!(" let scale = bitcast<f32>({});", pv(4))
+    };
+    let q_scale = if half_in { "" } else { " * scale" };
+    let dp = if full_kv {
+        d.next_multiple_of(16)
+    } else {
+        d.next_multiple_of(32)
+    };
+    let t_sg = if full_kv { dp / 16 } else { dp / 32 };
+    let (bq, bk, sg_div, row_threads, sp_str) = if full_kv {
+        (64u32, 32u32, 2u32, 4u32, 40u32)
+    } else {
+        (32u32, 64u32, 4u32, 8u32, 72u32)
+    };
     let g_d = d / 4;
     let g_dp = dp / 4;
     let sv_str = dp + 8;
-    let sq_str = if full_kv { sv_str } else { 40 };
-    let sk_str = if full_kv { sv_str } else { 40 };
-    let sq_elems = 64 * sq_str;
+    let sq_str = if full_kv { sv_str } else { 72 };
+    let sk_str = if full_kv { sv_str } else { 72 };
+    let sq_elems = bq * sq_str;
     let skv_elems = if full_kv {
         32 * sv_str
     } else {
-        (32 * 40).max(16 * sv_str)
+        (64 * 72).max(16 * sv_str)
     };
-    let sp_elems = 64 * 40;
+    let sp_elems = bq * sp_str;
     let mut decl = String::new();
     let mut rescale = String::new();
     let mut store = String::new();
@@ -918,41 +1004,44 @@ fn flash_coop8_source(d: u32) -> String {
         s
     };
     let preload_q = if full_kv {
-        r#"    for (var e = li; e < 64u * G_DP; e += 256u) {
+        let q_load = coop_load_half(
+            half_in,
+            "q0 + r < lq && cg < G_D",
+            &format!("qs[qb4 + (q0 + r) * qs4 + cg]{q_scale}"),
+            "sq",
+            "r * SQ_STR + c4",
+            "qv",
+        );
+        format!(
+            r#"    for (var e = li; e < 64u * G_DP; e += 256u) {{
         let r = e / G_DP;
         let cg = e % G_DP;
         let c4 = cg * 4u;
-        var qv = vec4<f32>(0.0);
-        if (q0 + r < lq && cg < G_D) {
-            qv = qs[qb4 + (q0 + r) * qs4 + cg] * scale;
-        }
-        let qh = vec4<f16>(qv);
-        sq[r * SQ_STR + c4] = qh.x;
-        sq[r * SQ_STR + c4 + 1u] = qh.y;
-        sq[r * SQ_STR + c4 + 2u] = qh.z;
-        sq[r * SQ_STR + c4 + 3u] = qh.w;
-    }
+        {q_load}
+    }}
 "#
+        )
     } else {
-        ""
+        String::new()
     };
     let stage1 = if full_kv {
-        r#"        for (var e = li; e < 32u * G_DP; e += 256u) {
+        let k_load = coop_load_half(
+            half_in,
+            "k0 + r < lk && cg < G_D",
+            "ks[kb4 + (k0 + r) * ks4 + cg]",
+            "skv",
+            "r * SK_STR + c4",
+            "kv",
+        );
+        format!(
+            r#"        for (var e = li; e < 32u * G_DP; e += 256u) {{
             let r = e / G_DP;
             let cg = e % G_DP;
             let c4 = cg * 4u;
-            var kv = vec4<f32>(0.0);
-            if (k0 + r < lk && cg < G_D) {
-                kv = ks[kb4 + (k0 + r) * ks4 + cg];
-            }
-            let kh = vec4<f16>(kv);
-            skv[r * SK_STR + c4] = kh.x;
-            skv[r * SK_STR + c4 + 1u] = kh.y;
-            skv[r * SK_STR + c4 + 2u] = kh.z;
-            skv[r * SK_STR + c4 + 3u] = kh.w;
-        }
+            {k_load}
+        }}
         workgroupBarrier();
-        for (var dk = 0u; dk < DP; dk += 8u) {
+        for (var dk = 0u; dk < DP; dk += 8u) {{
             let qa0 = coopLoadT<coop_mat8x8<f16, A>>(&sq[(sg_m * 16u + 0u) * SQ_STR + dk], SQ_STR);
             let qa1 = coopLoadT<coop_mat8x8<f16, A>>(&sq[(sg_m * 16u + 8u) * SQ_STR + dk], SQ_STR);
             let kb0 = coopLoad<coop_mat8x8<f16, B>>(&skv[(sg_n * 16u + 0u) * SK_STR + dk], SK_STR);
@@ -961,42 +1050,44 @@ fn flash_coop8_source(d: u32) -> String {
             s01 = coopMultiplyAdd(qa0, kb1, s01);
             s10 = coopMultiplyAdd(qa1, kb0, s10);
             s11 = coopMultiplyAdd(qa1, kb1, s11);
-        }
+        }}
         workgroupBarrier();
 "#
+        )
     } else {
-        r#"        for (var d0 = 0u; d0 < DP; d0 += 32u) {
+        let q_load = coop_load_half(
+            half_in,
+            "q0 + r < lq && d0_4 + cg < G_D",
+            &format!("qs[qb4 + (q0 + r) * qs4 + d0_4 + cg]{q_scale}"),
+            "sq",
+            "r * SQ_STR + c4",
+            "qv",
+        );
+        let k_load = coop_load_half(
+            half_in,
+            "k0 + r < lk && d0_4 + cg < G_D",
+            "ks[kb4 + (k0 + r) * ks4 + d0_4 + cg]",
+            "skv",
+            "r * SK_STR + c4",
+            "kv",
+        );
+        format!(
+            r#"        for (var d0 = 0u; d0 < DP; d0 += 64u) {{
             let d0_4 = d0 / 4u;
-            for (var e = li; e < 64u * 8u; e += 256u) {
-                let r = e / 8u;
-                let cg = e % 8u;
+            for (var e = li; e < 32u * 16u; e += 256u) {{
+                let r = e / 16u;
+                let cg = e % 16u;
                 let c4 = cg * 4u;
-                var qv = vec4<f32>(0.0);
-                if (q0 + r < lq && d0_4 + cg < G_D) {
-                    qv = qs[qb4 + (q0 + r) * qs4 + d0_4 + cg] * scale;
-                }
-                let qh = vec4<f16>(qv);
-                sq[r * SQ_STR + c4] = qh.x;
-                sq[r * SQ_STR + c4 + 1u] = qh.y;
-                sq[r * SQ_STR + c4 + 2u] = qh.z;
-                sq[r * SQ_STR + c4 + 3u] = qh.w;
-            }
-            for (var e = li; e < 32u * 8u; e += 256u) {
-                let r = e / 8u;
-                let cg = e % 8u;
+                {q_load}
+            }}
+            for (var e = li; e < 64u * 16u; e += 256u) {{
+                let r = e / 16u;
+                let cg = e % 16u;
                 let c4 = cg * 4u;
-                var kv = vec4<f32>(0.0);
-                if (k0 + r < lk && d0_4 + cg < G_D) {
-                    kv = ks[kb4 + (k0 + r) * ks4 + d0_4 + cg];
-                }
-                let kh = vec4<f16>(kv);
-                skv[r * SK_STR + c4] = kh.x;
-                skv[r * SK_STR + c4 + 1u] = kh.y;
-                skv[r * SK_STR + c4 + 2u] = kh.z;
-                skv[r * SK_STR + c4 + 3u] = kh.w;
-            }
+                {k_load}
+            }}
             workgroupBarrier();
-            for (var dk = 0u; dk < 32u; dk += 8u) {
+            for (var dk = 0u; dk < 64u; dk += 8u) {{
                 let qa0 = coopLoadT<coop_mat8x8<f16, A>>(&sq[(sg_m * 16u + 0u) * SQ_STR + dk], SQ_STR);
                 let qa1 = coopLoadT<coop_mat8x8<f16, A>>(&sq[(sg_m * 16u + 8u) * SQ_STR + dk], SQ_STR);
                 let kb0 = coopLoad<coop_mat8x8<f16, B>>(&skv[(sg_n * 16u + 0u) * SK_STR + dk], SK_STR);
@@ -1005,27 +1096,28 @@ fn flash_coop8_source(d: u32) -> String {
                 s01 = coopMultiplyAdd(qa0, kb1, s01);
                 s10 = coopMultiplyAdd(qa1, kb0, s10);
                 s11 = coopMultiplyAdd(qa1, kb1, s11);
-            }
+            }}
             workgroupBarrier();
-        }
+        }}
 "#
+        )
     };
     let stage2 = if full_kv {
         let mv = mix_v("            ", "ks", "ks");
+        let v_load = coop_load_half(
+            half_in,
+            "k_base + vr < lk && cg < G_D",
+            "vs[vb4 + (k_base + vr) * vs4 + cg]",
+            "skv",
+            "vr * SV_STR + vc4",
+            "v",
+        );
         format!(
             r#"        for (var e = li; e < 32u * G_DP; e += 256u) {{
             let vr = e / G_DP;
             let cg = e % G_DP;
             let vc4 = cg * 4u;
-            var v = vec4<f32>(0.0);
-            if (k_base + vr < lk && cg < G_D) {{
-                v = vs[vb4 + (k_base + vr) * vs4 + cg];
-            }}
-            let vh = vec4<f16>(v);
-            skv[vr * SV_STR + vc4] = vh.x;
-            skv[vr * SV_STR + vc4 + 1u] = vh.y;
-            skv[vr * SV_STR + vc4 + 2u] = vh.z;
-            skv[vr * SV_STR + vc4 + 3u] = vh.w;
+            {v_load}
         }}
         workgroupBarrier();
         for (var ks = 0u; ks < 32u; ks += 8u) {{
@@ -1035,7 +1127,7 @@ fn flash_coop8_source(d: u32) -> String {
         )
     } else {
         let mut s = String::new();
-        for ks_blk in [0u32, 16] {
+        for ks_blk in [0u32, 16, 32, 48] {
             let mut sub = String::new();
             for ks_sub in [0u32, 8] {
                 let inner = mix_v(
@@ -1045,21 +1137,21 @@ fn flash_coop8_source(d: u32) -> String {
                 );
                 sub.push_str(&format!("            {{\n{inner}            }}\n"));
             }
+            let v_load = coop_load_half(
+                half_in,
+                &format!("k_base + {ks_blk}u + vr < lk && cg < G_D"),
+                &format!("vs[vb4 + (k_base + {ks_blk}u + vr) * vs4 + cg]"),
+                "skv",
+                "vr * SV_STR + vc4",
+                "v",
+            );
             s.push_str(&format!(
                 r#"        if (k_base + {ks_blk}u < lk) {{
             for (var e = li; e < 16u * G_DP; e += 256u) {{
                 let vr = e / G_DP;
                 let cg = e % G_DP;
                 let vc4 = cg * 4u;
-                var v = vec4<f32>(0.0);
-                if (k_base + {ks_blk}u + vr < lk && cg < G_D) {{
-                    v = vs[vb4 + (k_base + {ks_blk}u + vr) * vs4 + cg];
-                }}
-                let vh = vec4<f16>(v);
-                skv[vr * SV_STR + vc4] = vh.x;
-                skv[vr * SV_STR + vc4 + 1u] = vh.y;
-                skv[vr * SV_STR + vc4 + 2u] = vh.z;
-                skv[vr * SV_STR + vc4 + 3u] = vh.w;
+                {v_load}
             }}
             workgroupBarrier();
 {sub}            workgroupBarrier();
@@ -1069,7 +1161,8 @@ fn flash_coop8_source(d: u32) -> String {
         }
         s
     };
-    for batch in o_tiles.chunks(4) {
+    let batches: Vec<_> = o_tiles.chunks(4).collect();
+    for (bi, batch) in batches.iter().enumerate() {
         for (j, &(m, p)) in batch.iter().enumerate() {
             rescale.push_str(&format!(
                 "            coopStoreT(o_{m}_{p}, &ss[({j}u * 8u + sg) * 64u], 8u);\n"
@@ -1090,23 +1183,21 @@ fn flash_coop8_source(d: u32) -> String {
                 "            o_{m}_{p} = coopLoadT<coop_mat8x8<f32, C>>(&ss[({j}u * 8u + sg) * 64u], 8u);\n"
             ));
         }
-        rescale.push_str("            workgroupBarrier();\n");
+        if bi + 1 < batches.len() {
+            rescale.push_str("            workgroupBarrier();\n");
+        }
     }
-    let min4 = |off: u32| {
-        format!(
-            "min(min(scorr[{off}u], scorr[{a}u]), min(scorr[{b}u], scorr[{c}u]))",
-            a = off + 1,
-            b = off + 2,
-            c = off + 3
-        )
+    let m_groups = min_scorr_check(bq);
+    let mv_shuf4 = if full_kv {
+        ""
+    } else {
+        "        mv = max(mv, subgroupShuffleXor(mv, 4u));\n"
     };
-    let mut m_groups = String::new();
-    for g in 0..8u32 {
-        let lo = min4(g * 8);
-        let hi = min4(g * 8 + 4);
-        m_groups.push_str(&format!("            let mr{g} = min({lo}, {hi});\n"));
-    }
-    let scale = format!("bitcast<f32>({})", pv(4));
+    let ltot_shuf4 = if full_kv {
+        ""
+    } else {
+        "        ltot = ltot + subgroupShuffleXor(ltot, 4u);\n"
+    };
     format!(
         r#"enable f16;
 enable wgpu_cooperative_matrix;
@@ -1118,23 +1209,23 @@ const DP: u32 = {dp}u;
 const TILES_SG: u32 = {t_sg}u;
 const SQ_STR: u32 = {sq_str}u;
 const SK_STR: u32 = {sk_str}u;
-const SP_STR: u32 = 40u;
+const SP_STR: u32 = {sp_str}u;
 const SV_STR: u32 = {sv_str}u;
-const BQ: u32 = 64u;
-const BK: u32 = 32u;
+const BQ: u32 = {bq}u;
+const BK: u32 = {bk}u;
 
-@group(0) @binding(1) var<storage, read> qs: array<vec4<f32>>;
-@group(0) @binding(2) var<storage, read> ks: array<vec4<f32>>;
-@group(0) @binding(3) var<storage, read> vs: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read> qs: array<vec4<{in_ty}>>;
+@group(0) @binding(2) var<storage, read> ks: array<vec4<{in_ty}>>;
+@group(0) @binding(3) var<storage, read> vs: array<vec4<{in_ty}>>;
 @group(0) @binding(4) var<storage, read_write> os: array<f32>;
 
 var<workgroup> sq: array<f16, {sq_elems}>;
 var<workgroup> skv: array<f16, {skv_elems}>;
 var<workgroup> sp: array<f16, {sp_elems}>;
 var<workgroup> ss: array<f32, 2048>;
-var<workgroup> sm: array<f32, 64>;
-var<workgroup> sl: array<f32, 64>;
-var<workgroup> scorr: array<f32, 64>;
+var<workgroup> sm: array<f32, {bq}>;
+var<workgroup> sl: array<f32, {bq}>;
+var<workgroup> scorr: array<f32, {bq}>;
 var<workgroup> sk0: u32;
 var<workgroup> need_rescale: u32;
 
@@ -1146,14 +1237,14 @@ fn main(
     @builtin(subgroup_id) sg: u32,
     @builtin(subgroup_invocation_id) lane: u32,
 ) {{
-    let batches = {batches}; let lq = {lq}; let lk = {lk}; let heads = {heads}; let scale = {scale}; let tiles = {tiles};
+    let batches = {batches}; let lq = {lq}; let lk = {lk}; let heads = {heads};{scale_decl} let tiles = {tiles};
     let g = wg.x + wg.y * nw.x;
     if (g < batches * heads * tiles) {{
     let tile = g % tiles;
     let h = (g / tiles) % heads;
     let b = g / (tiles * heads);
-    let sg_m = sg / 2u;
-    let sg_n = sg % 2u;
+    let sg_m = sg / {sg_div}u;
+    let sg_n = sg % {sg_div}u;
     let q0 = tile * BQ;
     let qb4 = ({qb0} + b * {qb1} + {qb2} + h * D) / 4u;
     let kb4 = ({kb0} + b * {kb1} + {kb2} + h * D) / 4u;
@@ -1161,7 +1252,7 @@ fn main(
     let qs4 = {qs_str} / 4u;
     let ks4 = {ks_str} / 4u;
     let vs4 = {vs_str} / 4u;
-    if (li < 64u) {{
+    if (li < BQ) {{
         sm[li] = -3.0e38;
         sl[li] = 0.0;
     }}
@@ -1171,35 +1262,35 @@ fn main(
         var s01 = coop_mat8x8<f32, C>();
         var s10 = coop_mat8x8<f32, C>();
         var s11 = coop_mat8x8<f32, C>();
-{stage1}        coopStoreT(s00, &ss[(sg_m * 16u + 0u) * 32u + sg_n * 16u + 0u], 32u);
-        coopStoreT(s01, &ss[(sg_m * 16u + 0u) * 32u + sg_n * 16u + 8u], 32u);
-        coopStoreT(s10, &ss[(sg_m * 16u + 8u) * 32u + sg_n * 16u + 0u], 32u);
-        coopStoreT(s11, &ss[(sg_m * 16u + 8u) * 32u + sg_n * 16u + 8u], 32u);
+{stage1}        coopStoreT(s00, &ss[(sg_m * 16u + 0u) * BK + sg_n * 16u + 0u], BK);
+        coopStoreT(s01, &ss[(sg_m * 16u + 0u) * BK + sg_n * 16u + 8u], BK);
+        coopStoreT(s10, &ss[(sg_m * 16u + 8u) * BK + sg_n * 16u + 0u], BK);
+        coopStoreT(s11, &ss[(sg_m * 16u + 8u) * BK + sg_n * 16u + 8u], BK);
         workgroupBarrier();
         let tid = sg * 32u + lane;
-        let row = tid / 4u;
-        let part = tid % 4u;
+        let row = tid / {row_threads}u;
+        let part = tid % {row_threads}u;
         var lm = -3.0e38;
         for (var j = 0u; j < 8u; j++) {{
             if (k0 + part * 8u + j < lk) {{
-                lm = max(lm, ss[row * 32u + part * 8u + j]);
+                lm = max(lm, ss[row * BK + part * 8u + j]);
             }}
         }}
         var mv = max(lm, subgroupShuffleXor(lm, 1u));
         mv = max(mv, subgroupShuffleXor(mv, 2u));
-        let m_old = sm[row];
+{mv_shuf4}        let m_old = sm[row];
         let mn = max(m_old, mv);
         let corr = exp(m_old - mn);
         var lsum = 0.0;
         for (var j = 0u; j < 8u; j++) {{
             let kv = k0 + part * 8u + j;
-            let pv = select(0.0, exp(ss[row * 32u + part * 8u + j] - mn), kv < lk);
+            let pv = select(0.0, exp(ss[row * BK + part * 8u + j] - mn), kv < lk);
             sp[row * SP_STR + part * 8u + j] = f16(pv);
             lsum += pv;
         }}
         var ltot = lsum + subgroupShuffleXor(lsum, 1u);
         ltot = ltot + subgroupShuffleXor(ltot, 2u);
-        if (part == 0u) {{
+{ltot_shuf4}        if (part == 0u) {{
             sm[row] = mn;
             scorr[row] = corr;
             sl[row] = sl[row] * corr + ltot;
@@ -1207,10 +1298,7 @@ fn main(
         workgroupBarrier();
         if (li == 0u) {{
             sk0 = k0;
-{m_groups}            let ma = min(min(mr0, mr1), min(mr2, mr3));
-            let mb = min(min(mr4, mr5), min(mr6, mr7));
-            need_rescale = select(0u, 1u, k0 > 0u && min(ma, mb) < 1.0);
-        }}
+{m_groups}        }}
         let k_base = workgroupUniformLoad(&sk0);
         if (workgroupUniformLoad(&need_rescale) != 0u) {{
 {rescale}        }}
@@ -1222,7 +1310,6 @@ fn main(
         lq = pv(1),
         lk = pv(2),
         heads = pv(3),
-        scale = scale,
         tiles = pv(5),
         qb0 = pv(6),
         qb1 = pv(7),
@@ -1334,6 +1421,52 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
     let b = x[at + 1u];
     x[at] = a * cs.x - b * cs.y;
     x[at + 1u] = a * cs.y + b * cs.x;
+}
+"#;
+
+const ROPE_PACK: &str = r#"
+@group(0) @binding(1) var<storage, read> turns: array<vec2<f32>>;
+@group(0) @binding(2) var<storage, read> src: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read_write> dst: array<vec4<f16>>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {
+    let rows = u(0u); let src4 = u(1u); let ss4 = u(2u); let dst4 = u(3u); let ds4 = u(4u); let period = u(5u); let pairs = u(6u); let scale = f(7u);
+    let quads = pairs / 2u;
+    let i = gid(wg, nw) * 256u + li;
+    if (i >= rows * quads) {
+        return;
+    }
+    let q = i % quads;
+    let r = i / quads;
+    let v = src[src4 + r * ss4 + q];
+    let t = (r % period) * pairs + 2u * q;
+    let c0 = turns[t];
+    let c1 = turns[t + 1u];
+    let out = vec4<f32>(
+        v.x * c0.x - v.y * c0.y,
+        v.x * c0.y + v.y * c0.x,
+        v.z * c1.x - v.w * c1.y,
+        v.z * c1.y + v.w * c1.x,
+    ) * scale;
+    dst[dst4 + r * ds4 + q] = vec4<f16>(out);
+}
+"#;
+
+const PACK_HALF: &str = r#"
+@group(0) @binding(1) var<storage, read> src: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> dst: array<vec4<f16>>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>, @builtin(local_invocation_index) li: u32) {
+    let rows = u(0u); let src4 = u(1u); let ss4 = u(2u); let dst4 = u(3u); let ds4 = u(4u); let quads = u(5u);
+    let i = gid(wg, nw) * 256u + li;
+    if (i >= rows * quads) {
+        return;
+    }
+    let q = i % quads;
+    let r = i / quads;
+    dst[dst4 + r * ds4 + q] = vec4<f16>(src[src4 + r * ss4 + q]);
 }
 "#;
 
@@ -1479,6 +1612,75 @@ pub(super) fn rope(ops: &mut Ops, k: &Kernels, turns: &wgpu::Buffer, x: &View, r
     );
 }
 
+pub(crate) fn rope_pack(
+    ops: &mut Ops,
+    turns: &wgpu::Buffer,
+    src: &View,
+    dst: &View,
+    rows: u32,
+    scale: f32,
+) {
+    if rows == 0 {
+        return;
+    }
+    assert!(src.c == dst.c && src.c.is_multiple_of(4));
+    assert!(rows <= src.w && rows <= dst.w);
+    assert!((src.base + src.at).is_multiple_of(4) && src.stride.is_multiple_of(4));
+    assert!((dst.base + dst.at).is_multiple_of(4) && dst.stride.is_multiple_of(4));
+    let quads = src.c / 4;
+    let pairs = src.c / 2;
+    let p = [
+        rows,
+        (src.base + src.at) / 4,
+        src.stride / 4,
+        (dst.base + dst.at) / 4,
+        dst.stride / 4,
+        ROPE_PERIOD,
+        pairs,
+        scale.to_bits(),
+    ];
+    let param = ops.gpu.uniform(&p);
+    let pipe = ops.gpu.pipe("mask-rope-pack", || {
+        format!("enable f16;\n{HEADER}{ROPE_PACK}")
+    });
+    ops.gpu.dispatch(
+        ops.pass,
+        &pipe,
+        param,
+        &[turns, &src.buf, &dst.buf],
+        (rows * quads).div_ceil(256),
+    );
+}
+
+pub(crate) fn pack_half(ops: &mut Ops, src: &View, dst: &View) {
+    if src.w == 0 {
+        return;
+    }
+    assert!(src.w == dst.w && src.c == dst.c && src.c.is_multiple_of(4));
+    assert!((src.base + src.at).is_multiple_of(4) && src.stride.is_multiple_of(4));
+    assert!((dst.base + dst.at).is_multiple_of(4) && dst.stride.is_multiple_of(4));
+    let quads = src.c / 4;
+    let p = [
+        src.w,
+        (src.base + src.at) / 4,
+        src.stride / 4,
+        (dst.base + dst.at) / 4,
+        dst.stride / 4,
+        quads,
+    ];
+    let param = ops.gpu.uniform(&p);
+    let pipe = ops.gpu.pipe("mask-pack-half", || {
+        format!("enable f16;\n{HEADER}{PACK_HALF}")
+    });
+    ops.gpu.dispatch(
+        ops.pass,
+        &pipe,
+        param,
+        &[&src.buf, &dst.buf],
+        (src.w * quads).div_ceil(256),
+    );
+}
+
 const ROPE_PERIOD: u32 = 64 * 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1530,6 +1732,14 @@ pub(crate) struct Heads {
 }
 
 pub(crate) fn attend(ops: &mut Ops, h: &Heads, q: Rows, k: Rows, v: Rows, out: Rows) {
+    attend_inner(ops, h, q, k, v, out, false);
+}
+
+pub(crate) fn attend_half(ops: &mut Ops, h: &Heads, q: Rows, k: Rows, v: Rows, out: Rows) {
+    attend_inner(ops, h, q, k, v, out, true);
+}
+
+fn attend_inner(ops: &mut Ops, h: &Heads, q: Rows, k: Rows, v: Rows, out: Rows, half_in: bool) {
     if h.batches == 0 || h.heads == 0 || h.lq == 0 || h.lk == 0 {
         return;
     }
@@ -1541,6 +1751,7 @@ pub(crate) fn attend(ops: &mut Ops, h: &Heads, q: Rows, k: Rows, v: Rows, out: R
                 && r.view.stride.is_multiple_of(4)
                 && r.view.at.is_multiple_of(4)
         });
+    let suffix = if half_in { "-h" } else { "" };
     let (bq, pipe) = if vec4_ok
         && h.lq >= 32
         && flash_coop_fits(ops.gpu, d)
@@ -1548,21 +1759,25 @@ pub(crate) fn attend(ops: &mut Ops, h: &Heads, q: Rows, k: Rows, v: Rows, out: R
     {
         let tile = ops.gpu.coop_tile().unwrap();
         (
-            64,
-            ops.gpu.pipe(&format!("mask-flash-coop-{tile}-{d}"), || {
-                flash_coop_source(d, tile)
-            }),
+            flash_coop_bq(tile, d),
+            ops.gpu
+                .pipe(&format!("mask-flash-coop-{tile}-{d}{suffix}"), || {
+                    flash_coop_source(d, tile, half_in)
+                }),
         )
-    } else if vec4_ok && h.lq >= 32 && flash_fits(ops.gpu, d) {
+    } else if vec4_ok && (half_in || h.lq >= 32) && flash_fits(ops.gpu, d) {
         (
             32,
-            ops.gpu.pipe(&format!("mask-flash-{d}"), || flash_source(d)),
+            ops.gpu.pipe(&format!("mask-flash-{d}{suffix}"), || {
+                flash_source(d, half_in)
+            }),
         )
     } else {
+        assert!(!half_in && d.is_multiple_of(4));
         let bq = attend_bq(h.lq);
         let bytes = attend_bytes(d, bq);
         assert!(
-            d.is_multiple_of(4) && bytes <= ops.gpu.shared_bytes(),
+            bytes <= ops.gpu.shared_bytes(),
             "32-bit attention (d={d}, bq={bq}) requires {bytes} bytes of workgroup memory, device has {}",
             ops.gpu.shared_bytes()
         );
@@ -1757,8 +1972,9 @@ pub(crate) fn attend_gemm(
 #[cfg(test)]
 mod tests {
     use super::{
-        MEMORY_MASK, ROPE, SCALE, SOFTMAX, TRANSPOSE, WINDOWS, attend_bytes, attend_fits,
-        attend_source, flash_coop_source, flash_coop8_layout, flash_coop16_layout, flash_source,
+        MEMORY_MASK, PACK_HALF, ROPE, ROPE_PACK, SCALE, SOFTMAX, TRANSPOSE, WINDOWS, attend_bytes,
+        attend_fits, attend_source, flash_coop_source, flash_coop8_layout, flash_coop16_layout,
+        flash_source,
     };
     use crate::compute::ops::HEADER;
 
@@ -1778,15 +1994,20 @@ mod tests {
         compiles(&attend_source(96, 64));
         compiles(&attend_source(256, 64));
         compiles(&attend_source(16, 16));
-        for d in [64, 72, 96, 128, 256] {
-            compiles(&flash_source(d));
-            compiles(&flash_coop_source(d, 16));
-        }
-        for d in [64, 72, 80, 128, 256] {
-            compiles(&flash_coop_source(d, 8));
+        for half_in in [false, true] {
+            for d in [64, 72, 96, 128, 256] {
+                compiles(&flash_source(d, half_in));
+                compiles(&flash_coop_source(d, 16, half_in));
+            }
+            for d in [64, 72, 80, 128, 256] {
+                compiles(&flash_coop_source(d, 8, half_in));
+            }
         }
         for body in [WINDOWS, SCALE, ROPE, MEMORY_MASK, SOFTMAX, TRANSPOSE] {
             compiles(&format!("{HEADER}{body}"));
+        }
+        for body in [ROPE_PACK, PACK_HALF] {
+            compiles(&format!("enable f16;\n{HEADER}{body}"));
         }
     }
 
@@ -1812,8 +2033,8 @@ mod tests {
             (64, (true, 27_912)),
             (72, (true, 30_984)),
             (80, (true, 30_984)),
-            (128, (false, 23_560)),
-            (256, (false, 27_656)),
+            (128, (false, 27_016)),
+            (256, (false, 27_016)),
         ];
         for (d, expected) in cases {
             let layout = flash_coop8_layout(d);
