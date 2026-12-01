@@ -458,7 +458,10 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - Two sets of files that do not match each other do not overlap. The later set starts one frame after the earlier one ends.
   - The whole files line up. An item with marks then uses only the frames between them, at the place of those frames.
     - The empty front stays. Thus marks at 100 to 400 on both files, 250 frames apart, give 650 frames.
-  - vidcut compares the first sound stream of each file, with all its channels (not measured).
+  - Each sound stream of a file counts, with all its channels.
+    - A match that is only in the second stream of a file was found. A match that is only in L, or only in R, of a stereo stream was found. Measured in 1 case each.
+    - Not measured: whether the streams and channels mix, or whether the best one counts.
+  - vidcut compares each sound stream of one file with each sound stream of the other file. The best match counts.
   - Each file is placed by its own sound. The row rule then acts in the order of the places ([gotchas](gotchas.md#resolves-edits)).
     - Thus of two files that overlap on a row, the earlier file stays whole. The later file loses its head.
     - A file that starts after the other file ends keeps all its frames.

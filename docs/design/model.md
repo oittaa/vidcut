@@ -306,7 +306,7 @@ Multicam layout:
 - It works in frames at the project's rate. A start timecode at another rate rounds down (`StartTimecode::frames_at`).
 - `Layout` is the answer to `multicam.layout`. `ruled_rows` makes its rows: `camera_row` for each camera name by the row rule, then `rows_with_no_name`.
 - `by_sound` joins the files by the best `SoundMatch` first, while the score reaches `SOUND_MATCH_SCORE`.
-  - `Env::sound_match` compares two files by the levels that `Env::audio_levels` keeps. Thus a sync decodes a file once.
+  - `Env::sound_match` compares each sound stream of one file with each sound stream of the other, by the levels that `Env::audio_levels` keeps. The best score counts. Thus a sync decodes each stream once.
   - `vidcut_av::analysis::sound_match` correlates the rises of the level, because a rise does not depend on the microphone's level.
   - The score grows with the length that the two files have in common, so a short overlap does not match by chance.
   - A triangle over the lags (`SMEAR`) finds the middle of a broad peak, which is what drift gives.
