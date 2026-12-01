@@ -2190,13 +2190,12 @@ impl TrackFormat {
         match self {
             Self::Mono => "1.0".into(),
             Self::Stereo => "2.0".into(),
-            Self::Lrc | Self::Lcr => "3.0".into(),
-            Self::Lrcs | Self::Lcrs | Self::Quad => "4.0".into(),
-            Self::Five | Self::FiveFilm => "5.0".into(),
-            Self::FiveOne | Self::FiveOneFilm => "5.1".into(),
-            Self::Seven | Self::SevenFilm => "7.0".into(),
-            Self::SevenOne | Self::SevenOneFilm => "7.1".into(),
+            Self::FiveFilm => "5.0F".into(),
+            Self::FiveOneFilm => "5.1F".into(),
+            Self::SevenFilm => "7.0F".into(),
+            Self::SevenOneFilm => "7.1F".into(),
             Self::Adaptive(n) => format!("({n})"),
+            _ => self.title(),
         }
     }
 
