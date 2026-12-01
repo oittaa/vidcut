@@ -634,6 +634,15 @@ pub fn run_all() -> Result<()> {
         &basic,
         &own,
         &mut rng,
+        (1, 67, 260, 2, 64),
+        false,
+        false,
+    )?;
+    check_attend_case(
+        &gpu,
+        &basic,
+        &own,
+        &mut rng,
         (2, 64, 196, 2, 96),
         false,
         false,
