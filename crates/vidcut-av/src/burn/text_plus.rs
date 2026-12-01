@@ -11,7 +11,8 @@ use vidcut_core::model::{
 };
 
 use super::{
-    face_of, fonts, installed, installed_usual, plain_key, straightened, with_face_weight,
+    Fonts, Letter, Letters, face_of, fonts, installed, installed_usual, plain_key, straightened,
+    with_face_weight,
 };
 
 const LINE: f64 = 0.8;
@@ -165,6 +166,15 @@ impl Lettering {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Arrangement(Lettering);
+
+impl Arrangement {
+    pub fn of(t: &TextPlus, size: (u32, u32)) -> Self {
+        Self(Lettering::of(t, &ShadingElement::default(), size))
+    }
+}
+
 pub struct Inked {
     pub left: u32,
     pub top: u32,
@@ -253,12 +263,14 @@ struct Glyph {
     key: cosmic_text::CacheKey,
     advance: f64,
     blank: bool,
-    cluster: usize,
+    chars: Range<usize>,
+    rtl: bool,
 }
 
 struct Line {
     glyphs: Vec<Glyph>,
     end: f64,
+    first: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -274,7 +286,8 @@ struct Shaped {
     nudge: f64,
     rise: f64,
     key: cosmic_text::CacheKey,
-    cluster: usize,
+    chars: Range<usize>,
+    rtl: bool,
 }
 
 fn spaced(shaped: &mut [Shaped], factor: f64) {
@@ -379,7 +392,7 @@ fn box_baselines(
         .collect()
 }
 
-fn laid(shaped: &[Shaped], track: f64, extra: Option<f64>) -> Line {
+fn laid(shaped: &[Shaped], track: f64, extra: Option<f64>, first: usize) -> Line {
     let cells: Vec<Cell> = shaped.iter().map(|g| g.cell).collect();
     let base = lowest(&cells);
     let mut xs: Vec<f64> = (shaped.iter().enumerate())
@@ -395,10 +408,41 @@ fn laid(shaped: &[Shaped], track: f64, extra: Option<f64>) -> Line {
             key: g.key,
             advance: g.cell.advance,
             blank: g.cell.blank,
-            cluster: g.cluster,
+            chars: g.chars.clone(),
+            rtl: g.rtl,
         })
         .collect();
-    Line { glyphs, end }
+    Line { glyphs, end, first }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Span {
+    chars: Range<usize>,
+    x: [f64; 2],
+    rtl: bool,
+}
+
+fn split(spans: &[Span], first: usize) -> Vec<(usize, [f64; 2], bool)> {
+    let mut out: Vec<(usize, [f64; 2], bool)> = Vec::new();
+    for s in spans {
+        let count = s.chars.len().max(1);
+        let part = |i: usize| s.x[0] + (s.x[1] - s.x[0]) * i as f64 / count as f64;
+        for k in 0..count {
+            let x = match s.rtl {
+                true => [part(count - k - 1), part(count - k)],
+                false => [part(k), part(k + 1)],
+            };
+            let at = s.chars.start + k;
+            match out.last_mut() {
+                Some(l) if l.0 == at => l.1 = [l.1[0].min(x[0]), l.1[1].max(x[1])],
+                _ => out.push((at, x, s.rtl)),
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push((first, [0.0; 2], false));
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -872,11 +916,12 @@ fn character_boxes(line: &Line, wide: f64) -> Vec<[f64; 2]> {
             if g.advance > 0.0 {
                 return own(g);
             }
-            (advancing().find(|o| o.cluster == g.cluster))
+            let at = g.chars.start;
+            (advancing().find(|o| o.chars.start == at))
                 .or_else(|| {
-                    (advancing().filter(|o| o.cluster < g.cluster)).max_by_key(|o| o.cluster)
+                    (advancing().filter(|o| o.chars.start < at)).max_by_key(|o| o.chars.start)
                 })
-                .or_else(|| advancing().min_by_key(|o| o.cluster))
+                .or_else(|| advancing().min_by_key(|o| o.chars.start))
                 .map_or([g.at[0], g.at[0] + wide], own)
         })
         .collect()
@@ -949,51 +994,46 @@ fn bounds(path: &[zeno::Command]) -> Option<[f32; 4]> {
     })
 }
 
-pub fn inked(key: &Lettering) -> Option<Inked> {
+struct Arranged {
+    shown: Vec<(f64, f64, Line)>,
+    font: [f64; 2],
+    top: f64,
+    bend: Option<Bend>,
+}
+
+fn arranged(key: &Lettering, f: &mut Fonts) -> Option<Arranged> {
     let [
         size,
         tracking,
         spacing,
         across,
         down,
-        x,
-        y,
-        layout,
-        turn,
-        r,
-        g,
-        b,
-        opacity,
-        thickness,
-        wide,
-        high,
-        round,
-        right,
-        up,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
         box_w,
         box_h,
         spread_x,
         fill_y,
         along,
         word_space,
-        tilt_x,
-        tilt_y,
-        depth,
-        view,
-        lift,
+        ..,
     ] = key.numbers.map(f64::from_bits);
     let (w, h) = (f64::from(key.size.0), f64::from(key.size.1));
-    if key.text.is_empty() || size <= 0.0 || layout == 0.0 || opacity <= 0.0 {
+    if size <= 0.0 {
         return None;
     }
-    let moves = key.moves.map(f64::from_bits);
-    let unit = size * w;
-    let changes: [Change; 4] = std::array::from_fn(|i| {
-        let scale = if i == 0 { unit } else { w };
-        Change::of(&moves[i * 10..i * 10 + 10], key.orders[i + 1], scale)
-    });
-    let mut held = fonts().lock().unwrap_or_else(|e| e.into_inner());
-    let f = &mut *held;
     f.limit_glyphs();
     let named = key.font.as_deref().and_then(|n| installed(f, n));
     let family = named.as_deref().map_or(Family::SansSerif, Family::Name);
@@ -1015,6 +1055,12 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
     buffer.set_wrap(Wrap::None);
     buffer.set_text(&key.text, &attrs, Shaping::Advanced, None);
     buffer.shape_until_scroll(&mut f.system, false);
+    let mut starts = Vec::with_capacity(buffer.lines.len());
+    let mut n = 0;
+    for l in &buffer.lines {
+        starts.push(n);
+        n += l.text().chars().count() + l.ending().as_str().chars().count();
+    }
     let mut paragraphs: Vec<Vec<Shaped>> =
         (0..buffer.lines.len().max(1)).map(|_| Vec::new()).collect();
     let mut backward = vec![false; paragraphs.len()];
@@ -1023,8 +1069,10 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
             continue;
         };
         backward[run.line_i] = run.rtl;
+        let first = starts.get(run.line_i).copied().unwrap_or(n);
         for g in run.glyphs {
             let typed = run.text.get(g.start..g.end).unwrap_or_default();
+            let upto = |end: usize| run.text.get(..end).map_or(0, |s| s.chars().count());
             own.push(Shaped {
                 cell: Cell {
                     pen: f64::from(g.x),
@@ -1034,7 +1082,8 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
                 nudge: f64::from(g.x_offset * g.font_size),
                 rise: f64::from(g.y_offset * g.font_size - g.y),
                 key: plain_key(g),
-                cluster: g.start,
+                chars: first + upto(g.start)..first + upto(g.end),
+                rtl: g.level.is_rtl(),
             });
         }
     }
@@ -1047,10 +1096,11 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
     let frame = [box_w * w, box_h * h];
     let room = (boxed && key.wrap).then_some(frame[0]);
     let mut lines: Vec<Line> = Vec::new();
-    for (shaped, &back) in paragraphs.iter().zip(&backward) {
+    for (i, (shaped, &back)) in paragraphs.iter().zip(&backward).enumerate() {
         let cells: Vec<Cell> = shaped.iter().map(|g| g.cell).collect();
         let cut = broken(&cells, room, track);
         let last = cut.len() - 1;
+        let start = starts.get(i).copied().unwrap_or(n);
         for (j, r) in cut.into_iter().enumerate() {
             let mut part = shaped[r].to_vec();
             if back {
@@ -1058,27 +1108,11 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
             }
             let cells: Vec<Cell> = part.iter().map(|g| g.cell).collect();
             let extra = (boxed && j < last).then(|| (frame[0] - width(&cells, track)) * spread_x);
-            lines.push(laid(&part, track, extra));
+            let first = part.iter().map(|g| g.chars.start).min().unwrap_or(start);
+            lines.push(laid(&part, track, extra, first));
         }
     }
     let count = lines.len();
-    let tilt = turning([tilt_x, tilt_y, turn], key.orders[0]);
-    let eye = [w / 2.0, h / 2.0];
-    let shift = [x * w - eye[0], (1.0 - y) * h - eye[1]];
-    let place = |[px, py, pz]: [f64; 3]| {
-        let lifted = [
-            (px + right * unit) * layout,
-            (py + up * unit) * layout,
-            (pz + lift * unit) * layout,
-        ];
-        let [lx, ly, lz] = turned(tilt, lifted);
-        let d = 1.0 + view * (lz / w + depth);
-        let d = if d.abs() < EDGE { f64::NAN } else { d };
-        zeno::Vector::new(
-            (eye[0] + (shift[0] + lx) / d) as f32,
-            (eye[1] + (shift[1] - ly) / d) as f32,
-        )
-    };
     let font = [ascent, descent].map(|v| em * v / upm);
     let bases: Vec<f64> = match boxed {
         true => {
@@ -1137,6 +1171,161 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
             (shift, base, own)
         })
         .collect();
+    Some(Arranged {
+        shown,
+        font,
+        top,
+        bend,
+    })
+}
+
+fn still(n: &[f64]) -> bool {
+    n[3..8].iter().all(|v| *v == 0.0) && n[8..10].iter().all(|v| *v == 1.0)
+}
+
+pub fn text_plus_letters(a: &Arrangement) -> Option<Letters> {
+    let key = &a.0;
+    let [
+        _,
+        _,
+        _,
+        _,
+        _,
+        x,
+        y,
+        layout,
+        turn,
+        ..,
+        tilt_x,
+        tilt_y,
+        depth,
+        view,
+        _,
+    ] = key.numbers.map(f64::from_bits);
+    let flat =
+        tilt_x == 0.0 && tilt_y == 0.0 && key.moves.map(f64::from_bits).chunks(10).all(still);
+    let d = 1.0 + view * depth;
+    if layout == 0.0 || !flat || d < EDGE {
+        return None;
+    }
+    let mut held = fonts().lock().unwrap_or_else(|e| e.into_inner());
+    let laid = arranged(key, &mut held)?;
+    drop(held);
+    if laid.bend.is_some() {
+        return None;
+    }
+    let (w, h) = (f64::from(key.size.0), f64::from(key.size.1));
+    let eye = [w / 2.0, h / 2.0];
+    let middle = [
+        eye[0] + (x * w - eye[0]) / d,
+        eye[1] + ((1.0 - y) * h - eye[1]) / d,
+    ];
+    let scale = (layout / d).abs();
+    let upright = |[px, py]: [f64; 2]| [middle[0] + px * scale, middle[1] - py * scale];
+    let [rise, fall] = laid.font;
+    let letters = (laid.shown.iter())
+        .flat_map(|(shift, base, own)| {
+            let spans: Vec<Span> = (own.glyphs.iter())
+                .map(|g| Span {
+                    chars: g.chars.clone(),
+                    x: [g.at[0], g.at[0] + g.advance],
+                    rtl: g.rtl,
+                })
+                .collect();
+            split(&spans, own.first)
+                .into_iter()
+                .map(move |(at, [x0, x1], rtl)| {
+                    let [left, upper] = upright([shift + x0, base + rise]);
+                    let [right, lower] = upright([shift + x1, base - fall]);
+                    Letter {
+                        at,
+                        x: [left as f32, right as f32],
+                        y: [upper as f32, lower as f32],
+                        rtl,
+                    }
+                })
+        })
+        .collect();
+    Some(Letters {
+        letters,
+        pivot: middle.map(|v| v as f32),
+        stretch: 1.0,
+        turn: turn + if layout < 0.0 { 180.0 } else { 0.0 },
+        top: 0,
+        height: key.size.1,
+        lift: 0.0,
+        travel: 0.0,
+    })
+}
+
+pub fn inked(key: &Lettering) -> Option<Inked> {
+    let [
+        size,
+        _,
+        _,
+        _,
+        _,
+        x,
+        y,
+        layout,
+        turn,
+        r,
+        g,
+        b,
+        opacity,
+        thickness,
+        wide,
+        high,
+        round,
+        right,
+        up,
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        tilt_x,
+        tilt_y,
+        depth,
+        view,
+        lift,
+    ] = key.numbers.map(f64::from_bits);
+    let (w, h) = (f64::from(key.size.0), f64::from(key.size.1));
+    if key.text.is_empty() || size <= 0.0 || layout == 0.0 || opacity <= 0.0 {
+        return None;
+    }
+    let moves = key.moves.map(f64::from_bits);
+    let unit = size * w;
+    let changes: [Change; 4] = std::array::from_fn(|i| {
+        let scale = if i == 0 { unit } else { w };
+        Change::of(&moves[i * 10..i * 10 + 10], key.orders[i + 1], scale)
+    });
+    let mut held = fonts().lock().unwrap_or_else(|e| e.into_inner());
+    let f = &mut *held;
+    let Arranged {
+        shown,
+        font,
+        top,
+        bend,
+    } = arranged(key, f)?;
+    let tilt = turning([tilt_x, tilt_y, turn], key.orders[0]);
+    let eye = [w / 2.0, h / 2.0];
+    let shift = [x * w - eye[0], (1.0 - y) * h - eye[1]];
+    let place = |[px, py, pz]: [f64; 3]| {
+        let lifted = [
+            (px + right * unit) * layout,
+            (py + up * unit) * layout,
+            (pz + lift * unit) * layout,
+        ];
+        let [lx, ly, lz] = turned(tilt, lifted);
+        let d = 1.0 + view * (lz / w + depth);
+        let d = if d.abs() < EDGE { f64::NAN } else { d };
+        zeno::Vector::new(
+            (eye[0] + (shift[0] + lx) / d) as f32,
+            (eye[1] + (shift[1] - ly) / d) as f32,
+        )
+    };
     let placed: Vec<Placed<'_>> = shown.iter().map(|(s, b, own)| (*s, *b, own)).collect();
     let tint = key.tint.as_ref();
     let whole_text = {

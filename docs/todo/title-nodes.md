@@ -6,7 +6,11 @@
 - Measure the Text+ border on a circle at the Line and the Character level, on two lines.
 - Measure the Text Box of Text+ with Wrap off and Clip on, at V Anchor -1 and 1.
 - Character Level Styling and the text modifiers of Text+.
-- Text edits and Center handles of Text+ in the viewer.
+- Edit the text of a Text+ in the viewer on a Circle or a Path, at Angle X or Y, or with a level Transform.
+- The box and the circle handles of a Text+ with Angle X or Y, or with Center Z and Perspective.
+- Manual kerning of Text+, with its handles on the baseline in the viewer.
+- The Text+ toolbar of the viewer.
+- The tab stops of Text+.
 - Pictures that reach outside the frame: a Merge or a Tracker with Flatten Transform on keeps its picture there.
 - Measure a chain of two Merges that both move the picture: whose filter and Edges read it.
 - Measure the area of a Text+, of a Blur and of the output of a Merge.

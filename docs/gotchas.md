@@ -1283,6 +1283,10 @@ These facts come from measurements in Resolve Studio 21.2, by hand.
   - Script renders at Turbidity 1.001, 1.5, 2, 3, 4, 6 and 10 give one color in each row. The color goes smoothly from the top to the bottom.
   - The sun, the time and the Advanced values do not change these renders. Some values are negative.
   - vidcut keeps the sky model with T = 2 + 4 × Turbidity ([spec §8.19](spec.md#the-day-sky-tool)).
+- **Esc in the edit of a Text+ in the viewer puts in a character.**
+  - Esc does not end the edit. It adds one character at the caret.
+  - The viewer draws the character as a box. The Inspector text field shows it as ←.
+  - In vidcut, Esc does nothing in this edit ([spec §8.19](spec.md#the-text-tool)).
 - **A typed Pattern Width of 1000000 crashes Resolve.**
   - The slider of Pattern Width goes from 0.001 to 0.5. The field keeps a typed 1000000.
   - About 5 seconds later, Resolve 21.2.0.0006 crashes. The project has the state of its last automatic save.
