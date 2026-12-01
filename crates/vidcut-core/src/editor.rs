@@ -5261,6 +5261,7 @@ fn mutate(
             volume_db,
             muted,
             outputs,
+            pan,
         } => {
             let props = ops::buses::BusProps {
                 name: name.clone(),
@@ -5268,6 +5269,7 @@ fn mutate(
                 volume_db: *volume_db,
                 muted: *muted,
                 outputs: outputs.clone(),
+                pan: *pan,
             };
             ops::buses::set(p, bus, &props)?;
             Value::Null

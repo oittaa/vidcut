@@ -352,6 +352,61 @@ fn conversion(from: u64, to: u64) -> Option<Vec<f32>> {
     Some(m)
 }
 
+fn mono_gains(to: u64, law: PanLaw, pan: f64) -> Vec<f32> {
+    let c = ffi::AV_CH_FRONT_CENTER;
+    let none = f64::NEG_INFINITY;
+    let (left, right, center) = if to & c == 0 {
+        let (left, right) = law.db(pan);
+        (left, right, none)
+    } else {
+        let (center, side) = law.db(2.0 * pan.abs() - 100.0);
+        match pan < 0.0 {
+            true => (side, none, center),
+            false => (none, side, center),
+        }
+    };
+    let gain = |s: u64| {
+        if s == ffi::AV_CH_FRONT_LEFT {
+            decibels(left)
+        } else if s == ffi::AV_CH_FRONT_RIGHT {
+            decibels(right)
+        } else if s == c {
+            decibels(center)
+        } else {
+            0.0
+        }
+    };
+    bits(to).into_iter().map(gain).collect()
+}
+
+fn aimed(from: u64, to: u64, law: PanLaw, pan: f64) -> Option<Vec<f32>> {
+    if from == ffi::AV_CH_FRONT_CENTER && to & FRONT == FRONT {
+        return Some(mono_gains(to, law, pan));
+    }
+    let m = placed(from, to, HALF);
+    let (left, right) = law.track_gains(pan);
+    if from.count_ones() < 2 || to.count_ones() < 2 || (left, right) == (1.0, 1.0) {
+        return m;
+    }
+    let n = from.count_ones() as usize;
+    let mut m = m.unwrap_or_else(|| {
+        (0..n * n)
+            .map(|k| if k / n == k % n { 1.0 } else { 0.0 })
+            .collect()
+    });
+    let (lefts, rights) = (channels_of(from, LEFTS), channels_of(from, RIGHTS));
+    for row in m.chunks_exact_mut(n) {
+        for (i, w) in row.iter_mut().enumerate() {
+            if lefts >> i & 1 == 1 {
+                *w *= left;
+            } else if rights >> i & 1 == 1 {
+                *w *= right;
+            }
+        }
+    }
+    Some(m)
+}
+
 fn add_converted(from: &[f32], ins: usize, into: &mut [f32], outs: usize, m: Option<&[f32]>) {
     let Some(m) = m else {
         for (o, s) in into.iter_mut().zip(from) {
@@ -1458,7 +1513,7 @@ fn plays_on(piece: &AudioPiece, next: &AudioPiece) -> bool {
 
 enum Placing {
     Matrix(Option<Vec<f32>>),
-    Panned,
+    Panned(u64),
 }
 
 struct Fed {
@@ -1470,9 +1525,8 @@ struct Fed {
 
 impl Fed {
     fn new(to: usize, from: u64, into: u64) -> Self {
-        let c = ffi::AV_CH_FRONT_CENTER;
-        let placing = match from == c && into & FRONT == FRONT && into & c == 0 {
-            true => Placing::Panned,
+        let placing = match from == ffi::AV_CH_FRONT_CENTER && into & FRONT == FRONT {
+            true => Placing::Panned(into),
             false => Placing::Matrix(placed(from, into, 1.0)),
         };
         Self {
@@ -1627,18 +1681,18 @@ fn feed_into(
     let (pan, pans) = pan;
     let ch = strip.channels;
     match &fed.placing {
-        Placing::Panned => {
+        Placing::Panned(mask) => {
             let blocks = sum
                 .chunks(PAN_STEP)
                 .zip(into.chunks_mut(PAN_STEP * fed.channels));
             for (k, (block, out)) in blocks.enumerate() {
                 let at = pan + pans.get(k).copied().unwrap_or(0.0);
-                let (left, right) = strip.law.db(at);
-                let (left, right) = (decibels(left), decibels(right));
+                let gains = mono_gains(*mask, strip.law, at);
                 for (s, frame) in block.iter().zip(out.chunks_exact_mut(fed.channels)) {
                     let s = s * gain;
-                    frame[0] += s * left;
-                    frame[1] += s * right;
+                    for (o, g) in frame.iter_mut().zip(&gains) {
+                        *o += s * g;
+                    }
                 }
             }
         }
@@ -1854,7 +1908,10 @@ impl AudioMix {
         for (k, b) in buses.iter().enumerate() {
             self.buses[k].outputs = (b.outputs.iter())
                 .filter(|&&t| t < buses.len() && t != k)
-                .map(|&t| (t, placed(self.buses[k].mask, self.buses[t].mask, HALF)))
+                .map(|&t| {
+                    let (from, to) = (self.buses[k].mask, self.buses[t].mask);
+                    (t, aimed(from, to, PanLaw::of(b.format), b.pan))
+                })
                 .collect();
         }
         let targets: Vec<Vec<usize>> = (self.buses.iter())
@@ -2349,6 +2406,7 @@ mod tests {
             gain_db,
             silent,
             outputs,
+            pan: 0.0,
         }
     }
 
@@ -2394,7 +2452,7 @@ mod tests {
             bus(TrackFormat::Mono, 0.0, false, vec![0]),
         ];
         let heard = last_frame(&source, routed(TrackFormat::Mono, vec![1]), &buses, 0);
-        assert_eq!(heard, [0.3536, 0.3536]);
+        assert_eq!(heard, [0.354, 0.354]);
     }
 
     #[test]

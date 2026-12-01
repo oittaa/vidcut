@@ -23,16 +23,18 @@
 - Measure a move to another VCA from a VCA that is not at 0, and the VCA box of a strip on no VCA.
 - The color of a bus.
 - The Bus Format window: a selection of several rows, and the question before Remove of a bus in use.
-- The pan of a bus that outputs to another bus.
-- The pan of a Mono track into a bus with a C. Measure more places first: only 50L, 100L and 100B are known.
+- The pan grid of a 5.1 and a 7.1 bus in the Mixer. vidcut shows the bar of a Stereo pan.
+- Measure the pan of a Mono track into an LCR, an LRC, an LRCS and an LCRS bus.
 - Timeline Track and All Timeline Tracks as an Output Track.
 - Count the layers of buses that output to buses: six at most.
-- Measure the formats of three and four channels in a bus.
+- An Output Track of a bus of three or four channels: the layout and the channel order of the bus.
+- Ls and Rs into the S of an LRCS and an LCRS bus.
 - Measure more pairs of buses: Stereo to 7.1, and the formats other than Mono, Stereo, 5.1 and 7.1.
-- Measure the channels of an Output Track in an MP4 or MXF file, and two Output Tracks in a WAV file and in Individual Clips.
-- Measure Audio Normalization with two Output Tracks: one gain for all, or one gain for each.
+- Two or more Output Tracks in one WAV stream, one track after the other.
+- Render one track per channel, and MXF OP-Atom and MXF OP1A exports.
+- The Channels field of Individual Clips in place of the Output Tracks.
 - The Output Tracks of the Export page after a switch of the timeline. Measure why one row kept Bus 2 and others became Bus 1.
-- Measure a bus as the Source of the Sidechain. vidcut lists only audio tracks.
+- The Dynamics of a bus: a Compressor with a track or a bus as the Sidechain Source, and a Limiter.
 - Measure Make Up with each module off on two more timelines. vidcut applies it.
 - Listen of the Sidechain: the bus Listen, the Bus Send of the track and the monitor source Sidechain. The render does not change.
 - The Sidechain of a track inside a compound clip. vidcut turns it off.

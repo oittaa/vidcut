@@ -632,7 +632,7 @@ impl Workspace {
             self.ducking_controls(ui, p, t);
             self.dynamics_controls(ui, t);
             self.equalizer_controls(ui, p, t);
-            self.pan_controls(ui, t);
+            self.pan_controls(ui, super::track_pan::PanOf::track(t));
             self.outputs_row(ui, p, Fader::Track(&t.id), &t.outputs);
             self.vca_row(ui, p, &t.id, t.vca.as_deref());
             self.sends_row(ui, p, t);
@@ -741,6 +741,9 @@ impl Workspace {
                 self.send("bus.set", json!({ "bus": id, "muted": !b.muted }));
             }
             ui.label(dim(b.format.title()));
+            if !b.outputs.is_empty() {
+                self.pan_controls(ui, super::track_pan::PanOf::bus(b));
+            }
             self.outputs_row(ui, p, Fader::Bus(&id), &b.outputs);
             self.vca_row(ui, p, &id, b.vca.as_deref());
             ui.min_rect().bottom() - row.response.rect.bottom()
