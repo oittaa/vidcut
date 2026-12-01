@@ -562,7 +562,8 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - `render::planned_buses` gives each bus its format, its fader, `silent` for a mute, and its outputs.
   - Each strip of a timeline track gets the `outputs` of its track. A track with no outputs and no heard sends gets no strip and no lanes.
   - Each strip of a timeline track also gets the heard sends of its track (`StripSend`). `AudioMix::arrange` gives each send a `Fed` to its bus.
-  - `AudioMix::mix` gives a send with `pre` the mix of the strip before the fader. The outputs and the other sends get the mix after the fader (`send_into`).
+  - `AudioMix::mix` gives a send with `pre` the mix of the strip before the fader. The outputs and the other sends get the mix after the fader.
+  - `feed_into` adds the mix of a strip to a bus. It applies the level of a send to each sample as it adds, with no copy of the mix.
   - A muted track, or a track that a solo silences, stays in the plan when it has a heard send with `pre`. Its strip is `muted`.
   - A track with its fader at the bottom also has a `muted` strip (`Track::audible`). Thus its outputs and its sends after the fader get no sound.
     - A `muted` strip has no outputs and only its sends with `pre`. `AudioMix::mix` gives it no meter.
