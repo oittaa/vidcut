@@ -7578,7 +7578,8 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
   - vidcut: each audio track has a pan from −100 to 100, and a switch. `track.set` sets `pan` and `pan_on`.
   - vidcut: the switch off keeps the pan, and the sound plays as at 0.
   - vidcut: a mono track pans by the law of a mono track. A track of another type pans by the law of a stereo track.
-    - The law of LRC, LCR, LRCS, LCRS, Quad, 5.0, 7.0 and the Film types is not measured.
+    - An LCR and a Quad track pan by the law of a Stereo track (1 timeline, 4 cases). C does not move.
+    - The law of LRC, LRCS, LCRS, 5.0, 7.0 and the Film types is not measured.
   - vidcut: the pan acts on each left and each right channel of the track: the front, the side and the back. It does not act on a center or on the LFE.
   - vidcut: a side of a 7.1 track goes into a 5.1 bus at the sum of the two gains, without the 0.1 dB.
   - vidcut: the pan of a clip adds to the pan of its track. A sum past 100 plays as at 100.
@@ -8178,6 +8179,12 @@ The Audio page follows the Fairlight page of the manual.
   - A 7.1 bus goes into a 5.1 bus as a 7.1 track does.
   - A 7.1 bus goes into a Mono bus with L, R, C and its sides at 0 dB, and its surrounds at −12 dB. The LFE is dropped.
   - The pairs of buses above have 1 timeline for each format of the bus that outputs: Mono, 5.1 and 7.1.
+  - LCR, LRC, LRCS, LCRS and Quad buses get Mono, Stereo, 5.1, LCR and Quad tracks as follows (1 timeline):
+    - A C goes to the C of the bus at 0 dB. A bus without a C gets it at −3 dB on L and on R.
+    - Ls and Rs go at 0 dB to L and R of a bus without surrounds, and to Ls and Rs of Quad.
+    - Ls and Rs both go to S of LRCS and LCRS, at 0 dB. vidcut puts them on L and R ([todo](todo/audio-page.md)).
+    - These buses get no LFE. LCR and LRC give the same gains, and LRCS and LCRS give the same gains.
+    - With a pan, S holds Ls at the left gain and Rs at the right gain.
   - vidcut: the other pairs of buses follow the rules of the tracks, with the surrounds of a bus at −3 dB (not measured).
   - An Adaptive 4 track gives only channel 1 to L and channel 2 to R of a Stereo bus. Channels 3 and 4 are not heard (3 timelines).
   - In a 5.1 and a 7.1 bus, channels 3 and 4 of an Adaptive 4 track both go to the C at 0 dB. The other channels of the bus get nothing (2 timelines).
@@ -8226,6 +8233,11 @@ The Audio page follows the Fairlight page of the manual.
   - The audio streams of the file are in the order of the Output Tracks. In an MP4 file, each has the handler SoundHandler, the language und and no title.
   - The manual gives an Output Track of several channels a channel field with a slider (p. 4124). An Output Track of a QuickTime file with Linear PCM has no channel field.
   - Left out, the `channels` of a track are the channels of its bus.
+  - The channels of an Output Track are in the order of the name of its bus (1 timeline). Thus LCR is L, C, R, and LCRS is L, C, R, S.
+    - In a QuickTime file, LCR has the layout FL+FC+FR, and LCRS has FL+FC+FR+BC. LRC, LRCS and Quad have no layout.
+  - vidcut: an Output Track takes the usual layout of its channel count ([todo](todo/audio-page.md)).
+    - Thus an LCR or LRC bus gives 2.1, and its C goes at −3 dB to L and R.
+    - A Quad bus gives 4.0, and its Ls and Rs go at −3 dB to one back channel.
   - vidcut: other channels give the downmix of FFmpeg. A Mono bus goes to both channels of a stereo stream at 0 dB (not measured).
   - Audio Normalization has a box for each Output Track. It applies to the tracks with the box on (p. 4125).
   - vidcut: `audio.loudness` applies to each Output Track. Each track gets its own gain to the target (not measured).
