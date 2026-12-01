@@ -6919,6 +6919,7 @@ The Audio page follows the Fairlight page of the manual.
   - A send after the fader follows the fader and the mute of the track (2 timelines).
   - A send with Pre follows neither the fader nor the mute (2 timelines). A solo of another track did not silence it (1 case).
   - vidcut: a solo of another track silences a send after the fader, as it silences the outputs (not measured).
+  - vidcut: a track with its fader at -inf gives no sound to its outputs and its sends after the fader. Its sends with Pre still get its sound.
   - The pan of a send:
     - The Pan field is bright on a send of a Mono track, also to a Mono and a 5.1 bus.
     - It is dim on a send of a Stereo track. A dim field takes no value. Mute also dims it.
@@ -6927,7 +6928,7 @@ The Audio page follows the Fairlight page of the manual.
     - The pan of the track does not act on the send. The pan of the send does not act on the outputs (1 timeline).
     - A send of a Stereo track keeps L and R apart (2 timelines).
   - vidcut: only a send of a Mono track has a pan. `send.add` and `send.set` refuse a pan on a send of another track.
-  - vidcut: the pan of a Stereo track does not act on its sends either (not measured).
+  - vidcut: the pan of a Stereo track does not act on its sends either (not measured). A send of a Stereo track gets the pan of each clip alone.
   - vidcut: the pan of each clip adds to the pan of the send, as it adds to the pan of the track (not measured).
   - vidcut: a send goes into its bus by the rules of the mix below, with its own pan.
   - vidcut: a track with no outputs is heard through its sends (not measured).
