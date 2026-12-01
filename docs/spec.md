@@ -6625,7 +6625,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Track Forward from the frame of the point gives a render that is bit-equal (3 cases).
   - Track Forward on a clip with no red frame does nothing. The playhead stays (6 cases).
   - A change to Faster, and back to Better, turned all the frames red. The playhead went to frame 0, the reference frame (2 cases, 1 clip).
-    - The next Track Forward left the last frame red ([gotchas](gotchas.md#resolves-edits)).
+    - In 2 cases, the next Track Forward left the last frame red. In 12 other tracks, it did not ([gotchas](gotchas.md#resolves-edits)).
   - Track Reverse after a click on another frame is not measured.
 - vidcut:
   - The Magic Mask is a part of a corrector of the grade of a clip ([design](design/analysis.md#subject-masks)).
