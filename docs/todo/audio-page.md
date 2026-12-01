@@ -10,8 +10,10 @@
 - The Normalize switch of each Output Track on the Export page.
 - The level and the bus color in the button of a Bus Send.
 - The Bus Sends window, and the list of the buses in the menu of a send.
-- The Bus Sends of a bus. A Stereo bus sent to a Mono bus gave -3 dB a channel in one case: measure more.
-- Measure Bus Sends: a Stereo track to a Mono bus, a 5.1 track, the pans of a Stereo track and a clip, and a solo.
+- The Bus Sends of a bus, with -3 dB a channel from a Stereo bus to a Mono bus.
+- Measure the LFE of the sends of a 5.1 and a 7.1 track on two more timelines. Then send it as measured.
+- Measure the clip pan of a Stereo track on a send and an output to a Mono bus, on two more timelines.
+- Measure the LFE of a Pre send of a 5.1 track while another track is soloed, on two more timelines.
 - Measure an output to a bus that the track sends to. vidcut refuses it.
 - The VCA Assign window, a timeline track for each VCA, and VCA automation.
 - Alt and Ctrl+Alt in the VCA menu of the Mixer: the selected strips, and all strips.

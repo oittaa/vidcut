@@ -1487,8 +1487,17 @@ impl Fed {
 struct Sent {
     fed: Fed,
     gain: f32,
-    pan: f64,
+    pan: Option<f64>,
     pre: bool,
+}
+
+impl Sent {
+    fn aim<'a>(&self, strip: f64, clips: &'a [f64]) -> (f64, &'a [f64]) {
+        match self.pan {
+            Some(own) => (own, &[]),
+            None => (strip, clips),
+        }
+    }
 }
 
 struct Mixed {
@@ -2142,7 +2151,7 @@ impl AudioMix {
                     &sum,
                     strip,
                     &sent.fed,
-                    (sent.pan, &pans),
+                    sent.aim(strip.pan, &pans),
                     sent.gain,
                     &mut sums[sent.fed.to],
                 );
@@ -2165,7 +2174,7 @@ impl AudioMix {
                     &sum,
                     strip,
                     &sent.fed,
-                    (sent.pan, &pans),
+                    sent.aim(strip.pan, &pans),
                     sent.gain,
                     &mut sums[sent.fed.to],
                 );

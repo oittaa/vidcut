@@ -575,8 +575,8 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
     - Its strip is `silent` (`Mixed::silent`). `AudioMix::mix` gives its outputs and its sends without `pre` no sound and no meter, until a fader preview moves the fader.
     - Why: a fader that starts at the bottom is heard at once in a preview, with no new plan.
   - The fader of a track with a heard send with `pre` does not make its pieces `silent`. The fader still acts on the outputs and the sends after it.
-  - A send has its own pan. `feed_into` takes the pan of the send in place of the pan of the strip. The pan of the clip adds to both.
-  - The pan of a send is 0 on a track that is not Mono (`planned_audio`).
+  - A send of a Mono track has its own pan (`StripSend`). `feed_into` takes it in place of the pans of the strip and of the clips (`Sent::aim`).
+  - A send of another track has no pan of its own (`planned_audio`). It takes the pans of the strip and of the clips, as the outputs do.
   - The `format` of a strip is the format of its track. Its lanes convert each source to that layout (`Resampler::heard_in`), and the strip runs in it.
   - `AudioMix::arrange` gives each strip a `Fed` for each of its buses, and for the strip that it goes `into`.
   - A `Fed` holds a matrix from `placed`. `placed` puts each speaker of the strip on the speakers of the bus, by the rules of the spec.
