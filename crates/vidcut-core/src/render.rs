@@ -1348,8 +1348,8 @@ pub struct Numbered {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Heard {
     /// The channels of the stream that its track plays, from 0, in the
-    /// order of the track's channels. On a track of one channel or a Stereo
-    /// track, one channel plays on each side.
+    /// order of the track's channels. On a Mono or Stereo track, one
+    /// channel plays on each side.
     pub channels: Vec<u32>,
     /// The channels of its track. Left out when stereo.
     #[serde(default, skip_serializing_if = "TrackFormat::is_stereo")]

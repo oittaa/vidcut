@@ -2235,7 +2235,7 @@ impl TrackFormat {
     }
 
     pub fn spreads_mono(self) -> bool {
-        self.channels() == 1 || self.is_stereo()
+        matches!(self, Self::Mono | Self::Stereo)
     }
 }
 
@@ -2524,8 +2524,8 @@ pub struct Track {
     pub video_enabled: bool,
     /// The channels of an audio track. It plays the first channels of each
     /// clip, as many as it has. A clip of one channel plays on each side of
-    /// a Stereo track or a track of one channel, and on channel 1 of the
-    /// other tracks. Left out when stereo, and on a video track.
+    /// a Mono or Stereo track, and on channel 1 of the other tracks. Left
+    /// out when stereo, and on a video track.
     #[serde(default, skip_serializing_if = "TrackFormat::is_stereo")]
     pub format: TrackFormat,
     /// The buses of its timeline that an audio track outputs to (`B2`), at

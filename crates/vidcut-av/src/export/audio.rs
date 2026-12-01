@@ -1455,6 +1455,22 @@ impl Fed {
             channels: into.count_ones() as usize,
         }
     }
+
+    fn adaptive(to: usize, from: u64, into: TrackFormat) -> Self {
+        let (ins, mask) = (from.count_ones() as usize, mask_of(into));
+        let outs = mask.count_ones() as usize;
+        let mut m = vec![0.0f32; outs * ins];
+        for (k, s) in speakers(into).into_iter().take(ins).enumerate() {
+            let o = (mask & (s - 1)).count_ones() as usize;
+            m[o * ins + k] = 1.0;
+        }
+        Self {
+            to,
+            placing: Placing::Matrix(Some(m)),
+            sides: ins >= 2 && outs >= 2,
+            channels: outs,
+        }
+    }
 }
 
 struct Mixed {
@@ -1883,8 +1899,12 @@ impl AudioMix {
         let routed = !self.buses.is_empty();
         for (m, b) in self.strips.iter_mut().zip(strips) {
             m.routed = routed;
+            let adaptive = matches!(b.format, Some(TrackFormat::Adaptive(_)));
             m.outputs = (b.outputs.iter())
-                .filter_map(|&k| Some(Fed::new(k, m.mask, self.buses.get(k)?.mask)))
+                .filter_map(|&k| match adaptive {
+                    true => Some(Fed::adaptive(k, m.mask, buses.get(k)?.format)),
+                    false => Some(Fed::new(k, m.mask, self.buses.get(k)?.mask)),
+                })
                 .collect();
         }
         for i in 0..self.strips.len() {

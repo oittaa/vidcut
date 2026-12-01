@@ -918,16 +918,15 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - On a track of two channels or more of another type, it plays on channel 1 only. Measured with Adaptive 2, LCR, Quad, Adaptive 4, 5.1, 5.1 Film and 7.1.
     - Bus 1 (Stereo) then has it on the left side at its full level. The right side is silent.
   - A mono track gives −3 dB on each side at Pan 0 (§9, Clip pan).
-  - An Adaptive 1 track goes to the left side of Bus 1 (Stereo) at 0 dB. Measured in one case, with a Stereo clip.
-    - vidcut: a clip on an Adaptive 1 track plays at its full level on each side ([todo](todo/audio-page.md)).
-  - vidcut: a track of three channels or more goes to each of its buses by the rules of §9.2.
-  - vidcut: an Adaptive track of more than 24 channels mixes its first 24 channels. FFmpeg has no layout of more channels (not measured).
+  - vidcut: a track of three channels or more, and an Adaptive track, go to each of their buses by the rules of §9.2.
+  - An Adaptive track of more than 24 channels holds all its channels. In an Adaptive 36 track, channels 25 to 36 are in the output of All Timeline Tracks at their full level.
+    - vidcut: it holds its first 24 channels, the speakers of 22.2 ([todo](todo/audio-page.md)). A bus of 24 channels or fewer gets the same sound.
 - **Sound tracks of a file:**
   - A file has a sound track for each audio stream of one to four channels.
     - The sound track is Mono for one channel, Stereo for two, and Adaptive 3 or 4 for more.
   - A stream of five channels or more has a Mono sound track for each channel.
     - Measured by script on MOV streams of 7, 10, 12, 16 and 24 channels.
-    - Measured by script on WAV streams of 5 to 10, 12, 16, 24 and 32 channels.
+    - Measured by script on WAV streams of 5 to 10, 12, 16, 24, 32 and 36 channels.
     - vidcut does the same.
   - Measured by script: a WAV stream of 3 or 4 channels with no channel mask has a Mono sound track for each channel.
     - A MOV stream of 3.0 or quad has one Adaptive 3 or Adaptive 4 sound track.
@@ -8041,10 +8040,14 @@ The Audio page follows the Fairlight page of the manual.
     - A 7.1 track has sides (channels 5 and 6) and surrounds (channels 7 and 8).
     - A 5.1 bus gets the surrounds of a 7.1 track on Ls and Rs at 0 dB. It gets each side at −3 dB on the front and on the surround of that side.
     - A 7.1 bus gets the surrounds of a 5.1 track on channels 7 and 8. Channels 5 and 6 get nothing.
+    - An Adaptive track gives its channel k to channel k of a bus, at 0 dB, as far as the bus has channels. Its other channels are not on the bus. There is no downmix.
+      - Thus a Stereo bus gets channels 1 and 2 on L and R. A 5.1 bus gets channels 1 to 6 on L, R, C, LFE, Ls and Rs.
+      - Measured with Adaptive 8, 24 and 36, on a Stereo bus and on a 5.1 bus. Channel 1 was also measured with Adaptive 1, 2 and 4 on a Stereo bus (§6, What a track plays).
+      - vidcut: the same on a bus of each type. The channels of a bus are in the order of its type (§6, Track types). Other types are not measured.
+      - vidcut: the pan of an Adaptive 1 track has no effect on a bus (not measured).
   - A Stereo bus goes into Stereo, Mono and 5.1 buses as a Stereo track does. A Mono bus goes into a Stereo bus as a Mono track does.
   - A 5.1 bus goes into a Stereo bus as a 5.1 track does, but its surrounds go at −3 dB, not at 0 dB.
   - vidcut: the other pairs of buses follow the rules of the tracks, with the surrounds of a bus at −3 dB (not measured).
-  - vidcut: a channel of an Adaptive track that these rules do not cover follows the downmix of FFmpeg.
   - A bus that outputs to another bus has a pan. It acts on what goes to a Stereo or a 5.1 bus. vidcut has no bus pan yet ([todo](todo/audio-page.md)).
   - The Dialogue Leveler of a track needs a track of one or two channels (§9).
   - Playback plays one bus: the bus that the monitor menu of the toolbar selects. A track that goes only to other buses is not heard.
