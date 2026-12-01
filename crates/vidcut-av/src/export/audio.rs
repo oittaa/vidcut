@@ -342,7 +342,7 @@ fn add_converted(from: &[f32], ins: usize, into: &mut [f32], outs: usize, m: Opt
 
 fn heard_matrix(heard: &Heard, ins: usize, out: &ffi::AVChannelLayout) -> Option<Vec<f64>> {
     let outs = usize::try_from(out.nb_channels).ok()?;
-    let one = heard.channels.len() == 1;
+    let one = heard.channels.len() == 1 && heard.format.spreads_mono();
     let spoken = if one {
         vec![ffi::AV_CH_FRONT_CENTER]
     } else {

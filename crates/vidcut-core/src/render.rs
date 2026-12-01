@@ -1348,7 +1348,8 @@ pub struct Numbered {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Heard {
     /// The channels of the stream that its track plays, from 0, in the
-    /// order of the track's channels. One channel plays on each side.
+    /// order of the track's channels. On a track of one channel or a Stereo
+    /// track, one channel plays on each side.
     pub channels: Vec<u32>,
     /// The channels of its track. Left out when stereo.
     #[serde(default, skip_serializing_if = "TrackFormat::is_stereo")]
@@ -4606,7 +4607,7 @@ fn played(m: &Media, audio: &crate::model::ClipAudio, format: TrackFormat) -> Op
     channels.truncate(format.channels());
     let all = u32::from(m.info.stream_channels(audio.stream).max(1));
     let whole = channels.len() <= 2 && channels == (0..all).collect::<Vec<_>>();
-    (!whole || format.channels() > 2).then(|| Box::new(Heard { channels, format }))
+    (!whole || !format.spreads_mono()).then(|| Box::new(Heard { channels, format }))
 }
 
 fn source_audio(

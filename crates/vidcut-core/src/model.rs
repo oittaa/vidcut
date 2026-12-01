@@ -2233,6 +2233,10 @@ impl TrackFormat {
     pub fn is_stereo(&self) -> bool {
         *self == Self::Stereo
     }
+
+    pub fn spreads_mono(self) -> bool {
+        self.channels() == 1 || self.is_stereo()
+    }
 }
 
 /// A bus of a timeline: it mixes the tracks and the buses that output to
@@ -2519,8 +2523,9 @@ pub struct Track {
     /// Video of this track is shown (video tracks only).
     pub video_enabled: bool,
     /// The channels of an audio track. It plays the first channels of each
-    /// clip, as many as it has; a clip of one channel plays on each side.
-    /// Left out when stereo, and on a video track.
+    /// clip, as many as it has. A clip of one channel plays on each side of
+    /// a Stereo track or a track of one channel, and on channel 1 of the
+    /// other tracks. Left out when stereo, and on a video track.
     #[serde(default, skip_serializing_if = "TrackFormat::is_stereo")]
     pub format: TrackFormat,
     /// The buses of its timeline that an audio track outputs to (`B2`), at

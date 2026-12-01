@@ -913,8 +913,13 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - **What a track plays** (p. 1099):
   - A track plays the first channels of each clip, as many as the track has. The other channels of the clip are not heard.
   - A Stereo track plays channels 1 and 2 of a 5.1, 7.1 or four-channel clip, one to each side.
-  - vidcut: a clip of one channel plays at its full level on each side, on a track of each type but mono. A mono track gives −3 dB on each side at Pan 0 (§9, Clip pan).
-  - vidcut: a channel of the track that the clip does not fill is silent (not measured).
+  - Clip channel n plays on track channel n. A channel of the track that the clip does not fill is silent. Measured in 12 cases.
+  - A clip of one channel plays at its full level on each side of a Stereo track.
+  - On a track of two channels or more of another type, it plays on channel 1 only. Measured with Adaptive 2, LCR, Quad, Adaptive 4, 5.1, 5.1 Film and 7.1.
+    - Bus 1 (Stereo) then has it on the left side at its full level. The right side is silent.
+  - A mono track gives −3 dB on each side at Pan 0 (§9, Clip pan).
+  - An Adaptive 1 track goes to the left side of Bus 1 (Stereo) at 0 dB. Measured in one case, with a Stereo clip.
+    - vidcut: a clip on an Adaptive 1 track plays at its full level on each side ([todo](todo/audio-page.md)).
   - vidcut: a track of three channels or more goes to each of its buses by the rules of §9.2.
   - vidcut: an Adaptive track of more than 24 channels mixes its first 24 channels. FFmpeg has no layout of more channels (not measured).
 - **Sound tracks of a file:**
@@ -7686,7 +7691,7 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
     - Each gain is then rounded to 0.1 dB.
   - vidcut: a mix of one channel has no sides. The Pan does not change it.
   - vidcut: a mix of three channels or more applies the Pan to its first two channels.
-  - vidcut: a source of one channel plays at its full level on each side of a stereo mix.
+  - vidcut: a source of one channel plays at its full level on each side of a stereo mix. This holds on a Stereo track and on a track of one channel.
   - vidcut: `clip.set`, `keyframes.*` and an OTIO import set a Pan past −100 or 100 to that limit. The clip keeps the limit.
 - **Clip equalizer** (pp. 743, 745–746, 3950–3952):
   - The Equalizer of a clip has six bands, a switch for all the bands and a reset button (p. 745).
