@@ -565,8 +565,10 @@ fn across_room<'a>(gpu: &Gpu, room: &'a mut Option<Texture>, (w, h): (u32, u32))
 }
 
 fn merge_columns(m: &Merging, (w, h): (u32, u32)) -> Option<(i32, u32)> {
-    let wide =
-        m.widens && m.edges != MergeEdges::Canvas && m.filter != FilterMethod::NearestNeighbor;
+    let wide = m.widens
+        && m.fold.is_none()
+        && m.edges != MergeEdges::Canvas
+        && m.filter != FilterMethod::NearestNeighbor;
     let Some(Lookup::Plane([[a, b, _], [c, d, _], [g, k, _]])) = m.step_map().filter(|_| wide)
     else {
         return None;
@@ -652,6 +654,18 @@ fn merge_bytes(m: &Merging, masked: bool, across: Option<i32>) -> Vec<u8> {
         flag(m.widens),
     ];
     floats.extend(corners.iter().flatten());
+    let (on, [p0, p1, p2, p3, p4, p5], folds, [q0, q1, q2, q3, q4, q5]) = match m.fold_map() {
+        Some((p, e, q)) => (
+            1.0,
+            p,
+            place(MergeEdges::ALL.iter().position(|x| *x == e)),
+            q,
+        ),
+        None => (0.0, [0.0; 6], 0.0, [0.0; 6]),
+    };
+    floats.extend([
+        p0, p1, p2, on, p3, p4, p5, folds, q0, q1, q2, 0.0, q3, q4, q5, 0.0,
+    ]);
     float_bytes(&floats)
 }
 
@@ -3621,7 +3635,7 @@ mod tests {
         let floats: Vec<f32> = (0..bytes.len() / 4)
             .map(|k| f32::from_le_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap()))
             .collect();
-        let sent = [&floats[..8], &floats[19..20], &floats[36..]].concat();
+        let sent = [&floats[..8], &floats[19..20], &floats[36..48]].concat();
         assert_eq!(
             sent,
             [
