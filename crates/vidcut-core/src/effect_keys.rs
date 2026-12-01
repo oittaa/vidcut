@@ -6,10 +6,10 @@ use crate::keyframes::{
     scale_channel, split_channel, value_at, value_paired,
 };
 use crate::model::{
-    Background, Blur, Clip, ColorSpaceTransform, DaySky, Ease, Effect, EffectKeys, EffectKind,
-    EffectValue, FastNoise, FilmGrain, GaussianBlur, Glow, Keyframe, Mandelbrot, Mask, Merge,
-    MosaicBlur, Node, Pattern, PatternKind, Picture, Plasma, ShadingElement, Sharpen, TextPlus,
-    Title, TitleShadow, Tool, Vignette,
+    Background, Blur, Clip, ColorSpaceTransform, ColorType, DaySky, Ease, Effect, EffectKeys,
+    EffectKind, EffectValue, FastNoise, FilmGrain, GaussianBlur, Glow, Keyframe, Mandelbrot, Mask,
+    Merge, MosaicBlur, Node, Pattern, PatternKind, Picture, Plasma, ShadingElement, Sharpen,
+    TextPlus, Title, TitleShadow, Tool, Vignette,
 };
 
 type Range = (f64, f64);
@@ -274,7 +274,7 @@ fn point_slot(kind: &mut EffectKind, value: EffectValue) -> Point<'_> {
 }
 
 impl EffectValue {
-    pub const ALL: [EffectValue; 225] = [
+    pub const ALL: [EffectValue; 228] = [
         EffectValue::Blend,
         EffectValue::Strength,
         EffectValue::VerticalStrength,
@@ -422,6 +422,9 @@ impl EffectValue {
         EffectValue::ShadingShearY,
         EffectValue::ShadingSizeX,
         EffectValue::ShadingSizeY,
+        EffectValue::MappingAngle,
+        EffectValue::MappingSize,
+        EffectValue::MappingAspect,
         EffectValue::Priority,
         EffectValue::TopLeftRed,
         EffectValue::TopLeftGreen,
@@ -998,6 +1001,9 @@ fn shading_slot(s: &mut ShadingElement, value: EffectValue) -> Slot<'_> {
             s.transform.size_y.get_or_insert(1.0),
             ShadingElement::SHIFTS,
         ),
+        V::MappingAngle => (s.mapping_angle.get_or_insert(0.0), Mask::TURNS),
+        V::MappingSize => (s.mapping_size.get_or_insert(1.0), ShadingElement::SHIFTS),
+        V::MappingAspect => (s.mapping_aspect.get_or_insert(1.0), ShadingElement::SHIFTS),
         _ => return None,
     })
 }
@@ -1007,6 +1013,7 @@ fn shown(s: &ShadingElement, value: EffectValue) -> bool {
     match value {
         V::Thickness => s.outlined(),
         V::ExtendHorizontal | V::ExtendVertical | V::Round => s.boxed(),
+        V::MappingAngle | V::MappingSize | V::MappingAspect => s.coloring() == ColorType::Gradient,
         _ => true,
     }
 }

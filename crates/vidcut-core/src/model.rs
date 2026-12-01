@@ -8152,6 +8152,40 @@ pub enum SortBy {
     ZPosition,
 }
 
+/// How a shading element of a `text_plus` is colored.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorType {
+    /// One `color`.
+    #[default]
+    Solid,
+    /// The `stops` of a gradient, from the bottom to the top of the box of
+    /// its `mapping_level`.
+    Gradient,
+}
+
+/// The box that one gradient of a shading element spans. The box goes with
+/// the characters as they move and turn.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MappingLevel {
+    /// The picture.
+    FullImage,
+    /// The whole text: from the last baseline up to one em less the descent
+    /// of the font above the first baseline, as wide as the widest line.
+    Text,
+    /// Each line: its advance with the descent of the font added at each
+    /// side, from the descent to the ascent of the font.
+    Line,
+    /// Each word: its advance with the descent of the font added at each
+    /// side, from the descent to the ascent of the font.
+    Word,
+    /// Each character: its advance, from the descent to the ascent of the
+    /// font.
+    #[default]
+    Character,
+}
+
 /// The order of three turns in 3D. `xyz` turns about x first, then about y,
 /// then about z.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -8245,6 +8279,28 @@ pub struct ShadingElement {
     /// How much of it shows, from 0 to 1. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opacity: Option<f64>,
+    /// How it is colored. Usual: `solid`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_type: Option<ColorType>,
+    /// The colors of a `gradient`, from 2 to 64 stops. Left out, black at
+    /// 0 and white at 1.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stops: Vec<GradientStop>,
+    /// What one `gradient` spans. Usual: `character`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping_level: Option<MappingLevel>,
+    /// Turns a `gradient` counterclockwise about the middle of its box, in
+    /// degrees, from -1000000 to 1000000. Usual: 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping_angle: Option<f64>,
+    /// Makes a `gradient` longer about the middle of its box, from -1000000
+    /// to 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping_size: Option<f64>,
+    /// Makes a `gradient` longer along its own line, after `mapping_size`,
+    /// from -1000000 to 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping_aspect: Option<f64>,
     /// The width of an outline, thickness × S × W, from 0 to 1000000. The
     /// outline is centered on the edge. Usual: 0.02.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -8836,7 +8892,8 @@ pub struct EffectKeys {
 /// `y_rotation`, `center_z`, `perspective`, and the pivots, the angles, the
 /// shears and the sizes of its `character`, `word` and `line` transforms,
 /// from `character_pivot` to `line_y_rotation`. A shading element of a `text_plus` has `opacity`, its color, `softness_x`,
-/// `softness_y`, `shading_offset`, `shading_offset_z` and `priority`, with `thickness` on an
+/// `softness_y`, `shading_offset`, `shading_offset_z` and `priority`, `mapping_angle`,
+/// `mapping_size` and `mapping_aspect` of a gradient, with `thickness` on an
 /// outline, and `extend_horizontal`, `extend_vertical` and `round` on a
 /// border, and the pivot, the angles, the shears and the sizes of its
 /// `transform`, from `shading_pivot` to `shading_size_y`. A `background` has the four channels of each of its four
@@ -9008,6 +9065,9 @@ pub enum EffectValue {
     ShadingShearY,
     ShadingSizeX,
     ShadingSizeY,
+    MappingAngle,
+    MappingSize,
+    MappingAspect,
     Priority,
     TopLeftRed,
     TopLeftGreen,

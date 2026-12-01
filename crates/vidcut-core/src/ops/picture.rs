@@ -6,17 +6,17 @@ use crate::error::{Error, Result};
 use crate::keyframes::PictureValue;
 use crate::model::{
     AdaptiveMode, ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping, BlurFilter,
-    Border, CellShape, Clip, ClipScaling, ColorSpaceTransform, CompositeMode, Composition, Connect,
-    Crop, DaySky, DynamicZoom, Effect, EffectKeys, EffectKind, EffectValue, FastNoise, FillMethod,
-    FilmGrain, FilterMethod, FindValues, FitCharacters, GaussianBlur, Glow, GlowAlpha, GlowFraming,
-    GlowOutput, GradientRepeat, GradientStop, GradientType, GrainComposite, ImageFormat,
-    InterpolationSpace, Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Merge, MergeEdges,
-    MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel,
-    PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation,
-    PointOutput, Project, ReferenceTime, RotationOrder, ShadingElement, Sharpen, SortBy,
-    Stabilization, Stabilizing, SubPixel, TextLayout, TextPlus, TextTransform, Tool, TrackKind,
-    Tracker, TrackerMerge, TrackerOperation, Vignette, VignetteMode, VignetteShape, WindowMethod,
-    ZoomBox,
+    Border, CellShape, Clip, ClipScaling, ColorSpaceTransform, ColorType, CompositeMode,
+    Composition, Connect, Crop, DaySky, DynamicZoom, Effect, EffectKeys, EffectKind, EffectValue,
+    FastNoise, FillMethod, FilmGrain, FilterMethod, FindValues, FitCharacters, GaussianBlur, Glow,
+    GlowAlpha, GlowFraming, GlowOutput, GradientRepeat, GradientStop, GradientType, GrainComposite,
+    ImageFormat, InterpolationSpace, Mandelbrot, MandelbrotGradient, MappingLevel, Mask,
+    MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode,
+    PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Plasma,
+    PlasmaCircle, PlasmaOperation, PointOutput, Project, ReferenceTime, RotationOrder,
+    ShadingElement, Sharpen, SortBy, Stabilization, Stabilizing, SubPixel, TextLayout, TextPlus,
+    TextTransform, Tool, TrackKind, Tracker, TrackerMerge, TrackerOperation, Vignette,
+    VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use crate::request::{DynamicZoomSet, NodeInput, StabilizationSet};
 
@@ -1185,6 +1185,8 @@ fn plain_shading_checked(s: &ShadingElement) -> Result<ShadingElement> {
         ("offset", x),
         ("offset", y),
         ("offset z", s.offset_z),
+        ("mapping size", s.mapping_size),
+        ("mapping aspect", s.mapping_aspect),
     ];
     for (what, v) in shifts {
         let why = format!("a shading element's {what} is from -1000000 to 1000000");
@@ -1192,7 +1194,7 @@ fn plain_shading_checked(s: &ShadingElement) -> Result<ShadingElement> {
     }
     let c = &s.transform;
     let why = "a shading element's angles are from -1000000 to 1000000 degrees";
-    for v in [c.angle, c.x_rotation, c.y_rotation] {
+    for v in [c.angle, c.x_rotation, c.y_rotation, s.mapping_angle] {
         within(v, Mask::TURNS, why)?;
     }
     let parts = [c.pivot_z, c.shear_x, c.shear_y, c.size_x, c.size_y];
@@ -1217,6 +1219,12 @@ fn plain_shading_checked(s: &ShadingElement) -> Result<ShadingElement> {
         softness_y: s.softness_y.filter(|v| *v != usual.usual_soft()),
         offset: s.offset.filter(|o| *o != usual.usual_shift()),
         offset_z: s.offset_z.filter(|v| *v != 0.0),
+        color_type: s.color_type.filter(|c| *c != ColorType::Solid),
+        stops: stops_checked(&s.stops)?,
+        mapping_level: s.mapping_level.filter(|l| *l != MappingLevel::Character),
+        mapping_angle: s.mapping_angle.filter(|v| *v != 0.0),
+        mapping_size: s.mapping_size.filter(|v| *v != 1.0),
+        mapping_aspect: s.mapping_aspect.filter(|v| *v != 1.0),
         transform: TextTransform {
             rotation_order: None,
             ..s.transform.plain()

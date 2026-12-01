@@ -1287,6 +1287,13 @@ These facts come from measurements in Resolve Studio 21.2, by hand.
   - The slider of Pattern Width goes from 0.001 to 0.5. The field keeps a typed 1000000.
   - About 5 seconds later, Resolve 21.2.0.0006 crashes. The project has the state of its last automatic save.
   - vidcut refuses a pattern side outside 0.001 to 0.5, and a side of the search area outside 0.001 to 1 ([spec §8.19](spec.md#the-tracker)).
+- **The gradient of a Text+ border at Mapping Level Character does not follow the Size of the text.**
+  - A Word, Line or Text border then spans one box of an H at Size 1, about the axis of the border. The axis of a Text border is Center.
+  - At W 1920, the box is 993 px wide and 1535 px high, at Size 0.15 and at Size 0.3.
+  - Thus only a thin part of the gradient shows. With the usual stops, a Word border at Size 0.15 goes from 0.16 to 0.31.
+  - 5 script renders show it. They have a Word border at Size 0.15 and 0.3, a Line border, a Text border, and a Word border at Mapping Angle 90.
+  - A Character border, and a border at the Mapping Level of its own Level, take their own box.
+  - vidcut gives each border its own box at Mapping Level Character ([spec §8.19](spec.md#the-text-tool)).
 
 ## Resolve's imports
 

@@ -3,14 +3,14 @@ use std::collections::HashSet;
 use crate::effect_keys::Keyed;
 use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, Blur, BlurClipping,
-    BlurFilter, BorderLevel, CircleShape, Clip, Composition, Connect, DaySky, EffectKind,
-    EffectType, EffectValue, FastNoise, FilterMethod, FitCharacters, GradientRepeat, GradientStop,
-    GradientType, ImageFormat, InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, Mask,
-    MaskChannel, Merge, MergeEdges, MergeOperator, MotionPath, Node, NoiseColoring, NumberConnect,
-    PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, PivotType, Plasma, PlasmaCircle,
-    PlasmaOperation, PointOutput, Project, ReferenceTime, RotationOrder, ShadingElement, SortBy,
-    SubPixel, TextLayout, TextPlus, TextTransform, Tool, ToolType, Tracker, TrackerMerge,
-    TrackerOperation, WindowMethod,
+    BlurFilter, BorderLevel, CircleShape, Clip, ColorType, Composition, Connect, DaySky,
+    EffectKind, EffectType, EffectValue, FastNoise, FilterMethod, FitCharacters, GradientRepeat,
+    GradientStop, GradientType, ImageFormat, InterpolationSpace, JoinStyle, Mandelbrot,
+    MandelbrotGradient, MappingLevel, Mask, MaskChannel, Merge, MergeEdges, MergeOperator,
+    MotionPath, Node, NoiseColoring, NumberConnect, PaintMode, PathCenter, Pattern, PatternChannel,
+    PatternKind, PivotType, Plasma, PlasmaCircle, PlasmaOperation, PointOutput, Project,
+    ReferenceTime, RotationOrder, ShadingElement, SortBy, SubPixel, TextLayout, TextPlus,
+    TextTransform, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::FileClock;
@@ -1505,6 +1505,37 @@ impl RotationOrder {
     }
 }
 
+impl ColorType {
+    pub const ALL: [ColorType; 2] = [ColorType::Solid, ColorType::Gradient];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ColorType::Solid => "Solid",
+            ColorType::Gradient => "Gradient",
+        }
+    }
+}
+
+impl MappingLevel {
+    pub const ALL: [MappingLevel; 5] = [
+        MappingLevel::FullImage,
+        MappingLevel::Text,
+        MappingLevel::Line,
+        MappingLevel::Word,
+        MappingLevel::Character,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            MappingLevel::FullImage => "Full Image",
+            MappingLevel::Text => "Text",
+            MappingLevel::Line => "Line",
+            MappingLevel::Word => "Word",
+            MappingLevel::Character => "Character",
+        }
+    }
+}
+
 impl SortBy {
     pub const ALL: [SortBy; 2] = [SortBy::Priority, SortBy::ZPosition];
 
@@ -1695,6 +1726,29 @@ impl ShadingElement {
 
     pub fn alpha(&self) -> f64 {
         self.opacity.unwrap_or(1.0)
+    }
+
+    pub fn coloring(&self) -> ColorType {
+        self.color_type.unwrap_or_default()
+    }
+
+    pub fn colors(&self) -> &[GradientStop] {
+        match self.stops.is_empty() {
+            true => &Background::STOPS_USUAL,
+            false => &self.stops,
+        }
+    }
+
+    pub fn mapped(&self) -> MappingLevel {
+        self.mapping_level.unwrap_or_default()
+    }
+
+    pub fn mapping(&self) -> [f64; 3] {
+        [
+            self.mapping_angle.unwrap_or(0.0),
+            self.mapping_size.unwrap_or(1.0),
+            self.mapping_aspect.unwrap_or(1.0),
+        ]
     }
 
     pub fn width(&self) -> f64 {

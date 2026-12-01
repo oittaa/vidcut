@@ -903,6 +903,14 @@ fn shading_applied(s: &mut ShadingElement, left: &mut NodeChange) -> Result<()> 
     given(&mut left.shading_shear_y, &mut s.transform.shear_y);
     given(&mut left.shading_size_x, &mut s.transform.size_x);
     given(&mut left.shading_size_y, &mut s.transform.size_y);
+    given(&mut left.color_type, &mut s.color_type);
+    if let Some(stops) = left.stops.take() {
+        s.stops = stops;
+    }
+    given(&mut left.mapping_level, &mut s.mapping_level);
+    given(&mut left.mapping_angle, &mut s.mapping_angle);
+    given(&mut left.mapping_size, &mut s.mapping_size);
+    given(&mut left.mapping_aspect, &mut s.mapping_aspect);
     given(&mut left.priority, &mut s.priority);
     Ok(())
 }

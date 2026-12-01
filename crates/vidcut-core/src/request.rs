@@ -9,18 +9,18 @@ use crate::export::{EncoderChoice, ExportSettings};
 use crate::looks::{LookKind, SubtitleLook, TitleLook};
 use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, BackgroundFill, BlendMode, BlurClipping, BlurFilter,
-    Border, BorderLevel, CellShape, CircleShape, CompositeMode, Connect, CurvePoint, DuckDetect,
-    DynamicZoom, Ease, EbuLevel, EffectType, EffectValue, FillMethod, FilterMethod, FindModel,
-    FindValues, FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade,
+    Border, BorderLevel, CellShape, CircleShape, ColorType, CompositeMode, Connect, CurvePoint,
+    DuckDetect, DynamicZoom, Ease, EbuLevel, EffectType, EffectValue, FillMethod, FilterMethod,
+    FindModel, FindValues, FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade,
     GradeKeyKind, GradeWindow, GradientRepeat, GradientStop, GradientType, GrainComposite,
     GrainPreset, Handle, InterpolationSpace, JoinStyle, LowerThirdLine, MandelbrotGradient,
-    MaskChannel, MergeEdges, MergeOperator, Node, NoiseColoring, NumberConnect, PaintMode,
-    PathBend, PathCenter, PathSample, PatternChannel, PictureTool, PictureTransition, PivotType,
-    Place, PlasmaOperation, ReferenceTime, RotationOrder, SortBy, Stabilization, StabilizeMode,
-    Stabilizing, SubPixel, Subject, SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind,
-    TitleStyle, ToolType, TrackClip, TrackWay, TrackerMerge, TrackerOperation, TransformGamma,
-    TransformGamutMapping, TransformSpace, TransformToneMapping, VignetteMode, VignetteShape,
-    WindowKind, WindowMethod, WindowTrack, ZoomBox,
+    MappingLevel, MaskChannel, MergeEdges, MergeOperator, Node, NoiseColoring, NumberConnect,
+    PaintMode, PathBend, PathCenter, PathSample, PatternChannel, PictureTool, PictureTransition,
+    PivotType, Place, PlasmaOperation, ReferenceTime, RotationOrder, SortBy, Stabilization,
+    StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle, TextLayout, TitleAlign,
+    TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay, TrackerMerge,
+    TrackerOperation, TransformGamma, TransformGamutMapping, TransformSpace, TransformToneMapping,
+    VignetteMode, VignetteShape, WindowKind, WindowMethod, WindowTrack, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -9032,6 +9032,23 @@ pub struct NodeChange {
     /// How high each character of the shading element is, about its axis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shading_size_y: Option<f64>,
+    /// How the shading element is colored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_type: Option<ColorType>,
+    /// What one gradient of the shading element spans.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping_level: Option<MappingLevel>,
+    /// Turns the gradient of the shading element counterclockwise about the
+    /// middle of its box, in degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping_angle: Option<f64>,
+    /// Makes the gradient of the shading element longer about the middle of
+    /// its box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping_size: Option<f64>,
+    /// Makes the gradient of the shading element longer along its own line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping_aspect: Option<f64>,
     /// The place of the shading element in the stack, from -1000000 to
     /// 1000000. A higher priority draws over a lower one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -9236,8 +9253,9 @@ pub struct NodeChange {
     /// Where the gradient of a `background` ends, as `start`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<[f64; 2]>,
-    /// The colors of the gradient of a `background` or a `fast_noise`, from
-    /// 2 to 64 stops. They replace all the stops.
+    /// The colors of the gradient of a `background`, a `fast_noise` or a
+    /// shading element of a `text_plus`, from 2 to 64 stops. They replace all
+    /// the stops.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stops: Option<Vec<GradientStop>>,
     /// How the gradient of a `background` or a `fast_noise` blends the

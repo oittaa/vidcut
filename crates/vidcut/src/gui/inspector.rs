@@ -17,18 +17,18 @@ use vidcut_core::keyframes::PictureValue;
 use vidcut_core::model::{
     AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping,
     BlurFilter, Border, BorderLevel, CellShape, CircleShape, Clip, ClipRetime, ClipScaling,
-    ColorSpaceTransform, CompositeMode, Composition, Connect, DaySky, DynamicZoom, Ease, EbuLevel,
-    Effect, EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod,
-    FindModel, FindValues, FitCharacters, GaussianBlur, Generator, Glow, GlowAlpha, GlowFraming,
-    GlowOutput, Gradient, GradientRepeat, GradientStop, GradientType, GrainComposite, GrainPreset,
-    Hdr, InterpolationSpace, JoinStyle, Keyframe, Mandelbrot, MandelbrotGradient, Mask,
-    MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, NumberConnect,
-    NumberOutput, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture,
-    PictureTool, PivotType, Plasma, PlasmaOperation, PointOutput, Project, ReferenceTime, Retime,
-    RotationOrder, ShadingElement, Sharpen, SortBy, Speed, SubPixel, Subject, TextLayout, TextPlus,
-    Tool, ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, TransformGamma,
-    TransformGamutMapping, TransformSpace, TransformToneMapping, Upscaler, Vignette, VignetteMode,
-    VignetteShape, WindowMethod, ZoomBox,
+    ColorSpaceTransform, ColorType, CompositeMode, Composition, Connect, DaySky, DynamicZoom, Ease,
+    EbuLevel, Effect, EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain,
+    FilterMethod, FindModel, FindValues, FitCharacters, GaussianBlur, Generator, Glow, GlowAlpha,
+    GlowFraming, GlowOutput, Gradient, GradientRepeat, GradientStop, GradientType, GrainComposite,
+    GrainPreset, Hdr, InterpolationSpace, JoinStyle, Keyframe, Mandelbrot, MandelbrotGradient,
+    MappingLevel, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node,
+    NoiseColoring, NumberConnect, NumberOutput, PaintMode, PathCenter, Pattern, PatternChannel,
+    PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaOperation, PointOutput, Project,
+    ReferenceTime, Retime, RotationOrder, ShadingElement, Sharpen, SortBy, Speed, SubPixel,
+    Subject, TextLayout, TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge,
+    TrackerOperation, TransformGamma, TransformGamutMapping, TransformSpace, TransformToneMapping,
+    Upscaler, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use vidcut_core::ops::picture::{cleared, effect_checked, has_picture};
 use vidcut_core::place::{crop_unit, mapped};
@@ -1261,6 +1261,7 @@ fn node_speed(v: EffectValue) -> f64 {
         | EffectValue::LineXRotation
         | EffectValue::LineYRotation
         | EffectValue::ShadingAngle
+        | EffectValue::MappingAngle
         | EffectValue::ShadingXRotation
         | EffectValue::ShadingYRotation => 0.5,
         EffectValue::Blend
@@ -1304,6 +1305,8 @@ fn node_speed(v: EffectValue) -> f64 {
         | EffectValue::ShadingShearY
         | EffectValue::ShadingSizeX
         | EffectValue::ShadingSizeY
+        | EffectValue::MappingSize
+        | EffectValue::MappingAspect
         | EffectValue::ExtendHorizontal
         | EffectValue::ExtendVertical
         | EffectValue::Round => 0.005,
@@ -2036,7 +2039,35 @@ fn shading_rows(
         value(ui, &mut own, V::ExtendVertical, "Extend Vertical");
         value(ui, &mut own, V::Round, "Round");
     }
-    ink_row(ui, slot, &s, &mut own);
+    let types = (
+        &ColorType::ALL[..],
+        ColorType::label as fn(ColorType) -> &'static str,
+    );
+    let now = (s.coloring(), ColorType::default());
+    choice_row(ui, (slot, "Type", "color_type"), now, types, &mut own);
+    match s.coloring() {
+        ColorType::Solid => ink_row(ui, slot, &s, &mut own),
+        ColorType::Gradient => {
+            let stops = (s.colors(), !s.stops.is_empty(), None);
+            let name = format!("{} {e}", n.name);
+            gradient_rows(ui, (slot, &name), stops, &mut own);
+            let levels = (
+                &MappingLevel::ALL[..],
+                MappingLevel::label as fn(MappingLevel) -> &'static str,
+            );
+            let now = (s.mapped(), MappingLevel::default());
+            choice_row(
+                ui,
+                (slot, "Mapping Level", "mapping_level"),
+                now,
+                levels,
+                &mut own,
+            );
+            value(ui, &mut own, V::MappingAngle, "Mapping Angle");
+            value(ui, &mut own, V::MappingSize, "Mapping Size");
+            value(ui, &mut own, V::MappingAspect, "Mapping Aspect");
+        }
+    }
     value(ui, &mut own, V::SoftnessX, "Softness X");
     value(ui, &mut own, V::SoftnessY, "Softness Y");
     if t.sorting() == SortBy::Priority {
@@ -2216,7 +2247,7 @@ fn channels_folded(tool: &Tool, mut params: Value) -> Value {
 fn gradient_rows(
     ui: &mut egui::Ui,
     (slot, name): (usize, &str),
-    (colors, set, space): (&[GradientStop], bool, InterpolationSpace),
+    (colors, set, space): (&[GradientStop], bool, Option<InterpolationSpace>),
     acts: &mut Vec<Act>,
 ) {
     let id = ui.make_persistent_id(("inspector-gradient", slot, name));
@@ -2247,7 +2278,7 @@ fn gradient_rows(
         painter.rect_filled(
             column,
             0.0,
-            shown_color(Background::color_at(&stops, t, space)),
+            shown_color(Background::color_at(&stops, t, space.unwrap_or_default())),
         );
     }
     let x_of = |s: &GradientStop| bar.left() + s.position as f32 * width;
@@ -2293,7 +2324,7 @@ fn gradient_rows(
                 let mut more = stops.clone();
                 more.push(GradientStop {
                     position: t,
-                    color: Background::color_at(&stops, t, space),
+                    color: Background::color_at(&stops, t, space.unwrap_or_default()),
                 });
                 let (more, k) = stops_sorted(more, stops.len());
                 ui.data_mut(|d| d.insert_temp(picked_id, k));
@@ -2358,6 +2389,9 @@ fn gradient_rows(
         }
         ui.end_row();
     }
+    let Some(space) = space else {
+        return;
+    };
     let spaces = (
         &InterpolationSpace::ALL[..],
         InterpolationSpace::label as fn(InterpolationSpace) -> &'static str,
@@ -2414,7 +2448,7 @@ fn background_rows(
         );
         value(ui, acts, V::Start, "Start");
         value(ui, acts, V::End, "End");
-        let stops = (b.colors(), !b.stops.is_empty(), b.space());
+        let stops = (b.colors(), !b.stops.is_empty(), Some(b.space()));
         gradient_rows(ui, (slot, &n.name), stops, acts);
         value(ui, acts, V::Offset, "Offset");
         let repeats = (
@@ -2486,7 +2520,7 @@ fn noise_rows(
             }
         }
         NoiseColoring::Gradient => {
-            let stops = (f.colors(), !f.stops.is_empty(), f.space());
+            let stops = (f.colors(), !f.stops.is_empty(), Some(f.space()));
             gradient_rows(ui, (slot, &n.name), stops, acts);
             value(ui, acts, V::Offset, "Offset");
             let repeats = (
