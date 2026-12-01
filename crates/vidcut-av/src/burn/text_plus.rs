@@ -16,6 +16,8 @@ use super::{
 
 const LINE: f64 = 0.8;
 
+const SOFT_LAYERS: usize = 32;
+
 const WEIGHTS: [(&str, u16); 15] = [
     ("extralight", 200),
     ("ultralight", 200),
@@ -919,6 +921,7 @@ fn layered(shapes: Vec<Shape>, (pad, room): (f64, [f64; 2]), ordered: bool) -> V
             true => near.iter().max().map_or(0, |m| m + 1),
             false => free.unwrap_or(near.len()),
         };
+        let k = k.min(SOFT_LAYERS - 1);
         at.push(k);
     }
     let mut out: Vec<Vec<Shape>> = Vec::new();
@@ -929,6 +932,90 @@ fn layered(shapes: Vec<Shape>, (pad, room): (f64, [f64; 2]), ordered: bool) -> V
         out[k].push(shape);
     }
     out
+}
+
+struct Paint {
+    ink: [f32; 3],
+    alpha: f32,
+    stroke: Option<zeno::Stroke<'static>>,
+    outside: bool,
+    pad: f64,
+    tint: Option<(Vec<GradientStop>, [f64; 3])>,
+    size: (f64, f64),
+}
+
+impl Paint {
+    fn drawn(&self, shapes: &[Shape], all: [u32; 4]) -> Inked {
+        let edges = reach(shapes, self.pad, self.size);
+        let cover = || match (self.stroke, self.outside) {
+            (None, _) => painted(&edges, all, None),
+            (Some(s), false) => painted(&edges, all, Some(s)),
+            (Some(s), true) => {
+                let line = painted(&edges, all, Some(s));
+                let fill = painted(&reach(shapes, 0.0, self.size), all, None);
+                (line.iter().zip(&fill))
+                    .map(|(l, f)| l.max(*f) - f)
+                    .collect()
+            }
+        };
+        let [left, up, right, bottom] = all;
+        let rgba = match &self.tint {
+            None => cover()
+                .into_iter()
+                .map(|c| {
+                    let a = c * self.alpha;
+                    [self.ink[0] * a, self.ink[1] * a, self.ink[2] * a, a]
+                })
+                .collect(),
+            Some((stops, mapping)) => {
+                let color = |seen: &Turn, spot: [f64; 2]| {
+                    let level = level_at(seen, spot, *mapping);
+                    Background::color_at(stops, level, InterpolationSpace::Rgb)
+                };
+                let style = (self.stroke, self.stroke.is_some() && self.outside);
+                let painted = tinted(shapes, (all, self.pad, self.size), style, color);
+                (painted.into_iter())
+                    .map(|c| c.map(|v| v * self.alpha))
+                    .collect()
+            }
+        };
+        Inked {
+            left,
+            top: up,
+            width: right - left,
+            height: bottom - up,
+            rgba,
+        }
+    }
+}
+
+pub struct Inks {
+    layers: Vec<(Vec<Shape>, [u32; 4])>,
+    paint: Paint,
+}
+
+impl Inks {
+    pub fn bounds(&self) -> Option<[u32; 4]> {
+        (self.layers.iter().map(|l| l.1)).reduce(|a, e| {
+            [
+                a[0].min(e[0]),
+                a[1].min(e[1]),
+                a[2].max(e[2]),
+                a[3].max(e[3]),
+            ]
+        })
+    }
+
+    pub fn largest(&self) -> (u32, u32) {
+        let most = |side: fn(&[u32; 4]) -> u32| self.layers.iter().map(|l| side(&l.1)).max();
+        let width = most(|b| b[2] - b[0]).unwrap_or(0);
+        let height = most(|b| b[3] - b[1]).unwrap_or(0);
+        (width, height)
+    }
+
+    pub fn drawn(&self) -> impl Iterator<Item = Inked> + '_ {
+        (self.layers.iter()).map(|(shapes, all)| self.paint.drawn(shapes, *all))
+    }
 }
 
 fn grown(all: [u32; 4], [rx, ry]: [f64; 2], (w, h): (f64, f64)) -> [u32; 4] {
@@ -1008,7 +1095,7 @@ fn bounds(path: &[zeno::Command]) -> Option<[f32; 4]> {
     })
 }
 
-pub fn inked(key: &Lettering, sigmas: f64) -> Option<Vec<Inked>> {
+pub fn inked(key: &Lettering, sigmas: f64) -> Option<Inks> {
     let [
         size,
         tracking,
@@ -1340,63 +1427,34 @@ pub fn inked(key: &Lettering, sigmas: f64) -> Option<Vec<Inked>> {
         false => 0.0,
     };
     let room = (key.softened()).map_or([0.0; 2], |[x, y, ..]| [x, y].map(|s| (sigmas * s).ceil()));
-    let ink = [r, g, b].map(|c| c as f32);
-    let alpha = opacity as f32;
-    let drawn = |shapes: &[Shape]| -> Option<Inked> {
-        let edges = reach(shapes, pad, (w, h));
-        let all = grown(union(&edges)?, room, (w, h));
-        let cover = || match (outlined, key.outside) {
-            (false, _) => painted(&edges, all, None),
-            (true, false) => painted(&edges, all, Some(stroke)),
-            (true, true) => {
-                let line = painted(&edges, all, Some(stroke));
-                let fill = painted(&reach(shapes, 0.0, (w, h)), all, None);
-                (line.iter().zip(&fill))
-                    .map(|(l, f)| l.max(*f) - f)
-                    .collect()
-            }
-        };
-        let [left, up, right, bottom] = all;
-        let rgba = match tint {
-            None => cover()
-                .into_iter()
-                .map(|c| {
-                    let a = c * alpha;
-                    [ink[0] * a, ink[1] * a, ink[2] * a, a]
-                })
-                .collect(),
-            Some(t) => {
-                let stops: Vec<GradientStop> = (t.stops.iter())
-                    .map(|v| {
-                        let [position, r, g, b, a] = v.map(f64::from_bits);
-                        GradientStop {
-                            position,
-                            color: [r, g, b, a],
-                        }
-                    })
-                    .collect();
-                let mapping = t.mapping.map(f64::from_bits);
-                let color = |seen: &Turn, spot: [f64; 2]| {
-                    let level = level_at(seen, spot, mapping);
-                    Background::color_at(&stops, level, InterpolationSpace::Rgb)
-                };
-                let style = (outlined.then_some(stroke), outlined && key.outside);
-                let painted = tinted(shapes, (all, pad, (w, h)), style, color);
-                (painted.into_iter())
-                    .map(|c| c.map(|v| v * alpha))
-                    .collect()
-            }
-        };
-        Some(Inked {
-            left,
-            top: up,
-            width: right - left,
-            height: bottom - up,
-            rgba,
-        })
+    let tint = tint.map(|t| {
+        let stops: Vec<GradientStop> = (t.stops.iter())
+            .map(|v| {
+                let [position, r, g, b, a] = v.map(f64::from_bits);
+                GradientStop {
+                    position,
+                    color: [r, g, b, a],
+                }
+            })
+            .collect();
+        (stops, t.mapping.map(f64::from_bits))
+    });
+    let paint = Paint {
+        ink: [r, g, b].map(|c| c as f32),
+        alpha: opacity as f32,
+        stroke: outlined.then_some(stroke),
+        outside: key.outside,
+        pad,
+        tint,
+        size: (w, h),
     };
-    let layers = layered(shapes, (pad, room), tint.is_some());
-    Some(layers.iter().filter_map(|layer| drawn(layer)).collect())
+    let layers = (layered(shapes, (pad, room), paint.tint.is_some()).into_iter())
+        .filter_map(|layer| {
+            let all = grown(union(&reach(&layer, pad, (w, h)))?, room, (w, h));
+            Some((layer, all))
+        })
+        .collect();
+    Some(Inks { layers, paint })
 }
 
 #[cfg(test)]

@@ -3316,8 +3316,7 @@ fn fs_soft_over(in: Out) -> @location(0) vec4<f32> {
     let px = vec2<i32>(in.position.xy);
     let back = textureLoad(grade_base, px, 0);
     let q = px - soft_over.at.xy;
-    let size = vec2<i32>(textureDimensions(blur_source));
-    if any(q < vec2<i32>(0)) || any(q >= size) {
+    if any(q < vec2<i32>(0)) || any(q >= soft_over.at.zw) {
         return back;
     }
     let blurred = textureLoad(blur_source, q, 0);

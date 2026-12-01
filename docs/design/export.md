@@ -1612,7 +1612,10 @@ The draw:
       - A shape with a gradient goes into a layer after each layer of an earlier shape that it meets. Thus over keeps the order of the shapes.
       - With one color, over gives the same result in each order. Thus a shape goes into the first layer of no shape that it meets.
       - Each layer has room for the reach of the blur (`REACH`).
-    - `softened` blurs each layer on the GPU with the passes of the Gaussian blur, black past its edges (`blurred_between`).
+      - `layered` makes at most `SOFT_LAYERS` layers. The shapes past the limit go into the last layer. Why: the time of the blur then has a limit.
+    - `softened` takes one layer at a time. `Inks::drawn` draws it on the CPU. Then the GPU blurs it with the passes of the Gaussian blur, black past its edges (`blurred_between`).
+      - All the layers use the same textures. Each layer goes to the GPU in its own submission, when the layer before it is done.
+      - Why: the memory then holds at most two layers, at each Softness.
     - `fs_soft_over` mixes the blurred layer and the sharp layer by the blend, with the glow as a gain. It puts the result over the layers before it.
     - The key holds the softness as the two spreads, the gain and the blend. `Letters` keeps the soft texture.
     - The text is drawn at the size of the register. Why: all sizes of a Text+ follow the picture. Thus a smaller register gives the same text, smaller.
