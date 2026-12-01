@@ -27,7 +27,7 @@
 - Measure the pan of a Mono track into an LCR, an LRC, an LRCS and an LCRS bus.
 - Timeline Track and All Timeline Tracks as an Output Track.
 - Count the layers of buses that output to buses: six at most.
-- An Output Track of a bus of three or four channels: the layout and the channel order of the bus. Wait for the measurement of Output Tracks in MP4, MXF and WAV files.
+- An Output Track of a bus of three or four channels: the layout and the channel order of the bus.
 - Ls and Rs into the S of an LRCS and an LCRS bus.
 - Measure more pairs of buses: Stereo to 7.1, and the formats other than Mono, Stereo, 5.1 and 7.1.
 - Two or more Output Tracks in one WAV stream, one track after the other.
