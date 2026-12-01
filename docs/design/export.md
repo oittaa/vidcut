@@ -1503,7 +1503,8 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - `Merging::read_through` gives the filter and the turn of the joined map. It applies the rule of `Merging::of` to the angle of the map. The read of a Tracker has one step.
   - A node with a picture on its effect mask, or with Multiply by Mask and a mask, draws its own picture.
   - Why: the spec reads the foreground once through the joined transforms ([spec](../spec.md#the-merge)).
-- A Text+ gives one `Op::Text` for each shading element that is on, back to front. The `Inking` of the op holds the text and the element.
+- A Text+ gives one `Op::Text` for each shading element that is on, back to front. The `Inking` of the op holds the text and its elements.
+  - With `SortBy::Distance`, one `Op::Text` holds all the elements. Why: their characters draw in one order.
   - `TextPlus::drawn` gives the order. With `SortBy::ZPosition`, a stable sort by Offset Z follows the sort by Priority.
   - An `Op::Merge` puts each element over the elements behind it.
   - With no element on, an `Op::Clear` gives a clear register.
@@ -1584,7 +1585,7 @@ The draw:
   - `fs_noise` sums the layers of `perlin`, the noise that the Glow also uses. It reads the alpha of the map registers. Its gradient uses `paint_ramp`, as `fs_background` does. Its colors are not multiplied by their alpha either.
   - Both gradients average N x N samples in each pixel, and both use `gradient_repeat` for Repeat. `fs_noise` reads the maps once for each pixel.
   - `letters_into` draws an `Op::Text`. It clears the register and copies the text into it.
-    - `burn::inked` lays out the text on the CPU and draws one shading element, with premultiplied colors. It gives only the part of the picture that the element covers.
+    - `burn::inked` lays out the text on the CPU and draws the shading elements of the op, with premultiplied colors. It gives only the part of the picture that they cover.
     - It shapes each paragraph as one line. In a Text Box with Wrap, it then breaks the paragraph into lines (`broken`). Why: the tracking adds to the width of a line, and the shaper does not know it.
     - `broken` breaks at spaces. It breaks a word wider than the box between its letters.
     - In a Text Box with Clip, it keeps only the glyphs whose advance and font height are inside the box. It cuts no pixels.
@@ -1607,17 +1608,24 @@ The draw:
     - Then `tinted` draws each shape alone and puts it over the shapes before it. `level_at` gives the place of a pixel on the gradient, and `Background::color_at` its color.
     - The texture of the element stays in `Letters`, keyed by `burn::Lettering`. The key holds the text, the font, the values of the text and of the element, and the size of the picture. Thus a still text is laid out once.
     - The key holds a gradient as a `Tint`: the level, the mapping values and the stops.
-    - With softness, `layered` puts the shapes into layers. Two shapes go into different layers when their blurs meet.
-      - Why: each shape blurs alone. The blur of a layer is then the sum of the blurs of its shapes.
-      - A shape with a gradient goes into a layer after each layer of an earlier shape that it meets. Thus over keeps the order of the shapes.
-      - With one color, over gives the same result in each order. Thus a shape goes into the first layer of no shape that it meets.
+    - With Distance, `inked` sorts the shapes of all the elements by the distance of their axes from the eye, farthest first (`far`). At Perspective 0, `far` gives the depth.
+    - `layered` puts the shapes into layers. Each layer holds shapes of one element.
+      - Two shapes that meet go into different layers when one of them is soft, or when they are of different elements.
+      - Why: a soft shape blurs alone. The blur of a layer is then the sum of the blurs of its shapes.
+      - Sharp shapes of one element can share a layer. `painted` and `tinted` keep their order.
+      - With more than one element or with a gradient, a shape goes into a layer after each layer of an earlier shape that it meets. Thus over keeps the order of the shapes.
+      - With one element of one color, over gives the same result in each order. Thus a soft shape goes into the first layer of no shape that it meets.
       - Each layer has room for the reach of the blur (`REACH`).
-      - `layered` makes at most `SOFT_LAYERS` layers. The shapes past the limit go into the last layer. Why: the time of the blur then has a limit.
-    - `softened` takes one layer at a time. `Inks::drawn` draws it on the CPU. Then the GPU blurs it with the passes of the Gaussian blur, black past its edges (`blurred_between`).
-      - All the layers use the same textures. Each layer goes to the GPU in its own submission, when the layer before it is done.
-      - Why: the memory then holds at most two layers, at each Softness.
+      - The count of layers has no limit. Thus each shape can have its own layer, and the order of the shapes stays.
+      - A layer holds only its shapes. Thus a layer of few shapes has a small box.
+    - `softened` takes the layers in batches. `Inks::drawn` draws each layer of a batch on the CPU, into one buffer. The batch goes to the GPU in one submission.
+      - `SOFT_BATCH_BYTES` limits the bytes of the layer pictures in one batch. A layer larger than the limit goes alone.
+      - The next batch starts when the batch before it is done. Why: the memory then has a limit, at each Softness and at each count of layers.
+      - All the layers use the same textures. The GPU blurs a soft layer with the passes of the Gaussian blur, black past its edges (`blurred_between`).
     - `fs_soft_over` mixes the blurred layer and the sharp layer by the blend, with the glow as a gain. It puts the result over the layers before it.
-    - The key holds the softness as the two spreads, the gain and the blend. `Letters` keeps the soft texture.
+      - It draws only in the box of the layer (`draw_step_in`). Then that box goes back into the texture of all the layers.
+      - Why: the work of a layer then follows the size of its box, not the size of the text.
+    - The key holds the `burn::Lettering` of each element. It holds the softness as the two spreads, the gain and the blend. `Letters` keeps the texture of all the layers.
     - The text is drawn at the size of the register. Why: all sizes of a Text+ follow the picture. Thus a smaller register gives the same text, smaller.
   - `fs_composed_out` writes the result back into the converted picture, at its stored turn.
 - The converted picture then holds the alpha. Its parameters say so (`COMPOSED_ALPHA`, `COMPOSED_MODE`). Then `opacity` reads the alpha from it, and `placed` takes the colors as premultiplied.

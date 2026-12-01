@@ -1434,12 +1434,14 @@ const LETTERS_BYTES: usize = 64 << 20;
 
 const LETTERS_ENTRY_BYTES: usize = 1 << 10;
 
+const SOFT_BATCH_BYTES: u64 = 64 << 20;
+
 struct Lettered {
     texture: Texture,
     at: (u32, u32),
 }
 
-type Letters = ByBytes<Lettering, Option<Lettered>>;
+type Letters = ByBytes<Vec<Lettering>, Option<Lettered>>;
 
 #[derive(Default)]
 struct Worked {
@@ -1486,76 +1488,176 @@ fn lettered(gpu: &Gpu, inked: Inked) -> Lettered {
     }
 }
 
-fn softened(gpu: &Gpu, inks: Inks, soft: Option<[f64; 4]>) -> Option<Lettered> {
-    let Some([across, down, gain, blend]) = soft else {
+fn row_bytes(width: u32) -> u32 {
+    (width * 16).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+}
+
+fn layer_bytes(b: &[u32; 4]) -> u64 {
+    u64::from(row_bytes(b[2] - b[0])) * u64::from(b[3] - b[1])
+}
+
+fn batched(boxes: &[[u32; 4]]) -> Vec<std::ops::Range<usize>> {
+    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut held = 0;
+    for (k, b) in boxes.iter().enumerate() {
+        let more = layer_bytes(b);
+        match out.last_mut() {
+            Some(last) if held + more <= SOFT_BATCH_BYTES => {
+                last.end = k + 1;
+                held += more;
+            }
+            _ => {
+                out.push(k..k + 1);
+                held = more;
+            }
+        }
+    }
+    out
+}
+
+fn staged(
+    gpu: &Gpu,
+    drawn: &mut dyn Iterator<Item = Inked>,
+    boxes: &[[u32; 4]],
+) -> (wgpu::Buffer, Vec<Inked>) {
+    let size = boxes.iter().map(layer_bytes).sum::<u64>().max(16);
+    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("vidcut layers"),
+        size,
+        usage: wgpu::BufferUsages::COPY_SRC,
+        mapped_at_creation: true,
+    });
+    let mut layers: Vec<Inked> = Vec::with_capacity(boxes.len());
+    if let Ok(mut range) = buffer.get_mapped_range_mut(..) {
+        let mut at = 0;
+        for mut layer in drawn.take(boxes.len()) {
+            let row = row_bytes(layer.width) as usize;
+            let wide = layer.width.max(1) as usize;
+            for (j, line) in layer.rgba.chunks(wide).enumerate() {
+                let bytes: Vec<u8> = line
+                    .iter()
+                    .flatten()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect();
+                let from = at + j * row;
+                range
+                    .slice(from..from + bytes.len())
+                    .copy_from_slice(&bytes);
+            }
+            at += row * layer.height as usize;
+            layer.rgba = Vec::new();
+            layers.push(layer);
+        }
+    }
+    buffer.unmap();
+    (buffer, layers)
+}
+
+fn softened(gpu: &Gpu, inks: Inks) -> Option<Lettered> {
+    if inks.sharp() {
         return inks.drawn().next().map(|inked| lettered(gpu, inked));
-    };
+    }
     let all = inks.bounds()?;
     let size = (all[2] - all[0], all[3] - all[1]);
-    let mut back = Texture::new(gpu, size);
-    let mut out = Texture::new(gpu, size);
+    let back = Texture::new(gpu, size);
+    let out = Texture::new(gpu, size);
     let largest = inks.largest();
     let sharp = Texture::new(gpu, largest);
     let pair = [0, 1].map(|_| Texture::new(gpu, largest));
-    let ways: Vec<(Pass, bool)> = (passes([across; 4]).into_iter())
-        .map(|p| (p, false))
-        .chain(passes([down; 4]).into_iter().map(|p| (p, true)))
-        .collect();
+    let boxes: Vec<[u32; 4]> = inks.boxes().collect();
+    let mut drawn = inks.drawn();
     let mut done: Option<wgpu::SubmissionIndex> = None;
-    for (k, inked) in inks.drawn().enumerate() {
+    for (b, batch) in batched(&boxes).into_iter().enumerate() {
         if let Some(index) = done.take() {
             let _ = gpu.device.poll(wgpu::PollType::Wait {
                 submission_index: Some(index),
                 timeout: None,
             });
         }
+        let (buffer, layers) = staged(gpu, &mut drawn, &boxes[batch]);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        if k == 0 {
+        if b == 0 {
             drop(begin(
                 &mut encoder,
                 &back.view,
                 Some(wgpu::Color::TRANSPARENT),
             ));
         }
-        uploaded(gpu, &sharp, &inked);
-        let region = wgpu::Extent3d {
-            width: inked.width,
-            height: inked.height,
-            depth_or_array_layers: 1,
-        };
-        let at = [
-            inked.left - all[0],
-            inked.top - all[1],
-            inked.width,
-            inked.height,
-        ];
-        drop(inked);
-        drop(begin(
-            &mut encoder,
-            &pair[0].view,
-            Some(wgpu::Color::TRANSPARENT),
-        ));
-        encoder.copy_texture_to_texture(
-            sharp.texture.as_image_copy(),
-            pair[0].texture.as_image_copy(),
-            region,
-        );
-        let none = ([0.0; 4], [0.0; 4]);
-        let between = (&pair[0], &pair[1]);
-        let blurred = blurred_between(gpu, (&ways, BORDER_BLACK), none, between, &mut encoder);
-        let mut bytes = float_bytes(&[gain, blend, 0.0, 0.0]);
-        bytes.extend(at.iter().flat_map(|v| v.to_le_bytes()));
-        let views = Views {
-            source: &blurred.view,
-            start: &sharp.view,
-            second: &back.view,
-            mask: &back.view,
-            cells: None,
-        };
-        let step = (&gpu.blur().soft_over, &bytes[..]);
-        draw_step(gpu, step, views, &out.view, &mut encoder);
+        let mut offset = 0_u64;
+        for inked in layers {
+            let region = wgpu::Extent3d {
+                width: inked.width,
+                height: inked.height,
+                depth_or_array_layers: 1,
+            };
+            let row = row_bytes(inked.width);
+            encoder.copy_buffer_to_texture(
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset,
+                        bytes_per_row: Some(row),
+                        rows_per_image: Some(inked.height),
+                    },
+                },
+                sharp.texture.as_image_copy(),
+                region,
+            );
+            offset += u64::from(row) * u64::from(inked.height);
+            let [across, down, gain, blend] = inked.soft;
+            let ways: Vec<(Pass, bool)> = (passes([across; 4]).into_iter())
+                .map(|p| (p, false))
+                .chain(passes([down; 4]).into_iter().map(|p| (p, true)))
+                .collect();
+            let at = [
+                inked.left - all[0],
+                inked.top - all[1],
+                inked.width,
+                inked.height,
+            ];
+            let blurred = match ways.is_empty() {
+                true => &sharp,
+                false => {
+                    drop(begin(
+                        &mut encoder,
+                        &pair[0].view,
+                        Some(wgpu::Color::TRANSPARENT),
+                    ));
+                    encoder.copy_texture_to_texture(
+                        sharp.texture.as_image_copy(),
+                        pair[0].texture.as_image_copy(),
+                        region,
+                    );
+                    let none = ([0.0; 4], [0.0; 4]);
+                    let between = (&pair[0], &pair[1]);
+                    blurred_between(gpu, (&ways, BORDER_BLACK), none, between, &mut encoder)
+                }
+            };
+            let mut bytes = float_bytes(&[gain, blend, 0.0, 0.0]);
+            bytes.extend(at.iter().flat_map(|v| v.to_le_bytes()));
+            let views = Views {
+                source: &blurred.view,
+                start: &sharp.view,
+                second: &back.view,
+                mask: &back.view,
+                cells: None,
+            };
+            let step = (&gpu.blur().soft_over, &bytes[..]);
+            draw_step_in(gpu, step, views, (&out.view, Some(at)), &mut encoder);
+            let corner = wgpu::Origin3d {
+                x: at[0],
+                y: at[1],
+                z: 0,
+            };
+            let spot = |texture| wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: corner,
+                aspect: wgpu::TextureAspect::All,
+            };
+            encoder.copy_texture_to_texture(spot(&out.texture), spot(&back.texture), region);
+        }
         done = Some(gpu.submit([encoder.finish()]));
-        std::mem::swap(&mut back, &mut out);
     }
     Some(Lettered {
         texture: back,
@@ -1571,10 +1673,11 @@ fn letters_into(
 ) {
     drop(begin(encoder, &to.view, Some(wgpu::Color::TRANSPARENT)));
     let size = to.texture.size();
-    let key = Lettering::of(&inking.text, &inking.element, (size.width, size.height));
+    let key: Vec<Lettering> = (inking.elements.iter())
+        .map(|e| Lettering::of(&inking.text, e, (size.width, size.height)))
+        .collect();
     if !letters.contains(&key) {
-        let made =
-            crate::burn::inked(&key, REACH).and_then(|inks| softened(gpu, inks, key.softened()));
+        let made = crate::burn::inked(&key, REACH).and_then(|inks| softened(gpu, inks));
         let pixels = made.as_ref().map_or(0, |m| {
             let s = m.texture.texture.size();
             (s.width * s.height) as usize
@@ -2012,9 +2115,19 @@ impl<'a> Views<'a> {
 
 fn draw_step(
     gpu: &Gpu,
-    (pipeline, bytes): (&wgpu::RenderPipeline, &[u8]),
+    step: (&wgpu::RenderPipeline, &[u8]),
     views: Views<'_>,
     to: &wgpu::TextureView,
+    encoder: &mut wgpu::CommandEncoder,
+) {
+    draw_step_in(gpu, step, views, (to, None), encoder);
+}
+
+fn draw_step_in(
+    gpu: &Gpu,
+    (pipeline, bytes): (&wgpu::RenderPipeline, &[u8]),
+    views: Views<'_>,
+    (to, within): (&wgpu::TextureView, Option<[u32; 4]>),
     encoder: &mut wgpu::CommandEncoder,
 ) {
     let params = gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -2052,6 +2165,9 @@ fn draw_step(
         entries: &entries,
     });
     let mut drawing = begin(encoder, to, None);
+    if let Some([x, y, w, h]) = within {
+        drawing.set_scissor_rect(x, y, w, h);
+    }
     drawing.set_pipeline(pipeline);
     drawing.set_bind_group(0, &bind, &[]);
     drawing.draw(0..3, 0..1);

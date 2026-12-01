@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use vidcut_core::model::{
     Appearance, Background, BorderLevel, ColorType, CurvePoint, FitCharacters, GradientStop,
-    InterpolationSpace, JoinStyle, MappingLevel, RotationOrder, ShadingElement, TextLayout,
+    InterpolationSpace, JoinStyle, MappingLevel, RotationOrder, ShadingElement, SortBy, TextLayout,
     TextPlus,
 };
 
@@ -16,8 +16,6 @@ use super::{
 };
 
 const LINE: f64 = 0.8;
-
-const SOFT_LAYERS: usize = 32;
 
 const WEIGHTS: [(&str, u16); 15] = [
     ("extralight", 200),
@@ -74,6 +72,7 @@ pub struct Lettering {
     fit: FitCharacters,
     tint: Option<Tint>,
     soft: Option<[u64; 4]>,
+    far: bool,
     size: (u32, u32),
 }
 
@@ -170,11 +169,12 @@ impl Lettering {
                     .collect(),
             }),
             soft,
+            far: t.sorting() == SortBy::Distance,
             size,
         }
     }
 
-    pub fn softened(&self) -> Option<[f64; 4]> {
+    fn softened(&self) -> Option<[f64; 4]> {
         self.soft.map(|s| s.map(f64::from_bits))
     }
 }
@@ -194,7 +194,27 @@ pub struct Inked {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<[f32; 4]>,
+    pub soft: [f64; 4],
 }
+
+struct Look {
+    stroke: Option<zeno::Stroke<'static>>,
+    outside: bool,
+    pad: f64,
+    room: [f64; 2],
+    ink: [f32; 3],
+    alpha: f32,
+    colors: Option<(Vec<GradientStop>, [f64; 3])>,
+    soft: [f64; 4],
+}
+
+impl Look {
+    fn sharp(&self) -> bool {
+        self.room == [0.0; 2]
+    }
+}
+
+type Drawn = (Vec<(Shape, f64)>, Look);
 
 fn face_parts(style: &str) -> (Weight, Style, Stretch) {
     let name: String = style
@@ -940,13 +960,11 @@ fn character_boxes(line: &Line, wide: f64) -> Vec<[f64; 2]> {
         .collect()
 }
 
-fn layered(shapes: Vec<Shape>, (pad, room): (f64, [f64; 2]), ordered: bool) -> Vec<Vec<Shape>> {
-    if room == [0.0; 2] {
-        return vec![shapes];
-    }
-    let [rx, ry] = room.map(|r| r + pad + 1.0);
+fn layered(shapes: Vec<(usize, Shape)>, looks: &[Look], ordered: bool) -> Vec<(usize, Vec<Shape>)> {
     let spans: Vec<Option<[f64; 4]>> = (shapes.iter())
-        .map(|(path, _)| {
+        .map(|(e, (path, _))| {
+            let look = &looks[*e];
+            let [rx, ry] = look.room.map(|r| r + look.pad + 1.0);
             let [x0, y0, x1, y1] = bounds(path)?.map(f64::from);
             Some([x0 - rx, y0 - ry, x1 + rx, y1 + ry])
         })
@@ -956,92 +974,100 @@ fn layered(shapes: Vec<Shape>, (pad, room): (f64, [f64; 2]), ordered: bool) -> V
         _ => false,
     };
     let mut at: Vec<usize> = Vec::with_capacity(shapes.len());
-    for j in 0..shapes.len() {
-        let near: Vec<usize> = (0..j)
+    let mut owners: Vec<usize> = Vec::new();
+    for (j, &(e, _)) in shapes.iter().enumerate() {
+        let sharp = looks[e].sharp();
+        let near: Vec<(usize, bool)> = (0..j)
             .filter(|&i| touch(spans[i], spans[j]))
-            .map(|i| at[i])
+            .map(|i| (at[i], shapes[i].0 == e))
             .collect();
-        let free = (0..=near.len()).find(|k| !near.contains(k));
         let k = match ordered {
-            true => near.iter().max().map_or(0, |m| m + 1),
-            false => free.unwrap_or(near.len()),
+            false if sharp => 0,
+            false => (0..=near.len())
+                .find(|k| near.iter().all(|n| n.0 != *k))
+                .unwrap_or(near.len()),
+            true => {
+                let after = |&(k, same): &(usize, bool)| k + usize::from(!(same && sharp));
+                let least = near.iter().map(after).max().unwrap_or(0);
+                (least..owners.len())
+                    .find(|&k| owners[k] == e)
+                    .unwrap_or(owners.len())
+            }
         };
-        let k = k.min(SOFT_LAYERS - 1);
+        if k == owners.len() {
+            owners.push(e);
+        }
         at.push(k);
     }
-    let mut out: Vec<Vec<Shape>> = Vec::new();
-    for (shape, k) in shapes.into_iter().zip(at) {
-        if out.len() <= k {
-            out.resize_with(k + 1, Vec::new);
-        }
-        out[k].push(shape);
+    let mut out: Vec<(usize, Vec<Shape>)> = owners.into_iter().map(|e| (e, Vec::new())).collect();
+    for ((_, shape), k) in shapes.into_iter().zip(at) {
+        out[k].1.push(shape);
     }
     out
 }
 
-struct Paint {
-    ink: [f32; 3],
-    alpha: f32,
-    stroke: Option<zeno::Stroke<'static>>,
-    outside: bool,
-    pad: f64,
-    tint: Option<(Vec<GradientStop>, [f64; 3])>,
-    size: (f64, f64),
-}
-
-impl Paint {
-    fn drawn(&self, shapes: &[Shape], all: [u32; 4]) -> Inked {
-        let edges = reach(shapes, self.pad, self.size);
-        let cover = || match (self.stroke, self.outside) {
-            (None, _) => painted(&edges, all, None),
-            (Some(s), false) => painted(&edges, all, Some(s)),
-            (Some(s), true) => {
-                let line = painted(&edges, all, Some(s));
-                let fill = painted(&reach(shapes, 0.0, self.size), all, None);
-                (line.iter().zip(&fill))
-                    .map(|(l, f)| l.max(*f) - f)
-                    .collect()
-            }
-        };
-        let [left, up, right, bottom] = all;
-        let rgba = match &self.tint {
-            None => cover()
-                .into_iter()
-                .map(|c| {
-                    let a = c * self.alpha;
-                    [self.ink[0] * a, self.ink[1] * a, self.ink[2] * a, a]
-                })
-                .collect(),
-            Some((stops, mapping)) => {
-                let color = |seen: &Turn, spot: [f64; 2]| {
-                    let level = level_at(seen, spot, *mapping);
-                    Background::color_at(stops, level, InterpolationSpace::Rgb)
-                };
-                let style = (self.stroke, self.stroke.is_some() && self.outside);
-                let painted = tinted(shapes, (all, self.pad, self.size), style, color);
-                (painted.into_iter())
-                    .map(|c| c.map(|v| v * self.alpha))
-                    .collect()
-            }
-        };
-        Inked {
-            left,
-            top: up,
-            width: right - left,
-            height: bottom - up,
-            rgba,
+fn layer_inked(shapes: &[Shape], look: &Look, all: [u32; 4], (w, h): (f64, f64)) -> Inked {
+    let edges = reach(shapes, look.pad, (w, h));
+    let cover = || match (look.stroke, look.outside) {
+        (None, _) => painted(&edges, all, None),
+        (Some(stroke), false) => painted(&edges, all, Some(stroke)),
+        (Some(stroke), true) => {
+            let line = painted(&edges, all, Some(stroke));
+            let fill = painted(&reach(shapes, 0.0, (w, h)), all, None);
+            (line.iter().zip(&fill))
+                .map(|(l, f)| l.max(*f) - f)
+                .collect()
         }
+    };
+    let [left, up, right, bottom] = all;
+    let [r, g, b] = look.ink;
+    let alpha = look.alpha;
+    let rgba = match &look.colors {
+        None => cover()
+            .into_iter()
+            .map(|c| {
+                let a = c * alpha;
+                [r * a, g * a, b * a, a]
+            })
+            .collect(),
+        Some((stops, mapping)) => {
+            let color = |seen: &Turn, spot: [f64; 2]| {
+                let level = level_at(seen, spot, *mapping);
+                Background::color_at(stops, level, InterpolationSpace::Rgb)
+            };
+            let style = (look.stroke, look.stroke.is_some() && look.outside);
+            let painted = tinted(shapes, (all, look.pad, (w, h)), style, color);
+            (painted.into_iter())
+                .map(|c| c.map(|v| v * alpha))
+                .collect()
+        }
+    };
+    Inked {
+        left,
+        top: up,
+        width: right - left,
+        height: bottom - up,
+        rgba,
+        soft: look.soft,
     }
 }
 
 pub struct Inks {
-    layers: Vec<(Vec<Shape>, [u32; 4])>,
-    paint: Paint,
+    layers: Vec<(usize, Vec<Shape>, [u32; 4])>,
+    looks: Vec<Look>,
+    size: (f64, f64),
 }
 
 impl Inks {
+    pub fn sharp(&self) -> bool {
+        let [(e, ..)] = self.layers[..] else {
+            return false;
+        };
+        self.looks[e].sharp()
+    }
+
     pub fn bounds(&self) -> Option<[u32; 4]> {
-        (self.layers.iter().map(|l| l.1)).reduce(|a, e| {
+        (self.layers.iter().map(|l| l.2)).reduce(|a, e| {
             [
                 a[0].min(e[0]),
                 a[1].min(e[1]),
@@ -1052,15 +1078,49 @@ impl Inks {
     }
 
     pub fn largest(&self) -> (u32, u32) {
-        let most = |side: fn(&[u32; 4]) -> u32| self.layers.iter().map(|l| side(&l.1)).max();
+        let most = |side: fn(&[u32; 4]) -> u32| self.layers.iter().map(|l| side(&l.2)).max();
         let width = most(|b| b[2] - b[0]).unwrap_or(0);
         let height = most(|b| b[3] - b[1]).unwrap_or(0);
         (width, height)
     }
 
-    pub fn drawn(&self) -> impl Iterator<Item = Inked> + '_ {
-        (self.layers.iter()).map(|(shapes, all)| self.paint.drawn(shapes, *all))
+    pub fn boxes(&self) -> impl Iterator<Item = [u32; 4]> + '_ {
+        self.layers.iter().map(|l| l.2)
     }
+
+    pub fn drawn(&self) -> impl Iterator<Item = Inked> + '_ {
+        (self.layers.iter())
+            .map(|(e, shapes, all)| layer_inked(shapes, &self.looks[*e], *all, self.size))
+    }
+}
+
+pub fn inked(keys: &[Lettering], sigmas: f64) -> Option<Inks> {
+    let first = keys.first()?;
+    let size = (f64::from(first.size.0), f64::from(first.size.1));
+    let mut all: Vec<(usize, Shape, f64)> = Vec::new();
+    let mut looks: Vec<Look> = Vec::new();
+    for (shapes, look) in keys.iter().filter_map(|k| shaped(k, sigmas)) {
+        let e = looks.len();
+        all.extend(shapes.into_iter().map(|(s, far)| (e, s, far)));
+        looks.push(look);
+    }
+    if keys.iter().any(|k| k.far) {
+        all.sort_by(|a, b| b.2.total_cmp(&a.2));
+    }
+    let ordered = looks.len() > 1 || looks.iter().any(|l| l.colors.is_some());
+    let shapes = all.into_iter().map(|(e, s, _)| (e, s)).collect();
+    let layers = (layered(shapes, &looks, ordered).into_iter())
+        .filter_map(|(e, shapes)| {
+            let look = &looks[e];
+            let all = grown(union(&reach(&shapes, look.pad, size))?, look.room, size);
+            Some((e, shapes, all))
+        })
+        .collect();
+    Some(Inks {
+        layers,
+        looks,
+        size,
+    })
 }
 
 fn grown(all: [u32; 4], [rx, ry]: [f64; 2], (w, h): (f64, f64)) -> [u32; 4] {
@@ -1404,7 +1464,7 @@ pub fn text_plus_letters(a: &Arrangement) -> Option<Letters> {
     })
 }
 
-pub fn inked(key: &Lettering, sigmas: f64) -> Option<Inks> {
+fn shaped(key: &Lettering, sigmas: f64) -> Option<Drawn> {
     let [
         size,
         _,
@@ -1458,19 +1518,28 @@ pub fn inked(key: &Lettering, sigmas: f64) -> Option<Inks> {
     let tilt = turning([tilt_x, tilt_y, turn], key.orders[0]);
     let eye = [w / 2.0, h / 2.0];
     let shift = [x * w - eye[0], (1.0 - y) * h - eye[1]];
-    let place = |[px, py, pz]: [f64; 3]| {
-        let lifted = [
+    let lifted = |[px, py, pz]: [f64; 3]| {
+        let raised = [
             (px + right * unit) * layout,
             (py + up * unit) * layout,
             (pz + lift * unit) * layout,
         ];
-        let [lx, ly, lz] = turned(tilt, lifted);
-        let d = 1.0 + view * (lz / w + depth);
+        let [lx, ly, lz] = turned(tilt, raised);
+        [shift[0] + lx, shift[1] - ly, lz / w + depth]
+    };
+    let place = |p: [f64; 3]| {
+        let [x, y, z] = lifted(p);
+        let d = 1.0 + view * z;
         let d = if d.abs() < EDGE { f64::NAN } else { d };
-        zeno::Vector::new(
-            (eye[0] + (shift[0] + lx) / d) as f32,
-            (eye[1] + (shift[1] - ly) / d) as f32,
-        )
+        zeno::Vector::new((eye[0] + x / d) as f32, (eye[1] + y / d) as f32)
+    };
+    let far = |p: [f64; 3]| {
+        let [x, y, z] = lifted(p);
+        let k = view / w;
+        match view == 0.0 {
+            true => z,
+            false => (x * k).powi(2) + (y * k).powi(2) + (1.0 + view * z).powi(2),
+        }
     };
     let placed: Vec<Placed<'_>> = shown.iter().map(|(s, b, own)| (*s, *b, own)).collect();
     let tint = key.tint.as_ref();
@@ -1496,7 +1565,7 @@ pub fn inked(key: &Lettering, sigmas: f64) -> Option<Inks> {
             seen_of([[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(to))
         }
     };
-    let shapes: Vec<Shape> = match key.look {
+    let shapes: Vec<(Shape, f64)> = match key.look {
         Appearance::TextFill | Appearance::TextOutline => {
             let mut shapes = Vec::new();
             for &(shift, base, own) in &placed {
@@ -1517,11 +1586,12 @@ pub fn inked(key: &Lettering, sigmas: f64) -> Option<Inks> {
                     };
                     let own_axis = Some([middle, base]);
                     let axes = [own_axis, own_axis, word.map(|x| [shift + x, base]), whole];
-                    let to = |[x, y]: [f64; 2]| {
+                    let to3 = |[x, y]: [f64; 2]| {
                         let [x, y, z] = moved(&changes, axes, [x, y, 0.0]);
                         let [x, y] = stood.map_or([x, y], |s| s.at([x, y]));
-                        place([x, y, z])
+                        [x, y, z]
                     };
+                    let to = |p: [f64; 2]| place(to3(p));
                     let at = |p: zeno::Vector| {
                         to([shift + gx + f64::from(p.x), base + gy + f64::from(p.y)])
                     };
@@ -1534,7 +1604,7 @@ pub fn inked(key: &Lettering, sigmas: f64) -> Option<Inks> {
                     };
                     let mapped = seen([shift + a, base - font[1], shift + b, base + font[0]], &to);
                     if let Some(p) = finite(transformed(path, at)) {
-                        shapes.push((straightened(&p), mapped));
+                        shapes.push(((straightened(&p), mapped), far(to3([middle, base]))));
                     }
                 }
             }
@@ -1572,16 +1642,18 @@ pub fn inked(key: &Lettering, sigmas: f64) -> Option<Inks> {
                             };
                             let own_axis = Some([middle, base]);
                             let axes = [own_axis, own_axis, word.map(|w| [shift + w, base]), whole];
-                            let to = |[x, y]: [f64; 2]| {
+                            let to3 = |[x, y]: [f64; 2]| {
                                 let [x, y, z] = moved(&changes, axes, [x, y, 0.0]);
                                 let [x, y] = stood.at([x, y]);
-                                place([x, y, z])
+                                [x, y, z]
                             };
+                            let to = |p: [f64; 2]| place(to3(p));
                             let at = |p: zeno::Vector| to([f64::from(p.x), f64::from(p.y)]);
                             let b = [x, base - font[1], x + g.advance, base + font[0]];
                             let mapped = seen(b, &to);
                             if let Some(p) = finite(transformed(&path, at)) {
-                                shapes.push((straightened(&p), mapped));
+                                let axis = far(to3([middle, base]));
+                                shapes.push(((straightened(&p), mapped), axis));
                             }
                         }
                     }
@@ -1589,10 +1661,13 @@ pub fn inked(key: &Lettering, sigmas: f64) -> Option<Inks> {
                 }
                 None => (boxes(&placed, key.level, font).into_iter())
                     .filter_map(|(b, axes)| {
-                        let to = |[x, y]: [f64; 2]| place(moved(&changes, axes, [x, y, 0.0]));
+                        let to3 = |[x, y]: [f64; 2]| moved(&changes, axes, [x, y, 0.0]);
+                        let to = |p: [f64; 2]| place(to3(p));
                         let at = |p: zeno::Vector| to([f64::from(p.x), f64::from(p.y)]);
                         let path = straightened(&finite(transformed(&edge(b)?, at))?);
-                        Some((path, seen(b, &to)))
+                        let middle = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+                        let axis = far(to3(axes[0].unwrap_or(middle)));
+                        Some(((path, seen(b, &to)), axis))
                     })
                     .collect(),
             }
@@ -1615,9 +1690,9 @@ pub fn inked(key: &Lettering, sigmas: f64) -> Option<Inks> {
         true => pen / 2.0 * corner + 1.0,
         false => 0.0,
     };
-    let room = (key.softened()).map_or([0.0; 2], |[x, y, ..]| [x, y].map(|s| (sigmas * s).ceil()));
-    let tint = tint.map(|t| {
-        let stops: Vec<GradientStop> = (t.stops.iter())
+    let soft = key.softened().unwrap_or([0.0, 0.0, 1.0, 1.0]);
+    let colors = tint.map(|t| {
+        let stops = (t.stops.iter())
             .map(|v| {
                 let [position, r, g, b, a] = v.map(f64::from_bits);
                 GradientStop {
@@ -1628,22 +1703,17 @@ pub fn inked(key: &Lettering, sigmas: f64) -> Option<Inks> {
             .collect();
         (stops, t.mapping.map(f64::from_bits))
     });
-    let paint = Paint {
-        ink: [r, g, b].map(|c| c as f32),
-        alpha: opacity as f32,
+    let look = Look {
         stroke: outlined.then_some(stroke),
         outside: key.outside,
         pad,
-        tint,
-        size: (w, h),
+        room: [soft[0], soft[1]].map(|s| (sigmas * s).ceil()),
+        ink: [r, g, b].map(|c| c as f32),
+        alpha: opacity as f32,
+        colors,
+        soft,
     };
-    let layers = (layered(shapes, (pad, room), paint.tint.is_some()).into_iter())
-        .filter_map(|layer| {
-            let all = grown(union(&reach(&layer, pad, (w, h)))?, room, (w, h));
-            Some((layer, all))
-        })
-        .collect();
-    Some(Inks { layers, paint })
+    Some((shapes, look))
 }
 
 #[cfg(test)]

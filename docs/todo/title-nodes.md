@@ -1,6 +1,6 @@
 # Text+ and Merge nodes
 
-- Sort By Distance, the Image color type and Apply Softness to Fill Color of Text+.
+- The Image color type and Apply Softness to Fill Color of Text+.
 - Draw and edit the path of a Text+ in the viewer, with the tools of a polyline.
 - Keyframes on the path of a Text+, for an animated shape.
 - Measure the Text+ border on a circle at the Line and the Character level, on two lines.

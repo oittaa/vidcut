@@ -10,7 +10,7 @@ use crate::model::{
     InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Media, Merge,
     MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, NumberOutput, PaintMode, Pattern,
     Picture, PivotType, Plasma, PlasmaOperation, PointOutput, ReferenceTime, Scaling,
-    ShadingElement, Sharpen, TextPlus, Tool, Tracker, TrackerMerge, TrackerOperation,
+    ShadingElement, Sharpen, SortBy, TextPlus, Tool, Tracker, TrackerMerge, TrackerOperation,
     TransformGamutMapping, TransformToneMapping, VideoInfo, Vignette, VignetteMode, VignetteShape,
     WindowMethod,
 };
@@ -1421,7 +1421,7 @@ impl Painting {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Inking {
     pub text: TextPlus,
-    pub element: ShadingElement,
+    pub elements: Vec<ShadingElement>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2401,11 +2401,16 @@ pub fn composed(
             Tool::TextPlus(_) if n.pass_through => None,
             Tool::TextPlus(t) => {
                 let mut stack = None;
-                for element in t.drawn() {
+                let drawn = t.drawn();
+                let groups: Vec<Vec<ShadingElement>> = match t.sorting() {
+                    SortBy::Distance if !drawn.is_empty() => vec![drawn],
+                    _ => drawn.into_iter().map(|e| vec![e]).collect(),
+                };
+                for elements in groups {
                     let to = regs.taken();
                     let text = (**t).clone();
                     stages.push(Stage {
-                        op: Op::Text(Box::new(Inking { text, element })),
+                        op: Op::Text(Box::new(Inking { text, elements })),
                         from: Vec::new(),
                         to,
                     });
