@@ -6076,7 +6076,8 @@ pub enum Request {
     /// the viewer's row of Transform, Crop, Dynamic Zoom, Color, Effects
     /// Overlay, Smart Reframe and their buttons, `title_text` (the text of
     /// the selected title, or of the topmost title at the playhead, to edit
-    /// in place in the viewer),
+    /// in place in the viewer), `text_plus_text` (the text of a `text_plus`
+    /// node, to edit in place in the viewer of the effects page),
     /// `select_tool` (a tool to add on the effects page), `equalizer` (the
     /// Equalizer window of `track`), `dynamics` (the Dynamics window of
     /// `track`), `pan` (the Pan window of `track`), or `meters` (the meter
@@ -8092,6 +8093,11 @@ pub enum GuiPanel {
     /// Typing changes the title as `titles.set` with `text` does, and
     /// `gui.close` puts the change in.
     TitleText,
+    /// The text of a `text_plus` node, to edit in place in the viewer of the
+    /// effects page, with a caret at its end: the `text_plus` node that the
+    /// viewer shows the controls of last. Typing changes the node as
+    /// `comp.set` with `text` does, and `gui.close` puts the change in.
+    TextPlusText,
     /// The Select Tool window of the effects page: it finds a tool by its
     /// name or its kind, and adds it as a click in the Effects Library does.
     SelectTool,

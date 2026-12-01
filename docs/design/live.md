@@ -373,7 +373,7 @@ The bar and the Jobs button:
   - An effect tool uses the rows of the effect sections. `effect_main` adds its rows to the one grid of the node, and `effect_folds` puts its folds below that grid.
   - A value of an effect tool has its Keyframe button also before its first keyframe (`Knob::value_of`).
   - A Text+ shows one shading element at a time. `EffectsPage::element` holds it, and `gui.nodes` with `element` sets it. A click on the row of elements sends that request.
-- `Workspace::node_handles` draws the handles of each selected mask with `show_view_controls` on, and of each selected Merge.
+- `Workspace::node_handles` draws the handles of each selected mask with `show_view_controls` on, of each selected Merge and of each selected Text+.
   - For a selected Background with Type Gradient, it draws Start and End (`Grip::Start`, `Grip::End`) and the line between them.
   - A drag of a handle changes a copy of the composition (`Held`). It sends one `comp.set` when it stops.
   - A drag of the ring adds the turn of the pointer about the center on each frame (`swept`). Thus the angle can go past 360. The line of a Merge (`Grip::Spoke`) does the same.
@@ -381,6 +381,21 @@ The bar and the Jobs button:
   - A press takes the nearest handle (`reach`). A press inside the center square is at no distance from it. On a tie, the first handle in the list wins.
   - `merge_spots` gives the handles of a Merge, with the center and the arrows before the line and the ring. Its center and its arrows (`Grip::Across`, `Grip::Up`) move the Center by the move of the pointer (`merge_moved`). A mask's center goes to the pointer.
   - A Center that follows a tracker pattern shows its handles. A drag of them moves nothing and sends nothing (`pinned`).
+  - A Text+ has the handles of a Merge. `text_edge` also gives the box of a Text Box or the circle of a Circle (`TextEdge`).
+    - `edge_spots` gives the point of each side, or of the circle, that is nearest to the pointer (`Grip::Side`, `Grip::Rim`). A corner wins near its point.
+    - `text_sized` changes the Width and the Height by the move of the pointer in the turned box. A corner changes both in one `comp.set`.
+    - `text_edge` gives no edge with Angle X or Y, or with Center Z and Perspective. Why: it draws the box in the plane of the picture.
+- With a Text+ selected, a double-click in the viewer starts a `Typing::node` (`Workspace::text_plus_typing`).
+  - It works as the `Typing` of a title, with these differences:
+    - Each key is a step. Tab types a tab, and Esc does nothing.
+    - A press anywhere in the viewer moves the caret. Only a press outside the viewer ends the edit.
+    - A click whose press and release come in one frame also moves the caret (`Response::clicked`).
+    - The caret does not blink. Brackets show the selected letters.
+  - `burn::text_plus_letters` gives the box of each letter from the layout that the render uses (`arranged`).
+    - Its key is an `Arrangement`: the `Lettering` of the text with a plain shading element.
+    - It gives no letters for a Circle or a Path, for Angle X or Y, or for a level Transform that is not still. Why: each letter is a box in the plane of the picture.
+  - `Workspace::typed_text_plus` puts the typed text in the page composition and in the Inspector. When the edit ends, each step goes as its own `comp.set`.
+  - `gui.show` during an edit starts a new edit with the typed text. Why: the `comp.set` of the old edit is not in the project yet.
 - A tool from the Effects Library goes in with `comp.add`. The new node then becomes the selection through `gui.nodes`.
   - The Select Tool window (`GuiPanel::SelectTool`) adds its tool in the same way. `found_tools` puts the names that start with the text first.
     - While the window is open, its Find box keeps the keyboard focus. `Workspace::asking` stops the keys of the page behind it.

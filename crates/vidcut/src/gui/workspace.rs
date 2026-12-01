@@ -378,6 +378,11 @@ impl Workspace {
                     self.say(format!("Title Text: {e}"));
                 }
             }
+            GuiPanel::TextPlusText => {
+                if let Err(e) = self.type_text_plus_text() {
+                    self.say(format!("Text+: {e}"));
+                }
+            }
             GuiPanel::SelectTool => self.open_select_tool(),
             GuiPanel::EffectsSearch => self.open_effects_search(),
             GuiPanel::Equalizer
@@ -420,6 +425,7 @@ impl Workspace {
                     return Err("The meters are on the Audio page".into());
                 }
                 live::GuiChange::Show(GuiPanel::TitleText) => self.type_title_text()?,
+                live::GuiChange::Show(GuiPanel::TextPlusText) => self.type_text_plus_text()?,
                 live::GuiChange::Show(panel) => self.show_panel(panel, ctx),
                 live::GuiChange::Equalizer(track) => self.open_track_equalizer(&track)?,
                 live::GuiChange::Dynamics(track) => self.open_track_dynamics(&track)?,
@@ -543,6 +549,7 @@ impl Workspace {
             GuiPanel::EffectsOverlay => self.timeline.picture_grab.effects = false,
             GuiPanel::Tools => self.timeline.picture_grab.row = false,
             GuiPanel::TitleText => self.stop_title_text(),
+            GuiPanel::TextPlusText => self.stop_text_plus_text(),
             GuiPanel::SelectTool => self.close_select_tool(),
             GuiPanel::EffectsSearch => self.close_effects_search(),
             GuiPanel::Equalizer => self.close_track_equalizer(),
@@ -607,6 +614,7 @@ impl Workspace {
             (GuiPanel::EffectsOverlay, self.effects_overlay_shown()),
             (GuiPanel::Tools, self.timeline.picture_grab.row),
             (GuiPanel::TitleText, self.typing_title_text()),
+            (GuiPanel::TextPlusText, self.typing_text_plus_text()),
             (GuiPanel::SelectTool, self.select_tool_open()),
             (GuiPanel::EffectsSearch, self.effects_search_open()),
             (GuiPanel::Equalizer, self.track_equalizer_open()),
