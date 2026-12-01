@@ -300,7 +300,7 @@ pub struct Point {
     adaptive: AdaptiveMode,
     tolerance: f64,
     side: (usize, usize),
-    reach: [f64; 2],
+    look: Pointed,
     size: [f32; 2],
     picture: (usize, usize),
     first: Patch,
@@ -317,10 +317,6 @@ impl Point {
             PatternChannel::Auto => picked(p, [cx, cy], side),
             c => c,
         };
-        let reach = [
-            ((f64::from(look.search[0]) * pw - side.0 as f64) / 2.0).max(0.0),
-            ((f64::from(look.search[1]) * ph - side.1 as f64) / 2.0).max(0.0),
-        ];
         let half = [side.0 as f64 / 2.0, side.1 as f64 / 2.0];
         let plane = Plane::around(p, channel, [cx, cy], half);
         let first = Patch::of(&plane, plane.local([cx, cy]), side);
@@ -329,7 +325,7 @@ impl Point {
             adaptive: look.adaptive,
             tolerance: f64::from(look.tolerance),
             side,
-            reach,
+            look: look.clone(),
             size: [(w / pw) as f32, (h / ph) as f32],
             picture: p.size,
             now: first.clone(),
@@ -343,24 +339,31 @@ impl Point {
 
     fn halved(&self, plane: &Plane, at: [f64; 2]) -> Option<Patch> {
         let fine = self.side.0.min(self.side.1) >= COARSE;
-        let far = self.reach[0].max(self.reach[1]) > NEAR;
         let half = plane.half();
         let side = (self.side.0 / 2, self.side.1 / 2);
-        (fine && far).then(|| Patch::of(&half, half.local(at), side))
+        fine.then(|| Patch::of(&half, half.local(at), side))
     }
 
-    pub fn step(&mut self, p: &Rgba) -> Found {
-        let half = [0, 1].map(|i| self.side_of(i) / 2.0 + self.reach[i]);
+    fn reach(&self, frame: i64) -> [f64; 2] {
+        let search = self.look.search_at(frame);
+        let whole = [self.picture.0 as f64, self.picture.1 as f64];
+        [0, 1].map(|i| ((f64::from(search[i]) * whole[i] - self.side_of(i)) / 2.0).max(0.0))
+    }
+
+    pub fn step(&mut self, p: &Rgba, frame: i64) -> Found {
+        let reach = self.reach(frame);
+        let half = [0, 1].map(|i| self.side_of(i) / 2.0 + reach[i]);
         let plane = Plane::around(p, self.channel, self.last, half);
-        let guess = self.coarse.as_ref().and_then(|t| {
+        let far = reach[0].max(reach[1]) > NEAR;
+        let guess = self.coarse.as_ref().filter(|_| far).and_then(|t| {
             let small = plane.half();
-            let reach = self.reach.map(|r| r / 2.0);
+            let reach = reach.map(|r| r / 2.0);
             let (c, _) = search(&small, t, small.local(self.last), reach)?;
             Some(small.global(c))
         });
         let (around, reach) = match guess {
-            Some(g) => (g, self.reach.map(|r| r.min(NEAR))),
-            None => (self.last, self.reach),
+            Some(g) => (g, reach.map(|r| r.min(NEAR))),
+            None => (self.last, reach),
         };
         let mut score = 0.0;
         if let Some((c, s)) = search(&plane, &self.now, plane.local(around), reach) {

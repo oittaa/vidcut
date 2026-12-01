@@ -6547,7 +6547,7 @@ fn mutate(
             let k = pattern.unwrap_or(1);
             let on = (node.as_str(), k, *frame);
             let (media, start, plan, follow) = track_start(p, &id, on, playhead, (*way, *length))?;
-            let found = env.tracked(&media, &plan, follow, *download)?;
+            let found = env.tracked(&media, &plan, follow.clone(), *download)?;
             let (samples, score) =
                 crate::motion::followed(&found, start.base, &start.own, start.bounds);
             let ends = (start.frames.0 - start.base, start.frames.1 - start.base);
@@ -9466,7 +9466,7 @@ fn track_start(
         area: start.bounds.map(|v| v as f32),
         backward: way.backward(),
         forward: way.forward(),
-        point: start.point,
+        point: start.point.clone(),
         from: (start.select)
             .filter(|s| *s != start.frame)
             .map(|s| s - start.base),
@@ -10969,7 +10969,7 @@ fn reframe_move(env: &dyn Env, r: &ReframePlan) -> Result<crate::reframe::Moved>
             }
         }
         Follows::Reference { plan, follow, base } => {
-            let found = env.tracked(&r.media, plan, *follow, r.download)?;
+            let found = env.tracked(&r.media, plan, follow.clone(), r.download)?;
             crate::reframe::tracked(&found, *base, &r.files)
         }
     };

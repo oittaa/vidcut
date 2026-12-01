@@ -33,11 +33,14 @@ pub fn name(point: Option<&Pointed>) -> String {
         return format!("vittrack-{weights}");
     };
     let at = |v: f32| (f64::from(v) * 1e5).round() as i64;
+    let sizes: Vec<u8> = (p.search.iter().flatten())
+        .flat_map(|v| at(*v).to_le_bytes())
+        .chain(p.first.to_le_bytes())
+        .collect();
     format!(
-        "{}-{}x{}-{:?}-{:?}-{}",
+        "{}-{}-{:?}-{:?}-{}",
         point::NAME,
-        at(p.search[0]),
-        at(p.search[1]),
+        vidcut_core::fingerprint::short_digest(&sizes),
         p.channel,
         p.adaptive,
         at(p.tolerance)
@@ -350,18 +353,18 @@ impl Shown<'_> {
 }
 
 trait Follower<P> {
-    fn next(&mut self, picture: &P) -> Result<Found>;
+    fn next(&mut self, picture: &P, frame: i64) -> Result<Found>;
 }
 
 impl Follower<Picture> for Tracker<'_> {
-    fn next(&mut self, picture: &Picture) -> Result<Found> {
+    fn next(&mut self, picture: &Picture, _: i64) -> Result<Found> {
         self.step(picture)
     }
 }
 
 impl Follower<point::Rgba> for point::Point {
-    fn next(&mut self, picture: &point::Rgba) -> Result<Found> {
-        Ok(self.step(picture))
+    fn next(&mut self, picture: &point::Rgba, frame: i64) -> Result<Found> {
+        Ok(self.step(picture, frame))
     }
 }
 
@@ -378,7 +381,7 @@ pub fn track(
     source: &Path,
 ) -> Result<Tracked> {
     crate::cancel::stop()?;
-    if let Some(look) = follow.point {
+    if let Some(look) = &follow.point {
         let _turn = crate::turns::cpu_analysis()?;
         let walk = Walk {
             reader: Reader {
@@ -391,7 +394,7 @@ pub fn track(
             size: |p: &point::Rgba| p.size,
         };
         return walked(&walk, follow, source, |first, area| {
-            point::Point::start(first, area, &look)
+            point::Point::start(first, area, look)
         });
     }
     get_ready(dir, false)?;
@@ -446,7 +449,7 @@ fn walked<P, F: Follower<P>>(
             .part((f, f + 1), walk.seen)?
             .and_then(|mut p| p.pop())
     {
-        let moved = start(&then, area).next(&first)?;
+        let moved = start(&then, area).next(&first, at)?;
         let [x, y] = moved.center.map(f64::from);
         area = clipped([x * w, y * h, area[2], area[3]], size);
     }
@@ -477,7 +480,8 @@ fn walked<P, F: Follower<P>>(
                         Some(None) => return Err(ended(at + 1 + after.len() as i64)),
                         Some(Some(frame)) => frame,
                     };
-                    after.push(tracker.next(&(walk.seen)(&frame))?);
+                    let now = at + 1 + after.len() as i64;
+                    after.push(tracker.next(&(walk.seen)(&frame), now)?);
                     shown.report(after.len());
                 }
             }
@@ -494,12 +498,12 @@ fn walked<P, F: Follower<P>>(
                 whole = false;
                 break;
             };
-            for p in part.iter().rev() {
+            for (i, p) in part.iter().enumerate().rev() {
                 if crate::cancel::cancelled() {
                     whole = false;
                     break 'parts;
                 }
-                before.push(tracker.next(p)?);
+                before.push(tracker.next(p, start + i as i64)?);
                 shown.report(after.len() + before.len());
             }
             end = start;

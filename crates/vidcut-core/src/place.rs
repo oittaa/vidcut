@@ -2148,15 +2148,10 @@ fn referred(
     }
 }
 
-fn match_fit(
-    t: &Tracker,
-    (w, h): (f64, f64),
-    (start, now): (i64, f64),
-    offsets: bool,
-) -> Option<Fit> {
+fn match_fit(t: &Tracker, (w, h): (f64, f64), (start, now): (i64, f64)) -> Option<Fit> {
     let place = |p: &Pattern| {
         let a = p.area_at(now)?;
-        let [x, y] = if offsets { p.shift() } else { [0.0, 0.0] };
+        let [x, y] = p.shift();
         Some([(a.center[0] + x) * w, (a.center[1] - y) * h])
     };
     let span = |p: &Pattern| p.path.as_ref().and_then(|m| m.span());
@@ -2224,10 +2219,12 @@ fn match_fit(
         }
         let turn = v1[1].atan2(v1[0]) - v0[1].atan2(v0[0]);
         let pi = std::f64::consts::PI;
-        turns = (
-            turns.0 + wt * ((turn + pi).rem_euclid(2.0 * pi) - pi),
-            turns.1 + wt,
-        );
+        let turn = match turn {
+            t if t > pi => t - 2.0 * pi,
+            t if t < -pi => t + 2.0 * pi,
+            t => t,
+        };
+        turns = (turns.0 + wt * turn, turns.1 + wt);
         ratios = (ratios.0 + wt * r0 / r1, ratios.1 + wt);
     }
     Some(Fit {
@@ -2265,7 +2262,7 @@ pub fn point_output(
             return pattern()?.offset_position_at(now);
         }
         PointOutput::SteadyAxis => {
-            let to = match_fit(t, (w, h), (start, now), true)?.to;
+            let to = match_fit(t, (w, h), (start, now))?.to;
             return Some([to[0] / w, 1.0 - to[1] / h]);
         }
         PointOutput::SteadyPosition => -1.0,
@@ -2283,7 +2280,7 @@ pub fn point_output(
             (at(first.unwrap_or(now))?, at(now)?)
         }
         None => {
-            let f = match_fit(t, (w, h), (start, now), true)?;
+            let f = match_fit(t, (w, h), (start, now))?;
             (f.from, f.to)
         }
     };
@@ -2296,7 +2293,7 @@ pub fn number_output(
     size: (f64, f64),
     (start, now): (i64, f64),
 ) -> Option<f64> {
-    let f = match_fit(t, size, (start, now), true)?;
+    let f = match_fit(t, size, (start, now))?;
     Some(match output {
         NumberOutput::SteadyAngle => f.turn.to_degrees(),
         NumberOutput::SteadySize => f.steady,
@@ -2307,7 +2304,7 @@ pub fn number_output(
 
 fn matched(t: &Tracker, size: (f64, f64), (start, now): (i64, f64)) -> [[f64; 6]; 2] {
     let still = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
-    let Some(f) = match_fit(t, size, (start, now), false) else {
+    let Some(f) = match_fit(t, size, (start, now)) else {
         return [still, still];
     };
     let theta = match t.match_rotation {

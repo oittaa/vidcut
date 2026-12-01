@@ -1503,8 +1503,7 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
 - A Merge with a foreground gives an `Op::Merge`, which holds a `place::Merging`. Without a foreground, it gives the register of its background.
 - A Tracker with Match Move gives an `Op::Merge`. Its background is the background of the Tracker. Its masks and its Blend are those of the Tracker.
   - `place::match_fit` finds the pivots, the turn and the steady size. It reads the place of each pattern on the frame of the file and at its reference (`place::referred`).
-  - For the outputs, the place on the frame of the file has the offsets of the pattern. For the picture of Match Move, it has none.
-    - Why: the outputs with an offset are measured. The picture of Match Move with an offset is not.
+  - On the frame of the file, each place has the offsets of its pattern. At the reference, it has none. The outputs and the picture of Match Move use the same places.
   - `place::matched` makes the map of the move and its inverse from them.
   - It weighs each pattern by its fade (`place::eased`). `place::smoothed` gives the reference place of Start & End: a Catmull-Rom curve through the path.
   - FG Over BG reads the foreground through the inverse map, with the mode, the operator and the slider of the Tracker (`Tracker::merging`).

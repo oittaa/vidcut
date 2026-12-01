@@ -2288,7 +2288,7 @@ impl Live {
                         }
                         ReframeLook::Track(t) => {
                             let (media, plan, follow, download) = t.as_ref();
-                            handed.push(env.track(media, plan, *follow, *download)?);
+                            handed.push(env.track(media, plan, follow.clone(), *download)?);
                         }
                     }
                 }
@@ -2300,7 +2300,7 @@ impl Live {
             return Some(Box::new(move || {
                 let env = AvEnv::new();
                 let found = looks.iter().map(|(media, plan, follow, download)| {
-                    env.track(media, plan, *follow, *download)
+                    env.track(media, plan, follow.clone(), *download)
                 });
                 found.collect()
             }));
