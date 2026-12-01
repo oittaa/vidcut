@@ -4181,7 +4181,7 @@ The shading elements:
 - vidcut, for the softness (not measured):
   - With Outside Only, each outline loses only the fill of its own character.
   - A shape blurs only from its part inside the picture.
-  - Shapes whose blurs meet blur apart, up to a limit of layers. Past the limit, a shape blurs together with the last layer of its element.
+  - Shapes whose blurs meet blur apart. Each shape keeps its own blur, at each count of shapes.
 - Sort By sets the order of the elements (p. 2389). The menu has Priority, Distance and Z Position. Priority is the usual item.
 - With Priority, an element of a higher Priority draws over an element of a lower Priority. The slider moves an element to the front at the right (p. 2393).
   - Of two elements with the same Priority, the lower element draws over.
