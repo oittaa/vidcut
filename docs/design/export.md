@@ -547,8 +547,11 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - `Feed::pull` gives that mix before the fader, with the gain of the fader. `Feed::gather` and `AudioMix::mix` apply the gain.
   - A strip whose Compressor has a `Sidechain` gets a `SidechainMix` as its `key` (`render::sidechain_of`).
   - The `SidechainMix` holds the lanes and strips of the source track and of the tracks of its compound clips.
-  - Its first strip is that of the source track, with no mute, solo, fader, pan, ducking or effects. The other strips keep theirs.
-  - That first strip has the stereo law at the center (`SidechainMix::of_lanes`). Thus each channel of a mono source passes at 0 dB.
+  - Its first strip is that of the source track, with its leveler, Dynamics and equalizer, and no mute, solo, fader or pan. The other strips keep theirs.
+  - That first strip has the stereo law at the center. Thus each channel of a mono source passes at 0 dB.
+  - The Dynamics of that first strip have no `key`. Thus its Compressor reads its own sound.
+  - The `ducking` of the `SidechainMix` dips its lanes as the ducking of the source track does (`duck::planned`). `duck::hear` measures it with the ducking of the plan.
+  - Why: the measured Source comes after the equalizer, the Dynamics and the Ducker of its track, and before its fader.
   - `Mixed::process` reads the `SidechainMix` through an `AudioMix` of its own. `Dynamics::run_keyed` gives that mix only to the detector of the Compressor.
   - The `SidechainMix` seeks with its strip (`Mixed::seek_key`).
   - A track inside a compound clip has its `Sidechain` off in the plan, as its ducking is.

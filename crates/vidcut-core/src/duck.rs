@@ -592,7 +592,10 @@ pub fn hear(plan: &mut RenderPlan, p: &Project, measured: &mut Measure) -> Resul
         first: plan.range.0,
     };
     let mut missing: Vec<Unmeasured> = Vec::new();
-    for d in &mut plan.ducking {
+    let keys = (plan.strips.iter_mut())
+        .filter_map(|s| s.key.as_mut())
+        .flat_map(|k| k.ducking.iter_mut());
+    for d in plan.ducking.iter_mut().chain(keys) {
         hear_one(d, p, &clock, measured, &mut missing)?;
     }
     Ok(missing)
@@ -689,7 +692,10 @@ fn measuring(
 }
 
 pub fn hear_with(plan: &mut RenderPlan, p: &Project, env: &dyn Env, download: bool) -> Result<()> {
-    if plan.ducking.is_empty() {
+    let keyed = (plan.strips.iter())
+        .filter_map(|s| s.key.as_ref())
+        .any(|k| !k.ducking.is_empty());
+    if plan.ducking.is_empty() && !keyed {
         return Ok(());
     }
     hear(plan, p, &mut measuring(env, download)).map(drop)

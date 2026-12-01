@@ -7401,12 +7401,17 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
     - An Expander lowers the gain by (ratio − 1) dB for each dB of the level below the threshold, down to the Range.
     - A Gate lowers the gain by 4 dB for each dB of the level below the threshold, down to the Range. A Gate also lowers the gain by 0.1 dB.
     - The order is the Expander or Gate, the Compressor, the Limiter and Make Up.
+    - With each module off, a Make Up of 20 dB does not change the sound (1 case).
     - The window shows rounded times and ratios. The processor uses values near them. For example, a shown Attack of 17 ms is 16.818 ms.
   - The Sidechain has these rules:
     - On is gray and cannot be clicked until a Source is set. A Source with On off changes nothing.
     - With two tracks, the Source menu of A1 lists `--` and Audio 2. It lists no bus.
     - With On, the detector of the Compressor reads only the Source. The rules above apply with the Source as the input of the detector.
-    - The Source is the sound of its clips after their Volume, and before the mute, the fader and the pan of its track.
+    - The Source is the sound of its track after the equalizer, the Dynamics and the Ducker of the track (1 timeline, 3 processors).
+      - An equalizer Gain of −20 dB lowers the Source by 20 dB. A Ducker of 10 dB lowers it by 10 dB.
+      - A Compressor at 0 dB and 2:1 with Make Up 20 dB raises the Source by 20 dB. The Source is not cut at 0 dBFS.
+      - The Source is after the Volume of the clips, and before the mute, the fader and the pan of its track.
+      - The order of the equalizer and the Dynamics in the Source is not measured.
     - The Sidechain feeds only the Compressor. The Expander or Gate reads its own track.
     - The Limiter reads its own track after the Compressor, also with On (4 renders).
     - With the Limiter on, the gain is 0.1 dB lower, also below its threshold (1 timeline, thresholds −10 and −20).
@@ -7441,13 +7446,16 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
     - A change applies at once. A drag on a field makes one change when it stops.
     - Reset and Close are at the bottom of the window.
   - vidcut uses the processor above with the typed values. The ranges are those of the window, and the defaults are the shown values.
+  - vidcut: Make Up applies also with each module off ([todo](todo/audio-page.md)).
   - vidcut: Mix goes in a straight line from the compressed sound at 0 to the input at 100, as the manual says.
   - vidcut: other sample rates also run the detector once in each 3 samples (not measured).
   - vidcut: `dynamics.sidechain` holds `on` and the `source` track. `on` needs a source, and a track cannot be its own source.
   - vidcut: the Compressor column of the window has Source and Sidechain. Source lists `--` and the other audio tracks.
   - vidcut: the Source is the mix of the clips of its track, with their Volume, pan, fades and effects.
   - vidcut: the Source also has the sound of the compound clips of its track. Their tracks keep their mute, solo, fader, pan and effects.
-  - vidcut: the mute, solo, fader, pan and ducking of the Source track do not change the Source. Solo, ducking and the effects of the clips are not measured.
+  - vidcut: then the Source gets the ducking, the Dialogue Leveler, the Dynamics and the equalizer of its track, in this order.
+  - vidcut: the Compressor of the Source track reads its own track there, also with a Sidechain. This and the Dialogue Leveler are not measured.
+  - vidcut: the mute, solo, fader and pan of the Source track do not change the Source. Solo and the effects of the clips are not measured.
   - vidcut: the Source follows its track when the tracks are renumbered. When its track goes away, the Sidechain goes off with no Source.
   - vidcut has no Listen ([todo](todo/audio-page.md)).
   - vidcut: a track inside a compound clip has no Sidechain. Its Compressor reads its own track ([todo](todo/audio-page.md)).
