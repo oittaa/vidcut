@@ -8125,6 +8125,7 @@ The Audio page follows the Fairlight page of the manual.
     - On a Stereo track, the track pan and the clip pan act on the sends to a Stereo and a 5.1 bus (3 cases). They act as on the outputs.
     - The track pan of a 5.1 track acts on its sends to a Stereo and a 5.1 bus, as on its outputs (1 case). It does not move C or the LFE.
     - vidcut: a send with Pre takes these pans too (not measured).
+    - vidcut: a send pan of a Mono track acts in a bus with a C as a track pan does (not measured).
     - The track pan does not act on a send to a Mono bus (3 cases). A Stereo track gives L and R at 0 dB each to a Mono bus (2 cases).
     - The clip pan of a Stereo track did not act on its send to a Mono bus (1 case). vidcut: it acts there ([todo](todo/audio-page.md)).
   - vidcut: only a send of a Mono track has a pan. `send.add` and `send.set` refuse a pan on a send of another track.
@@ -8161,8 +8162,17 @@ The Audio page follows the Fairlight page of the manual.
     - A Mono track goes to the C of a bus that has a C, at 0 dB.
     - A Mono track goes to L and R of a Stereo bus with the mono pan law. At the center, each side is −3 dB.
     - The pan of a Mono track has no effect on a Mono bus.
-    - In a 5.1 or a 7.1 bus, a Mono track at 50L gives L and C at −3 dB each. At 100L, it gives L only. At 100B, it gives Ls and Rs at −3 dB each.
-    - vidcut does not pan a Mono track into a bus with a C yet. It gives the C only ([todo](todo/audio-page.md)).
+    - In a 5.1 bus, the pan of a Mono track goes between C and the near side (4 timelines, 7 pans). The far side gets nothing.
+      - The pan uses the mono pan law on a scale two times as wide. 25L is 50 toward C, 50L is the middle, and 75L is 50 toward L.
+      - Thus 25L gives C −0.4 dB and L −11.8 dB. 50L gives L and C at −3 dB each. 100L gives L only.
+      - A 7.1 bus gives the values of the 5.1 bus (1 timeline, 7 pans).
+    - Front/Back acts in a 5.1 and a 7.1 bus. It does not act in a Stereo or a Mono bus (4 timelines).
+      - At 50B, a 5.1 bus gets C at −11.8 dB, and Ls and Rs at −3.3 dB each (4 timelines).
+      - At 50B, a 7.1 bus gets its sides and its surrounds at −5.9 dB each, and no C (1 timeline).
+      - At 100B, a 5.1 and a 7.1 bus get only the two back channels, at −3 dB each.
+    - vidcut: the pan of a Mono track acts the same way in each bus with a C, L and R. The buses of three and four channels are not measured.
+    - vidcut: on a Mono track, the sum of the clip pan and the track pan follows the same rule (not measured).
+    - vidcut has no Front/Back ([todo](todo/audio-page.md)).
     - A Stereo track goes to L and R of a wider bus. Its pan acts there with the stereo pan law. It does not act on a Mono bus.
     - A Mono bus gets each channel of a track at 0 dB, except the LFE.
     - A bus without a C gets the C of a track at −3 dB on L and on R. A bus without an LFE does not get the LFE.
@@ -8194,11 +8204,12 @@ The Audio page follows the Fairlight page of the manual.
   - A bus that outputs to another bus has a pan. It acts as the pan of a track of the format of the bus (3 timelines, 12 cases).
     - A Stereo bus pans by the law of a Stereo track. No sound crosses to the other side. A 5.1 bus gets the same gains on L and R (5 cases).
     - A Mono bus pans into a Stereo bus by the law of a Mono track (4 cases).
+    - A Mono bus pans into a 5.1 bus by the law of a Mono track, between C and one side (1 timeline, 9 cases).
+      - One pan acts on its outputs to a Stereo bus and to a 5.1 bus at the same time.
     - A 5.1 bus into a Stereo bus: L and Ls take the left gain, R and Rs the right gain (3 cases).
     - The surrounds of that 5.1 bus keep their −3 dB. C keeps its level, and the LFE is dropped.
     - The pan does not act on the sound of the bus itself. It does not act on an output to a Mono bus (5 cases).
     - vidcut: `bus.set` with `pan` sets it, and `bus.list` gives it. The pan stays when the bus has no outputs, and then it acts on nothing.
-    - vidcut: a Mono bus gives only the C of a bus with a C, as a Mono track does ([todo](todo/audio-page.md)).
     - vidcut: the pan of a 7.1 bus, and of a 5.1 bus into a 5.1 or a 7.1 bus, follows the same rule (not measured).
     - vidcut: the strip of the bus has the pan bar of a track strip. A double-click opens its Pan window, with Left/Right and no switch.
     - The strip of that bus shows one pan in the layout of its own format (3 timelines). This is a 7.1 grid, a 5.1 grid, or one dot for Mono.

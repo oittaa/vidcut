@@ -352,20 +352,36 @@ fn conversion(from: u64, to: u64) -> Option<Vec<f32>> {
     Some(m)
 }
 
-fn aimed(from: u64, to: u64, law: PanLaw, pan: f64) -> Option<Vec<f32>> {
+fn mono_gains(to: u64, law: PanLaw, pan: f64) -> Vec<f32> {
     let c = ffi::AV_CH_FRONT_CENTER;
-    if from == c && to & FRONT == FRONT && to & c == 0 {
+    let none = f64::NEG_INFINITY;
+    let (left, right, center) = if to & c == 0 {
         let (left, right) = law.db(pan);
-        let side = |s: u64| {
-            if s == ffi::AV_CH_FRONT_LEFT {
-                decibels(left)
-            } else if s == ffi::AV_CH_FRONT_RIGHT {
-                decibels(right)
-            } else {
-                0.0
-            }
-        };
-        return Some(bits(to).into_iter().map(side).collect());
+        (left, right, none)
+    } else {
+        let (center, side) = law.db(2.0 * pan.abs() - 100.0);
+        match pan < 0.0 {
+            true => (side, none, center),
+            false => (none, side, center),
+        }
+    };
+    let gain = |s: u64| {
+        if s == ffi::AV_CH_FRONT_LEFT {
+            decibels(left)
+        } else if s == ffi::AV_CH_FRONT_RIGHT {
+            decibels(right)
+        } else if s == c {
+            decibels(center)
+        } else {
+            0.0
+        }
+    };
+    bits(to).into_iter().map(gain).collect()
+}
+
+fn aimed(from: u64, to: u64, law: PanLaw, pan: f64) -> Option<Vec<f32>> {
+    if from == ffi::AV_CH_FRONT_CENTER && to & FRONT == FRONT {
+        return Some(mono_gains(to, law, pan));
     }
     let m = placed(from, to, HALF);
     let (left, right) = law.track_gains(pan);
@@ -1497,7 +1513,7 @@ fn plays_on(piece: &AudioPiece, next: &AudioPiece) -> bool {
 
 enum Placing {
     Matrix(Option<Vec<f32>>),
-    Panned,
+    Panned(u64),
 }
 
 struct Fed {
@@ -1509,9 +1525,8 @@ struct Fed {
 
 impl Fed {
     fn new(to: usize, from: u64, into: u64) -> Self {
-        let c = ffi::AV_CH_FRONT_CENTER;
-        let placing = match from == c && into & FRONT == FRONT && into & c == 0 {
-            true => Placing::Panned,
+        let placing = match from == ffi::AV_CH_FRONT_CENTER && into & FRONT == FRONT {
+            true => Placing::Panned(into),
             false => Placing::Matrix(placed(from, into, 1.0)),
         };
         Self {
@@ -1666,18 +1681,18 @@ fn feed_into(
     let (pan, pans) = pan;
     let ch = strip.channels;
     match &fed.placing {
-        Placing::Panned => {
+        Placing::Panned(mask) => {
             let blocks = sum
                 .chunks(PAN_STEP)
                 .zip(into.chunks_mut(PAN_STEP * fed.channels));
             for (k, (block, out)) in blocks.enumerate() {
                 let at = pan + pans.get(k).copied().unwrap_or(0.0);
-                let (left, right) = strip.law.db(at);
-                let (left, right) = (decibels(left), decibels(right));
+                let gains = mono_gains(*mask, strip.law, at);
                 for (s, frame) in block.iter().zip(out.chunks_exact_mut(fed.channels)) {
                     let s = s * gain;
-                    frame[0] += s * left;
-                    frame[1] += s * right;
+                    for (o, g) in frame.iter_mut().zip(&gains) {
+                        *o += s * g;
+                    }
                 }
             }
         }

@@ -24,7 +24,7 @@
 - The color of a bus.
 - The Bus Format window: a selection of several rows, and the question before Remove of a bus in use.
 - The pan grid of a 5.1 and a 7.1 bus in the Mixer. vidcut shows the bar of a Stereo pan.
-- The pan of a Mono track and a Mono bus into a bus with a C. Seven pans are known on one timeline: measure two more.
+- Measure the pan of a Mono track into an LCR, an LRC, an LRCS and an LCRS bus.
 - Timeline Track and All Timeline Tracks as an Output Track.
 - Count the layers of buses that output to buses: six at most.
 - An Output Track of a bus of three or four channels: the layout and the channel order of the bus. Wait for the measurement of Output Tracks in MP4, MXF and WAV files.

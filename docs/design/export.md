@@ -583,12 +583,13 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - Into a mono bus, `placed` gives each speaker the power sum of its two gains into a stereo bus. The measured values of the spec follow from this rule.
   - The pan of a strip acts in `feed_into`, on each `Fed`. Thus the pan does not act on a mono bus.
   - `pan_sides` multiplies each left channel of the strip by the left gain and each right channel by the right gain. A center and the LFE keep their level.
-  - A mono strip into a bus with L and R but no C is `Placing::Panned`. Its gains come from the mono law at the pan of the track plus the pan of the clip.
+  - A mono strip into a bus with L and R is `Placing::Panned`. Its gains come from the mono law at the pan of the track plus the pan of the clip (`mono_gains`).
+    - Into a bus with a C, `mono_gains` puts the pan between C and the near side, on a scale two times as wide.
   - `Feed::pans` gives the clip pan of each block from the lanes (`Lane::pan_at`), at the output sample of the strip (`Mixed::at`). Thus the look ahead of the leveler does not move the pan.
   - `AudioMix::through_buses` adds the buses in the order of their outputs (`render::bus_order`). Each bus applies its fader and then adds its sound to its outputs, with `placed` at the fold of a bus.
   - `aimed` puts the pan of the bus (`BusMix`) into the matrix of each of its outputs, once, in `AudioMix::route`. The pan of a bus has no keyframes, so the mix of a block does not change.
     - A bus of two channels or more multiplies its left and right columns by the gains of its pan law. An output to a mono bus keeps its matrix.
-    - A mono bus into a bus with L and R but no C takes the gains of the mono law. `Placing::Panned` does the same for a strip.
+    - A mono bus into a bus with L and R takes its gains from `mono_gains`, as a mono strip does.
   - The sound of the plan is its bus, converted to the channels of the mix (`conversion`). That matrix comes from `swr_build_matrix2`.
   - Why: a track mixes in its own format. Thus the channels of a bus or an export do not change the Dynamics, the equalizer and the leveler of a track.
   - The first `OutputTrack` of an export (`AudioSettings::tracks`) is the bus of its plans. Left out, the channels of that track are the channels of its bus.
