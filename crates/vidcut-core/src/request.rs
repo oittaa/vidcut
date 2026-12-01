@@ -1879,7 +1879,7 @@ pub enum Request {
         format: Option<crate::model::TrackFormat>,
         /// Bus Outputs: the buses of the open timeline that an audio track
         /// outputs to (`B1`), at most 10. An empty list outputs to none,
-        /// and the track is not heard.
+        /// and the track is heard only through its sends.
         #[serde(default)]
         outputs: Option<Vec<String>>,
         /// Download what this computer doesn't have yet: Voice Isolation's
@@ -1936,8 +1936,9 @@ pub enum Request {
         look: Option<String>,
     },
     /// The buses of the open timeline in their order, `B1` first: each with
-    /// its id, name, format, channels, fader, mute, the buses it outputs to
-    /// and the audio tracks that output to it.
+    /// its id, name, format, channels, fader, mute, the buses it outputs to,
+    /// the audio tracks that output to it and the audio tracks that send to
+    /// it.
     #[serde(rename = "bus.list")]
     BusList {},
     /// Add Bus: add a bus at the end of the list, at most 256 buses with
@@ -1979,11 +1980,67 @@ pub enum Request {
         outputs: Option<Vec<String>>,
     },
     /// Delete Bus: remove a bus of the open timeline. The tracks and buses
-    /// that output to it lose that output. The other buses keep their ids.
-    /// `B1` cannot be removed.
+    /// that output to it lose that output, and the tracks lose their sends
+    /// to it. The other buses keep their ids. `B1` cannot be removed.
     #[serde(rename = "bus.remove")]
     BusRemove {
         /// The id of the bus (`B1`).
+        bus: String,
+    },
+    /// Add a Bus Send to an audio track of the open timeline: its sound to
+    /// one more bus, at a level and a pan of its own. A track has 10 sends
+    /// at most, one to each bus at most, and none to a bus that it outputs
+    /// to. A new send is at -inf, at the middle, after the fader, not
+    /// muted.
+    #[serde(rename = "send.add")]
+    SendAdd {
+        /// The audio track (`A1`).
+        track: String,
+        /// The bus that the send goes to (`B2`).
+        bus: String,
+        /// The level, in dB, from -100 to 10. -100 is -inf: the send is
+        /// silent. Left out, -100.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        level_db: Option<f64>,
+        /// The pan, from -100 (all the way left) to 100 (all the way
+        /// right). Only a send of a Mono track has a pan. Left out, 0.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pan: Option<f64>,
+        /// Pre: the send takes the sound before the fader and the mute of
+        /// the track. Left out, it takes the sound after them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pre: Option<bool>,
+    },
+    /// Change a Bus Send of an audio track: its level, its pan, Pre and
+    /// Mute.
+    #[serde(rename = "send.set")]
+    SendSet {
+        /// The audio track (`A1`).
+        track: String,
+        /// The bus of the send (`B2`).
+        bus: String,
+        /// The level, in dB, from -100 to 10. -100 is -inf: the send is
+        /// silent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        level_db: Option<f64>,
+        /// The pan, from -100 (all the way left) to 100 (all the way
+        /// right). Only a send of a Mono track has a pan.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pan: Option<f64>,
+        /// Pre: the send takes the sound before the fader and the mute of
+        /// the track. A solo of another track does not silence it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pre: Option<bool>,
+        /// Mute: the send is silent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mute: Option<bool>,
+    },
+    /// Remove a Bus Send of an audio track.
+    #[serde(rename = "send.remove")]
+    SendRemove {
+        /// The audio track (`A1`).
+        track: String,
+        /// The bus of the send (`B2`).
         bus: String,
     },
     /// Enable/disable video (D), mute, gain (dB, -100..30), pan, equalizer, Dialogue Leveler, compressor, Noise Reduction,

@@ -7972,7 +7972,7 @@ The Audio page follows the Fairlight page of the manual.
   - A click on the header makes the track the target of the edit functions (not measured).
   - Its right-click menu has Add Audio Track, Remove Track and Change Track Type to (§6).
 
-### 9.2 Buses (pp. 3802, 3810, 3812, 3813, 3930, 3938, 3960, 4124)
+### 9.2 Buses (pp. 3802, 3810, 3812, 3813, 3930, 3938, 3952, 3953, 3960, 4124)
 
 - **Buses** (pp. 3802, 3810):
   - Each timeline has its own buses. A new timeline has one bus, Bus 1. Each audio track outputs to Bus 1 (p. 3802).
@@ -8014,12 +8014,60 @@ The Audio page follows the Fairlight page of the manual.
   - The Bus Outputs of a strip have a plus button. It opens a menu of the buses. A pick adds the bus as an output (p. 3812). Ctrl+Click picks more buses (p. 3960).
   - vidcut: the menu has a box for each bus. A click on a box adds the bus or removes it. The menu of a bus does not list that bus.
   - `mixer.preview` plays the fader of a strip while it moves. Its `strip` is a track or a bus. `bus.set` keeps the level of a bus.
-  - vidcut: a compound clip that is open shows no bus strips and no Bus Outputs.
+  - vidcut: a compound clip that is open shows no bus strips, no Bus Outputs and no Bus Sends.
 - **Bus Outputs** (pp. 3802, 3813):
   - An audio track outputs to 10 buses at most (p. 3802).
   - `track.set` with `outputs` sets them, and `track.list` gives them.
-  - A track with no outputs is not heard.
+  - A track with no outputs and no sends is not heard.
   - A track inside a compound clip goes to the track that holds the clip. Its own outputs have no effect.
+- **Bus Sends** (pp. 3802, 3812, 3938, 3952, 3953):
+  - A Bus Send gives the sound of a track to a bus, with a level and a pan of its own (p. 3952).
+  - An audio track sends to 10 buses at most, in addition to its 10 outputs (p. 3802).
+  - A track has one send to a bus at most. It has no send to a bus that it outputs to.
+  - The plus button in the Bus Sends area of a strip lists the buses (pp. 3812, 3952).
+    - A bus that the track outputs to or sends to is grey.
+    - A click adds a send to that bus and closes the menu. Ctrl+Click also adds one send only.
+  - vidcut: `track.set` refuses an output to a bus that the track sends to (not measured).
+  - The Mixer shows each send as a rectangle with the name of its bus. The sends are in the order made.
+  - The "v" menu of a send has Remove Bus Send, then the buses. The bus of the send has a tick. The other buses are grey.
+  - A double-click on a send opens the window "Bus Sends - Audio 1". It has a block for each send, with these controls (p. 3953):
+    - Mute silences the send. It does not stop the outputs of the track. The window has no On button.
+    - Pre takes the sound before the fader and the mute of the track. Without Pre, the send takes the sound after them.
+    - Send Level goes from -inf to +10 dB. The field refuses a value outside -100 to +10. -100 is -inf.
+    - Pan is a knob and a field.
+  - A new send is at -inf, at C, with Mute off and Pre off.
+  - The level of the send adds in dB to the sound at the tap (2 timelines). At -inf, the bus gets no sound.
+  - The order of a strip is the Track FX, the effects, the Dynamics, the EQ, and then the pan and the buses (p. 3938).
+  - A send with Pre takes the sound after the EQ (1 case). vidcut: also after the Dynamics.
+  - A send after the fader follows the fader and the mute of the track (2 timelines).
+  - A send with Pre follows neither the fader nor the mute (2 timelines). A solo of another track did not silence it (1 case).
+  - vidcut: a solo of another track silences a send after the fader, as it silences the outputs (not measured).
+  - vidcut: a track with its fader at -inf gives no sound to its outputs and its sends after the fader. Its sends with Pre still get its sound.
+  - The pan of a send:
+    - The Pan field is bright on a send of a Mono track, also to a Mono and a 5.1 bus.
+    - It is dim on a send of a Stereo track. A dim field takes no value. Mute also dims it.
+    - A send of a Mono track at C gives -3 dB on each side of a Stereo bus (2 timelines). The pan of the track gives the same.
+    - From a tone at -20 dBFS, a send pan of 50L gives L -20.40 and R -31.80. A track pan of 50L gives the same.
+    - The pan of the track does not act on the send. The pan of the send does not act on the outputs (1 timeline).
+    - A send of a Stereo track keeps L and R apart (2 timelines).
+  - vidcut: only a send of a Mono track has a pan. `send.add` and `send.set` refuse a pan on a send of another track.
+  - vidcut: the pan of a Stereo track does not act on its sends either (not measured). A send of a Stereo track gets the pan of each clip alone.
+  - vidcut: the pan of each clip adds to the pan of the send, as it adds to the pan of the track (not measured).
+  - vidcut: a send goes into its bus by the rules of the mix below, with its own pan.
+  - vidcut: a track with no outputs is heard through its sends (not measured).
+  - `send.add`, `send.set` and `send.remove` change the sends of a track. `track.list` gives them, and `bus.list` gives the tracks that send to each bus.
+  - An add and a remove of a send are undo steps. A change of the level is not an undo step ([gotchas](gotchas.md#resolves-edits)).
+  - vidcut: each send request is one undo step.
+  - vidcut: the send requests refuse the tracks of a compound clip that is open, as the outputs do.
+  - vidcut: `bus.remove` removes the sends to the removed bus, as it removes the outputs (not measured).
+  - A bus also has Bus Sends (1 timeline). vidcut: a bus has no Bus Sends yet ([todo](todo/audio-page.md)).
+  - vidcut: the Sends row of a track strip has a button for each send, with the name of its bus, and the plus menu.
+  - vidcut: the menu of a send has Mute, Pre, Level, Pan and Remove Bus Send. A send that is muted, or at -inf, is dim.
+  - vidcut: the menu of a send stays open on a click inside it. A click outside it, or Remove Bus Send, closes it.
+  - vidcut: a value typed in Level or Pan goes in when the field loses focus, as one request.
+  - vidcut: the menu has no list of the buses. There is no Bus Sends window yet ([todo](todo/audio-page.md)).
+  - vidcut: the hover text of the button gives the name of the bus and the level. The level is not in the button yet.
+  - vidcut: Normalize Audio Levels measures a clip alone: without the buses, the outputs and the sends of its track.
 - **Bus to bus** (pp. 3802, 3930):
   - A bus outputs to other buses. It does not output to itself, also not through other buses.
   - The manual permits six layers of buses. vidcut does not count the layers yet ([todo](todo/audio-page.md)).
@@ -8081,6 +8129,7 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: a WAV, MP3, FLAC, M4A or Ogg file has no plus button. A switch to one of them keeps the first Output Track only.
   - An OTIO export of Resolve has no buses and no outputs.
   - vidcut: an OTIO export keeps the buses in the vidcut metadata of the timeline, and the outputs of each track in its own track metadata. A track that does not output to Bus 1 alone gives the note `bus_outputs_kept`.
+  - vidcut: the sends of a track also go in its track metadata. A track with sends gives the note `bus_sends_kept`.
 
 ## 10. Quick Export (Ch. 39, pp. 788–790, 4095–4096, 4104–4109)
 

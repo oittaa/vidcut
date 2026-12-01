@@ -2303,6 +2303,47 @@ impl Bus {
 
 pub const FIRST_BUS: &str = "B1";
 
+/// A Bus Send of an audio track: its sound to one more bus, at a level and
+/// a pan of its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BusSend {
+    /// The bus that it goes to (`B2`). Not a bus that the track outputs to.
+    pub bus: String,
+    /// The level, in dB, from -100 to 10. -100 is -inf: the send is silent.
+    pub level_db: f64,
+    /// The pan of the send, from -100 (all the way left) to 100 (all the
+    /// way right). Only a send of a Mono track has a pan. The pan of the
+    /// track does not act on the send. Left out at 0, the middle.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pan: f64,
+    /// Pre: the send takes the sound before the fader and the mute of its
+    /// track. A solo of another track does not silence it. Left out when
+    /// off: the send takes the sound after the fader and the mute.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pre: bool,
+    /// Mute: the send is silent. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mute: bool,
+}
+
+pub const SENDS_MOST: usize = 10;
+
+impl BusSend {
+    pub fn new(bus: &str) -> Self {
+        Self {
+            bus: bus.to_string(),
+            level_db: *crate::validate::FADER.start(),
+            pan: 0.0,
+            pre: false,
+            mute: false,
+        }
+    }
+
+    pub fn heard(&self) -> bool {
+        !self.mute && !crate::validate::fader_silent(self.level_db)
+    }
+}
+
 fn first_bus() -> Vec<String> {
     vec![FIRST_BUS.to_string()]
 }
@@ -2523,11 +2564,17 @@ pub struct Track {
     #[serde(default, skip_serializing_if = "TrackFormat::is_stereo")]
     pub format: TrackFormat,
     /// The buses of its timeline that an audio track outputs to (`B2`), at
-    /// most 10. A track with none is not heard. Inside a compound clip, the
-    /// track goes to the track that holds the clip instead. Left out when
-    /// it is `B1` alone, as on a new track.
+    /// most 10. A track with none is heard only through its sends. Inside a
+    /// compound clip, the track goes to the track that holds the clip
+    /// instead. Left out when it is `B1` alone, as on a new track.
     #[serde(default = "first_bus", skip_serializing_if = "is_first_bus")]
     pub outputs: Vec<String>,
+    /// The Bus Sends of an audio track, in the order made: at most 10, one
+    /// to each bus at most, and none to a bus of its `outputs`. A track with
+    /// no outputs is heard through its sends. Inside a compound clip, they
+    /// have no effect. Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sends: Vec<BusSend>,
     /// A name shown in the track header and the mixer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -14013,6 +14060,7 @@ impl Track {
             video_enabled: true,
             format: TrackFormat::Stereo,
             outputs: first_bus(),
+            sends: Vec::new(),
             name: None,
             transitions: Vec::new(),
             render_cache: true,

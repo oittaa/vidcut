@@ -8,7 +8,11 @@
 - The Inspector of an audio track, with the Dialogue Leveler of the track.
 - The Bus Assign window, and the Bus Outputs of a track header on the Audio page.
 - The Normalize switch of each Output Track on the Export page.
-- Bus Sends: ten more outputs of a track, each with a level and a pan.
+- The level and the bus color in the button of a Bus Send.
+- The Bus Sends window, and the list of the buses in the menu of a send.
+- The Bus Sends of a bus. A Stereo bus sent to a Mono bus gave -3 dB a channel in one case: measure more.
+- Measure Bus Sends: a Stereo track to a Mono bus, a 5.1 track, the pans of a Stereo track and a clip, and a solo.
+- Measure an output to a bus that the track sends to. vidcut refuses it.
 - VCAs.
 - The color of a bus, and Duplicate of the Bus Format window.
 - The Bus Format window: a selection of several rows, and the question before Remove of a bus in use.

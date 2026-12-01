@@ -122,6 +122,11 @@ Buses:
   - Each change sends one request at once: `bus.add`, `bus.remove`, or `bus.set` with a name or a format. Thus each change is one undo step.
   - `BusFormat` keeps only the selected row and the name that is typed. OK closes the window.
 - `Workspace::bus_strip` puts a strip for each bus at the right of the Mixer. It has the fader, the mute and the Bus Outputs.
+- Each fader and each meter of the Mixer gets the height that the rows under it leave (`mixer_panel`).
+  - Each strip measures its rows under the fader. `Mixer` keeps the tallest of them, and all faders end on one line.
+  - The rows stop above the horizontal scrollbar. Thus the bar does not cover the last row.
+  - When the tallest changes, egui lays out the frame again (`request_discard`). Thus wrapped rows of outputs or sends do not overflow.
+  - A fader is at least `BARS_LEAST` tall. In a panel that is too low, the Mixer scrolls.
 - A strip of a track and a strip of a bus share the fader (`Fader`). The fader sends `mixer.preview` while it moves, and `track.set` or `bus.set` when it stops.
 - `Workspace::outputs_row` shows the outputs of a strip. Its plus menu sends `track.set` or `bus.set` with `outputs`, one bus more or less.
 - The Export page has a row for each Output Track (`output_track`).
@@ -330,9 +335,14 @@ The bar and the Jobs button:
   - On these rows, a drag on the edge of a linked sound clip is a trim, not a J/L roll (`hit_clips`).
 - `audio_headers` draws the headers. The fader value (`fader_field`) sends what the fader of the Mixer sends.
 - `meter_row` draws the meters of the meter panel, and the loudness meter (`loudness_meter`) at their right.
+  - In the Mixer, the loudness meter is as tall as the Mix strip (`master_strip`).
   - While the meter panel shows, `mixer_panel` leaves out the loudness meter. Thus the page shows it once.
   - The headers, the meter panel and the Mixer read their levels from `timeline_levels`.
   - They share one peak hold for each track.
+- A resizable panel keeps the size that its content had in the frame before. Thus content that is larger than its panel makes the panel grow on each frame.
+  - `loudness_meter` gets the height of the whole meter. It lays out its buttons from the bottom first, and gives the rest to the bars.
+  - The label over each loudness bar counts in the height of that bar.
+  - `viewer_meter` puts its mute button past the right edge of the meter. The button takes no space in the panel.
 - The Export page and the Audio page hold the viewer on the timeline (`hold_timeline_viewer`). A switch to another page sets the earlier mode again (`free_viewer`).
 
 **The Effects page** ([spec §8.19](../spec.md#819-compositions-pp-1332-1385-1403-1420-21082111-2472-2480-2483-24902492-2500)).
