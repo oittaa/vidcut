@@ -2,7 +2,6 @@
 
 - Apply Softness to Fill Color of Text+. It is off on a new node.
 - The Clip and Brush image sources of Text+.
-- Measure the square of Text+ Image Sampling Area at Mapping Angle 0, at Mapping Size 0.2 and with Stretch to Fit.
 - Draw and edit the path of a Text+ in the viewer, with the tools of a polyline.
 - Keyframes on the path of a Text+, for an animated shape.
 - Measure the Text+ border on a circle at the Line and the Character level, on two lines.

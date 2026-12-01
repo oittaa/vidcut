@@ -421,13 +421,23 @@ impl Env for AvEnv {
         if a.info.audio.is_empty() || b.info.audio.is_empty() {
             return Ok(None);
         }
-        let with = format!("match-{}", paths::media_origin(b).name);
+        let with = format!("matches-{}", paths::media_origin(b).name);
         let key = analysis_file(a, &with);
         if let Some(found) = on_disk(&key, SoundMatch::from_bytes) {
             return Ok(found);
         }
-        let (x, y) = (self.audio_levels(a, 0)?, self.audio_levels(b, 0)?);
-        let found = vidcut_av::analysis::sound_match(&x, &y);
+        let mut found: Option<SoundMatch> = None;
+        for i in 0..a.info.audio.len() as u32 {
+            let x = self.audio_levels(a, i)?;
+            for j in 0..b.info.audio.len() as u32 {
+                let y = self.audio_levels(b, j)?;
+                if let Some(m) = vidcut_av::analysis::sound_match(&x, &y)
+                    && found.is_none_or(|f| m.score > f.score)
+                {
+                    found = Some(m);
+                }
+            }
+        }
         let (file, origin) = &key;
         let _ = disk_cache::write(file, &origin.stamp(&SoundMatch::to_bytes(found)));
         Ok(found)

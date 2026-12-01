@@ -458,7 +458,10 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - Two sets of files that do not match each other do not overlap. The later set starts one frame after the earlier one ends.
   - The whole files line up. An item with marks then uses only the frames between them, at the place of those frames.
     - The empty front stays. Thus marks at 100 to 400 on both files, 250 frames apart, give 650 frames.
-  - vidcut compares the first sound stream of each file, with all its channels (not measured).
+  - Each sound stream of a file counts, with all its channels.
+    - A match that is only in the second stream of a file was found. A match that is only in L, or only in R, of a stereo stream was found. Measured in 1 case each.
+    - Not measured: whether the streams and channels mix, or whether the best one counts.
+  - vidcut compares each sound stream of one file with each sound stream of the other file. The best match counts.
   - Each file is placed by its own sound. The row rule then acts in the order of the places ([gotchas](gotchas.md#resolves-edits)).
     - Thus of two files that overlap on a row, the earlier file stays whole. The later file loses its head.
     - A file that starts after the other file ends keeps all its frames.
@@ -4223,7 +4226,7 @@ The shading elements:
   - The stops have no keyframes, and the bar has no Interpolation Space.
 - An image fills the element with the picture of the node on its Color Image input (p. 2392). Image Source Tool is the usual source.
   - The other sources, Clip and Brush, are not in vidcut ([todo](todo/title-nodes.md)).
-  - The 33 cases below use Size 0.15. Most have two lines and a Four Corner Background of 1920 x 1080 on the input.
+  - The 36 cases below use Size 0.15. Most have two lines and a Four Corner Background of 1920 x 1080 on the input.
   - Mapping Level sets the box, as for a gradient.
   - Shading Mapping Maintain Aspect is the usual mapping. The picture is then as high as the box, and it keeps its aspect.
   - The picture is centered on the middle of the box (6 cases at Character, 1 at Word, 1 at Line).
@@ -4239,18 +4242,17 @@ The shading elements:
   - A Line box wider than the picture shows the picture again with Wrap (1 case).
   - Image Sampling Pixel, the usual, blends the four nearest pixels.
   - None takes one whole pixel of the picture. It is within one pixel of the place that Pixel blends (1 case, at Mapping Size 0.1).
-  - With a picture of small text, Area takes the mean of a square of the picture (2 cases, at Mapping Size 0.1 and Angle 30).
-  - The square has the sides of the picture. It is twice as wide as the step of one pixel of the text in the picture (1 case).
-  - In that case, the square gives each pixel within 0.021. A square that turns with the text gives twice the mean error, at each size.
+  - With a picture of small text, Area takes the mean of a box of the picture. The box has the sides of the picture.
+  - The box holds the picture under one pixel of the text. The pixel is 1920/1080 times as high as it is wide ([gotchas](gotchas.md#resolves-fusion-page)).
+  - This box gives each pixel within 0.003 (4 cases: Mapping Angle 0 and 30, Mapping Size 0.1 and 0.2, and Stretch to Fit).
   - With the Four Corner Background, Area gives the pixels of Pixel (2 cases, at Mapping Angle 0 and 30, [gotchas](gotchas.md#resolves-fusion-page)).
-  - Not measured: the square at another Mapping Angle or Mapping Size, or with Stretch to Fit.
   - With no node on the input, the element draws in its Color (2 cases, white and red).
   - With Apply Softness to Fill Color on, Softness blurs the colors with the alpha (1 case).
   - With it off, the sharp colors of the picture show under the blurred alpha (1 case).
   - In each case, Resolve stretches the picture by 1919/1918 ([gotchas](gotchas.md#resolves-fusion-page)).
 - vidcut, for the image:
   - Each pixel of the frame reads the place of the picture under it. vidcut does not stretch the picture by 1919/1918.
-  - Image Sampling None takes the pixel of the picture that holds the place. Area takes the mean of the square, with each picture.
+  - Image Sampling None takes the pixel of the picture that holds the place. Area takes the mean of the box under a square pixel, with each picture.
   - Softness blurs the colors with the alpha, as with Apply Softness to Fill Color on.
 - Apply Softness to Fill Color is off on a new node (1 case, and the default of the control). It is not in vidcut ([todo](todo/title-nodes.md)).
 
