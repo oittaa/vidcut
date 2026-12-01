@@ -1608,8 +1608,11 @@ The draw:
     - With the Canvas edges, it reads each pixel of the foreground in the reach of the kernel, as the spec does. It keeps the weights across in parts of `MERGE_CHUNK`.
     - The pixels outside the foreground are 0, and the sum of the weights still counts them. A reach with no pixel of the foreground gives 0 at once.
     - Thus the work for one pixel of the output is at most the size of the foreground.
-    - With the other edges, it reads at most `MERGE_CHUNK` pixels across and down. Where the kernel is wider, it reads every n-th pixel.
-    - Why: with these edges, each pixel of the output reads the whole reach. A full read at a small Size can stop the GPU.
+    - With the other edges, each pixel of the output reads the whole reach. A full read in one pass at a small Size can stop the GPU.
+    - Thus a read along the axes of a foreground that gets smaller goes in two passes (`merge_columns`). `fs_merge_across` reads across into a work picture (`across_room`).
+    - The work picture has a column for each column of the first step, also outside the frame with a turn. It has the rows of the foreground.
+    - Then `merge_read` reads down that picture, with `merge_along`. Each pass reads at most `MERGE_ALONG_MOST` pixels. Where the kernel is wider, it reads every n-th pixel.
+    - A read through a corner pin is not along the axes. It reads at most `MERGE_CHUNK` pixels across and down, in one pass.
     - The reach ends at `MERGE_SPAN` pixels from the corner of the foreground. Why: a Size near 0 would otherwise overflow the pixel numbers.
   - `merge_cover` stops the coverage of Normal and Screen at 1 when `Merging.clamp` is on.
   - The masks of a Merge go into one picture before the draw (`mask_room`, `mask_made`). `fs_merge` then mixes the background and the result by the mask and Blend.
@@ -1650,8 +1653,8 @@ The draw:
     - The `Op::Text` of an element with an image reads the register of the node on its color image input. `Inking` marks these elements in `images`.
       - An image element with no node on its input takes the Solid type. Thus it draws in its Color.
     - `softened` gives an image layer its colors before the blur. `fs_image_fill` reads the picture at the places in the layer.
-      - Pixel blends four pixels. None takes the nearest pixel. Area takes the mean of a grid of blends over a square.
-      - The square has the sides of the picture. It is twice as wide as the longest step to a next pixel in the picture.
+      - Pixel blends four pixels. None takes the nearest pixel. Area takes the mean of a grid of blends over a box.
+      - The box has the sides of the picture. It holds the picture under the pixel: the steps to the next pixel across and down.
       - The grid has at most `IMAGE_AREA_MOST` blends on each side.
     - A text with an image does not go into `Letters`. The encoder of the composition goes to the GPU first, and then the layers.
       - Why: the layers read the picture that the encoder draws, and the picture can change on each frame.

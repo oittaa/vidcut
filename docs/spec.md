@@ -458,7 +458,10 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - Two sets of files that do not match each other do not overlap. The later set starts one frame after the earlier one ends.
   - The whole files line up. An item with marks then uses only the frames between them, at the place of those frames.
     - The empty front stays. Thus marks at 100 to 400 on both files, 250 frames apart, give 650 frames.
-  - vidcut compares the first sound stream of each file, with all its channels (not measured).
+  - Each sound stream of a file counts, with all its channels.
+    - A match that is only in the second stream of a file was found. A match that is only in L, or only in R, of a stereo stream was found. Measured in 1 case each.
+    - Not measured: whether the streams and channels mix, or whether the best one counts.
+  - vidcut compares each sound stream of one file with each sound stream of the other file. The best match counts.
   - Each file is placed by its own sound. The row rule then acts in the order of the places ([gotchas](gotchas.md#resolves-edits)).
     - Thus of two files that overlap on a row, the earlier file stays whole. The later file loses its head.
     - A file that starts after the other file ends keeps all its frames.
@@ -1467,8 +1470,9 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - On a side with a gap, the gap changes in place of a clip.
     - The slide stops one frame short of an earlier clip that does not touch it. It stops at the timeline's start.
     - A slide right stops in the same way at a later clip.
-    - A clip with a gap on both sides also slides. (not measured)
-  - L slides the clip right. It also slips its content right, to earlier frames, as a drag does.
+    - A clip with a gap on both sides also slides. Each gap changes by the amount of the slide, and the other clips do not change. Measured in 3 timelines, both ways.
+  - In Slide, L slides the clip right and J slides it left. The clip keeps its source frames. Its left offset did not change in 6 slides.
+  - In Slip, L slips the content right, to earlier frames, as a drag does.
   - Space plays around the playhead, and Up/Down go to another edit (D32, [gotchas](gotchas.md#resolves-edits)).
   - W again deselects the edit.
 
@@ -2130,7 +2134,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut: a title has a Zoom X and a Zoom Y. `titles.set` takes one number for both, or `[x, y]`.
     - The Zoom row of the Title section has Zoom X, a link button and Zoom Y, in percent.
     - The link is a switch of the title, and of each line of a lower third. `titles.set` sets it as `zoom_link`.
-    - A click on the link button changes only the switch. The zoom values stay as they are. (not measured)
+    - A new title has the link on. A new Text title in Resolve has it on, as measured.
+    - A click on the link button changes only the switch. The zoom values stay as they are, also when Zoom X and Zoom Y differ. Measured in 6 clicks, 3 each way.
     - With the link on, a number in one box goes into the other box too.
     - OTIO keeps the switch as `transformationZoomLink`.
     - A drag of a corner in the viewer keeps the ratio of Zoom X to Zoom Y.
@@ -2459,12 +2464,19 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut: a double-click adds the effect to the first selected clip with a picture.
   - vidcut: the right-click menu of an effect has Add to Selected Clips. It adds the effect to each selected clip with a picture.
   - Shift+Space opens the Effects Search window on the Cut, Edit, Color and Fairlight pages (p. 1144). A click on an effect there adds it to the selected clip.
+    - On the Edit page, each selected clip with a picture gets the effect (2 cases). Then the window closes.
+    - With no selected clip, the clip under the playhead gets it (2 cases).
+    - The list holds only the items that the selection can take. With only a sound clip selected, it has no video effects. No warning shows.
+    - The list also has generators, Adjustment Clip, transitions and sound effects. A generator from it goes on a new track at the playhead.
+    - On the Color page, the effect goes into the current node of the current clip, as an OpenFX of the grade (4 cases).
+      - A second effect takes the place of the first in that node (2 cases). The other selected clips get nothing (1 case).
+      - The effect list of the clip on the Edit page does not change.
   - vidcut: Effects Search finds an effect by its name or its group, as the search of the Effects tab does (p. 1144). The names that start with the text come first.
-  - vidcut: a click on an effect adds it to the first selected clip with a picture, as the double-click does (not measured).
-  - vidcut: then the window closes (not measured).
-  - vidcut: Up and Down pick an effect, and Return adds it.
-  - vidcut: with no selected clip that has a picture, the window shows a warning and adds nothing (not measured).
-  - vidcut: on the Color page, the effect goes to the selected clip of the timeline, as on the Cut page (not measured).
+  - vidcut: a click on an effect adds it as on the Edit page, and the window closes. Up and Down pick an effect, and Return adds it.
+    - The clip under the playhead is the clip on the highest video track. Only one video track is measured.
+    - With no clip that can take an effect, the list shows No Results Found.
+    - The list has only the video effects ([todo](todo/effects-library.md)).
+  - vidcut: on the Color page, the effect goes only to the current clip. It goes into the effects of the clip, because a node takes no effect yet ([todo](todo/color-page.md)).
   - vidcut: on the Effects page, Shift+Space opens the Select Tool window, and Effects Search does not open.
   - A generator takes no effect. A drag on the Cut page, a drag on the Edit page and the scripting API add none.
   - vidcut: `effects.add` refuses a generator. A drag of a card onto a generator does nothing, and the double-click and Add to Selected Clips skip it.
@@ -3688,6 +3700,9 @@ The transform of the foreground (pp. 2213, 2218):
   - Nearest Neighbor takes the pixel under the point.
   - Each other filter weighs the pixels near the point by a kernel k(d), across and down. d is the distance in pixels of the foreground. The weights add up to 1.
   - Where the foreground gets smaller by a factor, the kernel gets wider by that factor. Nearest Neighbor stays one pixel.
+    - Measured at Sizes under 1 with Sinc, Linear, Quadratic, Gaussian, Mitchell and Box, each to 0.000001.
+    - Box then gives the mean of the foreground over the square of each output pixel (4 cases).
+    - At Size 2, Sinc, Cubic and Linear are not wider (3 cases).
   - Box: 1 for d under 0.5, and 0.5 at 0.5. Thus it takes the nearest pixel where the foreground gets larger.
   - Linear: 1 − d, out to 1. Quadratic: the quadratic B-spline, out to 1.5.
   - Cubic: the cubic B-spline, out to 2. Catmull-Rom: the Catmull-Rom spline, out to 2.
@@ -3744,48 +3759,25 @@ The transform of the foreground (pp. 2213, 2218):
   - A wide kernel reads each pixel in its reach. Sinc at the Sizes 0.2, 0.1 and 0.05 reads 40, 80 and 160 pixels across.
     - These reads fit the full kernel to 0.000001. Lanczos at 0.05 and Linear at 0.04 and 0.02 fit too. The X and Y axes give the same.
     - A read of every second or every third pixel is off by 0.005 to 0.064.
-  - Outside the area of the foreground and a band around it, the output shows only the background.
-    - The foreground was a Background with a Rectangle on its effect mask. Its area is the area of the Rectangle, not the white of the picture.
-    - With the Rectangle inverted, the area is the whole frame. The ringing of the kernel then shows in the clear part.
-    - In an inverted Merge at Size 2, two pixels just outside the frame of the foreground showed only the background.
-  - Measured with Sinc: the last pixel with the read, as the distance of its center from the area, in output pixels.
-    - In these cases, the left and the bottom of the area were borders of the frame. The right and the top were edges of the mask.
-    - Size 0.1 and 0.05: 0.5 on each side. Lanczos at 0.05 gives the same.
-    - Size 0.5 with a move of 0.3: 1.8 on the left and 2.2 on the right.
-    - Size 0.7: 2.5 on the left. On the right, the pixel at 3.5 has the read, and the kernel is 0 past it.
-    - Size 1 with moves of 0.25, 0.5 and 0.75: each pixel where the kernel is not 0 has the read.
-    - Size 3: each pixel out to 6.5 has the read. The pixels past it were not read.
-  - The bottom is the same as the left, and the top is the same as the right. Seven cases on both axes show it.
-  - At Size 0.7, the two sides are mirror images in the kernel. The right side reads one more pixel. Thus the band is wider at the mask edge.
-  - Bessel at Size 0.7: 2.5 on the left and the bottom. On the right and the top, each pixel where the kernel is not 0 has the read.
-  - Lanczos at 0.7 and 0.5, and Catmull-Rom and Cubic at 0.5: each pixel where the kernel is not 0 has the read, on each side.
-  - One rule fits the band in 41 cases at the Sizes 0.25, 0.5 and 0.7, on X and Y. The rule is a fit, and it is not measured.
-    - The rule: grow the area by g pixels of the foreground. Then go out to the next pixel edges of the output.
-    - In each case, a side of the area was near a pixel edge. Thus each case gave limits for g.
-    - In these cases, the left and the bottom were borders of the frame. The right and the top were edges of the mask.
-    - Left and bottom: Sinc 3.9 to 4.1, Lanczos 2.9 to 3.1, Catmull-Rom and Cubic 1.8 to 2.2, Bessel 3.94 to 4.12.
-    - Right and top: Sinc 4.9 to 5.1, Lanczos 3.9 to 4.1, Catmull-Rom and Cubic 2.8 to 3.2, Bessel 4.8 to 5.44.
-    - In each limit, g is over the first number and up to the second.
-    - Thus g = R fits at a border of the frame, and g = R + 1 fits at an edge of a mask. R is the reach of the kernel.
-    - R is 4 for Sinc, 3 for Lanczos, and 2 for Catmull-Rom and Cubic. Bessel has R 3.2383, but only g = 4 and g = 5 fit.
-  - A white Background that fills the frame, Sinc at Size 0.5, two moves: with one g on the 4 sides, g is 3.4 to 4.6.
-    - Thus g = R fits at these borders of the frame, and g = R + 1 does not.
-  - A hard Ellipse or a Polygon on the effect mask, Sinc at Size 0.5: the rule fits with the picture box as the area.
-    - The picture box goes from the first to the last pixel that is not 0, across and up.
-    - With one g at the 4 edges, g is over 4.6 and up to 5.4. Thus g = R + 1 fits, and g = R does not.
-    - At the left and the bottom, these cases give only a lower limit.
-  - Not measured: the other filters and Sizes at an edge of a mask on the left or the bottom.
-  - With a soft Ellipse (Soft Edge 0.05), no pixel shows only the background.
-  - Not measured: the band with Box, Linear, Quadratic, Gaussian, Mitchell and Nearest Neighbor, and the band with a turn.
-  - Not measured: the area of a Text+, of a Blur and of the output of a Merge.
-    - A Text+ at Size 0.5 is not the full kernel of the Text+ at Size 1. 4663 pixels differ, by up to 0.12. The cause is not known.
-  - vidcut: the read uses the full kernel, as measured. The read does not stop at the area of the foreground ([todo](todo/title-nodes.md)).
-    - These reads had the Canvas edges. With Wrap, Duplicate or Mirror, the full kernel is not measured.
-    - vidcut: with those edges, a kernel reads 64 pixels of the foreground at most, across and down. A wider kernel reads every second pixel or fewer.
+  - At Angle 0, the output outside the area of the foreground and a band around it shows only the background.
+    - The band does not grow with the kernel. It is a Resolve bug ([gotchas](gotchas.md#resolves-fusion-page)).
+  - A Text+ gives 8-bit values. With Depth Default, a Merge of a Text+ gives 8-bit values too, cut to 0 to 1.
+    - Thus a Text+ at Size 0.5 is not the full kernel of the Text+ at Size 1.
+    - That kernel, cut to 0 to 1 and rounded to 1/255, fits 4 cases to one or two steps.
+    - With Depth float32 on the Merge, its output is float.
+    - vidcut: a Merge gives 32-bit floats.
+  - With Wrap, Duplicate and Mirror, the read is the full kernel. The Edges first extend the foreground past its frame:
+    - Wrap: pixel i reads pixel i mod n. Duplicate: pixel i reads the nearest pixel of the frame.
+    - Mirror: pixel −1 reads pixel 0, and pixel −2 reads pixel 1. At the far side, pixel n reads pixel n − 1.
+    - 9 cases fit to 0.000001: Linear at Size 0.1, Sinc at 0.25 and Cubic at 0.2, each with the three Edges.
+    - A mirror that does not repeat the side pixel is off by 0.11 to 0.22. A read that wraps the point first is off by 0.13 or more.
+    - The kernels of these cases are 20 to 32 pixels wide. Not measured: a wider kernel with these Edges ([todo](todo/title-nodes.md)).
+  - vidcut: the read uses the full kernel, as measured, with no band.
+    - vidcut: with Wrap, Duplicate or Mirror, a foreground that gets smaller is read across, then down. Each pass reads 4096 pixels at most.
+    - A wider kernel reads every second pixel or fewer. Only a Size under 0.002 makes a kernel that wide.
+    - vidcut: a read through a corner pin, with those Edges, reads 64 pixels at most across and down (not measured).
     - vidcut: a kernel reads the pixels from −1048576 to 1048576 at most.
     - Only a Size under 0.000004 reaches past them, or a Size over 250000 with Invert Transform.
-    - The picture of a node has no area in vidcut. Only the area of a Background with a Rectangle on its mask, or with no mask, is measured.
-    - The band is a fit, not a measured rule.
 - Window Method: Hanning. It shows only with Sinc and Bessel. It has Hanning, Hamming, Blackman and Kaiser (p. 2217). t is d over the reach of the filter:
   - Hanning: 0.5 + 0.5 cos(πt). Hamming: 0.54 + 0.46 cos(πt).
   - Blackman: 0.42 + 0.5 cos(πt) + 0.08 cos(2πt). Kaiser: I0(6.5 √(1 − t²)) / I0(6.5).
@@ -3984,8 +3976,9 @@ The layouts (p. 2387):
     - At −1, the top of the block is on the top of the box. At 0, its middle is on the middle. At 1, its bottom is on the bottom.
   - V Justify spreads the lines down. At 1, the descent of the last line is on the bottom of the box.
   - With Wrap and Clip both off, the block is the block of Point (5 cases). V Anchor puts it in the box in the same way.
-  - With Wrap off and Clip on, the block is as with Wrap on (1 case).
-  - Clip to Text Box draws only the characters that are fully inside the box (4 cases). It cuts no character.
+  - With Wrap off and Clip on, the lines do not break. The block is as with Wrap on.
+    - 5 cases show it: V Anchor −1, 0 and 1 at Height 0.5, and V Anchor −1 and 1 at Height 0.12.
+  - Clip to Text Box draws only the characters that are fully inside the box (8 cases). It cuts no character.
   - The Size and the Angle of the layout scale and turn the box with the text.
 - vidcut, for the Text Box (not measured):
   - A text with no space, for example Chinese, breaks between its characters as a long word does.
@@ -4008,11 +4001,14 @@ The layouts (p. 2387):
   - Adjust Horizontal Size to Fit: as None. Each character is also narrower by the ratio of its baseline radius to the circle radius.
   - Adjust Size to Fit: as Adjust Horizontal Size to Fit. The character is also lower by the same ratio, about its baseline.
   - Each item holds with two lines, each line with the radius of its own baseline. Spacing, None and Adjust Horizontal Size also hold at two or three V Anchor values.
-- A border on a circle is one box for each character (1 text, at the Text and the Word level).
+- A border on a circle is one box for each character, at each level (14 cases).
+  - One line at the Text and the Word level (2 cases).
+  - Two lines at the Text, Line, Word and Character level (12 cases). The four levels give the same pixels.
+  - The 12 cases are element 1 at Size 0.05, and element 4 at Size 0.05 and 0.1.
   - Each box is the box of the Character level. It stands upright on the circle as its character does.
   - Thus small gaps open between the boxes outside the baseline. The ends of the border are straight.
 - vidcut, for the Circle (not measured):
-  - Each border level gives the boxes of the Character level, also on two lines and with rounded corners.
+  - With rounded corners, each border level gives the boxes of the Character level.
   - The Offset of a shading element moves the placed text across the layout.
   - H Justify and V Justify change nothing.
 - Path: the text runs along a path (p. 2387). The 14 cases below use one text of one line.
@@ -4235,7 +4231,7 @@ The shading elements:
   - The stops have no keyframes, and the bar has no Interpolation Space.
 - An image fills the element with the picture of the node on its Color Image input (p. 2392). Image Source Tool is the usual source.
   - The other sources, Clip and Brush, are not in vidcut ([todo](todo/title-nodes.md)).
-  - The 33 cases below use Size 0.15. Most have two lines and a Four Corner Background of 1920 x 1080 on the input.
+  - The 36 cases below use Size 0.15. Most have two lines and a Four Corner Background of 1920 x 1080 on the input.
   - Mapping Level sets the box, as for a gradient.
   - Shading Mapping Maintain Aspect is the usual mapping. The picture is then as high as the box, and it keeps its aspect.
   - The picture is centered on the middle of the box (6 cases at Character, 1 at Word, 1 at Line).
@@ -4251,18 +4247,17 @@ The shading elements:
   - A Line box wider than the picture shows the picture again with Wrap (1 case).
   - Image Sampling Pixel, the usual, blends the four nearest pixels.
   - None takes one whole pixel of the picture. It is within one pixel of the place that Pixel blends (1 case, at Mapping Size 0.1).
-  - With a picture of small text, Area takes the mean of a square of the picture (2 cases, at Mapping Size 0.1 and Angle 30).
-  - The square has the sides of the picture. It is twice as wide as the step of one pixel of the text in the picture (1 case).
-  - In that case, the square gives each pixel within 0.021. A square that turns with the text gives twice the mean error, at each size.
+  - With a picture of small text, Area takes the mean of a box of the picture. The box has the sides of the picture.
+  - The box holds the picture under one pixel of the text. The pixel is 1920/1080 times as high as it is wide ([gotchas](gotchas.md#resolves-fusion-page)).
+  - This box gives each pixel within 0.003 (4 cases: Mapping Angle 0 and 30, Mapping Size 0.1 and 0.2, and Stretch to Fit).
   - With the Four Corner Background, Area gives the pixels of Pixel (2 cases, at Mapping Angle 0 and 30, [gotchas](gotchas.md#resolves-fusion-page)).
-  - Not measured: the square at another Mapping Angle or Mapping Size, or with Stretch to Fit.
   - With no node on the input, the element draws in its Color (2 cases, white and red).
   - With Apply Softness to Fill Color on, Softness blurs the colors with the alpha (1 case).
   - With it off, the sharp colors of the picture show under the blurred alpha (1 case).
   - In each case, Resolve stretches the picture by 1919/1918 ([gotchas](gotchas.md#resolves-fusion-page)).
 - vidcut, for the image:
   - Each pixel of the frame reads the place of the picture under it. vidcut does not stretch the picture by 1919/1918.
-  - Image Sampling None takes the pixel of the picture that holds the place. Area takes the mean of the square, with each picture.
+  - Image Sampling None takes the pixel of the picture that holds the place. Area takes the mean of the box under a square pixel, with each picture.
   - Softness blurs the colors with the alpha, as with Apply Softness to Fill Color on.
 - Apply Softness to Fill Color is off on a new node (1 case, and the default of the control). It is not in vidcut ([todo](todo/title-nodes.md)).
 
