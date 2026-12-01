@@ -126,6 +126,7 @@ pub(super) struct Pipes {
     picture_mask: wgpu::RenderPipeline,
     masked: wgpu::RenderPipeline,
     merge: wgpu::RenderPipeline,
+    merge_across: wgpu::RenderPipeline,
     background: wgpu::RenderPipeline,
     noise: wgpu::RenderPipeline,
     plasma: wgpu::RenderPipeline,
@@ -259,6 +260,7 @@ impl Pipes {
             picture_mask: pipeline(&plain, "fs_picture_mask"),
             masked: pipeline(&plain, "fs_masked"),
             merge: pipeline(&plain, "fs_merge"),
+            merge_across: pipeline(&plain, "fs_merge_across"),
             background: pipeline(&of(&reading), "fs_background"),
             noise: pipeline(&of(&reading), "fs_noise"),
             plasma: pipeline(&plain, "fs_plasma"),
@@ -552,7 +554,44 @@ fn mask_room<'a>(
     masks.get_or_insert_with(|| [Texture::new(gpu, room), Texture::new(gpu, room)])
 }
 
-fn merge_bytes(m: &Merging, masked: bool) -> Vec<u8> {
+fn across_room<'a>(gpu: &Gpu, room: &'a mut Option<Texture>, (w, h): (u32, u32)) -> &'a Texture {
+    if room.as_ref().is_some_and(|t| {
+        let size = t.texture.size();
+        size.width < w || size.height != h
+    }) {
+        *room = None;
+    }
+    room.get_or_insert_with(|| Texture::new(gpu, (w, h)))
+}
+
+fn merge_columns(m: &Merging, (w, h): (u32, u32)) -> Option<(i32, u32)> {
+    let wide =
+        m.widens && m.edges != MergeEdges::Canvas && m.filter != FilterMethod::NearestNeighbor;
+    let Some(Lookup::Plane([[a, b, _], [c, d, _], [g, k, _]])) = m.step_map().filter(|_| wide)
+    else {
+        return None;
+    };
+    let flat = |v: f64| v.abs() <= 1e-9 * (a.abs() + d.abs());
+    if !(flat(b) && flat(c) && flat(g) && flat(k)) || (a.abs() <= 1.0 && d.abs() <= 1.0) {
+        return None;
+    }
+    let (w, h) = (f64::from(w), f64::from(h));
+    let Some([p, q, x, ..]) = m.turn else {
+        return Some((0, w as u32));
+    };
+    let ends = [0.5, w - 0.5].map(|cx| [0.5, h - 0.5].map(|cy| p * cx + q * cy + x - 0.5));
+    let ends = ends.as_flattened();
+    let low = ends.iter().copied().fold(f64::INFINITY, f64::min).floor() - 1.0;
+    let high = ends
+        .iter()
+        .copied()
+        .fold(f64::NEG_INFINITY, f64::max)
+        .floor()
+        + 2.0;
+    Some((low as i32, (high - low + 1.0) as u32))
+}
+
+fn merge_bytes(m: &Merging, masked: bool, across: Option<i32>) -> Vec<u8> {
     let flat = |[a, b, e, c, d, f]: [f64; 6]| [[a, b, e], [c, d, f], [0.0, 0.0, 1.0]];
     let (rows, kind, corners) = match m.step_map() {
         None => ([[0.0; 3]; 3], 0.0, [[0.0; 2]; 4]),
@@ -598,7 +637,7 @@ fn merge_bytes(m: &Merging, masked: bool) -> Vec<u8> {
         u3,
         u4,
         u5,
-        0.0,
+        flag(across.is_some()),
         k0,
         k1,
         k2,
@@ -606,7 +645,7 @@ fn merge_bytes(m: &Merging, masked: bool) -> Vec<u8> {
         k3,
         k4,
         k5,
-        0.0,
+        f64::from(across.unwrap_or_default()),
         g,
         h,
         i,
@@ -1473,6 +1512,7 @@ struct Worked {
     frame: [f64; 2],
     masks: Option<[Texture; 2]>,
     padded: Option<[Texture; 2]>,
+    across: Option<Texture>,
 }
 
 fn uploaded(gpu: &Gpu, texture: &Texture, inked: &Inked) {
@@ -1879,12 +1919,26 @@ fn run(
                         Some(mask_made(gpu, made, (&merging.masks, picture), encoder))
                     }
                 };
+                let most = gpu.device.limits().max_texture_dimension_2d;
+                let columns = merge_columns(merging, (size.width, size.height))
+                    .filter(|&(_, count)| count <= most);
+                let bytes = merge_bytes(merging, on.is_some(), columns.map(|c| c.0));
+                let mut second = &fore.view;
+                if let Some((_, count)) = columns {
+                    let room = across_room(gpu, &mut worked.across, (count, size.height));
+                    let views = Views {
+                        second: &fore.view,
+                        ..Views::same(&back.view)
+                    };
+                    let step = (&gpu.blur().merge_across, &bytes[..]);
+                    draw_step(gpu, step, views, &room.view, encoder);
+                    second = &room.view;
+                }
                 let views = Views {
-                    second: &fore.view,
+                    second,
                     mask: on.unwrap_or(&back.view),
                     ..Views::same(&back.view)
                 };
-                let bytes = merge_bytes(merging, on.is_some());
                 draw_step(gpu, (&gpu.blur().merge, &bytes), views, &to.view, encoder);
             }
             Op::Text(text) => {
@@ -3546,7 +3600,7 @@ mod tests {
             window: WindowMethod::Blackman,
             ..usual
         };
-        let bytes = super::merge_bytes(&m, false);
+        let bytes = super::merge_bytes(&m, false, None);
         let at = |k: usize| f32::from_le_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap());
         assert_eq!((at(17), at(18)), (9.0, 2.0));
     }
@@ -3563,7 +3617,7 @@ mod tests {
             widens: false,
             ..usual
         };
-        let bytes = super::merge_bytes(&m, false);
+        let bytes = super::merge_bytes(&m, false, None);
         let floats: Vec<f32> = (0..bytes.len() / 4)
             .map(|k| f32::from_le_bytes(bytes[4 * k..4 * k + 4].try_into().unwrap()))
             .collect();

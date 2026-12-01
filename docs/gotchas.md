@@ -1322,6 +1322,16 @@ These facts come from measurements in Resolve Studio 21.2, by hand.
   - 4 script renders show it, at Mapping Angle 0 and 30, Mapping Size 0.1 and 0.2, and with Stretch to Fit.
   - The frame and the picture are both 1920 x 1080. Not measured: which of the two sets the factor.
   - vidcut takes the box under a square pixel ([spec §8.19](spec.md#the-text-tool)).
+- **A Merge at Angle 0 cuts its read at a band around the area of its foreground.**
+  - Outside the band, the output shows only the background. Thus the read drops pixels that have weight in the kernel.
+  - The area is the box of the effect mask, of a hard Ellipse or Polygon, or of a Text+ at Size 1. An inverted mask gives the whole frame.
+  - The band: grow the area by g pixels of the foreground. Then go out to the next pixel edges of the output.
+  - g is S at a border of the frame and S + 1 at an edge of a mask. A Text+ takes S + 1 on its 4 sides.
+  - S is 1 for Linear, 2 for Quadratic, Cubic, Catmull-Rom, Gaussian and Mitchell, 3 for Lanczos, and 4 for Sinc and Bessel.
+  - This rule fits 75 script renders at Sizes 0.1 to 0.7. Box and Nearest Neighbor show no band.
+  - The kernel gets 1/Size wider, but g does not. At Sinc Size 0.5, the cut is off by up to 0.02 from the full kernel.
+  - With a turn, the read is the full kernel with no band (4 cases, at Angle 30 and 45). At Size 2, the band cuts nothing (3 cases).
+  - vidcut reads the full kernel with no band ([spec §8.19](spec.md#the-merge)).
 
 ## Resolve's imports
 
