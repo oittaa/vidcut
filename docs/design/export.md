@@ -1617,8 +1617,8 @@ The draw:
     - The `Op::Text` of an element with an image reads the register of the node on its color image input. `Inking` marks these elements in `images`.
       - An image element with no node on its input takes the Solid type. Thus it draws in its Color.
     - `softened` gives an image layer its colors before the blur. `fs_image_fill` reads the picture at the places in the layer.
-      - Pixel blends four pixels. None takes the nearest pixel. Area takes the mean of a grid of blends over a square.
-      - The square has the sides of the picture. It is twice as wide as the longest step to a next pixel in the picture.
+      - Pixel blends four pixels. None takes the nearest pixel. Area takes the mean of a grid of blends over a box.
+      - The box has the sides of the picture. It holds the picture under the pixel: the steps to the next pixel across and down.
       - The grid has at most `IMAGE_AREA_MOST` blends on each side.
     - A text with an image does not go into `Letters`. The encoder of the composition goes to the GPU first, and then the layers.
       - Why: the layers read the picture that the encoder draws, and the picture can change on each frame.

@@ -1308,9 +1308,15 @@ These facts come from measurements in Resolve Studio 21.2, by hand.
   - The manual says that Area reduces aliasing, and that it is slower (p. 2392).
   - 2 script renders show it, at Mapping Size 0.1 and Mapping Angle 0 and 30. One pixel of the text then spans about 47 pixels of the picture.
   - At Angle 0, Area and Pixel differ by less than 0.000002, also where Wrap repeats the picture.
-  - At Angle 30, 70 pixels are more than 2 pixels of the picture from the place under them. The mean of the square changes 6407 pixels.
-  - With a picture of small text, Area takes the mean of a square of the picture (2 cases).
-  - vidcut takes the mean of the square with each picture ([spec §8.19](spec.md#the-text-tool)).
+  - At Angle 30, 70 pixels are more than 2 pixels of the picture from the place under them. The mean of the box changes 6286 pixels.
+  - With a picture of small text, Area takes the mean of a box of the picture (4 cases).
+  - vidcut takes the mean of the box with each picture ([spec §8.19](spec.md#the-text-tool)).
+- **Image Sampling Area of a Text+ takes each pixel as 1920/1080 times as high as it is wide.**
+  - Area takes the mean of the box of the picture under one pixel of the text. The box has the sides of the picture.
+  - The box is the box of a pixel 1 wide and 1920/1080 high. Then it gives each pixel within 0.003. A square pixel gives errors up to 0.13.
+  - 4 script renders show it, at Mapping Angle 0 and 30, Mapping Size 0.1 and 0.2, and with Stretch to Fit.
+  - The frame and the picture are both 1920 x 1080. Not measured: which of the two sets the factor.
+  - vidcut takes the box under a square pixel ([spec §8.19](spec.md#the-text-tool)).
 
 ## Resolve's imports
 

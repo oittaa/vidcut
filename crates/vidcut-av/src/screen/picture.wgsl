@@ -3395,17 +3395,16 @@ fn fs_image_fill(in: Out) -> @location(0) vec4<f32> {
     }
     let across = image_step(q, vec2<i32>(1, 0), st);
     let down = image_step(q, vec2<i32>(0, 1), st);
-    let reach = max(length(across * vec2<f32>(size)), length(down * vec2<f32>(size)));
-    let n = i32(clamp(ceil(2.0 * reach), 1.0, IMAGE_AREA_MOST));
-    let side = 2.0 * reach / vec2<f32>(size);
+    let side = abs(across) + abs(down);
+    let n = vec2<i32>(clamp(ceil(side * vec2<f32>(size)), vec2<f32>(1.0), vec2<f32>(IMAGE_AREA_MOST)));
     var sum = vec4<f32>(0.0);
-    for (var j = 0; j < n; j++) {
-        for (var i = 0; i < n; i++) {
-            let o = (vec2<f32>(f32(i), f32(j)) + 0.5) / f32(n) - 0.5;
+    for (var j = 0; j < n.y; j++) {
+        for (var i = 0; i < n.x; i++) {
+            let o = (vec2<f32>(f32(i), f32(j)) + 0.5) / vec2<f32>(n) - 0.5;
             sum += image_blend(st + side * o, size);
         }
     }
-    return sum / f32(n * n) * v.a;
+    return sum / f32(n.x * n.y) * v.a;
 }
 
 struct WindowKeying {
