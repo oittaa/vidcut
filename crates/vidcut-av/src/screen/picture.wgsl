@@ -2048,7 +2048,7 @@ fn merge_fold(u: vec2<f32>, n: vec2<f32>, edges: i32) -> vec2<f32> {
             return u - n * floor(u / n);
         }
         case 2: {
-            return clamp(u, vec2<f32>(0.0), n);
+            return clamp(u, vec2<f32>(0.5), n - 0.5);
         }
         case 3: {
             let m = u - 2.0 * n * floor(u / (2.0 * n));
