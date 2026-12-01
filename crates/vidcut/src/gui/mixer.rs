@@ -678,20 +678,44 @@ impl Workspace {
         }
         let handle = ui.style().visuals.handle_shape;
         ui.painter().set(under, fader_ticks(r.rect, handle));
-        if r.double_clicked() {
+        let (top, bottom) = (
+            fader_y(0.0, r.rect, handle),
+            fader_y(FADER_TRAVEL, r.rect, handle),
+        );
+        let at = fader_y(FADER_TRAVEL - up, r.rect, handle);
+        let grip = Rect::from_center_size(
+            pos2(r.rect.center().x, at),
+            vec2(r.rect.width(), 2.0 * (top - r.rect.top())),
+        );
+        let knob = ui.interact(grip, r.id.with("handle"), egui::Sense::click_and_drag());
+        if knob.drag_started() {
+            ui.data_mut(|d| d.insert_temp(knob.id, FADER_TRAVEL - up));
+        }
+        if knob.dragged()
+            && let Some(from) = ui.data(|d| d.get_temp::<f64>(knob.id))
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+            && let Some(now) = knob.interact_pointer_pos()
+        {
+            let px = from + f64::from(now.y - origin.y) * FADER_TRAVEL / f64::from(bottom - top);
+            value = (fader_db(px) * 10.0).round() / 10.0;
+        }
+        let m = r.union(knob.clone());
+        if knob.double_clicked() {
             self.mixer.dragging.remove(&key);
-            self.send(
-                f.method(),
-                f.params("volume_db", json!(own_fader(0.0, above))),
-            );
-        } else if r.dragged() || r.changed() {
-            if r.dragged() && self.mixer.dragging.get(&key) != Some(&value) {
+            if current != 0.0 {
+                self.send(
+                    f.method(),
+                    f.params("volume_db", json!(own_fader(0.0, above))),
+                );
+            }
+        } else if m.dragged() || m.changed() {
+            if m.dragged() && self.mixer.dragging.get(&key) != Some(&value) {
                 let strip = json!({ "strip": f.id(), "volume_db": value });
                 self.send("mixer.preview", strip);
             }
             self.mixer.dragging.insert(key.clone(), value);
         }
-        if (r.drag_stopped() || (r.changed() && !r.dragged()))
+        if (m.drag_stopped() || (m.changed() && !m.dragged()))
             && let Some(v) = self.mixer.dragging.remove(&key)
             && v != current
         {

@@ -6142,6 +6142,8 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
 - **Mixer** (pp. 649–650):
   - It has a channel strip for each audio track: name, meter, fader in dB, mute and solo.
   - D27 has the law and the ticks of the fader.
+  - A drag of the handle of a fader changes the level. A double-click on the handle sets the level to 0 dB (p. 3965).
+  - vidcut: a drag of the handle moves the level from where it is. A click on the rail away from the handle puts the handle at the pointer.
   - It has a meter for the mix.
   - Solo silences the tracks that are not soloed.
   - Mute and solo apply to the export too (p. 650).
