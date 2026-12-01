@@ -218,8 +218,13 @@ struct Resize {
     h: u32,
     across: Axis,
     down: Axis,
-    picture: wgpu::Buffer,
+    picture: Option<wgpu::Buffer>,
     middle: wgpu::Buffer,
+}
+
+enum Input<'a> {
+    Pixels(&'a [[f32; 3]]),
+    Held(&'a wgpu::Buffer),
 }
 
 pub(super) struct Net {
@@ -814,7 +819,19 @@ impl Net {
         compute::checked(&self.gpu.device, self.gpu.what, run)
     }
 
+    pub(super) fn gpu_id(&self) -> u64 {
+        self.gpu.id
+    }
+
     pub(super) fn encode(&self, (w, h): (u32, u32), pixels: &[[f32; 3]]) -> Result<()> {
+        self.encode_input((w, h), Input::Pixels(pixels))
+    }
+
+    pub(super) fn encode_held(&self, (w, h): (u32, u32), buf: &wgpu::Buffer) -> Result<()> {
+        self.encode_input((w, h), Input::Held(buf))
+    }
+
+    fn encode_input(&self, (w, h): (u32, u32), input: Input<'_>) -> Result<()> {
         let gpu = &self.gpu;
         let step = self.step.fetch_add(1, Ordering::Relaxed) + 1;
         let prof = profile_frame(step);
@@ -836,20 +853,28 @@ impl Net {
                     }
                 };
                 let (across, down) = (axis(w), axis(h));
-                let picture = gpu.buffer((w * h * 3 * 4) as usize);
                 let middle = gpu.buffer((h * SIDE * 3 * 4) as usize);
                 *resize = Some(Resize {
                     w,
                     h,
                     across,
                     down,
-                    picture,
+                    picture: None,
                     middle,
                 });
             }
-            let r = resize.as_ref().expect("made");
-            gpu.queue
-                .write_buffer(&r.picture, 0, &bytes(pixels.as_flattened()));
+            let r = resize.as_mut().expect("made");
+            let (src, stride, uncached) = match input {
+                Input::Pixels(pixels) => {
+                    let pic = r
+                        .picture
+                        .get_or_insert_with(|| gpu.buffer((w * h * 3 * 4) as usize));
+                    gpu.queue
+                        .write_buffer(pic, 0, &bytes(pixels.as_flattened()));
+                    (&*pic, 3, false)
+                }
+                Input::Held(buf) => (buf, 4, true),
+            };
             let s = &self.m.space;
             if prof {
                 gpu.time_from(PROFILE_STAMPS);
@@ -868,9 +893,9 @@ impl Net {
                     &mut ops,
                     &self.m.own,
                     &r.across,
-                    (w, h, SIDE),
-                    &r.picture,
-                    &r.middle,
+                    (w, h, SIDE, stride),
+                    (src, &r.middle),
+                    uncached,
                 );
                 kernels::scale_down(
                     &mut ops,

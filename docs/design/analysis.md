@@ -510,7 +510,7 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 
 **The track engine.** `AvEnv::subject_tracks` gives a `mask::Run` to `mask::track`:
 
-- `mask::Pictures` renders the frames of the plan in float (`VideoFrames`).
+- `mask::Pictures` renders the frames of the plan in float (`VideoFrames`). `mask::track` keeps them in GPU memory (`Handoff::Held`) on the shared offscreen GPU.
 - Each way starts a new `mask::Track` from the frame of the clicks. The way forward comes first.
   - Forward tracking decodes the next frame on a helper thread while the GPU runs the current frame.
   - The way back reads parts of at most `PART_BYTES` forward. Then it gives the frames of each part to the model in reverse.

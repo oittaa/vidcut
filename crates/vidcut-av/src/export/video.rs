@@ -1874,6 +1874,7 @@ struct DrawnMore {
 pub(crate) enum Handoff {
     Cuda(crate::cuda::CudaDevice, crate::cuda::CudaFrames),
     Surfaces(crate::hw::Frames),
+    Held,
 }
 
 impl Handoff {
@@ -2037,6 +2038,13 @@ impl Planes<'_> {
                     crate::screen::Sink::Surface(f),
                 )
             })),
+            (Some(Handoff::Held), None) => Some(screen.encoded_in(
+                self.writing.as_deref_mut(),
+                gpu,
+                pixel,
+                colors,
+                crate::screen::Sink::Held,
+            )),
             _ => None,
         };
         match handed {

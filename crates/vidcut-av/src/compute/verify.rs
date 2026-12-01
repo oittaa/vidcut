@@ -1,5 +1,5 @@
 use crate::compute::ops::{Act, Kernels, Ops, Res, Shape, View, conv_half};
-use crate::compute::{self, Gpu, bytes};
+use crate::compute::{self, Gpu, bytes, words};
 use crate::error::{Error, Result};
 use crate::mask::kernels as mk;
 
@@ -623,6 +623,57 @@ fn check_attend_half_case(
     check_guarded(gpu, &o_g, &exp, (3e-3, 3e-3), &label)
 }
 
+fn check_scale_stride(gpu: &Gpu, basic: &Kernels, own: &mk::Kernels, rng: &mut Rng) -> Result<()> {
+    let (w, h, out_w) = (193u32, 117u32, 64u32);
+    let taps = crate::bicubic::taps(w, out_w);
+    let weights: Vec<f32> = taps.weights.iter().map(|&v| v as f32).collect();
+    let bounds: Vec<u32> = taps.bounds.iter().map(|&b| b as u32).collect();
+    let axis = mk::Axis {
+        bounds: gpu.upload(&words(&bounds)),
+        taps: gpu.upload(&bytes(&weights)),
+        size: taps.size as u32,
+    };
+    let rgb3 = rng.vec((w * h * 3) as usize, -0.25, 1.25);
+    let mut rgb4 = Vec::with_capacity((w * h * 4) as usize);
+    for px in rgb3.as_chunks::<3>().0 {
+        rgb4.extend_from_slice(&[px[0], px[1], px[2], 1.0]);
+    }
+    let src3 = gpu.upload(&bytes(&rgb3));
+    let src4 = gpu.upload(&bytes(&rgb4));
+    let out_bytes = (h * out_w * 3 * 4) as usize;
+    let out3 = gpu.buffer(out_bytes);
+    let out4 = gpu.buffer(out_bytes);
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    {
+        let mut pass = enc.begin_compute_pass(&Default::default());
+        let mut ops = Ops {
+            gpu,
+            k: basic,
+            pass: &mut pass,
+        };
+        mk::scale_across(
+            &mut ops,
+            own,
+            &axis,
+            (w, h, out_w, 3),
+            (&src3, &out3),
+            false,
+        );
+        mk::scale_across(&mut ops, own, &axis, (w, h, out_w, 4), (&src4, &out4), true);
+    }
+    gpu.flush();
+    gpu.queue.submit([enc.finish()]);
+    gpu.wait()?;
+    let a = gpu.read(&out3, 0, out_bytes as u64)?;
+    let b = gpu.read(&out4, 0, out_bytes as u64)?;
+    if a != b {
+        return Err(Error::Invalid(
+            "scale_across stride=4 mismatch vs stride=3".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub fn run_all() -> Result<()> {
     let gpu = Gpu::start("kernel_check", crate::compute::ops::SHARED).map_err(Error::Invalid)?;
     let basic = Kernels::with_half(&gpu);
@@ -802,7 +853,8 @@ pub fn run_all() -> Result<()> {
     )?;
     check_attend_half_case(&gpu, &basic, &mut rng, (67, 260, 200, 64))?;
     check_attend_half_case(&gpu, &basic, &mut rng, (128, 300, 256, 256))?;
-    println!("kernel_check: attend passed (windowed + gemm + half)");
+    check_scale_stride(&gpu, &basic, &own, &mut rng)?;
+    println!("kernel_check: attend + scale passed (windowed + gemm + half + stride)");
     println!("kernel_check: ALL PASSED");
     Ok(())
 }
