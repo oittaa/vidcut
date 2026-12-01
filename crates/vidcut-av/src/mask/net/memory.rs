@@ -278,6 +278,7 @@ pub(in crate::mask) struct Work {
     k: View,
     v: Option<View>,
     half: Option<Half>,
+    split: Option<kernels::FlashSplit>,
     o: View,
     out: View,
     gemm: Option<kernels::Gemm>,
@@ -290,6 +291,7 @@ pub(super) fn work(gpu: &Gpu) -> Work {
     let image = |side: u32, c: u32| tensor(gpu, 1, side, side, c);
     let rows = |n: u32, c: u32| tensor(gpu, 1, 1, n, c);
     let use_half = kernels::flash_fits(gpu, DIM);
+    let use_split = use_half && gpu.coop_tile() == Some(16) && kernels::flash_coop_fits(gpu, DIM);
     let mut down = Vec::new();
     let (mut side, mut c) = (SIDE_IN / 2, 4);
     for _ in 0..4 {
@@ -319,6 +321,7 @@ pub(super) fn work(gpu: &Gpu) -> Work {
             k: half_rows(gpu, MOST_KEYS, DIM),
             v: half_rows(gpu, MOST_KEYS, DIM),
         }),
+        split: use_split.then(|| kernels::FlashSplit::new(gpu, TOKENS, DIM, 5)),
         o: rows(TOKENS, DIM),
         out: rows(TOKENS, DIM),
         gemm: (!use_half).then(|| kernels::Gemm::new(gpu, DIM, MOST_KEYS, QUERIES)),
@@ -538,14 +541,25 @@ impl Net {
             view,
             each: len * DIM,
         };
-        kernels::attend_half(
-            ops,
-            &h,
-            rows(q, q.w),
-            rows(k, k.w),
-            rows(v, v.w),
-            rows(&w.o, w.o.w),
-        );
+        match &w.split {
+            Some(split) => kernels::attend_half_split(
+                ops,
+                &h,
+                rows(q, q.w),
+                rows(k, k.w),
+                rows(v, v.w),
+                rows(&w.o, w.o.w),
+                split,
+            ),
+            None => kernels::attend_half(
+                ops,
+                &h,
+                rows(q, q.w),
+                rows(k, k.w),
+                rows(v, v.w),
+                rows(&w.o, w.o.w),
+            ),
+        }
     }
 
     pub(super) fn remember(

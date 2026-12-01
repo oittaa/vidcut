@@ -529,6 +529,25 @@ fn check_attend_half_case(
     rng: &mut Rng,
     (lq, lk, spatial, d): (u32, u32, u32, u32),
 ) -> Result<()> {
+    check_attend_half_with(gpu, basic, rng, (lq, lk, spatial, d), false)
+}
+
+fn check_attend_half_split_case(
+    gpu: &Gpu,
+    basic: &Kernels,
+    rng: &mut Rng,
+    (lq, lk, spatial, d): (u32, u32, u32, u32),
+) -> Result<()> {
+    check_attend_half_with(gpu, basic, rng, (lq, lk, spatial, d), true)
+}
+
+fn check_attend_half_with(
+    gpu: &Gpu,
+    basic: &Kernels,
+    rng: &mut Rng,
+    (lq, lk, spatial, d): (u32, u32, u32, u32),
+    use_split: bool,
+) -> Result<()> {
     if !gpu.f16() || !mk::flash_fits(gpu, d) {
         return Ok(());
     }
@@ -568,6 +587,7 @@ fn check_attend_half_case(
         w: count,
         ..v.clone()
     };
+    let split = use_split.then(|| mk::FlashSplit::new(gpu, lq, d, 5));
     let mut enc = gpu.device.create_command_encoder(&Default::default());
     {
         let mut pass = enc.begin_compute_pass(&Default::default());
@@ -597,14 +617,25 @@ fn check_attend_half_case(
             view,
             each: len * d,
         };
-        mk::attend_half(
-            &mut ops,
-            &h,
-            rows(&hq, lq),
-            rows(&hk, lk),
-            rows(&hv, lk),
-            rows(&o_g.view, lq),
-        );
+        match &split {
+            Some(split) => mk::attend_half_split(
+                &mut ops,
+                &h,
+                rows(&hq, lq),
+                rows(&hk, lk),
+                rows(&hv, lk),
+                rows(&o_g.view, lq),
+                split,
+            ),
+            None => mk::attend_half(
+                &mut ops,
+                &h,
+                rows(&hq, lq),
+                rows(&hk, lk),
+                rows(&hv, lk),
+                rows(&o_g.view, lq),
+            ),
+        }
     }
     gpu.flush();
     gpu.queue.submit([enc.finish()]);
@@ -853,6 +884,10 @@ pub fn run_all() -> Result<()> {
     )?;
     check_attend_half_case(&gpu, &basic, &mut rng, (67, 260, 200, 64))?;
     check_attend_half_case(&gpu, &basic, &mut rng, (128, 300, 256, 256))?;
+    check_attend_half_case(&gpu, &basic, &mut rng, (67, 300, 256, 256))?;
+    check_attend_half_case(&gpu, &basic, &mut rng, (35, 149, 128, 256))?;
+    check_attend_half_split_case(&gpu, &basic, &mut rng, (67, 5000, 4096, 256))?;
+    check_attend_half_split_case(&gpu, &basic, &mut rng, (67, 11000, 4096, 256))?;
     check_scale_stride(&gpu, &basic, &own, &mut rng)?;
     println!("kernel_check: attend + scale passed (windowed + gemm + half + stride)");
     println!("kernel_check: ALL PASSED");

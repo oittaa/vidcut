@@ -348,6 +348,7 @@ Each kept picture tells its own process, source frames and position (`Origin`, [
 - `kernels::attend` gives attention in one pass. All attention blocks of the Magic Mask use it.
   - Both 16-bit kernels read 4-value vectors (`vec4<f32>` or `vec4<f16>`), so each `Rows` input starts and steps in multiples of 4.
   - When the device has cooperative matrices (`flash_coop_fits`), it runs `flash_coop_source`. An 8×8 tile also requires `COOP8_MIN_KEYS` or more keys and a supported head width (`flash_coop8_layout`).
+  - For wide heads on 16×16 tiles, `flash_coop16_layout` uses 32-row query tiles (`flash_coop_bq`) so all query channels stay in workgroup memory.
   - Else, when the device has 16-bit float shaders (`flash_fits`), it runs `flash_source` in 16-bit float workgroup memory.
   - Else it runs the 32-bit float kernel (`attend_source`) for the windowed and pooled blocks and the mask decoder.
   - In `attend_source`, a workgroup takes 64 queries of one window and head, or 16 queries when there are fewer than 64.
@@ -358,6 +359,7 @@ Each kept picture tells its own process, source frames and position (`Origin`, [
   - Why: WGSL lets a write of one component of a vector change the whole vector. Then two threads that write one vector can lose a write.
   - `Net::load` checks that the heads of the image encoder fit the kernel (`kernels::attend_fits`): a multiple of 4 channels, within `ops::SHARED`.
   - Memory attention packs queries, keys and values into 16-bit floats with `kernels::rope_pack` and `kernels::pack_half`, then runs `kernels::attend_half`.
+  - On 16×16 tiles with `SPLIT_MIN_KEYS` or more keys, `attend_half_split` splits keys into `FlashSplit` scratch buffers across workgroups and reduces them in `FLASH_SPLIT_COMBINE`.
 - Without 16-bit float shaders (`SHADER_F16`), the global blocks and the memory attention fall back to `kernels::attend_gemm`.
   - It gives attention as two `CONV4` passes with a `SOFTMAX` pass between them.
   - The keys, turned by `TRANSPOSE`, are the weights of the first pass. The values are the weights of the second pass.
