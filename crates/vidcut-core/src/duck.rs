@@ -29,6 +29,8 @@ pub const BLOCK_MS: f64 = 10.0;
 pub const STEP_SAMPLES: i64 = 16;
 pub const SMOOTHING_MS: f64 = 4.5954;
 pub const RELEASE_LAG_MS: f64 = 9.0;
+pub const RISE_ROUNDING: f64 = 0.5;
+pub const HOLD_ROUNDING: f64 = 0.75;
 pub const SETTLED: f64 = 1e-7;
 
 impl Duck {
@@ -333,6 +335,10 @@ fn release_lag(lookahead_ms: f64, rise_ms: f64) -> f64 {
     (ms / RELEASE_LAG_MS).floor()
 }
 
+fn on_grid(ms: f64, rounding: f64) -> f64 {
+    ((ms * 1000.0).round() / 1000.0 / BLOCK_MS + rounding).floor()
+}
+
 fn reach(d: &Duck) -> (f64, f64) {
     let (lookahead, rise) = (d.lookahead(), d.rise());
     match d.detect() {
@@ -383,6 +389,8 @@ impl Steps {
         let ms = |samples: f64| samples * 1000.0 / rate;
         let ahead = dip.lookahead + dip.rise + block;
         let lag = release_lag(ms(dip.lookahead), ms(dip.rise));
+        let rise = block * on_grid(ms(dip.rise), RISE_ROUNDING);
+        let hold = block * on_grid(ms(dip.hold), HOLD_ROUNDING);
         let mut blocks: Vec<(i64, i64)> = Vec::new();
         for &(x0, x1) in &dip.active {
             let first = (((x0 + grid.at) as f64 - ahead) / block).floor() as i64;
@@ -392,11 +400,11 @@ impl Steps {
                 _ => blocks.push((first, last.max(first))),
             }
         }
-        let release = |last: i64| block * (last as f64 + 2.0 + lag) + dip.hold;
-        let depth = |g: Gate, m: i64| {
+        let release = |last: i64| block * (last as f64 + 2.0 + lag) + hold;
+        let depth = |g: Gate, from: f64, m: i64| {
             let end = block * (m + 1) as f64;
-            let fall = match dip.rise > 0.0 {
-                true => half_cosine((end - block * g.first as f64) / dip.rise),
+            let fall = match rise > 0.0 {
+                true => half_cosine(from + (end - block * g.first as f64) / rise),
                 false => f64::from(u8::from(m >= g.first)),
             };
             let back = end - release(g.last);
@@ -434,10 +442,17 @@ impl Steps {
         };
         for GateRun { first, end, gates } in spans {
             let mut deep = vec![0.0f64; (end - first + 1) as usize];
-            for g in gates {
-                for m in g.first..=g.until {
-                    let d = &mut deep[(m - first) as usize];
-                    *d = d.max(depth(g, m));
+            for (i, g) in gates.iter().enumerate() {
+                let last = gates
+                    .get(i + 1)
+                    .map_or(g.until, |n| g.until.min(n.first - 1));
+                let before = match g.first > first {
+                    true => deep[(g.first - 1 - first) as usize],
+                    false => 0.0,
+                };
+                let from = (1.0 - 2.0 * before).clamp(-1.0, 1.0).acos() / std::f64::consts::PI;
+                for m in g.first..=last {
+                    deep[(m - first) as usize] = depth(*g, from, m);
                 }
             }
             let mut run = StepRun {

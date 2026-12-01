@@ -50,5 +50,3 @@
 - The Sound Library.
 - Dolby Atmos, Ambisonics and MPEG-H.
 - The Pitch and the Music Remixer of a clip in the Inspector.
-- Measure the Ducker by Sound level with a Hold other than 150 ms. Measure it with a Rise Time that is not a multiple of 10 ms.
-- Measure the Ducker when a source starts again during the Hold or the recovery.
