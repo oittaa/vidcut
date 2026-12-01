@@ -2,6 +2,7 @@ use crate::compute::Gpu;
 use crate::compute::ops::{Act, Conv, HEADER, Ops, Res, SHARED, View, tensor};
 
 const KEYS: u32 = 16;
+const COOP8_MIN_KEYS: u32 = 256;
 
 fn attend_layout(d: u32, bq: u32) -> (u32, u32, u32) {
     let (ko, vo, g) = (bq * 9, bq * 5, d / 4);
@@ -1531,7 +1532,7 @@ pub(crate) fn attend(ops: &mut Ops, h: &Heads, q: Rows, k: Rows, v: Rows, out: R
     let (bq, pipe) = if vec4_ok
         && h.lq >= 32
         && flash_coop_fits(ops.gpu, d)
-        && (ops.gpu.coop_tile() == Some(16) || h.lk >= 256)
+        && (ops.gpu.coop_tile() == Some(16) || h.lk >= COOP8_MIN_KEYS)
     {
         let tile = ops.gpu.coop_tile().unwrap();
         (
@@ -1546,6 +1547,10 @@ pub(crate) fn attend(ops: &mut Ops, h: &Heads, q: Rows, k: Rows, v: Rows, out: R
             ops.gpu.pipe(&format!("mask-flash-{d}"), || flash_source(d)),
         )
     } else {
+        assert!(
+            attend_fits(d),
+            "unaligned attention head width {d} exceeds 32-bit shared memory"
+        );
         let bq = match h.lq >= 64 {
             true => 64,
             false => 16,
@@ -1774,27 +1779,31 @@ mod tests {
     }
 
     #[test]
-    fn coop_shared_budgets_fit() {
-        let cases16 = [
+    fn coop16_layout_fits() {
+        let cases = [
             (64, (true, true, 44_808)),
             (72, (true, false, 44_808)),
             (96, (true, false, 44_808)),
             (128, (true, false, 48_904)),
             (256, (false, false, 44_808)),
         ];
-        for (d, expected) in cases16 {
+        for (d, expected) in cases {
             let layout = flash_coop16_layout(d);
             assert_eq!(layout, expected, "coop16 d={d}");
             assert!(layout.2 <= 49_152, "coop16 d={d}");
         }
-        let cases8 = [
+    }
+
+    #[test]
+    fn coop8_layout_fits() {
+        let cases = [
             (64, (true, 27_912)),
             (72, (true, 30_984)),
             (80, (true, 30_984)),
             (128, (false, 23_560)),
             (256, (false, 27_656)),
         ];
-        for (d, expected) in cases8 {
+        for (d, expected) in cases {
             let layout = flash_coop8_layout(d);
             assert_eq!(layout, expected, "coop8 d={d}");
             assert!(layout.1 <= 32_768, "coop8 d={d}");
