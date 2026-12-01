@@ -1326,14 +1326,17 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
       - With Linked Selection on, the new clip comes with its linked clips.
         - From a linked pair, Ctrl+Down went on from the audio clip. Ctrl+Up and Ctrl+Left went on from the video clip.
       - The keys do not move the playhead or a clip.
+    - Ctrl+Up and Ctrl+Down go past a track with no clips. Measured past one and two empty tracks, on video and on audio tracks.
+    - Clips of the same start go in the order of the track numbers. Ctrl+Right went from V1 to V2 and V3, and Ctrl+Left back (1 timeline).
+    - With no clip selected and no clip under the playhead, each key selects the clip nearest to the playhead. Thus Ctrl+Left can select a clip after the playhead (3 timelines).
+      - Of clips at the same distance, it took the earlier clip, then the lower track (2 cases).
+      - Not measured: an audio clip as the nearest clip, and whether the distance counts from the end of a clip or from its last frame.
     - vidcut does the same. After the key, only the new clip is selected.
-      - The tracks are in the order of the screen: the highest video track first, then V1, A1 and the next audio tracks.
-      - Among the selected clips, Ctrl+Right starts from the latest start, and Ctrl+Left from the earliest. For the same start, the order of the tracks decides.
+      - For the same start, the video tracks go by number, then the audio tracks by number. Thus V1 comes before A1, as measured. A V2 against an A1 is not measured.
+      - Among the selected clips, Ctrl+Right starts from the latest start, and Ctrl+Left from the earliest. For the same start, that order of the tracks decides.
       - Ctrl+Up starts from the highest selected clip, and Ctrl+Down from the lowest.
+      - The distance to the playhead counts from the end of a clip. Of clips at the same distance, the earlier start wins, then the order of the tracks above.
       - With Linked Selection on, the linked clips of the selection count as selected.
-    - vidcut: Ctrl+Up and Ctrl+Down go past a track with no clips (not measured).
-    - vidcut: two video tracks with clips of the same start are in the order of the screen (not measured).
-    - vidcut: with no clip selected and no clip under the playhead, the keys change nothing (not measured).
 - **Edit points:**
   - The pointer at the center of an edit selects both sides (a roll).
   - The pointer just left or right of the edit selects one side (a resize).
