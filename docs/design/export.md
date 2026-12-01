@@ -1616,12 +1616,15 @@ The draw:
       - With more than one element or with a gradient, a shape goes into a layer after each layer of an earlier shape that it meets. Thus over keeps the order of the shapes.
       - With one element of one color, over gives the same result in each order. Thus a soft shape goes into the first layer of no shape that it meets.
       - Each layer has room for the reach of the blur (`REACH`).
-      - `layered` makes at most `SOFT_LAYERS` layers. Past the limit, a shape goes into the last layer of its element. Why: the time of the blur then has a limit.
-      - An element with no layer at the limit still gets one layer.
-    - `softened` takes one layer at a time. `Inks::drawn` draws it on the CPU. Then the GPU blurs a soft layer with the passes of the Gaussian blur, black past its edges (`blurred_between`).
-      - All the layers use the same textures. Each layer goes to the GPU in its own submission, when the layer before it is done.
-      - Why: the memory then holds at most two layers, at each Softness.
+      - The count of layers has no limit. Thus each shape can have its own layer, and the order of the shapes stays.
+      - A layer holds only its shapes. Thus a layer of few shapes has a small box.
+    - `softened` takes the layers in batches. `Inks::drawn` draws each layer of a batch on the CPU, into one buffer. The batch goes to the GPU in one submission.
+      - `SOFT_BATCH_BYTES` limits the bytes of the layer pictures in one batch. A layer larger than the limit goes alone.
+      - The next batch starts when the batch before it is done. Why: the memory then has a limit, at each Softness and at each count of layers.
+      - All the layers use the same textures. The GPU blurs a soft layer with the passes of the Gaussian blur, black past its edges (`blurred_between`).
     - `fs_soft_over` mixes the blurred layer and the sharp layer by the blend, with the glow as a gain. It puts the result over the layers before it.
+      - It draws only in the box of the layer (`draw_step_in`). Then that box goes back into the texture of all the layers.
+      - Why: the work of a layer then follows the size of its box, not the size of the text.
     - The key holds the `burn::Lettering` of each element. It holds the softness as the two spreads, the gain and the blend. `Letters` keeps the texture of all the layers.
     - The text is drawn at the size of the register. Why: all sizes of a Text+ follow the picture. Thus a smaller register gives the same text, smaller.
   - `fs_composed_out` writes the result back into the converted picture, at its stored turn.

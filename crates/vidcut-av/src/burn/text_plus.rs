@@ -17,8 +17,6 @@ use super::{
 
 const LINE: f64 = 0.8;
 
-const SOFT_LAYERS: usize = 32;
-
 const WEIGHTS: [(&str, u16); 15] = [
     ("extralight", 200),
     ("ultralight", 200),
@@ -996,11 +994,6 @@ fn layered(shapes: Vec<(usize, Shape)>, looks: &[Look], ordered: bool) -> Vec<(u
                     .unwrap_or(owners.len())
             }
         };
-        let full = owners.len() >= SOFT_LAYERS;
-        let k = match k == owners.len() {
-            true if full => owners.iter().rposition(|&o| o == e).unwrap_or(k),
-            _ => k,
-        };
         if k == owners.len() {
             owners.push(e);
         }
@@ -1089,6 +1082,10 @@ impl Inks {
         let width = most(|b| b[2] - b[0]).unwrap_or(0);
         let height = most(|b| b[3] - b[1]).unwrap_or(0);
         (width, height)
+    }
+
+    pub fn boxes(&self) -> impl Iterator<Item = [u32; 4]> + '_ {
+        self.layers.iter().map(|l| l.2)
     }
 
     pub fn drawn(&self) -> impl Iterator<Item = Inked> + '_ {
