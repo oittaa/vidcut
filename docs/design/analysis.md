@@ -254,11 +254,12 @@ flowchart TD
     - Why: a track holds only one part in memory, however long the shot is.
   - `Shown` reports the progress of both ways.
   - `Follow` holds the first frame, the frames of the track, the box and the ways.
-- A `point` pattern has a `Pointed` in `Follow::point`: its search area, its channel, the Adaptive Mode and the Match Tolerance of the Tracker.
+- A `point` pattern has a `Pointed` in `Follow::point`. It holds the search size on each frame of the track and the channel. It also holds the Adaptive Mode and the Match Tolerance of the Tracker.
+  - `Pointed::search_at` gives the search size of a frame. Why: Search Width and Search Height have keyframes, and each frame uses its own size ([spec](../spec.md#the-tracker)).
   - `tracking::track` then follows it with `point::Point` on the CPU, and needs no model. `walked` goes through the frames for both kinds.
   - `Reader` reads RGBA frames (`point::Rgba`). The long side is at most `LONGEST` pixels (`point::working`).
   - `Point::start` cuts the pattern from the first frame (`Patch`). With `auto`, `picked` takes the channel with the most variance in the box.
-  - `Point::step` looks for the pattern at each place of the search area around the last place (`search`). The score is the normalized cross-correlation.
+  - `Point::step` looks for the pattern at each place of the search area of its frame, around the last place (`search`). The score is the normalized cross-correlation.
     - Why: the score does not change with the brightness and the contrast of the pattern.
     - A pattern of `COARSE` pixels or more is looked for at half size first, then near that place at full size. Why: the search is then about 16 times as fast.
     - A parabola through the scores next to the best place gives the place between pixels.
@@ -267,7 +268,7 @@ flowchart TD
   - `Point::adapt` takes the pattern again for `every_frame`, and for `best_match` when it differs from the first pattern by at most the Match Tolerance (`Patch::like`).
   - With `Follow::from`, `walked` first cuts the pattern from that frame. One `Point::step` on the first frame of the track gives the start.
     - Why: the search area of that step is the area around the dragged box where the spec looks ([spec](../spec.md#the-tracker)).
-  - The box keeps its size. The cache key has `point::NAME` and the values of the `Pointed`.
+  - The box keeps its size. The cache key has `point::NAME`, a digest of the search sizes and the other values of the `Pointed`.
 - The result is a `Tracked`: its first frame and one box for each frame.
   - `ops::motion::tracked` writes it into the path, and turns off `Pattern.placed`.
   - With `PathCenter::TrackCenter`, it first moves each box (`appended`). The move is the old path on Select Time, minus the own box.

@@ -4789,7 +4789,8 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
   - A Point pattern has Pattern Width, Pattern Height, Search Width and Search Height in the Inspector. An IntelliTrack pattern has none of them.
     - Their sliders go from 0.001 to 0.5. A search area smaller than the box stays.
     - Search Width and Search Height have keyframes. Pattern Width and Pattern Height have none.
-    - vidcut: a track looks in the search area of the frame where it starts. This is not measured yet ([todo](todo/motion-tracking.md)).
+    - The search on each frame uses the search size of that frame. Five tracks with keys on Search Width or Search Height showed it.
+    - Example: a dot moved 0.02 of the width on each frame, in a pattern of 0.05. With 0.125 to frame 9 and 0.07 from frame 10, the track lost the dot at frame 10.
     - A typed value outside the slider is not measured. A typed Pattern Width of 1000000 crashes Resolve ([gotchas](gotchas.md#resolves-fusion-page)).
   - X Offset and Y Offset of a pattern have keyframes and no limit. A typed 1000000 and -1000000 stay.
     - vidcut: each offset is from -1000000 to 1000000.
@@ -4954,6 +4955,8 @@ The Operation of the Tracker (pp. 2848–2854):
   - With Selected Tracker, the pivot is the place of one pattern, also of a disabled pattern. With Manual, it is the point of Pivot X and Pivot Y. Their default is (0.5, 0.5).
   - For each enabled pattern that is not at the pivot, v0 goes from the pivot to the pattern at the reference. v1 is the same on the current frame. Both are in pixels.
   - The turn is the mean change of the angle from v0 to v1. Each change is from −180° to 180°.
+    - Where both vectors turned by 180°, the turn was 0 (1 case, with two patterns).
+    - vidcut: a change is the difference of the two angles. It moves by 360° only when it is outside −180° to 180°. In the measured case, the two changes are −180° and 180°, and their mean is 0.
   - The size is the number of these patterns divided by the sum of |v0| / |v1|.
   - The map T moves a point x to pivot(now) + size × turn(x − pivot(reference)).
   - Position off removes the move of the pivot from T. Rotation off makes the turn 0, and Scaling off makes the size 1. All three are on (p. 2852).
@@ -4972,14 +4975,17 @@ The Operation of the Tracker (pp. 2848–2854):
   - This held for b 0.25 and 0.5, at two pixels on two frames. It also held where the moved foreground was clear.
   - BG Only mixes with the background as it comes in. BG Over FG mixes with the foreground as it comes in. Each was read at Blend 0.5, at two pixels.
   - With None, the output is the background, also with Blend 0.5.
-  - With FG Only, a mask on the effect mask input mixes in the same way. Outside the mask, the output is the foreground as it comes in.
-  - vidcut: with BG Only, FG Over BG and BG Over FG, the masks mix with the picture of the Blend. This is not measured ([todo](todo/motion-tracking.md)).
+  - A mask on the effect mask input mixes with the same picture. The output is that picture + (the output with no mask − that picture) × the mask.
+    - This held to 6e-8 for each Merge choice, with a hard mask at Level 1, 0.5 and 0.25. 12 cases.
+    - Example: with BG Over FG at Level 1, the output outside the mask is the foreground as it comes in.
 - Edges sets what lies around the moved picture (p. 2852). The menu has Black, Wrap, Duplicate and Mirror. The default is Black.
   - Black leaves it clear. Wrap fills it from the other side, and Duplicate repeats the edge pixel. Mirror fills it with the mirrored picture.
   - The Edges act on the moved picture of each Merge choice. With Wrap or Mirror, the foreground of FG Over BG covers the whole frame.
 - Filter Method: Linear (p. 2852). The menu has the 11 filters of the Filter Method of a [Merge](#the-merge), in the same order. The manual does not list Nearest Neighbor.
   - Window Method shows under Filter Method with Sinc and Bessel. It has the 4 windows of a Merge, and its default is Hanning.
-  - vidcut: it reads the moved picture with the kernels of a Merge, in one step, also with a turn. This is not measured yet ([todo](todo/motion-tracking.md)).
+  - The Tracker reads the moved picture as a Merge does, with the same kernels. Its output equals a Merge with the Unsteady Position, Unsteady Size and Unsteady Angle of the Tracker.
+    - This held to the bit for 9 filters at a size of 8 and of 0.25, with no turn. 18 cases.
+    - vidcut: it reads the moved picture in one step, also with a turn. A turn is not measured ([todo](todo/motion-tracking.md)).
 - Flatten Transform: off. It shows only with Match Move. On, the Tracker applies its transform at once and breaks the concatenation (p. 2852).
   - A Merge with Size 0.5 after a Tracker with FG Only reads the foreground once, through the two transforms.
   - The moved foreground then shows outside the frame of the Tracker.
@@ -5049,10 +5055,10 @@ The Operation of the Tracker (pp. 2848–2854):
     - With X Offset 2 = 0.1 on one of 5 patterns, Steady Position moved by (−0.02, 0) on each frame. This was so with Start Time and with End Time.
     - On the reference frame, Steady Angle was 5.423327 and Steady Size 1.163887, not 0 and 1.
     - The turns and sizes on frames 0, 15 and 30 fit the rule within the rounding of the tracked places. X Offset 6 = 0.1 also fit it.
-    - vidcut: the picture of Match Move does not take the offsets. Match Move with an offset is not measured ([todo](todo/motion-tracking.md)).
+    - The picture of Match Move takes the offsets in the same way. With X Offset 2 of 0.1, −0.05 and 0.03, it equaled a Merge with the Unsteady outputs, to the bit. 7 cases.
+    - A foreground smaller than the frame went to another place. In vidcut, each picture has the size of the frame.
   - Steady Position is (0.5, 0.5) − (the pivot now − the pivot at the reference), in fractions of the picture. Unsteady Position is (0.5, 0.5) + that move.
-  - Steady Axis is the pivot on the current frame.
-    - vidcut: it takes the offsets, as the pivot of the outputs does. This is not measured ([todo](todo/motion-tracking.md)).
+  - Steady Axis is the pivot on the current frame. It takes the offsets, as the pivot of the outputs does. Three offsets on one pattern showed it.
   - Unsteady Angle is the turn of Match Move, counterclockwise. Steady Angle is the turn with the opposite sign (p. 1793).
   - Steady Size is the mean of |v0| / |v1|. Thus it is 1 / the size of Match Move. Unsteady Size is the size of Match Move.
   - Reads on frames 0, 15 and 30 fit these rules to 6 digits. They were with Start Time, End Time and a Manual pivot at (0.3, 0.6).

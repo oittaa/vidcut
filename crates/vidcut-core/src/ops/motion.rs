@@ -6,8 +6,8 @@ use crate::composition::Frames;
 use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::model::{
-    Clip, Connect, FindValues, MotionPath, NumberOutput, PathBend, PathCenter, PathSample, Pattern,
-    PatternKind, PointOutput, Project, Subject, Tracker,
+    Clip, Connect, EffectValue, FindValues, MotionPath, NumberOutput, PathBend, PathCenter,
+    PathSample, Pattern, PatternKind, PointOutput, Project, Subject, Tracker,
 };
 use crate::motion::{self, Area};
 use crate::render::FileClock;
@@ -528,8 +528,15 @@ pub fn start(
         false => pattern.area_at(at as f64).unwrap_or_else(|| pattern.own()),
     };
     let select = leads.then(|| f.file(pattern.selected()));
+    let (lo, hi) = reach.unwrap_or(frames);
+    let searched = |g: i64| {
+        let key = (frame + g - at) as f64;
+        [EffectValue::SearchWidth, EffectValue::SearchHeight]
+            .map(|v| pattern.value_at(v, key) as f32)
+    };
     let point = (pattern.kind() == PatternKind::Point).then(|| crate::analysis::Pointed {
-        search: pattern.adopted(frame as f64).search().map(|v| v as f32),
+        search: (lo..hi).map(searched).collect(),
+        first: lo - f.file(f.first),
         channel: pattern.channel(),
         adaptive: t.adaptive(),
         tolerance: t.tolerance() as f32,

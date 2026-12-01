@@ -191,7 +191,7 @@ pub struct Look {
 
 pub const SIDES: (u32, u32) = (320, 3840);
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Follow {
     pub at: i64,
     pub frames: (i64, i64),
@@ -202,12 +202,21 @@ pub struct Follow {
     pub from: Option<i64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Pointed {
-    pub search: [f32; 2],
+    pub search: std::sync::Arc<[[f32; 2]]>,
+    pub first: i64,
     pub channel: crate::model::PatternChannel,
     pub adaptive: crate::model::AdaptiveMode,
     pub tolerance: f32,
+}
+
+impl Pointed {
+    pub fn search_at(&self, frame: i64) -> [f32; 2] {
+        let last = self.search.len().saturating_sub(1);
+        let i = usize::try_from(frame - self.first).unwrap_or(0).min(last);
+        self.search.get(i).copied().unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
