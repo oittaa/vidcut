@@ -2460,12 +2460,19 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut: a double-click adds the effect to the first selected clip with a picture.
   - vidcut: the right-click menu of an effect has Add to Selected Clips. It adds the effect to each selected clip with a picture.
   - Shift+Space opens the Effects Search window on the Cut, Edit, Color and Fairlight pages (p. 1144). A click on an effect there adds it to the selected clip.
+    - On the Edit page, each selected clip with a picture gets the effect (2 cases). Then the window closes.
+    - With no selected clip, the clip under the playhead gets it (2 cases).
+    - The list holds only the items that the selection can take. With only a sound clip selected, it has no video effects. No warning shows.
+    - The list also has generators, Adjustment Clip, transitions and sound effects. A generator from it goes on a new track at the playhead.
+    - On the Color page, the effect goes into the current node of the current clip, as an OpenFX of the grade (4 cases).
+      - A second effect takes the place of the first in that node (2 cases). The other selected clips get nothing (1 case).
+      - The effect list of the clip on the Edit page does not change.
   - vidcut: Effects Search finds an effect by its name or its group, as the search of the Effects tab does (p. 1144). The names that start with the text come first.
-  - vidcut: a click on an effect adds it to the first selected clip with a picture, as the double-click does (not measured).
-  - vidcut: then the window closes (not measured).
-  - vidcut: Up and Down pick an effect, and Return adds it.
-  - vidcut: with no selected clip that has a picture, the window shows a warning and adds nothing (not measured).
-  - vidcut: on the Color page, the effect goes to the selected clip of the timeline, as on the Cut page (not measured).
+  - vidcut: a click on an effect adds it as on the Edit page, and the window closes. Up and Down pick an effect, and Return adds it.
+    - The clip under the playhead is the clip on the highest video track. Only one video track is measured.
+    - With no clip that can take an effect, the list shows No Results Found.
+    - The list has only the video effects ([todo](todo/effects-library.md)).
+  - vidcut: on the Color page, the effect goes only to the current clip. It goes into the effects of the clip, because a node takes no effect yet ([todo](todo/color-page.md)).
   - vidcut: on the Effects page, Shift+Space opens the Select Tool window, and Effects Search does not open.
   - A generator takes no effect. A drag on the Cut page, a drag on the Edit page and the scripting API add none.
   - vidcut: `effects.add` refuses a generator. A drag of a card onto a generator does nothing, and the double-click and Add to Selected Clips skip it.
