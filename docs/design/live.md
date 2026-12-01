@@ -345,6 +345,7 @@ The bar and the Jobs button:
   - They share one peak hold for each track.
 - A resizable panel keeps the size that its content had in the frame before. Thus content that is larger than its panel makes the panel grow on each frame.
   - `loudness_meter` gets the height of the whole meter. It lays out its buttons from the bottom first, and gives the rest to the bars.
+  - The buttons align to the bottom of their room. A row from the bottom up gets one control height and grows down past the bottom.
   - The label over each loudness bar counts in the height of that bar.
   - `viewer_meter` puts its mute button past the right edge of the meter. The button takes no space in the panel.
 - The Export page and the Audio page hold the viewer on the timeline (`hold_timeline_viewer`). A switch to another page sets the earlier mode again (`free_viewer`).
