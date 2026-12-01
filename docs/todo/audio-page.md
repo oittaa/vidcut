@@ -29,7 +29,7 @@
 - Measure a bus as the Source of the Sidechain. vidcut lists only audio tracks.
 - Measure the Sidechain with Dynamics, an equalizer or ducking on the Source track. vidcut takes the Source before them.
 - Listen of the Sidechain: the bus Listen, the Bus Send of the track and the monitor source Sidechain. The render does not change.
-- Measure the Sidechain with the Limiter on. vidcut gives the Sidechain only to the Compressor.
+- Measure the loss of 0.1 dB of the Limiter on two more timelines. Then add it.
 - The Sidechain of a track inside a compound clip. vidcut turns it off.
 - The Sidechain meter of the Dynamics window.
 - User presets of the Dynamics window: save, load and delete.

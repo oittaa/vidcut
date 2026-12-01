@@ -7407,7 +7407,11 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
     - With two tracks, the Source menu of A1 lists `--` and Audio 2. It lists no bus.
     - With On, the detector of the Compressor reads only the Source. The rules above apply with the Source as the input of the detector.
     - The Source is the sound of its clips after their Volume, and before the mute, the fader and the pan of its track.
-    - The Sidechain feeds only the Compressor. The Expander or Gate reads its own track. The Limiter was not measured.
+    - The Sidechain feeds only the Compressor. The Expander or Gate reads its own track.
+    - The Limiter reads its own track after the Compressor, also with On (4 renders).
+    - With the Limiter on, the gain is 0.1 dB lower, also below its threshold (1 timeline, thresholds −10 and −20).
+      - Above the threshold, the gain falls 0.95 dB for each dB, as the rules above give (4 levels).
+    - The reset button sets the values of the Fairlight page. It turns On off and keeps the Source (1 case).
     - On stays on while the Compressor is off.
     - Listen adds the bus B2 Listen to the timeline and gives the track a Bus Send to it.
     - Listen sets the monitor source of the Control Room to Sidechain, with the meters Bus 1 and Listen.
@@ -7450,6 +7454,8 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
   - vidcut: `dynamics.preset` applies a named preset before the other fields. A preset also turns the Dynamics on.
   - vidcut: the Preset menu shows the matching preset, Default or Custom.
   - vidcut: a number field of the window also takes its unit. Thus the Ratio takes "4:1" and "4", and Make Up takes "3 dB".
+  - vidcut: the Limiter has no loss of 0.1 dB ([todo](todo/audio-page.md)).
+  - vidcut: Reset of the window keeps the Source of the Sidechain and turns it off. With no Source, it takes the Dynamics off the track.
   - vidcut: a Compressor at −30 dB and 4:1 gives gains 0.8% larger than the measured gains, with and without the Sidechain.
     - Example: a constant −12.04 dBFS gives −13.47 dB, and Resolve gives −13.36 dB. The Sidechain at −6 dBFS gives −17.94 dB, and Resolve gives −17.80 dB.
     - Thus the processor uses a ratio near the shown 4.0:1, and vidcut uses the typed value.
