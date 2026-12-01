@@ -4061,11 +4061,11 @@ The shading elements:
   - At Perspective 0, the order is the order of the depth.
   - vidcut: Distance is not in vidcut ([todo](todo/title-nodes.md)).
 - Opacity sets how much of the element shows (p. 2390).
-- Type sets how the element is colored (p. 2390). The menu has Solid, Image and Gradient. Solid is the usual type.
+- Type sets how the element is colored (p. 2391). The menu has Solid, Image and Gradient. Solid is the usual type.
   - Solid colors the element with Color.
   - Gradient colors it with the stops of a bar. The usual stops are black (0, 0, 0, 1) at 0 and white (1, 1, 1, 1) at 1.
 - A gradient goes from the bottom (0) to the top (1) of a box. The 29 cases below use Size 0.15 and one or two lines.
-  - Mapping Level sets the box (p. 2391). Character is the usual level.
+  - Mapping Level sets the box (p. 2392). Character is the usual level.
   - Character: the advance of the character, from the descent to the ascent of the font (2 cases).
   - Word and Line: the advance of the word or the line, with the descent of the font added at each side (2 cases each). This is the box of a border.
   - Text: as wide as the widest line, from the last baseline up to the top of the first line (4 cases, 1 in Times).
@@ -4084,6 +4084,7 @@ The shading elements:
   - Softness blurs the colored element. Apply Softness to Fill Color changes nothing with a gradient (2 cases).
 - vidcut, for the gradient (not measured):
   - The box goes with the characters as they change, bend and turn.
+  - At Mapping Level Character, a mark with no advance takes the box of the character that it joins.
   - A border at Mapping Level Word or Line takes its own box, also at another Level. At Full Image it takes the picture.
   - The stops have no keyframes, and the bar has no Interpolation Space.
   - Image and Apply Softness to Fill Color are not in vidcut ([todo](todo/title-nodes.md)).

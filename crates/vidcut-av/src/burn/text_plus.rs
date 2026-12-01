@@ -253,6 +253,7 @@ struct Glyph {
     key: cosmic_text::CacheKey,
     advance: f64,
     blank: bool,
+    cluster: usize,
 }
 
 struct Line {
@@ -273,6 +274,7 @@ struct Shaped {
     nudge: f64,
     rise: f64,
     key: cosmic_text::CacheKey,
+    cluster: usize,
 }
 
 fn spaced(shaped: &mut [Shaped], factor: f64) {
@@ -393,6 +395,7 @@ fn laid(shaped: &[Shaped], track: f64, extra: Option<f64>) -> Line {
             key: g.key,
             advance: g.cell.advance,
             blank: g.cell.blank,
+            cluster: g.cluster,
         })
         .collect();
     Line { glyphs, end }
@@ -861,6 +864,24 @@ fn word_spans(line: &Line) -> Vec<Option<[f64; 2]>> {
     out
 }
 
+fn character_boxes(line: &Line, wide: f64) -> Vec<[f64; 2]> {
+    let advancing = || line.glyphs.iter().filter(|o| o.advance > 0.0);
+    let own = |o: &Glyph| [o.at[0], o.at[0] + o.advance];
+    (line.glyphs.iter())
+        .map(|g| {
+            if g.advance > 0.0 {
+                return own(g);
+            }
+            (advancing().find(|o| o.cluster == g.cluster))
+                .or_else(|| {
+                    (advancing().filter(|o| o.cluster < g.cluster)).max_by_key(|o| o.cluster)
+                })
+                .or_else(|| advancing().min_by_key(|o| o.cluster))
+                .map_or([g.at[0], g.at[0] + wide], own)
+        })
+        .collect()
+}
+
 fn union(reach: &Reach<'_>) -> Option<[u32; 4]> {
     reach.iter().map(|(_, e)| *e).reduce(|a, e| {
         [
@@ -1013,6 +1034,7 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
                 nudge: f64::from(g.x_offset * g.font_size),
                 rise: f64::from(g.y_offset * g.font_size - g.y),
                 key: plain_key(g),
+                cluster: g.start,
             });
         }
     }
@@ -1145,8 +1167,10 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
             for &(shift, base, own) in &placed {
                 let words = word_middles(own);
                 let spans = word_spans(own);
+                let boxes = character_boxes(own, font[0] + font[1]);
                 let whole = Some([shift + own.end / 2.0, base]);
-                for ((glyph, word), span) in own.glyphs.iter().zip(&words).zip(&spans) {
+                let marked = own.glyphs.iter().zip(&words).zip(&spans).zip(&boxes);
+                for (((glyph, word), span), &cell) in marked {
                     let [gx, gy] = glyph.at;
                     let middle = shift + gx + glyph.advance / 2.0;
                     let stood = match bend.as_ref().map(|b| b.stood(middle, base)) {
@@ -1170,8 +1194,8 @@ pub fn inked(key: &Lettering) -> Option<Inked> {
                         Some(MappingLevel::Line) => [-font[1], own.end + font[1]],
                         Some(MappingLevel::Word) => span
                             .map(|[a, b]| [a - font[1], b + font[1]])
-                            .unwrap_or([gx, gx + glyph.advance]),
-                        _ => [gx, gx + glyph.advance],
+                            .unwrap_or(cell),
+                        _ => cell,
                     };
                     let mapped = seen([shift + a, base - font[1], shift + b, base + font[0]], &to);
                     if let Some(p) = finite(transformed(path, at)) {

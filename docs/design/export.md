@@ -1594,6 +1594,8 @@ The draw:
     - A border box takes the `Change` of its level and of each level above it. Thus `boxes` gives each box with its `Axes`.
     - A fill fills the outlines of the glyphs or the boxes. An outline strokes them. Outside Only takes the fill away from the stroke.
     - With a gradient, each shape has a `Turn` from the picture to its mapping box (`seen_of`). The corners of the box go through the changes of the shape.
+      - A glyph with no advance, such as a mark, takes the box of a glyph of its cluster (`character_boxes`). Else it takes the box of the character before it, else after it, else a square box.
+      - Why: a box with no width gives no `Turn`, and `tinted` draws no shape that has no `Turn`.
     - Then `tinted` draws each shape alone and puts it over the shapes before it. `level_at` gives the place of a pixel on the gradient, and `Background::color_at` its color.
     - The texture of the element stays in `Letters`, keyed by `burn::Lettering`. The key holds the text, the font, the values of the text and of the element, and the size of the picture. Thus a still text is laid out once.
     - The key holds a gradient as a `Tint`: the level, the mapping values and the stops.
