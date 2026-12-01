@@ -1920,22 +1920,13 @@ fn merge_fore(at: vec2<f32>) -> vec4<f32> {
     let g = floor(p - 0.5) + 0.5;
     let t = p - g;
     if i32(merging.more.y) == 0 {
-        return merge_unturned(g + select(vec2<f32>(0.0), vec2<f32>(1.0), t >= vec2<f32>(0.5)));
+        return merge_read(g + select(vec2<f32>(0.0), vec2<f32>(1.0), t >= vec2<f32>(0.5)));
     }
-    let a = merge_unturned(g);
-    let b = merge_unturned(g + vec2<f32>(1.0, 0.0));
-    let c = merge_unturned(g + vec2<f32>(0.0, 1.0));
-    let d = merge_unturned(g + vec2<f32>(1.0, 1.0));
+    let a = merge_read(g);
+    let b = merge_read(g + vec2<f32>(1.0, 0.0));
+    let c = merge_read(g + vec2<f32>(0.0, 1.0));
+    let d = merge_read(g + vec2<f32>(1.0, 1.0));
     return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
-}
-
-fn merge_unturned(g: vec2<f32>) -> vec4<f32> {
-    let r = g - vec2<f32>(merging.turn_x.z, merging.turn_y.z);
-    let back = vec2<f32>(
-        merging.turn_x.x * r.x + merging.turn_y.x * r.y,
-        merging.turn_x.y * r.x + merging.turn_y.y * r.y,
-    );
-    return merge_read(back);
 }
 
 fn merge_read(at: vec2<f32>) -> vec4<f32> {
@@ -1947,7 +1938,7 @@ fn merge_read(at: vec2<f32>) -> vec4<f32> {
     let edges = i32(merging.y.w);
     let kernel = i32(merging.more.y);
     if kernel == 0 {
-        return merge_texel(vec2<i32>(floor(q)), size, edges);
+        return merge_texel(vec2<i32>(i32(floor(q.x)), i32(ceil(q.y)) - 1), size, edges);
     }
     let shrinks = length(merging.x.xy) > 1.0 || length(merging.y.xy) > 1.0;
     if kernel != 2 || shrinks {

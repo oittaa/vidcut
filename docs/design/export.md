@@ -1500,7 +1500,7 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - The background of the kept node goes through the map of the node that takes it, with the filter and the edges of that node.
   - The masks of the kept node read through the same map (`Merging.mask_map`).
   - The kept node draws its sum on those pixels. The node that takes it reads that picture with no move.
-  - `Merging::read_through` gives the filter and the turn of the joined map. It applies the rule of `Merging::of` to the angle and the size of the map. The read of a Tracker has one step.
+  - `Merging::read_through` gives the filter and the turn of the joined map. It applies the rule of `Merging::of` to the angle of the map. The read of a Tracker has one step.
   - A node with a picture on its effect mask, or with Multiply by Mask and a mask, draws its own picture.
   - Why: the spec reads the foreground once through the joined transforms ([spec](../spec.md#the-merge)).
 - A Text+ gives one `Op::Text` for each shading element that is on, back to front. The `Inking` of the op holds the text and the element.
@@ -1561,9 +1561,13 @@ The draw:
   - `blur::run` runs the stages. The other registers are textures of the same size, which the `blur::Composer` keeps for the next frame. `blur::effects_into` runs the work of a stage, as it runs the effects of a layer.
   - `fs_merge` draws an `Op::Merge`. `merge_fore` reads the foreground through the map, with the filter of the merge and the edges. `merge_mode` gives the sum of the mode and the operator.
     - Linear on a foreground that does not get smaller reads the four nearest pixels. Nearest Neighbor reads one pixel.
+    - On a pixel edge, Nearest Neighbor takes the pixel above and the pixel to the right.
     - With `Merging.turn`, `merge_fore` reads in two steps. The turn maps the pixel to a point of the picture with no turn.
-    - `merge_unturned` reads the 4 pixel centers around that point through the map, each with the filter (`merge_read`). Then `merge_fore` weighs them as Linear does.
-    - `Merging::of` gives the turn of a Merge with a turn and a Size other than 1 (`Merge::unturned`). At Size 1, it gives Linear in place of the filter.
+    - `merge_read` reads the 4 pixel centers around that point, each with the filter. Then `merge_fore` weighs them as Linear does.
+    - These reads use the map of the first step (`Merging::step_map`), which comes from 64-bit numbers.
+    - Why: a point of the first step can then be exactly on a pixel edge, as in the spec.
+    - `Merging::of` gives the turn of a turned Merge (`Merge::unturned`). The turn is about the middle of the frame. At Size 1, Nearest Neighbor, Linear and Box have no turn step, as measured (`read_once`). Box then reads with Linear.
+    - With Invert Transform, `Merging::of` splits the inverse map with `Merging::read_through`. Thus the inverse read has the same two steps.
     - `merge_filtered` reads each other case. It weighs each pixel in the reach of the kernel, across and down, and divides by the sum of the weights.
     - Where the foreground gets smaller, the kernel gets wider: the length of each row of the map widens it on that axis.
     - `merge_mask` reads the mask of the stage. With `Merging.mask_map`, it reads the mask through that map, as Linear does, and it is 0 outside the picture.

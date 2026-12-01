@@ -3676,7 +3676,7 @@ The transform of the foreground (pp. 2213, 2218):
   - vidcut: a picture with Flatten Transform on ends at the frame of its node ([todo](todo/title-nodes.md)).
   - vidcut: a node joins its transform only when each node that takes its picture moves it (not measured).
   - vidcut: a node with a picture on its effect mask, or with Multiply by Mask and a mask, draws its own picture (not measured).
-  - vidcut: with a turn and a Size other than 1, the read through the joined transforms has the two steps below (not measured).
+  - vidcut: with a turn, the read through the joined transforms has the two steps below (not measured).
 - Filter Method: Linear. It sets how the foreground is read between its pixels (p. 2217).
   - The menu has Nearest Neighbor, Box, Linear, Quadratic, Cubic, Catmull-Rom, Gaussian, Mitchell, Lanczos, Sinc and Bessel.
   - Nearest Neighbor takes the pixel under the point.
@@ -3697,14 +3697,38 @@ The transform of the foreground (pp. 2213, 2218):
   - Catmull-Rom, Mitchell, Lanczos, Sinc and Bessel have negative parts. Next to an edge, the alpha of the read can then be below 0. Clamp Coverage then counts it as 0.
     - It can also be above 1. Clamp Coverage then counts it as 1.
     - Measured over an opaque background: the alpha is a + 1 − clamp(a, 0, 1), with a the alpha of the read. Catmull-Rom and Mitchell gave it.
-  - With a turn and a Size other than 1, the read has two steps. First the filter gives the foreground at its Size, on the pixels of the output.
-  - Then Linear turns that picture about the Center. It weighs the 4 nearest of those pixels.
-  - With a turn at Size 1, Linear reads the foreground itself. Box then gives the same picture as Linear. Nearest Neighbor takes the pixel under the point.
-  - Five sets of reads fit these rules to 0.00002. They are Linear and Box at Size 0.5 and Angle 45, and Cubic at Size 2 and Angle 30.
-  - The other two are Linear and Box at Size 1 and Angle 45. Linear at Size 1 and Angle 90 also fits.
-  - vidcut: at Size 1 with a turn, each filter other than Nearest Neighbor reads with Linear. Only Linear and Box are measured there ([todo](todo/title-nodes.md)).
-  - vidcut: with Nearest Neighbor and a Size other than 1, the turn also takes the nearest pixel. With Invert Transform, the read has one step. Both are not measured.
-  - vidcut: the first step also moves the foreground to the Center. A move of less than one pixel with a turn is not measured.
+  - With a turn, the read has two steps, also at Size 1. Nearest Neighbor, Linear and Box at Size 1 are the exception. First the filter gives the foreground at its Size, on the pixels of the output.
+    - In this step, the middle of the foreground goes to the middle of the frame. The move m of the Center is turned back by the Angle: the move is R(−θ) m.
+    - Example: m (0.25, 0.4) px at Angle 30 gives a move of (0.4165, 0.2214) px in the first step.
+  - Then Linear turns that picture about the middle of the frame. It weighs the 4 nearest of those pixels.
+  - Linear and Box at Size 1 have one step: one Linear read of the foreground at C + R(−θ)(p − C − m).
+    - Here p is the pixel of the output, and C is the middle of the frame and of the foreground.
+    - Nearest Neighbor at Size 1 also has one step. It takes the nearest pixel of the foreground at that point.
+  - With a turn at Size 1 and no move, Linear, Box, Catmull-Rom and Lanczos thus give the same picture. Cubic and Gaussian give a softer picture.
+  - Measured fits of these rules, each to 0.00008 or better:
+    - Linear and Box at Size 0.5 and Angle 45, and Cubic at Size 2 and Angle 30.
+    - Linear and Box at Size 1 and Angle 45, and Linear at Size 1 and Angle 90.
+    - Linear, Cubic, Catmull-Rom, Gaussian and Lanczos at Size 1 and Angle 30.
+    - Moves of less than one pixel: Linear at Size 2 and at Size 0.5, and Cubic at Size 2.
+    - A move of whole pixels: Linear at Size 2.
+    - A foreground of 1000 x 600 on a frame of 1920 x 1080: Linear at Size 2 with a move.
+    - At Size 1: Linear with a move of whole pixels and with one of less than one pixel.
+    - At Size 1: Cubic with a move of less than one pixel, and Gaussian with a move of whole pixels.
+    - Box, Quadratic, Catmull-Rom, Mitchell, Lanczos, Sinc and Bessel at Size 1, with a move of less than one pixel.
+    - Linear at the Sizes 0.99, 1.01 and 1.0001 with a move. These have the two steps. Thus one step needs Size 1 exactly.
+    - Nearest Neighbor at Size 1 with 3 moves and turns: 99.99 % to 100 % of the pixels. Two steps give 28 % to 67 %.
+  - With Nearest Neighbor and a Size other than 1, the turn takes the nearest pixel of the first step. Measured at Size 0.5 and 0.7.
+    - A point of the first step on a pixel edge took the pixel above at both Sizes.
+    - Across, it took the right pixel at Size 0.5, and the left pixel in 94 % of the points at Size 0.7. The rule is not measured.
+  - With Invert Transform, the read has the two steps of the inverse transform: first Size 1 / s, then a turn by −θ.
+    - Measured with Linear and Cubic in 3 cases, each with the Center in the middle. Each pixel fit to 0.0011.
+    - With the Center out of the middle, each Invert case gives the picture of a forward case in all pixels. 4 cases are measured.
+    - That forward case has Size 1 / s, Angle −θ and the move −R(−θ) m / s.
+    - Thus the turn is about the middle of the frame, and Linear at Size 1 has one read, as without Invert.
+  - The first step is not cut at the frame. Thus a turn can bring in the foreground at its Size from outside the frame.
+  - vidcut: the same, as measured.
+  - vidcut: on a pixel edge, Nearest Neighbor takes the pixel above, as measured. Across, it takes the pixel to the right (not measured).
+    - With no turn, vidcut takes the same pixels on a pixel edge (not measured).
   - At Size 1, Bessel also makes an axis with no move softer. In the reads, the next row gets 0.105 of the value of the row.
   - At Size 1 with no move, Quadratic, Cubic, Gaussian, Mitchell and Bessel make the foreground softer, on both axes.
     - The weights are the kernel at whole pixels, scaled to a sum of 1. Thus a sharp edge gets 0.875 and 0.125 with Quadratic.
