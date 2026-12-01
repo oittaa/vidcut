@@ -745,13 +745,16 @@ impl Workspace {
                 let name = Bus::position(&buses, &s.bus).map_or("", |k| buses[k].name.as_str());
                 let text = RichText::new(name).small();
                 let text = if s.heard() { text } else { text.weak() };
-                ui.menu_button(text, |ui| {
-                    if let Some(a) = self.send_menu(ui, t, s) {
-                        asked = Some(a);
-                    }
-                })
-                .response
-                .on_hover_text(format!("{name} {}", send_text(s.level_db)));
+                let stays = egui::containers::menu::MenuConfig::new()
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+                let (button, _) = egui::containers::menu::MenuButton::new(text)
+                    .config(stays)
+                    .ui(ui, |ui| {
+                        if let Some(a) = self.send_menu(ui, t, s) {
+                            asked = Some(a);
+                        }
+                    });
+                button.on_hover_text(format!("{name} {}", send_text(s.level_db)));
             }
             if t.sends.len() < SENDS_MOST {
                 ui.menu_button(egui_phosphor::regular::PLUS, |ui| {
@@ -834,6 +837,7 @@ impl Workspace {
                 let field = egui::DragValue::new(&mut v)
                     .range(f.range)
                     .speed(0.1)
+                    .update_while_editing(false)
                     .custom_formatter(|v, _| (f.text)(v))
                     .custom_parser(f.typed);
                 let r = ui.add(field);
@@ -983,13 +987,29 @@ fn toggled(outputs: &[String], id: &str, on: bool) -> Vec<String> {
 }
 
 fn fader_number(ui: &mut egui::Ui, number: Rect, fader: Rect, value: f64) {
-    let over = Rect::from_center_size(pos2(fader.center().x, number.center().y), number.size());
+    let text = egui::WidgetText::from(RichText::new(fader_text(value)).small().monospace());
+    let galley = text.into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Small,
+    );
+    let half = galley.size().x / 2.0;
+    let x = fader
+        .center()
+        .x
+        .min(number.right() - half)
+        .max(number.left() + half);
+    let over = Rect::from_center_size(
+        pos2(x, number.center().y),
+        vec2(galley.size().x, number.height()),
+    );
     ui.new_child(
         egui::UiBuilder::new()
             .max_rect(over)
             .layout(egui::Layout::top_down(egui::Align::Center)),
     )
-    .add(egui::Label::new(RichText::new(fader_text(value)).small().monospace()).extend());
+    .add(egui::Label::new(galley));
 }
 
 fn meter(painter: &egui::Painter, rect: Rect, level: f32, hold: f32) {

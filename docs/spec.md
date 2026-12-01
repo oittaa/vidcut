@@ -6939,6 +6939,8 @@ The Audio page follows the Fairlight page of the manual.
   - A bus also has Bus Sends (1 timeline). vidcut: a bus has no Bus Sends yet ([todo](todo/audio-page.md)).
   - vidcut: the Sends row of a track strip has a button for each send, with the name of its bus, and the plus menu.
   - vidcut: the menu of a send has Mute, Pre, Level, Pan and Remove Bus Send. A send that is muted, or at -inf, is dim.
+  - vidcut: the menu of a send stays open on a click inside it. A click outside it, or Remove Bus Send, closes it.
+  - vidcut: a value typed in Level or Pan goes in when the field loses focus, as one request.
   - vidcut: the menu has no list of the buses. There is no Bus Sends window yet ([todo](todo/audio-page.md)).
   - vidcut: the hover text of the button gives the name of the bus and the level. The level is not in the button yet.
   - vidcut: Normalize Audio Levels measures a clip alone: without the buses, the outputs and the sends of its track.
