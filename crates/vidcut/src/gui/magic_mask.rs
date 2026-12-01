@@ -79,6 +79,7 @@ enum Go {
     Track(&'static str, Option<i64>, Option<i64>),
     Seek(i64),
     Stop,
+    Idle,
 }
 
 struct Rows<'a> {
@@ -137,6 +138,10 @@ fn one_frame(
         None if frame == r && inside(r + step) => (Some(1), r + step),
         None => (Some(0), r),
     })
+}
+
+fn tracked_on(mask: &MagicMask, last: i64) -> bool {
+    (mask.reference.zip(mask.current)).is_some_and(|(r, [a, b])| a <= r && b >= last)
 }
 
 fn track_end(mask: &MagicMask, (first, last): (i64, i64), way: &str) -> i64 {
@@ -532,6 +537,9 @@ impl Workspace {
         let can = !locked && !running && trackable(&mask);
         let seek = |f: Option<i64>| time_of(&p, of, f?).map(Go::Seek);
         let track = |way: &'static str| {
+            if way == "forward" && tracked_on(&mask, frames.1) {
+                return can.then_some(Go::Idle);
+            }
             let end = time_of(&p, of, track_end(&mask, frames, way));
             can.then_some(Go::Track(way, None, end))
         };
@@ -678,7 +686,7 @@ impl Workspace {
                     self.send("jobs.cancel", json!({ "job": id }));
                 }
             }
-            None => {}
+            Some(Go::Idle) | None => {}
         }
     }
 

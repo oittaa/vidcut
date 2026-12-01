@@ -414,8 +414,7 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 - `ops::grade_masks` changes the clicks. `clicked` chooses the subject of a new click with `subject_at`, which reads the maps of its frame.
   - The first click on a mask with no click sets the reference frame.
 - `editor::mask_maps` makes the needs of the subjects that the request changed (`MaskNeed`).
-  - Each changed frame outdates the tracked frames past it, away from the reference frame (`grade_masks::outdated`). Their maps go.
-  - A frame that loses the last click of a subject also outdates itself, because it keeps no map of that subject.
+  - Each changed frame outdates itself and the tracked frames past it, away from the reference frame (`grade_masks::outdated`). Their tracked maps go.
   - A change of Quality changes all the subjects of all the frames with clicks, and outdates all the tracked frames.
   - `masks::Size::of` gives the model from Quality: SAM 2.1 tiny for Faster, SAM 2.1 large for Better. Each need holds it.
     - Why no SAM 2.1 base+: it is slower than tiny, and its masks are not better.
@@ -477,6 +476,7 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - A drag of a dot moves its click, and `grade.mask.set` goes when the mouse button comes up.
 - The Overall Track bar draws `tracked` in red and `current` in blue over it (`magic_mask::overall`).
 - A track button sends the track, then a `player.seek` to its end frame (`magic_mask::track_end`).
+  - Track Forward does nothing while `current` reaches from the reference frame to the end of the clip (`magic_mask::tracked_on`).
   - Track One Frame finds its `length` and its frame from `current` and the reference frame (`magic_mask::one_frame`).
   - The jumps to the first and the last frame stop at click frames and at the ends of `current` (`magic_mask::stop`).
   - Stop Tracking cancels the jobs of kind `mask_track`.

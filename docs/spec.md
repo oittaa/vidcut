@@ -6561,7 +6561,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - After Clear All Strokes, the next first click gives the reference frame (1 case).
     - With no click on the reference frame, no track button tracks a frame (4 cases).
   - A change of a click turns red the tracked frames past it, away from the reference frame (6 cases).
-    - The color changes at the marker of the click frame. The side of the marker that the click frame is on was not measured.
+    - The color changes at the marker of the click frame. The fourth run gives the side for a click after the reference frame.
     - A change of a click on the reference frame turns all the tracked frames red (2 cases).
     - Each undo of a change of a click turns all the tracked frames red (3 cases).
     - A new click outside the tracked frames changes no color (1 case).
@@ -6614,6 +6614,19 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Smoothing 1 and 2, and Blur Radius 1, do not change the key of one frame.
     - Blur Radius 10 and 100 give edges of 3.54 px and 27.77 px, from 10 % to 90 %. The 0.5 edge stays within 0.3 px.
     - Clean Black, Clean White, Denoise, Post Filter and Smart Refine change the soft parts of the edge. Their formulas were not found.
+- Measured in a fourth run, on 3 clips of 20 frames with two disks that move. Each has one click on frame 0, Better and a track:
+  - A click or a drag of a point on a later frame turns red the frames from its frame to the clip end. The frame of the point is red too (3 cases each).
+  - After the next track, a click on a later frame changes the key from its frame to the clip end. The frames before it do not change (3 cases).
+    - A Subtract Click that took the whole subject from its frame took it from all the later frames (1 case).
+    - A second Add Click inside the subject changed the later frames by 1/255 at most (1 case).
+    - An Add Click on a second subject put it in the key only on its frame. The track did not carry it (1 case).
+  - The frame of a click keeps the key of its clicks through each later track and render (3 cases).
+  - A render tracks the red frames again. Then the bar is blue, with the check (6 renders).
+    - Track Forward from the frame of the point gives a render that is bit-equal (3 cases).
+  - Track Forward on a clip with no red frame does nothing. The playhead stays (6 cases).
+  - A change to Faster, and back to Better, turned all the frames red. The playhead went to frame 0, the reference frame (2 cases, 1 clip).
+    - The next Track Forward left the last frame red ([gotchas](gotchas.md#resolves-edits)).
+  - Track Reverse after a click on another frame is not measured.
 - vidcut:
   - The Magic Mask is a part of a corrector of the grade of a clip ([design](design/analysis.md#subject-masks)).
   - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality, the Matte Finesse or one click. `grade.mask.clear` deletes one click or all of them.
@@ -6638,6 +6651,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - A move of the clip and a change after the node keep the maps. A trim, a slip and a split make them again.
     - The viewer makes the missing maps in the background. Until then, it shows no mask on their frames.
     - An export, `frame.render` and `frame.scope` make the missing maps first. Without the model, they are an error.
+    - In Resolve, a render also tracks the red frames again. vidcut does not yet ([todo](todo/subject-masks.md)).
     - What Resolve does after a change before the node is not measured.
   - A positive click outside the mask starts a new subject. A click on the mask of a subject goes to that subject (not measured).
   - A negative click outside the mask goes to the last subject of its frame.
@@ -6648,13 +6662,14 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Faster gives such a mask, as measured. Better gives a soft edge in the measurement ([todo](todo/subject-masks.md)).
   - The mask of a frame is the union of the maps of its subjects. A frame with no clicks and no track has an empty mask.
   - The rules of a track:
-    - A frame with clicks of a subject keeps the map of its clicks. A track does not replace it (not measured).
+    - A frame with clicks of a subject keeps the map of its clicks. A track does not replace it, as measured.
     - A track replaces the maps of the earlier tracks of its subjects on the frames that it reaches (not measured).
-    - A change of a click outdates the tracked frames past it, away from the reference frame, as measured. Their maps go.
-      - The frame of the click stays current (not measured). A change on the reference frame outdates all the tracked frames.
-      - A change that removes the last click of a subject on a tracked frame outdates that frame too. The frame then has no map of that subject.
+    - A change of a click outdates its frame and the tracked frames past it, away from the reference frame, as measured. Their tracked maps go.
+      - The frame keeps the maps of its clicks. A change on the reference frame outdates all the tracked frames.
+      - Before the reference frame, whether the frame of the click turns red is not measured.
     - A change of Quality outdates all the tracked frames (not measured).
-    - A track uses only the clicks of the reference frame. Whether a click on another frame changes a track is not measured.
+    - A track uses only the clicks of the reference frame. A subject with no click there is not tracked, as in the measured case.
+    - In Resolve, a click on a later frame changes the track from its frame on. vidcut's track does not use it yet ([todo](todo/subject-masks.md)).
     - Undo gives back the tracked maps of the step ([gotchas](gotchas.md#resolves-edits)).
   - The mask folds into the key of the corrector after the windows and the qualifier, with Matte when a window or a qualifier is on.
     - With a window and a qualifier, the key is the intersection of all three. The manual names two at a time ([todo](todo/subject-masks.md)).
@@ -6693,6 +6708,8 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The track buttons follow the measured rules. Each sends `grade.mask.track`, then `player.seek` to the measured end frame.
     - Track One Frame sends the `length` that reaches one frame past the current frames.
     - The track buttons are off while the reference frame has no click that is on.
+    - Track Forward does nothing while the frames from the reference frame to the end of the clip are current, as measured.
+    - A change of Quality does not move the playhead. Whether Resolve goes to the first frame or to the reference frame is not measured.
   - Stop Tracking cancels the job of the track (`jobs.cancel`). It is not dim.
   - Go To Reference Frame goes to the reference frame.
   - Go To First Frame of Tracked Area and Go To Last Frame of Tracked Area follow the measured rule.
