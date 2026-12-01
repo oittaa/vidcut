@@ -10678,18 +10678,29 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - Block k is active where a source is at or above the Threshold from 10k + W to 10k + W + 10 ms.
     - Each run of active blocks from block F to block L gives a fall and a recovery:
       - The fall starts at 10F ms.
-      - The recovery starts at G = 10 × (L + 2 + n) ms + Hold. n is (Lookahead + Rise Time) / 9 ms, rounded down.
+      - The recovery starts at G = 10 × (L + 2 + n + h) ms. n is (Lookahead + Rise Time) / 9 ms, rounded down.
+      - h is the Hold in blocks. A remainder of 3, 4 or 5 ms goes up, and 1 or 2 ms goes down (10 Holds from 0 to 400 ms).
+      - Thus a Hold of 13 ms acts as 20 ms, and 72 ms acts as 70 ms. The Hold does not change the fall.
+      - W and n use the typed Lookahead and Rise Time (17 Rise Times).
     - Each block has one target, from the curves at the end of the block, at the time t:
-      - Fall: −A × (1 − cos(π (t − 10F) / R)) / 2 dB, and −A dB after the Rise Time R.
+      - Fall: −A × (1 − cos(π (t − 10F) / R)) / 2 dB, and −A dB after R.
+      - R is the Rise Time rounded to 10 ms. 5 ms goes up: 15 ms acts as 20 ms, and 34 ms as 30 ms (7 Rise Times).
       - Recovery: −A × (1 + cos(π (t − G) / T)) / 2 dB, and 0 dB after the Recovery Time T.
-      - The target of a run is the higher of its two curves. With several runs, the lowest target applies.
+      - The target of a run is the higher of its two curves.
+    - A run takes over from its fall start. Its fall starts at the point of its curve with the target of the block before.
+      - Thus a fall during a recovery starts from the level of that recovery (8 pairs of sources).
+      - Thus a fall that starts at or before the recovery start keeps the full dip (16 pairs).
+      - Thus the Hold counts from the end of the last source.
     - The gain goes to the target of its block through a one-pole filter on the linear gain. Its time constant is 4.5954 ms.
     - The gain changes once each 16 samples. The steps start at each block.
     - Thus the fall starts on the grid, Lookahead + Rise Time + 10 to 20 ms before the source.
     - Thus a fall with a Rise Time of 10 ms lasts 46 ms. A longer Rise Time comes closer to a half cosine in dB.
-    - Thus the recovery starts on the grid. In the renders, it starts 145 to 204 ms after the source ends. It lasts the Recovery Time.
-    - The rule gives each sample of the 14 renders of Resolve within 0.002 dB where the source is silent.
-    - The renders have Rise Times from 10 to 400 ms and Lookaheads of 0, 15 and 100 ms. Their Hold is 150 ms, and their Recovery Time is 750 ms.
+    - Thus the recovery starts on the grid. It lasts the Recovery Time.
+    - Thus with a Hold of 0 ms, the recovery can start up to 4.4 ms before the source ends.
+    - The rule gives each sample of 31 renders of Resolve within 0.002 dB where the source is silent.
+    - The renders have Rise Times from 10 to 400 ms, Lookaheads of 0, 15 and 100 ms and Holds from 0 to 400 ms. Their Recovery Time is 750 ms.
+    - vidcut: a Hold remainder from 2.5 ms goes up. The remainders between 2 and 3 ms, and from 6 to 9 ms, are not measured.
+    - vidcut: a Rise Time remainder from 5 ms goes up. The remainders 1, 2, 7, 8 and 9 ms are not measured.
     - vidcut reads the peak of each 1 ms of a source file (`Env::fine_audio_levels`). Thus a block can change where a source starts within 1 ms of a block edge.
   - **Speech:**
     - A source is active from s to e.

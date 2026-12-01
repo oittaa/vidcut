@@ -633,6 +633,8 @@ Ducking ([spec D76](../spec.md#12-decisions-on-gaps-and-contradictions)):
   - By speech, `Dip::gain_db` is the lowest gain of the active parts near the sample: their fall, full dip and recovery.
   - By level, `DipGrid` puts the plan on the grid of the timeline. `Dip::heard` then makes the blocks of the gain (`duck::Steps`).
   - `duck::Steps` keeps a target and a start gain for each block where the gain is not 0 dB. A sample takes the filter's step from the start gain toward the target.
+  - `duck::Steps` puts the Hold and the Rise Time of the curves on the blocks (`HOLD_ROUNDING`, `RISE_ROUNDING`).
+  - Each run of active blocks fills the blocks from its fall start. Its fall starts from the target of the block before.
   - Why a table: the filter needs the blocks before the sample, and the mixer asks for each sample.
 
 Voice Isolation:
