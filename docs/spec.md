@@ -1467,8 +1467,9 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - On a side with a gap, the gap changes in place of a clip.
     - The slide stops one frame short of an earlier clip that does not touch it. It stops at the timeline's start.
     - A slide right stops in the same way at a later clip.
-    - A clip with a gap on both sides also slides. (not measured)
-  - L slides the clip right. It also slips its content right, to earlier frames, as a drag does.
+    - A clip with a gap on both sides also slides. Each gap changes by the amount of the slide, and the other clips do not change. Measured in 3 timelines, both ways.
+  - In Slide, L slides the clip right and J slides it left. The clip keeps its source frames. Its left offset did not change in 6 slides.
+  - In Slip, L slips the content right, to earlier frames, as a drag does.
   - Space plays around the playhead, and Up/Down go to another edit (D32, [gotchas](gotchas.md#resolves-edits)).
   - W again deselects the edit.
 
