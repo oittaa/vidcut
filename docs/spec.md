@@ -3307,7 +3307,7 @@ The Cut page chapters do not tell about compound clips. The Edit page has them (
   - Thus V2 and V3 become V1 and V2. V1 and V3 become V1, an empty V2 and V3.
   - They have default names.
   - They are enabled, also when the outer track is disabled.
-  - vidcut: an inner audio track has the type of the track that its clips come from (not measured).
+  - An inner audio track has the type of the track that its clips come from. Measured with 5.1, Mono, Adaptive 2, Adaptive 4, LRCS and 7.1 Film.
 - **Where it goes:**
   - The picture goes on the lowest selected video track.
   - A clip on that track in the span that is not selected puts the picture on a new track directly above. Higher tracks move up.
@@ -3461,8 +3461,8 @@ The Cut page chapters do not tell about compound clips. The Edit page has them (
   - Cuts stay. A clip that was cut at In comes back as two pieces.
   - A free track is used as it is, and no track is added.
   - Where a clip is in the way, a new track goes in at the target. The clip in the way and all higher tracks move up.
-  - vidcut: a new audio track has the type of its inner track (not measured).
   - This is the same on video tracks and on audio tracks.
+  - A new audio track has the type of its inner track. Measured with LRCS, 7.1 Film and Adaptive 2, with a clip in the way and with no track there.
   - The settings of the compound clip itself are dropped:
     - Transform, Crop, Opacity, Composite, Dynamic Zoom and their keyframes.
     - Its effects, its grade and its volume.
