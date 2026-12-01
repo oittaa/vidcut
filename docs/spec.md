@@ -4082,6 +4082,60 @@ The 3D turns (pp. 2387–2389):
   - A character turns in 3D before the layout turns.
   - On a Path, a character keeps its depth at its place on the layout.
 
+The text in the viewer:
+
+- With a Text+ selected, a double-click anywhere in the viewer starts an edit of its text in place (p. 2381).
+- A click on the text moves the caret. Left and Right move it by one character, Up and Down to the next line (p. 2394).
+- Measured on one node in the Point layout:
+  - A double-click on a letter puts the caret before it. The caret is a white line with a small square on top. It does not blink.
+  - Home and End go to the start and the end of the line. Up and Down go to the nearest letter boundary. On one line, they do nothing.
+  - Shift+Right selects letters, and Ctrl+A selects all the text. Green brackets show above and below the selected letters. The letters get no fill.
+  - Backspace and Delete remove one letter. Enter starts a new line. Tab puts in a tab.
+  - The Inspector text field shows each change during the edit.
+  - A click in the viewer away from the text moves the caret to the nearest letter. The edit stays on.
+  - A click in the Node editor ends the edit.
+  - Each key that changes the text is one undo step, during the edit and after it. The caret keys make no step.
+  - Esc does not end the edit. It puts in a character that shows as a box ([gotchas](gotchas.md#resolves-fusion-page)). In vidcut, Esc does nothing.
+  - A click on an Inspector tab took the keys from the viewer, and the caret stayed. vidcut ends the edit when the keys leave the viewer.
+  - One case is not explained: a double-click in the edit selected the line `XHH`, and a typed Z then gave `X`.
+- vidcut (not measured):
+  - Shift with Left, Up, Down, Home or End also selects. Ctrl with Left or Right goes by words.
+  - A double-click in the edit selects a word, and a triple-click selects all the text.
+  - Ctrl+Shift+Z and Ctrl+Y redo. Copy, cut and paste work.
+  - When the edit ends, each step goes in as its own `comp.set` with `text`.
+  - `gui.show` with `text_plus_text` starts the edit, and `gui.close` ends it.
+  - During an edit, `gui.show` with `text_plus_text` keeps the typed text and puts the caret at the end.
+- The Text+ toolbar of the viewer has eight buttons. The manual tells what the first five do (pp. 2393–2394). vidcut has no toolbar ([todo](todo/title-nodes.md)).
+  - Allow Typing in Viewer and Allow Manual Kerning come first.
+  - No Text Outline, Text Outline Outside Frame Only and Show Always Text Outline come next. The second of them is on by default.
+  - The Character, Word and Line pivot positions come last.
+- vidcut does not edit the text in the viewer in these cases ([todo](todo/title-nodes.md)). The Inspector edits it.
+  - The layout is a Circle or a Path.
+  - Angle X or Angle Y is not 0.
+  - The Transform of the characters, the words or the lines turns, shears or sizes them.
+
+The handles in the viewer:
+
+- Measured on one node of each layout, at a layout Size of 1 and an Angle of 0:
+  - A selected Text+ shows a square at its Center, an arrow to the right and an arrow up. A line goes from the square to a dashed ring.
+  - These are the shapes of the handles of a Merge ([§8.19](#the-effects-page)). A red wavy line also shows on the baseline of the text.
+  - A drag of the square moves the Center with the pointer. At 100 %, one pixel of the screen is one pixel of the picture.
+  - A Text Box shows its box as a rectangle, with no squares on it.
+    - A drag of a side moves the opposite side too. The Center stays.
+    - A drag of a corner changes the Width and the Height in the same way.
+    - Under the pointer, the box is red, and the side under the pointer is white.
+  - A Circle shows its circle. A drag of the circle changes the Width. The Center stays.
+    - Under the pointer, the circle is red, and the part under the pointer is white.
+  - A Path with no path drawn shows only the handles at the Center.
+  - Each drag is one undo step.
+  - On the Fusion page, the square and the arrows are red. On the Edit page with Fusion Overlay, all the handles are green.
+- vidcut (not measured):
+  - The arrows change only X or only Y, and the line and the ring change the Angle, as for a Merge.
+  - The box and the circle follow the Size and the Angle of the layout.
+  - A side, a corner or the circle moves as far as the pointer moves. It does not jump to the pointer.
+  - vidcut draws the handles in the color of its other handles. It draws no wavy line ([todo](todo/title-nodes.md)).
+  - With Angle X or Y, or with Center Z and Perspective, vidcut shows no box and no circle ([todo](todo/title-nodes.md)).
+
 The shading elements:
 
 - A Text+ draws its text with eight shading elements. Only element 1 is on in a new node (p. 2389).

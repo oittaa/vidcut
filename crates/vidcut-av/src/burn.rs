@@ -16,7 +16,7 @@ use vidcut_core::subtitles::{Piece, Shown, rgb};
 
 mod text_plus;
 
-pub use text_plus::{Inked, Inks, Lettering, inked, styles};
+pub use text_plus::{Arrangement, Inked, Inks, Lettering, inked, styles, text_plus_letters};
 
 const CHORD_LIMIT: f32 = 1.0 / 6.0;
 const CHORD_SHORTEST: f32 = 1.0 / 256.0;

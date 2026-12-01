@@ -11,7 +11,7 @@ use vidcut_core::effect_keys::Keyed;
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{
     Background, BackgroundFill, Clip, Composition, EffectValue, Mask, Merge, Node, Pattern,
-    PatternKind, Project, Tool, ToolType,
+    PatternKind, Project, TextLayout, TextPlus, Tool, ToolType,
 };
 use vidcut_core::motion::Area;
 use vidcut_core::ops::grade::GradeOf;
@@ -186,6 +186,7 @@ pub(super) struct EffectsPage {
     view: (f64, f64),
     zooming: Option<Zoom>,
     bounds: Option<((i64, i64), (bool, bool))>,
+    pub(super) text: super::text_plus_text::TextPlusText,
 }
 
 impl Default for EffectsPage {
@@ -245,6 +246,7 @@ impl Default for EffectsPage {
             view: (0.0, 1.0),
             zooming: None,
             bounds: None,
+            text: Default::default(),
         }
     }
 }
@@ -346,6 +348,7 @@ struct Held {
     sent: Option<(u64, Instant)>,
     turn: f64,
     center: [f64; 2],
+    sides: [f64; 2],
     last: [f64; 2],
 }
 
@@ -361,12 +364,23 @@ enum Grip {
     Point(usize),
     Start,
     End,
+    Side(i8, i8),
+    Rim,
 }
 
 impl Grip {
     fn turns(self) -> bool {
         matches!(self, Grip::Angle | Grip::Spoke)
     }
+
+    fn sizes(self) -> bool {
+        matches!(self, Grip::Side(..) | Grip::Rim)
+    }
+}
+
+enum TextEdge {
+    Box([[f64; 2]; 4]),
+    Ring(f64),
 }
 
 struct Boxed {
@@ -779,26 +793,45 @@ fn rounded_size(x: f64) -> f64 {
     x.clamp(lo, hi)
 }
 
-fn grip_change(tool: &Tool, grip: Grip) -> Option<(&'static str, Value)> {
+fn grip_change(tool: &Tool, grip: Grip) -> Vec<(&'static str, Value)> {
     if let Tool::Merge(m) = tool {
-        return Some(merge_change(m, grip));
+        return vec![merge_change(m, grip)];
+    }
+    if let Tool::TextPlus(t) = tool {
+        return text_change(t, grip);
     }
     if let Some(b) = tool.background() {
         return match grip {
-            Grip::Start => Some(("start", json!(b.from()))),
-            Grip::End => Some(("end", json!(b.to()))),
-            _ => None,
+            Grip::Start => vec![("start", json!(b.from()))],
+            Grip::End => vec![("end", json!(b.to()))],
+            _ => Vec::new(),
         };
     }
-    let m = tool.mask()?;
-    Some(match grip {
+    let Some(m) = tool.mask() else {
+        return Vec::new();
+    };
+    vec![match grip {
         Grip::Center | Grip::Across | Grip::Up => ("center", json!(m.middle())),
         Grip::Width => ("width", json!(m.wide())),
         Grip::Height => ("height", json!(m.high())),
         Grip::Angle | Grip::Spoke => ("angle", json!(m.turn())),
         Grip::Point(_) => ("points", json!(m.points)),
-        Grip::Start | Grip::End => return None,
-    })
+        Grip::Start | Grip::End | Grip::Side(..) | Grip::Rim => return Vec::new(),
+    }]
+}
+
+fn text_change(t: &TextPlus, grip: Grip) -> Vec<(&'static str, Value)> {
+    let [width, height] = t.boxed();
+    match grip {
+        Grip::Angle | Grip::Spoke => vec![("angle", json!(t.turn()))],
+        Grip::Side(x, y) => [(x != 0, ("width", width)), (y != 0, ("height", height))]
+            .into_iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, (key, v))| (key, json!(v)))
+            .collect(),
+        Grip::Rim => vec![("width", json!(width))],
+        _ => vec![("center", json!(t.middle()))],
+    }
 }
 
 fn merge_change(m: &Merge, grip: Grip) -> (&'static str, Value) {
@@ -808,20 +841,21 @@ fn merge_change(m: &Merge, grip: Grip) -> (&'static str, Value) {
     }
 }
 
-fn grip_value(grip: Grip) -> Option<EffectValue> {
+fn grip_values(grip: Grip) -> &'static [EffectValue] {
     match grip {
-        Grip::Center | Grip::Across | Grip::Up => Some(EffectValue::Center),
-        Grip::Width => Some(EffectValue::Width),
-        Grip::Height => Some(EffectValue::Height),
-        Grip::Angle | Grip::Spoke => Some(EffectValue::Angle),
-        Grip::Point(_) => None,
-        Grip::Start => Some(EffectValue::Start),
-        Grip::End => Some(EffectValue::End),
+        Grip::Center | Grip::Across | Grip::Up => &[EffectValue::Center],
+        Grip::Width | Grip::Rim | Grip::Side(_, 0) => &[EffectValue::Width],
+        Grip::Height | Grip::Side(0, _) => &[EffectValue::Height],
+        Grip::Side(..) => &[EffectValue::Width, EffectValue::Height],
+        Grip::Angle | Grip::Spoke => &[EffectValue::Angle],
+        Grip::Point(_) => &[],
+        Grip::Start => &[EffectValue::Start],
+        Grip::End => &[EffectValue::End],
     }
 }
 
 fn pinned(n: &Node, grip: Grip) -> bool {
-    n.locked || grip_value(grip).is_some_and(|v| n.linked(v))
+    n.locked || grip_values(grip).iter().any(|v| n.linked(*v))
 }
 
 fn reach(grip: Grip, at: Pos2, press: Pos2, middle: Pos2) -> f32 {
@@ -835,6 +869,7 @@ fn reach(grip: Grip, at: Pos2, press: Pos2, middle: Pos2) -> f32 {
         Grip::Spoke => along(middle),
         Grip::Across | Grip::Up => along(middle + (at - middle) / 2.0),
         Grip::Center if (press - at).abs().max_elem() <= HANDLE => 0.0,
+        Grip::Side(x, y) if x != 0 && y != 0 => (at.distance(press) - GRIP).max(0.0),
         _ => at.distance(press),
     }
 }
@@ -865,14 +900,154 @@ fn merge_outline(m: &Merge, (w, h): (f64, f64)) -> Option<Vec<[f64; 2]>> {
 }
 
 fn merge_moved(m: &mut Merge, grip: Grip, start: &mut [f64; 2], d: [f64; 2], (w, h): (f64, f64)) {
+    moved(grip, start, d, (w, h), Mask::PLACES);
+    m.center = Some(*start);
+}
+
+fn moved(grip: Grip, start: &mut [f64; 2], d: [f64; 2], (w, h): (f64, f64), (lo, hi): (f64, f64)) {
     let step = match grip {
         Grip::Across => [d[0] / w, 0.0],
         Grip::Up => [0.0, -d[1] / h],
         _ => [d[0] / w, -d[1] / h],
     };
-    let (lo, hi) = Mask::PLACES;
     *start = [0, 1].map(|k| (start[k] + step[k]).clamp(lo, hi));
-    m.center = Some(*start);
+}
+
+fn text_edge(t: &TextPlus, middle: [f64; 2], (w, h): (f64, f64)) -> Option<TextEdge> {
+    let [tilt_x, tilt_y, _] = t.tilts();
+    if tilt_x != 0.0 || tilt_y != 0.0 || t.depth() * t.view() != 0.0 {
+        return None;
+    }
+    let k = t.layout().abs();
+    let [bw, bh] = t.boxed();
+    match t.arrangement() {
+        TextLayout::TextBox => {
+            let half = [bw * w / 2.0 * k, bh * h / 2.0 * k];
+            let turn = t.turn().to_radians();
+            let corners = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
+            Some(TextEdge::Box(corners.map(|[x, y]| {
+                plus(middle, turned([x * half[0], y * half[1]], turn))
+            })))
+        }
+        TextLayout::Circle => Some(TextEdge::Ring(bw * w / 2.0 * k)),
+        _ => None,
+    }
+}
+
+fn nearest(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let along = (p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1];
+    let t = (along / (d[0] * d[0] + d[1] * d[1]).max(1e-12)).clamp(0.0, 1.0);
+    [a[0] + d[0] * t, a[1] + d[1] * t]
+}
+
+fn edge_spots(edge: &TextEdge, middle: [f64; 2], pointer: [f64; 2]) -> Vec<(Grip, [f64; 2])> {
+    match edge {
+        TextEdge::Box(c) => {
+            let corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(x, y)| Grip::Side(x, y));
+            let sides = [
+                ((0, -1), 0, 1),
+                ((1, 0), 1, 2),
+                ((0, 1), 2, 3),
+                ((-1, 0), 3, 0),
+            ];
+            let sides =
+                sides.map(|((x, y), a, b)| (Grip::Side(x, y), nearest(pointer, c[a], c[b])));
+            corners.into_iter().zip(*c).chain(sides).collect()
+        }
+        TextEdge::Ring(r) => {
+            let d = [pointer[0] - middle[0], pointer[1] - middle[1]];
+            let n = d[0].hypot(d[1]);
+            let u = if n > 0.0 {
+                [d[0] / n, d[1] / n]
+            } else {
+                [1.0, 0.0]
+            };
+            vec![(Grip::Rim, [middle[0] + r * u[0], middle[1] + r * u[1]])]
+        }
+    }
+}
+
+fn text_sized(
+    sides: &mut [f64; 2],
+    grip: Grip,
+    (from, to): ([f64; 2], [f64; 2]),
+    (t, middle): (&TextPlus, [f64; 2]),
+    (w, h): (f64, f64),
+) {
+    let k = t.layout().abs();
+    if !k.is_normal() {
+        return;
+    }
+    let step = match grip {
+        Grip::Side(x, y) => {
+            let d = turned([to[0] - from[0], to[1] - from[1]], -t.turn().to_radians());
+            [
+                2.0 * f64::from(x) * d[0] / (w * k),
+                2.0 * f64::from(y) * d[1] / (h * k),
+            ]
+        }
+        Grip::Rim => {
+            let r = |p: [f64; 2]| (p[0] - middle[0]).hypot(p[1] - middle[1]);
+            [2.0 * (r(to) - r(from)) / (w * k), 0.0]
+        }
+        _ => return,
+    };
+    let (lo, hi) = Mask::SIZES;
+    *sides = [0, 1].map(|i| (sides[i] + step[i]).clamp(lo, hi));
+}
+
+fn draw_text_edge(
+    painter: &egui::Painter,
+    edge: &TextEdge,
+    (on, scale): (Pos2, f64),
+    corners: Option<[Pos2; 4]>,
+    lit: Option<(Grip, Pos2)>,
+) {
+    let colors = theme::colors();
+    let color = if lit.is_some() {
+        colors.error
+    } else {
+        colors.accent
+    };
+    let stroke = Stroke::new(1.0, color);
+    let white = Stroke::new(1.5, Color32::WHITE);
+    match (edge, corners) {
+        (TextEdge::Box(_), Some(c)) => {
+            painter.add(egui::Shape::closed_line(c.to_vec(), stroke));
+            if let Some((Grip::Side(x, y), _)) = lit {
+                let sides = [
+                    ((0, -1), 0, 1),
+                    ((1, 0), 1, 2),
+                    ((0, 1), 2, 3),
+                    ((-1, 0), 3, 0),
+                ];
+                for ((sx, sy), a, b) in sides {
+                    if (sx != 0 && sx == x) || (sy != 0 && sy == y) {
+                        painter.line_segment([c[a], c[b]], white);
+                    }
+                }
+            }
+        }
+        (TextEdge::Ring(r), _) => {
+            let r = (*r * scale) as f32;
+            painter.circle_stroke(on, r, stroke);
+            if let Some((Grip::Rim, at)) = lit
+                && r > 0.0
+            {
+                let mid = (at.y - on.y).atan2(at.x - on.x);
+                let reach = (RING / r).min(std::f32::consts::PI);
+                let arc: Vec<Pos2> = (0..=RING_STEPS)
+                    .map(|i| {
+                        let a = mid - reach + 2.0 * reach * i as f32 / RING_STEPS as f32;
+                        on + r * vec2(a.cos(), a.sin())
+                    })
+                    .collect();
+                painter.add(egui::Shape::line(arc, white));
+            }
+        }
+        _ => {}
+    }
 }
 
 fn swept(middle: [f64; 2], from: [f64; 2], to: [f64; 2]) -> f64 {
@@ -1043,6 +1218,7 @@ impl Workspace {
         }
         let mut c = stored_composition(clip);
         self.node_preview(&mut c, self.page_at() as f64);
+        self.typed_text_plus(&mut c, &clip.id);
         c
     }
 
@@ -1238,7 +1414,7 @@ impl Workspace {
         self.effects_page.asked.push((answer, Then::Select));
     }
 
-    fn page_clip(&self) -> Option<(Clip, Composition)> {
+    pub(super) fn page_clip(&self) -> Option<(Clip, Composition)> {
         let p = self.project()?;
         let c = p.clip(&self.effects_clip()?)?.clone();
         let comp = stored_composition(&c);
@@ -1900,6 +2076,7 @@ impl Workspace {
         self.pattern_handles(ui, area_resp, picture, (c, &comp));
         self.node_handles(ui, area_resp, picture, c, &comp, size);
         self.tracker_paths(ui, area_resp, picture, (c, &comp));
+        self.text_plus_typing(ui, area_resp, picture, (c, &comp), size);
     }
 
     pub(super) fn box_held(&self) -> bool {
@@ -2198,6 +2375,7 @@ impl Workspace {
         };
         let painter = ui.painter_at(resp.rect);
         let accent = theme::colors().accent;
+        let pointer = ui.input(|i| i.pointer.press_origin().or(i.pointer.hover_pos()));
         let turning = self
             .effects_page
             .held
@@ -2227,6 +2405,47 @@ impl Workspace {
                 continue;
             }
             let turned = turning.as_deref() == Some(name.as_str());
+            if let Tool::TextPlus(t) = &node.tool {
+                let [x, y] = t.middle();
+                let middle = [x * w, (1.0 - y) * h];
+                let on = screen(middle);
+                let mut spots = merge_spots(on, t.turn().to_radians());
+                if let Some(edge) = text_edge(t, middle, (w, h)) {
+                    let toward = pointer.map_or(middle, pixel);
+                    let edges: Vec<(Grip, Pos2)> = edge_spots(&edge, middle, toward)
+                        .into_iter()
+                        .map(|(g, s)| (g, screen(s)))
+                        .collect();
+                    let held = (self.effects_page.held.as_ref())
+                        .filter(|x| x.sent.is_none() && x.clip == clip.id && x.node == *name)
+                        .map(|x| x.grip);
+                    let lit = match held {
+                        Some(g) => edges.iter().find(|(e, _)| *e == g).copied(),
+                        None => pointer.and_then(|p| {
+                            (edges.iter())
+                                .map(|(g, at)| (*g, *at, reach(*g, *at, p, on)))
+                                .filter(|(_, _, d)| *d <= GRIP)
+                                .min_by(|a, b| a.2.total_cmp(&b.2))
+                                .map(|(g, at, _)| (g, at))
+                        }),
+                    };
+                    let corners = match &edge {
+                        TextEdge::Box(c) => Some(c.map(screen)),
+                        TextEdge::Ring(_) => None,
+                    };
+                    draw_text_edge(&painter, &edge, (on, scale), corners, lit);
+                    spots.extend(edges);
+                }
+                draw_merge_grips(&painter, on, &spots, turned);
+                shown.push(Shown {
+                    name: name.clone(),
+                    base: None,
+                    middle,
+                    turn: t.turn(),
+                    spots,
+                });
+                continue;
+            }
             if let Tool::Merge(m) = &node.tool {
                 let [x, y] = m.middle();
                 let middle = [x * w, (1.0 - y) * h];
@@ -2272,6 +2491,10 @@ impl Workspace {
             });
         }
         let pointer = ui.input(|i| i.pointer.interact_pos());
+        let sides_of = |name: &str| match sampled.node(name).map(|n| &n.tool) {
+            Some(Tool::TextPlus(t)) => t.boxed(),
+            _ => [0.0; 2],
+        };
         if resp.drag_started_by(PointerButton::Primary)
             && self
                 .effects_page
@@ -2301,6 +2524,7 @@ impl Workspace {
                     sent: None,
                     turn: s.turn,
                     center: [s.middle[0] / w, 1.0 - s.middle[1] / h],
+                    sides: sides_of(&s.name),
                     last: pixel(press),
                 });
             }
@@ -2327,9 +2551,8 @@ impl Workspace {
             && let Some(i) = held.composition.index(&name)
         {
             let n = &mut held.composition.nodes[i];
-            if let Some(v) = grip_value(held.grip) {
-                n.key_list_mut().retain(|k| k.value != v);
-            }
+            let values = grip_values(held.grip);
+            n.key_list_mut().retain(|k| !values.contains(&k.value));
             let Some(tool) = held
                 .composition
                 .sampled(source, frame, (w, h))
@@ -2355,6 +2578,34 @@ impl Workspace {
                         (false, false) => {
                             let d = [to[0] - held.last[0], to[1] - held.last[1]];
                             merge_moved(m, held.grip, &mut held.center, d, (w, h));
+                        }
+                    }
+                }
+                (Tool::TextPlus(t), Tool::TextPlus(now)) => {
+                    *t = now.clone();
+                    let d = [to[0] - held.last[0], to[1] - held.last[1]];
+                    match (held.grip, still) {
+                        (g, _) if g.turns() => t.angle = angle,
+                        (_, true) => {}
+                        (g, false) if g.sizes() => {
+                            let span = (held.last, to);
+                            text_sized(&mut held.sides, g, span, (now, s.middle), (w, h));
+                            let [width, height] = held.sides;
+                            match g {
+                                Grip::Side(x, y) => {
+                                    if x != 0 {
+                                        t.width = Some(width);
+                                    }
+                                    if y != 0 {
+                                        t.height = Some(height);
+                                    }
+                                }
+                                _ => t.width = Some(width),
+                            }
+                        }
+                        (g, false) => {
+                            moved(g, &mut held.center, d, (w, h), TextPlus::VALUES);
+                            t.center = Some(held.center);
                         }
                     }
                 }
@@ -2395,11 +2646,13 @@ impl Workspace {
         let change = held
             .composition
             .node(&name)
-            .and_then(|n| grip_change(&n.tool, held.grip));
+            .map_or_else(Vec::new, |n| grip_change(&n.tool, held.grip));
         held.sent = Some((rev, Instant::now()));
-        if let Some((key, value)) = change {
+        if !change.is_empty() {
             let mut params = json!({ "clip": clip.id, "node": name, "frame": at });
-            params[key] = value;
+            for (key, value) in change {
+                params[key] = value;
+            }
             self.send("comp.set", params);
         }
     }

@@ -3339,7 +3339,8 @@ impl Workspace {
             ui.label(dim("No clip at the playhead"));
             return;
         };
-        let comp = super::effects_page::stored_composition(&clip);
+        let mut comp = super::effects_page::stored_composition(&clip);
+        self.typed_text_plus(&mut comp, &clip.id);
         let picked: Vec<usize> = self
             .effects_page
             .nodes
