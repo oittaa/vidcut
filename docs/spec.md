@@ -8222,6 +8222,7 @@ The Audio page follows the Fairlight page of the manual.
   - Each Output Track is a row with a menu, a plus button and a minus button. The plus button adds a row below. The minus button removes the row.
   - The menu lists each bus with its format, as "Bus 1 (Stereo)", and then Timeline Track.
   - In Single Clip mode, the manual adds All Timeline Tracks (p. 4124). It showed in one timeline of four tracks. It did not show in five timelines of one to three tracks.
+  - Individual Clips has no Output Tracks (1 case). It has a Channels field in their place: Same as source, 1, 2, 3 and more.
   - vidcut: Timeline Track and All Timeline Tracks are not in the menu yet ([todo](todo/audio-page.md)).
   - All Timeline Tracks gives one stream for each audio track, in the order of the tracks. Each stream has the channels of its track.
     - In a QuickTime file with Linear PCM, LCR, LCRS, 5.0 Film and 7.1 Film name each channel.
@@ -8240,8 +8241,17 @@ The Audio page follows the Fairlight page of the manual.
     - A Quad bus gives 4.0, and its Ls and Rs go at −3 dB to one back channel.
   - vidcut: other channels give the downmix of FFmpeg. A Mono bus goes to both channels of a stereo stream at 0 dB (not measured).
   - Audio Normalization has a box for each Output Track. It applies to the tracks with the box on (p. 4125).
-  - vidcut: `audio.loudness` applies to each Output Track. Each track gets its own gain to the target (not measured).
-  - vidcut: a WAV, MP3, FLAC, M4A or Ogg file holds one Output Track (not measured).
+  - Each Output Track with its box on gets its own gain. The loudest channel of the track goes to the target (3 cases).
+    - One gain acts on all channels of a track. A track with its box off keeps its level.
+  - vidcut: `audio.loudness` applies to each Output Track, with its own gain. There is no box for each track yet ([todo](todo/audio-page.md)).
+  - An MP4 file with Export Video off holds each Output Track as an AAC stream of its own (1 case).
+  - A WAV file holds all Output Tracks in one stream, one track after the other (1 case).
+    - Thus Bus 1 and a 5.1 bus give L, R, L, R, C, LFE, Ls, Rs. The layout of the stream is 7.1(wide).
+  - vidcut: a WAV, MP3, FLAC, M4A or Ogg file holds one Output Track. The export refuses more ([todo](todo/audio-page.md)).
+  - Render one track per channel gives a mono WAV file for each channel (1 case). Its name adds the row and the channel, as `_A02_LFE`.
+  - MXF OP-Atom gives a mono file for each channel, `_A01` to `_A08` (1 case). Its Render one track per channel is on and grey.
+  - MXF OP1A (IMF) has one Output Track, with no plus and no minus button (1 case).
+  - vidcut has no MXF export and no Render one track per channel ([todo](todo/audio-page.md)).
   - The Output Tracks keep their count when another timeline opens. On a timeline with only Bus 1, each becomes Bus 1 (5 cases).
   - In one case, a row of Bus 2 stayed Bus 2 on another timeline with a Bus 2.
   - In 3 other timelines with 4 buses each, each row became Bus 1 when another of them opened. The rule is not known.

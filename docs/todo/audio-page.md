@@ -30,8 +30,9 @@
 - An Output Track of a bus of three or four channels: the layout and the channel order of the bus. Wait for the measurement of Output Tracks in MP4, MXF and WAV files.
 - Ls and Rs into the S of an LRCS and an LCRS bus.
 - Measure more pairs of buses: Stereo to 7.1, and the formats other than Mono, Stereo, 5.1 and 7.1.
-- Measure the channels of an Output Track in an MP4 or MXF file, and two Output Tracks in a WAV file and in Individual Clips.
-- Measure Audio Normalization with two Output Tracks: one gain for all, or one gain for each.
+- Two or more Output Tracks in one WAV stream, one track after the other.
+- Render one track per channel, and MXF OP-Atom and MXF OP1A exports.
+- The Channels field of Individual Clips in place of the Output Tracks.
 - The Output Tracks of the Export page after a switch of the timeline. Measure why one row kept Bus 2 and others became Bus 1.
 - Measure a bus as the Source of the Sidechain. vidcut lists only audio tracks.
 - Measure the Sidechain with Dynamics, an equalizer or ducking on the Source track. vidcut takes the Source before them.
