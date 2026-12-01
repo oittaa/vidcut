@@ -920,16 +920,20 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - **What a track plays** (p. 1099):
   - A track plays the first channels of each clip, as many as the track has. The other channels of the clip are not heard.
   - A Stereo track plays channels 1 and 2 of a 5.1, 7.1 or four-channel clip, one to each side.
-  - vidcut: a clip of one channel plays at its full level on each side, on a track of each type but mono. A mono track gives −3 dB on each side at Pan 0 (§9, Clip pan).
-  - vidcut: a channel of the track that the clip does not fill is silent (not measured).
-  - vidcut: a track of three channels or more goes to each of its buses by the rules of §9.2.
-  - vidcut: an Adaptive track of more than 24 channels mixes its first 24 channels. FFmpeg has no layout of more channels (not measured).
+  - Clip channel n plays on track channel n. A channel of the track that the clip does not fill is silent. Measured in 12 cases.
+  - A clip of one channel plays at its full level on each side of a Stereo track.
+  - On a track of two channels or more of another type, it plays on channel 1 only. Measured with Adaptive 2, LCR, Quad, Adaptive 4, 5.1, 5.1 Film and 7.1.
+    - Bus 1 (Stereo) then has it on the left side at its full level. The right side is silent.
+  - A mono track gives −3 dB on each side at Pan 0 (§9, Clip pan).
+  - vidcut: a track of three channels or more, and an Adaptive track, go to each of their buses by the rules of §9.2.
+  - An Adaptive track of more than 24 channels holds all its channels. In an Adaptive 36 track, channels 25 to 36 are in the output of All Timeline Tracks at their full level.
+    - vidcut: it holds its first 24 channels, the speakers of 22.2 ([todo](todo/audio-page.md)). A bus of 24 channels or fewer gets the same sound.
 - **Sound tracks of a file:**
   - A file has a sound track for each audio stream of one to four channels.
     - The sound track is Mono for one channel, Stereo for two, and Adaptive 3 or 4 for more.
   - A stream of five channels or more has a Mono sound track for each channel.
     - Measured by script on MOV streams of 7, 10, 12, 16 and 24 channels.
-    - Measured by script on WAV streams of 5 to 10, 12, 16, 24 and 32 channels.
+    - Measured by script on WAV streams of 5 to 10, 12, 16, 24, 32 and 36 channels.
     - vidcut does the same.
   - Measured by script: a WAV stream of 3 or 4 channels with no channel mask has a Mono sound track for each channel.
     - A MOV stream of 3.0 or quad has one Adaptive 3 or Adaptive 4 sound track.
@@ -7791,7 +7795,7 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
     - Each gain is then rounded to 0.1 dB.
   - vidcut: a mix of one channel has no sides. The Pan does not change it.
   - vidcut: the Pan acts on each left and each right channel of the mix: the front, the side and the back. It does not act on a center or on the LFE.
-  - vidcut: a source of one channel plays at its full level on each side of a stereo mix.
+  - vidcut: a source of one channel plays at its full level on each side of a stereo mix. This holds on a Mono and on a Stereo track.
   - vidcut: `clip.set`, `keyframes.*` and an OTIO import set a Pan past −100 or 100 to that limit. The clip keeps the limit.
 - **Clip equalizer** (pp. 743, 745–746, 3950–3952):
   - The Equalizer of a clip has six bands, a switch for all the bands and a reset button (p. 745).
@@ -8216,6 +8220,11 @@ The Audio page follows the Fairlight page of the manual.
     - A 7.1 track has sides (channels 5 and 6) and surrounds (channels 7 and 8).
     - A 5.1 bus gets the surrounds of a 7.1 track on Ls and Rs at 0 dB. It gets each side at −3 dB on the front and on the surround of that side.
     - A 7.1 bus gets the surrounds of a 5.1 track on channels 7 and 8. Channels 5 and 6 get nothing.
+    - An Adaptive track gives its channel k to channel k of a bus, at 0 dB, as far as the bus has channels. Its other channels are not on the bus. There is no downmix.
+      - Thus a Stereo bus gets channels 1 and 2 on L and R. A 5.1 bus gets channels 1 to 6 on L, R, C, LFE, Ls and Rs.
+      - Measured with Adaptive 8, 24 and 36, on a Stereo bus and on a 5.1 bus. Channel 1 was also measured with Adaptive 1, 2 and 4 on a Stereo bus (§6, What a track plays).
+      - vidcut: the same on a bus of each type. The channels of a bus are in the order of its type (§6, Track types). Other types are not measured.
+      - vidcut: the pan of an Adaptive 1 track has no effect on a bus (not measured).
   - A Stereo bus goes into Stereo, Mono and 5.1 buses as a Stereo track does.
   - A Mono bus goes into Stereo, 5.1 and 7.1 buses as a Mono track does. A Stereo bus gets −3 dB on L and on R. A 5.1 and a 7.1 bus get the C at 0 dB.
   - A 5.1 bus goes into a Stereo bus as a 5.1 track does, but its surrounds go at −3 dB, not at 0 dB.
@@ -8233,10 +8242,11 @@ The Audio page follows the Fairlight page of the manual.
     - With a pan, S holds Ls at the left gain and Rs at the right gain.
   - vidcut: the other pairs of buses follow the rules of the tracks, with the surrounds of a bus at −3 dB (not measured).
   - An Adaptive 4 track gives only channel 1 to L and channel 2 to R of a Stereo bus. Channels 3 and 4 are not heard (3 timelines).
-  - In a 5.1 and a 7.1 bus, channels 3 and 4 of an Adaptive 4 track both go to the C at 0 dB. The other channels of the bus get nothing (2 timelines).
-  - vidcut: channels 3 and 4 of an Adaptive 4 track are a C and a back center (§6). The rules above place them ([todo](todo/audio-page.md)).
-    - Thus a Stereo bus gets both at −3 dB on L and on R. A 5.1 and a 7.1 bus get the back center at −3 dB on each surround.
-  - vidcut: a channel of an Adaptive track that these rules do not cover follows the downmix of FFmpeg.
+  - A 5.1 clip on an Adaptive 4 track goes into a 5.1 and a 7.1 bus. Its L and R go to L and R.
+    - Its C and its LFE both go to the C at 0 dB. Its Ls and Rs are not heard (3 timelines: 2 with a 5.1 bus, 1 with a 7.1 bus).
+    - The 3 timelines have the same clip on the same track. The track signal was not read.
+    - Thus it is not measured whether channel 4 of the track goes to the C, or the LFE of the clip goes to channel 3.
+    - vidcut: the LFE of the clip is channel 4 of the track. It goes to the LFE of the bus by the rule of channel k (not measured, [todo](todo/audio-page.md)).
   - A bus that outputs to another bus has a pan. It acts as the pan of a track of the format of the bus (3 timelines, 12 cases).
     - A Stereo bus pans by the law of a Stereo track. No sound crosses to the other side. A 5.1 bus gets the same gains on L and R (5 cases).
     - A Mono bus pans into a Stereo bus by the law of a Mono track (4 cases).

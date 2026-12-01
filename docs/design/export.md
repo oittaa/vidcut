@@ -502,9 +502,10 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - A source of one channel goes to each side of a mix of two channels at its full level (`swr_set_matrix`).
 - A piece holds the channels of its stream that its track plays, and the `TrackFormat` of the track (`render::Heard`).
   - `render::played` gives them: the channels of the clip, cut to the channels of the track.
-  - The piece leaves `render::Heard` out for a whole stream of one or two channels on a Mono or Stereo track. Then `Resampler::new` converts the stream as above.
+  - The piece leaves `render::Heard` out for a whole stream of one or two channels on a Mono or Stereo track (`TrackFormat::spreads_mono`). Then `Resampler::new` converts the stream as above.
   - Else `Resampler::heard` sets a matrix (`heard_matrix`). Channel k of the piece goes to speaker k of the track type (`speakers`, in the order of [spec §6](../spec.md#6-track-model-pp-647-649-716-721-727), Track types).
-  - `swr_build_matrix2` gives the mix of all the speakers of the type into the layout of the mix (`downmix`). The piece uses the columns of its channels. A piece of one channel goes to each side, as above.
+  - `swr_build_matrix2` gives the mix of all the speakers of the type into the layout of the mix (`downmix`). The piece uses the columns of its channels.
+  - A piece of one channel goes to each side as above only on a Mono or Stereo track. On another track, it is on speaker 1 of the type.
   - Why all the speakers: FFmpeg refuses a layout with one speaker of a pair. A stereo clip on an LCR track has the left and the center only.
   - An Adaptive type of more than 24 channels has the 24 speakers of 22.2 (`channel_layout`). Its other channels have no column.
   - The source that `AudioMix` opens ahead is known by its file, stream, start and `render::Heard`.
@@ -588,6 +589,8 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - `pan_sides` multiplies each left channel of the strip by the left gain and each right channel by the right gain. A center and the LFE keep their level.
   - A mono strip into a bus with L and R is `Placing::Panned`. Its gains come from the mono law at the pan of the track plus the pan of the clip (`mono_gains`).
     - Into a bus with a C, `mono_gains` puts the pan between C and the near side, on a scale two times as wide.
+  - An Adaptive track into a bus, by an output or by a send, is `Fed::adaptive`. Its channel k goes to the speaker k of the bus type (`speakers`) at 0 dB. Its other channels go nowhere.
+  - Why not `placed`: the speakers of an Adaptive type are only the usual layout of its channels. The bus takes the channels by number.
   - `Feed::pans` gives the clip pan of each block from the lanes (`Lane::pan_at`), at the output sample of the strip (`Mixed::at`). Thus the look ahead of the leveler does not move the pan.
   - `AudioMix::through_buses` adds the buses in the order of their outputs (`render::bus_order`). Each bus applies its fader and then adds its sound to its outputs, with `placed` at the fold of a bus.
   - `aimed` puts the pan of the bus (`BusMix`) into the matrix of each of its outputs, once, in `AudioMix::route`. The pan of a bus has no keyframes, so the mix of a block does not change.

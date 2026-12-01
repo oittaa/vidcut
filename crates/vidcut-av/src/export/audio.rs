@@ -423,7 +423,7 @@ fn add_converted(from: &[f32], ins: usize, into: &mut [f32], outs: usize, m: Opt
 
 fn heard_matrix(heard: &Heard, ins: usize, out: &ffi::AVChannelLayout) -> Option<Vec<f64>> {
     let outs = usize::try_from(out.nb_channels).ok()?;
-    let one = heard.channels.len() == 1;
+    let one = heard.channels.len() == 1 && heard.format.spreads_mono();
     let spoken = if one {
         vec![ffi::AV_CH_FRONT_CENTER]
     } else {
@@ -1536,6 +1536,22 @@ impl Fed {
             channels: into.count_ones() as usize,
         }
     }
+
+    fn adaptive(to: usize, from: u64, into: TrackFormat) -> Self {
+        let (ins, mask) = (from.count_ones() as usize, mask_of(into));
+        let outs = mask.count_ones() as usize;
+        let mut m = vec![0.0f32; outs * ins];
+        for (k, s) in speakers(into).into_iter().take(ins).enumerate() {
+            let o = (mask & (s - 1)).count_ones() as usize;
+            m[o * ins + k] = 1.0;
+        }
+        Self {
+            to,
+            placing: Placing::Matrix(Some(m)),
+            sides: ins >= 2 && outs >= 2,
+            channels: outs,
+        }
+    }
 }
 
 struct Sent {
@@ -2020,12 +2036,19 @@ impl AudioMix {
             m.routed = routed;
             m.muted = b.muted;
             m.silent = vidcut_core::validate::fader_silent(b.gain_db);
+            let adaptive = matches!(b.format, Some(TrackFormat::Adaptive(_)));
             m.outputs = (b.outputs.iter())
-                .filter_map(|&k| Some(Fed::new(k, m.mask, self.buses.get(k)?.mask)))
+                .filter_map(|&k| match adaptive {
+                    true => Some(Fed::adaptive(k, m.mask, buses.get(k)?.format)),
+                    false => Some(Fed::new(k, m.mask, self.buses.get(k)?.mask)),
+                })
                 .collect();
             m.sends = (b.sends.iter())
                 .filter_map(|s| {
-                    let fed = Fed::new(s.bus, m.mask, self.buses.get(s.bus)?.mask);
+                    let fed = match adaptive {
+                        true => Fed::adaptive(s.bus, m.mask, buses.get(s.bus)?.format),
+                        false => Fed::new(s.bus, m.mask, self.buses.get(s.bus)?.mask),
+                    };
                     Some(Sent {
                         fed,
                         gain: decibels(s.gain_db),

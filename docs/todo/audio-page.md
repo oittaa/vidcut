@@ -25,6 +25,8 @@
 - The Bus Format window: a selection of several rows, and the question before Remove of a bus in use.
 - The pan grid of a 5.1 and a 7.1 bus in the Mixer. vidcut shows the bar of a Stereo pan.
 - Measure the pan of a Mono track into an LCR, an LRC, an LRCS and an LCRS bus.
+- Measure the pan of an Adaptive track on a bus.
+- All the channels of an Adaptive track of more than 24 channels. A track holds 24 now: the speakers of 22.2.
 - Timeline Track and All Timeline Tracks as an Output Track.
 - Count the layers of buses that output to buses: six at most.
 - An Output Track of a bus of three or four channels: the layout and the channel order of the bus.
@@ -42,7 +44,8 @@
 - User presets of the Dynamics window: save, load and delete.
 - Automation of the fader, the pan, the mute and the effects.
 - Measure the clip pan into a 7.1 bus, and a clip pan plus a track pan past 100.
-- Measure Adaptive tracks of 1, 2, 3, 6 and 8 channels in Stereo, Mono, 5.1 and 7.1 buses. Then route their channels as measured.
+- Measure Adaptive tracks of 3 to 7 channels, with a tone on each channel, in a Mono, a 5.1 and a 7.1 bus. Then route them as measured.
+- Read the track signal of a 5.1 clip on an Adaptive 4 track: the track channel that holds the LFE of the clip.
 - Measure a side of a 7.1 track into a 5.1 bus at more pans. Resolve gives 0.1 dB more on the near side.
 - Front/Back, Rotate, Spread, Divergence and Boom of the Pan window.
 - The audio effects of the Effects Library.
