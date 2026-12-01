@@ -1542,7 +1542,14 @@ mod tests {
         let shape: Vec<(&str, usize)> = tracks.iter().map(|t| (&*t.id, t.clips.len())).collect();
         assert_eq!(
             shape,
-            [("V1", 1), ("V2", 0), ("V3", 1), ("A1", 1), ("A2", 1)]
+            [
+                ("V1", 1),
+                ("V2", 0),
+                ("V3", 1),
+                ("A1", 1),
+                ("A2", 0),
+                ("A3", 1)
+            ]
         );
     }
 

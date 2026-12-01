@@ -287,6 +287,22 @@ fn analysis_file(media: &Media, what: &str) -> (PathBuf, Origin) {
     (Kind::Analysis.file(&origin, what), origin)
 }
 
+fn analysis_of(media: &[Media], what: &str) -> (PathBuf, Origin) {
+    if let [one] = media {
+        return analysis_file(one, what);
+    }
+    let texts: Vec<Arc<str>> = media.iter().map(|m| paths::media_origin(m).text).collect();
+    let text = texts.join(
+        "
+",
+    );
+    let origin = Origin {
+        name: vidcut_core::fingerprint::short_digest(text.as_bytes()).into(),
+        text: text.into(),
+    };
+    (Kind::Analysis.file(&origin, what), origin)
+}
+
 fn looked(name: String, look: &Look) -> String {
     let us = |secs: f64| (secs * 1e6).round() as i64;
     format!(
@@ -583,7 +599,7 @@ impl Env for AvEnv {
         self.track(media, plan, follow, download).map(|(_, v)| v)
     }
 
-    fn shake(&self, media: &Media, plan: &RenderPlan, look: Shaky) -> Result<Arc<Shake>> {
+    fn shake(&self, media: &[Media], plan: &RenderPlan, look: Shaky) -> Result<Arc<Shake>> {
         let picture = serde_json::to_vec(plan).unwrap_or_default();
         let key = format!(
             "{}-{}-{}-{}-{}",
@@ -593,16 +609,17 @@ impl Env for AvEnv {
             look.frames.0,
             look.frames.1,
         );
+        let source = media.first().map(|m| m.path.clone()).unwrap_or_default();
         measured(
             &self.memos.shakes,
-            analysis_file(media, &key),
+            analysis_of(media, &key),
             || {
                 let decoder = crate::preferences::gpu_decoding().own_decoder();
                 vidcut_av::stabilize::measure(
                     plan,
                     &look,
                     decoder.as_ref(),
-                    &media.path,
+                    &source,
                     crate::preferences::gpu_acceleration(),
                 )
             },
@@ -623,6 +640,7 @@ impl Env for AvEnv {
                 "the picture changed while the Magic Mask read it; click again",
             ));
         }
+        vidcut_av::mask::gpu_checked(crate::preferences::gpu_acceleration()).map_err(av_error)?;
         let dir = paths::models_dir();
         let size = mask_size(size);
         vidcut_av::mask::get_ready(&dir, size, download).map_err(av_error)?;
@@ -651,9 +669,8 @@ impl Env for AvEnv {
                     .collect()
             })
             .collect();
-        let model = (size, crate::preferences::gpu_acceleration());
         let found =
-            vidcut_av::mask::find(&dir, model, (w, h, &pixels), &clicks).map_err(av_error)?;
+            vidcut_av::mask::find(&dir, size, (w, h, &pixels), &clicks).map_err(av_error)?;
         Ok(found.into_iter().map(|f| f.logits.into()).collect())
     }
 
@@ -667,6 +684,7 @@ impl Env for AvEnv {
                 "the picture changed while the Magic Mask tracked it; track again",
             ));
         }
+        vidcut_av::mask::gpu_checked(crate::preferences::gpu_acceleration()).map_err(av_error)?;
         let dir = paths::models_dir();
         let size = mask_size(need.size);
         vidcut_av::mask::get_ready(&dir, size, need.download).map_err(av_error)?;
@@ -689,9 +707,8 @@ impl Env for AvEnv {
                     .collect()
             })
             .collect();
-        let model = (size, crate::preferences::gpu_acceleration());
         let mut failed = None;
-        let tracked = vidcut_av::mask::track(&dir, model, &run, &subjects, |f, found| {
+        let tracked = vidcut_av::mask::track(&dir, size, &run, &subjects, |f, found| {
             let maps = found.into_iter().map(|v| v.logits.into()).collect();
             each(f, maps).map_err(|e| {
                 let text = e.to_string();
@@ -978,7 +995,6 @@ impl Env for AvEnv {
 pub(crate) fn mask_size(size: vidcut_core::masks::Size) -> vidcut_av::mask::Size {
     match size {
         vidcut_core::masks::Size::Tiny => vidcut_av::mask::Size::Tiny,
-        vidcut_core::masks::Size::BasePlus => vidcut_av::mask::Size::BasePlus,
         vidcut_core::masks::Size::Large => vidcut_av::mask::Size::Large,
     }
 }

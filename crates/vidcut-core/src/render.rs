@@ -156,8 +156,9 @@ pub struct Strip {
     /// buses.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sends: Vec<StripSend>,
-    /// Its track is muted, or a solo of another track silences it. Only
-    /// its sends with `pre` get its sound. Left out when false.
+    /// Its track is muted, its fader is at the bottom, or a solo of another
+    /// track silences it. Only its sends with `pre` get its sound. Left out
+    /// when false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub muted: bool,
 }
@@ -719,6 +720,7 @@ impl Smooth {
             moving: None,
             clock: Default::default(),
             adjustment: false,
+            overlay: None,
         }));
     }
 
@@ -800,6 +802,11 @@ pub struct Placed {
     /// True when this placement belongs to an adjustment clip.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub adjustment: bool,
+    /// The viewer shows the picture of this node of the grade, with the
+    /// Mask Overlay, in place of the output of the grade. The number counts
+    /// the nodes of all the node stack layers. Left out for the output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay: Option<u32>,
 }
 
 fn zero_i64(n: &i64) -> bool {
@@ -920,6 +927,7 @@ impl Placed {
             moving: None,
             clock: FileClock::default(),
             adjustment: clip.adjustment,
+            overlay: None,
         }
     }
 
@@ -940,6 +948,7 @@ impl Placed {
             moving: None,
             clock: FileClock::default(),
             adjustment: clip.adjustment,
+            overlay: None,
         }
     }
 
@@ -1011,6 +1020,7 @@ impl Placed {
             moving: self.moving.clone(),
             clock: self.clock.clone(),
             adjustment: self.adjustment,
+            overlay: self.overlay,
         }
     }
 
@@ -1042,6 +1052,7 @@ impl Placed {
             moving: None,
             clock: self.clock.clone(),
             adjustment: self.adjustment,
+            overlay: self.overlay,
         })
     }
 }
@@ -2780,6 +2791,7 @@ fn crossing(d: &transitions::Playing, inside: bool) -> Option<Placed> {
         moving,
         clock: Default::default(),
         adjustment: false,
+        overlay: None,
     })
 }
 
@@ -4524,7 +4536,7 @@ fn planned_audio(p: &Project, within: Option<&Within>, span: (i64, i64)) -> Resu
             && strips[b].into.is_none()
         {
             let t = &p.tracks[ti];
-            let live = p.in_mix(t, any_solo);
+            let live = p.audible(t, any_solo);
             strips[b].muted = !live;
             strips[b].outputs = match routed {
                 true => (t.outputs.iter())

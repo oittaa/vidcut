@@ -255,6 +255,13 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
 - On macOS, it tests the AI of macOS only.
 - The clips are in `tests/media-manifest.toml`. `scripts/fetch-test-media.sh NAME` gets each one.
 
+**GPU compute and Magic Mask** (`crates/vidcut-av/examples/`):
+
+- `kernel_check` runs GPU compute and attention kernels against a 64-bit float CPU reference with NaN guard bands.
+- `mask_bench [tiny|large|all] [--download] [--frames N] [--subjects 1|2] [--models DIR] [--compare]` times Magic Mask tracking on a synthetic 1280×720 scene.
+  - It prints the adapter and active compute features, with no clip files needed.
+  - `--compare` compares the fast path against `VIDCUT_GPU_MATH=ref` and prints speedup and IoU.
+
 **The viewer's picture:** `vidcut frame render --at TIME --out F.png --viewer` draws a frame of the timeline as the viewer draws it, with no window.
 
 - It uses the player, its GPU decoding, and the viewer's shader on a GPU device of its own (`gui::frame::render`).
@@ -320,6 +327,7 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
   - `masks-N.npy` and `scores-N.npy`, for each subject: the 256 × 256 logits of the four outputs, then their predicted overlaps and the object score.
   - `N` counts the decodes of the run, from 0.
   - The scripts in the sam2 folder of the test data compare them with the official SAM 2.1 code.
+- `VIDCUT_MASK_PROFILE=1` prints GPU stage times for step 9 of a Magic Mask run. `all` prints each step, and a number prints that step.
 - `VIDCUT_SUBJECTS_DUMP=DIR` makes `motion.find` write what the model gets and what it finds as `.npy` files into `DIR`.
   - `NNNNN.npy`: each picture at the size of the model, as blue, green and red planes of 8 bits, `[3, H, W]`.
   - `boxes.npy`: one row for each found box, `[K, 6]`: the picture, the center, the size and the score. The center and the size are fractions of the picture content.
@@ -336,6 +344,8 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
 - `VIDCUT_GPU_CONV` turns off the fast convolution kernels of the GPU layers (`compute::ops`). A different result then shows a fault in a kernel that is off.
   - `direct`: no Winograd convolutions (`WINO_GEMM`).
   - `plain`: no Winograd convolutions and no `CONV4`. Each convolution uses `CONV`.
+- `VIDCUT_GPU_MATH=ref` turns off 16-bit float, subgroup and cooperative-matrix compute kernels.
+- `VIDCUT_GPU_COOP=0` turns off cooperative-matrix compute kernels.
 - `vidcut models list` prints the catalog of models and speech services. `--json` gives all of it.
 - `vidcut models check MODEL` checks the SHA-256 of each file of a model, then loads it.
   - For a transcribe.cpp model, it compares what the model reports with the catalog.

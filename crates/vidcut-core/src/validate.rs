@@ -550,6 +550,9 @@ fn color_groups(p: &Project, v: &mut Vec<String>) {
                     g.id
                 ));
             }
+            if grade.alpha.is_some() {
+                v.push(format!("the {which} grade of {} has an Alpha Output", g.id));
+            }
             if grade.every_node().any(|d| !d.keys.is_empty()) {
                 v.push(format!("the {which} grade of {} has keyframes", g.id));
             }
@@ -669,6 +672,9 @@ fn held(
             "the timeline grade of {name} has layers or a Magic Mask"
         ));
     }
+    if timeline_grade.as_ref().is_some_and(|g| g.alpha.is_some()) {
+        v.push(format!("the timeline grade of {name} has an Alpha Output"));
+    }
 }
 
 fn shared(p: &Project, v: &mut Vec<String>) {
@@ -687,6 +693,12 @@ fn shared(p: &Project, v: &mut Vec<String>) {
         if s.node.tool.is_mixer() || s.node != s.node.shared_part() {
             v.push(format!("shared node {} is not a lone corrector", s.number));
         }
+        if s.node.label.is_empty() {
+            v.push(format!("shared node {} has no label", s.number));
+        }
+        if (p.shared_nodes.iter()).any(|o| o.number < s.number && o.node.label == s.node.label) {
+            v.push(format!("shared node {} has the label of another", s.number));
+        }
     }
     let part = |n: u64| (p.shared_nodes.iter()).find(|s| s.number == n);
     let clips = (p.tracks.iter()).flat_map(|t| &t.clips).filter_map(|c| {
@@ -699,7 +711,9 @@ fn shared(p: &Project, v: &mut Vec<String>) {
             .flatten()
             .map(move |x| ("color group", g.id.as_str(), x))
     });
-    for (kind, id, g) in clips.chain(groups) {
+    let timelines =
+        (p.timelines.iter()).filter_map(|t| Some(("timeline", t.id.as_str(), t.grade.as_ref()?)));
+    for (kind, id, g) in clips.chain(groups).chain(timelines) {
         for d in g.every_node() {
             let Some(n) = d.shared else { continue };
             match part(n) {
@@ -710,10 +724,6 @@ fn shared(p: &Project, v: &mut Vec<String>) {
                 Some(_) => {}
             }
         }
-    }
-    let timeline = (p.timelines.iter()).filter_map(|t| t.grade.as_ref());
-    if timeline.flat_map(|g| &g.nodes).any(|d| d.shared.is_some()) {
-        v.push("a timeline grade has a shared node".into());
     }
 }
 
@@ -758,6 +768,12 @@ fn timelines(p: &Project, v: &mut Vec<String>) {
         }
         if (t.grade.as_ref()).is_some_and(crate::model::Grade::is_masked) {
             v.push(format!("the grade of timeline {} has a Magic Mask", t.id));
+        }
+        if (t.grade.as_ref()).is_some_and(|g| g.alpha.is_some()) {
+            v.push(format!(
+                "the grade of timeline {} has an Alpha Output",
+                t.id
+            ));
         }
         if (t.grade.as_ref()).is_some_and(|g| !g.layers.is_empty() || !g.kept_layers.is_empty()) {
             v.push(format!(

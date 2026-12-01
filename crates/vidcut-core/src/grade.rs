@@ -1,6 +1,6 @@
 use crate::model::{
-    BlendMode, Corrector, Grade, GradeLink, GradeNode, GradeTool, KeyOutput, Qualifier,
-    SPLIT_OUTPUTS,
+    BlendMode, Corrector, FULL_INTENSITY, Grade, GradeLink, GradeNode, GradeTool, HslCurve,
+    KeyOutput, NEUTRAL_CURVE, Qualifier, SPLIT_OUTPUTS,
 };
 use crate::tone_tables::{HIGHLIGHTS, SHADOWS, TONE_AMOUNTS};
 use crate::window_key::Keying;
@@ -10,6 +10,14 @@ pub const OFFSET_STEP: f64 = 187.5 / 1023.0;
 pub const HALF_KNOTS: usize = 4;
 
 pub const LOG_KNOTS: usize = 24;
+
+pub const CURVE_STEPS: usize = 32;
+
+pub const CURVE_TABLE: usize = CURVE_STEPS + 1;
+
+pub const HSL_STEPS: usize = 256;
+
+pub const HSL_TABLE: usize = HSL_STEPS + 1;
 
 const SATURATION_LUMA: [f64; 3] = [0.21, 0.70, 0.09];
 
@@ -222,6 +230,8 @@ pub struct Grading {
     pub logs: [Option<LogCurve>; 3],
     pub color: [[f64; 3]; 3],
     pub auto: Option<ToolGrading>,
+    pub curves: Option<[[f64; CURVE_TABLE]; 4]>,
+    pub hsl: Option<[[f64; HSL_TABLE]; 6]>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -317,6 +327,29 @@ fn color_matrix(saturation: f64, hue: f64) -> [[f64; 3]; 3] {
     };
     let columns = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(turned);
     std::array::from_fn(|i| std::array::from_fn(|j| columns[j][i]))
+}
+
+fn curve_table(points: &[[f64; 2]], intensity: f64) -> [f64; CURVE_TABLE] {
+    let chain = crate::curves::chain(points);
+    let weight = intensity / FULL_INTENSITY;
+    std::array::from_fn(|i| {
+        let u = i as f64 / CURVE_STEPS as f64;
+        weight * (crate::curves::on_chain(&chain, u) - u)
+    })
+}
+
+fn hsl_table(points: &[[f64; 2]], c: HslCurve) -> [f64; HSL_TABLE] {
+    let chain = crate::curves::hsl_chain(points, c);
+    std::array::from_fn(|i| {
+        let v = match points.is_empty() {
+            true => c.neutral(),
+            false => crate::curves::hsl_at(&chain, i as f64 / HSL_STEPS as f64, c),
+        };
+        match c {
+            HslCurve::HueVsHue => -v.to_radians(),
+            _ => v,
+        }
+    })
 }
 
 fn wheel(lift: f64, gamma: f64, gain: f64) -> (f64, f64, f64) {
@@ -523,6 +556,7 @@ pub struct KeyFold {
     pub offset: f64,
     pub invert: bool,
     pub matte: bool,
+    pub alone: bool,
     pub finish: Option<(bool, KeyOutput)>,
 }
 
@@ -530,9 +564,10 @@ impl KeyFold {
     pub fn of(&self, acc: f64, key: f64) -> f64 {
         let v = self.gain * key + self.offset;
         let x = if self.invert { 1.0 - v } else { v };
-        let v = match self.matte {
-            true => 1.0 - key_join(1.0 - acc, 1.0 - x),
-            false => key_join(acc, x),
+        let v = match (self.alone, self.matte) {
+            (true, _) => x,
+            (false, true) => 1.0 - key_join(1.0 - acc, 1.0 - x),
+            (false, false) => key_join(acc, x),
         };
         match self.finish {
             Some((true, out)) => out.of(v.clamp(0.0, 1.0)),
@@ -575,6 +610,7 @@ fn key_steps(node: &GradeNode, off: &[bool]) -> Vec<(KeySource, KeyFold)> {
         offset,
         invert,
         matte,
+        alone: false,
         finish: None,
     };
     let (mut steps, first) = match &node.tool {
@@ -618,6 +654,9 @@ fn key_steps(node: &GradeNode, off: &[bool]) -> Vec<(KeySource, KeyFold)> {
         }
         _ => (Vec::new(), false),
     };
+    if let [(KeySource::Mask, how)] = &mut steps[..] {
+        how.alone = true;
+    }
     if let Some(last) = steps.last_mut() {
         last.1.finish = Some((first, node.key));
     }
@@ -703,6 +742,10 @@ pub enum Pass {
         alpha: usize,
         to: usize,
     },
+    Alpha {
+        on: usize,
+        key: Key,
+    },
     Correct {
         on: usize,
         grading: Box<Grading>,
@@ -741,12 +784,24 @@ pub enum Pass {
         to: usize,
         masking: Box<Masking>,
     },
+    Tint {
+        from: usize,
+        to: usize,
+        key: Key,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Masking {
     pub maps: Vec<String>,
+    pub finesse: crate::model::MaskFinesse,
 }
+
+pub const MASK_TINT: [f64; 3] = [1.0, 0.0, 0.0];
+
+pub const MASK_TINT_LEVEL: f64 = 0.2;
+
+pub const MATTE_BLUR_STEP: f64 = 0.106 / 1080.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Qualifying {
@@ -1042,7 +1097,9 @@ impl Uses {
                     let maps = (node.magic_mask.iter())
                         .flat_map(|m| m.maps.iter().map(|v| v.name.clone()))
                         .collect();
-                    let masking = Box::new(Masking { maps });
+                    let finesse =
+                        (node.magic_mask.as_ref()).map_or_else(Default::default, |m| m.finesse);
+                    let masking = Box::new(Masking { maps, finesse });
                     passes.push(Pass::Mask { to, masking });
                     Key::Map(to)
                 }
@@ -1221,6 +1278,27 @@ impl Graded {
         Self::made(g, true)
     }
 
+    pub fn overlaid(g: &Grade, node: u32) -> Option<Self> {
+        let stacked = g.stacked();
+        let masked = stacked.node(node).is_some_and(|d| {
+            d.on && matches!(d.tool, GradeTool::Corrector(_))
+                && (d.magic_mask.as_ref()).is_some_and(|m| m.clicks.iter().any(|c| c.on))
+        });
+        if !masked {
+            return Self::of(g);
+        }
+        let mut made = Self::made(g, true)?;
+        let tap = made.taps.iter().find(|t| t.node == node)?.clone();
+        made.passes.truncate(tap.after);
+        made.passes.push(Pass::Tint {
+            from: tap.from?,
+            to: 0,
+            key: tap.key,
+        });
+        made.taps.clear();
+        Some(made)
+    }
+
     fn uses(g: &Grade, (order, through): (&[u32], &[Vec<usize>]), tapped: bool) -> Option<Uses> {
         let count = g.nodes.len() + 1;
         let off = switched_off(g);
@@ -1267,6 +1345,9 @@ impl Graded {
             uses.all[picture_of(*l, count)] += 1;
         }
         uses.all[picture_of(g.output?, count)] += 1;
+        if let Some(l) = g.alpha.and_then(|a| a.link) {
+            uses.counts[key_of(l, count)] += 1;
+        }
         for &k in order {
             let node = g.node(k)?;
             if let (GradeTool::Splitter, Some(Some(x))) = (&node.tool, node.inputs.first()) {
@@ -1402,6 +1483,14 @@ impl Graded {
             }
             converted(k, &mut uses, &mut r, &mut passes);
         }
+        if let Some(l) = g.alpha.and_then(|a| a.link) {
+            let key = uses.keys[key_of(l, count)].clone();
+            r.used(&key);
+            passes.push(Pass::Alpha {
+                on: r.holder[out],
+                key,
+            });
+        }
         if r.holder[out] != 0 {
             passes.push(Pass::Copy {
                 from: r.holder[out],
@@ -1430,6 +1519,8 @@ impl Grading {
             BOOST_DOWN * g.color_boost
         };
         let channel = |i: usize| [g.log_shadow[i], g.log_midtone[i], g.log_highlight[i]];
+        let tables: [[f64; CURVE_TABLE]; 4] =
+            std::array::from_fn(|i| curve_table(&g.curves[i], g.curve_intensity[i]));
         Self {
             tone: Tone::of(g),
             boost,
@@ -1443,6 +1534,14 @@ impl Grading {
             logs: std::array::from_fn(|i| LogCurve::of(channel(i), g.low_range, g.high_range)),
             color: color_matrix(g.saturation / 50.0, (g.hue - 50.0) / 50.0),
             auto: g.auto_tool().map(ToolGrading::of),
+            curves: g
+                .curves
+                .iter()
+                .any(|c| c[..] != NEUTRAL_CURVE[..])
+                .then_some(tables),
+            hsl: g
+                .hsl_changed()
+                .then(|| HslCurve::ALL.map(|c| hsl_table(g.hsl(c), c))),
         }
     }
 }

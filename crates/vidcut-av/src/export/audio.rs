@@ -1629,10 +1629,17 @@ fn feed_into(sum: &[f32], strip: &Mixed, fed: &Fed, pan: f64, pans: &[f64], into
             }
         }
         Placing::Matrix(m) => {
-            let (left, right) = strip.law.track_gains(pan);
-            if fed.sides && (left, right) != (1.0, 1.0) {
+            let gains: Vec<(f32, f32)> = match ch >= 2 && !pans.is_empty() {
+                true => (pans.iter())
+                    .map(|&clip| strip.law.clip_gains(pan, clip))
+                    .collect(),
+                false => vec![strip.law.track_gains(pan)],
+            };
+            if fed.sides && gains.iter().any(|&g| g != (1.0, 1.0)) {
                 let mut panned = sum.to_vec();
-                pan_sides(&mut panned, strip.mask, (left, right));
+                for (k, block) in panned.chunks_mut(PAN_STEP * ch).enumerate() {
+                    pan_sides(block, strip.mask, gains[k.min(gains.len() - 1)]);
+                }
                 add_converted(&panned, ch, into, fed.channels, m.as_deref());
             } else {
                 add_converted(sum, ch, into, fed.channels, m.as_deref());
@@ -1679,7 +1686,7 @@ impl Feed<'_> {
 
     fn pans(&self, b: usize, n: usize) -> Vec<f64> {
         let strip = &self.strips[b];
-        if !strip.routed || strip.channels != 1 {
+        if !strip.routed {
             return Vec::new();
         }
         (0..n.div_ceil(PAN_STEP))
@@ -1957,7 +1964,7 @@ impl AudioMix {
         }
         for (lane, bus) in self.lanes.iter_mut().zip(&self.strip_of) {
             lane.bused = bus.is_some();
-            lane.track_pan = bus.map_or(0.0, |b| self.strips[b].pan);
+            lane.track_pan = bus.filter(|_| !routed).map_or(0.0, |b| self.strips[b].pan);
             lane.track_law = bus.map_or(PanLaw::Stereo, |b| self.strips[b].law);
         }
     }

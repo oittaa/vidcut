@@ -737,6 +737,9 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - Use Legacy Auto Color is on. Two clicks on the A button of the Primaries palette, then one Ctrl+Z, take back both results.
   - Ctrl+Shift+Z then gives nothing back. The Edit menu shows Redo.
   - vidcut: each run of Auto Color is one undo step, and Redo gives it back.
+- **An undo of a Magic Mask click turns all the tracked frames red.**
+  - Red shows the frames that need a track again. The undo of an add, a delete or a move of a click did this (3 cases).
+  - vidcut: Undo gives back the tracked maps of the step ([spec §8.29](spec.md#829-magic-mask-pp-32813289-3292-32963297)).
 - **Undo does not take back Reset All Node Stack Layers.**
   - L1 had an Offset and L2 had two nodes with a Gain. Reset All Node Stack Layers reset both layers.
   - One Ctrl+Z after it did not give back the Offset, the nodes or the Gain.
@@ -747,6 +750,14 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
     - Add into a New Group, Assign to Group, Remove from Group, Delete of a group and Collapse Group Grades.
   - Ctrl+Z took back the grade edit before the item, where there was one.
   - vidcut: each of these edits is an undo step, and Undo takes it back ([spec §8.31](spec.md#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405), [spec §8.33](spec.md#833-color-groups-pp-33763381-3400)).
+- **A copy of a shared node in the timeline grade does not show a change from a clip.**
+  - A copy in a clip was turned off. The node of the timeline grade did not turn grey.
+  - Ctrl+D on that node then turned the copies in the clips on. Thus the node was off, and only its drawing was old.
+  - vidcut does not copy this fault. The Node Editor shows each copy as it is.
+- **Undo does not give back the name of a Film Grain stock.**
+  - From 35mm Reversal BW, Texture 0.6 showed Custom in Film Grain Presets.
+  - Two Ctrl+Z gave back Texture 0.502. Film Grain Presets still showed Custom.
+  - vidcut: Undo gives back the stock with its values ([spec §8.16](spec.md#816-effects-pp-765-3526-3536)).
 - **A Magic Mask in a group node is an empty tool.**
   - The Magic Mask palette is open in Group Pre Clip or Group Post Clip. A click on the viewer adds the tool "AI Magic Mask" to the group node.
   - The tool has no point and no mask. Track Forward does nothing, and no message shows.
@@ -999,6 +1010,14 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - With Shadows 100, the ratio of the curve to the smoothed luma enlarges this move near black. Dark colored pixels then move by up to 0.061.
   - The table of the Log wheels is read 1/2048 off. This moves each channel by about 0.0005, also a channel with no Log value.
   - vidcut does not copy this fault. `Tone` reads its table with no shift. `LogCurve` gives the curve with no table.
+- **Resolve reads the table of a Custom curve at 31/32 of its length.**
+  - The table has the change of the curve at i/32, for i from 0 to 31. Resolve reads it at 31 × input.
+  - Thus the input 1 gets the change at 31/32, and the white point is not met. A curve that goes up from the diagonal gives 1.0195 at the input 1.
+  - vidcut does not copy this fault. `grade_custom` reads a table of 33 entries at 32 × input ([spec §8.34](spec.md#834-curves-palette-pp-31893208)).
+- **The Intensity of a Custom curve gives no change at 50, not at 0.**
+  - The window stores Intensity / 50 − 1. The render scales the change of the curve by the stored value.
+  - Thus Intensity 50 gives no change. The manual (p. 3197) says that 0 gives no change.
+  - vidcut does not copy this fault. `curve_table` scales the change by Intensity / 100.
 - **Resolve reads the blend of a color keyframe from a table.**
   - A linear blend renders w = (floor(1024 t) − 1) / 1023. Thus it is below t by up to 2/1024.
   - One frame before the end of a 100-frame blend, w is 1012.99/1024.
@@ -1209,6 +1228,16 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - Its MaxFALL is 27, 1161 and 529. The HDR report gives a Max FALL of 26.150, 1133.297 and 522.285 for the same pictures.
   - Thus one file gives two sets of light levels. A player can read either.
   - vidcut does not copy this fault. The SEI and the boxes of an export hold the same values (`set_on_encoder`).
+- **Resolve's Color Space Transform does not convert Adobe RGB.**
+  - With Linear as both gammas, Adobe RGB to Rec.709, Rec.709 to Adobe RGB and Adobe RGB to Rec.2020 give the picture unchanged.
+  - A setting by hand in the Inspector gives the same. Thus the fault is not in the scripts.
+  - The other 23 color spaces of vidcut convert with the primaries of their papers, within 5e-7.
+  - vidcut does not copy this fault. Adobe RGB has the primaries of Adobe RGB (1998) (`TransformSpace::primaries`).
+- **With Tone Mapping Clip, Resolve's Color Space Transform gives 0 for a log code whose decode overflows 32-bit floats.**
+  - Resolve then gives 0 in place of the top of the output.
+  - Sony S-Log3 at a code of 10.27 or more shows it, to Sony S-Log3 and to ARRI LogC3.
+  - ARRI LogC3 at a code of 9.94 shows it, to ARRI LogC3.
+  - vidcut does not copy this fault. Such a value stops at the top of the output, as all large values do.
 
 ## Resolve's key files
 
@@ -1265,10 +1294,34 @@ These facts come from measurements in Resolve Studio 21.2, by hand.
   - Script renders at Turbidity 1.001, 1.5, 2, 3, 4, 6 and 10 give one color in each row. The color goes smoothly from the top to the bottom.
   - The sun, the time and the Advanced values do not change these renders. Some values are negative.
   - vidcut keeps the sky model with T = 2 + 4 × Turbidity ([spec §8.19](spec.md#the-day-sky-tool)).
+- **Esc in the edit of a Text+ in the viewer puts in a character.**
+  - Esc does not end the edit. It adds one character at the caret.
+  - The viewer draws the character as a box. The Inspector text field shows it as ←.
+  - In vidcut, Esc does nothing in this edit ([spec §8.19](spec.md#the-text-tool)).
 - **A typed Pattern Width of 1000000 crashes Resolve.**
   - The slider of Pattern Width goes from 0.001 to 0.5. The field keeps a typed 1000000.
   - About 5 seconds later, Resolve 21.2.0.0006 crashes. The project has the state of its last automatic save.
   - vidcut refuses a pattern side outside 0.001 to 0.5, and a side of the search area outside 0.001 to 1 ([spec §8.19](spec.md#the-tracker)).
+- **The gradient of a Text+ border at Mapping Level Character does not follow the Size of the text.**
+  - A Word, Line or Text border then spans one box of an H at Size 1, about the axis of the border. The axis of a Text border is Center.
+  - At W 1920, the box is 993 px wide and 1535 px high, at Size 0.15 and at Size 0.3.
+  - Thus only a thin part of the gradient shows. With the usual stops, a Word border at Size 0.15 goes from 0.16 to 0.31.
+  - 5 script renders show it. They have a Word border at Size 0.15 and 0.3, a Line border, a Text border, and a Word border at Mapping Angle 90.
+  - A Character border, and a border at the Mapping Level of its own Level, take their own box.
+  - vidcut gives each border its own box at Mapping Level Character ([spec §8.19](spec.md#the-text-tool)).
+- **The image of a Text+ is stretched by 1919/1918.**
+  - The place in the picture moves 1919/1918 times as far as the mapping gives, for each pixel of the frame.
+  - At Mapping Level Full Image and W 1920, the pixel at the right edge then reads the picture at 1920. The last pixel of the picture is 1919.
+  - 23 script renders show it. They have each Mapping Level, Stretch to Fit, Mapping Size 0.1 to 2, Mapping Angle 45 and 90, and each Image Edges.
+  - At Mapping Size 0.1, the stretch moves the place in the picture by up to 15 pixels in the text.
+  - vidcut reads the picture at the place of the pixel ([spec §8.19](spec.md#the-text-tool)).
+- **Image Sampling Area of a Text+ gives the pixels of Pixel with a Four Corner Background.**
+  - The manual says that Area reduces aliasing, and that it is slower (p. 2392).
+  - 2 script renders show it, at Mapping Size 0.1 and Mapping Angle 0 and 30. One pixel of the text then spans about 47 pixels of the picture.
+  - At Angle 0, Area and Pixel differ by less than 0.000002, also where Wrap repeats the picture.
+  - At Angle 30, 70 pixels are more than 2 pixels of the picture from the place under them. The mean of the square changes 6407 pixels.
+  - With a picture of small text, Area takes the mean of a square of the picture (2 cases).
+  - vidcut takes the mean of the square with each picture ([spec §8.19](spec.md#the-text-tool)).
 
 ## Resolve's imports
 

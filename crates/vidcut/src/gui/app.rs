@@ -312,6 +312,7 @@ impl eframe::App for App {
         self.ws.node_shots = self
             .viewer
             .sync_shots(&self.render, self.ws.shots_want.as_ref());
+        self.viewer.sync_overlay(self.ws.mask_overlay());
         self.ws.levels = self.viewer.levels();
         let ctx = ui.ctx().clone();
         let snap = &self.ws.snap;
