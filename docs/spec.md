@@ -7393,7 +7393,7 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
     - The window shows rounded times and ratios. The processor uses values near them. For example, a shown Attack of 17 ms is 16.818 ms.
   - The Sidechain has these rules:
     - On is gray and cannot be clicked until a Source is set. A Source with On off changes nothing.
-    - With two tracks, the Source menu of A1 lists `--` and Audio 2. It lists no bus.
+    - The Source menu of a track lists `--` and the other tracks. It lists no bus (4 timelines, 1 to 6 buses).
     - With On, the detector of the Compressor reads only the Source. The rules above apply with the Source as the input of the detector.
     - The Source is the sound of its clips after their Volume, and before the mute, the fader and the pan of its track.
     - The Sidechain feeds only the Compressor. The Expander or Gate reads its own track. The Limiter was not measured.
@@ -7402,6 +7402,16 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
     - Listen sets the monitor source of the Control Room to Sidechain, with the meters Bus 1 and Listen.
     - Listen does not change the render.
     - Listen goes off after a page change, and the Listen bus goes away. On stays on.
+  - A bus has Dynamics too (3 timelines):
+    - Its Expander/Gate is gray. Its Compressor has the Sidechain, and its Limiter has none.
+    - The Source menu of a bus lists `--`, all tracks, a line and the other buses. It does not list the bus itself.
+  - The Compressor of a bus with a Sidechain follows the rules above (1 timeline, 6 burst levels in each case):
+    - With no Source, it reads the bus.
+    - A track as the Source gives the gains that it gives to the Compressor of a track.
+    - A bus as the Source gives its sound after its fader. At −20 dB on the fader, only the loudest burst passes the threshold.
+    - A Stereo bus as the Source keys with its left channel only (3 pans: C, 100L and 100R). Its sound at 100R changes nothing.
+    - A Stereo or a 5.1 track and the buses of other formats as the Source are not measured.
+  - vidcut: a bus has no Dynamics yet ([todo](todo/audio-page.md)).
   - The preset menu lists six named presets, then the presets of the user. After a load, the menu shows the name of the preset with "*".
   - A named preset sets all values but the Sidechain. The values not in this table are those of the Fairlight page. The times are in ms:
 
