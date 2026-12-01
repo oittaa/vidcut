@@ -1,6 +1,9 @@
 mod memory;
 
+use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 pub(super) use memory::{Bank, Work};
 
@@ -185,7 +188,7 @@ struct Space {
     l3: View,
     src: View,
     dense: View,
-    gemm: kernels::Gemm,
+    gemm: Option<kernels::Gemm>,
     q: View,
     q2: View,
     qpe: View,
@@ -210,9 +213,51 @@ struct Space {
     dynamic: Conv,
 }
 
+struct Resize {
+    w: u32,
+    h: u32,
+    across: Axis,
+    down: Axis,
+    picture: wgpu::Buffer,
+    middle: wgpu::Buffer,
+}
+
 pub(super) struct Net {
     gpu: Gpu,
     m: Model,
+    resize: Mutex<Option<Resize>>,
+    step: AtomicUsize,
+}
+
+const PROFILE_STAMPS: u32 = 2048;
+
+fn profile_frame(step: usize) -> bool {
+    match std::env::var("VIDCUT_MASK_PROFILE").as_deref() {
+        Ok("all") => true,
+        Ok("1") => step == 9,
+        Ok(s) => s.parse::<usize>().ok() == Some(step),
+        Err(_) => false,
+    }
+}
+
+fn report_times(label: &str, step: usize, times: Vec<(String, f64)>) {
+    let mut totals: BTreeMap<String, f64> = BTreeMap::new();
+    let mut sum = 0.0;
+    for (name, ms) in times {
+        *totals.entry(name).or_default() += ms;
+        sum += ms;
+    }
+    let mut rows: Vec<(String, f64)> = totals.into_iter().collect();
+    rows.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let detail: Vec<String> = rows
+        .into_iter()
+        .map(|(n, ms)| format!("{n}={ms:.3}ms"))
+        .collect();
+    eprintln!(
+        "[mask-profile] frame={} {label} total={sum:.3}ms {}",
+        step.saturating_sub(1),
+        detail.join(" ")
+    );
 }
 
 struct Model {
@@ -248,7 +293,7 @@ impl Load<'_> {
         let w = self.floats(&format!("{name}.weight"), &[cout, cin])?;
         let b = self.floats(&format!("{name}.bias"), &[cout])?;
         let shape = Shape::square(cin, cout, 1, 1, 0);
-        Ok(ops::conv(self.gpu, shape, &w, Some(&b), act, None))
+        Ok(ops::conv_half(self.gpu, shape, &w, Some(&b), act, None))
     }
 
     fn pointwise(&self, name: &str, (cin, cout): (u32, u32), shift: &[f32]) -> Result<Conv> {
@@ -258,7 +303,14 @@ impl Load<'_> {
             *v += s;
         }
         let shape = Shape::square(cin, cout, 1, 1, 0);
-        Ok(ops::conv(self.gpu, shape, &w, Some(&b), Act::None, None))
+        Ok(ops::conv_half(
+            self.gpu,
+            shape,
+            &w,
+            Some(&b),
+            Act::None,
+            None,
+        ))
     }
 
     fn transposed(&self, name: &str, (cin, cout): (u32, u32), act: Act) -> Result<Conv> {
@@ -277,7 +329,14 @@ impl Load<'_> {
             }
         }
         let shape = Shape::square(cin, cout * 4, 1, 1, 0);
-        Ok(ops::conv(self.gpu, shape, &laid, Some(&bias), act, None))
+        Ok(ops::conv_half(
+            self.gpu,
+            shape,
+            &laid,
+            Some(&bias),
+            act,
+            None,
+        ))
     }
 
     fn norm(&self, name: &str, c: u32, eps: f32) -> Result<Norm> {
@@ -603,6 +662,7 @@ fn space(gpu: &Gpu, plans: &[Plan]) -> Space {
             dil: (1, 1),
             cols: 64,
             weights: gpu.buffer((HYPER * 64 * 4) as usize),
+            weights_f16: None,
             bias: gpu.upload(&bytes(&[0.0; 64])),
             alpha: gpu.upload(&bytes(&[0.0; 64])),
             act: Act::None,
@@ -610,11 +670,14 @@ fn space(gpu: &Gpu, plans: &[Plan]) -> Space {
     }
 }
 
-fn global_gemm(gpu: &Gpu, plans: &[Plan]) -> kernels::Gemm {
+fn global_gemm(gpu: &Gpu, plans: &[Plan]) -> Option<kernels::Gemm> {
     let global = plans.iter().filter(|p| p.window == 0);
     let dim = global.clone().map(|p| p.dout / p.heads).max().unwrap_or(16);
+    if kernels::flash_fits(gpu, dim) {
+        return None;
+    }
     let keys = global.map(|p| p.side * p.side).max().unwrap_or(64);
-    kernels::Gemm::new(gpu, dim, keys, keys.min(GLOBAL_QUERIES))
+    Some(kernels::Gemm::new(gpu, dim, keys, keys.min(GLOBAL_QUERIES)))
 }
 
 const GLOBAL_QUERIES: u32 = 4096;
@@ -713,7 +776,7 @@ impl Net {
                 .collect::<Result<Vec<_>>>()?;
             let staging = gpu.staging(u64::from(MAP * MAP * MASKS + MASKS + 1 + MASKS * DIM) * 4);
             Ok(Model {
-                basic: Basic::new(&gpu),
+                basic: Basic::with_half(&gpu),
                 own: Kernels::new(&gpu),
                 patch,
                 pos,
@@ -727,7 +790,24 @@ impl Net {
                 staging,
             })
         })?;
-        Ok(Self { gpu, m })
+        Ok(Self {
+            gpu,
+            m,
+            resize: Mutex::new(None),
+            step: AtomicUsize::new(0),
+        })
+    }
+
+    pub(super) fn clear_groups(&self) {
+        self.gpu.clear_groups();
+    }
+
+    fn current_step(&self) -> usize {
+        self.step.load(Ordering::Relaxed)
+    }
+
+    fn profiled(&self) -> bool {
+        profile_frame(self.current_step())
     }
 
     fn checked<T>(&self, run: impl FnOnce() -> Result<T>) -> Result<T> {
@@ -736,23 +816,44 @@ impl Net {
 
     pub(super) fn encode(&self, (w, h): (u32, u32), pixels: &[[f32; 3]]) -> Result<()> {
         let gpu = &self.gpu;
+        let step = self.step.fetch_add(1, Ordering::Relaxed) + 1;
+        let prof = profile_frame(step);
         self.checked(|| {
-            let flat: Vec<f32> = pixels.iter().flatten().copied().collect();
-            let picture = gpu.upload(&bytes(&flat));
-            let axis = |input: u32| {
-                let t = crate::bicubic::taps(input, SIDE);
-                let taps: Vec<f32> = t.weights.iter().map(|&v| v as f32).collect();
-                Axis {
-                    bounds: gpu.upload(&words(
-                        &t.bounds.iter().map(|&b| b as u32).collect::<Vec<_>>(),
-                    )),
-                    taps: gpu.upload(&bytes(&taps)),
-                    size: t.size as u32,
+            let mut resize = self.resize.lock().unwrap_or_else(PoisonError::into_inner);
+            if resize.as_ref().is_none_or(|r| r.w != w || r.h != h) {
+                if resize.is_some() {
+                    gpu.clear_groups();
                 }
-            };
-            let (across, down) = (axis(w), axis(h));
-            let middle = gpu.buffer((h * SIDE * 3 * 4) as usize);
+                let axis = |input: u32| {
+                    let t = crate::bicubic::taps(input, SIDE);
+                    let taps: Vec<f32> = t.weights.iter().map(|&v| v as f32).collect();
+                    Axis {
+                        bounds: gpu.upload(&words(
+                            &t.bounds.iter().map(|&b| b as u32).collect::<Vec<_>>(),
+                        )),
+                        taps: gpu.upload(&bytes(&taps)),
+                        size: t.size as u32,
+                    }
+                };
+                let (across, down) = (axis(w), axis(h));
+                let picture = gpu.buffer((w * h * 3 * 4) as usize);
+                let middle = gpu.buffer((h * SIDE * 3 * 4) as usize);
+                *resize = Some(Resize {
+                    w,
+                    h,
+                    across,
+                    down,
+                    picture,
+                    middle,
+                });
+            }
+            let r = resize.as_ref().expect("made");
+            gpu.queue
+                .write_buffer(&r.picture, 0, &bytes(pixels.as_flattened()));
             let s = &self.m.space;
+            if prof {
+                gpu.time_from(PROFILE_STAMPS);
+            }
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             {
                 let mut pass = enc.begin_compute_pass(&Default::default());
@@ -761,23 +862,26 @@ impl Net {
                     k: &self.m.basic,
                     pass: &mut pass,
                 };
+                gpu.mark(|| "scale".into());
+                gpu.begin(ops.pass);
                 kernels::scale_across(
                     &mut ops,
                     &self.m.own,
-                    &across,
+                    &r.across,
                     (w, h, SIDE),
-                    &picture,
-                    &middle,
+                    &r.picture,
+                    &r.middle,
                 );
                 kernels::scale_down(
                     &mut ops,
                     &self.m.own,
-                    &down,
+                    &r.down,
                     (SIDE, SIDE),
                     (MEAN, STD),
-                    &middle,
+                    &r.middle,
                     &s.image.buf,
                 );
+                gpu.mark(|| "patch".into());
                 let embed = self.m.blocks[0].plan.dim;
                 let x0 = s.x[0].shaped(1, FEAT, FEAT, embed);
                 ops.conv(&self.m.patch, &s.image, &x0, Res::None);
@@ -786,14 +890,19 @@ impl Net {
                 for b in &self.m.blocks {
                     cur = self.block(&mut ops, b, cur);
                     if let Some(level) = b.plan.end {
+                        gpu.mark(|| "neck".into());
                         let side = b.plan.half();
                         let feat = s.x[cur].shaped(1, side, side, b.plan.dout);
                         self.level(&mut ops, level, &feat);
                     }
                 }
             }
-            gpu.flush();
+            gpu.flush_keep();
             gpu.queue.submit([enc.finish()]);
+            if prof {
+                let times = gpu.times()?;
+                report_times("encode", step, times);
+            }
             Ok(())
         })
     }
@@ -802,6 +911,11 @@ impl Net {
         let s = &self.m.space;
         let p = &b.plan;
         let (side, half) = (p.side, p.half());
+        let tag = |win: &'static str, glob: &'static str| {
+            if p.window > 0 { win } else { glob }
+        };
+        ops.gpu
+            .mark(|| tag("hiera_win_norm_qkv", "hiera_glob_norm_qkv").into());
         let x = s.x[cur].shaped(1, side, side, p.dim);
         let xn = s.xn.shaped(1, side, side, p.dim);
         ops.norm(&b.norm1.gamma, &b.norm1.beta, b.norm1.eps, &x, &xn);
@@ -820,8 +934,10 @@ impl Net {
         let tokens = count * ws * ws;
         let rows = match p.window > 0 {
             true => {
+                ops.gpu.mark(|| "hiera_win_part".into());
                 let win = s.win.shaped(1, 1, tokens, p.dim);
                 kernels::partition(ops, &self.m.own, &grid, &xn, &win);
+                ops.gpu.mark(|| "hiera_win_norm_qkv".into());
                 win
             }
             false => xn.shaped(1, 1, tokens, p.dim),
@@ -854,8 +970,11 @@ impl Net {
             dim: p.dout / p.heads,
         };
         let (k, v) = (qkv.part(p.dout, p.dout), qkv.part(2 * p.dout, p.dout));
-        if count == 1 && !p.pool {
-            let d = p.dout / p.heads;
+        ops.gpu
+            .mark(|| tag("hiera_win_attn", "hiera_glob_attn").into());
+        let d = p.dout / p.heads;
+        if count == 1 && !p.pool && !kernels::flash_fits(ops.gpu, d) {
+            let gemm = s.gemm.as_ref().expect("gemm");
             for h in 0..p.heads {
                 let head = |v: &View, at: u32| View {
                     n: 1,
@@ -867,7 +986,7 @@ impl Net {
                 };
                 let views = (&head(&q, h * d), &head(&k, h * d), &head(&v, h * d));
                 let out = head(&att.shaped(1, 1, lq, p.dout), h * d);
-                kernels::attend_gemm(ops, &self.m.own, &s.gemm, (views.0, views.1, views.2, &out));
+                kernels::attend_gemm(ops, &self.m.own, gemm, (views.0, views.1, views.2, &out));
             }
         } else {
             kernels::attend(
@@ -885,16 +1004,20 @@ impl Net {
                 },
             );
         }
+        ops.gpu
+            .mark(|| tag("hiera_win_mlp", "hiera_glob_mlp").into());
         let aw = s.aw.shaped(1, 1, count * lq, p.dout);
         ops.conv(&b.proj, &att, &aw, Res::None);
         match p.window > 0 {
             true => {
+                ops.gpu.mark(|| "hiera_win_part".into());
                 let back = Grid {
                     h: half,
                     w: half,
                     ws: wq,
                 };
                 kernels::unpartition_add(ops, &self.m.own, &back, &aw, &target);
+                ops.gpu.mark(|| "hiera_win_mlp".into());
             }
             false => ops.add(&aw.shaped(1, half, half, p.dout), &target),
         }
@@ -1126,11 +1249,16 @@ impl Net {
         let iou_bytes = u64::from(MASKS) * 4;
         let scores = iou_bytes + 4;
         let pointers = u64::from(MASKS * DIM) * 4;
+        let prof = self.profiled();
+        let step = self.current_step();
         self.checked(|| {
             gpu.queue
                 .write_buffer(&s.q.buf, u64::from(s.q.base) * 4, &bytes(&made));
             gpu.queue
                 .write_buffer(&s.qpe.buf, u64::from(s.qpe.base) * 4, &bytes(&made));
+            if prof {
+                gpu.time_from(PROFILE_STAMPS);
+            }
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             {
                 let mut pass = enc.begin_compute_pass(&Default::default());
@@ -1139,7 +1267,10 @@ impl Net {
                     k: &self.m.basic,
                     pass: &mut pass,
                 };
+                gpu.mark(|| "decoder".into());
+                gpu.begin(ops.pass);
                 let (image, add) = image(&mut ops);
+                gpu.mark(|| "decoder".into());
                 self.transformer(&mut ops, t, (&image, &add));
                 self.heads(&mut ops);
                 if let Some(w) = work {
@@ -1161,10 +1292,14 @@ impl Net {
                 let to = plane_bytes + scores;
                 enc.copy_buffer_to_buffer(&w.ptr.buf, at(&w.ptr), st, to, pointers);
             }
-            gpu.flush();
+            gpu.flush_keep();
             gpu.queue.submit([enc.finish()]);
             Ok(())
         })?;
+        if prof {
+            let times = gpu.times()?;
+            report_times("decode", step, times);
+        }
         let size = plane_bytes + scores + work.map_or(0, |_| pointers);
         let raw = gpu.fetch(&self.m.staging, size, None)?;
         let all = compute::floats(&raw);

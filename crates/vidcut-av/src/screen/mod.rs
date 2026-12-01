@@ -204,7 +204,43 @@ pub fn features(adapter: &wgpu::Adapter) -> wgpu::Features {
 pub struct Offscreen {
     pub adapter: wgpu::AdapterInfo,
     pub gpu: Gpu,
+    pub coop_tile: Option<u32>,
     lost: Arc<OnceLock<String>>,
+}
+
+impl Offscreen {
+    pub fn compute_info(&self) -> (wgpu::Features, u32, Option<u32>) {
+        (
+            self.gpu.device.features(),
+            self.gpu.device.limits().max_compute_workgroup_storage_size,
+            self.coop_tile,
+        )
+    }
+}
+
+fn coop_tile(adapter: &wgpu::Adapter) -> Option<u32> {
+    let needed = wgpu::Features::EXPERIMENTAL_COOPERATIVE_MATRIX
+        | wgpu::Features::SHADER_F16
+        | wgpu::Features::SUBGROUP;
+    if !adapter.features().contains(needed) {
+        return None;
+    }
+    let info = adapter.get_info();
+    let fixed_32 = (info.subgroup_min_size == 32 && info.subgroup_max_size == 32)
+        || (info.backend == wgpu::Backend::Metal && cfg!(target_arch = "aarch64"));
+    if !fixed_32 {
+        return None;
+    }
+    let props = adapter.cooperative_matrix_properties();
+    [16u32, 8].into_iter().find(|&size| {
+        props.iter().any(|p| {
+            p.m_size == size
+                && p.n_size == size
+                && p.k_size == size
+                && p.ab_type == wgpu::CooperativeScalarType::F16
+                && p.cr_type == wgpu::CooperativeScalarType::F32
+        })
+    })
 }
 
 const RETRIES: usize = 3;
@@ -287,9 +323,11 @@ pub fn offscreen() -> std::result::Result<Arc<Offscreen>, String> {
             .and_then(Offscreen::usable);
     }
     let on = device("vidcut offscreen", wanted.as_ref()).map(|(adapter, device, queue)| {
+        let coop_tile = coop_tile(&adapter);
         let on = Arc::new(Offscreen {
             adapter: adapter.get_info(),
             gpu: Gpu::new(&device, &queue),
+            coop_tile,
             lost: Arc::default(),
         });
         on.watch();
@@ -373,12 +411,23 @@ pub(crate) fn device(
             adapter.get_info().name
         ));
     }
+    let use_coop = coop_tile(&adapter).is_some();
+    let compute_only = wgpu::Features::SHADER_F16 | wgpu::Features::SUBGROUP;
+    let mut required_features = features(&adapter) | (adapter.features() & compute_only);
+    let experimental_features = if use_coop {
+        required_features |= wgpu::Features::EXPERIMENTAL_COOPERATIVE_MATRIX;
+        // SAFETY: cooperative matrix shaders are validated by naga and tested against an FP64 reference.
+        unsafe { wgpu::ExperimentalFeatures::enabled() }
+    } else {
+        wgpu::ExperimentalFeatures::disabled()
+    };
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some(label),
-        required_features: features(&adapter),
+        required_features,
         required_limits: adapter.limits(),
+        experimental_features,
         memory_hints: wgpu::MemoryHints::MemoryUsage,
-        ..Default::default()
+        trace: Default::default(),
     }))
     .map_err(|e| format!("no wgpu device: {e}"))?;
     Ok((adapter, device, queue))

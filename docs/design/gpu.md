@@ -327,6 +327,8 @@ Each kept picture tells its own process, source frames and position (`Origin`, [
 - A `View` is a part of a buffer of 32-bit floats. The channels of a pixel are next to each other.
 - `Ops::conv` is a convolution as a matrix multiply. The bias, a residual and the activation are in the same pass.
   - A `Res` adds the residual before the activation or after it. A ResNet block adds it before. A YOLOX bottleneck adds it after.
+  - Aligned 1×1 convolutions of `ops::conv_half` use `conv_coop_source` with `Kernels::with_half` when the off-screen device has `EXPERIMENTAL_COOPERATIVE_MATRIX`.
+  - They read 16-bit floats and keep 32-bit float sums. The Magic Mask uses them, while other models keep 32-bit floats (`ops::conv`).
   - `CONV4` loads four channels at a time. `Ops::conv` uses it when the input has a multiple of 16 channels and the output a multiple of 4.
   - Each `View` of a `CONV4` pass starts on a multiple of 4 floats, with a multiple of 4 floats for each pixel. Other convolutions use `CONV`.
 - `ops::layer` makes a `Layer` from the weights of a convolution.
@@ -338,19 +340,25 @@ Each kept picture tells its own process, source frames and position (`Origin`, [
 - `Ops::pool` keeps the largest value of each window. `Ops::nearest` enlarges with the nearest pixel. `Ops::resize` uses a bilinear filter.
 - An `Act` is the activation of a layer: none, leaky ReLU, PReLU, SiLU, GELU or sigmoid.
 - `ops::arena` plans the work buffers of a network. It refuses a buffer that is larger than the GPU takes.
+- `Ops::norm` normalizes across channels. It uses `NORM_SUBGROUP` when the device has `SUBGROUP`.
 - `Kernels` compiles the shaders once for each `compute::Gpu`. The device must have the workgroup memory of `ops::SHARED`.
+- `compute::Gpu` caches bind groups in an `Lru` of `GROUPS_KEPT` entries. `Gpu::flush` clears it, while `Gpu::flush_keep` keeps it until `Gpu::clear_groups`.
 - A layer never reads and writes one buffer in one pass. Why: wgpu refuses a buffer that is bound as read-only and as writable in one dispatch.
 - `Ops::conv_shuffled` gives a transposed convolution with a stride of 2 as a 1×1 convolution and a pixel shuffle. The Magic Mask uses it.
-- `kernels::attend_gemm` of the Magic Mask gives attention as two `CONV4` passes with a `SOFTMAX` pass between them.
-  - The keys, turned by `TRANSPOSE`, are the weights of the first pass. The values are the weights of the second pass.
-- `kernels::attend` gives attention in one pass. The windowed and pooled blocks of the image encoder and the mask decoder use it.
-  - A workgroup takes 64 queries of one window and head, or 16 queries when there are fewer than 64.
+- `kernels::attend` gives attention in one pass. All attention blocks of the Magic Mask use it.
+  - When the device has cooperative matrices (`flash_coop_fits`), it runs `flash_coop_source`.
+  - When the device has 16-bit float shaders (`flash_fits`), it runs `flash_source` in 16-bit float workgroup memory.
+  - Else it runs the 32-bit float kernel (`attend_source`) for the windowed and pooled blocks and the mask decoder.
+  - In `attend_source`, a workgroup takes 64 queries of one window and head, or 16 queries when there are fewer than 64.
   - Four threads share each query. Each thread scores 4 keys of a block of 16 and adds up a quarter of the channels of the values.
   - The keys and the values of each block go through workgroup memory.
   - The softmax is online: the four threads of a query keep its running maximum and its running sum.
   - Each thread writes only whole `vec4<f32>` elements of workgroup memory. The four threads of a query exchange numbers through an array of `f32`.
   - Why: WGSL lets a write of one component of a vector change the whole vector. Then two threads that write one vector can lose a write.
   - `Net::load` checks that the heads of the image encoder fit the kernel (`kernels::attend_fits`): a multiple of 4 channels, within `ops::SHARED`.
+- Without 16-bit float shaders (`SHADER_F16`), the global blocks and the memory attention fall back to `kernels::attend_gemm`.
+  - It gives attention as two `CONV4` passes with a `SOFTMAX` pass between them.
+  - The keys, turned by `TRANSPOSE`, are the weights of the first pass. The values are the weights of the second pass.
 - The kernels run only on a GPU (`mask::gpu_checked`, [analysis](analysis.md#subject-masks)).
 
 ## Deinterlacing and HDR

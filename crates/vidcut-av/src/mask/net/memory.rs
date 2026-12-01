@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use super::super::kernels::{self, Remembered};
+use super::super::kernels::{self, Heads, Remembered, Rows};
 use super::{Attn, DIM, EMBED, Load, MAP, Net, Norm, TRUNK_EPS, flat};
 use crate::compute::ops::{self, Act, Conv, Ops, Res, Shape, View, tensor};
 use crate::compute::{Gpu, bytes};
@@ -132,7 +132,7 @@ impl Load<'_> {
             dwb: self.gpu.upload(&bytes(&dwb)),
             norm: self.norm(&format!("{at}.norm"), DIM, TRUNK_EPS)?,
             up: self.linear(&format!("{at}.pwconv1"), (DIM, FUSED), Act::Gelu)?,
-            down: ops::conv(self.gpu, shape, &w, Some(&b), Act::None, None),
+            down: ops::conv_half(self.gpu, shape, &w, Some(&b), Act::None, None),
         })
     }
 
@@ -165,7 +165,7 @@ impl Load<'_> {
             let w = self.floats(&format!("{ds}.{}.weight", 3 * i), &[cout, cin, 3, 3])?;
             let b = self.floats(&format!("{ds}.{}.bias", 3 * i), &[cout])?;
             let shape = Shape::square(cin, cout, 3, 2, 1);
-            let conv = ops::conv(self.gpu, shape, &w, Some(&b), Act::None, None);
+            let conv = ops::conv_half(self.gpu, shape, &w, Some(&b), Act::None, None);
             down.push((
                 conv,
                 self.norm(&format!("{ds}.{}", 3 * i + 1), cout, TRUNK_EPS)?,
@@ -178,7 +178,7 @@ impl Load<'_> {
         let eb: Vec<f32> = ob.iter().zip(&empty).map(|(a, b)| a + b).collect();
         let out = |b: &[f32]| {
             let shape = Shape::square(DIM, MEM, 1, 1, 0);
-            ops::conv(self.gpu, shape, &ow, Some(b), Act::None, None)
+            ops::conv_half(self.gpu, shape, &ow, Some(b), Act::None, None)
         };
         let levels = (0..LEVELS)
             .map(|i| self.level(&format!("memory_attention.layers.{i}")))
@@ -260,7 +260,7 @@ pub(in crate::mask) struct Work {
     v: View,
     o: View,
     out: View,
-    gemm: kernels::Gemm,
+    gemm: Option<kernels::Gemm>,
     pub(super) pa: View,
     pub(super) pb: View,
     pub(super) ptr: View,
@@ -295,7 +295,8 @@ pub(super) fn work(gpu: &Gpu) -> Work {
         v: rows(MOST_KEYS, DIM),
         o: rows(TOKENS, DIM),
         out: rows(TOKENS, DIM),
-        gemm: kernels::Gemm::new(gpu, DIM, MOST_KEYS, QUERIES),
+        gemm: (!kernels::flash_fits(gpu, DIM))
+            .then(|| kernels::Gemm::new(gpu, DIM, MOST_KEYS, QUERIES)),
         pa: rows(4, DIM),
         pb: rows(4, DIM),
         ptr: rows(4, DIM),
@@ -409,6 +410,7 @@ impl Net {
         let mem = &self.m.memory;
         let s = &self.m.space;
         let (spatial, all) = r.keys();
+        ops.gpu.mark(|| "recall_copy".into());
         for (i, (step, idx)) in r.memories.iter().enumerate() {
             let at = i as u32 * TOKENS;
             let to = |v: &View| rows_of(v, at, TOKENS);
@@ -424,6 +426,7 @@ impl Net {
         ops.combine(&vision, &vpos, &w.a[0], 1.0, VISION_POS);
         let mut cur = 0;
         for l in &mem.levels {
+            ops.gpu.mark(|| "recall_self_attn".into());
             Self::norm(ops, &l.norm1, &w.a[cur], &w.n);
             let own_k = rows_of(&w.k, 0, TOKENS);
             let own_v = rows_of(&w.v, 0, TOKENS);
@@ -435,6 +438,7 @@ impl Net {
             self.attend(ops, w, (&own_k, &own_v));
             ops.conv(&l.own.out, &w.o, &w.a[1 - cur], Res::After(&w.a[cur]));
             cur = 1 - cur;
+            ops.gpu.mark(|| "recall_kv_proj".into());
             Self::norm(ops, &l.norm2, &w.a[cur], &w.n);
             let ks = rows_of(&w.k, 0, all);
             let vs = rows_of(&w.v, 0, all);
@@ -443,22 +447,47 @@ impl Net {
             ops.conv(&l.to_memory.v, &keys(&w.mem), &vs, Res::None);
             kernels::rope(ops, &self.m.own, &mem.turns, &w.q, TOKENS);
             kernels::rope(ops, &self.m.own, &mem.turns, &ks, spatial);
+            ops.gpu.mark(|| "recall_cross_attn".into());
             self.attend(ops, w, (&ks, &vs));
             ops.conv(&l.to_memory.out, &w.o, &w.a[1 - cur], Res::After(&w.a[cur]));
             cur = 1 - cur;
+            ops.gpu.mark(|| "recall_ffn".into());
             Self::norm(ops, &l.norm3, &w.a[cur], &w.n);
             let hid = w.hid.shaped(1, 1, TOKENS, FFN);
             ops.conv(&l.up, &w.n, &hid, Res::None);
             ops.conv(&l.down, &hid, &w.a[1 - cur], Res::After(&w.a[cur]));
             cur = 1 - cur;
         }
+        ops.gpu.mark(|| "recall_ffn".into());
         Self::norm(ops, &mem.norm, &w.a[cur], &w.out);
         w.out.shaped(1, EMBED, EMBED, DIM)
     }
 
     fn attend(&self, ops: &mut Ops, w: &Work, (k, v): (&View, &View)) {
-        let qkvo = (&w.q, k, v, &w.o);
-        kernels::attend_gemm(ops, &self.m.own, &w.gemm, qkvo);
+        if kernels::flash_fits(ops.gpu, DIM) {
+            let h = Heads {
+                batches: 1,
+                lq: w.q.w,
+                lk: k.w,
+                heads: 1,
+                dim: DIM,
+            };
+            let rows = |view, len: u32| Rows {
+                view,
+                each: len * DIM,
+            };
+            kernels::attend(
+                ops,
+                &h,
+                rows(&w.q, w.q.w),
+                rows(k, k.w),
+                rows(v, v.w),
+                rows(&w.o, w.o.w),
+            );
+        } else {
+            let qkvo = (&w.q, k, v, &w.o);
+            kernels::attend_gemm(ops, &self.m.own, w.gemm.as_ref().expect("gemm"), qkvo);
+        }
     }
 
     pub(super) fn remember(
@@ -472,7 +501,12 @@ impl Net {
         let mem = &self.m.memory;
         let s = &self.m.space;
         let slot = bank.slot(bank.steps);
+        let prof = self.profiled();
+        let step = self.current_step();
         self.checked(|| {
+            if prof {
+                gpu.time_from(super::PROFILE_STAMPS);
+            }
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             {
                 let mut pass = enc.begin_compute_pass(&Default::default());
@@ -481,6 +515,8 @@ impl Net {
                     k: &self.m.basic,
                     pass: &mut pass,
                 };
+                gpu.mark(|| "remember".into());
+                gpu.begin(ops.pass);
                 let ops = &mut ops;
                 let low = s.masks.part(pick as u32, 1);
                 let scale = MAP as f32 / SIDE_IN as f32;
@@ -508,8 +544,12 @@ impl Net {
                 let out = &mem.out[usize::from(way == Remembered::Empty)];
                 ops.conv(out, x, &slot, Res::None);
             }
-            gpu.flush();
+            gpu.flush_keep();
             gpu.queue.submit([enc.finish()]);
+            if prof {
+                let times = gpu.times()?;
+                super::report_times("remember", step, times);
+            }
             Ok(())
         })?;
         bank.kept(pointer);

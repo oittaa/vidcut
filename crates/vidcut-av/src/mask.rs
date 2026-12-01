@@ -1,4 +1,4 @@
-mod kernels;
+pub(crate) mod kernels;
 mod net;
 
 use std::path::{Path, PathBuf};
@@ -241,6 +241,14 @@ impl Track {
     }
 }
 
+impl Drop for Track {
+    fn drop(&mut self) {
+        if let Some((_, net)) = self.held.as_ref() {
+            net.clear_groups();
+        }
+    }
+}
+
 const PART_BYTES: usize = 256 << 20;
 
 type Picture = (u32, u32, Vec<[f32; 3]>);
@@ -297,11 +305,54 @@ pub fn track(
     };
     if run.forward && run.at + 1 < frames {
         let (mut track, _) = Track::start(dir, size, picture(&first), subjects, count)?;
-        let mut pictures = Pictures::read(run.plan, (run.at + 1, frames), run.decoder)?;
-        for f in run.at + 1..frames {
-            let p = pictures.next_picture()?.ok_or_else(|| ended(f))?;
-            each(f, track.next(picture(&p))?)?;
-        }
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Result<Picture>>(1);
+        let cancel = crate::cancel::current();
+        let yields = crate::first::yields();
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                let _guard = cancel.map(crate::cancel::Guard::set);
+                if yields {
+                    crate::first::as_job();
+                }
+                let mut pictures = match Pictures::read(run.plan, (run.at + 1, frames), run.decoder)
+                {
+                    Ok(p) => p,
+                    Err(e) => {
+                        let _ = tx.send(Err(e));
+                        return;
+                    }
+                };
+                for f in run.at + 1..frames {
+                    let next = crate::cancel::stop()
+                        .and_then(|()| pictures.next_picture()?.ok_or_else(|| ended(f)));
+                    let ok = next.is_ok();
+                    if tx.send(next).is_err() || !ok {
+                        break;
+                    }
+                }
+            });
+            let mut result = Ok(());
+            for f in run.at + 1..frames {
+                let p = match rx.recv() {
+                    Ok(Ok(p)) => p,
+                    Ok(Err(e)) => {
+                        result = Err(e);
+                        break;
+                    }
+                    Err(_) => {
+                        result = Err(ended(f));
+                        break;
+                    }
+                };
+                if let Err(e) = track.next(picture(&p)).and_then(|found| each(f, found)) {
+                    result = Err(e);
+                    break;
+                }
+            }
+            drop(rx);
+            let _ = reader.join();
+            result
+        })?;
     }
     if run.backward && run.at > 0 {
         let (mut track, _) = Track::start(dir, size, picture(&first), subjects, count)?;
