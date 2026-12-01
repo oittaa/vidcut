@@ -2274,6 +2274,13 @@ pub struct Bus {
     /// reach itself through other buses. Left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<String>,
+    /// The pan of what it gives to its outputs, from -100 (all the way
+    /// left) to 100 (all the way right), by the pan law of a track of its
+    /// format. It acts on the outputs to a bus of two channels or more.
+    /// Its own sound and an output to a Mono bus do not change. Left out at
+    /// 0, the middle.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pan: f64,
     /// The VCA that it is on (`VCA1`). Left out when it is on none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vca: Option<String>,
@@ -2296,6 +2303,7 @@ impl Bus {
             volume_db: 0.0,
             muted: false,
             outputs: Vec::new(),
+            pan: 0.0,
             vca: None,
         }
     }

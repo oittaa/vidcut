@@ -1938,8 +1938,8 @@ pub enum Request {
     },
     /// The buses of the open timeline in their order, `B1` first: each with
     /// its id, name, format, channels, fader, mute, the buses it outputs to,
-    /// the audio tracks that output to it, the audio tracks that send to it,
-    /// and its VCA.
+    /// its pan into them, the audio tracks that output to it, the audio
+    /// tracks that send to it, and its VCA.
     #[serde(rename = "bus.list")]
     BusList {},
     /// Add Bus: add a bus at the end of the list, at most 256 buses with
@@ -1957,7 +1957,7 @@ pub enum Request {
         name: Option<String>,
     },
     /// Change a bus of the open timeline: its name, its format, its fader,
-    /// its mute, and the buses it outputs to.
+    /// its mute, the buses it outputs to, and its pan into them.
     #[serde(rename = "bus.set")]
     BusSet {
         /// The id of the bus (`B1`).
@@ -1979,6 +1979,11 @@ pub enum Request {
         /// to none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         outputs: Option<Vec<String>>,
+        /// The pan of what it gives to its outputs, from -100 (all the way
+        /// left) to 100 (all the way right), as the pan of a track of its
+        /// format. It does not act on its own sound or on a Mono bus.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pan: Option<f64>,
     },
     /// Delete Bus: remove a bus of the open timeline. The tracks and buses
     /// that output to it lose that output, and the tracks lose their sends
@@ -6180,7 +6185,8 @@ pub enum Request {
     /// node, to edit in place in the viewer of the effects page),
     /// `select_tool` (a tool to add on the effects page), `equalizer` (the
     /// Equalizer window of `track`), `dynamics` (the Dynamics window of
-    /// `track`), `pan` (the Pan window of `track`), or `meters` (the meter
+    /// `track`), `pan` (the Pan window of `track`, or of a bus that outputs
+    /// to another bus, as `B2`), or `meters` (the meter
     /// panel of the `audio` page). On the `audio` page, `mixer`, `meters`,
     /// `media` and `inspector` are the panels of that page. Answers what
     /// `gui.state` does.
@@ -6188,7 +6194,7 @@ pub enum Request {
     GuiShow {
         panel: GuiPanel,
         /// The track of the `equalizer`, `dynamics`, `pan` or
-        /// `dialogue_leveler` window.
+        /// `dialogue_leveler` window. The `pan` window also takes a bus.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         track: Option<String>,
     },
@@ -8211,7 +8217,8 @@ pub enum GuiPanel {
     /// gain and the Expander or Gate, Compressor and Limiter modules.
     Dynamics,
     /// The Pan window of a track with sound: the switch and Left/Right of
-    /// its pan.
+    /// its pan. That of a bus that outputs to another bus has Left/Right
+    /// only.
     Pan,
     /// The Dialogue Leveler window of a track with sound: the switch,
     /// Mode, the three processes and Output Gain.

@@ -7405,7 +7405,7 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
     - The window shows rounded times and ratios. The processor uses values near them. For example, a shown Attack of 17 ms is 16.818 ms.
   - The Sidechain has these rules:
     - On is gray and cannot be clicked until a Source is set. A Source with On off changes nothing.
-    - With two tracks, the Source menu of A1 lists `--` and Audio 2. It lists no bus.
+    - The Source menu of a track lists `--` and the other tracks. It lists no bus (4 timelines, 1 to 6 buses).
     - With On, the detector of the Compressor reads only the Source. The rules above apply with the Source as the input of the detector.
     - The Source is the sound of its track after the equalizer, the Dynamics and the Ducker of the track (1 timeline, 3 processors).
       - An equalizer Gain of −20 dB lowers the Source by 20 dB. A Ducker of 10 dB lowers it by 10 dB.
@@ -7422,6 +7422,16 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
     - Listen sets the monitor source of the Control Room to Sidechain, with the meters Bus 1 and Listen.
     - Listen does not change the render.
     - Listen goes off after a page change, and the Listen bus goes away. On stays on.
+  - A bus has Dynamics too (3 timelines):
+    - Its Expander/Gate is gray. Its Compressor has the Sidechain, and its Limiter has none.
+    - The Source menu of a bus lists `--`, all tracks, a line and the other buses. It does not list the bus itself.
+  - The Compressor of a bus with a Sidechain follows the rules above (1 timeline, 6 burst levels in each case):
+    - With no Source, it reads the bus.
+    - A track as the Source gives the gains that it gives to the Compressor of a track.
+    - A bus as the Source gives its sound after its fader. At −20 dB on the fader, only the loudest burst passes the threshold.
+    - A Stereo bus as the Source keys with its left channel only (3 pans: C, 100L and 100R). Its sound at 100R changes nothing.
+    - A Stereo or a 5.1 track and the buses of other formats as the Source are not measured.
+  - vidcut: a bus has no Dynamics yet ([todo](todo/audio-page.md)).
   - The preset menu lists six named presets, then the presets of the user. After a load, the menu shows the name of the preset with "*".
   - A named preset sets all values but the Sidechain. The values not in this table are those of the Fairlight page. The times are in ms:
 
@@ -7602,7 +7612,8 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
   - vidcut: each audio track has a pan from −100 to 100, and a switch. `track.set` sets `pan` and `pan_on`.
   - vidcut: the switch off keeps the pan, and the sound plays as at 0.
   - vidcut: a mono track pans by the law of a mono track. A track of another type pans by the law of a stereo track.
-    - The law of LRC, LCR, LRCS, LCRS, Quad, 5.0, 7.0 and the Film types is not measured.
+    - An LCR and a Quad track pan by the law of a Stereo track (1 timeline, 4 cases). C does not move.
+    - The law of LRC, LRCS, LCRS, 5.0, 7.0 and the Film types is not measured.
   - vidcut: the pan acts on each left and each right channel of the track: the front, the side and the back. It does not act on a center or on the LFE.
   - vidcut: a side of a 7.1 track goes into a 5.1 bus at the sum of the two gains, without the 0.1 dB.
   - vidcut: the pan of a clip adds to the pan of its track. A sum past 100 plays as at 100.
@@ -8148,6 +8159,7 @@ The Audio page follows the Fairlight page of the manual.
     - On a Stereo track, the track pan and the clip pan act on the sends to a Stereo and a 5.1 bus (3 cases). They act as on the outputs.
     - The track pan of a 5.1 track acts on its sends to a Stereo and a 5.1 bus, as on its outputs (1 case). It does not move C or the LFE.
     - vidcut: a send with Pre takes these pans too (not measured).
+    - vidcut: a send pan of a Mono track acts in a bus with a C as a track pan does (not measured).
     - The track pan does not act on a send to a Mono bus (3 cases). A Stereo track gives L and R at 0 dB each to a Mono bus (2 cases).
     - The clip pan of a Stereo track did not act on its send to a Mono bus (1 case). vidcut: it acts there ([todo](todo/audio-page.md)).
   - vidcut: only a send of a Mono track has a pan. `send.add` and `send.set` refuse a pan on a send of another track.
@@ -8184,8 +8196,17 @@ The Audio page follows the Fairlight page of the manual.
     - A Mono track goes to the C of a bus that has a C, at 0 dB.
     - A Mono track goes to L and R of a Stereo bus with the mono pan law. At the center, each side is −3 dB.
     - The pan of a Mono track has no effect on a Mono bus.
-    - In a 5.1 or a 7.1 bus, a Mono track at 50L gives L and C at −3 dB each. At 100L, it gives L only. At 100B, it gives Ls and Rs at −3 dB each.
-    - vidcut does not pan a Mono track into a bus with a C yet. It gives the C only ([todo](todo/audio-page.md)).
+    - In a 5.1 bus, the pan of a Mono track goes between C and the near side (4 timelines, 7 pans). The far side gets nothing.
+      - The pan uses the mono pan law on a scale two times as wide. 25L is 50 toward C, 50L is the middle, and 75L is 50 toward L.
+      - Thus 25L gives C −0.4 dB and L −11.8 dB. 50L gives L and C at −3 dB each. 100L gives L only.
+      - A 7.1 bus gives the values of the 5.1 bus (1 timeline, 7 pans).
+    - Front/Back acts in a 5.1 and a 7.1 bus. It does not act in a Stereo or a Mono bus (4 timelines).
+      - At 50B, a 5.1 bus gets C at −11.8 dB, and Ls and Rs at −3.3 dB each (4 timelines).
+      - At 50B, a 7.1 bus gets its sides and its surrounds at −5.9 dB each, and no C (1 timeline).
+      - At 100B, a 5.1 and a 7.1 bus get only the two back channels, at −3 dB each.
+    - vidcut: the pan of a Mono track acts the same way in each bus with a C, L and R. The buses of three and four channels are not measured.
+    - vidcut: on a Mono track, the sum of the clip pan and the track pan follows the same rule (not measured).
+    - vidcut has no Front/Back ([todo](todo/audio-page.md)).
     - A Stereo track goes to L and R of a wider bus. Its pan acts there with the stereo pan law. It does not act on a Mono bus.
     - A Mono bus gets each channel of a track at 0 dB, except the LFE.
     - A bus without a C gets the C of a track at −3 dB on L and on R. A bus without an LFE does not get the LFE.
@@ -8207,6 +8228,12 @@ The Audio page follows the Fairlight page of the manual.
   - A 7.1 bus goes into a 5.1 bus as a 7.1 track does.
   - A 7.1 bus goes into a Mono bus with L, R, C and its sides at 0 dB, and its surrounds at −12 dB. The LFE is dropped.
   - The pairs of buses above have 1 timeline for each format of the bus that outputs: Mono, 5.1 and 7.1.
+  - LCR, LRC, LRCS, LCRS and Quad buses get Mono, Stereo, 5.1, LCR and Quad tracks as follows (1 timeline):
+    - A C goes to the C of the bus at 0 dB. A bus without a C gets it at −3 dB on L and on R.
+    - Ls and Rs go at 0 dB to L and R of a bus without surrounds, and to Ls and Rs of Quad.
+    - Ls and Rs both go to S of LRCS and LCRS, at 0 dB. vidcut puts them on L and R ([todo](todo/audio-page.md)).
+    - These buses get no LFE. LCR and LRC give the same gains, and LRCS and LCRS give the same gains.
+    - With a pan, S holds Ls at the left gain and Rs at the right gain.
   - vidcut: the other pairs of buses follow the rules of the tracks, with the surrounds of a bus at −3 dB (not measured).
   - An Adaptive 4 track gives only channel 1 to L and channel 2 to R of a Stereo bus. Channels 3 and 4 are not heard (3 timelines).
   - A 5.1 clip on an Adaptive 4 track goes into a 5.1 and a 7.1 bus. Its L and R go to L and R.
@@ -8214,7 +8241,17 @@ The Audio page follows the Fairlight page of the manual.
     - The 3 timelines have the same clip on the same track. The track signal was not read.
     - Thus it is not measured whether channel 4 of the track goes to the C, or the LFE of the clip goes to channel 3.
     - vidcut: the LFE of the clip is channel 4 of the track. It goes to the LFE of the bus by the rule of channel k (not measured, [todo](todo/audio-page.md)).
-  - A bus that outputs to another bus has a pan. It acts on what goes to a Stereo or a 5.1 bus. vidcut has no bus pan yet ([todo](todo/audio-page.md)).
+  - A bus that outputs to another bus has a pan. It acts as the pan of a track of the format of the bus (3 timelines, 12 cases).
+    - A Stereo bus pans by the law of a Stereo track. No sound crosses to the other side. A 5.1 bus gets the same gains on L and R (5 cases).
+    - A Mono bus pans into a Stereo bus by the law of a Mono track (4 cases).
+    - A Mono bus pans into a 5.1 bus by the law of a Mono track, between C and one side (1 timeline, 9 cases).
+      - One pan acts on its outputs to a Stereo bus and to a 5.1 bus at the same time.
+    - A 5.1 bus into a Stereo bus: L and Ls take the left gain, R and Rs the right gain (3 cases).
+    - The surrounds of that 5.1 bus keep their −3 dB. C keeps its level, and the LFE is dropped.
+    - The pan does not act on the sound of the bus itself. It does not act on an output to a Mono bus (5 cases).
+    - vidcut: `bus.set` with `pan` sets it, and `bus.list` gives it. The pan stays when the bus has no outputs, and then it acts on nothing.
+    - vidcut: the pan of a 7.1 bus, and of a 5.1 bus into a 5.1 or a 7.1 bus, follows the same rule (not measured).
+    - vidcut: the strip of the bus has the pan bar of a track strip. A double-click opens its Pan window, with Left/Right and no switch.
     - The strip of that bus shows one pan in the layout of its own format (3 timelines). This is a 7.1 grid, a 5.1 grid, or one dot for Mono.
     - A bus that outputs to no bus has no pan. The pan of a track with one bus shows the layout of that bus.
   - The Dialogue Leveler of a track needs a track of one or two channels (§9).
@@ -8236,6 +8273,7 @@ The Audio page follows the Fairlight page of the manual.
   - Each Output Track is a row with a menu, a plus button and a minus button. The plus button adds a row below. The minus button removes the row.
   - The menu lists each bus with its format, as "Bus 1 (Stereo)", and then Timeline Track.
   - In Single Clip mode, the manual adds All Timeline Tracks (p. 4124). It showed in one timeline of four tracks. It did not show in five timelines of one to three tracks.
+  - Individual Clips has no Output Tracks (1 case). It has a Channels field in their place: Same as source, 1, 2, 3 and more.
   - vidcut: Timeline Track and All Timeline Tracks are not in the menu yet ([todo](todo/audio-page.md)).
   - All Timeline Tracks gives one stream for each audio track, in the order of the tracks. Each stream has the channels of its track.
     - In a QuickTime file with Linear PCM, LCR, LCRS, 5.0 Film and 7.1 Film name each channel.
@@ -8247,10 +8285,24 @@ The Audio page follows the Fairlight page of the manual.
   - The audio streams of the file are in the order of the Output Tracks. In an MP4 file, each has the handler SoundHandler, the language und and no title.
   - The manual gives an Output Track of several channels a channel field with a slider (p. 4124). An Output Track of a QuickTime file with Linear PCM has no channel field.
   - Left out, the `channels` of a track are the channels of its bus.
+  - The channels of an Output Track are in the order of the name of its bus (1 timeline). Thus LCR is L, C, R, and LCRS is L, C, R, S.
+    - In a QuickTime file, LCR has the layout FL+FC+FR, and LCRS has FL+FC+FR+BC. LRC, LRCS and Quad have no layout.
+  - vidcut: an Output Track takes the usual layout of its channel count ([todo](todo/audio-page.md)).
+    - Thus an LCR or LRC bus gives 2.1, and its C goes at −3 dB to L and R.
+    - A Quad bus gives 4.0, and its Ls and Rs go at −3 dB to one back channel.
   - vidcut: other channels give the downmix of FFmpeg. A Mono bus goes to both channels of a stereo stream at 0 dB (not measured).
   - Audio Normalization has a box for each Output Track. It applies to the tracks with the box on (p. 4125).
-  - vidcut: `audio.loudness` applies to each Output Track. Each track gets its own gain to the target (not measured).
-  - vidcut: a WAV, MP3, FLAC, M4A or Ogg file holds one Output Track (not measured).
+  - Each Output Track with its box on gets its own gain. The loudest channel of the track goes to the target (3 cases).
+    - One gain acts on all channels of a track. A track with its box off keeps its level.
+  - vidcut: `audio.loudness` applies to each Output Track, with its own gain. There is no box for each track yet ([todo](todo/audio-page.md)).
+  - An MP4 file with Export Video off holds each Output Track as an AAC stream of its own (1 case).
+  - A WAV file holds all Output Tracks in one stream, one track after the other (1 case).
+    - Thus Bus 1 and a 5.1 bus give L, R, L, R, C, LFE, Ls, Rs. The layout of the stream is 7.1(wide).
+  - vidcut: a WAV, MP3, FLAC, M4A or Ogg file holds one Output Track. The export refuses more ([todo](todo/audio-page.md)).
+  - Render one track per channel gives a mono WAV file for each channel (1 case). Its name adds the row and the channel, as `_A02_LFE`.
+  - MXF OP-Atom gives a mono file for each channel, `_A01` to `_A08` (1 case). Its Render one track per channel is on and grey.
+  - MXF OP1A (IMF) has one Output Track, with no plus and no minus button (1 case).
+  - vidcut has no MXF export and no Render one track per channel ([todo](todo/audio-page.md)).
   - The Output Tracks keep their count when another timeline opens. On a timeline with only Bus 1, each becomes Bus 1 (5 cases).
   - In one case, a row of Bus 2 stayed Bus 2 on another timeline with a Bus 2.
   - In 3 other timelines with 4 buses each, each row became Bus 1 when another of them opened. The rule is not known.

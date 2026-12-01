@@ -25,7 +25,7 @@ pub fn list(p: &Project) -> Value {
             json!({
                 "id": id, "name": b.name, "format": b.format,
                 "channels": b.format.channels(), "volume_db": b.volume_db,
-                "muted": b.muted, "outputs": b.outputs, "tracks": tracks,
+                "muted": b.muted, "outputs": b.outputs, "pan": b.pan, "tracks": tracks,
                 "sends": sends, "vca": b.vca,
             })
         })
@@ -65,6 +65,7 @@ pub struct BusProps {
     pub volume_db: Option<f64>,
     pub muted: Option<bool>,
     pub outputs: Option<Vec<String>>,
+    pub pan: Option<f64>,
 }
 
 pub fn set(p: &mut Project, id: &str, props: &BusProps) -> Result<()> {
@@ -91,6 +92,9 @@ pub fn set(p: &mut Project, id: &str, props: &BusProps) -> Result<()> {
     }
     if let Some(o) = &props.outputs {
         b.outputs = o.clone();
+    }
+    if let Some(v) = props.pan {
+        b.pan = v;
     }
     if let Some(why) = problem(&buses) {
         return Err(Error::invalid(why));
@@ -334,6 +338,9 @@ pub fn problem(buses: &[Bus]) -> Option<String> {
                 "bus {id} volume {} dB outside -100..10 dB",
                 b.volume_db
             ));
+        }
+        if !crate::validate::PAN.contains(&b.pan) {
+            return Some(format!("bus {id} pan {} outside -100..100", b.pan));
         }
         if let Some(why) = outputs_problem(buses, &b.outputs, Some(i)) {
             return Some(format!("bus {id}: {why}"));

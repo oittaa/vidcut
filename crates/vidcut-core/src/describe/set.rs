@@ -837,6 +837,7 @@ impl Words<'_> {
                 "volume_db": b.volume_db,
                 "muted": b.muted,
                 "outputs": b.outputs,
+                "pan": b.pan,
             }))
         });
         let mut s = Set::new(Fields::new(id, "Bus"), old.iter().collect(), self.params);
@@ -845,6 +846,7 @@ impl Words<'_> {
         s.put("volume_db", "Volume", &decibels, |b| b["volume_db"].clone());
         s.put("muted", "Mute", &raw, |b| b["muted"].clone());
         s.put("outputs", "Bus Outputs", &raw, |b| b["outputs"].clone());
+        s.put("pan", "Pan", &number, |b| b["pan"].clone());
         s.f.text()
     }
 
