@@ -2312,8 +2312,9 @@ pub struct BusSend {
     /// The level, in dB, from -100 to 10. -100 is -inf: the send is silent.
     pub level_db: f64,
     /// The pan of the send, from -100 (all the way left) to 100 (all the
-    /// way right). Only a send of a Mono track has a pan. The pan of the
-    /// track does not act on the send. Left out at 0, the middle.
+    /// way right). Only a send of a Mono track has a pan, and the pans of
+    /// the track and its clips do not act on it. A send of another track
+    /// takes the pans of the track and its clips. Left out at 0, the middle.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub pan: f64,
     /// Pre: the send takes the sound before the fader and the mute of its
