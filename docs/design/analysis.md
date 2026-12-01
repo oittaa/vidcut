@@ -457,6 +457,16 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - `clicked_stays`: a frame with clicks of a subject keeps the map of its clicks.
 - The edge of the mask is `MASK_CUT` in the key shader.
 
+**The track before an export.** `grade.mask.retrack` goes through `editor::mask_retrack`:
+
+- It finds the masks with red frames (`MagicMask::stale`) on the clips of the open timeline that are on.
+- For each mask, it makes `grade.mask.track` edits from the reference frame. They reach the last red frame after it and the first red frame before it.
+- The result counts the frames that are no longer red.
+- `session::masks_first` tells if an export or a render makes a picture and finds red frames.
+  - Headless, `export.start` and `render.start` then apply the retrack as its own step (`session::tracked_first`).
+  - In a GUI, `Live::track_first` runs the retrack as a job. When its edit is done, `Live::start_after` starts the export or the render.
+- The report gets the note of `session::masks_note`. In a GUI, the `notes` of the `Job` carry it to the reply.
+
 **The Matte Finesse.** `grade_masks::finessed` checks the values of `grade.mask.set` and rounds them. A change makes no need and outdates no frame.
 
 - `grade_masks::checked` checks the same ranges for a whole mask, from `grade.set` or a project file.
