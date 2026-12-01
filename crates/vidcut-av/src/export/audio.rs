@@ -1473,12 +1473,22 @@ impl Fed {
     }
 }
 
+struct Sent {
+    fed: Fed,
+    gain: f32,
+    pan: f64,
+    pre: bool,
+}
+
 struct Mixed {
     lanes: Vec<usize>,
     into: Option<usize>,
     outputs: Vec<Fed>,
+    sends: Vec<Sent>,
     up: Option<Fed>,
     routed: bool,
+    muted: bool,
+    silent: bool,
     at: i64,
     top: usize,
     leveler: Option<Leveler>,
@@ -1499,8 +1509,11 @@ impl Mixed {
             lanes: bus.lanes.clone(),
             into: bus.into,
             outputs: Vec::new(),
+            sends: Vec::new(),
             up: None,
             routed: false,
+            muted: false,
+            silent: false,
             at: 0,
             top: 0,
             leveler: bus.leveler.map(|l| Leveler::track(l, rate, channels)),
@@ -1556,7 +1569,7 @@ impl Mixed {
         }
     }
 
-    fn process(&mut self, sum: &mut [f32], trim: f32) -> Result<()> {
+    fn process(&mut self, sum: &mut [f32]) -> Result<()> {
         let key = match self.key.as_mut() {
             Some((_, key)) => Some(key.read(sum.len() / self.channels)?),
             None => None,
@@ -1574,17 +1587,27 @@ impl Mixed {
                 frame[1] *= right;
             }
         }
-        let gain = self.gain * trim;
-        if gain != 1.0 {
-            for s in sum.iter_mut() {
-                *s *= gain;
-            }
-        }
         Ok(())
     }
 }
 
-fn feed_into(sum: &[f32], strip: &Mixed, fed: &Fed, pans: &[f64], into: &mut [f32]) {
+fn scale(sum: &mut [f32], gain: f32) {
+    if gain != 1.0 {
+        for s in sum.iter_mut() {
+            *s *= gain;
+        }
+    }
+}
+
+fn feed_into(
+    sum: &[f32],
+    strip: &Mixed,
+    fed: &Fed,
+    pan: (f64, &[f64]),
+    gain: f32,
+    into: &mut [f32],
+) {
+    let (pan, pans) = pan;
     let ch = strip.channels;
     match &fed.placing {
         Placing::Panned => {
@@ -1592,26 +1615,44 @@ fn feed_into(sum: &[f32], strip: &Mixed, fed: &Fed, pans: &[f64], into: &mut [f3
                 .chunks(PAN_STEP)
                 .zip(into.chunks_mut(PAN_STEP * fed.channels));
             for (k, (block, out)) in blocks.enumerate() {
-                let at = strip.pan + pans.get(k).copied().unwrap_or(0.0);
+                let at = pan + pans.get(k).copied().unwrap_or(0.0);
                 let (left, right) = strip.law.db(at);
                 let (left, right) = (decibels(left), decibels(right));
                 for (s, frame) in block.iter().zip(out.chunks_exact_mut(fed.channels)) {
+                    let s = s * gain;
                     frame[0] += s * left;
                     frame[1] += s * right;
                 }
             }
         }
         Placing::Matrix(m) => {
-            let (left, right) = strip.law.track_gains(strip.pan);
-            if fed.sides && (left, right) != (1.0, 1.0) {
-                let mut panned = sum.to_vec();
-                for frame in panned.chunks_exact_mut(ch) {
-                    frame[0] *= left;
-                    frame[1] *= right;
+            let blocks = sum
+                .chunks(PAN_STEP * ch)
+                .zip(into.chunks_mut(PAN_STEP * fed.channels));
+            for (k, (block, out)) in blocks.enumerate() {
+                let sides = match (fed.sides, ch >= 2 && !pans.is_empty()) {
+                    (false, _) => (1.0, 1.0),
+                    (true, true) => strip.law.clip_gains(pan, pans[k.min(pans.len() - 1)]),
+                    (true, false) => strip.law.track_gains(pan),
+                };
+                let frames = block
+                    .chunks_exact(ch)
+                    .zip(out.chunks_exact_mut(fed.channels));
+                for (frame, mixed) in frames {
+                    let at = |c: usize| match c {
+                        0 => frame[0] * gain * sides.0,
+                        1 => frame[1] * gain * sides.1,
+                        _ => frame[c] * gain,
+                    };
+                    match m.as_deref() {
+                        None => (mixed.iter_mut().enumerate()).for_each(|(c, o)| *o += at(c)),
+                        Some(m) => {
+                            for (o, row) in mixed.iter_mut().zip(m.chunks_exact(ch)) {
+                                *o += row.iter().enumerate().map(|(c, w)| w * at(c)).sum::<f32>();
+                            }
+                        }
+                    }
                 }
-                add_converted(&panned, ch, into, fed.channels, m.as_deref());
-            } else {
-                add_converted(sum, ch, into, fed.channels, m.as_deref());
             }
         }
     }
@@ -1637,10 +1678,11 @@ impl Feed<'_> {
         }
         for c in b + 1..self.strips.len() {
             if self.strips[c].into == Some(b) {
-                let (inner, pans) = self.pull(c, n)?;
+                let (mut inner, pans, gain) = self.pull(c, n)?;
+                scale(&mut inner, gain);
                 let strip = &self.strips[c];
                 match &strip.up {
-                    Some(fed) => feed_into(&inner, strip, fed, &pans, sum),
+                    Some(fed) => feed_into(&inner, strip, fed, (strip.pan, &pans), 1.0, sum),
                     None => {
                         for (o, s) in sum.iter_mut().zip(&inner) {
                             *o += *s;
@@ -1654,7 +1696,7 @@ impl Feed<'_> {
 
     fn pans(&self, b: usize, n: usize) -> Vec<f64> {
         let strip = &self.strips[b];
-        if !strip.routed || strip.channels != 1 {
+        if !strip.routed {
             return Vec::new();
         }
         (0..n.div_ceil(PAN_STEP))
@@ -1667,7 +1709,7 @@ impl Feed<'_> {
             .collect()
     }
 
-    fn pull(&mut self, b: usize, n: usize) -> Result<(Vec<f32>, Vec<f64>)> {
+    fn pull(&mut self, b: usize, n: usize) -> Result<(Vec<f32>, Vec<f64>, f32)> {
         let pans = self.pans(b, n);
         self.strips[b].at += n as i64;
         let mut sum = Vec::new();
@@ -1684,8 +1726,8 @@ impl Feed<'_> {
         } else {
             1.0
         };
-        self.strips[b].process(&mut sum, trim)?;
-        Ok((sum, pans))
+        self.strips[b].process(&mut sum)?;
+        Ok((sum, pans, self.strips[b].gain * trim))
     }
 }
 
@@ -1845,11 +1887,7 @@ impl AudioMix {
         for &k in &self.order {
             let mut sum = std::mem::take(&mut sums[k]);
             let bus = &self.buses[k];
-            if bus.gain != 1.0 {
-                for s in &mut sum {
-                    *s *= bus.gain;
-                }
-            }
+            scale(&mut sum, bus.gain);
             for (t, m) in &bus.outputs {
                 let into = self.buses[*t].channels;
                 add_converted(&sum, bus.channels, &mut sums[*t], into, m.as_deref());
@@ -1899,11 +1937,27 @@ impl AudioMix {
         let routed = !self.buses.is_empty();
         for (m, b) in self.strips.iter_mut().zip(strips) {
             m.routed = routed;
+            m.muted = b.muted;
+            m.silent = vidcut_core::validate::fader_silent(b.gain_db);
             let adaptive = matches!(b.format, Some(TrackFormat::Adaptive(_)));
             m.outputs = (b.outputs.iter())
                 .filter_map(|&k| match adaptive {
                     true => Some(Fed::adaptive(k, m.mask, buses.get(k)?.format)),
                     false => Some(Fed::new(k, m.mask, self.buses.get(k)?.mask)),
+                })
+                .collect();
+            m.sends = (b.sends.iter())
+                .filter_map(|s| {
+                    let fed = match adaptive {
+                        true => Fed::adaptive(s.bus, m.mask, buses.get(s.bus)?.format),
+                        false => Fed::new(s.bus, m.mask, self.buses.get(s.bus)?.mask),
+                    };
+                    Some(Sent {
+                        fed,
+                        gain: decibels(s.gain_db),
+                        pan: s.pan,
+                        pre: s.pre,
+                    })
                 })
                 .collect();
         }
@@ -1928,7 +1982,7 @@ impl AudioMix {
         }
         for (lane, bus) in self.lanes.iter_mut().zip(&self.strip_of) {
             lane.bused = bus.is_some();
-            lane.track_pan = bus.map_or(0.0, |b| self.strips[b].pan);
+            lane.track_pan = bus.filter(|_| !routed).map_or(0.0, |b| self.strips[b].pan);
             lane.track_law = bus.map_or(PanLaw::Stereo, |b| self.strips[b].law);
         }
     }
@@ -2074,16 +2128,40 @@ impl AudioMix {
             if feed.strips[b].into.is_some_and(|up| up < b) {
                 continue;
             }
-            let (sum, pans) = feed.pull(b, n)?;
+            let (mut sum, pans, gain) = feed.pull(b, n)?;
+            let strip = &feed.strips[b];
+            for sent in strip.sends.iter().filter(|s| s.pre) {
+                feed_into(
+                    &sum,
+                    strip,
+                    &sent.fed,
+                    (sent.pan, &pans),
+                    sent.gain,
+                    &mut sums[sent.fed.to],
+                );
+            }
+            if strip.muted || (strip.silent && trims[strip.top] == 1.0) {
+                continue;
+            }
+            scale(&mut sum, gain);
             let peaks = &mut tops[b * ch..(b + 1) * ch];
             if sums.is_empty() {
                 add_peaked(&sum, &mut out, peaks);
                 continue;
             }
-            let strip = &feed.strips[b];
             peaked(&sum, strip.channels, peaks);
             for fed in &strip.outputs {
-                feed_into(&sum, strip, fed, &pans, &mut sums[fed.to]);
+                feed_into(&sum, strip, fed, (strip.pan, &pans), 1.0, &mut sums[fed.to]);
+            }
+            for sent in strip.sends.iter().filter(|s| !s.pre) {
+                feed_into(
+                    &sum,
+                    strip,
+                    &sent.fed,
+                    (sent.pan, &pans),
+                    sent.gain,
+                    &mut sums[sent.fed.to],
+                );
             }
         }
         let mut tracks = match sums.is_empty() {
@@ -2106,11 +2184,7 @@ impl AudioMix {
         }
         let gains = std::iter::once(self.gain).chain(self.extras.iter().map(|e| e.gain));
         for (track, gain) in tracks.iter_mut().zip(gains) {
-            if gain != 1.0 {
-                for s in track.iter_mut() {
-                    *s *= gain;
-                }
-            }
+            scale(track, gain);
         }
         Ok(tracks)
     }
@@ -2224,6 +2298,8 @@ mod tests {
             gain_db: 0.0,
             format: None,
             outputs: Vec::new(),
+            sends: Vec::new(),
+            muted: false,
         };
         let mut mix = AudioMix::new(&[vec![piece(&target)]], RATE, 2, 0).bused(&[strip]);
         let out = mix.read(RATE as usize).unwrap();
@@ -2244,6 +2320,8 @@ mod tests {
             gain_db: 0.0,
             format: Some(format),
             outputs,
+            sends: Vec::new(),
+            muted: false,
         }
     }
 

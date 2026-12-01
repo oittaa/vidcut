@@ -458,7 +458,10 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - Two sets of files that do not match each other do not overlap. The later set starts one frame after the earlier one ends.
   - The whole files line up. An item with marks then uses only the frames between them, at the place of those frames.
     - The empty front stays. Thus marks at 100 to 400 on both files, 250 frames apart, give 650 frames.
-  - vidcut compares the first sound stream of each file, with all its channels (not measured).
+  - Each sound stream of a file counts, with all its channels.
+    - A match that is only in the second stream of a file was found. A match that is only in L, or only in R, of a stereo stream was found. Measured in 1 case each.
+    - Not measured: whether the streams and channels mix, or whether the best one counts.
+  - vidcut compares each sound stream of one file with each sound stream of the other file. The best match counts.
   - Each file is placed by its own sound. The row rule then acts in the order of the places ([gotchas](gotchas.md#resolves-edits)).
     - Thus of two files that overlap on a row, the earlier file stays whole. The later file loses its head.
     - A file that starts after the other file ends keeps all its frames.
@@ -902,13 +905,17 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - The type gives the channels of the track and their order (pp. 3804–3805):
     - 5.0 and 5.1 put L, R and C first. 5.0 Film and 5.1 Film put L, C and R first. Then come the surrounds, with the LFE fourth in 5.1 and last in 5.1 Film.
     - 7.0, 7.0 Film, 7.1 and 7.1 Film are in the same order, with the back surrounds after the side surrounds.
-    - vidcut: the S of LRCS and LCRS is a back center. Quad has two back surrounds. Adaptive n has the usual layout of n channels (not measured).
+    - The S of LCRS is a center surround. A file names it Cs (§9.2, Export). vidcut: it is the back center, the same channel.
+    - vidcut: the S of LRCS is a back center. Quad has two back surrounds. Adaptive n has the usual layout of n channels.
+      - A file gives these channels no places. Thus they are not measured.
   - The menu of the track header has Change Track Type to (p. 3807).
     - Its submenu has Mono, Stereo, 3.0, 4.0, 5.x, 7.x and Adaptive.
     - 3.0 opens LRC and LCR. 4.0 opens LRCS, LCRS and Quad. 5.x and 7.x open their four types. Adaptive opens 1 to 36.
   - A change of type keeps the clips with their lengths, links and channels.
-  - The track header shows the type: 1.0 for Mono, 2.0 for Stereo, 5.1, 7.1, and (4) for Adaptive 4.
-    - vidcut: the other types show 3.0, 4.0, 5.0, 7.0 and (n) (not measured).
+  - The track header shows the type: 1.0 for Mono, 2.0 for Stereo and (n) for Adaptive n.
+    - LRC, LCR, LRCS, LCRS, Quad, 5.0, 5.1, 7.0 and 7.1 show their names.
+    - 5.0 Film, 5.1 Film, 7.0 Film and 7.1 Film show 5.0F, 5.1F, 7.0F and 7.1F.
+    - Measured with each type, and with Adaptive 1 to 6, 8, 24 and 36.
   - vidcut: `track.set` with `format` changes the type. `track.add` makes Stereo tracks.
 - **What a track plays** (p. 1099):
   - A track plays the first channels of each clip, as many as the track has. The other channels of the clip are not heard.
@@ -951,7 +958,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - A choice gives the clip and each linked sound clip of one channel that channel. Their lengths and links do not change.
   - One undo gives each clip its channel back.
   - vidcut: `clip.set` with `channel` chooses it.
-  - vidcut: a linked clip of another file keeps its channel (not measured).
+  - A linked clip of another file keeps its channel. Measured in 4 cases, also when that file has fewer channels than the choice.
 - **Track header** (p. 647):
   - A click makes the track the target (D3).
   - A right-click adds a video or audio track, or removes one (D27). On an audio track it also has Change Track Type to.
@@ -1139,12 +1146,15 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - **Measured with the Close Up button of the Cut page, on media with no face:**
     - The copy takes no Zoom, Position, Crop, Opacity, Rotation, flip or Fusion composition of the clip.
     - The copy takes the grade of the clip, as its own copy. A later change of the grade of the clip does not change it.
-    - On a generator or a title, nothing changes, and no message shows. Two generators and two titles were measured.
+    - A generator, a title or an adjustment clip on top is not the clip. The clip under it is.
+      - The copy then goes onto the first track above the generator, the title or the adjustment clip. Measured with a generator, a title and an adjustment clip over a clip.
+      - With no clip under it, nothing changes, and no message shows. Two generators, two titles and one adjustment clip were measured.
     - A compound clip gives a copy of the same compound clip (1 case).
     - A disabled clip is not the clip. The clip below it is. With no other clip at the frame, nothing changes.
     - The disabled clip counts for the track. Thus the copy can go onto a hidden track above it, with no new track.
     - A clip on a hidden track is the clip. The copy goes onto a new track above it, which shows.
-    - The copy has the Mismatched Resolution of the timeline, not the Scaling of the clip. Measured with Fit and Stretch.
+    - The copy has the Mismatched Resolution of the timeline, not the Scaling of the clip. Measured with Fit, Stretch, Crop and Center Crop.
+    - The copy has no effects of the Effects library. Measured with Gaussian Blur and Vignette.
   - It has no default key. The manual names no key for it.
   - vidcut: the Out frame is in the copy, as in the other edits (D16). Resolve leaves it out ([gotchas](gotchas.md#resolves-edits)).
   - vidcut: the `fast` face model of `motion.find` ([§8.19](#the-tracker)) looks at the first frame of the copy.
@@ -1154,10 +1164,6 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The middle of the box around the faces goes to the middle of the frame, up to the limits of Pan and Tilt. The limits are in the size of the picture. Thus a letterboxed picture never shows the track below.
     - A face with a score under 0.7 does not count. A face that the edge of the picture or of the frame cuts does not count. Why: a face cut by the edge does not move the framing.
   - vidcut: the same, as measured.
-    - The copy also has no effects of the Effects library (not measured).
-    - A clip under a generator or a title is not measured. vidcut then changes nothing.
-    - An adjustment clip is copied (not measured).
-    - The Mismatched Resolution Crop and Center Crop are not measured. The copy has the setting of the timeline.
 
 ### 7.3 Drag and drop from the pool or Viewer (pp. 648, 679, 694–695)
 - **Onto an empty timeline, or left of the first clip:** the clip becomes the first clip.
@@ -1330,14 +1336,17 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
       - With Linked Selection on, the new clip comes with its linked clips.
         - From a linked pair, Ctrl+Down went on from the audio clip. Ctrl+Up and Ctrl+Left went on from the video clip.
       - The keys do not move the playhead or a clip.
+    - Ctrl+Up and Ctrl+Down go past a track with no clips. Measured past one and two empty tracks, on video and on audio tracks.
+    - Clips of the same start go in the order of the track numbers. Ctrl+Right went from V1 to V2 and V3, and Ctrl+Left back (1 timeline).
+    - With no clip selected and no clip under the playhead, each key selects the clip nearest to the playhead. Thus Ctrl+Left can select a clip after the playhead (3 timelines).
+      - Of clips at the same distance, it took the earlier clip, then the lower track (2 cases).
+      - Not measured: an audio clip as the nearest clip, and whether the distance counts from the end of a clip or from its last frame.
     - vidcut does the same. After the key, only the new clip is selected.
-      - The tracks are in the order of the screen: the highest video track first, then V1, A1 and the next audio tracks.
-      - Among the selected clips, Ctrl+Right starts from the latest start, and Ctrl+Left from the earliest. For the same start, the order of the tracks decides.
+      - For the same start, the video tracks go by number, then the audio tracks by number. Thus V1 comes before A1, as measured. A V2 against an A1 is not measured.
+      - Among the selected clips, Ctrl+Right starts from the latest start, and Ctrl+Left from the earliest. For the same start, that order of the tracks decides.
       - Ctrl+Up starts from the highest selected clip, and Ctrl+Down from the lowest.
+      - The distance to the playhead counts from the end of a clip. Of clips at the same distance, the earlier start wins, then the order of the tracks above.
       - With Linked Selection on, the linked clips of the selection count as selected.
-    - vidcut: Ctrl+Up and Ctrl+Down go past a track with no clips (not measured).
-    - vidcut: two video tracks with clips of the same start are in the order of the screen (not measured).
-    - vidcut: with no clip selected and no clip under the playhead, the keys change nothing (not measured).
 - **Edit points:**
   - The pointer at the center of an edit selects both sides (a roll).
   - The pointer just left or right of the edit selects one side (a resize).
@@ -1465,8 +1474,9 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - On a side with a gap, the gap changes in place of a clip.
     - The slide stops one frame short of an earlier clip that does not touch it. It stops at the timeline's start.
     - A slide right stops in the same way at a later clip.
-    - A clip with a gap on both sides also slides. (not measured)
-  - L slides the clip right. It also slips its content right, to earlier frames, as a drag does.
+    - A clip with a gap on both sides also slides. Each gap changes by the amount of the slide, and the other clips do not change. Measured in 3 timelines, both ways.
+  - In Slide, L slides the clip right and J slides it left. The clip keeps its source frames. Its left offset did not change in 6 slides.
+  - In Slip, L slips the content right, to earlier frames, as a drag does.
   - Space plays around the playhead, and Up/Down go to another edit (D32, [gotchas](gotchas.md#resolves-edits)).
   - W again deselects the edit.
 
@@ -2457,12 +2467,19 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut: a double-click adds the effect to the first selected clip with a picture.
   - vidcut: the right-click menu of an effect has Add to Selected Clips. It adds the effect to each selected clip with a picture.
   - Shift+Space opens the Effects Search window on the Cut, Edit, Color and Fairlight pages (p. 1144). A click on an effect there adds it to the selected clip.
+    - On the Edit page, each selected clip with a picture gets the effect (2 cases). Then the window closes.
+    - With no selected clip, the clip under the playhead gets it (2 cases).
+    - The list holds only the items that the selection can take. With only a sound clip selected, it has no video effects. No warning shows.
+    - The list also has generators, Adjustment Clip, transitions and sound effects. A generator from it goes on a new track at the playhead.
+    - On the Color page, the effect goes into the current node of the current clip, as an OpenFX of the grade (4 cases).
+      - A second effect takes the place of the first in that node (2 cases). The other selected clips get nothing (1 case).
+      - The effect list of the clip on the Edit page does not change.
   - vidcut: Effects Search finds an effect by its name or its group, as the search of the Effects tab does (p. 1144). The names that start with the text come first.
-  - vidcut: a click on an effect adds it to the first selected clip with a picture, as the double-click does (not measured).
-  - vidcut: then the window closes (not measured).
-  - vidcut: Up and Down pick an effect, and Return adds it.
-  - vidcut: with no selected clip that has a picture, the window shows a warning and adds nothing (not measured).
-  - vidcut: on the Color page, the effect goes to the selected clip of the timeline, as on the Cut page (not measured).
+  - vidcut: a click on an effect adds it as on the Edit page, and the window closes. Up and Down pick an effect, and Return adds it.
+    - The clip under the playhead is the clip on the highest video track. Only one video track is measured.
+    - With no clip that can take an effect, the list shows No Results Found.
+    - The list has only the video effects ([todo](todo/effects-library.md)).
+  - vidcut: on the Color page, the effect goes only to the current clip. It goes into the effects of the clip, because a node takes no effect yet ([todo](todo/color-page.md)).
   - vidcut: on the Effects page, Shift+Space opens the Select Tool window, and Effects Search does not open.
   - A generator takes no effect. A drag on the Cut page, a drag on the Edit page and the scripting API add none.
   - vidcut: `effects.add` refuses a generator. A drag of a card onto a generator does nothing, and the double-click and Add to Selected Clips skip it.
@@ -3311,7 +3328,7 @@ The Cut page chapters do not tell about compound clips. The Edit page has them (
   - Thus V2 and V3 become V1 and V2. V1 and V3 become V1, an empty V2 and V3.
   - They have default names.
   - They are enabled, also when the outer track is disabled.
-  - vidcut: an inner audio track has the type of the track that its clips come from (not measured).
+  - An inner audio track has the type of the track that its clips come from. Measured with 5.1, Mono, Adaptive 2, Adaptive 4, LRCS and 7.1 Film.
 - **Where it goes:**
   - The picture goes on the lowest selected video track.
   - A clip on that track in the span that is not selected puts the picture on a new track directly above. Higher tracks move up.
@@ -3465,8 +3482,8 @@ The Cut page chapters do not tell about compound clips. The Edit page has them (
   - Cuts stay. A clip that was cut at In comes back as two pieces.
   - A free track is used as it is, and no track is added.
   - Where a clip is in the way, a new track goes in at the target. The clip in the way and all higher tracks move up.
-  - vidcut: a new audio track has the type of its inner track (not measured).
   - This is the same on video tracks and on audio tracks.
+  - A new audio track has the type of its inner track. Measured with LRCS, 7.1 Film and Adaptive 2, with a clip in the way and with no track there.
   - The settings of the compound clip itself are dropped:
     - Transform, Crop, Opacity, Composite, Dynamic Zoom and their keyframes.
     - Its effects, its grade and its volume.
@@ -4940,7 +4957,6 @@ The Operation of the Tracker (pp. 2848–2854):
 
 - The Operation menu has None, Match Move, Corner Positioning and Perspective Positioning (p. 2848). The default is None.
   - With None, the output is the background.
-  - vidcut: Corner Positioning and Perspective Positioning are not built yet ([todo](todo/motion-tracking.md)).
 - Match Move moves a picture with the patterns (pp. 2848–2849). It compares the place of each enabled pattern on the current frame with its reference place.
   - A place q from 0 to 1 is at q × size − 0.5 pixels. Thus 0 and 1 are the outer edges of the picture.
   - Each pattern has a weight. The weights are below, under Reference Time.
@@ -4983,6 +4999,41 @@ The Operation of the Tracker (pp. 2848–2854):
   - vidcut: the Tracker joins the transforms of the picture that it moves, as a [Merge](#the-merge) does.
   - vidcut: that picture is the foreground of FG Over BG and FG Only, and the background of BG Over FG.
   - vidcut: BG Only, and FG Only with masks or a Blend, read a joined picture as it is (not measured).
+- The manual says that Corner Positioning tracks the corners of a rectangle and puts a new picture in it (p. 2849).
+  - With fewer than four patterns, the choice adds patterns until the Tracker has four (p. 2849).
+  - With one pattern, the new patterns 2, 3 and 4 are at (0.75, 0.75), (0.25, 0.25) and (0.75, 0.25).
+  - The new patterns are IntelliTrack patterns. With two patterns, the new patterns 3 and 4 are at (0.25, 0.25) and (0.75, 0.25). With six patterns, it adds none.
+  - The menus Top Left, Top Right, Bottom Left and Bottom Right select the pattern of each corner (p. 2853). Their defaults are the patterns 1 to 4.
+  - Each menu lists each pattern of the Tracker.
+  - Each corner of the foreground goes onto the place of the pattern of its menu. The viewer draws a red quad through the four places.
+  - A place q from 0 to 1 is at q × size pixels, on the output and on the foreground. Match Move uses q × size − 0.5.
+  - With Mapping Type Perspective, the default, the map is projective. With Bi-Linear, it is bilinear.
+  - The manual says that Bi-Linear does not correct for perspective (p. 2853).
+  - Rotate Clockwise gives each corner the pattern of the next corner, clockwise (p. 2853). The foreground then turns 90° clockwise.
+  - Rotate Counter-Clockwise gives the menus back.
+  - The rows are Merge, Apply Mode, Operator, Subtractive/Additive, Edges, Mapping Type, the four corner menus and the two Rotate buttons. The Match Move Settings follow.
+  - Corner Positioning has no Filter Method, Position, Rotation, Scaling or Flatten Transform.
+  - The corners use the places on the current frame. Reference Time and the check box of a pattern do not change them.
+  - The manual says that Custom Time sets the origin of Corner Positioning and Perspective Positioning (p. 2854). Custom Time 0 and 30 give the same picture.
+  - A hard edge of the foreground gives one partial pixel. This holds where one output pixel spans 1.6 and 1.9 pixels of the foreground.
+  - In that pixel, the foreground covers the background by its alpha.
+  - vidcut: it reads the four nearest pixels of the foreground, also where the foreground gets smaller. The foreground alone at the edge is not measured ([todo](todo/motion-tracking.md)).
+  - Outside the corners, Black, Wrap, Duplicate and Mirror give the same picture. FG Only gives clear pixels there, and FG Over BG gives the background.
+  - vidcut: it reads the foreground as Black does, whatever Edges holds. Next to the edges of the quad, inside it, this is not measured.
+  - With FG Only, the rows Apply Mode, Operator and Subtractive/Additive go.
+  - With an opaque background, BG Only and BG Over FG give the background at its own pixel.
+  - vidcut: BG Over FG puts the background over the foreground, and neither moves. With a background that is not opaque, this is not measured.
+  - vidcut: while a corner menu has no pattern, the Tracker gives the background as it is.
+  - vidcut: with two corners on one pattern, the red lines join the three places. Two corners on one pattern are not measured.
+    - With Perspective, the map of Corner Positioning then has no inverse. The Tracker gives the background as it is.
+- The manual says that Perspective Positioning is the inverse of Corner Positioning (p. 2849). It maps the four patterns to the four corners of the frame.
+  - The manual says that it is mostly for taking the perspective out of a picture (p. 2849).
+  - It adds patterns as Corner Positioning does (p. 2849). It shows the rows of Corner Positioning.
+  - The manual says that Mapping Type shows only with Corner Positioning (p. 2852). It shows and acts also with Perspective Positioning.
+  - With Mapping Type Perspective, it uses the pixel rule of Corner Positioning.
+  - With Bi-Linear, the output pixel at the place (u, v) reads the foreground at a bilinear mix of the four places. (u, v) gives the weights.
+  - BG Only gives the background as it is. With an opaque background, BG Over FG gives the background at its own pixel.
+  - vidcut: it reads the foreground as Corner Positioning does, also outside the frame of the foreground (not measured).
 - Reference Time sets the reference place of each pattern (pp. 2853–2854). The default is Start Time.
   - Start Time: the place on the first frame of the path of that pattern. End Time: the place on the last frame of its path.
   - Custom Time: the place on the frame in the Custom Time field. Set puts the frame of the playhead there, and Go moves the playhead to it.
@@ -5036,6 +5087,7 @@ Requests: `comp.add`, `comp.set`, `comp.connect`, `comp.rename`, `comp.remove`, 
 `gui.page_time` moves and plays the playhead of the page. `comp.loop` sets Loop and Ping Pong. `player.bounds` holds play of the timeline between two frames.
 `comp.set` and `comp.key` take a `frame` of the composition. Without it, they take the frame at the playhead. `comp.paste` takes `after`, `place` or `replace`.
 `comp.set` with `connect` connects the Center of a node to an output of a Tracker. `connect_numbers` connects its numbers. `comp.set` with `operation` sets the Operation of a Tracker.
+`comp.set` with `mapping_type` sets the Mapping Type, and `corners` sets the four corner menus.
 `motion.track` tracks a pattern of a Tracker, and `motion.find` gives it patterns. Each pattern holds its path: `motion.list` reads it, and `motion.add`, `motion.set` and `motion.remove` change it.
 
 ### 8.20 Primaries palette (pp. 118, 3141–3159)
@@ -7970,7 +8022,7 @@ The Audio page follows the Fairlight page of the manual.
   - A click on the header makes the track the target of the edit functions (not measured).
   - Its right-click menu has Add Audio Track, Remove Track and Change Track Type to (§6).
 
-### 9.2 Buses (pp. 3802, 3810, 3812, 3813, 3930, 3938, 3960, 4124)
+### 9.2 Buses (pp. 3802, 3810, 3812, 3813, 3930, 3938, 3952, 3953, 3960, 4124)
 
 - **Buses** (pp. 3802, 3810):
   - Each timeline has its own buses. A new timeline has one bus, Bus 1. Each audio track outputs to Bus 1 (p. 3802).
@@ -8012,12 +8064,60 @@ The Audio page follows the Fairlight page of the manual.
   - The Bus Outputs of a strip have a plus button. It opens a menu of the buses. A pick adds the bus as an output (p. 3812). Ctrl+Click picks more buses (p. 3960).
   - vidcut: the menu has a box for each bus. A click on a box adds the bus or removes it. The menu of a bus does not list that bus.
   - `mixer.preview` plays the fader of a strip while it moves. Its `strip` is a track or a bus. `bus.set` keeps the level of a bus.
-  - vidcut: a compound clip that is open shows no bus strips and no Bus Outputs.
+  - vidcut: a compound clip that is open shows no bus strips, no Bus Outputs and no Bus Sends.
 - **Bus Outputs** (pp. 3802, 3813):
   - An audio track outputs to 10 buses at most (p. 3802).
   - `track.set` with `outputs` sets them, and `track.list` gives them.
-  - A track with no outputs is not heard.
+  - A track with no outputs and no sends is not heard.
   - A track inside a compound clip goes to the track that holds the clip. Its own outputs have no effect.
+- **Bus Sends** (pp. 3802, 3812, 3938, 3952, 3953):
+  - A Bus Send gives the sound of a track to a bus, with a level and a pan of its own (p. 3952).
+  - An audio track sends to 10 buses at most, in addition to its 10 outputs (p. 3802).
+  - A track has one send to a bus at most. It has no send to a bus that it outputs to.
+  - The plus button in the Bus Sends area of a strip lists the buses (pp. 3812, 3952).
+    - A bus that the track outputs to or sends to is grey.
+    - A click adds a send to that bus and closes the menu. Ctrl+Click also adds one send only.
+  - vidcut: `track.set` refuses an output to a bus that the track sends to (not measured).
+  - The Mixer shows each send as a rectangle with the name of its bus. The sends are in the order made.
+  - The "v" menu of a send has Remove Bus Send, then the buses. The bus of the send has a tick. The other buses are grey.
+  - A double-click on a send opens the window "Bus Sends - Audio 1". It has a block for each send, with these controls (p. 3953):
+    - Mute silences the send. It does not stop the outputs of the track. The window has no On button.
+    - Pre takes the sound before the fader and the mute of the track. Without Pre, the send takes the sound after them.
+    - Send Level goes from -inf to +10 dB. The field refuses a value outside -100 to +10. -100 is -inf.
+    - Pan is a knob and a field.
+  - A new send is at -inf, at C, with Mute off and Pre off.
+  - The level of the send adds in dB to the sound at the tap (2 timelines). At -inf, the bus gets no sound.
+  - The order of a strip is the Track FX, the effects, the Dynamics, the EQ, and then the pan and the buses (p. 3938).
+  - A send with Pre takes the sound after the EQ (1 case). vidcut: also after the Dynamics.
+  - A send after the fader follows the fader and the mute of the track (2 timelines).
+  - A send with Pre follows neither the fader nor the mute (2 timelines). A solo of another track did not silence it (1 case).
+  - vidcut: a solo of another track silences a send after the fader, as it silences the outputs (not measured).
+  - vidcut: a track with its fader at -inf gives no sound to its outputs and its sends after the fader. Its sends with Pre still get its sound.
+  - The pan of a send:
+    - The Pan field is bright on a send of a Mono track, also to a Mono and a 5.1 bus.
+    - It is dim on a send of a Stereo track. A dim field takes no value. Mute also dims it.
+    - A send of a Mono track at C gives -3 dB on each side of a Stereo bus (2 timelines). The pan of the track gives the same.
+    - From a tone at -20 dBFS, a send pan of 50L gives L -20.40 and R -31.80. A track pan of 50L gives the same.
+    - The pan of the track does not act on the send. The pan of the send does not act on the outputs (1 timeline).
+    - A send of a Stereo track keeps L and R apart (2 timelines).
+  - vidcut: only a send of a Mono track has a pan. `send.add` and `send.set` refuse a pan on a send of another track.
+  - vidcut: the pan of a Stereo track does not act on its sends either (not measured). A send of a Stereo track gets the pan of each clip alone.
+  - vidcut: the pan of each clip adds to the pan of the send, as it adds to the pan of the track (not measured).
+  - vidcut: a send goes into its bus by the rules of the mix below, with its own pan.
+  - vidcut: a track with no outputs is heard through its sends (not measured).
+  - `send.add`, `send.set` and `send.remove` change the sends of a track. `track.list` gives them, and `bus.list` gives the tracks that send to each bus.
+  - An add and a remove of a send are undo steps. A change of the level is not an undo step ([gotchas](gotchas.md#resolves-edits)).
+  - vidcut: each send request is one undo step.
+  - vidcut: the send requests refuse the tracks of a compound clip that is open, as the outputs do.
+  - vidcut: `bus.remove` removes the sends to the removed bus, as it removes the outputs (not measured).
+  - A bus also has Bus Sends (1 timeline). vidcut: a bus has no Bus Sends yet ([todo](todo/audio-page.md)).
+  - vidcut: the Sends row of a track strip has a button for each send, with the name of its bus, and the plus menu.
+  - vidcut: the menu of a send has Mute, Pre, Level, Pan and Remove Bus Send. A send that is muted, or at -inf, is dim.
+  - vidcut: the menu of a send stays open on a click inside it. A click outside it, or Remove Bus Send, closes it.
+  - vidcut: a value typed in Level or Pan goes in when the field loses focus, as one request.
+  - vidcut: the menu has no list of the buses. There is no Bus Sends window yet ([todo](todo/audio-page.md)).
+  - vidcut: the hover text of the button gives the name of the bus and the level. The level is not in the button yet.
+  - vidcut: Normalize Audio Levels measures a clip alone: without the buses, the outputs and the sends of its track.
 - **Bus to bus** (pp. 3802, 3930):
   - A bus outputs to other buses. It does not output to itself, also not through other buses.
   - The manual permits six layers of buses. vidcut does not count the layers yet ([todo](todo/audio-page.md)).
@@ -8062,6 +8162,12 @@ The Audio page follows the Fairlight page of the manual.
   - The menu lists each bus with its format, as "Bus 1 (Stereo)", and then Timeline Track.
   - In Single Clip mode, the manual adds All Timeline Tracks (p. 4124). It showed in one timeline of four tracks. It did not show in five timelines of one to three tracks.
   - vidcut: Timeline Track and All Timeline Tracks are not in the menu yet ([todo](todo/audio-page.md)).
+  - All Timeline Tracks gives one stream for each audio track, in the order of the tracks. Each stream has the channels of its track.
+    - In a QuickTime file with Linear PCM, LCR, LCRS, 5.0 Film and 7.1 Film name each channel.
+    - The S of LCRS is Cs. The back surrounds of 7.1 Film are Rls and Rrs.
+    - 5.1, 5.1 Film and 7.1 have the layout tags MPEG_5_1_A, MPEG_5_1_C and MPEG_7_1_C. Mono and Adaptive 1 have the Mono tag. Stereo has the Stereo tag.
+    - LRC, LRCS, Quad, 5.0, 7.0 and 7.0 Film have only channel numbers, with no places. The numbers count the channels of the whole file from 0.
+    - Adaptive 2 and more have the label Mono on each channel.
   - `audio.tracks` gives the Output Tracks in order, each with its `bus`. Left out, the export has one Output Track: Bus 1.
   - The audio streams of the file are in the order of the Output Tracks. In an MP4 file, each has the handler SoundHandler, the language und and no title.
   - The manual gives an Output Track of several channels a channel field with a slider (p. 4124). An Output Track of a QuickTime file with Linear PCM has no channel field.
@@ -8077,6 +8183,7 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: a WAV, MP3, FLAC, M4A or Ogg file has no plus button. A switch to one of them keeps the first Output Track only.
   - An OTIO export of Resolve has no buses and no outputs.
   - vidcut: an OTIO export keeps the buses in the vidcut metadata of the timeline, and the outputs of each track in its own track metadata. A track that does not output to Bus 1 alone gives the note `bus_outputs_kept`.
+  - vidcut: the sends of a track also go in its track metadata. A track with sends gives the note `bus_sends_kept`.
 
 ## 10. Quick Export (Ch. 39, pp. 788–790, 4095–4096, 4104–4109)
 

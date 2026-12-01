@@ -70,6 +70,9 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("bus.add", &["format"]),
     ("bus.set", &["bus"]),
     ("bus.remove", &["bus"]),
+    ("send.add", &["track", "bus"]),
+    ("send.set", &["track", "bus"]),
+    ("send.remove", &["track", "bus"]),
     ("clip.set", &["clips"]),
     ("clip.paste_attributes", &["clips"]),
     ("clip.remove_attributes", &["clips"]),
@@ -435,6 +438,10 @@ const GROUPS: &[(&str, &str)] = &[
         "Buses of the open timeline: what the tracks output to",
     ),
     (
+        "send",
+        "Bus Sends: the sound of an audio track to more buses, each at its own level and pan",
+    ),
+    (
         "viewer",
         "What the viewer shows. Framing guides and scopes are preferences; the mode needs a running GUI",
     ),
@@ -571,6 +578,11 @@ const EXAMPLES: &[(&str, &str)] = &[
         "bus.set",
         "vidcut bus add stereo --name Music\n  vidcut bus set B2 --volume-db -6 --outputs B1\n  \
          vidcut bus set B2 --muted true",
+    ),
+    (
+        "send.set",
+        "vidcut send add A1 B2 --level-db -6\n  vidcut send set A1 B2 --pre true --pan -50\n  \
+         vidcut send set A1 B2 --mute true\n  vidcut send remove A1 B2",
     ),
     (
         "titles.add",

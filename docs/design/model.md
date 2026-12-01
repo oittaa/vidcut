@@ -306,7 +306,7 @@ Multicam layout:
 - It works in frames at the project's rate. A start timecode at another rate rounds down (`StartTimecode::frames_at`).
 - `Layout` is the answer to `multicam.layout`. `ruled_rows` makes its rows: `camera_row` for each camera name by the row rule, then `rows_with_no_name`.
 - `by_sound` joins the files by the best `SoundMatch` first, while the score reaches `SOUND_MATCH_SCORE`.
-  - `Env::sound_match` compares two files by the levels that `Env::audio_levels` keeps. Thus a sync decodes a file once.
+  - `Env::sound_match` compares each sound stream of one file with each sound stream of the other, by the levels that `Env::audio_levels` keeps. The best score counts. Thus a sync decodes each stream once.
   - `vidcut_av::analysis::sound_match` correlates the rises of the level, because a rise does not depend on the microphone's level.
   - The score grows with the length that the two files have in common, so a short overlap does not match by chance.
   - A triangle over the lags (`SMEAR`) finds the middle of a broad peak, which is what drift gives.
@@ -755,6 +755,8 @@ Writing:
   - `Tool::Tracker` holds a `Tracker`: its list of `Pattern` values and its Operation (`TrackerOperation`).
     - Match Move takes a `TrackerMerge`, the edges, mode, operator and slider of a Merge, three switches, a `PivotType`, a `ReferenceTime` and the fade.
     - `pivot_tracker` names a pattern by its number. A removal of an earlier pattern makes the number one less. A removal of that pattern sets it back to 1.
+    - Corner Positioning and Perspective Positioning take a `MappingType` and `corners`, four pattern numbers. `Tracker::corners_without` keeps them on their patterns after a removal, as for `pivot_tracker`.
+    - `Tracker::turned_corners` gives the corners after Rotate Clockwise or Rotate Counter-Clockwise. The Inspector sends them with `comp.set`.
     - `Tracker.find` holds the values of Find (`FindValues`). `motion.find` takes each value that its request leaves out from them (`FindValues::over`).
     - `comp.set` with `find` replaces all of them. It keeps each given value, also one at its usual value.
   - `Tool::Merge` holds a `Merge`: the transform of its foreground, its `MergeEdges`, its `FilterMethod`, its `WindowMethod`, its `ApplyMode`, its `MergeOperator` and its sliders.

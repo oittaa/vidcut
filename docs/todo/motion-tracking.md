@@ -3,9 +3,9 @@
 - Paths that a title, a clip or a polygon window follows.
 - Face finds on the GPU, and faces under 10 pixels.
 - Number plates, animals and screens as subjects.
-- Corner Positioning and Perspective Positioning of the Tracker.
 - Measure a mask on the effect mask input of a Tracker with BG Only, FG Over BG and BG Over FG.
 - Measure whether a track follows the keyframes of Search Width and Search Height.
+- Measure the foreground alone at the hard edge of the filter test of Corner Positioning, to check the partial pixel.
 - Measure the kernels of the Filter Method of a Tracker at Size 8 and 0.25, as for a Merge.
 - The entries of 3D Space of the Tracker.
 - Measure the picture of Match Move and the Steady Axis with an X Offset on one pattern.

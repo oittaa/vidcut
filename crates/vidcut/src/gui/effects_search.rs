@@ -1,6 +1,7 @@
 use eframe::egui;
 use serde_json::json;
 use vidcut_core::model::EffectType;
+use vidcut_core::request::Page;
 
 use super::dialog;
 use super::effect_browser::GROUPS;
@@ -45,11 +46,23 @@ impl Workspace {
         self.effects_search.open
     }
 
+    fn effects_search_clips(&self) -> Vec<String> {
+        let under = || {
+            let p = self.project()?;
+            vidcut_core::ops::gallery::color_clip(p, self.snap.timeline.position)
+        };
+        match self.effects_page.page {
+            Page::Color => self.color_clip().into_iter().collect(),
+            _ if self.snap.selection.clips.is_empty() => under().into_iter().collect(),
+            _ => self.pictured_selection(),
+        }
+    }
+
     pub(super) fn effects_search_window(&mut self, ctx: &egui::Context) {
         if !self.effects_search.open {
             return;
         }
-        let clip = self.pictured_selection().into_iter().next();
+        let clips = self.effects_search_clips();
         let s = &mut self.effects_search;
         let mut open = true;
         let mut add = None;
@@ -88,7 +101,10 @@ impl Workspace {
                     }
                 });
             });
-            let found = found(&s.text);
+            let found = match clips.is_empty() {
+                true => Vec::new(),
+                false => found(&s.text),
+            };
             let last = found.len().saturating_sub(1);
             if down {
                 s.at = (s.at + 1).min(last);
@@ -106,6 +122,9 @@ impl Workspace {
                 .max_height(height)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    if found.is_empty() {
+                        ui.label("No Results Found");
+                    }
                     for (k, (label, kind)) in found.iter().enumerate() {
                         let row = ui.selectable_label(k == s.at, *label);
                         if k == s.at && (up || down || changed) {
@@ -117,24 +136,21 @@ impl Workspace {
                         }
                     }
                 });
-            if clip.is_none() {
-                dialog::warn(ui, "Select a clip with a picture");
-            }
             let picked = found.get(s.at).map(|(_, kind)| *kind);
             dialog::footer(ui, |ui| {
-                let ready = picked.is_some() && clip.is_some();
+                let ready = picked.is_some();
                 if dialog::main_button(ui, "Add", ready) || enter {
                     add = add.or(picked);
                 }
                 cancel |= ui.button("Cancel").clicked();
             });
         });
-        let add = add.filter(|_| clip.is_some());
+        let add = add.filter(|_| !clips.is_empty());
         if add.is_some() || cancel || !open {
             self.effects_search.open = false;
         }
-        if let (Some(kind), Some(clip)) = (add, clip) {
-            self.send("effects.add", json!({ "clips": [clip], "kind": kind }));
+        if let Some(kind) = add {
+            self.send("effects.add", json!({ "clips": clips, "kind": kind }));
         }
     }
 }

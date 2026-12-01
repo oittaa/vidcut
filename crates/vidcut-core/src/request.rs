@@ -14,12 +14,12 @@ use crate::model::{
     FindModel, FindValues, FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade,
     GradeKeyKind, GradeWindow, GradientRepeat, GradientStop, GradientType, GrainComposite,
     GrainPreset, Handle, ImageEdges, ImageSampling, InterpolationSpace, JoinStyle, LowerThirdLine,
-    MandelbrotGradient, MappingLevel, MaskChannel, MergeEdges, MergeOperator, Node, NoiseColoring,
-    NumberConnect, PaintMode, PathBend, PathCenter, PathSample, PatternChannel, PictureTool,
-    PictureTransition, PivotType, Place, PlasmaOperation, ReferenceTime, RotationOrder,
-    ShadingMapping, SortBy, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject,
-    SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip,
-    TrackWay, TrackerMerge, TrackerOperation, TransformGamma, TransformGamutMapping,
+    MandelbrotGradient, MappingLevel, MappingType, MaskChannel, MergeEdges, MergeOperator, Node,
+    NoiseColoring, NumberConnect, PaintMode, PathBend, PathCenter, PathSample, PatternChannel,
+    PictureTool, PictureTransition, PivotType, Place, PlasmaOperation, ReferenceTime,
+    RotationOrder, ShadingMapping, SortBy, Stabilization, StabilizeMode, Stabilizing, SubPixel,
+    Subject, SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType,
+    TrackClip, TrackWay, TrackerMerge, TrackerOperation, TransformGamma, TransformGamutMapping,
     TransformSpace, TransformToneMapping, VignetteMode, VignetteShape, WindowKind, WindowMethod,
     WindowTrack, ZoomBox,
 };
@@ -1103,13 +1103,13 @@ pub enum Request {
     /// Close Up: a copy of the top enabled clip at a frame, in sync and
     /// with no sound, on the first video track above every clip in its
     /// span (made if needed, with one new audio track for each new video
-    /// track). The frame is the timeline In, else the Out, else `at`. It
-    /// runs from the In, else the clip's start, to the Out, else the clip's
-    /// end. With no marks it runs 5 seconds from `at`. Without an Out it
-    /// stays in the clip. With an In and an Out it stops at the Out or at
-    /// the end of the source media. The copy keeps the grade of the clip,
-    /// and no other picture setting. A generator or a title changes
-    /// nothing. The face
+    /// track). A generator, a title or an adjustment clip is not that clip:
+    /// the clip under it is. The frame is the timeline In, else the Out,
+    /// else `at`. It runs from the In, else the clip's start, to the Out,
+    /// else the clip's end. With no marks it runs 5 seconds from `at`.
+    /// Without an Out it stays in the clip. With an In and an Out it stops
+    /// at the Out or at the end of the source media. The copy keeps the
+    /// grade of the clip, and no other picture setting. The face
     /// model looks at the first frame of the copy. With no face, the copy
     /// has zoom 2 at the middle. With faces, it has the largest zoom up to
     /// `zoom`, and at least 1, at which the box around the faces, a tenth
@@ -1879,7 +1879,7 @@ pub enum Request {
         format: Option<crate::model::TrackFormat>,
         /// Bus Outputs: the buses of the open timeline that an audio track
         /// outputs to (`B1`), at most 10. An empty list outputs to none,
-        /// and the track is not heard.
+        /// and the track is heard only through its sends.
         #[serde(default)]
         outputs: Option<Vec<String>>,
         /// Download what this computer doesn't have yet: Voice Isolation's
@@ -1936,8 +1936,9 @@ pub enum Request {
         look: Option<String>,
     },
     /// The buses of the open timeline in their order, `B1` first: each with
-    /// its id, name, format, channels, fader, mute, the buses it outputs to
-    /// and the audio tracks that output to it.
+    /// its id, name, format, channels, fader, mute, the buses it outputs to,
+    /// the audio tracks that output to it and the audio tracks that send to
+    /// it.
     #[serde(rename = "bus.list")]
     BusList {},
     /// Add Bus: add a bus at the end of the list, at most 256 buses with
@@ -1979,11 +1980,67 @@ pub enum Request {
         outputs: Option<Vec<String>>,
     },
     /// Delete Bus: remove a bus of the open timeline. The tracks and buses
-    /// that output to it lose that output. The other buses keep their ids.
-    /// `B1` cannot be removed.
+    /// that output to it lose that output, and the tracks lose their sends
+    /// to it. The other buses keep their ids. `B1` cannot be removed.
     #[serde(rename = "bus.remove")]
     BusRemove {
         /// The id of the bus (`B1`).
+        bus: String,
+    },
+    /// Add a Bus Send to an audio track of the open timeline: its sound to
+    /// one more bus, at a level and a pan of its own. A track has 10 sends
+    /// at most, one to each bus at most, and none to a bus that it outputs
+    /// to. A new send is at -inf, at the middle, after the fader, not
+    /// muted.
+    #[serde(rename = "send.add")]
+    SendAdd {
+        /// The audio track (`A1`).
+        track: String,
+        /// The bus that the send goes to (`B2`).
+        bus: String,
+        /// The level, in dB, from -100 to 10. -100 is -inf: the send is
+        /// silent. Left out, -100.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        level_db: Option<f64>,
+        /// The pan, from -100 (all the way left) to 100 (all the way
+        /// right). Only a send of a Mono track has a pan. Left out, 0.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pan: Option<f64>,
+        /// Pre: the send takes the sound before the fader and the mute of
+        /// the track. Left out, it takes the sound after them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pre: Option<bool>,
+    },
+    /// Change a Bus Send of an audio track: its level, its pan, Pre and
+    /// Mute.
+    #[serde(rename = "send.set")]
+    SendSet {
+        /// The audio track (`A1`).
+        track: String,
+        /// The bus of the send (`B2`).
+        bus: String,
+        /// The level, in dB, from -100 to 10. -100 is -inf: the send is
+        /// silent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        level_db: Option<f64>,
+        /// The pan, from -100 (all the way left) to 100 (all the way
+        /// right). Only a send of a Mono track has a pan.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pan: Option<f64>,
+        /// Pre: the send takes the sound before the fader and the mute of
+        /// the track. A solo of another track does not silence it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pre: Option<bool>,
+        /// Mute: the send is silent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mute: Option<bool>,
+    },
+    /// Remove a Bus Send of an audio track.
+    #[serde(rename = "send.remove")]
+    SendRemove {
+        /// The audio track (`A1`).
+        track: String,
+        /// The bus of the send (`B2`).
         bus: String,
     },
     /// Enable/disable video (D), mute, gain (dB, -100..30), pan, equalizer, Dialogue Leveler, compressor, Noise Reduction,
@@ -9186,7 +9243,9 @@ pub struct NodeChange {
     /// has its own center again. A later pattern keeps its nodes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remove_pattern: bool,
-    /// What a tracker does with its pictures.
+    /// What a tracker does with its pictures. A `corner_positioning` or a
+    /// `perspective_positioning` adds `model` patterns to a tracker with
+    /// fewer than four, until it has four.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation: Option<TrackerOperation>,
     /// Which pictures the `match_move` of a tracker moves and gives.
@@ -9204,6 +9263,16 @@ pub struct NodeChange {
     /// distances of the patterns from the pivot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub match_scaling: Option<bool>,
+    /// How the `corner_positioning` or the `perspective_positioning` of a
+    /// tracker maps the foreground.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping_type: Option<MappingType>,
+    /// The patterns at the top left, top right, bottom left and bottom
+    /// right corner of the `corner_positioning` or the
+    /// `perspective_positioning` of a tracker, by their numbers in the list,
+    /// from 1 to 256.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corners: Option<[u32; 4]>,
     /// The point that the `match_move` of a tracker turns and sizes about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pivot_type: Option<PivotType>,

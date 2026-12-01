@@ -515,9 +515,11 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - A strip has the `PanLaw` of its track (`PanLaw::of`): `PanLaw::Mono` on a mono track, `PanLaw::Stereo` on the other tracks.
   - `MONO_PAN` holds the measured gains of the mono law. Between two rows, the square root of each gain changes in a straight line.
   - Why the square root: near 100, the far gain falls as the square of the distance to 100.
-  - The strip of the track applies the gains of the track pan (`PanLaw::track_gains`). Thus each lane applies the gains of the sum, divided by the gains of the track pan.
+  - In a mix with no buses, the strip of the track applies the gains of the track pan (`PanLaw::track_gains`). Thus each lane applies the gains of the sum, divided by the gains of the track pan.
   - A side that the track pan makes silent has the gain 1 on the strip. Its lanes apply the whole gain of the sum. Thus a clip pan toward that side is heard.
   - Why: the track pan comes after the equalizer of the track. A strip mixes the clips of its lanes before it, so it cannot apply the pan of each clip.
+  - In a mix with buses, each lane applies the gains of its clip pan alone. `feed_into` applies the gains of the sum, divided by the gains of the clip pan, for each block of `Feed::pans`.
+  - Why: a send gets the clip pan without the track pan. In an overlap of two clips, a block takes the pan of the first lane that plays.
   - When `pan_keyed` is present, `AudioMix` reads `Keyed::pan_at` at each sample.
   - `AudioMix` multiplies the first two channels of a mix of two channels or more by those gains.
 - A piece has the `noise_reduction` of its clip when it changes the sound.
@@ -542,7 +544,8 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - The strip of an inner track goes `into` the strip of its host. `render::strip_for` makes the strip of a host before the strips that go into it.
   - A piece is `silent` when a fader in its chain of hosts is at the bottom (`fader_silent`).
   - `AudioMix::planned` mixes the lanes of each strip apart. The `Leveler` of the strip runs first.
-  - Then `Mixed::process` runs the `Dynamics`, the `Filter`, the pan and the fader on that mix.
+  - Then `Mixed::process` runs the `Dynamics`, the `Filter` and the pan on that mix.
+  - `Feed::pull` gives that mix before the fader, with the gain of the fader. `Feed::gather` and `AudioMix::mix` apply the gain.
   - A strip whose Compressor has a `Sidechain` gets a `SidechainMix` as its `key` (`render::sidechain_of`).
   - The `SidechainMix` holds the lanes and strips of the source track and of the tracks of its compound clips.
   - Its first strip is that of the source track, with no mute, solo, fader, pan, ducking or effects. The other strips keep theirs.
@@ -550,7 +553,7 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - `Mixed::process` reads the `SidechainMix` through an `AudioMix` of its own. `Dynamics::run_keyed` gives that mix only to the detector of the Compressor.
   - The `SidechainMix` seeks with its strip (`Mixed::seek_key`).
   - A track inside a compound clip has its `Sidechain` off in the plan, as its ducking is.
-  - The pan of a strip is the pan of its track as heard (`Track::heard_pan`). `AudioMix::arrange` gives it to each lane of the strip too.
+  - The pan of a strip is the pan of its track as heard (`Track::heard_pan`). In a mix with no buses, `AudioMix::arrange` gives it to each lane of the strip too.
   - `Feed::pull` gives the mix of a strip. `Feed::gather` mixes the lanes of the strip and pulls each strip that goes `into` it.
   - A strip with no host goes to the buses of its track. In a mix with no buses, such as a `SidechainMix`, it goes into the mix of the plan.
   - Why: the Dynamics are not linear. They must hear the mix of the track, after the faders of its inner tracks.
@@ -558,15 +561,27 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - The plan holds the buses also when no track has sound. Thus each Output Track of a silent range has its bus and its channels.
   - `Project::buses` gives the buses of the open timeline. A timeline with none of its own has one: `Bus::first`, a stereo Bus 1.
   - `render::planned_buses` gives each bus its format, its fader, `silent` for a mute, and its outputs.
-  - Each strip of a timeline track gets the `outputs` of its track. A track with no outputs gets no strip and no lanes.
+  - Each strip of a timeline track gets the `outputs` of its track. A track with no outputs and no heard sends gets no strip and no lanes.
+  - Each strip of a timeline track also gets the heard sends of its track (`StripSend`). `AudioMix::arrange` gives each send a `Fed` to its bus.
+  - `AudioMix::mix` gives a send with `pre` the mix of the strip before the fader. The outputs and the other sends get the mix after the fader.
+  - `feed_into` adds the mix of a strip to a bus. It applies the level of a send to each sample as it adds, with no copy of the mix.
+  - A muted track, or a track that a solo silences, stays in the plan when it has a heard send with `pre`. Its strip is `muted`.
+    - A `muted` strip has no outputs and only its sends with `pre`. `AudioMix::mix` gives it no meter.
+    - The inner tracks of its compound clips go into it, unless they are silent inside the clip (`Inner::quiet`).
+  - A track with its fader at the bottom keeps its outputs and its sends (`Track::in_mix`).
+    - Its strip is `silent` (`Mixed::silent`). `AudioMix::mix` gives its outputs and its sends without `pre` no sound and no meter, until a fader preview moves the fader.
+    - Why: a fader that starts at the bottom is heard at once in a preview, with no new plan.
+  - The fader of a track with a heard send with `pre` does not make its pieces `silent`. The fader still acts on the outputs and the sends after it.
+  - A send has its own pan. `feed_into` takes the pan of the send in place of the pan of the strip. The pan of the clip adds to both.
+  - The pan of a send is 0 on a track that is not Mono (`planned_audio`).
   - The `format` of a strip is the format of its track. Its lanes convert each source to that layout (`Resampler::heard_in`), and the strip runs in it.
   - `AudioMix::arrange` gives each strip a `Fed` for each of its buses, and for the strip that it goes `into`.
   - A `Fed` holds a matrix from `placed`. `placed` puts each speaker of the strip on the speakers of the bus, by the rules of the spec.
   - The pan of a strip acts in `feed_into`, on each `Fed`. Thus the pan does not act on a mono bus.
   - A mono strip into a bus with L and R but no C is `Placing::Panned`. Its gains come from the mono law at the pan of the track plus the pan of the clip.
-  - An Adaptive track into a bus is `Fed::adaptive`. Its channel k goes to the speaker k of the bus type (`speakers`) at 0 dB. Its other channels go nowhere.
+  - An Adaptive track into a bus, by an output or by a send, is `Fed::adaptive`. Its channel k goes to the speaker k of the bus type (`speakers`) at 0 dB. Its other channels go nowhere.
   - Why not `placed`: the speakers of an Adaptive type are only the usual layout of its channels. The bus takes the channels by number.
-  - `Feed::pans` gives that clip pan from the lanes (`Lane::pan_at`), at the output sample of the strip (`Mixed::at`). Thus the look ahead of the leveler does not move the pan.
+  - `Feed::pans` gives the clip pan of each block from the lanes (`Lane::pan_at`), at the output sample of the strip (`Mixed::at`). Thus the look ahead of the leveler does not move the pan.
   - `AudioMix::through_buses` adds the buses in the order of their outputs (`render::bus_order`). Each bus applies its fader and then adds its sound to its outputs, with `placed` at the fold of a bus.
   - The sound of the plan is its bus, converted to the channels of the mix (`conversion`). That matrix comes from `swr_build_matrix2`.
   - Why: a track mixes in its own format. Thus the channels of a bus or an export do not change the Dynamics, the equalizer and the leveler of a track.
@@ -1506,13 +1521,19 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - `Merging::read_through` gives the filter and the turn of the joined map. It applies the rule of `Merging::of` to the angle of the map. The read of a Tracker has one step.
   - A node with a picture on its effect mask, or with Multiply by Mask and a mask, draws its own picture.
   - Why: the spec reads the foreground once through the joined transforms ([spec](../spec.md#the-merge)).
+- A Tracker with Corner Positioning or Perspective Positioning gives an `Op::Merge` as Match Move does. It gives no `place::Chained`. Its map is a `place::Lookup`.
+  - `place::cornered` reads the place of each corner pattern on the frame of the file.
+  - With Perspective, `place::squared` gives the projective map from the unit square to the four places. The lookup is a `Lookup::Plane`, a 3 × 3 matrix.
+  - With Bi-Linear, the lookup is a `Lookup::Bilinear`: the four places and an affine map. Perspective Positioning reads at the bilinear point. Corner Positioning solves for it in the shader.
+  - It reads the foreground with the Linear filter and the Canvas edges, whatever the Tracker holds. `Merging.widens` is off: the kernel does not get wider where the foreground gets smaller.
+  - BG Only gives the register of the background. BG Over FG reads the background with no move.
 - A Text+ gives one `Op::Text` for each shading element that is on, back to front. The `Inking` of the op holds the text and its elements.
   - With `SortBy::Distance`, one `Op::Text` holds all the elements. Why: their characters draw in one order.
   - `TextPlus::drawn` gives the order. With `SortBy::ZPosition`, a stable sort by Offset Z follows the sort by Priority.
   - An `Op::Merge` puts each element over the elements behind it.
   - With no element on, an `Op::Clear` gives a clear register.
   - The masks and the Blend of the Text+ then go through `place::masked`.
-  - `Merge::lookup` gives the affine map from a pixel of the output to a pixel of the foreground. It holds the flip, Size, Angle, Center and Invert Transform.
+  - `Merge::lookup` gives the affine map from a pixel of the output to a pixel of the foreground. It holds the flip, Size, Angle, Center and Invert Transform. `Lookup::affine` makes it a `Lookup::Plane`.
   - The mode, the operator, the edges and the sliders go to the shader as they are.
 - A Background gives an `Op::Make` into a free register. Its `place::Making` holds a `place::Painting`: the fill, the four colors, the gradient line in pixels and the stops. It also holds the interpolation space, the offset, the repeat and the samples.
   - `place::masked` adds the masks and the Blend, as for a Text+.
@@ -1575,6 +1596,8 @@ The draw:
     - Where the foreground gets smaller, the kernel gets wider: the length of each row of the map widens it on that axis.
     - `merge_mask` reads the mask of the stage. With `Merging.mask_map`, it reads the mask through that map, as Linear does, and it is 0 outside the picture.
     - Bessel reads one more pixel to the right and to the top, and its window goes on past its reach (`merge_weight`).
+    - `merge_map` gives the pixel of the foreground for each kind of `place::Lookup`. `merge_unit` solves the bilinear map of Corner Positioning.
+    - `merge_wide` gives the length of each row of the map, from its matrix. With `Merging.widens` off, it gives 1.
     - With the Canvas edges, it reads each pixel of the foreground in the reach of the kernel, as the spec does. It keeps the weights across in parts of `MERGE_CHUNK`.
     - The pixels outside the foreground are 0, and the sum of the weights still counts them. A reach with no pixel of the foreground gives 0 at once.
     - Thus the work for one pixel of the output is at most the size of the foreground.

@@ -2190,13 +2190,12 @@ impl TrackFormat {
         match self {
             Self::Mono => "1.0".into(),
             Self::Stereo => "2.0".into(),
-            Self::Lrc | Self::Lcr => "3.0".into(),
-            Self::Lrcs | Self::Lcrs | Self::Quad => "4.0".into(),
-            Self::Five | Self::FiveFilm => "5.0".into(),
-            Self::FiveOne | Self::FiveOneFilm => "5.1".into(),
-            Self::Seven | Self::SevenFilm => "7.0".into(),
-            Self::SevenOne | Self::SevenOneFilm => "7.1".into(),
+            Self::FiveFilm => "5.0F".into(),
+            Self::FiveOneFilm => "5.1F".into(),
+            Self::SevenFilm => "7.0F".into(),
+            Self::SevenOneFilm => "7.1F".into(),
             Self::Adaptive(n) => format!("({n})"),
+            _ => self.title(),
         }
     }
 
@@ -2307,6 +2306,47 @@ impl Bus {
 }
 
 pub const FIRST_BUS: &str = "B1";
+
+/// A Bus Send of an audio track: its sound to one more bus, at a level and
+/// a pan of its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct BusSend {
+    /// The bus that it goes to (`B2`). Not a bus that the track outputs to.
+    pub bus: String,
+    /// The level, in dB, from -100 to 10. -100 is -inf: the send is silent.
+    pub level_db: f64,
+    /// The pan of the send, from -100 (all the way left) to 100 (all the
+    /// way right). Only a send of a Mono track has a pan. The pan of the
+    /// track does not act on the send. Left out at 0, the middle.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pan: f64,
+    /// Pre: the send takes the sound before the fader and the mute of its
+    /// track. A solo of another track does not silence it. Left out when
+    /// off: the send takes the sound after the fader and the mute.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pre: bool,
+    /// Mute: the send is silent. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mute: bool,
+}
+
+pub const SENDS_MOST: usize = 10;
+
+impl BusSend {
+    pub fn new(bus: &str) -> Self {
+        Self {
+            bus: bus.to_string(),
+            level_db: *crate::validate::FADER.start(),
+            pan: 0.0,
+            pre: false,
+            mute: false,
+        }
+    }
+
+    pub fn heard(&self) -> bool {
+        !self.mute && !crate::validate::fader_silent(self.level_db)
+    }
+}
 
 fn first_bus() -> Vec<String> {
     vec![FIRST_BUS.to_string()]
@@ -2529,11 +2569,17 @@ pub struct Track {
     #[serde(default, skip_serializing_if = "TrackFormat::is_stereo")]
     pub format: TrackFormat,
     /// The buses of its timeline that an audio track outputs to (`B2`), at
-    /// most 10. A track with none is not heard. Inside a compound clip, the
-    /// track goes to the track that holds the clip instead. Left out when
-    /// it is `B1` alone, as on a new track.
+    /// most 10. A track with none is heard only through its sends. Inside a
+    /// compound clip, the track goes to the track that holds the clip
+    /// instead. Left out when it is `B1` alone, as on a new track.
     #[serde(default = "first_bus", skip_serializing_if = "is_first_bus")]
     pub outputs: Vec<String>,
+    /// The Bus Sends of an audio track, in the order made: at most 10, one
+    /// to each bus at most, and none to a bus of its `outputs`. A track with
+    /// no outputs is heard through its sends. Inside a compound clip, they
+    /// have no effect. Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sends: Vec<BusSend>,
     /// A name shown in the track header and the mixer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -7010,6 +7056,17 @@ pub struct Tracker {
     /// the patterns from the pivot. Usual: on.
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub match_scaling: bool,
+    /// How a `corner_positioning` or a `perspective_positioning` maps the
+    /// foreground. Usual: `perspective`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping_type: Option<MappingType>,
+    /// The patterns at the top left, top right, bottom left and bottom
+    /// right corner of a `corner_positioning` or a
+    /// `perspective_positioning`, by their numbers in the list, from 1
+    /// to 256. While a corner has no pattern, the tracker gives its
+    /// background as it is. Usual: `[1, 2, 3, 4]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corners: Option<[u32; 4]>,
     /// The point that a `match_move` turns and sizes about. Usual:
     /// `average`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7187,6 +7244,29 @@ pub enum TrackerOperation {
     /// over the weighted sum of |P - C| at the reference / |P - C| now. A
     /// pattern at the pivot is not counted.
     MatchMove,
+    /// It puts the corners of the foreground on the four patterns of
+    /// `corners`, as they are on each frame. A pattern place `[x, y]` is at
+    /// pixel `[x × width, y × height]` from the bottom left, with the pixel
+    /// centers at whole numbers. The foreground uses the same rule.
+    CornerPositioning,
+    /// It stretches the foreground so that the four patterns of `corners`
+    /// go to the corners of the picture. It uses the pixel rule of
+    /// `corner_positioning`.
+    PerspectivePositioning,
+}
+
+/// How a `corner_positioning` or a `perspective_positioning` tracker maps
+/// the foreground between its four corners.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MappingType {
+    /// The foreground spreads evenly between the four corners. A line
+    /// along its width or its height stays straight.
+    Bilinear,
+    /// A straight line stays straight, as on a flat picture seen at a
+    /// slant.
+    #[default]
+    Perspective,
 }
 
 /// Which pictures the `match_move` of a `tracker` moves and gives.
@@ -14019,6 +14099,7 @@ impl Track {
             video_enabled: true,
             format: TrackFormat::Stereo,
             outputs: first_bus(),
+            sends: Vec::new(),
             name: None,
             transitions: Vec::new(),
             render_cache: true,

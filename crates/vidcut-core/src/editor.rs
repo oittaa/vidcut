@@ -5273,6 +5273,43 @@ fn mutate(
             ops::buses::remove(p, bus)?;
             Value::Null
         }
+        Request::SendAdd {
+            track,
+            bus,
+            level_db,
+            pan,
+            pre,
+        } => {
+            let props = ops::buses::SendProps {
+                level_db: *level_db,
+                pan: *pan,
+                pre: *pre,
+                mute: None,
+            };
+            ops::buses::add_send(p, track, bus, &props)?;
+            Value::Null
+        }
+        Request::SendSet {
+            track,
+            bus,
+            level_db,
+            pan,
+            pre,
+            mute,
+        } => {
+            let props = ops::buses::SendProps {
+                level_db: *level_db,
+                pan: *pan,
+                pre: *pre,
+                mute: *mute,
+            };
+            ops::buses::set_send(p, track, bus, &props)?;
+            Value::Null
+        }
+        Request::SendRemove { track, bus } => {
+            ops::buses::remove_send(p, track, bus)?;
+            Value::Null
+        }
         Request::TrackAdd { kind, count } => {
             let most = match kind {
                 NewTrack::Video => Some(ops::VIDEO_TRACKS),
@@ -9095,6 +9132,13 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
                     }
                 }
                 track.outputs = outputs;
+                track.sends = Vec::new();
+                for send in &s.sends {
+                    track.sends.push(send.clone());
+                    if ops::buses::sends_problem(&buses, track).is_some() {
+                        track.sends.pop();
+                    }
+                }
             }
         }
         crate::duck::tidy(p);
@@ -11467,6 +11511,7 @@ pub fn query(
                         v["pan_on"] = json!(t.pan_on);
                         if p.compound_path.is_empty() {
                             v["outputs"] = json!(t.outputs);
+                            v["sends"] = json!(t.sends);
                         }
                     }
                     if let Some(n) = &t.name {

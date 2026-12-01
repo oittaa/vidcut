@@ -1113,6 +1113,9 @@ fn export_with(
         if t.kind == TrackKind::Audio && t.outputs != [crate::model::FIRST_BUS] {
             meta["outputs"] = json!(t.outputs);
         }
+        if t.kind == TrackKind::Audio && !t.sends.is_empty() {
+            meta["sends"] = json!(t.sends);
+        }
         if t.pan != 0.0 {
             meta["pan"] = json!(t.pan);
         }
@@ -1771,6 +1774,7 @@ pub struct ImportedTrack {
     pub render_cache: bool,
     pub format: crate::model::TrackFormat,
     pub outputs: Vec<String>,
+    pub sends: Vec<crate::model::BusSend>,
     pub name: Option<String>,
 }
 
@@ -1828,6 +1832,10 @@ impl ImportedTrack {
                 .ok()
                 .filter(|_| audio)
                 .unwrap_or_else(|| vec![crate::model::FIRST_BUS.to_string()]),
+            sends: serde_json::from_value(meta["sends"].clone())
+                .ok()
+                .filter(|_| audio)
+                .unwrap_or_default(),
             name: match meta.get("name") {
                 Some(name) => name.as_str().map(String::from),
                 None => otio["name"]
@@ -2872,6 +2880,10 @@ pub fn unheard_bus_outputs(p: &Project, span: Option<(i64, i64)>) -> Option<Stri
     track_kept(p, span, "Bus Outputs", |t| {
         t.outputs != [crate::model::FIRST_BUS]
     })
+}
+
+pub fn unheard_bus_sends(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
+    track_kept(p, span, "Bus Sends", |t| !t.sends.is_empty())
 }
 
 pub fn unheard_ducking(p: &Project, span: Option<(i64, i64)>) -> Option<String> {

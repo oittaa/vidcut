@@ -362,20 +362,70 @@ impl Gpu {
             param.buffer.clone(),
             buffers.iter().map(|b| (*b).clone()).collect(),
         );
-        let mut groups = self.groups.lock().unwrap_or_else(PoisonError::into_inner);
-        let bind = match groups.get(&key) {
+        let mut lru = self.groups.lock().unwrap_or_else(PoisonError::into_inner);
+        let bind = match lru.get(&key) {
             Some(bind) => bind.clone(),
             None => {
                 let resources = buffers.iter().map(|b| b.as_entire_binding());
                 let bind = self.group(pipe, &param, resources);
-                groups.insert(key, bind.clone());
+                lru.insert(key, bind.clone());
                 bind
             }
         };
-        drop(groups);
+        drop(lru);
         pass.set_pipeline(pipe);
         pass.set_bind_group(0, &bind, &[param.at as u32]);
         (bind, param.at as u32)
+    }
+
+    pub(crate) fn dispatch(
+        &self,
+        pass: &mut wgpu::ComputePass,
+        pipe: &wgpu::ComputePipeline,
+        param: Param,
+        buffers: &[&wgpu::Buffer],
+        groups: u32,
+    ) {
+        if groups == 0 || self.skipped() {
+            return;
+        }
+        let (bind, at) = self.set(pass, pipe, param, buffers);
+        self.emit_dispatch(pass, pipe, bind, at, groups);
+    }
+
+    pub(crate) fn dispatch_once(
+        &self,
+        pass: &mut wgpu::ComputePass,
+        pipe: &wgpu::ComputePipeline,
+        param: Param,
+        buffers: &[&wgpu::Buffer],
+        groups: u32,
+    ) {
+        if groups == 0 || self.skipped() {
+            return;
+        }
+        let resources = buffers.iter().map(|b| b.as_entire_binding());
+        let bind = self.group(pipe, &param, resources);
+        let at = param.at as u32;
+        pass.set_pipeline(pipe);
+        pass.set_bind_group(0, &bind, &[at]);
+        self.emit_dispatch(pass, pipe, bind, at, groups);
+    }
+
+    fn emit_dispatch(
+        &self,
+        pass: &mut wgpu::ComputePass,
+        pipe: &wgpu::ComputePipeline,
+        bind: wgpu::BindGroup,
+        at: u32,
+        groups: u32,
+    ) {
+        let x = groups.min(MOST);
+        let y = groups.div_ceil(x);
+        pass.dispatch_workgroups(x, y, 1);
+        if self.timing.load(Ordering::Relaxed) {
+            self.tick(pass, Some((pipe, bind, at, (x, y))));
+        }
     }
 
     fn group<'a>(
@@ -403,26 +453,6 @@ impl Gpu {
             layout: &pipe.get_bind_group_layout(0),
             entries: &entries,
         })
-    }
-
-    pub(crate) fn dispatch(
-        &self,
-        pass: &mut wgpu::ComputePass,
-        pipe: &wgpu::ComputePipeline,
-        param: Param,
-        buffers: &[&wgpu::Buffer],
-        groups: u32,
-    ) {
-        if groups == 0 || self.skipped() {
-            return;
-        }
-        let (bind, at) = self.set(pass, pipe, param, buffers);
-        let x = groups.min(MOST);
-        let y = groups.div_ceil(x);
-        pass.dispatch_workgroups(x, y, 1);
-        if self.timing.load(Ordering::Relaxed) {
-            self.tick(pass, Some((pipe, bind, at, (x, y))));
-        }
     }
 
     pub(crate) fn stop_after(&self, limit: Option<u32>) {
