@@ -1537,11 +1537,12 @@ impl MappingLevel {
 }
 
 impl SortBy {
-    pub const ALL: [SortBy; 2] = [SortBy::Priority, SortBy::ZPosition];
+    pub const ALL: [SortBy; 3] = [SortBy::Priority, SortBy::Distance, SortBy::ZPosition];
 
     pub fn label(self) -> &'static str {
         match self {
             SortBy::Priority => "Priority",
+            SortBy::Distance => "Distance",
             SortBy::ZPosition => "Z Position",
         }
     }

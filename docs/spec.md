@@ -4181,19 +4181,22 @@ The shading elements:
 - vidcut, for the softness (not measured):
   - With Outside Only, each outline loses only the fill of its own character.
   - A shape blurs only from its part inside the picture.
-  - Shapes whose blurs meet blur apart, up to a limit of layers. Past the limit, the last layer blurs its shapes together.
+  - Shapes whose blurs meet blur apart, up to a limit of layers. Past the limit, a shape blurs together with the last layer of its element.
 - Sort By sets the order of the elements (p. 2389). The menu has Priority, Distance and Z Position. Priority is the usual item.
 - With Priority, an element of a higher Priority draws over an element of a lower Priority. The slider moves an element to the front at the right (p. 2393).
   - Of two elements with the same Priority, the lower element draws over.
   - The manual says that only Priority uses the slider (p. 2393). vidcut shows the slider only then.
 - With Z Position, the element with the larger Offset Z draws behind (3 cases, at Perspective 1 and 5).
   - Elements at the same Offset Z draw in the order of Priority (1 case).
-- With Distance, each character of each element has its own place in the order (7 cases, at Perspective 0, 1, 2 and 5).
+- With Distance, each character of each element has its own place in the order (8 cases).
+  - The cases are at Perspective 0, 1, 2 and 5. One of them has Angle Y 30.
   - The character that is farthest from the eye draws at the back. The eye is W ÷ Perspective in front of the middle of the picture.
   - The distance is to the axis of the character: the middle of its advance, on the baseline (46 pairs that overlap, in 5 cases).
   - With the middle of the ink in place of the axis, 2 of these pairs are in the wrong order.
   - At Perspective 0, the order is the order of the depth.
-  - vidcut: Distance is not in vidcut ([todo](todo/title-nodes.md)).
+- vidcut, for Distance (not measured):
+  - A border goes by the axis of its Level. A Text border goes by Center.
+  - Shapes at the same distance keep the order of Priority.
 - Opacity sets how much of the element shows (p. 2390).
 - Type sets how the element is colored (p. 2391). The menu has Solid, Image and Gradient. Solid is the usual type.
   - Solid colors the element with Color.

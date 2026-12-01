@@ -8147,6 +8147,14 @@ pub enum SortBy {
     /// priority, the lower `element` draws over.
     #[default]
     Priority,
+    /// By each character of each element: the character farthest from the
+    /// viewer draws at the back. The viewer is the width of the picture ÷
+    /// `perspective` in front of its middle. The distance is to the axis
+    /// of the character: the middle of its advance, on its baseline. A
+    /// border goes by the axis of its `border_level`. At `perspective` 0,
+    /// the order is the order of depth. At the same distance, the order of
+    /// `priority` stays.
+    Distance,
     /// By the `offset_z` of each element: the farthest element draws at the
     /// back. Elements at the same depth draw in the order of `priority`.
     ZPosition,

@@ -1439,7 +1439,7 @@ struct Lettered {
     at: (u32, u32),
 }
 
-type Letters = ByBytes<Lettering, Option<Lettered>>;
+type Letters = ByBytes<Vec<Lettering>, Option<Lettered>>;
 
 #[derive(Default)]
 struct Worked {
@@ -1486,10 +1486,10 @@ fn lettered(gpu: &Gpu, inked: Inked) -> Lettered {
     }
 }
 
-fn softened(gpu: &Gpu, inks: Inks, soft: Option<[f64; 4]>) -> Option<Lettered> {
-    let Some([across, down, gain, blend]) = soft else {
+fn softened(gpu: &Gpu, inks: Inks) -> Option<Lettered> {
+    if inks.sharp() {
         return inks.drawn().next().map(|inked| lettered(gpu, inked));
-    };
+    }
     let all = inks.bounds()?;
     let size = (all[2] - all[0], all[3] - all[1]);
     let mut back = Texture::new(gpu, size);
@@ -1497,10 +1497,6 @@ fn softened(gpu: &Gpu, inks: Inks, soft: Option<[f64; 4]>) -> Option<Lettered> {
     let largest = inks.largest();
     let sharp = Texture::new(gpu, largest);
     let pair = [0, 1].map(|_| Texture::new(gpu, largest));
-    let ways: Vec<(Pass, bool)> = (passes([across; 4]).into_iter())
-        .map(|p| (p, false))
-        .chain(passes([down; 4]).into_iter().map(|p| (p, true)))
-        .collect();
     let mut done: Option<wgpu::SubmissionIndex> = None;
     for (k, inked) in inks.drawn().enumerate() {
         if let Some(index) = done.take() {
@@ -1518,6 +1514,11 @@ fn softened(gpu: &Gpu, inks: Inks, soft: Option<[f64; 4]>) -> Option<Lettered> {
             ));
         }
         uploaded(gpu, &sharp, &inked);
+        let [across, down, gain, blend] = inked.soft;
+        let ways: Vec<(Pass, bool)> = (passes([across; 4]).into_iter())
+            .map(|p| (p, false))
+            .chain(passes([down; 4]).into_iter().map(|p| (p, true)))
+            .collect();
         let region = wgpu::Extent3d {
             width: inked.width,
             height: inked.height,
@@ -1530,19 +1531,24 @@ fn softened(gpu: &Gpu, inks: Inks, soft: Option<[f64; 4]>) -> Option<Lettered> {
             inked.height,
         ];
         drop(inked);
-        drop(begin(
-            &mut encoder,
-            &pair[0].view,
-            Some(wgpu::Color::TRANSPARENT),
-        ));
-        encoder.copy_texture_to_texture(
-            sharp.texture.as_image_copy(),
-            pair[0].texture.as_image_copy(),
-            region,
-        );
-        let none = ([0.0; 4], [0.0; 4]);
-        let between = (&pair[0], &pair[1]);
-        let blurred = blurred_between(gpu, (&ways, BORDER_BLACK), none, between, &mut encoder);
+        let blurred = match ways.is_empty() {
+            true => &sharp,
+            false => {
+                drop(begin(
+                    &mut encoder,
+                    &pair[0].view,
+                    Some(wgpu::Color::TRANSPARENT),
+                ));
+                encoder.copy_texture_to_texture(
+                    sharp.texture.as_image_copy(),
+                    pair[0].texture.as_image_copy(),
+                    region,
+                );
+                let none = ([0.0; 4], [0.0; 4]);
+                let between = (&pair[0], &pair[1]);
+                blurred_between(gpu, (&ways, BORDER_BLACK), none, between, &mut encoder)
+            }
+        };
         let mut bytes = float_bytes(&[gain, blend, 0.0, 0.0]);
         bytes.extend(at.iter().flat_map(|v| v.to_le_bytes()));
         let views = Views {
@@ -1571,10 +1577,11 @@ fn letters_into(
 ) {
     drop(begin(encoder, &to.view, Some(wgpu::Color::TRANSPARENT)));
     let size = to.texture.size();
-    let key = Lettering::of(&inking.text, &inking.element, (size.width, size.height));
+    let key: Vec<Lettering> = (inking.elements.iter())
+        .map(|e| Lettering::of(&inking.text, e, (size.width, size.height)))
+        .collect();
     if !letters.contains(&key) {
-        let made =
-            crate::burn::inked(&key, REACH).and_then(|inks| softened(gpu, inks, key.softened()));
+        let made = crate::burn::inked(&key, REACH).and_then(|inks| softened(gpu, inks));
         let pixels = made.as_ref().map_or(0, |m| {
             let s = m.texture.texture.size();
             (s.width * s.height) as usize
