@@ -3696,6 +3696,9 @@ The transform of the foreground (pp. 2213, 2218):
   - Nearest Neighbor takes the pixel under the point.
   - Each other filter weighs the pixels near the point by a kernel k(d), across and down. d is the distance in pixels of the foreground. The weights add up to 1.
   - Where the foreground gets smaller by a factor, the kernel gets wider by that factor. Nearest Neighbor stays one pixel.
+    - Measured at Sizes under 1 with Sinc, Linear, Quadratic, Gaussian, Mitchell and Box, each to 0.000001.
+    - Box then gives the mean of the foreground over the square of each output pixel (4 cases).
+    - At Size 2, Sinc, Cubic and Linear are not wider (3 cases).
   - Box: 1 for d under 0.5, and 0.5 at 0.5. Thus it takes the nearest pixel where the foreground gets larger.
   - Linear: 1 − d, out to 1. Quadratic: the quadratic B-spline, out to 1.5.
   - Cubic: the cubic B-spline, out to 2. Catmull-Rom: the Catmull-Rom spline, out to 2.
@@ -3752,48 +3755,25 @@ The transform of the foreground (pp. 2213, 2218):
   - A wide kernel reads each pixel in its reach. Sinc at the Sizes 0.2, 0.1 and 0.05 reads 40, 80 and 160 pixels across.
     - These reads fit the full kernel to 0.000001. Lanczos at 0.05 and Linear at 0.04 and 0.02 fit too. The X and Y axes give the same.
     - A read of every second or every third pixel is off by 0.005 to 0.064.
-  - Outside the area of the foreground and a band around it, the output shows only the background.
-    - The foreground was a Background with a Rectangle on its effect mask. Its area is the area of the Rectangle, not the white of the picture.
-    - With the Rectangle inverted, the area is the whole frame. The ringing of the kernel then shows in the clear part.
-    - In an inverted Merge at Size 2, two pixels just outside the frame of the foreground showed only the background.
-  - Measured with Sinc: the last pixel with the read, as the distance of its center from the area, in output pixels.
-    - In these cases, the left and the bottom of the area were borders of the frame. The right and the top were edges of the mask.
-    - Size 0.1 and 0.05: 0.5 on each side. Lanczos at 0.05 gives the same.
-    - Size 0.5 with a move of 0.3: 1.8 on the left and 2.2 on the right.
-    - Size 0.7: 2.5 on the left. On the right, the pixel at 3.5 has the read, and the kernel is 0 past it.
-    - Size 1 with moves of 0.25, 0.5 and 0.75: each pixel where the kernel is not 0 has the read.
-    - Size 3: each pixel out to 6.5 has the read. The pixels past it were not read.
-  - The bottom is the same as the left, and the top is the same as the right. Seven cases on both axes show it.
-  - At Size 0.7, the two sides are mirror images in the kernel. The right side reads one more pixel. Thus the band is wider at the mask edge.
-  - Bessel at Size 0.7: 2.5 on the left and the bottom. On the right and the top, each pixel where the kernel is not 0 has the read.
-  - Lanczos at 0.7 and 0.5, and Catmull-Rom and Cubic at 0.5: each pixel where the kernel is not 0 has the read, on each side.
-  - One rule fits the band in 41 cases at the Sizes 0.25, 0.5 and 0.7, on X and Y. The rule is a fit, and it is not measured.
-    - The rule: grow the area by g pixels of the foreground. Then go out to the next pixel edges of the output.
-    - In each case, a side of the area was near a pixel edge. Thus each case gave limits for g.
-    - In these cases, the left and the bottom were borders of the frame. The right and the top were edges of the mask.
-    - Left and bottom: Sinc 3.9 to 4.1, Lanczos 2.9 to 3.1, Catmull-Rom and Cubic 1.8 to 2.2, Bessel 3.94 to 4.12.
-    - Right and top: Sinc 4.9 to 5.1, Lanczos 3.9 to 4.1, Catmull-Rom and Cubic 2.8 to 3.2, Bessel 4.8 to 5.44.
-    - In each limit, g is over the first number and up to the second.
-    - Thus g = R fits at a border of the frame, and g = R + 1 fits at an edge of a mask. R is the reach of the kernel.
-    - R is 4 for Sinc, 3 for Lanczos, and 2 for Catmull-Rom and Cubic. Bessel has R 3.2383, but only g = 4 and g = 5 fit.
-  - A white Background that fills the frame, Sinc at Size 0.5, two moves: with one g on the 4 sides, g is 3.4 to 4.6.
-    - Thus g = R fits at these borders of the frame, and g = R + 1 does not.
-  - A hard Ellipse or a Polygon on the effect mask, Sinc at Size 0.5: the rule fits with the picture box as the area.
-    - The picture box goes from the first to the last pixel that is not 0, across and up.
-    - With one g at the 4 edges, g is over 4.6 and up to 5.4. Thus g = R + 1 fits, and g = R does not.
-    - At the left and the bottom, these cases give only a lower limit.
-  - Not measured: the other filters and Sizes at an edge of a mask on the left or the bottom.
-  - With a soft Ellipse (Soft Edge 0.05), no pixel shows only the background.
-  - Not measured: the band with Box, Linear, Quadratic, Gaussian, Mitchell and Nearest Neighbor, and the band with a turn.
-  - Not measured: the area of a Text+, of a Blur and of the output of a Merge.
-    - A Text+ at Size 0.5 is not the full kernel of the Text+ at Size 1. 4663 pixels differ, by up to 0.12. The cause is not known.
-  - vidcut: the read uses the full kernel, as measured. The read does not stop at the area of the foreground ([todo](todo/title-nodes.md)).
-    - These reads had the Canvas edges. With Wrap, Duplicate or Mirror, the full kernel is not measured.
-    - vidcut: with those edges, a kernel reads 64 pixels of the foreground at most, across and down. A wider kernel reads every second pixel or fewer.
+  - At Angle 0, the output outside the area of the foreground and a band around it shows only the background.
+    - The band does not grow with the kernel. It is a Resolve bug ([gotchas](gotchas.md#resolves-fusion-page)).
+  - A Text+ gives 8-bit values. With Depth Default, a Merge of a Text+ gives 8-bit values too, cut to 0 to 1.
+    - Thus a Text+ at Size 0.5 is not the full kernel of the Text+ at Size 1.
+    - That kernel, cut to 0 to 1 and rounded to 1/255, fits 4 cases to one or two steps.
+    - With Depth float32 on the Merge, its output is float.
+    - vidcut: a Merge gives 32-bit floats.
+  - With Wrap, Duplicate and Mirror, the read is the full kernel. The Edges first extend the foreground past its frame:
+    - Wrap: pixel i reads pixel i mod n. Duplicate: pixel i reads the nearest pixel of the frame.
+    - Mirror: pixel −1 reads pixel 0, and pixel −2 reads pixel 1. At the far side, pixel n reads pixel n − 1.
+    - 9 cases fit to 0.000001: Linear at Size 0.1, Sinc at 0.25 and Cubic at 0.2, each with the three Edges.
+    - A mirror that does not repeat the side pixel is off by 0.11 to 0.22. A read that wraps the point first is off by 0.13 or more.
+    - The kernels of these cases are 20 to 32 pixels wide. Not measured: a wider kernel with these Edges ([todo](todo/title-nodes.md)).
+  - vidcut: the read uses the full kernel, as measured, with no band.
+    - vidcut: with Wrap, Duplicate or Mirror, a foreground that gets smaller is read across, then down. Each pass reads 4096 pixels at most.
+    - A wider kernel reads every second pixel or fewer. Only a Size under 0.002 makes a kernel that wide.
+    - vidcut: a read through a corner pin, with those Edges, reads 64 pixels at most across and down (not measured).
     - vidcut: a kernel reads the pixels from −1048576 to 1048576 at most.
     - Only a Size under 0.000004 reaches past them, or a Size over 250000 with Invert Transform.
-    - The picture of a node has no area in vidcut. Only the area of a Background with a Rectangle on its mask, or with no mask, is measured.
-    - The band is a fit, not a measured rule.
 - Window Method: Hanning. It shows only with Sinc and Bessel. It has Hanning, Hamming, Blackman and Kaiser (p. 2217). t is d over the reach of the filter:
   - Hanning: 0.5 + 0.5 cos(πt). Hamming: 0.54 + 0.46 cos(πt).
   - Blackman: 0.42 + 0.5 cos(πt) + 0.08 cos(2πt). Kaiser: I0(6.5 √(1 − t²)) / I0(6.5).
