@@ -2218,11 +2218,10 @@ impl Kernels {
 
     fn made(gpu: &Gpu, half: bool) -> Self {
         let make = |key: &str, body: &str| gpu.pipe(key, || format!("{HEADER}{body}"));
-        let fast = |key: &str, body: &str| gpu.pipe_unchecked(key, || format!("{HEADER}{body}"));
         let norm_sg = gpu.subgroup();
         Self {
-            conv: fast("ops-conv", CONV),
-            conv4: fast("ops-conv4", CONV4),
+            conv: make("ops-conv", CONV),
+            conv4: make("ops-conv4", CONV4),
             conv_coop: half
                 .then(|| gpu.coop_tile())
                 .flatten()
@@ -2230,7 +2229,7 @@ impl Kernels {
                 .map(|t| {
                     (
                         t,
-                        gpu.pipe_unchecked(&format!("ops-conv-coop-{t}"), || conv_coop_source(t)),
+                        gpu.pipe(&format!("ops-conv-coop-{t}"), || conv_coop_source(t)),
                     )
                 }),
             wino_in: make("ops-wino-in", WINO_IN),
@@ -2244,7 +2243,7 @@ impl Kernels {
             copy: make("ops-copy", COPY),
             add: make("ops-add", ADD),
             norm: if norm_sg {
-                fast("ops-norm-sg", NORM_SUBGROUP)
+                make("ops-norm-sg", NORM_SUBGROUP)
             } else {
                 make("ops-norm", NORM)
             },

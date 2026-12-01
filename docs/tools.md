@@ -346,7 +346,6 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
   - `plain`: no Winograd convolutions and no `CONV4`. Each convolution uses `CONV`.
 - `VIDCUT_GPU_MATH=ref` turns off 16-bit float, subgroup and cooperative-matrix compute kernels.
 - `VIDCUT_GPU_COOP=0` turns off cooperative-matrix compute kernels.
-- `VIDCUT_GPU_CHECKED=1` turns on shader runtime checks in release builds.
 - `vidcut models list` prints the catalog of models and speech services. `--json` gives all of it.
 - `vidcut models check MODEL` checks the SHA-256 of each file of a model, then loads it.
   - For a transcribe.cpp model, it compares what the model reports with the catalog.

@@ -205,15 +205,10 @@ fn print_banner() {
         on.adapter.backend
     );
     println!("compute: f16={f16} subgroup={subgroup} coop={coop_str} shared={shared}");
-    let overrides: Vec<String> = [
-        "VIDCUT_GPU_MATH",
-        "VIDCUT_GPU_COOP",
-        "VIDCUT_GPU_CONV",
-        "VIDCUT_GPU_CHECKED",
-    ]
-    .into_iter()
-    .filter_map(|k| std::env::var(k).ok().map(|v| format!("{k}={v}")))
-    .collect();
+    let overrides: Vec<String> = ["VIDCUT_GPU_MATH", "VIDCUT_GPU_COOP", "VIDCUT_GPU_CONV"]
+        .into_iter()
+        .filter_map(|k| std::env::var(k).ok().map(|v| format!("{k}={v}")))
+        .collect();
     if !overrides.is_empty() {
         println!("env: {}", overrides.join(" "));
     }

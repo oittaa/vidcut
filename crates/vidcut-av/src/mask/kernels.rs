@@ -982,13 +982,12 @@ pub(crate) fn attend(ops: &mut Ops, h: &Heads, q: Rows, k: Rows, v: Rows, out: R
         (
             64,
             ops.gpu
-                .pipe_unchecked(&format!("mask-flash-coop-{d}"), || flash_coop_source(d)),
+                .pipe(&format!("mask-flash-coop-{d}"), || flash_coop_source(d)),
         )
     } else if h.lq >= 32 && flash_fits(ops.gpu, d) {
         (
             32,
-            ops.gpu
-                .pipe_unchecked(&format!("mask-flash-{d}"), || flash_source(d)),
+            ops.gpu.pipe(&format!("mask-flash-{d}"), || flash_source(d)),
         )
     } else {
         let bq = match h.lq >= 64 {

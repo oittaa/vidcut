@@ -569,15 +569,15 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 
 **Checks.** The scripts and results are in the sam2 folder of the test data.
 
-- On the same input, the masks of vidcut and Meta's network overlap 0.9999 or more on average, with each of the two models.
-  - The worst overlaps are 0.9993 (tiny) and 0.9997 (large).
+- On the same input, the masks of vidcut and Meta's network overlap 0.9997 (tiny) and 0.9999 (large) on average.
+  - The worst overlaps are 0.9966 (tiny) and 0.9979 (large).
 - The cases are 61 objects of the 30 videos of DAVIS 2017 val, on frame 0. Each object has one positive click.
-- A track on the same input gives the masks of Meta's video predictor: overlap 0.9999 or more on average, with each model.
-  - The cases are 12 frames of blackswan, and two objects on 12 frames of bike-packing. The logits differ by 0.06 at most.
-  - Meta's predictor keeps its memories in bfloat16. vidcut keeps them in 32-bit float.
-- Two positive clicks, a negative click and a click at the edge of the frame give the masks of Meta's network: overlap 0.9999 or more.
-- One frame each of five clips from 720 × 480 to 3840 × 2160 gives the masks of Meta's network: overlap 1.0000.
-- The J&F of vidcut's tracks on the 30 videos is near the J&F of Meta's run.
+- A track on the same input gives the masks of Meta's video predictor: average overlap 0.9994 (tiny) and 0.9997 (large).
+  - The cases are 12 frames of blackswan, and two objects on 12 frames of bike-packing. The worst overlaps are 0.9988 (tiny) and 0.9982 (large).
+  - Meta's predictor keeps its memories in bfloat16. vidcut keeps them in 32-bit float, and reads 16-bit floats in its fast kernels.
+- Two positive clicks, a negative click and an edge click overlap 0.9980 or more on average (tiny) and 0.9998 or more (large).
+- One frame each of five clips from 720 × 480 to 3840 × 2160 overlaps 0.9999 on average, with worst overlap 0.9994.
+- On the 30 videos, vidcut's tracks score a J&F of 70.1 (tiny) and 75.5 (large), against 68.0 and 76.7 for Meta's run.
 
 ## In a GUI
 

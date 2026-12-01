@@ -343,7 +343,6 @@ Each kept picture tells its own process, source frames and position (`Origin`, [
 - `Ops::norm` normalizes across channels. It uses `NORM_SUBGROUP` when the device has `SUBGROUP`.
 - `Kernels` compiles the shaders once for each `compute::Gpu`. The device must have the workgroup memory of `ops::SHARED`.
 - `compute::Gpu` caches bind groups in an `Lru` of `GROUPS_KEPT` entries. `Gpu::flush` clears it, while `Gpu::flush_keep` keeps it until `Gpu::clear_groups`.
-- `Gpu::pipe_unchecked` omits shader bounds, loop-limit and division guards (`ShaderRuntimeChecks::unchecked`) in release builds for the audited kernels of `verify::run_all`. `Gpu::pipe` keeps them on.
 - A layer never reads and writes one buffer in one pass. Why: wgpu refuses a buffer that is bound as read-only and as writable in one dispatch.
 - `Ops::conv_shuffled` gives a transposed convolution with a stride of 2 as a 1×1 convolution and a pixel shuffle. The Magic Mask uses it.
 - `kernels::attend` gives attention in one pass. All attention blocks of the Magic Mask use it.

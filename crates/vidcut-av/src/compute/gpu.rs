@@ -137,22 +137,13 @@ fn coop_disabled() -> bool {
     std::env::var("VIDCUT_GPU_COOP").as_deref() == Ok("0")
 }
 
-fn checked_shaders() -> bool {
-    cfg!(debug_assertions) || std::env::var("VIDCUT_GPU_CHECKED").as_deref() == Ok("1")
-}
-
-fn pipeline(device: &wgpu::Device, source: String, unchecked: bool) -> wgpu::ComputePipeline {
+fn pipeline(device: &wgpu::Device, source: String) -> wgpu::ComputePipeline {
     let layout = layout(device, &source);
     let desc = wgpu::ShaderModuleDescriptor {
         label: Some("vidcut-compute"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     };
-    let module = if !unchecked || checked_shaders() {
-        device.create_shader_module(desc)
-    } else {
-        // SAFETY: pipe_unchecked callers audit finite loops, non-zero divisors and in-bounds indices and test via verify_kernels.
-        unsafe { device.create_shader_module_trusted(desc, wgpu::ShaderRuntimeChecks::unchecked()) }
-    };
+    let module = device.create_shader_module(desc);
     device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("vidcut-compute"),
         layout: Some(&layout),
@@ -265,19 +256,7 @@ impl Gpu {
         let mut pipes = self.pipes.lock().unwrap_or_else(PoisonError::into_inner);
         pipes
             .entry(key.to_string())
-            .or_insert_with(|| pipeline(&self.device, make(), false))
-            .clone()
-    }
-
-    pub(crate) fn pipe_unchecked(
-        &self,
-        key: &str,
-        make: impl FnOnce() -> String,
-    ) -> wgpu::ComputePipeline {
-        let mut pipes = self.pipes.lock().unwrap_or_else(PoisonError::into_inner);
-        pipes
-            .entry(key.to_string())
-            .or_insert_with(|| pipeline(&self.device, make(), true))
+            .or_insert_with(|| pipeline(&self.device, make()))
             .clone()
     }
 
