@@ -346,8 +346,9 @@ Each kept picture tells its own process, source frames and position (`Origin`, [
 - A layer never reads and writes one buffer in one pass. Why: wgpu refuses a buffer that is bound as read-only and as writable in one dispatch.
 - `Ops::conv_shuffled` gives a transposed convolution with a stride of 2 as a 1×1 convolution and a pixel shuffle. The Magic Mask uses it.
 - `kernels::attend` gives attention in one pass. All attention blocks of the Magic Mask use it.
-  - When the device has cooperative matrices (`flash_coop_fits`), it runs `flash_coop_source`.
-  - When the device has 16-bit float shaders (`flash_fits`), it runs `flash_source` in 16-bit float workgroup memory.
+  - Both 16-bit kernels read `vec4<f32>` groups, so each `Rows` input starts and steps in multiples of 4 floats.
+  - When the device has cooperative matrices (`flash_coop_fits`), it runs `flash_coop_source`. An 8×8 tile also requires `COOP8_MIN_KEYS` or more keys and a supported head width (`flash_coop8_layout`).
+  - Else, when the device has 16-bit float shaders (`flash_fits`), it runs `flash_source` in 16-bit float workgroup memory.
   - Else it runs the 32-bit float kernel (`attend_source`) for the windowed and pooled blocks and the mask decoder.
   - In `attend_source`, a workgroup takes 64 queries of one window and head, or 16 queries when there are fewer than 64.
   - Four threads share each query. Each thread scores 4 keys of a block of 16 and adds up a quarter of the channels of the values.
