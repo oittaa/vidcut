@@ -1,17 +1,22 @@
+use std::sync::Arc;
+
 use crate::error::{Error, Result};
 use crate::model::{
-    CurvePoint, DynamicsProfile, Grade, GradeNode, GradeWindow, Project, WindowKind, WindowShape,
+    CurvePoint, DynamicsProfile, Grade, GradeKeyKind, GradeNode, GradeWindow, Project, WindowKey,
+    WindowKind, WindowMove, WindowShape, WindowTrack,
 };
+use crate::stabilize::invertible;
 use crate::window_key::{
     CIRCLE_RADIUS, CURVE_HANDLE, PAN_STEP, aspect_shrink, circle_scale, linear_scale, linear_scales,
 };
 
-use super::grade::{
-    GradeOf, auto_keyed, changed_node, edited, key_frame, no_node, stored, unlocked,
-};
+use super::grade::{GradeOf, edited, frame_of, key_frame, no_node, stored, unlocked};
+use super::locate;
 
 pub const POLYGON_LEAST: usize = 3;
 pub const POLYGON_MOST: usize = 128;
+pub const MATRICES_KEPT: usize = 1_000_000;
+pub const MOVES_KEPT: usize = 10_000;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WindowChange {
@@ -31,6 +36,7 @@ pub struct WindowChange {
     pub points: Option<Vec<[f64; 2]>>,
     pub inner: Option<Vec<[f64; 2]>>,
     pub outer: Option<Vec<[f64; 2]>>,
+    pub auto_key: Option<bool>,
 }
 
 fn corrector(g: &mut Grade, n: u32) -> Result<&mut GradeNode> {
@@ -57,9 +63,7 @@ pub fn add(p: &mut Project, of: &GradeOf, n: u32, kind: WindowKind) -> Result<us
     let mut made = 0;
     edited(p, of, |g| {
         let d = corrector(g, n)?;
-        for list in d.window_lists_mut() {
-            list.push(GradeWindow::new(kind, frame));
-        }
+        d.windows.push(GradeWindow::new(kind, frame));
         made = d.windows.len() - 1;
         Ok(())
     })?;
@@ -275,7 +279,164 @@ pub(super) fn checked(w: &GradeWindow) -> Result<()> {
         outer,
         ..WindowChange::default()
     };
-    changed(&mut w.clone(), &all)
+    changed(&mut w.clone(), &all)?;
+    w.track.as_ref().map_or(Ok(()), track_checked)?;
+    moves_checked(&w.moves)
+}
+
+pub(super) fn keys_checked(w: &GradeWindow, n: u32) -> Result<()> {
+    if w.keys.windows(2).any(|p| p[0].frame >= p[1].frame) {
+        return Err(Error::invalid(format!(
+            "the keyframes of each window of node {n} must be in the order of their frames, one on a frame"
+        )));
+    }
+    let last = crate::grade_keys::LAST_PROFILE;
+    for key in &w.keys {
+        if key.start > last || key.end > last {
+            return Err(Error::invalid(format!(
+                "start and end must be from 0 to {last}"
+            )));
+        }
+        let v = &key.window;
+        if v.shape.kind() != w.shape.kind() {
+            return Err(Error::invalid(format!(
+                "each keyframe of a window of node {n} has the shape of the window"
+            )));
+        }
+        if v.track.is_some() || !v.moves.is_empty() || !v.keys.is_empty() || v.auto_key {
+            return Err(Error::invalid(format!(
+                "the window of a keyframe of node {n} has no track, moves, keys or auto_key"
+            )));
+        }
+        checked(v)?;
+    }
+    Ok(())
+}
+
+fn moves_checked(moves: &[WindowMove]) -> Result<()> {
+    if moves.len() > MOVES_KEPT {
+        return Err(Error::invalid(format!(
+            "a window has {MOVES_KEPT} Frame mode keyframes at most, not {}",
+            moves.len()
+        )));
+    }
+    if moves.windows(2).any(|m| m[0].frame >= m[1].frame) {
+        return Err(Error::invalid(
+            "the Frame mode keyframes of a window go by frame, one on a frame",
+        ));
+    }
+    match (moves.iter()).all(|m| {
+        [m.size, m.pan, m.tilt, m.rotate]
+            .iter()
+            .all(|v| v.is_finite())
+    }) {
+        true => Ok(()),
+        false => Err(Error::invalid(
+            "each Frame mode keyframe takes four numbers",
+        )),
+    }
+}
+
+fn framed(p: &Project, of: &GradeOf, at: Option<i64>) -> Result<i64> {
+    key_frame(p, of, at)?.ok_or_else(|| {
+        Error::usage("Frame mode needs a frame of the grade of a clip or of the timeline")
+    })
+}
+
+fn head(p: &Project, of: &GradeOf) -> Result<i64> {
+    match of {
+        GradeOf::Clip(id, _) => {
+            let (ti, ci) = locate(p, id)?;
+            frame_of(p, of, p.tracks[ti].clips[ci].start)
+        }
+        _ => Ok(0),
+    }
+}
+
+fn started(w: &mut GradeWindow, head: i64) {
+    if w.moves.is_empty() {
+        w.moves.push(WindowMove {
+            frame: head,
+            size: 0.0,
+            pan: 0.0,
+            tilt: 0.0,
+            rotate: 0.0,
+        });
+    }
+}
+
+fn keyed_move(w: &mut GradeWindow, frame: i64) -> Result<&mut WindowMove> {
+    let i = w.moves.partition_point(|m| m.frame < frame);
+    if w.moves.get(i).is_none_or(|m| m.frame != frame) {
+        if w.moves.len() >= MOVES_KEPT {
+            return Err(Error::invalid(format!(
+                "a window has {MOVES_KEPT} Frame mode keyframes at most"
+            )));
+        }
+        let now = w
+            .move_at(frame as f64)
+            .ok_or_else(|| Error::invalid("a window with no Frame mode keyframe has no blend"))?;
+        w.moves.insert(i, WindowMove { frame, ..now });
+    }
+    Ok(&mut w.moves[i])
+}
+
+fn track_checked(t: &WindowTrack) -> Result<()> {
+    if t.matrices.is_empty() {
+        return Err(Error::invalid("a track has at least one matrix"));
+    }
+    if t.matrices.len() > MATRICES_KEPT {
+        return Err(Error::invalid(format!(
+            "a track has {MATRICES_KEPT} matrices at most, not {}",
+            t.matrices.len()
+        )));
+    }
+    if t.matrices.first().is_some_and(Option::is_none)
+        || t.matrices.last().is_some_and(Option::is_none)
+    {
+        return Err(Error::invalid(
+            "the first and the last matrix of a track are not null",
+        ));
+    }
+    if t.matrices
+        .iter()
+        .flatten()
+        .flatten()
+        .any(|v| !v.is_finite())
+    {
+        return Err(Error::invalid("each matrix of a track takes nine numbers"));
+    }
+    match t
+        .matrices
+        .iter()
+        .position(|m| m.is_some_and(|m| !invertible(&m)))
+    {
+        Some(i) => Err(Error::invalid(format!(
+            "matrix {i} of the track has no inverse"
+        ))),
+        None => Ok(()),
+    }
+}
+
+pub(super) fn window_keyed(
+    w: &mut GradeWindow,
+    (n, i, auto): (u32, usize, bool),
+    (frame, profile): (Option<i64>, DynamicsProfile),
+) -> Result<i64> {
+    let frame = match frame {
+        Some(f) => f,
+        None if w.keys.is_empty() => return Ok(i64::MIN),
+        None => {
+            return Err(Error::usage(format!(
+                "window {i} of node {n} has keyframes: give `at` for the keyframe"
+            )));
+        }
+    };
+    if (auto || w.auto_key) && w.keys.iter().all(|k| k.frame != frame) {
+        let key = w.key_here(frame, GradeKeyKind::Dynamic, profile);
+        w.put_key(key);
+    }
+    Ok(frame)
 }
 
 fn keyed(
@@ -284,13 +445,14 @@ fn keyed(
     (frame, profile): (Option<i64>, DynamicsProfile),
     change: impl FnOnce(&mut GradeWindow) -> Result<()>,
 ) -> Result<()> {
-    window(corrector(g, n)?, n, i)?;
-    auto_keyed(g, n, frame, profile);
-    let (d, frame) = changed_node(g, n, frame)?;
-    let mut now = d.windows_changed_at(frame)[i].clone();
+    let d = corrector(g, n)?;
+    let auto = d.auto_key;
+    let w = window(d, n, i)?;
+    let frame = window_keyed(w, (n, i, auto), (frame, profile))?;
+    let mut now = w.changed_at(frame).untracked();
     change(&mut now)?;
-    d.change_window_at(frame, i, |_| now)
-        .ok_or_else(|| no_node(n))
+    w.change_at(frame, |_| now);
+    Ok(())
 }
 
 pub fn set(
@@ -305,8 +467,99 @@ pub fn set(
     }
     let frame = key_frame(p, of, at)?;
     let profile = p.settings.dynamics_profile;
+    let values = WindowChange {
+        auto_key: None,
+        ..c.clone()
+    };
     edited(p, of, |g| {
-        keyed(g, (n, i), (frame, profile), |w| changed(w, c))
+        if let Some(auto) = c.auto_key {
+            window(corrector(g, n)?, n, i)?.auto_key = auto;
+        }
+        match values == WindowChange::default() {
+            true => Ok(()),
+            false => keyed(g, (n, i), (frame, profile), |w| changed(w, &values)),
+        }
+    })
+}
+
+pub fn set_frame(
+    p: &mut Project,
+    of: &GradeOf,
+    (n, i): (u32, usize),
+    c: &WindowChange,
+    at: Option<i64>,
+) -> Result<()> {
+    let moved = WindowChange {
+        size: c.size,
+        pan: c.pan,
+        tilt: c.tilt,
+        rotate: c.rotate,
+        ..WindowChange::default()
+    };
+    if moved == WindowChange::default() || *c != moved {
+        return Err(Error::usage(
+            "Frame mode takes `size`, `pan`, `tilt` and `rotate` only, and one of them at least",
+        ));
+    }
+    let frame = framed(p, of, at)?;
+    let head = head(p, of)?;
+    edited(p, of, |g| {
+        let d = corrector(g, n)?;
+        window(d, n, i)?;
+        let shown = d.windows_at(frame as f64)[i].clone();
+        let w = &mut d.windows[i];
+        let now = w
+            .move_at(frame as f64)
+            .map_or(shown.clone(), |m| shown.moved(&m));
+        let mut next = now.clone();
+        changed(&mut next, &moved)?;
+        started(w, head);
+        let m = keyed_move(w, frame)?;
+        m.size += next.size - now.size;
+        m.pan += next.pan - now.pan;
+        m.tilt += next.tilt - now.tilt;
+        m.rotate += next.rotate - now.rotate;
+        Ok(())
+    })
+}
+
+pub fn move_add(
+    p: &mut Project,
+    of: &GradeOf,
+    (n, i): (u32, usize),
+    at: Option<i64>,
+) -> Result<()> {
+    let frame = framed(p, of, at)?;
+    let head = head(p, of)?;
+    edited(p, of, |g| {
+        let w = window(corrector(g, n)?, n, i)?;
+        if w.moves.iter().any(|m| m.frame == frame) {
+            return Err(Error::invalid(format!(
+                "window {i} of node {n} has a Frame mode keyframe on frame {frame}"
+            )));
+        }
+        started(w, head);
+        keyed_move(w, frame)?;
+        Ok(())
+    })
+}
+
+pub fn move_remove(
+    p: &mut Project,
+    of: &GradeOf,
+    (n, i): (u32, usize),
+    at: Option<i64>,
+) -> Result<()> {
+    let frame = framed(p, of, at)?;
+    edited(p, of, |g| {
+        let w = window(corrector(g, n)?, n, i)?;
+        let k = (w.moves.iter().position(|m| m.frame == frame)).ok_or_else(|| {
+            Error::invalid(format!(
+                "window {i} of node {n} has no Frame mode keyframe on frame {frame}"
+            ))
+        })?;
+        w.moves.remove(k);
+        Ok(())
     })
 }
 
@@ -325,8 +578,8 @@ pub fn copy(
         )));
     }
     let count = d.windows.len();
-    let shown = frame.map_or(&d.windows[..], |f| d.windows_changed_at(f));
-    shown.get(i).cloned().ok_or_else(|| {
+    let shown = frame.map_or_else(|| d.windows.clone(), |f| d.windows_changed_at(f));
+    shown.get(i).map(GradeWindow::untracked).ok_or_else(|| {
         Error::not_found(format!(
             "node {n} has {count} windows: there is no window {i}"
         ))
@@ -364,22 +617,97 @@ pub fn paste(
                 *w = GradeWindow {
                     on: w.on,
                     name: std::mem::take(&mut w.name),
+                    track: w.track.take(),
+                    moves: std::mem::take(&mut w.moves),
                     ..copied.clone()
                 };
                 Ok(())
             });
         }
-        for list in d.window_lists_mut() {
-            list.push(GradeWindow {
-                on: true,
-                name: String::new(),
-                ..copied.clone()
-            });
-        }
+        d.windows.push(GradeWindow {
+            on: true,
+            name: String::new(),
+            ..copied.untracked()
+        });
         made = d.windows.len() - 1;
         Ok(())
     })?;
     Ok(made)
+}
+
+pub fn track(
+    p: &mut Project,
+    of: &GradeOf,
+    (n, i): (u32, usize),
+    t: Option<&WindowTrack>,
+) -> Result<()> {
+    if let Some(t) = t {
+        track_checked(t)?;
+    }
+    let head = head(p, of)?;
+    edited(p, of, |g| {
+        let d = corrector(g, n)?;
+        let w = window(d, n, i)?;
+        match t {
+            Some(t) => {
+                w.track = Some(t.clone());
+                started(w, head);
+                let last = t.first.saturating_add(t.matrices.len() as i64 - 1);
+                for f in [t.first, last] {
+                    keyed_move(w, f)?;
+                }
+            }
+            None => {
+                if w.track.is_none() && w.moves.is_empty() {
+                    return Err(Error::invalid(format!(
+                        "window {i} of node {n} has no track"
+                    )));
+                }
+                w.track = None;
+                if let Some(first) = w.moves.first().map(|m| m.frame) {
+                    d.fold_moves(i, first as f64);
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
+pub fn track_cut(
+    p: &mut Project,
+    of: &GradeOf,
+    (n, i): (u32, usize),
+    [from, to]: [i64; 2],
+) -> Result<()> {
+    if from > to {
+        return Err(Error::invalid(format!("`from` {from} is after `to` {to}")));
+    }
+    edited(p, of, |g| {
+        let d = corrector(g, n)?;
+        let w = window(d, n, i)?;
+        let Some(t) = w.track.as_ref() else {
+            return Err(Error::invalid(format!(
+                "window {i} of node {n} has no track"
+            )));
+        };
+        let (first, mut all) = (t.first, t.matrices.to_vec());
+        let at = |frame: i64| frame.saturating_sub(first).clamp(0, all.len() as i64) as usize;
+        let cut = at(from)..at(to.saturating_add(1));
+        if all[cut.clone()].iter().all(Option::is_none) {
+            return Err(Error::invalid(format!(
+                "the track of window {i} of node {n} has no matrix from frame {from} to frame {to}"
+            )));
+        }
+        all[cut].fill(None);
+        w.track = all.iter().position(Option::is_some).map(|start| {
+            let end = all.iter().rposition(Option::is_some).unwrap_or(start) + 1;
+            WindowTrack {
+                first: first.saturating_add(start as i64),
+                matrices: Arc::new(all[start..end].to_vec()),
+            }
+        });
+        Ok(())
+    })
 }
 
 pub fn remove(p: &mut Project, of: &GradeOf, n: u32, i: usize) -> Result<()> {
@@ -391,9 +719,7 @@ pub fn remove(p: &mut Project, of: &GradeOf, n: u32, i: usize) -> Result<()> {
                 "window {i} is one of the first windows of node {n}, which stay: turn it off with `on`"
             )));
         }
-        for list in d.window_lists_mut() {
-            list.remove(i);
-        }
+        d.windows.remove(i);
         Ok(())
     })
 }
@@ -464,18 +790,32 @@ pub fn convert(p: &mut Project, of: &GradeOf, n: u32, i: usize) -> Result<usize>
                 ..w.clone()
             })
         };
-        let curves: Vec<GradeWindow> = (d.window_lists_mut())
-            .map(|list| curve(&list[i]))
+        let from = d.windows[i].clone();
+        let keys = (from.keys.iter())
+            .map(|k| {
+                Ok(WindowKey {
+                    window: curve(&k.window)?,
+                    ..k.clone()
+                })
+            })
             .collect::<Result<_>>()?;
-        for (list, curve) in d.window_lists_mut().zip(curves) {
-            match i < WindowKind::ALL.len() {
-                true => list[i].on = false,
-                false => {
-                    list.remove(i);
+        let made_curve = GradeWindow {
+            keys,
+            ..curve(&from)?
+        };
+        match i < WindowKind::ALL.len() {
+            true => {
+                let w = &mut d.windows[i];
+                w.on = false;
+                for k in &mut w.keys {
+                    k.window.on = false;
                 }
             }
-            list.push(curve);
+            false => {
+                d.windows.remove(i);
+            }
         }
+        d.windows.push(made_curve);
         made = d.windows.len() - 1;
         Ok(())
     })?;

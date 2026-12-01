@@ -427,6 +427,7 @@ fn drawn(w: &GradeWindow, s: &Shaped, ([fw, fh], gap, open): ([f64; 2], f64, boo
             corners,
             scale: [sx, sy],
             soft,
+            ..
         } => {
             let scaled = |[x, y]: [f64; 2]| at([x * sx, y * sy]);
             let outline: Vec<[f64; 2]> = corners.iter().map(|c| scaled(*c)).collect();
@@ -437,7 +438,7 @@ fn drawn(w: &GradeWindow, s: &Shaped, ([fw, fh], gap, open): ([f64; 2], f64, boo
                     guides.push(vec![scaled(quad[i]), scaled(quad[(i + 1) % 4])]);
                 }
             }
-            let (tip, stem) = turn(linear_scale(w.size));
+            let (tip, stem) = turn(*sy);
             guides.push(stem);
             let mut grips: Vec<_> = (0..4)
                 .map(|i| (Grip::Corner(i), Look::Handle, outline[i]))
@@ -522,6 +523,11 @@ fn drawn(w: &GradeWindow, s: &Shaped, ([fw, fh], gap, open): ([f64; 2], f64, boo
                         grips.push((Grip::Spread(i, side), Look::Softness, spot));
                     }
                 }
+            }
+            if !open && !controls.is_empty() {
+                let (tip, stem) = turn(linear_scale(w.size));
+                guides.push(stem);
+                grips.push(tip);
             }
             if !controls.is_empty() {
                 grips.push(middle);
@@ -770,6 +776,7 @@ fn dragged(
                 corners,
                 scale: [sx, sy],
                 soft: s0,
+                ..
             },
             WindowShape::Linear { soft, .. },
         ) => {
@@ -1009,7 +1016,7 @@ impl Workspace {
             return true;
         };
         let keyed = self.grade_frame(&of);
-        let (windows, locked) = (node.windows_changed_at(keyed).to_vec(), node.locked);
+        let (windows, locked) = (node.windows_changed_at(keyed), node.locked);
         let current = self
             .effects_page
             .window
@@ -1204,7 +1211,7 @@ impl Workspace {
             && g.of == of
             && g.node == n
             && let Some(start) =
-                (g.grade.node(n)).and_then(|d| d.windows_changed_at(keyed).get(g.index))
+                (g.grade.node(n)).and_then(|d| d.windows_changed_at(keyed).get(g.index).cloned())
         {
             let moved = (g.from, framing.window(to));
             let held = (self.effects_page.window_points.as_ref()).and_then(|k| k.held);
@@ -1217,9 +1224,9 @@ impl Workspace {
                         k.bound = Some(ordered([map(held[0]), map(held[1])]));
                     }
                     let held = held.unwrap_or_default();
-                    Some(picks_moved(start, &picks, g.grip, moved, (frame, held)))
+                    Some(picks_moved(&start, &picks, g.grip, moved, (frame, held)))
                 }
-                grip => Some(dragged(start, grip, moved, frame)),
+                grip => Some(dragged(&start, grip, moved, frame)),
             };
             let band = (g.grip == Grip::Band)
                 .then(|| egui::Rect::from_two_pos(framing.screen(g.from), to));
@@ -1390,7 +1397,7 @@ impl Workspace {
         let keyed = self.grade_frame(of);
         let Some(w) = grade
             .node(n)
-            .and_then(|d| d.windows_changed_at(keyed).get(current))
+            .and_then(|d| d.windows_changed_at(keyed).get(current).cloned())
         else {
             return;
         };
@@ -1404,7 +1411,7 @@ impl Workspace {
             Some(_) => {}
             None => {
                 let frame = framing.frame;
-                let point = model_point(w, &shaped(w, frame), frame, framing.window(p));
+                let point = model_point(&w, &shaped(&w, frame), frame, framing.window(p));
                 let mut next = points.clone();
                 next.push([point; 3]);
                 self.effects_page.window_drawing = Some(Drawing {
@@ -1426,9 +1433,7 @@ impl Workspace {
     ) {
         let frame = framing.frame;
         let keyed = self.grade_frame(of);
-        let windows = grade
-            .node(n)
-            .map_or(&[][..], |d| d.windows_changed_at(keyed));
+        let windows = (grade.node(n)).map_or_else(Vec::new, |d| d.windows_changed_at(keyed));
         let on_grip = target(seen, current, framing, p).filter(|(_, g)| *g != Grip::Move);
         let mine = seen
             .iter()
@@ -1468,5 +1473,24 @@ impl Workspace {
         if let Some((index, _)) = target(seen, current, framing, p) {
             self.effects_page.window = index;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vidcut_core::model::WindowKind;
+
+    #[test]
+    fn the_rotate_handle_of_a_linear_window_follows_its_height() {
+        let frame = [3840.0, 2160.0];
+        let mut w = GradeWindow::new(WindowKind::Linear, frame);
+        w.size = 60.0;
+        w.aspect = 40.0;
+        let s = shaped(&w, frame);
+        let d = drawn(&w, &s, (frame, 0.0, false));
+        let tip = d.grips.iter().find(|g| g.0 == Grip::Turn).unwrap().2;
+        let reach = (tip[0] - s.middle[0]).hypot(tip[1] - s.middle[1]);
+        assert_eq!(reach.round(), 540.0);
     }
 }

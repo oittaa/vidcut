@@ -18,24 +18,28 @@ pub struct Framing {
 pub fn target(p: &Project, playhead: i64) -> Result<Option<Clip>> {
     let (mark_in, mark_out) = (p.marks.mark_in, p.marks.mark_out);
     let at = mark_in.or(mark_out.map(|o| o - 1)).unwrap_or(playhead);
-    let found = (p.tracks_of(TrackKind::Video).into_iter().rev())
-        .filter(|&i| p.tracks[i].video_enabled)
-        .find_map(|i| {
-            let ci = p.tracks[i].clip_at(at)?;
-            let c = &p.tracks[i].clips[ci];
-            (c.enabled && c.video).then_some((i, ci))
-        });
+    let found = (p.tracks_of(TrackKind::Video).into_iter().rev()).find_map(|i| {
+        let ci = p.tracks[i].clip_at(at)?;
+        let c = &p.tracks[i].clips[ci];
+        (c.enabled && c.video).then_some((i, ci))
+    });
     let Some((ti, ci)) = found else {
         return Ok(None);
     };
     let mut clip = p.tracks[ti].clips[ci].clone();
+    if clip.generator.is_some() || clip.title.is_some() {
+        return Ok(None);
+    }
     let (start, end) = match (mark_in, mark_out) {
-        (Some(a), Some(b)) => (a, b),
+        (Some(a), Some(b)) => (a, b.min(clip.end() + p.handles(&clip).1)),
         (Some(a), None) => (a, clip.end()),
-        (None, Some(b)) => (clip.start, b),
-        (None, None) => (playhead, playhead + p.fps().secs_to_frames(SECONDS)),
+        (None, Some(b)) => (clip.start, b.min(clip.end())),
+        (None, None) => (
+            playhead,
+            (playhead + p.fps().secs_to_frames(SECONDS)).min(clip.end()),
+        ),
     };
-    let (start, end) = (start.max(clip.start), end.min(clip.end()));
+    let start = start.max(clip.start);
     if start >= end {
         return Err(Error::invalid("the marks hold no frame of the clip"));
     }
@@ -92,9 +96,11 @@ pub fn close_up(p: &mut Project, mut clip: Clip, framing: Framing) -> Result<Pla
     clip.audio = None;
     clip.effects = None;
     clip.link = None;
+    let grade = clip.picture.as_ref().and_then(|x| x.grade.clone());
     clip.picture = super::picture::checked(&Picture {
         zoom: Some([framing.zoom; 2]),
         position: Some(framing.position),
+        grade,
         ..Picture::default()
     })?;
     let video = p.tracks_of(TrackKind::Video).len();

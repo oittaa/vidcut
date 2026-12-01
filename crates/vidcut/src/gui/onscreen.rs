@@ -534,7 +534,7 @@ impl Workspace {
         };
         let laid = self.typed_laid(&s, picture);
         let mut typing = self.timeline.title_grab.typing.take()?;
-        let (changed, done) = typing.frame(ui, &text, &laid, s.corners);
+        let (changed, done) = typing.frame(ui, &text, &laid, s.corners, None);
         let fresh = changed.clone();
         if let Some(t) = changed {
             self.retype_title(t);

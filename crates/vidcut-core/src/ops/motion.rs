@@ -6,8 +6,8 @@ use crate::composition::Frames;
 use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::model::{
-    Clip, FindValues, MotionPath, PathBend, PathCenter, PathSample, Pattern, PatternKind, Project,
-    Subject, Tracker,
+    Clip, Connect, FindValues, MotionPath, NumberOutput, PathBend, PathCenter, PathSample, Pattern,
+    PatternKind, PointOutput, Project, Subject, Tracker,
 };
 use crate::motion::{self, Area};
 use crate::render::FileClock;
@@ -285,6 +285,52 @@ fn shown(k: usize, pattern: &Pattern, at: Option<i64>, samples: bool) -> Value {
     v
 }
 
+fn outputs_of(
+    v: &mut Value,
+    t: &Tracker,
+    pattern: Option<u32>,
+    (size, at): ((f64, f64), (i64, f64)),
+) {
+    let point = |output: PointOutput| {
+        let k = Connect {
+            tracker: String::new(),
+            pattern,
+            output: Some(output),
+            size: false,
+        };
+        crate::place::point_output(t, &k, size, at)
+    };
+    let points = match pattern {
+        Some(_) => &[
+            PointOutput::OffsetPosition,
+            PointOutput::PerspectiveOffsetPosition,
+            PointOutput::SteadyPosition,
+            PointOutput::UnsteadyPosition,
+        ][..],
+        None => &[
+            PointOutput::SteadyPosition,
+            PointOutput::UnsteadyPosition,
+            PointOutput::SteadyAxis,
+        ][..],
+    };
+    for o in points {
+        v[json!(o).as_str().unwrap_or_default()] = json!(point(*o));
+    }
+    if pattern.is_some() {
+        return;
+    }
+    let numbers = [
+        NumberOutput::SteadyAngle,
+        NumberOutput::SteadySize,
+        NumberOutput::UnsteadyAngle,
+        NumberOutput::UnsteadySize,
+    ];
+    for o in numbers {
+        v[json!(o).as_str().unwrap_or_default()] =
+            json!(crate::place::number_output(t, o, size, at));
+    }
+}
+
 pub fn list(p: &Project, ids: Option<&[String]>, at: Option<i64>, samples: bool) -> Result<Value> {
     for id in ids.into_iter().flatten() {
         if p.clip(id).is_none() {
@@ -303,12 +349,36 @@ pub fn list(p: &Project, ids: Option<&[String]>, at: Option<i64>, samples: bool)
             }
             let clock = FileClock::of(p, c);
             let frame = at.map(|t| clock.frame(c.content_at(t)));
+            let (w, h) = crate::render::composition_size(p, c);
+            let size = (f64::from(w), f64::from(h));
+            let comp = c.picture.as_ref().and_then(|x| x.composition.as_ref());
+            let seen = frame.zip(comp).map(|(f, k)| {
+                (
+                    k.sampled((f - k.start) as f64, f as f64, size),
+                    (k.start, f as f64),
+                )
+            });
             let nodes: Vec<Value> = trackers(c)
                 .map(|(name, t)| {
                     let patterns = t.patterns.iter().enumerate();
-                    let patterns: Vec<Value> =
+                    let mut patterns: Vec<Value> =
                         patterns.map(|(k, x)| shown(k, x, frame, samples)).collect();
-                    json!({ "node": name, "patterns": patterns })
+                    let mut v = json!({ "node": name });
+                    let now = seen
+                        .as_ref()
+                        .and_then(|(k, at)| Some((k.node(name)?.tool.tracker()?, *at)));
+                    if let Some((t, at)) = now {
+                        for (k, x) in patterns.iter_mut().enumerate() {
+                            if x.get("area").is_some() {
+                                outputs_of(x, t, Some(k as u32 + 1), (size, at));
+                            }
+                        }
+                        let mut outputs = json!({});
+                        outputs_of(&mut outputs, t, None, (size, at));
+                        v["outputs"] = outputs;
+                    }
+                    v["patterns"] = json!(patterns);
+                    v
                 })
                 .collect();
             clips.push(json!({ "clip": c.id, "track": track.id, "trackers": nodes }));

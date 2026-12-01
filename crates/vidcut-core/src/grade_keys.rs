@@ -1,8 +1,10 @@
 use std::borrow::Cow;
 
+use crate::curves;
+use crate::grade::{CURVE_STEPS, HSL_STEPS};
 use crate::model::{
     Corrector, DynamicsProfile, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool, GradeWindow,
-    KeyInput, KeyMix, KeyOutput, Qualifier, WindowShape,
+    HslCurve, KeyInput, KeyMix, KeyOutput, Qualifier, WindowKey, WindowMove, WindowShape,
 };
 use crate::window_key::{circle_scale, circle_size, linear_scale, linear_size};
 
@@ -182,6 +184,14 @@ impl Corrector {
             log_highlight: mixed(&self.log_highlight, &to.log_highlight, w),
             low_range: one(self.low_range, to.low_range),
             high_range: one(self.high_range, to.high_range),
+            curves: std::array::from_fn(|i| blended_curve(&self.curves[i], &to.curves[i], w)),
+            curve_intensity: mixed(&self.curve_intensity, &to.curve_intensity, w),
+            hue_vs_hue: blended_hsl(&self.hue_vs_hue, &to.hue_vs_hue, w, HslCurve::HueVsHue),
+            hue_vs_sat: blended_hsl(&self.hue_vs_sat, &to.hue_vs_sat, w, HslCurve::HueVsSat),
+            hue_vs_lum: blended_hsl(&self.hue_vs_lum, &to.hue_vs_lum, w, HslCurve::HueVsLum),
+            lum_vs_sat: blended_hsl(&self.lum_vs_sat, &to.lum_vs_sat, w, HslCurve::LumVsSat),
+            sat_vs_sat: blended_hsl(&self.sat_vs_sat, &to.sat_vs_sat, w, HslCurve::SatVsSat),
+            sat_vs_lum: blended_hsl(&self.sat_vs_lum, &to.sat_vs_lum, w, HslCurve::SatVsLum),
             auto_color: self.auto_color.clone(),
         }
     }
@@ -211,6 +221,21 @@ impl Corrector {
             log_highlight: moved(&self.log_highlight, &was.log_highlight, &now.log_highlight),
             low_range: one(self.low_range, was.low_range, now.low_range),
             high_range: one(self.high_range, was.high_range, now.high_range),
+            curves: std::array::from_fn(|i| match was.curves[i] == now.curves[i] {
+                true => self.curves[i].clone(),
+                false => now.curves[i].clone(),
+            }),
+            curve_intensity: moved(
+                &self.curve_intensity,
+                &was.curve_intensity,
+                &now.curve_intensity,
+            ),
+            hue_vs_hue: kept_list(&self.hue_vs_hue, &was.hue_vs_hue, &now.hue_vs_hue),
+            hue_vs_sat: kept_list(&self.hue_vs_sat, &was.hue_vs_sat, &now.hue_vs_sat),
+            hue_vs_lum: kept_list(&self.hue_vs_lum, &was.hue_vs_lum, &now.hue_vs_lum),
+            lum_vs_sat: kept_list(&self.lum_vs_sat, &was.lum_vs_sat, &now.lum_vs_sat),
+            sat_vs_sat: kept_list(&self.sat_vs_sat, &was.sat_vs_sat, &now.sat_vs_sat),
+            sat_vs_lum: kept_list(&self.sat_vs_lum, &was.sat_vs_lum, &now.sat_vs_lum),
             auto_color: match was.auto_color == now.auto_color {
                 true => self.auto_color.clone(),
                 false => now.auto_color.clone(),
@@ -365,6 +390,63 @@ fn mixed_list<const N: usize>(a: &[[f64; N]], b: &[[f64; N]], w: f64) -> Vec<[f6
     }
 }
 
+fn blended_curve(a: &[[f64; 2]], b: &[[f64; 2]], w: f64) -> Vec<[f64; 2]> {
+    if a == b {
+        return a.to_vec();
+    }
+    let (a, b) = (curves::chain(a), curves::chain(b));
+    (0..=CURVE_STEPS)
+        .map(|i| {
+            let u = i as f64 / CURVE_STEPS as f64;
+            [
+                u,
+                curves::on_chain(&a, u) * (1.0 - w) + curves::on_chain(&b, u) * w,
+            ]
+        })
+        .collect()
+}
+
+fn blended_hsl(a: &[[f64; 2]], b: &[[f64; 2]], w: f64, c: HslCurve) -> Vec<[f64; 2]> {
+    if a == b {
+        return a.to_vec();
+    }
+    let at = |points: &[[f64; 2]]| {
+        let chain = curves::hsl_chain(points, c);
+        move |x: f64| match chain.is_empty() {
+            true => c.neutral(),
+            false => curves::hsl_at(&chain, x, c),
+        }
+    };
+    let (a, b) = (at(a), at(b));
+    let last = if c.around() { HSL_STEPS - 1 } else { HSL_STEPS };
+    (0..=last)
+        .map(|i| {
+            let x = i as f64 / HSL_STEPS as f64;
+            [x, a(x) * (1.0 - w) + b(x) * w]
+        })
+        .collect()
+}
+
+fn storable(mut c: Corrector) -> Corrector {
+    for p in c.curves.iter_mut().flatten() {
+        p[1] = p[1].clamp(0.0, 1.0);
+    }
+    for k in HslCurve::ALL {
+        let (low, high) = k.range();
+        for p in c.hsl_mut(k) {
+            p[1] = p[1].clamp(low, high);
+        }
+    }
+    c
+}
+
+fn kept_list(own: &[[f64; 2]], was: &[[f64; 2]], now: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    match was == now {
+        true => own.to_vec(),
+        false => now.to_vec(),
+    }
+}
+
 fn mixed_curve(a: &[[[f64; 2]; 3]], b: &[[[f64; 2]; 3]], w: f64) -> Vec<[[f64; 2]; 3]> {
     match a.len() == b.len() {
         true => (a.iter().zip(b))
@@ -399,6 +481,117 @@ fn each_moves(
 }
 
 impl GradeWindow {
+    pub fn untracked(&self) -> GradeWindow {
+        GradeWindow {
+            track: None,
+            moves: Vec::new(),
+            keys: Vec::new(),
+            auto_key: false,
+            ..self.clone()
+        }
+    }
+
+    pub fn at(&self, frame: f64) -> Cow<'_, GradeWindow> {
+        match span(&self.keys, frame) {
+            None => Cow::Borrowed(self),
+            Some((k, Some((n, w)))) => Cow::Owned(k.window.blended(&n.window, w)),
+            Some((k, None)) => Cow::Borrowed(&k.window),
+        }
+    }
+
+    pub fn changed_at(&self, frame: i64) -> &GradeWindow {
+        changed_key(&self.keys, frame).map_or(self, |i| &self.keys[i].window)
+    }
+
+    fn values_mut(&mut self, key: Option<usize>) -> &mut GradeWindow {
+        match key {
+            Some(i) => &mut self.keys[i].window,
+            None => self,
+        }
+    }
+
+    pub fn change_at(&mut self, frame: i64, change: impl FnOnce(&GradeWindow) -> GradeWindow) {
+        let key = changed_key(&self.keys, frame);
+        let was = self.values_mut(key).untracked();
+        let now = change(&was).untracked();
+        if let Some(k) = paired_key(&self.keys, key) {
+            let other = self.values_mut(k);
+            *other = other.carried(&was, &now);
+        }
+        let to = self.values_mut(key);
+        *to = GradeWindow {
+            track: to.track.take(),
+            moves: std::mem::take(&mut to.moves),
+            keys: std::mem::take(&mut to.keys),
+            auto_key: to.auto_key,
+            ..now
+        };
+    }
+
+    pub fn key_here(&self, frame: i64, kind: GradeKeyKind, profile: DynamicsProfile) -> WindowKey {
+        WindowKey {
+            frame,
+            kind,
+            start: profile.start,
+            end: profile.end,
+            window: self.at(frame as f64).untracked(),
+            edl: false,
+        }
+    }
+
+    pub fn put_key(&mut self, key: WindowKey) {
+        match self.keys.binary_search_by_key(&key.frame, |k| k.frame) {
+            Ok(i) => self.keys[i] = key,
+            Err(i) => self.keys.insert(i, key),
+        }
+    }
+
+    pub fn held_at(&self, frame: i64) -> GradeWindow {
+        GradeWindow {
+            track: self.track.clone(),
+            moves: self.moves.clone(),
+            ..self.changed_at(frame).untracked()
+        }
+    }
+
+    pub fn frozen_at(&self, frame: i64) -> GradeWindow {
+        GradeWindow {
+            track: self.track.clone(),
+            moves: self.moves.clone(),
+            ..self.at(frame as f64).untracked()
+        }
+    }
+
+    pub fn move_at(&self, frame: f64) -> Option<WindowMove> {
+        let (a, b) = match self.moves.iter().position(|m| m.frame as f64 > frame) {
+            None => (self.moves.last()?, None),
+            Some(0) => (self.moves.first()?, None),
+            Some(i) => (&self.moves[i - 1], Some(&self.moves[i])),
+        };
+        let Some(b) = b else {
+            return Some(*a);
+        };
+        let t = (frame - a.frame as f64) / (b.frame - a.frame) as f64;
+        let one = |x: f64, y: f64| x + (y - x) * t;
+        Some(WindowMove {
+            frame: frame.floor() as i64,
+            size: one(a.size, b.size),
+            pan: one(a.pan, b.pan),
+            tilt: one(a.tilt, b.tilt),
+            rotate: one(a.rotate, b.rotate),
+        })
+    }
+
+    pub fn moved(&self, by: &WindowMove) -> GradeWindow {
+        GradeWindow {
+            size: (self.size + by.size).max(0.0),
+            pan: self.pan + by.pan,
+            tilt: self.tilt + by.tilt,
+            rotate: self.rotate + by.rotate,
+            ..self.clone()
+        }
+    }
+
     pub fn blended(&self, to: &GradeWindow, w: f64) -> GradeWindow {
         let one = |a: f64, b: f64| a + (b - a) * w;
         let (scale, size): (Scale, Scale) = match self.shape {
@@ -477,6 +670,10 @@ impl GradeWindow {
             tilt: one(self.tilt, to.tilt),
             rotate: one(self.rotate, to.rotate),
             opacity: one(self.opacity, to.opacity),
+            track: self.track.clone(),
+            moves: self.moves.clone(),
+            keys: self.keys.clone(),
+            auto_key: self.auto_key,
         }
     }
 
@@ -583,6 +780,10 @@ impl GradeWindow {
             tilt: one(self.tilt, was.tilt, now.tilt),
             rotate: one(self.rotate, was.rotate, now.rotate),
             opacity: one(self.opacity, was.opacity, now.opacity),
+            track: self.track.clone(),
+            moves: self.moves.clone(),
+            keys: self.keys.clone(),
+            auto_key: self.auto_key,
         }
     }
 }
@@ -591,6 +792,66 @@ impl GradeKey {
     pub fn is_static(&self) -> bool {
         self.kind == GradeKeyKind::Static
     }
+}
+
+trait Keyed {
+    fn frame(&self) -> i64;
+    fn kind(&self) -> GradeKeyKind;
+    fn ease(&self) -> (u8, u8);
+}
+
+impl Keyed for GradeKey {
+    fn frame(&self) -> i64 {
+        self.frame
+    }
+    fn kind(&self) -> GradeKeyKind {
+        self.kind
+    }
+    fn ease(&self) -> (u8, u8) {
+        (self.start, self.end)
+    }
+}
+
+impl Keyed for WindowKey {
+    fn frame(&self) -> i64 {
+        self.frame
+    }
+    fn kind(&self) -> GradeKeyKind {
+        self.kind
+    }
+    fn ease(&self) -> (u8, u8) {
+        (self.start, self.end)
+    }
+}
+
+fn changed_key<K: Keyed>(keys: &[K], frame: i64) -> Option<usize> {
+    keys.partition_point(|k| k.frame() <= frame).checked_sub(1)
+}
+
+fn paired_key<K: Keyed>(keys: &[K], key: Option<usize>) -> Option<Option<usize>> {
+    let fixed = |k: &K| k.kind() == GradeKeyKind::Static;
+    match key {
+        Some(i) if !fixed(&keys[i]) => match i.checked_sub(1) {
+            None => Some(None),
+            Some(j) => fixed(&keys[j]).then_some(Some(j)),
+        },
+        _ => {
+            let next = key.map_or(0, |i| i + 1);
+            let dynamic = keys.get(next).is_some_and(|k| !fixed(k));
+            dynamic.then_some(Some(next))
+        }
+    }
+}
+
+fn span<K: Keyed>(keys: &[K], frame: f64) -> Option<(&K, Option<(&K, f64)>)> {
+    let i = keys.partition_point(|k| k.frame() as f64 <= frame);
+    let k = &keys[i.checked_sub(1)?];
+    let next = (keys.get(i).filter(|_| k.kind() != GradeKeyKind::Static)).map(|n| {
+        let u = (frame - k.frame() as f64) / (n.frame() - k.frame()) as f64;
+        let (start, end) = k.ease();
+        (n, Dissolve::of(start, end).at(u))
+    });
+    Some((k, next.filter(|(_, w)| *w > 0.0)))
 }
 
 impl GradeNode {
@@ -602,23 +863,7 @@ impl GradeNode {
     }
 
     pub fn changed_key(&self, frame: i64) -> Option<usize> {
-        self.keys
-            .partition_point(|k| k.frame <= frame)
-            .checked_sub(1)
-    }
-
-    fn paired_key(&self, key: Option<usize>) -> Option<Option<usize>> {
-        match key {
-            Some(i) if !self.keys[i].is_static() => match i.checked_sub(1) {
-                None => Some(None),
-                Some(j) => self.keys[j].is_static().then_some(Some(j)),
-            },
-            _ => {
-                let next = key.map_or(0, |i| i + 1);
-                let dynamic = self.keys.get(next).is_some_and(|k| !k.is_static());
-                dynamic.then_some(Some(next))
-            }
-        }
+        changed_key(&self.keys, frame)
     }
 
     fn keyed_change<T: Clone>(
@@ -631,7 +876,7 @@ impl GradeNode {
         let key = self.changed_key(frame);
         let was = part(self, key)?.clone();
         let now = change(&was);
-        if let Some(other) = self.paired_key(key).and_then(|k| part(self, k)) {
+        if let Some(other) = paired_key(&self.keys, key).and_then(|k| part(self, k)) {
             *other = carried(other, &was, &now);
         }
         *part(self, key)? = now;
@@ -646,21 +891,26 @@ impl GradeNode {
         }
     }
 
-    fn windows_mut(&mut self, key: Option<usize>) -> Option<&mut Vec<GradeWindow>> {
-        match key {
-            _ if self.tool.is_mixer() => None,
-            Some(i) => Some(&mut self.keys[i].windows),
-            None => Some(&mut self.windows),
+    pub fn fold_moves(&mut self, i: usize, frame: f64) {
+        let Some(w) = self.windows.get_mut(i) else {
+            return;
+        };
+        let Some(m) = w.move_at(frame) else {
+            return;
+        };
+        let mut folded = w.moved(&m);
+        for k in &mut folded.keys {
+            k.window = k.window.moved(&m);
         }
+        folded.moves.clear();
+        *w = folded;
     }
 
-    pub fn window_lists_mut(&mut self) -> impl Iterator<Item = &mut Vec<GradeWindow>> {
-        std::iter::once(&mut self.windows).chain(self.keys.iter_mut().map(|k| &mut k.windows))
-    }
-
-    pub fn windows_changed_at(&self, frame: i64) -> &[GradeWindow] {
-        self.changed_key(frame)
-            .map_or(&self.windows, |i| &self.keys[i].windows)
+    pub fn windows_changed_at(&self, frame: i64) -> Vec<GradeWindow> {
+        match self.tool.is_mixer() {
+            true => Vec::new(),
+            false => (self.windows.iter()).map(|w| w.held_at(frame)).collect(),
+        }
     }
 
     pub fn change_window_at(
@@ -669,24 +919,53 @@ impl GradeNode {
         i: usize,
         change: impl FnOnce(&GradeWindow) -> GradeWindow,
     ) -> Option<()> {
-        self.keyed_change(
-            frame,
-            |d, k| d.windows_mut(k).and_then(|w| w.get_mut(i)),
-            change,
-            GradeWindow::carried,
-        )
+        if self.tool.is_mixer() {
+            return None;
+        }
+        self.windows.get_mut(i)?.change_at(frame, change);
+        Some(())
     }
 
-    pub fn windows_at(&self, frame: f64) -> Cow<'_, [GradeWindow]> {
-        match self.span(frame) {
-            None => Cow::Borrowed(&self.windows),
-            Some((k, Some((n, w)))) => Cow::Owned(
-                (k.windows.iter().zip(&n.windows))
-                    .map(|(a, b)| a.blended(b, w))
-                    .collect(),
-            ),
-            Some((k, None)) => Cow::Borrowed(&k.windows),
-        }
+    pub fn windows_at(&self, frame: f64) -> Vec<GradeWindow> {
+        (self.windows.iter())
+            .map(|w| w.at(frame).into_owned())
+            .collect()
+    }
+
+    pub fn key_frames(&self) -> Vec<i64> {
+        let mut frames: Vec<i64> = (self.keys.iter().map(|k| k.frame))
+            .chain(
+                self.windows
+                    .iter()
+                    .flat_map(|w| w.keys.iter().map(|k| k.frame)),
+            )
+            .collect();
+        frames.sort_unstable();
+        frames.dedup();
+        frames
+    }
+
+    pub fn marks(&self) -> Vec<(i64, bool)> {
+        let node = self.keys.iter().map(|k| (k.frame, k.kind));
+        let windows = (self.windows.iter()).flat_map(|w| w.keys.iter().map(|k| (k.frame, k.kind)));
+        let mut marks: Vec<(i64, bool)> = (node.chain(windows))
+            .map(|(f, kind)| (f, kind != GradeKeyKind::Static))
+            .collect();
+        marks.sort_unstable_by_key(|m| (m.0, !m.1));
+        marks.dedup_by_key(|m| m.0);
+        marks
+    }
+
+    pub fn keys_on(&self, frame: i64) -> Vec<(GradeKeyKind, u8, u8)> {
+        let node = self.key_on(frame).map(|k| (k.kind, k.start, k.end));
+        let windows = (self.windows.iter())
+            .filter_map(|w| w.keys.iter().find(|k| k.frame == frame))
+            .map(|k| (k.kind, k.start, k.end));
+        node.into_iter().chain(windows).collect()
+    }
+
+    pub fn has_edl_keys(&self) -> bool {
+        self.keys.iter().any(|k| k.edl) || self.windows.iter().any(|w| w.keys.iter().any(|k| k.edl))
     }
 
     fn key_output_mut(&mut self, key: Option<usize>) -> Option<&mut KeyOutput> {
@@ -845,13 +1124,7 @@ impl GradeNode {
     }
 
     fn span(&self, frame: f64) -> Option<(&GradeKey, Option<(&GradeKey, f64)>)> {
-        let i = self.keys.partition_point(|k| k.frame as f64 <= frame);
-        let k = &self.keys[i.checked_sub(1)?];
-        let next = self.keys.get(i).filter(|_| !k.is_static()).map(|n| {
-            let u = (frame - k.frame as f64) / (n.frame - k.frame) as f64;
-            (n, Dissolve::of(k.start, k.end).at(u))
-        });
-        Some((k, next.filter(|(_, w)| *w > 0.0)))
+        span(&self.keys, frame)
     }
 
     pub fn corrector_at(&self, frame: f64) -> Option<Cow<'_, Corrector>> {
@@ -880,13 +1153,12 @@ impl GradeNode {
             end: profile.end,
             values: self
                 .corrector_at(at)
-                .map(Cow::into_owned)
+                .map(|c| storable(c.into_owned()))
                 .unwrap_or_default(),
             key: self.key_output_at(at),
             key_input: self.key_input_at(at),
             qualifier: self.qualifier_at(at),
             mix: self.mix_at(at).map_or_else(Vec::new, Cow::into_owned),
-            windows: self.windows_at(at).into_owned(),
             edl: false,
         }
     }
@@ -912,7 +1184,9 @@ impl GradeNode {
 
 impl Grade {
     pub fn is_keyed(&self) -> bool {
-        self.nodes.iter().any(|d| !d.keys.is_empty()) || self.layers.iter().any(Grade::is_keyed)
+        let keyed =
+            |d: &GradeNode| !d.keys.is_empty() || d.windows.iter().any(|w| !w.keys.is_empty());
+        self.nodes.iter().any(keyed) || self.layers.iter().any(Grade::is_keyed)
     }
 
     pub fn is_masked(&self) -> bool {
@@ -920,8 +1194,14 @@ impl Grade {
             || self.layers.iter().any(Grade::is_masked)
     }
 
+    pub fn is_tracked(&self) -> bool {
+        (self.nodes.iter())
+            .any(|d| (d.windows.iter()).any(|w| w.track.is_some() || !w.moves.is_empty()))
+            || self.layers.iter().any(Grade::is_tracked)
+    }
+
     pub fn at(&self, frame: f64) -> Cow<'_, Grade> {
-        if !self.is_keyed() && !self.is_masked() {
+        if !self.is_keyed() && !self.is_masked() && !self.is_tracked() {
             return Cow::Borrowed(self);
         }
         let mut g = self.clone();
@@ -941,7 +1221,14 @@ impl Grade {
             d.key = from.key_output_at(frame);
             d.key_input = from.key_input_at(frame);
             d.qualifier = from.qualifier_at(frame);
-            d.windows = from.windows_at(frame).into_owned();
+            d.windows = from.windows_at(frame);
+            for (w, own) in d.windows.iter_mut().zip(&from.windows) {
+                *w = w.untracked();
+                w.track = own.track.as_ref().and_then(|t| t.held(whole));
+                if let Some(m) = own.move_at(frame) {
+                    *w = w.moved(&m);
+                }
+            }
             d.keys.clear();
             d.animated = false;
         }
@@ -955,6 +1242,9 @@ impl Grade {
         for d in &mut self.nodes {
             d.keys.clear();
             d.animated = false;
+            for w in &mut d.windows {
+                w.keys.clear();
+            }
         }
         for layer in self.layers.iter_mut().chain(&mut self.kept_layers) {
             layer.clear_keys();
@@ -962,11 +1252,7 @@ impl Grade {
     }
 
     pub fn key_frames(&self) -> Vec<i64> {
-        let mut frames: Vec<i64> = self
-            .nodes
-            .iter()
-            .flat_map(|d| d.keys.iter().map(|k| k.frame))
-            .collect();
+        let mut frames: Vec<i64> = self.nodes.iter().flat_map(GradeNode::key_frames).collect();
         frames.sort_unstable();
         frames.dedup();
         frames
@@ -983,6 +1269,13 @@ impl Grade {
             }
             d.keys.sort_by_key(|k| k.frame);
             d.keys.dedup_by_key(|k| k.frame);
+            for w in &mut d.windows {
+                for k in &mut w.keys {
+                    k.frame = map(k.frame);
+                }
+                w.keys.sort_by_key(|k| k.frame);
+                w.keys.dedup_by_key(|k| k.frame);
+            }
         }
         for layer in self.layers.iter_mut().chain(&mut self.kept_layers) {
             layer.map_frames(map);

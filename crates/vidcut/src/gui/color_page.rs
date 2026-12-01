@@ -12,11 +12,12 @@ use vidcut_core::ops::color_groups;
 use vidcut_core::ops::grade::{GradeOf, checked, corrector_checked, printed, taken_out};
 use vidcut_core::preferences::SwitchingClips;
 use vidcut_core::request::{
-    GradeAdd, GradeLevel, GradeMixer, GradePalette, GroupGrade, NodeZoom, Page, PrimariesView,
-    PrinterColor,
+    CurveMode, GradeAdd, GradeLevel, GradeMixer, GradePalette, GroupGrade, NodeZoom, Page,
+    PrimariesView, PrinterColor,
 };
 use vidcut_core::shortcuts::{Action, Bindings, Panel};
 
+use super::grade_curves;
 use super::grade_windows::{self, WindowAct};
 use super::node_editor::{
     self, Badge, Dropped, Edge, End, Graph, Inlet, Link, MASK_KNOT, Outlet, Pick, RGB_KNOT,
@@ -52,6 +53,17 @@ const LOG_BADGE: [&str; 4] = ["contrast", "log_shadow", "log_midtone", "log_high
 const NO_BADGE: [&str; 3] = ["pivot", "low_range", "high_range"];
 
 const AUTO_BADGE: &str = "auto_color";
+
+const CURVES_BADGE: [&str; 8] = [
+    "curves",
+    "curve_intensity",
+    "hue_vs_hue",
+    "hue_vs_sat",
+    "hue_vs_lum",
+    "lum_vs_sat",
+    "sat_vs_sat",
+    "sat_vs_lum",
+];
 
 pub(super) const SWITCHING: [(SwitchingClips, &str); 4] = [
     (SwitchingClips::LastAdjusted, "Last Adjusted Node"),
@@ -183,12 +195,11 @@ const MIXER_ADD_MENU: [(GradeAdd, &str); 2] = [
     (GradeAdd::Before, "Add Serial Before"),
 ];
 
-const ADD_MENU: [(GradeAdd, &str); 6] = [
+const ADD_MENU: [(GradeAdd, &str); 5] = [
     (GradeAdd::Serial, "Add Serial"),
-    (GradeAdd::Before, "Add Before Current"),
+    (GradeAdd::Before, "Add Serial Before"),
     (GradeAdd::Parallel, "Add Parallel"),
     (GradeAdd::Layer, "Add Layer"),
-    (GradeAdd::Append, "Append Node"),
     (GradeAdd::Outside, "Add Outside"),
 ];
 
@@ -197,6 +208,7 @@ pub(super) enum Port {
     Source,
     Node(u32),
     Output,
+    Alpha,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -230,6 +242,8 @@ enum FieldAct {
     Zoom(NodeZoom),
     Wide,
     Cleanup,
+    AlphaAdd,
+    AlphaRemove,
 }
 
 pub(super) struct Graded {
@@ -261,6 +275,26 @@ struct Wheel {
 struct Change {
     field: &'static str,
     value: Value,
+}
+
+fn curves_reset(mode: CurveMode) -> Vec<Change> {
+    let usual = Corrector::default();
+    match mode.hsl() {
+        Some(c) => vec![Change {
+            field: c.field(),
+            value: json!(c.usual()),
+        }],
+        None => vec![
+            Change {
+                field: "curves",
+                value: json!(usual.curves),
+            },
+            Change {
+                field: "curve_intensity",
+                value: json!(usual.curve_intensity),
+            },
+        ],
+    }
 }
 
 fn changed_corrector(g: &Corrector, field: &str, value: Value) -> Corrector {
@@ -339,7 +373,8 @@ fn badges(d: &GradeNode) -> Vec<Badge> {
         .collect();
     let log = |k: &String| LOG_BADGE.contains(&k.as_str());
     let auto = |k: &String| k == AUTO_BADGE;
-    let primary = |k: &String| !log(k) && !auto(k) && !NO_BADGE.contains(&k.as_str());
+    let curved = |k: &String| CURVES_BADGE.contains(&k.as_str());
+    let primary = |k: &String| !log(k) && !auto(k) && !curved(k) && !NO_BADGE.contains(&k.as_str());
     [
         (
             changed.iter().any(primary),
@@ -348,6 +383,7 @@ fn badges(d: &GradeNode) -> Vec<Badge> {
         ),
         (changed.iter().any(log), icon::CIRCLE_HALF, "Log"),
         (changed.iter().any(auto), icon::MAGIC_WAND, "Auto Color"),
+        (changed.iter().any(curved), icon::CHART_LINE, "Curves"),
         (
             std::iter::once(&d.qualifier)
                 .chain(d.keys.iter().map(|k| &k.qualifier))
@@ -797,7 +833,7 @@ fn window_sets(
     if a.len() != b.len() {
         return Vec::new();
     }
-    let pairs = a.iter().zip(b).enumerate();
+    let pairs = a.iter().zip(&b).enumerate();
     pairs
         .map(|(i, (a, b))| (i, grade_windows::window_changes(a, b)))
         .filter(|(_, m)| !m.is_empty())
@@ -874,14 +910,14 @@ fn from_number(p: Port) -> Option<u32> {
     match p {
         Port::Source => Some(0),
         Port::Node(n) => Some(n),
-        Port::Output => None,
+        Port::Output | Port::Alpha => None,
     }
 }
 
 fn to_number(p: Port) -> Option<u32> {
     match p {
         Port::Node(n) => Some(n),
-        Port::Output => Some(0),
+        Port::Output | Port::Alpha => Some(0),
         Port::Source => None,
     }
 }
@@ -1034,6 +1070,24 @@ fn tiles(g: &Grade, shots: Option<(&NodeShots, ShotPlace)>) -> Vec<Tile<Port>> {
         shot: None,
         views: None,
     });
+    if g.alpha.is_some() {
+        out.push(Tile {
+            key: Port::Alpha,
+            label: "Alpha Output".into(),
+            place: [0.0; 2],
+            faded: false,
+            switch: false,
+            drops: false,
+            note: String::new(),
+            badges: Vec::new(),
+            locked: None,
+            outlets: Vec::new(),
+            inlets: vec![key_input(0, "Alpha Output".into())],
+            edge: Some(Edge::Under),
+            shot: None,
+            views: None,
+        });
+    }
     out
 }
 
@@ -1068,6 +1122,9 @@ fn wires(g: &Grade) -> Vec<Wire<Port>> {
     if let Some(l) = g.output {
         out.push(wire(l, (Port::Output, 0)));
     }
+    if let Some(l) = g.alpha.and_then(|a| a.link) {
+        out.push(wire(l, (Port::Alpha, 0)));
+    }
     out
 }
 
@@ -1079,6 +1136,7 @@ fn inlet(g: &Grade, to: Port, slot: usize) -> Option<bool> {
             _ => false,
         }),
         Port::Output => Some(false),
+        Port::Alpha => g.alpha.map(|_| true),
         Port::Source => None,
     }
 }
@@ -1114,6 +1172,7 @@ fn linked_now(g: &Grade, to: Port, slot: usize) -> Option<GradeLink> {
             }
         }
         Port::Output => g.output,
+        Port::Alpha => g.alpha.and_then(|a| a.link),
         Port::Source => None,
     }
 }
@@ -1123,6 +1182,7 @@ fn connect(
     (to, slot): (Port, Option<usize>),
     from: Option<GradeLink>,
 ) -> Option<Value> {
+    let slot = if to == Port::Alpha { Some(1) } else { slot };
     let mut more = json!({ "node": to_number(to)? });
     if let Some(s) = slot {
         more["input"] = json!(s);
@@ -1144,6 +1204,7 @@ fn grade_links(g: &Grade, of: &GradeOf, l: &Link<Port>) -> Vec<Value> {
         let tool = match dst {
             Port::Node(n) => &g.node(n)?.tool,
             Port::Output => return (!key).then_some(Some(0)),
+            Port::Alpha => return g.alpha.map(|_| Some(0)),
             Port::Source => return None,
         };
         match (tool, key) {
@@ -1202,13 +1263,6 @@ fn grade_pick(mut picked: Vec<u32>, current: Option<u32>) -> (Vec<u32>, bool) {
     (picked, loose)
 }
 
-fn shared_name(s: &SharedNode) -> String {
-    match s.node.label.trim() {
-        "" => format!("Shared Node {}", s.number),
-        label => label.to_string(),
-    }
-}
-
 fn node_menu(
     ui: &mut Ui,
     (d, shared, group): (&GradeNode, Option<&[SharedNode]>, bool),
@@ -1222,32 +1276,14 @@ fn node_menu(
             ui.close();
         }
     };
-    let adds: &[(GradeAdd, &str)] = match &d.tool {
-        GradeTool::Corrector(_) => &ADD_MENU,
-        GradeTool::Splitter => &MIXER_ADD_MENU[1..],
-        _ => &MIXER_ADD_MENU,
-    };
-    let keyed = d.takes_keys();
-    if keyed {
+    if d.takes_keys() {
         let reset = egui::Button::new("Reset Node Grade");
         pick(ui, true, reset, NodeAct::Reset);
     }
-    ui.menu_button("Add Node", |ui| {
-        for &(add, text) in adds {
-            let action = ADDS.iter().find(|(_, a)| *a == add && !keyed);
-            let shown = action.map(|(a, _)| key(*a)).unwrap_or_default();
-            let button = egui::Button::new(text).shortcut_text(shown);
-            pick(ui, true, button, NodeAct::Add(add));
-        }
-        let serial = adds.iter().any(|(a, _)| *a == GradeAdd::Serial);
-        if let Some(list) = shared.filter(|l| serial && !l.is_empty()) {
-            ui.separator();
-            for s in list {
-                let item = egui::Button::new(shared_name(s));
-                pick(ui, true, item, NodeAct::AddShared(s.number));
-            }
-        }
-    });
+    let corrector = matches!(d.tool, GradeTool::Corrector(_));
+    if !corrector {
+        add_menu(ui, (d, shared, keys), &mut pick);
+    }
     let delete = || egui::Button::new("Delete Node").shortcut_text(key(Action::DeleteNode));
     let (morph, to) = match &d.tool {
         GradeTool::Corrector(_) => {
@@ -1260,6 +1296,7 @@ fn node_menu(
             pick(ui, true, egui::Button::new("Node Label"), NodeAct::Label);
             let lock = egui::Button::selectable(d.locked, "Lock Node");
             pick(ui, true, lock, NodeAct::Lock);
+            add_menu(ui, (d, shared, keys), &mut pick);
             if let Some(list) = shared {
                 shared_menu(ui, (d, list, group), &mut pick);
             }
@@ -1321,37 +1358,59 @@ fn node_menu(
     }
 }
 
+fn add_menu(
+    ui: &mut Ui,
+    (d, shared, keys): (&GradeNode, Option<&[SharedNode]>, &Bindings),
+    pick: &mut impl FnMut(&mut Ui, bool, egui::Button, NodeAct),
+) {
+    let adds: &[(GradeAdd, &str)] = match &d.tool {
+        GradeTool::Corrector(_) => &ADD_MENU,
+        GradeTool::Splitter => &MIXER_ADD_MENU[1..],
+        _ => &MIXER_ADD_MENU,
+    };
+    let keyed = d.takes_keys();
+    ui.menu_button("Add Node", |ui| {
+        for &(add, text) in adds {
+            let action = ADDS.iter().find(|(_, a)| *a == add && !keyed);
+            let shown = (action.and_then(|(a, _)| keys.first(*a))).unwrap_or_default();
+            let button = egui::Button::new(text).shortcut_text(shown);
+            pick(ui, true, button, NodeAct::Add(add));
+        }
+        let serial = adds.iter().any(|(a, _)| *a == GradeAdd::Serial);
+        if let Some(list) = shared.filter(|l| serial && !l.is_empty()) {
+            ui.separator();
+            for s in list {
+                let item = egui::Button::new(s.node.label.as_str());
+                pick(ui, true, item, NodeAct::AddShared(s.number));
+            }
+        }
+    });
+}
+
 fn shared_menu(
     ui: &mut Ui,
     (d, list, group): (&GradeNode, &[SharedNode], bool),
     pick: &mut impl FnMut(&mut Ui, bool, egui::Button, NodeAct),
 ) {
-    match d.shared {
-        None => {
-            let save = egui::Button::new("Save as Shared Node");
-            pick(ui, true, save, NodeAct::Share);
-            if !group {
-                return;
+    if d.shared.is_none() {
+        let save = egui::Button::new("Save as Shared Node");
+        pick(ui, true, save, NodeAct::Share);
+    }
+    if !list.is_empty() {
+        ui.menu_button("Delete Shared Node", |ui| {
+            for s in list {
+                let item = egui::Button::new(s.node.label.as_str());
+                pick(ui, true, item, NodeAct::DeleteShared(s.number));
             }
-        }
-        Some(_) if !group => {
-            let convert = egui::Button::new("Convert to Corrector");
-            pick(ui, true, convert, NodeAct::Unshare);
-        }
-        Some(_) => {}
+        });
     }
-    if list.is_empty() {
-        return;
+    if d.shared.is_some() && !group {
+        let convert = egui::Button::new("Convert to Corrector");
+        pick(ui, true, convert, NodeAct::Unshare);
     }
-    ui.menu_button("Delete Shared Node", |ui| {
-        for s in list {
-            let item = egui::Button::new(shared_name(s));
-            pick(ui, true, item, NodeAct::DeleteShared(s.number));
-        }
-    });
 }
 
-fn field_menu(ui: &mut Ui, act: &mut Option<FieldAct>, clip: bool) {
+fn field_menu(ui: &mut Ui, act: &mut Option<FieldAct>, (clip, alpha): (bool, Option<bool>)) {
     let mut pick = |ui: &mut Ui, text: &str, a: FieldAct| {
         if ui.button(text).clicked() {
             *act = Some(a);
@@ -1369,6 +1428,12 @@ fn field_menu(ui: &mut Ui, act: &mut Option<FieldAct>, clip: bool) {
         pick(ui, "Splitter", FieldAct::Splitter);
         pick(ui, "Combiner", FieldAct::Combiner);
     });
+    ui.add_enabled_ui(alpha == Some(false), |ui| {
+        pick(ui, "Add Alpha Output", FieldAct::AlphaAdd);
+    });
+    if alpha == Some(true) {
+        pick(ui, "Remove Alpha Output", FieldAct::AlphaRemove);
+    }
     ui.separator();
     for (text, zoom) in [
         ("Zoom In", NodeZoom::In),
@@ -2220,9 +2285,10 @@ impl Workspace {
             ui.separator();
             for (p, text) in [
                 (GradePalette::Primaries, "Primaries"),
+                (GradePalette::Curves, "Curves"),
                 (GradePalette::Qualifier, "Qualifier"),
                 (GradePalette::Window, "Window"),
-                (GradePalette::MagicMask, "Magic Mask"),
+                (GradePalette::MagicMask, "AI Magic Mask 2"),
                 (GradePalette::Key, "Key"),
             ] {
                 if ui.selectable_label(palette == p, text).clicked() && palette != p {
@@ -2310,6 +2376,8 @@ impl Workspace {
         let key_now = key_output_held(&grade, n, frame).unwrap_or_default();
         let qualifier_now = qualifier_held(&grade, n, frame).unwrap_or_default();
         let mut window_acts = Vec::new();
+        let mut curve_edit = None;
+        let mut curve_mode = None;
         let point = match palette {
             GradePalette::Key => {
                 let input = key_input_held(&grade, n, frame).unwrap_or_default();
@@ -2332,8 +2400,51 @@ impl Workspace {
                 self.magic_mask_body(ui, &grade, (&of, n, frame));
                 None
             }
+            GradePalette::Curves => {
+                let shown = self.effects_page.curve_mode;
+                curve_mode = grade_curves::modes(ui, shown);
+                ui.add_space(4.0);
+                match shown.hsl() {
+                    Some(c) => {
+                        if let Some(points) = grade_curves::hsl(ui, c, g.hsl(c)) {
+                            changes.push(Change {
+                                field: c.field(),
+                                value: json!(points),
+                            });
+                        }
+                    }
+                    None => {
+                        let edit = self.effects_page.curve;
+                        let out = grade_curves::custom(ui, (&g.curves, g.curve_intensity), edit);
+                        if let Some(c) = out.curves {
+                            changes.push(Change {
+                                field: "curves",
+                                value: json!(c),
+                            });
+                        }
+                        if let Some(v) = out.intensity {
+                            changes.push(Change {
+                                field: "curve_intensity",
+                                value: json!(v),
+                            });
+                        }
+                        curve_edit = out.edit;
+                    }
+                }
+                if reset {
+                    reset = false;
+                    changes.extend(curves_reset(shown));
+                }
+                None
+            }
             GradePalette::Primaries => primaries_body(ui, (&g, mode), &mut changes),
         };
+        if let Some(e) = curve_edit {
+            self.send("gui.page", json!({"page": Page::Color, "curve": e}));
+        }
+        if let Some(m) = curve_mode {
+            self.send("gui.page", json!({"page": Page::Color, "curve_mode": m}));
+        }
         let target = named(&of);
         let locked = grade.node(n).is_some_and(|d| d.locked);
         if locked {
@@ -2549,7 +2660,8 @@ impl Workspace {
         (of, n, frame): (&GradeOf, u32, i64),
     ) -> Vec<WindowAct> {
         let node = grade.node(n);
-        let windows = node.map_or(&[][..], |d| d.windows_changed_at(frame));
+        let windows = node.map_or_else(Vec::new, |d| d.windows_changed_at(frame));
+        let windows = windows.as_slice();
         let locked = node.is_some_and(|d| d.locked);
         let current = self
             .effects_page
@@ -2579,9 +2691,7 @@ impl Workspace {
         (n, frame, at): (u32, i64, i64),
         act: WindowAct,
     ) {
-        let windows = grade
-            .node(n)
-            .map_or(&[][..], |d| d.windows_changed_at(frame));
+        let windows = (grade.node(n)).map_or_else(Vec::new, |d| d.windows_changed_at(frame));
         let current = self
             .effects_page
             .window
@@ -3370,6 +3480,8 @@ impl Workspace {
                 let area = self.effects_page.grade_view.area();
                 ("grade.cleanup", json!({ "area": area }))
             }
+            FieldAct::AlphaAdd => ("grade.alpha.add", json!({})),
+            FieldAct::AlphaRemove => ("grade.alpha.remove", json!({})),
             FieldAct::Corrector | FieldAct::KeyMixer | FieldAct::Splitter | FieldAct::Combiner => {
                 let at = self.effects_page.grade_spot.unwrap_or_default();
                 let add = match act {
@@ -3403,7 +3515,7 @@ impl Workspace {
             }
         };
         let field = match method {
-            "grade.add" | "grade.cleanup" => "clip",
+            "grade.add" | "grade.cleanup" | "grade.alpha.add" | "grade.alpha.remove" => "clip",
             _ => "clips",
         };
         self.effects_page.graded = None;
@@ -3510,7 +3622,7 @@ impl Workspace {
         };
         let mut node_act: Option<(NodeAct, u32)> = None;
         let mut field_act: Option<FieldAct> = None;
-        let shared_nodes = (self.project_shared()).filter(|_| !matches!(of, GradeOf::Timeline));
+        let shared_nodes = self.project_shared();
         let group = matches!(of, GradeOf::Group(..));
         let menu = |ui: &mut Ui, p: &Port| {
             let Port::Node(n) = *p else {
@@ -3528,10 +3640,11 @@ impl Workspace {
         };
         let room = ui.available_rect_before_wrap();
         let clip = matches!(of, GradeOf::Clip(..));
+        let alpha = clip.then_some(stored.alpha.is_some());
         let done = match listed {
             true => node_editor::list(ui, &mut self.effects_page.grade_view, &graph, menu),
             false => node_editor::show(ui, &mut self.effects_page.grade_view, &graph, menu, |ui| {
-                field_menu(ui, &mut field_act, clip)
+                field_menu(ui, &mut field_act, (clip, alpha))
             }),
         };
         if let Some(to) = layer_dots(ui, room, &self.grade_choice()) {

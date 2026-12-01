@@ -6,16 +6,17 @@ use crate::error::{Error, Result};
 use crate::keyframes::PictureValue;
 use crate::model::{
     AdaptiveMode, ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping, BlurFilter,
-    Border, CellShape, Clip, ClipScaling, CompositeMode, Composition, Crop, DaySky, DynamicZoom,
-    Effect, EffectKeys, EffectKind, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod,
-    FindValues, FitCharacters, GaussianBlur, Glow, GlowAlpha, GlowFraming, GlowOutput,
-    GradientRepeat, GradientStop, GradientType, GrainComposite, ImageFormat, InterpolationSpace,
-    Mandelbrot, MandelbrotGradient, Mask, MaskChannel, Merge, MergeEdges, MergeOperator,
-    MosaicBlur, Node, NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind,
-    Picture, PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation, Project, ReferenceTime,
-    ShadingElement, Sharpen, Stabilization, Stabilizing, SubPixel, TextLayout, TextPlus, Tool,
-    TrackKind, Tracker, TrackerMerge, TrackerOperation, Vignette, VignetteMode, VignetteShape,
-    WindowMethod, ZoomBox,
+    Border, CellShape, Clip, ClipScaling, ColorSpaceTransform, ColorType, CompositeMode,
+    Composition, Connect, Crop, DaySky, DynamicZoom, Effect, EffectKeys, EffectKind, EffectValue,
+    FastNoise, FillMethod, FilmGrain, FilterMethod, FindValues, FitCharacters, GaussianBlur, Glow,
+    GlowAlpha, GlowFraming, GlowOutput, GradientRepeat, GradientStop, GradientType, GrainComposite,
+    ImageEdges, ImageFormat, ImageSampling, InterpolationSpace, Mandelbrot, MandelbrotGradient,
+    MappingLevel, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node,
+    NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture,
+    PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation, PointOutput, Project,
+    ReferenceTime, RotationOrder, ShadingElement, ShadingMapping, Sharpen, SortBy, Stabilization,
+    Stabilizing, SubPixel, TextLayout, TextPlus, TextTransform, Tool, TrackKind, Tracker,
+    TrackerMerge, TrackerOperation, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use crate::request::{DynamicZoomSet, NodeInput, StabilizationSet};
 
@@ -407,7 +408,7 @@ fn vignette_checked(v: &Vignette) -> Result<Vignette> {
         within(
             Some(c),
             Vignette::PLACES,
-            "a Vignette's center is from -1000000 to 1000000",
+            "a Vignette's center is from 0 to 1",
         )?;
     }
     within(
@@ -561,7 +562,23 @@ fn kind_checked(kind: &EffectKind) -> Result<EffectKind> {
         EffectKind::FilmGrain(g) => EffectKind::FilmGrain(Box::new(grain_checked(g)?)),
         EffectKind::Vignette(v) => EffectKind::Vignette(vignette_checked(v)?),
         EffectKind::Sharpen(s) => EffectKind::Sharpen(sharpen_checked(s)?),
-        EffectKind::ColorSpaceTransform(t) => EffectKind::ColorSpaceTransform(t.clone()),
+        EffectKind::ColorSpaceTransform(t) => {
+            EffectKind::ColorSpaceTransform(transform_checked(t)?)
+        }
+    })
+}
+
+fn transform_checked(t: &ColorSpaceTransform) -> Result<ColorSpaceTransform> {
+    within(
+        t.max_output,
+        ColorSpaceTransform::MAX_OUTPUTS,
+        "a Color Space Transform's max output is from 48 to 10000 nits",
+    )?;
+    Ok(ColorSpaceTransform {
+        max_output: t
+            .max_output
+            .filter(|m| *m != ColorSpaceTransform::MAX_OUTPUT),
+        ..t.clone()
     })
 }
 
@@ -613,7 +630,7 @@ fn plain_node_checked(n: &Node) -> Result<Node> {
         Tool::Polygon(m) => Tool::Polygon(mask_checked(m, "polygon")?),
         Tool::Tracker(t) => Tool::Tracker(tracker_checked(t)?),
         Tool::Merge(m) => Tool::Merge(merge_checked(m)?),
-        Tool::TextPlus(t) => Tool::TextPlus(text_checked(t)?),
+        Tool::TextPlus(t) => Tool::TextPlus(Box::new(text_checked(t)?)),
         Tool::Background(b) => Tool::Background(background_checked(b)?),
         Tool::FastNoise(f) => Tool::FastNoise(noise_checked(f)?),
         Tool::Plasma(p) => Tool::Plasma(plasma_checked(p)?),
@@ -1039,20 +1056,53 @@ fn text_checked(t: &TextPlus) -> Result<TextPlus> {
         ("vertical justify", t.vertical_justify),
         ("horizontal justify", t.horizontal_justify),
         ("layout size", t.layout_size),
+        ("position on path", t.position_on_path),
+        ("word spacing", t.word_spacing),
+        ("center z", t.center_z),
+        ("perspective", t.perspective),
     ];
     for (what, v) in values {
         let why = format!("a text's {what} is from -1000000 to 1000000");
         within(v, TextPlus::VALUES, &why)?;
     }
+    let most = Mask::POINTS_KEPT;
+    if t.path.len() > most {
+        return Err(Error::invalid(format!(
+            "a text's path has at most {most} points, not {}",
+            t.path.len()
+        )));
+    }
+    for v in t.path.iter().flatten().flatten() {
+        let why = "a text's path points are from -1000000 to 1000000";
+        within(Some(*v), TextPlus::VALUES, why)?;
+    }
+    for (what, c) in [
+        ("character", &t.character),
+        ("word", &t.word),
+        ("line", &t.line),
+    ] {
+        let why = format!("a text's {what} angles are from -1000000 to 1000000 degrees");
+        for v in [c.angle, c.x_rotation, c.y_rotation] {
+            within(v, Mask::TURNS, &why)?;
+        }
+        let parts = [c.pivot_z, c.shear_x, c.shear_y, c.size_x, c.size_y];
+        for v in c.pivot.into_iter().flatten().map(Some).chain(parts) {
+            let why =
+                format!("a text's {what} pivot, shears and sizes are from -1000000 to 1000000");
+            within(v, TextPlus::VALUES, &why)?;
+        }
+    }
     for (what, v) in [("width", t.width), ("height", t.height)] {
         let why = format!("a text's {what} is from 0 to 1000000");
         within(v, Mask::SIZES, &why)?;
     }
-    within(
-        t.angle,
-        Mask::TURNS,
-        "a text's angle is from -1000000 to 1000000 degrees",
-    )?;
+    for v in [t.angle, t.x_rotation, t.y_rotation] {
+        within(
+            v,
+            Mask::TURNS,
+            "a text's angles are from -1000000 to 1000000 degrees",
+        )?;
+    }
     let mut shading = Vec::new();
     for s in &t.shading {
         let s = shading_checked(s)?;
@@ -1083,6 +1133,17 @@ fn text_checked(t: &TextPlus) -> Result<TextPlus> {
         fit_characters: t.fit_characters.filter(|f| *f != FitCharacters::Spacing),
         center: t.center.filter(|c| *c != Mask::MIDDLE),
         layout_size: t.layout_size.filter(|v| *v != 1.0),
+        position_on_path: t.position_on_path.filter(|v| *v != TextPlus::ALONG),
+        word_spacing: t.word_spacing.filter(|v| *v != 1.0),
+        x_rotation: t.x_rotation.filter(|v| *v != 0.0),
+        y_rotation: t.y_rotation.filter(|v| *v != 0.0),
+        rotation_order: t.rotation_order.filter(|o| *o != RotationOrder::Xyz),
+        sort_by: t.sort_by.filter(|s| *s != SortBy::Priority),
+        center_z: t.center_z.filter(|v| *v != 0.0),
+        perspective: t.perspective.filter(|v| *v != 1.0),
+        character: t.character.plain(),
+        word: t.word.plain(),
+        line: t.line.plain(),
         angle: t.angle.filter(|v| *v != 0.0),
         ..t.clone()
     })
@@ -1106,6 +1167,10 @@ fn plain_shading_checked(s: &ShadingElement) -> Result<ShadingElement> {
     }
     let why = "a shading element's opacity is from 0 to 1";
     within(s.opacity, ShadingElement::OPACITIES, why)?;
+    for (what, v) in [("glow", s.softness_glow), ("blend", s.softness_blend)] {
+        let why = format!("a shading element's softness {what} is from 0 to 1");
+        within(v, ShadingElement::PARTS, &why)?;
+    }
     let amounts = [
         ("thickness", s.thickness),
         ("round", s.round),
@@ -1123,10 +1188,23 @@ fn plain_shading_checked(s: &ShadingElement) -> Result<ShadingElement> {
         ("priority", s.priority),
         ("offset", x),
         ("offset", y),
+        ("offset z", s.offset_z),
+        ("mapping size", s.mapping_size),
+        ("mapping aspect", s.mapping_aspect),
     ];
     for (what, v) in shifts {
         let why = format!("a shading element's {what} is from -1000000 to 1000000");
         within(v, ShadingElement::SHIFTS, &why)?;
+    }
+    let c = &s.transform;
+    let why = "a shading element's angles are from -1000000 to 1000000 degrees";
+    for v in [c.angle, c.x_rotation, c.y_rotation, s.mapping_angle] {
+        within(v, Mask::TURNS, why)?;
+    }
+    let parts = [c.pivot_z, c.shear_x, c.shear_y, c.size_x, c.size_y];
+    for v in c.pivot.into_iter().flatten().map(Some).chain(parts) {
+        let why = "a shading element's pivot, shears and sizes are from -1000000 to 1000000";
+        within(v, ShadingElement::SHIFTS, why)?;
     }
     let usual = ShadingElement::new(s.element);
     Ok(ShadingElement {
@@ -1143,7 +1221,25 @@ fn plain_shading_checked(s: &ShadingElement) -> Result<ShadingElement> {
         round: s.round.filter(|v| *v != 0.0),
         softness_x: s.softness_x.filter(|v| *v != usual.usual_soft()),
         softness_y: s.softness_y.filter(|v| *v != usual.usual_soft()),
+        softness_glow: s.softness_glow.filter(|v| *v != 0.0),
+        softness_blend: s.softness_blend.filter(|v| *v != 1.0),
         offset: s.offset.filter(|o| *o != usual.usual_shift()),
+        offset_z: s.offset_z.filter(|v| *v != 0.0),
+        color_type: s.color_type.filter(|c| *c != ColorType::Solid),
+        stops: stops_checked(&s.stops)?,
+        mapping_level: s.mapping_level.filter(|l| *l != MappingLevel::Character),
+        mapping_angle: s.mapping_angle.filter(|v| *v != 0.0),
+        mapping_size: s.mapping_size.filter(|v| *v != 1.0),
+        mapping_aspect: s.mapping_aspect.filter(|v| *v != 1.0),
+        shading_mapping: s
+            .shading_mapping
+            .filter(|m| *m != ShadingMapping::default()),
+        image_sampling: s.image_sampling.filter(|v| *v != ImageSampling::default()),
+        image_edges: s.image_edges.filter(|e| *e != ImageEdges::default()),
+        transform: TextTransform {
+            rotation_order: None,
+            ..s.transform.plain()
+        },
         priority: s.priority.filter(|v| *v != usual.usual_rank()),
         ..s.clone()
     })
@@ -1281,9 +1377,63 @@ fn plain_pattern_checked(p: &Pattern) -> Result<Pattern> {
 }
 
 fn connect_checked(c: &Composition, n: &Node) -> Result<()> {
-    let Some(k) = &n.connect else {
-        return Ok(());
+    let tracked = |t: &str| c.node(t).and_then(|x| x.tool.tracker()).is_some();
+    let no_tracker = |t: &str| {
+        Error::invalid(format!(
+            "{} follows {t}, but the composition has no tracker {t}",
+            n.name
+        ))
     };
+    if let Some(k) = &n.connect {
+        center_connect_checked(c, n, k)?;
+        if !tracked(&k.tracker) {
+            return Err(no_tracker(&k.tracker));
+        }
+    }
+    if !n.connect_numbers.is_empty() && n.tool.tracker().is_some() {
+        return Err(Error::invalid(format!(
+            "{} is a tracker: its numbers follow no tracker",
+            n.name
+        )));
+    }
+    for (i, k) in n.connect_numbers.iter().enumerate() {
+        let what = k.value.name();
+        if k.value.pair() || k.value.switch() || !n.takes(k.value) {
+            return Err(Error::invalid(format!(
+                "{} ({}) has no number {what} to follow a tracker",
+                n.name,
+                n.tool.label()
+            )));
+        }
+        if let Tool::Merge(m) = &n.tool
+            && m.locks(k.value)
+        {
+            return Err(Error::invalid(format!(
+                "{}'s {what} is the size of the picture while auto_resolution is on",
+                n.name
+            )));
+        }
+        if n.connect_numbers[..i].iter().any(|o| o.value == k.value) {
+            return Err(Error::invalid(format!(
+                "{} follows two outputs with its {what}: give one",
+                n.name
+            )));
+        }
+        if !tracked(&k.tracker) {
+            return Err(no_tracker(&k.tracker));
+        }
+        let usual = n.usual_point(k.value).map(|[x, _]| x);
+        if n.read(k.value).map(|(x, _)| x) != usual || !n.keys_of(k.value).is_empty() {
+            return Err(Error::invalid(format!(
+                "{} follows a tracker with its {what}, so it is at its usual value, with no keyframes",
+                n.name
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn center_connect_checked(c: &Composition, n: &Node, k: &Connect) -> Result<()> {
     let Some((own, _)) = n.read_point(EffectValue::Center) else {
         return Err(Error::invalid(format!(
             "{} ({}) has no center to follow a tracker",
@@ -1291,6 +1441,7 @@ fn connect_checked(c: &Composition, n: &Node) -> Result<()> {
             n.tool.label()
         )));
     };
+    let output = k.output.unwrap_or_default();
     if k.size && !n.tool.is_mask() {
         return Err(Error::invalid(format!(
             "{} ({}) is no mask: only a mask grows and turns with a pattern",
@@ -1298,17 +1449,32 @@ fn connect_checked(c: &Composition, n: &Node) -> Result<()> {
             n.tool.label()
         )));
     }
-    if c.node(&k.tracker).and_then(|t| t.tool.tracker()).is_none() {
+    if k.size && output != PointOutput::OffsetPosition {
         return Err(Error::invalid(format!(
-            "{} follows {}, but the composition has no tracker {}",
-            n.name, k.tracker, k.tracker
+            "{} grows and turns with a pattern only when it follows offset_position",
+            n.name
         )));
     }
-    if c.pattern(k).is_none() {
-        return Err(Error::invalid(format!(
-            "{} follows pattern {} of {}, but {} has no pattern {}",
-            n.name, k.pattern, k.tracker, k.tracker, k.pattern
-        )));
+    match (k.pattern, output) {
+        (None, PointOutput::OffsetPosition | PointOutput::PerspectiveOffsetPosition) => {
+            return Err(Error::invalid(format!(
+                "{} follows an output of a pattern of {}: give `pattern`",
+                n.name, k.tracker
+            )));
+        }
+        (Some(_), PointOutput::SteadyAxis) => {
+            return Err(Error::invalid(format!(
+                "{} follows steady_axis, an output of all of {}: leave out `pattern`",
+                n.name, k.tracker
+            )));
+        }
+        (Some(q), _) if c.node(&k.tracker).is_some() && c.pattern(k).is_none() => {
+            return Err(Error::invalid(format!(
+                "{} follows pattern {q} of {}, but {} has no pattern {q}",
+                n.name, k.tracker, k.tracker
+            )));
+        }
+        _ => {}
     }
     let mut usual = n.clone();
     usual.center_to_usual();
@@ -1530,27 +1696,52 @@ fn stabilization_checked(s: &Stabilization) -> Result<Option<Stabilization>> {
     Ok((!out.is_usual()).then_some(out))
 }
 
-pub fn footage(p: &Project, ti: usize, c: &Clip) -> Result<crate::model::Media> {
+pub fn steadies(p: &Project, ti: usize, c: &Clip) -> Result<Vec<crate::model::Media>> {
     takes(p, ti, c)?;
-    let media = p
-        .media(&c.media)
-        .filter(|m| !c.is_block() && m.info.video.is_some() && !m.is_still());
-    media.cloned().ok_or_else(|| {
+    let shown = match p.clip_compound(c) {
+        Some(_) if !c.is_generator() => {
+            let mut all = Vec::new();
+            inside(p, c, &mut all);
+            Some(all)
+        }
+        _ => p
+            .media(&c.media)
+            .filter(|m| !c.is_block() && m.info.video.is_some())
+            .map(|m| vec![m.clone()]),
+    };
+    shown.ok_or_else(|| {
         Error::invalid(format!(
-            "{} is not footage: only a clip from a video file takes a stabilization",
+            "{} takes no stabilization: only a clip of a file or a compound clip does",
             c.id
         ))
     })
+}
+
+fn inside(p: &Project, c: &Clip, all: &mut Vec<crate::model::Media>) {
+    match p.clip_compound(c) {
+        Some(k) => {
+            for inner in p.compound_tracks(k).iter().flat_map(|t| &t.clips) {
+                inside(p, inner, all);
+            }
+        }
+        None => {
+            if let Some(m) = p.media(&c.media)
+                && !all.iter().any(|a| a.id == m.id)
+            {
+                all.push(m.clone());
+            }
+        }
+    }
 }
 
 pub fn stabilizable(
     p: &Project,
     id: &str,
     set: &StabilizationSet,
-) -> Result<(crate::model::Media, Stabilization)> {
+) -> Result<(Vec<crate::model::Media>, Stabilization)> {
     let (ti, ci) = locate(p, id)?;
     let c = &p.tracks[ti].clips[ci];
-    let media = footage(p, ti, c)?;
+    let media = steadies(p, ti, c)?;
     let old = c.picture.as_ref().and_then(|x| x.stabilization.clone());
     let next = set.on(&old.unwrap_or_default());
     let checked = stabilization_checked(&next)?.unwrap_or_default();
@@ -1781,7 +1972,7 @@ pub fn set(p: &mut Project, ids: &[String], change: &PictureChange, at: Option<i
         let c = &p.tracks[ti].clips[ci];
         takes(p, ti, c)?;
         if change.stabilization.is_some() {
-            footage(p, ti, c)?;
+            steadies(p, ti, c)?;
         }
         let old = c.picture.clone().unwrap_or_default();
         let next = changed(&old, change);
@@ -2103,6 +2294,14 @@ pub fn effect_shown(e: &Effect) -> Value {
             "input_gamma": t.input_curve(),
             "output_color_space": t.output_space(),
             "output_gamma": t.output_curve(),
+            "tone_mapping": t.tone(),
+            "custom_max_output": t.custom_max(),
+            "max_output": t.max_nits(),
+            "gamut_mapping": t.gamut(),
+            "forward_ootf": t.forward(),
+            "inverse_ootf": t.inverse(),
+            "white_point_adaptation": t.adapts(),
+            "diffuse_white_203": t.white_203(),
         }),
     };
     if let (Some(out), Some(more)) = (out.as_object_mut(), more.as_object()) {
@@ -2154,7 +2353,7 @@ pub fn violation(p: &Project, ti: usize, c: &Clip) -> Option<String> {
         return Some(format!("{} is a generator, which has no composition", c.id));
     }
     if picture.stabilization.is_some()
-        && let Err(e) = footage(p, ti, c)
+        && let Err(e) = steadies(p, ti, c)
     {
         return Some(e.message);
     }

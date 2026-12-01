@@ -2,8 +2,8 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, CursorIcon, Event, EventFilter, ImeEvent, Key, Modifiers, Pos2, Rect, Sense, Stroke,
-    pos2, vec2,
+    self, Color32, CursorIcon, Event, EventFilter, ImeEvent, Key, Modifiers, Pos2, Rect, Sense,
+    Stroke, Vec2, pos2, vec2,
 };
 use egui::text_selection::text_cursor_state::is_word_char;
 use vidcut_av::burn::Letters;
@@ -14,6 +14,8 @@ const MERGE: Duration = Duration::from_secs(1);
 const CARET: f32 = 2.0;
 const SHADE: f32 = 0.45;
 const EMPTY_SHARE: f32 = 0.3;
+const TICK: f32 = 0.15;
+const BRACKET: Color32 = Color32::from_rgb(80, 200, 80);
 
 #[derive(Debug, Clone, Copy)]
 struct Spot {
@@ -100,6 +102,14 @@ impl Line {
         let lo = stops.iter().map(|s| s.0).min().unwrap_or(0);
         let hi = stops.iter().map(|s| s.0).max().unwrap_or(0);
         (lo, hi)
+    }
+
+    fn span(&self, s: &Spot) -> [f32; 2] {
+        if s.x[0] == s.x[1] {
+            [s.x[0], s.x[0] + (self.y[1] - self.y[0]) * EMPTY_SHARE]
+        } else {
+            s.x
+        }
     }
 
     fn gap(&self, p: Pos2) -> f32 {
@@ -212,11 +222,7 @@ impl Laid {
     fn paint(&self, painter: &egui::Painter, (a, b): (usize, usize), fill: egui::Color32) {
         for l in &self.lines {
             for s in l.spots.iter().filter(|s| a <= s.at && s.at < b) {
-                let x = if s.x[0] == s.x[1] {
-                    [s.x[0], s.x[0] + (l.y[1] - l.y[0]) * EMPTY_SHARE]
-                } else {
-                    s.x
-                };
+                let x = l.span(s);
                 let points = vec![
                     l.turn.on(x[0], l.y[0]),
                     l.turn.on(x[1], l.y[0]),
@@ -224,6 +230,25 @@ impl Laid {
                     l.turn.on(x[0], l.y[1]),
                 ];
                 painter.add(egui::Shape::convex_polygon(points, fill, Stroke::NONE));
+            }
+        }
+    }
+
+    fn brackets(&self, painter: &egui::Painter, (a, b): (usize, usize), stroke: Stroke) {
+        for l in &self.lines {
+            let xs = (l.spots.iter())
+                .filter(|s| a <= s.at && s.at < b)
+                .flat_map(|s| l.span(s));
+            let Some((x0, x1)) = xs.fold(None, |r: Option<(f32, f32)>, v| {
+                Some(r.map_or((v, v), |(lo, hi)| (lo.min(v), hi.max(v))))
+            }) else {
+                continue;
+            };
+            let tick = (l.y[1] - l.y[0]) * TICK;
+            for (y, t) in [(l.y[0], tick), (l.y[1], -tick)] {
+                let line = [(x0, y + t), (x0, y), (x1, y), (x1, y + t)];
+                let line = line.map(|(x, y)| l.turn.on(x, y)).to_vec();
+                painter.add(egui::Shape::line(line, stroke));
             }
         }
     }
@@ -236,9 +261,16 @@ struct Step {
     anchor: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Kind {
+    Title,
+    Node,
+}
+
 #[derive(Debug)]
 pub struct Typing {
     pub clip: String,
+    kind: Kind,
     caret: usize,
     anchor: usize,
     press: Option<Pos2>,
@@ -295,8 +327,17 @@ fn printable(s: &str) -> bool {
 
 impl Typing {
     pub fn new(clip: &str, press: Option<Pos2>) -> Self {
+        Self::of(Kind::Title, clip, press)
+    }
+
+    pub fn node(clip: &str, press: Option<Pos2>) -> Self {
+        Self::of(Kind::Node, clip, press)
+    }
+
+    fn of(kind: Kind, clip: &str, press: Option<Pos2>) -> Self {
         Self {
             clip: clip.to_string(),
+            kind,
             caret: usize::MAX,
             anchor: usize::MAX,
             press,
@@ -352,6 +393,10 @@ impl Typing {
         self.remember(text, merge && a == b && !with.contains(char::is_whitespace));
         *text = rich::edited(text, (a, b), with);
         self.to(a + with.chars().count(), false);
+    }
+
+    fn typed(&mut self, text: &mut String, with: &str) {
+        self.put(text, self.range(), with, self.kind == Kind::Title);
     }
 
     fn back_to(&mut self, text: &mut String, step: Step, redo: bool) {
@@ -436,6 +481,9 @@ impl Typing {
                 self.put(text, range, "", false);
             }
             Key::Enter => self.put(text, (a, b), "\n", false),
+            Key::Tab if self.kind == Kind::Node && m.is_none() => {
+                self.put(text, (a, b), "\t", false);
+            }
             Key::A if m.command => {
                 self.anchor = 0;
                 self.to(n, true);
@@ -450,7 +498,7 @@ impl Typing {
                     self.back_to(text, step, true);
                 }
             }
-            Key::Escape => return true,
+            Key::Escape => return self.kind == Kind::Title,
             _ => {}
         }
         false
@@ -516,7 +564,7 @@ impl Typing {
         for e in events {
             let (a, b) = self.range();
             match e {
-                Event::Text(s) if printable(&s) => self.put(text, (a, b), &s, true),
+                Event::Text(s) if printable(&s) => self.typed(text, &s),
                 Event::Paste(s) => {
                     let s = s.replace("\r\n", "\n").replace('\r', "\n");
                     self.put(text, (a, b), &s, false);
@@ -549,8 +597,8 @@ impl Typing {
         }
         let pointer = ui.input(|i| i.pointer.interact_pos());
         let shift = ui.input(|i| i.modifiers.shift);
-        if resp.is_pointer_button_down_on()
-            && ui.input(|i| i.pointer.primary_pressed())
+        if ui.input(|i| i.pointer.primary_pressed())
+            && (resp.is_pointer_button_down_on() || resp.clicked())
             && let Some(c) = pointer.and_then(|p| laid.hit(p))
         {
             self.to(c, shift);
@@ -583,11 +631,12 @@ impl Typing {
         text: &str,
         laid: &Laid,
         outline: [Pos2; 4],
+        area: Option<Rect>,
     ) -> (Option<String>, bool) {
         let id = ui.scope_id().with(("title-text", &self.clip));
-        let rect = Rect::from_points(&outline).expand(CARET * 2.0);
-        let resp = ui.interact(rect, id, Sense::click_and_drag());
-        if resp.hovered() {
+        let over = Rect::from_points(&outline).expand(CARET * 2.0);
+        let resp = ui.interact(area.unwrap_or(over), id, Sense::click_and_drag());
+        if resp.hover_pos().is_some_and(|p| over.contains(p)) {
             ui.ctx().set_cursor_icon(CursorIcon::Text);
         }
         let n = rich::plain(text).chars().count();
@@ -626,11 +675,33 @@ impl Typing {
 
     pub fn paint(&self, ui: &egui::Ui, laid: &Laid, outline: [Pos2; 4], clip: Rect) {
         let painter = ui.painter_at(clip);
+        let ends = laid.caret_ends(self.caret);
+        match self.kind {
+            Kind::Title => self.paint_title(ui, &painter, laid, ends),
+            Kind::Node => {
+                laid.brackets(&painter, self.range(), Stroke::new(CARET / 2.0, BRACKET));
+                painter.line_segment(ends, Stroke::new(CARET, Color32::WHITE));
+                let top = Rect::from_center_size(ends[0], Vec2::splat(CARET * 2.5));
+                painter.rect_filled(top, 0.0, Color32::WHITE);
+            }
+        }
+        let rect = Rect::from_points(&outline);
+        let cursor_rect = Rect::from_points(&ends).expand(CARET / 2.0);
+        ui.ctx().output_mut(|o| {
+            o.ime = Some(egui::output::IMEOutput {
+                purpose: egui::IMEPurpose::Normal,
+                rect,
+                cursor_rect,
+                should_interrupt_composition: false,
+            });
+        });
+    }
+
+    fn paint_title(&self, ui: &egui::Ui, painter: &egui::Painter, laid: &Laid, ends: [Pos2; 2]) {
         let visuals = ui.visuals();
         let fill = visuals.selection.bg_fill.gamma_multiply(SHADE);
-        laid.paint(&painter, self.range(), fill);
+        laid.paint(painter, self.range(), fill);
         let style = &visuals.text_cursor;
-        let ends = laid.caret_ends(self.caret);
         let on = if style.blink {
             let period = style.on_duration + style.off_duration;
             let t = self.since.elapsed().as_secs_f32() % period;
@@ -648,15 +719,5 @@ impl Typing {
         if on {
             painter.line_segment(ends, Stroke::new(CARET, style.stroke.color));
         }
-        let rect = Rect::from_points(&outline);
-        let cursor_rect = Rect::from_points(&ends).expand(CARET / 2.0);
-        ui.ctx().output_mut(|o| {
-            o.ime = Some(egui::output::IMEOutput {
-                purpose: egui::IMEPurpose::Normal,
-                rect,
-                cursor_rect,
-                should_interrupt_composition: false,
-            });
-        });
     }
 }

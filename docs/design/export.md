@@ -472,10 +472,16 @@ To the encoder:
 The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-40954096-41044109)):
 
 - `VideoSettings::written_size` gives the size that the encoder gets. H.264 and HEVC round an odd side up. DNxHR rounds an odd width up, but DNxHR 444 keeps it. The other codecs keep the side.
-- `VideoSettings::drawn_size` gives the size of the draw: the written size with a `video.width` and `video.height`, or else the size of the timeline.
-  - Why: a custom size fits the picture into the file's size with one draw ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-40954096-41044109)).
+- `VideoSettings::drawn_size` gives the size of the draw:
+  - With no `video.width` and `video.height`, the size of the timeline.
+  - With a custom size of the timeline's shape, the written size.
+    - Why: a custom size fits the picture into the file's size with one draw ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-40954096-41044109)).
+  - With a custom size of another shape, the smallest size of the timeline's shape that covers the fit of the frame in the file (`frame_drawn`).
+    - Why: the whole frame of the timeline fits into the file, centered, with its bars ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-40954096-41044109)).
+    - Where the fit has whole sides, the draw has the size of the fit, and `scale_whole` uses the factor 1.
 - `export::validate` refuses a `video.width` or `video.height` outside `TIMELINE_SIDE`.
-- With a rounded side of the timeline, the draw stays at the size of the timeline (`VideoFrames::written_at`, `Screen::write_at`).
+- When the draw is not at the written size, `VideoFrames::written_at` and `Screen::write_at` keep the written size.
+  - This occurs with a rounded side of the timeline, and with a custom size of another shape.
 - `Screen::encoded` then draws that `Wide` as one picture into a second `Wide` at the written size (`scale_whole`). `fs_encode` reads the second `Wide`.
   - Why: the fit of a layer is at the size of the timeline ([spec §13](../spec.md#the-fit-to-the-timeline)). A draw at the written size gives another factor and other bars.
   - `Level::centered` gives one factor for both axes and centers the picture. It takes the smaller factor, so that the whole picture fits.
@@ -919,10 +925,21 @@ The effects of a picture ([spec §8.16](../spec.md#816-effects-pp-765-3526-3536)
   - The fit of the picture sets its size (`OnFrame.fit`). Thus a Zoom and a Pan do not change the shape.
 - `place::Sharpening` holds the gain of each band of a Sharpen, for the brightness and for the colors.
   - A Sharpen with all gains at 0 and Use Alpha on is no work at all (`Sharpening::still`).
-- `place::Converting` holds the two curves and the matrix of a Color Space Transform.
-  - `color_spaces::Curve` gives each curve as a kind and eight numbers (`Curve::shader`). One kind serves all the curves of one form.
-  - `color_spaces::between` makes the matrix through CIE XYZ, from the primaries of `TransformSpace::primaries`.
-  - The same input and output with Use Alpha on is no work at all (`Converting::still`).
+- `place::Converting` holds the two curves, the matrix, the two OOTFs, the gamut clip and the tone clip of a Color Space Transform.
+  - `Converting::white` is the nits of 1.0 for the ST2084 and HLG curves: `REFERENCE_WHITE`, or `SDR_PEAK` with the 203-nit box off.
+  - `place::Toning` holds Tone Mapping Clip: the `Light` of each side, the two steps between scene and display light, and Max. Output.
+  - `TransformGamma::light` gives the kind of light of each gamma. `Toning::of` decides the steps from the two kinds.
+    - A scene side holds the top of its curve, if the curve has one (`Curve::top`). An HDR side holds its peak and the limit of its display light.
+  - `color_spaces::Curve` gives each curve as a kind and twelve numbers (`Curve::shader`). One kind serves all the curves of one form.
+  - `color_spaces::between` makes the matrix through CIE XYZ, from the primaries and the white of `TransformSpace::primaries`.
+  - `color_spaces::adapted` adds a linear CAT02 between the two whites. `Converting::of` takes it when Use White Point Adaptation is on.
+  - `TransformGamma::ootf` gives the scale and the gain of the OOTF of a gamma. `Ootf::curves` gives its two curves: Rec.709 and Gamma 2.4.
+    - Thus the OOTF uses the curves of the menus, and no second copy of them.
+  - The same input and output, no OOTF and no clip is no work at all (`Converting::still`).
+  - Use timeline is an item of `TransformSpace` and `TransformGamma`. `TransformSpace::on` and `TransformGamma::on` give the item for a timeline.
+    - `Screen::draw` sets each Use timeline to the timeline color space before it places the layers (`Picture::on_timeline`).
+    - Why there: each picture goes through `Screen::draw`, and only it knows the timeline color space of the frame.
+    - Elsewhere, Use timeline gives the SDR timeline. The size and the bounds of a layer do not change with it.
   - `color_spaces` also has the primaries and the matrices of the scopes and the HDR metadata. Thus each set of primaries is in one place.
 
 The draw:
@@ -978,7 +995,18 @@ The draw:
 - `fs_color_transform` does a Color Space Transform in one pass.
   - `curve_decoded` gives the linear light of a code value. `curve_encoded` gives the code value of the linear light.
   - Each switches on the kind of the curve. The kinds are a power, a power with a linear toe, and four forms with a log.
+  - `decoded` and `encoded` work on the three values. They add the kinds PQ and HLG, because HLG uses the luminance of the three.
+    - PQ uses `decode` of `transfer.wgsl` and `encode` of `picture.wgsl`. HLG uses `hlg_scene` and `hlg_signal` of `transfer.wgsl`.
+    - Thus the timeline and the effect share one copy of each HDR curve.
+  - `scene_to_display` and `display_to_scene` do the OOTF with `encoded` and `decoded`.
+  - Tone Mapping Clip uses the same two functions for its steps between scene and display light. `reach` gives the scale of an HDR side.
+    - `tone_levels` finds the peaks, the top, the low end and the limit from the two curves: `decoded` at the codes 0 and 1.
+    - Why in the shader: the curves are only in WGSL. A second copy in Rust could drift from the first.
+    - `displayed` does the steps after the matrix. Then the display light stops at the limit, when there is one.
+    - The codes of the low end and of a gray at the top, through the same steps, bound the code (`fs_color_transform`).
+    - Why on the code: for each curve without HLG, a stop on the code is a stop on the light. HLG takes its luminance before the stop.
   - With the same color space in and out, it skips the matrix. Why: a code value far above 1 can decode past the range of a 32-bit float, and 0 × infinity is NaN.
+  - It always works on the color without its alpha and multiplies the output by the alpha. Use Alpha does not change it.
 - A canvas with fewer pixels than the frame draws a frame with a Sharpen whole, at the frame size (`place::whole_frame`, `Working::at_frame_size`).
   - A second `Screen` draws the layers, the compound clips, the adjustment clips and the timeline grade at the frame size (`Screen::draw_whole`).
   - `Blurred::scaled` then scales that picture onto the canvas once. The subtitles and the output LUT come after it.
@@ -1004,12 +1032,17 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - A link also holds the order in which it was made (`made`). Two links are the same when they leave the same output, whatever their order.
   - A link from a splitter also holds which of its three RGB outputs it leaves (`GradeLink::output`).
   - `Grade::output` is the link that goes out.
+  - `Grade::alpha` is the Alpha Output of a clip grade (`AlphaOutput`), with the link that gives the alpha of the clip.
+    - `Grade::ends_mut` gives both links. Thus a renumber, a removed node and `stamped` change the alpha link as they change the output.
+    - A splitter output does not go to the alpha link, as it does not go to a key input. The key slot of a link reads channel 0 only.
+      - Thus `ops::grade::checked` refuses it, and a removed node whose input is a splitter leaves the alpha link empty.
+    - `Grade::stacked` keeps the alpha link of the last layer that has one.
   - Why: a key output can go to an RGB input, and an RGB output to a key input. The place of a link gives only the kind of its input.
   - `ops::grade::checked` refuses a number past the last node, a node on its own input and a loop.
   - It also refuses a key from a node with no key output, and a picture from a key mixer (`gives`).
   - It also refuses a corrector without one input and a mixer without an input.
   - It also refuses a splitter without one input, a combiner without three inputs and a link from a splitter into a key input.
-  - `ops::grade` changes the tree for `grade.add`, `grade.remove`, `grade.connect` and `grade.input.remove`. A removed node gives each node after it one number less (`renumbered`).
+  - `ops::grade` changes the tree for `grade.add`, `grade.remove`, `grade.connect`, `grade.input.remove`, `grade.alpha.add` and `grade.alpha.remove`. A removed node gives each node after it one number less (`renumbered`).
   - After `grade.add` and `grade.connect`, `stamped` gives each new link the next `made` number. After `grade.add`, `walked` numbers the nodes again, in the order of a walk from the source.
   - Why: the node numbers then follow the measured rule of the spec (§8.21).
 - A clip grade holds node stack layer 1 in its own nodes and the layers after it in `Grade::layers`. Each layer is a `Grade` of its own.
@@ -1026,8 +1059,10 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - After each request, `ops::shared::synced` gives the settings of the shared node to each copy that differs, in each timeline and compound clip. It unlinks a copy of no shared node.
   - Why: a copied clip, grade or still brings its copies. The copies then follow the shared node.
   - `synced` writes only to the tracks that hold such a copy. Thus a request that changes no copy copies no track.
-  - The timeline grade has no copies: `ops::grade::store` and the import of a timeline unlink them (`Grade::unshared`).
-  - A group grade holds copies. `each_copy` also walks `ColorGroup::pre` and `ColorGroup::post`.
+  - The timeline grade and a group grade hold copies. `each_node` also walks `Timeline::grade`, `ColorGroup::pre` and `ColorGroup::post`.
+  - The import of a timeline unlinks the copies in its timeline grade and its group grades (`Grade::unshared`). Why: the file has no shared nodes.
+  - Each shared node has a label, and no two have the same label. `share` gives a node with no label one. `took` refuses a change that breaks this (`labels_free`).
+  - `CopiedNode::shared` carries the link of a copied node. `ops::grade::paste` then makes the target a copy (`GradeNode::take_shared`).
   - A group grade has no keyframes. Thus `took` refuses a keyframe on a shared node with a copy in a group grade (`in_group`).
   - `grade.cleanup` sets the place of each node (`cleanup`, `spread`). The column comes from its longest path from the source. The row comes from the nodes that take its picture.
   - With an `area`, `filled` then stretches the columns and the rows to fill it. The nodes never come closer than in the grid.
@@ -1035,6 +1070,7 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - `grade.apply` puts a whole clip grade in other clips (`ops::grade::apply`). The keyframes keep their source frames, because a clip grade keeps its keyframes on source frames.
   - `grade.ripple` (`ops::ripple::ripple`) compares the JSON of two `CopiedNode` values, part by part. Why: one comparison covers each setting of a corrector, also a new one.
     - A part that only one side has goes whole. Why: a part at its usual value is left out of the JSON, and a part of it could be incomplete.
+    - A Custom curve of one channel goes whole (`WHOLE_LISTS`). Why: the points of two curves do not mix into a valid curve.
     - Each target then takes the changed parts on a copy of its own settings, and `grade.paste` stores it.
     - `on_keys` puts the same parts on each keyframe of the target. A keyframe leaves out a part at its usual value, so `on_keys` adds that part first.
     - When the keyframes of the source changed, they go whole, and `on_keys` does nothing.
@@ -1071,10 +1107,15 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
     - The stages after them read the slot as any picture or key. Thus no stage looks at the kind of the link on its input.
     - A gray picture reads the source for its alpha. Thus the source stays until the last `Gray` pass.
     - `grade::passed` takes a gray picture as a picture from the source. A Parallel Mixer with a gray picture on an input thus has the source as its base.
+  - The link of the Alpha Output counts as one more reader of a key slot. After the last node, an `Alpha` pass changes the output with `fs_key_alpha`.
+    - It clamps the key to 0 to 1 and multiplies the alpha of the picture by it. The colors without their alpha stay.
+    - Why: the picture of a clip is premultiplied, and its alpha holds the crop and the soft edge. The placement then composites it as any clip with alpha.
+    - The plans that read the picture into a node for analysis leave the Alpha Output out (`mask_plan`, `solo_plan`).
   - `key_steps` gives the steps of the key of a node. Each step folds one key into the key so far (`KeyFold`, `key_join`), in the order of the spec ([spec §8.21](../spec.md#821-color-page-nodes-pp-33853399-34093415)).
     - A corrector folds the key of its windows first, then the key of its qualifier, its Magic Mask and the key on its key input. A key mixer folds its Mask inputs, then its Matte inputs.
     - A qualifier at its usual values is no step. The Matte of the Qualifier row folds as a Matte input. The Mask of the row folds as a Mask input.
     - The last step clamps the key and applies the Key Output.
+    - A Magic Mask that is the only step takes its key with no join (`KeyFold::alone`).
   - `shape_of` tells if the key of a node is one value for all pixels (`Shape::Flat`) or a texture (`Shape::Map`). Flat keys fold on the CPU and cost no pass.
   - A `KeyFold` pass folds a texture key with `fs_key_fold`. A node with windows and no key input keeps its one `Key` pass.
   - A `Qualify` pass makes the key of a qualifier with `fs_key_qualify`, from the picture that comes into the node (`Qualifying`).
@@ -1097,6 +1138,15 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
     - A `Clear` pass sets the channel of an input with no link to 0.
   - A corrector whose picture no node reads gives only its key. It gets no `Correct` pass, except in `Graded::tapped`, where its thumbnail shows its picture.
   - `Keying::shaped` gives each window in pixels of the timeline frame, in the order of the join ([spec §8.23](../spec.md#823-windows-pp-32653279)). `fs_window_key` makes the key, with the Key Output.
+  - `track_on` gives the matrix of a tracked window in pixels of the timeline frame, with y down.
+    - `Shaped::track` holds its inverse. `window_moved` maps each pixel with it before `window_one` and `window_curve` read the pixel.
+    - Why: the key of a tracked circle is its own key at the place that the inverse of the matrix gives ([spec §8.23](../spec.md#823-windows-pp-32653279)).
+    - A polygon has the identity as `Shaped::track`. `moved` moves its corners before they go to whole pixels. Why: the measured polygon fits this.
+    - A linear window has the identity too. `shaped_on` puts its corners in pixels of the frame and moves them (`Outline::Linear`, `quad`).
+      - `ramp` holds half the width of the ramp of each side, in pixels of the frame.
+      - It is the distance from the moved side to the moved outer end of the softness at the first corner of the side.
+      - `inside` is the sign that makes the distance to a side positive inside. It changes when the matrix mirrors the window.
+      - Why: each measured ramp has one width along its side. Without a track, this gives the key that the window has in its own frame.
   - A curve goes to the GPU as two closed paths of lines: the inner and the outer path (`flattened`, `mitred`).
   - A curve with dragged softness points gets each path from its own points: the curve points with their moves (`inner`, `outer`).
     - `flatten_into` halves each Bezier segment until its handles are within `FLAT_ERROR` pixel of the chord, `FLAT_DEPTH` times at most.
@@ -1156,6 +1206,13 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - `tone_tables` holds the measured change of each control at the `TONE_AMOUNTS`. Each change is a table of `TONE_SIZE` values from 0 to `TONE_TOP`.
   - Between the amounts, a cubic through the four nearest amounts gives the change.
   - Below 0, the curve is a line through 0, with the mean slope from 0 to `TONE_LOW`. Above `TONE_TOP`, it continues with its slope from `TONE_HIGH` to `TONE_TOP`.
+  - Each Custom curve gives a table of `CURVE_TABLE` changes (`curve_table`). Entry i is the curve at i / `CURVE_STEPS`, minus that input, times Intensity / 100.
+  - `curves::on_chain` gives the curve, with y found from x. Past the end anchors it goes on along the end handle.
+  - Neutral curves give no table. The flag in `boost.z` then skips `grade_custom`.
+  - Each Hue and Sat curve gives a table of `HSL_TABLE` values (`hsl_table`). Entry i is the curve at i / `HSL_STEPS`.
+  - `curves::hsl_chain` makes the Bezier chain of a Hue and Sat curve from its anchors. A hue curve gets the repeated anchors before and after it.
+  - The table of Hue vs Hue holds the turn in radians, with the sign of the stored list. The other tables hold the gains.
+  - With all six curves at their usual lists, there is no table. The flag in `boost.w` then skips `grade_hsl`.
 - The tone stage needs a filtered luma. A fast guided filter makes it on a smaller copy of the luma (`grade_into`):
   - `tone_filter` gives the size of the copy and the radius of the box. The scale is the width divided by `TONE_SCALE_WIDTH`, from 1 to `TONE_MOST_SCALE`.
   - The radius is the longer side divided by `TONE_RADIUS_STEP`, rounded up, then divided by the scale. Thus the filter reaches the same part of the picture at each size.
@@ -1177,11 +1234,19 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   3. Temp and Tint.
   4. Lift, Gamma, Gain and Offset of each color.
   5. The master values of Lift, Gamma and Gain, on the luma.
-  6. Contrast. Lum Mix sets how much of the luma comes from the master values.
+  6. Contrast, then the Custom curves: the R, G and B curves on each color, the Y curve on the luma of step 5. Lum Mix sets how much of the luma comes from the master values and the Y curve.
   7. The Log wheels.
   8. Saturation and Hue.
+  9. The Hue and Sat curves (`grade_hsl`).
 - The grade works on the colors without their alpha, as an effect with Use Alpha off does.
 - Below 0 and above 1, the Contrast curve and the Log curves continue on straight lines.
+- `grade_custom` reads the table of a curve at `CURVE_STEPS` × input, linear between the entries. Below 0 and above 1 it continues on a line, with the slope of the last `CURVE_SPAN` entries.
+  - Why a table: the renders read the curve from a table with the same step. Thus the shape between the entries is the same.
+- `grade_hsl` finds the hue, the saturation and the luma of its input once. Each curve reads its table at one of them, linear between the entries.
+  - The gains of Hue vs Sat, Lum vs Sat and Sat vs Sat multiply into one saturation gain about the luma.
+  - Hue vs Lum and Sat vs Lum give one luma gain. It adds gray, so Cb and Cr stay.
+  - Hue vs Hue then turns the colors about the gray axis, and puts the luma back.
+  - Why a table of `HSL_STEPS`: the renders keep a spike 0.08 wide at its full height. A coarse table cuts the top off.
 
 The timeline grade (`Timeline::grade`, `grade.set` with `timeline`, the Timeline switch of the Color page):
 
@@ -1204,10 +1269,11 @@ The keyframes of a grade (`GradeKey`, the `grade.keys` requests, the Keyframes p
 
 - `GradeNode::keys` holds the keyframes of a corrector or a Key Mixer (`GradeNode::takes_keyframes`), in the order of their frames.
   - The other mixers have none.
-  - Each `GradeKey` holds every value of the node, its `GradeKeyKind`, and its `start` and `end`.
-  - The values of a corrector are its `Corrector` values, its `KeyInput`, its `Qualifier`, its `KeyOutput` and its windows.
+  - Each `GradeKey` holds every value of the node but its windows, its `GradeKeyKind`, and its `start` and `end`.
+  - The values of a corrector are its `Corrector` values, its `KeyInput`, its `Qualifier` and its `KeyOutput`.
   - The values of a Key Mixer are a `KeyMix` for each input and its `KeyOutput`.
-  - The window list of each keyframe has the shapes of the window list of the node. `ops::grade::checked` refuses other lists.
+  - `GradeWindow::keys` holds the keyframes of each window (`WindowKey`), in the order of their frames. Why: each window has its own keyframe track (spec §8.23).
+  - The window of a `WindowKey` has the shape of its window, and no track, moves, keys or `auto_key` (`GradeWindow::untracked`). `ops::grade::checked` refuses others.
   - The mix list of each keyframe has one `KeyMix` for each input of the node. `ops::grade::checked` refuses other lists.
   - A keyframe of a clip grade is on a source frame, as a `Keyframe` of an effect is. A keyframe of the timeline grade is on a timeline frame.
   - `ops::grade::checked` refuses keyframes on the other mixers, frames out of order, two keyframes on one frame, and a `start` or `end` past `LAST_PROFILE`.
@@ -1216,9 +1282,11 @@ The keyframes of a grade (`GradeKey`, the `grade.keys` requests, the Keyframes p
   - After a Static keyframe, or after the last keyframe, the values of that keyframe hold.
   - After a Dynamic keyframe, `Dissolve::at` gives the weight of the next keyframe. `Corrector::blended` then mixes each value linearly.
   - Why linear: the renders of the spec equal a grade with no keyframes at the blended values (spec §8.22).
+  - A curve blends at each step of its render table: `CURVE_STEPS` for the Custom curves, `HSL_STEPS` for the Hue and Sat curves. The blend has a point at each step.
+  - Why: the curve of a frame between keyframes is the blend of the two curves at each input (spec §8.34). A blend point by point gives another curve.
 - `GradeNode::key_output_at` gives the Key Output on a frame in the same way (`KeyOutput::blended`).
   - Invert cannot blend. It keeps the value of the keyframe before the frame.
-- `GradeNode::windows_at` gives the windows on a frame in the same way (`GradeWindow::blended`).
+- `GradeNode::windows_at` gives the windows on a frame in the same way, each from its own keyframes (`GradeWindow::at`, `GradeWindow::blended`).
   - The Size blends by its scale (`circle_scale`, `linear_scale`), and `circle_size` or `linear_size` gives the Size back.
   - Why: on a circle, the radius moves in a straight line (spec §8.23).
   - On, Invert, Mask, the name, and a point list of another length keep the value of the keyframe before the frame.
@@ -1235,19 +1303,25 @@ The keyframes of a grade (`GradeKey`, the `grade.keys` requests, the Keyframes p
   - `VideoFrames::grading_from` gives an export the timeline frame of its first frame. Each drawn frame then sets the timeline grade of its own frame.
   - `frame.render` and the storyboard give `Finish` the timeline grade of their frame.
   - `Grade::at` also keeps only the maps of a Magic Mask on its frame (`Grade::is_masked`).
+  - `Grade::at` also keeps only the matrix of each window track on its frame (`WindowTrack::held`, `Grade::is_tracked`).
+  - `Grade::at` adds the Frame mode keyframes of each window on its frame to the window values (`GradeWindow::move_at`). The result has no `moves`.
+    - Why: a keyframe of Frame mode holds a change, not the values. A change in Clip mode then moves the window on all keyframes, as the measurements show.
 - `ops::grade_keys` changes the keyframes for `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.remove`.
   - `at` is a timeline time. On a clip, `Clip::content_at` gives its source frame (`ops::grade::frame_of`).
   - A new keyframe takes the values of the node on its frame, and the `start` and `end` of `Settings::dynamics_profile` (`GradeNode::key_here`).
   - `ops::grade_keys::add_marks` puts a Static keyframe with `edl` on each edit of the video tracks (`edl_frames`). `ops::grade_keys::remove_marks` removes only those.
-  - With `GradeNode::auto_key` on, a change first adds a Dynamic keyframe on its frame (`GradeNode::auto_keyed`). `grade.set`, `grade.printer`, `grade.clear`, `grade.auto_color` and the window changes call it (`ops::grade::auto_keyed`).
+  - With `GradeNode::auto_key` on, a change first adds a Dynamic keyframe on its frame (`GradeNode::auto_keyed`). `grade.set`, `grade.printer`, `grade.clear` and `grade.auto_color` call it (`ops::grade::auto_keyed`).
+  - A change of a window goes to the keyframes of that window (`GradeWindow::change_at`). With `GradeWindow::auto_key` or `GradeNode::auto_key` on, it first adds a Dynamic keyframe to the window (`GradeWindow::key_here`).
+  - `window` limits a request to the keyframes of one window. Without it, a request acts on the node and on each window (`ops::grade_keys`).
+  - The Keyframes panel shows one row for each node, with the keyframes of the node and of its windows (`GradeNode::marks`).
 - `grade.set` and `grade.printer` change the values with `GradeNode::change_at`:
   - The keyframe on or before `at` changes (`GradeNode::changed_key`). Before the first keyframe, the corrector itself changes.
   - A Static keyframe, or the corrector itself, and the Dynamic keyframe right after it are a pair.
   - The other keyframe of the pair takes only the values that changed (`Corrector::carried`). Each channel of a wheel is one value.
 - `key_gain`, `key_offset` and `key_invert` change the Key Output in the same way (`GradeNode::change_key_output_at`, `KeyOutput::carried`).
-- `grade.window.set` changes a window in the same way (`GradeNode::change_window_at`, `GradeWindow::carried`).
+- `grade.window.set` changes a window in the same way, on the keyframes of that window (`GradeWindow::change_at`, `GradeWindow::carried`).
   - Each point of a polygon or a curve is one value, and so is each softness move of a curve.
-  - `grade.window.add`, `grade.window.remove`, `grade.window.convert` and a paste at the end change each window list (`GradeNode::window_lists_mut`).
+  - An added window has no keyframes. A removed window takes its keyframes with it.
 - The `key_input_` fields of `grade.set` change the Key Input in the same way (`GradeNode::change_key_input_at`, `KeyInput::carried`).
 - The `qualifier_` fields change the qualifier in the same way (`GradeNode::change_qualifier_at`, `Qualifier::carried`).
   - A Width or a Soft alone moves the other value by the measured rule (`Qualifier::with_hue_width`, `Qualifier::with_hue_soft`).
@@ -1318,6 +1392,7 @@ The stills of the Color page ([spec §8.31](../spec.md#831-gallery-and-apply-gra
   - `apply` places the keyframes of a copy of the clip grade for each target (`placed`). `shift` gives the frames that they move. `held` gives a node the values of its last keyframe at or before a frame.
   - The source timecode is in seconds in the still. `shift` compares it in frames of the open timeline. Why: a distance stays the same count of frames at another frame rate.
   - `ops::grade::apply` keeps the first nodes of each clip with `preserved`, one node stack layer at a time (`kept_nodes`). A kept node takes the inputs and the place of the node that it replaces.
+  - A number that the clip does not have gets an empty corrector. It keeps the label of the node of the still.
   - `apply` refuses a timeline grade with keyframes. Why: the measurements cover the clip grade only.
   - `append` adds the nodes of one layer of the still to each target with `ops::grade::append_graph`. A link from the picture that comes in moves to the output of the target.
     - The keyframes of a clip grade stay as they are. Thus they keep the frames of the still in each mode of Apply Grades Using.
@@ -1415,17 +1490,34 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - With `blur_alpha` off, a Gaussian Blur has no sigma on the alpha.
 - A Merge with a foreground gives an `Op::Merge`, which holds a `place::Merging`. Without a foreground, it gives the register of its background.
 - A Tracker with Match Move gives an `Op::Merge`. Its background is the background of the Tracker. Its masks and its Blend are those of the Tracker.
-  - `place::matched` gives the map of the move and its inverse. It reads the place of each pattern on the frame of the file and at its reference.
+  - `place::match_fit` finds the pivots, the turn and the steady size. It reads the place of each pattern on the frame of the file and at its reference (`place::referred`).
+  - For the outputs, the place on the frame of the file has the offsets of the pattern. For the picture of Match Move, it has none.
+    - Why: the outputs with an offset are measured. The picture of Match Move with an offset is not.
+  - `place::matched` makes the map of the move and its inverse from them.
   - It weighs each pattern by its fade (`place::eased`). `place::smoothed` gives the reference place of Start & End: a Catmull-Rom curve through the path.
   - FG Over BG reads the foreground through the inverse map, with the mode, the operator and the slider of the Tracker (`Tracker::merging`).
   - BG Only reads the background through the map, and FG Only reads the foreground through the inverse map. Their `Merging.replaces` is on: the result is the moved picture, not a sum.
   - Why: the masks of the spec limit where the moved picture replaces the background. In BG Only and FG Only, a clear part of the moved picture stays clear there.
-  - BG Over FG gives two stages. The first puts the background, through the map, over the foreground. With masks or a Blend, a second `Op::Merge` with `Merging.replaces` puts that result into the background.
+  - BG Over FG puts the background, through the map, over the foreground. The masks and the Blend mix the result with the foreground, as in a Merge.
   - FG Only with masks or a Blend also gives two stages. The second puts the moved foreground into the foreground as it comes in.
   - With nothing on the Foreground input, FG Only, FG Over BG and BG Over FG give the register of the background.
   - A path gives the reference frame on frames of the file. `Composition::start` makes a Custom Time of the composition into a frame of the file.
-- A Text+ gives one `Op::Text` for each shading element that is on, back to front. The `Inking` of the op holds the text and the element.
-  - An element with softness gets an `Op::Work` with a blur in the same register.
+- A Merge with a foreground and a moving Tracker first give a `place::Chained`. It holds the background register, the foreground, the `Merging` and the registers that it reads.
+  - `place::materialize` draws a `Chained` into a free register (`place::expand`).
+  - A node keeps its `Chained` when each node that takes its picture moves it, and Flatten Transform is off (`place::held_back`).
+  - Those inputs are the foreground of a Merge, the foreground of FG Over BG and FG Only, and the background of BG Over FG (`place::chain_input`).
+  - The registers of a kept `Chained` stay held for each node that takes it.
+  - At such an input, the node holds the `Chained` as its foreground (`place::Fore`). At another input, it draws it first (`place::plain`).
+  - `place::expand` draws a kept foreground on the pixels of the node that takes it. The two maps join into one (`place::after`). Thus the foreground is read once.
+  - The background of the kept node goes through the map of the node that takes it, with the filter and the edges of that node.
+  - The masks of the kept node read through the same map (`Merging.mask_map`).
+  - The kept node draws its sum on those pixels. The node that takes it reads that picture with no move.
+  - `Merging::read_through` gives the filter and the turn of the joined map. It applies the rule of `Merging::of` to the angle of the map. The read of a Tracker has one step.
+  - A node with a picture on its effect mask, or with Multiply by Mask and a mask, draws its own picture.
+  - Why: the spec reads the foreground once through the joined transforms ([spec](../spec.md#the-merge)).
+- A Text+ gives one `Op::Text` for each shading element that is on, back to front. The `Inking` of the op holds the text and its elements.
+  - With `SortBy::Distance`, one `Op::Text` holds all the elements. Why: their characters draw in one order.
+  - `TextPlus::drawn` gives the order. With `SortBy::ZPosition`, a stable sort by Offset Z follows the sort by Priority.
   - An `Op::Merge` puts each element over the elements behind it.
   - With no element on, an `Op::Clear` gives a clear register.
   - The masks and the Blend of the Text+ then go through `place::masked`.
@@ -1463,9 +1555,12 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - Its `place::Softening` is the blur of its soft edge.
   - A `place::Figure` holds a `place::Outline` and its middle.
   - `Shaping::tilted` turns, tilts and sizes the points of a polygon on the CPU. The shader thus gets the points in pixels.
-- `Placing::over` samples the composition at the frame (`Composition::sampled`). A connected Center then holds the place of its pattern.
+- `Placing::over` samples the composition at the frame (`Composition::sampled`). A connected Center then holds its output (`place::point_output`), and a connected number holds its own (`place::number_output`).
+  - Why: the outputs use `place::match_fit`, so they move as Match Move does. They use all three of its parts, with any Operation.
+  - `Composition::followed` lists the paths that the connected values read. `Composition::hold` keeps them in the key of the render cache.
+  - An `offset_position` keeps the box of its frame. An output that reads a reference place keeps the whole paths.
 - A `place::MaskBase` is the size and the turn that a mask takes as its picture (`MaskBase::all`):
-  - Without `connect`, or with `connect` and no `size`, it is the whole picture (`MaskBase::whole`).
+  - Without `connect`, or with `connect` and no `size`, it is the whole picture (`MaskBase::whole`). So is a mask that follows another output than `offset_position`.
   - With `size`, it is the box of the pattern at the frame (`MaskBase::of`). `place::composed` takes the frame of the file and gives `MaskBase::all` the boxes of the patterns on it (`place::Areas`).
   - With no path at the frame, the mask has no figure. It then covers nothing, and with Invert it covers all.
   - `Shaping::figure` puts the shape of the mask about its center, in the sizes of its base. The turn of the box adds to the turn of the mask.
@@ -1478,10 +1573,23 @@ The draw:
   - `blur::run` runs the stages. The other registers are textures of the same size, which the `blur::Composer` keeps for the next frame. `blur::effects_into` runs the work of a stage, as it runs the effects of a layer.
   - `fs_merge` draws an `Op::Merge`. `merge_fore` reads the foreground through the map, with the filter of the merge and the edges. `merge_mode` gives the sum of the mode and the operator.
     - Linear on a foreground that does not get smaller reads the four nearest pixels. Nearest Neighbor reads one pixel.
+    - On a pixel edge, Nearest Neighbor takes the pixel above and the pixel to the right.
+    - With `Merging.turn`, `merge_fore` reads in two steps. The turn maps the pixel to a point of the picture with no turn.
+    - `merge_read` reads the 4 pixel centers around that point, each with the filter. Then `merge_fore` weighs them as Linear does.
+    - These reads use the map of the first step (`Merging::step_map`), which comes from 64-bit numbers.
+    - Why: a point of the first step can then be exactly on a pixel edge, as in the spec.
+    - `Merging::of` gives the turn of a turned Merge (`Merge::unturned`). The turn is about the middle of the frame. At Size 1, Nearest Neighbor, Linear and Box have no turn step, as measured (`read_once`). Box then reads with Linear.
+    - With Invert Transform, `Merging::of` splits the inverse map with `Merging::read_through`. Thus the inverse read has the same two steps.
     - `merge_filtered` reads each other case. It weighs each pixel in the reach of the kernel, across and down, and divides by the sum of the weights.
     - Where the foreground gets smaller, the kernel gets wider: the length of each row of the map widens it on that axis.
+    - `merge_mask` reads the mask of the stage. With `Merging.mask_map`, it reads the mask through that map, as Linear does, and it is 0 outside the picture.
     - Bessel reads one more pixel to the right and to the top, and its window goes on past its reach (`merge_weight`).
-    - It reads at most `MERGE_TAPS` pixels across and down. Where the kernel is wider, it reads every n-th pixel. Why: a very small foreground would otherwise read thousands of pixels for each pixel of the output.
+    - With the Canvas edges, it reads each pixel of the foreground in the reach of the kernel, as the spec does. It keeps the weights across in parts of `MERGE_CHUNK`.
+    - The pixels outside the foreground are 0, and the sum of the weights still counts them. A reach with no pixel of the foreground gives 0 at once.
+    - Thus the work for one pixel of the output is at most the size of the foreground.
+    - With the other edges, it reads at most `MERGE_CHUNK` pixels across and down. Where the kernel is wider, it reads every n-th pixel.
+    - Why: with these edges, each pixel of the output reads the whole reach. A full read at a small Size can stop the GPU.
+    - The reach ends at `MERGE_SPAN` pixels from the corner of the foreground. Why: a Size near 0 would otherwise overflow the pixel numbers.
   - `merge_cover` stops the coverage of Normal and Screen at 1 when `Merging.clamp` is on.
   - The masks of a Merge go into one picture before the draw (`mask_room`, `mask_made`). `fs_merge` then mixes the background and the result by the mask and Blend.
   - With `Merging.replaces`, the result of `fs_merge` is the foreground that `merge_fore` reads, with no mode.
@@ -1489,13 +1597,61 @@ The draw:
   - `fs_noise` sums the layers of `perlin`, the noise that the Glow also uses. It reads the alpha of the map registers. Its gradient uses `paint_ramp`, as `fs_background` does. Its colors are not multiplied by their alpha either.
   - Both gradients average N x N samples in each pixel, and both use `gradient_repeat` for Repeat. `fs_noise` reads the maps once for each pixel.
   - `letters_into` draws an `Op::Text`. It clears the register and copies the text into it.
-    - `burn::inked` lays out the text on the CPU and draws one shading element, with premultiplied colors. It gives only the part of the picture that the element covers.
-    - It shapes each paragraph as one line. In a Text Box with Wrap, it then breaks the paragraph into lines at its spaces. Why: the tracking adds to the width of a line, and the shaper does not know it.
+    - `burn::inked` lays out the text on the CPU and draws the shading elements of the op, with premultiplied colors. It gives only the part of the picture that they cover.
+    - It shapes each paragraph as one line. In a Text Box with Wrap, it then breaks the paragraph into lines (`broken`). Why: the tracking adds to the width of a line, and the shaper does not know it.
+    - `broken` breaks at spaces. It breaks a word wider than the box between its letters.
+    - In a Text Box with Clip, it keeps only the glyphs whose advance and font height are inside the box. It cuts no pixels.
+    - A clipped line then goes from the first to the last glyph that stays. Thus a Line or Text border goes around only these glyphs.
     - On a Circle, the lines are laid out as for Point. Then a `Ring` turns each glyph about Center to its place on the circle.
-    - A border on a Circle bends along the circle. `dense` cuts its edge into short steps first, so that each step bends.
+    - A border on a Circle is one box for each glyph. The `Ring` turns each box as it turns its glyph.
+    - On a Path, a `Track` cuts each segment into short steps and adds up their lengths. It puts each glyph at the arc length of the middle of its advance, turned to the tangent there.
+    - `Bend` is a `Ring` or a `Track`. Each gives a `Stood` for each glyph and each box.
+    - `spaced` makes the spaces wider by Word Spacing, after the shaper and before the lines break.
+    - A `Change` sizes, shears and turns about an axis in 3D. `moved` applies the `Change` of the character, of the word and of the line in turn. `word_middles` gives the axis of each word.
+    - `turning` makes a `Turn` from the three angles, in the order of a `RotationOrder`.
+    - Then `place` turns the layout about Center and adds Center Z. It divides the offset from the middle of the picture by 1 + Perspective × depth.
+    - `finite` drops a shape that has a point at the viewer.
+    - The shading element has a `Change` too, about the axis of each character. It applies before the `Change` of the character.
+    - A border box takes the `Change` of its level and of each level above it. Thus `boxes` gives each box with its `Axes`.
     - A fill fills the outlines of the glyphs or the boxes. An outline strokes them. Outside Only takes the fill away from the stroke.
+    - With a gradient, each shape has a `Turn` from the picture to its mapping box (`seen_of`). The corners of the box go through the changes of the shape.
+      - A glyph with no advance, such as a mark, takes the box of a glyph of its cluster (`character_boxes`). Else it takes the box of the character before it, else after it, else a square box.
+      - Why: a box with no width gives no `Turn`, and `tinted` draws no shape that has no `Turn`.
+    - Then `tinted` draws each shape alone and puts it over the shapes before it. `level_at` gives the place of a pixel on the gradient, and `Background::color_at` its color.
+    - With an image, `fitted` adds the step from the box to the picture to the `Turn`. It holds Shading Mapping, Mapping Angle, Size and Aspect.
+      - It scales the box to the picture first. Then it turns in the pixels of the picture. Mapping Aspect then scales the turned picture along its own side.
+      - `tinted` then draws the place in the picture in the place of a color. Red and green hold it, multiplied by the alpha (`picture_at`).
+      - Two shapes of an image that meet go into different layers, unless they have the same `Turn`.
+      - Why: the blend of two places in the picture is not the place of the blend of their colors.
     - The texture of the element stays in `Letters`, keyed by `burn::Lettering`. The key holds the text, the font, the values of the text and of the element, and the size of the picture. Thus a still text is laid out once.
-    - The softness is a blur stage of the program, so the GPU blurs the element.
+    - The key holds a gradient as a `Tint`: the level, the mapping values and the stops.
+    - The key holds an image as a `Tint` with an `Imaged`: Shading Mapping, Image Edges and Image Sampling.
+    - The `Op::Text` of an element with an image reads the register of the node on its color image input. `Inking` marks these elements in `images`.
+      - An image element with no node on its input takes the Solid type. Thus it draws in its Color.
+    - `softened` gives an image layer its colors before the blur. `fs_image_fill` reads the picture at the places in the layer.
+      - Pixel blends four pixels. None takes the nearest pixel. Area takes the mean of a grid of blends over a square.
+      - The square has the sides of the picture. It is twice as wide as the longest step to a next pixel in the picture.
+      - The grid has at most `IMAGE_AREA_MOST` blends on each side.
+    - A text with an image does not go into `Letters`. The encoder of the composition goes to the GPU first, and then the layers.
+      - Why: the layers read the picture that the encoder draws, and the picture can change on each frame.
+    - With Distance, `inked` sorts the shapes of all the elements by the distance of their axes from the eye, farthest first (`far`). At Perspective 0, `far` gives the depth.
+    - `layered` puts the shapes into layers. Each layer holds shapes of one element.
+      - Two shapes that meet go into different layers when one of them is soft, or when they are of different elements.
+      - Why: a soft shape blurs alone. The blur of a layer is then the sum of the blurs of its shapes.
+      - Sharp shapes of one element can share a layer. `painted` and `tinted` keep their order.
+      - With more than one element or with a gradient, a shape goes into a layer after each layer of an earlier shape that it meets. Thus over keeps the order of the shapes.
+      - With one element of one color, over gives the same result in each order. Thus a soft shape goes into the first layer of no shape that it meets.
+      - Each layer has room for the reach of the blur (`REACH`).
+      - The count of layers has no limit. Thus each shape can have its own layer, and the order of the shapes stays.
+      - A layer holds only its shapes. Thus a layer of few shapes has a small box.
+    - `softened` takes the layers in batches. `Inks::drawn` draws each layer of a batch on the CPU, into one buffer. The batch goes to the GPU in one submission.
+      - `SOFT_BATCH_BYTES` limits the bytes of the layer pictures in one batch. A layer larger than the limit goes alone.
+      - The next batch starts when the batch before it is done. Why: the memory then has a limit, at each Softness and at each count of layers.
+      - All the layers use the same textures. The GPU blurs a soft layer with the passes of the Gaussian blur, black past its edges (`blurred_between`).
+    - `fs_soft_over` mixes the blurred layer and the sharp layer by the blend, with the glow as a gain. It puts the result over the layers before it.
+      - It draws only in the box of the layer (`draw_step_in`). Then that box goes back into the texture of all the layers.
+      - Why: the work of a layer then follows the size of its box, not the size of the text.
+    - The key holds the `burn::Lettering` of each element. It holds the softness as the two spreads, the gain and the blend. `Letters` keeps the texture of all the layers.
     - The text is drawn at the size of the register. Why: all sizes of a Text+ follow the picture. Thus a smaller register gives the same text, smaller.
   - `fs_composed_out` writes the result back into the converted picture, at its stored turn.
 - The converted picture then holds the alpha. Its parameters say so (`COMPOSED_ALPHA`, `COMPOSED_MODE`). Then `opacity` reads the alpha from it, and `placed` takes the colors as premultiplied.

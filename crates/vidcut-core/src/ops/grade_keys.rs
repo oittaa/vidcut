@@ -3,7 +3,9 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
-use crate::model::{Clip, Grade, GradeKey, GradeKeyKind, Project, Track, TrackKind};
+use crate::model::{
+    Clip, Grade, GradeKey, GradeKeyKind, GradeNode, Project, Track, TrackKind, WindowKey,
+};
 
 use super::grade::{GradeOf, edited, locked, no_node, node};
 use super::keyframes::Pick;
@@ -54,7 +56,74 @@ impl Clock {
     }
 }
 
-fn targets(g: &Grade, n: Option<u32>) -> Result<Vec<u32>> {
+trait Framed {
+    fn frame(&self) -> i64;
+    fn frame_mut(&mut self) -> &mut i64;
+}
+
+impl Framed for GradeKey {
+    fn frame(&self) -> i64 {
+        self.frame
+    }
+    fn frame_mut(&mut self) -> &mut i64 {
+        &mut self.frame
+    }
+}
+
+impl Framed for WindowKey {
+    fn frame(&self) -> i64 {
+        self.frame
+    }
+    fn frame_mut(&mut self) -> &mut i64 {
+        &mut self.frame
+    }
+}
+
+fn shifted<K: Framed>(
+    keys: &mut [K],
+    mine: impl Fn(i64) -> bool,
+    moved: impl Fn(i64) -> i64,
+) -> std::result::Result<(), i64> {
+    let mut taken: BTreeSet<i64> = (keys.iter().map(K::frame)).filter(|f| !mine(*f)).collect();
+    for f in keys.iter().map(K::frame).filter(|f| mine(*f)) {
+        if !taken.insert(moved(f)) {
+            return Err(moved(f));
+        }
+    }
+    for k in keys.iter_mut().filter(|k| mine(k.frame())) {
+        *k.frame_mut() = moved(k.frame());
+    }
+    keys.sort_by_key(K::frame);
+    Ok(())
+}
+
+fn frames_of(d: &GradeNode, window: Option<usize>) -> Vec<i64> {
+    match window {
+        None => d.key_frames(),
+        Some(i) => {
+            (d.windows.get(i)).map_or_else(Vec::new, |w| w.keys.iter().map(|k| k.frame).collect())
+        }
+    }
+}
+
+fn lanes(d: &mut GradeNode, window: Option<usize>) -> impl Iterator<Item = &mut Vec<WindowKey>> {
+    (d.windows.iter_mut().enumerate())
+        .filter(move |(i, _)| window.is_none_or(|j| j == *i))
+        .map(|(_, w)| &mut w.keys)
+}
+
+fn targets(g: &Grade, n: Option<u32>, window: Option<usize>) -> Result<Vec<u32>> {
+    if let Some(i) = window {
+        let Some(n) = n else {
+            return Err(Error::usage("give `node` with `window`"));
+        };
+        let count = g.node(n).map_or(0, |d| d.windows.len());
+        if g.node(n).is_some() && i >= count {
+            return Err(Error::not_found(format!(
+                "node {n} has {count} windows: there is no window {i}"
+            )));
+        }
+    }
     match n {
         Some(n) => match g.node(n) {
             Some(d) if !d.takes_keyframes() => Err(Error::invalid(format!(
@@ -79,29 +148,29 @@ fn targets(g: &Grade, n: Option<u32>) -> Result<Vec<u32>> {
     }
 }
 
-fn picked(g: &Grade, n: Option<u32>, pick: &Pick, clock: &Clock) -> Result<Vec<(u32, i64)>> {
-    let nodes = targets(g, n)?;
-    let has = |k: u32, f: i64| g.node(k).is_some_and(|d| d.key_on(f).is_some());
+fn picked(
+    g: &Grade,
+    (n, window): (Option<u32>, Option<usize>),
+    pick: &Pick,
+    clock: &Clock,
+) -> Result<Vec<(u32, i64)>> {
+    let nodes = targets(g, n, window)?;
+    let frames = |k: u32| g.node(k).map_or_else(Vec::new, |d| frames_of(d, window));
+    let has = |k: u32, f: i64| frames(k).contains(&f);
     let mut wanted: Option<BTreeSet<i64>> = None;
     if let Some(frames) = &pick.frames {
         wanted.get_or_insert_default().extend(frames);
     }
     for &t in pick.at.iter().flatten() {
         let on = (nodes.iter().copied())
-            .flat_map(|k| g.node(k).into_iter().flat_map(|d| &d.keys))
-            .map(|key| key.frame)
+            .flat_map(frames)
             .find(|f| clock.time(*f) == t);
         wanted
             .get_or_insert_default()
             .insert(on.unwrap_or(clock.frame(t)));
     }
     let out: Vec<(u32, i64)> = (nodes.iter().copied())
-        .flat_map(|k| {
-            let keys = g.node(k).map_or(&[][..], |d| &d.keys);
-            keys.iter()
-                .map(move |key| (k, key.frame))
-                .collect::<Vec<_>>()
-        })
+        .flat_map(|k| frames(k).into_iter().map(move |f| (k, f)))
         .filter(|(_, f)| wanted.as_ref().is_none_or(|w| w.contains(f)))
         .collect();
     if let Some(w) = &wanted
@@ -120,7 +189,7 @@ fn picked(g: &Grade, n: Option<u32>, pick: &Pick, clock: &Clock) -> Result<Vec<(
 pub fn add(
     p: &mut Project,
     of: &GradeOf,
-    n: Option<u32>,
+    (n, window): (Option<u32>, Option<usize>),
     at: i64,
     kind: GradeKeyKind,
 ) -> Result<Value> {
@@ -128,13 +197,27 @@ pub fn add(
     let profile = p.settings.dynamics_profile;
     let mut made = Vec::new();
     edited(p, of, |g| {
-        for k in targets(g, n)? {
+        for k in targets(g, n, window)? {
             let d = node(g, k)?;
-            match d.keys.iter_mut().find(|key| key.frame == frame) {
-                Some(key) => key.kind = kind,
-                None => {
-                    let key = d.key_here(frame, kind, profile);
-                    d.put_key(key);
+            if window.is_none() {
+                match d.keys.iter_mut().find(|key| key.frame == frame) {
+                    Some(key) => key.kind = kind,
+                    None => {
+                        let key = d.key_here(frame, kind, profile);
+                        d.put_key(key);
+                    }
+                }
+            }
+            for (i, w) in d.windows.iter_mut().enumerate() {
+                if window.is_some_and(|j| j != i) {
+                    continue;
+                }
+                match w.keys.iter_mut().find(|key| key.frame == frame) {
+                    Some(key) => key.kind = kind,
+                    None => {
+                        let key = w.key_here(frame, kind, profile);
+                        w.put_key(key);
+                    }
                 }
             }
             made.push(k);
@@ -162,7 +245,7 @@ pub fn add_marks(p: &mut Project, n: Option<u32>) -> Result<Value> {
     let profile = p.settings.dynamics_profile;
     let mut made = Vec::new();
     edited(p, &GradeOf::Timeline, |g| {
-        for k in targets(g, n)? {
+        for k in targets(g, n, None)? {
             let d = node(g, k)?;
             let marks: Vec<GradeKey> = (frames.iter())
                 .filter(|f| d.key_on(**f).is_none())
@@ -174,6 +257,18 @@ pub fn add_marks(p: &mut Project, n: Option<u32>) -> Result<Value> {
             for mark in marks {
                 d.put_key(mark);
             }
+            for w in &mut d.windows {
+                let marks: Vec<WindowKey> = (frames.iter())
+                    .filter(|f| w.keys.iter().all(|k| k.frame != **f))
+                    .map(|f| WindowKey {
+                        edl: true,
+                        ..w.key_here(*f, GradeKeyKind::Static, profile)
+                    })
+                    .collect();
+                for mark in marks {
+                    w.put_key(mark);
+                }
+            }
             made.push(k);
         }
         Ok(())
@@ -184,10 +279,14 @@ pub fn add_marks(p: &mut Project, n: Option<u32>) -> Result<Value> {
 pub fn remove_marks(p: &mut Project, of: &GradeOf, n: Option<u32>) -> Result<()> {
     edited(p, of, |g| {
         let mut gone = false;
-        for k in targets(g, n)? {
+        for k in targets(g, n, None)? {
             let d = node(g, k)?;
             gone |= d.keys.iter().any(|key| key.edl);
             d.keys.retain(|key| !key.edl);
+            for keys in lanes(d, None) {
+                gone |= keys.iter().any(|key| key.edl);
+                keys.retain(|key| !key.edl);
+            }
         }
         match gone {
             true => Ok(()),
@@ -199,7 +298,7 @@ pub fn remove_marks(p: &mut Project, of: &GradeOf, n: Option<u32>) -> Result<()>
 pub fn set(
     p: &mut Project,
     of: &GradeOf,
-    n: Option<u32>,
+    (n, window): (Option<u32>, Option<usize>),
     pick: &Pick,
     change: &KindChange,
 ) -> Result<()> {
@@ -208,13 +307,22 @@ pub fn set(
     }
     let clock = Clock::of(p, of)?;
     edited(p, of, |g| {
-        for (k, f) in picked(g, n, pick, &clock)? {
-            let Some(key) = node(g, k)?.keys.iter_mut().find(|key| key.frame == f) else {
-                continue;
-            };
-            key.kind = change.kind.unwrap_or(key.kind);
-            key.start = change.start.unwrap_or(key.start);
-            key.end = change.end.unwrap_or(key.end);
+        for (k, f) in picked(g, (n, window), pick, &clock)? {
+            let d = node(g, k)?;
+            if window.is_none()
+                && let Some(key) = d.keys.iter_mut().find(|key| key.frame == f)
+            {
+                key.kind = change.kind.unwrap_or(key.kind);
+                key.start = change.start.unwrap_or(key.start);
+                key.end = change.end.unwrap_or(key.end);
+            }
+            for key in
+                lanes(d, window).flat_map(|keys| keys.iter_mut().filter(|key| key.frame == f))
+            {
+                key.kind = change.kind.unwrap_or(key.kind);
+                key.start = change.start.unwrap_or(key.start);
+                key.end = change.end.unwrap_or(key.end);
+            }
         }
         Ok(())
     })
@@ -223,7 +331,7 @@ pub fn set(
 pub fn shift(
     p: &mut Project,
     of: &GradeOf,
-    n: Option<u32>,
+    (n, window): (Option<u32>, Option<usize>),
     pick: &Pick,
     (by, to): (Option<i64>, Option<i64>),
 ) -> Result<()> {
@@ -232,7 +340,7 @@ pub fn shift(
     }
     let clock = Clock::of(p, of)?;
     edited(p, of, |g| {
-        let chosen = picked(g, n, pick, &clock)?;
+        let chosen = picked(g, (n, window), pick, &clock)?;
         let frames: BTreeSet<i64> = chosen.iter().map(|(_, f)| *f).collect();
         if to.is_some() && frames.len() != 1 {
             return Err(Error::usage(format!(
@@ -248,34 +356,36 @@ pub fn shift(
         for k in chosen.iter().map(|(k, _)| *k).collect::<BTreeSet<u32>>() {
             let d = node(g, k)?;
             let mine = |f: i64| chosen.contains(&(k, f));
-            let stays: BTreeSet<i64> = (d.keys.iter())
-                .map(|key| key.frame)
-                .filter(|f| !mine(*f))
-                .collect();
-            let mut taken = stays;
-            for key in d.keys.iter().filter(|key| mine(key.frame)) {
-                if !taken.insert(moved(key.frame)) {
-                    return Err(Error::invalid(format!(
-                        "node {k} already has a keyframe on frame {}",
-                        moved(key.frame)
-                    )));
-                }
+            let taken =
+                |f: i64| Error::invalid(format!("node {k} already has a keyframe on frame {f}"));
+            if window.is_none() {
+                shifted(&mut d.keys, mine, moved).map_err(taken)?;
             }
-            for key in d.keys.iter_mut().filter(|key| mine(key.frame)) {
-                key.frame = moved(key.frame);
+            for keys in lanes(d, window) {
+                shifted(keys, mine, moved).map_err(taken)?;
             }
-            d.keys.sort_by_key(|key| key.frame);
         }
         Ok(())
     })
 }
 
-pub fn remove(p: &mut Project, of: &GradeOf, n: Option<u32>, pick: &Pick) -> Result<()> {
+pub fn remove(
+    p: &mut Project,
+    of: &GradeOf,
+    (n, window): (Option<u32>, Option<usize>),
+    pick: &Pick,
+) -> Result<()> {
     let clock = Clock::of(p, of)?;
     edited(p, of, |g| {
-        let chosen = picked(g, n, pick, &clock)?;
+        let chosen = picked(g, (n, window), pick, &clock)?;
         for (k, f) in chosen {
-            node(g, k)?.keys.retain(|key| key.frame != f);
+            let d = node(g, k)?;
+            if window.is_none() {
+                d.keys.retain(|key| key.frame != f);
+            }
+            for keys in lanes(d, window) {
+                keys.retain(|key| key.frame != f);
+            }
         }
         Ok(())
     })

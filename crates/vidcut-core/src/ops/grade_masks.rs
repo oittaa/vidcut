@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::{Error, Result};
 use crate::masks::{self, MOST_CLICKS, Point};
-use crate::model::{GradeTool, MagicMask, MaskClick, Project};
+use crate::model::{GradeTool, MagicMask, MaskClick, MaskFinesse, MorphMode, MorphShape, Project};
 
 use super::grade::{GradeOf, edited, node, stored, unlocked};
 use super::locate;
@@ -12,6 +12,70 @@ pub struct ClickChange {
     pub on: Option<bool>,
     pub place: Option<[f64; 2]>,
     pub negative: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FinesseChange {
+    pub mode: Option<MorphMode>,
+    pub shape: Option<MorphShape>,
+    pub radius: Option<u32>,
+    pub iterations: Option<u32>,
+    pub blur_radius: Option<f64>,
+    pub in_out_ratio: Option<f64>,
+    pub black_clip: Option<f64>,
+    pub white_clip: Option<f64>,
+}
+
+impl FinesseChange {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+pub const MOST_RADIUS: u32 = 5;
+
+pub const MOST_ITERATIONS: u32 = 30;
+
+pub const MOST_BLUR: f64 = 2000.0;
+
+fn tenths(v: Option<f64>, (low, high): (f64, f64), what: &str) -> Result<Option<f64>> {
+    let Some(v) = v else {
+        return Ok(None);
+    };
+    match v.is_finite() && (low..=high).contains(&v) {
+        true => Ok(Some((v * 10.0).round() / 10.0)),
+        false => Err(Error::invalid(format!(
+            "{what} must be from {low} to {high}"
+        ))),
+    }
+}
+
+fn counted(v: Option<u32>, (low, high): (u32, u32), what: &str) -> Result<Option<u32>> {
+    match v {
+        Some(v) if !(low..=high).contains(&v) => Err(Error::invalid(format!(
+            "{what} must be from {low} to {high}"
+        ))),
+        v => Ok(v),
+    }
+}
+
+pub fn finessed(f: MaskFinesse, c: &FinesseChange) -> Result<MaskFinesse> {
+    let radius = counted(c.radius, (0, MOST_RADIUS), "radius")?;
+    let iterations = counted(c.iterations, (1, MOST_ITERATIONS), "iterations")?;
+    let blur = tenths(c.blur_radius, (0.0, MOST_BLUR), "blur_radius")?;
+    let in_out = tenths(c.in_out_ratio, (-100.0, 100.0), "in_out_ratio")?;
+    let black = tenths(c.black_clip, (0.0, 100.0), "black_clip")?;
+    let white = tenths(c.white_clip, (0.0, 100.0), "white_clip")?;
+    Ok(MaskFinesse {
+        mode: c.mode.unwrap_or(f.mode),
+        shape: c.shape.unwrap_or(f.shape),
+        radius: radius.unwrap_or(f.radius),
+        iterations: iterations.unwrap_or(f.iterations),
+        blur_radius: blur.unwrap_or(f.blur_radius),
+        in_out_ratio: in_out.unwrap_or(f.in_out_ratio),
+        black_clip: black.unwrap_or(f.black_clip),
+        white_clip: white.unwrap_or(f.white_clip),
+    })
 }
 
 fn clip_only(of: &GradeOf) -> Result<()> {
@@ -111,7 +175,28 @@ pub fn checked(mask: &MagicMask) -> Result<()> {
             )));
         }
     }
-    Ok(())
+    let ordered = |r: Option<[i64; 2]>| r.is_none_or(|[a, b]| a <= b);
+    let inside = match (mask.current, mask.tracked) {
+        (Some([a, b]), Some([c, d])) => c <= a && b <= d,
+        (current, _) => current.is_none(),
+    };
+    if !ordered(mask.tracked) || !ordered(mask.current) || !inside {
+        return Err(Error::invalid(
+            "the current frames of a Magic Mask go first to last, inside its tracked frames",
+        ));
+    }
+    let f = mask.finesse;
+    let all = FinesseChange {
+        mode: Some(f.mode),
+        shape: Some(f.shape),
+        radius: Some(f.radius),
+        iterations: Some(f.iterations),
+        blur_radius: Some(f.blur_radius),
+        in_out_ratio: Some(f.in_out_ratio),
+        black_clip: Some(f.black_clip),
+        white_clip: Some(f.white_clip),
+    };
+    finessed(f, &all).map(|_| ())
 }
 
 pub fn clicked_subjects(mask: &MagicMask, frame: i64) -> Vec<u32> {
@@ -150,6 +235,21 @@ fn last_subject(mask: &MagicMask, frame: i64) -> Option<u32> {
         .map(|c| c.subject)
 }
 
+pub fn outdated(
+    current: Option<[i64; 2]>,
+    reference: Option<i64>,
+    (frame, kept): (i64, bool),
+) -> Option<[i64; 2]> {
+    let [first, last] = current?;
+    let gone = i64::from(!kept);
+    let [a, b] = match frame.cmp(&reference?) {
+        std::cmp::Ordering::Equal => return None,
+        std::cmp::Ordering::Less => [first.max(frame + gone), last],
+        std::cmp::Ordering::Greater => [first, last.min(frame - gone)],
+    };
+    (a <= b).then_some([a, b])
+}
+
 fn next_subject(mask: &MagicMask) -> u32 {
     mask.clicks.iter().map(|c| c.subject).max().unwrap_or(0) + 1
 }
@@ -174,9 +274,7 @@ pub fn clicked(
             (Some(s), true) => s,
             (Some(s), false) if masks::RULES.joins => s,
             (_, false) => fresh,
-            (None, true) => last_subject(mask, frame).ok_or_else(|| {
-                Error::invalid("a negative click needs a subject on its frame: click on one first")
-            })?,
+            (None, true) => last_subject(mask, frame).unwrap_or(fresh),
         },
     };
     let on_frame = (mask.clicks.iter())
@@ -186,6 +284,9 @@ pub fn clicked(
         return Err(Error::invalid(format!(
             "a subject takes {MOST_CLICKS} clicks on a frame at most"
         )));
+    }
+    if mask.clicks.is_empty() {
+        mask.reference = Some(frame);
     }
     mask.clicks.push(MaskClick {
         frame,

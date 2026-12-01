@@ -60,6 +60,11 @@ pub(crate) mod weights;
 
 pub use error::{Error, Result};
 
+#[doc(hidden)]
+pub fn verify_kernels() -> Result<()> {
+    compute::verify::run_all()
+}
+
 pub fn init() {
     static INIT: std::sync::Once = std::sync::Once::new();
     INIT.call_once(|| {

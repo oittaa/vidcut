@@ -1889,7 +1889,7 @@ fn encode(
     let rounded = settings.video.as_ref().and_then(|v| {
         v.rounded(timeline).or_else(|| {
             let encoder = video.as_ref().map(|m| m.name.as_str())?;
-            let r = rounded_by_encoder(part, v.drawn_size(timeline), encoder)?;
+            let r = rounded_by_encoder(part, v.written_size(timeline), encoder)?;
             crate::progress::note(Note::Rounded(r.clone()));
             Some(r)
         })
@@ -1937,7 +1937,7 @@ fn encode(
     for (i, (f, t)) in facts.into_iter().zip(more).enumerate() {
         let rounded = t.settings.video.as_ref().and_then(|v| {
             v.rounded(timeline)
-                .or_else(|| rounded_by_encoder(t.part, v.drawn_size(timeline), &f.name))
+                .or_else(|| rounded_by_encoder(t.part, v.written_size(timeline), &f.name))
         });
         let hears = f.audio_encoder.is_some();
         reports.push(Report {

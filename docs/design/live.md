@@ -378,7 +378,7 @@ The bar and the Jobs button:
   - An effect tool uses the rows of the effect sections. `effect_main` adds its rows to the one grid of the node, and `effect_folds` puts its folds below that grid.
   - A value of an effect tool has its Keyframe button also before its first keyframe (`Knob::value_of`).
   - A Text+ shows one shading element at a time. `EffectsPage::element` holds it, and `gui.nodes` with `element` sets it. A click on the row of elements sends that request.
-- `Workspace::node_handles` draws the handles of each selected mask with `show_view_controls` on, and of each selected Merge.
+- `Workspace::node_handles` draws the handles of each selected mask with `show_view_controls` on, of each selected Merge and of each selected Text+.
   - For a selected Background with Type Gradient, it draws Start and End (`Grip::Start`, `Grip::End`) and the line between them.
   - A drag of a handle changes a copy of the composition (`Held`). It sends one `comp.set` when it stops.
   - A drag of the ring adds the turn of the pointer about the center on each frame (`swept`). Thus the angle can go past 360. The line of a Merge (`Grip::Spoke`) does the same.
@@ -386,6 +386,21 @@ The bar and the Jobs button:
   - A press takes the nearest handle (`reach`). A press inside the center square is at no distance from it. On a tie, the first handle in the list wins.
   - `merge_spots` gives the handles of a Merge, with the center and the arrows before the line and the ring. Its center and its arrows (`Grip::Across`, `Grip::Up`) move the Center by the move of the pointer (`merge_moved`). A mask's center goes to the pointer.
   - A Center that follows a tracker pattern shows its handles. A drag of them moves nothing and sends nothing (`pinned`).
+  - A Text+ has the handles of a Merge. `text_edge` also gives the box of a Text Box or the circle of a Circle (`TextEdge`).
+    - `edge_spots` gives the point of each side, or of the circle, that is nearest to the pointer (`Grip::Side`, `Grip::Rim`). A corner wins near its point.
+    - `text_sized` changes the Width and the Height by the move of the pointer in the turned box. A corner changes both in one `comp.set`.
+    - `text_edge` gives no edge with Angle X or Y, or with Center Z and Perspective. Why: it draws the box in the plane of the picture.
+- With a Text+ selected, a double-click in the viewer starts a `Typing::node` (`Workspace::text_plus_typing`).
+  - It works as the `Typing` of a title, with these differences:
+    - Each key is a step. Tab types a tab, and Esc does nothing.
+    - A press anywhere in the viewer moves the caret. Only a press outside the viewer ends the edit.
+    - A click whose press and release come in one frame also moves the caret (`Response::clicked`).
+    - The caret does not blink. Brackets show the selected letters.
+  - `burn::text_plus_letters` gives the box of each letter from the layout that the render uses (`arranged`).
+    - Its key is an `Arrangement`: the `Lettering` of the text with a plain shading element.
+    - It gives no letters for a Circle or a Path, for Angle X or Y, or for a level Transform that is not still. Why: each letter is a box in the plane of the picture.
+  - `Workspace::typed_text_plus` puts the typed text in the page composition and in the Inspector. When the edit ends, each step goes as its own `comp.set`.
+  - `gui.show` during an edit starts a new edit with the typed text. Why: the `comp.set` of the old edit is not in the project yet.
 - A tool from the Effects Library goes in with `comp.add`. The new node then becomes the selection through `gui.nodes`.
   - The Select Tool window (`GuiPanel::SelectTool`) adds its tool in the same way. `found_tools` puts the names that start with the text first.
     - While the window is open, its Find box keeps the keyboard focus. `Workspace::asking` stops the keys of the page behind it.
@@ -606,15 +621,27 @@ The bar and the Jobs button:
 **The Color page** (`Workspace::primaries_panel`).
 
 - The palette shows the current node of the grade of the clip at the playhead. During a drag, it shows the dragged grade (`Graded`).
-  - Primaries, Qualifier, Window, Magic Mask and Key at the top select the palette (`GradePalette`). The Key palette draws the Key Input (`key_input`), the Key Output (`key_output`) and the Qualifier row (`qualifier_key`) of the node.
+  - Primaries, Curves, Qualifier, Window, AI Magic Mask 2 and Key at the top select the palette (`GradePalette`). The Key palette draws the Key Input (`key_input`), the Key Output (`key_output`) and the Qualifier row (`qualifier_key`) of the node.
   - The Qualifier palette draws the HSL values of the node (`qualifier_body`).
+  - The Curves palette draws a row of modes (`grade_curves::modes`). The shown mode (`CurveMode`) is in `EffectsPage`, and a click sends `gui.page` with `curve_mode`.
+  - In the Custom mode, the palette draws the Custom curves and their Intensity values (`grade_curves::custom`).
+    - The curve editor (`grade_curves::editor`) changes the anchors of the shown curve: `curves::added` adds one, and `curves::moved` keeps it between its neighbors.
+    - `curves::chain` makes the Bezier chain of a curve from its anchors. The editor draws it with `curves::on_chain`, and `Frame::on_curve` finds a click on it.
+    - The changed curves go into the dragged grade as the `curves` of the corrector. The sent `grade.set` has `curves` or `curve_intensity`.
+    - The shown curve and the link (`CurveEdit`) are in `EffectsPage`. A click on Y, R, G, B or the link button sends `gui.page` with `curve`.
+    - The resets and the Copy items of the menu send `curves` and `curve_intensity` together. Thus each is one undo step.
+  - In the other modes, the palette draws one Hue and Sat curve (`grade_curves::hsl`), with its patches and its two fields.
+    - The editor (`grade_curves::hsl_editor`) adds a point at a click and moves a held point between its neighbors. `HslCurve` names the curve and its range.
+    - The editor draws the curve with `curves::hsl_chain` and `curves::hsl_at`, as the render makes its table.
+    - The changed list goes into the dragged grade as the field of that curve, for example `hue_vs_sat`.
+  - Reset in the Curves palette sends the usual list of the shown mode only (`curves_reset`). In the Custom mode it sends `curves` and `curve_intensity`.
   - The palette and the mode of the Primaries palette (`PrimariesView`) are in `EffectsPage`. A click sends `gui.page` with `palette` or `primaries`.
   - A change in the Key palette changes the `key` of the node in the dragged grade. The sent `grade.set` has `key_gain`, `key_offset` or `key_invert`.
   - A Key Input change changes the `key_input` of the node in the same way. The sent `grade.set` has the `key_input_` fields.
   - A qualifier change changes the `qualifier` of the node in the same way (`qualified`). The sent `grade.set` has the `qualifier_` fields.
   - A key mixer has its own palette (`Workspace::key_mixer_palette`). It shows each linked input (`key_mix_row`), then the output.
   - It sends one `grade.set` with `input` for each changed input, and one for the output, in one `apply` (`mixer_sets`).
-  - Reset in a palette sends `grade.clear` with the `palette` of that palette.
+  - Reset in another palette sends `grade.clear` with the `palette` of that palette.
   - The other palettes, and the line for a mixer, keep the height of the last Primaries palette (`primaries_panel`). Thus the page does not move when the palette changes.
 - With the Window palette open, the viewer draws the windows of the current node (`Workspace::window_controls`).
   - `Workspace::window_framing` maps the pixels of the windows to the viewer. It takes the placing of the clip, as the render does (`place::window_back`).
@@ -630,8 +657,11 @@ The bar and the Jobs button:
   - A drag from a new point pulls its handles out (`Grip::Pull`). Alt and a drag on a corner do the same.
   - A drag of a Bezier handle turns the opposite handle with it (`turned_with`). With Alt, the opposite handle stays.
 - With the Magic Mask palette open, the viewer draws the clicks of the current node (`Workspace::mask_controls`, [analysis](analysis.md#subject-masks)).
+  - `gui.page` with `mask_settings` shows or hides the Mask Settings of the palette (`MaskPalette`).
+  - `gui.page` with `mask_overlay` turns the Mask Overlay on or off (`Viewer::sync_overlay`).
 - The Node Editor of the grade is at the right of the viewer (`Workspace::grade_nodes_panel`).
   - A corrector is a tile with its number, and a mixer is a tile with its kind. The Source and the Output are tiles at the left and the right edge (`Port`, `Edge`).
+    - An Alpha Output is a tile under the Output (`Port::Alpha`, `Edge::Under`). Its input takes a key or a picture.
   - A corrector has an RGB input and a key input at its left (`Inlet`). It has an RGB output and a key output at its right (`Outlet`).
   - A key mixer has a key input for each input, and a key output.
   - A splitter has an RGB input and three RGB outputs. A combiner has three RGB inputs and an RGB output.
@@ -653,11 +683,14 @@ The bar and the Jobs button:
   - The badges of a corrector (`Badge`) come from the values that differ from the usual values (`badges`). The Keyframes badge comes from `GradeNode::is_animated`. Each grade edit keeps that state in `animated` (`edited`).
   - The Key badge comes from the Key Input, the Key Output and the Qualifier row of the node (`KeyInput::is_usual`, `KeyOutput::is_usual`, `Qualifier::row_usual`).
   - The Qualifier badge comes from the HSL values of the node and of each keyframe (`Qualifier::hsl_usual`).
+  - The Curves badge comes from `curves`, `curve_intensity` and the six Hue and Sat curves of the node and of each keyframe. The Primaries badge does not count them.
   - `Tile::locked` holds the lock of a node, a mixer too (`GradeNode::locked`). The graph shows a lock badge last. In List View, each row has a lock after the eye, and a click on it gives `Done::locked`.
   - The palette of a locked node drops its changes. Lock Node in the menu and the lock of a row send `grade.set` with `locked`.
-  - A copy of a shared node has the Shared Node badge (`GradeNode::shared`). In a clip grade or a group grade, `node_menu` gets the shared nodes of the project (`Project::shared_nodes`).
-  - The menu of a corrector then has Save as Shared Node, or Convert to Corrector and the Delete Shared Node submenu (`shared_menu`). The Add Node submenu lists the shared nodes at its bottom (`shared_name`).
-  - In a group grade, the menu has no Convert to Corrector. It has the Delete Shared Node submenu on each corrector.
+  - A copy of a shared node has the Shared Node badge (`GradeNode::shared`). `node_menu` gets the shared nodes of the project (`Project::shared_nodes`).
+  - `shared_menu` gives the shared node items of the menu of a corrector. A usual node has Save as Shared Node, and a copy has Convert to Corrector.
+  - Each corrector has the Delete Shared Node submenu while the project has a shared node.
+  - The Add Node submenu lists the shared nodes at its bottom, by label (`add_menu`).
+  - In a group grade, the menu has no Convert to Corrector.
   - The option menu at the top right of the Node Editor sets `color.switching_clips` with `preferences.set`.
   - The same menu sets `color.show_thumbnails` and `color.disable_thumbnail_refresh`. `Snapshot::show_thumbnails` and `Snapshot::disable_thumbnail_refresh` hold them.
   - With thumbnails on, the page asks the viewer for them each frame (`Workspace::shots_want`, `ShotsWanted`). The height follows the zoom of the editor and the pixels per point.
@@ -685,7 +718,7 @@ The bar and the Jobs button:
   - An Alt-drag builds the settings with `ops::grade::copy` from the shown project. Ctrl+C sends `grade.copy`; the live core keeps its answer (`node_clipboard`) for `grade.paste`.
   - Ctrl+C with the Thumbnail timeline in focus sends `grade.copy` without a node. The live core keeps the whole grade (`grade_clipboard`) for `grade.apply`.
   - `EffectsPage::ripple_base` keeps the settings of the current corrector from when it became current (`Workspace::keep_ripple_base`). Ripple Node Changes to Selected Clips sends them as `before`, then clears them.
-  - The menus send `grade.add`, `grade.remove`, `grade.connect`, `grade.input.remove`, `grade.set` and `grade.clear`.
+  - The menus send `grade.add`, `grade.remove`, `grade.connect`, `grade.input.remove`, `grade.alpha.add`, `grade.alpha.remove`, `grade.set` and `grade.clear`.
   - The keys of `Panel::Color` work only on the page (`Workspace::color_keys`): add, append, extract, delete, off and on, reset, and the previous and the next node.
   - The Nodes submenu of the Color menu (`Workspace::nodes_menu`) runs the same actions (`Workspace::grade_keys_struck`). Its Delete Current Node and Label Selected Node act on the current node.
   - Ctrl+D and Alt+D send one `grade.set` with `on` for each node that changes (`Workspace::switch_grade_nodes`).
@@ -835,7 +868,7 @@ The bar and the Jobs button:
   - `Act::Drag` stops a drag at the start of `SpeedDialog::PERCENT`.
   - The Ease row shows `ops::speed::section_eases` and sends `speed.ease` for each clip (`Workspace::ease_sections`).
   - `speed_keys` draws the diamond and the arrows of the header. They act as the keyframe buttons of the picture and volume fields.
-- `Workspace::stabilization_section` shows the Stabilization section for the selected clips of video files (`ops::picture::footage`).
+- `Workspace::stabilization_section` shows the Stabilization section for the selected clips that take a stabilization (`ops::picture::steadies`).
   - Each change sends `picture.set` with `stabilization` for all of them. Reset sends `picture.clear`.
   - A dragged number keeps its value in `Drag` until the release. Thus one drag is one undo step.
   - Stabilize sends one `picture.stabilize` for each clip whose correction does not have its values (`Stabilization::ready`).

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::model::{Clip, Project, TrackKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,25 +34,98 @@ fn distance(c: &Clip, at: i64) -> i64 {
     }
 }
 
-pub fn clip_beside(p: &Project, from: &str, toward: Toward) -> Option<String> {
-    let (ti, ci) = p.find_clip(from)?;
-    let clips = &p.tracks[ti].clips;
+pub fn clip_beside(p: &Project, chosen: &[String], at: i64, toward: Toward) -> Option<String> {
+    let rows = rows(p);
+    if chosen.is_empty() {
+        return rows.iter().find_map(|&r| {
+            let t = &p.tracks[r];
+            t.clip_at(at).map(|i| t.clips[i].id.clone())
+        });
+    }
+    let all: Vec<(i64, usize, &Clip)> = rows
+        .iter()
+        .enumerate()
+        .flat_map(|(row, &r)| p.tracks[r].clips.iter().map(move |c| (c.start, row, c)))
+        .collect();
+    let chosen: HashSet<&str> = chosen.iter().map(String::as_str).collect();
+    let picked = all
+        .iter()
+        .filter(|(_, _, c)| chosen.contains(c.id.as_str()));
+    let &(start, row, from) = match toward {
+        Toward::Previous => picked.min_by_key(|&&(s, r, _)| (s, r)),
+        Toward::Next => picked.max_by_key(|&&(s, r, _)| (s, r)),
+        Toward::Above => picked.min_by_key(|&&(s, r, _)| (r, s)),
+        Toward::Below => picked.max_by_key(|&&(s, r, _)| (r, s)),
+    }?;
+    let track = &p.tracks[rows[row]];
+    let ci = track.clips.iter().position(|c| c.id == from.id)?;
     let found = match toward {
-        Toward::Previous => ci.checked_sub(1).map(|i| &clips[i]),
-        Toward::Next => clips.get(ci + 1),
+        Toward::Previous => ci.checked_sub(1).map(|i| &track.clips[i]).or_else(|| {
+            all.iter()
+                .filter(|&&(s, r, _)| (s, r) < (start, row))
+                .max_by_key(|&&(s, r, _)| (s, r))
+                .map(|&(_, _, c)| c)
+        }),
+        Toward::Next => track.clips.get(ci + 1).or_else(|| {
+            all.iter()
+                .filter(|&&(s, r, _)| (s, r) > (start, row))
+                .min_by_key(|&&(s, r, _)| (s, r))
+                .map(|&(_, _, c)| c)
+        }),
         Toward::Above | Toward::Below => {
-            let rows = rows(p);
-            let row = rows.iter().position(|&r| r == ti)?;
-            let start = clips[ci].start;
+            let kin: Vec<usize> = rows
+                .iter()
+                .copied()
+                .filter(|&r| p.tracks[r].kind == track.kind)
+                .collect();
+            let at_row = kin.iter().position(|&r| r == rows[row])?;
             let order: Vec<usize> = match toward {
-                Toward::Above => rows[..row].iter().rev().copied().collect(),
-                _ => rows[row + 1..].to_vec(),
+                Toward::Above => kin[..at_row].iter().rev().copied().collect(),
+                _ => kin[at_row + 1..].to_vec(),
             };
             order
                 .into_iter()
-                .filter(|&r| !p.tracks[r].locked)
                 .find_map(|r| p.tracks[r].clips.iter().min_by_key(|c| distance(c, start)))
         }
     };
     found.map(|c| c.id.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Track;
+    use crate::shared::SharedVec;
+    use crate::test_support::Fixture;
+
+    #[test]
+    fn at_the_end_of_its_track_the_next_clip_is_the_one_that_starts_next() {
+        let mut f = Fixture::new(&[(20.0, true)]);
+        f.append("m1", 0, 10);
+        let mut p = f.editor.project().clone();
+        let of = |k: TrackKind| p.tracks.iter().find(|t| t.kind == k).unwrap().clips[0].clone();
+        let (v, a) = (of(TrackKind::Video), of(TrackKind::Audio));
+        let make = |name: &str, kind: TrackKind, from: &Clip, spans: &[(i64, i64)]| {
+            let mut t = Track::new(name, kind);
+            let clips = spans.iter().map(|&(s, e)| Clip {
+                id: format!("{name}@{s}"),
+                start: s,
+                duration: e - s,
+                ..from.clone()
+            });
+            t.clips = SharedVec::from_vec(clips.collect());
+            t
+        };
+        let v1 = [(0, 40), (140, 190), (190, 240)];
+        p.tracks = SharedVec::from_vec(vec![
+            make("V1", TrackKind::Video, &v, &v1),
+            make("V2", TrackKind::Video, &v, &[(30, 70), (196, 240)]),
+            make("A1", TrackKind::Audio, &a, &v1),
+        ]);
+        let next = |id: &str| clip_beside(&p, &[id.to_string()], 0, Toward::Next);
+        assert_eq!(next("V1@140").as_deref(), Some("V1@190"));
+        assert_eq!(next("V1@190").as_deref(), Some("A1@190"));
+        assert_eq!(next("A1@190").as_deref(), Some("V2@196"));
+        assert_eq!(next("V2@196"), None);
+    }
 }

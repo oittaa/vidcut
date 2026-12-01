@@ -458,6 +458,7 @@ Ranges and resolution:
 `ops::close_up` holds `edit.close_up`. The behavior is in [spec §7.2](../spec.md#72-edit-functions).
 
 - `ops::close_up::target` gives the copy: a clone of the clip. `Clip::move_head` moves its start, so it stays in sync.
+  - With an In and an Out, the end can pass the end of the clip. The tail handle of the media limits it (`Project::handles`).
 - The editor finds the faces on the first frame of the copy with `Env::subjects`. `ops::close_up::framing` turns them into the zoom and the position.
   - The faces are fractions of the picture. `place::mapped` puts them in the frame, by the timeline's `Scaling`.
   - In the app, `close_up_looks` gives the frame to the background step that runs the face model first, as for `motion.find`. The edit then reads the found faces from the cache.
@@ -703,7 +704,7 @@ Writing:
   - its `composite_mode` (`CompositeMode`, `Picture::mode`) and its `opacity` (`Picture::opaque`). Effects (`Glow`, `Vignette`, `GrainComposite`) and `GradeTool::LayerMixer` take `BlendMode`, which has only the 27 blend modes.
   - its `effects`, in their order: each an `Effect` with an `EffectKind`, a `GaussianBlur`, a `MosaicBlur`, a `Glow`, a `FilmGrain`, a `Vignette` or a `Sharpen` ([export](export.md#effects))
   - its `composition`: the nodes that work on its own picture before all of the above ([compositions](#compositions))
-  - its `stabilization` (`Stabilization`): the values (`Stabilizing`), the switch, and the correction that `picture.stabilize` made (`Stabilized`, [analysis](analysis.md#stabilization)). Only footage takes it (`ops::picture::footage`).
+  - its `stabilization` (`Stabilization`): the values (`Stabilizing`), the switch, and the correction that `picture.stabilize` made (`Stabilized`, [analysis](analysis.md#stabilization)). A clip of a file and a compound clip take it (`ops::picture::steadies`). A generator, a title and an adjustment clip do not.
 - Each value is left out at its usual value. A picture that `Picture::is_usual` accepts only goes into the frame by the timeline's `Scaling`.
 - Each value of `keyframes::PictureValue` can hold `Keyframe`s beside the plain value. `Picture::is_usual` is false while a value has keyframes.
   - These values are position, zoom, rotation, the anchor point, pitch, yaw, each crop side, the crop softness and the opacity.
@@ -791,11 +792,16 @@ Writing:
     - The `AdaptiveMode` and the Match Tolerance of the `Tracker` act on its `point` patterns.
     - A `Pattern` has its own keyframes (`Pattern.keys`): its offsets, and the search area of a `point` pattern. `comp.set` and `comp.key` reach them with `pattern`.
     - `Node::sampled` samples them with the node. A track takes the search area on its first frame.
-  - The Center of a node can follow a pattern of a Tracker of the same composition (`Node.connect`, a `Connect`).
-    - `Composition::sampled` writes the value of each connected Center on a frame: the middle of the pattern plus its offset (`Pattern::offset_position_at`). Thus each tool reads its Center in one way.
+  - The Center of a node can follow an output of a Tracker of the same composition (`Node.connect`, a `Connect`).
+  - Its numbers can follow the numbers of a Tracker (`Node.connect_numbers`, a `NumberConnect`). `Node::linked` tells whether a value follows a Tracker.
+    - `Composition::sampled` writes each connected value on a frame (`place::point_output`, `place::number_output`). Thus each tool reads its values in one way.
+    - It keeps each value in the range of that value, as a keyframe does.
     - With `size`, a mask also takes the box of the pattern as its picture. Only a mask takes `size`.
     - `ops::picture::connect_checked` refuses a connection to a pattern that is not there, a node with no Center, and a connected node with its own center.
-    - `comp.set` refuses a connection of a Center with keyframes. When it stops a connection, the Center keeps the point of the given frame (`left_point`). A rename of the Tracker renames the connection. A removal of the Tracker or of the pattern takes it off.
+    - It also refuses a number that the node does not have, and a reference size of a Merge while `auto_resolution` is on.
+    - `comp.set` refuses a connection of a value with keyframes. A rename of the Tracker renames the connection. A removal of the Tracker or of the pattern takes it off.
+    - When `comp.set` stops a connection, the value keeps its value of the given frame (`left_point`, `left_numbers`). A value that the request sets wins.
+    - `comp.key` refuses a connected value. A key of the whole node skips the connected values.
   - `input` names the node whose picture comes in. For a Merge, this is the background. `foreground` names the node whose picture a Merge puts on it. `effect_mask` names the last mask of a chain of masks, or on a tool a node that gives a picture.
 - A composition counts the frames of the file of its clip. `Composition::start` is the frame of the file that is its frame 0.
   - `ops::comp` sets it to the In of the clip when it makes the composition. A later trim does not change it.
@@ -871,6 +877,8 @@ Writing:
   - `comp.set` with `pattern_trim` takes samples off the path. With no sample left, the pattern has no path.
   - A path keeps one sample at least.
 - A Tracker has at most `Tracker::PATTERNS_KEPT` patterns. A path has at most `SAMPLES_KEPT` samples, `TRACKS_KEPT` parts and `BENDS_KEPT` bends.
+- The track of a grade window (`WindowTrack`) has at most `MATRICES_KEPT` matrices. `ops::grade::checked` refuses a longer list.
+- A grade window has at most `MOVES_KEPT` Frame mode keyframes (`WindowMove`). `ops::grade::checked` refuses a longer list.
 - `motion::samples_problem` is the check that the requests, `ops::paste`, `ops::picture::checked` and `validate::violations` share. `motion::parts_problem` checks the parts and the bends in the same places.
 - An OTIO file keeps the paths in the `Picture` of the `vidcut` metadata of the video item, on the same frames of the file.
   - An import reads the picture back only when `ops::picture::checked` accepts it (`our_picture`).
@@ -995,7 +1003,7 @@ The metadata:
 | `Resolve_OTIO` on clips | `Link Group ID`, `Channels`; volume with `Key Frames` and the fades (`effects::sound`), pan with `Enabled` and `Key Frames`, and equalizer (`effects::sound`); `Media In` on reversed clips |
 | `Resolve_OTIO` on placed clips | Transform, Cropping, Dynamic Zoom, and Retime and Scaling with the `scale` of `ClipScaling` (`otio::picture`), in place of carried ones; `ClipRetime` on clips via `picture::take_retime` and `picture::with_retime` |
 | `Resolve_OTIO` on compound clips | a `Sequence ID`, kept or made from the compound's content |
-| `Resolve_OTIO` on tracks | `Locked`, `SoloOn` and `Audio Type`, the title of the `TrackFormat` |
+| `Resolve_OTIO` on tracks | `Locked`, `SoloOn` and `Audio Type` (`audio_type`). A type that writes `Unsupported` keeps its `TrackFormat` in the `vidcut` metadata as `format` |
 | `Resolve_OTIO` on markers | `Note` |
 
 - Other editors read the `Resolve_OTIO` metadata.
@@ -1037,6 +1045,7 @@ Import:
   - `linked::parts` selects one part as the lead: the part on V1, else the part that the request names.
   - `linked::take` removes the other parts before the edit, so `follow::follow` does not move them.
   - `linked::put` writes them back. Each part moves and changes by the same amount as the lead.
+  - A move to another track gives each part a new track: the same count of tracks of its kind (`track_shift`, `shifted`). A part on a locked track stays.
   - `linked::split_main` splits each part before an insert on V1, so that the sound keeps its place under the picture.
   - The GUI sends one lead for a selection that holds two parts (`linked::leads`, `edits::Plan::new`), because each part acts on the other parts.
     - With Linked Selection off, it sends each selected clip, because each clip acts alone.

@@ -36,7 +36,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - a clip's Transform, Crop, Dynamic Zoom, composite mode and opacity (§8.15)
 - Auto Color, with neural network by default and Use Legacy Auto Color preference (§8.25)
 - the Magic Mask of a corrector: a mask of a person or a thing from clicks on one frame (§8.29)
-- stabilization of a clip of a video file (§8.27)
+- stabilization of a clip of a file or of a compound clip (§8.27)
 - Smart Reframe of a clip of a video file (§8.30)
 - video effects: the four groups of the Effects tab, with keyframes of their values (§8.16)
 - generators: the twelve kinds of the Generators section (§8.17)
@@ -921,13 +921,24 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - A file has a sound track for each audio stream of one to four channels.
     - The sound track is Mono for one channel, Stereo for two, and Adaptive 3 or 4 for more.
   - A stream of five channels or more has a Mono sound track for each channel.
-    - vidcut: so does a stream of seven channels or of more than eight (not measured).
+    - Measured by script on MOV streams of 7, 10, 12, 16 and 24 channels.
+    - Measured by script on WAV streams of 5 to 10, 12, 16, 24 and 32 channels.
+    - vidcut does the same.
+  - Measured by script: a WAV stream of 3 or 4 channels with no channel mask has a Mono sound track for each channel.
+    - A MOV stream of 3.0 or quad has one Adaptive 3 or Adaptive 4 sound track.
+    - Not measured: a WAV with a channel mask of 3 or 4 channels, and a MOV stream of 3 or 4 channels with no layout. Thus the rule is not known.
+    - vidcut: a stream of 3 or 4 channels has one Adaptive sound track, in each kind of file ([todo](todo/gaps.md)).
   - An edit makes one sound clip for each sound track of the file, all linked with the picture. Each clip goes on the next audio track (D24).
   - A new audio track gets the type of its sound track. An audio track that is there keeps its type. Thus A1 stays Stereo with a Mono clip.
     - vidcut: a new timeline has no A1. The edit that makes A1 makes it Stereo, as the A1 of a new timeline in Resolve is.
   - A clip of a stream of three or four channels holds them all, on one track.
-  - An OTIO export writes `Audio Type` on each audio track: `Mono` or `Stereo`.
-    - vidcut: the other types write their names, as `5.1` and `Adaptive 4` (not measured).
+  - An OTIO export writes `Audio Type` on each audio track. Measured by script for each type:
+    - Mono, Stereo, 5.0, 5.1, 7.0 and 7.1 write their names. 5.1 Film and 7.1 Film write `5.1 Film` and `7.1 Film`.
+    - LRC writes `3.0`. Adaptive n writes `Adaptive n`.
+    - LCR, LRCS, LCRS, Quad, 5.0 Film and 7.0 Film write `Unsupported`.
+    - An import gives each named type back. `Unsupported` comes back as Adaptive 16.
+    - vidcut writes and reads `Audio Type` in the same way.
+    - vidcut: a track that writes `Unsupported` keeps its type in the vidcut metadata. A vidcut import reads it there first.
   - The `Channels` of a clip name each channel by its sound track of the file (`Source Track ID`) and its channel in that track.
   - vidcut: its metadata keeps `stream` and `channels`. An import reads them first, and else the `Channels`.
 - **Audio Channel** (clip menu):
@@ -1098,7 +1109,10 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - With an In alone, it goes from the In to the end of the clip.
     - With an Out alone, it goes from the start of the clip to the Out.
     - With an In and an Out, it goes from the In to the Out.
-    - It stops at the end of the clip.
+    - Without an Out, it stops at the end of the clip.
+    - With an In and an Out, it can go past the end of the clip, over a gap and over the next clip.
+      - It then stops at the Out or at the end of the source media. Measured in 3 cases.
+    - An In in a gap, or a lone Out in a gap, changes nothing. The marks stay.
   - **The copy:**
     - At each timeline frame, it shows the same source frame as the clip.
     - It has no sound and no keyframes. Its Zoom, Pan and Tilt replace the picture of the clip.
@@ -1118,6 +1132,15 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - **After the edit,** the timeline marks clear, and the playhead goes to the end of the copy.
     - One undo takes back the copy, the new tracks and the move of the playhead.
   - With no clip at the frame, nothing changes, and no message shows.
+  - **Measured with the Close Up button of the Cut page, on media with no face:**
+    - The copy takes no Zoom, Position, Crop, Opacity, Rotation, flip or Fusion composition of the clip.
+    - The copy takes the grade of the clip, as its own copy. A later change of the grade of the clip does not change it.
+    - On a generator or a title, nothing changes, and no message shows. Two generators and two titles were measured.
+    - A compound clip gives a copy of the same compound clip (1 case).
+    - A disabled clip is not the clip. The clip below it is. With no other clip at the frame, nothing changes.
+    - The disabled clip counts for the track. Thus the copy can go onto a hidden track above it, with no new track.
+    - A clip on a hidden track is the clip. The copy goes onto a new track above it, which shows.
+    - The copy has the Mismatched Resolution of the timeline, not the Scaling of the clip. Measured with Fit and Stretch.
   - It has no default key. The manual names no key for it.
   - vidcut: the Out frame is in the copy, as in the other edits (D16). Resolve leaves it out ([gotchas](gotchas.md#resolves-edits)).
   - vidcut: the `fast` face model of `motion.find` ([§8.19](#the-tracker)) looks at the first frame of the copy.
@@ -1126,12 +1149,11 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The zoom is the largest up to that value at which the box around the faces, 1.1 times as large, fits in the frame. It is never under 1.0. Why: faces spread across the frame give 1.0.
     - The middle of the box around the faces goes to the middle of the frame, up to the limits of Pan and Tilt. The limits are in the size of the picture. Thus a letterboxed picture never shows the track below.
     - A face with a score under 0.7 does not count. A face that the edge of the picture or of the frame cuts does not count. Why: a face cut by the edge does not move the framing.
-  - vidcut:
-    - **A range past the end of the clip:** it stops at the end of the clip (not measured).
-    - **A clip with its own Zoom, Position, effects or grade:** the copy has the usual picture, with no effects and no grade (not measured).
-    - **A generator, a title or a compound clip:** it is copied in the same way (not measured).
-    - **A disabled clip, or a clip on a hidden track:** it does not count. The clip below it counts (not measured).
-    - **Mismatched Resolution Files other than Fit:** the copy has the size of the picture that this setting gives (not measured).
+  - vidcut: the same, as measured.
+    - The copy also has no effects of the Effects library (not measured).
+    - A clip under a generator or a title is not measured. vidcut then changes nothing.
+    - An adjustment clip is copied (not measured).
+    - The Mismatched Resolution Crop and Center Crop are not measured. The copy has the setting of the timeline.
 
 ### 7.3 Drag and drop from the pool or Viewer (pp. 648, 679, 694–695)
 - **Onto an empty timeline, or left of the first clip:** the clip becomes the first clip.
@@ -1290,13 +1312,28 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - It takes the lowest track that has a clip there.
     - The manual ties this key to the Source Track Selector of the Edit page. vidcut has no such control.
   - Ctrl+Left and Ctrl+Right select the previous or the next clip. Ctrl+Up and Ctrl+Down select a clip on another track (pp. 825, 900).
-    - vidcut: these keys start from the clip that was selected last. After the key, only the new clip is selected (not measured).
-    - vidcut: Ctrl+Left and Ctrl+Right stay on the track of that clip. A gap does not count as a clip (not measured).
-    - vidcut: Ctrl+Up and Ctrl+Down go to the nearest track above or below that has a clip and is not locked (not measured).
-    - vidcut: the tracks are in the order of the screen, the highest video track first, then V1, A1 and the next audio tracks (not measured).
-    - vidcut: on that track, the key selects the clip nearest the start of the selected clip (not measured).
-    - vidcut: with no clip in that direction, the selection does not change (not measured).
-    - vidcut: with no clip selected, the key selects the clip that Shift+V selects (not measured).
+    - Measured in Resolve 21.2 on one timeline of 3 video and 2 audio tracks, with gaps, a locked track and linked pairs:
+      - Ctrl+Right selects the next clip on the same track, also across a gap. Ctrl+Left selects the previous clip.
+      - After the last clip of a track, Ctrl+Right selects the clip with the next start on another track.
+        - From V1, it took the A1 clip with the same start. From that A1 clip, it took the next start on V2.
+      - Before the first clip of a track, Ctrl+Left selects the clip with the previous start on another track.
+        - Of three clips with the same start, it took the clip on A2, then A1, then V1.
+      - Ctrl+Up and Ctrl+Down stay among the video tracks, or among the audio tracks. They also select a clip on a locked track.
+      - On the next track, they select the clip that holds the start of the selected clip. With no such clip, they select the nearest clip.
+      - With no track in that direction, or no clip after or before, the selection does not change.
+      - With two clips selected, Ctrl+Right starts from the later clip, and Ctrl+Left from the earlier clip. The order of the clicks has no effect.
+      - With no clip selected, each key selects the clip under the playhead on the highest track that has one. Shift+V takes the lowest track.
+      - With Linked Selection on, the new clip comes with its linked clips.
+        - From a linked pair, Ctrl+Down went on from the audio clip. Ctrl+Up and Ctrl+Left went on from the video clip.
+      - The keys do not move the playhead or a clip.
+    - vidcut does the same. After the key, only the new clip is selected.
+      - The tracks are in the order of the screen: the highest video track first, then V1, A1 and the next audio tracks.
+      - Among the selected clips, Ctrl+Right starts from the latest start, and Ctrl+Left from the earliest. For the same start, the order of the tracks decides.
+      - Ctrl+Up starts from the highest selected clip, and Ctrl+Down from the lowest.
+      - With Linked Selection on, the linked clips of the selection count as selected.
+    - vidcut: Ctrl+Up and Ctrl+Down go past a track with no clips (not measured).
+    - vidcut: two video tracks with clips of the same start are in the order of the screen (not measured).
+    - vidcut: with no clip selected and no clip under the playhead, the keys change nothing (not measured).
 - **Edit points:**
   - The pointer at the center of an edit selects both sides (a roll).
   - The pointer just left or right of the edit selects one side (a resize).
@@ -2273,6 +2310,9 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - Shift on a corner lets Zoom X and Y change apart. Shift on a side changes the two by the same amount.
     - Shift on the handle above the center turns the picture as with no key.
     - Alt on the handle above the center does not turn the picture. The anchor point goes to the release point.
+    - After a drag of the anchor point, Zoom 2 and Rotation 30 zoom and turn the picture about the new point.
+      - The anchor point stays still on the screen, and Position stays 0, 0.
+      - Measured in the Edit page viewer only, on a 3840×2160 timeline, at 2 anchor points, within 1 screen pixel.
     - Alt on the other handles, and Ctrl on each handle, give the values of no key.
     - No drag changes Pitch or Yaw, with no key, Shift, Alt or Ctrl.
   - vidcut: a title has handles of its own ([§8.14](#814-titles-pp-762764-11761178)).
@@ -2464,6 +2504,19 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
       - The Zoom scales the size of the asterisk, but not the width of its lines.
       - Read on a clip at Zoom 0.5 and Position X 400, and on a clip at Zoom 2 and Position X 300.
       - The mosaic works after Zoom and Position. Thus its asterisk is away from the grid ([gotchas](gotchas.md#resolves-edits)).
+    - A drag on the control moves the point by the move of the pointer. A grab does not move the point to the pointer.
+      - The value changes by the move / the width or the height of the clip on the screen. Y goes up when the pointer goes up.
+      - Read on a square clip that fits the frame, at Zoom 1, in 11 drags of 100 to 471 screen pixels.
+    - Each drag is one undo step. One Ctrl+Z gives back the value from before the drag.
+    - Mosaic Blur Position does not stop at 0 or 1 in a drag. Drags gave 1.061 and 1.699.
+    - Vignette Center stops at 0 and at 1, in X and in Y. Center X typed as 1.5 in the Inspector becomes 1.000.
+    - With Shift, Alt or Ctrl, a drag gives the same values as with no key. Whether Resolve got the keys is not measured.
+    - A press 4.3 or 6.0 screen pixels right of the middle of the control grabs it. A press 6.0 right and 5.9 down also grabs it.
+      - A press 7.8, 13.1 or 21.9 pixels right of the middle does not grab it. Then the drag changes nothing.
+      - The area above, below and to the left of the middle is not measured.
+    - On a clip, a drag away from the control changes nothing. The effect and the Transform of the clip stay (1 case, Vignette).
+    - On a value with keyframes, a drag puts a keyframe at the playhead (2 cases). One Ctrl+Z removes the change and the keyframe.
+    - The low end of Mosaic Blur Position, drags on the Cut page and drags at a clip Zoom other than 1 are not measured.
   - Measured in the Cut page viewer:
     - The Tools row has Transform, Crop, Dynamic Zoom, Composite, Speed, Stabilization, Lens Correction, Color, Audio and Effects Overlay.
     - A click on Effects Overlay lights it. A row comes under it: a switch, and Open FX Overlay and Fusion Overlay as two parts of one switch.
@@ -2475,10 +2528,14 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - Mosaic Blur has one on Position. Vignette has one on Center in Advanced mode. The other effects have none.
     - The Mosaic Blur handle is on the grid, after Zoom and Position. The Vignette handle is on the shape, which does not follow them.
     - Whether the size follows the zoom of the viewer is not measured. Whether the asterisk turns with the Rotation of the clip is not measured.
-  - vidcut: a drag on a handle moves the point with the pointer. Shift, Alt and Ctrl do not change it (not measured).
-    - On release, the drag sends one `effects.set`, as the Inspector does. Thus one undo undoes it.
-    - On an effect with keyframes, the drag puts a keyframe at the playhead, as the Inspector does (not measured).
-    - The point stops at the end of its range (not measured).
+  - vidcut: a drag on a handle moves the point by the move of the pointer, by the measured rule. Shift, Alt and Ctrl do not change it.
+    - A press grabs the handle within 7 points across and down from its middle. The Zoom of the clip makes this square larger.
+      - A circle cannot hold the presses that grab and leave out the press at 7.8 pixels. Thus the area is a square.
+      - The exact edge and the sides other than the right are not measured. Neither is the area at a clip Zoom other than 1.
+    - On release, the drag sends one `effects.set`, as the Inspector does. Thus one undo undoes it, as measured.
+    - On an effect with keyframes, the drag puts a keyframe at the playhead, as measured. One undo removes the change and the keyframe.
+    - Vignette Center stops at 0 and 1, as measured. Mosaic Blur Position stops at −1000000 and 1000000 (not measured).
+    - On a clip that is not a title, a drag away from the handle changes nothing, as measured.
   - vidcut: a new effect and a pick of an effect do not change the tool of the viewer, as measured.
   - vidcut: View > Viewer Overlay has Toggle On/Off (Shift+`), then Transform, Crop, Dynamic Zoom, Effects Overlay and Smart Reframe, in the measured order.
     - A lit row marks the current tool. A click on a tool shows its handles.
@@ -2670,7 +2727,13 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Invert Effect on a picture with alpha takes the negative of `c`, as the mask does (not measured).
   - Color Filter values go from 0 to 1000000 (not measured).
 - **Film Grain** (p. 3559). Its values and their defaults:
-  - Film Grain Presets has 17 film stocks and Custom. 16mm S1 is the default.
+  - Film Grain Presets has 17 film stocks and Custom. 16mm is the default.
+    - The menu shows 16mm 250D, 16mm 500T, 16mm Archival, 16mm Archival Print, 16mm Reversal, 35mm, 35mm 200T, 35mm 400T and 35mm Reversal BW.
+    - A film stock sets Texture, Grain Size, Grain Strength, Offset, Symmetry, Softness and Saturation.
+    - It keeps Composite Type, Opacity, Grain Aspect Ratio, Detail Loss, the gains and the tones.
+    - Measured with 35mm, 16mm Archival and 35mm Reversal BW. Each of them set Saturation to 0.
+    - A change of Texture or Saturation shows Custom. A change of Opacity, Detail Loss, Red or Grain Aspect Ratio keeps the name of the stock.
+    - Custom stays when the value is typed back. It also stays when Ctrl+Z gives the value back ([gotchas](gotchas.md#resolves-edits)).
   - Composite Type is Overlay, Multiply, Darken, Lighten, Screen, Subtract, Hard Light, Soft Light, Linear Light, Vivid Light, Pin Light or Custom.
     - Overlay is the default. Custom gives the same picture as Linear Light.
   - Opacity goes from 0 to 1 and is 0.5.
@@ -2731,8 +2794,10 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The value at Grain Size 0.2156 comes from the 8mm 100D film stock with Softness 0.
   - A picture with fewer pixels than the frame shows the full-size export, scaled down. The viewer, `frame render --width` and a smaller export draw such pictures.
     - Each of its pixels is the mean of the pixels of the frame that it covers. vidcut puts that mean and Softness into the spectrum of the noise.
-  - A film stock also resets Opacity, Grain Aspect Ratio, Saturation, Detail Loss, the gains and the tones. It keeps Composite Type (not measured).
-  - Film Grain Presets shows Custom when a value differs from each film stock (not measured).
+  - A film stock does the same. Undo gives back the name of the stock with its values.
+    - A change of Grain Size, Grain Strength, Offset, Symmetry or Softness also shows Custom (not measured).
+    - Each film stock sets Saturation to 0. The other 14 stocks are not measured.
+    - The 8mm stocks show the names 8mm S1, 8mm 50D, 8mm 100D, 8mm 250D, 8mm 200T and 8mm 500T. 16mm 50D is in the menu too (not measured).
   - At Grain Strength 1, vidcut's grain has a standard deviation up to 9% larger than Resolve's. At Texture 0.1 and 0.2, it is up to 5% larger.
 - **Vignette.** Its values and their defaults:
   - Operating Mode is Basic or Advanced. Basic is the default.
@@ -2740,7 +2805,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Size goes from 0.01 to 2 and is 0.5.
   - Rotation goes from −360 to 360 and is 0.
   - Anamorphism goes from 0.2 to 5 and is 1.78.
-  - Center goes from −1000000 to 1000000. It is the middle of the picture.
+  - Center goes from 0 to 1 in X and in Y. It is the middle of the picture.
+    - A drag and a typed value stop at 0 and 1 ([§8.16](#816-effects-pp-765-3526-3536), Onscreen controls).
   - Softness goes from 0 to 1 and is 0.5.
   - Transparency goes from 0 to 1 and is 0.
   - Color is black.
@@ -2752,6 +2818,12 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - The radius of the shape is 0.7 × (Size + 0.01) × the height of the picture.
   - The mask has one cell for each 2 pixels, around the middle of the shape. Each cell is 1 inside the shape and 0 outside it.
   - The cells go from −W to W − 2 across and from −H to H − 2 down, in pixels from the middle of the shape.
+  - Measured by script on 6 frame sizes, from 641 × 361 to 1281 × 721, with a flat picture and the default values:
+    - Pixel k has its center at k. The shape is the same as its mirror image about x = W / 2 and about y = H / 2.
+    - Thus the middle of the shape is half a pixel right of the middle of the frame, and half a pixel below it.
+    - This is so for an even and an odd width and height.
+    - The value is 1 only on the 1, 2 or 4 pixels next to those two lines.
+    - Not measured: other values of Size, Softness and Center.
   - Rotation turns the shape. Then Anamorphism stretches it across the frame. A rotated rectangle is thus a parallelogram.
   - Three box blurs go across and then three go down, the widest first. Beyond the cells they take 0.
   - The sigma of the blurs is (966 / 1080) × the height × √Size × (0.05 + Softness²), in pixels.
@@ -2767,7 +2839,9 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - A source that fits with a half pixel takes the next whole pixel as its size.
   - The GUI shows only the values that work in the Operating Mode.
   - Beyond the cells, a pixel takes the value of the nearest cell (not measured).
-  - With an odd width or height, B0 is the cell one pixel to the left of or above the middle (not measured).
+  - With an odd width or height, no cell is at the middle of the shape. B0 is the cell one pixel to the left of or above the middle.
+    - The cell on the other side of the middle has the same value. Thus the pixels next to the middle have the value 1.
+    - On the 6 measured sizes, vidcut gives the measured values within 0.000003.
   - Hue gives the fixed hue at each gray between 0 and 1. A gray of 0 or less, or of 1 or more, takes the hue of red (not measured).
   - Color takes any number. The GUI gives 0 to 1. Divide takes a Color below 0 as 0 (not measured).
   - On a compound clip, the size of the picture is the size of the frame (not measured).
@@ -2807,43 +2881,214 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 - **Color Space Transform** (pp. 3543–3544). Its values:
   - It does the color transforms of a LUT with math, and it does not clip (p. 3543).
   - Four menus set Input Color Space, Input Gamma, Output Color Space and Output Gamma (p. 3543).
+  - The two color space menus have the same 48 items, in this order:
+    - Use timeline, ACES (AP0), ACES (AP1), Adobe RGB, Apple Log 2, ARRI Wide Gamut 3, ARRI Wide Gamut 4.
+    - Blackmagic Design Film Gen 1, Blackmagic Design 4K Film Gen 1, Blackmagic Design 4K Film Gen 3, Blackmagic Design 4K Video Gen 3.
+    - Blackmagic Design 4.6K Film Gen 1, Blackmagic Design 4.6K Film Gen 3, Blackmagic Design 4.6K Video Gen 3, Blackmagic Design Pocket 4K Film Gen 4.
+    - Blackmagic Design Video Gamut Gen 4, Blackmagic Design Wide Gamut Gen 4 / 5, Blackmagic Design Video Gen 5, Canon Cinema Gamut, DaVinci Wide Gamut.
+    - DCDM, DJI D-Gamut, DJI D-Gamut2, DRAGONcolor, DRAGONcolor2, Fujifilm F-Gamut C, HSL, HSV, Lab (CIE), Panasonic V-Gamut, P3-D60, P3-D65, P3-DCI.
+    - Rec.709, Rec.2020, Rec.2100, REDcolor2, REDcolor3, REDcolor4, REDWideGamutRGB, SMPTE-C, Sony S-Gamut, Sony S-Gamut3, Sony S-Gamut3.Cine, sRGB.
+    - Vivo Wide Gamut, XYZ (CIE), Y'UV.
+  - The two gamma menus have the same 66 items, in this order:
+    - Use timeline, ACEScc, ACEScct, Adobe RGB, Apple Log, ARIB STD-B67 HLG, ARRI LogC3, ARRI LogC4, AstroDesign A-Log.
+    - Blackmagic Design Film, Blackmagic Design 4K Film, Blackmagic Design 4.6K Film, Blackmagic Design Broadcast Film Gen 4.
+    - Blackmagic Design Pocket 4K Film Gen 4, Blackmagic Design Pocket 6K Film Gen 4, Blackmagic Design Video, Blackmagic Design Video Gen 4.
+    - Blackmagic Design Extended Video Gen 4, Blackmagic Design Film Gen 5, Blackmagic Design Video Gen 5, Blackmagic Design Extended Video Gen 5.
+    - Canon Log, Canon Log 2, Canon Log 3, Cineon Film Log, DaVinci Intermediate, DCI, DJI D-Log, DJI D-Log2, Fujifilm F-Log, Fujifilm F-Log2.
+    - Gamma 2.2, Gamma 2.4, Gamma 2.5, Gamma 2.6, GoPro GP-Log2, Insta360 I-Log, Leica L-Log, Linear, Nikon N-Log, Panasonic V-Log.
+    - Rec.709, Rec.709-A, Rec.2100 HLG, Rec.2100 HLG (Scene), Rec.2100 ST2084, Rec.2100 ST2084 (Scene), REDgamma3, REDgamma4, RED Log3G10, REDlogFilm.
+    - Samsung Log, Sony S-Log, Sony S-Log2, Sony S-Log3, sRGB, Stops (18% Gray), ST2084, ST2084 300 nit, ST2084 500 nit, ST2084 800 nit.
+    - ST2084 1000 nit, ST2084 2000 nit, ST2084 3000 nit, ST2084 4000 nit, Vivo Log.
   - The Swap button reverses the conversion of the color space and the gamma (p. 3543).
+    - Swap changes the places of the two color spaces, the two gammas and the two OOTF boxes. The other values do not change.
   - Tone Mapping Method has None, Clip, Simple, Luminance Mapping, DaVinci and Saturation Preserving (p. 3543). None does no tone mapping.
   - Gamut Mapping Method has None, Saturation Compression and Clip (p. 3544). None does no gamut mapping.
   - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation (p. 3544).
-  - The manual does not give the items of the four menus, their order or the defaults.
-- **How the color space transform works in vidcut** (not measured):
-  - It decodes the Input Gamma to linear light. A 3 × 3 matrix changes the primaries. Then it encodes the Output Gamma.
-  - The matrix is the RGB to CIE XYZ matrix of the input, then the XYZ to RGB matrix of the output.
-  - It does no white point adaptation. All the color spaces have a D65 white.
-    - Blackmagic Wide Gamut is the exception. Its paper gives the white x 0.312717, y 0.3290312.
-  - With the same input and output, the picture does not change.
-  - Nothing stops the colors at 0 or 1.
-  - The alpha does not change. Use Alpha on: it works on the premultiplied colors. Off: it works on the colors without their alpha.
+    - Advanced also has Use HDR Standard Conversion and Use HDR 203 Nits Diffuse White. They are grey when the output gamma is not HDR.
+  - The OOTF boxes change with the menus. Each case below was seen once, from Rec.709 and Gamma 2.4:
+    - Output Rec.2100 ST2084, Rec.2100 HLG or ST2084 300 nit: both OOTF boxes are grey and off.
+    - Output Rec.2100 ST2084 (Scene): Apply Forward OOTF is grey and off. Apply Inverse OOTF is grey and on.
+    - Input Sony S-Log3 and output Gamma 2.4: Apply Forward OOTF comes on.
+    - With an HDR output, Use HDR Standard Conversion off makes both OOTF boxes active and off.
+  - The defaults:
+    - The four menus are Use timeline. Tone Mapping Method is DaVinci. Gamut Mapping Method is None.
+    - Use Custom Max. Input and Use Custom Max. Output are off. Max. Input and Max. Output are 100 nits.
+    - Adaptation is 9.00. Sat. Rolloff Start is 100 nits, and Sat. Rolloff Limit is 10000 nits.
+    - Saturation Knee is 0.900, and Saturation Max. is 1.000.
+    - Apply Forward OOTF and Apply Inverse OOTF are off.
+    - Use White Point Adaptation, Use HDR Standard Conversion and Use HDR 203 Nits Diffuse White are on.
+  - The ranges:
+    - Max. Input and Max. Output: 48 to 10000 nits. Adaptation: 0.01 to 500.
+    - Sat. Rolloff Start: 1 to 500 nits. Sat. Rolloff Limit: 500 to 20000 nits.
+    - Saturation Knee and Saturation Max.: 0.5 to 1.2.
+  - The controls under each method:
+    - Tone None and Simple have none. Clip has Use Custom Max. Output and Max. Output.
+    - Luminance Mapping and DaVinci have the two Use Custom Max. boxes, Max. Input, Max. Output and Adaptation.
+    - Saturation Preserving has those five, then Sat. Rolloff Start and Sat. Rolloff Limit.
+    - Saturation Compression has Saturation Knee and Saturation Max. Gamut None and Clip have none.
+  - The seven sliders take keyframes. The menus, Swap and the boxes take none.
+  - Each row has a reset button. The reset button of the effect sets each control to its default.
+  - With DaVinci and Luminance Mapping, Max. Input and Max. Output are grey until their Use Custom box is on.
+  - On a node of the Color page, the effect has the same defaults. One case gives the values of the effect on the clip.
+  - The gammas, with Rec.709 as both color spaces and both methods at None:
+    - Linear to Linear and Gamma 2.4 to Gamma 2.4 give the picture unchanged.
+    - sRGB and Rec.709 are a line below their cut, also below 0. Above it, they are the curves of IEC 61966-2-1 and ITU-R BT.709.
+    - Gamma 2.2, 2.4, 2.5 and 2.6 are pure powers. Adobe RGB is a pure power of 563 / 256. They mirror below 0.
+    - These curves are those of the papers of their makers, also outside 0 to 1:
+      - ACEScct, Apple Log, ARRI LogC3 at EI 800, ARRI LogC4, Blackmagic Design Film Gen 5, DaVinci Intermediate, DJI D-Log.
+      - Fujifilm F-Log2, Leica L-Log, Panasonic V-Log, RED Log3G10, Sony S-Log, Sony S-Log2 and Sony S-Log3.
+    - Canon Log, Canon Log 2 and Canon Log 3 are the v1.2 formulas of Canon. They take the linear light, not the linear light / 0.9.
+    - Fujifilm F-Log: the line below the cut meets the log curve at the cut. Its slope is 8.62222, not the 8.735631 of the data sheet.
+    - Nikon N-Log gives 0 below the linear light −0.0075. Its decode gives −0.0075 below the code 0.
+    - Apple Log gives 0 below the linear light −0.0564. Its decode gives −0.0564 below the code 0.
+    - The decode of ACEScct stops at 65504.
+    - A decode past the range of 32-bit floats gives Inf or NaN.
+  - The color spaces, with Linear as both gammas and both methods at None:
+    - Each matrix goes through CIE XYZ, from the primaries and the white of each color space.
+    - Blackmagic Design Wide Gamut Gen 4 / 5 has a D65 white too, not the white x 0.312717, y 0.3290312 of its paper.
+    - DJI D-Gamut comes from its primaries, not from the rounded matrix of the white paper of DJI.
+    - Between two color spaces with a D65 white, Use White Point Adaptation changes nothing.
+    - With Use White Point Adaptation on, a linear CAT02 changes the white of the input to the white of the output. Off, only the primaries change.
+    - ACES (AP0), ACES (AP1), P3-D60, P3-DCI and XYZ (CIE) show it, each with Rec.709 or Rec.2020, in 20 cases.
+    - ACES (AP0) and ACES (AP1) have the ACES white: x 0.32168, y 0.33767.
+    - P3-D60 has the white x 0.32169, y 0.3378. This is not the ACES white. P3-DCI has the white x 0.314, y 0.351.
+    - XYZ (CIE) has the white E: x 1/3, y 1/3.
+    - DCDM has the white E with the box off. With the box on, DCDM to Rec.709 does not give plain CAT02. Its rule is not measured.
+    - Adobe RGB converts nothing ([gotchas](gotchas.md#resolves-renders)). Adobe RGB to Rec.709, Rec.709 to Adobe RGB and Adobe RGB to Rec.2020 give the picture unchanged.
+    - A setting by hand in the Inspector gives the same. Rec.709 to Rec.2020 by hand gives the values of the script.
+  - The HDR gammas, with Rec.709 as both color spaces, both methods at None and both HDR boxes on:
+    - 1.0 in linear light is 203 nits.
+    - ST2084, Rec.2100 ST2084 and Rec.2100 ST2084 (Scene) give the same values. Their curve is the PQ curve of SMPTE ST 2084.
+    - The decode of each ST2084 gamma takes the code values from 0 to 1 only. Thus the light goes from 0 to 10000 nits.
+    - The encode of ST2084 300 nit to ST2084 4000 nit stops the light at the nits of the name. Their decode is that of ST2084.
+    - ARIB STD-B67 HLG, Rec.2100 HLG and Rec.2100 HLG (Scene) give the same values. Their curve is the HLG of BT.2100, for a 1000-nit display.
+    - The HLG decode does the inverse OETF on each value. Then it multiplies the three values by Ys^0.2.
+    - Ys is the BT.2020 luminance of the three values, also with Rec.709 as the color space.
+    - The HLG encode multiplies by Yd^(−1/6), with Yd the luminance of the display light. Then it does the OETF on each value.
+    - Below the code 0.5, the inverse OETF is v × |v| / 3. Below the light 1/12, the OETF is the square root, mirrored below 0.
+    - A luminance below FLT_EPSILON / 12 takes that value in the decode. In the encode the floor is FLT_EPSILON / 1000. The unit is 1000 nits.
+  - Gamut Mapping Clip sets each value below 0 to 0, in the linear light of the output color space. Five pairs show it.
+  - The OOTF boxes, with Tone Mapping None:
+    - Apply Inverse OOTF works after the input decode, before the matrix. Apply Forward OOTF works after the matrix, before the output encode.
+    - The forward OOTF encodes the scene light with the camera curve of Rec.709, then decodes it with Gamma 2.4. The inverse OOTF is its reverse.
+    - The camera curve is a line below its cut, also below 0. Gamma 2.4 mirrors below 0.
+    - Inverse uses the OOTF of the input gamma, and Forward that of the output gamma.
+    - Linear and Gamma 2.4 take the OOTF as it is.
+    - An ST2084 or HLG gamma takes the PQ OOTF of BT.2100. The light × 59.5208 × 203 / 10000 goes in, and the result × 100 / 203 comes out.
+    - The OOTF of the other gammas is not measured.
+  - Tone Mapping Clip, in 121 cases. "y" is scene light, and 1.0 is 100 nits:
+    - The steps, in order: the decode, Apply Inverse OOTF, the step to scene light, the clip of the input and the matrix.
+    - Then the step to display light, Apply Forward OOTF, the clip of the display light, the encode and the clip of the code.
+    - Each gamma has a kind of light. Each of the 40 gammas of vidcut is measured as an input and as an output:
+      - Display: Gamma 2.2, Gamma 2.4, Gamma 2.5, Gamma 2.6, sRGB and Adobe RGB. Linear is a kind of its own.
+      - HDR: each ST2084 item and each HLG item.
+      - Scene: ACEScct, the camera curves, Rec.709 and DaVinci Intermediate.
+      - With Apply Inverse OOTF on, the input is scene light. With Apply Forward OOTF on, the output is scene light (not measured).
+    - An HDR side always takes its step. Sony S-Log3 to Rec.2100 ST2084 shows it.
+    - A display or Linear side takes its step when the other side is not scene light. Linear to Linear takes no step.
+    - For a display or Linear side, the step to scene light is the inverse OOTF of Gamma 2.4. The step to display light is the forward OOTF.
+    - An HDR side uses the same curves with a scale S = inv(2.03): y = inv(L × 2.03) / S, and L = fwd(S × y) / 2.03.
+    - Thus the white of SDR, 1.0 in y, is 203 nits. L is the linear light of the HDR gamma.
+    - The peak of a side, in y:
+      - Display and Linear: 1. A scene gamma: the decode of its code 1, for example 38.42 for Sony S-Log3.
+      - ACEScct is different. Its output does not stop at the decode of its code 1, 222.86. It passes 247.9, the largest value of the test.
+      - Rec.2100 ST2084, Rec.2100 ST2084 (Scene) and each HLG item: 1000 nits. ST2084: 10000 nits.
+      - The other ST2084 items: the nits of their names.
+      - With a Gamma 2.4 output, each ST2084 input gives the same values. Thus the peak of an ST2084 input is not measured.
+    - The top of the output is its peak. An HDR output stops near 2 nits below its peak. The cause is not known:
+      - 998.006 nits for Rec.2100 ST2084 and Rec.2100 ST2084 (Scene), 997.9997 for Rec.2100 HLG and 3997.987 for ST2084 4000 nit.
+      - 298.001 nits for ST2084 300 nit, 1998.004 for ST2084 2000 nit and 9997.757 for ST2084.
+    - With Use Custom Max. Output on, Max. Output is the peak of the output when it is below the peak of the output gamma.
+    - When the peak of the input is above the peak of the output, the input stops at 0 and at the peak of the output.
+      - This occurs in the input gamut. Sony S-Log3 to Rec.2100 ST2084 stops at 1000 nits here, not at 998.
+      - The top of the output then stays the top of the output gamma, also with Max. Output. Two cases show it.
+      - Else Max. Output is also the top of the output.
+    - The low end of the output is 0, or the decode of the code 0 of the output gamma.
+      - It is that decode when the decode is below 0 and the peak of the input is not below the peak of the output.
+      - The pairs with a log output show it, for example Canon Log to Sony S-Log3 and ACEScct to Sony S-Log3.
+    - When the peak of the input is below the peak of the output, the display light stops at 0 and at a limit.
+      - The limit of a display, Linear or scene output is its top.
+      - The limit of Rec.2100 HLG and Rec.2100 HLG (Scene) is 1000 nits. The limit of ARIB STD-B67 HLG is 1200 nits.
+      - The limit shows only in an HLG output, because the HLG curve uses the luminance of the three values.
+    - When the peak of the input is not below the peak of the output, the display light does not stop.
+      - Thus an HLG output takes the luminance of the colors before any stop. Sony S-Log3 and Rec.2100 ST2084 to Rec.2100 HLG show it.
+    - Last, each code stops at the codes of the low end and of the top. For an HLG output, the top is 0.999694.
+    - As an input, ARIB STD-B67 HLG gives the same values as Rec.2100 HLG (Scene).
+    - The camera curve of Rec.709 uses 1.099 and 0.018 here too.
+    - Resolve gives 0 for a log code whose decode overflows 32-bit floats ([gotchas](gotchas.md#resolves-renders)).
+    - The limit of an HLG output with Max. Output on is not measured.
+  - Use HDR 203 Nits Diffuse White off, in 6 cases: 1.0 in linear light is 100 nits, in each step.
+    - The ST2084 and HLG curves take 100 nits as 1.0. The scale of the HDR step of Tone Mapping Clip is 1.
+    - The OOTF of an ST2084 or HLG gamma takes the light × 59.5208 × 100 / 10000, and the result comes out as it is.
+    - A grey box keeps its value, and the value works: an HLG input to a Linear output shows it.
+  - Use HDR Standard Conversion off changes nothing with Tone Mapping None and the OOTF boxes off, in 2 cases.
+- **How the color space transform works in vidcut:**
+  - It decodes the Input Gamma to linear light, and the inverse OOTF can follow. A 3 × 3 matrix changes the primaries.
+  - Gamut Mapping Clip and the forward OOTF can follow. Then it encodes the Output Gamma.
   - A curve gives full range code values: 0 to 1 is 0 to 1023 of 10 bits.
-  - Each camera curve and each gamut is that of its maker's paper:
-    - ARRI LogC3 at EI 800, ARRI LogC4, ARRI Wide Gamut 3 and 4: the papers of ARRI.
-    - Apple Log: the Apple Log Profile White Paper.
-    - Blackmagic Film Generation 5 and Blackmagic Wide Gamut: the Generation 5 Color Science paper of Blackmagic Design.
-    - Canon Log, Canon Log 2 and Canon Log 3: the v1.2 formulas of Canon. Their input is the linear light / 0.9.
-    - Cinema Gamut: the primaries of Canon.
-    - DaVinci Intermediate and DaVinci Wide Gamut: the paper of Blackmagic Design.
-    - DJI D-Log and D-Gamut: the white paper of DJI.
-    - Fujifilm F-Log and F-Log2: the data sheets of Fujifilm. F-Gamut has the BT.2020 primaries.
-    - Nikon N-Log: the specification of Nikon. N-Gamut has the BT.2020 primaries.
-    - Panasonic V-Log and V-Gamut: the reference of Panasonic.
-    - RED Log3G10 and REDWideGamutRGB: the IPP2 paper of RED, version 3.
-    - Sony S-Log3, S-Gamut3 and S-Gamut3.Cine: the technical summary of Sony.
-  - sRGB is the curve of IEC 61966-2-1. Rec.709 is the camera curve of ITU-R BT.709. Gamma 2.2, 2.4 and 2.6 are pure powers.
-  - sRGB, Rec.709 and the pure powers mirror below 0. Below its start, Apple Log gives 0. N-Log takes the signed cube root.
+  - Each gamma of vidcut is the curve above. vidcut and Resolve give the same values for all 40 gammas, in both directions:
+    - For the 27 gammas without HDR, the difference is 3e-6 or less from −1.25 to 1.25, and 6e-5 or less of the value above.
+    - For the 10 ST2084 gammas, it is 3e-5 or less of the code value, and 6e-7 or less of the linear light.
+    - For the 3 HLG gammas, it is 1.3e-4 or less of the code value, and 8e-6 or less of the linear light.
+    - An HLG code above 13 is past the range of 32-bit floats. Resolve gives NaN or Inf, and vidcut gives the largest float.
+  - The OOTF and Gamut Mapping Clip match within 1.5e-4 of the value, in 23 cases.
+    - One exception is HLG with the forward OOTF, where the luminance is near 0 and a value is below 0.
+    - There, the 32-bit rounding of Resolve moves Yd. The difference is 5e-3 or less, in 240 pixels.
+  - The matrix is the RGB to CIE XYZ matrix of the input, then the XYZ to RGB matrix of the output.
+  - With Use White Point Adaptation on, a linear CAT02 between the two whites comes between the two XYZ matrices.
+  - The primaries of each color space are those of the paper of its maker:
+    - ARRI Wide Gamut 3 and 4: the papers of ARRI. Blackmagic Design Wide Gamut Gen 4 / 5: the Generation 5 Color Science paper.
+    - Canon Cinema Gamut: the primaries of Canon. DaVinci Wide Gamut: the paper of Blackmagic Design. DJI D-Gamut: the white paper of DJI.
+    - Fujifilm F-Gamut C: the F-Log2 C data sheet. Panasonic V-Gamut: the reference of Panasonic. REDWideGamutRGB: the IPP2 paper of RED.
+    - Sony S-Gamut3 and S-Gamut3.Cine: the technical summary of Sony. Sony S-Gamut has the primaries of S-Gamut3.
+    - Adobe RGB: Adobe RGB (1998). SMPTE-C: SMPTE RP 145. sRGB has the primaries of BT.709, and Rec.2100 has those of BT.2020.
+    - ACES (AP0): SMPTE ST 2065-1. ACES (AP1): Academy S-2014-004. P3-D60, P3-D65 and P3-DCI: the primaries of SMPTE EG 432-1.
+    - XYZ (CIE) has the three axes of CIE XYZ as its primaries.
+  - The whites of the color spaces are those above. The other color spaces have a D65 white.
+  - vidcut and Resolve give the same values for the 23 color spaces other than Adobe RGB, within 5e-7, in 90 cases.
+  - vidcut converts Adobe RGB. Resolve does not.
+  - With the same input and output, the picture does not change.
+  - Tone Mapping Clip does the steps above (`place::Toning`). The shader finds the peaks and the low ends from the curves.
+    - The peak of ACEScct is the top of its curve, 65504. Values above 247.9 are not measured.
+    - The top of an HDR output is 2 nits below its peak.
+    - With Max. Output on, the limit of an HLG output is the lower of its limit and Max. Output (not measured).
+    - vidcut and Resolve give the same values for Tone Mapping Clip within 2.6e-4, in 119 of 121 cases.
+    - Only one gray of 32 pixels is above 1e-4 in each case. It is at the cut of the Rec.709 camera curve.
+    - Sony S-Log3 to Rec.2100 HLG is within 4.5e-4. Its 14 pixels above 2.6e-4 have a luminance near 0.
+    - There, a small change of the luminance gives a large change of the HLG code.
+    - ARRI LogC3 to ARRI LogC3 differs only at a code whose decode overflows. vidcut gives the top there.
+  - vidcut and Resolve give the same values with Use HDR 203 Nits Diffuse White off within 2.6e-4, in 6 cases.
+  - Only the curves above, Gamut Mapping Clip and Tone Mapping Clip stop the colors. Nothing else stops them at 0 or 1.
+  - The alpha, with Use Alpha on: the effect works on the color without its alpha. Then the output is multiplied by the alpha.
+    - The alpha does not change. Where the alpha is 0, the output is 0.
+    - Two renders of a picture with 460080 pixels of partial alpha show it. Use Alpha off is not measured.
+  - Use timeline is the color space and the gamma of the timeline. Three timelines show it, as the input:
+    - Rec.709 Gamma 2.4: Rec.709 and Gamma 2.4. Rec.2020 Gamma 2.4: Rec.2020 and Gamma 2.4.
+    - Rec.2100 ST2084: Rec.2020 and Rec.2100 ST2084.
+    - In each, the menus at Use timeline and the menus of the timeline give the same values within 7.6e-6.
+    - Use timeline as the output and the HLG timelines are not measured. p. 3543 does not tell what Use timeline is.
+  - An OTIO export of Resolve does not hold the effect. Each of 21 clips with the effect has only a Dynamic Zoom effect, off.
 - **Color Space Transform in vidcut:**
-  - The menus have the spaces of `TransformSpace` and the gammas of `TransformGamma`. Their names and order are vidcut's (not measured).
-  - The defaults are Rec.709 and Gamma 2.4 for the input and for the output (not measured). The new effect thus changes nothing.
-  - Tone mapping and gamut mapping are always None. vidcut does not have the other methods and Advanced ([todo](todo/color-space-transform.md)).
-  - vidcut does not have the ST 2084, HLG, ACES, P3-D60, DCI-P3 and XYZ items ([todo](todo/color-space-transform.md)).
-  - Swap sets the input to the output and the output to the input, in one undo step.
-  - The menus take no keyframes (not measured).
-  - `effects.set` takes `input_color_space`, `input_gamma`, `output_color_space` and `output_gamma`.
+  - The menus have the color spaces of `TransformSpace` and the gammas of `TransformGamma`, with the names and the order of the menus above.
+  - vidcut has 25 of the 48 color spaces and 41 of the 66 gammas ([todo](todo/color-space-transform.md)).
+  - The four menus are Use timeline by default. Thus a new effect changes nothing.
+  - Use timeline is the timeline color space of the project (D50):
+    - SDR: Rec.709 and Gamma 2.4. vidcut and Resolve give the same values within 7.9e-8 in that timeline.
+    - HDR PQ: Rec.2100 and Rec.2100 ST2084. HDR HLG: Rec.2100 and Rec.2100 HLG (not measured).
+    - The output takes the same rule (not measured). vidcut has no Rec.2020 Gamma 2.4 timeline.
+  - Tone Mapping Method has None and Clip, and its default is None. Gamut Mapping Method has None and Clip ([todo](todo/color-space-transform.md)).
+    - Clip has Use Custom Max. Output and Max. Output. Max. Output is grey until Use Custom Max. Output is on.
+  - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation. They are always active, and the menus do not change them.
+  - Advanced also has Use HDR 203 Nits Diffuse White. It is grey when the output gamma is not HDR. Its value works also then.
+    - An output at Use timeline is HDR in an HDR timeline.
+  - vidcut does not have Use HDR Standard Conversion. It works as with that box on.
+  - Swap sets the input to the output and the output to the input, also the two OOTF boxes, in one undo step.
+  - Max. Output takes keyframes. The menus and the boxes take none.
+  - `effects.set` takes these values:
+    - `input_color_space`, `input_gamma`, `output_color_space`, `output_gamma`, `tone_mapping`, `custom_max_output` and `max_output`.
+    - `gamut_mapping`, `forward_ootf`, `inverse_ootf`, `white_point_adaptation` and `diffuse_white_203`.
+  - The alpha works as in Resolve with Use Alpha on, within 1.9e-6 in two cases. Use Alpha off works the same (not measured).
+  - An OTIO file holds the effect in the vidcut metadata of the clip, as the other effects.
 - **Keyframes of effect values** (pp. 747, 1250–1251):
   - Each group of an applied effect in the Effects panel of the Inspector has a Keyframe button with Previous and Next buttons (p. 747).
   - The button adds or removes a keyframe at the playhead, on each parameter of the group (p. 747).
@@ -3416,6 +3661,22 @@ The transform of the foreground (pp. 2213, 2218):
   - On, a point q of the foreground goes to F × R⁻¹ × (q − c) / s of the background. Thus the flip acts last.
   - q, c and the result are in pixels from the middle of the frame, with y up. The foreground has the size of the frame.
   - c is the Center, s is the Size, R turns by the Angle and F is the flip.
+- Flatten Transform: off. On, the node does not concatenate its transformation with the node at its output (p. 2218).
+  - The node may still concatenate the transforms from its input (p. 2218).
+  - Merge A with Size 0.1 on the foreground of Merge B with Size 10 gives a hard edge. Thus B reads the foreground of A once, through the two transforms.
+  - With Flatten Transform on in A, the edge is soft: A reads its foreground, and B reads that picture. On in B only, the edge stays hard.
+  - A Blur with Blur Size 0 between A and B ends the chain. A Merge at its defaults between them keeps it.
+  - A Blend of 0.5 on A keeps the chain. A mask on A that covers the frame also keeps it.
+  - The Edges of A act on the read through the two transforms. With Wrap on A, the foreground fills the frame of B, also with Canvas on B.
+  - In a chain, the foreground of A shows in B also outside the frame of A.
+  - In the reads of a chain where B does not move the picture, the read used the filter of A.
+  - The picture of A outside its frame stays also with Flatten Transform on. Four setups show it, with a Merge and with a Tracker.
+  - vidcut: B reads the foreground of A through the two transforms, with the filter and the Edges of A.
+  - vidcut: the background of A goes through the transform of B, with the filter and the Edges of B (not measured).
+  - vidcut: a picture with Flatten Transform on ends at the frame of its node ([todo](todo/title-nodes.md)).
+  - vidcut: a node joins its transform only when each node that takes its picture moves it (not measured).
+  - vidcut: a node with a picture on its effect mask, or with Multiply by Mask and a mask, draws its own picture (not measured).
+  - vidcut: with a turn, the read through the joined transforms has the two steps below (not measured).
 - Filter Method: Linear. It sets how the foreground is read between its pixels (p. 2217).
   - The menu has Nearest Neighbor, Box, Linear, Quadratic, Cubic, Catmull-Rom, Gaussian, Mitchell, Lanczos, Sinc and Bessel.
   - Nearest Neighbor takes the pixel under the point.
@@ -3434,11 +3695,91 @@ The transform of the foreground (pp. 2213, 2218):
   - Reads at the sizes 8 and 0.25 give each kernel to 5 decimals.
   - Reads at Size 1, with moves of 0.25 and 0.125 pixel, give Sinc and Bessel to 5 decimals.
   - Catmull-Rom, Mitchell, Lanczos, Sinc and Bessel have negative parts. Next to an edge, the alpha of the read can then be below 0. Clamp Coverage then counts it as 0.
-  - With a turn, the reads do not fit a kernel on the axes of the foreground. At Size 0.5 and Angle 45, Box and Linear give the same picture.
-  - vidcut: with a turn, the kernel stays on the axes of the foreground. The rule of the reads is not known yet ([todo](todo/title-nodes.md)).
+    - It can also be above 1. Clamp Coverage then counts it as 1.
+    - Measured over an opaque background: the alpha is a + 1 − clamp(a, 0, 1), with a the alpha of the read. Catmull-Rom and Mitchell gave it.
+  - With a turn, the read has two steps, also at Size 1. Nearest Neighbor, Linear and Box at Size 1 are the exception. First the filter gives the foreground at its Size, on the pixels of the output.
+    - In this step, the middle of the foreground goes to the middle of the frame. The move m of the Center is turned back by the Angle: the move is R(−θ) m.
+    - Example: m (0.25, 0.4) px at Angle 30 gives a move of (0.4165, 0.2214) px in the first step.
+  - Then Linear turns that picture about the middle of the frame. It weighs the 4 nearest of those pixels.
+  - Linear and Box at Size 1 have one step: one Linear read of the foreground at C + R(−θ)(p − C − m).
+    - Here p is the pixel of the output, and C is the middle of the frame and of the foreground.
+    - Nearest Neighbor at Size 1 also has one step. It takes the nearest pixel of the foreground at that point.
+  - With a turn at Size 1 and no move, Linear, Box, Catmull-Rom and Lanczos thus give the same picture. Cubic and Gaussian give a softer picture.
+  - Measured fits of these rules, each to 0.00008 or better:
+    - Linear and Box at Size 0.5 and Angle 45, and Cubic at Size 2 and Angle 30.
+    - Linear and Box at Size 1 and Angle 45, and Linear at Size 1 and Angle 90.
+    - Linear, Cubic, Catmull-Rom, Gaussian and Lanczos at Size 1 and Angle 30.
+    - Moves of less than one pixel: Linear at Size 2 and at Size 0.5, and Cubic at Size 2.
+    - A move of whole pixels: Linear at Size 2.
+    - A foreground of 1000 x 600 on a frame of 1920 x 1080: Linear at Size 2 with a move.
+    - At Size 1: Linear with a move of whole pixels and with one of less than one pixel.
+    - At Size 1: Cubic with a move of less than one pixel, and Gaussian with a move of whole pixels.
+    - Box, Quadratic, Catmull-Rom, Mitchell, Lanczos, Sinc and Bessel at Size 1, with a move of less than one pixel.
+    - Linear at the Sizes 0.99, 1.01 and 1.0001 with a move. These have the two steps. Thus one step needs Size 1 exactly.
+    - Nearest Neighbor at Size 1 with 3 moves and turns: 99.99 % to 100 % of the pixels. Two steps give 28 % to 67 %.
+  - With Nearest Neighbor and a Size other than 1, the turn takes the nearest pixel of the first step. Measured at Size 0.5 and 0.7.
+    - A point of the first step on a pixel edge took the pixel above at both Sizes.
+    - Across, it took the right pixel at Size 0.5, and the left pixel in 94 % of the points at Size 0.7. The rule is not measured.
+  - With Invert Transform, the read has the two steps of the inverse transform: first Size 1 / s, then a turn by −θ.
+    - Measured with Linear and Cubic in 3 cases, each with the Center in the middle. Each pixel fit to 0.0011.
+    - With the Center out of the middle, each Invert case gives the picture of a forward case in all pixels. 4 cases are measured.
+    - That forward case has Size 1 / s, Angle −θ and the move −R(−θ) m / s.
+    - Thus the turn is about the middle of the frame, and Linear at Size 1 has one read, as without Invert.
+  - The first step is not cut at the frame. Thus a turn can bring in the foreground at its Size from outside the frame.
+  - vidcut: the same, as measured.
+  - vidcut: on a pixel edge, Nearest Neighbor takes the pixel above, as measured. Across, it takes the pixel to the right (not measured).
+    - With no turn, vidcut takes the same pixels on a pixel edge (not measured).
   - At Size 1, Bessel also makes an axis with no move softer. In the reads, the next row gets 0.105 of the value of the row.
-  - vidcut: a foreground with no move also goes through the filter. Quadratic, Cubic, Gaussian, Mitchell and Bessel then make it softer. This is not measured yet ([todo](todo/title-nodes.md)).
-  - vidcut: a kernel reads 64 pixels of the foreground at most, across and down. A wider kernel reads every second pixel or fewer. Sinc gets there below the Size 0.125 ([todo](todo/title-nodes.md)).
+  - At Size 1 with no move, Quadratic, Cubic, Gaussian, Mitchell and Bessel make the foreground softer, on both axes.
+    - The weights are the kernel at whole pixels, scaled to a sum of 1. Thus a sharp edge gets 0.875 and 0.125 with Quadratic.
+    - Nearest Neighbor, Box, Linear, Catmull-Rom, Lanczos and Sinc leave the foreground as it is.
+    - With a move on one axis only, the axis with no move gets the same values. Measured with 6 filters and a move of 0.25 pixel.
+  - vidcut: the same, as measured. Its formulas give the measured edge values of the 11 filters to 5 decimals.
+  - A wide kernel reads each pixel in its reach. Sinc at the Sizes 0.2, 0.1 and 0.05 reads 40, 80 and 160 pixels across.
+    - These reads fit the full kernel to 0.000001. Lanczos at 0.05 and Linear at 0.04 and 0.02 fit too. The X and Y axes give the same.
+    - A read of every second or every third pixel is off by 0.005 to 0.064.
+  - Outside the area of the foreground and a band around it, the output shows only the background.
+    - The foreground was a Background with a Rectangle on its effect mask. Its area is the area of the Rectangle, not the white of the picture.
+    - With the Rectangle inverted, the area is the whole frame. The ringing of the kernel then shows in the clear part.
+    - In an inverted Merge at Size 2, two pixels just outside the frame of the foreground showed only the background.
+  - Measured with Sinc: the last pixel with the read, as the distance of its center from the area, in output pixels.
+    - In these cases, the left and the bottom of the area were borders of the frame. The right and the top were edges of the mask.
+    - Size 0.1 and 0.05: 0.5 on each side. Lanczos at 0.05 gives the same.
+    - Size 0.5 with a move of 0.3: 1.8 on the left and 2.2 on the right.
+    - Size 0.7: 2.5 on the left. On the right, the pixel at 3.5 has the read, and the kernel is 0 past it.
+    - Size 1 with moves of 0.25, 0.5 and 0.75: each pixel where the kernel is not 0 has the read.
+    - Size 3: each pixel out to 6.5 has the read. The pixels past it were not read.
+  - The bottom is the same as the left, and the top is the same as the right. Seven cases on both axes show it.
+  - At Size 0.7, the two sides are mirror images in the kernel. The right side reads one more pixel. Thus the band is wider at the mask edge.
+  - Bessel at Size 0.7: 2.5 on the left and the bottom. On the right and the top, each pixel where the kernel is not 0 has the read.
+  - Lanczos at 0.7 and 0.5, and Catmull-Rom and Cubic at 0.5: each pixel where the kernel is not 0 has the read, on each side.
+  - One rule fits the band in 41 cases at the Sizes 0.25, 0.5 and 0.7, on X and Y. The rule is a fit, and it is not measured.
+    - The rule: grow the area by g pixels of the foreground. Then go out to the next pixel edges of the output.
+    - In each case, a side of the area was near a pixel edge. Thus each case gave limits for g.
+    - In these cases, the left and the bottom were borders of the frame. The right and the top were edges of the mask.
+    - Left and bottom: Sinc 3.9 to 4.1, Lanczos 2.9 to 3.1, Catmull-Rom and Cubic 1.8 to 2.2, Bessel 3.94 to 4.12.
+    - Right and top: Sinc 4.9 to 5.1, Lanczos 3.9 to 4.1, Catmull-Rom and Cubic 2.8 to 3.2, Bessel 4.8 to 5.44.
+    - In each limit, g is over the first number and up to the second.
+    - Thus g = R fits at a border of the frame, and g = R + 1 fits at an edge of a mask. R is the reach of the kernel.
+    - R is 4 for Sinc, 3 for Lanczos, and 2 for Catmull-Rom and Cubic. Bessel has R 3.2383, but only g = 4 and g = 5 fit.
+  - A white Background that fills the frame, Sinc at Size 0.5, two moves: with one g on the 4 sides, g is 3.4 to 4.6.
+    - Thus g = R fits at these borders of the frame, and g = R + 1 does not.
+  - A hard Ellipse or a Polygon on the effect mask, Sinc at Size 0.5: the rule fits with the picture box as the area.
+    - The picture box goes from the first to the last pixel that is not 0, across and up.
+    - With one g at the 4 edges, g is over 4.6 and up to 5.4. Thus g = R + 1 fits, and g = R does not.
+    - At the left and the bottom, these cases give only a lower limit.
+  - Not measured: the other filters and Sizes at an edge of a mask on the left or the bottom.
+  - With a soft Ellipse (Soft Edge 0.05), no pixel shows only the background.
+  - Not measured: the band with Box, Linear, Quadratic, Gaussian, Mitchell and Nearest Neighbor, and the band with a turn.
+  - Not measured: the area of a Text+, of a Blur and of the output of a Merge.
+    - A Text+ at Size 0.5 is not the full kernel of the Text+ at Size 1. 4663 pixels differ, by up to 0.12. The cause is not known.
+  - vidcut: the read uses the full kernel, as measured. The read does not stop at the area of the foreground ([todo](todo/title-nodes.md)).
+    - These reads had the Canvas edges. With Wrap, Duplicate or Mirror, the full kernel is not measured.
+    - vidcut: with those edges, a kernel reads 64 pixels of the foreground at most, across and down. A wider kernel reads every second pixel or fewer.
+    - vidcut: a kernel reads the pixels from −1048576 to 1048576 at most.
+    - Only a Size under 0.000004 reaches past them, or a Size over 250000 with Invert Transform.
+    - The picture of a node has no area in vidcut. Only the area of a Background with a Rectangle on its mask, or with no mask, is measured.
+    - The band is a fit, not a measured rule.
 - Window Method: Hanning. It shows only with Sinc and Bessel. It has Hanning, Hamming, Blackman and Kaiser (p. 2217). t is d over the reach of the filter:
   - Hanning: 0.5 + 0.5 cos(πt). Hamming: 0.54 + 0.46 cos(πt).
   - Blackman: 0.42 + 0.5 cos(πt) + 0.08 cos(2πt). Kaiser: I0(6.5 √(1 − t²)) / I0(6.5).
@@ -3567,7 +3908,9 @@ Resolve gives wrong values with Screen and Conjoint, Screen and Disjoint, Hue an
 
 #### The Text+ tool
 
-- The Text+ tool draws text into a 2D picture. Its one input is an Effect Mask, which crops the text (p. 2381).
+- The Text+ tool draws text into a 2D picture. Its Effect Mask input crops the text (p. 2381).
+  - Each shading element has a Color Image input. It takes the picture of an element of the Image type (p. 2392).
+  - vidcut (not measured): the node shows the Color Image input of an element when its Type is Image or a node is on it.
 - The picture has the size of the clip's own picture, W × H. Outside the text, it is clear.
 - Blend mixes the text with a clear picture.
 
@@ -3582,6 +3925,7 @@ The values of a new Text+ node:
 - Layout: Point. Center: (0.5, 0.5). Size: 1. Angle: 0.
 - Text Box: Width 0.5, Height 0.5, Wrap to Text Box on, Clip to Text Box off.
 - Circle: Width 0.5, Fit Characters Adjust Spacing to Fit.
+- Path: Position on Path 0.5, and no path.
 
 The controls:
 
@@ -3590,8 +3934,9 @@ The controls:
 - Color sets the fill color of the text (p. 2383). It is the color of shading element 1.
 - The size is relative to the width of the picture (p. 2383).
 - The Text tab has Tracking, Line Spacing, V Anchor, V Justify, H Anchor and H Justify (pp. 2383–2384).
-- The Layout tab has Type, Center, Size and Angle (p. 2387). A Text Box also has Wrap to Text Box, Clip to Text Box, Width and Height.
+- The Layout tab has Type, Center, Center Z, Size, Perspective, Rotation and Angle X, Y and Z (p. 2387). A Text Box also has Wrap to Text Box, Clip to Text Box, Width and Height.
 - A Circle also has Width and Fit Characters. The manual shows Height only for a Text Box (p. 2387).
+- A Path also has Position on Path (p. 2387).
 - A typed value can go past the end of a slider. The program takes:
   - Size, the Width and Height of a Text Box, Thickness, Round and Softness: 0 to 1000000.
   - Opacity: 0 to 1.
@@ -3618,26 +3963,29 @@ The size and the place of the text, with S the Size:
 The layouts (p. 2387):
 
 - The Type menu of the Layout tab has Point, Text Box, Circle and Path. The manual calls Text Box "Frame".
-  - vidcut has Point, Text Box and Circle ([todo](todo/title-nodes.md)).
 - Point: the anchors put the text on Center, as above. H Justify changes nothing.
   - vidcut: V Justify changes nothing either. (not measured)
 - Text Box: the text lies in a box of Width × W by Height × H, about Center.
-  - Wrap to Text Box breaks a line at a space where the next word does not fit in the width of the box.
-  - H Anchor sets where each line lies across the box: −1 its start on the left side, 0 its middle on the middle.
+  - Wrap to Text Box breaks a line at a space where the next word does not fit in the width of the box. The spaces at a break are not drawn.
+  - A word wider than the box breaks between its letters. Each line takes as many letters as fit (3 cases).
+    - The word starts on the line where the word before it ends, when one of its letters fits there.
+  - H Anchor sets where each line lies across the box.
+    - At −1, the start of each line is on the left side. At 0, its middle is on the middle. At 1, its end is on the right side.
   - H Justify spreads each line toward the width of the box. The spaces take the room, and the letters of a word keep their places. At 0.5, a line spreads half of the way.
-  - The last line does not spread. It keeps the place that H Anchor gives it.
-  - The block goes from the hhea ascent of the first line to the hhea descent of the last line.
-  - V Anchor sets where the block lies down the box: −1 its top on the top of the box, 0 its middle on the middle.
+  - The last line of each paragraph does not spread. It keeps the place that H Anchor gives it.
+  - The block goes from the hhea ascent of the first line to the hhea descent of the last line, also at Line Spacing 1.5.
+  - V Anchor sets where the block lies down the box.
+    - At −1, the top of the block is on the top of the box. At 0, its middle is on the middle. At 1, its bottom is on the bottom.
   - V Justify spreads the lines down. At 1, the descent of the last line is on the bottom of the box.
-- vidcut, for the Text Box (not measured):
-  - H Anchor 1 puts the end of each line on the right side. V Anchor 1 puts the bottom of the block on the bottom of the box.
-  - The last line of each paragraph does not spread.
-  - A word wider than the box keeps a line of its own. The spaces at a break are not drawn.
-  - A line breaks only at a space. Thus a text with no space, for example Chinese, stays one line.
-  - At a Line Spacing other than 1, the block still goes from the first ascent to the last descent.
-  - H Justify does not close the spaces of a line wider than the box.
+  - With Wrap and Clip both off, the block is the block of Point (5 cases). V Anchor puts it in the box in the same way.
+  - With Wrap off and Clip on, the block is as with Wrap on (1 case).
+  - Clip to Text Box draws only the characters that are fully inside the box (4 cases). It cuts no character.
   - The Size and the Angle of the layout scale and turn the box with the text.
-  - Clip to Text Box cuts off the text outside the box.
+- vidcut, for the Text Box (not measured):
+  - A text with no space, for example Chinese, breaks between its characters as a long word does.
+  - H Justify does not close the spaces of a line wider than the box.
+  - Clip tests the advance of a character and the ascent and the descent of the font, not its ink.
+  - Clip does not change a border. A border around clipped characters goes around the characters that stay.
 - Circle: the text runs clockwise along a circle about Center. Its diameter is Width × W.
   - The text is laid out as for Point. The point that Point puts on Center goes on the top of the circle.
   - H Anchor −1 puts the start of the line on the top. 1 puts the end of the line there.
@@ -3645,22 +3993,150 @@ The layouts (p. 2387):
   - Each character stands upright on the circle. It turns about Center to the middle of its advance.
   - At Line Spacing 1, the baselines of two lines are 0.8 × S × W apart. The first line is outside the second.
   - The Size of the layout scales the circle with the text. The Angle turns the circle about Center.
+  - Line Spacing 1.5 moves the baselines of two lines apart as for Point.
+  - Height does not change the circle.
+  - A text longer than the circle goes on around it, over its start.
 - Fit Characters sets how the characters fit along the circle (p. 2387):
   - Adjust Spacing to Fit: the advances go along the baseline of the line. This is the usual item.
-  - This holds at V Anchor −1, 0 and 1, and for each of two lines.
-  - The other items were measured with one line at V Anchor 0.
   - None: the advances go along the circle.
   - Adjust Horizontal Size to Fit: as None. Each character is also narrower by the ratio of its baseline radius to the circle radius.
   - Adjust Size to Fit: as Adjust Horizontal Size to Fit. The character is also lower by the same ratio, about its baseline.
+  - Each item holds with two lines, each line with the radius of its own baseline. Spacing, None and Adjust Horizontal Size also hold at two or three V Anchor values.
+- A border on a circle is one box for each character (1 text, at the Text and the Word level).
+  - Each box is the box of the Character level. It stands upright on the circle as its character does.
+  - Thus small gaps open between the boxes outside the baseline. The ends of the border are straight.
 - vidcut, for the Circle (not measured):
-  - Height does not change the circle.
-  - With two lines, V Anchor −1 and 1 work as for Point. Line Spacing sets the distance of the baselines as for Point.
-  - None and the two Size items use the circle at each V Anchor, not the middle of the block.
-  - The two Size items use the ratio of the baseline radius of each line.
-  - A text longer than the circle goes on around it, over its start.
-  - A border bends along the circle. A box of the Text level goes from the first to the last angle of its lines.
-  - The Offset of a shading element moves the bent text across the layout.
+  - Each border level gives the boxes of the Character level, also on two lines and with rounded corners.
+  - The Offset of a shading element moves the placed text across the layout.
   - H Justify and V Justify change nothing.
+- Path: the text runs along a path (p. 2387). The 14 cases below use one text of one line.
+  - Each point of the path is an offset from Center, in picture widths and picture heights, y up.
+  - Each point has a left and a right handle, relative to the point. Each segment is a cubic Bezier curve.
+  - The draw in the viewer puts each handle one third of the way to the next point. Thus each segment is straight.
+  - With no path, the text lies as for Point (1 case).
+  - The text is laid out as for Point. The point that Point puts on Center goes on the path at Position on Path.
+  - Position on Path is a part of the arc length of the path, from its first point.
+    - On the curve, a place by the points is 3.4 px away from the place by the arc length (1 case).
+  - Below 0 and above 1, the text goes on along the line of the end of the path (2 cases, p. 2387).
+  - Each character turns with the path about the middle of its advance, as on a Circle.
+  - The advances go along the path itself, also at V Anchor −1 and 1. The characters crowd inside a corner and spread outside it.
+  - H Anchor −1 puts the start of the line on the place, 1 its end (1 case each).
+  - V Anchor −1 puts the top of the block on the path, 1 the baseline (1 case each).
+  - The Size and the Center of the layout scale and move the path with the text (1 case each).
+  - After the draw, the path has a keyframe at frame 0. The menu of "Right-click here for shape animation" animates the path (p. 2388).
+- vidcut, for the Path (not measured):
+  - With one point, the text lies as for Point.
+  - The Angle of the layout turns the path with the text.
+  - A second line follows the path at the distance of its baseline.
+  - A border is one box for each character, as on a Circle.
+  - The path has no keyframes, and the viewer has no tools for the path ([todo](todo/title-nodes.md)). The `path` value of `comp.set` sets the points.
+  - vidcut keeps at most 128 points in a path, as in a polygon mask.
+
+The Transform tab (pp. 2388–2389):
+
+- The Transform menu shows the controls of Characters, Words or Lines. The changes of all three levels apply together (p. 2388).
+- Each level has Spacing, Pivot, Rotation with X, Y and Z, Shear X and Y, and Size X and Y.
+- The 29 cases below use Arial at Size 0.08, with one to three words of the letter H on one or two lines.
+- The axis of a character is the middle of its advance, on its baseline (2 cases).
+- The axis of a word is the middle of its advance, on its baseline (2 cases).
+- The axis of a line is the middle of its advance, on its baseline (3 cases).
+- Pivot moves the axis by (X × W, Y × W), with Y up (1 case at each level).
+  - The manual says that Pivot (0.1, 0.1) moves the axis down and to the right. The renders show it up and to the right.
+- Z turns counterclockwise about the axis (1 case at each level).
+- Size X and Size Y scale about the axis (4 cases at the three levels).
+- Shear X 0.5 moves each point left by 0.5 × its height above the axis (1 case).
+- Shear Y 0.5 moves each point down by 0.5 × its distance to the right of the axis (1 case).
+- The Spacing of Characters is Tracking, and the Spacing of Lines is Line Spacing. A script reads the same value from both controls (1 case each).
+- The Spacing of Words makes each space between two words wider. At 2, each space is twice as wide (1 case).
+- In scripts, vidcut calls Z `angle`, and X and Y `x_rotation` and `y_rotation`.
+- A change sizes, then shears, then turns (3 cases: Size with Z, Shear with Z, Size with Shear).
+- A character changes first, then its word, then its line (2 cases).
+- A Character border changes with its character, its word and its line. A Word border changes with its word and its line (1 case each).
+- A Line border changes with its line. A Text border does not change (1 case each).
+- On a Circle, a character changes before it goes to its place on the layout (1 case).
+- In a Text Box, Z and Spacing of Words act on each word, with Wrap on and with Wrap off (2 cases each).
+- vidcut, for the Transform tab (not measured):
+  - On a Path, a character changes before it goes to its place on the layout.
+
+The 3D turns (pp. 2387–2389):
+
+- Rotation sets the order of the turns, and the angles X, Y and Z set the turns. The Layout tab and each level of the Transform tab have both.
+- The cases below use Arial at Size 0.08, with one or two lines of the letter H.
+- X turns about the line across the axis. A positive X takes the top away from the viewer (2 cases of the layout, 1 of characters, 1 of lines).
+- Y turns about the line up through the axis. A positive Y brings the right side toward the viewer (12 cases of the layout, 5 of characters, 1 of words).
+- Rotation XYZ turns about X, then Y, then Z, as the manual says (p. 2389). ZYX turns in the reverse order (1 case each).
+- The Rotation of a level acts as the Rotation of the layout (1 case, ZYX).
+- A character, a word and a line turn in 3D about their own axes (3 cases of characters, 1 of words, 1 of lines).
+- Pivot Z moves the axis away from the viewer by Pivot Z × W (1 case). The manual says that a positive value moves the axis away (p. 2388).
+- Center Z moves the text away from the viewer by Center Z × W (5 cases).
+- The Size of the layout also scales the depth (1 case).
+- On a Circle, a character keeps its depth at its place on the layout (1 case).
+- A Character border turns in 3D with its character (1 case).
+- A shading element moves by its Offset before the turns of the layout (1 case).
+- The perspective (30 cases, at Perspective 0, 1, 2, 2.5 and 5):
+  - z is the depth of a point after the turns, in W, with Center Z added.
+  - A point at (x, y) from the middle of the picture goes to the middle + (x, y) / (1 + Perspective × z).
+  - x and y include the offset of Center from the middle of the picture (8 cases, at 4 places of Center).
+  - The layout turns about Center. At Center (0.3, 0.6), Y 45 and Perspective 5, the plane of the text then goes through the viewer, and no text shows (1 case).
+  - At Perspective 0, a point stays at (x, y) (2 cases).
+  - When 1 + Perspective × z is below 0, the point is behind the viewer. The text then shows upside down and reversed (1 case).
+- vidcut, for the 3D turns (not measured):
+  - A character turns in 3D before the layout turns.
+  - On a Path, a character keeps its depth at its place on the layout.
+
+The text in the viewer:
+
+- With a Text+ selected, a double-click anywhere in the viewer starts an edit of its text in place (p. 2381).
+- A click on the text moves the caret. Left and Right move it by one character, Up and Down to the next line (p. 2394).
+- Measured on one node in the Point layout:
+  - A double-click on a letter puts the caret before it. The caret is a white line with a small square on top. It does not blink.
+  - Home and End go to the start and the end of the line. Up and Down go to the nearest letter boundary. On one line, they do nothing.
+  - Shift+Right selects letters, and Ctrl+A selects all the text. Green brackets show above and below the selected letters. The letters get no fill.
+  - Backspace and Delete remove one letter. Enter starts a new line. Tab puts in a tab.
+  - The Inspector text field shows each change during the edit.
+  - A click in the viewer away from the text moves the caret to the nearest letter. The edit stays on.
+  - A click in the Node editor ends the edit.
+  - Each key that changes the text is one undo step, during the edit and after it. The caret keys make no step.
+  - Esc does not end the edit. It puts in a character that shows as a box ([gotchas](gotchas.md#resolves-fusion-page)). In vidcut, Esc does nothing.
+  - A click on an Inspector tab took the keys from the viewer, and the caret stayed. vidcut ends the edit when the keys leave the viewer.
+  - One case is not explained: a double-click in the edit selected the line `XHH`, and a typed Z then gave `X`.
+- vidcut (not measured):
+  - Shift with Left, Up, Down, Home or End also selects. Ctrl with Left or Right goes by words.
+  - A double-click in the edit selects a word, and a triple-click selects all the text.
+  - Ctrl+Shift+Z and Ctrl+Y redo. Copy, cut and paste work.
+  - When the edit ends, each step goes in as its own `comp.set` with `text`.
+  - `gui.show` with `text_plus_text` starts the edit, and `gui.close` ends it.
+  - During an edit, `gui.show` with `text_plus_text` keeps the typed text and puts the caret at the end.
+- The Text+ toolbar of the viewer has eight buttons. The manual tells what the first five do (pp. 2393–2394). vidcut has no toolbar ([todo](todo/title-nodes.md)).
+  - Allow Typing in Viewer and Allow Manual Kerning come first.
+  - No Text Outline, Text Outline Outside Frame Only and Show Always Text Outline come next. The second of them is on by default.
+  - The Character, Word and Line pivot positions come last.
+- vidcut does not edit the text in the viewer in these cases ([todo](todo/title-nodes.md)). The Inspector edits it.
+  - The layout is a Circle or a Path.
+  - Angle X or Angle Y is not 0.
+  - The Transform of the characters, the words or the lines turns, shears or sizes them.
+
+The handles in the viewer:
+
+- Measured on one node of each layout, at a layout Size of 1 and an Angle of 0:
+  - A selected Text+ shows a square at its Center, an arrow to the right and an arrow up. A line goes from the square to a dashed ring.
+  - These are the shapes of the handles of a Merge ([§8.19](#the-effects-page)). A red wavy line also shows on the baseline of the text.
+  - A drag of the square moves the Center with the pointer. At 100 %, one pixel of the screen is one pixel of the picture.
+  - A Text Box shows its box as a rectangle, with no squares on it.
+    - A drag of a side moves the opposite side too. The Center stays.
+    - A drag of a corner changes the Width and the Height in the same way.
+    - Under the pointer, the box is red, and the side under the pointer is white.
+  - A Circle shows its circle. A drag of the circle changes the Width. The Center stays.
+    - Under the pointer, the circle is red, and the part under the pointer is white.
+  - A Path with no path drawn shows only the handles at the Center.
+  - Each drag is one undo step.
+  - On the Fusion page, the square and the arrows are red. On the Edit page with Fusion Overlay, all the handles are green.
+- vidcut (not measured):
+  - The arrows change only X or only Y, and the line and the ring change the Angle, as for a Merge.
+  - The box and the circle follow the Size and the Angle of the layout.
+  - A side, a corner or the circle moves as far as the pointer moves. It does not jump to the pointer.
+  - vidcut draws the handles in the color of its other handles. It draws no wavy line ([todo](todo/title-nodes.md)).
+  - With Angle X or Y, or with Center Z and Perspective, vidcut shows no box and no circle ([todo](todo/title-nodes.md)).
 
 The shading elements:
 
@@ -3682,12 +4158,107 @@ The shading elements:
 - Offset moves the element by Offset × S × W, with Y up.
   - The manual says that an Offset Y of 0.1 moves the element down by 10 percent of the picture (p. 2393). The render moves it up, by 0.1 × S × W.
   - The offset turns with the Angle and scales with the Size of the layout.
+- Offset Z moves the element away from the viewer by Offset Z × S × W (3 cases, at Perspective 1 and 5).
+  - The manual says first that a positive value moves the element away, then that it brings it closer (p. 2393). The renders show it away.
+  - The third value of Offset has no effect (1 case). vidcut has no third value of Offset.
+  - vidcut: Offset Z turns with the turns of the layout (not measured).
+- Each element also has Pivot X, Y and Z, Rotation X, Y and Z, Shear X and Y, and Size X and Y (p. 2393).
+  - Size X 2, Angle Z 30 and Shear X 0.5 of element 3 give the same pixels as these values of Characters (3 cases).
+  - Pivot (0.1, 0.1) moves the axis by 0.1 × S × W up and to the right (2 cases, at S 0.08 and 0.04). The manual says down and to the right (p. 2393).
+  - The element changes before the change of Characters (1 case).
+  - A Word border changes about the axis of its word (1 case).
+  - vidcut, for the transforms of an element (not measured):
+    - A Character border and a Line border change about the axis of their Level. A Text border changes about Center.
 - Softness X and Softness Y blur the element across and down (p. 2392).
   - The edge then spreads as a Gaussian of 0.000589 × W × Softness + 0.30 px.
   - The Size of the text does not change the spread.
-- An element of a higher Priority draws over an element of a lower Priority. The slider moves an element to the front at the right (p. 2393).
+  - Each character, outline or border blurs alone. It then draws over the shapes before it (5 cases).
+  - A blur of the whole element differs in 3 of these cases: Character borders, Word borders and letters that overlap.
+- Softness Glow makes the blurred element brighter (p. 2392). The blur is multiplied by 1 ÷ (1 − Glow) (4 cases, at 0.25, 0.5, 0.9 and 1).
+  - At Glow 1, the gain is 100000 (1 case).
+  - The values can go above 1. Over then takes them as they are.
+  - With Softness 0, Glow has no effect (1 case). With Softness Y 0, it works on the blur across (1 case).
+- Softness Blend mixes the blurred element with the sharp element (p. 2393). Each shape is Blend × its blur + (1 − Blend) × its sharp shape (2 cases, at 0.5 and 0.25).
+  - The gain is on the blur before the mix.
+- vidcut, for the softness (not measured):
+  - With Outside Only, each outline loses only the fill of its own character.
+  - A shape blurs only from its part inside the picture.
+  - Shapes whose blurs meet blur apart. Each shape keeps its own blur, at each count of shapes.
+- Sort By sets the order of the elements (p. 2389). The menu has Priority, Distance and Z Position. Priority is the usual item.
+- With Priority, an element of a higher Priority draws over an element of a lower Priority. The slider moves an element to the front at the right (p. 2393).
   - Of two elements with the same Priority, the lower element draws over.
+  - The manual says that only Priority uses the slider (p. 2393). vidcut shows the slider only then.
+- With Z Position, the element with the larger Offset Z draws behind (3 cases, at Perspective 1 and 5).
+  - Elements at the same Offset Z draw in the order of Priority (1 case).
+- With Distance, each character of each element has its own place in the order (8 cases).
+  - The cases are at Perspective 0, 1, 2 and 5. One of them has Angle Y 30.
+  - The character that is farthest from the eye draws at the back. The eye is W ÷ Perspective in front of the middle of the picture.
+  - The distance is to the axis of the character: the middle of its advance, on the baseline (46 pairs that overlap, in 5 cases).
+  - With the middle of the ink in place of the axis, 2 of these pairs are in the wrong order.
+  - At Perspective 0, the order is the order of the depth.
+- vidcut, for Distance (not measured):
+  - A border goes by the axis of its Level. A Text border goes by Center.
+  - Shapes at the same distance keep the order of Priority.
 - Opacity sets how much of the element shows (p. 2390).
+- Type sets how the element is colored (p. 2391). The menu has Solid, Image and Gradient. Solid is the usual type.
+  - Solid colors the element with Color.
+  - Gradient colors it with the stops of a bar. The usual stops are black (0, 0, 0, 1) at 0 and white (1, 1, 1, 1) at 1.
+  - Image colors it with a picture.
+- A gradient goes from the bottom (0) to the top (1) of a box. The 29 cases below use Size 0.15 and one or two lines.
+  - Mapping Level sets the box (p. 2392). Character is the usual level.
+  - Character: the advance of the character, from the descent to the ascent of the font (2 cases).
+  - Word and Line: the advance of the word or the line, with the descent of the font added at each side (2 cases each). This is the box of a border.
+  - Text: as wide as the widest line, from the last baseline up to the top of the first line (4 cases, 1 in Times).
+  - The top of the first line is one em less the descent of the font above its baseline.
+  - Full Image: the picture (1 case).
+  - Mapping Angle turns the gradient counterclockwise in the box, as in a square (1 case at 45, 5 at 90). At 90 it goes from the right (0) to the left (1) of the box.
+  - Mapping Size 2 makes the gradient twice as long about the middle of the box (1 case).
+  - Mapping Aspect 2 makes the gradient twice as long along its own line (2 cases, at 0 and 90).
+  - The colors of three stops blend in RGB (1 case).
+  - Past its ends, the gradient keeps the color of the end stop (1 case, at Mapping Size 0.5).
+  - An outline takes the box of its character (1 case).
+  - A border takes the box of the text at Mapping Level Text (1 case). At the Level of the border, it takes the box of the border (2 cases).
+  - A Character border gives the same pixels at Mapping Level Character and Line (2 cases).
+  - At Mapping Level Character, a Word, Line or Text border does not follow the Size of the text (5 cases, [gotchas](gotchas.md#resolves-fusion-page)).
+  - vidcut: each border takes its own box at Mapping Level Character.
+  - Softness blurs the colored element. Apply Softness to Fill Color changes nothing with a gradient (2 cases).
+- vidcut, for the gradient (not measured):
+  - The box goes with the characters as they change, bend and turn.
+  - At Mapping Level Character, a mark with no advance takes the box of the character that it joins.
+  - A border at Mapping Level Word or Line takes its own box, also at another Level. At Full Image it takes the picture.
+  - The stops have no keyframes, and the bar has no Interpolation Space.
+- An image fills the element with the picture of the node on its Color Image input (p. 2392). Image Source Tool is the usual source.
+  - The other sources, Clip and Brush, are not in vidcut ([todo](todo/title-nodes.md)).
+  - The 33 cases below use Size 0.15. Most have two lines and a Four Corner Background of 1920 x 1080 on the input.
+  - Mapping Level sets the box, as for a gradient.
+  - Shading Mapping Maintain Aspect is the usual mapping. The picture is then as high as the box, and it keeps its aspect.
+  - The picture is centered on the middle of the box (6 cases at Character, 1 at Word, 1 at Line).
+  - At Mapping Level Text, Maintain Aspect stretches the picture to the box (3 cases: one, two and three lines).
+  - Full Image: the picture fills the frame (2 cases, one at Center 0.3).
+  - Stretch to Fit stretches the picture to the box (1 case each at Character, Word, Line and Text).
+  - Mapping Angle turns the picture counterclockwise, in the pixels of the picture, after the picture fits the box (1 case at 45, 2 at 90).
+  - Thus at 90 with Stretch to Fit, the scale across the frame and the scale down the frame stay as at 0 (1 case).
+  - Mapping Size 2 makes the picture twice as large about the middle of the box (1 case). Mapping Size 0.1 makes it 10 times smaller (3 cases).
+  - Mapping Aspect 2 makes the picture twice as high along its own side. Then the picture turns (1 case at Mapping Angle 0, 1 at 45).
+  - Image Edges sets what shows past the edges of the picture (3 cases, at Mapping Size 0.5).
+  - Black shows nothing there. Wrap, the usual, shows the picture again. Duplicate draws out the pixels of the edge.
+  - A Line box wider than the picture shows the picture again with Wrap (1 case).
+  - Image Sampling Pixel, the usual, blends the four nearest pixels.
+  - None takes one whole pixel of the picture. It is within one pixel of the place that Pixel blends (1 case, at Mapping Size 0.1).
+  - With a picture of small text, Area takes the mean of a square of the picture (2 cases, at Mapping Size 0.1 and Angle 30).
+  - The square has the sides of the picture. It is twice as wide as the step of one pixel of the text in the picture (1 case).
+  - In that case, the square gives each pixel within 0.021. A square that turns with the text gives twice the mean error, at each size.
+  - With the Four Corner Background, Area gives the pixels of Pixel (2 cases, at Mapping Angle 0 and 30, [gotchas](gotchas.md#resolves-fusion-page)).
+  - Not measured: the square at another Mapping Angle or Mapping Size, or with Stretch to Fit.
+  - With no node on the input, the element draws in its Color (2 cases, white and red).
+  - With Apply Softness to Fill Color on, Softness blurs the colors with the alpha (1 case).
+  - With it off, the sharp colors of the picture show under the blurred alpha (1 case).
+  - In each case, Resolve stretches the picture by 1919/1918 ([gotchas](gotchas.md#resolves-fusion-page)).
+- vidcut, for the image:
+  - Each pixel of the frame reads the place of the picture under it. vidcut does not stretch the picture by 1919/1918.
+  - Image Sampling None takes the pixel of the picture that holds the place. Area takes the mean of the square, with each picture.
+  - Softness blurs the colors with the alpha, as with Apply Softness to Fill Color on.
+- Apply Softness to Fill Color is off on a new node (1 case, and the default of the control). It is not in vidcut ([todo](todo/title-nodes.md)).
 
 The values of the shading elements of a new node:
 
@@ -3816,10 +4387,13 @@ The Noise tab (pp. 2364–2365):
 
 The noise:
 
-- The noise has a grid of Scale cells across the width and Scale cells across the height. A grid point is at Center.
+- The noise has a grid of square cells, with Scale cells across the width. A grid point is at Center.
   - At a grid point, n is about 0.
 - Scale multiplies the distance from Center.
-- The noise follows the frame. A place in the frame gives the same level at each size of the frame.
+- The noise follows the width of the frame. Both directions scale by the width.
+  - Thus a place at the same distance from Center, in widths, gives the same level at each size of the frame.
+  - Renders at 1080x1080 and 3840x2160 agree with 1920x1080 to 0.003. A scale of y by the height gives errors up to 0.36.
+  - The noise of 1920x1080 changes in the same way across and up.
 - With Lock X/Y off, X Scale works across and Y Scale works up.
 - Center moves the noise. Angle turns it counterclockwise about Center, in pixels.
 - The level is 0.5 + Contrast × n / 2 + Brightness / 2. n is the noise, from −1 to 1. Inverted changes the sign of n.
@@ -4340,6 +4914,8 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
 - A right-click on the Center of a mask has Connect To (pp. 1789, 1804). Its menu names each Tracker, and each pattern as "IntelliTrack 1: Offset position".
   - The Center then follows that point.
   - Remove (vidcut: Disconnect) leaves the Center at the point that it shows on that frame.
+  - The Center can also connect to the other outputs of a Tracker, and a number to its numbers. They are under The Operation of the Tracker, below.
+  - vidcut: Disconnect on a number leaves it at the value that it shows on that frame (not measured).
   - vidcut: the menu of a connected Center also has Disconnect.
   - vidcut: Follow Size makes the mask also grow and shrink with the box of the pattern.
 - vidcut: Find in the Inspector of a Tracker finds the things of a subject in the clip. It is `motion.find`.
@@ -4382,17 +4958,27 @@ The Operation of the Tracker (pp. 2848–2854):
   - vidcut: BG Over FG then also gives the background.
 - Blend on the Settings tab mixes the output of Match Move with a picture that comes in. Its row takes keyframes.
   - In one read with FG Over BG and Blend 0.5, the output was the mean of the merged picture and the background.
-  - In one read with FG Only and Blend 0.5, the output was the mean of the moved foreground and the foreground as it comes in. This was so also where the moved foreground was clear.
+  - FG Only mixes with the foreground as it comes in. Blend b gives b × the moved foreground + (1 − b) × that foreground.
+  - This held for b 0.25 and 0.5, at two pixels on two frames. It also held where the moved foreground was clear.
+  - BG Only mixes with the background as it comes in. BG Over FG mixes with the foreground as it comes in. Each was read at Blend 0.5, at two pixels.
   - With None, the output is the background, also with Blend 0.5.
-  - vidcut: BG Only and BG Over FG mix with the background. This is not measured ([todo](todo/motion-tracking.md)).
-  - vidcut: with FG Only, the masks also mix with the foreground. This is not measured ([todo](todo/motion-tracking.md)).
+  - With FG Only, a mask on the effect mask input mixes in the same way. Outside the mask, the output is the foreground as it comes in.
+  - vidcut: with BG Only, FG Over BG and BG Over FG, the masks mix with the picture of the Blend. This is not measured ([todo](todo/motion-tracking.md)).
 - Edges sets what lies around the moved picture (p. 2852). The menu has Black, Wrap, Duplicate and Mirror. The default is Black.
   - Black leaves it clear. Wrap fills it from the other side, and Duplicate repeats the edge pixel. Mirror fills it with the mirrored picture.
   - The Edges act on the moved picture of each Merge choice. With Wrap or Mirror, the foreground of FG Over BG covers the whole frame.
 - Filter Method: Linear (p. 2852). The menu has the 11 filters of the Filter Method of a [Merge](#the-merge), in the same order. The manual does not list Nearest Neighbor.
   - Window Method shows under Filter Method with Sinc and Bessel. It has the 4 windows of a Merge, and its default is Hanning.
-  - vidcut: it reads the moved picture with the kernels of a Merge. This is not measured yet ([todo](todo/motion-tracking.md)).
-  - vidcut: Flatten Transform is not built yet ([todo](todo/motion-tracking.md)).
+  - vidcut: it reads the moved picture with the kernels of a Merge, in one step, also with a turn. This is not measured yet ([todo](todo/motion-tracking.md)).
+- Flatten Transform: off. It shows only with Match Move. On, the Tracker applies its transform at once and breaks the concatenation (p. 2852).
+  - A Merge with Size 0.5 after a Tracker with FG Only reads the foreground once, through the two transforms.
+  - The moved foreground then shows outside the frame of the Tracker.
+  - With Flatten Transform on in the Tracker, only the edge rows change. The two reads make them softer.
+  - A Merge with Size 2 on the foreground of the Tracker: its picture outside its frame fills the rows that the move uncovers.
+  - Flatten Transform on in that Merge gives the same reads.
+  - vidcut: the Tracker joins the transforms of the picture that it moves, as a [Merge](#the-merge) does.
+  - vidcut: that picture is the foreground of FG Over BG and FG Only, and the background of BG Over FG.
+  - vidcut: BG Only, and FG Only with masks or a Blend, read a joined picture as it is (not measured).
 - Reference Time sets the reference place of each pattern (pp. 2853–2854). The default is Start Time.
   - Start Time: the place on the first frame of the path of that pattern. End Time: the place on the last frame of its path.
   - Custom Time: the place on the frame in the Custom Time field. Set puts the frame of the playhead there, and Go moves the playhead to it.
@@ -4407,13 +4993,45 @@ The Operation of the Tracker (pp. 2848–2854):
   - A pattern whose path ends before the other paths fades out. Its weight is s((b + 1 − t) / F), with b the last frame of its path.
   - F is the Fade In/Out Frames value, and s(x) = 3x² − 2x³, with x from 0 to 1. Each other pattern has the weight 1.
   - vidcut: a path fades at an end that is not the earliest first frame or the latest last frame of the paths (not measured).
+- The outputs of a Tracker are values that other nodes connect to (pp. 1792–1794, 2853–2854).
+  - Each pattern gives Offset position, Perspective Offset position, Steady Position and Unsteady Position.
+  - The Tracker gives Steady Axis, Steady Position, Unsteady Position, Steady Angle, Steady Size, Unsteady Angle and Unsteady Size.
+  - Center > Connect To > Tracker1 has 27 entries. First come the 4 entries of each pattern, in the order of the list. Then come Steady Axis, Steady Position and Unsteady Position.
+  - Size > Connect To > Tracker1 has 28 entries. Angle has the same entries. First come 4 entries for each pattern, then Steady Angle, Steady Size, Unsteady Angle and Unsteady Size.
+  - The 4 entries of a pattern there are Offset X position, Offset Y position, Perspective Offset X position and Perspective Offset Y position. Each ends in "(3D Space)".
+  - The outputs use the pivot, the reference places and the weights of Match Move. Operation None, Position off, Rotation off and Scaling off change no output.
+  - On the current frame, each place has the offsets of its pattern. At the reference, it has none.
+    - With X Offset 2 = 0.1 on one of 5 patterns, Steady Position moved by (−0.02, 0) on each frame. This was so with Start Time and with End Time.
+    - On the reference frame, Steady Angle was 5.423327 and Steady Size 1.163887, not 0 and 1.
+    - The turns and sizes on frames 0, 15 and 30 fit the rule within the rounding of the tracked places. X Offset 6 = 0.1 also fit it.
+    - vidcut: the picture of Match Move does not take the offsets. Match Move with an offset is not measured ([todo](todo/motion-tracking.md)).
+  - Steady Position is (0.5, 0.5) − (the pivot now − the pivot at the reference), in fractions of the picture. Unsteady Position is (0.5, 0.5) + that move.
+  - Steady Axis is the pivot on the current frame.
+    - vidcut: it takes the offsets, as the pivot of the outputs does. This is not measured ([todo](todo/motion-tracking.md)).
+  - Unsteady Angle is the turn of Match Move, counterclockwise. Steady Angle is the turn with the opposite sign (p. 1793).
+  - Steady Size is the mean of |v0| / |v1|. Thus it is 1 / the size of Match Move. Unsteady Size is the size of Match Move.
+  - Reads on frames 0, 15 and 30 fit these rules to 6 digits. They were with Start Time, End Time and a Manual pivot at (0.3, 0.6).
+  - On a second track, Position off and Scaling off gave the values of the baseline in all digits.
+  - The manual gives Steady Size 0.85 for a size of 1.15 (p. 1794). The reads do not fit this: at frame 30, the size was 0.704987 and Steady Size 1.418465.
+  - The Steady Position of a pattern is (0.5, 0.5) − (its Tracked Center now − its Tracked Center on frame 0). Its Unsteady Position is (0.5, 0.5) + that move.
+    - It does not follow the Reference Time. With End Time, it kept the values of Start Time on frames 0, 15 and 30.
+    - An X Offset of the pattern does not change it.
+    - vidcut: it refers to the first frame of the path of the pattern. In the reads, each path started on frame 0. Custom Time and Start & End are not measured.
+  - With offsets of 0, Perspective Offset position is the Tracked Center. Corner Positioning, Perspective Positioning and None gave the same values, at two patterns on two frames.
+  - With X Offset 6 = 0.1, it is the Tracked Center plus the offset, as Offset position. Perspective Positioning and Match Move gave this on frames 0 and 30.
+    - vidcut: Perspective Offset position is Offset position. A Y Offset, and Corner Positioning with an offset, are not measured.
+  - With one pattern, only Steady Position and Unsteady Position act (p. 1794). vidcut: Steady Angle is then 0, and Steady Size is 1.
+  - vidcut: Connect To on a Center lists the 4 entries of each pattern. Then it lists the 3 points of the Tracker.
+  - vidcut: Connect To on a number lists the 4 numbers of each Tracker. A node can connect each of its numbers. A Tracker connects none.
+  - vidcut: the entries of 3D Space are not built yet ([todo](todo/motion-tracking.md)).
+  - vidcut: `motion.list` with `at` gives the outputs. Scripts can also read the outputs in Resolve (p. 2853).
 - In Resolve, FG Only and BG Over FG give a picture of the size of the foreground. In a composition of vidcut, each picture has the size of the frame.
 
 Requests: `comp.add`, `comp.set`, `comp.connect`, `comp.rename`, `comp.remove`, `comp.paste`, `comp.key`, `comp.reset` and `comp.loop`. `picture.clear` with `composition` takes it off. `gui.page` shows the page, and `gui.nodes` selects nodes.
 `gui.viewers` sets the nodes of the two viewers, and shows one viewer or the two viewers.
 `gui.page_time` moves and plays the playhead of the page. `comp.loop` sets Loop and Ping Pong. `player.bounds` holds play of the timeline between two frames.
 `comp.set` and `comp.key` take a `frame` of the composition. Without it, they take the frame at the playhead. `comp.paste` takes `after`, `place` or `replace`.
-`comp.set` with `connect` connects the Center of a mask to a pattern. `comp.set` with `operation` sets the Operation of a Tracker.
+`comp.set` with `connect` connects the Center of a node to an output of a Tracker. `connect_numbers` connects its numbers. `comp.set` with `operation` sets the Operation of a Tracker.
 `motion.track` tracks a pattern of a Tracker, and `motion.find` gives it patterns. Each pattern holds its path: `motion.list` reads it, and `motion.add`, `motion.set` and `motion.remove` change it.
 
 ### 8.20 Primaries palette (pp. 118, 3141–3159)
@@ -4504,7 +5122,9 @@ Requests: `comp.add`, `comp.set`, `comp.connect`, `comp.rename`, `comp.remove`, 
   - At an edge with partial alpha, the result differs from a clip grade. The timeline grade works after the alpha mix.
   - Burned-in subtitles come after the grade.
   - The OTIO export of Resolve has no timeline grade. An OTIO import gives no timeline grade.
+  - Measured: the timeline grade of a new timeline has no node. Alt+S in the empty Node Editor then adds node 01.
   - vidcut: each timeline has one grade of nodes, as a clip has. The project file and the undo history keep it.
+  - vidcut: a new timeline grade has one corrector ([todo](todo/color-page.md)).
   - vidcut: the Color page has a Clip and Timeline switch at its top right. Timeline shows the timeline grade in the palette.
   - vidcut: an OTIO file of vidcut keeps the timeline grade in the vidcut metadata of the timeline. Resolve does not read it.
 
@@ -4514,9 +5134,9 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
 - `grade.set`, `grade.clear` and `grade.printer` take `node`, the number of a corrector. Without it, they change node 1.
 - `grade.printer` takes `points`: 1 for a full point, 0.5 for a half point and 0.25 for a quarter point.
 - `gui.page` with `grade` selects Clip or Timeline on the Color page.
-- `gui.page` with `palette` selects the Primaries, Qualifier, Window, Magic Mask or Key palette. With `primaries`, it selects Wheels, Bars or Log.
+- `gui.page` with `palette` selects the Primaries, Curves, Qualifier, Window, Magic Mask or Key palette. With `primaries`, it selects Wheels, Bars or Log.
 - `gui.page` with `window` selects the current window of the Window palette.
-- `gui.state` gives the `grade`, the `palette`, the `primaries` mode and the `window`.
+- `gui.state` gives the `grade`, the `palette`, the `primaries` mode, the `curve` and the `window`.
 
 ### 8.21 Color page nodes (pp. 3385–3399, 3409–3415)
 
@@ -4785,9 +5405,11 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - vidcut: `grade.ripple` gives the changes of a corrector to the corrector of the same number in the grades of other clips. It is one undo step.
     - A change is a setting that differs from `before`, the settings that `grade.copy` gave before the change.
     - A part at its usual value before or after the change goes whole, as a new window does.
+    - A changed Custom curve of one channel goes whole (not measured).
     - The qualifier, the key output and the key input go the same way (not measured).
     - The values on each keyframe of a target take the changes too.
-    - The key output, the key input, the qualifier and the windows on each keyframe do the same (not measured).
+    - The key output, the key input and the qualifier on each keyframe do the same (not measured).
+    - So do the values on each keyframe of a window, unless the keyframes of that window changed (not measured).
     - With no change, no clip takes anything.
     - Changed keyframes go whole, each on its frame from the start of the clip (not measured).
     - The label and the on state of the node do not go (not measured).
@@ -4845,7 +5467,7 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - vidcut: the Key palette keeps the height of the Primaries palette.
   - vidcut: a typed value outside the range goes to the nearest end.
   - vidcut: the resets work the same. Reset in the Key palette resets the Key Input and the Key Output, and keeps the Key Input Invert.
-  - vidcut: `grade.clear` with `node` and `palette` resets one palette of the node: `primaries`, `qualifier`, `window`, `magic_mask` or `key`.
+  - vidcut: `grade.clear` with `node` and `palette` resets one palette of the node: `primaries`, `curves`, `qualifier`, `window`, `magic_mask` or `key`.
   - vidcut: `grade.set` with `key_gain`, `key_offset` and `key_invert`. It refuses a value outside the range.
   - vidcut: the key out acts in serial nodes and in the mixers in the same way.
   - vidcut: each keyframe of a corrector holds its Key Output. A change goes to a keyframe as the values do.
@@ -4887,6 +5509,7 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - The Add Node submenu of a corrector has Add Outside as its last item. Color > Nodes > Add Outside Node shows no shortcut, and Alt+O adds no node.
   - The menu of a Key Mixer has Reset Node Grade, Add Node, Lock Node, Delete Node, Add One Input and Remove One Input. Its Add Node submenu has Add Serial and Add Serial Before.
   - vidcut: the keys combine in the same way. Blur Radius is a Gaussian blur with the same sigma. A Blur Radius below 0 sharpens in the same way.
+  - vidcut: a node whose only key is its Magic Mask has that key, with no Q ([§8.29](#829-magic-mask-pp-32813289-3292-32963297)).
   - vidcut: a key link from a corrector that is off, an off Key Mixer and the inputs with no link act the same.
   - vidcut: a Key Mixer with no linked input gives its Key Output of a key of 1 (not measured).
   - vidcut: `grade.connect` with `key` links the key output of a node. Input 1 of a corrector is its key input. `grade.add` with `key_mixer` and `outside` adds the nodes.
@@ -4971,6 +5594,40 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
     - Their Add Node submenu has Add Serial (Alt+S) and Add Serial Before (Shift+S).
   - vidcut: the Add Node submenu of a Splitter has only Add Serial Before ([todo](todo/color-page.md)).
 
+- **Alpha Output** (pp. 3390, 3422, 3446–3449):
+  - A link from a key output to the optional Alpha Output makes parts of the clip transparent (p. 3390).
+  - The clips on the lower tracks then show through (p. 3446).
+  - Add Alpha Output in the menu of the Node Editor adds it under the output of the node tree (p. 3447).
+  - A matte node of an RGB matte has the setting Use Lum for Alpha Output. It gives the luma of the matte as the matte (p. 3422).
+  - Measured, with a flat clip on V2 over a flat clip on V1, in EXR renders of 32-bit float RGBA:
+    - The composite is fg × a + bg × (1 − a), with a the alpha. The largest error is 6e-7, in 6 cases.
+    - The key output of a corrector with Key Output Gain 1, 0.5, 0.25 and 0 gives that alpha.
+    - The RGB output of a corrector gives the Rec. 709 luma of its RGB as the alpha (2 cases).
+    - The clip alone renders fg × a in RGB and a in A. Thus the render is premultiplied. Where a is 0, the RGB is 0.
+    - The viewer and the thumbnails of the Color page show fg × a over black.
+    - An Alpha Output with no link does not change the picture. The RGB is fg, and A is 1.
+    - With an Alpha Output, the menu of the empty Node Editor has Remove Alpha Output after Add Alpha Output.
+    - A right-click on the Alpha Output gives the same menu. Remove Alpha Output removes it (1 case, with no link).
+    - The menu of a corrector has no Use Lum for Alpha Output. A new matte node has it on.
+    - The matte output Alpha of an RGB matte gives the Rec. 709 luma of the matte with Use Lum on, and 1 with it off.
+    - A qualifier key, a key that changes over the picture and media with alpha are not measured.
+  - vidcut:
+    - `grade.alpha.add` adds an Alpha Output to the clip grade of a clip. `grade.alpha.remove` removes it with its link.
+    - The menu of the empty Node Editor has Add Alpha Output after Add Node. Remove Alpha Output follows while the grade has one.
+      - Add Alpha Output is grey while the grade has one (not measured).
+    - The Alpha Output is a point under the output. A drag puts a link on it, as on the output.
+    - `grade.connect` with `node` 0 and `input` 1 links it. A key goes in as it is, clamped to 0 to 1. A picture gives its Rec. 709 luma.
+      - A splitter output does not link to it, as it does not link to a key input (not measured).
+      - A deleted node whose input comes from a splitter leaves the Alpha Output with no link (not measured).
+    - The alpha of the clip becomes that value × the alpha that the clip had: its crop, its soft edge and the alpha of its media.
+      - Media with alpha is not measured.
+    - The colors stay as the output gives them. Thus the composite, the viewer and an export with alpha give the measured values.
+    - Only a clip grade has an Alpha Output. The timeline grade and the grades of a color group have none (not measured).
+    - Each node stack layer can have an Alpha Output. The last layer with a linked Alpha Output gives the alpha (not measured).
+    - A deleted node gives its picture link to the Alpha Output as it gives it to the output. A link from its key goes (not measured).
+    - Reset All Grades and Nodes removes the Alpha Output (not measured).
+    - vidcut has no matte nodes. Thus it has no Use Lum for Alpha Output ([todo](todo/color-page.md)).
+
 - **Node Stack Layers** (pp. 3400–3401):
   - Node Stack Layers split the grade of a clip into node graphs that act one after the other (p. 3400).
   - Project Settings > General Options > Color sets the number of layers and their names (p. 3400).
@@ -5010,18 +5667,36 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - The Delete Shared Node submenu of a copy lists the shared nodes. Each copy of the deleted node stays in its grade, with no effect (p. 3375).
   - A deleted shared node leaves the Add Node submenu (p. 3375).
   - Measured: Delete Shared Node leaves each copy a plain node, with no label, badge, lock or tools. The grade of the copy is lost.
-  - vidcut: `grade.share` makes a corrector of a clip grade or a group grade a shared node. `shared_nodes` in the project keeps its settings, with a number from 1.
+  - Measured in Resolve 21.2 on one timeline of 4 clips, with 2 shared nodes:
+    - Save as Shared Node locks the node. A node with no label gets the label Shared Node 1. The next one gets Shared Node 2.
+    - After that, the menu of each corrector has the Delete Shared Node submenu.
+    - The menu of a corrector has Reset Node Grade, Node Label, Node Color, Lock Node, Add Node, then the shared node items, then Delete Node.
+    - Its Add Node submenu has Add Serial, Add Serial Before, Add Parallel, Add Layer and Add Outside, then each shared node by its label.
+    - A copy from the Add Node submenu goes after the selected node, as Add Serial does. The nodes after it go up one number. The copy is locked.
+    - A window, the label and the on state of one copy go to each copy.
+    - A paste of the copied grade of a clip keeps the links of its copies.
+    - A paste of a copied copy on a node of the timeline grade makes that node a copy. Changes go from it to the clips and back.
+    - An empty label is refused. The label of another shared node is refused. The label then does not change.
+    - Convert to Corrector keeps the place, the lock, the on state and the window. The label is then empty.
+  - vidcut: `grade.share` makes a corrector of a grade a shared node, and locks it. `shared_nodes` in the project keeps its settings, with a number from 1.
+  - vidcut: a node with no label gets the label Shared Node and that number, as measured.
+    - A node with a label keeps it. When another shared node has that label, the request is refused (not measured).
   - vidcut: each copy holds that number in `shared`. The settings of a copy are all but its links, its place and its Magic Mask.
-  - vidcut: thus its keyframes, windows, label, lock and on state go to each copy (not measured).
+  - vidcut: thus its windows, label and on state go to each copy, as measured. Its keyframes and its lock go to each copy too (not measured).
   - vidcut: a change of a copy changes the shared node. After each request, each copy takes the settings of its shared node. One undo step undoes the change in each copy.
-  - vidcut: a copied clip, grade or still keeps the links of its copies. Each copy then takes the settings of its shared node (not measured).
-  - vidcut: `grade.shared.add` adds a copy after a node, as Add Serial does (not measured). The Add Node submenu sends it.
-  - vidcut: a shared node with no label shows as Shared Node and its number (not measured).
-  - vidcut: `grade.unshare` makes a copy a usual corrector. It keeps its settings, and it is unlocked (not measured).
-  - vidcut: `grade.shared.delete` deletes a shared node. Each copy becomes a corrector with no change, as measured.
-  - vidcut: the copy keeps its links, its place and a label that the user gave (not measured).
+  - vidcut: an empty label and the label of another shared node are refused, as measured.
+  - vidcut: a copied grade keeps the links of its copies, as measured. Each copy then takes the settings of its shared node.
+    - A copied clip and a still do the same (not measured).
+  - vidcut: a node copied with `grade.copy` keeps its link. `grade.paste` makes the target node a copy of the same shared node, as measured.
+  - vidcut: `grade.shared.add` adds a copy after a node, as Add Serial does, as measured. The Add Node submenu sends it.
+  - vidcut: the menu of a corrector and its Add Node submenu have these items in this order, as measured.
+    - The menu has no Node Color. It also has Disable Node and Extract Node before Delete Node.
+  - vidcut: `grade.unshare` makes a copy a usual corrector. It keeps its settings and its lock, and its label goes, as measured.
+  - vidcut: `grade.shared.delete` deletes a shared node. Each copy becomes a corrector with no change and no label, as measured. It keeps its links and its place.
   - vidcut: a copy of no shared node becomes a usual corrector that keeps its settings (not measured).
-  - vidcut: the timeline grade has no copies. A copy that goes into it becomes a usual corrector. So does a copy in an imported timeline (not measured).
+  - vidcut: the timeline grade holds copies, as measured. Its node menu has Delete Shared Node and Convert to Corrector, as measured.
+    - Save as Shared Node and the shared nodes of Add Node in the timeline grade are not measured.
+    - A copy in an imported timeline becomes a usual corrector (not measured).
   - vidcut: a group grade holds copies, as measured ([§8.33](#833-color-groups-pp-33763381-3400)).
 
 Requests: `grade.add`, `grade.remove`, `grade.connect`, `grade.input.remove`, `grade.swap`, `grade.copy`, `grade.paste`, `grade.cleanup`, `gui.grade_nodes` and `gui.node_view`.
@@ -5262,23 +5937,34 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - Polygon: an outline with a handle at each corner, a middle dot and a rotate handle. It has no softness handles.
     - Polygon: a click on an edge adds a corner. A middle-click on a corner removes it.
     - Gradient: a line through the middle, 1/3 of the frame width long. An arrow handle is at the softness below the middle.
-    - Circle and linear: a middle dot, and a rotate handle above it at 0.125 of the frame height, times the scale of the size.
+    - Circle and linear: a middle dot and a rotate handle above it.
+      - At Aspect 50, the handle is at 0.125 of the frame height, times the scale of the size.
     - The current window has white handles and magenta softness handles. The other windows are grey.
+    - Measured on a 3840×2160 timeline, in a viewer at 25%, within 3 screen px:
+      - The rotate handle of a linear window grows with the height of the window. At Size 60, it is 137 px at Aspect 40 and 110 px at Aspect 70.
+      - At Size 50, the handle is 68 px from the middle on a linear window at Aspect 50 and on a polygon.
+      - At Size 80, it is 192 px on the same two windows.
+      - It is 55 px on a polygon at Size 40.16, and 110 px on a curve at Size 60.
+      - A drag of the arrow of a gradient puts its tip at the pointer. Rotate follows the direction of the tip, and Soft 1 follows its distance.
   - vidcut: the same. A drag of a corner or a side keeps the other corners where they are in the viewer. A polygon keeps three corners at least.
-    - The rotate handle of a polygon is as far from its middle as on a linear window (not measured).
-    - A drag of the arrow of a gradient turns the gradient and changes Soft 1 (not measured).
+    - The rotate handle of a linear window is at 0.125 of the frame height, times the height scale of the window from Size and Aspect.
+    - A closed curve with points has a rotate handle. It is as far from the middle as on a polygon of the same Size.
 - **Convert to Bezier**:
   - Convert to Bezier in the option menu, with a circle current, gives a curve with four points.
     - The points are at the top, the right, the bottom and the left of the circle.
     - The handles are 0.5519 of the radius. Pan and Tilt stay. The softness is 0. The circle row turns off.
   - Convert to Bezier of an added polygon removes its row. A curve with its corners goes to the end of the list.
     - The curve is on and current. Soft 1, Inside and Outside are 0. The viewer shows the same shape.
+  - Convert to Bezier of a linear window gives a curve with a point at each corner. The middle does not move.
+    - Size, Pan, Tilt, Rotate, Opacity, Invert and Mask stay. Soft 1, Inside and Outside are 0.
+    - Measured with 2 linear windows, at Aspect 40 and 70, with Invert on and off.
   - vidcut: Convert to Bezier works on a circle, a linear window and a polygon. `grade.window.convert` does it.
     - The curve has the same shape and goes to the end of the list, on and current. Its softness is 0.
     - A first row turns off, and an added row goes away.
-    - The curve keeps Size, Rotate, Opacity, Invert and Mask (not measured).
+    - The curve keeps Size, Rotate, Opacity, Invert and Mask. For a circle and a polygon, this is not measured.
     - A circle gives four points about its middle. A polygon keeps its corners.
-    - A linear window gives its corners about their mean. Pan and Tilt move to that mean (not measured).
+    - A linear window gives its corners about their mean. Pan and Tilt move to that mean. For a rectangle, the mean is its middle.
+    - A linear window with a moved corner is not measured.
 - **Draw a curve**:
   - vidcut: drawing works as the manual says. A click in the viewer adds a point while the current curve is on and has no points.
     - Until the curve is closed, the outline is open, and the key fills the points that are there (not measured).
@@ -5333,22 +6019,118 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - The copy has the shape, the softness and the Transform values. It also has Invert and Mask (not measured).
     - A window that takes a copy keeps its name, and stays on or off. A copy at the end has no name (not measured).
 - **Keyframes**:
-  - Each window of a corrector has its own keyframe track. An added window gets a track after Gradient Win.
+  - Each window of a corrector has its own keyframe track. An added window gets a track after Gradient Win, with no keyframes.
   - Each number of a window blends linearly from a keyframe to the next, on the time curve of the color values.
     - This holds for Pan, Tilt, Aspect, Rotate, Opacity, the softness, the points of a polygon and a curve, and the corners of a linear window.
     - On a circle, the scale of the Size blends, not the Size number. The radius then moves in a straight line.
+    - Measured: a circle from Size 50 to Size 100 had the radius of a still circle at Size 62.5 at 1/4 of the way. It had that of Size 75 at 1/2. Each was within 0.8 px.
   - Invert does not blend. It changes on the frame of the next keyframe.
+  - A polygon or a curve can have 4 points on one keyframe and 5 on the next. It then keeps its 4 points up to the frame of the next keyframe.
+    - On that frame, it has the 5 points. Measured with one polygon and one curve, at 3 frames between the keyframes.
   - A window that is off on one keyframe and on at the next is off up to the frame of the next keyframe.
   - A change between keyframes goes to the keyframe before the playhead and to its Static partner, as a change of the values.
-  - vidcut: each keyframe of a corrector holds its windows. Thus the windows have no tracks of their own ([todo](todo/gaps.md)).
+  - Mark > Add Keyframe adds a keyframe to each track of the corrector, except Open FX.
+  - Add Dynamic Keyframe in the track of a window adds a keyframe to that track, to the corrector and to Master only.
+    - A change of another value, such as Gain, then changes it on all frames. Its own track has only its keyframe at frame 0.
+  - Automatic Keyframing is a button of each track, kept for each clip. With it on, a change of a value of that track adds a keyframe to it.
+  - The manual: Automatic Keyframing of the corrector track turns it on for each track of the node (p. 3461).
+    - A change then adds a keyframe to the track of the control that changes.
+  - vidcut: each window has its own keyframes in `keys`. The keyframes of the corrector hold no windows.
+  - vidcut: `grade.keys.add` with `window` adds a keyframe to that window only. Without `window`, it adds one to the corrector and to each window.
+  - vidcut: `grade.keys.set`, `grade.keys.move` and `grade.keys.remove` with `window` act on the keyframes of that window only.
+    - Without `window`, they act on the keyframes of the corrector and of each window on the given frames.
+  - vidcut: the Keyframes panel shows the keyframes of the windows in the row of their corrector ([todo](todo/window-tracking.md)).
+  - vidcut: `grade.window.set` with `auto_key` sets Automatic Keyframing of the window.
+    - With it on, a change of the window on a frame with no keyframe of the window first adds a Dynamic keyframe there.
+    - Automatic Keyframing of the corrector does the same for a change of its windows.
+  - vidcut: EDL marks go also to the windows of a corrector (not measured).
   - vidcut: the numbers blend in the same way. The scale of the Size blends on each shape (not measured).
   - vidcut: on, Invert, Mask and the name change on the frame of the next keyframe.
-    - So do the points of a polygon or a curve when the next keyframe has another number of points (not measured).
-  - vidcut: a change of a window goes to a keyframe by the rule of the values. `grade.window.set`, `grade.window.copy` and `grade.window.paste` take `at`.
-  - vidcut: an added, removed or converted window changes the window list of each keyframe.
-  - vidcut: the Window palette and the viewer show the windows of the keyframe that a change goes to.
+    - So do the points of a polygon or a curve when the next keyframe has another number of points, as measured.
+  - vidcut: a change of a window goes to a keyframe of that window by the rule of the values. `grade.window.set`, `grade.window.copy` and `grade.window.paste` take `at`.
+  - vidcut: the Window palette and the viewer show the window of the keyframe that a change goes to.
 
-Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.window.convert`, `grade.window.copy` and `grade.window.paste`.
+- **Tracking** (pp. 3307–3315):
+  - The manual:
+    - The Tracker palette in Window mode tracks the windows of the current node. Pan, Tilt, Zoom, Rotate and Perspective 3D set what a track finds (p. 3313).
+    - A new track overwrites the earlier tracking data of the window (p. 3309).
+    - The tracking data is separate from the window values. A change of the window offsets it from the tracked path (p. 3309).
+    - On a frame with no tracking data, the window stays where it was at the first or the last tracked frame (p. 3310).
+    - Copy Track Data and Paste Track Data work between windows of one node. A paste keeps the shape of the window (p. 3311).
+    - Clear Selected Track Data deletes the parts of the curves in a box in the graph. Those parts then get linear interpolation (p. 3315).
+  - Measured on a 1920 × 1080 timeline, with circles, linear windows and a polygon:
+    - A track holds a 3 × 3 matrix for each tracked frame.
+    - A track forward has the identity on the frame where it starts. Each matrix moves a place on that frame to its place on its own frame.
+    - Before the first tracked frame, the window is at its place on that frame.
+    - A track in reverse from a frame keeps the matrix of that frame. It goes on from that matrix and replaces the matrices before it.
+      - In the read, no frame then holds the identity. The frame where the track forward started holds a move of 0.13 pixels.
+    - A place is in pixels of the timeline, with x to the right and y up from the pixel (960, 540).
+    - The key of a tracked circle is its own key at the place that the inverse of the matrix gives. This fits each circle to 0.0005, also with Perspective 3D.
+      - A zoom scales the softness of a circle with its shape. The palette keeps its Size and Soft values.
+    - The corners of a tracked linear window move by the matrix. Each side is the straight line between its two moved corners.
+    - The ramp of a side has one width along the whole side, in pixels of the timeline.
+      - One point sets the width: the outer end of the softness of the side, at the first corner of the side.
+      - The first corner of the left side is its bottom left corner. For the top, the right and the bottom, it is top left, top right and bottom right.
+      - The matrix moves that point. Its distance from the moved side is half the width of the ramp.
+      - A side with Soft 0 has a ramp of one pixel.
+    - Five reads fit this to 0.0001. They have Soft 0, 1.25 and 4 and Rotate 0 and 30, on frames 24 and 47 of one track with Perspective 3D.
+      - The same point at the last corner, at the middle of the side or at the mitred corner gives errors of 0.0009 to 0.064.
+      - A track that only pans, tilts and turns gives the same key as the inverse of the matrix. One read shows this.
+    - The corners of a polygon move by the matrix, and then go to whole pixels. Six reads fit this to 0.00001, with Perspective 3D.
+      - The reads: Inside and Outside 0 on frames 0, 12, 24 and 36, and Inside and Outside 2 on frames 0 and 47.
+    - The graph of the Tracker palette shows Pan, Tilt, Zoom and Rotate for the frame of the playhead.
+      - Pan and Tilt are the move of the matrix, m02 and m12, in pixels.
+      - Zoom is the mean length of the first two columns of the matrix. Four frames with Perspective 3D fit this to two places.
+      - Rotate is the turn in radians. It is positive for a counter-clockwise turn on the screen.
+      - With Perspective 3D, two rules fit Rotate on four frames: the mean angle of the two columns, and atan2(m10 − m01, m00 + m11).
+    - Clear Selected Track Data removes the matrices of the frames in a box that is dragged in the graph.
+      - It removes the whole matrix of each frame, also when the box covers only one curve.
+      - In two reads, the window on those frames is on the straight line between its places at the ends of the gap.
+      - The tracked patch moved on a straight line in both reads. Thus they do not show the rule of the gap.
+    - A trim of the head of the clip does not move the track. The track stays on the source frames.
+    - In Clip mode, a change of a window value moves the window on all frames.
+    - In Frame mode, a change adds a keyframe to the graph, on the frame of the playhead.
+      - The graph has a keyframe on frame 0. A track adds keyframes to the graph on the frame where it starts and on the frame where it stops.
+      - These keyframes keep the Clip mode values. A change blends linearly from the keyframe before it to the keyframe after it.
+      - After the last keyframe, the values hold. A change in Clip mode adds the same change at each keyframe.
+      - Delete Keyframe removes the keyframe at the playhead. The values then blend between the keyframes that stay.
+      - The keyframes of the graph are not in the Keyframes panel.
+    - Reset Track Data on Active Window removes the track and the keyframes of the graph. The window then has its values of frame 0 on all frames.
+    - The palette values do not change on the tracked frames. A track adds no keyframe to the Keyframes panel.
+    - Copy Track Data and Paste Track Data copy all matrices.
+  - vidcut: `track` of a window holds one matrix for each frame from `first` on. `grade.window.track.set` puts a track on a window.
+    - `grade.window.track.clear` takes the track off, as Reset Track Data on Active Window.
+    - `grade.window.track.clear` with `frames` does Clear Selected Track Data. Those frames then have no matrix.
+      - A frame in a gap blends the two matrices at the ends of the gap linearly, number by number.
+      - This fits the two reads on a straight path. On other paths, it is not measured.
+      - A clear at the start or at the end of the track makes the track shorter (not measured). A track with no matrix left goes.
+    - The window values act on the place of the window before the track. Thus a change of the window offsets it from the tracked path.
+    - The track counts source frames, as the keyframes do. Thus it stays on its content through trims, slips and splits.
+    - A frame before the first matrix takes the first matrix. A frame after the last matrix takes the last matrix.
+    - The pixel (960, 540) is the place of a window at Pan 50 and Tilt 50. vidcut uses that place on each timeline size (not measured).
+    - A curve and a gradient window take the rule of the circle (not measured).
+    - `grade.window.set` with `frame_mode` makes a change in Frame mode. Without it, a change acts as in Clip mode.
+      - The `moves` of a window are its Frame mode keyframes. Each holds what it adds to Size, Pan, Tilt and Rotate on its frame.
+      - A change in Frame mode goes to the keyframe on its frame. A new keyframe first takes the values that the window has there.
+      - The first keyframe goes on the first frame of the clip. `grade.window.track.set` adds keyframes on the first and the last frame of the track.
+      - A change in Clip mode changes the window values. Thus each keyframe moves by the same change.
+      - `grade.window.move.add` does Add Keyframe, and `grade.window.move.remove` does Delete Keyframe.
+      - Six reads fit this, with and without a track. On the keyframes and after the last one, the key is within the 8-bit step.
+      - Between two keyframes, the window lags the straight line by about 0.05 % of the change. This is 0.13 pixels at most in the reads.
+      - Tilt and Rotate are in Frame mode, as the manual says. Their changes are not measured.
+      - The Frame mode keyframes add to the values of the keyframes of the window (not measured).
+      - After a trim of the head of the clip, the keyframes stay on their source frames (not measured).
+      - `grade.window.track.set` adds its keyframes also as a paste of track data (not measured).
+      - Reset Track Data keeps the values of the first keyframe. On the first frame of the clip, these are the values of frame 0.
+    - The keyframes of a window hold no track. A tracked window keeps its track between its keyframes and after them.
+    - `grade.window.copy` copies no track. A window that takes a paste keeps its track (not measured).
+    - `grade.get` shows each track. `grade.window.track.set` with that track on another window does Copy Track Data and Paste Track Data.
+    - A copy of a node to another clip moves the frames of its tracks as it moves its keyframes (not measured).
+    - An applied still moves its tracks in the same way. When it holds its keyframes on the frame of the still, each track holds its matrix of that frame (not measured).
+    - A tracked linear window follows the measured rule, also at an Aspect other than 50 (not measured).
+    - The Tracker palette and the outline of a tracked window in the viewer are not there yet ([todo](todo/window-tracking.md)).
+
+Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.window.convert`, `grade.window.copy`, `grade.window.paste`, `grade.window.track.set`, `grade.window.track.clear`, `grade.window.move.add` and `grade.window.move.remove`.
 
 ### 8.24 Adjustment clips (pp. 1145, 1154, 3375–3376)
 
@@ -5575,7 +6357,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Stabilize after a speed of 50 % moves the picture the same way, with a smaller zoom.
 - vidcut:
   - `picture.stabilize` analyzes the clip and stores the correction on the clip, with the values that it used.
-    - It reads each frame of the file from the In to the Out of the clip.
+    - It reads each frame of the source from the In to the Out of the clip. The source is the file, or the content of a compound clip.
     - It reads the picture after the composition of the Effects page, before the crop and the transform. Thus it refers back to the source, as on p. 295.
     - `mode`, `camera_lock`, `zoom`, `cropping_ratio`, `smooth` and `strength` set the values first.
     - It returns the frames, the zoom, and the motion and the shake before and after the correction.
@@ -5590,10 +6372,19 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Camera Lock greys out Cropping Ratio, Smooth and Strength.
   - The correction comes first, then the crop, then the transform.
     - The correction moves the source under the crop. The crop keeps its place, and the zoom of the correction does not scale it.
-    - A trim, a split, a slip or a speed change keeps the correction of each frame of the file.
+    - A trim, a split, a slip or a speed change keeps the correction of each frame of the source.
   - With Zoom on, one zoom for the whole clip keeps the black edges out of each frame.
   - Camera Lock holds the view of the first frame of the clip.
-  - Only a clip of a video file takes a stabilization (not measured).
+  - Measured by script, with `Stabilize()` of the scripting API and a source that shakes:
+    - A clip of a video file, a compound clip, a Fusion clip and a clip of an image sequence take a stabilization. The shake goes from 6.2 px to 2.0 to 2.7 px.
+    - In some frames, the correction of the compound clip and of the Fusion clip is not the same as on the file.
+    - A still and a Text+ title take it too. With no motion, their picture does not change.
+    - A Solid Color generator, a Text title, an Adjustment Clip and a sound clip refuse it.
+    - Not measured: whether the Inspector shows the Stabilization section for each kind of clip.
+  - vidcut: a clip of a file and a compound clip take a stabilization. The file can be a video, an image sequence or a still.
+    - A generator, a title and an adjustment clip refuse it.
+    - The correction of a compound clip is the same as on its file.
+    - vidcut has no Fusion clip. Text+ titles are open work ([todo](todo/titles.md)).
   - The viewer Tools have no Stabilization tool. The Color page has no Tracker palette.
   - An OpenTimelineIO file of vidcut keeps the stabilization in the vidcut metadata of the picture. Other editors read nothing of it.
   - [design](design/analysis.md#stabilization) gives the method.
@@ -5673,56 +6464,191 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Positive clicks are blue, and negative clicks are red. A drag moves a click (p. 3282).
   - The Click list selects, turns on and off, and deletes each click (p. 3282).
   - The bar of each click shows its tracked frames in blue. A mark shows its reference frame (pp. 3283, 3286).
+- Measured in Resolve Studio 21.2, on the Color page, on one clip of 47 frames:
+  - The palette title is "AI Magic Mask 2". Reset All and a menu are at its right.
+  - The toolbar has the nine tracking controls in the order of the manual.
+    - Then come Add Click, Subtract Click, Add Paint Stroke, Subtract Paint Stroke and Brush Size.
+    - Then come Invert Mask, Toggle Mask Overlay and Mask Settings.
+  - Under the toolbar, the left half has the Click list. The right half has the Mask Settings: Quality, Smart Refine and the Matte Finesse controls.
+  - With no click, the list shows "No Mask" and "Draw a point in the viewer to create a mask."
+  - Add Click is on when the palette first opens. One of Add Click and Subtract Click is always on. The tool stays after a change of palette.
+  - The list has the row Overall Track. Then it has one row for each click: "Click 1", "Click 2". After a delete, the next clicks get new numbers.
+    - The row of a click has its name, a delete button and a bar. The bar has a dot of the click color, 2 pixels across, at the frame of the click.
+    - The bar of Overall Track shows each tracked frame in blue (51, 173, 220), 2 pixels tall. Before a track, it has no blue.
+    - A green check follows Overall Track when all the frames of the clip are tracked.
+    - The bars cover the frames of the clip. A clip with handles was not measured.
+  - A positive click is blue (51, 173, 219), and a negative click is red (242, 0, 33).
+  - A dot is 8 screen pixels across, and 12 when its click is selected.
+  - The new click is the selected click. The name of the selected row is bright.
+  - A pick of a row selects the click. The playhead stays (3 cases).
+  - A click shows only on its own frame, also with its row selected (3 cases).
+  - A drag that starts away from a dot adds a click at the place of the press. The selection stays (1 case).
+  - A drag of a dot on its own frame moves the click to the place of the release (1 case).
+  - The Delete key deletes the selected click, and the node stays. Undo takes back one change of a click at a time.
+  - A negative click as the first click, on a frame with no click, makes Click 1 with no error (1 case).
+  - Track One Frame Forward tracks the frame after the last tracked frame. Track One Frame Reverse tracks the frame before the first one (5 cases).
+    - The playhead goes to that frame. The frame at the playhead does not change which frame is tracked.
+    - When the tracked frames end at the last frame of the clip, Track One Frame Forward tracks nothing (1 case).
+      - The playhead then goes to the last tracked frame.
+    - With one click and no track, the frame of the click is the edge. Five steps from frame 46 tracked frames 41 to 45.
+  - Stop Tracking is not dim while no track runs.
+  - Go To Reference Frame went to frame 46 in 3 cases, with clicks at 10 and 46.
+    - Click 1 was at 46. The frame at the playhead and the selected row did not change the result.
+  - Go To First Frame of Tracked Area goes back to the nearest frame with a click, or to the first tracked frame (6 cases).
+    - With neither before the playhead, the playhead stays.
+  - Go To Last Frame of Tracked Area goes on to the nearest frame with a click, or to the last tracked frame (4 cases).
+  - Red (255, 0, 0) shows tracked frames that need a track again. The Mask Overlay shows no mask on them.
+  - Clear All Strokes from In to Out moved the playhead to frame 0. It kept the clicks and the track (1 case).
+- Measured in a second run, on the same clip:
+  - The reference frame is the frame of the first click on the mask when it has no click (9 states).
+    - Go To Reference Frame goes to it. It stays after a delete of that click.
+    - After Clear All Strokes, the next first click gives the reference frame (1 case).
+    - With no click on the reference frame, no track button tracks a frame (4 cases).
+  - A change of a click turns red the tracked frames past it, away from the reference frame (6 cases).
+    - The color changes at the marker of the click frame. The side of the marker that the click frame is on was not measured.
+    - A change of a click on the reference frame turns all the tracked frames red (2 cases).
+    - Each undo of a change of a click turns all the tracked frames red (3 cases).
+    - A new click outside the tracked frames changes no color (1 case).
+  - The tracked frames are one run. Two runs with a gap could not be made (3 tries).
+  - Track Forward ends with the playhead on the last frame of the clip, and Track Reverse on the first frame.
+    - Track Forward and Reverse ends on the first frame. When the blue frames already start there, it ends on the last frame (5 cases).
+  - Track One Frame with no blue frame, from another frame: it tracks only the reference frame. The playhead goes there (3 cases).
+    - From the reference frame, it also tracks the next frame in its direction (2 cases).
+  - With blue frames, Track One Frame extends the blue run at its end or its start, also from a red frame (9 cases).
+    - In the first run, Track One Frame Reverse did nothing next to red frames (2 cases). This was not explained.
+  - Go To First Frame of Tracked Area also stops at a click outside the tracked frames (2 cases).
+  - A row has no switch. A right-click on its name or its bar opens a menu with one item, "Delete Stroke".
+  - The trash button of a row moves the playhead to the frame of its click (5 cases).
+  - The bar of a click is a grey line with a dot at its frame. Only the Overall Track bar shows the tracked frames (3 states).
+  - Mask Settings hides the right half, and the Click list takes the full width. A second press shows it again.
+- Measured in a third run, on the same clip and on a white disk of radius 270 px in a 1920×1080 frame:
+  - Mask Overlay shows the picture inside the key of the selected node as 0.8 × the picture + 0.2 × (255, 0, 0).
+    - The values are 8-bit codes of the viewer.
+    - The fit has an rms of 0.38 codes over 22254 px. Outside the key, the picture does not change.
+    - With Invert Mask on, the tint is on the inverted key.
+    - The viewer shows the picture of the selected node. A node after it does not show (1 case).
+    - With the Primaries palette open, the viewer shows no tint (1 case). The other palettes were not measured.
+    - In the first run, frames with no mask showed the whole picture tinted in 2 cases, and no tint in 1 case.
+    - Frames with a mask showed no tint in 3 cases of the first run. These cases were not explained.
+  - The Mask Settings have these rows, left and right:
+    - Quality and Smart Refine. Mode and Shape. Radius and Iterations. Smoothing and Denoise.
+    - Blur Radius and In/Out Ratio. Clean Black and Black Clip. Clean White and White Clip. Post Filter.
+  - The values, with their defaults and ranges:
+    - Smart Refine 30, from 1 to 100. It is grey in Faster.
+    - Mode: Shrink, Grow, Opening or Closing. Shape: Square, Circle or Diamond. The defaults are Shrink and Circle.
+    - Radius 0, from 0 to 5. Iterations 1, from 1 to 30. Smoothing 0, from 0 to 2.
+    - Blur Radius 0.0, from 0 to 2000. In/Out Ratio 0.0, from −100 to 100.
+    - Denoise, Clean Black, Black Clip, Clean White and Post Filter 0.0, and White Clip 100.0. Each goes from 0 to 100.
+    - Smart Refine, Radius, Iterations and Smoothing take whole numbers. The others have one decimal place.
+    - A typed value outside the range gives the limit.
+  - The panel has no Consistency control, which the manual names (p. 3287).
+  - A change of these values keeps the track. A change from Faster to Better turns all the tracked frames red.
+  - The key output of the node, with one control changed at a time, on the disk:
+    - Faster gives the disk exactly, with values 0 and 1.
+    - Better gives a soft edge. It goes from 10 % to 90 % in 1.81 px, with 0.5 on the edge of the disk.
+    - White Clip w gives min(1, A / (w / 100)), where A is the key at the defaults. Exact, for 3 values.
+    - Black Clip b gives max(0, (A − b / 100) / (1 − b / 100)). Exact, for 3 values.
+    - In/Out Ratio −50 gives the key of Black Clip 50, and 50 that of White Clip 50. In/Out Ratio 100 gives 1 where A is above 0.
+    - Shrink and Grow move the edge in and out by Radius pixels across and down (Radius 1, 3 and 5).
+    - The diagonal moves fit a filter that takes the lowest value (Shrink) or the highest value (Grow) over the shape:
+      - Circle: the pixels no more than Radius from the middle. Square: a square of side 2 × Radius + 1.
+      - Diamond: the pixels whose steps across and down add up to no more than Radius.
+    - Radius 1 with Iterations n moves the edge as n passes of the filter do (n is 2, 5 and 30).
+    - Opening and Closing with Radius 3 do not move the edge of the disk.
+    - Smoothing 1 and 2, and Blur Radius 1, do not change the key of one frame.
+    - Blur Radius 10 and 100 give edges of 3.54 px and 27.77 px, from 10 % to 90 %. The 0.5 edge stays within 0.3 px.
+    - Clean Black, Clean White, Denoise, Post Filter and Smart Refine change the soft parts of the edge. Their formulas were not found.
 - vidcut:
   - The Magic Mask is a part of a corrector of the grade of a clip ([design](design/analysis.md#subject-masks)).
-  - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality or one click. `grade.mask.clear` deletes one click or all of them.
+  - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality, the Matte Finesse or one click. `grade.mask.clear` deletes one click or all of them.
   - Quality selects the model:
-    - Faster: SAM 2.1 tiny. Better: SAM 2.1 base+.
-    - With the preference `color.magic_mask_large` on, SAM 2.1 large makes Better.
-    - The usual Quality is Faster (not measured).
+    - Faster: SAM 2.1 tiny. Better: SAM 2.1 large.
+    - The usual Quality is Faster, as measured in a new project. It stays Faster after the first click.
     - A change of Quality makes the maps of all the clicks again with the other model.
-    - A change of the preference acts on the maps that come after it.
-  - `grade.mask.track` carries the subjects of the clicks on one frame to the frames before and after it.
+  - A map or a track needs a GPU. With `gpu.acceleration` off or with no GPU, the request is an error.
+  - The first click on a mask with no click gives its reference frame. The reference frame stays after a delete of that click.
+    - A mask with no click left takes a new reference frame at its next click (not measured).
+  - `grade.mask.track` carries the subjects of the clicks on the reference frame to the frames before and after it.
     - `way` and `length` select the frames, as for `motion.track`. Without `length`, the track goes to the start or the end of the clip.
+    - With `length` 0, the track reaches only the reference frame.
+    - With no click on the reference frame, the track is an error.
+    - The mask keeps the first and the last frame that the tracks reached, and the current part of them.
     - The model remembers each subject on the frames that it saw. It finds the subject again on the next frame.
     - Each frame that the track reaches gets a map of each subject.
     - A track is a job with progress. A cancel stops it, and the clip keeps no map of it.
   - The model reads the picture that comes into the corrector, on the frame of the click and on each tracked frame.
+  - The viewer and the export always use the same maps:
+    - A change before the node makes all the maps of the mask again from the new picture, the tracked maps too.
+    - A move of the clip and a change after the node keep the maps. A trim, a slip and a split make them again.
+    - The viewer makes the missing maps in the background. Until then, it shows no mask on their frames.
+    - An export, `frame.render` and `frame.scope` make the missing maps first. Without the model, they are an error.
+    - What Resolve does after a change before the node is not measured.
   - A positive click outside the mask starts a new subject. A click on the mask of a subject goes to that subject (not measured).
   - A negative click outside the mask goes to the last subject of its frame.
+    - On a frame with no click, it starts a new subject. Thus it makes Click 1 with no error, as measured.
+    - The mask of a subject that has only negative clicks is not measured.
   - For each subject on each frame, the model gives 256 by 256 values over the frame. The values scale to the frame size, bilinear.
-  - The mask is 1 where the value of a subject is above 0, and 0 elsewhere (not measured).
+  - The mask is 1 where the value of a subject is above 0, and 0 elsewhere.
+    - Faster gives such a mask, as measured. Better gives a soft edge in the measurement ([todo](todo/subject-masks.md)).
   - The mask of a frame is the union of the maps of its subjects. A frame with no clicks and no track has an empty mask.
   - The rules of a track:
     - A frame with clicks of a subject keeps the map of its clicks. A track does not replace it (not measured).
     - A track replaces the maps of the earlier tracks of its subjects on the frames that it reaches (not measured).
-    - A change of the clicks of a subject on a frame removes the maps that a track carried from them. A change of Quality does the same on all the frames with clicks (not measured).
-    - A change before the node keeps the tracked maps. A track again reads the new picture (not measured).
+    - A change of a click outdates the tracked frames past it, away from the reference frame, as measured. Their maps go.
+      - The frame of the click stays current (not measured). A change on the reference frame outdates all the tracked frames.
+      - A change that removes the last click of a subject on a tracked frame outdates that frame too. The frame then has no map of that subject.
+    - A change of Quality outdates all the tracked frames (not measured).
+    - A track uses only the clicks of the reference frame. Whether a click on another frame changes a track is not measured.
+    - Undo gives back the tracked maps of the step ([gotchas](gotchas.md#resolves-edits)).
   - The mask folds into the key of the corrector after the windows and the qualifier, with Matte when a window or a qualifier is on.
     - With a window and a qualifier, the key is the intersection of all three. The manual names two at a time ([todo](todo/subject-masks.md)).
   - Invert Mask inverts the mask before the fold.
+  - A node whose only key is its Magic Mask has that key, with no Q.
+    - With Q, the measured White Clip formula could not be exact. Also Blur Radius 100 would move the 0.5 edge in by 1.7 px.
+  - `grade.mask.set` with `mode`, `shape`, `radius`, `iterations`, `blur_radius`, `in_out_ratio`, `black_clip` and `white_clip` sets the Matte Finesse.
+    - They have the measured defaults and ranges. A value outside its range is an error. The values with decimals round to one place.
+    - A change keeps the maps and the tracks, as measured.
+  - The Matte Finesse changes the mask of each frame before Invert Mask. The order and Invert Mask are not measured.
+    - First Mode, with the measured filters, Iterations times. Opening is Shrink, then Grow. Closing is Grow, then Shrink.
+    - Radius counts pixels of the timeline frame. At other frame sizes, this is not measured.
+    - Then Blur Radius: a Gaussian blur with a sigma of 0.106 × Blur Radius px at 1080 lines, in proportion to the frame height.
+      - This sigma fits the two measured edge widths within 2 %.
+    - Then In/Out Ratio r: below 0 it acts as Black Clip −r, and above 0 as White Clip 100 − r.
+    - Then Black Clip b and White Clip w, together clamp((A − b) / (w − b)) with b and w from 0 to 1. Both at once are not measured.
+  - Smart Refine, Smoothing, Denoise, Clean Black, Clean White and Post Filter come later ([todo](todo/subject-masks.md)).
   - A locked node keeps its Magic Mask. Undo takes back each request.
   - `grade.clear` of a node, or of all nodes with `keep_nodes`, also deletes the Magic Mask.
   - Only a corrector of the grade of a clip has a Magic Mask. Each click is from 0 to 1 across and down the frame.
   - A click on a frame outside the clip, for example after a split, makes no mask. An export skips it.
   - The Magic Mask palette of the Color page is between Window and Key. `gui.page` with `palette` `magic_mask` selects it.
-    - Its toolbar has the tracking controls in the order of the manual, the two click tools, Invert Mask and Quality.
-    - The layout, the look of the clicks and the rules below that are marked "not measured" wait for a run ([todo](todo/subject-masks.md)).
-  - A click in the viewer sends `grade.mask.click`. The plus tool makes a positive click, and the minus tool a negative click.
-    - The plus tool is on when the palette opens (not measured).
-  - The viewer shows the clicks of the frame at the playhead: blue, red, or gray when off. A click shows only on its own frame (not measured).
+    - Its tab is "AI Magic Mask 2", the measured title.
+    - The toolbar, the two halves under it and the empty list are as measured. The toolbar has the controls that vidcut has.
+    - The right half has Quality and the Matte Finesse controls of vidcut, each in its measured row and column.
+  - A click in the viewer sends `grade.mask.click`. Add Click makes a positive click, and Subtract Click a negative click.
+    - The click tool, the selection of a new click and a drag away from a dot are as measured.
+  - The viewer shows the clicks of the frame at the playhead, in the measured colors and sizes.
+    - A click that `grade.mask.set` turned off is gray.
     - A click on a dot selects it. A drag of a dot sends `grade.mask.set` with its new place. Delete deletes the selected click.
-  - The Click list has a row for each click: its switch, its color, its number, its subject, its bar and a delete button.
-    - A pick of a row selects the click and moves the playhead to its frame (not measured).
-  - A track button sends `grade.mask.track` from the frame of the clicks that the frame at the playhead comes from (not measured).
-    - That frame is the frame at the playhead when it has clicks. Else it is the frame of the clicks of its track.
-    - Track One Frame tracks up to the next frame, and the playhead moves to that frame (not measured).
-    - Stop Tracking cancels the job of the track (`jobs.cancel`).
-    - Go To Reference Frame goes to that frame of the clicks. With no such frame, it goes to the frame of the first click.
-    - Go To First Frame of Tracked Area and Go To Last Frame of Tracked Area go to the ends of the track from that frame.
+  - The Click list has Overall Track and a row for each click, as measured.
+    - The Overall Track bar shows the current tracked frames in blue, and the other tracked frames in red.
+    - A row has its name, a delete button and its bar. A right-click on the name or the bar opens Delete Stroke.
+    - The delete button also moves the playhead to the frame of the click. Delete Stroke leaves the playhead (not measured).
+    - The bars show the playhead as a line. A pick of a row selects the click, and the playhead stays.
+  - The track buttons follow the measured rules. Each sends `grade.mask.track`, then `player.seek` to the measured end frame.
+    - Track One Frame sends the `length` that reaches one frame past the current frames.
+    - The track buttons are off while the reference frame has no click that is on.
+  - Stop Tracking cancels the job of the track (`jobs.cancel`). It is not dim.
+  - Go To Reference Frame goes to the reference frame.
+  - Go To First Frame of Tracked Area and Go To Last Frame of Tracked Area follow the measured rule.
+  - Mask Settings shows and hides the right half. `gui.page` with `mask_settings` does the same.
   - Invert Mask and Quality send `grade.mask.set`. They act after the first click.
   - Reset in the palette sends `grade.clear` with `palette` `magic_mask`. It deletes the Magic Mask of the node (not measured).
-  - Mask Overlay, Smart Refine, Matte Finesse and the paint tools come later ([todo](todo/subject-masks.md)).
+  - Mask Overlay is a button between Invert Mask and Mask Settings. `gui.page` with `mask_overlay` sets it too. It starts off (not measured).
+    - While the palette is open, the viewer shows the picture of the current node, with the measured tint where its key is.
+    - The tint is 0.2 × k toward red, with k the key. A soft key is not measured.
+    - The tint is on the values of the picture of the node. With color management, this is not measured.
+    - A node with no click that is on shows the output of the grade, with no tint.
+  - The reset button of the Mask Settings, the paint tools, the time ruler and the menu come later ([todo](todo/subject-masks.md)).
 
 ### 8.30 Smart Reframe (pp. 735, 771–772, 815, 920, 956–957, 1208)
 
@@ -5844,6 +6770,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The mode of the Node Editor selects the grade that changes: Clip or Timeline (pp. 3362, 3405).
   - The grade replaces the grade of each target clip (p. 3365).
   - Append Node Graph in the menu of a still adds its node graph after the end of the node tree of the current clip. The grade of the clip stays (p. 3366).
+    - Measured: in the Timeline mode, the menu of a still also has Add Correction (Clip), after Apply Active Layer. What it does is not measured.
   - The nodes of the still go in series after the last node of the clip. They go after a Layer Mixer too.
   - The keyframes of the added nodes keep the frames of the still, in each mode of Apply Grades Using.
   - A drop of a still onto a link adds its nodes at that link. A Command-drag adds them as one compound node (pp. 3366–3367).
@@ -5912,7 +6839,10 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The number of nodes of the clip becomes the larger of two numbers. One is the number of nodes of the still.
   - The other is the smaller of N and the number of nodes of the clip.
   - Nodes 1 to N come from the clip. An empty node fills a number that the clip does not have. The nodes after N come from the still.
+    - That empty node has the label of the node of the still (1 case).
   - The tree is that of the still. The mixers of the clip do not stay.
+    - Measured with N 2 and a Parallel Mixer as node 3, in the still or in the clip. No message came.
+  - A paste of the grade of a clip (Ctrl+C, Ctrl+V) keeps the nodes in the same way, in 3 cases.
   - A kept node keeps its keyframes.
   - With two node stack layers and N 1, node 1 of layer 2 of the clip stays.
 - **The Albums list**:
@@ -5943,24 +6873,26 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - A still whose timeline grade has keyframes does not apply in the Timeline mode. The request gives an error.
   - The keyframes of the clip grade go as the rules above say. `keyframes` selects the mode: `none`, `source_timecode`, `start_frames` or `current_frame`.
     - Left out, the mode is the project's `apply_keys`. `project.set` with `apply_keys` sets it, and Apply Grades Using in the menu of the Gallery area does too.
-    - A new project has No Keyframes (not measured).
+    - A new project has No Keyframes, as measured.
     - With `current_frame`, the grabbed frame goes on `at`, or on the playhead. Each target must be at that frame. With no `clips`, the target is the clip there.
     - `current_frame` applies each still, also a still like the one that gave no change ([todo](todo/color-gallery.md)).
     - The rule for a node with no keyframe in the clip also holds for Start Frames and Align Keyframes to Current Frame (not measured).
     - Source timecode compares in frames of the open timeline. A clip with no start timecode starts at 0.
   - `project.set` with `preserve_nodes` sets Preserve Number Of Nodes, from 0 to 10. Preserve Number Of Nodes in the menu of the Gallery area does too.
-    - A new project has 0 (not measured).
+    - A new project has 0, as measured.
     - It acts as the rules above say, on each node stack layer.
     - With fewer nodes in the still, the kept nodes of the clip go after its last node, in a chain.
     - A kept node keeps its links and place in the tree of the still. It takes all the other settings of the clip node.
-    - `grade.apply` and a paste of a whole grade keep the nodes too (p. 3361) (not measured).
+    - A number that the clip does not have gets an empty corrector with the label of the node of the still, as measured.
+    - `grade.apply` and a paste of a whole grade keep the nodes too, as measured.
     - A mixer among nodes 1 to N, in the still or in the clip, gives an error (not measured).
   - The Apply Grade submenu of the viewer comes later ([todo](todo/color-gallery.md)).
   - `gallery.append` adds the nodes of a still after the output of a grade. Append Node Graph in the menu of a still does it, on the clip at the playhead.
     - The nodes of the still take the picture that the grade gave out. The output of the still becomes the output of the grade.
     - Then all nodes get their numbers again, as after each new node.
-    - In the Clip mode, the clip takes the nodes of the same node stack layer of the still (not measured).
-    - In the Timeline mode, the timeline grade takes the nodes of the timeline grade of the still (not measured).
+    - In the Clip mode, the clip takes the nodes of the same node stack layer of the still, as measured.
+    - In the Timeline mode, the timeline grade takes the nodes of the timeline grade of the still, as measured. The clips do not change.
+    - A still with no timeline grade changes nothing in the Timeline mode, as measured.
     - The keyframes of a clip grade keep their frames.
     - A timeline grade with keyframes does not append. The request gives an error.
     - It is one undo step.
@@ -6135,6 +7067,191 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - An OTIO file keeps the groups, their grades and the group of each clip in the metadata of vidcut.
   - Each group edit is one undo step. vidcut has one undo history for all clips and modes ([todo](todo/color-gallery.md)).
   - Group versions, the Grouped filter, a mode for each timeline and Ripple Node Changes to Current Group come later ([todo](todo/color-gallery.md)).
+
+### 8.34 Curves palette (pp. 3189–3208)
+
+- **The manual**:
+  - The Curves palette changes the color and the contrast with curves. It has the Custom curves and six Hue and Sat curves (pp. 3189–3190, 3204).
+  - The seven mode buttons are Custom, Hue vs. Hue, Hue vs. Sat, Hue vs. Lum, Lum vs. Sat, Sat vs. Sat and Sat vs. Lum (p. 3204).
+  - A click on a curve adds a point at the pointer. The curve then goes through the new point (p. 3190).
+  - A Shift-click adds a point and does not change the curve (p. 3190).
+  - An Option-drag of a point of a Custom curve snaps the point to the neutral diagonal (p. 3190).
+  - A right-click on a point removes it (p. 3191).
+  - A point changes the part of the curve between its two neighbors (p. 3191).
+  - The Curves palette is aware of the color space with Resolve Color Management or ACES (p. 3190).
+- **Custom curves** (pp. 3193–3198):
+  - The Custom curves change the Y, R, G and B channels. All four curves are in one editor (p. 3193).
+  - The horizontal axis is the input, from black at the left to white at the right. The vertical axis is the output (p. 3194).
+  - The neutral curve is a diagonal from the black point at the lower left to the white point at the upper right (p. 3193).
+  - The black point and the white point are points of the curve (p. 3194).
+    - A drag of the black point up or to the right is a lift. A drag of the white point down or to the left is a gain (p. 3195).
+  - The curves are ganged by default. A change then acts on Y, R, G and B together (p. 3196).
+  - A click on the edit button of a channel turns the gang off. The Gang button turns it on again (pp. 3196–3197).
+  - With the gang off, the Y curve changes the luma alone (p. 3197).
+  - The text puts the Gang button at the left of the edit buttons (p. 3197). The caption of the picture puts it at the right (p. 3196).
+  - Each channel has an Intensity slider. 100, the default, gives the whole curve. 0 gives no change (p. 3197).
+  - Lum Mix sets the share of the Y-only changes of the unganged Y curve. At 0, they have no effect (p. 3147).
+  - At a Lum Mix of 100, a change of an unganged R, G or B curve moves the other two channels. Thus the luma stays (p. 3147).
+  - The reset button at the right of the Intensity slider of a channel resets the curve of that channel (p. 3191).
+  - Reset Custom Curve at the upper right of the palette resets all the curves (p. 3191).
+  - The option menu has Editable Splines, Default Anchors and Copy to Red, Green and Blue (pp. 3195–3197).
+  - The YSFX sliders turn each channel over by an amount (p. 3198).
+  - The Soft Clip controls clip and compress the highlights and the shadows of each channel (pp. 3198–3201).
+- **Hue and Sat curves** (pp. 3202–3208):
+  - The Hue and Sat curves are flat by default (p. 3203).
+  - In Hue vs. Hue, Hue vs. Sat and Hue vs. Lum, the horizontal axis is the hue, from red through green and blue back to red (p. 3203).
+  - A change near one edge of a hue curve goes on at the other edge (p. 3203).
+  - Each hue curve takes the hue of the RGB input of the node. A Hue vs. Hue change does not move the range of the other hue curves (p. 3203).
+  - A click or a drag in the viewer samples the picture. It adds three points to the shown curve (p. 3203).
+  - Each of the six patches adds three points for its color: two at the ends of its range and one in the middle (p. 3203).
+  - The Input field and the second field give the values of the selected point. The label of the second field depends on the curve (p. 3203).
+  - Hue vs. Hue changes a hue into another hue (p. 3204). Hue vs. Sat changes the saturation of a hue (p. 3204). Hue vs. Lum changes the lightness of a hue (p. 3205).
+  - Lum vs. Sat changes the saturation by the luma (p. 3205). Sat vs. Sat changes the saturation by the saturation (p. 3206). Sat vs. Lum changes the luma by the saturation (p. 3207).
+- **The window** (Resolve 21.2):
+  - The buttons at the top right are the seven modes, Expand, Reset All and an option menu.
+  - Expand opens the palette in its own window, with the same controls.
+  - The Edit section has a link button, then Y, R, G and B, and Reset. The link is on by default, and then Y, R, G and B are all lit.
+  - With the link off, one of Y, R, G and B is lit. A click on a button shows that curve.
+  - A click on a channel button with the link on turns the link off. The link button turns it on again. The curves stay as they are.
+  - With the link on, a drag on the shown curve gives all four curves that curve. The other curves are then gone.
+  - Each channel has an Intensity row: a colored dot, a slider, a field and a Reset button. The rows have no label.
+  - The Intensity goes from 0 to 100. A typed value outside the range goes to the nearest end.
+  - With the link on, a typed Intensity goes to all four rows. With the link off, each row is apart.
+  - With the link off, a typed Intensity or the Reset of a row shows the curve of that row.
+  - The Reset of a row sets its Intensity to 100. Reset in the Edit section resets the four curves and the four Intensity values. The link stays.
+  - The option menu has Copy to Lum, Copy to Red, Copy to Green, Copy to Blue and Copy to All. The item of the shown curve is grey.
+  - It also has Editable Splines, Add Default Anchors and Histograms (Off, Input, Output). Input is the default.
+  - A copy gives the target the curve and the Intensity of the shown curve.
+  - The palette has no YSFX sliders.
+  - A click on the curve adds a point. A click away from the curve adds no point. The palette shows no number for a point.
+  - The editor draws the selected point as a ring, and the other points as dots.
+  - With the link off, the editor draws the shown curve in its color and the Y curve in white.
+  - Left of the black point and right of the white point, the editor draws no curve. A click there adds no point.
+  - A right-click on the black point or the white point does nothing. A right-click on another point removes it.
+  - A changed Intensity alone gives the node the Curves badge.
+  - A click that adds a point and a drag of that point are one undo step. A click elsewhere between them makes two steps.
+  - The fields of the Hue and Sat curves:
+
+    | Mode | Under the editor | Fields | With no point | Typed range of a middle point |
+    |---|---|---|---|---|
+    | Hue Vs Hue | picker, 6 patches | Input Hue, Hue Rotate | 256.00, 0.00 | 0 to 359.99; −180 to 180 |
+    | Hue Vs Sat | picker, 6 patches | Input Hue, Saturation | 256.00, 1.00 | 0 to 359.99; 0 to 2 |
+    | Hue Vs Lum | picker, 6 patches | Input Hue, Lum Gain | 256.00, 1.00 | 0 to 359.99; 0 to 2 |
+    | Lum Vs Sat | picker, black and white patch | Input Lum, Saturation | 0.00, 1.00 | 0.02 to 0.98; 0 to 2 |
+    | Sat Vs Sat | picker | Input Sat, Output Sat | 0.00, 1.00 | 0.01 to 0.49; 0 to 2 |
+    | Sat Vs Lum | picker | Input Sat, Lum | 0.00, 1.00 | 0.01 to 0.49; 0 to 2 |
+
+  - The patches are red, yellow, green, cyan, blue and magenta, from left to right. They have no tooltip. No mode has a Bezier button.
+  - The option menu of the six modes has only Histograms.
+  - A fresh hue curve is a flat line with no point. A fresh Lum Vs Sat, Sat Vs Sat or Sat Vs Lum curve has a point at each end.
+  - The end points of these three curves move up and down only. Their Input stays 0 or 1. Input Sat shows 0.50 at the right end.
+  - The left edge of a hue curve is red. Input Hue shows 360 × the position − 104, plus 360 below 0. Thus red shows 256.
+  - The Red patch adds points at the left edge, at the yellow line and at the magenta line. The Blue patch adds the cyan and blue points, and selects the blue point.
+  - The black patch adds a point on the curve at Input Lum 0.25. The white patch adds one at 0.75.
+  - A click on the middle line of a flat curve at 1.5 adds a point at the click, at Saturation 1.01 (1 case).
+  - A typed Input Hue that puts a point past its neighbor shows in the field, and the point does not move (1 case).
+  - Reset All at the top right resets the shown curve only. The other curves keep their points.
+- **Stored values**:
+  - Each Custom curve is a list of points. Each point is input and output, from 0 to 1023.
+  - The list 0x86000506 is red, 0x86000507 green, 0x86000508 blue and 0x86000509 the luma.
+  - A curve made in the window starts with the point (−1024, −1024). Then come the points of the curve, from the black point to the white point.
+  - The points are a Bezier chain: an anchor, two handles, the next anchor, and so on. The anchors are the points that the editor shows.
+  - A list with 3 points after (−1024, −1024) stops Resolve with an assertion.
+  - In 7 curves made in the window, the handles have these places:
+    - Each handle is 1/3 of the chord from its anchor to the next anchor.
+    - The handle of the black point and the handle of the white point are on the chord to the next anchor.
+    - The two handles of another anchor are on one line through it. Its slope is within 0.5 % of the slope from the anchor before to the anchor after.
+  - With Editable Splines on, a new point keeps the handles of the other points. A drag of one handle also turns the other handle.
+  - Add Default Anchors on a neutral curve gives anchors at 1/5, 2/5, 3/5 and 4/5.
+  - 0x0600002A holds the Intensity of red, 0x0600002B green and 0x0600002D luma. The value is Intensity / 50 − 1.
+  - The link is not stored.
+  - The Hue and Sat curves are the lists 0x86000400 (Hue vs Hue) to 0x86000405 (Sat vs Lum). A list has no first point (−1024, −1024).
+  - A point is x and y, from 0 to 1. y is 1 − value / 2 for a gain, and 0.5 − rotate / 360 for Hue Rotate.
+  - The x of a hue curve goes from red at 0 through yellow, green, cyan, blue and magenta at steps of 1/6. The x of Input Sat is 2 × the shown value.
+  - A hue list repeats its last two anchors at x − 1 before its anchors, and its first two at x + 1 after them. With one anchor, it repeats that one.
+  - The handles of 33 lists made in the window follow one rule, within 0.00002:
+    - A handle is |Δx| / 2 long, where Δx is the length of its segment.
+    - At the first and the last anchor of the chain, the handle points along the chord to the next anchor.
+    - At a highest or lowest anchor, or a flat one, the handles are flat.
+    - At another anchor, the handles are parallel to the line from the anchor before to the anchor after.
+- **The render**:
+  - At a Lum Mix of 100, the R, G and B curves change each channel. Then each channel gets the difference of two lumas.
+  - The difference is the Y curve of the input luma, minus the luma after the R, G and B curves.
+  - The luma has the Rec.709 weights. Three cases match within 0.0003.
+  - Each curve is a table of 32 entries. Entry i is the Bezier chain at i/32, with y found from x, minus i/32.
+  - Past the black point and the white point, the chain goes on along its end handle. 2 cases with curved ends match within 0.0004.
+  - From 0 to 1, the output is the input plus the table at 31 × input, linear between the entries.
+    - Thus the white point is not met. A curve that goes up from the diagonal gives more than 1 at the input 1.
+  - Below 0, the line goes on from entry 0 with the slope from entry 0 to entry 4. Above 1, from entry 31 with the slope from entry 27 to entry 31.
+  - 31 cases match within 0.0008 from 0 to 1, and within 0.0025 outside. The steepest curve matches within 0.0055.
+  - The stored Intensity value scales the table. A value of 0 gives no change. 7 cases match within 0.0008.
+    - Thus Intensity 50 in the window gives no change. This is a bug ([gotchas](gotchas.md)).
+  - A list that starts with another point than (−1024, −1024) gives no change. The flags 0x860000BB, BD, BE and BF do not change the picture.
+  - In a node, each R, G or B curve acts on its channel after the wheels and Offset of that channel. The Y curve acts on the luma after the master wheels.
+  - Then comes the Lum Mix sum, then Saturation. 7 cases with Lift, Gain, Offset and Saturation match within 0.0015.
+  - The curves act after Contrast, and the Log wheels after the Lum Mix sum. 2 cases match within 0.0021.
+  - A Lum Mix of 0 or 50 scales the sum. With Lum Mix 0, the Y curve gives no change. 3 cases match within 0.0010.
+  - The Hue and Sat curves come after the Custom curves and after Saturation. Lum Vs Sat reads the luma after the Gain wheel. 6 cases match within 0.0074.
+  - Each Hue and Sat curve is its Bezier chain, with y found from x. 27 curves made in the window match within 0.0019 rms.
+    - A spike 0.08 wide keeps its full height. Past x = 0 and x = 1, Lum Vs Sat, Sat Vs Sat and Sat Vs Lum stay flat.
+  - Each curve reads one of three measures of its input. The luma is the Rec.709 luma.
+    - The hue is the angle about the gray axis: atan2(√3 (G − B), 2R − G − B) / 360, red at 0. HSV hue matches worse.
+    - The saturation is the length of RGB minus its mean, times √(3/2). A primary or a secondary color has the saturation 1.
+  - The output of each curve. The value is 2 (1 − y) for a gain:
+    - Hue Vs Sat, Lum Vs Sat and Sat Vs Sat: the luma plus the value × (RGB − the luma). The luma stays.
+    - Hue Vs Lum: the luma × (1 + (value − 1) × w), with w = smoothstep(0, 1, 2 × saturation). Cb and Cr stay.
+    - Sat Vs Lum: the luma × value, with no weight. Cb and Cr stay.
+    - Hue Vs Hue: a turn of RGB about the gray axis by 360 (y − 0.5) degrees, then the luma back. Thus +30 moves the hue toward magenta.
+  - The curves of one node read their measures by one rule. 15 cases with two or three curves match within 0.0022 rms:
+    - Hue Vs Sat, Lum Vs Sat, Sat Vs Sat and Sat Vs Lum read the measures of the node input. The gains of the first three multiply.
+    - The hue curves read the hue before Hue Vs Hue.
+    - The w of Hue Vs Lum reads the saturation after Lum Vs Sat and Sat Vs Sat, but before Hue Vs Sat.
+    - The gains of Hue Vs Lum and Sat Vs Lum multiply.
+  - All six curves in one node match the rule within 0.004 rms (1 case).
+  - Between two Dynamic keyframes, the render is the blend of the renders of the two curves: (1 − w) A + w B.
+    - 4 cases on 7 frames match within 0.0003. The cases move a point up or to the side, add a point, or change Hue Vs Sat.
+    - Thus the curves do not blend point by point.
+    - Hue Vs Hue between keyframes is not measured.
+  - With the playhead between two keyframes, the editor shows the curve of the keyframe before the playhead (1 case).
+  - Resolve reads the hue curves about 0.0017 lower than the angle above. Hue Vs Hue turns about 0.27° more. vidcut does not do this ([todo](todo/color-page.md)).
+- vidcut:
+  - Curves after Primaries at the top of the palette selects the Curves palette. It has the Custom mode.
+  - The Edit row, the Intensity rows, the resets and the Copy items work as in the window.
+  - The Reset of an Intensity row resets the curve of that row too, as the manual says. With the link on, it resets all four curves (not measured).
+  - A curve has 1024 points at most (`MOST_CURVE_POINTS`). The editor keeps the points 1/1023 apart, so it cannot make more.
+  - With the link on, the editor draws all four curves, and the Y curve on top.
+  - A curve keeps only its anchors. vidcut makes the handles with the rule above, with the exact slope from the anchor before to the anchor after.
+  - The render is the table above, with 33 entries, read at 32 × input. Thus the white point is met ([gotchas](gotchas.md)).
+    - 7 curves made in the window are within 0.017 of the renders from 0 to 1. The difference is largest near white.
+    - 2 curves of the keyframe cases differ by up to 0.026 on grays and 0.042 in color ([todo](todo/color-page.md)).
+  - The Intensity scales the table by Intensity / 100, as the manual says. Thus 0 gives no change.
+  - The curves come after Contrast and before the Log wheels, as in Resolve.
+  - A handle stays between the inputs of its two anchors. Thus each input has one output (not measured).
+  - A drag on the curve adds a point and moves it. A drag away from the curve and the points does nothing.
+  - A point moves only between its neighbors. The black point and the white point move too.
+  - Alt and a drag put the point on the diagonal. Shift and a click add a point on the curve.
+  - A double-click on the dot of an Intensity row sets it to 100. A drag on the dot changes the Intensity.
+  - Reset at the top of the palette resets the curves and the Intensity values. Reset in the Primaries palette keeps them.
+  - Each keyframe of a corrector holds its curves, also the Hue and Sat curves. The editor shows the keyframe at the playhead or before it.
+  - Between two keyframes, each curve is the blend of the two curves at each step of its render table. Thus the render blends as in Resolve.
+    - A keyframe added between two keyframes holds that blend, with a point at each step of the table (not measured).
+    - The added keyframe keeps each point in the range of its curve. A blend past the range is cut at the range.
+  - The mode row at the top of the palette shows the Custom curves or one of the Hue and Sat curves.
+  - A Hue and Sat curve keeps only its anchors: the x of the list, with the value or the rotate. vidcut makes the handles with the rule above.
+  - The render reads a table of 257 entries for each Hue and Sat curve, linear between the entries. It follows the rules above.
+    - 13 curves made in the window are within 0.0019 rms of the renders. The six curves of `all6` are within 0.004 rms.
+  - The fields, the patches and their points, and the end points work as in the window.
+  - A click adds a point at the click, also away from the curve. A drag of a new point moves it. A right-click removes a point, but not an end point.
+  - With no point selected, the fields show the values of a fresh curve and are grey.
+  - A typed Input that puts a point past its neighbor does not move it. The field then shows the Input of the point.
+  - Reset at the top of the palette resets the shown curve only, as in the window. `grade.clear` with the palette `curves` resets all seven curves.
+  - A changed Hue and Sat curve gives the node the Curves badge (not measured).
+  - The picker, Soft Clip, Editable Splines, Add Default Anchors, the histograms and Expand come later ([todo](todo/color-page.md)).
+  - A click that adds a point and a drag of that point are two undo steps ([todo](todo/color-page.md)).
+
+Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sat`, `hue_vs_lum`, `lum_vs_sat`, `sat_vs_sat` and `sat_vs_lum`. `grade.clear` with `palette` `curves`.
+
+`gui.page` with `curve_mode` selects the shown curve, and with `curve` the Custom curve that the palette changes. `gui.state` gives both.
 
 ## 9. Audio (pp. 642, 649–650, 743–744, 771, 773, 778–779)
 
@@ -7020,24 +8137,29 @@ The Audio page follows the Fairlight page of the manual.
   - The Preset menu shows them as one item. Its submenu has 720p and 1080p.
   - On a 1920×1080 timeline, they give 1280×720 and 1920×1080. Use Vertical Resolution is off.
   - On a 1080×1920 timeline, they turn on Use Vertical Resolution. Then they give 720×1280 and 1080×1920.
+  - Measured by script on 7 timeline sizes, from 1280×720 to 3840×2160:
+    - A timeline that is wider than high, or square, gives 1280×720 and 1920×1080. These timelines are 1280×720, 1440×1080, 2560×1080, 3840×2160 and 1080×1080.
+    - A timeline that is higher than wide gives 720×1280 and 1080×1920. These timelines are 1080×1920 and 1080×1350.
+    - The whole frame of the timeline fits into the file with one factor, and it is centered. No part of the frame is cut.
+    - Thus a 16:9 clip on a 1080×1080 timeline is a box of 720×406 in the 1280×720 file, with black around it.
+    - Not measured: Use Vertical Resolution as the Deliver page shows it on these timelines.
   - The files are H.264 High, yuv420p, at the frame rate of the timeline. The audio is AAC at 48 kHz, in stereo.
   - The Quick Export TikTok item has no resolution menu while no account is signed in.
   - Then the item shows "Sign in to publish directly to TikTok" and a Sign In button.
   - The item shows the timeline size, not 720p or 1080p. This is so on timelines of 1920×1080, 1080×1920, 1280×720 and 3840×2160.
-  - The file of the Quick Export TikTok item is 1920×1080 on a 1920×1080 timeline, and 1080×1920 on a 1080×1920 timeline.
-    - These sizes are also those of TikTok - 1080p on these timelines.
+  - The file of the Quick Export TikTok item has the size of the timeline. This is so on 8 timeline sizes, from 1280×720 to 3840×2160, square and 1080×1350 too.
     - The file is H.264 High, yuv420p, at the frame rate of the timeline, with AAC at 48 kHz in stereo at 320 kb/s.
     - Export asks for the path of the file. With no account signed in, nothing is uploaded.
-  - Not measured: the file on a timeline of another size, such as 1280×720 or 3840×2160, and a timeline that is not 16:9 or 9:16.
 - **In vidcut:**
   - The Quick Export row is AV1, H.264 Master, H.265 Master, ProRes 422 HQ, YouTube, Vimeo and TikTok.
   - The Deliver page has the presets TikTok 720p and TikTok 1080p. Their names are tiktok-720p and tiktok-1080p.
   - On a timeline higher than wide, these two presets change the places of the width and the height, as Use Vertical Resolution does.
-  - On a square timeline, they give 1280×720 and 1920×1080 (not measured).
+  - On a square timeline, they give 1280×720 and 1920×1080.
+  - The whole frame of the timeline fits into the file, centered, as with each custom size of another shape.
   - Under a custom size, the Resolution row of the Deliver page has Use Vertical Resolution.
     - It is on when the height is more than the width.
     - A click on it changes the places of the width and the height.
-  - The Quick Export TikTok item is the preset tiktok. It has no menu. Its file has the size of the timeline. On 1920×1080 and 1080×1920 timelines, this is the size of the file of Resolve.
+  - The Quick Export TikTok item is the preset tiktok. It has no menu. Its file has the size of the timeline.
   - vidcut has no HyperDeck, Presentations, Dropbox or Replay preset, and it does not upload.
   - In a running GUI, an export is a job ([design/export.md](design/export.md#the-guis-exports)). No progress dialog opens.
   - Jobs shows the progress of each job, and can cancel it ([design/live.md](design/live.md#jobs)).
@@ -7053,13 +8175,15 @@ The Audio page follows the Fairlight page of the manual.
   - H.264 and H.265 round an odd side up to even. The side is of the timeline or of a custom size.
     - A size of 1281 x 721 gives a file of 1282 x 722. A size of 1281 x 720 gives a file of 1282 x 720.
     - With a timeline of an odd side, one factor scales the whole picture on both axes, and the picture stays centered. Thus part of a pixel can stay black at two edges.
-    - With a custom size, the picture fits into the rounded size with one draw.
+    - With a custom size of the timeline's shape, the picture fits into the rounded size with one draw.
+    - With a custom size of another shape, the whole frame of the timeline fits into the file with one factor, centered. Each clip keeps its place in that frame.
     - In Resolve, H.264 and H.265 on the CPU also round each odd side up by one, on a timeline and as a custom size.
     - In Resolve, the picture follows these rules, at Fill and at Fit:
       - The factor for a timeline is the smaller of file width / timeline width and file height / timeline height. The picture stays centered.
       - With one odd side, the factor is 1. The picture moves by half a pixel, and the edge rows or columns of that axis read 0.5 of their value.
       - With two odd sides, the width fills. The top and bottom rows then read part of their value.
       - A custom size fits the timeline picture into the file size with one draw.
+      - With a custom size of another shape, the whole frame of the timeline fits, with its bars. A clip does not fit into the file alone.
       - An OpenEXR file keeps the odd size. The picture fits into that size, centered.
     - The Export page and the report of the export show both sizes.
   - DNxHR LB, SQ, HQ and HQX round an odd width up to even. They keep an odd height.
@@ -8041,9 +9165,18 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - A request that names one part acts on each part: `edit.delete`, `edit.cut`, `edit.copy`, `edit.move`, `edit.replace`, `edit.trim`, `edit.roll`, `edit.slip`, `edit.slide`, `edit.split`, `edit.join`, `edit.change_duration` and `edit.change_speed`.
     - The part on V1 leads. The rules of V1 apply to it. The other parts move and change by the same amount.
     - An insert into such a clip on V1 splits each part at that frame.
-    - A move to another video track keeps the sound on its audio track, at the new place. When that track has a clip at the new place, the sound goes on the next free audio track (not measured)
-    - A move of a sound part to another audio track moves its picture to the new place on the picture's own track (not measured)
-    - A part on a locked track refuses the edit (not measured)
+    - A move to another track moves each part by the same count of tracks of its own kind.
+      - Thus a picture from V1 to V2 takes its sound from A1 to A2. A sound from A1 to A2 takes its picture from V1 to V2.
+      - Each part writes over the clips at its new place. A clip on a track that no part goes to is not changed.
+      - Measured in Resolve 21.2 with 4 drags of a linked picture and sound. Two of them had clips in the way on A1, or on A1 and A2.
+      - Each drag changed one track. A change of 2 or more tracks is not measured.
+    - A part on a locked track stays where it is. The other parts move, and they stay linked. Thus they are out of sync.
+      - Measured with a drag of the picture to another track, with the sound on a locked track.
+    - vidcut: a part on a locked track also stays in a move on the same track (not measured).
+    - vidcut: a part whose new track is locked stays where it is (not measured).
+    - vidcut: a part that would go above the first track of its kind goes on that first track. A missing track is added (not measured).
+    - vidcut: a move of a part, while the part on V1 is on a locked track, is refused (not measured).
+    - vidcut: each other edit of a clip with a part on a locked track is refused (not measured).
     - An edit that writes on one track does not write on the other parts: `edit.overwrite`, `edit.ripple_overwrite`, `edit.place_on_top`, `edit.source_overwrite` and `edit.paste`.
     - After such an edit the parts can differ in place or length. They stay in their link group.
     - A timeline drag shows only the part under the pointer. The other parts move when the drag ends.
@@ -9269,7 +10402,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - The handle above the box, or a drag just outside a corner, turns the picture about the anchor point. The pointer shows the angle.
     - With Alt, that drag does not turn the picture. It puts the anchor point at the pointer.
     - A cross marks the anchor point. A drag of the cross moves the anchor point, and Shift keeps it on the axis of the larger move.
-      - With a zoom or a turn, the picture then zooms and turns about the new point, as the Inspector values do (not measured).
+      - With a zoom or a turn, the picture then zooms and turns about the new point, as the Inspector values do. Resolve does the same, as measured ([§8.15](#815-transform-and-crop-pp-766768)).
     - Ctrl does not change a drag.
     - The Crop handles move one side each. The uncropped picture shows dashed.
     - A Crop handle crosses the picture until the crop of its side is 1, the whole picture. The handle stays.

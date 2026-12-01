@@ -6,10 +6,10 @@ use crate::keyframes::{
     scale_channel, split_channel, value_at, value_paired,
 };
 use crate::model::{
-    Background, Blur, Clip, DaySky, Ease, Effect, EffectKeys, EffectKind, EffectValue, FastNoise,
-    FilmGrain, GaussianBlur, Glow, Keyframe, Mandelbrot, Mask, Merge, MosaicBlur, Node, Pattern,
-    PatternKind, Picture, Plasma, ShadingElement, Sharpen, TextPlus, Title, TitleShadow, Tool,
-    Vignette,
+    Background, Blur, Clip, ColorSpaceTransform, DaySky, Ease, Effect, EffectKeys, EffectKind,
+    EffectValue, FastNoise, FilmGrain, GaussianBlur, Glow, Keyframe, Mandelbrot, Mask, Merge,
+    MosaicBlur, Node, Pattern, PatternKind, Picture, Plasma, ShadingElement, Sharpen, TextPlus,
+    Title, TitleShadow, Tool, Vignette,
 };
 
 type Range = (f64, f64);
@@ -246,7 +246,17 @@ fn slot(kind: &mut EffectKind, value: EffectValue) -> Slot<'_> {
         EffectKind::FilmGrain(g) => grain_slot(g, value),
         EffectKind::Vignette(v) => vignette_slot(v, value),
         EffectKind::Sharpen(s) => sharpen_slot(s, value),
-        EffectKind::ColorSpaceTransform(_) => None,
+        EffectKind::ColorSpaceTransform(t) => transform_slot(t, value),
+    }
+}
+
+fn transform_slot(t: &mut ColorSpaceTransform, value: EffectValue) -> Slot<'_> {
+    match value {
+        EffectValue::MaxOutput => Some((
+            t.max_output.get_or_insert(ColorSpaceTransform::MAX_OUTPUT),
+            ColorSpaceTransform::MAX_OUTPUTS,
+        )),
+        _ => None,
     }
 }
 
@@ -264,7 +274,7 @@ fn point_slot(kind: &mut EffectKind, value: EffectValue) -> Point<'_> {
 }
 
 impl EffectValue {
-    pub const ALL: [EffectValue; 183] = [
+    pub const ALL: [EffectValue; 230] = [
         EffectValue::Blend,
         EffectValue::Strength,
         EffectValue::VerticalStrength,
@@ -338,6 +348,7 @@ impl EffectValue {
         EffectValue::MediumDetails,
         EffectValue::LargeDetails,
         EffectValue::SharpenChroma,
+        EffectValue::MaxOutput,
         EffectValue::YSize,
         EffectValue::Level,
         EffectValue::SoftEdge,
@@ -359,6 +370,37 @@ impl EffectValue {
         EffectValue::Tracking,
         EffectValue::LineSpacing,
         EffectValue::LayoutSize,
+        EffectValue::PositionOnPath,
+        EffectValue::CharacterPivot,
+        EffectValue::CharacterAngle,
+        EffectValue::CharacterShearX,
+        EffectValue::CharacterShearY,
+        EffectValue::CharacterSizeX,
+        EffectValue::CharacterSizeY,
+        EffectValue::WordSpacing,
+        EffectValue::WordPivot,
+        EffectValue::WordAngle,
+        EffectValue::WordShearX,
+        EffectValue::WordShearY,
+        EffectValue::WordSizeX,
+        EffectValue::WordSizeY,
+        EffectValue::LinePivot,
+        EffectValue::LineAngle,
+        EffectValue::LineShearX,
+        EffectValue::LineShearY,
+        EffectValue::LineSizeX,
+        EffectValue::LineSizeY,
+        EffectValue::CenterZ,
+        EffectValue::Perspective,
+        EffectValue::CharacterPivotZ,
+        EffectValue::CharacterXRotation,
+        EffectValue::CharacterYRotation,
+        EffectValue::WordPivotZ,
+        EffectValue::WordXRotation,
+        EffectValue::WordYRotation,
+        EffectValue::LinePivotZ,
+        EffectValue::LineXRotation,
+        EffectValue::LineYRotation,
         EffectValue::VerticalAnchor,
         EffectValue::HorizontalAnchor,
         EffectValue::VerticalJustify,
@@ -369,7 +411,22 @@ impl EffectValue {
         EffectValue::Round,
         EffectValue::SoftnessX,
         EffectValue::SoftnessY,
+        EffectValue::SoftnessGlow,
+        EffectValue::SoftnessBlend,
         EffectValue::ShadingOffset,
+        EffectValue::ShadingOffsetZ,
+        EffectValue::ShadingPivot,
+        EffectValue::ShadingPivotZ,
+        EffectValue::ShadingAngle,
+        EffectValue::ShadingXRotation,
+        EffectValue::ShadingYRotation,
+        EffectValue::ShadingShearX,
+        EffectValue::ShadingShearY,
+        EffectValue::ShadingSizeX,
+        EffectValue::ShadingSizeY,
+        EffectValue::MappingAngle,
+        EffectValue::MappingSize,
+        EffectValue::MappingAspect,
         EffectValue::Priority,
         EffectValue::TopLeftRed,
         EffectValue::TopLeftGreen,
@@ -467,6 +524,7 @@ impl EffectValue {
             EffectValue::Position
                 | EffectValue::Center
                 | EffectValue::ShadingOffset
+                | EffectValue::ShadingPivot
                 | EffectValue::Start
                 | EffectValue::End
                 | EffectValue::ShadowOffset
@@ -475,6 +533,9 @@ impl EffectValue {
                 | EffectValue::Circle2Center
                 | EffectValue::Circle3Center
                 | EffectValue::Circle4Center
+                | EffectValue::CharacterPivot
+                | EffectValue::WordPivot
+                | EffectValue::LinePivot
         )
     }
 }
@@ -858,6 +919,39 @@ fn text_slot(t: &mut TextPlus, value: EffectValue) -> Slot<'_> {
         V::Width => (t.width.get_or_insert(TextPlus::BOX), Mask::SIZES),
         V::Height => (t.height.get_or_insert(TextPlus::BOX), Mask::SIZES),
         V::LayoutSize => (t.layout_size.get_or_insert(1.0), TextPlus::VALUES),
+        V::PositionOnPath => (
+            t.position_on_path.get_or_insert(TextPlus::ALONG),
+            TextPlus::VALUES,
+        ),
+        V::WordSpacing => (t.word_spacing.get_or_insert(1.0), TextPlus::VALUES),
+        V::CharacterAngle => (t.character.angle.get_or_insert(0.0), Mask::TURNS),
+        V::CharacterShearX => (t.character.shear_x.get_or_insert(0.0), TextPlus::VALUES),
+        V::CharacterShearY => (t.character.shear_y.get_or_insert(0.0), TextPlus::VALUES),
+        V::CharacterSizeX => (t.character.size_x.get_or_insert(1.0), TextPlus::VALUES),
+        V::CharacterSizeY => (t.character.size_y.get_or_insert(1.0), TextPlus::VALUES),
+        V::WordAngle => (t.word.angle.get_or_insert(0.0), Mask::TURNS),
+        V::WordShearX => (t.word.shear_x.get_or_insert(0.0), TextPlus::VALUES),
+        V::WordShearY => (t.word.shear_y.get_or_insert(0.0), TextPlus::VALUES),
+        V::WordSizeX => (t.word.size_x.get_or_insert(1.0), TextPlus::VALUES),
+        V::WordSizeY => (t.word.size_y.get_or_insert(1.0), TextPlus::VALUES),
+        V::LineAngle => (t.line.angle.get_or_insert(0.0), Mask::TURNS),
+        V::LineShearX => (t.line.shear_x.get_or_insert(0.0), TextPlus::VALUES),
+        V::LineShearY => (t.line.shear_y.get_or_insert(0.0), TextPlus::VALUES),
+        V::LineSizeX => (t.line.size_x.get_or_insert(1.0), TextPlus::VALUES),
+        V::LineSizeY => (t.line.size_y.get_or_insert(1.0), TextPlus::VALUES),
+        V::XRotation => (t.x_rotation.get_or_insert(0.0), Mask::TURNS),
+        V::YRotation => (t.y_rotation.get_or_insert(0.0), Mask::TURNS),
+        V::CenterZ => (t.center_z.get_or_insert(0.0), TextPlus::VALUES),
+        V::Perspective => (t.perspective.get_or_insert(1.0), TextPlus::VALUES),
+        V::CharacterPivotZ => (t.character.pivot_z.get_or_insert(0.0), TextPlus::VALUES),
+        V::CharacterXRotation => (t.character.x_rotation.get_or_insert(0.0), Mask::TURNS),
+        V::CharacterYRotation => (t.character.y_rotation.get_or_insert(0.0), Mask::TURNS),
+        V::WordPivotZ => (t.word.pivot_z.get_or_insert(0.0), TextPlus::VALUES),
+        V::WordXRotation => (t.word.x_rotation.get_or_insert(0.0), Mask::TURNS),
+        V::WordYRotation => (t.word.y_rotation.get_or_insert(0.0), Mask::TURNS),
+        V::LinePivotZ => (t.line.pivot_z.get_or_insert(0.0), TextPlus::VALUES),
+        V::LineXRotation => (t.line.x_rotation.get_or_insert(0.0), Mask::TURNS),
+        V::LineYRotation => (t.line.y_rotation.get_or_insert(0.0), Mask::TURNS),
         V::Angle => (t.angle.get_or_insert(0.0), Mask::TURNS),
         _ => return None,
     })
@@ -884,7 +978,36 @@ fn shading_slot(s: &mut ShadingElement, value: EffectValue) -> Slot<'_> {
         V::Round => (s.round.get_or_insert(0.0), ShadingElement::AMOUNTS),
         V::SoftnessX => (s.softness_x.get_or_insert(soft), ShadingElement::AMOUNTS),
         V::SoftnessY => (s.softness_y.get_or_insert(soft), ShadingElement::AMOUNTS),
+        V::SoftnessGlow => (s.softness_glow.get_or_insert(0.0), ShadingElement::PARTS),
+        V::SoftnessBlend => (s.softness_blend.get_or_insert(1.0), ShadingElement::PARTS),
         V::Priority => (s.priority.get_or_insert(rank), ShadingElement::SHIFTS),
+        V::ShadingOffsetZ => (s.offset_z.get_or_insert(0.0), ShadingElement::SHIFTS),
+        V::ShadingPivotZ => (
+            s.transform.pivot_z.get_or_insert(0.0),
+            ShadingElement::SHIFTS,
+        ),
+        V::ShadingAngle => (s.transform.angle.get_or_insert(0.0), Mask::TURNS),
+        V::ShadingXRotation => (s.transform.x_rotation.get_or_insert(0.0), Mask::TURNS),
+        V::ShadingYRotation => (s.transform.y_rotation.get_or_insert(0.0), Mask::TURNS),
+        V::ShadingShearX => (
+            s.transform.shear_x.get_or_insert(0.0),
+            ShadingElement::SHIFTS,
+        ),
+        V::ShadingShearY => (
+            s.transform.shear_y.get_or_insert(0.0),
+            ShadingElement::SHIFTS,
+        ),
+        V::ShadingSizeX => (
+            s.transform.size_x.get_or_insert(1.0),
+            ShadingElement::SHIFTS,
+        ),
+        V::ShadingSizeY => (
+            s.transform.size_y.get_or_insert(1.0),
+            ShadingElement::SHIFTS,
+        ),
+        V::MappingAngle => (s.mapping_angle.get_or_insert(0.0), Mask::TURNS),
+        V::MappingSize => (s.mapping_size.get_or_insert(1.0), ShadingElement::SHIFTS),
+        V::MappingAspect => (s.mapping_aspect.get_or_insert(1.0), ShadingElement::SHIFTS),
         _ => return None,
     })
 }
@@ -894,14 +1017,21 @@ fn shown(s: &ShadingElement, value: EffectValue) -> bool {
     match value {
         V::Thickness => s.outlined(),
         V::ExtendHorizontal | V::ExtendVertical | V::Round => s.boxed(),
+        V::MappingAngle | V::MappingSize | V::MappingAspect => s.coloring().mapped(),
         _ => true,
     }
 }
 
 fn shading_point(s: &mut ShadingElement, value: EffectValue) -> Point<'_> {
     let shift = s.usual_shift();
-    (value == EffectValue::ShadingOffset)
-        .then(|| (s.offset.get_or_insert(shift), ShadingElement::SHIFTS))
+    match value {
+        EffectValue::ShadingOffset => Some((s.offset.get_or_insert(shift), ShadingElement::SHIFTS)),
+        EffectValue::ShadingPivot => Some((
+            s.transform.pivot.get_or_insert([0.0, 0.0]),
+            ShadingElement::SHIFTS,
+        )),
+        _ => None,
+    }
 }
 
 impl Keyed for ShadingElement {
@@ -1156,11 +1286,20 @@ fn node_point(tool: &mut Tool, value: EffectValue) -> Point<'_> {
         let center = p.circles[i].center.get_or_insert(Plasma::CENTERS[i]);
         return Some((center, Mask::PLACES));
     }
+    if let Tool::TextPlus(t) = tool {
+        let pivot = match value {
+            EffectValue::CharacterPivot => &mut t.character.pivot,
+            EffectValue::WordPivot => &mut t.word.pivot,
+            EffectValue::LinePivot => &mut t.line.pivot,
+            EffectValue::Center => {
+                return Some((t.center.get_or_insert(Mask::MIDDLE), TextPlus::VALUES));
+            }
+            _ => return None,
+        };
+        return Some((pivot.get_or_insert([0.0, 0.0]), TextPlus::VALUES));
+    }
     if value != EffectValue::Center {
         return None;
-    }
-    if let Tool::TextPlus(t) = tool {
-        return Some((t.center.get_or_insert(Mask::MIDDLE), TextPlus::VALUES));
     }
     let center = match tool {
         Tool::Merge(m) => &mut m.center,
@@ -1272,7 +1411,7 @@ impl Keyed for Node {
         let locked = |v: EffectValue| matches!(&self.tool, Tool::Merge(m) if m.locks(v));
         EffectValue::ALL
             .into_iter()
-            .filter(|v| self.read_point(*v).is_some() && !locked(*v))
+            .filter(|v| self.read_point(*v).is_some() && !locked(*v) && !self.linked(*v))
             .collect()
     }
 
