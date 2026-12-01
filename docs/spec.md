@@ -3908,7 +3908,9 @@ Resolve gives wrong values with Screen and Conjoint, Screen and Disjoint, Hue an
 
 #### The Text+ tool
 
-- The Text+ tool draws text into a 2D picture. Its one input is an Effect Mask, which crops the text (p. 2381).
+- The Text+ tool draws text into a 2D picture. Its Effect Mask input crops the text (p. 2381).
+  - Each shading element has a Color Image input. It takes the picture of an element of the Image type (p. 2392).
+  - vidcut (not measured): the node shows the Color Image input of an element when its Type is Image or a node is on it.
 - The picture has the size of the clip's own picture, W × H. Outside the text, it is clear.
 - Blend mixes the text with a clear picture.
 
@@ -4181,23 +4183,27 @@ The shading elements:
 - vidcut, for the softness (not measured):
   - With Outside Only, each outline loses only the fill of its own character.
   - A shape blurs only from its part inside the picture.
-  - Shapes whose blurs meet blur apart, up to a limit of layers. Past the limit, the last layer blurs its shapes together.
+  - Shapes whose blurs meet blur apart. Each shape keeps its own blur, at each count of shapes.
 - Sort By sets the order of the elements (p. 2389). The menu has Priority, Distance and Z Position. Priority is the usual item.
 - With Priority, an element of a higher Priority draws over an element of a lower Priority. The slider moves an element to the front at the right (p. 2393).
   - Of two elements with the same Priority, the lower element draws over.
   - The manual says that only Priority uses the slider (p. 2393). vidcut shows the slider only then.
 - With Z Position, the element with the larger Offset Z draws behind (3 cases, at Perspective 1 and 5).
   - Elements at the same Offset Z draw in the order of Priority (1 case).
-- With Distance, each character of each element has its own place in the order (7 cases, at Perspective 0, 1, 2 and 5).
+- With Distance, each character of each element has its own place in the order (8 cases).
+  - The cases are at Perspective 0, 1, 2 and 5. One of them has Angle Y 30.
   - The character that is farthest from the eye draws at the back. The eye is W ÷ Perspective in front of the middle of the picture.
   - The distance is to the axis of the character: the middle of its advance, on the baseline (46 pairs that overlap, in 5 cases).
   - With the middle of the ink in place of the axis, 2 of these pairs are in the wrong order.
   - At Perspective 0, the order is the order of the depth.
-  - vidcut: Distance is not in vidcut ([todo](todo/title-nodes.md)).
+- vidcut, for Distance (not measured):
+  - A border goes by the axis of its Level. A Text border goes by Center.
+  - Shapes at the same distance keep the order of Priority.
 - Opacity sets how much of the element shows (p. 2390).
 - Type sets how the element is colored (p. 2391). The menu has Solid, Image and Gradient. Solid is the usual type.
   - Solid colors the element with Color.
   - Gradient colors it with the stops of a bar. The usual stops are black (0, 0, 0, 1) at 0 and white (1, 1, 1, 1) at 1.
+  - Image colors it with a picture.
 - A gradient goes from the bottom (0) to the top (1) of a box. The 29 cases below use Size 0.15 and one or two lines.
   - Mapping Level sets the box (p. 2392). Character is the usual level.
   - Character: the advance of the character, from the descent to the ascent of the font (2 cases).
@@ -4221,7 +4227,38 @@ The shading elements:
   - At Mapping Level Character, a mark with no advance takes the box of the character that it joins.
   - A border at Mapping Level Word or Line takes its own box, also at another Level. At Full Image it takes the picture.
   - The stops have no keyframes, and the bar has no Interpolation Space.
-  - Image and Apply Softness to Fill Color are not in vidcut ([todo](todo/title-nodes.md)).
+- An image fills the element with the picture of the node on its Color Image input (p. 2392). Image Source Tool is the usual source.
+  - The other sources, Clip and Brush, are not in vidcut ([todo](todo/title-nodes.md)).
+  - The 33 cases below use Size 0.15. Most have two lines and a Four Corner Background of 1920 x 1080 on the input.
+  - Mapping Level sets the box, as for a gradient.
+  - Shading Mapping Maintain Aspect is the usual mapping. The picture is then as high as the box, and it keeps its aspect.
+  - The picture is centered on the middle of the box (6 cases at Character, 1 at Word, 1 at Line).
+  - At Mapping Level Text, Maintain Aspect stretches the picture to the box (3 cases: one, two and three lines).
+  - Full Image: the picture fills the frame (2 cases, one at Center 0.3).
+  - Stretch to Fit stretches the picture to the box (1 case each at Character, Word, Line and Text).
+  - Mapping Angle turns the picture counterclockwise, in the pixels of the picture, after the picture fits the box (1 case at 45, 2 at 90).
+  - Thus at 90 with Stretch to Fit, the scale across the frame and the scale down the frame stay as at 0 (1 case).
+  - Mapping Size 2 makes the picture twice as large about the middle of the box (1 case). Mapping Size 0.1 makes it 10 times smaller (3 cases).
+  - Mapping Aspect 2 makes the picture twice as high along its own side. Then the picture turns (1 case at Mapping Angle 0, 1 at 45).
+  - Image Edges sets what shows past the edges of the picture (3 cases, at Mapping Size 0.5).
+  - Black shows nothing there. Wrap, the usual, shows the picture again. Duplicate draws out the pixels of the edge.
+  - A Line box wider than the picture shows the picture again with Wrap (1 case).
+  - Image Sampling Pixel, the usual, blends the four nearest pixels.
+  - None takes one whole pixel of the picture. It is within one pixel of the place that Pixel blends (1 case, at Mapping Size 0.1).
+  - With a picture of small text, Area takes the mean of a square of the picture (2 cases, at Mapping Size 0.1 and Angle 30).
+  - The square has the sides of the picture. It is twice as wide as the step of one pixel of the text in the picture (1 case).
+  - In that case, the square gives each pixel within 0.021. A square that turns with the text gives twice the mean error, at each size.
+  - With the Four Corner Background, Area gives the pixels of Pixel (2 cases, at Mapping Angle 0 and 30, [gotchas](gotchas.md#resolves-fusion-page)).
+  - Not measured: the square at another Mapping Angle or Mapping Size, or with Stretch to Fit.
+  - With no node on the input, the element draws in its Color (2 cases, white and red).
+  - With Apply Softness to Fill Color on, Softness blurs the colors with the alpha (1 case).
+  - With it off, the sharp colors of the picture show under the blurred alpha (1 case).
+  - In each case, Resolve stretches the picture by 1919/1918 ([gotchas](gotchas.md#resolves-fusion-page)).
+- vidcut, for the image:
+  - Each pixel of the frame reads the place of the picture under it. vidcut does not stretch the picture by 1919/1918.
+  - Image Sampling None takes the pixel of the picture that holds the place. Area takes the mean of the square, with each picture.
+  - Softness blurs the colors with the alpha, as with Apply Softness to Fill Color on.
+- Apply Softness to Fill Color is off on a new node (1 case, and the default of the control). It is not in vidcut ([todo](todo/title-nodes.md)).
 
 The values of the shading elements of a new node:
 

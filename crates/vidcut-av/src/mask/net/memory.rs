@@ -241,6 +241,25 @@ impl Memory {
     }
 }
 
+struct Half {
+    q: View,
+    k: View,
+    v: View,
+}
+
+fn half_rows(gpu: &Gpu, n: u32, c: u32) -> View {
+    View {
+        buf: gpu.buffer(n as usize * c as usize * 2),
+        base: 0,
+        n: 1,
+        h: 1,
+        w: n,
+        c,
+        stride: c,
+        at: 0,
+    }
+}
+
 pub(in crate::mask) struct Work {
     big: View,
     cut: View,
@@ -257,7 +276,8 @@ pub(in crate::mask) struct Work {
     n: View,
     q: View,
     k: View,
-    v: View,
+    v: Option<View>,
+    half: Option<Half>,
     o: View,
     out: View,
     gemm: Option<kernels::Gemm>,
@@ -269,6 +289,7 @@ pub(in crate::mask) struct Work {
 pub(super) fn work(gpu: &Gpu) -> Work {
     let image = |side: u32, c: u32| tensor(gpu, 1, side, side, c);
     let rows = |n: u32, c: u32| tensor(gpu, 1, 1, n, c);
+    let use_half = kernels::flash_fits(gpu, DIM);
     let mut down = Vec::new();
     let (mut side, mut c) = (SIDE_IN / 2, 4);
     for _ in 0..4 {
@@ -292,11 +313,15 @@ pub(super) fn work(gpu: &Gpu) -> Work {
         n: rows(TOKENS, DIM),
         q: rows(TOKENS, DIM),
         k: rows(MOST_KEYS, DIM),
-        v: rows(MOST_KEYS, DIM),
+        v: (!use_half).then(|| rows(MOST_KEYS, DIM)),
+        half: use_half.then(|| Half {
+            q: half_rows(gpu, TOKENS, DIM),
+            k: half_rows(gpu, MOST_KEYS, DIM),
+            v: half_rows(gpu, MOST_KEYS, DIM),
+        }),
         o: rows(TOKENS, DIM),
         out: rows(TOKENS, DIM),
-        gemm: (!kernels::flash_fits(gpu, DIM))
-            .then(|| kernels::Gemm::new(gpu, DIM, MOST_KEYS, QUERIES)),
+        gemm: (!use_half).then(|| kernels::Gemm::new(gpu, DIM, MOST_KEYS, QUERIES)),
         pa: rows(4, DIM),
         pb: rows(4, DIM),
         ptr: rows(4, DIM),
@@ -424,31 +449,64 @@ impl Net {
         let vision = s.src.shaped(1, 1, TOKENS, DIM);
         let vpos = mem.vision_pos.shaped(1, 1, TOKENS, DIM);
         ops.combine(&vision, &vpos, &w.a[0], 1.0, VISION_POS);
+        let q_scale = 1.0 / (DIM as f32).sqrt();
         let mut cur = 0;
         for l in &mem.levels {
             ops.gpu.mark(|| "recall_self_attn".into());
             Self::norm(ops, &l.norm1, &w.a[cur], &w.n);
             let own_k = rows_of(&w.k, 0, TOKENS);
-            let own_v = rows_of(&w.v, 0, TOKENS);
-            ops.conv(&l.own.q, &w.n, &w.q, Res::None);
-            ops.conv(&l.own.k, &w.n, &own_k, Res::None);
-            ops.conv(&l.own.v, &w.n, &own_v, Res::None);
-            kernels::rope(ops, &self.m.own, &mem.turns, &w.q, TOKENS);
-            kernels::rope(ops, &self.m.own, &mem.turns, &own_k, TOKENS);
-            self.attend(ops, w, (&own_k, &own_v));
+            if let Some(half) = &w.half {
+                ops.conv(&l.own.q, &w.n, &w.q, Res::None);
+                kernels::rope_pack(ops, &mem.turns, &w.q, &half.q, TOKENS, q_scale);
+                ops.conv(&l.own.k, &w.n, &own_k, Res::None);
+                let own_hk = rows_of(&half.k, 0, TOKENS);
+                kernels::rope_pack(ops, &mem.turns, &own_k, &own_hk, TOKENS, 1.0);
+                ops.conv(&l.own.v, &w.n, &own_k, Res::None);
+                let own_hv = rows_of(&half.v, 0, TOKENS);
+                kernels::pack_half(ops, &own_k, &own_hv);
+                self.attend_half(ops, w, (&half.q, &own_hk, &own_hv));
+            } else {
+                let own_v = rows_of(w.v.as_ref().expect("v"), 0, TOKENS);
+                ops.conv(&l.own.q, &w.n, &w.q, Res::None);
+                ops.conv(&l.own.k, &w.n, &own_k, Res::None);
+                ops.conv(&l.own.v, &w.n, &own_v, Res::None);
+                kernels::rope(ops, &self.m.own, &mem.turns, &w.q, TOKENS);
+                kernels::rope(ops, &self.m.own, &mem.turns, &own_k, TOKENS);
+                self.attend(ops, w, (&own_k, &own_v));
+            }
             ops.conv(&l.own.out, &w.o, &w.a[1 - cur], Res::After(&w.a[cur]));
             cur = 1 - cur;
             ops.gpu.mark(|| "recall_kv_proj".into());
             Self::norm(ops, &l.norm2, &w.a[cur], &w.n);
             let ks = rows_of(&w.k, 0, all);
-            let vs = rows_of(&w.v, 0, all);
-            ops.conv(&l.to_memory.q, &w.n, &w.q, Res::None);
-            ops.conv(&l.to_memory.k, &keys(&w.mk), &ks, Res::None);
-            ops.conv(&l.to_memory.v, &keys(&w.mem), &vs, Res::None);
-            kernels::rope(ops, &self.m.own, &mem.turns, &w.q, TOKENS);
-            kernels::rope(ops, &self.m.own, &mem.turns, &ks, spatial);
-            ops.gpu.mark(|| "recall_cross_attn".into());
-            self.attend(ops, w, (&ks, &vs));
+            if let Some(half) = &w.half {
+                ops.conv(&l.to_memory.q, &w.n, &w.q, Res::None);
+                kernels::rope_pack(ops, &mem.turns, &w.q, &half.q, TOKENS, q_scale);
+                ops.conv(&l.to_memory.k, &keys(&w.mk), &ks, Res::None);
+                let hk = rows_of(&half.k, 0, all);
+                kernels::rope_pack(ops, &mem.turns, &ks, &hk, spatial, 1.0);
+                if all > spatial {
+                    kernels::pack_half(
+                        ops,
+                        &rows_of(&w.k, spatial, all - spatial),
+                        &rows_of(&half.k, spatial, all - spatial),
+                    );
+                }
+                ops.conv(&l.to_memory.v, &keys(&w.mem), &ks, Res::None);
+                let hv = rows_of(&half.v, 0, all);
+                kernels::pack_half(ops, &ks, &hv);
+                ops.gpu.mark(|| "recall_cross_attn".into());
+                self.attend_half(ops, w, (&half.q, &hk, &hv));
+            } else {
+                let vs = rows_of(w.v.as_ref().expect("v"), 0, all);
+                ops.conv(&l.to_memory.q, &w.n, &w.q, Res::None);
+                ops.conv(&l.to_memory.k, &keys(&w.mk), &ks, Res::None);
+                ops.conv(&l.to_memory.v, &keys(&w.mem), &vs, Res::None);
+                kernels::rope(ops, &self.m.own, &mem.turns, &w.q, TOKENS);
+                kernels::rope(ops, &self.m.own, &mem.turns, &ks, spatial);
+                ops.gpu.mark(|| "recall_cross_attn".into());
+                self.attend(ops, w, (&ks, &vs));
+            }
             ops.conv(&l.to_memory.out, &w.o, &w.a[1 - cur], Res::After(&w.a[cur]));
             cur = 1 - cur;
             ops.gpu.mark(|| "recall_ffn".into());
@@ -464,30 +522,30 @@ impl Net {
     }
 
     fn attend(&self, ops: &mut Ops, w: &Work, (k, v): (&View, &View)) {
-        if kernels::flash_fits(ops.gpu, DIM) {
-            let h = Heads {
-                batches: 1,
-                lq: w.q.w,
-                lk: k.w,
-                heads: 1,
-                dim: DIM,
-            };
-            let rows = |view, len: u32| Rows {
-                view,
-                each: len * DIM,
-            };
-            kernels::attend(
-                ops,
-                &h,
-                rows(&w.q, w.q.w),
-                rows(k, k.w),
-                rows(v, v.w),
-                rows(&w.o, w.o.w),
-            );
-        } else {
-            let qkvo = (&w.q, k, v, &w.o);
-            kernels::attend_gemm(ops, &self.m.own, w.gemm.as_ref().expect("gemm"), qkvo);
-        }
+        let qkvo = (&w.q, k, v, &w.o);
+        kernels::attend_gemm(ops, &self.m.own, w.gemm.as_ref().expect("gemm"), qkvo);
+    }
+
+    fn attend_half(&self, ops: &mut Ops, w: &Work, (q, k, v): (&View, &View, &View)) {
+        let h = Heads {
+            batches: 1,
+            lq: q.w,
+            lk: k.w,
+            heads: 1,
+            dim: DIM,
+        };
+        let rows = |view, len: u32| Rows {
+            view,
+            each: len * DIM,
+        };
+        kernels::attend_half(
+            ops,
+            &h,
+            rows(q, q.w),
+            rows(k, k.w),
+            rows(v, v.w),
+            rows(&w.o, w.o.w),
+        );
     }
 
     pub(super) fn remember(

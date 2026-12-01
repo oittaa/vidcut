@@ -508,6 +508,121 @@ fn check_attend_case(
     check_guarded(gpu, &o_g, &exp, tol, &label)
 }
 
+fn cpu_rope(data: &mut [f32], turns: &[f32], rows: usize, d: usize) {
+    let pairs = d / 2;
+    for r in 0..rows {
+        for j in 0..pairs {
+            let c = turns[(r * pairs + j) * 2];
+            let s = turns[(r * pairs + j) * 2 + 1];
+            let at = r * d + 2 * j;
+            let a = data[at];
+            let b = data[at + 1];
+            data[at] = a * c - b * s;
+            data[at + 1] = a * s + b * c;
+        }
+    }
+}
+
+fn check_attend_half_case(
+    gpu: &Gpu,
+    basic: &Kernels,
+    rng: &mut Rng,
+    (lq, lk, spatial, d): (u32, u32, u32, u32),
+) -> Result<()> {
+    if !gpu.f16() || !mk::flash_fits(gpu, d) {
+        return Ok(());
+    }
+    let half_view = |rows: u32| View {
+        buf: gpu.buffer((GUARD + rows as usize * d as usize + GUARD) * 2),
+        base: GUARD as u32,
+        n: 1,
+        h: 1,
+        w: rows,
+        c: d,
+        stride: d,
+        at: 0,
+    };
+    let q_data = rng.vec((lq * d) as usize, -1.0, 1.0);
+    let k_data = rng.vec((lk * d) as usize, -1.0, 1.0);
+    let v_data = rng.vec((lk * d) as usize, -1.0, 1.0);
+    let q_g = guarded(gpu, (1, 1, lq, d), (GUARD as u32, d, 0), &q_data);
+    let k_g = guarded(gpu, (1, 1, lk, d), (GUARD as u32, d, 0), &k_data);
+    let v_g = guarded(gpu, (1, 1, lk, d), (GUARD as u32, d, 0), &v_data);
+    let o_g = guarded_out(gpu, (1, 1, lq, d), (GUARD as u32, d, 0));
+    let max_rows = lq.max(lk) as usize;
+    let pairs = d as usize / 2;
+    let mut turns = Vec::with_capacity(max_rows * pairs * 2);
+    for _ in 0..(max_rows * pairs) {
+        let a = rng.f32(-std::f32::consts::PI, std::f32::consts::PI);
+        turns.push(a.cos());
+        turns.push(a.sin());
+    }
+    let turns_buf = gpu.buffer(turns.len() * 4);
+    gpu.queue.write_buffer(&turns_buf, 0, &bytes(&turns));
+    let hq = half_view(lq);
+    let hk = half_view(lk);
+    let hv = half_view(lk);
+    let q_scale = 1.0 / (d as f32).sqrt();
+    let row_slice = |v: &View, from: u32, count: u32| View {
+        base: v.base + from * v.stride,
+        w: count,
+        ..v.clone()
+    };
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    {
+        let mut pass = enc.begin_compute_pass(&Default::default());
+        let mut ops = Ops {
+            gpu,
+            k: basic,
+            pass: &mut pass,
+        };
+        mk::rope_pack(&mut ops, &turns_buf, &q_g.view, &hq, lq, q_scale);
+        mk::rope_pack(&mut ops, &turns_buf, &k_g.view, &hk, spatial, 1.0);
+        if lk > spatial {
+            mk::pack_half(
+                &mut ops,
+                &row_slice(&k_g.view, spatial, lk - spatial),
+                &row_slice(&hk, spatial, lk - spatial),
+            );
+        }
+        mk::pack_half(&mut ops, &v_g.view, &hv);
+        let h = mk::Heads {
+            batches: 1,
+            lq,
+            lk,
+            heads: 1,
+            dim: d,
+        };
+        let rows = |view, len: u32| mk::Rows {
+            view,
+            each: len * d,
+        };
+        mk::attend_half(
+            &mut ops,
+            &h,
+            rows(&hq, lq),
+            rows(&hk, lk),
+            rows(&hv, lk),
+            rows(&o_g.view, lq),
+        );
+    }
+    gpu.flush();
+    gpu.queue.submit([enc.finish()]);
+    gpu.wait()?;
+    let mut q_rot = q_data;
+    let mut k_rot = k_data;
+    cpu_rope(&mut q_rot, &turns, lq as usize, d as usize);
+    cpu_rope(&mut k_rot, &turns, spatial as usize, d as usize);
+    let exp = cpu_attend(
+        (1, lq as usize, lk as usize, 1, d as usize),
+        &q_rot,
+        &k_rot,
+        &v_data,
+    );
+    let label = format!("attend_half lq={lq} lk={lk} spatial={spatial} d={d}");
+    check_guarded(gpu, &o_g, &exp, (3e-3, 3e-3), &label)
+}
+
 pub fn run_all() -> Result<()> {
     let gpu = Gpu::start("kernel_check", crate::compute::ops::SHARED).map_err(Error::Invalid)?;
     let basic = Kernels::with_half(&gpu);
@@ -634,7 +749,7 @@ pub fn run_all() -> Result<()> {
         &basic,
         &own,
         &mut rng,
-        (2, 64, 196, 2, 96),
+        (1, 67, 260, 2, 64),
         false,
         false,
     )?;
@@ -643,10 +758,21 @@ pub fn run_all() -> Result<()> {
         &basic,
         &own,
         &mut rng,
-        (1, 128, 300, 1, 256),
+        (2, 64, 196, 2, 96),
         false,
         false,
     )?;
+    if mk::flash_fits(&gpu, 256) || mk::attend_fits_gpu(&gpu, 256, 128) {
+        check_attend_case(
+            &gpu,
+            &basic,
+            &own,
+            &mut rng,
+            (1, 128, 300, 1, 256),
+            false,
+            false,
+        )?;
+    }
     check_attend_case(
         &gpu,
         &basic,
@@ -674,7 +800,9 @@ pub fn run_all() -> Result<()> {
         true,
         true,
     )?;
-    println!("kernel_check: attend passed (windowed + gemm)");
+    check_attend_half_case(&gpu, &basic, &mut rng, (67, 260, 200, 64))?;
+    check_attend_half_case(&gpu, &basic, &mut rng, (128, 300, 256, 256))?;
+    println!("kernel_check: attend passed (windowed + gemm + half)");
     println!("kernel_check: ALL PASSED");
     Ok(())
 }

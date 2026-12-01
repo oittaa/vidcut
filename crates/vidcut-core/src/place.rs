@@ -5,15 +5,15 @@ use crate::grade::{inverse, product};
 use crate::keyframes::PictureValue;
 use crate::model::{
     ApplyMode, Background, BackgroundFill, BlendMode, Blur, BlurClipping, BlurFilter, Border,
-    CellShape, CircleShape, ColorSpaceTransform, CompositeMode, Composition, Connect, DaySky,
-    Effect, EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain, FilterMethod,
-    Glow, GlowAlpha, GlowFraming, GlowOutput, Grade, GradientRepeat, GradientStop, GradientType,
-    InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, MappingType, Mask, MaskChannel,
-    Media, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, NumberOutput,
-    PaintMode, Pattern, Picture, PivotType, Plasma, PlasmaOperation, PointOutput, ReferenceTime,
-    Scaling, ShadingElement, Sharpen, TextPlus, Tool, Tracker, TrackerMerge, TrackerOperation,
-    TransformGamutMapping, TransformToneMapping, VideoInfo, Vignette, VignetteMode, VignetteShape,
-    WindowMethod,
+    CellShape, CircleShape, ColorSpaceTransform, ColorType, CompositeMode, Composition, Connect,
+    DaySky, Effect, EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain,
+    FilterMethod, Glow, GlowAlpha, GlowFraming, GlowOutput, Grade, GradientRepeat, GradientStop,
+    GradientType, InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, MappingType, Mask,
+    MaskChannel, Media, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring,
+    NumberOutput, PaintMode, Pattern, Picture, PivotType, Plasma, PlasmaOperation, PointOutput,
+    ReferenceTime, Scaling, ShadingElement, Sharpen, SortBy, TextPlus, Tool, Tracker, TrackerMerge,
+    TrackerOperation, TransformGamutMapping, TransformToneMapping, VideoInfo, Vignette,
+    VignetteMode, VignetteShape, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::{Moving, Placed};
@@ -1422,7 +1422,8 @@ impl Painting {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Inking {
     pub text: TextPlus,
-    pub element: ShadingElement,
+    pub elements: Vec<ShadingElement>,
+    pub images: Vec<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -2000,6 +2001,13 @@ impl Registers {
     }
 }
 
+fn released(regs: &mut Registers, came: &[Option<usize>]) {
+    for &r in came.iter().flatten() {
+        let last = regs.read(r);
+        regs.freed(r, last);
+    }
+}
+
 fn masked(
     stages: &mut Vec<Stage>,
     regs: &mut Registers,
@@ -2482,15 +2490,43 @@ pub fn composed(
                 out = first;
                 None
             }
-            Tool::TextPlus(_) if n.pass_through => None,
+            Tool::TextPlus(_) if n.pass_through => {
+                released(&mut regs, &came);
+                None
+            }
             Tool::TextPlus(t) => {
                 let mut stack = None;
-                for element in t.drawn() {
+                let imaged = |e: &ShadingElement| e.coloring() == ColorType::Image;
+                let pictured = |e: &ShadingElement| {
+                    let k = usize::from(e.element).checked_sub(1)?;
+                    came.get(k).copied().flatten()
+                };
+                let drawn: Vec<ShadingElement> = (t.drawn().into_iter())
+                    .map(|mut e| {
+                        if imaged(&e) && pictured(&e).is_none() {
+                            e.color_type = None;
+                        }
+                        e
+                    })
+                    .collect();
+                let groups: Vec<Vec<ShadingElement>> = match t.sorting() {
+                    SortBy::Distance if !drawn.is_empty() => vec![drawn],
+                    _ => drawn.into_iter().map(|e| vec![e]).collect(),
+                };
+                for elements in groups {
                     let to = regs.taken();
                     let text = (**t).clone();
+                    let images: Vec<bool> = elements.iter().map(imaged).collect();
+                    let from = (elements.iter().filter(|e| imaged(e)))
+                        .filter_map(pictured)
+                        .collect();
                     stages.push(Stage {
-                        op: Op::Text(Box::new(Inking { text, element })),
-                        from: Vec::new(),
+                        op: Op::Text(Box::new(Inking {
+                            text,
+                            elements,
+                            images,
+                        })),
+                        from,
                         to,
                     });
                     stack = Some(match stack {
@@ -2519,6 +2555,7 @@ pub fn composed(
                     });
                     to
                 });
+                released(&mut regs, &came);
                 Some(masked(&mut stages, &mut regs, to, (shaped, mix), (w, h)))
             }
             Tool::Background(_) if n.pass_through => None,

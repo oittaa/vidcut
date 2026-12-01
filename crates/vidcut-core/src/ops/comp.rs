@@ -921,6 +921,9 @@ fn shading_applied(s: &mut ShadingElement, left: &mut NodeChange) -> Result<()> 
     given(&mut left.mapping_angle, &mut s.mapping_angle);
     given(&mut left.mapping_size, &mut s.mapping_size);
     given(&mut left.mapping_aspect, &mut s.mapping_aspect);
+    given(&mut left.shading_mapping, &mut s.shading_mapping);
+    given(&mut left.image_sampling, &mut s.image_sampling);
+    given(&mut left.image_edges, &mut s.image_edges);
     given(&mut left.priority, &mut s.priority);
     Ok(())
 }
@@ -1557,6 +1560,7 @@ pub fn reset(p: &mut Project, id: &str, name: &str) -> Result<()> {
         effect_mask: n.effect_mask.take(),
         detail_map: n.detail_map.take(),
         brightness_map: n.brightness_map.take(),
+        color_images: std::mem::take(&mut n.color_images),
         pass_through: n.pass_through,
         connect: n.connect.take(),
         connect_numbers: std::mem::take(&mut n.connect_numbers),

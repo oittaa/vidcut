@@ -10,8 +10,8 @@ use vidcut_core::composition::Frames;
 use vidcut_core::effect_keys::Keyed;
 use vidcut_core::lru::Lru;
 use vidcut_core::model::{
-    Background, BackgroundFill, Clip, Composition, EffectValue, Mask, Merge, Node, Pattern,
-    PatternKind, Project, TextLayout, TextPlus, Tool, ToolType,
+    Background, BackgroundFill, Clip, ColorType, Composition, EffectValue, Mask, Merge, Node,
+    Pattern, PatternKind, Project, TextLayout, TextPlus, Tool, ToolType,
 };
 use vidcut_core::motion::Area;
 use vidcut_core::ops::grade::GradeOf;
@@ -528,12 +528,23 @@ fn slot(which: NodeInput) -> usize {
     NodeInput::ALL.iter().position(|i| *i == which).unwrap_or(0)
 }
 
+const COLOR_IMAGE_NAMES: [&str; 8] = [
+    "Color Image 1",
+    "Color Image 2",
+    "Color Image 3",
+    "Color Image 4",
+    "Color Image 5",
+    "Color Image 6",
+    "Color Image 7",
+    "Color Image 8",
+];
+
 fn joins(comp: &Composition) -> Vec<Wire<String>> {
     let line = |which| match which {
-        NodeInput::Input | NodeInput::Foreground => Stroke::new(1.5, theme::colors().text_dim),
         NodeInput::EffectMask => Stroke::new(1.5, MASK_KNOT),
         NodeInput::DetailMap => Stroke::new(1.5, DETAIL_KNOT),
         NodeInput::BrightnessMap => Stroke::new(1.5, Color32::WHITE),
+        _ => Stroke::new(1.5, theme::colors().text_dim),
     };
     let mut out = Vec::new();
     for n in &comp.nodes {
@@ -562,6 +573,11 @@ fn inlet(tool: &Tool, input: NodeInput) -> Inlet {
         NodeInput::EffectMask => (Side::Top, MASK_KNOT, "Effect Mask"),
         NodeInput::DetailMap => (Side::Left, DETAIL_KNOT, "Noise Detail Map"),
         NodeInput::BrightnessMap => (Side::Left, Color32::WHITE, "Noise Brightness Map"),
+        _ => (
+            Side::Left,
+            PICTURE_KNOT,
+            COLOR_IMAGE_NAMES[input.element().unwrap_or(0)],
+        ),
     };
     Inlet {
         slot: slot(input),
@@ -571,8 +587,21 @@ fn inlet(tool: &Tool, input: NodeInput) -> Inlet {
     }
 }
 
+fn shown_inputs(n: &Node) -> impl Iterator<Item = NodeInput> + Clone + '_ {
+    let image = |k: usize| {
+        n.tool
+            .text_plus()
+            .is_some_and(|t| t.element(k as u8 + 1).coloring() == ColorType::Image)
+    };
+    n.tool
+        .inputs()
+        .iter()
+        .copied()
+        .filter(move |i| i.element().is_none_or(|k| image(k) || n.join(*i).is_some()))
+}
+
 fn tile(n: &Node, viewed: &[Option<String>; 2]) -> Tile<String> {
-    let inlets = n.tool.inputs().iter().map(|i| inlet(&n.tool, *i)).collect();
+    let inlets = shown_inputs(n).map(|i| inlet(&n.tool, i)).collect();
     let outlets = Outlet {
         slot: 0,
         name: "Output".into(),
@@ -631,7 +660,7 @@ pub(super) fn view_on_menu(
 }
 
 fn default_input(d: &Node, s: &Node) -> Option<NodeInput> {
-    let inputs = d.tool.inputs().iter().copied();
+    let inputs = shown_inputs(d);
     let mask = inputs.clone().find(|i| !i.carries_picture());
     let free = |i: &NodeInput| d.join(*i).is_none() && d.tool.takes_from(*i, &s.tool);
     match s.tool.is_mask() {

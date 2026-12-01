@@ -2691,6 +2691,7 @@ mod tests {
                             effect_mask: None,
                             detail_map: None,
                             brightness_map: None,
+                            color_images: Default::default(),
                             pass_through: false,
                             locked: false,
                             blend: None,

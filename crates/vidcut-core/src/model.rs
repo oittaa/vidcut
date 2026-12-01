@@ -6834,6 +6834,12 @@ pub struct Node {
     /// clear, the level is 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brightness_map: Option<String>,
+    /// The nodes on the color image inputs of a `text_plus`, for its
+    /// shading elements 1 to 8. The picture of each fills its element when
+    /// that element's `color_type` is `image`. Left out when no node is
+    /// there.
+    #[serde(default, skip_serializing_if = "Node::no_color_images")]
+    pub color_images: [Option<String>; 8],
     /// On, the node does nothing. A tool passes on the picture that comes
     /// in, and a mask passes on the masks that come in. Usual: off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -8181,6 +8187,14 @@ pub enum SortBy {
     /// priority, the lower `element` draws over.
     #[default]
     Priority,
+    /// By each character of each element: the character farthest from the
+    /// viewer draws at the back. The viewer is the width of the picture ÷
+    /// `perspective` in front of its middle. The distance is to the axis
+    /// of the character: the middle of its advance, on its baseline. A
+    /// border goes by the axis of its `border_level`. At `perspective` 0,
+    /// the order is the order of depth. At the same distance, the order of
+    /// `priority` stays.
+    Distance,
     /// By the `offset_z` of each element: the farthest element draws at the
     /// back. Elements at the same depth draw in the order of `priority`.
     ZPosition,
@@ -8196,6 +8210,49 @@ pub enum ColorType {
     /// The `stops` of a gradient, from the bottom to the top of the box of
     /// its `mapping_level`.
     Gradient,
+    /// The picture of the node on its color image input, on the box of its
+    /// `mapping_level`. With no node there, the element draws in its `color`.
+    Image,
+}
+
+/// How the picture of an `image` shading element fits the box of its
+/// `mapping_level`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ShadingMapping {
+    /// The picture fills the box: its width goes to the width of the box,
+    /// and its height to the height of the box.
+    StretchToFit,
+    /// The picture keeps its aspect: its height goes to the height of the
+    /// box. At `text` and `full_image` it fills the box.
+    #[default]
+    MaintainAspect,
+}
+
+/// How an `image` shading element reads its picture between pixels.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageSampling {
+    /// The nearest pixel.
+    None,
+    /// A straight blend of the four nearest pixels.
+    #[default]
+    Pixel,
+    /// The mean of the pixels under each pixel of the text.
+    Area,
+}
+
+/// What an `image` shading element shows past the edges of its picture.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageEdges {
+    /// Nothing: the element is clear there.
+    Black,
+    /// The picture again, side by side.
+    #[default]
+    Wrap,
+    /// The pixels of its edge, drawn out.
+    Duplicate,
 }
 
 /// The box that one gradient of a shading element spans. The box goes with
@@ -8320,21 +8377,31 @@ pub struct ShadingElement {
     /// 0 and white at 1.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stops: Vec<GradientStop>,
-    /// What one `gradient` spans. Usual: `character`.
+    /// What one `gradient` or `image` spans. Usual: `character`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mapping_level: Option<MappingLevel>,
-    /// Turns a `gradient` counterclockwise about the middle of its box, in
-    /// degrees, from -1000000 to 1000000. Usual: 0.
+    /// Turns a `gradient` or an `image` counterclockwise about the middle
+    /// of its box, in degrees, from -1000000 to 1000000. Usual: 0.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mapping_angle: Option<f64>,
-    /// Makes a `gradient` longer about the middle of its box, from -1000000
-    /// to 1000000. Usual: 1.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mapping_size: Option<f64>,
-    /// Makes a `gradient` longer along its own line, after `mapping_size`,
+    /// Makes a `gradient` or an `image` larger about the middle of its box,
     /// from -1000000 to 1000000. Usual: 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping_size: Option<f64>,
+    /// Makes a `gradient` longer along its own line, or an `image` higher,
+    /// after `mapping_size`, from -1000000 to 1000000. Usual: 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mapping_aspect: Option<f64>,
+    /// How the picture of an `image` fits its box. Usual:
+    /// `maintain_aspect`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shading_mapping: Option<ShadingMapping>,
+    /// How an `image` reads its picture. Usual: `pixel`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_sampling: Option<ImageSampling>,
+    /// What an `image` shows past the edges of its picture. Usual: `wrap`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_edges: Option<ImageEdges>,
     /// The width of an outline, thickness × S × W, from 0 to 1000000. The
     /// outline is centered on the edge. Usual: 0.02.
     #[serde(default, skip_serializing_if = "Option::is_none")]
