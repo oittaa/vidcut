@@ -11,5 +11,5 @@
 - The Text+ toolbar of the viewer.
 - The tab stops of Text+.
 - Pictures that reach outside the frame: a Merge or a Tracker with Flatten Transform on keeps its picture there.
-- Measure a chain of two Merges that both move the picture: whose filter and Edges read it.
+- Measure a chain of two Merges with Duplicate or Mirror on the outer Merge, and a chain of three Merges with Edges.
 - Measure a Merge kernel wider than 64 pixels with Wrap, Duplicate and Mirror, for example Sinc at Size 0.05.

@@ -212,7 +212,7 @@ fn the_gate_reads_its_own_track_and_not_the_key() {
     let mut samples = vec![0.25f32; RATE as usize];
     run.run_keyed(&mut samples, Some(&vec![0.0; RATE as usize]));
     let end = gain_db(samples[samples.len() - 1]);
-    assert_eq!((end * 1000.0).round() / 1000.0, -8.265);
+    assert_eq!((end * 1000.0).round() / 1000.0, -8.165);
 }
 
 #[test]

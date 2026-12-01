@@ -3685,11 +3685,20 @@ The transform of the foreground (pp. 2213, 2218):
   - With Flatten Transform on in A, the edge is soft: A reads its foreground, and B reads that picture. On in B only, the edge stays hard.
   - A Blur with Blur Size 0 between A and B ends the chain. A Merge at its defaults between them keeps it.
   - A Blend of 0.5 on A keeps the chain. A mask on A that covers the frame also keeps it.
-  - The Edges of A act on the read through the two transforms. With Wrap on A, the foreground fills the frame of B, also with Canvas on B.
   - In a chain, the foreground of A shows in B also outside the frame of A.
-  - In the reads of a chain where B does not move the picture, the read used the filter of A.
+  - The read uses the filter of A, with the sum of the moves of A and B. 3 cases with moves under a pixel show it.
+    - Example: Nearest Neighbor on A and Linear on B, with moves of 0.3 and 0.4 pixels. Pixel 960 is 1. Two reads give 0.4.
+    - The read also uses the filter of A where B does not move the picture.
+  - Each Merge applies its own Edges to the place in its own input. Then A reads its foreground once, at the place that results (4 cases).
+    - Example: Wrap on B and Canvas on A, each with a move of −100 pixels. Pixel 1868 of B reads place 1968 of A.
+    - That place wraps to 48, and A reads place 148 of its foreground.
+    - The Canvas of B does not clear the places outside the frame of A. There, A gives the picture of its own Edges.
+    - The Edges of A alone, or the Edges of B alone, do not fit the cases.
+    - The cases have Wrap and Canvas on B, and each of the four Edges on A. Duplicate and Mirror on B are not measured.
   - The picture of A outside its frame stays also with Flatten Transform on. Four setups show it, with a Merge and with a Tracker.
-  - vidcut: B reads the foreground of A through the two transforms, with the filter and the Edges of A.
+  - vidcut: B reads the foreground of A once, through the two transforms, with the filter of A. The Edges act as measured.
+    - vidcut: Duplicate and Mirror on B act by the same rule (not measured).
+    - vidcut: when the outer two of three chained Merges have Edges other than Canvas, the inner one draws its picture first (not measured).
   - vidcut: the background of A goes through the transform of B, with the filter and the Edges of B (not measured).
   - vidcut: a picture with Flatten Transform on ends at the frame of its node ([todo](todo/title-nodes.md)).
   - vidcut: a node joins its transform only when each node that takes its picture moves it (not measured).
@@ -3776,6 +3785,7 @@ The transform of the foreground (pp. 2213, 2218):
     - vidcut: with Wrap, Duplicate or Mirror, a foreground that gets smaller is read across, then down. Each pass reads 4096 pixels at most.
     - A wider kernel reads every second pixel or fewer. Only a Size under 0.002 makes a kernel that wide.
     - vidcut: a read through a corner pin, with those Edges, reads 64 pixels at most across and down (not measured).
+    - vidcut: so does a read of a chain where both Merges have Edges other than Canvas (not measured).
     - vidcut: a kernel reads the pixels from −1048576 to 1048576 at most.
     - Only a Size under 0.000004 reaches past them, or a Size over 250000 with Invert Transform.
 - Window Method: Hanning. It shows only with Sinc and Bessel. It has Hanning, Hamming, Blackman and Kaiser (p. 2217). t is d over the reach of the filter:
@@ -7383,15 +7393,26 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
     - Mix 50 and Mix 100 of one setting add the input to the compressed sound. The input has the gain (Mix/100)². Thus Mix 100 adds the full input.
     - The Limiter is a Compressor with the ratio 20, no Knee, and its own threshold and times.
     - An Expander lowers the gain by (ratio − 1) dB for each dB of the level below the threshold, down to the Range.
-    - A Gate lowers the gain by 4 dB for each dB of the level below the threshold, down to the Range. A Gate also lowers the gain by 0.1 dB.
+    - A Gate lowers the gain by 4 dB for each dB of the level below the threshold, down to the Range.
     - The order is the Expander or Gate, the Compressor, the Limiter and Make Up.
+    - With each module off, a Make Up of 20 dB does not change the sound (1 case).
+    - Some tracks keep a fixed loss of 0.1 dB, also with the Dynamics off. It is a fault ([gotchas](gotchas.md#resolves-renders)).
+      - vidcut does not copy it. A Gate and a Limiter have no fixed loss.
     - The window shows rounded times and ratios. The processor uses values near them. For example, a shown Attack of 17 ms is 16.818 ms.
   - The Sidechain has these rules:
     - On is gray and cannot be clicked until a Source is set. A Source with On off changes nothing.
     - The Source menu of a track lists `--` and the other tracks. It lists no bus (4 timelines, 1 to 6 buses).
     - With On, the detector of the Compressor reads only the Source. The rules above apply with the Source as the input of the detector.
-    - The Source is the sound of its clips after their Volume, and before the mute, the fader and the pan of its track.
-    - The Sidechain feeds only the Compressor. The Expander or Gate reads its own track. The Limiter was not measured.
+    - The Source is the sound of its track after the equalizer, the Dynamics and the Ducker of the track (1 timeline, 3 processors).
+      - An equalizer Gain of −20 dB lowers the Source by 20 dB. A Ducker of 10 dB lowers it by 10 dB.
+      - A Compressor at 0 dB and 2:1 with Make Up 20 dB raises the Source by 20 dB. The Source is not cut at 0 dBFS.
+      - The Source is after the Volume of the clips, and before the mute, the fader and the pan of its track.
+      - The order of the equalizer and the Dynamics in the Source is not measured.
+    - The Sidechain feeds only the Compressor. The Expander or Gate reads its own track.
+    - The Limiter reads its own track after the Compressor, also with On (4 renders).
+    - A Limiter below its threshold does not change the gain (4 timelines, 3 frame rates, 3 thresholds).
+      - Above the threshold, the gain falls 0.95 dB for each dB, as the rules above give (4 levels at one threshold).
+    - The reset button sets the values of the Fairlight page. It turns On off and keeps the Source (1 case).
     - On stays on while the Compressor is off.
     - Listen adds the bus B2 Listen to the timeline and gives the track a Bus Send to it.
     - Listen sets the monitor source of the Control Room to Sidechain, with the meters Bus 1 and Listen.
@@ -7431,19 +7452,23 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
     - A change applies at once. A drag on a field makes one change when it stops.
     - Reset and Close are at the bottom of the window.
   - vidcut uses the processor above with the typed values. The ranges are those of the window, and the defaults are the shown values.
+  - vidcut: Make Up applies also with each module off ([todo](todo/audio-page.md)).
   - vidcut: Mix goes in a straight line from the compressed sound at 0 to the input at 100, as the manual says.
   - vidcut: other sample rates also run the detector once in each 3 samples (not measured).
   - vidcut: `dynamics.sidechain` holds `on` and the `source` track. `on` needs a source, and a track cannot be its own source.
   - vidcut: the Compressor column of the window has Source and Sidechain. Source lists `--` and the other audio tracks.
   - vidcut: the Source is the mix of the clips of its track, with their Volume, pan, fades and effects.
   - vidcut: the Source also has the sound of the compound clips of its track. Their tracks keep their mute, solo, fader, pan and effects.
-  - vidcut: the mute, solo, fader, pan and ducking of the Source track do not change the Source. Solo, ducking and the effects of the clips are not measured.
+  - vidcut: then the Source gets the ducking, the Dialogue Leveler, the Dynamics and the equalizer of its track, in this order.
+  - vidcut: the Compressor of the Source track reads its own track there, also with a Sidechain. This and the Dialogue Leveler are not measured.
+  - vidcut: the mute, solo, fader and pan of the Source track do not change the Source. Solo and the effects of the clips are not measured.
   - vidcut: the Source follows its track when the tracks are renumbered. When its track goes away, the Sidechain goes off with no Source.
   - vidcut has no Listen ([todo](todo/audio-page.md)).
   - vidcut: a track inside a compound clip has no Sidechain. Its Compressor reads its own track ([todo](todo/audio-page.md)).
   - vidcut: `dynamics.preset` applies a named preset before the other fields. A preset also turns the Dynamics on.
   - vidcut: the Preset menu shows the matching preset, Default or Custom.
   - vidcut: a number field of the window also takes its unit. Thus the Ratio takes "4:1" and "4", and Make Up takes "3 dB".
+  - vidcut: Reset of the window keeps the Source of the Sidechain and turns it off. With no Source, it takes the Dynamics off the track.
   - vidcut: a Compressor at −30 dB and 4:1 gives gains 0.8% larger than the measured gains, with and without the Sidechain.
     - Example: a constant −12.04 dBFS gives −13.47 dB, and Resolve gives −13.36 dB. The Sidechain at −6 dBFS gives −17.94 dB, and Resolve gives −17.80 dB.
     - Thus the processor uses a ratio near the shown 4.0:1, and vidcut uses the typed value.
@@ -10730,18 +10755,29 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - Block k is active where a source is at or above the Threshold from 10k + W to 10k + W + 10 ms.
     - Each run of active blocks from block F to block L gives a fall and a recovery:
       - The fall starts at 10F ms.
-      - The recovery starts at G = 10 × (L + 2 + n) ms + Hold. n is (Lookahead + Rise Time) / 9 ms, rounded down.
+      - The recovery starts at G = 10 × (L + 2 + n + h) ms. n is (Lookahead + Rise Time) / 9 ms, rounded down.
+      - h is the Hold in blocks. A remainder of 3, 4 or 5 ms goes up, and 1 or 2 ms goes down (10 Holds from 0 to 400 ms).
+      - Thus a Hold of 13 ms acts as 20 ms, and 72 ms acts as 70 ms. The Hold does not change the fall.
+      - W and n use the typed Lookahead and Rise Time (17 Rise Times).
     - Each block has one target, from the curves at the end of the block, at the time t:
-      - Fall: −A × (1 − cos(π (t − 10F) / R)) / 2 dB, and −A dB after the Rise Time R.
+      - Fall: −A × (1 − cos(π (t − 10F) / R)) / 2 dB, and −A dB after R.
+      - R is the Rise Time rounded to 10 ms. 5 ms goes up: 15 ms acts as 20 ms, and 34 ms as 30 ms (7 Rise Times).
       - Recovery: −A × (1 + cos(π (t − G) / T)) / 2 dB, and 0 dB after the Recovery Time T.
-      - The target of a run is the higher of its two curves. With several runs, the lowest target applies.
+      - The target of a run is the higher of its two curves.
+    - A run takes over from its fall start. Its fall starts at the point of its curve with the target of the block before.
+      - Thus a fall during a recovery starts from the level of that recovery (8 pairs of sources).
+      - Thus a fall that starts at or before the recovery start keeps the full dip (16 pairs).
+      - Thus the Hold counts from the end of the last source.
     - The gain goes to the target of its block through a one-pole filter on the linear gain. Its time constant is 4.5954 ms.
     - The gain changes once each 16 samples. The steps start at each block.
     - Thus the fall starts on the grid, Lookahead + Rise Time + 10 to 20 ms before the source.
     - Thus a fall with a Rise Time of 10 ms lasts 46 ms. A longer Rise Time comes closer to a half cosine in dB.
-    - Thus the recovery starts on the grid. In the renders, it starts 145 to 204 ms after the source ends. It lasts the Recovery Time.
-    - The rule gives each sample of the 14 renders of Resolve within 0.002 dB where the source is silent.
-    - The renders have Rise Times from 10 to 400 ms and Lookaheads of 0, 15 and 100 ms. Their Hold is 150 ms, and their Recovery Time is 750 ms.
+    - Thus the recovery starts on the grid. It lasts the Recovery Time.
+    - Thus with a Hold of 0 ms, the recovery can start up to 4.4 ms before the source ends.
+    - The rule gives each sample of 31 renders of Resolve within 0.002 dB where the source is silent.
+    - The renders have Rise Times from 10 to 400 ms, Lookaheads of 0, 15 and 100 ms and Holds from 0 to 400 ms. Their Recovery Time is 750 ms.
+    - vidcut: a Hold remainder from 2.5 ms goes up. The remainders between 2 and 3 ms, and from 6 to 9 ms, are not measured.
+    - vidcut: a Rise Time remainder from 5 ms goes up. The remainders 1, 2, 7, 8 and 9 ms are not measured.
     - vidcut reads the peak of each 1 ms of a source file (`Env::fine_audio_levels`). Thus a block can change where a source starts within 1 ms of a block edge.
   - **Speech:**
     - A source is active from s to e.

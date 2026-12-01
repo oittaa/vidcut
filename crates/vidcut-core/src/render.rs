@@ -239,10 +239,12 @@ pub struct SidechainMix {
     /// clips, after the volume of their clips.
     pub audio: Vec<Vec<AudioPiece>>,
     /// The strips of those lanes. The first is that of the source track, with
-    /// none of its mute, fader, pan, pan law or effects: each channel passes
-    /// at 0 dB. The others are those of the tracks of its compound clips, as
-    /// in the plan.
+    /// its leveler, Dynamics and equalizer, and none of its mute, fader or
+    /// pan. Its Dynamics read their own sound. The others are those of the
+    /// tracks of its compound clips, as in the plan.
     pub strips: Vec<Strip>,
+    /// The ducking of the source track, on the lanes above.
+    pub ducking: Vec<Ducking>,
 }
 
 impl SidechainMix {
@@ -265,6 +267,7 @@ impl SidechainMix {
                 sends: Vec::new(),
                 muted: false,
             }],
+            ducking: Vec::new(),
         }
     }
 }
@@ -4588,12 +4591,19 @@ fn sidechain_of(
     source: &str,
     span: (i64, i64),
 ) -> Result<SidechainMix> {
-    let mut key = SidechainMix::of_lanes(Vec::new());
     let Some(si) = p.track_index(source) else {
-        return Ok(key);
+        return Ok(SidechainMix::of_lanes(Vec::new()));
+    };
+    let mut key = SidechainMix {
+        audio: Vec::new(),
+        strips: Vec::new(),
+        ducking: Vec::new(),
     };
     let mut strip_of = vec![None; p.tracks.len()];
-    strip_of[si] = Some(0);
+    let own = strip_for(p, None, (si, false), &mut key.strips, &mut strip_of);
+    key.strips[own].pan = 0.0;
+    key.strips[own].law = PanLaw::Stereo;
+    key.strips[own].gain_db = 0.0;
     let quiet = |i: usize| within.and_then(|w| w.get(i)).is_some_and(|n| n.quiet);
     for ti in 0..p.tracks.len() {
         let chain = hosts(within, ti);
@@ -4611,6 +4621,14 @@ fn sidechain_of(
             key.strips[b].lanes.extend(first..key.audio.len());
         }
     }
+    let lanes = vec![
+        LaneTrack {
+            track: source.to_string(),
+            volume_db: 0.0,
+        };
+        key.audio.len()
+    ];
+    key.ducking = crate::duck::planned(p, &lanes, span.0, span.1);
     Ok(key)
 }
 

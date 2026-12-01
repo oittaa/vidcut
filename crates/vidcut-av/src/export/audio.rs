@@ -1851,6 +1851,7 @@ impl AudioMix {
 
     fn keyed(key: &SidechainMix, rate: u32, channels: u16, declick: i64) -> Self {
         let mut mix = Self::of(&key.audio, rate, channels, declick);
+        mix.duck(&key.ducking);
         mix.arrange(&key.strips, &[], 0);
         mix
     }

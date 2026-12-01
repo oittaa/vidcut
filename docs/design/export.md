@@ -549,8 +549,11 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - `Feed::pull` gives that mix before the fader, with the gain of the fader. `Feed::gather` and `AudioMix::mix` apply the gain.
   - A strip whose Compressor has a `Sidechain` gets a `SidechainMix` as its `key` (`render::sidechain_of`).
   - The `SidechainMix` holds the lanes and strips of the source track and of the tracks of its compound clips.
-  - Its first strip is that of the source track, with no mute, solo, fader, pan, ducking or effects. The other strips keep theirs.
-  - That first strip has the stereo law at the center (`SidechainMix::of_lanes`). Thus each channel of a mono source passes at 0 dB.
+  - Its first strip is that of the source track, with its leveler, Dynamics and equalizer, and no mute, solo, fader or pan. The other strips keep theirs.
+  - That first strip has the stereo law at the center. Thus each channel of a mono source passes at 0 dB.
+  - The Dynamics of that first strip have no `key`. Thus its Compressor reads its own sound.
+  - The `ducking` of the `SidechainMix` dips its lanes as the ducking of the source track does (`duck::planned`). `duck::hear` measures it with the ducking of the plan.
+  - Why: the measured Source comes after the equalizer, the Dynamics and the Ducker of its track, and before its fader.
   - `Mixed::process` reads the `SidechainMix` through an `AudioMix` of its own. `Dynamics::run_keyed` gives that mix only to the detector of the Compressor.
   - The `SidechainMix` seeks with its strip (`Mixed::seek_key`).
   - A track inside a compound clip has its `Sidechain` off in the plan, as its ducking is.
@@ -637,6 +640,8 @@ Ducking ([spec D76](../spec.md#12-decisions-on-gaps-and-contradictions)):
   - By speech, `Dip::gain_db` is the lowest gain of the active parts near the sample: their fall, full dip and recovery.
   - By level, `DipGrid` puts the plan on the grid of the timeline. `Dip::heard` then makes the blocks of the gain (`duck::Steps`).
   - `duck::Steps` keeps a target and a start gain for each block where the gain is not 0 dB. A sample takes the filter's step from the start gain toward the target.
+  - `duck::Steps` puts the Hold and the Rise Time of the curves on the blocks (`HOLD_ROUNDING`, `RISE_ROUNDING`).
+  - Each run of active blocks fills the blocks from its fall start. Its fall starts from the target of the block before.
   - Why a table: the filter needs the blocks before the sample, and the mixer asks for each sample.
 
 Voice Isolation:
@@ -1522,6 +1527,10 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - The registers of a kept `Chained` stay held for each node that takes it.
   - At such an input, the node holds the `Chained` as its foreground (`place::Fore`). At another input, it draws it first (`place::plain`).
   - `place::expand` draws a kept foreground on the pixels of the node that takes it. The two maps join into one (`place::after`). Thus the foreground is read once.
+  - Edges other than Canvas on the node that takes it give a `place::Fold` in `Merging.fold`. It holds the map into the frame of the kept node, the edges and the map after them.
+    - The shader applies those edges between the two maps (`merge_fold`). Then the read applies the edges of the kept node.
+    - A read has one fold. Where a second fold comes, the kept node draws its own picture first.
+    - Why: each Merge applies its edges to the place in its own input ([spec](../spec.md#the-merge)).
   - The background of the kept node goes through the map of the node that takes it, with the filter and the edges of that node.
   - The masks of the kept node read through the same map (`Merging.mask_map`).
   - The kept node draws its sum on those pixels. The node that takes it reads that picture with no move.
@@ -1613,6 +1622,7 @@ The draw:
     - The work picture has a column for each column of the first step, also outside the frame with a turn. It has the rows of the foreground.
     - Then `merge_read` reads down that picture, with `merge_along`. Each pass reads at most `MERGE_ALONG_MOST` pixels. Where the kernel is wider, it reads every n-th pixel.
     - A read through a corner pin is not along the axes. It reads at most `MERGE_CHUNK` pixels across and down, in one pass.
+    - A read with a `place::Fold` also goes in one pass. Why: the work picture holds the columns of one map, and the fold breaks that map.
     - The reach ends at `MERGE_SPAN` pixels from the corner of the foreground. Why: a Size near 0 would otherwise overflow the pixel numbers.
   - `merge_cover` stops the coverage of Normal and Screen at 1 when `Merging.clamp` is on.
   - The masks of a Merge go into one picture before the draw (`mask_room`, `mask_made`). `fs_merge` then mixes the background and the result by the mask and Blend.

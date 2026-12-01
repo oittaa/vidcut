@@ -35,9 +35,8 @@
 - The Channels field of Individual Clips in place of the Output Tracks.
 - The Output Tracks of the Export page after a switch of the timeline. Measure why one row kept Bus 2 and others became Bus 1.
 - The Dynamics of a bus: a Compressor with a track or a bus as the Sidechain Source, and a Limiter.
-- Measure the Sidechain with Dynamics, an equalizer or ducking on the Source track. vidcut takes the Source before them.
+- Measure Make Up with each module off on two more timelines. vidcut applies it.
 - Listen of the Sidechain: the bus Listen, the Bus Send of the track and the monitor source Sidechain. The render does not change.
-- Measure the Sidechain with the Limiter on. vidcut gives the Sidechain only to the Compressor.
 - The Sidechain of a track inside a compound clip. vidcut turns it off.
 - The Sidechain meter of the Dynamics window.
 - User presets of the Dynamics window: save, load and delete.
@@ -53,5 +52,3 @@
 - The Sound Library.
 - Dolby Atmos, Ambisonics and MPEG-H.
 - The Pitch and the Music Remixer of a clip in the Inspector.
-- Measure the Ducker by Sound level with a Hold other than 150 ms. Measure it with a Rise Time that is not a multiple of 10 ms.
-- Measure the Ducker when a source starts again during the Hold or the recovery.

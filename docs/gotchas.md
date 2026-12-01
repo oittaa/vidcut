@@ -1054,6 +1054,13 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - A gain of 0 dB or −12 dB on the Notch band gives the same render.
   - In the same clip, a Hi-Pass band and a Bell band change the sound.
   - vidcut does not copy this fault. A Notch band cuts its frequency, with a fixed width (`NOTCH_Q`, [spec §9](spec.md#9-audio-pp-642-649650-743744-771-773-778779)).
+- **A track can keep a loss of 0.100 dB.**
+  - Some tracks give 0.100 dB less than the same clip on a new track. The loss is the same on all samples.
+  - An open Gate gave the loss on one track. The reset button of the Dynamics window gave it on another track.
+  - On two more tracks, the loss came with no change to their timeline. The cause is not known.
+  - The loss stays with the Gate off and with the Dynamics off. No known action removes it.
+  - Other tracks of the same project gave no loss at the same time.
+  - vidcut does not copy this fault. A Gate and a Limiter have no fixed loss ([spec §9](spec.md#9-audio-pp-642-649650-743744-771-773-778779)).
 - **The Gain of a Key Mixer input does not blend between keyframes.**
   - With keyframes at frames 20 and 40, frames 25, 30 and 35 render as frame 20. Frame 40 has the new Gain.
   - A grade file with both keyframes written in full gives the same.
