@@ -3325,7 +3325,7 @@ fn fs_soft_over(in: Out) -> @location(0) vec4<f32> {
     return p + back * (1.0 - p.a);
 }
 
-const IMAGE_AREA_MOST: f32 = 16.0;
+const IMAGE_AREA_MOST: f32 = 32.0;
 
 struct ImageFill {
     how: vec4<f32>,
@@ -3396,12 +3396,13 @@ fn fs_image_fill(in: Out) -> @location(0) vec4<f32> {
     let across = image_step(q, vec2<i32>(1, 0), st);
     let down = image_step(q, vec2<i32>(0, 1), st);
     let reach = max(length(across * vec2<f32>(size)), length(down * vec2<f32>(size)));
-    let n = i32(clamp(ceil(reach), 1.0, IMAGE_AREA_MOST));
+    let n = i32(clamp(ceil(2.0 * reach), 1.0, IMAGE_AREA_MOST));
+    let side = 2.0 * reach / vec2<f32>(size);
     var sum = vec4<f32>(0.0);
     for (var j = 0; j < n; j++) {
         for (var i = 0; i < n; i++) {
             let o = (vec2<f32>(f32(i), f32(j)) + 0.5) / f32(n) - 0.5;
-            sum += image_blend(st + across * o.x + down * o.y, size);
+            sum += image_blend(st + side * o, size);
         }
     }
     return sum / f32(n * n) * v.a;
