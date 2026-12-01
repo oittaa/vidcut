@@ -21,14 +21,15 @@ use vidcut_core::model::{
     EbuLevel, Effect, EffectKind, EffectType, EffectValue, FastNoise, FillMethod, FilmGrain,
     FilterMethod, FindModel, FindValues, FitCharacters, GaussianBlur, Generator, Glow, GlowAlpha,
     GlowFraming, GlowOutput, Gradient, GradientRepeat, GradientStop, GradientType, GrainComposite,
-    GrainPreset, Hdr, InterpolationSpace, JoinStyle, Keyframe, Mandelbrot, MandelbrotGradient,
-    MappingLevel, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node,
-    NoiseColoring, NumberConnect, NumberOutput, PaintMode, PathCenter, Pattern, PatternChannel,
-    PatternKind, Picture, PictureTool, PivotType, Plasma, PlasmaOperation, PointOutput, Project,
-    ReferenceTime, Retime, RotationOrder, ShadingElement, Sharpen, SortBy, Speed, SubPixel,
-    Subject, TextLayout, TextPlus, Tool, ToolType, TrackKind, Tracker, TrackerMerge,
-    TrackerOperation, TransformGamma, TransformGamutMapping, TransformSpace, TransformToneMapping,
-    Upscaler, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
+    GrainPreset, Hdr, ImageEdges, ImageSampling, InterpolationSpace, JoinStyle, Keyframe,
+    Mandelbrot, MandelbrotGradient, MappingLevel, Mask, MaskChannel, Merge, MergeEdges,
+    MergeOperator, MosaicBlur, Node, NoiseColoring, NumberConnect, NumberOutput, PaintMode,
+    PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Plasma,
+    PlasmaOperation, PointOutput, Project, ReferenceTime, Retime, RotationOrder, ShadingElement,
+    ShadingMapping, Sharpen, SortBy, Speed, SubPixel, Subject, TextLayout, TextPlus, Tool,
+    ToolType, TrackKind, Tracker, TrackerMerge, TrackerOperation, TransformGamma,
+    TransformGamutMapping, TransformSpace, TransformToneMapping, Upscaler, Vignette, VignetteMode,
+    VignetteShape, WindowMethod, ZoomBox,
 };
 use vidcut_core::ops::picture::{cleared, effect_checked, has_picture};
 use vidcut_core::place::{crop_unit, mapped};
@@ -2051,22 +2052,52 @@ fn shading_rows(
             let stops = (s.colors(), !s.stops.is_empty(), None);
             let name = format!("{} {e}", n.name);
             gradient_rows(ui, (slot, &name), stops, &mut own);
-            let levels = (
-                &MappingLevel::ALL[..],
-                MappingLevel::label as fn(MappingLevel) -> &'static str,
+        }
+        ColorType::Image => {
+            let samplings = (
+                &ImageSampling::ALL[..],
+                ImageSampling::label as fn(ImageSampling) -> &'static str,
             );
-            let now = (s.mapped(), MappingLevel::default());
+            let now = (s.sampling(), ImageSampling::default());
+            let row = (slot, "Image Sampling", "image_sampling");
+            choice_row(ui, row, now, samplings, &mut own);
+            let edges = (
+                &ImageEdges::ALL[..],
+                ImageEdges::label as fn(ImageEdges) -> &'static str,
+            );
+            let now = (s.edges(), ImageEdges::default());
             choice_row(
                 ui,
-                (slot, "Mapping Level", "mapping_level"),
+                (slot, "Image Edges", "image_edges"),
                 now,
-                levels,
+                edges,
                 &mut own,
             );
-            value(ui, &mut own, V::MappingAngle, "Mapping Angle");
-            value(ui, &mut own, V::MappingSize, "Mapping Size");
-            value(ui, &mut own, V::MappingAspect, "Mapping Aspect");
+            let fits = (
+                &ShadingMapping::ALL[..],
+                ShadingMapping::label as fn(ShadingMapping) -> &'static str,
+            );
+            let now = (s.fitting(), ShadingMapping::default());
+            let row = (slot, "Shading Mapping", "shading_mapping");
+            choice_row(ui, row, now, fits, &mut own);
         }
+    }
+    if s.coloring().mapped() {
+        let levels = (
+            &MappingLevel::ALL[..],
+            MappingLevel::label as fn(MappingLevel) -> &'static str,
+        );
+        let now = (s.mapped(), MappingLevel::default());
+        choice_row(
+            ui,
+            (slot, "Mapping Level", "mapping_level"),
+            now,
+            levels,
+            &mut own,
+        );
+        value(ui, &mut own, V::MappingAngle, "Mapping Angle");
+        value(ui, &mut own, V::MappingSize, "Mapping Size");
+        value(ui, &mut own, V::MappingAspect, "Mapping Aspect");
     }
     value(ui, &mut own, V::SoftnessX, "Softness X");
     value(ui, &mut own, V::SoftnessY, "Softness Y");

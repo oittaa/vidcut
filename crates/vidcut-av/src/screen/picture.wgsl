@@ -3325,6 +3325,89 @@ fn fs_soft_over(in: Out) -> @location(0) vec4<f32> {
     return p + back * (1.0 - p.a);
 }
 
+const IMAGE_AREA_MOST: f32 = 32.0;
+
+struct ImageFill {
+    how: vec4<f32>,
+    at: vec4<i32>,
+};
+
+@group(0) @binding(0) var<uniform> image_fill: ImageFill;
+
+fn image_texel(i: vec2<i32>, size: vec2<i32>) -> vec4<f32> {
+    let edges = u32(image_fill.how.x + 0.5);
+    if edges == 1u {
+        return textureLoad(merge_front, ((i % size) + size) % size, 0);
+    }
+    if edges == 2u {
+        return textureLoad(merge_front, clamp(i, vec2<i32>(0), size - 1), 0);
+    }
+    if any(i < vec2<i32>(0)) || any(i >= size) {
+        return vec4<f32>(0.0);
+    }
+    return textureLoad(merge_front, i, 0);
+}
+
+fn image_blend(p: vec2<f32>, size: vec2<i32>) -> vec4<f32> {
+    let x = p * vec2<f32>(size) - 0.5;
+    let i = vec2<i32>(floor(x));
+    let f = x - floor(x);
+    let top = mix(image_texel(i, size), image_texel(i + vec2<i32>(1, 0), size), f.x);
+    let low = mix(image_texel(i + vec2<i32>(0, 1), size), image_texel(i + vec2<i32>(1, 1), size), f.x);
+    return mix(top, low, f.y);
+}
+
+fn image_inside(q: vec2<i32>) -> bool {
+    return all(q >= vec2<i32>(0)) && all(q < image_fill.at.zw);
+}
+
+fn image_step(q: vec2<i32>, d: vec2<i32>, st: vec2<f32>) -> vec2<f32> {
+    if image_inside(q + d) {
+        let v = textureLoad(blur_source, q + d, 0);
+        if v.a > 0.0 {
+            return v.xy / v.a - st;
+        }
+    }
+    if image_inside(q - d) {
+        let v = textureLoad(blur_source, q - d, 0);
+        if v.a > 0.0 {
+            return st - v.xy / v.a;
+        }
+    }
+    return vec2<f32>(0.0);
+}
+
+@fragment
+fn fs_image_fill(in: Out) -> @location(0) vec4<f32> {
+    let q = vec2<i32>(in.position.xy);
+    let v = textureLoad(blur_source, q, 0);
+    if v.a <= 0.0 {
+        return vec4<f32>(0.0);
+    }
+    let st = v.xy / v.a;
+    let size = vec2<i32>(textureDimensions(merge_front));
+    let sampling = u32(image_fill.how.y + 0.5);
+    if sampling == 0u {
+        return image_texel(vec2<i32>(floor(st * vec2<f32>(size))), size) * v.a;
+    }
+    if sampling == 1u {
+        return image_blend(st, size) * v.a;
+    }
+    let across = image_step(q, vec2<i32>(1, 0), st);
+    let down = image_step(q, vec2<i32>(0, 1), st);
+    let reach = max(length(across * vec2<f32>(size)), length(down * vec2<f32>(size)));
+    let n = i32(clamp(ceil(2.0 * reach), 1.0, IMAGE_AREA_MOST));
+    let side = 2.0 * reach / vec2<f32>(size);
+    var sum = vec4<f32>(0.0);
+    for (var j = 0; j < n; j++) {
+        for (var i = 0; i < n; i++) {
+            let o = (vec2<f32>(f32(i), f32(j)) + 0.5) / f32(n) - 0.5;
+            sum += image_blend(st + side * o, size);
+        }
+    }
+    return sum / f32(n * n) * v.a;
+}
+
 struct WindowKeying {
     map0: vec4<f32>,
     map1: vec4<f32>,
