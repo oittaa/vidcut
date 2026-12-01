@@ -10,9 +10,21 @@ fn attend_layout(d: u32, bq: u32) -> (u32, u32, u32) {
     (ko, vo, (ko + KEYS * 9).max(vo + values))
 }
 
+fn attend_bq(lq: u32) -> u32 {
+    if lq >= 64 { 64 } else { 16 }
+}
+
+fn attend_bytes(d: u32, bq: u32) -> u32 {
+    let (_, _, size) = attend_layout(d, bq);
+    size * 16 + bq * 4 * 4
+}
+
 pub(super) fn attend_fits(d: u32) -> bool {
-    let (_, _, size) = attend_layout(d, 64);
-    d.is_multiple_of(4) && size * 16 + 64 * 4 * 4 <= SHARED
+    d.is_multiple_of(4) && attend_bytes(d, 64) <= SHARED
+}
+
+pub(crate) fn attend_fits_gpu(gpu: &Gpu, d: u32, lq: u32) -> bool {
+    d.is_multiple_of(4) && attend_bytes(d, attend_bq(lq)) <= gpu.shared_bytes()
 }
 
 fn attend_source(d: u32, bq: u32) -> String {
@@ -1547,14 +1559,13 @@ pub(crate) fn attend(ops: &mut Ops, h: &Heads, q: Rows, k: Rows, v: Rows, out: R
             ops.gpu.pipe(&format!("mask-flash-{d}"), || flash_source(d)),
         )
     } else {
+        let bq = attend_bq(h.lq);
+        let bytes = attend_bytes(d, bq);
         assert!(
-            attend_fits(d),
-            "unaligned attention head width {d} exceeds 32-bit shared memory"
+            d.is_multiple_of(4) && bytes <= ops.gpu.shared_bytes(),
+            "32-bit attention (d={d}, bq={bq}) requires {bytes} bytes of workgroup memory, device has {}",
+            ops.gpu.shared_bytes()
         );
-        let bq = match h.lq >= 64 {
-            true => 64,
-            false => 16,
-        };
         (
             bq,
             ops.gpu
@@ -1746,8 +1757,8 @@ pub(crate) fn attend_gemm(
 #[cfg(test)]
 mod tests {
     use super::{
-        MEMORY_MASK, ROPE, SCALE, SOFTMAX, TRANSPOSE, WINDOWS, attend_source, flash_coop_source,
-        flash_coop8_layout, flash_coop16_layout, flash_source,
+        MEMORY_MASK, ROPE, SCALE, SOFTMAX, TRANSPOSE, WINDOWS, attend_bytes, attend_fits,
+        attend_source, flash_coop_source, flash_coop8_layout, flash_coop16_layout, flash_source,
     };
     use crate::compute::ops::HEADER;
 
@@ -1765,6 +1776,7 @@ mod tests {
     fn mask_shaders_compile() {
         compiles(&attend_source(72, 64));
         compiles(&attend_source(96, 64));
+        compiles(&attend_source(256, 64));
         compiles(&attend_source(16, 16));
         for d in [64, 72, 96, 128, 256] {
             compiles(&flash_source(d));
@@ -1808,5 +1820,17 @@ mod tests {
             assert_eq!(layout, expected, "coop8 d={d}");
             assert!(layout.1 <= 32_768, "coop8 d={d}");
         }
+    }
+
+    #[test]
+    fn attend_layout_bytes() {
+        assert_eq!(attend_bytes(16, 16), 4_864);
+        assert_eq!(attend_bytes(72, 64), 12_544);
+        assert_eq!(attend_bytes(96, 64), 12_544);
+        assert_eq!(attend_bytes(128, 64), 14_336);
+        assert_eq!(attend_bytes(256, 64), 22_528);
+        assert!(attend_fits(72));
+        assert!(attend_fits(96));
+        assert!(!attend_fits(256));
     }
 }

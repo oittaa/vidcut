@@ -647,15 +647,17 @@ pub fn run_all() -> Result<()> {
         false,
         false,
     )?;
-    check_attend_case(
-        &gpu,
-        &basic,
-        &own,
-        &mut rng,
-        (1, 128, 300, 1, 256),
-        false,
-        false,
-    )?;
+    if mk::flash_fits(&gpu, 256) || mk::attend_fits_gpu(&gpu, 256, 128) {
+        check_attend_case(
+            &gpu,
+            &basic,
+            &own,
+            &mut rng,
+            (1, 128, 300, 1, 256),
+            false,
+            false,
+        )?;
+    }
     check_attend_case(
         &gpu,
         &basic,
