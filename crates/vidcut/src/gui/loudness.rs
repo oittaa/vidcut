@@ -133,7 +133,8 @@ impl Workspace {
         let scale = Scale::new(target, scale, absolute);
         ui.vertical(|ui| {
             let gap = ui.spacing().item_spacing.y;
-            let head = ui.horizontal(|ui| {
+            let bottom = ui.min_rect().top() + height;
+            ui.horizontal(|ui| {
                 ui.add(egui::Label::new(RichText::new("Loudness").strong()).extend());
                 ui.label(
                     RichText::new(scale.unit())
@@ -148,9 +149,16 @@ impl Workspace {
                     }
                 });
             });
-            let mut sizer = ui.new_child(egui::UiBuilder::new().sizing_pass().invisible());
-            let foot = self.loudness_buttons(&mut sizer, &reading);
-            let bars = (height - head.response.rect.height() - foot - 2.0 * gap).max(1.0);
+            let top = ui.cursor().top();
+            let room = Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=bottom.max(top));
+            let mut foot = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(room)
+                    .layout(egui::Layout::bottom_up(egui::Align::Min)),
+            );
+            self.loudness_buttons(&mut foot, &reading);
+            let foot = foot.min_rect();
+            let bars = (foot.top() - gap - top).max(1.0);
             let zero = scale.place(Some(target));
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
@@ -193,11 +201,11 @@ impl Workspace {
                         readout(ui, "True Peak", peak, theme::colors().text);
                     });
             });
-            self.loudness_buttons(ui, &reading);
+            ui.advance_cursor_after_rect(foot);
         });
     }
 
-    fn loudness_buttons(&mut self, ui: &mut egui::Ui, reading: &Reading) -> f32 {
+    fn loudness_buttons(&mut self, ui: &mut egui::Ui, reading: &Reading) {
         ui.horizontal(|ui| {
             if ui.button(button_text(reading)).clicked() {
                 let running = !reading.running;
@@ -206,9 +214,6 @@ impl Workspace {
             if ui.button("Reset").clicked() {
                 self.send("loudness.reset", json!({}));
             }
-        })
-        .response
-        .rect
-        .height()
+        });
     }
 }

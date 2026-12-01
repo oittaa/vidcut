@@ -1605,13 +1605,15 @@ fn scale(sum: &mut [f32], gain: f32) {
     }
 }
 
-fn send_into(sum: &[f32], strip: &Mixed, sent: &Sent, pans: &[f64], into: &mut [f32]) {
-    let mut level = sum.to_vec();
-    scale(&mut level, sent.gain);
-    feed_into(&level, strip, &sent.fed, sent.pan, pans, into);
-}
-
-fn feed_into(sum: &[f32], strip: &Mixed, fed: &Fed, pan: f64, pans: &[f64], into: &mut [f32]) {
+fn feed_into(
+    sum: &[f32],
+    strip: &Mixed,
+    fed: &Fed,
+    pan: (f64, &[f64]),
+    gain: f32,
+    into: &mut [f32],
+) {
+    let (pan, pans) = pan;
     let ch = strip.channels;
     match &fed.placing {
         Placing::Panned => {
@@ -1623,26 +1625,46 @@ fn feed_into(sum: &[f32], strip: &Mixed, fed: &Fed, pan: f64, pans: &[f64], into
                 let (left, right) = strip.law.db(at);
                 let (left, right) = (decibels(left), decibels(right));
                 for (s, frame) in block.iter().zip(out.chunks_exact_mut(fed.channels)) {
+                    let s = s * gain;
                     frame[0] += s * left;
                     frame[1] += s * right;
                 }
             }
         }
         Placing::Matrix(m) => {
-            let gains: Vec<(f32, f32)> = match ch >= 2 && !pans.is_empty() {
-                true => (pans.iter())
-                    .map(|&clip| strip.law.clip_gains(pan, clip))
-                    .collect(),
-                false => vec![strip.law.track_gains(pan)],
+            let (lefts, rights) = match fed.sides {
+                true => (
+                    channels_of(strip.mask, LEFTS),
+                    channels_of(strip.mask, RIGHTS),
+                ),
+                false => (0, 0),
             };
-            if fed.sides && gains.iter().any(|&g| g != (1.0, 1.0)) {
-                let mut panned = sum.to_vec();
-                for (k, block) in panned.chunks_mut(PAN_STEP * ch).enumerate() {
-                    pan_sides(block, strip.mask, gains[k.min(gains.len() - 1)]);
+            let blocks = sum
+                .chunks(PAN_STEP * ch)
+                .zip(into.chunks_mut(PAN_STEP * fed.channels));
+            for (k, (block, out)) in blocks.enumerate() {
+                let (left, right) = match ch >= 2 && !pans.is_empty() {
+                    true => strip.law.clip_gains(pan, pans[k.min(pans.len() - 1)]),
+                    false => strip.law.track_gains(pan),
+                };
+                let frames = block
+                    .chunks_exact(ch)
+                    .zip(out.chunks_exact_mut(fed.channels));
+                for (frame, mixed) in frames {
+                    let at = |c: usize| match (lefts >> c & 1, rights >> c & 1) {
+                        (1, _) => frame[c] * gain * left,
+                        (_, 1) => frame[c] * gain * right,
+                        _ => frame[c] * gain,
+                    };
+                    match m.as_deref() {
+                        None => (mixed.iter_mut().enumerate()).for_each(|(c, o)| *o += at(c)),
+                        Some(m) => {
+                            for (o, row) in mixed.iter_mut().zip(m.chunks_exact(ch)) {
+                                *o += row.iter().enumerate().map(|(c, w)| w * at(c)).sum::<f32>();
+                            }
+                        }
+                    }
                 }
-                add_converted(&panned, ch, into, fed.channels, m.as_deref());
-            } else {
-                add_converted(sum, ch, into, fed.channels, m.as_deref());
             }
         }
     }
@@ -1672,7 +1694,7 @@ impl Feed<'_> {
                 scale(&mut inner, gain);
                 let strip = &self.strips[c];
                 match &strip.up {
-                    Some(fed) => feed_into(&inner, strip, fed, strip.pan, &pans, sum),
+                    Some(fed) => feed_into(&inner, strip, fed, (strip.pan, &pans), 1.0, sum),
                     None => {
                         for (o, s) in sum.iter_mut().zip(&inner) {
                             *o += *s;
@@ -2113,7 +2135,14 @@ impl AudioMix {
             let (mut sum, pans, gain) = feed.pull(b, n)?;
             let strip = &feed.strips[b];
             for sent in strip.sends.iter().filter(|s| s.pre) {
-                send_into(&sum, strip, sent, &pans, &mut sums[sent.fed.to]);
+                feed_into(
+                    &sum,
+                    strip,
+                    &sent.fed,
+                    (sent.pan, &pans),
+                    sent.gain,
+                    &mut sums[sent.fed.to],
+                );
             }
             if strip.muted {
                 continue;
@@ -2126,10 +2155,17 @@ impl AudioMix {
             }
             peaked(&sum, strip.channels, peaks);
             for fed in &strip.outputs {
-                feed_into(&sum, strip, fed, strip.pan, &pans, &mut sums[fed.to]);
+                feed_into(&sum, strip, fed, (strip.pan, &pans), 1.0, &mut sums[fed.to]);
             }
             for sent in strip.sends.iter().filter(|s| !s.pre) {
-                send_into(&sum, strip, sent, &pans, &mut sums[sent.fed.to]);
+                feed_into(
+                    &sum,
+                    strip,
+                    &sent.fed,
+                    (sent.pan, &pans),
+                    sent.gain,
+                    &mut sums[sent.fed.to],
+                );
             }
         }
         let mut tracks = match sums.is_empty() {
