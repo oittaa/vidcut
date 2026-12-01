@@ -417,6 +417,8 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - Each changed frame outdates the tracked frames past it, away from the reference frame (`grade_masks::outdated`). Their maps go.
   - A frame that loses the last click of a subject also outdates itself, because it keeps no map of that subject.
   - A change of Quality changes all the subjects of all the frames with clicks, and outdates all the tracked frames.
+  - A reset of the Mask Settings (`reset`) sets Quality and the Matte Finesse to the defaults. It also clears `tracked` and `current`, so the tracked maps go.
+  - `grade.mask.clear` with `at` deletes the clicks of one frame in one step.
   - `masks::Size::of` gives the model from Quality: SAM 2.1 tiny for Faster, SAM 2.1 large for Better. Each need holds it.
     - Why no SAM 2.1 base+: it is slower than tiny, and its masks are not better.
     - On DAVIS 2017 val, with one click on each object, vidcut's J&F is 70.1 (tiny), 68.0 (base+) and 75.5 (large).
@@ -483,12 +485,14 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 - The delete button of a row also sends a `player.seek` to the frame of the click. A right-click opens Delete Stroke.
 - Mask Settings hides the right half (`MaskPalette::hide_settings`).
 - The right half draws Quality and the Matte Finesse (`magic_mask::mask_settings`).
+  - The round arrow next to Quality sends the reset.
   - `MaskPalette` holds a changed value while the mouse button is down. Then `grade.mask.set` goes with the changed fields.
 - Mask Overlay is a switch of `MaskPalette`. `Workspace::mask_overlay` gives the clip and the node.
   - The node counts the nodes of all the node stack layers (`Grade::stacked_node`).
   - `Viewer::sync_overlay` hands them to the viewer thread. That thread sets `overlay` on the `Placed` of the clip.
   - Such a clip takes `Graded::overlaid`: the passes up to the tap of the node, then `Pass::Tint` with its key (`fs_mask_tint`).
 - The Delete key deletes the selected click (`Workspace::delete_mask_click`).
+- The menu of the palette title has Clear All Strokes and Clear All Strokes at Current Frame (`magic_mask::mask_menu`, `Workspace::mask_menu_act`).
 
 **The model.** `AvEnv::subject_masks` renders the frame of the plan in float with `floats_sized`. Then `mask::find` in vidcut-av runs SAM 2.1:
 

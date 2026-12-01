@@ -654,9 +654,12 @@ pub fn describe_at(
                 "grade.mask.click" if d.flag("negative") =>
                     "Take a part away from the Magic Mask of",
                 "grade.mask.click" => "Add to the Magic Mask of",
+                "grade.mask.set" if d.flag("reset") => "Reset the Mask Settings of",
                 "grade.mask.set" => "Change the Magic Mask of",
                 "grade.mask.clear" if d.params.get("click").is_some() =>
                     "Delete a Magic Mask click of",
+                "grade.mask.clear" if d.params.get("at").is_some() =>
+                    "Delete the Magic Mask clicks of a frame of",
                 "grade.mask.clear" => "Clear the Magic Mask of",
                 "grade.mask.track" => "Track the Magic Mask of",
                 _ => "Link the nodes of",

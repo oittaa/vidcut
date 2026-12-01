@@ -375,10 +375,11 @@ fn mask_settings(
     (mask, shown): (&MagicMask, MaskFinesse),
     rows: &Rows,
     sends: &mut Vec<Asks>,
-) -> Option<MaskFinesse> {
+) -> (Option<MaskFinesse>, bool) {
     let has = has_clicks(mask, rows.locked);
     let usual = MaskFinesse::default();
     let mut f = shown;
+    let mut reset = false;
     egui::Grid::new("mask_settings")
         .num_columns(4)
         .show(ui, |ui| {
@@ -394,6 +395,12 @@ fn mask_settings(
                             Workspace::mask_target(rows.of, rows.n, json!({ "quality": q }));
                         sends.push(vec![("grade.mask.set", params)]);
                     }
+                }
+                let back = egui::Button::new(icon::ARROW_COUNTER_CLOCKWISE).small();
+                if ui.add_enabled(has, back).on_hover_text("Reset").clicked() {
+                    let params = Workspace::mask_target(rows.of, rows.n, json!({ "reset": true }));
+                    sends.push(vec![("grade.mask.set", params)]);
+                    reset = true;
                 }
             });
             ui.end_row();
@@ -421,7 +428,31 @@ fn mask_settings(
             amount(ui, ("White Clip", has), &mut f.white_clip, white);
             ui.end_row();
         });
-    (f != shown).then_some(f)
+    ((f != shown && !reset).then_some(f), reset)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MaskMenu {
+    ClearAll,
+    ClearFrame,
+}
+
+pub(super) fn mask_menu(ui: &mut Ui, grade: &Grade, n: u32) -> Option<MaskMenu> {
+    let locked = grade.node(n).is_some_and(|d| d.locked);
+    let has = has_clicks(&mask_in(grade, n), locked);
+    let mut out = None;
+    ui.menu_button(icon::DOTS_THREE, |ui| {
+        for (text, act) in [
+            ("Clear All Strokes", MaskMenu::ClearAll),
+            ("Clear All Strokes at Current Frame", MaskMenu::ClearFrame),
+        ] {
+            if ui.add_enabled(has, egui::Button::new(text)).clicked() {
+                out = Some(act);
+                ui.close();
+            }
+        }
+    });
+    out
 }
 
 fn tool_button(ui: &mut Ui, tool: &mut Tool, (t, sign, name): (Tool, &str, &str)) {
@@ -618,12 +649,16 @@ impl Workspace {
         };
         let mut pick = None;
         let mut finessed = None;
+        let mut reset = false;
         match hide {
             true => pick = click_list(ui, &mask, &rows, &mut sends),
             false => ui.columns(2, |cols| {
                 pick = click_list(&mut cols[0], &mask, &rows, &mut sends);
-                finessed = mask_settings(&mut cols[1], (&mask, shown), &rows, &mut sends);
+                (finessed, reset) = mask_settings(&mut cols[1], (&mask, shown), &rows, &mut sends);
             }),
+        }
+        if reset {
+            self.effects_page.mask.finessing = None;
         }
         if let Some(finesse) = finessed {
             self.effects_page.mask.finessing = Some(Finessing {
@@ -680,6 +715,22 @@ impl Workspace {
             }
             None => {}
         }
+    }
+
+    pub(super) fn mask_menu_act(&mut self, (of, grade): (&GradeOf, &Grade), n: u32, act: MaskMenu) {
+        let mask = mask_in(grade, n);
+        let frame = self.grade_frame(of);
+        let extra = match act {
+            MaskMenu::ClearAll => json!({}),
+            MaskMenu::ClearFrame if mask.clicks.iter().any(|c| c.frame == frame) => {
+                let Some(t) = self.project().and_then(|p| time_of(p, of, frame)) else {
+                    return;
+                };
+                json!({ "at": t })
+            }
+            MaskMenu::ClearFrame => return,
+        };
+        self.mask_ask(vec![("grade.mask.clear", Self::mask_target(of, n, extra))]);
     }
 
     pub(super) fn mask_overlay(&self) -> Option<(String, u32)> {

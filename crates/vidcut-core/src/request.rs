@@ -4457,6 +4457,11 @@ pub enum Request {
         /// The number of the corrector, from 1. Left out: node 1.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
+        /// Reset the Mask Settings: Quality `faster` and the usual Matte
+        /// Finesse. The track ends: no frame stays tracked. The other values
+        /// of the request then apply.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reset: bool,
         /// Invert Mask: the mask is where the subjects are not.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         invert: Option<bool>,
@@ -4507,8 +4512,9 @@ pub enum Request {
         download: bool,
     },
     /// Delete one click of the Magic Mask of a corrector of the grade of a
-    /// clip, or with no `click` all the clicks. The clicks after it move up.
-    /// The mask of its subject comes again from the clicks that stay.
+    /// clip, the clicks of one frame, or with neither all the clicks. The
+    /// clicks after a deleted click move up. The mask of its subject comes
+    /// again from the clicks that stay.
     #[serde(rename = "grade.mask.clear")]
     GradeMaskClear {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4524,6 +4530,10 @@ pub enum Request {
         /// clicks.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         click: Option<usize>,
+        /// Delete the clicks on this frame, in place of one `click`. A frame
+        /// with no click is an error.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
         /// Download the model of the Quality when it is not on this
         /// computer, checked against its SHA-256.
         #[serde(default)]

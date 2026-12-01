@@ -2279,6 +2279,7 @@ impl Workspace {
         let mut changes: Vec<Change> = Vec::new();
         let mut reset = false;
         let mut auto = false;
+        let mut mask_menu = None;
         ui.horizontal(|ui| {
             ui.strong(name);
             ui.label(format!("Node {n:02}"));
@@ -2298,6 +2299,9 @@ impl Workspace {
             ui.separator();
             if palette != GradePalette::Primaries {
                 reset = ui.button("Reset").clicked();
+                if palette == GradePalette::MagicMask && of.clip().is_some() {
+                    mask_menu = super::magic_mask::mask_menu(ui, &grade, n);
+                }
                 picked = grade_switch(ui, &choice);
                 return;
             }
@@ -2358,6 +2362,9 @@ impl Workspace {
             }
             picked = grade_switch(ui, &choice);
         });
+        if let Some(act) = mask_menu {
+            self.mask_menu_act((&of, &grade), n, act);
+        }
         let mut view = Map::new();
         if let Some(p) = palette_picked {
             view.insert("palette".into(), json!(p));
