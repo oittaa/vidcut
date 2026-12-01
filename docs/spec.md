@@ -902,13 +902,17 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - The type gives the channels of the track and their order (pp. 3804–3805):
     - 5.0 and 5.1 put L, R and C first. 5.0 Film and 5.1 Film put L, C and R first. Then come the surrounds, with the LFE fourth in 5.1 and last in 5.1 Film.
     - 7.0, 7.0 Film, 7.1 and 7.1 Film are in the same order, with the back surrounds after the side surrounds.
-    - vidcut: the S of LRCS and LCRS is a back center. Quad has two back surrounds. Adaptive n has the usual layout of n channels (not measured).
+    - The S of LCRS is a center surround. A file names it Cs (§9.2, Export). vidcut: it is the back center, the same channel.
+    - vidcut: the S of LRCS is a back center. Quad has two back surrounds. Adaptive n has the usual layout of n channels.
+      - A file gives these channels no places. Thus they are not measured.
   - The menu of the track header has Change Track Type to (p. 3807).
     - Its submenu has Mono, Stereo, 3.0, 4.0, 5.x, 7.x and Adaptive.
     - 3.0 opens LRC and LCR. 4.0 opens LRCS, LCRS and Quad. 5.x and 7.x open their four types. Adaptive opens 1 to 36.
   - A change of type keeps the clips with their lengths, links and channels.
-  - The track header shows the type: 1.0 for Mono, 2.0 for Stereo, 5.1, 7.1, and (4) for Adaptive 4.
-    - vidcut: the other types show 3.0, 4.0, 5.0, 7.0 and (n) (not measured).
+  - The track header shows the type: 1.0 for Mono, 2.0 for Stereo and (n) for Adaptive n.
+    - LRC, LCR, LRCS, LCRS, Quad, 5.0, 5.1, 7.0 and 7.1 show their names.
+    - 5.0 Film, 5.1 Film, 7.0 Film and 7.1 Film show 5.0F, 5.1F, 7.0F and 7.1F.
+    - Measured with each type, and with Adaptive 1 to 6, 8, 24 and 36.
   - vidcut: `track.set` with `format` changes the type. `track.add` makes Stereo tracks.
 - **What a track plays** (p. 1099):
   - A track plays the first channels of each clip, as many as the track has. The other channels of the clip are not heard.
@@ -8053,6 +8057,12 @@ The Audio page follows the Fairlight page of the manual.
   - The menu lists each bus with its format, as "Bus 1 (Stereo)", and then Timeline Track.
   - In Single Clip mode, the manual adds All Timeline Tracks (p. 4124). It showed in one timeline of four tracks. It did not show in five timelines of one to three tracks.
   - vidcut: Timeline Track and All Timeline Tracks are not in the menu yet ([todo](todo/audio-page.md)).
+  - All Timeline Tracks gives one stream for each audio track, in the order of the tracks. Each stream has the channels of its track.
+    - In a QuickTime file with Linear PCM, LCR, LCRS, 5.0 Film and 7.1 Film name each channel.
+    - The S of LCRS is Cs. The back surrounds of 7.1 Film are Rls and Rrs.
+    - 5.1, 5.1 Film and 7.1 have the layout tags MPEG_5_1_A, MPEG_5_1_C and MPEG_7_1_C. Mono and Adaptive 1 have the Mono tag. Stereo has the Stereo tag.
+    - LRC, LRCS, Quad, 5.0, 7.0 and 7.0 Film have only channel numbers, with no places. The numbers count the channels of the whole file from 0.
+    - Adaptive 2 and more have the label Mono on each channel.
   - `audio.tracks` gives the Output Tracks in order, each with its `bus`. Left out, the export has one Output Track: Bus 1.
   - The audio streams of the file are in the order of the Output Tracks. In an MP4 file, each has the handler SoundHandler, the language und and no title.
   - The manual gives an Output Track of several channels a channel field with a slider (p. 4124). An Output Track of a QuickTime file with Linear PCM has no channel field.
