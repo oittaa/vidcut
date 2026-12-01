@@ -2332,7 +2332,7 @@ impl Live {
                 let clips = p
                     .tracks
                     .iter()
-                    .filter(|t| t.audible(solo))
+                    .filter(|t| p.audible(t, solo))
                     .flat_map(|t| &t.clips)
                     .filter(|c| {
                         spans
@@ -2405,6 +2405,33 @@ impl Live {
             self.finish(job, Ok(answer(json!({ "job": id }))));
         }
         self.spawn_export(id, project, project_path, params, cancel, progress_tx, gate);
+    }
+
+    fn preview_vca(&mut self, vca: &str, volume_db: f64) -> Option<bool> {
+        use vidcut_core::model::{Vca, VcaLevel};
+        let p = self.project.as_ref()?.project();
+        let vcas = p.vcas();
+        let Some(i) = Vca::position(vcas, vca) else {
+            return Some(false);
+        };
+        let above = VcaLevel::of(vcas, vcas[i].vca.as_deref()).volume_db;
+        let moved = volume_db - (vcas[i].volume_db + above);
+        let under = |on: &Option<String>| Vca::under(vcas, on.as_deref(), vca);
+        let tracks: Vec<(String, f64)> = (p.tracks.iter())
+            .filter(|t| under(&t.vca))
+            .map(|t| (t.id.clone(), p.fader_db(t) + moved))
+            .collect();
+        let buses: Vec<(String, f64)> = (p.buses().iter())
+            .filter(|b| under(&b.vca))
+            .map(|b| (b.id(), p.bus_db(b) + moved))
+            .collect();
+        for (id, db) in tracks {
+            self.player.preview_fader(&id, db)?;
+        }
+        for (id, db) in buses {
+            self.player.preview_bus(&id, db)?;
+        }
+        Some(true)
     }
 
     fn rendering(&self, request: &Request) -> Option<String> {
@@ -3451,15 +3478,20 @@ impl Live {
             Request::PlayerState {} => Step::Now(Ok(self.state_response())),
             Request::MixerPreview { strip, volume_db } => {
                 let bus = vidcut_core::model::Bus::number_of(&strip).is_some();
-                let heard = match bus {
-                    true => self.player.preview_bus(&strip, volume_db),
-                    false => self.player.preview_fader(&strip, volume_db),
+                let vca = vidcut_core::model::Vca::number_of(&strip).is_some();
+                let heard = match (bus, vca) {
+                    (true, _) => self.player.preview_bus(&strip, volume_db),
+                    (_, true) => self.preview_vca(&strip, volume_db),
+                    _ => self.player.preview_fader(&strip, volume_db),
                 };
                 match heard {
                     None => Step::Now(Ok(answer(json!({ "live": false })))),
                     Some(true) => Step::Now(Ok(answer(json!({ "live": true })))),
                     Some(false) if bus => Step::Now(Err(Error::not_found(format!(
                         "the timeline has no bus {strip}"
+                    )))),
+                    Some(false) if vca => Step::Now(Err(Error::not_found(format!(
+                        "the timeline has no {strip}"
                     )))),
                     Some(false) => Step::Now(Err(Error::media(format!(
                         "{strip} has no sound in the timeline's mix"

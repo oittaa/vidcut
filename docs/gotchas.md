@@ -978,6 +978,12 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - Edit > History has no step for a send level, a send pan or a fader value typed in a track header.
   - Pre and Mute of a send are undo steps.
   - vidcut: `send.set` is one undo step for each change ([spec §9.2](spec.md#92-buses-pp-3802-3810-3812-3813-3930-3938-3952-3953-3960-4124)).
+- **Undo did not take a bus off a VCA.**
+  - Bus 1 went on VCA 3, and VCA 3 went to -6. Three Ctrl+Z set VCA 3 to 0.0. Bus 1 stayed on VCA 3 (1 case).
+  - vidcut: the undo of `vca.assign` takes the bus off the VCA ([spec §9.3](spec.md#93-vcas-pp-39633964)).
+- **An assignment that Undo took off a VCA came back after the project opened again.**
+  - A3 went on VCA 3. One Ctrl+Z took it off. After save, close and open, A3 was on VCA 3 again (1 case).
+  - vidcut: the project file keeps the state after the undo ([spec §9.3](spec.md#93-vcas-pp-39633964)).
 - **The control of a Mosaic Blur Position does not move with the Zoom and Position of the clip.**
   - Open FX Overlay draws the asterisk where the point is at Zoom 1 and Position 0. The Zoom scales its size only.
   - The mosaic works after Zoom and Position ([spec §8.16](spec.md#816-effects-pp-765-3526-3536)). Thus on a moved clip, the asterisk is away from the grid.
@@ -1048,6 +1054,13 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - A gain of 0 dB or −12 dB on the Notch band gives the same render.
   - In the same clip, a Hi-Pass band and a Bell band change the sound.
   - vidcut does not copy this fault. A Notch band cuts its frequency, with a fixed width (`NOTCH_Q`, [spec §9](spec.md#9-audio-pp-642-649650-743744-771-773-778779)).
+- **A track can keep a loss of 0.100 dB.**
+  - Some tracks give 0.100 dB less than the same clip on a new track. The loss is the same on all samples.
+  - An open Gate gave the loss on one track. The reset button of the Dynamics window gave it on another track.
+  - On two more tracks, the loss came with no change to their timeline. The cause is not known.
+  - The loss stays with the Gate off and with the Dynamics off. No known action removes it.
+  - Other tracks of the same project gave no loss at the same time.
+  - vidcut does not copy this fault. A Gate and a Limiter have no fixed loss ([spec §9](spec.md#9-audio-pp-642-649650-743744-771-773-778779)).
 - **The Gain of a Key Mixer input does not blend between keyframes.**
   - With keyframes at frames 20 and 40, frames 25, 30 and 35 render as frame 20. Frame 40 has the new Gain.
   - A grade file with both keyframes written in full gives the same.
@@ -1313,9 +1326,25 @@ These facts come from measurements in Resolve Studio 21.2, by hand.
   - The manual says that Area reduces aliasing, and that it is slower (p. 2392).
   - 2 script renders show it, at Mapping Size 0.1 and Mapping Angle 0 and 30. One pixel of the text then spans about 47 pixels of the picture.
   - At Angle 0, Area and Pixel differ by less than 0.000002, also where Wrap repeats the picture.
-  - At Angle 30, 70 pixels are more than 2 pixels of the picture from the place under them. The mean of the square changes 6407 pixels.
-  - With a picture of small text, Area takes the mean of a square of the picture (2 cases).
-  - vidcut takes the mean of the square with each picture ([spec §8.19](spec.md#the-text-tool)).
+  - At Angle 30, 70 pixels are more than 2 pixels of the picture from the place under them. The mean of the box changes 6286 pixels.
+  - With a picture of small text, Area takes the mean of a box of the picture (4 cases).
+  - vidcut takes the mean of the box with each picture ([spec §8.19](spec.md#the-text-tool)).
+- **Image Sampling Area of a Text+ takes each pixel as 1920/1080 times as high as it is wide.**
+  - Area takes the mean of the box of the picture under one pixel of the text. The box has the sides of the picture.
+  - The box is the box of a pixel 1 wide and 1920/1080 high. Then it gives each pixel within 0.003. A square pixel gives errors up to 0.13.
+  - 4 script renders show it, at Mapping Angle 0 and 30, Mapping Size 0.1 and 0.2, and with Stretch to Fit.
+  - The frame and the picture are both 1920 x 1080. Not measured: which of the two sets the factor.
+  - vidcut takes the box under a square pixel ([spec §8.19](spec.md#the-text-tool)).
+- **A Merge at Angle 0 cuts its read at a band around the area of its foreground.**
+  - Outside the band, the output shows only the background. Thus the read drops pixels that have weight in the kernel.
+  - The area is the box of the effect mask, of a hard Ellipse or Polygon, or of a Text+ at Size 1. An inverted mask gives the whole frame.
+  - The band: grow the area by g pixels of the foreground. Then go out to the next pixel edges of the output.
+  - g is S at a border of the frame and S + 1 at an edge of a mask. A Text+ takes S + 1 on its 4 sides.
+  - S is 1 for Linear, 2 for Quadratic, Cubic, Catmull-Rom, Gaussian and Mitchell, 3 for Lanczos, and 4 for Sinc and Bessel.
+  - This rule fits 75 script renders at Sizes 0.1 to 0.7. Box and Nearest Neighbor show no band.
+  - The kernel gets 1/Size wider, but g does not. At Sinc Size 0.5, the cut is off by up to 0.02 from the full kernel.
+  - With a turn, the read is the full kernel with no band (4 cases, at Angle 30 and 45). At Size 2, the band cuts nothing (3 cases).
+  - vidcut reads the full kernel with no band ([spec §8.19](spec.md#the-merge)).
 
 ## Resolve's imports
 

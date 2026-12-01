@@ -4,7 +4,9 @@ use std::time::Instant;
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Stroke, StrokeKind, pos2, vec2};
 use serde_json::json;
 use vidcut_core::lru::Lru;
-use vidcut_core::model::{Bus, BusSend, Project, SENDS_MOST, Track, TrackFormat};
+use vidcut_core::model::{
+    Bus, BusSend, Project, SENDS_MOST, Track, TrackFormat, VCAS_MOST, Vca, VcaLevel,
+};
 use vidcut_core::request::{Page, ViewerMode};
 
 use super::theme;
@@ -71,6 +73,8 @@ const STRIP_SPARE_W: f32 = 66.0;
 const BARS_LEAST: f32 = 40.0;
 
 const BUS_STRIP_W: f32 = 72.0;
+
+const VCAS_LISTED: usize = 10;
 
 fn linear(db: f64) -> f32 {
     10f64.powf(db / 20.0) as f32
@@ -210,7 +214,7 @@ fn track_channels(p: &Project, t: &Track, at: i64, waveforms: &Waves) -> Vec<f32
             _ => map_channels(&peaks, n),
         };
         let gain = c.gain_at(at as f64).unwrap_or(audio.gain_db);
-        let g = linear(gain + t.volume_db) * share as f32;
+        let g = linear(gain + p.fader_db(t)) * share as f32;
         for (dst, src) in level.iter_mut().zip(gained) {
             *dst = f32::max(*dst, src * g);
         }
@@ -251,7 +255,7 @@ fn timeline_meters(p: &Project, at: i64, waveforms: &Waves) -> TimelineMeters {
         .iter()
         .map(|t| {
             let raw = track_channels(p, t, at, waveforms);
-            if t.audible(any_solo) {
+            if p.audible(t, any_solo) {
                 audible.push(raw.clone());
                 (t.id.clone(), raw)
             } else {
@@ -290,8 +294,8 @@ fn heard_meters(
     }
 }
 
-pub(super) fn solo_look(t: &Track, text: RichText) -> egui::Button<'static> {
-    if !(t.solo || t.solo_safe) {
+pub(super) fn solo_look(t: &Track, vca: VcaLevel, text: RichText) -> egui::Button<'static> {
+    if !(t.solo || vca.solo || t.solo_safe) {
         return egui::Button::selectable(false, text);
     }
     let fill = if t.solo_safe {
@@ -441,13 +445,15 @@ impl Workspace {
         paint_meters(painter, rect, level, &held);
     }
 
-    pub(super) fn fader_field(&mut self, ui: &mut egui::Ui, at: Rect, t: &Track) -> egui::Response {
-        let mut value = self
-            .mixer
-            .dragging
-            .get(&t.id)
-            .copied()
-            .unwrap_or(t.volume_db);
+    pub(super) fn fader_field(
+        &mut self,
+        ui: &mut egui::Ui,
+        at: Rect,
+        t: &Track,
+        above: f64,
+    ) -> egui::Response {
+        let shown = shown_fader(t.volume_db, above);
+        let mut value = self.mixer.dragging.get(&t.id).copied().unwrap_or(shown);
         let r = ui.put(
             at,
             egui::DragValue::new(&mut value)
@@ -471,15 +477,17 @@ impl Workspace {
             self.mixer.dragging.insert(t.id.clone(), value);
         } else if r.changed() {
             self.mixer.dragging.remove(&t.id);
-            if value != t.volume_db {
-                self.send("track.set", json!({ "track": t.id, "volume_db": value }));
+            if value != shown {
+                let own = own_fader(value, above);
+                self.send("track.set", json!({ "track": t.id, "volume_db": own }));
             }
         }
         if r.drag_stopped()
             && let Some(v) = self.mixer.dragging.remove(&t.id)
-            && v != t.volume_db
+            && v != shown
         {
-            self.send("track.set", json!({ "track": t.id, "volume_db": v }));
+            let own = own_fader(v, above);
+            self.send("track.set", json!({ "track": t.id, "volume_db": own }));
         }
         r
     }
@@ -561,6 +569,10 @@ impl Workspace {
                         rows = rows.max(self.bus_strip(ui, &p, i, line));
                         ui.separator();
                     }
+                    for v in p.vcas() {
+                        rows = rows.max(self.vca_strip(ui, &p, v, line));
+                        ui.separator();
+                    }
                 }
                 let (mix, below) = self.master_strip(ui, &meters.mix, line);
                 rows = rows.max(below);
@@ -588,6 +600,7 @@ impl Workspace {
         line: f32,
     ) -> f32 {
         let n = level.len().max(1);
+        let vca = p.vca_level(t.vca.as_deref());
         ui.vertical(|ui| {
             ui.set_width(meter_column_width(n) + STRIP_SPARE_W);
             let name = t.name.clone().unwrap_or_else(|| t.id.clone());
@@ -603,16 +616,16 @@ impl Workspace {
             let bars = (line - ui.cursor().top()).max(BARS_LEAST);
             let row = ui.horizontal_top(|ui| {
                 self.channel_bars(ui, level, &held, bars, "track meter");
-                self.fader(ui, Fader::Track(&t.id), t.volume_db, bars)
+                self.fader(ui, Fader::Track(&t.id), t.volume_db, vca.volume_db, bars)
             });
             let (value, fader) = row.inner;
             fader_number(ui, number, fader, value);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                if ui.selectable_label(t.muted, "M").clicked() {
+                if ui.selectable_label(t.muted || vca.muted, "M").clicked() {
                     self.send("track.set", json!({ "track": t.id, "muted": !t.muted }));
                 }
-                let solo = ui.add(solo_look(t, RichText::new("S")));
+                let solo = ui.add(solo_look(t, vca, RichText::new("S")));
                 self.solo_clicked(&solo, t);
             });
             let on = super::isolation::Isolate::Track(t.id.clone());
@@ -624,14 +637,23 @@ impl Workspace {
             self.equalizer_controls(ui, p, t);
             self.pan_controls(ui, t);
             self.outputs_row(ui, p, Fader::Track(&t.id), &t.outputs);
+            self.vca_row(ui, p, &t.id, t.vca.as_deref());
             self.sends_row(ui, p, t);
             ui.min_rect().bottom() - row.response.rect.bottom()
         })
         .inner
     }
 
-    fn fader(&mut self, ui: &mut egui::Ui, f: Fader, current: f64, bars: f32) -> (f64, Rect) {
+    fn fader(
+        &mut self,
+        ui: &mut egui::Ui,
+        f: Fader,
+        own: f64,
+        above: f64,
+        bars: f32,
+    ) -> (f64, Rect) {
         let key = f.id().to_string();
+        let current = shown_fader(own, above);
         let mut value = self.mixer.dragging.get(&key).copied().unwrap_or(current);
         ui.spacing_mut().slider_width = bars;
         let under = ui.painter().add(egui::Shape::Noop);
@@ -647,21 +669,51 @@ impl Workspace {
         }
         let handle = ui.style().visuals.handle_shape;
         ui.painter().set(under, fader_ticks(r.rect, handle));
-        if r.double_clicked() {
+        let (top, bottom) = (
+            fader_y(0.0, r.rect, handle),
+            fader_y(FADER_TRAVEL, r.rect, handle),
+        );
+        let at = fader_y(FADER_TRAVEL - up, r.rect, handle);
+        let grip = Rect::from_center_size(
+            pos2(r.rect.center().x, at),
+            vec2(r.rect.width(), 2.0 * (top - r.rect.top())),
+        );
+        let knob = ui.interact(grip, r.id.with("handle"), egui::Sense::click_and_drag());
+        if knob.drag_started() {
+            ui.data_mut(|d| d.insert_temp(knob.id, FADER_TRAVEL - up));
+        }
+        if knob.dragged()
+            && let Some(from) = ui.data(|d| d.get_temp::<f64>(knob.id))
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+            && let Some(now) = knob.interact_pointer_pos()
+        {
+            let px = from + f64::from(now.y - origin.y) * FADER_TRAVEL / f64::from(bottom - top);
+            value = (fader_db(px) * 10.0).round() / 10.0;
+        }
+        let m = r.union(knob.clone());
+        if knob.double_clicked() {
             self.mixer.dragging.remove(&key);
-            self.send(f.method(), f.params("volume_db", json!(0.0)));
-        } else if r.dragged() || r.changed() {
-            if r.dragged() && self.mixer.dragging.get(&key) != Some(&value) {
+            if current != 0.0 {
+                self.send(
+                    f.method(),
+                    f.params("volume_db", json!(own_fader(0.0, above))),
+                );
+            }
+        } else if m.dragged() || m.changed() {
+            if m.dragged() && self.mixer.dragging.get(&key) != Some(&value) {
                 let strip = json!({ "strip": f.id(), "volume_db": value });
                 self.send("mixer.preview", strip);
             }
             self.mixer.dragging.insert(key.clone(), value);
         }
-        if (r.drag_stopped() || (r.changed() && !r.dragged()))
+        if (m.drag_stopped() || (m.changed() && !m.dragged()))
             && let Some(v) = self.mixer.dragging.remove(&key)
             && v != current
         {
-            self.send(f.method(), f.params("volume_db", json!(v)));
+            self.send(
+                f.method(),
+                f.params("volume_db", json!(own_fader(v, above))),
+            );
         }
         (value, r.rect)
     }
@@ -670,6 +722,7 @@ impl Workspace {
         let buses = p.buses();
         let b = &buses[i];
         let id = b.id();
+        let vca = p.vca_level(b.vca.as_deref());
         ui.vertical(|ui| {
             ui.set_width(BUS_STRIP_W);
             ui.add(egui::Label::new(RichText::new(&b.name).strong()).truncate())
@@ -682,17 +735,78 @@ impl Workspace {
                 egui::Sense::hover(),
             );
             let bars = (line - ui.cursor().top()).max(BARS_LEAST);
-            let row = ui.horizontal_top(|ui| self.fader(ui, Fader::Bus(&id), b.volume_db, bars));
+            let row = ui.horizontal_top(|ui| {
+                self.fader(ui, Fader::Bus(&id), b.volume_db, vca.volume_db, bars)
+            });
             let (value, fader) = row.inner;
             fader_number(ui, number, fader, value);
-            if ui.selectable_label(b.muted, "M").clicked() {
+            if ui.selectable_label(b.muted || vca.muted, "M").clicked() {
                 self.send("bus.set", json!({ "bus": id, "muted": !b.muted }));
             }
             ui.label(dim(b.format.title()));
             self.outputs_row(ui, p, Fader::Bus(&id), &b.outputs);
+            self.vca_row(ui, p, &id, b.vca.as_deref());
             ui.min_rect().bottom() - row.response.rect.bottom()
         })
         .inner
+    }
+
+    fn vca_strip(&mut self, ui: &mut egui::Ui, p: &Project, v: &Vca, line: f32) -> f32 {
+        let id = v.id();
+        let above = VcaLevel::of(p.vcas(), v.vca.as_deref());
+        ui.vertical(|ui| {
+            ui.set_width(BUS_STRIP_W);
+            ui.add(egui::Label::new(RichText::new(v.name()).strong()).truncate());
+            let (number, _) = ui.allocate_exact_size(
+                vec2(
+                    ui.available_width(),
+                    ui.text_style_height(&egui::TextStyle::Small),
+                ),
+                egui::Sense::hover(),
+            );
+            let bars = (line - ui.cursor().top()).max(BARS_LEAST);
+            let row = ui.horizontal_top(|ui| {
+                self.fader(ui, Fader::Vca(&id), v.volume_db, above.volume_db, bars)
+            });
+            let (value, fader) = row.inner;
+            fader_number(ui, number, fader, value);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                if ui.selectable_label(v.muted || above.muted, "M").clicked() {
+                    self.send("vca.set", json!({ "vca": id, "muted": !v.muted }));
+                }
+                let text = RichText::new("S");
+                let solo = match v.solo || above.solo {
+                    true => egui::Button::selectable(true, text.color(Color32::BLACK))
+                        .fill(theme::colors().ok),
+                    false => egui::Button::selectable(false, text),
+                };
+                if ui.add(solo).clicked() {
+                    self.send("vca.set", json!({ "vca": id, "solo": !v.solo }));
+                }
+            });
+            self.vca_row(ui, p, &id, v.vca.as_deref());
+            ui.min_rect().bottom() - row.response.rect.bottom()
+        })
+        .inner
+    }
+
+    fn vca_row(&mut self, ui: &mut egui::Ui, p: &Project, strip: &str, on: Option<&str>) {
+        if !p.compound_path.is_empty() {
+            return;
+        }
+        let vcas = p.vcas();
+        let text = match on.and_then(Vca::number_of) {
+            Some(n) => RichText::new(Vca::new(n).name()).color(theme::colors().ok),
+            None => RichText::new("No VCA").weak(),
+        };
+        let mut chosen = None;
+        ui.menu_button(text.small(), |ui| vca_menu(ui, vcas, strip, &mut chosen));
+        if let Some(vca) = chosen
+            && vca.as_deref() != on
+        {
+            self.send("vca.assign", json!({ "strip": strip, "vca": vca }));
+        }
     }
 
     fn outputs_row(&mut self, ui: &mut egui::Ui, p: &Project, f: Fader, outputs: &[String]) {
@@ -922,12 +1036,13 @@ impl Workspace {
 enum Fader<'a> {
     Track(&'a str),
     Bus(&'a str),
+    Vca(&'a str),
 }
 
 impl Fader<'_> {
     fn id(&self) -> &str {
         match self {
-            Self::Track(id) | Self::Bus(id) => id,
+            Self::Track(id) | Self::Bus(id) | Self::Vca(id) => id,
         }
     }
 
@@ -935,6 +1050,7 @@ impl Fader<'_> {
         match self {
             Self::Track(_) => "track.set",
             Self::Bus(_) => "bus.set",
+            Self::Vca(_) => "vca.set",
         }
     }
 
@@ -942,9 +1058,39 @@ impl Fader<'_> {
         let mut params = match self {
             Self::Track(id) => json!({ "track": id }),
             Self::Bus(id) => json!({ "bus": id }),
+            Self::Vca(id) => json!({ "vca": id }),
         };
         params[key] = value;
         params
+    }
+}
+
+fn shown_fader(own: f64, above: f64) -> f64 {
+    let range = vidcut_core::validate::FADER;
+    (own + above).clamp(*range.start(), *range.end())
+}
+
+fn own_fader(shown: f64, above: f64) -> f64 {
+    let range = vidcut_core::validate::FADER;
+    ((shown - above).clamp(*range.start(), *range.end()) * 100.0).round() / 100.0
+}
+
+fn vca_menu(ui: &mut egui::Ui, vcas: &[Vca], strip: &str, chosen: &mut Option<Option<String>>) {
+    if ui.button("No VCA").clicked() {
+        *chosen = Some(None);
+        ui.close();
+    }
+    ui.separator();
+    let highest = vcas.iter().map(|v| v.number).max().unwrap_or(0);
+    for n in 1..=(highest + 1).clamp(VCAS_LISTED, VCAS_MOST) {
+        let id = Vca::id_of(n);
+        if id == strip {
+            continue;
+        }
+        if ui.button(Vca::new(n).name()).clicked() {
+            *chosen = Some(Some(id));
+            ui.close();
+        }
     }
 }
 

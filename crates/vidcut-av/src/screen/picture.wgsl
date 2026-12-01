@@ -1663,6 +1663,10 @@ struct Merging {
     z: vec4<f32>,
     near: vec4<f32>,
     far: vec4<f32>,
+    fold_x: vec4<f32>,
+    fold_y: vec4<f32>,
+    post_x: vec4<f32>,
+    post_y: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> merging: Merging;
@@ -1698,6 +1702,7 @@ fn merge_texel(at: vec2<i32>, size: vec2<i32>, edges: i32) -> vec4<f32> {
 
 const MERGE_PI: f32 = 3.14159265;
 const MERGE_CHUNK: i32 = 64;
+const MERGE_ALONG_MOST: i32 = 4096;
 const MERGE_SPAN: f32 = 1048576.0;
 const MERGE_BESSEL: f32 = 3.2383154;
 const MERGE_KAISER: f32 = 106.29285824;
@@ -1847,9 +1852,7 @@ fn merge_weight(d: f32, kernel: i32, window: i32) -> f32 {
     }
 }
 
-fn merge_filtered(q: vec2<f32>, size: vec2<i32>, edges: i32, wide: vec2<f32>) -> vec4<f32> {
-    let kernel = i32(merging.more.y);
-    let window = i32(merging.more.z);
+fn merge_span(q: vec2<f32>, wide: vec2<f32>, kernel: i32) -> array<vec2<i32>, 2> {
     let reach = merge_reach(kernel) * wide;
     var low = ceil(q - 0.5 - reach);
     var high = floor(q - 0.5 + reach);
@@ -1857,8 +1860,56 @@ fn merge_filtered(q: vec2<f32>, size: vec2<i32>, edges: i32, wide: vec2<f32>) ->
         low = vec2<f32>(floor(q.x - 0.5 - reach.x) + 1.0, ceil(q.y - 1.5 - reach.y));
         high = vec2<f32>(floor(q.x + 0.5 + reach.x), ceil(q.y - 0.5 + reach.y) - 1.0);
     }
-    let lo = vec2<i32>(clamp(low, vec2<f32>(-MERGE_SPAN), vec2<f32>(MERGE_SPAN)));
-    let hi = vec2<i32>(clamp(high, vec2<f32>(-MERGE_SPAN), vec2<f32>(MERGE_SPAN)));
+    return array<vec2<i32>, 2>(
+        vec2<i32>(clamp(low, vec2<f32>(-MERGE_SPAN), vec2<f32>(MERGE_SPAN))),
+        vec2<i32>(clamp(high, vec2<f32>(-MERGE_SPAN), vec2<f32>(MERGE_SPAN))),
+    );
+}
+
+fn merge_along(q: f32, span: vec2<i32>, wide: f32, at: vec2<i32>, down: bool) -> vec4<f32> {
+    let kernel = i32(merging.more.y);
+    let window = i32(merging.more.z);
+    let edges = i32(merging.y.w);
+    let size = vec2<i32>(textureDimensions(merge_front));
+    let n = select(size.x, size.y, down);
+    let step = max((span.y - span.x) / MERGE_ALONG_MOST + 1, 1);
+    var total = 0.0;
+    var color = vec4<f32>(0.0);
+    for (var i = span.x; i <= span.y; i += step) {
+        let w = merge_weight((f32(i) + 0.5 - q) / wide, kernel, window);
+        if w == 0.0 {
+            continue;
+        }
+        let k = merge_edge(i, n, edges);
+        total += w;
+        color += w * textureLoad(merge_front, select(vec2<i32>(k, at.y), vec2<i32>(at.x, k), down), 0);
+    }
+    if abs(total) < 1e-6 {
+        return vec4<f32>(0.0);
+    }
+    return color / total;
+}
+
+@fragment
+fn fs_merge_across(in: Out) -> @location(0) vec4<f32> {
+    let at = vec2<f32>(in.position.x + merging.mask_y.w, 0.5);
+    let found = merge_map(at);
+    if merging.x.w < 0.5 || found.z < 0.5 {
+        return vec4<f32>(0.0);
+    }
+    let kernel = i32(merging.more.y);
+    let wide = max(merge_wide(at, found.xy), vec2<f32>(1.0));
+    let span = merge_span(found.xy, wide, kernel);
+    let row = vec2<i32>(0, i32(in.position.y));
+    return merge_along(found.x, vec2<i32>(span[0].x, span[1].x), wide.x, row, false);
+}
+
+fn merge_filtered(q: vec2<f32>, size: vec2<i32>, edges: i32, wide: vec2<f32>) -> vec4<f32> {
+    let kernel = i32(merging.more.y);
+    let window = i32(merging.more.z);
+    let span = merge_span(q, wide, kernel);
+    let lo = span[0];
+    let hi = span[1];
     var first = lo;
     var last = hi;
     var step = vec2<i32>(1);
@@ -1969,11 +2020,42 @@ fn merge_map(at: vec2<f32>) -> vec3<f32> {
             return vec3<f32>(merge_affine(st.xy), st.z);
         }
         default: {
+            if merging.fold_x.w > 0.5 {
+                let u = vec2<f32>(
+                    dot(merging.fold_x.xy, at) + merging.fold_x.z,
+                    dot(merging.fold_y.xy, at) + merging.fold_y.z,
+                );
+                let n = vec2<f32>(textureDimensions(blur_source));
+                let f = merge_fold(u, n, i32(merging.fold_y.w));
+                let q = vec2<f32>(
+                    dot(merging.post_x.xy, f) + merging.post_x.z,
+                    dot(merging.post_y.xy, f) + merging.post_y.z,
+                );
+                return vec3<f32>(q, 1.0);
+            }
             let w = dot(merging.z.xy, at) + merging.z.z;
             if w <= 0.0 {
                 return vec3<f32>(0.0);
             }
             return vec3<f32>(merge_affine(at) / w, 1.0);
+        }
+    }
+}
+
+fn merge_fold(u: vec2<f32>, n: vec2<f32>, edges: i32) -> vec2<f32> {
+    switch edges {
+        case 1: {
+            return u - n * floor(u / n);
+        }
+        case 2: {
+            return clamp(u, vec2<f32>(0.5), n - 0.5);
+        }
+        case 3: {
+            let m = u - 2.0 * n * floor(u / (2.0 * n));
+            return select(m, 2.0 * n - m, m > n);
+        }
+        default: {
+            return u;
         }
     }
 }
@@ -2020,6 +2102,16 @@ fn merge_read(at: vec2<f32>) -> vec4<f32> {
     let size = vec2<i32>(textureDimensions(merge_front));
     let edges = i32(merging.y.w);
     let kernel = i32(merging.more.y);
+    if merging.turn_y.w > 0.5 {
+        let column = i32(floor(at.x)) - i32(merging.mask_y.w);
+        if column < 0 || column >= size.x {
+            return vec4<f32>(0.0);
+        }
+        let wide = max(merge_wide(at, q), vec2<f32>(1.0));
+        let span = merge_span(q, wide, kernel);
+        let down = vec2<i32>(column, 0);
+        return merge_along(q.y, vec2<i32>(span[0].y, span[1].y), wide.y, down, true);
+    }
     if kernel == 0 {
         return merge_texel(vec2<i32>(i32(floor(q.x)), i32(ceil(q.y)) - 1), size, edges);
     }
@@ -3478,17 +3570,16 @@ fn fs_image_fill(in: Out) -> @location(0) vec4<f32> {
     }
     let across = image_step(q, vec2<i32>(1, 0), st);
     let down = image_step(q, vec2<i32>(0, 1), st);
-    let reach = max(length(across * vec2<f32>(size)), length(down * vec2<f32>(size)));
-    let n = i32(clamp(ceil(2.0 * reach), 1.0, IMAGE_AREA_MOST));
-    let side = 2.0 * reach / vec2<f32>(size);
+    let side = abs(across) + abs(down);
+    let n = vec2<i32>(clamp(ceil(side * vec2<f32>(size)), vec2<f32>(1.0), vec2<f32>(IMAGE_AREA_MOST)));
     var sum = vec4<f32>(0.0);
-    for (var j = 0; j < n; j++) {
-        for (var i = 0; i < n; i++) {
-            let o = (vec2<f32>(f32(i), f32(j)) + 0.5) / f32(n) - 0.5;
+    for (var j = 0; j < n.y; j++) {
+        for (var i = 0; i < n.x; i++) {
+            let o = (vec2<f32>(f32(i), f32(j)) + 0.5) / vec2<f32>(n) - 0.5;
             sum += image_blend(st + side * o, size);
         }
     }
-    return sum / f32(n * n) * v.a;
+    return sum / f32(n.x * n.y) * v.a;
 }
 
 struct WindowKeying {

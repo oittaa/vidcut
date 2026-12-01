@@ -113,6 +113,7 @@ pub fn describe_at(
                 Some("entire") => "Render Entire Timeline".to_string(),
                 Some(_) => "Render In/Out Range".to_string(),
                 None if params["clip_filter"].is_object() => "Filter the clips".to_string(),
+                None if params["monitor"].is_string() => format!("Monitor {}", d.text("monitor")),
                 None => "Change the timeline settings".to_string(),
             }
         }
@@ -303,6 +304,11 @@ pub fn describe_at(
         "send.add" => format!("Add Bus Send {} to {}", d.text("track"), d.text("bus")),
         "send.set" => format!("Bus Send {} to {}", d.text("track"), d.text("bus")),
         "send.remove" => format!("Delete Bus Send {} to {}", d.text("track"), d.text("bus")),
+        "vca.assign" => match params["vca"].as_str() {
+            Some(vca) => format!("Assign {} to {vca}", d.text("strip")),
+            None => format!("No VCA for {}", d.text("strip")),
+        },
+        "vca.set" => d.vca_set(),
         "clip.set" => d.clip_set(),
         "clip.normalize" => format!("Normalize the audio levels of {}", d.clips("clips")),
         "clip.link" => format!("Link {}", d.clips("clips")),

@@ -2,11 +2,8 @@
 
 - Apply Softness to Fill Color of Text+. It is off on a new node.
 - The Clip and Brush image sources of Text+.
-- Measure the square of Text+ Image Sampling Area at Mapping Angle 0, at Mapping Size 0.2 and with Stretch to Fit.
 - Draw and edit the path of a Text+ in the viewer, with the tools of a polyline.
 - Keyframes on the path of a Text+, for an animated shape.
-- Measure the Text+ border on a circle at the Line and the Character level, on two lines.
-- Measure the Text Box of Text+ with Wrap off and Clip on, at V Anchor -1 and 1.
 - Character Level Styling and the text modifiers of Text+.
 - Edit the text of a Text+ in the viewer on a Circle or a Path, at Angle X or Y, or with a level Transform.
 - The box and the circle handles of a Text+ with Angle X or Y, or with Center Z and Perspective.
@@ -14,10 +11,5 @@
 - The Text+ toolbar of the viewer.
 - The tab stops of Text+.
 - Pictures that reach outside the frame: a Merge or a Tracker with Flatten Transform on keeps its picture there.
-- Measure a chain of two Merges that both move the picture: whose filter and Edges read it.
-- Measure the area of a Text+, of a Blur and of the output of a Merge.
-- Find why a Text+ at Size 0.5 in a Merge is not the full kernel of the Text+ at Size 1.
-- Measure the band outside the area of a Merge foreground: the other filters and Sizes, a turn, and mask edges on the left and bottom.
-- When the area and the band are measured, give the picture of each node its area. Then stop a Merge read outside them.
-- Measure a wide Merge kernel with Wrap, Duplicate and Mirror.
-- Read a wide Merge kernel in two passes, across and then down. Then Wrap, Duplicate and Mirror can read the full kernel.
+- Measure a chain of two Merges with Duplicate or Mirror on the outer Merge, and a chain of three Merges with Edges.
+- Measure a Merge kernel wider than 64 pixels with Wrap, Duplicate and Mirror, for example Sinc at Size 0.05.

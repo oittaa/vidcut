@@ -2138,7 +2138,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut: a title has a Zoom X and a Zoom Y. `titles.set` takes one number for both, or `[x, y]`.
     - The Zoom row of the Title section has Zoom X, a link button and Zoom Y, in percent.
     - The link is a switch of the title, and of each line of a lower third. `titles.set` sets it as `zoom_link`.
-    - A click on the link button changes only the switch. The zoom values stay as they are. (not measured)
+    - A new title has the link on. A new Text title in Resolve has it on, as measured.
+    - A click on the link button changes only the switch. The zoom values stay as they are, also when Zoom X and Zoom Y differ. Measured in 6 clicks, 3 each way.
     - With the link on, a number in one box goes into the other box too.
     - OTIO keeps the switch as `transformationZoomLink`.
     - A drag of a corner in the viewer keeps the ratio of Zoom X to Zoom Y.
@@ -3688,11 +3689,20 @@ The transform of the foreground (pp. 2213, 2218):
   - With Flatten Transform on in A, the edge is soft: A reads its foreground, and B reads that picture. On in B only, the edge stays hard.
   - A Blur with Blur Size 0 between A and B ends the chain. A Merge at its defaults between them keeps it.
   - A Blend of 0.5 on A keeps the chain. A mask on A that covers the frame also keeps it.
-  - The Edges of A act on the read through the two transforms. With Wrap on A, the foreground fills the frame of B, also with Canvas on B.
   - In a chain, the foreground of A shows in B also outside the frame of A.
-  - In the reads of a chain where B does not move the picture, the read used the filter of A.
+  - The read uses the filter of A, with the sum of the moves of A and B. 3 cases with moves under a pixel show it.
+    - Example: Nearest Neighbor on A and Linear on B, with moves of 0.3 and 0.4 pixels. Pixel 960 is 1. Two reads give 0.4.
+    - The read also uses the filter of A where B does not move the picture.
+  - Each Merge applies its own Edges to the place in its own input. Then A reads its foreground once, at the place that results (4 cases).
+    - Example: Wrap on B and Canvas on A, each with a move of −100 pixels. Pixel 1868 of B reads place 1968 of A.
+    - That place wraps to 48, and A reads place 148 of its foreground.
+    - The Canvas of B does not clear the places outside the frame of A. There, A gives the picture of its own Edges.
+    - The Edges of A alone, or the Edges of B alone, do not fit the cases.
+    - The cases have Wrap and Canvas on B, and each of the four Edges on A. Duplicate and Mirror on B are not measured.
   - The picture of A outside its frame stays also with Flatten Transform on. Four setups show it, with a Merge and with a Tracker.
-  - vidcut: B reads the foreground of A through the two transforms, with the filter and the Edges of A.
+  - vidcut: B reads the foreground of A once, through the two transforms, with the filter of A. The Edges act as measured.
+    - vidcut: Duplicate and Mirror on B act by the same rule (not measured).
+    - vidcut: when the outer two of three chained Merges have Edges other than Canvas, the inner one draws its picture first (not measured).
   - vidcut: the background of A goes through the transform of B, with the filter and the Edges of B (not measured).
   - vidcut: a picture with Flatten Transform on ends at the frame of its node ([todo](todo/title-nodes.md)).
   - vidcut: a node joins its transform only when each node that takes its picture moves it (not measured).
@@ -3703,6 +3713,9 @@ The transform of the foreground (pp. 2213, 2218):
   - Nearest Neighbor takes the pixel under the point.
   - Each other filter weighs the pixels near the point by a kernel k(d), across and down. d is the distance in pixels of the foreground. The weights add up to 1.
   - Where the foreground gets smaller by a factor, the kernel gets wider by that factor. Nearest Neighbor stays one pixel.
+    - Measured at Sizes under 1 with Sinc, Linear, Quadratic, Gaussian, Mitchell and Box, each to 0.000001.
+    - Box then gives the mean of the foreground over the square of each output pixel (4 cases).
+    - At Size 2, Sinc, Cubic and Linear are not wider (3 cases).
   - Box: 1 for d under 0.5, and 0.5 at 0.5. Thus it takes the nearest pixel where the foreground gets larger.
   - Linear: 1 − d, out to 1. Quadratic: the quadratic B-spline, out to 1.5.
   - Cubic: the cubic B-spline, out to 2. Catmull-Rom: the Catmull-Rom spline, out to 2.
@@ -3759,48 +3772,26 @@ The transform of the foreground (pp. 2213, 2218):
   - A wide kernel reads each pixel in its reach. Sinc at the Sizes 0.2, 0.1 and 0.05 reads 40, 80 and 160 pixels across.
     - These reads fit the full kernel to 0.000001. Lanczos at 0.05 and Linear at 0.04 and 0.02 fit too. The X and Y axes give the same.
     - A read of every second or every third pixel is off by 0.005 to 0.064.
-  - Outside the area of the foreground and a band around it, the output shows only the background.
-    - The foreground was a Background with a Rectangle on its effect mask. Its area is the area of the Rectangle, not the white of the picture.
-    - With the Rectangle inverted, the area is the whole frame. The ringing of the kernel then shows in the clear part.
-    - In an inverted Merge at Size 2, two pixels just outside the frame of the foreground showed only the background.
-  - Measured with Sinc: the last pixel with the read, as the distance of its center from the area, in output pixels.
-    - In these cases, the left and the bottom of the area were borders of the frame. The right and the top were edges of the mask.
-    - Size 0.1 and 0.05: 0.5 on each side. Lanczos at 0.05 gives the same.
-    - Size 0.5 with a move of 0.3: 1.8 on the left and 2.2 on the right.
-    - Size 0.7: 2.5 on the left. On the right, the pixel at 3.5 has the read, and the kernel is 0 past it.
-    - Size 1 with moves of 0.25, 0.5 and 0.75: each pixel where the kernel is not 0 has the read.
-    - Size 3: each pixel out to 6.5 has the read. The pixels past it were not read.
-  - The bottom is the same as the left, and the top is the same as the right. Seven cases on both axes show it.
-  - At Size 0.7, the two sides are mirror images in the kernel. The right side reads one more pixel. Thus the band is wider at the mask edge.
-  - Bessel at Size 0.7: 2.5 on the left and the bottom. On the right and the top, each pixel where the kernel is not 0 has the read.
-  - Lanczos at 0.7 and 0.5, and Catmull-Rom and Cubic at 0.5: each pixel where the kernel is not 0 has the read, on each side.
-  - One rule fits the band in 41 cases at the Sizes 0.25, 0.5 and 0.7, on X and Y. The rule is a fit, and it is not measured.
-    - The rule: grow the area by g pixels of the foreground. Then go out to the next pixel edges of the output.
-    - In each case, a side of the area was near a pixel edge. Thus each case gave limits for g.
-    - In these cases, the left and the bottom were borders of the frame. The right and the top were edges of the mask.
-    - Left and bottom: Sinc 3.9 to 4.1, Lanczos 2.9 to 3.1, Catmull-Rom and Cubic 1.8 to 2.2, Bessel 3.94 to 4.12.
-    - Right and top: Sinc 4.9 to 5.1, Lanczos 3.9 to 4.1, Catmull-Rom and Cubic 2.8 to 3.2, Bessel 4.8 to 5.44.
-    - In each limit, g is over the first number and up to the second.
-    - Thus g = R fits at a border of the frame, and g = R + 1 fits at an edge of a mask. R is the reach of the kernel.
-    - R is 4 for Sinc, 3 for Lanczos, and 2 for Catmull-Rom and Cubic. Bessel has R 3.2383, but only g = 4 and g = 5 fit.
-  - A white Background that fills the frame, Sinc at Size 0.5, two moves: with one g on the 4 sides, g is 3.4 to 4.6.
-    - Thus g = R fits at these borders of the frame, and g = R + 1 does not.
-  - A hard Ellipse or a Polygon on the effect mask, Sinc at Size 0.5: the rule fits with the picture box as the area.
-    - The picture box goes from the first to the last pixel that is not 0, across and up.
-    - With one g at the 4 edges, g is over 4.6 and up to 5.4. Thus g = R + 1 fits, and g = R does not.
-    - At the left and the bottom, these cases give only a lower limit.
-  - Not measured: the other filters and Sizes at an edge of a mask on the left or the bottom.
-  - With a soft Ellipse (Soft Edge 0.05), no pixel shows only the background.
-  - Not measured: the band with Box, Linear, Quadratic, Gaussian, Mitchell and Nearest Neighbor, and the band with a turn.
-  - Not measured: the area of a Text+, of a Blur and of the output of a Merge.
-    - A Text+ at Size 0.5 is not the full kernel of the Text+ at Size 1. 4663 pixels differ, by up to 0.12. The cause is not known.
-  - vidcut: the read uses the full kernel, as measured. The read does not stop at the area of the foreground ([todo](todo/title-nodes.md)).
-    - These reads had the Canvas edges. With Wrap, Duplicate or Mirror, the full kernel is not measured.
-    - vidcut: with those edges, a kernel reads 64 pixels of the foreground at most, across and down. A wider kernel reads every second pixel or fewer.
+  - At Angle 0, the output outside the area of the foreground and a band around it shows only the background.
+    - The band does not grow with the kernel. It is a Resolve bug ([gotchas](gotchas.md#resolves-fusion-page)).
+  - A Text+ gives 8-bit values. With Depth Default, a Merge of a Text+ gives 8-bit values too, cut to 0 to 1.
+    - Thus a Text+ at Size 0.5 is not the full kernel of the Text+ at Size 1.
+    - That kernel, cut to 0 to 1 and rounded to 1/255, fits 4 cases to one or two steps.
+    - With Depth float32 on the Merge, its output is float.
+    - vidcut: a Merge gives 32-bit floats.
+  - With Wrap, Duplicate and Mirror, the read is the full kernel. The Edges first extend the foreground past its frame:
+    - Wrap: pixel i reads pixel i mod n. Duplicate: pixel i reads the nearest pixel of the frame.
+    - Mirror: pixel −1 reads pixel 0, and pixel −2 reads pixel 1. At the far side, pixel n reads pixel n − 1.
+    - 9 cases fit to 0.000001: Linear at Size 0.1, Sinc at 0.25 and Cubic at 0.2, each with the three Edges.
+    - A mirror that does not repeat the side pixel is off by 0.11 to 0.22. A read that wraps the point first is off by 0.13 or more.
+    - The kernels of these cases are 20 to 32 pixels wide. Not measured: a wider kernel with these Edges ([todo](todo/title-nodes.md)).
+  - vidcut: the read uses the full kernel, as measured, with no band.
+    - vidcut: with Wrap, Duplicate or Mirror, a foreground that gets smaller is read across, then down. Each pass reads 4096 pixels at most.
+    - A wider kernel reads every second pixel or fewer. Only a Size under 0.002 makes a kernel that wide.
+    - vidcut: a read through a corner pin, with those Edges, reads 64 pixels at most across and down (not measured).
+    - vidcut: so does a read of a chain where both Merges have Edges other than Canvas (not measured).
     - vidcut: a kernel reads the pixels from −1048576 to 1048576 at most.
     - Only a Size under 0.000004 reaches past them, or a Size over 250000 with Invert Transform.
-    - The picture of a node has no area in vidcut. Only the area of a Background with a Rectangle on its mask, or with no mask, is measured.
-    - The band is a fit, not a measured rule.
 - Window Method: Hanning. It shows only with Sinc and Bessel. It has Hanning, Hamming, Blackman and Kaiser (p. 2217). t is d over the reach of the filter:
   - Hanning: 0.5 + 0.5 cos(πt). Hamming: 0.54 + 0.46 cos(πt).
   - Blackman: 0.42 + 0.5 cos(πt) + 0.08 cos(2πt). Kaiser: I0(6.5 √(1 − t²)) / I0(6.5).
@@ -3999,8 +3990,9 @@ The layouts (p. 2387):
     - At −1, the top of the block is on the top of the box. At 0, its middle is on the middle. At 1, its bottom is on the bottom.
   - V Justify spreads the lines down. At 1, the descent of the last line is on the bottom of the box.
   - With Wrap and Clip both off, the block is the block of Point (5 cases). V Anchor puts it in the box in the same way.
-  - With Wrap off and Clip on, the block is as with Wrap on (1 case).
-  - Clip to Text Box draws only the characters that are fully inside the box (4 cases). It cuts no character.
+  - With Wrap off and Clip on, the lines do not break. The block is as with Wrap on.
+    - 5 cases show it: V Anchor −1, 0 and 1 at Height 0.5, and V Anchor −1 and 1 at Height 0.12.
+  - Clip to Text Box draws only the characters that are fully inside the box (8 cases). It cuts no character.
   - The Size and the Angle of the layout scale and turn the box with the text.
 - vidcut, for the Text Box (not measured):
   - A text with no space, for example Chinese, breaks between its characters as a long word does.
@@ -4023,11 +4015,14 @@ The layouts (p. 2387):
   - Adjust Horizontal Size to Fit: as None. Each character is also narrower by the ratio of its baseline radius to the circle radius.
   - Adjust Size to Fit: as Adjust Horizontal Size to Fit. The character is also lower by the same ratio, about its baseline.
   - Each item holds with two lines, each line with the radius of its own baseline. Spacing, None and Adjust Horizontal Size also hold at two or three V Anchor values.
-- A border on a circle is one box for each character (1 text, at the Text and the Word level).
+- A border on a circle is one box for each character, at each level (14 cases).
+  - One line at the Text and the Word level (2 cases).
+  - Two lines at the Text, Line, Word and Character level (12 cases). The four levels give the same pixels.
+  - The 12 cases are element 1 at Size 0.05, and element 4 at Size 0.05 and 0.1.
   - Each box is the box of the Character level. It stands upright on the circle as its character does.
   - Thus small gaps open between the boxes outside the baseline. The ends of the border are straight.
 - vidcut, for the Circle (not measured):
-  - Each border level gives the boxes of the Character level, also on two lines and with rounded corners.
+  - With rounded corners, each border level gives the boxes of the Character level.
   - The Offset of a shading element moves the placed text across the layout.
   - H Justify and V Justify change nothing.
 - Path: the text runs along a path (p. 2387). The 14 cases below use one text of one line.
@@ -4250,7 +4245,7 @@ The shading elements:
   - The stops have no keyframes, and the bar has no Interpolation Space.
 - An image fills the element with the picture of the node on its Color Image input (p. 2392). Image Source Tool is the usual source.
   - The other sources, Clip and Brush, are not in vidcut ([todo](todo/title-nodes.md)).
-  - The 33 cases below use Size 0.15. Most have two lines and a Four Corner Background of 1920 x 1080 on the input.
+  - The 36 cases below use Size 0.15. Most have two lines and a Four Corner Background of 1920 x 1080 on the input.
   - Mapping Level sets the box, as for a gradient.
   - Shading Mapping Maintain Aspect is the usual mapping. The picture is then as high as the box, and it keeps its aspect.
   - The picture is centered on the middle of the box (6 cases at Character, 1 at Word, 1 at Line).
@@ -4266,18 +4261,17 @@ The shading elements:
   - A Line box wider than the picture shows the picture again with Wrap (1 case).
   - Image Sampling Pixel, the usual, blends the four nearest pixels.
   - None takes one whole pixel of the picture. It is within one pixel of the place that Pixel blends (1 case, at Mapping Size 0.1).
-  - With a picture of small text, Area takes the mean of a square of the picture (2 cases, at Mapping Size 0.1 and Angle 30).
-  - The square has the sides of the picture. It is twice as wide as the step of one pixel of the text in the picture (1 case).
-  - In that case, the square gives each pixel within 0.021. A square that turns with the text gives twice the mean error, at each size.
+  - With a picture of small text, Area takes the mean of a box of the picture. The box has the sides of the picture.
+  - The box holds the picture under one pixel of the text. The pixel is 1920/1080 times as high as it is wide ([gotchas](gotchas.md#resolves-fusion-page)).
+  - This box gives each pixel within 0.003 (4 cases: Mapping Angle 0 and 30, Mapping Size 0.1 and 0.2, and Stretch to Fit).
   - With the Four Corner Background, Area gives the pixels of Pixel (2 cases, at Mapping Angle 0 and 30, [gotchas](gotchas.md#resolves-fusion-page)).
-  - Not measured: the square at another Mapping Angle or Mapping Size, or with Stretch to Fit.
   - With no node on the input, the element draws in its Color (2 cases, white and red).
   - With Apply Softness to Fill Color on, Softness blurs the colors with the alpha (1 case).
   - With it off, the sharp colors of the picture show under the blurred alpha (1 case).
   - In each case, Resolve stretches the picture by 1919/1918 ([gotchas](gotchas.md#resolves-fusion-page)).
 - vidcut, for the image:
   - Each pixel of the frame reads the place of the picture under it. vidcut does not stretch the picture by 1919/1918.
-  - Image Sampling None takes the pixel of the picture that holds the place. Area takes the mean of the square, with each picture.
+  - Image Sampling None takes the pixel of the picture that holds the place. Area takes the mean of the box under a square pixel, with each picture.
   - Softness blurs the colors with the alpha, as with Apply Softness to Fill Color on.
 - Apply Softness to Fill Color is off on a new node (1 case, and the default of the control). It is not in vidcut ([todo](todo/title-nodes.md)).
 
@@ -7315,6 +7309,8 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
 - **Mixer** (pp. 649–650):
   - It has a channel strip for each audio track: name, meter, fader in dB, mute and solo.
   - D27 has the law and the ticks of the fader.
+  - A drag of the handle of a fader changes the level. A double-click on the handle sets the level to 0 dB (p. 3965).
+  - vidcut: a drag of the handle moves the level from where it is. A click on the rail away from the handle puts the handle at the pointer.
   - It has a meter for the mix.
   - Solo silences the tracks that are not soloed.
   - Mute and solo apply to the export too (p. 650).
@@ -7327,6 +7323,8 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
   - vidcut: the menu of the Mixer has the Exclusive Solo switch. The switch stays between runs, and `gui.timeline` sets it.
   - vidcut: `track.set` takes `solo_safe`, and `exclusive` with `solo`.
   - vidcut: an OTIO export keeps Solo Safe in vidcut's own track metadata. While a track is soloed, the export gives the note `solo_safe_kept`.
+  - An OTIO export of Resolve has no track fader. An OTIO import into Resolve sets each track fader to 0 dB (1 case).
+  - vidcut: an OTIO export keeps the fader in vidcut's own track metadata. A fader that is not at 0 dB gives the note `track_fader_kept`.
   - FX other than the Ducker and the Dialogue Leveler: out.
 - **Voice Isolation** (p. 774):
   - It has a switch and an Amount from 0 to 100.
@@ -7399,15 +7397,26 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
     - Mix 50 and Mix 100 of one setting add the input to the compressed sound. The input has the gain (Mix/100)². Thus Mix 100 adds the full input.
     - The Limiter is a Compressor with the ratio 20, no Knee, and its own threshold and times.
     - An Expander lowers the gain by (ratio − 1) dB for each dB of the level below the threshold, down to the Range.
-    - A Gate lowers the gain by 4 dB for each dB of the level below the threshold, down to the Range. A Gate also lowers the gain by 0.1 dB.
+    - A Gate lowers the gain by 4 dB for each dB of the level below the threshold, down to the Range.
     - The order is the Expander or Gate, the Compressor, the Limiter and Make Up.
+    - With each module off, a Make Up of 20 dB does not change the sound (1 case).
+    - Some tracks keep a fixed loss of 0.1 dB, also with the Dynamics off. It is a fault ([gotchas](gotchas.md#resolves-renders)).
+      - vidcut does not copy it. A Gate and a Limiter have no fixed loss.
     - The window shows rounded times and ratios. The processor uses values near them. For example, a shown Attack of 17 ms is 16.818 ms.
   - The Sidechain has these rules:
     - On is gray and cannot be clicked until a Source is set. A Source with On off changes nothing.
     - With two tracks, the Source menu of A1 lists `--` and Audio 2. It lists no bus.
     - With On, the detector of the Compressor reads only the Source. The rules above apply with the Source as the input of the detector.
-    - The Source is the sound of its clips after their Volume, and before the mute, the fader and the pan of its track.
-    - The Sidechain feeds only the Compressor. The Expander or Gate reads its own track. The Limiter was not measured.
+    - The Source is the sound of its track after the equalizer, the Dynamics and the Ducker of the track (1 timeline, 3 processors).
+      - An equalizer Gain of −20 dB lowers the Source by 20 dB. A Ducker of 10 dB lowers it by 10 dB.
+      - A Compressor at 0 dB and 2:1 with Make Up 20 dB raises the Source by 20 dB. The Source is not cut at 0 dBFS.
+      - The Source is after the Volume of the clips, and before the mute, the fader and the pan of its track.
+      - The order of the equalizer and the Dynamics in the Source is not measured.
+    - The Sidechain feeds only the Compressor. The Expander or Gate reads its own track.
+    - The Limiter reads its own track after the Compressor, also with On (4 renders).
+    - A Limiter below its threshold does not change the gain (4 timelines, 3 frame rates, 3 thresholds).
+      - Above the threshold, the gain falls 0.95 dB for each dB, as the rules above give (4 levels at one threshold).
+    - The reset button sets the values of the Fairlight page. It turns On off and keeps the Source (1 case).
     - On stays on while the Compressor is off.
     - Listen adds the bus B2 Listen to the timeline and gives the track a Bus Send to it.
     - Listen sets the monitor source of the Control Room to Sidechain, with the meters Bus 1 and Listen.
@@ -7437,19 +7446,23 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
     - A change applies at once. A drag on a field makes one change when it stops.
     - Reset and Close are at the bottom of the window.
   - vidcut uses the processor above with the typed values. The ranges are those of the window, and the defaults are the shown values.
+  - vidcut: Make Up applies also with each module off ([todo](todo/audio-page.md)).
   - vidcut: Mix goes in a straight line from the compressed sound at 0 to the input at 100, as the manual says.
   - vidcut: other sample rates also run the detector once in each 3 samples (not measured).
   - vidcut: `dynamics.sidechain` holds `on` and the `source` track. `on` needs a source, and a track cannot be its own source.
   - vidcut: the Compressor column of the window has Source and Sidechain. Source lists `--` and the other audio tracks.
   - vidcut: the Source is the mix of the clips of its track, with their Volume, pan, fades and effects.
   - vidcut: the Source also has the sound of the compound clips of its track. Their tracks keep their mute, solo, fader, pan and effects.
-  - vidcut: the mute, solo, fader, pan and ducking of the Source track do not change the Source. Solo, ducking and the effects of the clips are not measured.
+  - vidcut: then the Source gets the ducking, the Dialogue Leveler, the Dynamics and the equalizer of its track, in this order.
+  - vidcut: the Compressor of the Source track reads its own track there, also with a Sidechain. This and the Dialogue Leveler are not measured.
+  - vidcut: the mute, solo, fader and pan of the Source track do not change the Source. Solo and the effects of the clips are not measured.
   - vidcut: the Source follows its track when the tracks are renumbered. When its track goes away, the Sidechain goes off with no Source.
   - vidcut has no Listen ([todo](todo/audio-page.md)).
   - vidcut: a track inside a compound clip has no Sidechain. Its Compressor reads its own track ([todo](todo/audio-page.md)).
   - vidcut: `dynamics.preset` applies a named preset before the other fields. A preset also turns the Dynamics on.
   - vidcut: the Preset menu shows the matching preset, Default or Custom.
   - vidcut: a number field of the window also takes its unit. Thus the Ratio takes "4:1" and "4", and Make Up takes "3 dB".
+  - vidcut: Reset of the window keeps the Source of the Sidechain and turns it off. With no Source, it takes the Dynamics off the track.
   - vidcut: a Compressor at −30 dB and 4:1 gives gains 0.8% larger than the measured gains, with and without the Sidechain.
     - Example: a constant −12.04 dBFS gives −13.47 dB, and Resolve gives −13.36 dB. The Sidechain at −6 dBFS gives −17.94 dB, and Resolve gives −17.80 dB.
     - Thus the processor uses a ratio near the shown 4.0:1, and vidcut uses the typed value.
@@ -7569,16 +7582,29 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
     - A track of type mono has no Spread.
   - Typed Left/Right text such as `50R`, `100L` or `C` sets the pan:
     - `150R` gives 100R.
-    - `150`, `50`, `-50`, `R50` and `L50` change nothing.
+    - `150`, `50`, `-50`, `R50`, `L50` and `0` change nothing.
   - On a stereo track, Left/Right has the law of the clip Pan. Each channel stays on its own side.
   - On a mono track, C gives −3 dB on each side. 100L gives 0 dB on the left and silence on the right.
   - On a mono track, Left/Right has the law of the clip Pan on a mono track (§9, Clip pan).
   - The pan of a clip adds to the pan of its track. The law applies to the sum:
     - A clip at −50 on a track at 50R plays as at C.
     - A clip at −100 on a track at 50R plays as at 50L.
+    - The same is true on a 5.1 and an Adaptive 4 track. A clip at −50 on a 5.1 track at 25R plays as at 25L.
+    - A product of the two gains does not give these values.
+  - A 5.1, a 7.1 and an Adaptive 4 track pan with the law of a stereo track. This is true in a Stereo, a 5.1 and a 7.1 bus (3 timelines).
+    - Left/Right acts on each channel of a side, as the clip Pan does. The C and the LFE do not change.
+    - In a 5.1 or a 7.1 bus, each channel of the track keeps the gain of its side. The C and the LFE stay at 0 dB.
+    - A side of a 7.1 track goes into a 5.1 bus at its pan gain and −3 dB. On the near side, the level is 0.1 dB above that sum (2 Pans).
+    - An Adaptive 4 track pans only its channels 1 and 2.
+    - Front/Back at 100B gives the same sound as 100F on these three tracks, in a Stereo and a 7.1 bus (1 timeline).
+  - The Pan window of a 5.1 track shows 5 dots, and that of a 7.1 track shows 7 dots. All three types have the same controls.
+    - An Adaptive 4 track shows 2 green dots at the top corners. At 100B, they go to the bottom corners.
   - vidcut: each audio track has a pan from −100 to 100, and a switch. `track.set` sets `pan` and `pan_on`.
   - vidcut: the switch off keeps the pan, and the sound plays as at 0.
-  - vidcut: a mono track pans by the law of a mono track. A track of another type pans by the law of a stereo track (not measured).
+  - vidcut: a mono track pans by the law of a mono track. A track of another type pans by the law of a stereo track.
+    - The law of LRC, LCR, LRCS, LCRS, Quad, 5.0, 7.0 and the Film types is not measured.
+  - vidcut: the pan acts on each left and each right channel of the track: the front, the side and the back. It does not act on a center or on the LFE.
+  - vidcut: a side of a 7.1 track goes into a 5.1 bus at the sum of the two gains, without the 0.1 dB.
   - vidcut: the pan of a clip adds to the pan of its track. A sum past 100 plays as at 100.
   - vidcut: `track.set` sets a pan past −100 or 100 to that limit, as `clip.set` does.
   - vidcut: the strip of a track in the Mixer has a Pan indicator. A drag moves the pan, and a double click opens the Pan window.
@@ -7737,12 +7763,22 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
     - The curve between pan keyframes is the volume Bezier curve ([gotchas](gotchas.md#resolves-renders)).
   - vidcut: an OpenTimelineIO export writes `Fairlight Clip Pan` with `Enabled` from `pan_on` and `Key Frames` from `pan_keys`.
     - An OpenTimelineIO import reads `Enabled`, `pan` and `Key Frames` back.
-  - vidcut: a clip on a mono track pans by the law of a mono track. On a track of another type, it pans by the law of a stereo track (not measured).
+  - A clip on a 5.1, a 7.1 or an Adaptive 4 track pans into a Stereo bus with the gains of a stereo track.
+    - The near gain acts on each channel that goes to the near side. At a Pan to the left, these are L, Ls and channel 7 of a 7.1 clip.
+    - The far gain acts on each channel that goes to the far side.
+    - The C stays at −3 dB on each side at each Pan. The LFE is not heard.
+    - The cases are in 1 timeline. A 5.1 clip and a 7.1 clip have 9 Pans each.
+    - A 5.1 clip on an Adaptive 4 track has 5 Pans. A stereo clip on a 5.1 track has 3 Pans.
+  - Into a 5.1 bus, a clip Pan acts as the same track pan. This is true on a 5.1 and an Adaptive 4 track (1 timeline).
+  - The Inspector of a 5.1 clip on a 5.1 or an Adaptive 4 track has a section Pan with one slider, Pan. It has no Front/Back.
+  - The Pan into a 7.1 bus is not measured.
+  - vidcut: a clip on a mono track pans by the law of a mono track. On a track of another type, it pans by the law of a stereo track.
+    - The law of a stereo track on LRC, LCR, LRCS, LCRS, Quad, 5.0, 7.0 and the Film types is not measured.
     - The mono law has the measured values of the two tables. Between two of them, the square root of each gain changes in a straight line.
     - Each gain is then rounded to 0.1 dB.
   - vidcut: a mix of one channel has no sides. The Pan does not change it.
-  - vidcut: a mix of three channels or more applies the Pan to its first two channels.
-  - vidcut: a source of one channel plays at its full level on each side of a stereo mix. This holds on a Stereo track and on a track of one channel.
+  - vidcut: the Pan acts on each left and each right channel of the mix: the front, the side and the back. It does not act on a center or on the LFE.
+  - vidcut: a source of one channel plays at its full level on each side of a stereo mix. This holds on a Mono and on a Stereo track.
   - vidcut: `clip.set`, `keyframes.*` and an OTIO import set a Pan past −100 or 100 to that limit. The clip keeps the limit.
 - **Clip equalizer** (pp. 743, 745–746, 3950–3952):
   - The Equalizer of a clip has six bands, a switch for all the bands and a reset button (p. 745).
@@ -8029,7 +8065,12 @@ The Audio page follows the Fairlight page of the manual.
   - Bus 1 of a new timeline is Stereo. This is also true in a timeline that has only 5.1 tracks.
   - A bus has a name and a format. The formats are the types of an audio track (§6), but not Adaptive.
   - The Bus Format window shows the buses and their channels as "Used: 1/256 (2/512)".
-  - vidcut: a timeline has 256 buses at most, with 512 channels in all (not measured).
+  - The Used text gives 256 buses and 512 channels as the limits. The limit of 512 channels is measured (1 timeline). A count of 256 buses is not measured.
+    - At a limit, nothing in the Bus Format window goes grey. A change past a limit opens the message "Out of Bus resources", and nothing changes.
+    - Add Bus gives "There are no free buses." Duplicate gives "There are not enough free buses to create this duplicate."
+    - A change of the format gives "There are not enough free buses to change to this format." The bus keeps its format.
+    - Add Bus gave "There are no free buses." also at 67 buses, with all 512 channels used.
+  - vidcut: `bus.add` and `bus.set` refuse a change past a limit. The error names the limit.
   - `bus.list` gives the buses of the open timeline. For each bus, it gives the id (`B1`, `B2`, …), the name, the format, the fader and the mute. It also gives the outputs and the tracks that output to the bus.
   - `bus.add` (Add Bus, p. 3810) adds a bus at the end of the list. The bus is Stereo. `format` gives another format.
   - A new bus takes the lowest number that no bus has. Its id is B and that number. Its name is Bus and that number (4 cases).
@@ -8053,17 +8094,19 @@ The Audio page follows the Fairlight page of the manual.
   - Add Bus in the window follows the rule of `bus.add`, also after a Remove in the same window.
   - Add Bus, Remove, Duplicate and a change of the format are one undo step each. A Remove of several rows is one step.
   - A rename is not an undo step ([gotchas](gotchas.md#resolves-edits)). vidcut: a rename is one undo step.
-  - After Add Bus and Duplicate, no row is selected.
+  - Duplicate adds a bus at the end of the list, with the format of the selected row. The new bus has the name of a bus that Add Bus makes (1 timeline).
+  - After Add Bus and Duplicate, no row is selected. Duplicate and Remove are grey while no row is selected.
   - Remove stays grey while Bus 1 is selected.
   - Remove of a bus in use asks first: "Remove Selected Bus?", with Cancel and Remove.
-  - vidcut: the window sends `bus.add`, `bus.remove` and `bus.set` for its changes.
-  - vidcut: the window has no Color, Duplicate, selection of several rows and question before Remove yet ([todo](todo/audio-page.md)).
+  - The timeline shows the tracks of a new bus while the window is open.
+  - vidcut: the window sends `bus.add`, `bus.remove` and `bus.set` for its changes. Duplicate sends `bus.add` with the format of the row.
+  - vidcut: the window has no Color, selection of several rows and question before Remove yet ([todo](todo/audio-page.md)).
 - **The Mixer** (pp. 3930, 3812, 3960):
   - With buses, the Mixer has the strips of the tracks at the left and the strips of the buses at the right (p. 3930).
   - vidcut: a bus strip has the name, the fader, the mute, the format and the Bus Outputs. It has no meter yet ([todo](todo/audio-page.md)).
   - The Bus Outputs of a strip have a plus button. It opens a menu of the buses. A pick adds the bus as an output (p. 3812). Ctrl+Click picks more buses (p. 3960).
   - vidcut: the menu has a box for each bus. A click on a box adds the bus or removes it. The menu of a bus does not list that bus.
-  - `mixer.preview` plays the fader of a strip while it moves. Its `strip` is a track or a bus. `bus.set` keeps the level of a bus.
+  - `mixer.preview` plays the fader of a strip while it moves. Its `strip` is a track, a bus or a VCA (§9.3). `bus.set` keeps the level of a bus.
   - vidcut: a compound clip that is open shows no bus strips, no Bus Outputs and no Bus Sends.
 - **Bus Outputs** (pp. 3802, 3813):
   - An audio track outputs to 10 buses at most (p. 3802).
@@ -8090,27 +8133,37 @@ The Audio page follows the Fairlight page of the manual.
   - The order of a strip is the Track FX, the effects, the Dynamics, the EQ, and then the pan and the buses (p. 3938).
   - A send with Pre takes the sound after the EQ (1 case). vidcut: also after the Dynamics.
   - A send after the fader follows the fader and the mute of the track (2 timelines).
-  - A send with Pre follows neither the fader nor the mute (2 timelines). A solo of another track did not silence it (1 case).
-  - vidcut: a solo of another track silences a send after the fader, as it silences the outputs (not measured).
-  - vidcut: a track with its fader at -inf gives no sound to its outputs and its sends after the fader. Its sends with Pre still get its sound.
+  - A send with Pre follows neither the fader nor the mute (2 timelines). A solo of another track does not silence it (6 cases).
+  - A solo of another track silences a send after the fader, as it silences the outputs (4 cases).
+  - With the fader of the track at -inf, the outputs and the sends after the fader get no sound. A send with Pre keeps its full level (3 cases).
+  - A 5.1 track lost the LFE of its send with Pre while another track was soloed (2 cases). vidcut keeps the LFE ([todo](todo/audio-page.md)).
   - The pan of a send:
     - The Pan field is bright on a send of a Mono track, also to a Mono and a 5.1 bus.
     - It is dim on a send of a Stereo track. A dim field takes no value. Mute also dims it.
     - A send of a Mono track at C gives -3 dB on each side of a Stereo bus (2 timelines). The pan of the track gives the same.
     - From a tone at -20 dBFS, a send pan of 50L gives L -20.40 and R -31.80. A track pan of 50L gives the same.
-    - The pan of the track does not act on the send. The pan of the send does not act on the outputs (1 timeline).
+    - The pan of a Mono track does not act on its send. The pan of the send does not act on the outputs (1 timeline).
+    - The clip pan of a Mono track acts on the outputs only. The send keeps its own pan (3 cases).
     - A send of a Stereo track keeps L and R apart (2 timelines).
+    - On a Stereo track, the track pan and the clip pan act on the sends to a Stereo and a 5.1 bus (3 cases). They act as on the outputs.
+    - The track pan of a 5.1 track acts on its sends to a Stereo and a 5.1 bus, as on its outputs (1 case). It does not move C or the LFE.
+    - vidcut: a send with Pre takes these pans too (not measured).
+    - The track pan does not act on a send to a Mono bus (3 cases). A Stereo track gives L and R at 0 dB each to a Mono bus (2 cases).
+    - The clip pan of a Stereo track did not act on its send to a Mono bus (1 case). vidcut: it acts there ([todo](todo/audio-page.md)).
   - vidcut: only a send of a Mono track has a pan. `send.add` and `send.set` refuse a pan on a send of another track.
-  - vidcut: the pan of a Stereo track does not act on its sends either (not measured). A send of a Stereo track gets the pan of each clip alone.
-  - vidcut: the pan of each clip adds to the pan of the send, as it adds to the pan of the track (not measured).
-  - vidcut: a send goes into its bus by the rules of the mix below, with its own pan.
-  - vidcut: a track with no outputs is heard through its sends (not measured).
+  - A send of a 5.1 track has the LFE (4 renders of 1 track). It is at -3 dB on L and on R of a Stereo bus, and at 0 dB on a Mono bus.
+  - The outputs of that track drop the LFE.
+  - vidcut: a send drops the LFE, as the outputs do ([todo](todo/audio-page.md)).
+  - vidcut: a send goes into its bus by the rules of the mix below.
+  - A track with no outputs is heard through its sends, after the fader and with Pre (3 tracks).
   - `send.add`, `send.set` and `send.remove` change the sends of a track. `track.list` gives them, and `bus.list` gives the tracks that send to each bus.
   - An add and a remove of a send are undo steps. A change of the level is not an undo step ([gotchas](gotchas.md#resolves-edits)).
   - vidcut: each send request is one undo step.
   - vidcut: the send requests refuse the tracks of a compound clip that is open, as the outputs do.
   - vidcut: `bus.remove` removes the sends to the removed bus, as it removes the outputs (not measured).
-  - A bus also has Bus Sends (1 timeline). vidcut: a bus has no Bus Sends yet ([todo](todo/audio-page.md)).
+  - A bus also has Bus Sends (2 timelines). vidcut: a bus has no Bus Sends yet ([todo](todo/audio-page.md)).
+    - A Stereo bus sent to a Mono bus gives each channel at -3 dB (5 cases, 2 timelines).
+    - A bus that sends to another bus shows a Pan in the Mixer.
   - vidcut: the Sends row of a track strip has a button for each send, with the name of its bus, and the plus menu.
   - vidcut: the menu of a send has Mute, Pre, Level, Pan and Remove Bus Send. A send that is muted, or at -inf, is dim.
   - vidcut: the menu of a send stays open on a click inside it. A click outside it, or Remove Bus Send, closes it.
@@ -8145,15 +8198,34 @@ The Audio page follows the Fairlight page of the manual.
       - Measured with Adaptive 8, 24 and 36, on a Stereo bus and on a 5.1 bus. Channel 1 was also measured with Adaptive 1, 2 and 4 on a Stereo bus (§6, What a track plays).
       - vidcut: the same on a bus of each type. The channels of a bus are in the order of its type (§6, Track types). Other types are not measured.
       - vidcut: the pan of an Adaptive 1 track has no effect on a bus (not measured).
-  - A Stereo bus goes into Stereo, Mono and 5.1 buses as a Stereo track does. A Mono bus goes into a Stereo bus as a Mono track does.
+  - A Stereo bus goes into Stereo, Mono and 5.1 buses as a Stereo track does.
+  - A Mono bus goes into Stereo, 5.1 and 7.1 buses as a Mono track does. A Stereo bus gets −3 dB on L and on R. A 5.1 and a 7.1 bus get the C at 0 dB.
   - A 5.1 bus goes into a Stereo bus as a 5.1 track does, but its surrounds go at −3 dB, not at 0 dB.
+  - A 5.1 bus goes into a 7.1 bus as a 5.1 track does. Its surrounds go on channels 7 and 8 at 0 dB.
+  - A 5.1 bus goes into a Mono bus with L, R and C at 0 dB, and its surrounds at −6 dB. The LFE is dropped.
+  - A 7.1 bus goes into a Stereo bus with its sides at 0 dB and its surrounds at −6 dB, on their side. The C is at −3 dB on L and on R. The LFE is dropped.
+  - A 7.1 bus goes into a 5.1 bus as a 7.1 track does.
+  - A 7.1 bus goes into a Mono bus with L, R, C and its sides at 0 dB, and its surrounds at −12 dB. The LFE is dropped.
+  - The pairs of buses above have 1 timeline for each format of the bus that outputs: Mono, 5.1 and 7.1.
   - vidcut: the other pairs of buses follow the rules of the tracks, with the surrounds of a bus at −3 dB (not measured).
+  - An Adaptive 4 track gives only channel 1 to L and channel 2 to R of a Stereo bus. Channels 3 and 4 are not heard (3 timelines).
+  - In a 5.1 and a 7.1 bus, channels 3 and 4 of an Adaptive 4 track both go to the C at 0 dB. The other channels of the bus get nothing (2 timelines).
+    - vidcut: channel 4 of an Adaptive 4 track goes to the LFE, by the rule of channel k above ([todo](todo/audio-page.md)).
   - A bus that outputs to another bus has a pan. It acts on what goes to a Stereo or a 5.1 bus. vidcut has no bus pan yet ([todo](todo/audio-page.md)).
+    - The strip of that bus shows one pan in the layout of its own format (3 timelines). This is a 7.1 grid, a 5.1 grid, or one dot for Mono.
+    - A bus that outputs to no bus has no pan. The pan of a track with one bus shows the layout of that bus.
   - The Dialogue Leveler of a track needs a track of one or two channels (§9).
   - Playback plays one bus: the bus that the monitor menu of the toolbar selects. A track that goes only to other buses is not heard.
   - With one bus, the monitor label of the toolbar shows the name of Bus 1, as "Main -> Auto". With more buses, the label has a menu of the buses. A tick marks the bus that plays.
   - In the one timeline measured, the menu stayed on Bus 1 when Bus 2 was added.
-  - vidcut: playback plays Bus 1. The toolbar has no monitor menu yet ([todo](todo/audio-page.md)).
+  - Each timeline keeps its own monitor bus (2 timelines). The choice stays after a save and a load (1 case).
+  - With Bus 2 selected, the label reads "Bus 2".
+  - vidcut: `timeline.set` with `monitor` selects the bus that plays. `timeline.list` gives it when it is not Bus 1.
+  - vidcut: the toolbar of the timeline on the Audio page has the monitor label. With more buses, it is a menu with a tick at the bus that plays.
+  - vidcut: a change of the monitor is one undo step. The undo of this change in Resolve is not measured.
+  - vidcut: when the bus that plays is removed, Bus 1 plays (not measured). An open compound clip plays Bus 1.
+  - vidcut: `analyze.loudness` and the loudness meter measure the bus that plays. An export plays its Output Tracks.
+  - vidcut: an OTIO file keeps the monitor bus in the metadata of vidcut.
   - A transcription hears the tracks, not a bus. Thus the outputs and the buses do not change what it hears.
 - **Export** (pp. 4124–4125):
   - An export has one or more Output Tracks. Each Output Track is one bus as one audio stream of the file.
@@ -8178,12 +8250,87 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: a WAV, MP3, FLAC, M4A or Ogg file holds one Output Track (not measured).
   - The Output Tracks keep their count when another timeline opens. On a timeline with only Bus 1, each becomes Bus 1 (5 cases).
   - In one case, a row of Bus 2 stayed Bus 2 on another timeline with a Bus 2.
+  - In 3 other timelines with 4 buses each, each row became Bus 1 when another of them opened. The rule is not known.
   - vidcut: `export` refuses an Output Track whose bus is not in the timeline.
   - vidcut: the Export page has a row for each Output Track, with the bus menu, the channels, the plus button and the minus button. A new row is Bus 1 (not measured).
   - vidcut: a WAV, MP3, FLAC, M4A or Ogg file has no plus button. A switch to one of them keeps the first Output Track only.
   - An OTIO export of Resolve has no buses and no outputs.
+  - An OTIO import into Resolve gives the new timeline one Stereo Bus 1. The 4 buses of the source were lost (2 timelines).
   - vidcut: an OTIO export keeps the buses in the vidcut metadata of the timeline, and the outputs of each track in its own track metadata. A track that does not output to Bus 1 alone gives the note `bus_outputs_kept`.
   - vidcut: the sends of a track also go in its track metadata. A track with sends gives the note `bus_sends_kept`.
+  - A DRT export of Resolve keeps the names of the buses, and a DRT import brings them back (2 timelines). The track faders also come back (1 case).
+  - The routes after a DRT import are not measured. vidcut reads and writes only OTIO (D40).
+
+### 9.3 VCAs (pp. 3963–3964)
+
+- **VCAs** (pp. 3963–3964):
+  - A VCA is one fader, one mute and one solo for many strips (p. 3964). A strip is an audio track, a bus or another VCA.
+  - Each timeline has its own VCAs. The VCA Assign window lists VCA 1 to VCA 128. The manual gives 64 VCAs (p. 3963).
+  - vidcut: a timeline has the VCAs 1 to 128. The id of a VCA is VCA and its number (`VCA1`). Its name is VCA and its number.
+  - The first member of a VCA makes it, at 0 dB. The VCA Assign window gives one VCA for each strip.
+  - With no members, the VCA keeps its Mixer strip at 0.0, and its timeline track goes (1 case).
+  - vidcut: a VCA with no members stays, with its values.
+  - vidcut: a compound clip that is open has no VCAs. The VCA requests refuse to change its tracks.
+  - `vca.list` gives the VCAs of the open timeline. For each VCA, it gives the id, the name, the fader, the mute and the solo. It also gives the VCA that it is on and its members.
+  - `vca.assign` puts a strip on a VCA or takes it off. `vca.set` changes the fader, the mute and the solo of a VCA.
+  - `track.list` gives the VCA of each audio track. `bus.list` gives the VCA of each bus.
+  - vidcut: the project file keeps the VCAs with their timeline. Each VCA request is one undo step.
+- **The fader** (p. 3964):
+  - The fader of a VCA goes from -inf to +10, as the fader of a track does. "20" gives +10, and "-200" gives -inf.
+  - vidcut: the fader of a VCA goes from -100 to 10. -100 is -inf.
+  - The fader of a VCA adds in dB to the fader of each member (2 timelines, 4 sources).
+  - -inf adds as -100. A member whose sum is -100 or less is silent. A sum of -95 or -90 plays (3 cases).
+  - The field and the fader of a member show the sum, up to +10.
+  - The sum is not stopped at +10. A member at +5 on a VCA at +10 is 15 dB louder (1 case).
+  - A value typed in the field of a member sets the sum. The member keeps the difference as its own fader (2 cases).
+  - vidcut: `track.set` and `bus.set` set the own fader. `track.list` gives the sum as `heard_db`.
+  - A member taken off a VCA keeps the sum as its own fader (1 case).
+  - vidcut: that fader stays in -100 to +10 (not measured).
+  - The manual: while the VCA fader moves, each member keeps its offset from the other members (p. 3964).
+  - vidcut: `mixer.preview` of a VCA moves each member by the same dB. `vca.set` keeps the level.
+- **Mute and solo** (p. 3964):
+  - The mute of a VCA silences its members. It lights M on each member. The other strips do not change (1 timeline).
+  - The solo of a VCA lights S on each member and on the VCA. The members play, and the other strips are silent (1 timeline).
+  - vidcut: the M of a member is lit when the member or one of its VCAs is muted. A click changes the mute of the member only (not measured).
+  - vidcut: the solo of a VCA does not act on a bus on that VCA (not measured).
+- **Nested VCAs** (p. 3964):
+  - A VCA on another VCA is a member of that VCA. The faders add (1 case).
+  - In the VCA Assign window, the tile of the selected VCA is dim.
+  - vidcut: a VCA does not go on itself, also not through other VCAs.
+  - The field of a nested VCA showed 0.0 while the VCA above it was at -6. A value typed in it then set the sum (1 case).
+  - vidcut: the field of a nested VCA shows the sum, as the field of a track does (not measured).
+- **A bus on a VCA:**
+  - The fader of the VCA adds to the fader of the bus (1 case).
+  - A track on the same VCA that outputs to that bus gets the VCA fader two times (1 case).
+- **Undo:**
+  - One undo takes back one change of a VCA fader, or one assignment (1 case each).
+  - In one case, Undo did not take a bus off a VCA ([gotchas](gotchas.md#resolves-edits)).
+  - In one case, an assignment that Undo took off came back when the project opened again ([gotchas](gotchas.md#resolves-edits)).
+- **The Mixer** (p. 3963):
+  - The manual: a right-click on the VCA label of a strip opens a menu of the VCAs. "No VCA" takes the strip off.
+  - A right-click on the VCA box opens no menu. A left-click opens it (1 timeline).
+  - The Mixer options menu has the ticked items VCA and Track Group, under Bus Outputs. With VCA on, the VCA row is under the Bus Outputs row.
+  - The VCA box of a strip shows the name of its VCA in green. The box of a strip on no VCA is not measured.
+  - The menu has No VCA, a line, VCA 1 to VCA 10, a line and VCA Assign. The current VCA has no tick.
+  - The menu of a VCA strip leaves out that VCA.
+  - The manual: the menu shows 10 VCAs at first. It adds more, one at a time, as they are used.
+  - The manual: Alt applies the pick to the selected strips. Ctrl+Alt applies it to all strips.
+  - A pick of another VCA moves the strip to it. A strip at 0.0 on a VCA at 0.0 stays at 0.0 (1 case).
+  - One undo takes back the move. The new VCA then goes from the timeline (1 case).
+  - vidcut: a strip moved to another VCA keeps its sum with the old VCA as its own fader (not measured).
+  - vidcut: the VCA row of a track strip and of a bus strip is under its Bus Outputs. On a VCA strip, it is under M and S.
+  - vidcut: the box of a strip on no VCA shows No VCA, dim. The menu lists VCAs up to one after the highest in use, 10 at least.
+  - vidcut: the VCA row always shows. The menus have no VCA Assign and no Alt or Ctrl+Alt yet ([todo](todo/audio-page.md)).
+  - The strip of a VCA is at the right of the bus strips. It has R, S, M and a fader at 0.0. It has no meter.
+  - vidcut: the strip of a VCA has the VCA row, the name, the fader, M and S.
+  - The timeline has a track for each VCA, with a field, S and M. vidcut has no VCA tracks yet ([todo](todo/audio-page.md)).
+  - vidcut has no VCA Assign window and no VCA automation yet ([todo](todo/audio-page.md)).
+- **Export:**
+  - A render hears the sum of the faders, and the mute and the solo of the VCAs (2 timelines).
+  - vidcut: playback, the meters and ducking hear them too.
+  - vidcut: Normalize Audio Levels measures a clip without the VCA of its track.
+  - vidcut: an OTIO export keeps the VCAs in the vidcut metadata of the timeline, and the VCA of each track in its track metadata.
+  - vidcut: a track on a VCA gives the note `vca_kept`.
 
 ## 10. Quick Export (Ch. 39, pp. 788–790, 4095–4096, 4104–4109)
 
@@ -10563,18 +10710,29 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - Block k is active where a source is at or above the Threshold from 10k + W to 10k + W + 10 ms.
     - Each run of active blocks from block F to block L gives a fall and a recovery:
       - The fall starts at 10F ms.
-      - The recovery starts at G = 10 × (L + 2 + n) ms + Hold. n is (Lookahead + Rise Time) / 9 ms, rounded down.
+      - The recovery starts at G = 10 × (L + 2 + n + h) ms. n is (Lookahead + Rise Time) / 9 ms, rounded down.
+      - h is the Hold in blocks. A remainder of 3, 4 or 5 ms goes up, and 1 or 2 ms goes down (10 Holds from 0 to 400 ms).
+      - Thus a Hold of 13 ms acts as 20 ms, and 72 ms acts as 70 ms. The Hold does not change the fall.
+      - W and n use the typed Lookahead and Rise Time (17 Rise Times).
     - Each block has one target, from the curves at the end of the block, at the time t:
-      - Fall: −A × (1 − cos(π (t − 10F) / R)) / 2 dB, and −A dB after the Rise Time R.
+      - Fall: −A × (1 − cos(π (t − 10F) / R)) / 2 dB, and −A dB after R.
+      - R is the Rise Time rounded to 10 ms. 5 ms goes up: 15 ms acts as 20 ms, and 34 ms as 30 ms (7 Rise Times).
       - Recovery: −A × (1 + cos(π (t − G) / T)) / 2 dB, and 0 dB after the Recovery Time T.
-      - The target of a run is the higher of its two curves. With several runs, the lowest target applies.
+      - The target of a run is the higher of its two curves.
+    - A run takes over from its fall start. Its fall starts at the point of its curve with the target of the block before.
+      - Thus a fall during a recovery starts from the level of that recovery (8 pairs of sources).
+      - Thus a fall that starts at or before the recovery start keeps the full dip (16 pairs).
+      - Thus the Hold counts from the end of the last source.
     - The gain goes to the target of its block through a one-pole filter on the linear gain. Its time constant is 4.5954 ms.
     - The gain changes once each 16 samples. The steps start at each block.
     - Thus the fall starts on the grid, Lookahead + Rise Time + 10 to 20 ms before the source.
     - Thus a fall with a Rise Time of 10 ms lasts 46 ms. A longer Rise Time comes closer to a half cosine in dB.
-    - Thus the recovery starts on the grid. In the renders, it starts 145 to 204 ms after the source ends. It lasts the Recovery Time.
-    - The rule gives each sample of the 14 renders of Resolve within 0.002 dB where the source is silent.
-    - The renders have Rise Times from 10 to 400 ms and Lookaheads of 0, 15 and 100 ms. Their Hold is 150 ms, and their Recovery Time is 750 ms.
+    - Thus the recovery starts on the grid. It lasts the Recovery Time.
+    - Thus with a Hold of 0 ms, the recovery can start up to 4.4 ms before the source ends.
+    - The rule gives each sample of 31 renders of Resolve within 0.002 dB where the source is silent.
+    - The renders have Rise Times from 10 to 400 ms, Lookaheads of 0, 15 and 100 ms and Holds from 0 to 400 ms. Their Recovery Time is 750 ms.
+    - vidcut: a Hold remainder from 2.5 ms goes up. The remainders between 2 and 3 ms, and from 6 to 9 ms, are not measured.
+    - vidcut: a Rise Time remainder from 5 ms goes up. The remainders 1, 2, 7, 8 and 9 ms are not measured.
     - vidcut reads the peak of each 1 ms of a source file (`Env::fine_audio_levels`). Thus a block can change where a source starts within 1 ms of a block edge.
   - **Speech:**
     - A source is active from s to e.
