@@ -1,6 +1,8 @@
 # Text+ and Merge nodes
 
-- The Image color type and Apply Softness to Fill Color of Text+.
+- Apply Softness to Fill Color of Text+. It is off on a new node.
+- The Clip and Brush image sources of Text+.
+- Measure Text+ Image Sampling Area at Mapping Angle 30 with a picture of Arial text, and with the Four Corner Background.
 - Draw and edit the path of a Text+ in the viewer, with the tools of a polyline.
 - Keyframes on the path of a Text+, for an animated shape.
 - Measure the Text+ border on a circle at the Line and the Character level, on two lines.

@@ -13,14 +13,15 @@ use crate::model::{
     DuckDetect, DynamicZoom, Ease, EbuLevel, EffectType, EffectValue, FillMethod, FilterMethod,
     FindModel, FindValues, FitCharacters, GeneratorKind, GlowAlpha, GlowFraming, GlowOutput, Grade,
     GradeKeyKind, GradeWindow, GradientRepeat, GradientStop, GradientType, GrainComposite,
-    GrainPreset, Handle, InterpolationSpace, JoinStyle, LowerThirdLine, MandelbrotGradient,
-    MappingLevel, MaskChannel, MergeEdges, MergeOperator, Node, NoiseColoring, NumberConnect,
-    PaintMode, PathBend, PathCenter, PathSample, PatternChannel, PictureTool, PictureTransition,
-    PivotType, Place, PlasmaOperation, ReferenceTime, RotationOrder, SortBy, Stabilization,
-    StabilizeMode, Stabilizing, SubPixel, Subject, SubtitleStyle, TextLayout, TitleAlign,
-    TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip, TrackWay, TrackerMerge,
-    TrackerOperation, TransformGamma, TransformGamutMapping, TransformSpace, TransformToneMapping,
-    VignetteMode, VignetteShape, WindowKind, WindowMethod, WindowTrack, ZoomBox,
+    GrainPreset, Handle, ImageEdges, ImageSampling, InterpolationSpace, JoinStyle, LowerThirdLine,
+    MandelbrotGradient, MappingLevel, MaskChannel, MergeEdges, MergeOperator, Node, NoiseColoring,
+    NumberConnect, PaintMode, PathBend, PathCenter, PathSample, PatternChannel, PictureTool,
+    PictureTransition, PivotType, Place, PlasmaOperation, ReferenceTime, RotationOrder,
+    ShadingMapping, SortBy, Stabilization, StabilizeMode, Stabilizing, SubPixel, Subject,
+    SubtitleStyle, TextLayout, TitleAlign, TitleAnchor, TitleKind, TitleStyle, ToolType, TrackClip,
+    TrackWay, TrackerMerge, TrackerOperation, TransformGamma, TransformGamutMapping,
+    TransformSpace, TransformToneMapping, VignetteMode, VignetteShape, WindowKind, WindowMethod,
+    WindowTrack, ZoomBox,
 };
 use crate::ops::{Edge, MoveMode};
 use crate::time::{DurationSpec, RangeSpec, Rational, TimeSpec};
@@ -4825,8 +4826,9 @@ pub enum Request {
     /// `input` and the `foreground` take any node other than a mask. The
     /// `effect_mask` of a tool takes a mask or any other node: a picture
     /// there gives the mask from one of its channels. The `effect_mask` of
-    /// a mask, the `detail_map` and the `brightness_map` take a mask. A
-    /// join that makes a loop is an error.
+    /// a mask, the `detail_map` and the `brightness_map` take a mask. The
+    /// `color_image_1` to `color_image_8` of a text_plus take any node
+    /// other than a mask. A join that makes a loop is an error.
     #[serde(rename = "comp.connect")]
     CompConnect {
         clip: ClipRef,
@@ -9060,9 +9062,19 @@ pub struct NodeChange {
     /// its box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mapping_size: Option<f64>,
-    /// Makes the gradient of the shading element longer along its own line.
+    /// Makes the gradient of the shading element longer along its own line,
+    /// or its image higher.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mapping_aspect: Option<f64>,
+    /// How the picture of an image shading element fits its box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shading_mapping: Option<ShadingMapping>,
+    /// How an image shading element reads its picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_sampling: Option<ImageSampling>,
+    /// What an image shading element shows past the edges of its picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_edges: Option<ImageEdges>,
     /// The place of the shading element in the stack, from -1000000 to
     /// 1000000. A higher priority draws over a lower one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -9516,6 +9528,30 @@ pub enum NodeInput {
     DetailMap,
     /// The mask that sets the level of a fast noise.
     BrightnessMap,
+    /// The picture that fills shading element 1 of a text_plus.
+    #[serde(rename = "color_image_1")]
+    ColorImage1,
+    /// The picture that fills shading element 2 of a text_plus.
+    #[serde(rename = "color_image_2")]
+    ColorImage2,
+    /// The picture that fills shading element 3 of a text_plus.
+    #[serde(rename = "color_image_3")]
+    ColorImage3,
+    /// The picture that fills shading element 4 of a text_plus.
+    #[serde(rename = "color_image_4")]
+    ColorImage4,
+    /// The picture that fills shading element 5 of a text_plus.
+    #[serde(rename = "color_image_5")]
+    ColorImage5,
+    /// The picture that fills shading element 6 of a text_plus.
+    #[serde(rename = "color_image_6")]
+    ColorImage6,
+    /// The picture that fills shading element 7 of a text_plus.
+    #[serde(rename = "color_image_7")]
+    ColorImage7,
+    /// The picture that fills shading element 8 of a text_plus.
+    #[serde(rename = "color_image_8")]
+    ColorImage8,
 }
 
 /// A change to the values of an effect's kind: each value given replaces

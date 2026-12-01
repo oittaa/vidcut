@@ -10,13 +10,13 @@ use crate::model::{
     Composition, Connect, Crop, DaySky, DynamicZoom, Effect, EffectKeys, EffectKind, EffectValue,
     FastNoise, FillMethod, FilmGrain, FilterMethod, FindValues, FitCharacters, GaussianBlur, Glow,
     GlowAlpha, GlowFraming, GlowOutput, GradientRepeat, GradientStop, GradientType, GrainComposite,
-    ImageFormat, InterpolationSpace, Mandelbrot, MandelbrotGradient, MappingLevel, Mask,
-    MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring, PaintMode,
-    PathCenter, Pattern, PatternChannel, PatternKind, Picture, PictureTool, PivotType, Plasma,
-    PlasmaCircle, PlasmaOperation, PointOutput, Project, ReferenceTime, RotationOrder,
-    ShadingElement, Sharpen, SortBy, Stabilization, Stabilizing, SubPixel, TextLayout, TextPlus,
-    TextTransform, Tool, TrackKind, Tracker, TrackerMerge, TrackerOperation, Vignette,
-    VignetteMode, VignetteShape, WindowMethod, ZoomBox,
+    ImageEdges, ImageFormat, ImageSampling, InterpolationSpace, Mandelbrot, MandelbrotGradient,
+    MappingLevel, Mask, MaskChannel, Merge, MergeEdges, MergeOperator, MosaicBlur, Node,
+    NoiseColoring, PaintMode, PathCenter, Pattern, PatternChannel, PatternKind, Picture,
+    PictureTool, PivotType, Plasma, PlasmaCircle, PlasmaOperation, PointOutput, Project,
+    ReferenceTime, RotationOrder, ShadingElement, ShadingMapping, Sharpen, SortBy, Stabilization,
+    Stabilizing, SubPixel, TextLayout, TextPlus, TextTransform, Tool, TrackKind, Tracker,
+    TrackerMerge, TrackerOperation, Vignette, VignetteMode, VignetteShape, WindowMethod, ZoomBox,
 };
 use crate::request::{DynamicZoomSet, NodeInput, StabilizationSet};
 
@@ -1231,6 +1231,11 @@ fn plain_shading_checked(s: &ShadingElement) -> Result<ShadingElement> {
         mapping_angle: s.mapping_angle.filter(|v| *v != 0.0),
         mapping_size: s.mapping_size.filter(|v| *v != 1.0),
         mapping_aspect: s.mapping_aspect.filter(|v| *v != 1.0),
+        shading_mapping: s
+            .shading_mapping
+            .filter(|m| *m != ShadingMapping::default()),
+        image_sampling: s.image_sampling.filter(|v| *v != ImageSampling::default()),
+        image_edges: s.image_edges.filter(|e| *e != ImageEdges::default()),
         transform: TextTransform {
             rotation_order: None,
             ..s.transform.plain()

@@ -6,8 +6,8 @@ use std::ops::Range;
 
 use vidcut_core::model::{
     Appearance, Background, BorderLevel, ColorType, CurvePoint, FitCharacters, GradientStop,
-    InterpolationSpace, JoinStyle, MappingLevel, RotationOrder, ShadingElement, SortBy, TextLayout,
-    TextPlus,
+    ImageEdges, ImageSampling, InterpolationSpace, JoinStyle, MappingLevel, RotationOrder,
+    ShadingElement, ShadingMapping, SortBy, TextLayout, TextPlus,
 };
 
 use super::{
@@ -46,11 +46,19 @@ const STRETCHES: [(&str, Stretch); 8] = [
     ("expanded", Stretch::Expanded),
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Imaged {
+    pub fit: ShadingMapping,
+    pub edges: ImageEdges,
+    pub sampling: ImageSampling,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Tint {
     level: MappingLevel,
     mapping: [u64; 3],
     stops: Vec<[u64; 5]>,
+    image: Option<Imaged>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -158,15 +166,23 @@ impl Lettering {
             wrap: t.wraps(),
             clip: t.clip_to_box,
             fit: t.fit(),
-            tint: (s.coloring() == ColorType::Gradient).then(|| Tint {
+            tint: s.coloring().mapped().then(|| Tint {
                 level: s.mapped(),
                 mapping: s.mapping().map(f64::to_bits),
-                stops: (s.colors().iter())
-                    .map(|g| {
-                        let [r, green, b, a] = g.color;
-                        [g.position, r, green, b, a].map(f64::to_bits)
-                    })
-                    .collect(),
+                stops: match s.coloring() {
+                    ColorType::Gradient => (s.colors().iter())
+                        .map(|g| {
+                            let [r, green, b, a] = g.color;
+                            [g.position, r, green, b, a].map(f64::to_bits)
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                },
+                image: (s.coloring() == ColorType::Image).then(|| Imaged {
+                    fit: s.fitting(),
+                    edges: s.edges(),
+                    sampling: s.sampling(),
+                }),
             }),
             soft,
             far: t.sorting() == SortBy::Distance,
@@ -176,6 +192,10 @@ impl Lettering {
 
     fn softened(&self) -> Option<[f64; 4]> {
         self.soft.map(|s| s.map(f64::from_bits))
+    }
+
+    pub fn imaged(&self) -> bool {
+        self.tint.as_ref().is_some_and(|t| t.image.is_some())
     }
 }
 
@@ -195,6 +215,7 @@ pub struct Inked {
     pub height: u32,
     pub rgba: Vec<[f32; 4]>,
     pub soft: [f64; 4],
+    pub image: Option<(usize, Imaged)>,
 }
 
 struct Look {
@@ -205,12 +226,18 @@ struct Look {
     ink: [f32; 3],
     alpha: f32,
     colors: Option<(Vec<GradientStop>, [f64; 3])>,
+    image: Option<Imaged>,
+    key: usize,
     soft: [f64; 4],
 }
 
 impl Look {
     fn sharp(&self) -> bool {
         self.room == [0.0; 2]
+    }
+
+    fn ordered(&self) -> bool {
+        self.colors.is_some() || self.image.is_some()
     }
 }
 
@@ -916,6 +943,37 @@ fn seen_of(corners: [zeno::Vector; 4]) -> Option<Turn> {
     Some(times(middle, inverse(square)?))
 }
 
+fn fitted(
+    (image, level): (Imaged, MappingLevel),
+    [bw, bh]: [f64; 2],
+    [angle, size, aspect]: [f64; 3],
+    (w, h): (f64, f64),
+) -> Option<Turn> {
+    let stretch = image.fit == ShadingMapping::StretchToFit
+        || matches!(level, MappingLevel::Text | MappingLevel::FullImage);
+    let across = match stretch {
+        true => bw * size,
+        false => bh * size * w / h,
+    };
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let [x, y] = [bw / across, 1.0 / size];
+    let m = [
+        [cos * x, sin * y * h / w, 0.5],
+        [sin * x * w / h / aspect, -cos * y / aspect, 0.5],
+        [0.0, 0.0, 1.0],
+    ];
+    m.as_flattened().iter().all(|v| v.is_finite()).then_some(m)
+}
+
+fn picture_at(seen: &Turn, [x, y]: [f64; 2]) -> [f64; 4] {
+    let [s, t, q] = turned(*seen, [x, y, 1.0]);
+    let at = [s / q, t / q];
+    match at.iter().all(|v| v.is_finite()) {
+        true => [at[0], at[1], 0.0, 1.0],
+        false => [0.0; 4],
+    }
+}
+
 fn level_at(seen: &Turn, [x, y]: [f64; 2], [angle, size, aspect]: [f64; 3]) -> f64 {
     let [u, v, q] = turned(*seen, [x, y, 1.0]);
     let (sin, cos) = angle.to_radians().sin_cos();
@@ -975,11 +1033,16 @@ fn layered(shapes: Vec<(usize, Shape)>, looks: &[Look], ordered: bool) -> Vec<(u
     };
     let mut at: Vec<usize> = Vec::with_capacity(shapes.len());
     let mut owners: Vec<usize> = Vec::new();
-    for (j, &(e, _)) in shapes.iter().enumerate() {
+    for (j, (e, (_, seen))) in shapes.iter().enumerate() {
+        let e = *e;
         let sharp = looks[e].sharp();
+        let alike = |i: usize| {
+            let (o, (_, other)) = &shapes[i];
+            *o == e && (looks[e].image.is_none() || other == seen)
+        };
         let near: Vec<(usize, bool)> = (0..j)
             .filter(|&i| touch(spans[i], spans[j]))
-            .map(|i| (at[i], shapes[i].0 == e))
+            .map(|i| (at[i], alike(i)))
             .collect();
         let k = match ordered {
             false if sharp => 0,
@@ -1022,25 +1085,28 @@ fn layer_inked(shapes: &[Shape], look: &Look, all: [u32; 4], (w, h): (f64, f64))
     let [left, up, right, bottom] = all;
     let [r, g, b] = look.ink;
     let alpha = look.alpha;
-    let rgba = match &look.colors {
-        None => cover()
+    let style = (look.stroke, look.stroke.is_some() && look.outside);
+    let faded = |painted: Vec<[f32; 4]>| {
+        (painted.into_iter())
+            .map(|c| c.map(|v| v * alpha))
+            .collect()
+    };
+    let rgba = match (&look.colors, look.image) {
+        (Some((stops, mapping)), _) => {
+            let color = |seen: &Turn, spot: [f64; 2]| {
+                let level = level_at(seen, spot, *mapping);
+                Background::color_at(stops, level, InterpolationSpace::Rgb)
+            };
+            faded(tinted(shapes, (all, look.pad, (w, h)), style, color))
+        }
+        (None, Some(_)) => faded(tinted(shapes, (all, look.pad, (w, h)), style, picture_at)),
+        (None, None) => cover()
             .into_iter()
             .map(|c| {
                 let a = c * alpha;
                 [r * a, g * a, b * a, a]
             })
             .collect(),
-        Some((stops, mapping)) => {
-            let color = |seen: &Turn, spot: [f64; 2]| {
-                let level = level_at(seen, spot, *mapping);
-                Background::color_at(stops, level, InterpolationSpace::Rgb)
-            };
-            let style = (look.stroke, look.stroke.is_some() && look.outside);
-            let painted = tinted(shapes, (all, look.pad, (w, h)), style, color);
-            (painted.into_iter())
-                .map(|c| c.map(|v| v * alpha))
-                .collect()
-        }
     };
     Inked {
         left,
@@ -1049,6 +1115,7 @@ fn layer_inked(shapes: &[Shape], look: &Look, all: [u32; 4], (w, h): (f64, f64))
         height: bottom - up,
         rgba,
         soft: look.soft,
+        image: look.image.map(|i| (look.key, i)),
     }
 }
 
@@ -1063,7 +1130,7 @@ impl Inks {
         let [(e, ..)] = self.layers[..] else {
             return false;
         };
-        self.looks[e].sharp()
+        self.looks[e].sharp() && self.looks[e].image.is_none()
     }
 
     pub fn bounds(&self) -> Option<[u32; 4]> {
@@ -1084,6 +1151,10 @@ impl Inks {
         (width, height)
     }
 
+    pub fn imaged(&self) -> bool {
+        self.looks.iter().any(|l| l.image.is_some())
+    }
+
     pub fn boxes(&self) -> impl Iterator<Item = [u32; 4]> + '_ {
         self.layers.iter().map(|l| l.2)
     }
@@ -1099,15 +1170,17 @@ pub fn inked(keys: &[Lettering], sigmas: f64) -> Option<Inks> {
     let size = (f64::from(first.size.0), f64::from(first.size.1));
     let mut all: Vec<(usize, Shape, f64)> = Vec::new();
     let mut looks: Vec<Look> = Vec::new();
-    for (shapes, look) in keys.iter().filter_map(|k| shaped(k, sigmas)) {
+    for (key, (shapes, look)) in
+        (keys.iter().enumerate()).filter_map(|(k, key)| shaped(key, sigmas).map(|drawn| (k, drawn)))
+    {
         let e = looks.len();
         all.extend(shapes.into_iter().map(|(s, far)| (e, s, far)));
-        looks.push(look);
+        looks.push(Look { key, ..look });
     }
     if keys.iter().any(|k| k.far) {
         all.sort_by(|a, b| b.2.total_cmp(&a.2));
     }
-    let ordered = looks.len() > 1 || looks.iter().any(|l| l.colors.is_some());
+    let ordered = looks.len() > 1 || looks.iter().any(Look::ordered);
     let shapes = all.into_iter().map(|(e, s, _)| (e, s)).collect();
     let layers = (layered(shapes, &looks, ordered).into_iter())
         .filter_map(|(e, shapes)| {
@@ -1553,16 +1626,27 @@ fn shaped(key: &Lettering, sigmas: f64) -> Option<Drawn> {
         [left, last, right, first + top]
     };
     let picture: Turn = [[1.0 / w, 0.0, -0.5], [0.0, -1.0 / h, 0.5], [0.0, 0.0, 1.0]];
-    let seen = |b: [f64; 4], to: &dyn Fn([f64; 2]) -> zeno::Vector| match tint.map(|t| t.level) {
-        None => None,
-        Some(MappingLevel::FullImage) => Some(picture),
-        Some(level) => {
-            let [x0, y0, x1, y1] = if level == MappingLevel::Text {
-                whole_text
-            } else {
-                b
-            };
-            seen_of([[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(to))
+    let mapping = tint.map(|t| t.mapping.map(f64::from_bits));
+    let seen = |b: [f64; 4], to: &dyn Fn([f64; 2]) -> zeno::Vector| {
+        let t = tint?;
+        let (boxed, sides) = match t.level {
+            MappingLevel::FullImage => (picture, [w, h]),
+            level => {
+                let [x0, y0, x1, y1] = if level == MappingLevel::Text {
+                    whole_text
+                } else {
+                    b
+                };
+                let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(to);
+                (seen_of(corners)?, [x1 - x0, y1 - y0])
+            }
+        };
+        match (t.image, mapping) {
+            (Some(image), Some(mapping)) => {
+                let fit = fitted((image, t.level), sides, mapping, (w, h))?;
+                Some(times(fit, boxed))
+            }
+            _ => Some(boxed),
         }
     };
     let shapes: Vec<(Shape, f64)> = match key.look {
@@ -1691,7 +1775,7 @@ fn shaped(key: &Lettering, sigmas: f64) -> Option<Drawn> {
         false => 0.0,
     };
     let soft = key.softened().unwrap_or([0.0, 0.0, 1.0, 1.0]);
-    let colors = tint.map(|t| {
+    let colors = tint.filter(|t| t.image.is_none()).map(|t| {
         let stops = (t.stops.iter())
             .map(|v| {
                 let [position, r, g, b, a] = v.map(f64::from_bits);
@@ -1711,6 +1795,8 @@ fn shaped(key: &Lettering, sigmas: f64) -> Option<Drawn> {
         ink: [r, g, b].map(|c| c as f32),
         alpha: opacity as f32,
         colors,
+        image: tint.and_then(|t| t.image),
+        key: 0,
         soft,
     };
     Some((shapes, look))

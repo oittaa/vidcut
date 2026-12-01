@@ -5,12 +5,13 @@ use crate::model::{
     AdaptiveMode, Appearance, ApplyMode, Background, BackgroundFill, Blur, BlurClipping,
     BlurFilter, BorderLevel, CircleShape, Clip, ColorType, Composition, Connect, DaySky,
     EffectKind, EffectType, EffectValue, FastNoise, FilterMethod, FitCharacters, GradientRepeat,
-    GradientStop, GradientType, ImageFormat, InterpolationSpace, JoinStyle, Mandelbrot,
-    MandelbrotGradient, MappingLevel, Mask, MaskChannel, Merge, MergeEdges, MergeOperator,
-    MotionPath, Node, NoiseColoring, NumberConnect, PaintMode, PathCenter, Pattern, PatternChannel,
-    PatternKind, PivotType, Plasma, PlasmaCircle, PlasmaOperation, PointOutput, Project,
-    ReferenceTime, RotationOrder, ShadingElement, SortBy, SubPixel, TextLayout, TextPlus,
-    TextTransform, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation, WindowMethod,
+    GradientStop, GradientType, ImageEdges, ImageFormat, ImageSampling, InterpolationSpace,
+    JoinStyle, Mandelbrot, MandelbrotGradient, MappingLevel, Mask, MaskChannel, Merge, MergeEdges,
+    MergeOperator, MotionPath, Node, NoiseColoring, NumberConnect, PaintMode, PathCenter, Pattern,
+    PatternChannel, PatternKind, PivotType, Plasma, PlasmaCircle, PlasmaOperation, PointOutput,
+    Project, ReferenceTime, RotationOrder, ShadingElement, ShadingMapping, SortBy, SubPixel,
+    TextLayout, TextPlus, TextTransform, Tool, ToolType, Tracker, TrackerMerge, TrackerOperation,
+    WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::FileClock;
@@ -1506,12 +1507,57 @@ impl RotationOrder {
 }
 
 impl ColorType {
-    pub const ALL: [ColorType; 2] = [ColorType::Solid, ColorType::Gradient];
+    pub const ALL: [ColorType; 3] = [ColorType::Solid, ColorType::Image, ColorType::Gradient];
 
     pub fn label(self) -> &'static str {
         match self {
             ColorType::Solid => "Solid",
             ColorType::Gradient => "Gradient",
+            ColorType::Image => "Image",
+        }
+    }
+
+    pub fn mapped(self) -> bool {
+        self != ColorType::Solid
+    }
+}
+
+impl ShadingMapping {
+    pub const ALL: [ShadingMapping; 2] =
+        [ShadingMapping::StretchToFit, ShadingMapping::MaintainAspect];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ShadingMapping::StretchToFit => "Stretch to Fit",
+            ShadingMapping::MaintainAspect => "Maintain Aspect",
+        }
+    }
+}
+
+impl ImageSampling {
+    pub const ALL: [ImageSampling; 3] = [
+        ImageSampling::None,
+        ImageSampling::Pixel,
+        ImageSampling::Area,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ImageSampling::None => "None",
+            ImageSampling::Pixel => "Pixel",
+            ImageSampling::Area => "Area",
+        }
+    }
+}
+
+impl ImageEdges {
+    pub const ALL: [ImageEdges; 3] = [ImageEdges::Black, ImageEdges::Wrap, ImageEdges::Duplicate];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ImageEdges::Black => "Black",
+            ImageEdges::Wrap => "Wrap",
+            ImageEdges::Duplicate => "Duplicate",
         }
     }
 }
@@ -1752,6 +1798,18 @@ impl ShadingElement {
             self.mapping_size.unwrap_or(1.0),
             self.mapping_aspect.unwrap_or(1.0),
         ]
+    }
+
+    pub fn fitting(&self) -> ShadingMapping {
+        self.shading_mapping.unwrap_or_default()
+    }
+
+    pub fn sampling(&self) -> ImageSampling {
+        self.image_sampling.unwrap_or_default()
+    }
+
+    pub fn edges(&self) -> ImageEdges {
+        self.image_edges.unwrap_or_default()
     }
 
     pub fn width(&self) -> f64 {
@@ -2296,10 +2354,20 @@ impl Tool {
                 NodeInput::Foreground,
                 NodeInput::EffectMask,
             ],
+            Tool::TextPlus(_) => &[
+                NodeInput::EffectMask,
+                NodeInput::ColorImage1,
+                NodeInput::ColorImage2,
+                NodeInput::ColorImage3,
+                NodeInput::ColorImage4,
+                NodeInput::ColorImage5,
+                NodeInput::ColorImage6,
+                NodeInput::ColorImage7,
+                NodeInput::ColorImage8,
+            ],
             Tool::Ellipse(_)
             | Tool::Rectangle(_)
             | Tool::Polygon(_)
-            | Tool::TextPlus(_)
             | Tool::Background(_)
             | Tool::Plasma(_)
             | Tool::Mandelbrot(_)
@@ -2506,6 +2574,7 @@ impl Node {
             effect_mask: None,
             detail_map: None,
             brightness_map: None,
+            color_images: Default::default(),
             pass_through: false,
             locked: false,
             blend: None,
@@ -2559,6 +2628,9 @@ impl Node {
             NodeInput::Foreground => self.foreground.as_deref(),
             NodeInput::DetailMap => self.detail_map.as_deref(),
             NodeInput::BrightnessMap => self.brightness_map.as_deref(),
+            _ => input
+                .element()
+                .and_then(|k| self.color_images[k].as_deref()),
         }
     }
 
@@ -2569,7 +2641,12 @@ impl Node {
             NodeInput::Foreground => &mut self.foreground,
             NodeInput::DetailMap => &mut self.detail_map,
             NodeInput::BrightnessMap => &mut self.brightness_map,
+            _ => &mut self.color_images[input.element().unwrap_or(0)],
         }
+    }
+
+    pub fn no_color_images(images: &[Option<String>; 8]) -> bool {
+        images.iter().all(Option::is_none)
     }
 
     pub fn joins(&self, name: &str) -> bool {
@@ -2583,18 +2660,42 @@ impl Node {
 }
 
 impl NodeInput {
-    pub const ALL: [NodeInput; 5] = [
+    pub const ALL: [NodeInput; 13] = [
         NodeInput::Input,
         NodeInput::EffectMask,
         NodeInput::Foreground,
         NodeInput::DetailMap,
         NodeInput::BrightnessMap,
+        NodeInput::ColorImage1,
+        NodeInput::ColorImage2,
+        NodeInput::ColorImage3,
+        NodeInput::ColorImage4,
+        NodeInput::ColorImage5,
+        NodeInput::ColorImage6,
+        NodeInput::ColorImage7,
+        NodeInput::ColorImage8,
     ];
+
+    pub const COLOR_IMAGES: [NodeInput; 8] = [
+        NodeInput::ColorImage1,
+        NodeInput::ColorImage2,
+        NodeInput::ColorImage3,
+        NodeInput::ColorImage4,
+        NodeInput::ColorImage5,
+        NodeInput::ColorImage6,
+        NodeInput::ColorImage7,
+        NodeInput::ColorImage8,
+    ];
+
+    pub fn element(self) -> Option<usize> {
+        Self::COLOR_IMAGES.iter().position(|i| *i == self)
+    }
 
     pub fn carries_picture(self) -> bool {
         match self {
             NodeInput::Input | NodeInput::Foreground => true,
             NodeInput::EffectMask | NodeInput::DetailMap | NodeInput::BrightnessMap => false,
+            _ => self.element().is_some(),
         }
     }
 
@@ -2605,6 +2706,7 @@ impl NodeInput {
             NodeInput::Foreground => "foreground input",
             NodeInput::DetailMap => "detail map input",
             NodeInput::BrightnessMap => "brightness map input",
+            _ => "color image input",
         }
     }
 }

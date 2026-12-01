@@ -3908,7 +3908,9 @@ Resolve gives wrong values with Screen and Conjoint, Screen and Disjoint, Hue an
 
 #### The Text+ tool
 
-- The Text+ tool draws text into a 2D picture. Its one input is an Effect Mask, which crops the text (p. 2381).
+- The Text+ tool draws text into a 2D picture. Its Effect Mask input crops the text (p. 2381).
+  - Each shading element has a Color Image input. It takes the picture of an element of the Image type (p. 2392).
+  - vidcut (not measured): the node shows the Color Image input of an element when its Type is Image or a node is on it.
 - The picture has the size of the clip's own picture, W × H. Outside the text, it is clear.
 - Blend mixes the text with a clear picture.
 
@@ -4201,6 +4203,7 @@ The shading elements:
 - Type sets how the element is colored (p. 2391). The menu has Solid, Image and Gradient. Solid is the usual type.
   - Solid colors the element with Color.
   - Gradient colors it with the stops of a bar. The usual stops are black (0, 0, 0, 1) at 0 and white (1, 1, 1, 1) at 1.
+  - Image colors it with a picture.
 - A gradient goes from the bottom (0) to the top (1) of a box. The 29 cases below use Size 0.15 and one or two lines.
   - Mapping Level sets the box (p. 2392). Character is the usual level.
   - Character: the advance of the character, from the descent to the ascent of the font (2 cases).
@@ -4224,7 +4227,37 @@ The shading elements:
   - At Mapping Level Character, a mark with no advance takes the box of the character that it joins.
   - A border at Mapping Level Word or Line takes its own box, also at another Level. At Full Image it takes the picture.
   - The stops have no keyframes, and the bar has no Interpolation Space.
-  - Image and Apply Softness to Fill Color are not in vidcut ([todo](todo/title-nodes.md)).
+- An image fills the element with the picture of the node on its Color Image input (p. 2392). Image Source Tool is the usual source.
+  - The other sources, Clip and Brush, are not in vidcut ([todo](todo/title-nodes.md)).
+  - The 30 cases below use Size 0.15. Most have two lines and a Four Corner Background of 1920 x 1080 on the input.
+  - Mapping Level sets the box, as for a gradient.
+  - Shading Mapping Maintain Aspect is the usual mapping. The picture is then as high as the box, and it keeps its aspect.
+  - The picture is centered on the middle of the box (6 cases at Character, 1 at Word, 1 at Line).
+  - At Mapping Level Text, Maintain Aspect stretches the picture to the box (3 cases: one, two and three lines).
+  - Full Image: the picture fills the frame (2 cases, one at Center 0.3).
+  - Stretch to Fit stretches the picture to the box (1 case each at Character, Word, Line and Text).
+  - Mapping Angle turns the picture counterclockwise, in the pixels of the picture, after the picture fits the box (1 case at 45, 2 at 90).
+  - Thus at 90 with Stretch to Fit, the scale across the frame and the scale down the frame stay as at 0 (1 case).
+  - Mapping Size 2 makes the picture twice as large about the middle of the box (1 case). Mapping Size 0.1 makes it 10 times smaller (3 cases).
+  - Mapping Aspect 2 makes the picture twice as high along its own side. Then the picture turns (1 case at Mapping Angle 0, 1 at 45).
+  - Image Edges sets what shows past the edges of the picture (3 cases, at Mapping Size 0.5).
+  - Black shows nothing there. Wrap, the usual, shows the picture again. Duplicate draws out the pixels of the edge.
+  - A Line box wider than the picture shows the picture again with Wrap (1 case).
+  - Image Sampling Pixel, the usual, blends the four nearest pixels.
+  - None takes one whole pixel of the picture. It is within one pixel of the place that Pixel blends (1 case, at Mapping Size 0.1).
+  - With a picture of small text at Mapping Angle 30, Area spreads the text (1 case, at Mapping Size 0.1).
+  - 2859 pixels then have alpha, and the highest alpha is 0.124. With Pixel, 252 pixels have alpha.
+  - With the Four Corner Background at Mapping Angle 0, Area gives the pixels of Pixel (1 case, at Mapping Size 0.1).
+  - Not measured: the size of the area that Area averages, and why the two cases differ ([gotchas](gotchas.md#resolves-fusion-page)).
+  - With no node on the input, the element draws in its Color (2 cases, white and red).
+  - With Apply Softness to Fill Color on, Softness blurs the colors with the alpha (1 case).
+  - With it off, the sharp colors of the picture show under the blurred alpha (1 case).
+  - In each case, Resolve stretches the picture by 1919/1918 ([gotchas](gotchas.md#resolves-fusion-page)).
+- vidcut, for the image:
+  - Each pixel of the frame reads the place of the picture under it. vidcut does not stretch the picture by 1919/1918.
+  - Image Sampling None takes the pixel of the picture that holds the place. Area takes the mean of the picture under each pixel of the text.
+  - Softness blurs the colors with the alpha, as with Apply Softness to Fill Color on.
+- Apply Softness to Fill Color is off on a new node (1 case, and the default of the control). It is not in vidcut ([todo](todo/title-nodes.md)).
 
 The values of the shading elements of a new node:
 

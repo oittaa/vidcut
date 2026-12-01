@@ -1298,6 +1298,18 @@ These facts come from measurements in Resolve Studio 21.2, by hand.
   - 5 script renders show it. They have a Word border at Size 0.15 and 0.3, a Line border, a Text border, and a Word border at Mapping Angle 90.
   - A Character border, and a border at the Mapping Level of its own Level, take their own box.
   - vidcut gives each border its own box at Mapping Level Character ([spec §8.19](spec.md#the-text-tool)).
+- **The image of a Text+ is stretched by 1919/1918.**
+  - The place in the picture moves 1919/1918 times as far as the mapping gives, for each pixel of the frame.
+  - At Mapping Level Full Image and W 1920, the pixel at the right edge then reads the picture at 1920. The last pixel of the picture is 1919.
+  - 23 script renders show it. They have each Mapping Level, Stretch to Fit, Mapping Size 0.1 to 2, Mapping Angle 45 and 90, and each Image Edges.
+  - At Mapping Size 0.1, the stretch moves the place in the picture by up to 15 pixels in the text.
+  - vidcut reads the picture at the place of the pixel ([spec §8.19](spec.md#the-text-tool)).
+- **Image Sampling Area of a Text+ gives the pixels of Pixel in one case.**
+  - The manual says that Area reduces aliasing, and that it is slower (p. 2392).
+  - The case has a Four Corner Background on the input, Mapping Size 0.1 and Mapping Angle 0.
+  - One pixel of the text then spans about 47 pixels of the picture. Area and Pixel differ by less than 0.000002, also where Wrap repeats the picture.
+  - In another case, with a picture of small text at Mapping Angle 30, Area spreads the text over 11 times the pixels of Pixel.
+  - vidcut takes the mean of the picture under each pixel of the text in each case ([spec §8.19](spec.md#the-text-tool)).
 
 ## Resolve's imports
 

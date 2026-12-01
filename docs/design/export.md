@@ -1606,8 +1606,21 @@ The draw:
       - A glyph with no advance, such as a mark, takes the box of a glyph of its cluster (`character_boxes`). Else it takes the box of the character before it, else after it, else a square box.
       - Why: a box with no width gives no `Turn`, and `tinted` draws no shape that has no `Turn`.
     - Then `tinted` draws each shape alone and puts it over the shapes before it. `level_at` gives the place of a pixel on the gradient, and `Background::color_at` its color.
+    - With an image, `fitted` adds the step from the box to the picture to the `Turn`. It holds Shading Mapping, Mapping Angle, Size and Aspect.
+      - It scales the box to the picture first. Then it turns in the pixels of the picture. Mapping Aspect then scales the turned picture along its own side.
+      - `tinted` then draws the place in the picture in the place of a color. Red and green hold it, multiplied by the alpha (`picture_at`).
+      - Two shapes of an image that meet go into different layers, unless they have the same `Turn`.
+      - Why: the blend of two places in the picture is not the place of the blend of their colors.
     - The texture of the element stays in `Letters`, keyed by `burn::Lettering`. The key holds the text, the font, the values of the text and of the element, and the size of the picture. Thus a still text is laid out once.
     - The key holds a gradient as a `Tint`: the level, the mapping values and the stops.
+    - The key holds an image as a `Tint` with an `Imaged`: Shading Mapping, Image Edges and Image Sampling.
+    - The `Op::Text` of an element with an image reads the register of the node on its color image input. `Inking` marks these elements in `images`.
+      - An image element with no node on its input takes the Solid type. Thus it draws in its Color.
+    - `softened` gives an image layer its colors before the blur. `fs_image_fill` reads the picture at the places in the layer.
+      - Pixel blends four pixels. None takes the nearest pixel. Area takes the mean of a grid of blends over the footprint of the pixel.
+      - The grid has at most `IMAGE_AREA_MOST` blends on each side.
+    - A text with an image does not go into `Letters`. The encoder of the composition goes to the GPU first, and then the layers.
+      - Why: the layers read the picture that the encoder draws, and the picture can change on each frame.
     - With Distance, `inked` sorts the shapes of all the elements by the distance of their axes from the eye, farthest first (`far`). At Perspective 0, `far` gives the depth.
     - `layered` puts the shapes into layers. Each layer holds shapes of one element.
       - Two shapes that meet go into different layers when one of them is soft, or when they are of different elements.
