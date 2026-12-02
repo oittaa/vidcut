@@ -27,7 +27,7 @@
 - Measure the pan of a Mono track into an LCR, an LRC, an LRCS and an LCRS bus.
 - Measure the pan of an Adaptive track on a bus.
 - All the channels of an Adaptive track of more than 24 channels. A track holds 24 now: the speakers of 22.2.
-- Measure a 5.1 clip on an Adaptive 4 track that outputs to a Stereo and a 5.1 bus: where channel 4 goes.
+- Find why 3 timelines, `bus-g9` to `bus-g11`, put channel 4 of an Adaptive 4 track on the C of Bus 2.
 - Timeline Track and All Timeline Tracks as an Output Track.
 - Count the layers of buses that output to buses: six at most.
 - An Output Track of a bus of three or four channels: the layout and the channel order of the bus.
