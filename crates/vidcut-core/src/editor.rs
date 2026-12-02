@@ -10033,7 +10033,6 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
             }
             if *reset {
                 mask.finesse = crate::model::MaskFinesse::default();
-                mask.tracked = None;
                 mask.current = None;
             }
             if let Some(v) = invert {

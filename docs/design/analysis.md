@@ -416,7 +416,7 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 - `editor::mask_maps` makes the needs of the subjects that the request changed (`MaskNeed`).
   - Each changed frame outdates itself and the tracked frames past it, away from the reference frame (`grade_masks::outdated`). Their tracked maps go.
   - A change of Quality changes all the subjects of all the frames with clicks, and outdates all the tracked frames.
-  - A reset of the Mask Settings (`reset`) sets Quality and the Matte Finesse to the defaults. It also clears `tracked` and `current`, so the tracked maps go.
+  - A reset of the Mask Settings (`reset`) sets Quality and the Matte Finesse to the defaults. It also clears `current`, so the tracked maps go and all of `tracked` is red.
   - `grade.mask.clear` with `at` deletes the clicks of one frame in one step.
   - `masks::Size::of` gives the model from Quality: SAM 2.1 tiny for Faster, SAM 2.1 large for Better. Each need holds it.
     - Why no SAM 2.1 base+: it is slower than tiny, and its masks are not better.

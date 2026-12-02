@@ -740,6 +740,11 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
 - **An undo of a Magic Mask click turns all the tracked frames red.**
   - Red shows the frames that need a track again. The undo of an add, a delete or a move of a click did this (3 cases).
   - vidcut: Undo gives back the tracked maps of the step ([spec §8.29](spec.md#829-magic-mask-pp-32813289-3292-32963297)).
+- **Undo of a Magic Mask reset does not give back the track.**
+  - A reset of the Mask Settings turned all the tracked frames red. A render then tracked them again.
+  - The first Ctrl+Z after the render showed no change. The second gave back the values from before the reset (3 cases).
+  - The bar then was red, with no check. Thus the tracked state did not come back.
+  - vidcut: one Undo gives back the values and the tracked maps ([spec §8.29](spec.md#829-magic-mask-pp-32813289-3292-32963297)).
 - **Track Forward after a change of Quality can leave the last frame red.**
   - A change to Faster and back to Better turned all the tracked frames red. Track Forward from frame 0 then made frames 0 to 18 blue.
   - Frame 19, the last frame, stayed red, and Overall Track had no check. A second clip also had no check after the same steps.

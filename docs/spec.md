@@ -6611,6 +6611,13 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - A round arrow at the right of Quality resets the Mask Settings (2 presses, on 1 clip of one frame):
     - Each value goes back to its default, and Quality goes to Faster. The click stays.
     - Overall Track then had no check and no tracked frame. The viewer showed no mask on the frame of the click until the next track.
+  - The same press on 3 tracked clips of 20 frames: Better with Blur Radius 10, Faster with Radius 2, and Faster at the defaults:
+    - The press set Faster and the defaults. Smart Refine turned gray.
+    - The whole bar turned red, and Overall Track lost its check. This also occurred where no value changed.
+    - The playhead did not move (2 cases).
+    - The render then tracked the whole clip again, the frame of the click too. It took 10.7 s to 27.8 s, against 1.3 s with no change.
+    - Each frame of the render was bit-equal to the key of a Faster track at the defaults. Where no value changed, the key did not change.
+    - After the render, the bar was blue, with the check.
   - A change of these values keeps the track. A change from Faster to Better turns all the tracked frames red.
   - The key output of the node, with one control changed at a time, on the disk:
     - Faster gives the disk exactly, with values 0 and 1.
@@ -6732,8 +6739,10 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Reset in the palette sends `grade.clear` with `palette` `magic_mask`. It deletes the Magic Mask of the node (not measured).
   - The round arrow at the right of Quality sends `grade.mask.set` with `reset`. It acts after the first click.
     - The Matte Finesse goes to its defaults and Quality to Faster, as measured. The clicks stay.
-    - The track ends: no frame stays tracked, and the bar has no color, as measured.
-    - The frame of a click keeps the map of its clicks. A render after the reset is not measured ([todo](todo/subject-masks.md)).
+    - All the tracked frames turn red, also when no value changes, as measured. The playhead stays.
+    - The frame of a click keeps the map of its clicks, made again with Faster.
+      - In Resolve, the render tracks the frame of the click again too. Its key is then the Faster key of the click, the same map.
+    - Undo gives back the values and the tracked maps ([gotchas](gotchas.md#resolves-edits)).
   - The menu at the right of Reset has Clear All Strokes and Clear All Strokes at Current Frame. They act after the first click.
     - Clear All Strokes sends `grade.mask.clear` with no click. It deletes the Magic Mask of the node, with its settings.
     - The settings after Clear All Strokes are not measured.

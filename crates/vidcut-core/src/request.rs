@@ -4458,8 +4458,8 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
         /// Reset the Mask Settings: Quality `faster` and the usual Matte
-        /// Finesse. The track ends: no frame stays tracked. The other values
-        /// of the request then apply.
+        /// Finesse. All the tracked frames need a track again, also when no
+        /// value changes. The other values of the request then apply.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         reset: bool,
         /// Invert Mask: the mask is where the subjects are not.
