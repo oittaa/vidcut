@@ -1250,6 +1250,11 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - Sony S-Log3 at a code of 10.27 or more shows it, to Sony S-Log3 and to ARRI LogC3.
   - ARRI LogC3 at a code of 9.94 shows it, to ARRI LogC3.
   - vidcut does not copy this fault. Such a value stops at the top of the output, as all large values do.
+- **A render keys the whole frame on a one-frame clip whose Magic Mask has no track check.**
+  - Each clip had a copy of a grade with one click, and typed Matte Finesse values. Its Overall Track bar had no check.
+  - The render gave A = 1 in each pixel, and 0 with Invert Mask (4 clips). The subject of the click had no effect.
+  - One Track Forward press gave the check, and the next render gave the key of the subject.
+  - vidcut does not copy this fault. An export makes the map of each click first ([spec §8.29](spec.md#829-magic-mask-pp-32813289-3292-32963297)).
 
 ## Resolve's key files
 

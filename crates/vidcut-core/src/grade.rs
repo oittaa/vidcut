@@ -803,6 +803,8 @@ pub const MASK_TINT_LEVEL: f64 = 0.2;
 
 pub const MATTE_BLUR_STEP: f64 = 0.106 / 1080.0;
 
+pub const MATTE_RADIUS_STEP: f64 = 1.0 / 1920.0;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Qualifying {
     pub qualifier: Qualifier,

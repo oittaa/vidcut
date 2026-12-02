@@ -6638,6 +6638,14 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - A change to Faster, and back to Better, turned all the frames red. The playhead went to frame 0, the reference frame (2 cases, 1 clip).
     - In 2 cases, the next Track Forward left the last frame red. In 12 other tracks, it did not ([gotchas](gotchas.md#resolves-edits)).
   - Track Reverse after a click on another frame is not measured.
+- Measured with Invert Mask and at other frame sizes, on the disk of radius 270:
+  - Invert Mask gives 1 minus the key of the Matte Finesse (11 cases).
+    - Grow with Radius 3 and Invert Mask gives 1 minus the Grow key, not 1 minus the Shrink key.
+    - Clean Black and Clean White with Invert Mask give 1 minus the same setting, not 1 minus the other control (4 cases).
+  - Radius 3 moves the edge by 3 × the frame width / 1920 px: 4.01 px at 2560×1080, 1.77 at 1080×1920 and 6.0 at 3840×2160.
+  - Blur Radius 100 gives an edge of 27.77 × the frame height / 1080 px from 10 % to 90 %.
+    - It is 27.72 px at 2560×1080, 48.83 and 49.67 px at 1080×1920, and 55.52 px at 3840×2160.
+  - With no value at 1080×1920, the edge goes from 10 % to 90 % in 1.02 px across and 5.44 px down (1 case).
 - vidcut:
   - The Magic Mask is a part of a corrector of the grade of a clip ([design](design/analysis.md#subject-masks)).
   - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality, the Matte Finesse or one click.
@@ -6691,10 +6699,10 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - `grade.mask.set` with `mode`, `shape`, `radius`, `iterations`, `blur_radius`, `in_out_ratio`, `black_clip` and `white_clip` sets the Matte Finesse.
     - They have the measured defaults and ranges. A value outside its range is an error. The values with decimals round to one place.
     - A change keeps the maps and the tracks, as measured.
-  - The Matte Finesse changes the mask of each frame before Invert Mask. The order and Invert Mask are not measured.
+  - The Matte Finesse changes the mask of each frame before Invert Mask, as measured.
     - First Mode, with the measured filters, Iterations times. Opening is Shrink, then Grow. Closing is Grow, then Shrink.
-    - Radius counts pixels of the timeline frame. At other frame sizes, this is not measured.
-    - Then Blur Radius: a Gaussian blur with a sigma of 0.106 × Blur Radius px at 1080 lines, in proportion to the frame height.
+    - Radius counts pixels of a frame 1920 px wide. It is in proportion to the frame width, as measured.
+    - Then Blur Radius: a Gaussian blur with a sigma of 0.106 × Blur Radius px at 1080 lines. It is in proportion to the frame height, as measured.
       - This sigma fits the two measured edge widths within 2 %.
     - Then In/Out Ratio r: below 0 it acts as Black Clip −r, and above 0 as White Clip 100 − r.
     - Then Black Clip b and White Clip w, together clamp((A − b) / (w − b)) with b and w from 0 to 1. Both at once are not measured.
