@@ -6618,6 +6618,9 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The render then tracked the whole clip again, the frame of the click too. It took 10.7 s to 27.8 s, against 1.3 s with no change.
     - Each frame of the render was bit-equal to the key of a Faster track at the defaults. Where no value changed, the key did not change.
     - After the render, the bar was blue, with the check.
+  - After the reset, the frames of the clicks have no map in the viewer either (3 cases).
+    - All the frames of the clip turn red, and the check goes. The playhead stays (2 cases).
+    - Right after a new click on such a frame, the viewer showed the key of the click there (1 case).
   - A change of these values keeps the track. A change from Faster to Better turns all the tracked frames red.
   - The key output of the node, with one control changed at a time, on the disk:
     - Faster gives the disk exactly, with values 0 and 1.
@@ -6684,6 +6687,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The mask of a frame is the union of the maps of its subjects. A frame with no clicks and no track has an empty mask.
   - The rules of a track:
     - A frame with clicks of a subject keeps the map of its clicks. A track does not replace it, as measured.
+    - Where a reset took that map, the track makes it again from the clicks.
     - A track replaces the maps of the earlier tracks of its subjects on the frames that it reaches (not measured).
     - A change of a click outdates its frame and the tracked frames past it, away from the reference frame, as measured. Their tracked maps go.
       - The frame keeps the maps of its clicks. A change on the reference frame outdates all the tracked frames.
@@ -6740,8 +6744,9 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The round arrow at the right of Quality sends `grade.mask.set` with `reset`. It acts after the first click.
     - The Matte Finesse goes to its defaults and Quality to Faster, as measured. The clicks stay.
     - All the tracked frames turn red, also when no value changes, as measured. The playhead stays.
-    - The frame of a click keeps the map of its clicks, made again with Faster.
-      - In Resolve, the render tracks the frame of the click again too. Its key is then the Faster key of the click, the same map.
+    - The frames of the clicks lose their maps too, as measured. A frame with no map has the mask of such a frame.
+    - A track makes the maps of the clicks again on each frame that it reaches, the reference frame too.
+    - A new click or a change of a click makes the map of its subject on its frame again.
     - Undo gives back the values and the tracked maps ([gotchas](gotchas.md#resolves-edits)).
   - The menu at the right of Reset has Clear All Strokes and Clear All Strokes at Current Frame. They act after the first click.
     - Clear All Strokes sends `grade.mask.clear` with no click. It deletes the Magic Mask of the node, with its settings.

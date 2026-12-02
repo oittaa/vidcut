@@ -416,7 +416,7 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 - `editor::mask_maps` makes the needs of the subjects that the request changed (`MaskNeed`).
   - Each changed frame outdates itself and the tracked frames past it, away from the reference frame (`grade_masks::outdated`). Their tracked maps go.
   - A change of Quality changes all the subjects of all the frames with clicks, and outdates all the tracked frames.
-  - A reset of the Mask Settings (`reset`) sets Quality and the Matte Finesse to the defaults. It also clears `current`, so the tracked maps go and all of `tracked` is red.
+  - A reset of the Mask Settings (`reset`) sets Quality and the Matte Finesse to the defaults. It also clears `current` and all the maps. Thus all of `tracked` is red, and the frames of the clicks have no map.
   - `grade.mask.clear` with `at` deletes the clicks of one frame in one step.
   - `masks::Size::of` gives the model from Quality: SAM 2.1 tiny for Faster, SAM 2.1 large for Better. Each need holds it.
     - Why no SAM 2.1 base+: it is slower than tiny, and its masks are not better.
@@ -448,6 +448,7 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 - Each frame of the clip that the track reaches gets a `MaskMap` with `from`, the reference frame.
   - The track replaces the maps of the frames that it reaches. It joins its frames to `tracked` and to `current`.
   - A retimed clip can show one frame of the clip on more than one frame of the timeline. The first of them that the track reaches gives the map.
+- A frame with clicks and no map of their subject gets the map of the clicks again (`editor::click_maps`, `TrackEdit::needs`).
 - The name of a tracked map is a digest of the model, the input of the node and the clicks of its subject. It also holds its own frame and the frame of the clicks.
 - `TrackNeed` lists the names with their frames in the plan. `editor::mask_tracked` runs `Env::subject_tracks` when the store lacks a name.
   - `Env::subject_tracks` gives the maps of each frame as it makes them. `mask_tracked` puts them into the store at once.
