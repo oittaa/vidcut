@@ -8,7 +8,12 @@
 - Soft Clip of the Custom curves.
 - Editable Splines, Add Default Anchors, the histograms and Expand of the Curves palette.
 - A click that adds a curve point and a drag of that point as one undo step, as in Resolve.
-- Matte nodes (Add Matte), with their outputs and Use Lum for Alpha Output.
+- The Key palette of a matte node: Offset, Loop, Freeze, Lock Matte and the transform.
+- A drag of a pool clip into the Node Editor makes a matte node of it.
+- A picture of the matte in the matte node.
+- Measure why a matte stays on its frame 0 on a clip of a sequence numbered from 100.
+- Measure the name order of the Add Matte submenu with digits, capitals and spaces.
+- Measure the Add Node submenu of a matte node, and a copy of a grade with a matte node to another clip.
 - Alpha Output: measure a qualifier key, media with alpha, node stack layers, and the timeline and group grades.
 - A new timeline grade with no node, as Resolve has. vidcut starts it with one corrector.
 - Effects in a node of a grade. Effects Search on the Color page then puts its effect into the current node.

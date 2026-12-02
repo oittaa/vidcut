@@ -3767,6 +3767,7 @@ mod tests {
             clock: Default::default(),
             adjustment: false,
             overlay: None,
+            mattes: Vec::new(),
         };
         let frame = (1920.0, 1080.0);
         let level = Placing::whole(&[placed], frame).level;
@@ -3804,6 +3805,7 @@ mod tests {
             clock: Default::default(),
             adjustment: false,
             overlay: None,
+            mattes: Vec::new(),
         };
         let placing = Placing::whole(&[placed], (1920.0, 1080.0));
         let Work::Blur(b) = &placing.effects[0].work else {
@@ -3832,6 +3834,7 @@ mod tests {
             clock: Default::default(),
             adjustment: false,
             overlay: None,
+            mattes: Vec::new(),
         };
         let placing = Placing::whole(&[placed], (1080.0, 1920.0));
         let Work::Blur(b) = &placing.effects[0].work else {
@@ -3876,6 +3879,7 @@ mod tests {
             clock: Default::default(),
             adjustment: false,
             overlay: None,
+            mattes: Vec::new(),
         };
         assert_eq!(detail(&[placed]), 0.4);
     }
@@ -3899,6 +3903,7 @@ mod tests {
             clock: Default::default(),
             adjustment: false,
             overlay: None,
+            mattes: Vec::new(),
         };
         Placing::whole(&[placed], (1280.0, 720.0)).level
     }

@@ -1189,6 +1189,10 @@ impl Grade {
         self.nodes.iter().any(keyed) || self.layers.iter().any(Grade::is_keyed)
     }
 
+    pub fn is_matted(&self) -> bool {
+        self.every_node().any(|d| d.tool.matte().is_some())
+    }
+
     pub fn is_masked(&self) -> bool {
         self.nodes.iter().any(|d| d.magic_mask.is_some())
             || self.layers.iter().any(Grade::is_masked)

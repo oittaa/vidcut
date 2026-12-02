@@ -5751,9 +5751,13 @@ fn mutate(
             node,
             place,
             window,
+            matte,
         } => {
             let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
-            ops::grade::add(p, &of, *add, (*node, *place), *window)?
+            let matte = (matte.as_deref())
+                .map(|m| ops::grade_mattes::node_of(p, &of, m))
+                .transpose()?;
+            ops::grade::add(p, &of, *add, (*node, *place), (*window, matte))?
         }
         Request::GalleryGrab {
             at,

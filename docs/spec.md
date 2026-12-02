@@ -576,7 +576,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
       - Thus it has no clip attributes, as measured.
     - A selection does not hold a clip and one of its clip mattes, as measured.
       - A click that would make such a selection selects the clicked item alone. A box keeps the clip (not measured).
-    - Remove from Pool removes a matte as it removes other items. vidcut has no matte nodes yet ([todo](todo/color-page.md)).
+    - Remove from Pool removes a matte as it removes other items. Its matte nodes stay and give 0 ([§8.21](#821-color-page-nodes-pp-33853399-34093415)).
     - Remove from Pool on a clip also removes its clip mattes, and Undo gives back both (1 case).
     - A clip matte takes no bin. Thus a move of its clip to another bin takes it along, as measured.
     - One file can be a pool clip, a clip matte of each clip and a timeline matte. Each is an item of its own.
@@ -5694,6 +5694,65 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
     - Their Add Node submenu has Add Serial (Alt+S) and Add Serial Before (Shift+S).
   - vidcut: the Add Node submenu of a Splitter has only Add Serial Before ([todo](todo/color-page.md)).
 
+- **Matte nodes** (pp. 3421–3424):
+  - A clip matte or a timeline matte acts in a grade through a matte node (p. 3422).
+  - A drag of a clip from the Media Pool of the Color page into the Node Editor makes a matte node of it (p. 3421).
+  - A matte node has four key outputs and one RGB output (p. 3422).
+    - For a file with RGBA, the key outputs give Alpha, Red, Green and Blue. For a file with RGB, the first gives the luma (p. 3422).
+    - Use Lum for Alpha Output in the menu of the node gives the luma on the first output (p. 3422).
+    - The RGB output gives the colors of the file to an RGB input, for example of a Layer Mixer (p. 3422).
+  - Add Matte in the menu of a node adds a matte node. Its first output goes to the key input of that node (p. 3423).
+  - The Key palette of a matte node has its own controls: transform, flip, loop and freeze (pp. 3423–3424).
+  - Measured:
+    - The outputs, from the top: Alpha, Red, Green and Blue (key outputs), then RGB.
+    - The menu of a corrector has Add Matte after Channels. The menu of a group node has no Add Matte.
+    - Add Matte and Select Matte open the same submenu: the clip, a line, its clip mattes, a line, then Timeline Mattes (4 clips).
+      - With no clip matte, the submenu has only one line (1 clip).
+      - The clip mattes and the timeline mattes are in name order, not in the order of their adding (4 menus).
+      - `mk_[0000-0029].png` came before `mk10_[0000-0009].png` (1 menu).
+      - Select Matte shows a check mark on the matte of the node. Add Matte shows none.
+    - Add Matte puts the matte node below and to the left of the node. Its Alpha goes to the key input of the node.
+    - A new matte node has Use Lum for Alpha Output on.
+    - The menu of a matte node: Reset Node Grade, Node Label, Node Color, Lock Node, Add Node and Delete Node.
+      - Then it has Use Lum for Alpha Output and Select Matte.
+    - Select Matte changes the file of the node. The label changes to the new name, and the links stay (5 changes).
+      - It turns Use Lum on for a file with no alpha, and off for a file with alpha (3 changes).
+    - The node shows the name of its file. A long name is cut at the width of the node, with "..." (3 nodes).
+      - The Node Label field has the full name (2 nodes).
+    - A drag of a pool clip into the Node Editor gives a matte node with no links. The file becomes a clip matte of the clip (1 case).
+    - The matte frame is the source frame of the clip, from the first frame of the file (5 cases).
+      - The numbers in the file names of the matte and the source timecode do not count.
+      - A matte with fewer frames loops: the matte frame is the source frame modulo its number of frames (5 cases).
+      - A still matte is on each frame (1 case).
+      - On a clip of a sequence numbered from 100, each matte stayed on its frame 0 (4 mattes, 1 clip). The cause is not measured.
+    - The matte fits into the frame, in the middle (3 cases). Each output is 0 outside the picture of the matte.
+      - The edges of a scaled matte ring. The values go below 0 and above 1, with no clip (2 cases).
+    - Red, Green and Blue give the channels of the file. Use Lum does not change them, and the alpha does not multiply them.
+    - With Use Lum on, Alpha gives the Rec. 709 luma of the RGB. The alpha of the file does not count (4 mattes).
+    - With Use Lum off, Alpha gives the alpha of the file, or 1 for a file with no alpha (4 mattes).
+    - The RGB output gives the colors of the file as they are (2 color sciences, 1 matte).
+    - A video matte with Data Level Auto or Video gives the luma (Y − 64)/876. With Full, it gives Y/1023.
+    - The key input of a node applies Q to a matte, as to each key (Key Input, above). This is the External Key (6 values).
+    - Delete Node on a matte node removes its link. The key input of the node then gives 1, and Undo gives back both (1 case).
+    - The remove of a clip matte keeps the matte nodes that use it, with their labels and links (3 cases).
+      - Each output then gives 0, and Select Matte shows no check mark. Undo gives back the matte (1 case).
+  - vidcut:
+    - `grade.add` with `matte` adds a matte node of the pool item `matte`. With `node`, it acts as Add Matte on that corrector.
+    - `grade.connect` with `key` and `output` 1, 2 or 3 links Red, Green or Blue. These go only to a key input or the Alpha Output.
+    - `grade.set` with `matte` is Select Matte, and `lum` is Use Lum for Alpha Output.
+    - A matte node takes the item of its clip, the clip mattes of that item and the timeline mattes.
+    - Only the clip grade of a clip of a file has matte nodes. Group grades, the timeline grade, compound clips and generators have none.
+    - The menu of a corrector ends with Add Matte. The menu of a matte node has no Reset Node Grade, and vidcut has no Node Color.
+    - The Add Node submenu of a matte node has Add Serial (not measured).
+    - In the name order, a mark comes before a digit and a digit before a letter, as measured. Other names are not measured.
+    - The matte goes through the input stage of a clip: decode, input colors and the fit. Thus its edges ring as the edges of a clip ring.
+    - vidcut has no Data Level. A video matte gives the luma of Auto.
+    - On a clip of a sequence numbered from 100, the matte frame counts from the first file too ([todo](todo/color-page.md)).
+    - The matte follows the clip as the windows do: it moves with the Edit Sizing of the clip (not measured).
+    - A removed matte acts as measured. The remove of a timeline matte acts the same (not measured).
+    - The Key palette of a matte node and a drag of a pool clip into the Node Editor are not in vidcut ([todo](todo/color-page.md)).
+    - A matte node shows no picture of its matte ([todo](todo/color-page.md)).
+
 - **Alpha Output** (pp. 3390, 3422, 3446–3449):
   - A link from a key output to the optional Alpha Output makes parts of the clip transparent (p. 3390).
   - The clips on the lower tracks then show through (p. 3446).
@@ -5726,7 +5785,7 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
     - Each node stack layer can have an Alpha Output. The last layer with a linked Alpha Output gives the alpha (not measured).
     - A deleted node gives its picture link to the Alpha Output as it gives it to the output. A link from its key goes (not measured).
     - Reset All Grades and Nodes removes the Alpha Output (not measured).
-    - vidcut has no matte nodes. Thus it has no Use Lum for Alpha Output ([todo](todo/color-page.md)).
+    - The matte node has Use Lum for Alpha Output, as measured (Matte nodes, above).
 
 - **Node Stack Layers** (pp. 3400–3401):
   - Node Stack Layers split the grade of a clip into node graphs that act one after the other (p. 3400).

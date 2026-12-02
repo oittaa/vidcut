@@ -1,6 +1,6 @@
 use crate::model::{
     BlendMode, Corrector, FULL_INTENSITY, Grade, GradeLink, GradeNode, GradeTool, HslCurve,
-    KeyOutput, NEUTRAL_CURVE, Qualifier, SPLIT_OUTPUTS,
+    KeyOutput, MATTE_KEYS, NEUTRAL_CURVE, Qualifier, SPLIT_OUTPUTS,
 };
 use crate::tone_tables::{HIGHLIGHTS, SHADOWS, TONE_AMOUNTS};
 use crate::window_key::Keying;
@@ -587,6 +587,8 @@ enum KeySource {
 
 const SLOTS: usize = 4;
 
+const KEY_SLOTS: usize = 1 + MATTE_KEYS as usize;
+
 fn picture_of(l: GradeLink, count: usize) -> usize {
     l.node as usize
         + match (l.key, l.output) {
@@ -601,7 +603,12 @@ fn split_slots(k: u32, count: usize) -> impl Iterator<Item = (u8, usize)> {
 }
 
 fn key_of(l: GradeLink, count: usize) -> usize {
-    l.node as usize + if l.key { 0 } else { count }
+    l.node as usize
+        + match (l.key, l.output) {
+            (true, 0) => 0,
+            (false, _) => count,
+            (true, j) => (1 + j as usize) * count,
+        }
 }
 
 fn key_steps(node: &GradeNode, off: &[bool]) -> Vec<(KeySource, KeyFold)> {
@@ -692,6 +699,9 @@ enum Shape {
 }
 
 fn shape_of(node: &GradeNode, shapes: &[Shape], off: &[bool], count: usize) -> Shape {
+    if node.tool.matte().is_some() {
+        return Shape::Map;
+    }
     let steps = key_steps(node, off);
     if steps.is_empty() {
         return Shape::Flat(node.key.of(1.0));
@@ -775,6 +785,11 @@ pub enum Pass {
         on: usize,
         channel: u8,
     },
+    Matte {
+        to: usize,
+        media: String,
+        alpha: bool,
+    },
     Qualify {
         from: usize,
         to: usize,
@@ -856,7 +871,7 @@ pub fn complete(g: &Grade) -> bool {
     g.output.is_some()
         && g.nodes.iter().all(|n| match n.tool {
             GradeTool::Corrector(_) | GradeTool::Splitter => n.inputs.iter().all(Option::is_some),
-            GradeTool::KeyMixer { .. } => true,
+            GradeTool::KeyMixer { .. } | GradeTool::Matte(_) => true,
             _ => n.inputs.iter().any(Option::is_some),
         })
 }
@@ -882,7 +897,10 @@ fn passed(g: &Grade) -> Option<Vec<Vec<usize>>> {
         if node.takes_keys() {
             continue;
         }
-        let path = paths_in(&through, g, k)?;
+        let path = match node.tool.matte() {
+            Some(_) => Vec::new(),
+            None => paths_in(&through, g, k)?,
+        };
         let slots: Vec<usize> = match node.tool {
             GradeTool::Splitter => split_slots(k, count).map(|(_, s)| s).collect(),
             _ => vec![k as usize],
@@ -1254,6 +1272,59 @@ fn converted(k: usize, uses: &mut Uses, r: &mut Registers, passes: &mut Vec<Pass
     }
 }
 
+fn matted(
+    (m, k): (&crate::model::MatteNode, usize),
+    uses: &mut Uses,
+    r: &mut Registers,
+    passes: &mut Vec<Pass>,
+) {
+    let slot = |j: u8| key_of(GradeLink::matte_key(k as u32, j), uses.count);
+    let derived: Vec<u8> = (0..MATTE_KEYS)
+        .filter(|&j| uses.counts[slot(j)] > 0 && (j > 0 || m.lum))
+        .collect();
+    let total = uses.all[k] + derived.len();
+    let media = || m.media.clone();
+    if total > 0 {
+        let to = r.kept(total);
+        r.holder[k] = to;
+        passes.push(Pass::Matte {
+            to,
+            media: media(),
+            alpha: false,
+        });
+    }
+    if uses.counts[k] > 0 && !m.lum {
+        let to = r.kept(uses.counts[k]);
+        passes.push(Pass::Matte {
+            to,
+            media: media(),
+            alpha: true,
+        });
+        uses.keys[k] = Key::Map(to);
+    }
+    for j in derived {
+        let users = uses.counts[slot(j)];
+        let to = match j {
+            0 => {
+                let to = r.kept(users);
+                passes.push(Pass::Luma {
+                    from: r.holder[k],
+                    to,
+                });
+                r.done(k);
+                to
+            }
+            j => {
+                let on = r.take(k, passes);
+                passes.push(Pass::Spread { on, channel: j - 1 });
+                r.left[on] = users;
+                on
+            }
+        };
+        uses.keys[slot(j)] = Key::Map(to);
+    }
+}
+
 fn keys_only(p: &Pass) -> bool {
     matches!(
         p,
@@ -1303,7 +1374,7 @@ impl Graded {
         let count = g.nodes.len() + 1;
         let off = switched_off(g);
         let mut shapes = vec![Shape::Flat(1.0); count];
-        shapes.resize(2 * count, Shape::Map);
+        shapes.resize(KEY_SLOTS * count, Shape::Map);
         for &k in order {
             let node = g.node(k)?;
             shapes[k as usize] = match cut_off(node, &off) {
@@ -1316,9 +1387,9 @@ impl Graded {
             all: vec![0; SLOTS * count],
             over: vec![0; SLOTS * count],
             whole: (0..SLOTS * count).collect(),
-            keys: vec![Key::Flat(1.0); 2 * count],
+            keys: vec![Key::Flat(1.0); KEY_SLOTS * count],
             shapes,
-            counts: vec![0; 2 * count],
+            counts: vec![0; KEY_SLOTS * count],
             off,
             tapped,
         };
@@ -1337,7 +1408,8 @@ impl Graded {
                 GradeTool::Corrector(_)
                 | GradeTool::KeyMixer { .. }
                 | GradeTool::Splitter
-                | GradeTool::Combiner => {}
+                | GradeTool::Combiner
+                | GradeTool::Matte(_) => {}
             }
         }
         let pictures = g.nodes.iter().filter(|n| !n.takes_keys());
@@ -1411,7 +1483,10 @@ impl Graded {
             let number = k;
             let k = k as usize;
             let from = ins.first().map(|&x| r.holder[x]);
-            uses.keys[k] = uses.keyed((node, k, from), &mut r, &mut passes)?;
+            uses.keys[k] = match node.tool.matte() {
+                Some(_) => Key::Flat(0.0),
+                None => uses.keyed((node, k, from), &mut r, &mut passes)?,
+            };
             match &node.tool {
                 GradeTool::Corrector(c) => {
                     let from = corrected((node, c, k, ins[0]), &mut uses, &mut r, &mut passes);
@@ -1480,6 +1555,7 @@ impl Graded {
                     }
                     r.hold(k, on, uses.all[k]);
                 }
+                GradeTool::Matte(m) => matted((m, k), &mut uses, &mut r, &mut passes),
             }
             converted(k, &mut uses, &mut r, &mut passes);
         }
