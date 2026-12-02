@@ -721,6 +721,7 @@ pub fn run_all() -> Result<()> {
         (1024, 72, 1024, 1, 0),
         (256, 576, 1152, 1, 0),
         (17, 64, 64, 3, 1),
+        (35, 20, 68, 1, 0),
     ];
     for (i, &shape) in conv_shapes.iter().enumerate() {
         let (m, cin, cout, kh, pad) = shape;

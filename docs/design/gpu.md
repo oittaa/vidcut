@@ -327,7 +327,7 @@ Each kept picture tells its own process, source frames and position (`Origin`, [
 - A `View` is a part of a buffer of 32-bit floats. The channels of a pixel are next to each other.
 - `Ops::conv` is a convolution as a matrix multiply. The bias, a residual and the activation are in the same pass.
   - A `Res` adds the residual before the activation or after it. A ResNet block adds it before. A YOLOX bottleneck adds it after.
-  - Aligned 1×1 convolutions of `ops::conv_half` use `conv_coop_source` with `Kernels::with_half` when the off-screen device has `EXPERIMENTAL_COOPERATIVE_MATRIX`.
+  - Aligned 1×1 convolutions of `ops::conv_half` use `conv_coop_source` with `Kernels::with_half` when the off-screen device has `EXPERIMENTAL_COOPERATIVE_MATRIX`. `conv_coop_layout` chooses its tile sizes and workgroup memory budget.
   - They read 16-bit floats and keep 32-bit float sums. The Magic Mask uses them, while other models keep 32-bit floats (`ops::conv`).
   - `CONV4` loads four channels at a time. `Ops::conv` uses it when the input has a multiple of 16 channels and the output a multiple of 4.
   - Each `View` of a `CONV4` pass starts on a multiple of 4 floats, with a multiple of 4 floats for each pixel. Other convolutions use `CONV`.

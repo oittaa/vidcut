@@ -990,21 +990,54 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(num_workgroups) nw: vec3<
 }
 "#;
 
+struct ConvCoopLayout {
+    bm: u32,
+    bn: u32,
+    bk: u32,
+    sg_n: u32,
+    tm: u32,
+    tn: u32,
+    sc_batch: u32,
+    shared_bytes: u32,
+}
+
+fn conv_coop_layout(tile: u32) -> ConvCoopLayout {
+    let (bm, bn, bk, sg_n, tm, tn, sc_batch) = if tile == 16 {
+        (128, 128, 32, 2, 2, 4, 1)
+    } else {
+        (64, 128, 32, 4, 4, 4, 4)
+    };
+    let sa_elems = bm * (bk + 8);
+    let sb_elems = bk * (bn + 8);
+    let sc_elems = 8 * sc_batch * tile * tile;
+    let shared_bytes = (sa_elems + sb_elems) * 2 + sc_elems * 4;
+    ConvCoopLayout {
+        bm,
+        bn,
+        bk,
+        sg_n,
+        tm,
+        tn,
+        sc_batch,
+        shared_bytes,
+    }
+}
+
 fn conv_coop_source(tile: u32) -> String {
     let pv = |i: u32| format!("p.v[{}u][{}u]", i / 4, i % 4);
-    let bm = 8 * tile;
-    let bn = 8 * tile;
-    let bk = 2 * tile;
+    let lay = conv_coop_layout(tile);
+    let (bm, bn, bk) = (lay.bm, lay.bn, lay.bk);
+    let (sg_div, tm, tn, sc_batch) = (lay.sg_n, lay.tm, lay.tn, lay.sc_batch);
     let sa_stride = bk + 8;
     let sb_stride = bn + 8;
     let sa_elems = bm * sa_stride;
     let sb_elems = bk * sb_stride;
-    let sc_elems = 8 * tile * tile;
+    let tile_sq = tile * tile;
+    let sc_elems = 8 * sc_batch * tile_sq;
     let gk = bk / 4;
     let gn = bn / 4;
     let a_loads = (bm * gk) / 256;
     let b_loads = (bk * gn) / 256;
-    let tile_sq = tile * tile;
     let mat = format!("coop_mat{tile}x{tile}");
     let mut decl_a = String::new();
     let mut store_a = String::new();
@@ -1059,41 +1092,69 @@ fn conv_coop_source(tile: u32) -> String {
              }}\n"
         ));
     }
-    let mut k_step = String::new();
-    for ks in [0u32, tile] {
-        k_step.push_str(&format!(
-            "        {{\n\
-             let a0 = coopLoadT<{mat}<f16, A>>(&sa[(sg_m * 2u * TILE) * SA_STRIDE + {ks}u], SA_STRIDE);\n\
-             let a1 = coopLoadT<{mat}<f16, A>>(&sa[((sg_m * 2u + 1u) * TILE) * SA_STRIDE + {ks}u], SA_STRIDE);\n\
-             let b0 = coopLoadT<{mat}<f16, B>>(&sb[{ks}u * SB_STRIDE + (sg_n * 4u + 0u) * TILE], SB_STRIDE);\n\
-             let b1 = coopLoadT<{mat}<f16, B>>(&sb[{ks}u * SB_STRIDE + (sg_n * 4u + 1u) * TILE], SB_STRIDE);\n\
-             let b2 = coopLoadT<{mat}<f16, B>>(&sb[{ks}u * SB_STRIDE + (sg_n * 4u + 2u) * TILE], SB_STRIDE);\n\
-             let b3 = coopLoadT<{mat}<f16, B>>(&sb[{ks}u * SB_STRIDE + (sg_n * 4u + 3u) * TILE], SB_STRIDE);\n\
-             c00 = coopMultiplyAdd(a0, b0, c00);\n\
-             c01 = coopMultiplyAdd(a0, b1, c01);\n\
-             c02 = coopMultiplyAdd(a0, b2, c02);\n\
-             c03 = coopMultiplyAdd(a0, b3, c03);\n\
-             c10 = coopMultiplyAdd(a1, b0, c10);\n\
-             c11 = coopMultiplyAdd(a1, b1, c11);\n\
-             c12 = coopMultiplyAdd(a1, b2, c12);\n\
-             c13 = coopMultiplyAdd(a1, b3, c13);\n\
-             }}\n"
-        ));
+    let mut decl_c = String::new();
+    for ti in 0..tm {
+        for tj in 0..tn {
+            decl_c.push_str(&format!("    var c{ti}{tj} = {mat}<f32, C>();\n"));
+        }
     }
+    let mut k_step = String::new();
+    for ks in (0..bk).step_by(tile as usize) {
+        k_step.push_str("        {\n");
+        for ti in 0..tm {
+            k_step.push_str(&format!(
+                "            let a{ti} = coopLoadT<{mat}<f16, A>>(&sa[((sg_m * {tm}u + {ti}u) * TILE) * SA_STRIDE + {ks}u], SA_STRIDE);\n"
+            ));
+        }
+        for tj in 0..tn {
+            k_step.push_str(&format!(
+                "            let b{tj} = coopLoadT<{mat}<f16, B>>(&sb[{ks}u * SB_STRIDE + (sg_n * {tn}u + {tj}u) * TILE], SB_STRIDE);\n"
+            ));
+        }
+        for ti in 0..tm {
+            for tj in 0..tn {
+                k_step.push_str(&format!(
+                    "            c{ti}{tj} = coopMultiplyAdd(a{ti}, b{tj}, c{ti}{tj});\n"
+                ));
+            }
+        }
+        k_step.push_str("        }\n");
+    }
+    let q_tile = tile_sq / 4;
+    let q_lim = sc_batch * q_tile;
     let mut epilogue = String::new();
-    for ti in 0..2u32 {
-        for tj in 0..4u32 {
+    for ti in 0..tm {
+        for tj0 in (0..tn).step_by(sc_batch as usize) {
+            for sub in 0..sc_batch {
+                let tj = tj0 + sub;
+                epilogue.push_str(&format!(
+                    "    coopStoreT(c{ti}{tj}, &sc[(sg * {sc_batch}u + {sub}u) * {tile_sq}u], {tile}u);\n"
+                ));
+            }
+            let coord = if sc_batch == 1 {
+                format!(
+                    "        let off = q * 4u;\n\
+                     let rr = off / {tile}u;\n\
+                     let cc = off % {tile}u;\n\
+                     let m = m0 + (sg_m * {tm}u + {ti}u) * {tile}u + rr;\n\
+                     let co = n0 + (sg_n * {tn}u + {tj0}u) * {tile}u + cc;\n\
+                     let sbase = sg * {tile_sq}u + off;\n"
+                )
+            } else {
+                format!(
+                    "        let sub = q / {q_tile}u;\n\
+                     let off = (q % {q_tile}u) * 4u;\n\
+                     let rr = off / {tile}u;\n\
+                     let cc = off % {tile}u;\n\
+                     let m = m0 + (sg_m * {tm}u + {ti}u) * {tile}u + rr;\n\
+                     let co = n0 + (sg_n * {tn}u + {tj0}u + sub) * {tile}u + cc;\n\
+                     let sbase = (sg * {sc_batch}u + sub) * {tile_sq}u + off;\n"
+                )
+            };
             epilogue.push_str(&format!(
-                r#"    coopStoreT(c{ti}{tj}, &sc[sg * {tile_sq}u], {tile}u);
-    workgroupBarrier();
+                r#"    workgroupBarrier();
     for (var q = lane; q < {q_lim}u; q += 32u) {{
-        let off = q * 4u;
-        let rr = off / {tile}u;
-        let cc = off % {tile}u;
-        let m = m0 + (sg_m * 2u + {ti}u) * {tile}u + rr;
-        let co = n0 + (sg_n * 4u + {tj}u) * {tile}u + cc;
-        if (m < m_all && co < cout) {{
-            let sbase = sg * {tile_sq}u + off;
+{coord}        if (m < m_all && co < cout) {{
             var v = vec4<f32>(sc[sbase], sc[sbase + 1u], sc[sbase + 2u], sc[sbase + 3u]) + bias[co / 4u];
             if (rmode == 1u) {{
                 v += res[(rb + m * rstr + rat + co) / 4u];
@@ -1106,8 +1167,7 @@ fn conv_coop_source(tile: u32) -> String {
         }}
     }}
     workgroupBarrier();
-"#,
-                q_lim = tile_sq / 4,
+"#
             ));
         }
     }
@@ -1157,17 +1217,9 @@ fn main(
     if (g < tiles_m * tiles_n) {{
     let m0 = (g % tiles_m) * BM;
     let n0 = (g / tiles_m) * BN;
-    let sg_m = sg / 2u;
-    let sg_n = sg % 2u;
-    var c00 = {mat}<f32, C>();
-    var c01 = {mat}<f32, C>();
-    var c02 = {mat}<f32, C>();
-    var c03 = {mat}<f32, C>();
-    var c10 = {mat}<f32, C>();
-    var c11 = {mat}<f32, C>();
-    var c12 = {mat}<f32, C>();
-    var c13 = {mat}<f32, C>();
-{decl_a}{decl_b}    for (var k0 = 0u; k0 < cin; k0 += BK) {{
+    let sg_m = sg / {sg_div}u;
+    let sg_n = sg % {sg_div}u;
+{decl_c}{decl_a}{decl_b}    for (var k0 = 0u; k0 < cin; k0 += BK) {{
 {store_a}{store_b}        workgroupBarrier();
         if (k0 + BK < cin) {{
             let kn = k0 + BK;
@@ -2225,7 +2277,7 @@ impl Kernels {
             conv_coop: half
                 .then(|| gpu.coop_tile())
                 .flatten()
-                .filter(|&t| gpu.shared_bytes() >= if t == 16 { 27_136 } else { 7_424 })
+                .filter(|&t| gpu.shared_bytes() >= conv_coop_layout(t).shared_bytes)
                 .map(|t| {
                     (
                         t,
@@ -2451,9 +2503,8 @@ impl Ops<'_, '_> {
             && let Some((tile, pipe)) = &self.k.conv_coop
             && let Some(wts_f16) = &c.weights_f16
         {
-            let bm = 8 * tile;
-            let bn = 8 * tile;
-            let tiles = m.div_ceil(bm) * c.cout.div_ceil(bn);
+            let lay = conv_coop_layout(*tile);
+            let tiles = m.div_ceil(lay.bm) * c.cout.div_ceil(lay.bn);
             self.gpu.dispatch(
                 self.pass,
                 pipe,
@@ -2985,7 +3036,7 @@ impl Kernels {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONV, CONV4, HEADER, NORM, NORM_SUBGROUP, conv_coop_source};
+    use super::{CONV, CONV4, HEADER, NORM, NORM_SUBGROUP, conv_coop_layout, conv_coop_source};
 
     fn compiles(full: &str) {
         let module = naga::front::wgsl::parse_str(full).unwrap();
@@ -3004,5 +3055,21 @@ mod tests {
         }
         compiles(&conv_coop_source(16));
         compiles(&conv_coop_source(8));
+    }
+
+    #[test]
+    fn conv_coop_layout_fits() {
+        let big = conv_coop_layout(16);
+        assert_eq!(
+            (big.bm, big.bn, big.bk, big.shared_bytes),
+            (128, 128, 32, 27_136)
+        );
+        assert!(big.shared_bytes <= 49_152);
+        let small = conv_coop_layout(8);
+        assert_eq!(
+            (small.bm, small.bn, small.bk, small.shared_bytes),
+            (64, 128, 32, 22_016)
+        );
+        assert!(small.shared_bytes <= 32_768);
     }
 }
