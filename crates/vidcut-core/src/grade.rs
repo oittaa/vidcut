@@ -691,6 +691,10 @@ enum Shape {
     Map,
 }
 
+fn unmapped(node: &GradeNode) -> bool {
+    (node.magic_mask.as_ref()).is_none_or(|m| m.maps.is_empty())
+}
+
 fn shape_of(node: &GradeNode, shapes: &[Shape], off: &[bool], count: usize) -> Shape {
     let steps = key_steps(node, off);
     if steps.is_empty() {
@@ -703,6 +707,7 @@ fn shape_of(node: &GradeNode, shapes: &[Shape], off: &[bool], count: usize) -> S
                 Shape::Flat(x) => acc = fold.of(acc, x),
                 Shape::Map => return Shape::Map,
             },
+            KeySource::Mask if unmapped(node) => acc = fold.of(acc, 1.0),
             KeySource::Windows | KeySource::Qualifier | KeySource::Mask => return Shape::Map,
         }
     }
@@ -1092,6 +1097,7 @@ impl Uses {
                     });
                     Key::Map(to)
                 }
+                KeySource::Mask if unmapped(node) => Key::Flat(1.0),
                 KeySource::Mask => {
                     let to = r.kept(1);
                     let maps = (node.magic_mask.iter())

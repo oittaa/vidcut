@@ -569,6 +569,7 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 **The key.** `Grade::at` keeps only the maps of its frame. `key_steps` adds `KeySource::Mask` after the windows and the qualifier.
 
 - `Pass::Mask` names the maps of the frame (`Masking`). `mask_into` in the screen puts them into one storage buffer.
+- A frame with no map gets no `Pass::Mask`. Its mask is the flat key 1 (`unmapped`), as measured.
 - `fs_mask_key` maps each pixel to the frame, samples each map bilinear and gives 1 where a map is above `MASK_CUT`.
 - A `Pass::KeyFold` then applies Invert Mask and folds the mask into the key of the corrector.
 
