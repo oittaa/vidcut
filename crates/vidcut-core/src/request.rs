@@ -4544,12 +4544,13 @@ pub enum Request {
     /// subject on the frames that it has seen, and finds it again on the
     /// next frame. Each frame that the track reaches gets a map of each
     /// subject. A frame with clicks of a subject keeps the map of its
-    /// clicks. A track replaces the maps of the frames that it reaches. A
-    /// change of a click makes its frame and the tracked frames past it,
-    /// away from the reference frame, need a track again. Returns the
-    /// `subjects`, the
-    /// first and the last frame of the track (`first`, `last`), and the
-    /// count of the new `maps`.
+    /// clicks. Past that frame, away from the reference frame, the track
+    /// of the subject starts again from those clicks. A track replaces the
+    /// maps of the frames that it reaches. A change of a click makes its
+    /// frame and the tracked frames past it, away from the reference frame,
+    /// need a track again. Returns the `subjects`, the first and the last
+    /// frame of the track (`first`, `last`), and the count of the new
+    /// `maps`.
     #[serde(rename = "grade.mask.track")]
     GradeMaskTrack {
         #[serde(default, skip_serializing_if = "Option::is_none")]

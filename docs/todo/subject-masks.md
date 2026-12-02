@@ -1,6 +1,5 @@
 # Subject masks
 
-- Magic Mask: a click on a later frame changes the track from its frame on (measured). Copy it in the track.
 - Magic Mask: a render tracks the red frames again (measured). Copy it in the export.
 - Magic Mask: measure Track Reverse after a click on another frame, and where a change of Quality moves the playhead.
 - Magic Mask: measure Clean Black, Clean White, Denoise, Post Filter, Smoothing and Smart Refine, then copy them.
