@@ -235,17 +235,12 @@ fn last_subject(mask: &MagicMask, frame: i64) -> Option<u32> {
         .map(|c| c.subject)
 }
 
-pub fn outdated(
-    current: Option<[i64; 2]>,
-    reference: Option<i64>,
-    (frame, kept): (i64, bool),
-) -> Option<[i64; 2]> {
+pub fn outdated(current: Option<[i64; 2]>, reference: Option<i64>, frame: i64) -> Option<[i64; 2]> {
     let [first, last] = current?;
-    let gone = i64::from(!kept);
     let [a, b] = match frame.cmp(&reference?) {
         std::cmp::Ordering::Equal => return None,
-        std::cmp::Ordering::Less => [first.max(frame + gone), last],
-        std::cmp::Ordering::Greater => [first, last.min(frame - gone)],
+        std::cmp::Ordering::Less => [first.max(frame + 1), last],
+        std::cmp::Ordering::Greater => [first, last.min(frame - 1)],
     };
     (a <= b).then_some([a, b])
 }

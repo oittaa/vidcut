@@ -1,6 +1,8 @@
 # Subject masks
 
-- Magic Mask: measure whether a click on another frame changes a track, then copy it.
+- Magic Mask: a click on a later frame changes the track from its frame on (measured). Copy it in the track.
+- Magic Mask: a render tracks the red frames again (measured). Copy it in the export.
+- Magic Mask: measure Track Reverse after a click on another frame, and where a change of Quality moves the playhead.
 - Magic Mask: measure Clean Black, Clean White, Denoise, Post Filter, Smoothing and Smart Refine, then copy them.
 - Magic Mask: measure the Matte Finesse controls together, with Invert Mask, and at another frame size.
 - Magic Mask Better: copy the measured soft edge. vidcut cuts both qualities hard.
