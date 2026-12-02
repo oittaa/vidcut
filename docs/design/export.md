@@ -954,6 +954,7 @@ The effects of a picture ([spec §8.16](../spec.md#816-effects-pp-765-3526-3536)
   - `color_spaces::Curve` gives each curve as a kind and twelve numbers (`Curve::shader`). One kind serves all the curves of one form.
   - `color_spaces::between` makes the matrix through CIE XYZ, from the primaries and the white of `TransformSpace::primaries`.
   - `color_spaces::adapted` adds a linear CAT02 between the two whites. `Converting::of` takes it when Use White Point Adaptation is on.
+    - The whites of the CAT02 come from `TransformSpace::adapts_to`. It is the white of the matrix, except for DCDM: the DCI white.
   - `TransformGamma::ootf` gives the OOTF of a gamma: its scale, its gain and its two curves. `Ootf::curves` gives the usual two: Rec.709 and Gamma 2.4.
     - With Use HDR Standard Conversion off, an HLG gamma has the HLG OOTF. Its curves are `Curve::HlgCamera` and `Curve::Hlg`.
     - `Curve::HlgCamera` is the HLG kind with a gamma of 1: the HLG camera curve alone.

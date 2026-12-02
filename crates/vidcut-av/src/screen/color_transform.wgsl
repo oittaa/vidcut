@@ -30,7 +30,7 @@ fn signed_pow(x: f32, e: f32) -> f32 {
 fn curve_decoded(v: f32, kind: u32, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>) -> f32 {
     switch kind {
         case 1u: {
-            return signed_pow(v, a.x);
+            return signed_pow(v, a.x) / a.y;
         }
         case 2u: {
             if v < b.x {
@@ -80,7 +80,7 @@ fn curve_decoded(v: f32, kind: u32, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>) ->
 fn curve_encoded(l: f32, kind: u32, a: vec4<f32>, b: vec4<f32>) -> f32 {
     switch kind {
         case 1u: {
-            return signed_pow(l, 1.0 / a.x);
+            return signed_pow(l * a.y, 1.0 / a.x);
         }
         case 2u: {
             if l < a.z {

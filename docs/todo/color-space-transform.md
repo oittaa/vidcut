@@ -5,7 +5,7 @@
 - Gamut Mapping Method: Saturation Compression.
 - Use HDR Standard Conversion off with both OOTF boxes on: measure more cases of the rule.
 - Make the OOTF boxes change with the menus. Measure the rule.
-- DCDM and the DCI gamma: add them. The renders of their White Point Adaptation are measured.
+- DCI: check its decode and Tone Mapping Clip with it against renders.
 - Measure Use Alpha off over a clip on another track.
 - Put the effect on a node of a grade. There it gives the values of the effect on the clip.
 - The tool on the Effects page.
