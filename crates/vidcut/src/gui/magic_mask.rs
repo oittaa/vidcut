@@ -50,6 +50,7 @@ pub(super) struct MaskPalette {
     finessing: Option<Finessing>,
     pub(super) hide_settings: bool,
     pub(super) overlay: bool,
+    pub(super) hide_strokes: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -440,21 +441,44 @@ fn mask_settings(
 pub(super) enum MaskMenu {
     ClearAll,
     ClearFrame,
+    ClearRange,
+    Strokes,
 }
 
-pub(super) fn mask_menu(ui: &mut Ui, grade: &Grade, n: u32) -> Option<MaskMenu> {
+pub(super) fn mask_menu(
+    ui: &mut Ui,
+    (grade, n): (&Grade, u32),
+    (marked, strokes): (bool, bool),
+) -> Option<MaskMenu> {
     let locked = grade.node(n).is_some_and(|d| d.locked);
     let has = has_clicks(&mask_in(grade, n), locked);
     let mut out = None;
     ui.menu_button(icon::DOTS_THREE, |ui| {
-        for (text, act) in [
-            ("Clear All Strokes", MaskMenu::ClearAll),
-            ("Clear All Strokes at Current Frame", MaskMenu::ClearFrame),
+        for (text, act, on) in [
+            ("Clear All Strokes", MaskMenu::ClearAll, has),
+            (
+                "Clear All Strokes at Current Frame",
+                MaskMenu::ClearFrame,
+                has,
+            ),
+            (
+                "Clear All Strokes from In to Out",
+                MaskMenu::ClearRange,
+                has && marked,
+            ),
         ] {
-            if ui.add_enabled(has, egui::Button::new(text)).clicked() {
+            if ui.add_enabled(on, egui::Button::new(text)).clicked() {
                 out = Some(act);
                 ui.close();
             }
+        }
+        ui.separator();
+        if ui
+            .add(egui::Button::new("Show Strokes").selected(strokes))
+            .clicked()
+        {
+            out = Some(MaskMenu::Strokes);
+            ui.close();
         }
     });
     out
@@ -729,6 +753,28 @@ impl Workspace {
         let mask = mask_in(grade, n);
         let frame = self.grade_frame(of);
         let extra = match act {
+            MaskMenu::Strokes => {
+                let hide = &mut self.effects_page.mask.hide_strokes;
+                *hide = !*hide;
+                return;
+            }
+            MaskMenu::ClearRange => {
+                let Some((a, b)) = self
+                    .project()
+                    .and_then(|p| p.marks.mark_in.zip(p.marks.mark_out))
+                else {
+                    return;
+                };
+                let inside = |f: i64| {
+                    self.project()
+                        .and_then(|p| time_of(p, of, f))
+                        .is_some_and(|t| a <= t && t < b)
+                };
+                if !mask.clicks.iter().any(|c| inside(c.frame)) {
+                    return;
+                }
+                json!({ "from": a, "to": b })
+            }
             MaskMenu::ClearAll => json!({}),
             MaskMenu::ClearFrame if mask.clicks.iter().any(|c| c.frame == frame) => {
                 let Some(t) = self.project().and_then(|p| time_of(p, of, frame)) else {
@@ -763,6 +809,10 @@ impl Workspace {
         {
             self.effects_page.mask.held = None;
             return false;
+        }
+        if self.effects_page.mask.hide_strokes {
+            self.effects_page.mask.held = None;
+            return true;
         }
         let Some((of, _, stored)) = self.grade_shown() else {
             return true;
