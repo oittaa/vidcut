@@ -250,11 +250,11 @@ struct Shown {
     clip: String,
     picture: Picture,
     level: Level,
+    unzoomed: Level,
     middle: [f64; 2],
     anchor: [f64; 2],
     origin: Pos2,
     scale: Vec2,
-    whole: f64,
     plain: Level,
     ends: [Level; 2],
     within: [f64; 4],
@@ -279,8 +279,12 @@ impl Shown {
     }
 
     fn corners(&self) -> [Pos2; 4] {
-        let [u0, v0, u1, v1] = self.level.shown;
-        [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(|uv| self.screen(uv))
+        self.corners_on(&self.level)
+    }
+
+    fn corners_on(&self, l: &Level) -> [Pos2; 4] {
+        let [u0, v0, u1, v1] = l.shown;
+        [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(|uv| self.on(l, uv))
     }
 
     fn side(&self, side: Side) -> Pos2 {
@@ -357,9 +361,7 @@ impl Shown {
     }
 
     fn end_corners(&self, e: Boxed) -> [Pos2; 4] {
-        let l = self.end(e);
-        let [u0, v0, u1, v1] = l.shown;
-        [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(|uv| self.on(l, uv))
+        self.corners_on(self.end(e))
     }
 
     fn end_middle(&self, e: Boxed) -> Pos2 {
@@ -613,13 +615,18 @@ fn shape_of(p: &Project, c: &Clip, shown: Picture, picture: Rect, at: i64) -> Op
         .zoomed()
         .map_or(Picture::MIDDLE, |b| flipped(&shown, b.center));
     let level = placing(&placed).level;
+    let mut one = Picture {
+        zoom: None,
+        ..shown.clone()
+    };
+    one.clear_channel(PictureValue::Zoom);
+    let unzoomed = level_of(one);
     let plain = level_of(Picture {
         dynamic_zoom: None,
         ..shown.clone()
     });
     let z = shown.dynamic_zoom.unwrap_or_default();
     let scale = vec2(picture.width() / w as f32, picture.height() / h as f32);
-    let whole = (fit[2] * f64::from(scale.x)).hypot(fit[3] * f64::from(scale.y)) / 2.0;
     let fixed = |b: ZoomBox| Picture {
         dynamic_zoom: Some(DynamicZoom {
             start: b,
@@ -634,10 +641,10 @@ fn shape_of(p: &Project, c: &Clip, shown: Picture, picture: Rect, at: i64) -> Op
         anchor: anchored(&shown.sampled(c.content_at(at) as f64), fit),
         picture: shown,
         level,
+        unzoomed,
         middle,
         origin: picture.min,
         scale,
-        whole,
         plain,
         ends,
         within: extent.within(fit),
@@ -1396,24 +1403,24 @@ impl Workspace {
                 next.now.zoom = Some(z);
             }
             Hold::Corner => {
-                let (d0, d1) = (held.from.distance(pivot), to.distance(pivot));
-                let d1 = f64::from(if d1 < 1.0 { 0.0 } else { d1 });
-                let [zx, zy] = p0.scale();
-                let most = zx.max(zy);
-                let size = if most * s.whole <= f64::from(GRAB * 3.2) {
-                    d1 / s.whole
-                } else if d0 > 1.0 {
-                    most * d1 / f64::from(d0)
-                } else {
-                    most
-                };
-                let size = size.min(ZOOM.1);
-                let [rx, ry] = if most > 0.0 {
-                    [zx / most, zy / most]
-                } else {
-                    [1.0, 1.0]
-                };
-                next.now.zoom = Some([rounded(rx * size, 4), rounded(ry * size, 4)]);
+                let near = s.corners().map(|c| c.distance(held.from));
+                let i = (0..4)
+                    .min_by(|a, b| near[*a].total_cmp(&near[*b]))
+                    .unwrap_or(0);
+                let one = s.corners_on(&s.unzoomed);
+                let pixels = |v: Vec2, axis: Vec2| f64::from(v.dot(axis).abs() / s.scale.x);
+                let z = [one[1] - one[0], one[3] - one[0]]
+                    .into_iter()
+                    .filter_map(|axis| {
+                        let axis = axis.normalized();
+                        let reach = pixels(one[i] - pivot, axis);
+                        (reach > 1e-3).then(|| pixels(to - pivot, axis).round() / reach)
+                    })
+                    .reduce(f64::min);
+                if let Some(z) = z {
+                    let z = rounded(z.min(ZOOM.1), 4);
+                    next.now.zoom = Some([z, z]);
+                }
             }
             Hold::Stretch(side) => {
                 let held_at = (held.from - pivot, to - pivot);
