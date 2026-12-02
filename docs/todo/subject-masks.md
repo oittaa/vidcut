@@ -8,6 +8,7 @@
 - Magic Mask Better: copy the measured soft edge. vidcut cuts both qualities hard.
 - Mask Overlay: measure a frame with no mask, a window in the node and the other palettes.
 - The other items of the menu of the Magic Mask palette.
+- Magic Mask ruler: measure the labels on clips of 1 to 3 frames, then copy them.
 - Magic Mask reset: measure a clip of many frames and a render of the frame of a click, then copy them.
 - Magic Mask: measure Clear All Strokes at Current Frame on a frame with two clicks, and the settings after Clear All Strokes.
 - Paint on the mask.

@@ -6550,6 +6550,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - With the Mask Settings shown, the label step splits the frames minus 1 into 3 parts or fewer. It is the smallest such whole number (6 cases).
       - With the Mask Settings hidden, it splits them into 6 parts or fewer. The ruler is then 550 screen pixels wide, against 282.
       - A step from a least spacing in pixels does not fit the cases.
+      - On a clip of one frame, the labels were 00:00:00:00, 00:00:04:01 and 00:00:08:02 (1 case). The rule does not give them.
     - The ruler is RGB 31, 32, 36. Its ticks and labels are gray, RGB 100 to 128 in JPEG screenshots. The rows are RGB 8, 9, 13.
     - The playhead has a red head on the ruler (RGB 228, 75, 61). Its red line goes down through all the rows.
     - A click on the ruler moves the playhead to that frame. A drag moves it to the end of the drag (1 case each).
@@ -6734,6 +6735,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The bars take the width of the list, so they are wider with the Mask Settings hidden, as measured.
   - A time ruler is above the rows, with the measured labels, ticks, colors and label step.
     - A label shows only when it fits before the next tick or the right end. The measured rule is for the right end.
+    - A clip of one frame shows one label. Resolve's ruler for such a clip is not measured enough ([todo](todo/subject-masks.md)).
     - A click or a drag on the ruler sends `player.seek` to the frame under the pointer.
     - The playhead has a head on the ruler, as on the timeline. The gray of the ticks is RGB 114, 114, 114.
   - The track buttons follow the measured rules. Each sends `grade.mask.track`, then `player.seek` to the measured end frame.
