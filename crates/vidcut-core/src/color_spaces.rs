@@ -28,6 +28,7 @@ const HLG_PEAK: f64 = 1000.0;
 const NOMINAL_PEAK: f64 = 1000.0;
 const ARIB_LIMIT: f64 = 1200.0;
 const PQ_SCENE: f64 = 59.5208;
+const HLG_SCENE_PEAK: f64 = 1200.0;
 
 fn white_xyz([x, y]: Xy) -> [f64; 3] {
     [x / y, 1.0, (1.0 - x - y) / y]
@@ -139,6 +140,7 @@ pub enum Curve {
         nits: f64,
     },
     Hlg,
+    HlgCamera,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -168,6 +170,8 @@ impl Light {
 pub struct Ootf {
     pub scale: f64,
     pub gain: f64,
+    pub camera: Curve,
+    pub display: Curve,
 }
 
 impl Ootf {
@@ -176,6 +180,20 @@ impl Ootf {
             TransformGamma::Rec709.curve(),
             TransformGamma::Gamma24.curve(),
         )
+    }
+
+    fn of(scale: f64, gain: f64) -> Self {
+        let (camera, display) = Self::curves();
+        Self {
+            scale,
+            gain,
+            camera,
+            display,
+        }
+    }
+
+    pub fn unit() -> Self {
+        Self::of(1.0, 1.0)
     }
 }
 
@@ -238,12 +256,15 @@ impl Curve {
                 7,
                 vec![PQ_PEAK / white, nits / white, white / REFERENCE_WHITE],
             ),
-            Curve::Hlg => {
+            Curve::Hlg | Curve::HlgCamera => {
                 let floor = f64::from(f32::EPSILON);
                 let [r, g, b] = BT2020_LUMA;
-                let peak = HLG_PEAK / white;
+                let (peak, gamma) = match self {
+                    Curve::Hlg => (HLG_PEAK / white, HLG_GAMMA),
+                    _ => (1.0, 1.0),
+                };
                 let floors = [floor / 12.0, floor / HLG_PEAK];
-                (8, vec![peak, HLG_GAMMA, floors[0], floors[1], r, g, b])
+                (8, vec![peak, gamma, floors[0], floors[1], r, g, b])
             }
         };
         out.resize(12, 0.0);
@@ -526,16 +547,16 @@ impl TransformGamma {
         }
     }
 
-    pub fn ootf(self, white: f64) -> Ootf {
+    pub fn ootf(self, white: f64, standard: bool) -> Ootf {
         match self.curve() {
-            Curve::Pq { .. } | Curve::Hlg => Ootf {
-                scale: PQ_SCENE * white / PQ_PEAK,
-                gain: SDR_PEAK / white,
-            },
-            _ => Ootf {
-                scale: 1.0,
+            Curve::Hlg if !standard => Ootf {
+                scale: white / HLG_SCENE_PEAK,
                 gain: 1.0,
+                camera: Curve::HlgCamera,
+                display: Curve::Hlg,
             },
+            Curve::Pq { .. } | Curve::Hlg => Ootf::of(PQ_SCENE * white / PQ_PEAK, SDR_PEAK / white),
+            _ => Ootf::unit(),
         }
     }
 

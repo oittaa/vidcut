@@ -9690,6 +9690,12 @@ pub struct ColorSpaceTransform {
     /// Off, it is 100 nits. Usual: true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diffuse_white_203: Option<bool>,
+    /// On, the OOTF of an ST2084 or HLG gamma is the PQ OOTF. Off, an HLG
+    /// gamma takes the HLG OOTF, with 1.0 of the scene light at 1200 nits,
+    /// and the inverse OOTF does nothing while the forward OOTF is on.
+    /// Usual: true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hdr_standard_conversion: Option<bool>,
 }
 
 /// How a color space transform fits the light of the input into the range
@@ -11180,6 +11186,10 @@ impl ColorSpaceTransform {
 
     pub fn white_203(&self) -> bool {
         self.diffuse_white_203.unwrap_or(true)
+    }
+
+    pub fn standard_conversion(&self) -> bool {
+        self.hdr_standard_conversion.unwrap_or(true)
     }
 
     pub fn on_timeline(&self, timeline: Option<Hdr>) -> Self {

@@ -2314,6 +2314,7 @@ pub fn effect_shown(e: &Effect) -> Value {
             "inverse_ootf": t.inverse(),
             "white_point_adaptation": t.adapts(),
             "diffuse_white_203": t.white_203(),
+            "hdr_standard_conversion": t.standard_conversion(),
         }),
     };
     if let (Some(out), Some(more)) = (out.as_object_mut(), more.as_object()) {

@@ -954,8 +954,11 @@ The effects of a picture ([spec §8.16](../spec.md#816-effects-pp-765-3526-3536)
   - `color_spaces::Curve` gives each curve as a kind and twelve numbers (`Curve::shader`). One kind serves all the curves of one form.
   - `color_spaces::between` makes the matrix through CIE XYZ, from the primaries and the white of `TransformSpace::primaries`.
   - `color_spaces::adapted` adds a linear CAT02 between the two whites. `Converting::of` takes it when Use White Point Adaptation is on.
-  - `TransformGamma::ootf` gives the scale and the gain of the OOTF of a gamma. `Ootf::curves` gives its two curves: Rec.709 and Gamma 2.4.
+  - `TransformGamma::ootf` gives the OOTF of a gamma: its scale, its gain and its two curves. `Ootf::curves` gives the usual two: Rec.709 and Gamma 2.4.
+    - With Use HDR Standard Conversion off, an HLG gamma has the HLG OOTF. Its curves are `Curve::HlgCamera` and `Curve::Hlg`.
+    - `Curve::HlgCamera` is the HLG kind with a gamma of 1: the HLG camera curve alone.
     - Thus the OOTF uses the curves of the menus, and no second copy of them.
+  - With that box off and both OOTF boxes on, `Converting::of` gives no inverse OOTF.
   - The same input and output, no OOTF and no clip is no work at all (`Converting::still`).
   - Use timeline is an item of `TransformSpace` and `TransformGamma`. `TransformSpace::on` and `TransformGamma::on` give the item for a timeline.
     - `Screen::draw` sets each Use timeline to the timeline color space before it places the layers (`Picture::on_timeline`).
@@ -1020,6 +1023,7 @@ The draw:
     - PQ uses `decode` of `transfer.wgsl` and `encode` of `picture.wgsl`. HLG uses `hlg_scene` and `hlg_signal` of `transfer.wgsl`.
     - Thus the timeline and the effect share one copy of each HDR curve.
   - `scene_to_display` and `display_to_scene` do the OOTF with `encoded` and `decoded`.
+    - Each takes a `Look`: the kinds and the numbers of two curves. The tone steps, the inverse OOTF and the forward OOTF each have one.
   - Tone Mapping Clip uses the same two functions for its steps between scene and display light. `reach` gives the scale of an HDR side.
     - `tone_levels` finds the peaks, the top, the low end and the limit from the two curves: `decoded` at the codes 0 and 1.
     - Why in the shader: the curves are only in WGSL. A second copy in Rust could drift from the first.

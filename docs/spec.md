@@ -3049,6 +3049,14 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The OOTF of an ST2084 or HLG gamma takes the light × 59.5208 × 100 / 10000, and the result comes out as it is.
     - A grey box keeps its value, and the value works: an HLG input to a Linear output shows it.
   - Use HDR Standard Conversion off changes nothing with Tone Mapping None and the OOTF boxes off, in 3 cases.
+  - Use HDR Standard Conversion off with the OOTF boxes, with Tone Mapping None, in 6 cases:
+    - An OOTF box of an ST2084, Gamma 2.4 or Linear side works as with Use HDR Standard Conversion on (3 cases).
+    - An OOTF box of an HLG side uses the HLG OOTF of BT.2100 (3 cases):
+      - The forward OOTF encodes the light in nits / 1200 with the HLG camera curve. Then the HLG curve of the output decodes it.
+      - Thus Gamma 2.4 to Rec.2100 HLG with Apply Forward OOTF gives the HLG camera curve of the light × 203 / 1200.
+      - The inverse OOTF is its reverse. The HLG curve of the input encodes the light, and the HLG camera curve decodes it.
+      - Thus a pixel with a luminance below 0 takes both floors of the HLG curve. It comes out 1.1308 times larger.
+    - With both OOTF boxes on, Apply Inverse OOTF does nothing. Two cases show it, so the rule is not measured.
 - **How the color space transform works in vidcut:**
   - It decodes the Input Gamma to linear light, and the inverse OOTF can follow. A 3 × 3 matrix changes the primaries.
   - Gamut Mapping Clip and the forward OOTF can follow. Then it encodes the Output Gamma.
@@ -3118,14 +3126,16 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Tone Mapping Method has None and Clip, and its default is None. Gamut Mapping Method has None and Clip ([todo](todo/color-space-transform.md)).
     - Clip has Use Custom Max. Output and Max. Output. Max. Output is grey until Use Custom Max. Output is on.
   - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation. They are always active, and the menus do not change them.
-  - Advanced also has Use HDR 203 Nits Diffuse White. It is grey when the output gamma is not HDR. Its value works also then.
-    - An output at Use timeline is HDR in an HDR timeline.
-  - vidcut does not have Use HDR Standard Conversion. It works as with that box on.
+  - Advanced also has Use HDR Standard Conversion and Use HDR 203 Nits Diffuse White. They are grey when the output gamma is not HDR.
+    - Their values work also then. An output at Use timeline is HDR in an HDR timeline.
+  - Use HDR Standard Conversion off works as above. vidcut and Resolve give the same values within 2.8e-4 in 7 cases.
+    - The HLG OOTF uses the HLG curve of the menus twice. Its camera curve is that curve with a gamma of 1.
+    - Rec.2100 ST2084 to Gamma 2.4 has 288 pixels near black above 1e-4. With the box on, it gives the same values.
   - Swap sets the input to the output and the output to the input, also the two OOTF boxes, in one undo step.
   - Max. Output takes keyframes. The menus and the boxes take none.
   - `effects.set` takes these values:
     - `input_color_space`, `input_gamma`, `output_color_space`, `output_gamma`, `tone_mapping`, `custom_max_output` and `max_output`.
-    - `gamut_mapping`, `forward_ootf`, `inverse_ootf`, `white_point_adaptation` and `diffuse_white_203`.
+    - `gamut_mapping`, `forward_ootf`, `inverse_ootf`, `white_point_adaptation`, `diffuse_white_203` and `hdr_standard_conversion`.
   - The alpha works as in Resolve, within 4.7e-6 in six cases. Four of them have Use Alpha off.
   - An OTIO file holds the effect in the vidcut metadata of the clip, as the other effects.
 - **Keyframes of effect values** (pp. 747, 1250–1251):

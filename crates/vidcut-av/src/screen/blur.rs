@@ -1394,9 +1394,6 @@ fn convert_bytes(converting: &Converting, effect: &Working) -> Vec<u8> {
     let white = converting.white;
     let (into, inward) = converting.input.shader(white);
     let (onto, outward) = converting.output.shader(white);
-    let (camera, display) = Ootf::curves();
-    let (camera, camera_shape) = camera.shader(white);
-    let (display, display_shape) = display.shader(white);
     let tone = converting.tone;
     let mut out = Vec::new();
     let same = u32::from(converting.matrix == color_spaces::IDENTITY);
@@ -1422,17 +1419,17 @@ fn convert_bytes(converting: &Converting, effect: &Working) -> Vec<u8> {
     for row in converting.matrix {
         out.extend(float_bytes(&[row[0], row[1], row[2], 0.0]));
     }
-    for v in [camera, display, 0, 0] {
-        out.extend_from_slice(&v.to_le_bytes());
+    let inverse = converting.inverse.unwrap_or_else(Ootf::unit);
+    let forward = converting.forward.unwrap_or_else(Ootf::unit);
+    for look in [Ootf::unit(), inverse, forward] {
+        let (camera, camera_shape) = look.camera.shader(white);
+        let (display, display_shape) = look.display.shader(white);
+        for v in [camera, display, 0, 0] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend(float_bytes(&camera_shape));
+        out.extend(float_bytes(&display_shape));
     }
-    out.extend(float_bytes(&camera_shape));
-    out.extend(float_bytes(&display_shape));
-    let unit = Ootf {
-        scale: 1.0,
-        gain: 1.0,
-    };
-    let inverse = converting.inverse.unwrap_or(unit);
-    let forward = converting.forward.unwrap_or(unit);
     out.extend(float_bytes(&[
         inverse.scale,
         inverse.gain,
