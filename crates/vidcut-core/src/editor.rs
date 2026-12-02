@@ -9992,6 +9992,7 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
             clip,
             layer,
             node,
+            reset,
             invert,
             quality,
             mode,
@@ -10024,16 +10025,22 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
                 black_clip: *black_clip,
                 white_clip: *white_clip,
             };
-            let settings = invert.is_some() || quality.is_some() || !finesse.is_empty();
+            let settings = *reset || invert.is_some() || quality.is_some() || !finesse.is_empty();
             if settings && mask.clicks.is_empty() {
                 return Err(Error::invalid(format!(
                     "the Magic Mask of node {n} has no click: click first"
                 )));
             }
+            if *reset {
+                mask.finesse = crate::model::MaskFinesse::default();
+                mask.tracked = None;
+                mask.current = None;
+            }
             if let Some(v) = invert {
                 mask.invert = *v;
             }
             mask.finesse = ops::grade_masks::finessed(mask.finesse, &finesse)?;
+            let quality = quality.or(reset.then_some(crate::model::MaskQuality::Faster));
             let other = quality.filter(|q| *q != mask.quality);
             let mut touched = match click {
                 Some(k) => vec![click_changed(&mut mask, *k, &change)?],
@@ -10042,7 +10049,7 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
                 }
                 None if !settings => {
                     return Err(Error::usage(
-                        "give `invert`, `quality`, a Matte Finesse value or `click`",
+                        "give `reset`, `invert`, `quality`, a Matte Finesse value or `click`",
                     ));
                 }
                 None => Vec::new(),
@@ -10061,12 +10068,34 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
             layer,
             node,
             click,
+            at,
             download,
         } => {
             let (of, n, mut mask) = opened(clip, layer, node)?;
-            let touched = match click {
-                Some(k) => vec![click_removed(&mut mask, *k)?],
-                None => {
+            let touched = match (click, at) {
+                (Some(_), Some(_)) => {
+                    return Err(Error::usage("give `click` or `at`, not both"));
+                }
+                (Some(k), None) => vec![click_removed(&mut mask, *k)?],
+                (None, Some(at)) => {
+                    let t = time_or_playhead(p, Some(at), playhead)?
+                        .ok_or_else(|| Error::usage("grade.mask.clear needs a frame for `at`"))?;
+                    let frame = ops::grade::frame_of(p, &of, t)?;
+                    let gone: Vec<usize> = (mask.clicks.iter().enumerate())
+                        .filter(|(_, c)| c.frame == frame)
+                        .map(|(i, _)| i + 1)
+                        .collect();
+                    if gone.is_empty() {
+                        return Err(Error::not_found(format!(
+                            "the Magic Mask of node {n} has no click on frame {frame}"
+                        )));
+                    }
+                    let removed: Result<Vec<_>> = (gone.into_iter().rev())
+                        .map(|k| click_removed(&mut mask, k))
+                        .collect();
+                    removed?
+                }
+                (None, None) => {
                     mask = crate::model::MagicMask::default();
                     Vec::new()
                 }

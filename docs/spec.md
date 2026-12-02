@@ -6522,6 +6522,14 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The bar of each click shows its tracked frames in blue. A mark shows its reference frame (pp. 3283, 3286).
 - Measured in Resolve Studio 21.2, on the Color page, on one clip of 47 frames:
   - The palette title is "AI Magic Mask 2". Reset All and a menu are at its right.
+  - The menu has these items, in this order:
+    - Render Magic Mask in Place..., which is grey before a track. Clear All Strokes and Clear All Strokes at Current Frame.
+    - Clear All Strokes from In to Out, Clear Selected Stroke from In to Out and Clear Selected Tracking Data, which stayed grey.
+    - Regenerate Object Mask and Delete Object Mask, each with a submenu. Delete Object Mask has All Clips and Selected Clips.
+    - Use Fast Tracking and Track Selected Stroke Only, which stayed grey. Show Strokes, with a tick. Legacy Object Mask.
+  - Clear All Strokes deletes all the clicks. The list then shows "No Mask". After one new click, the bar had no tracked frame (1 case).
+  - Clear All Strokes at Current Frame deleted the click of the frame at the playhead (1 case). On a frame with no click, it changed nothing (1 case).
+    - A frame with two clicks is not measured.
   - The toolbar has the nine tracking controls in the order of the manual.
     - Then come Add Click, Subtract Click, Add Paint Stroke, Subtract Paint Stroke and Brush Size.
     - Then come Invert Mask, Toggle Mask Overlay and Mask Settings.
@@ -6598,6 +6606,9 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Smart Refine, Radius, Iterations and Smoothing take whole numbers. The others have one decimal place.
     - A typed value outside the range gives the limit.
   - The panel has no Consistency control, which the manual names (p. 3287).
+  - A round arrow at the right of Quality resets the Mask Settings (2 presses, on 1 clip of one frame):
+    - Each value goes back to its default, and Quality goes to Faster. The click stays.
+    - Overall Track then had no check and no tracked frame. The viewer showed no mask on the frame of the click until the next track.
   - A change of these values keeps the track. A change from Faster to Better turns all the tracked frames red.
   - The key output of the node, with one control changed at a time, on the disk:
     - Faster gives the disk exactly, with values 0 and 1.
@@ -6616,7 +6627,8 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Clean Black, Clean White, Denoise, Post Filter and Smart Refine change the soft parts of the edge. Their formulas were not found.
 - vidcut:
   - The Magic Mask is a part of a corrector of the grade of a clip ([design](design/analysis.md#subject-masks)).
-  - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality, the Matte Finesse or one click. `grade.mask.clear` deletes one click or all of them.
+  - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality, the Matte Finesse or one click.
+  - `grade.mask.clear` deletes one click, the clicks of one frame (`at`), or all of them.
   - Quality selects the model:
     - Faster: SAM 2.1 tiny. Better: SAM 2.1 large.
     - The usual Quality is Faster, as measured in a new project. It stays Faster after the first click.
@@ -6699,12 +6711,20 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Mask Settings shows and hides the right half. `gui.page` with `mask_settings` does the same.
   - Invert Mask and Quality send `grade.mask.set`. They act after the first click.
   - Reset in the palette sends `grade.clear` with `palette` `magic_mask`. It deletes the Magic Mask of the node (not measured).
+  - The round arrow at the right of Quality sends `grade.mask.set` with `reset`. It acts after the first click.
+    - The Matte Finesse goes to its defaults and Quality to Faster, as measured. The clicks stay.
+    - The track ends: no frame stays tracked, and the bar has no color, as measured.
+    - The frame of a click keeps the map of its clicks. A render after the reset is not measured ([todo](todo/subject-masks.md)).
+  - The menu at the right of Reset has Clear All Strokes and Clear All Strokes at Current Frame. They act after the first click.
+    - Clear All Strokes sends `grade.mask.clear` with no click. It deletes the Magic Mask of the node, with its settings.
+    - The settings after Clear All Strokes are not measured.
+    - Clear All Strokes at Current Frame sends `grade.mask.clear` with `at`. On a frame with no click, it sends nothing.
   - Mask Overlay is a button between Invert Mask and Mask Settings. `gui.page` with `mask_overlay` sets it too. It starts off (not measured).
     - While the palette is open, the viewer shows the picture of the current node, with the measured tint where its key is.
     - The tint is 0.2 × k toward red, with k the key. A soft key is not measured.
     - The tint is on the values of the picture of the node. With color management, this is not measured.
     - A node with no click that is on shows the output of the grade, with no tint.
-  - The reset button of the Mask Settings, the paint tools, the time ruler and the menu come later ([todo](todo/subject-masks.md)).
+  - The paint tools, the time ruler and the other items of the menu come later ([todo](todo/subject-masks.md)).
 
 ### 8.30 Smart Reframe (pp. 735, 771–772, 815, 920, 956–957, 1208)
 
