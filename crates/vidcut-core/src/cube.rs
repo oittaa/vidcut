@@ -30,10 +30,6 @@ const VLT_SIZE: u32 = 17;
 
 const VLT_TOP: f32 = 4095.0;
 
-const VLT_STEP: f32 = 256.0;
-
-const VLT_GRID_ROWS: u32 = 274;
-
 fn number(word: Option<&str>) -> Option<f32> {
     word?.parse().ok().filter(|v: &f32| v.is_finite())
 }
@@ -144,30 +140,9 @@ fn parse_vlt(bytes: &[u8]) -> Result<Cube, String> {
         }
     }
     Ok(Cube {
-        one: Some(vlt_grid()),
+        one: None,
         three: Some(three),
     })
-}
-
-fn vlt_grid() -> Table {
-    let cells = (VLT_SIZE - 1) as f32;
-    let last = VLT_STEP * (cells - 1.0);
-    let rows = (0..VLT_GRID_ROWS)
-        .map(|i| {
-            let code = i as f32 * VLT_TOP / (VLT_GRID_ROWS - 1) as f32;
-            let place = if code <= last {
-                code / VLT_STEP
-            } else {
-                cells - 1.0 + (code - last) / (VLT_TOP - last)
-            };
-            [place / cells; 3]
-        })
-        .collect();
-    Table {
-        size: VLT_GRID_ROWS,
-        range: [0.0, 1.0],
-        rows,
-    }
 }
 
 fn is_vlt(path: &Path) -> bool {
@@ -207,18 +182,6 @@ mod tests {
         assert_eq!(three.size, 17);
         assert_eq!(three.rows.len(), 4913);
         assert_eq!(three.rows[4912], [1.0, 0.0, 1.0]);
-    }
-
-    #[test]
-    fn a_vlt_file_puts_its_grid_points_at_256_steps_and_4095() {
-        let one = parse_vlt(vlt(17, "0 0 0").as_bytes()).unwrap().one.unwrap();
-        assert_eq!(one.size, 274);
-        assert_eq!(one.range, [0.0, 1.0]);
-        assert_eq!(one.rows[0], [0.0; 3]);
-        assert_eq!(one.rows[1], [0.003_662_109_4; 3]);
-        assert_eq!(one.rows[256], [0.9375; 3]);
-        assert!((one.rows[257][0] - 0.941_176_5).abs() < 1e-6);
-        assert_eq!(one.rows[273], [1.0; 3]);
     }
 
     #[test]
