@@ -8294,6 +8294,11 @@ The Audio page follows the Fairlight page of the manual.
     - Measured with Adaptive 4 and a WAV of 36 channels, a 5.1 clip and a 7.1 clip.
     - Bus 1 and Bus 2: Stereo and 5.1, Stereo and 7.1, 5.1 and Stereo, and 5.1 and 5.1.
     - A track pan of 50L acts on channels 1 and 2 of both buses by the stereo law. Channels 3 and 4 do not change (1 case).
+  - An Adaptive 6 track with a 5.1 clip follows the rule of channel k in 4 of the 5 setups.
+    - With Bus 1 Stereo and Bus 2 5.1, one of 2 renders gives another result on Bus 2.
+    - There, channels 5 and 6 go at −3 dB to L and Ls, and to R and Rs. The other render follows the rule.
+    - The cause is not measured.
+    - vidcut: channels 5 and 6 go to Ls and Rs at 0 dB, by the rule of channel k ([todo](todo/audio-page.md)).
   - 3 other timelines give another result. There, a 5.1 clip on an Adaptive 4 track gives its C and its LFE both to the C of Bus 2.
     - Bus 1 is Stereo there, and Bus 2 is 5.1 or 7.1. The cause is not measured. Two buses and a moved pan do not give it.
     - vidcut: channel 4 goes to the LFE, by the rule of channel k ([todo](todo/audio-page.md)).
