@@ -442,13 +442,14 @@ pub(super) enum MaskMenu {
     ClearAll,
     ClearFrame,
     ClearRange,
+    ClearPicked,
     Strokes,
 }
 
 pub(super) fn mask_menu(
     ui: &mut Ui,
     (grade, n): (&Grade, u32),
-    (marked, strokes): (bool, bool),
+    (marked, picked, strokes): (bool, bool, bool),
 ) -> Option<MaskMenu> {
     let locked = grade.node(n).is_some_and(|d| d.locked);
     let has = has_clicks(&mask_in(grade, n), locked);
@@ -465,6 +466,11 @@ pub(super) fn mask_menu(
                 "Clear All Strokes from In to Out",
                 MaskMenu::ClearRange,
                 has && marked,
+            ),
+            (
+                "Clear Selected Stroke from In to Out",
+                MaskMenu::ClearPicked,
+                has && marked && picked,
             ),
         ] {
             if ui.add_enabled(on, egui::Button::new(text)).clicked() {
@@ -567,6 +573,10 @@ impl Workspace {
         (self.effects_page.mask.picked.as_ref())
             .filter(|p| p.of == *of && p.node == n && p.click <= count)
             .map(|p| p.click)
+    }
+
+    pub(super) fn mask_choice(&self, of: &GradeOf, grade: &Grade, n: u32) -> Option<usize> {
+        self.picked_click(of, n, mask_in(grade, n).clicks.len())
     }
 
     pub(super) fn magic_mask_body(
@@ -774,6 +784,32 @@ impl Workspace {
                     return;
                 }
                 json!({ "from": a, "to": b })
+            }
+            MaskMenu::ClearPicked => {
+                let Some(k) = self.picked_click(of, n, mask.clicks.len()) else {
+                    return;
+                };
+                let Some(p) = self.project() else {
+                    return;
+                };
+                let Some((a, b)) = p.marks.mark_in.zip(p.marks.mark_out) else {
+                    return;
+                };
+                let t = time_of(p, of, mask.clicks[k - 1].frame);
+                let mut asks = Vec::new();
+                if t.is_some_and(|t| a <= t && t < b) {
+                    let target = Self::mask_target(of, n, json!({ "click": k }));
+                    asks.push(("grade.mask.clear", target));
+                }
+                if mask.clicks.len() > 1
+                    && let Some(t) = t
+                {
+                    asks.push(("player.seek", json!({ "at": t })));
+                }
+                if !asks.is_empty() {
+                    self.mask_ask(asks);
+                }
+                return;
             }
             MaskMenu::ClearAll => json!({}),
             MaskMenu::ClearFrame if mask.clicks.iter().any(|c| c.frame == frame) => {
