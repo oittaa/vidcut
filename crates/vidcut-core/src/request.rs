@@ -4313,6 +4313,7 @@ pub enum Request {
     /// moves with it. The new track takes the place of the old one. The
     /// window values stay. The window gets Frame mode keyframes on the first
     /// and the last frame of the track, and on the first frame of the clip. `grade.get` shows the track of each window.
+    /// A gradient window takes no track.
     #[serde(rename = "grade.window.track.set")]
     GradeWindowTrackSet {
         #[serde(default, skip_serializing_if = "Option::is_none")]

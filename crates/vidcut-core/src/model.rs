@@ -5782,13 +5782,15 @@ pub struct GradeWindow {
     /// The share of the key of the window, from 0 to 100. Usual: 100.
     pub opacity: f64,
     /// Where the picture under the window moves. The key of the window
-    /// moves with it. Only the `windows` of a node have it. Left out when
-    /// the window has no track.
+    /// moves with it. Only the `windows` of a node have it, and a gradient
+    /// has none. Left out when the window has no track.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track: Option<WindowTrack>,
     /// The keyframes of Frame mode, by frame. Each adds to the window
     /// values on its frame. Between two keyframes, the change blends
-    /// linearly. Before the first and after the last, it holds. Only the
+    /// linearly. Before the first and after the last, it holds. With `keys`,
+    /// they make one list: each `keys` entry holds its own window there, and
+    /// next to a Frame mode keyframe the window blends linearly. Only the
     /// `windows` of a node have them. Left out when the window has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moves: Vec<WindowMove>,
