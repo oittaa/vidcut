@@ -6671,7 +6671,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
       - Each track starts at the reference frame and reaches the last red frame on each side. A mask with no click on its reference frame stays red.
       - A note in the report of the export or the render gives the count of the frames.
       - An export with no picture does not track (not measured).
-    - The viewer does not track the red frames. They have no tracked map, so the viewer shows no tracked mask on them.
+    - The viewer does not track the red frames. They have no tracked map.
     - What Resolve does after a change before the node is not measured.
   - A positive click outside the mask starts a new subject. A click on the mask of a subject goes to that subject (not measured).
   - A negative click outside the mask goes to the last subject of its frame.
