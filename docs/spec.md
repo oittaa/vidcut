@@ -6615,6 +6615,17 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The key output of the node, with one control changed at a time, on the disk:
     - Faster gives the disk exactly, with values 0 and 1.
     - Better gives a soft edge. It goes from 10 % to 90 % in 1.81 px, with 0.5 on the edge of the disk.
+      - On 14 subjects and frame sizes, the 0.5 point is within 0.09 px of the edge of the picture in each hard subject.
+      - At 1920×1080, the edge width across changes with the size of the subject, with no order.
+        - It is 1.70 px to 1.81 px at radius 60, 270 and 480, and 4.92 px to 6.27 px at radius 254, 262 and 310.
+      - At the same size, the shape does not change the width: disk 1.81 px, square 1.83 px, straight edge 1.74 px.
+      - Down, the width is 0.85 px to 0.94 px in 7 of 8 subjects. It is less than the width across in each.
+      - A frame of a tracked clip and a clip of that one frame give the same width (3 cases).
+      - The width across has no single unit of the frame size: 1.81 px, 3.64 px, 1.02 px and 0.81 px.
+        - These are at 1920×1080, 3840×2160, 1080×1920 and 2560×1080. Down they are 0.93, 1.40, 5.44 and 0.94 px.
+      - A gray disk at level 128 gives a width of 2.23 px, with 1.0 inside (1 case).
+      - A picture edge that is soft over 16 px gives a key edge of 15.6 px. Its 0.5 point is 2.4 px out (1 case).
+      - The formula of the edge was not found.
     - White Clip w gives min(1, A / (w / 100)), where A is the key at the defaults. Exact, for 3 values.
     - Black Clip b gives max(0, (A − b / 100) / (1 − b / 100)). Exact, for 3 values.
     - In/Out Ratio −50 gives the key of Black Clip 50, and 50 that of White Clip 50. In/Out Ratio 100 gives 1 where A is above 0.
@@ -6625,8 +6636,13 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Radius 1 with Iterations n moves the edge as n passes of the filter do (n is 2, 5 and 30).
     - Opening and Closing with Radius 3 do not move the edge of the disk.
     - Smoothing 1 and 2, and Blur Radius 1, do not change the key of one frame.
+      - Smoothing 1 and 2 also do not change the key of a disk that moves, flickers, pulses or grows (4 tracked clips).
     - Blur Radius 10 and 100 give edges of 3.54 px and 27.77 px, from 10 % to 90 %. The 0.5 edge stays within 0.3 px.
     - Clean Black, Clean White, Denoise, Post Filter and Smart Refine change the soft parts of the edge. Their formulas were not found.
+      - On a straight edge with Blur Radius 100, the key is near a function of the key with no value (12 clips).
+      - With no blur, Clean Black 100 sets 0 from the edge out. Clean White 100 sets 1 up to the edge (1 case each).
+      - Clean Black 50 and Clean White 50 together move the 0.5 point by 0.21 px. Alone, they move it by −0.56 px and 0.56 px (1 case).
+      - Smart Refine 100 added a wide, low halo on a straight edge (2 clips). On two disks that touch, it did not (1 case).
 - Measured in a fourth run, on 3 clips of 20 frames with two disks that move. Each has one click on frame 0, Better and a track:
   - A click or a drag of a point on a later frame turns red the frames from its frame to the clip end. The frame of the point is red too (3 cases each).
   - After the next track, a click on a later frame changes the key from its frame to the clip end. The frames before it do not change (3 cases).
@@ -6674,6 +6690,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - For each subject on each frame, the model gives 256 by 256 values over the frame. The values scale to the frame size, bilinear.
   - The mask is 1 where the value of a subject is above 0, and 0 elsewhere.
     - Faster gives such a mask, as measured. Better gives a soft edge in the measurement ([todo](todo/subject-masks.md)).
+    - The cut of the map is not always on the edge of the picture. On a straight edge at x 959.5, it is at x 956.7.
   - The mask of a frame is the union of the maps of its subjects. A frame with no clicks and no track has an empty mask.
   - The rules of a track:
     - A frame with clicks of a subject keeps the map of its clicks. A track does not replace it, as measured.
