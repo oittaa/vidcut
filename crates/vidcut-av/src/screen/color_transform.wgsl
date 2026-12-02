@@ -176,6 +176,11 @@ fn display_to_scene(l: vec3<f32>, scale: f32, gain: f32) -> vec3<f32> {
 
 const HDR_LIGHT: u32 = 3u;
 const NO_TOP: f32 = 3.4e38;
+const LARGEST: f32 = 3.40282347e38;
+
+fn finite(c: vec3<f32>) -> vec3<f32> {
+    return clamp(c, vec3<f32>(-LARGEST), vec3<f32>(LARGEST));
+}
 
 fn reach(units: f32) -> f32 {
     return display_to_scene(vec3<f32>(units), 1.0, 1.0).x;
@@ -231,7 +236,7 @@ fn tone_levels() -> vec4<f32> {
     let out_peak = min(peak, cap);
     let in_peak = peak_of(sides.x, t.y, kinds.x, converting.inward);
     var top = select(peak, hdr_scene(t.w), hdr);
-    if in_peak <= out_peak {
+    if in_peak <= out_peak && !hdr {
         top = min(top, cap);
     }
     let v = converting.outward;
@@ -239,7 +244,7 @@ fn tone_levels() -> vec4<f32> {
     let low = select(0.0, min(low_out, 0.0), in_peak >= out_peak);
     var limit = NO_TOP;
     if in_peak < out_peak {
-        let shown = min(converting.more.z, select(NO_TOP, custom, custom > 0.0)) / t.x;
+        let shown = select(converting.more.z, custom, custom > 0.0) / t.x;
         limit = select(displayed(vec3<f32>(top)).x, shown, converting.more.z > 0.0);
     }
     return vec4<f32>(low, top, select(NO_TOP, out_peak, in_peak > out_peak), limit);
@@ -253,9 +258,9 @@ fn fs_color_transform(in: Out) -> @location(0) vec4<f32> {
     let steps = converting.kinds.w;
     let o = converting.ootf;
     let toned = (steps & 32u) != 0u;
-    var lin = decoded(was.rgb, converting.kinds.x, w[0], w[1], w[2]);
+    var lin = finite(decoded(was.rgb, converting.kinds.x, w[0], w[1], w[2]));
     if (steps & 1u) != 0u {
-        lin = display_to_scene(lin, o.x, o.y);
+        lin = finite(display_to_scene(lin, o.x, o.y));
     }
     var levels = vec4<f32>(0.0, NO_TOP, NO_TOP, 0.0);
     if toned {
@@ -263,7 +268,7 @@ fn fs_color_transform(in: Out) -> @location(0) vec4<f32> {
     }
     if (steps & 8u) != 0u {
         let k = side_white(converting.sides.x);
-        lin = display_to_scene(lin, reach(k), 1.0 / k);
+        lin = finite(display_to_scene(lin, reach(k), 1.0 / k));
     }
     if levels.z < NO_TOP {
         lin = clamp(lin, vec3<f32>(0.0), vec3<f32>(levels.z));
@@ -271,17 +276,17 @@ fn fs_color_transform(in: Out) -> @location(0) vec4<f32> {
     let m = converting.matrix;
     var moved = lin;
     if converting.kinds.z == 0u {
-        moved = vec3<f32>(dot(m[0].xyz, lin), dot(m[1].xyz, lin), dot(m[2].xyz, lin));
+        moved = finite(vec3<f32>(dot(m[0].xyz, lin), dot(m[1].xyz, lin), dot(m[2].xyz, lin)));
     }
     if (steps & 4u) != 0u {
         moved = max(moved, vec3<f32>(0.0));
     }
-    var shown = displayed(moved);
+    var shown = finite(displayed(moved));
     if toned && levels.w < NO_TOP {
         shown = clamp(shown, vec3<f32>(0.0), vec3<f32>(levels.w));
     }
     let v = converting.outward;
-    var made = encoded(shown, converting.kinds.y, v[0], v[1]);
+    var made = finite(encoded(shown, converting.kinds.y, v[0], v[1]));
     if toned {
         let low = encoded(displayed(vec3<f32>(levels.x)), converting.kinds.y, v[0], v[1]);
         let top = encoded(displayed(vec3<f32>(levels.y)), converting.kinds.y, v[0], v[1]);
