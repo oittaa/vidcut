@@ -6096,6 +6096,29 @@ pub struct MagicMask {
     /// there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub maps: Vec<MaskMap>,
+    /// The paint strokes, in the order that they came. Each acts on its
+    /// frame only, after the maps and before the Matte Finesse. Left out
+    /// when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strokes: Vec<MaskStroke>,
+}
+
+/// A paint stroke of a Magic Mask: a line with round ends and a hard edge.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MaskStroke {
+    /// The source frame of the stroke, counted as the `frame` of a
+    /// `GradeKey` is.
+    pub frame: i64,
+    /// The points of its middle line, each `[x, y]` from 0 to 1 across and
+    /// down the frame. One point gives a round dot.
+    pub points: Vec<[f64; 2]>,
+    /// Its width, as a part of the frame width. A stroke is at least one
+    /// pixel wide.
+    pub width: f64,
+    /// A Subtract Paint Stroke: the mask is 0 under it. Left out for an Add
+    /// Paint Stroke, under which the mask is 1.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub subtract: bool,
 }
 
 /// The Quality of a Magic Mask.

@@ -3806,6 +3806,7 @@ struct MaskKeying {
     map1: vec4<f32>,
     map2: vec4<f32>,
     size: vec4<f32>,
+    paint: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> mask_keying: MaskKeying;
@@ -3844,13 +3845,40 @@ fn fs_mask_key(in: Out) -> @location(0) vec4<f32> {
     let u = max(q.x / mask_keying.size.x * side - 0.5, 0.0);
     let v = max(q.y / mask_keying.size.y * side - 0.5, 0.0);
     let count = u32(mask_keying.size.z);
-    var key = 0.0;
+    var key = select(0.0, 1.0, mask_keying.paint.y > 0.5);
     for (var m = 0u; m < count; m++) {
         if mask_value(m, u, v) > MASK_CUT {
             key = 1.0;
         }
     }
+    var at = count * MASK_SIDE * MASK_SIDE;
+    let strokes = u32(mask_keying.paint.x);
+    let middle = q + vec2<f32>(0.5);
+    for (var s = 0u; s < strokes; s++) {
+        let n = u32(mask_maps[at]);
+        let reach = mask_maps[at + 1u];
+        let paint_to = mask_maps[at + 2u];
+        let low = vec2<f32>(mask_maps[at + 3u], mask_maps[at + 4u]);
+        let high = vec2<f32>(mask_maps[at + 5u], mask_maps[at + 6u]);
+        if all(middle >= low) && all(middle <= high) {
+            let c = clamp(reach - stroke_distance(middle, at + 8u, n) + 0.5, 0.0, 1.0);
+            key = key + (paint_to - key) * c;
+        }
+        at = at + 8u + 2u * n;
+    }
     return vec4<f32>(key);
+}
+
+fn stroke_distance(q: vec2<f32>, at: u32, n: u32) -> f32 {
+    var d = length(q - vec2<f32>(mask_maps[at], mask_maps[at + 1u]));
+    for (var i = 1u; i < n; i++) {
+        let a = vec2<f32>(mask_maps[at + 2u * i - 2u], mask_maps[at + 2u * i - 1u]);
+        let b = vec2<f32>(mask_maps[at + 2u * i], mask_maps[at + 2u * i + 1u]);
+        let ab = b - a;
+        let t = clamp(dot(q - a, ab) / max(dot(ab, ab), 1e-12), 0.0, 1.0);
+        d = min(d, length(q - a - ab * t));
+    }
+    return d;
 }
 
 struct KeyMorphing {

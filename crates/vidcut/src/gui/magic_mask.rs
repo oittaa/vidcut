@@ -27,6 +27,7 @@ const TRACKED: Color32 = Color32::from_rgb(51, 173, 220);
 const STALE: Color32 = Color32::from_rgb(255, 0, 0);
 const DONE: Color32 = Color32::from_rgb(90, 190, 90);
 const LINE: Color32 = Color32::from_rgb(90, 90, 90);
+const BRUSH_WIDTH: f64 = 0.0278;
 const BAR: Vec2 = Vec2::new(160.0, 8.0);
 const STRIP: f32 = 2.0;
 const LANDING: Duration = Duration::from_secs(2);
@@ -34,17 +35,33 @@ const MASK_TRACK: &str = "mask_track";
 
 type Asks = Vec<(&'static str, Value)>;
 type Spans = [([i64; 2], Color32)];
+type ToScreen<'a> = dyn Fn([f64; 2]) -> Pos2 + 'a;
+type ToFrame<'a> = dyn Fn(Pos2) -> [f64; 2] + 'a;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Tool {
     #[default]
     Add,
     Subtract,
+    PaintAdd,
+    PaintSubtract,
+}
+
+impl Tool {
+    fn paints(self) -> bool {
+        matches!(self, Self::PaintAdd | Self::PaintSubtract)
+    }
+}
+
+fn brush_width(knob: f64) -> f64 {
+    knob.clamp(0.0, 1.0).powi(3)
 }
 
 #[derive(Debug, Default)]
 pub(super) struct MaskPalette {
     tool: Tool,
+    knob: Option<f64>,
+    drawing: Option<Drawing>,
     picked: Option<Picked>,
     held: Option<Held>,
     finessing: Option<Finessing>,
@@ -58,6 +75,24 @@ struct Finessing {
     node: u32,
     finesse: MaskFinesse,
     sent: Option<Instant>,
+}
+
+#[derive(Debug, Clone)]
+struct Drawing {
+    of: GradeOf,
+    node: u32,
+    points: Vec<[f64; 2]>,
+}
+
+impl MaskPalette {
+    pub(super) fn page_changed(&mut self) {
+        self.tool = Tool::Add;
+        self.drawing = None;
+    }
+
+    fn knob(&self) -> f64 {
+        self.knob.unwrap_or_else(|| BRUSH_WIDTH.cbrt())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -460,8 +495,8 @@ pub(super) fn mask_menu(ui: &mut Ui, grade: &Grade, n: u32) -> Option<MaskMenu> 
     out
 }
 
-fn tool_button(ui: &mut Ui, tool: &mut Tool, (t, sign, name): (Tool, &str, &str)) {
-    let text = format!("{} {sign}", icon::EYEDROPPER);
+fn tool_button(ui: &mut Ui, tool: &mut Tool, (t, glyph, sign, name): (Tool, &str, &str, &str)) {
+    let text = format!("{glyph} {sign}");
     if (ui.add(egui::Button::selectable(*tool == t, text)))
         .on_hover_text(name)
         .clicked()
@@ -527,6 +562,72 @@ impl Workspace {
         }
     }
 
+    fn mask_paint(&mut self, of: &GradeOf, n: u32, points: Vec<[f64; 2]>) {
+        let state = &self.effects_page.mask;
+        let subtract = state.tool == Tool::PaintSubtract;
+        let width = brush_width(state.knob());
+        let extra = json!({ "points": points, "width": width, "subtract": subtract });
+        self.send("grade.mask.paint", Self::mask_target(of, n, extra));
+    }
+
+    fn paint_controls(
+        &mut self,
+        (ui, resp): (&egui::Ui, &Response),
+        (of, n, can): (&GradeOf, u32, bool),
+        (screen, place): (&ToScreen<'_>, &ToFrame<'_>),
+    ) {
+        let painter = ui.painter_at(resp.rect);
+        let width = brush_width(self.effects_page.mask.knob());
+        let across = screen([width, 0.0]).distance(screen([0.0, 0.0])).max(1.0);
+        let hover = ui
+            .input(|i| i.pointer.hover_pos())
+            .filter(|p| resp.rect.contains(*p));
+        if let Some(h) = hover {
+            painter.circle_stroke(h, across / 2.0, Stroke::new(1.0, DONE));
+        }
+        let press = ui.input(|i| i.pointer.press_origin());
+        let pointer = ui.input(|i| i.pointer.interact_pos());
+        let down = ui.input(|i| i.pointer.primary_down());
+        let state = &mut self.effects_page.mask;
+        if (state.drawing.as_ref()).is_some_and(|d| d.of != *of || d.node != n) {
+            state.drawing = None;
+        }
+        if can
+            && resp.drag_started_by(PointerButton::Primary)
+            && let Some(p) = press
+        {
+            state.drawing = Some(Drawing {
+                of: of.clone(),
+                node: n,
+                points: vec![place(p)],
+            });
+        }
+        let mut done = None;
+        if let Some(d) = state.drawing.as_mut() {
+            if down {
+                if let Some(p) = pointer
+                    && (d.points.last()).is_none_or(|v| screen(*v).distance(p) >= 1.0)
+                {
+                    d.points.push(place(p));
+                }
+                let line: Vec<Pos2> = d.points.iter().map(|v| screen(*v)).collect();
+                let ink = Stroke::new(across, DONE.gamma_multiply(0.5));
+                painter.add(egui::Shape::line(line, ink));
+            } else {
+                done = Some(std::mem::take(&mut d.points));
+                state.drawing = None;
+            }
+        } else if can
+            && resp.clicked_by(PointerButton::Primary)
+            && let Some(p) = press
+        {
+            done = Some(vec![place(p)]);
+        }
+        if let Some(points) = done {
+            self.mask_paint(of, n, points);
+        }
+    }
+
     fn mask_click(&mut self, of: &GradeOf, n: u32, at: [f64; 2], negative: bool) {
         let extra = json!({ "place": at, "negative": negative });
         let params = Self::mask_target(of, n, extra);
@@ -585,6 +686,7 @@ impl Workspace {
         };
         let mut go = None;
         let mut tool = self.effects_page.mask.tool;
+        let mut knob = self.effects_page.mask.knob();
         let mut hide = self.effects_page.mask.hide_settings;
         let mut overlay = self.effects_page.mask.overlay;
         let mut sends: Vec<Asks> = Vec::new();
@@ -616,8 +718,25 @@ impl Workspace {
                 go_button(ui, face, act, &mut go);
             }
             ui.separator();
-            tool_button(ui, &mut tool, (Tool::Add, "+", "Add Click"));
-            tool_button(ui, &mut tool, (Tool::Subtract, "−", "Subtract Click"));
+            for (t, glyph, sign, name) in [
+                (Tool::Add, icon::EYEDROPPER, "+", "Add Click"),
+                (Tool::Subtract, icon::EYEDROPPER, "−", "Subtract Click"),
+                (Tool::PaintAdd, icon::PAINT_BRUSH, "+", "Add Paint Stroke"),
+                (
+                    Tool::PaintSubtract,
+                    icon::PAINT_BRUSH,
+                    "−",
+                    "Subtract Paint Stroke",
+                ),
+            ] {
+                tool_button(ui, &mut tool, (t, glyph, sign, name));
+            }
+            ui.add_enabled_ui(tool.paints(), |ui| {
+                let size = ui.menu_button(icon::CARET_DOWN, |ui| {
+                    ui.add(egui::Slider::new(&mut knob, 0.0..=1.0).show_value(false));
+                });
+                size.response.on_hover_text("Brush Size");
+            });
             ui.separator();
             let has = has_clicks(&mask, locked);
             let invert = egui::Button::selectable(mask.invert, "Invert Mask");
@@ -639,6 +758,7 @@ impl Workspace {
             }
         });
         self.effects_page.mask.tool = tool;
+        self.effects_page.mask.knob = Some(knob);
         self.effects_page.mask.hide_settings = hide;
         self.effects_page.mask.overlay = overlay;
         let here = |h: &Finessing| h.of == *of && h.node == n;
@@ -730,7 +850,10 @@ impl Workspace {
         let frame = self.grade_frame(of);
         let extra = match act {
             MaskMenu::ClearAll => json!({}),
-            MaskMenu::ClearFrame if mask.clicks.iter().any(|c| c.frame == frame) => {
+            MaskMenu::ClearFrame
+                if mask.clicks.iter().any(|c| c.frame == frame)
+                    || mask.strokes.iter().any(|s| s.frame == frame) =>
+            {
                 let Some(t) = self.project().and_then(|p| time_of(p, of, frame)) else {
                     return;
                 };
@@ -820,6 +943,12 @@ impl Workspace {
         let painter = ui.painter_at(resp.rect);
         for (k, at, c) in &shown {
             dot(&painter, *at, c, picked == Some(*k));
+        }
+        if self.effects_page.mask.tool.paints() {
+            self.effects_page.mask.held = None;
+            let can = has_clicks(&mask, locked);
+            self.paint_controls((ui, resp), (&of, n, can), (&screen, &place));
+            return true;
         }
         let hit = |p: Pos2| {
             (shown.iter())

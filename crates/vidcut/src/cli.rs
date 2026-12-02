@@ -145,6 +145,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("grade.window.set", &["window", "clip"]),
     ("grade.window.remove", &["window", "clip"]),
     ("grade.mask.click", &["clip"]),
+    ("grade.mask.paint", &["clip"]),
     ("grade.mask.set", &["clip"]),
     ("grade.mask.clear", &["clip"]),
     ("grade.mask.track", &["clip"]),

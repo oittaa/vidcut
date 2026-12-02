@@ -6537,7 +6537,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Then come Invert Mask, Toggle Mask Overlay and Mask Settings.
   - Under the toolbar, the left half has the Click list. The right half has the Mask Settings: Quality, Smart Refine and the Matte Finesse controls.
   - With no click, the list shows "No Mask" and "Draw a point in the viewer to create a mask."
-  - Add Click is on when the palette first opens. One of Add Click and Subtract Click is always on. The tool stays after a change of palette.
+  - Add Click is on when the palette first opens. One of the click and paint tools is always on. The tool stays after a change of palette.
   - The list has the row Overall Track. Then it has one row for each click: "Click 1", "Click 2". After a delete, the next clicks get new numbers.
     - The row of a click has its name, a delete button and a bar. The bar has a dot of the click color, 2 pixels across, at the frame of the click.
     - The bar of Overall Track shows each tracked frame in blue (51, 173, 220), 2 pixels tall. Before a track, it has no blue.
@@ -6650,10 +6650,33 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - A change to Faster, and back to Better, turned all the frames red. The playhead went to frame 0, the reference frame (2 cases, 1 clip).
     - In 2 cases, the next Track Forward left the last frame red. In 12 other tracks, it did not ([gotchas](gotchas.md#resolves-edits)).
   - Track Reverse after a click on another frame is not measured.
+- Measured, paint on the mask, on a clip of one frame and a clip of 20 frames, 1920x1080:
+  - Brush Size is a button with a down arrow after Subtract Paint Stroke. It opens only with a paint tool selected.
+    - It opens a slider with no number. The brush in the viewer is a green ring.
+    - The knob at 0 gives a stroke of 1 px. At 0.30 of its travel, where it first is, 53.3 px. At 0.51, 259.2 px.
+    - At the right end, the ring is 1918 px across. That stroke was not rendered.
+    - The width follows the frame, not the zoom of the viewer (1 case).
+  - An add stroke gives 1 under it. A subtract stroke gives 0 under it, with the same shape.
+    - The edge is hard: from 10 % to 90 % in 1.5 px or less. The ends are round, with a radius of half the width.
+    - The middle line is as long as the drag. A stroke of 1 px is one row of pixels with no soft edge.
+    - At the ends of a stroke of 259 px, the key rises in a straight ramp of 6 px (1 case). Its cause is not measured.
+  - A stroke acts on its frame only (1 case). It adds no row to the Click list and no mark to the bars.
+  - A stroke does not turn the frame red (8 strokes). It shows in the viewer only with the Mask Overlay on (2 cases).
+  - A right-click on a stroke opens the usual menu of the viewer, with no item for strokes (1 case).
+  - Track Forward and Regenerate Object Mask keep the strokes. The render stays bit-equal (1 case each).
+  - A stroke on a red frame stays after Track Forward (1 case).
+  - A change of Quality deletes the strokes of the clip (2 cases).
+  - Blur Radius blurs the strokes with the key. Invert Mask gives 1 − the key with the strokes (1 case each).
+  - Clear All Strokes at Current Frame deletes the stroke of the frame. The click and the playhead stay (1 case).
+  - Ctrl+Z after a stroke deletes the stroke in one step (3 cases).
+  - The same stroke under Faster and under Better gives the same key (1 case).
+  - After a change of page, the tool is Add Click (2 cases).
 - vidcut:
   - The Magic Mask is a part of a corrector of the grade of a clip ([design](design/analysis.md#subject-masks)).
   - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality, the Matte Finesse or one click.
-  - `grade.mask.clear` deletes one click, the clicks of one frame (`at`), or all of them.
+  - `grade.mask.clear` deletes one click, the clicks and the strokes of one frame (`at`), or all of them.
+  - `grade.mask.paint` adds a paint stroke on one frame: its points, its width as a part of the frame width, and add or subtract.
+    - The mask needs a click first (not measured). Each stroke is one step of Undo, as measured.
   - Quality selects the model:
     - Faster: SAM 2.1 tiny. Better: SAM 2.1 large.
     - The usual Quality is Faster, as measured in a new project. It stays Faster after the first click.
@@ -6685,6 +6708,12 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The mask is 1 where the value of a subject is above 0, and 0 elsewhere.
     - Faster gives such a mask, as measured. Better gives a soft edge in the measurement ([todo](todo/subject-masks.md)).
   - The mask of a frame is the union of the maps of its subjects.
+  - Then the strokes of the frame act, in their order, before the Matte Finesse and Invert Mask, as measured.
+    - Under a stroke, the mask goes to 1 for an add stroke and to 0 for a subtract stroke.
+    - The edge is one pixel wide. A stroke is at least 1 px wide. The ends are round, with a radius of half the width.
+    - A partly covered pixel of a soft mask goes that part of the way (not measured).
+    - The width scales with the frame width (not measured at other sizes). vidcut has no ramp at the ends of a wide stroke.
+    - A track and Regenerate keep the strokes. A stroke does not turn its frame red. A change of Quality deletes them.
   - A frame with no map has a mask of 1 on the whole frame, as measured. Invert Mask gives 0 there.
     - Red frames and frames that no track reached have no map. The frame of a click has the map of its clicks.
     - The Matte Finesse does not change this mask, as measured. The viewer and the export give the same key.
@@ -6723,6 +6752,13 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The toolbar, the two halves under it and the empty list are as measured. The toolbar has the controls that vidcut has.
     - The right half has Quality and the Matte Finesse controls of vidcut, each in its measured row and column.
   - A click in the viewer sends `grade.mask.click`. Add Click makes a positive click, and Subtract Click a negative click.
+  - With Add Paint Stroke or Subtract Paint Stroke, a drag in the viewer sends `grade.mask.paint` when the button comes up.
+    - The viewer shows the brush as a green ring, and the drag as a line of the brush width.
+    - A click with no drag makes a round dot (not measured). Painting acts after the first click on the mask.
+    - Brush Size opens a slider with no number. The width is the cube of the knob place, times the frame width.
+      - This scale comes near the three measured places. The scale of Resolve is not measured.
+    - The slider starts at 0.0278 of the frame width, the measured first width.
+    - After a change of page, the tool is Add Click, as measured.
     - The click tool, the selection of a new click and a drag away from a dot are as measured.
   - The viewer shows the clicks of the frame at the playhead, in the measured colors and sizes.
     - A click that `grade.mask.set` turned off is gray.
@@ -6750,14 +6786,14 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The menu at the right of Reset has Clear All Strokes and Clear All Strokes at Current Frame. They act after the first click.
     - Clear All Strokes sends `grade.mask.clear` with no click. It deletes the Magic Mask of the node, with its settings.
     - The settings after Clear All Strokes are not measured.
-    - Clear All Strokes at Current Frame sends `grade.mask.clear` with `at`. On a frame with no click, it sends nothing.
+    - Clear All Strokes at Current Frame sends `grade.mask.clear` with `at`. On a frame with no click and no stroke, it sends nothing.
   - Mask Overlay is a button between Invert Mask and Mask Settings. `gui.page` with `mask_overlay` sets it too. It starts off (not measured).
     - While the palette is open, the viewer shows the picture of the current node, with the measured tint where its key is.
     - The tint is 0.2 × k toward red, with k the key. A soft key is not measured.
     - The tint is on the values of the picture of the node. With color management, this is not measured.
     - A node with no click that is on shows the output of the grade, with no tint.
     - On a frame with no map, the tint is on the whole frame, as measured.
-  - The paint tools, the time ruler and the other items of the menu come later ([todo](todo/subject-masks.md)).
+  - The time ruler and the other items of the menu come later ([todo](todo/subject-masks.md)).
 
 ### 8.30 Smart Reframe (pp. 735, 771–772, 815, 920, 956–957, 1208)
 

@@ -1210,6 +1210,9 @@ impl Workspace {
         }
         self.effects_page.graded = None;
         self.effects_page.window_name = None;
+        if self.effects_page.page != page {
+            self.effects_page.mask.page_changed();
+        }
         self.effects_page.page = page;
         self.sync_grade_preview();
         self.sync_bounds();

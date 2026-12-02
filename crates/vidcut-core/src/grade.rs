@@ -695,6 +695,10 @@ fn unmapped(node: &GradeNode) -> bool {
     (node.magic_mask.as_ref()).is_none_or(|m| m.maps.is_empty())
 }
 
+fn whole_mask(node: &GradeNode) -> bool {
+    unmapped(node) && (node.magic_mask.as_ref()).is_none_or(|m| m.strokes.is_empty())
+}
+
 fn shape_of(node: &GradeNode, shapes: &[Shape], off: &[bool], count: usize) -> Shape {
     let steps = key_steps(node, off);
     if steps.is_empty() {
@@ -707,7 +711,7 @@ fn shape_of(node: &GradeNode, shapes: &[Shape], off: &[bool], count: usize) -> S
                 Shape::Flat(x) => acc = fold.of(acc, x),
                 Shape::Map => return Shape::Map,
             },
-            KeySource::Mask if unmapped(node) => acc = fold.of(acc, 1.0),
+            KeySource::Mask if whole_mask(node) => acc = fold.of(acc, 1.0),
             KeySource::Windows | KeySource::Qualifier | KeySource::Mask => return Shape::Map,
         }
     }
@@ -800,6 +804,8 @@ pub enum Pass {
 pub struct Masking {
     pub maps: Vec<String>,
     pub finesse: crate::model::MaskFinesse,
+    pub strokes: Vec<crate::model::MaskStroke>,
+    pub whole: bool,
 }
 
 pub const MASK_TINT: [f64; 3] = [1.0, 0.0, 0.0];
@@ -1097,16 +1103,22 @@ impl Uses {
                     });
                     Key::Map(to)
                 }
-                KeySource::Mask if unmapped(node) => Key::Flat(1.0),
+                KeySource::Mask if whole_mask(node) => Key::Flat(1.0),
                 KeySource::Mask => {
                     let to = r.kept(1);
                     let maps = (node.magic_mask.iter())
                         .flat_map(|m| m.maps.iter().map(|v| v.name.clone()))
                         .filter(|name| name != crate::masks::UNMADE)
                         .collect();
-                    let finesse =
-                        (node.magic_mask.as_ref()).map_or_else(Default::default, |m| m.finesse);
-                    let masking = Box::new(Masking { maps, finesse });
+                    let (finesse, strokes) = (node.magic_mask.as_ref())
+                        .map_or_else(Default::default, |m| (m.finesse, m.strokes.clone()));
+                    let whole = unmapped(node);
+                    let masking = Box::new(Masking {
+                        maps,
+                        finesse,
+                        strokes,
+                        whole,
+                    });
                     passes.push(Pass::Mask { to, masking });
                     Key::Map(to)
                 }

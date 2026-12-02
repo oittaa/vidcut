@@ -9,6 +9,6 @@
 - The time ruler and the other items of the menu of the Magic Mask palette.
 - Magic Mask reset: measure a clip of many frames and a render of the frame of a click, then copy them.
 - Magic Mask: measure Clear All Strokes at Current Frame on a frame with two clicks, and the settings after Clear All Strokes.
-- Paint on the mask.
+- Magic Mask paint: measure the Brush Size scale, the ramp at the ends of a wide stroke, and another frame size.
 - Render in Place of a Magic Mask.
 - A Magic Mask node on the Effects page.
