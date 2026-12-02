@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use eframe::egui;
 use serde_json::{Value, json};
 use vidcut_core::folder::{IMAGE_TYPES, MEDIA_TYPES, SUBTITLE_TYPES, is_image};
-use vidcut_core::model::ImageSequence;
+use vidcut_core::model::{ImageSequence, Matte};
 use vidcut_core::time::Rational;
 
 use super::workspace::{Workspace, dim, escape_cancels};
@@ -39,8 +39,24 @@ impl ImportUi {
 
 type Picks = Arc<Mutex<VecDeque<Pick>>>;
 
+#[derive(Clone, Default)]
+struct Target {
+    bin: Option<String>,
+    matte: Option<Matte>,
+}
+
+impl Target {
+    fn params(&self, paths: Value) -> Value {
+        let mut v = json!({ "paths": paths, "bin": self.bin });
+        if let Some(m) = &self.matte {
+            v["matte"] = json!(m);
+        }
+        v
+    }
+}
+
 enum Pick {
-    Files(Vec<PathBuf>, Option<String>),
+    Files(Vec<PathBuf>, Target),
     Folder(PickedFolder),
 }
 
@@ -74,7 +90,7 @@ struct Choice {
     others: Vec<PathBuf>,
     files: Vec<PathBuf>,
     folder: Option<PathBuf>,
-    bin: Option<String>,
+    to: Target,
     sequences: bool,
     fps: String,
     error: Option<String>,
@@ -121,7 +137,8 @@ fn runs(files: &[PathBuf]) -> (Vec<Run>, Vec<PathBuf>) {
 }
 
 fn request(choice: &Choice) -> Result<(&'static str, Value), String> {
-    let bin = &choice.bin;
+    let to = &choice.to;
+    let bin = &to.bin;
     let fps = match choice.sequences {
         false => None,
         true => Some(
@@ -142,10 +159,12 @@ fn request(choice: &Choice) -> Result<(&'static str, Value), String> {
         return Ok(("media.add_folder", params));
     }
     let Some(fps) = fps else {
-        return Ok(("media.add", json!({ "paths": choice.files, "bin": bin })));
+        return Ok(("media.add", to.params(json!(choice.files))));
     };
     let sequences: Vec<&PathBuf> = choice.runs.iter().map(|r| &r.file).collect();
-    let add = json!({ "paths": sequences, "bin": bin, "sequence": true, "fps": fps.to_string() });
+    let mut add = to.params(json!(sequences));
+    add["sequence"] = json!(true);
+    add["fps"] = json!(fps.to_string());
     if choice.others.is_empty() {
         return Ok(("media.add", add));
     }
@@ -153,7 +172,7 @@ fn request(choice: &Choice) -> Result<(&'static str, Value), String> {
         "apply",
         json!({ "commands": [
             { "method": "media.add", "params": add },
-            { "method": "media.add", "params": { "paths": choice.others, "bin": bin } },
+            { "method": "media.add", "params": to.params(json!(choice.others)) },
         ], "label": "import media" }),
     ))
 }
@@ -213,7 +232,40 @@ impl Workspace {
                     .collect();
                 let files = dialogs.pick_files("Import Media", &folder, &filters);
                 if !files.is_empty() {
-                    push(&picks, ctx.as_ref(), Pick::Files(files, bin));
+                    let to = Target { bin, matte: None };
+                    push(&picks, ctx.as_ref(), Pick::Files(files, to));
+                }
+            },
+        );
+    }
+
+    pub(super) fn import_matte(&self, of: Option<String>) {
+        if self.project().is_none() {
+            return;
+        }
+        let (bin, folder) = self.import_from();
+        let (title, bin) = match of {
+            Some(_) => ("Add Clip Matte", None),
+            None => ("Add Timeline Matte", bin),
+        };
+        let to = Target {
+            bin,
+            matte: Some(Matte { of }),
+        };
+        let (dialogs, picks, ctx) = (
+            self.dialogs.clone(),
+            self.import.picks.clone(),
+            self.import.ctx.clone(),
+        );
+        let _ = crate::threads::spawn(
+            "vidcut-import-dialog",
+            crate::threads::Work::Interactive,
+            move || {
+                let types = [MEDIA_TYPES, IMAGE_TYPES].concat();
+                let filters: [(&str, &[&str]); 1] = [("video and images", &types)];
+                let files = dialogs.pick_files(title, &folder, &filters);
+                if !files.is_empty() {
+                    push(&picks, ctx.as_ref(), Pick::Files(files, to));
                 }
             },
         );
@@ -232,7 +284,11 @@ impl Workspace {
                 let (folders, files): (Vec<PathBuf>, Vec<PathBuf>) =
                     paths.into_iter().partition(|p| p.is_dir());
                 if !files.is_empty() {
-                    push(&picks, ctx.as_ref(), Pick::Files(files, bin.clone()));
+                    let to = Target {
+                        bin: bin.clone(),
+                        matte: None,
+                    };
+                    push(&picks, ctx.as_ref(), Pick::Files(files, to));
                 }
                 for path in folders {
                     let folder = PickedFolder::read(path, bin.clone());
@@ -307,19 +363,22 @@ impl Workspace {
             others: Vec::new(),
             files: Vec::new(),
             folder: Some(f.path),
-            bin: f.bin,
+            to: Target {
+                bin: f.bin,
+                matte: None,
+            },
             sequences: true,
             fps: self.fps().decimal(),
             error: None,
         });
     }
 
-    fn picked_files(&mut self, files: Vec<PathBuf>, bin: Option<String>) {
+    fn picked_files(&mut self, files: Vec<PathBuf>, to: Target) {
         self.folders
             .remember(super::folders::Kind::Media, &files[0]);
         let (runs, others) = runs(&files);
         if runs.is_empty() {
-            self.send("media.add", json!({ "paths": files, "bin": bin }));
+            self.send("media.add", to.params(json!(files)));
             return;
         }
         self.import.choice = Some(Choice {
@@ -327,7 +386,7 @@ impl Workspace {
             others,
             files,
             folder: None,
-            bin,
+            to,
             sequences: true,
             fps: self.fps().decimal(),
             error: None,
@@ -346,7 +405,7 @@ impl Workspace {
                 .pop_front();
             match pick {
                 Some(Pick::Folder(f)) => self.picked_folder(f),
-                Some(Pick::Files(files, bin)) => self.picked_files(files, bin),
+                Some(Pick::Files(files, to)) => self.picked_files(files, to),
                 None => break,
             }
         }

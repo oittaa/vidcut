@@ -539,6 +539,24 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - Relink Media finds the files in a folder that you select, and in its subfolders.
   - Relink… on a clip selects one file.
   - vidcut checks each file that it finds (deviation X1).
+- **Mattes** (pp. 373–375, 3421):
+  - A matte is a media file whose channels a grade can use as keys (p. 3421).
+  - Add to Media Pool as a Matte, in the menu of a file in Media Storage, adds the file as a matte (p. 375).
+    - With a clip selected in the pool, the file becomes a clip matte of that clip.
+    - With no clip selected, it becomes a timeline matte. The pool shows it as a clip of its own (p. 374).
+  - In Icon view, a clip with a clip matte has a badge. In List view, its clip mattes are under it (p. 375).
+  - Remove Selected Clips on a clip matte removes it. The grades that use it lose its key (p. 375).
+  - Measured: a script adds a file as a clip matte of a pool clip (1 case).
+  - vidcut:
+    - `media.add` with `matte` adds the files as mattes. With `of`, they are clip mattes of that pool item. Without `of`, they are timeline mattes.
+    - A clip matte takes no `bin`. A matte needs pictures. A matte has no clip mattes of its own.
+    - vidcut has no Media Storage. Thus Add Clip Matte… in the menu of a pool clip opens a file dialog.
+      - Add Timeline Matte… in the menu of the empty pool does the same for a timeline matte.
+    - In List view, each clip matte is a row under its clip, with an arrow before its name. The other views do not show clip mattes.
+    - A clip with clip mattes and a timeline matte have a matte badge at the lower right (not measured).
+    - Remove from Pool removes a matte as it removes other items. vidcut has no matte nodes yet ([todo](todo/color-page.md)).
+    - A removed clip keeps its clip mattes. They come back with it when its file comes in again (not measured).
+    - One file can be a pool clip, a clip matte of each clip and a timeline matte. Each is an item of its own (not measured).
 - **Interaction:**
   - A click selects a clip.
   - In Source Clip mode, the Viewer shows the clip. In Source Tape mode, the playhead jumps to it (pp. 680, 704).

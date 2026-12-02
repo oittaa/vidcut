@@ -97,6 +97,11 @@ pub enum Request {
         /// Frame rate of the image sequences (default: the project's).
         #[serde(default)]
         fps: Option<Rational>,
+        /// Add the files as mattes: with `of`, clip mattes of that pool
+        /// item, which take no `bin`; without, timeline mattes. A file that
+        /// is already a matte of the same kind gives that item.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        matte: Option<crate::model::Matte>,
     },
     /// Bring a folder in as a bin, with a bin inside it for each folder in it.
     /// Subtitle files come in too, as with `media.add`. Files that aren't

@@ -157,6 +157,11 @@ classDiagram
     - It does so only when the project stays valid with the file as it is now. Else the file comes in as a new item, and the clips stay offline.
     - Why: a file can change at the same path, and the clips can then need frames that it no longer has.
   - `join_pool` puts a removed item of the same file back in the pool, with its id.
+  - `drop_unused_removed` keeps a removed item while `Project::clip_mattes_kept` finds a matte of it. Thus `Matte::of` always names an item.
+- `Media::matte` marks a matte. `Matte::of` names the pool item of a clip matte (spec §3).
+  - `Project::clip_mattes` gives the clip mattes of an item in the pool. `PoolView::media` leaves them out, and the List view puts them under their item.
+  - `PoolFiles` and `add_media` take an item for a file only when its `matte` is the same. Thus one file can be a clip, a clip matte and a timeline matte.
+  - `join_pool` gives `of` the new id of the item. An item that does not come in leaves a timeline matte.
 - `tracks` are the video tracks, then the audio tracks. A video track holds pictures, and an audio track holds sound.
 - A clip on a video track carries its picture only. A clip on an audio track carries its sound in its `ClipAudio`. `validate` refuses sound on a video track.
 - A picture clip and its sound clips have one link group (`Clip::link`). A J/L cut is a sound clip that starts or ends apart from its picture.

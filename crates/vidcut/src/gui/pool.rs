@@ -653,6 +653,12 @@ impl Workspace {
             ),
             None => Default::default(),
         };
+        let media: Vec<&Media> = match (project, snap.pool.view) {
+            (Some(p), PoolMode::List) => (media.into_iter())
+                .flat_map(|m| std::iter::once(m).chain(p.clip_mattes(&m.id)))
+                .collect(),
+            _ => media,
+        };
         self.bins.order = media.iter().map(|m| m.id.clone()).collect();
         let above = ui.cursor().min.y - ui.max_rect().min.y;
         self.pool_least = above + LIST_LEAST + self.pool_buttons;
@@ -687,6 +693,10 @@ impl Workspace {
                         }
                         if ui.button("Import Media Folder…").clicked() {
                             self.import_folder();
+                            ui.close();
+                        }
+                        if ui.button("Add Timeline Matte…").clicked() {
+                            self.import_matte(None);
                             ui.close();
                         }
                     });
@@ -1795,6 +1805,19 @@ impl Workspace {
                 Color32::from_rgb(90, 170, 240),
             );
         }
+        let matte = m.matte.is_some()
+            || (self.project()).is_some_and(|p| p.clip_mattes(&m.id).next().is_some());
+        if matte {
+            let galley = painter.layout_no_wrap(
+                egui_phosphor::regular::SELECTION_BACKGROUND.to_string(),
+                egui::FontId::proportional(12.0),
+                theme::colors().text,
+            );
+            let size = galley.size() + vec2(6.0, 2.0);
+            let r = Rect::from_min_size(rect.right_bottom() - size - vec2(3.0, 5.0), size);
+            painter.rect_filled(r, CornerRadius::same(2), theme::colors().panel_dark);
+            painter.galley(r.min + vec2(3.0, 1.0), galley, theme::colors().text);
+        }
         let transcribed = self.snap.transcribed.contains(&m.id);
         if transcribed {
             let galley = painter.layout_no_wrap(
@@ -1980,7 +2003,14 @@ impl Workspace {
         match c {
             0 => {
                 let selected = self.snap.selection.media.contains(&m.id);
-                let mut name = RichText::new(elide(&m.name, 40));
+                let mut name = RichText::new(match m.matte.as_ref().and_then(|x| x.of.as_ref()) {
+                    Some(_) => format!(
+                        "    {} {}",
+                        egui_phosphor::regular::ARROW_ELBOW_DOWN_RIGHT,
+                        elide(&m.name, 36)
+                    ),
+                    None => elide(&m.name, 40),
+                });
                 if self.snap.missing.contains(&m.id) {
                     name = name.color(theme::colors().error);
                 }
@@ -2204,6 +2234,11 @@ impl Workspace {
             }
             if ui.button("Relink…").clicked() {
                 self.relink_one(ui.ctx(), &m.id);
+                ui.close();
+            }
+            if m.matte.is_none() && m.info.video.is_some() && ui.button("Add Clip Matte…").clicked()
+            {
+                self.import_matte(Some(m.id.clone()));
                 ui.close();
             }
             ui.separator();

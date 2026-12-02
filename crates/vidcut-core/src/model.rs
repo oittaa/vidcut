@@ -1247,6 +1247,20 @@ pub struct Media {
     /// again puts it back. Left out while it is in the pool.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
+    /// It is a matte: a clip matte of one pool item, or a timeline matte.
+    /// Left out for other media.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matte: Option<Matte>,
+}
+
+/// What a matte belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Matte {
+    /// The pool item that it is a clip matte of. The pool shows it under
+    /// that item. Left out for a timeline matte, which the pool shows as an
+    /// item of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
 }
 
 /// The part of a file that a subclip is, in frames from the file's first
@@ -13836,6 +13850,15 @@ impl Project {
 
     pub fn pooled(&self, id: &str) -> Option<&Media> {
         self.media(id).filter(|m| !m.removed)
+    }
+
+    pub fn clip_mattes_kept(&self, of: &str) -> Option<&Media> {
+        (self.media.iter()).find(|m| m.matte.as_ref().and_then(|x| x.of.as_deref()) == Some(of))
+    }
+
+    pub fn clip_mattes<'a>(&'a self, of: &'a str) -> impl Iterator<Item = &'a Media> {
+        self.pool_media()
+            .filter(move |m| m.matte.as_ref().and_then(|x| x.of.as_deref()) == Some(of))
     }
 
     pub fn offline_in<'a>(&'a self, clips: impl IntoIterator<Item = &'a Clip>) -> Vec<&'a Media> {
