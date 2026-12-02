@@ -1031,6 +1031,7 @@ The draw:
     - The codes of the low end and of a gray at the top, through the same steps, bound the code (`fs_color_transform`).
     - Why on the code: for each curve without HLG, a stop on the code is a stop on the light. HLG takes its luminance before the stop.
   - With the same color space in and out, it skips the matrix. Why: a code value far above 1 can decode past the range of a 32-bit float, and 0 × infinity is NaN.
+  - `finite` keeps the values of each step in the range of 32-bit floats. Why: an infinite value through a matrix with values of two signs gives NaN.
   - It always works on the color without its alpha and multiplies the output by the alpha. Use Alpha does not change it.
 - A canvas with fewer pixels than the frame draws a frame with a Sharpen whole, at the frame size (`place::whole_frame`, `Working::at_frame_size`).
   - A second `Screen` draws the layers, the compound clips, the adjustment clips and the timeline grade at the frame size (`Screen::draw_whole`).
