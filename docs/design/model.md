@@ -157,6 +157,7 @@ classDiagram
     - It does so only when the project stays valid with the file as it is now. Else the file comes in as a new item, and the clips stay offline.
     - Why: a file can change at the same path, and the clips can then need frames that it no longer has.
   - `join_pool` puts a removed item of the same file back in the pool, with its id.
+  - A remove of an item also removes its clip mattes (`remove_media`).
   - `drop_unused_removed` keeps a removed item while `Project::clip_mattes_kept` finds a matte of it. Thus `Matte::of` always names an item.
 - `Media::matte` marks a matte. `Matte::of` names the pool item of a clip matte (spec §3).
   - `Project::clip_mattes` gives the clip mattes of an item in the pool. `PoolView::media` leaves them out, and the List view puts them under their item.

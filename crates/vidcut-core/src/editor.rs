@@ -3153,6 +3153,10 @@ fn matte_target(p: &Project, matte: Option<&crate::model::Matte>, bin: bool) -> 
 }
 
 fn remove_media(p: &mut Project, media: &str) {
+    let mattes: Vec<String> = p.clip_mattes(media).map(|m| m.id.clone()).collect();
+    for m in &mattes {
+        remove_media(p, m);
+    }
     if let Some(m) = p.media.iter_mut().find(|m| m.id == media) {
         m.removed = true;
         m.bin.clear();

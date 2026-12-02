@@ -53,6 +53,7 @@ pub(super) struct BinsUi {
     pub(super) targets: Vec<(Rect, String)>,
     pub(super) area: Option<Rect>,
     order: Vec<String>,
+    open: Vec<String>,
     rename: Option<Rename>,
     list: Option<ListLayout>,
     places: Vec<Rect>,
@@ -295,6 +296,11 @@ fn chosen(clicked: Option<&str>, selected: &[String]) -> Option<String> {
         .filter(|id| selected.iter().any(|s| s == id))
         .map(String::from)
         .or_else(|| selected.last().cloned())
+}
+
+fn paired(p: &vidcut_core::model::Project, selection: &[String]) -> bool {
+    let of = |id: &String| p.media(id).and_then(|m| m.matte.as_ref()?.of.clone());
+    (selection.iter()).any(|id| of(id).is_some_and(|o| selection.contains(&o)))
 }
 
 fn boxed(selected: &[String], inside: Vec<String>, toggle: bool) -> Vec<String> {
@@ -653,9 +659,16 @@ impl Workspace {
             ),
             None => Default::default(),
         };
+        if let Some(p) = project {
+            (self.bins.open).retain(|id| p.clip_mattes(id).next().is_some());
+        }
+        let open = &self.bins.open;
         let media: Vec<&Media> = match (project, snap.pool.view) {
             (Some(p), PoolMode::List) => (media.into_iter())
-                .flat_map(|m| std::iter::once(m).chain(p.clip_mattes(&m.id)))
+                .flat_map(|m| {
+                    let shown = open.contains(&m.id);
+                    std::iter::once(m).chain(p.clip_mattes(&m.id).filter(move |_| shown))
+                })
                 .collect(),
             _ => media,
         };
@@ -941,7 +954,12 @@ impl Workspace {
                 .filter(|(_, place)| place.intersects(rect))
                 .map(|(m, _)| m.id.clone())
                 .collect();
-            let selection = boxed(&self.snap.selection.media, inside, toggle);
+            let mut selection = boxed(&self.snap.selection.media, inside, toggle);
+            if let Some(p) = self.project() {
+                let of = |id: &String| p.media(id).and_then(|m| m.matte.as_ref()?.of.clone());
+                let all = selection.clone();
+                selection.retain(|id| of(id).is_none_or(|o| !all.contains(&o)));
+            }
             self.send("selection.set", json!({ "media": selection }));
         }
     }
@@ -2003,19 +2021,37 @@ impl Workspace {
         match c {
             0 => {
                 let selected = self.snap.selection.media.contains(&m.id);
-                let mut name = RichText::new(match m.matte.as_ref().and_then(|x| x.of.as_ref()) {
-                    Some(_) => format!(
-                        "    {} {}",
-                        egui_phosphor::regular::ARROW_ELBOW_DOWN_RIGHT,
-                        elide(&m.name, 36)
-                    ),
+                let mattes = m.matte.is_none()
+                    && (self.project()).is_some_and(|p| p.clip_mattes(&m.id).next().is_some());
+                let icon = egui_phosphor::regular::SELECTION_BACKGROUND;
+                let mut name = RichText::new(match m.matte.as_ref().map(|x| x.of.is_some()) {
+                    Some(true) => format!("      {icon} {}", elide(&m.name, 36)),
+                    Some(false) => format!("{icon} {}", elide(&m.name, 38)),
                     None => elide(&m.name, 40),
                 });
+                if m.matte.is_some() {
+                    name = name.color(theme::colors().text_dim);
+                }
                 if self.snap.missing.contains(&m.id) {
                     name = name.color(theme::colors().error);
                 }
-                let resp = ui.selectable_label(selected, name).interact(Sense::drag());
-                self.media_interaction(&resp, m);
+                ui.horizontal(|ui| {
+                    if mattes {
+                        let open = self.bins.open.contains(&m.id);
+                        let caret = match open {
+                            true => egui_phosphor::regular::CARET_DOWN,
+                            false => egui_phosphor::regular::CARET_RIGHT,
+                        };
+                        if ui.add(egui::Button::new(caret).frame(false)).clicked() {
+                            match open {
+                                true => self.bins.open.retain(|id| *id != m.id),
+                                false => self.bins.open.push(m.id.clone()),
+                            }
+                        }
+                    }
+                    let resp = ui.selectable_label(selected, name).interact(Sense::drag());
+                    self.media_interaction(&resp, m);
+                });
             }
             1 => {
                 let length = match (self.project(), &m.subtitles) {
@@ -2139,6 +2175,11 @@ impl Workspace {
             } else {
                 selection = vec![m.id.clone()];
             }
+            if let Some(p) = self.project()
+                && paired(p, &selection)
+            {
+                selection = vec![m.id.clone()];
+            }
             self.send("selection.set", json!({ "media": selection }));
             if !mods.command && !mods.shift && m.subtitles.is_none() {
                 match self.snap.viewer {
@@ -2172,6 +2213,10 @@ impl Workspace {
                 self.pool_item_menu(ui, m);
                 return;
             }
+            if m.matte.as_ref().is_some_and(|x| x.of.is_some()) {
+                self.clip_matte_menu(ui, m);
+                return;
+            }
             if ui.button("Open in Viewer").clicked() {
                 self.send("viewer.load", json!({ "media": m.id }));
                 ui.close();
@@ -2186,7 +2231,7 @@ impl Workspace {
                 self.open_sync_group(&group);
                 ui.close();
             }
-            if ui.button("Append to Timeline").clicked() {
+            if m.matte.is_none() && ui.button("Append to Timeline").clicked() {
                 let frames = self.project().map_or(0, |p| p.clip_frames(m));
                 let (a, b) = (
                     m.marks.mark_in.unwrap_or(0),
@@ -2271,6 +2316,37 @@ impl Workspace {
                 }
             }
         });
+    }
+
+    fn clip_matte_menu(&mut self, ui: &mut egui::Ui, m: &Media) {
+        if ui.button("Clip Info…").clicked() {
+            self.open_clip_info(Some(m.id.clone()));
+            ui.close();
+        }
+        ui.menu_button("Clip Color", |ui| {
+            if let Some(color) = theme::clip_color_menu(ui, m.color.as_deref()) {
+                self.send("media.set", json!({ "media": [&m.id], "color": color }));
+                ui.close();
+            }
+        });
+        let now = m.input_lut.as_deref();
+        let mut lut = None;
+        ui.menu_button(super::luts::menu_title(now), |ui| {
+            lut = super::luts::menu(ui, &self.snap.luts, now);
+        });
+        if let Some(path) = lut {
+            let path = path.unwrap_or_default();
+            self.send("media.set", json!({ "media": [&m.id], "input_lut": path }));
+        }
+        if ui.button("Relink…").clicked() {
+            self.relink_one(ui.ctx(), &m.id);
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("Remove from Pool").clicked() {
+            self.remove_media(std::slice::from_ref(&m.id));
+            ui.close();
+        }
     }
 
     fn pool_item_menu(&mut self, ui: &mut egui::Ui, m: &Media) {

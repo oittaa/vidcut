@@ -546,17 +546,41 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
     - With no clip selected, it becomes a timeline matte. The pool shows it as a clip of its own (p. 374).
   - In Icon view, a clip with a clip matte has a badge. In List view, its clip mattes are under it (p. 375).
   - Remove Selected Clips on a clip matte removes it. The grades that use it lose its key (p. 375).
-  - Measured: a script adds a file as a clip matte of a pool clip (1 case).
+  - Measured in Resolve Studio 21.2, with mattes that a script added to 2 clips:
+    - In List view, a clip with clip mattes has an arrow on its left. Its list is folded at first (2 clips, 2 pages).
+    - The clip mattes are under the clip, indented, with a matte icon and gray text.
+    - In Thumbnail view, a clip matte is not an item. A still with clip mattes showed no matte badge (1 case).
+    - The clip mattes are in the order of their adding, not of their names (2 clips).
+    - A timeline matte is an item of its bin, of the type Matte. List view shows it with a matte icon and gray text.
+      - Thumbnail view shows its picture and a matte badge.
+    - Append with a clip matte or a timeline matte selected adds no clip (2 items, 2 ways each).
+    - The menu of a timeline matte has Clip Attributes. The menu of a clip matte has none, and fewer items. No menu has Rename.
+    - A clip and one of its clip mattes cannot be selected together (3 tries).
+    - Remove Selected Clip on a clip matte opens no dialog. The file stays on the disk (1 case).
+    - Remove Selected Clip on a clip asks first. Its clip mattes then go with it, and Undo gives back both (1 case).
+    - A move of a clip to another bin takes its clip mattes along (1 case).
+    - A file that was a timeline matte did not become a clip matte of a clip in the same bin (1 case).
   - vidcut:
     - `media.add` with `matte` adds the files as mattes. With `of`, they are clip mattes of that pool item. Without `of`, they are timeline mattes.
     - A clip matte takes no `bin`. A matte needs pictures. A matte has no clip mattes of its own.
     - vidcut has no Media Storage. Thus Add Clip Matte… in the menu of a pool clip opens a file dialog.
       - Add Timeline Matte… in the menu of the empty pool does the same for a timeline matte.
-    - In List view, each clip matte is a row under its clip, with an arrow before its name. The other views do not show clip mattes.
-    - A clip with clip mattes and a timeline matte have a matte badge at the lower right (not measured).
+    - In List view, a clip with clip mattes has an arrow before its name. The arrow shows and hides them, as measured.
+      - They are hidden at first. They are rows under the clip, in the order of their adding.
+      - A matte row has a matte icon and gray text, as measured. A clip matte row is indented.
+    - The other views do not show clip mattes, as measured.
+    - A timeline matte has a matte badge at the lower right, as measured.
+      - A clip with clip mattes has one too, as the manual says (p. 374). The measured still had none (1 case).
+    - An edit with a matte makes no clip, as measured for Append. The request is an error. A matte has no Append to Timeline item.
+    - The menu of a clip matte has Clip Info…, Clip Color, the input LUT, Relink… and Remove from Pool.
+      - Thus it has no clip attributes, as measured.
+    - A selection does not hold a clip and one of its clip mattes, as measured.
+      - A click that would make such a selection selects the clicked item alone. A box keeps the clip (not measured).
     - Remove from Pool removes a matte as it removes other items. vidcut has no matte nodes yet ([todo](todo/color-page.md)).
-    - A removed clip keeps its clip mattes. They come back with it when its file comes in again (not measured).
-    - One file can be a pool clip, a clip matte of each clip and a timeline matte. Each is an item of its own (not measured).
+    - Remove from Pool on a clip also removes its clip mattes, and Undo gives back both (1 case).
+    - A clip matte takes no bin. Thus a move of its clip to another bin takes it along, as measured.
+    - One file can be a pool clip, a clip matte of each clip and a timeline matte. Each is an item of its own.
+      - In Resolve, a file that was a timeline matte did not become a clip matte (1 case).
 - **Interaction:**
   - A click selects a clip.
   - In Source Clip mode, the Viewer shows the clip. In Source Tape mode, the playhead jumps to it (pp. 680, 704).
