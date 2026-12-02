@@ -5668,7 +5668,20 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
     - A right-click on the Alpha Output gives the same menu. Remove Alpha Output removes it (1 case, with no link).
     - The menu of a corrector has no Use Lum for Alpha Output. A new matte node has it on.
     - The matte output Alpha of an RGB matte gives the Rec. 709 luma of the matte with Use Lum on, and 1 with it off.
-    - A qualifier key, a key that changes over the picture and media with alpha are not measured.
+  - Measured with a gray ramp, a clip with alpha and two node stack layers, in the same renders:
+    - With a linked Alpha Output, A is the key output of the node with its Key Output Gain.
+    - The alpha of the media is not in A. A is not the key × the alpha of the media (3 cases).
+    - With no Alpha Output, A is the alpha of the media. With an Alpha Output and no link, A is 1.
+    - RGB is the picture × A (9 cases). Over V1, RGB is that RGB + bg × (1 − A), and A is 1 (10 cases).
+    - With 2 node stack layers, the alpha comes from the Alpha Output of layer 2 (3 cases).
+      - With no link there, A is 1. The linked Alpha Output of layer 1 does not pass through (1 case).
+      - A layer 2 with no Alpha Output keeps the alpha of layer 1 (6 frames).
+    - Add Alpha Output is only in the menu of the clip node graph. The timeline graph and the two group graphs have none.
+    - Each of these is 1 case, and its cause is not measured:
+      - An HSL qualifier with Lum 25 to 75 gave a key of 1 on a ramp up to 254/255, not the band.
+      - A node with no tools on a clip with alpha gave A = 1, but RGB = fg × the alpha of the media.
+      - With 2 layers and no link in layer 1, A was 0.25 over V1, and the bg was not under it.
+      - A layer 2 with no Alpha Output after a Key Output Gain of 0.5 gave A = 1.
   - vidcut:
     - `grade.alpha.add` adds an Alpha Output to the clip grade of a clip. `grade.alpha.remove` removes it with its link.
     - The menu of the empty Node Editor has Add Alpha Output after Add Node. Remove Alpha Output follows while the grade has one.
@@ -5677,11 +5690,15 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
     - `grade.connect` with `node` 0 and `input` 1 links it. A key goes in as it is, clamped to 0 to 1. A picture gives its Rec. 709 luma.
       - A splitter output does not link to it, as it does not link to a key input (not measured).
       - A deleted node whose input comes from a splitter leaves the Alpha Output with no link (not measured).
-    - The alpha of the clip becomes that value × the alpha that the clip had: its crop, its soft edge and the alpha of its media.
-      - Media with alpha is not measured.
+    - The value takes the place of the alpha of the clip, as measured. The alpha of the media is not in it.
+      - The crop and the soft edge of the clip are not in it either (not measured).
+      - Where the alpha of the media is 0, the picture has no colors. There, the RGB is 0, not fg × A ([todo](todo/color-page.md)).
+    - An Alpha Output with no link gives A = 1, as measured.
+    - The 1-case results above follow the rules (not measured).
     - The colors stay as the output gives them. Thus the composite, the viewer and an export with alpha give the measured values.
-    - Only a clip grade has an Alpha Output. The timeline grade and the grades of a color group have none (not measured).
-    - Each node stack layer can have an Alpha Output. The last layer with a linked Alpha Output gives the alpha (not measured).
+    - Only a clip grade has an Alpha Output. The timeline grade and the grades of a color group have none, as measured.
+    - Each node stack layer can have an Alpha Output. The last layer with an Alpha Output gives the alpha, as measured.
+      - A layer with no Alpha Output keeps the alpha of the layer before it.
     - A deleted node gives its picture link to the Alpha Output as it gives it to the output. A link from its key goes (not measured).
     - Reset All Grades and Nodes removes the Alpha Output (not measured).
     - vidcut has no matte nodes. Thus it has no Use Lum for Alpha Output ([todo](todo/color-page.md)).

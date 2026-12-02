@@ -5328,15 +5328,15 @@ pub struct GradeLink {
     pub output: u8,
 }
 
-/// An Alpha Output: its link gives the alpha of the clip. A key goes in as
-/// it is, clamped to 0 to 1, and a picture gives its Rec. 709 luma. The
-/// colors stay as the output gives them, and the clip goes over the tracks
-/// below as color x alpha + below x (1 - alpha). The node stack layers
-/// after it keep that alpha.
+/// An Alpha Output: its link gives the alpha of the clip, in place of the
+/// alpha of its media. A key goes in as it is, clamped to 0 to 1, and a
+/// picture gives its Rec. 709 luma. The colors stay as the output gives
+/// them, and the clip goes over the tracks below as color x alpha + below
+/// x (1 - alpha). The last node stack layer with an Alpha Output gives the
+/// alpha. A layer with none keeps the alpha of the layer before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct AlphaOutput {
-    /// What goes in. Left out when nothing goes in: then the Alpha Output
-    /// does not change the picture.
+    /// What goes in. Left out when nothing goes in: then the alpha is 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<GradeLink>,
 }
@@ -5531,8 +5531,10 @@ impl Grade {
                 key_from: d.key_from.and_then(moved),
                 ..d.clone()
             }));
-            if let Some(l) = layer.alpha.and_then(|a| a.link) {
-                whole.alpha = Some(AlphaOutput { link: moved(l) });
+            if let Some(a) = layer.alpha {
+                whole.alpha = Some(AlphaOutput {
+                    link: a.link.and_then(moved),
+                });
             }
             whole.output = layer.output.and_then(moved);
         }
