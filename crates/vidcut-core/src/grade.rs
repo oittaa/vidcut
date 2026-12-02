@@ -1102,6 +1102,7 @@ impl Uses {
                     let to = r.kept(1);
                     let maps = (node.magic_mask.iter())
                         .flat_map(|m| m.maps.iter().map(|v| v.name.clone()))
+                        .filter(|name| name != crate::masks::UNMADE)
                         .collect();
                     let finesse =
                         (node.magic_mask.as_ref()).map_or_else(Default::default, |m| m.finesse);
