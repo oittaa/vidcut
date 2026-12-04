@@ -11,8 +11,8 @@ use vidcut_core::model::{
 };
 
 use super::{
-    Fonts, Letter, Letters, face_of, fonts, installed, installed_usual, plain_key, straightened,
-    with_face_weight,
+    Fonts, Letter, Letters, emoji_split, face_of, fonts, installed, installed_usual, plain_key,
+    straightened, with_face_weight,
 };
 
 const LINE: f64 = 0.8;
@@ -1332,7 +1332,13 @@ fn arranged(key: &Lettering, f: &mut Fonts) -> Option<Arranged> {
     let track = (tracking - 1.0) * size * w;
     let mut buffer = Buffer::new(&mut f.system, Metrics::new(em as f32, line as f32));
     buffer.set_wrap(Wrap::None);
-    buffer.set_text(&key.text, &attrs, Shaping::Advanced, None);
+    let spans = emoji_split(&f.system, vec![(key.text.clone(), attrs.clone())]);
+    buffer.set_rich_text(
+        spans.iter().map(|(s, a)| (s.as_str(), a.clone())),
+        &attrs,
+        Shaping::Advanced,
+        None,
+    );
     buffer.shape_until_scroll(&mut f.system, false);
     let mut starts = Vec::with_capacity(buffer.lines.len());
     let mut n = 0;

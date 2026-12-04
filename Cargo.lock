@@ -5380,6 +5380,8 @@ dependencies = [
  "tract-onnx",
  "transcribe-cpp",
  "transcribe-cpp-sys",
+ "unicode-properties",
+ "unicode-script",
  "ureq",
  "vidcut-core",
  "wgpu",
