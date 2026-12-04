@@ -451,6 +451,7 @@ impl Workspace {
                 live::GuiChange::Window(w) => self.effects_page.window = w,
                 live::GuiChange::MaskSettings(on) => self.effects_page.mask.hide_settings = !on,
                 live::GuiChange::MaskOverlay(on) => self.effects_page.mask.overlay = on,
+                live::GuiChange::ShowStrokes(on) => self.effects_page.mask.hide_strokes = !on,
                 live::GuiChange::QueueJobs(jobs) => self.select_queue_jobs(jobs)?,
                 live::GuiChange::JobDetails(on) => self.export.job_details = on,
                 live::GuiChange::Clips(on) => self.export.hide_clips = !on,
@@ -636,6 +637,7 @@ impl Workspace {
             window: self.effects_page.window,
             mask_settings: !self.effects_page.mask.hide_settings,
             mask_overlay: self.effects_page.mask.overlay,
+            show_strokes: !self.effects_page.mask.hide_strokes,
             clip: match (page, self.shown_level()) {
                 (Page::Effects, _) => self.effects_clip(),
                 (Page::Color, GradeLevel::Timeline)
