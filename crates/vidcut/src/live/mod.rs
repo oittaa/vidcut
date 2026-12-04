@@ -335,6 +335,7 @@ pub(crate) struct Job {
     rev: Option<u64>,
     dry_run: bool,
     said: Option<String>,
+    notes: Vec<Value>,
 }
 
 pub(crate) enum Msg {
@@ -539,6 +540,7 @@ impl Handle {
                         rev: None,
                         dry_run: false,
                         said: None,
+                        notes: Vec::new(),
                     },
                     result: Err(Error::internal(e)),
                 });
@@ -834,6 +836,7 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
             .disable_thumbnail_refresh,
         bindings: Arc::new(crate::preferences::bindings()),
         masks_making: false,
+        after_tracks: Vec::new(),
         masks_failed: Lru::new(),
         audio_noticed: None,
         playing: false,
@@ -954,6 +957,8 @@ struct Wait {
 const WAIT_LIMIT: Duration = Duration::from_secs(10);
 
 const CLIENT_POLL: Duration = Duration::from_millis(50);
+
+const MASKS_FIRST: &str = "Track Masks";
 
 const JOBS_KEPT: usize = 50;
 
@@ -1136,6 +1141,7 @@ struct Live {
     disable_thumbnail_refresh: bool,
     bindings: Arc<vidcut_core::shortcuts::Bindings>,
     masks_making: bool,
+    after_tracks: Vec<(String, Envelope, Job)>,
     masks_failed: Lru<String, (), MASK_FAILS_KEPT>,
     audio_noticed: Option<String>,
     playing: bool,
@@ -1245,6 +1251,9 @@ impl Live {
             );
         }
         for (_, (job, _)) in std::mem::take(&mut self.job_replies) {
+            reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
+        }
+        for (_, _, job) in std::mem::take(&mut self.after_tracks) {
             reply(job.reply, Err(Error::no_instance("the vidcut GUI closed")));
         }
         for (r, result) in self.answers.drain(..) {
@@ -1358,11 +1367,27 @@ impl Live {
                     }
                 };
                 let ended = encode.is_some();
-                if let Some(id) = encode {
-                    self.job_ended(&id, &result);
+                if let Some(id) = &encode {
+                    self.job_ended(id, &result);
                 }
+                let after = (encode.as_ref())
+                    .and_then(|id| self.after_tracks.iter().position(|a| a.0 == *id))
+                    .map(|i| self.after_tracks.remove(i));
+                let tracked = match &result {
+                    Ok(r) => Ok(crate::session::masks_note(&r.result)),
+                    Err(e) => Err(e.clone()),
+                };
                 self.finish(job, result);
                 self.refresh_transcribed(ended);
+                if let Some((_, then, mut job)) = after {
+                    match tracked {
+                        Ok(note) => {
+                            job.notes.extend(note);
+                            self.start_after(then, job);
+                        }
+                        Err(e) => self.finish(job, Err(e)),
+                    }
+                }
             }
             Msg::MasksMade { failed, error } => {
                 self.masks_making = false;
@@ -1949,6 +1974,7 @@ impl Live {
             rev: before.map(|p| p.rev),
             dry_run: envelope.dry_run,
             said,
+            notes: Vec::new(),
         };
         if let Some(expected) = expected {
             let open = self.project.as_ref().map(|p| p.store.path());
@@ -1968,6 +1994,9 @@ impl Live {
             && let Err(e) = envelope.check_rev(open.project().rev)
         {
             return self.finish(job, Err(e));
+        }
+        if let Some(first) = self.masks_first(&envelope) {
+            return self.track_first(first, envelope, job);
         }
         if let Request::ExportStart(params) = &envelope.request
             && !crate::export::is_otio(&params.output)
@@ -2053,7 +2082,7 @@ impl Live {
                 });
             }
             Step::Encode(encode, then, title, kind) => {
-                self.start_encode(job, encode, *then, title, kind)
+                self.start_encode(job, encode, *then, title, kind);
             }
         }
     }
@@ -2244,6 +2273,19 @@ impl Live {
                 Ok(())
             }));
         }
+        if let Request::GradeMaskRetrack { download } = &envelope.request {
+            let (_, looks) = vidcut_core::editor::mask_retrack_looks(p, *download);
+            if looks.is_empty() {
+                return None;
+            }
+            return Some(plain(move || {
+                let env = AvEnv::new();
+                for need in &looks {
+                    vidcut_core::editor::mask_tracked(&env, need)?;
+                }
+                Ok(())
+            }));
+        }
         if let Request::GradeMaskTrack { .. } = &envelope.request {
             let looks = vidcut_core::editor::mask_track_looks(p, &envelope.request, playhead);
             if looks.is_empty() {
@@ -2370,6 +2412,84 @@ impl Live {
             }
             Ok(())
         }))
+    }
+
+    fn masks_first(&self, envelope: &Envelope) -> Option<Request> {
+        let picture = matches!(
+            envelope.request,
+            Request::ExportStart(_) | Request::RenderStart { .. }
+        );
+        if envelope.dry_run || !picture {
+            return None;
+        }
+        let open = self.project.as_ref()?;
+        let p = open.project();
+        if !vidcut_core::editor::masked(p) {
+            return None;
+        }
+        let proxies = AvEnv::for_project(open.store.path()).proxy_dir();
+        match &envelope.request {
+            Request::ExportStart(_) => {
+                let context = p.time_context(Some(self.player.position(TIMELINE)));
+                let Request::ExportStart(params) =
+                    bind_playhead(envelope.clone(), &context).request
+                else {
+                    return None;
+                };
+                crate::session::masks_first(p, &proxies, std::iter::once((p, &params)))
+            }
+            Request::RenderStart {
+                jobs,
+                again,
+                replace,
+            } => {
+                let jobs = jobs.as_ref().map(|j| j.to_vec());
+                let plan = crate::queue::plan(p, &proxies, jobs.as_deref(), *again, *replace);
+                let plan = plan.ok()?;
+                let exports = plan.render.iter().map(|j| (&j.project, &j.params));
+                crate::session::masks_first(p, &proxies, exports)
+            }
+            _ => None,
+        }
+    }
+
+    fn track_first(&mut self, first: Request, then: Envelope, job: Job) {
+        let envelope = Envelope {
+            request: first,
+            if_rev: None,
+            dry_run: false,
+            client: then.client.clone(),
+        };
+        let Some(measure) = self.measuring(&envelope) else {
+            return self.start_after(then, job);
+        };
+        let params = serde_json::to_value(&envelope.request)
+            .ok()
+            .and_then(|mut v| v.get_mut("params").map(Value::take))
+            .unwrap_or(Value::Null);
+        let method = envelope.request.method();
+        let p = self.project.as_ref().map(|o| o.project());
+        let said = vidcut_core::describe::describe(&method, &params, p);
+        let first = Job {
+            method,
+            params,
+            origin: job.origin,
+            reply: None,
+            rev: p.map(|p| p.rev),
+            dry_run: false,
+            said: Some(said),
+            notes: Vec::new(),
+        };
+        let title = MASKS_FIRST.into();
+        let id = self.start_encode(first, measure, envelope, title, "mask_retrack");
+        self.after_tracks.push((id, then, job));
+    }
+
+    fn start_after(&mut self, then: Envelope, job: Job) {
+        match &then.request {
+            Request::RenderStart { .. } => self.start_queue(then, job),
+            _ => self.start_export(then, job),
+        }
     }
 
     fn start_export(&mut self, envelope: Envelope, job: Job) {
@@ -2613,7 +2733,7 @@ impl Live {
         then: Envelope,
         title: String,
         kind: &'static str,
-    ) {
+    ) -> String {
         if HEARS.contains(&kind) {
             self.hearing += 1;
             self.follow_budget();
@@ -2637,6 +2757,7 @@ impl Live {
         let gate = self.take_turn(&id, false, &title, progress.as_ref());
         let tx = self.tx.clone();
         let project = self.open_path();
+        let started = id.clone();
         let _ = crate::threads::spawn(format!("vidcut-{id}"), Work::Job, move || {
             let _ = gate.recv();
             let stopped = cancel.load(Ordering::Relaxed);
@@ -2691,6 +2812,7 @@ impl Live {
                 playhead: None,
             });
         });
+        started
     }
 
     fn take_turn(
@@ -2856,6 +2978,9 @@ impl Live {
         }
         let result = result.map(|mut r| {
             r.via = format!("gui:{}", std::process::id());
+            for note in job.notes.iter().rev() {
+                crate::session::noted(&mut r, Some(note.clone()));
+            }
             r
         });
         let rev = self.project.as_ref().map_or(0, |p| p.project().rev);
@@ -4168,6 +4293,15 @@ impl Live {
                     None => Step::Now(self.edit(envelope, job.origin)),
                 }
             }
+            Request::GradeMaskRetrack { .. } if !envelope.dry_run => {
+                match self.measuring(&envelope) {
+                    Some(measure) => {
+                        let title = MASKS_FIRST.into();
+                        Step::Encode(measure, Box::new(envelope), title, "mask_retrack")
+                    }
+                    None => Step::Now(self.edit(envelope, job.origin)),
+                }
+            }
             Request::PictureStabilize { .. } if !envelope.dry_run => {
                 match self.measuring(&envelope) {
                     Some(measure) => {
@@ -4201,6 +4335,7 @@ impl Live {
             | Request::GradeMaskSet { .. }
             | Request::GradeMaskClear { .. }
             | Request::GradeMaskTrack { .. }
+            | Request::GradeMaskRetrack { .. }
             | Request::MotionFind { .. }
             | Request::MotionTrack { .. }
             | Request::PictureStabilize { .. }
@@ -6444,6 +6579,7 @@ fn runs_long(r: &Request) -> bool {
         | Request::GradeMaskSet { .. }
         | Request::GradeMaskClear { .. }
         | Request::GradeMaskTrack { .. }
+        | Request::GradeMaskRetrack { .. }
         | Request::MotionTrack { .. }
         | Request::PictureStabilize { .. }
         | Request::PictureReframe { .. }
