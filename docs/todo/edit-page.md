@@ -1,7 +1,5 @@
 # Edit page
 
-The Cut page stays the quick page. The Edit page gets the precise tools. [spec §1.1](../spec.md#11-the-cut-page-and-the-edit-page) sorts the features by page.
-
 - The Edit page in the page bar, with the Media Pool, the Effects Library and the Edit Index at the left (pp. 794–810).
 - A Source Viewer and a Timeline Viewer, Single Viewer Mode, and Q to go between them (pp. 795, 810–812).
 - One tall timeline with zoom, scroll, track heights and the timeline view options (pp. 822–828, 846–853).
