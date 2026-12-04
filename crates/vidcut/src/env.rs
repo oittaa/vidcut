@@ -881,6 +881,13 @@ impl Env for AvEnv {
         crate::preferences::load().is_ok_and(|p| p.editing.decompose_on_edit)
     }
 
+    fn create_tracks_on_edit(&self) -> bool {
+        crate::preferences::load()
+            .map(|p| p.editing)
+            .unwrap_or_default()
+            .create_tracks_on_edit
+    }
+
     fn printer_lights(&self) -> vidcut_core::preferences::ColorPrefs {
         crate::preferences::load()
             .map(|p| p.color)

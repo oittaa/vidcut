@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -6461,6 +6461,21 @@ pub enum Request {
         #[serde(default)]
         audio_only: Option<bool>,
     },
+    /// The source controls at the left of the track headers. Each edit
+    /// gives them as its `source_tracks`. A field left out stays as it is.
+    /// The choice lasts for this session. It is not in the project.
+    #[serde(rename = "gui.source_tracks")]
+    GuiSourceTracks {
+        /// The tracks of the source that put nothing on the timeline, as
+        /// `["V1", "A2"]`.
+        #[serde(default)]
+        off: Option<BTreeSet<String>>,
+        /// A sound track of the source on another row, as
+        /// `{"A1": "A2", "A2": "A1"}`. An empty map puts each one on its own
+        /// row.
+        #[serde(default)]
+        rows: Option<BTreeMap<String, String>>,
+    },
     /// The target track, as a click on a track header's name picks it:
     /// edit functions put clips there (spec D3). Answers what `gui.state`
     /// does.
@@ -8540,12 +8555,120 @@ pub struct SourceParams {
     /// track of its kind plus its number minus 1.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub inner_tracks: BTreeMap<String, Option<String>>,
+    /// The source controls of the track headers: the timeline track for a
+    /// track of the source, as `{"A1": "A2", "A2": "A1", "A3": null}`. `null`
+    /// leaves that track of the source out, and `"V1": null` leaves out the
+    /// picture. `V1` goes on `track` when it is not named. Sound track `An`
+    /// goes on the audio track of the picture's number plus n − 1. A track
+    /// that is not there is made at the end. With Automatically Create
+    /// Tracks on Edit off, that sound track is left out.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub source_tracks: BTreeMap<String, Option<String>>,
     /// A part of the Multi Source viewer: the frames left empty before the
     /// clip. `edit.append`, `edit.smart_insert`, `edit.ripple_overwrite` and
     /// `edit.place_on_top` read it. With it, `edit.place_on_top` keeps the
     /// clip's length between timeline marks.
     #[serde(default)]
     pub lead: Option<i64>,
+}
+
+/// The source controls at the left of the track headers.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SourceControls {
+    /// The tracks of the source that put nothing on the timeline.
+    pub off: BTreeSet<String>,
+    /// A sound track of the source on another row.
+    pub rows: BTreeMap<String, String>,
+}
+
+fn sound_number(id: &str) -> Option<usize> {
+    id.strip_prefix('A')?
+        .parse()
+        .ok()
+        .filter(|&n| n >= 1 && id == format!("A{n}"))
+}
+
+impl SourceControls {
+    pub fn checked(&self) -> std::result::Result<(), String> {
+        if let Some(bad) = self
+            .off
+            .iter()
+            .find(|id| *id != "V1" && sound_number(id).is_none())
+        {
+            return Err(format!("{bad} is not a track of a source (V1, A1, A2…)"));
+        }
+        let mut seen = BTreeSet::new();
+        for (from, to) in &self.rows {
+            if sound_number(from).is_none() || sound_number(to).is_none() {
+                return Err(format!("{from} cannot go on {to}"));
+            }
+            if !seen.insert(to) {
+                return Err(format!("two tracks of the source go on {to}"));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn picture_leads(&self, picture: bool, audio_only: bool, target: Option<&str>) -> bool {
+        picture
+            && !audio_only
+            && !self.off.contains("V1")
+            && !target.is_some_and(|t| t.starts_with('A'))
+    }
+
+    pub fn rows_of(
+        &self,
+        picture: bool,
+        sounds: usize,
+        audio_only: bool,
+        target: Option<&str>,
+    ) -> Vec<(String, String)> {
+        let video = target.filter(|t| t.starts_with('V')).unwrap_or("V1");
+        let base = match self.picture_leads(picture, audio_only, target) {
+            true => video[1..].parse().unwrap_or(1),
+            false => target.and_then(sound_number).unwrap_or(1),
+        };
+        let mut out: Vec<(String, String)> = Vec::new();
+        if picture {
+            out.push(("V1".into(), video.to_string()));
+        }
+        for n in 1..=sounds {
+            let id = format!("A{n}");
+            let row = match self.rows.get(&id) {
+                Some(row) => row.clone(),
+                None => format!("A{}", base + n - 1),
+            };
+            out.push((id, row));
+        }
+        out
+    }
+
+    pub fn edit_tracks(&self, picture: bool, sounds: usize) -> BTreeMap<String, Option<String>> {
+        let mut out = BTreeMap::new();
+        if picture && self.off.contains("V1") {
+            out.insert("V1".to_string(), None);
+        }
+        for n in 1..=sounds {
+            let id = format!("A{n}");
+            if self.off.contains(&id) {
+                out.insert(id, None);
+            } else if let Some(row) = self.rows.get(&id) {
+                out.insert(id, Some(row.clone()));
+            }
+        }
+        out
+    }
+
+    pub fn swapped(&self, rows: &[(String, String)], a: &str, b: &str) -> Self {
+        let row = |id: &str| rows.iter().find(|(s, _)| s == id).map(|(_, r)| r.clone());
+        let (Some(ra), Some(rb)) = (row(a), row(b)) else {
+            return self.clone();
+        };
+        let mut out = self.clone();
+        out.rows.insert(a.to_string(), rb);
+        out.rows.insert(b.to_string(), ra);
+        out
+    }
 }
 
 /// A new timeline (File > New Timeline).
@@ -10873,6 +10996,7 @@ impl Request {
                 | Self::GuiPageTime { .. }
                 | Self::GuiState {}
                 | Self::GuiOnly { .. }
+                | Self::GuiSourceTracks { .. }
                 | Self::GuiTarget { .. }
                 | Self::GuiTimeline(_)
                 | Self::GuiTrimEditor { .. }

@@ -74,6 +74,9 @@ pub struct Source {
     pub decompose: bool,
     pub inner_tracks: BTreeMap<String, Option<String>>,
     pub adjustment: bool,
+    pub sound_rows: BTreeMap<usize, Option<String>>,
+    pub lead_sound: usize,
+    pub fixed_tracks: bool,
 }
 
 #[derive(
@@ -365,7 +368,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
             media.id
         )));
     }
-    let sound = (audio && !video).then(|| first_sound(media));
+    let sound = (audio && !video).then(|| lead_sound(media, src.lead_sound));
     let id = p.alloc_clip_id();
     Ok(Clip {
         id,
@@ -394,10 +397,10 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
     })
 }
 
-fn first_sound(m: &Media) -> ClipAudio {
+fn lead_sound(m: &Media, k: usize) -> ClipAudio {
     m.info
         .sound_tracks()
-        .first()
+        .get(k)
         .map_or_else(|| ClipAudio::of(0), ClipAudio::of_track)
 }
 
@@ -471,7 +474,7 @@ fn home(p: &mut Project, clips: &mut [Clip], src: &Source) -> Result<usize> {
             }
             clip.video = false;
             if clip.compound.is_none() {
-                clip.audio = p.media(&clip.media).map(first_sound);
+                clip.audio = p.media(&clip.media).map(|m| lead_sound(m, 0));
             }
         }
         if let Some(c) = clips.first() {

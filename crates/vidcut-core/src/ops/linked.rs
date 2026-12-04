@@ -219,27 +219,88 @@ fn sound_of(c: &Clip, track: Option<&SoundTrack>) -> Clip {
     }
 }
 
-fn sound_parts(p: &Project, c: &Clip, src: &Source) -> Vec<(Clip, TrackFormat)> {
+struct Part {
+    row: usize,
+    clip: Clip,
+    format: TrackFormat,
+}
+
+fn sound_parts(p: &Project, c: &Clip, src: &Source) -> (usize, Vec<Part>) {
     if src.video_only {
-        return Vec::new();
+        return (0, Vec::new());
     }
     if c.compound.is_some() {
         let heard = c.video && p.clip_compound(c).is_some_and(Compound::has_sound);
-        return heard
-            .then(|| (sound_of(c, None), TrackFormat::Stereo))
-            .into_iter()
-            .collect();
+        let parts = heard.then(|| Part {
+            row: 0,
+            clip: sound_of(c, None),
+            format: TrackFormat::Stereo,
+        });
+        return (0, parts.into_iter().collect());
     }
     let Some(m) = p.media(&c.media) else {
-        return Vec::new();
+        return (0, Vec::new());
     };
     let own = c.audio.as_ref().map(|a| (a.stream, &a.channels));
-    m.info
-        .sound_tracks()
+    let all = m.info.sound_tracks();
+    let lead = all
         .iter()
-        .filter(|t| Some((t.stream, &t.channels)) != own)
-        .map(|t| (sound_of(c, Some(t)), t.format))
-        .collect()
+        .position(|t| Some((t.stream, &t.channels)) == own)
+        .unwrap_or(0);
+    let parts = all
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| Some((t.stream, &t.channels)) != own)
+        .map(|(row, t)| Part {
+            row,
+            clip: sound_of(c, Some(t)),
+            format: t.format,
+        })
+        .collect();
+    (lead, parts)
+}
+
+fn rows(
+    p: &Project,
+    src: &Source,
+    base: i64,
+    lead: Option<&str>,
+    parts: Vec<Part>,
+) -> Result<Vec<(String, Part)>> {
+    let mut out: Vec<(String, Part)> = Vec::new();
+    for part in parts {
+        let row = match src.sound_rows.get(&part.row) {
+            Some(None) => continue,
+            Some(Some(row)) => row.clone(),
+            None => match base + part.row as i64 {
+                n if n >= 1 => format!("A{n}"),
+                _ => {
+                    return Err(Error::usage(format!(
+                        "A{} of the source has no audio track: name one in source_tracks",
+                        part.row + 1
+                    )));
+                }
+            },
+        };
+        if lead == Some(row.as_str()) {
+            return Err(Error::usage(format!(
+                "A{} of the source goes on {row}, the track of the edit",
+                part.row + 1
+            )));
+        }
+        if let Some((_, twin)) = out.iter().find(|(r, _)| *r == row) {
+            return Err(Error::usage(format!(
+                "A{} and A{} of the source both go on {row}",
+                twin.row + 1,
+                part.row + 1
+            )));
+        }
+        if src.fixed_tracks && p.track(&row).is_none() && row != "A1" {
+            continue;
+        }
+        out.push((row, part));
+    }
+    Ok(out)
 }
 
 fn fit_around(t: &Track, s: &mut Clip) -> Result<()> {
@@ -290,18 +351,21 @@ fn place_sounds(
         }
         let (ti, ci) = locate(p, id)?;
         let c = &p.tracks[ti].clips[ci];
-        let parts = sound_parts(p, c, src);
+        let (lead, parts) = sound_parts(p, c, src);
+        let base = match c.video {
+            true => n as i64,
+            false => p.tracks[ti].number() as i64 - lead as i64,
+        };
+        let own = (!c.video).then(|| p.tracks[ti].id.clone());
+        let parts = rows(p, src, base, own.as_deref(), parts)?;
         if parts.is_empty() {
             continue;
         }
-        let first = match c.video {
-            true => n,
-            false => p.tracks[ti].number() + 1,
-        };
         let link = c.link.unwrap_or_else(|| p.free_link());
         p.tracks[ti].clips[ci].link = Some(link);
-        for (k, (mut s, format)) in parts.into_iter().enumerate() {
-            let ai = ensure_sound_track(p, &format!("A{}", first + k), format)?;
+        for (row, part) in parts {
+            let (mut s, format) = (part.clip, part.format);
+            let ai = ensure_sound_track(p, &row, format)?;
             unlocked(p, ai)?;
             s.id = p.alloc_clip_id();
             s.link = Some(link);
