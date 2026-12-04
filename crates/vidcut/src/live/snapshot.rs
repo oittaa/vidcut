@@ -117,8 +117,9 @@ impl PoolView {
         let inside = |b: &str| {
             self.bin.is_empty() || b == self.bin || b.starts_with(&format!("{}/", self.bin))
         };
-        let mut media: Vec<&vidcut_core::model::Media> =
-            p.pool_media().filter(|m| inside(&m.bin)).collect();
+        let mut media: Vec<&vidcut_core::model::Media> = (p.pool_media())
+            .filter(|m| inside(&m.bin) && m.matte.as_ref().is_none_or(|x| x.of.is_none()))
+            .collect();
         use vidcut_core::request::{PoolMode, PoolSort};
         let start = |m: &vidcut_core::model::Media| {
             m.info.timecode.map_or(0.0, |t| t.label_seconds()) + m.skipped()

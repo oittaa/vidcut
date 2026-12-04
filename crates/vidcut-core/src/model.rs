@@ -1247,6 +1247,20 @@ pub struct Media {
     /// again puts it back. Left out while it is in the pool.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
+    /// It is a matte: a clip matte of one pool item, or a timeline matte.
+    /// Left out for other media.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matte: Option<Matte>,
+}
+
+/// What a matte belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Matte {
+    /// The pool item that it is a clip matte of. The pool shows it under
+    /// that item. Left out for a timeline matte, which the pool shows as an
+    /// item of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
 }
 
 /// The part of a file that a subclip is, in frames from the file's first
@@ -5328,15 +5342,15 @@ pub struct GradeLink {
     pub output: u8,
 }
 
-/// An Alpha Output: its link gives the alpha of the clip. A key goes in as
-/// it is, clamped to 0 to 1, and a picture gives its Rec. 709 luma. The
-/// colors stay as the output gives them, and the clip goes over the tracks
-/// below as color x alpha + below x (1 - alpha). The node stack layers
-/// after it keep that alpha.
+/// An Alpha Output: its link gives the alpha of the clip, in place of the
+/// alpha of its media. A key goes in as it is, clamped to 0 to 1, and a
+/// picture gives its Rec. 709 luma. The colors stay as the output gives
+/// them, and the clip goes over the tracks below as color x alpha + below
+/// x (1 - alpha). The last node stack layer with an Alpha Output gives the
+/// alpha. A layer with none keeps the alpha of the layer before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct AlphaOutput {
-    /// What goes in. Left out when nothing goes in: then the Alpha Output
-    /// does not change the picture.
+    /// What goes in. Left out when nothing goes in: then the alpha is 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<GradeLink>,
 }
@@ -5531,8 +5545,10 @@ impl Grade {
                 key_from: d.key_from.and_then(moved),
                 ..d.clone()
             }));
-            if let Some(l) = layer.alpha.and_then(|a| a.link) {
-                whole.alpha = Some(AlphaOutput { link: moved(l) });
+            if let Some(a) = layer.alpha {
+                whole.alpha = Some(AlphaOutput {
+                    link: a.link.and_then(moved),
+                });
             }
             whole.output = layer.output.and_then(moved);
         }
@@ -6096,6 +6112,14 @@ pub struct MagicMask {
     /// there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub maps: Vec<MaskMap>,
+}
+
+impl MagicMask {
+    pub fn stale(&self) -> impl Iterator<Item = i64> + '_ {
+        let [a, b] = self.tracked.unwrap_or([1, 0]);
+        let current = self.current;
+        (a..=b).filter(move |f| current.is_none_or(|[c, d]| !(c..=d).contains(f)))
+    }
 }
 
 /// The Quality of a Magic Mask.
@@ -13855,6 +13879,15 @@ impl Project {
 
     pub fn pooled(&self, id: &str) -> Option<&Media> {
         self.media(id).filter(|m| !m.removed)
+    }
+
+    pub fn clip_mattes_kept(&self, of: &str) -> Option<&Media> {
+        (self.media.iter()).find(|m| m.matte.as_ref().and_then(|x| x.of.as_deref()) == Some(of))
+    }
+
+    pub fn clip_mattes<'a>(&'a self, of: &'a str) -> impl Iterator<Item = &'a Media> {
+        self.pool_media()
+            .filter(move |m| m.matte.as_ref().and_then(|x| x.of.as_deref()) == Some(of))
     }
 
     pub fn offline_in<'a>(&'a self, clips: impl IntoIterator<Item = &'a Clip>) -> Vec<&'a Media> {

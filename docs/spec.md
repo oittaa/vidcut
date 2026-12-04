@@ -539,6 +539,48 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - Relink Media finds the files in a folder that you select, and in its subfolders.
   - Relink… on a clip selects one file.
   - vidcut checks each file that it finds (deviation X1).
+- **Mattes** (pp. 373–375, 3421):
+  - A matte is a media file whose channels a grade can use as keys (p. 3421).
+  - Add to Media Pool as a Matte, in the menu of a file in Media Storage, adds the file as a matte (p. 375).
+    - With a clip selected in the pool, the file becomes a clip matte of that clip.
+    - With no clip selected, it becomes a timeline matte. The pool shows it as a clip of its own (p. 374).
+  - In Icon view, a clip with a clip matte has a badge. In List view, its clip mattes are under it (p. 375).
+  - Remove Selected Clips on a clip matte removes it. The grades that use it lose its key (p. 375).
+  - Measured in Resolve Studio 21.2, with mattes that a script added to 2 clips:
+    - In List view, a clip with clip mattes has an arrow on its left. Its list is folded at first (2 clips, 2 pages).
+    - The clip mattes are under the clip, indented, with a matte icon and gray text.
+    - In Thumbnail view, a clip matte is not an item. A still with clip mattes showed no matte badge (1 case).
+    - The clip mattes are in the order of their adding, not of their names (2 clips).
+    - A timeline matte is an item of its bin, of the type Matte. List view shows it with a matte icon and gray text.
+      - Thumbnail view shows its picture and a matte badge.
+    - Append with a clip matte or a timeline matte selected adds no clip (2 items, 2 ways each).
+    - The menu of a timeline matte has Clip Attributes. The menu of a clip matte has none, and fewer items. No menu has Rename.
+    - A clip and one of its clip mattes cannot be selected together (3 tries).
+    - Remove Selected Clip on a clip matte opens no dialog. The file stays on the disk (1 case).
+    - Remove Selected Clip on a clip asks first. Its clip mattes then go with it, and Undo gives back both (1 case).
+    - A move of a clip to another bin takes its clip mattes along (1 case).
+    - A file that was a timeline matte did not become a clip matte of a clip in the same bin (1 case).
+  - vidcut:
+    - `media.add` with `matte` adds the files as mattes. With `of`, they are clip mattes of that pool item. Without `of`, they are timeline mattes.
+    - A clip matte takes no `bin`. A matte needs pictures. A matte has no clip mattes of its own.
+    - vidcut has no Media Storage. Thus Add Clip Matte… in the menu of a pool clip opens a file dialog.
+      - Add Timeline Matte… in the menu of the empty pool does the same for a timeline matte.
+    - In List view, a clip with clip mattes has an arrow before its name. The arrow shows and hides them, as measured.
+      - They are hidden at first. They are rows under the clip, in the order of their adding.
+      - A matte row has a matte icon and gray text, as measured. A clip matte row is indented.
+    - The other views do not show clip mattes, as measured.
+    - A timeline matte has a matte badge at the lower right, as measured.
+      - A clip with clip mattes has one too, as the manual says (p. 374). The measured still had none (1 case).
+    - An edit with a matte makes no clip, as measured for Append. The request is an error. A matte has no Append to Timeline item.
+    - The menu of a clip matte has Clip Info…, Clip Color, the input LUT, Relink… and Remove from Pool.
+      - Thus it has no clip attributes, as measured.
+    - A selection does not hold a clip and one of its clip mattes, as measured.
+      - A click that would make such a selection selects the clicked item alone. A box keeps the clip (not measured).
+    - Remove from Pool removes a matte as it removes other items. vidcut has no matte nodes yet ([todo](todo/color-page.md)).
+    - Remove from Pool on a clip also removes its clip mattes, and Undo gives back both (1 case).
+    - A clip matte takes no bin. Thus a move of its clip to another bin takes it along, as measured.
+    - One file can be a pool clip, a clip matte of each clip and a timeline matte. Each is an item of its own.
+      - In Resolve, a file that was a timeline matte did not become a clip matte (1 case).
 - **Interaction:**
   - A click selects a clip.
   - In Source Clip mode, the Viewer shows the clip. In Source Tape mode, the playhead jumps to it (pp. 680, 704).
@@ -5698,7 +5740,20 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
     - A right-click on the Alpha Output gives the same menu. Remove Alpha Output removes it (1 case, with no link).
     - The menu of a corrector has no Use Lum for Alpha Output. A new matte node has it on.
     - The matte output Alpha of an RGB matte gives the Rec. 709 luma of the matte with Use Lum on, and 1 with it off.
-    - A qualifier key, a key that changes over the picture and media with alpha are not measured.
+  - Measured with a gray ramp, a clip with alpha and two node stack layers, in the same renders:
+    - With a linked Alpha Output, A is the key output of the node with its Key Output Gain.
+    - The alpha of the media is not in A. A is not the key × the alpha of the media (3 cases).
+    - With no Alpha Output, A is the alpha of the media. With an Alpha Output and no link, A is 1.
+    - RGB is the picture × A (9 cases). Over V1, RGB is that RGB + bg × (1 − A), and A is 1 (10 cases).
+    - With 2 node stack layers, the alpha comes from the Alpha Output of layer 2 (3 cases).
+      - With no link there, A is 1. The linked Alpha Output of layer 1 does not pass through (1 case).
+      - A layer 2 with no Alpha Output keeps the alpha of layer 1 (6 frames).
+    - Add Alpha Output is only in the menu of the clip node graph. The timeline graph and the two group graphs have none.
+    - Each of these is 1 case, and its cause is not measured:
+      - An HSL qualifier with Lum 25 to 75 gave a key of 1 on a ramp up to 254/255, not the band.
+      - A node with no tools on a clip with alpha gave A = 1, but RGB = fg × the alpha of the media.
+      - With 2 layers and no link in layer 1, A was 0.25 over V1, and the bg was not under it.
+      - A layer 2 with no Alpha Output after a Key Output Gain of 0.5 gave A = 1.
   - vidcut:
     - `grade.alpha.add` adds an Alpha Output to the clip grade of a clip. `grade.alpha.remove` removes it with its link.
     - The menu of the empty Node Editor has Add Alpha Output after Add Node. Remove Alpha Output follows while the grade has one.
@@ -5707,11 +5762,15 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
     - `grade.connect` with `node` 0 and `input` 1 links it. A key goes in as it is, clamped to 0 to 1. A picture gives its Rec. 709 luma.
       - A splitter output does not link to it, as it does not link to a key input (not measured).
       - A deleted node whose input comes from a splitter leaves the Alpha Output with no link (not measured).
-    - The alpha of the clip becomes that value × the alpha that the clip had: its crop, its soft edge and the alpha of its media.
-      - Media with alpha is not measured.
+    - The value takes the place of the alpha of the clip, as measured. The alpha of the media is not in it.
+      - The crop and the soft edge of the clip are not in it either (not measured).
+      - Where the alpha of the media is 0, the picture has no colors. There, the RGB is 0, not fg × A ([todo](todo/color-page.md)).
+    - An Alpha Output with no link gives A = 1, as measured.
+    - The 1-case results above follow the rules (not measured).
     - The colors stay as the output gives them. Thus the composite, the viewer and an export with alpha give the measured values.
-    - Only a clip grade has an Alpha Output. The timeline grade and the grades of a color group have none (not measured).
-    - Each node stack layer can have an Alpha Output. The last layer with a linked Alpha Output gives the alpha (not measured).
+    - Only a clip grade has an Alpha Output. The timeline grade and the grades of a color group have none, as measured.
+    - Each node stack layer can have an Alpha Output. The last layer with an Alpha Output gives the alpha, as measured.
+      - A layer with no Alpha Output keeps the alpha of the layer before it.
     - A deleted node gives its picture link to the Alpha Output as it gives it to the output. A link from its key goes (not measured).
     - Reset All Grades and Nodes removes the Alpha Output (not measured).
     - vidcut has no matte nodes. Thus it has no Use Lum for Alpha Output ([todo](todo/color-page.md)).
@@ -6641,6 +6700,16 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - A round arrow at the right of Quality resets the Mask Settings (2 presses, on 1 clip of one frame):
     - Each value goes back to its default, and Quality goes to Faster. The click stays.
     - Overall Track then had no check and no tracked frame. The viewer showed no mask on the frame of the click until the next track.
+  - The same press on 3 tracked clips of 20 frames: Better with Blur Radius 10, Faster with Radius 2, and Faster at the defaults:
+    - The press set Faster and the defaults. Smart Refine turned gray.
+    - The whole bar turned red, and Overall Track lost its check. This also occurred where no value changed.
+    - The playhead did not move (2 cases).
+    - The render then tracked the whole clip again, the frame of the click too. It took 10.7 s to 27.8 s, against 1.3 s with no change.
+    - Each frame of the render was bit-equal to the key of a Faster track at the defaults. Where no value changed, the key did not change.
+    - After the render, the bar was blue, with the check.
+  - After the reset, the frames of the clicks have no map in the viewer either (3 cases).
+    - All the frames of the clip turn red, and the check goes. The playhead stays (2 cases).
+    - Right after a new click on such a frame, the viewer showed the key of the click there (1 case).
   - A change of these values keeps the track. A change from Faster to Better turns all the tracked frames red.
   - The key output of the node, with one control changed at a time, on the disk:
     - Faster gives the disk exactly, with values 0 and 1.
@@ -6670,6 +6739,14 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - A change to Faster, and back to Better, turned all the frames red. The playhead went to frame 0, the reference frame (2 cases, 1 clip).
     - In 2 cases, the next Track Forward left the last frame red. In 12 other tracks, it did not ([gotchas](gotchas.md#resolves-edits)).
   - Track Reverse after a click on another frame is not measured.
+- Measured with Invert Mask and at other frame sizes, on the disk of radius 270:
+  - Invert Mask gives 1 minus the key of the Matte Finesse (11 cases).
+    - Grow with Radius 3 and Invert Mask gives 1 minus the Grow key, not 1 minus the Shrink key.
+    - Clean Black and Clean White with Invert Mask give 1 minus the same setting, not 1 minus the other control (4 cases).
+  - Radius 3 moves the edge by 3 × the frame width / 1920 px: 4.01 px at 2560×1080, 1.77 at 1080×1920 and 6.0 at 3840×2160.
+  - Blur Radius 100 gives an edge of 27.77 × the frame height / 1080 px from 10 % to 90 %.
+    - It is 27.72 px at 2560×1080, 48.83 and 49.67 px at 1080×1920, and 55.52 px at 3840×2160.
+  - With no value at 1080×1920, the edge goes from 10 % to 90 % in 1.02 px across and 5.44 px down (1 case).
 - vidcut:
   - The Magic Mask is a part of a corrector of the grade of a clip ([design](design/analysis.md#subject-masks)).
   - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality, the Matte Finesse or one click.
@@ -6695,7 +6772,13 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - A move of the clip and a change after the node keep the maps. A trim, a slip and a split make them again.
     - The viewer makes the missing maps in the background. Until then, it shows no mask on their frames.
     - An export, `frame.render` and `frame.scope` make the missing maps first. Without the model, they are an error.
-    - In Resolve, a render also tracks the red frames again. vidcut does not yet ([todo](todo/subject-masks.md)).
+    - An export and a render that make a picture first track the red frames again, as measured. This is one undo step, `grade.mask.retrack`.
+      - It goes through the clips of the open timeline that are on. Clips in compound clips and jobs of other timelines are not tracked ([todo](todo/subject-masks.md)).
+      - It tracks the red frames outside the range of the export too (not measured).
+      - Each track starts at the reference frame and reaches the last red frame on each side. A mask with no click on its reference frame stays red.
+      - A note in the report of the export or the render gives the count of the frames.
+      - An export with no picture does not track (not measured).
+    - The viewer does not track the red frames. They have no tracked map.
     - What Resolve does after a change before the node is not measured.
   - A positive click outside the mask starts a new subject. A click on the mask of a subject goes to that subject (not measured).
   - A negative click outside the mask goes to the last subject of its frame.
@@ -6707,6 +6790,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The mask of a frame is the union of the maps of its subjects. A frame with no clicks and no track has an empty mask.
   - The rules of a track:
     - A frame with clicks of a subject keeps the map of its clicks. A track does not replace it, as measured.
+    - Where a reset took that map, the track makes it again from the clicks.
     - A track replaces the maps of the earlier tracks of its subjects on the frames that it reaches (not measured).
     - A change of a click outdates its frame and the tracked frames past it, away from the reference frame, as measured. Their tracked maps go.
       - The frame keeps the maps of its clicks. A change on the reference frame outdates all the tracked frames.
@@ -6723,10 +6807,10 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - `grade.mask.set` with `mode`, `shape`, `radius`, `iterations`, `blur_radius`, `in_out_ratio`, `black_clip` and `white_clip` sets the Matte Finesse.
     - They have the measured defaults and ranges. A value outside its range is an error. The values with decimals round to one place.
     - A change keeps the maps and the tracks, as measured.
-  - The Matte Finesse changes the mask of each frame before Invert Mask. The order and Invert Mask are not measured.
+  - The Matte Finesse changes the mask of each frame before Invert Mask, as measured.
     - First Mode, with the measured filters, Iterations times. Opening is Shrink, then Grow. Closing is Grow, then Shrink.
-    - Radius counts pixels of the timeline frame. At other frame sizes, this is not measured.
-    - Then Blur Radius: a Gaussian blur with a sigma of 0.106 × Blur Radius px at 1080 lines, in proportion to the frame height.
+    - Radius counts pixels of a frame 1920 px wide. It is in proportion to the frame width, as measured.
+    - Then Blur Radius: a Gaussian blur with a sigma of 0.106 × Blur Radius px at 1080 lines. It is in proportion to the frame height, as measured.
       - This sigma fits the two measured edge widths within 2 %.
     - Then In/Out Ratio r: below 0 it acts as Black Clip −r, and above 0 as White Clip 100 − r.
     - Then Black Clip b and White Clip w, together clamp((A − b) / (w − b)) with b and w from 0 to 1. Both at once are not measured.
@@ -6762,8 +6846,11 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Reset in the palette sends `grade.clear` with `palette` `magic_mask`. It deletes the Magic Mask of the node (not measured).
   - The round arrow at the right of Quality sends `grade.mask.set` with `reset`. It acts after the first click.
     - The Matte Finesse goes to its defaults and Quality to Faster, as measured. The clicks stay.
-    - The track ends: no frame stays tracked, and the bar has no color, as measured.
-    - The frame of a click keeps the map of its clicks. A render after the reset is not measured ([todo](todo/subject-masks.md)).
+    - All the tracked frames turn red, also when no value changes, as measured. The playhead stays.
+    - The frames of the clicks lose their maps too, as measured. A frame with no map has the mask of such a frame.
+    - A track makes the maps of the clicks again on each frame that it reaches, the reference frame too.
+    - A new click or a change of a click makes the map of its subject on its frame again.
+    - Undo gives back the values and the tracked maps ([gotchas](gotchas.md#resolves-edits)).
   - The menu at the right of Reset has Clear All Strokes and Clear All Strokes at Current Frame. They act after the first click.
     - Clear All Strokes sends `grade.mask.clear` with no click. It deletes the Magic Mask of the node, with its settings.
     - The settings after Clear All Strokes are not measured.
