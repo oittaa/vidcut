@@ -2381,7 +2381,17 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The box has 4 corner handles, 4 side handles, a center handle and a handle above the center.
     - The center handle moves the anchor point, and the picture does not move. The manual text is not correct here.
     - The handle above the center turns the picture. A clockwise drag gives a negative angle.
-    - A corner keeps Zoom X and Y the same. A side changes one of them, and the opposite side moves in by the same distance.
+    - A corner keeps the ratio of Zoom X to Zoom Y. A side changes one of them, and the opposite side moves in by the same distance.
+    - A corner with no key multiplies Zoom X and Zoom Y by one factor. Thus their ratio stays (13 drags).
+      - The factor is the smaller of the two axis factors, within 0.004.
+      - The factor of an axis is the distance from the center to the pointer on that axis, divided by the half size of the box.
+      - From Zoom 1, the distance is a whole number of frame pixels in each read (6 drags).
+      - The larger factor, the distance to the center and the projection on the diagonal do not fit the reads.
+      - A corner that goes out in X and in in Y makes the box smaller: X 1.149 and Y 0.930 give 0.930.
+      - The rule takes the smaller value, not the smaller change: X 1.050 and Y 0.831 give 0.833.
+      - From 2 × 1, 1.5 × 1 and 1 × 0.5, read X ÷ read Y equals start X ÷ start Y to 7 digits (7 drags).
+      - No drag changes Position, Rotation, Anchor Point, Pitch or Yaw.
+      - Measured in the Edit page viewer at 50 % and at Fit, on a 1920×1080 timeline.
     - Shift inside the box keeps the move on the axis of the larger move.
     - Shift on the center handle keeps the anchor move on one axis.
       - Two reads agree. A third read with the same drag also moved Y. It is one odd read.
@@ -2397,6 +2407,9 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut: the Inspector shows Position X and Y in timeline pixels, Zoom as a factor and Rotation in degrees.
   - vidcut: Anchor X and Y are pixels of the mapped picture from its middle, with Y up.
   - vidcut: the zoom and the rotation work about the anchor point, and a cross marks it in the viewer (D92).
+  - vidcut: a corner with no key follows the measured rule.
+    - The distances are from the anchor point, on the axes of the box.
+    - A turned box, a moved anchor point and a crop are not measured. vidcut uses the same rule.
   - vidcut: the handles do the same with Shift, Alt and Ctrl. Alt with Shift is not measured.
   - vidcut: Pitch and Yaw are in the Inspector, and the viewer does not set them, as measured (D93).
   - Details: D75.
@@ -11060,8 +11073,8 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - Shift keeps the drag on the axis of the larger move, and Alt turns snapping off.
     - A corner zooms both ways in proportion, and a side zooms one way, about the anchor point. The pointer shows the zoom.
     - With Shift, a corner zooms each way apart, as two sides do. A side zooms both ways by the same factor.
-    - A corner reaches Zoom 0 with the pointer on the anchor point. Past that point the zoom grows again, with no mirror.
-    - The handles of a picture at Zoom 0 stay on the anchor point. A corner drag from there sets the zoom from the distance to the anchor point.
+    - A corner reaches Zoom 0 with the pointer on an axis of the box through the anchor point. Past it the zoom grows again, with no mirror.
+    - The handles of a picture at Zoom 0 stay on the anchor point. A corner drag from there sets the zoom by the rule of a corner ([§8.15](#815-transform-and-crop-pp-766768)).
     - The handle above the box, or a drag just outside a corner, turns the picture about the anchor point. The pointer shows the angle.
     - With Alt, that drag does not turn the picture. It puts the anchor point at the pointer.
     - A cross marks the anchor point. A drag of the cross moves the anchor point, and Shift keeps it on the axis of the larger move.
