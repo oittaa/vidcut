@@ -2000,7 +2000,7 @@ impl Workspace {
         let target = (self.project()).and_then(|p| resync_target(p, &self.snap.selection.clips));
         if ui
             .add_enabled(target.is_some(), egui::Button::new("Resync Clip"))
-            .on_disabled_hover_text("Select one clip that is off its source timecode")
+            .on_disabled_hover_text("Select a clip that is off its source timecode")
             .clicked()
         {
             if let Some(id) = target {

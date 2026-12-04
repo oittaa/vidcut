@@ -1066,9 +1066,17 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
     - vidcut: the clip menu of a clip with an offset has the four fixes. `edit.resync` refuses a fix that is off.
   - **Resync Clip** (p. 646, Edit Actions on the Cut page) puts a clip that slipped from the rest of the program back in sync.
     - It does not change a linked clip that has an offset to its group. The four fixes change it.
-    - It moves the clip on its track until its source timecode is the timeline timecode (Resolve 21.2.1).
-      - 5 cases, with offsets of +5, −12, −7, +5 and +10 frames. The move is the offset.
+    - In the 5 cases of one timeline, it moves the clip on its track until its source timecode is the timeline timecode (Resolve 21.2.1).
+      - The offsets are +5, −12, −7, +5 and +10 frames. The move is the offset.
       - The source start and the length do not change. Thus the clip does not slip.
+      - The moved clips are cameras of a Sync Bin. V1 of that timeline is on the timeline timecode.
+      - Thus a sync to the timeline timecode and a sync to the other synced clips give the same move.
+    - In 4 other cases, Resync Clip changed nothing. Each has the same two clips of one file, which starts at 01:00:00:00:
+      - Clip 1 at frame 0 plays from source frame 50. Clip 2 at frame 100 plays from source frame 300.
+      - Thus the two clips cannot both be on the timeline timecode. Clip 1 is on it only with a timeline start of 01:00:02:00. The reads do not give the start.
+      - `x-ap-p35r-bc25`: the sound of clip 1 is 10 frames late. With clip 1 selected, and with nothing selected, Resync Clip changed nothing.
+      - `x-ap-p35s-bc25`: the sound of clip 1 is slipped 10 frames. `x-ap-p35w-bc25`: it is dragged 10 frames later. Resync Clip changed nothing.
+    - What tells the 4 cases apart from the 5 cases is [not measured](todo/gaps.md).
     - The linked sound clip moves with the picture (1 case).
     - The moved clip writes over the clips at its new place on its track (1 case). The clips on other tracks do not change.
     - It also acts on a clip that shows no sync warning (1 case).
@@ -1081,6 +1089,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
       - `edit.resync` with `how` `timecode` does the same for one clip.
       - The linked clips move with it, and it writes over the clips in the way, as in Resolve (1 case each).
       - A clip with a speed change, or with no source timecode, does not take it (not measured).
+      - vidcut moves each clip that is off its source timecode. Thus it moves clip 1 of `x-ap-p35r-bc25`, which Resolve did not move ([todo](todo/gaps.md)).
       - vidcut shows no sync warning.
 
 ## 7. Edit functions (pp. 696–701)
