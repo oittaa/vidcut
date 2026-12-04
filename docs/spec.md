@@ -203,6 +203,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
       - A pasted keyframe can be past the clip's ends (p. 1258).
       - `keyframes.copy`, `keyframes.cut` and `keyframes.paste` do this.
     - Keyframes and clips share one clipboard. A copy of keyframes replaces the copied clips, and a copy of clips replaces the copied keyframes.
+      - Each place pastes only its own kind. Ctrl+V in the timeline pastes no keyframes, and Ctrl+V in the tab or the tray pastes no clips.
     - The ⋯ menu has Reverse Keyframes (pp. 1264, 1267). It runs the selected keyframes backward over their span.
       - Each keyframe goes as far from the last as it was from the first. It keeps its value, and it stays selected.
       - Its In and Out handles change places. Thus Ease In becomes Ease Out.
@@ -229,7 +230,6 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
       - vidcut plays Loop and Ping Pong on each value as on Opacity. Other values are not measured.
     - Resolve's OTIO export has no field for a step or a loop. It writes the keyframes as they are. Measured in 7 clips.
       - vidcut writes them as they are too. Its own metadata keeps the step and the repeat of each keyframe.
-      - Each place pastes only its own kind. Ctrl+V in the timeline pastes no keyframes, and Ctrl+V in the tab or the tray pastes no clips.
     - The header has the buttons Linear, Ease In, Ease In and Out, and Ease Out (pp. 1262–1263). Each sets its ease on all the selected keyframes.
       - A button is off when no selected keyframe takes its ease.
       - The eases are the curves of the volume line ([gotchas](gotchas.md#resolves-renders)). The anchor point's keyframes take no ease (D92).
