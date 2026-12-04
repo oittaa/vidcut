@@ -472,7 +472,7 @@ Ranges and resolution:
   - `by_marks` and `by_playhead` choose the reference clip with it.
   - A video clip and an audio clip that give different positions under one rule make the edit fail (`disagree`). No measurement tells which of them wins.
 - `track_above` gives the track. `place_on_top` uses it too.
-- The result names the clip, its track, the `reference` and the `playhead`. `playhead_after_edit` seeks to this `playhead`.
+- The result names the clip, its track, the `reference` and the `playhead`. `editor::moved_to` gives this `playhead`, and the GUI seeks there.
 - The GUI sends no `range` for media (`edit_from`). The core then reads `Media.marks`, and it can tell source marks from no marks.
 - The GUI sends `range` for a generator with marks. Why: its marks are in the live session, not in the project.
 
@@ -488,7 +488,7 @@ Ranges and resolution:
   - Before that, `Workspace::close_up` asks to download the face model when it is not there (`Workspace::ask`), as for `motion.find`. On a frame with no clip, it does not ask.
 - `ops::close_up` puts the copy with that framing on its track.
 - `track_above` gives the track, as for `place_on_top`.
-- The result is a `Placed`, as for Source Overwrite. `playhead_after_edit` seeks to its `playhead`.
+- The result is a `Placed`, as for Source Overwrite. `editor::moved_to` gives its `playhead`, and the GUI seeks there.
 - With no clip at the frame, the result is empty. Why: nothing changes, as in the measurements.
 
 ## Ids
@@ -1088,7 +1088,7 @@ Import:
     - `ops::append_block` calls `linked::with_sound_around`. It does not write over a clip ([spec §7.2](../spec.md#72-edit-functions)).
     - `fit_around` starts the sound after a clip at its first frame, and stops it at the next clip. `Clip::move_head` keeps it in sync. When no part fits, the edit fails.
     - `above_main_row` gives the track of sound alone in an append: the audio track after the last one with sound linked to V1.
-  - Place On Top of sound alone gives the `playhead` at the end of the new clips. `moves_playhead` lets `playhead_after_edit` seek there. Place On Top of a picture gives none, so the playhead stays.
+  - Place On Top of sound alone gives the `playhead` at the end of the new clips. `editor::moved_to` gives it, and the GUI seeks there. Place On Top of a picture gives none, so the playhead stays.
   - `linked::sounds` gives the linked sound clips of a picture clip. The sound requests, the Inspector and the clip menu use it. Why: a picture clip has no sound of its own.
   - `follow::follow` moves a clip that is linked to a V1 clip by the change of the start of that clip. Thus a J/L cut keeps its offset.
   - `linked::link` gives the clips one new link number. It writes `linked_at` on each clip: `start` less `source_in`. `linked::unlink` takes the link and `linked_at` of each clip away.

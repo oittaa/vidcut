@@ -5704,11 +5704,17 @@ pub enum Request {
     #[serde(rename = "services.remove_key")]
     ServicesRemoveKey { service: SpeechService },
 
+    /// Undo the last `steps` steps. When some of them moved the playhead,
+    /// `playhead` is where it was before the oldest of those. The GUI puts
+    /// the playhead there.
     #[serde(rename = "history.undo")]
     HistoryUndo {
         #[serde(default = "one")]
         steps: u32,
     },
+    /// Redo the next `steps` steps. When some of them moved the playhead,
+    /// `playhead` is where the newest of those put it. The GUI puts the
+    /// playhead there.
     #[serde(rename = "history.redo")]
     HistoryRedo {
         #[serde(default = "one")]
@@ -5716,7 +5722,8 @@ pub enum Request {
     },
     /// Go to a step of the undo history as one action: undo or redo until
     /// `step` steps are done. 0 is the project before them all;
-    /// `history.get` numbers the steps.
+    /// `history.get` numbers the steps. The result gives `playhead` as
+    /// `history.undo` and `history.redo` do.
     #[serde(rename = "history.go")]
     HistoryGo { step: usize },
     /// Name a step of the undo history as a version to come back to:
@@ -5752,8 +5759,10 @@ pub enum Request {
     /// each with its `label`, who made it (`by`: `gui`, `cli`, `mcp`, `ipc`
     /// or `file`, another program writing the project file, and a `name`
     /// the client gave), when (`time`, milliseconds since 1970 UTC), the
-    /// clips and frames it changed (`clips`, `spans`), the commands of an
-    /// `apply` (`parts`), when the GUI that made it opened the project
+    /// clips and frames it changed (`clips`, `spans`), the frames of the
+    /// playhead before and after it where it moved the playhead
+    /// (`playhead`), the commands of an `apply` (`parts`), when the GUI
+    /// that made it opened the project
     /// (`opened`), its `id`, the `request` that made it (its `method` and
     /// `params`; none for a `file` step) and its `kind` (that method), and
     /// whether it is `done` (redo steps are not). `at` is the step the

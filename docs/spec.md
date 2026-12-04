@@ -1613,6 +1613,23 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 - Resolve has named timeline backups, as copies beside the project.
 - A new change discards the steps that could be redone. vidcut keeps them as a version (vidcut's versions, below).
 - Details: D55.
+- **The playhead after an edit, an undo and a redo** (measured in Resolve Studio 21.2.1, on the Edit page):
+  - Insert, Overwrite, Place on Top, Ripple Overwrite and Append at End put the playhead at the end of the new clip (1 case each).
+  - Replace, Split and Delete do not move the playhead (4 cases).
+  - Ripple Delete moved the playhead with the clips after the cut. It stayed on the same frame of the next clip (1 case).
+  - After an edit that moved the playhead, one undo puts the playhead where it was before the edit (9 cases).
+    - This is so also when the user moved the playhead after the edit (3 cases).
+    - Thus the undo sets the old frame. It does not move the playhead back by the distance of the edit.
+  - A redo puts the playhead where the edit put it (5 cases). A redo after a move of the playhead is 1 case.
+  - The undo and the redo of an edit that did not move the playhead do not move it (3 cases: Replace, Split and Delete).
+  - The edit, its new tracks and its move of the playhead are one undo step.
+  - vidcut: a step keeps the frames of the playhead before and after an edit that moved it. Undo and redo put the playhead there.
+    - An undo of several steps goes to the frame before the oldest of them that moved the playhead (not measured).
+    - A redo of several steps goes to the frame after the newest of them that moved the playhead (not measured).
+    - A drag onto the timeline does not move the playhead. Thus its undo does not move it either.
+    - An edit without a GUI has no playhead. Its undo in a GUI does not move the playhead.
+    - Going to a step in the History window keeps its own rule (below).
+    - vidcut's Ripple Delete does not move the playhead ([todo](todo/gaps.md)).
 - **vidcut's undo history:**
   - The history lives inside the `.vidcut` file. Thus it stays after a restart, between CLI runs, and when the file moves.
   - It keeps up to 131,072 steps ([design/requests.md](design/requests.md#undo-history)).
@@ -1938,7 +1955,6 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - `subtitles.import` with `media` is Insert Selected Subtitles to Timeline Using Timecode. With no cue to put, it makes no track.
     - With `timecode` false, it counts the times of the file from the start of the timeline.
     - A drop on a subtitle track puts the cues on that track, and they overwrite the cues there.
-    - Undo does not put the playhead back after the insert.
   - Details: D58; [gotchas](gotchas.md#resolves-imports).
 - **Export** (pp. 1247–1248):
   - File > Export Subtitle, or Export Subtitle on a subtitle track header, writes a track as SRT or WebVTT.
