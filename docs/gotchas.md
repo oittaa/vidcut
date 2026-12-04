@@ -1255,6 +1255,10 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - Sony S-Log3 at a code of 10.27 or more shows it, to Sony S-Log3 and to ARRI LogC3.
   - ARRI LogC3 at a code of 9.94 shows it, to ARRI LogC3.
   - vidcut does not copy this fault. Such a value stops at the top of the output, as all large values do.
+- **Resolve's Color Space Transform gives NaN for an HLG code of 13.33 or more.**
+  - The gray code 13.11 gives a finite value. The gray code 13.33 gives NaN.
+  - Three transforms from Rec.2100 HLG show it: to Rec.709 Linear, to Rec.2020 Linear, and to Rec.709 Gamma 2.4 with Apply Inverse OOTF.
+  - vidcut does not copy this fault. Each step of the effect keeps its values finite (`finite` in `color_transform.wgsl`).
 
 ## Resolve's key files
 
