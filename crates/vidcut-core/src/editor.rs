@@ -6422,6 +6422,7 @@ fn mutate(
             json!({ "window": ops::grade_windows::convert(p, &of, *node, *window)? })
         }
         Request::GradeMaskClick { .. }
+        | Request::GradeMaskPaint { .. }
         | Request::GradeMaskSet { .. }
         | Request::GradeMaskClear { .. } => {
             let edit = mask_edit(p, request, playhead)?;
@@ -10136,6 +10137,44 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
             let out = json!({ "subject": s, "click": click });
             (of, n, mask, vec![(frame, s)], out, *download)
         }
+        Request::GradeMaskPaint {
+            clip,
+            layer,
+            node,
+            at,
+            points,
+            width,
+            subtract,
+        } => {
+            let (of, n, mut mask) = opened(clip, layer, node)?;
+            if mask.clicks.is_empty() {
+                return Err(Error::invalid(format!(
+                    "the Magic Mask of node {n} has no click: click first"
+                )));
+            }
+            if points.is_empty() {
+                return Err(Error::usage("a stroke needs at least one point"));
+            }
+            ops::grade_masks::stroked(points, *width)?;
+            if mask.strokes.len() >= ops::grade_masks::MOST_STROKES {
+                return Err(Error::invalid(format!(
+                    "a Magic Mask takes {} strokes at most",
+                    ops::grade_masks::MOST_STROKES
+                )));
+            }
+            let t = time_or_playhead(p, at.as_ref(), playhead)?.ok_or_else(|| {
+                Error::usage("grade.mask.paint needs `at` (--at): there is no playhead")
+            })?;
+            let frame = ops::grade::frame_of(p, &of, t)?;
+            mask.strokes.push(crate::model::MaskStroke {
+                frame,
+                points: points.clone(),
+                width: *width,
+                subtract: *subtract,
+            });
+            let out = json!({ "stroke": mask.strokes.len() });
+            (of, n, mask, Vec::new(), out, false)
+        }
         Request::GradeMaskSet {
             clip,
             layer,
@@ -10205,6 +10244,7 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
             if let Some(q) = other {
                 mask.quality = q;
                 mask.current = None;
+                mask.strokes.clear();
                 if !*reset {
                     touched.extend(mask.clicks.iter().map(|c| (c.frame, c.subject)));
                     touched.sort_unstable();
@@ -10258,9 +10298,11 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
                         .filter(|(_, c)| c.frame == frame)
                         .map(|(i, _)| i + 1)
                         .collect();
-                    if gone.is_empty() {
+                    let strokes = mask.strokes.len();
+                    mask.strokes.retain(|s| s.frame != frame);
+                    if gone.is_empty() && mask.strokes.len() == strokes {
                         return Err(Error::not_found(format!(
-                            "the Magic Mask of node {n} has no click on frame {frame}"
+                            "the Magic Mask of node {n} has no click or stroke on frame {frame}"
                         )));
                     }
                     let removed: Result<Vec<_>> = (gone.into_iter().rev())

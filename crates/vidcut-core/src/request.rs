@@ -4470,11 +4470,44 @@ pub enum Request {
         #[serde(default)]
         download: bool,
     },
+    /// Magic Mask: paint on the mask of a corrector of the grade of a clip,
+    /// on one frame. An add stroke makes the mask 1 under it, and a
+    /// subtract stroke makes it 0. The strokes act in their order, after
+    /// the maps and before the Matte Finesse. A track keeps them. The mask
+    /// needs a click first, and takes 256 strokes at most. Returns the
+    /// number of the `stroke`.
+    #[serde(rename = "grade.mask.paint")]
+    GradeMaskPaint {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Left out: layer 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        /// The number of the corrector, from 1. Left out: node 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<u32>,
+        /// The frame of the stroke. Left out: the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+        /// The points of the middle line of the stroke, each `[x, y]` from 0
+        /// to 1 across and down the frame. One point gives a dot, and 2048
+        /// points are the most.
+        points: Vec<[f64; 2]>,
+        /// The width of the stroke, from 0 to 1, as a part of the frame
+        /// width. A stroke is at least one pixel wide. The Brush Size of the
+        /// palette starts at 0.0278.
+        width: f64,
+        /// A Subtract Paint Stroke. Left out: an Add Paint Stroke.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        subtract: bool,
+    },
     /// Change the Magic Mask of a corrector of the grade of a clip: Invert
     /// Mask, Quality, the Matte Finesse, or one click. The masks of the
     /// changed click's subject come again from its clicks. A change of
-    /// Quality makes the masks of all the clicks again with the other model.
-    /// A change of the Matte Finesse keeps the masks and the tracks.
+    /// Quality makes the masks of all the clicks again with the other model,
+    /// and deletes the paint strokes. A change of the Matte Finesse keeps
+    /// the masks and the tracks.
     #[serde(rename = "grade.mask.set")]
     GradeMaskSet {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4541,11 +4574,11 @@ pub enum Request {
         download: bool,
     },
     /// Delete one click of the Magic Mask of a corrector of the grade of a
-    /// clip, the clicks of one frame or of a range of the timeline, or with
-    /// none of them all the clicks. The clicks after a deleted click move
-    /// up. The mask of its subject comes again from the clicks that stay.
-    /// With no click left, the track goes, and Invert Mask, Quality and the
-    /// Matte Finesse stay.
+    /// clip, the clicks and paint strokes of one frame, the clicks of a range
+    /// of the timeline, or with none of them all the clicks and strokes. The
+    /// clicks after a deleted click move up. The mask of its subject comes
+    /// again from the clicks that stay. With no click left, the track goes,
+    /// and Invert Mask, Quality and the Matte Finesse stay.
     #[serde(rename = "grade.mask.clear")]
     GradeMaskClear {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4561,8 +4594,8 @@ pub enum Request {
         /// clicks.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         click: Option<usize>,
-        /// Delete the clicks on this frame, in place of one `click`. A frame
-        /// with no click is an error.
+        /// Delete the clicks and the paint strokes on this frame, in place
+        /// of one `click`. A frame with neither is an error.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
         /// With `to`: delete the clicks on the frames of the timeline from

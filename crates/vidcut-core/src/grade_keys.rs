@@ -1266,6 +1266,7 @@ impl Grade {
         for d in &mut g.nodes {
             if let Some(m) = &mut d.magic_mask {
                 m.maps.retain(|v| v.frame == whole);
+                m.strokes.retain(|v| v.frame == whole);
             }
         }
         for (d, from) in g.nodes.iter_mut().zip(&self.nodes) {
