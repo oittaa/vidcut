@@ -3865,7 +3865,15 @@ mod tests {
                     out_handle: None,
                 },
             ],
-            zoom_y: vec![0.1, 0.4],
+            zoom_y_keys: crate::keyframes::y_keys(
+                &[crate::model::Keyframe {
+                    frame: 0,
+                    value: 0.1,
+                    in_handle: None,
+                    out_handle: None,
+                }],
+                &[0.1],
+            ),
             ..Picture::default()
         };
         let placed = Placed {

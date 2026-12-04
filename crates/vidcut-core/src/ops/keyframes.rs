@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 use serde_json::{Value, json};
@@ -847,12 +848,14 @@ fn picture_only(p: &Project, ids: &[String], param: KeyParam) -> Result<()> {
     }
 }
 
-fn keys_of(c: &Clip, param: KeyParam) -> &[Keyframe] {
+fn keys_of(c: &Clip, param: KeyParam) -> Cow<'_, [Keyframe]> {
     match (param, picture_param(param)) {
-        (KeyParam::Speed, _) => &[],
-        (_, Some(v)) if param.on_text() => c.title.as_ref().map_or(&[], |t| t.keys_of(v)),
-        (_, Some(v)) => c.picture.as_ref().map_or(&[], |p| p.keys_of(v)),
-        (_, None) => Number::of(param).keys(c),
+        (KeyParam::Speed, _) => Cow::Borrowed(&[]),
+        (_, Some(v)) if param.on_text() => {
+            Cow::Borrowed(c.title.as_ref().map_or(&[], |t| t.keys_of(v)))
+        }
+        (_, Some(v)) => (c.picture.as_ref()).map_or(Cow::Borrowed(&[]), |p| p.keys_of(v)),
+        (_, None) => Cow::Borrowed(Number::of(param).keys(c)),
     }
 }
 
@@ -941,8 +944,8 @@ pub fn chosen(p: &Project, id: &str, picks: Option<&[KeyPicks]>) -> Result<Vec<C
         }
         let pick = Pick { frames, at: None };
         let mut taken: Vec<i64> = match picture_param(value) {
-            Some(v) => picked_name(c, keys, &pick, (v, value.on_text()))?,
-            None => picked_as(c, keys, &pick, &Number::of(value).name())?,
+            Some(v) => picked_name(c, &keys, &pick, (v, value.on_text()))?,
+            None => picked_as(c, &keys, &pick, &Number::of(value).name())?,
         }
         .into_iter()
         .collect();
@@ -1001,7 +1004,7 @@ pub fn copy(p: &Project, id: &str, picks: &[ChosenKeys]) -> Result<Vec<CopiedKey
                     },
                     offset: 0,
                     value,
-                    ease: ease_of(keys, i).filter(|_| bent.is_none()),
+                    ease: ease_of(&keys, i).filter(|_| bent.is_none()),
                     in_handle: k.in_handle,
                     out_handle: k.out_handle,
                     in_point: bent.and_then(|h| h.in_handle),
@@ -1378,7 +1381,7 @@ fn set_picture(
                 named((v, text))
             )));
         }
-        let chosen = picked_name(&c, picture.keys_of(v), pick, (v, text))?;
+        let chosen = picked_name(&c, &picture.keys_of(v), pick, (v, text))?;
         let path = bends(&c, (v, text));
         for frame in &chosen {
             let mut next =
@@ -1426,7 +1429,7 @@ fn shift_picture(
                 named((v, text))
             )));
         }
-        let chosen = picked_name(&c, picture.keys_of(v), pick, (v, text))?;
+        let chosen = picked_name(&c, &picture.keys_of(v), pick, (v, text))?;
         if to.is_some() && chosen.len() != 1 {
             return Err(Error::usage(format!(
                 "`to` moves one keyframe; {id} has {} chosen",
@@ -1474,7 +1477,7 @@ fn remove_picture(p: &mut Project, ids: &[String], (v, text): Held, pick: &Pick)
                 named((v, text))
             )));
         }
-        let chosen = picked_name(&c, picture.keys_of(v), pick, (v, text))?;
+        let chosen = picked_name(&c, &picture.keys_of(v), pick, (v, text))?;
         picture.drop_chosen(v, &chosen);
         save(p, id, text, &picture)?;
     }
@@ -1486,9 +1489,8 @@ fn picked_name(c: &Clip, keys: &[Keyframe], pick: &Pick, held: Held) -> Result<H
 }
 
 fn listed(p: &Project, c: &Clip, picture: &Picture, (v, text): Held) -> Vec<Value> {
-    picture
-        .keys_of(v)
-        .iter()
+    let keys = picture.keys_of(v);
+    keys.iter()
         .enumerate()
         .map(|(i, k)| {
             let at = c.key_time(k.frame).round() as i64;
@@ -1498,7 +1500,7 @@ fn listed(p: &Project, c: &Clip, picture: &Picture, (v, text): Held) -> Vec<Valu
                 "at": at,
                 "at_tc": p.timecode(at),
                 "value": if v.pair() { json!(value) } else { json!(value[0]) },
-                "ease": ease_of(picture.keys_of(v), i),
+                "ease": ease_of(&keys, i),
             });
             if let Some(h) = k.in_handle {
                 row["in"] = json!(h);

@@ -3169,11 +3169,11 @@ pub enum Request {
     },
 
     /// Where a clip's picture goes over the frame (`c3`, or `V2@15s`): the
-    /// `position` of its middle, its `zoom` across and down, its `rotation`,
-    /// its `anchor`, its `pitch`, its `yaw`, its flips, its `crop`, its
-    /// `dynamic_zoom` (null when it has none), its `composite_mode`, its
-    /// `opacity`, its `scaling` and its `stabilization`, every value given,
-    /// usual ones too. In `stabilization`, `stabilized` tells that the clip
+    /// `position` of its middle, its `zoom` across and down, its
+    /// `zoom_link`, its `rotation`, its `anchor`, its `pitch`, its `yaw`,
+    /// its flips, its `crop`, its `dynamic_zoom` (null when it has none),
+    /// its `composite_mode`, its `opacity`, its `scaling` and its
+    /// `stabilization`, every value given, usual ones too. In `stabilization`, `stabilized` tells that the clip
     /// has a correction, and `changed` that a value changed after it was made.
     #[serde(rename = "picture.get")]
     PictureGet { clip: ClipRef },
@@ -3202,6 +3202,10 @@ pub enum Request {
         /// usual size.
         #[serde(default)]
         zoom: Option<OneOrMany<f64>>,
+        /// The Zoom link: on or off. Off, Zoom X and Zoom Y change apart in
+        /// the Inspector. It changes no zoom.
+        #[serde(default)]
+        zoom_link: Option<bool>,
         /// Degrees turned counterclockwise about its anchor, from -100000
         /// to 100000; 0 for none.
         #[serde(default)]
@@ -7507,10 +7511,14 @@ pub enum KeyParam {
     /// The pan of a clip's sound, from -100 to 100. A value past an end is
     /// set to that end.
     Pan,
-    /// Position X and Y, one keyframe for both: on a clip, as `position`
-    /// of `picture.set`; on a title, as fractions of the frame.
+    /// Position X and Y: on a clip, as `position` of `picture.set`; on a
+    /// title, as fractions of the frame. On a clip, X and Y each play
+    /// keyframes of their own, and a keyframe here is a frame of either.
+    /// On a title, one keyframe holds both.
     Position,
-    /// Zoom X and Y, one keyframe for both. One number in `value` sets both.
+    /// Zoom X and Y. One number in `value` sets both. On a clip, X and Y
+    /// each play keyframes of their own, and a keyframe here is a frame of
+    /// either. On a title, one keyframe holds both.
     Zoom,
     /// Rotation in degrees.
     Rotation,

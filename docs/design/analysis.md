@@ -397,7 +397,7 @@ flowchart TD
     - Why runs, not shots: on a picture with no room, each shot change gave two keyframes at the same place.
     - The pixels are those of a frame whose long side is `LONG` pixels. Why: Resolve gives the same keyframes at two sizes of each shape of the frame.
     - Why the long side: in 9:16 and 16:9 timelines, the two sides give the same keyframes. In a 1:1 timeline, only the long side gives as many keyframes as Resolve.
-- `ops::picture::reframed` puts the keyframes in `Picture.position_keys` and `Picture.position_y`.
+- `ops::picture::reframed` puts the keyframes in `Picture.position_keys` and `Picture.position_y_keys`, on the same frames.
 - In a GUI, `Live::measuring` measures first, as a job of kind `reframe`. Headless, `work_first` measures on `vidcut-subjects`.
 
 ## Subject masks

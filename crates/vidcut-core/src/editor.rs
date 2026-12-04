@@ -5588,6 +5588,7 @@ fn mutate(
             clips,
             position,
             zoom,
+            zoom_link,
             rotation,
             anchor,
             pitch,
@@ -5624,6 +5625,7 @@ fn mutate(
                     .as_ref()
                     .map(|z| ops::picture::zoom(&z.to_vec(), "picture"))
                     .transpose()?,
+                zoom_link: *zoom_link,
                 rotation: *rotation,
                 anchor: anchor
                     .as_deref()

@@ -4931,32 +4931,36 @@ pub struct Picture {
     /// height as its scaling maps it, before the zoom, with Y down. Thus a
     /// narrower picture moves less. With an anchor away from the middle, the
     /// zoom and the rotation then move the middle about the anchor. Usual:
-    /// `[0.5, 0.5]`. With `position_keys`, the place at a frame is that curve.
+    /// `[0.5, 0.5]`. An axis with keyframes plays them in its place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<[f64; 2]>,
-    /// Position keyframes, one for X and Y (decision D75). `value` is X.
-    /// `position_y` is Y, one number for each keyframe, in the same order.
-    /// A handle value moves X. Y keeps the handle frames and a value
-    /// offset of 0. Left out when the position has no keyframes.
+    /// Position X keyframes (decision D75). X plays its own keyframes, and
+    /// Y plays `position_y_keys`. Without keyframes, an axis keeps its value
+    /// of `position`. Left out when X has no keyframes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub position_keys: Vec<Keyframe>,
-    /// Y of each `position_keys` entry. Left out with those keyframes.
+    /// Position Y keyframes, on frames of their own. Left out when Y has no
+    /// keyframes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub position_y: Vec<f64>,
+    pub position_y_keys: Vec<Keyframe>,
     /// How much larger it is drawn across and down, about its anchor, `[x,
     /// y]`, each from 0 to 100. At 0, it does not show. Usual: `[1, 1]`.
-    /// With `zoom_keys`, the zoom at a frame is that curve.
+    /// An axis with keyframes plays them in its place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zoom: Option<[f64; 2]>,
-    /// Zoom keyframes, one for X and Y (decision D75). `value` is X.
-    /// `zoom_y` is Y, one number for each keyframe, in the same order.
-    /// A handle value moves X. Y keeps the handle frames and a value
-    /// offset of 0. Left out when the zoom has no keyframes.
+    /// Zoom X keyframes (decision D75). X plays its own keyframes, and Y
+    /// plays `zoom_y_keys`. Without keyframes, an axis keeps its value of
+    /// `zoom`. Left out when X has no keyframes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub zoom_keys: Vec<Keyframe>,
-    /// Y of each `zoom_keys` entry. Left out with those keyframes.
+    /// Zoom Y keyframes, on frames of their own. Left out when Y has no
+    /// keyframes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub zoom_y: Vec<f64>,
+    pub zoom_y_keys: Vec<Keyframe>,
+    /// The Zoom link: `false` when it is off. Off, Zoom X and Zoom Y change
+    /// apart in the Inspector. It changes no zoom. Left out when on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom_link: Option<bool>,
     /// Degrees it is turned counterclockwise about its anchor, from -100000
     /// to 100000. Usual: 0. With `rotation_keys`, the angle at a frame is
     /// that curve.
@@ -4973,15 +4977,15 @@ pub struct Picture {
     /// point at a frame is that curve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<[f64; 2]>,
-    /// Anchor point keyframes, one for X and Y (decision D92). `value` is
-    /// X. `anchor_y` is Y, one number for each keyframe, in the same
-    /// order. A handle value moves X. Y keeps the handle frames and a
-    /// value offset of 0. Left out when the anchor point has no keyframes.
+    /// Anchor point X keyframes (decision D92), one for X and Y: Y has a
+    /// keyframe on each of their frames, in `anchor_y_keys`. Left out when
+    /// the anchor point has no keyframes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub anchor_keys: Vec<Keyframe>,
-    /// Y of each `anchor_keys` entry. Left out with those keyframes.
+    /// Anchor point Y keyframes, on the frames of `anchor_keys`. Left out
+    /// with those keyframes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub anchor_y: Vec<f64>,
+    pub anchor_y_keys: Vec<Keyframe>,
     /// Pitch about the middle of the picture, in its own axes, before the
     /// zoom and the rotation, from -1.5 to 1.5. Positive puts the top
     /// farther away. Usual: 0. With `pitch_keys`, the pitch at a frame is
