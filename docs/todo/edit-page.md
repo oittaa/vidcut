@@ -25,9 +25,20 @@ The Cut page stays the quick page. The Edit page gets the precise tools. [spec �
 - Take selectors and nested timelines (pp. 1050–1059).
 - Full Screen Timeline and the Dual Screen layout (pp. 831–833).
 - Move Mark > Add Audio Keyframe to the Edit page. The Cut page of Resolve has it off (measured).
-- Move the volume line and its keyframes to the Edit page. The Cut page timeline of Resolve has no volume overlay (measured).
+- Move the keyframes of the volume line, with [ and ], to the Edit page. The Cut page timeline of Resolve has no volume overlay (measured).
+- Move the Solo of the track header to the Edit page, if the Cut page of Resolve has none.
+- Move Change Track Type in the track header menu to the Edit page, if the Cut page of Resolve has none.
+- Move Link Clips, Linked Selection and the out-of-sync box with its four fixes to the Edit page, if the Cut page of Resolve has none.
+- Move Shift+V, Ctrl with the arrows, R and the keys with † that no owner line names to the Edit page. Keep a key that the Cut page of Resolve takes.
+- Move the trim of several selected edits to the Edit page, if the Cut page of Resolve has none.
+- Move Trim > Roll > Start to Playhead and End to Playhead to the Edit page, if the Cut page of Resolve has none.
+- Move the trim with `,` and `.` to the Edit page, if the Cut page of Resolve has none.
+- Move the compound clip commands to the Edit page, if the Cut page of Resolve has none.
+- Owner to decide: keep F9, Shift+F10, F12 and Shift+F12 for the edit buttons of the Cut page. Reason: a key is faster than a click.
+- Owner to decide: keep the transport keys with † on the Cut page: Home, End, the arrows, Shift+I and Shift+O. Reason: fast cuts move by key.
+- Owner to decide: keep the volume line on the Cut page, with a drag that sets the clip gain. Reason: it sets levels faster than the Inspector.
 - Measure the playhead on the Cut page after Smart Insert, Append, Overwrite, Ripple Overwrite, Place On Top of a picture and Paste.
-- Measure which keys with † in spec §11 the Cut page takes: F9, Shift+F10, F12, Shift+F12, Shift+V, the Ctrl and arrow keys, R, [ and ].
+- Measure which keys with † in spec §11 the Cut page takes: F9 to F12, Shift+V, Ctrl and the arrows, R, Home, End, Shift+I and Shift+O.
 - Measure `,` and `.` with an edit selected on the Cut page, and Shift with them on each page.
 - Measure Delete, Backspace, Shift+Backspace and Alt+Delete on the Cut page and on the Edit page.
 - Measure the track header of the Cut page: a Solo icon, and the items of its menu, Change Track Type among them.
@@ -38,4 +49,6 @@ The Cut page stays the quick page. The Edit page gets the precise tools. [spec �
 - Measure V and Up and Down on each page: the track of the edit, and whether the playhead moves.
 - Measure when the Trim Editor shows on the Edit page: after a click on an edit, after V and after a double-click.
 - Measure Q, T and A on the Cut page.
+- Measure a Ctrl+click on a second edit on the Cut page, and a trim of both edits.
+- Measure the compound clip commands on the Cut page: New Compound Clip, Open in Timeline and Decompose in Place.
 - Measure a drop from the Media Pool onto a clip on the Edit page, at once and after a hover.

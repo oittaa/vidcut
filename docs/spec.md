@@ -69,71 +69,76 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - vidcut has one editing page, the Cut page. It also has some tools of the Edit page. The Edit page is still to do ([todo](todo/edit-page.md)).
 - A rule with its pages in pp. 635–791 is for the Cut page. A rule from other pages names its page where the two pages differ.
 - The table sorts the editing features of vidcut by page. "Not named" means that the chapters of that page do not name the feature.
+- The vidcut column tells where vidcut has the feature now.
+  - "Moves" marks a feature of the Edit page only. It leaves the Cut page when vidcut has an Edit page.
+  - "Keep asked" marks a feature of the Edit page that can stay on the Cut page too, if the owner agrees.
+  - Where the Cut chapters only do not name a feature, its move waits for a measurement of the Cut page.
 
-| Feature | Cut page | Edit page | Spec |
-|---|---|---|---|
-| Viewer | one viewer: Source Clip, Source Tape, Timeline (pp. 680–681) | a Source Viewer and a Timeline Viewer (pp. 810–819); Source Tape in the Source Viewer (p. 876) | §4.1 |
-| Multi Source | yes (pp. 679, 682) | the Multicam mode of the Source Viewer (pp. 815, 1035–1048) | §4.1 |
-| Transport, J/K/L, marks, timecode | yes (pp. 640, 687–693) | yes (pp. 816, 864, 870–872) | §4.2–§4.4 |
-| Safe areas, Fast Review, full screen | yes (pp. 640, 682–688) | yes (pp. 817–819) | §4.5 |
-| Timelines | an upper and a lower timeline (pp. 643–644) | one timeline (pp. 823–828) | §5 |
-| Fixed playhead | yes, on at first (pp. 689, 716) | an option of the view (pp. 824, 846–848) | D1 |
-| Track headers | Enlarge, Lock, Mute, Video Enable (pp. 647, 678–679, 717) | color, Source Track Selector, Lock, Sync Lock, Solo, Enable or Mute, type, name (pp. 823–824, 849) | §5 |
-| Solo in a track header | not named; the Mixer has Solo (p. 650) | yes (p. 823; measured) | §5 |
-| Track 1 as the main story | yes (pp. 647, 649, 716, 721, 727) | no; the Trim tool and Sync Lock ripple (pp. 1061, 1074–1076) | §6, D21–D25 |
-| Track types | not named | yes (pp. 808, 849, 1099–1100) | §6 |
-| Links, Link Clips, Linked Selection | not named | yes (pp. 913–917) | §6 |
-| Resync Clip | yes (pp. 646, 711) | not named | §6 |
-| Smart Indicator, Smart Insert | yes (pp. 696–697) | no; Insert edits at the playhead (pp. 889, 981) | §7.1, §7.2 |
-| Append | a button (p. 697) | Append at End, Shift+F12 (pp. 819, 889) | §7.2 |
-| Ripple Overwrite | a button (p. 698) | the edit overlay, Shift+F10 (pp. 819, 889) | §7.2 |
-| Overwrite | F10 (p. 701) | the edit overlay, F10 (pp. 819, 889) | §7.2 |
-| Place On Top | a button (pp. 699–700) | the edit overlay, F12 (pp. 819, 889) | §7.2 |
-| Close Up | yes (pp. 698–699) | not named | §7.2 |
-| Source Overwrite | yes (pp. 700–701) | Insert Selected Clips Using Timecode (pp. 895, 991) | §7.2 |
-| Replace, Fit to Fill | no | yes (pp. 819, 983–988) | — |
-| Drag and drop from the pool | its own rules (pp. 694–695) | other rules (pp. 891–896) | §7.3 |
-| Video Only, Audio Only | yes (p. 694) | Alt-drag, Shift-drag and the overlays of the Source Viewer (pp. 893–894) | §2 |
-| Sync Bin, Sync Clips window | yes (pp. 706–710) | not named | §7.4, §7.5 |
-| Select clips, Alt+Shift+V | yes (p. 719) | yes (pp. 899–902) | §8.1 |
-| Shift+V, Ctrl and the arrow keys | not named | yes (pp. 899–902) | §8.1 |
-| Select edits, V and U | yes (p. 720) | yes (pp. 900–902) | §8.1 |
-| Several selected edits | not named | yes (pp. 1078–1082) | §8.1 |
-| Move clips | the rules of Track 1 (pp. 720–723) | the Selection tool overwrites (pp. 943–945) | §8.2 |
-| Copy, cut, paste | yes (p. 723) | yes, with other rules for the track (pp. 953–954) | §8.3 |
-| Delete | ripples on Track 1 (pp. 724–725) | Delete lifts, Forward Delete ripples (p. 909) | §8.4, D9 |
-| Split | the Split button, Ctrl+\ (pp. 646, 723) | the Blade tool, Ctrl+\ (p. 950) | §8.5, D2 |
-| Join Match Edit Clips | yes (p. 646) | Delete on a through edit (p. 951) | D49 |
-| Resize, roll, slip with the pointer | yes (pp. 726–727) | yes (pp. 1061–1063) | §8.6 |
-| Slide with the pointer | no; slide only in Dynamic Trim (p. 731) | the Trim tool (pp. 1061–1063) | §8.6 |
-| Trim Editor | in the viewer (pp. 729–730) | in the place of the Source Viewer (pp. 1067–1068) | §8.6, D52 |
-| Safe Edit, Trim to Audio | yes (pp. 718, 732) | not named | §8.6 |
-| Trim Start and End to Playhead | Edit Actions (p. 729) | the Trim menu (p. 1088) | §8.6, D4 |
-| Roll Start and End to Playhead | not named | the Trim menu (pp. 1087–1088) | §8.6 |
-| Change Clip Duration | yes, with Extend Beyond Clip Length (p. 693) | yes (p. 946) | §8.6 |
-| Change Clip Speed | the Inspector and the Speed tool (pp. 737, 769) | the Inspector and the speed controls (pp. 922, 1215–1218) | §8.6, D48 |
-| Dynamic Trim | yes (pp. 730–732) | yes (pp. 1085–1086) | §8.6, D32 |
-| Trim with `,` and `.` | not named | yes (pp. 944, 1069–1070) | D20 |
-| J/L cuts | in the band of a main track (p. 728) | Alt-click selects one part of a linked edit (p. 913) | §8.7 |
-| Snapping | yes (pp. 716–717) | yes (p. 852) | §8.8 |
-| Markers | yes (p. 718) | yes, and flags (pp. 1012–1018) | §8.9 |
-| Undo and History | yes (pp. 651–652) | yes (p. 834) | §8.10 |
-| Transitions | the Cut, Dissolve and Smooth Cut buttons (p. 758) | the Effects Library (pp. 802–804, 1157–1173) | §8.11 |
-| Subtitles | yes (p. 702) | yes (pp. 1227–1248) | §8.12 |
-| Text-based editing | yes (p. 714) | yes (pp. 994–1009) | §8.13 |
-| Titles, generators, effects | yes (pp. 762–766) | yes (pp. 1143–1156, 1175–1197) | §8.14, §8.16, §8.17 |
-| Compound clips | not named | yes (pp. 1051–1055) | §8.18 |
-| The Inspector | yes (pp. 733–755) | yes (pp. 918–940) | §8.15 |
-| The Tools of the viewer | yes (pp. 766–771) | the overlay menu of the Timeline Viewer (p. 815) | §8.15, §8.16 |
-| The Keyframes tab | yes (pp. 636, 1255) | yes, also in a window of its own (pp. 795, 1255, 1260) | §2 |
-| The keyframe tray | yes (p. 1259) | yes (pp. 827, 1259) | §2 |
-| Mark > Add Audio Keyframe | off (measured) | yes (measured) | §2 |
-| The volume line on clips, its keyframes | no; measured | yes (pp. 1109, 1112–1113) | §9, D77, D81 |
-| Fade handles on clips | no; measured | yes (pp. 1113–1114) | §9 |
-| The Mixer | yes (pp. 649–650) | yes (pp. 1125–1126) | §9 |
-| Ripple Delete Silence, Detect Scene Cuts | yes (pp. 690, 773) | yes (pp. 963, 1124) | §5, D29 |
-| Boring Detector | yes (p. 690) | not named | §5 |
-| Paste Attributes | yes (p. 702) | yes (pp. 1155–1156) | §8.26 |
+| Feature | Cut page | Edit page | Spec | vidcut |
+|---|---|---|---|---|
+| Viewer | one viewer: Source Clip, Source Tape, Timeline (pp. 680–681) | a Source Viewer and a Timeline Viewer (pp. 810–819); Source Tape in the Source Viewer (p. 876) | §4.1 | Cut page |
+| Multi Source | yes (pp. 679, 682) | the Multicam mode of the Source Viewer (pp. 815, 1035–1048) | §4.1 | Cut page |
+| Transport, J/K/L, marks, timecode | yes (pp. 640, 687–693) | yes (pp. 816, 864, 870–872) | §4.2–§4.4 | Cut page |
+| Safe areas, Fast Review, full screen | yes (pp. 640, 682–688) | yes (pp. 817–819) | §4.5 | Cut page |
+| Timelines | an upper and a lower timeline (pp. 643–644) | one timeline (pp. 823–828) | §5 | Cut page |
+| Fixed playhead | yes, on at first (pp. 689, 716) | an option of the view (pp. 824, 846–848) | D1 | Cut page |
+| Track headers | Enlarge, Lock, Mute, Video Enable (pp. 647, 678–679, 717) | color, Source Track Selector, Lock, Sync Lock, Solo, Enable or Mute, type, name (pp. 823–824, 849) | §5 | Cut page |
+| Solo in a track header | not named; the Mixer has Solo (p. 650) | yes (p. 823; measured) | §5 | Cut page; [moves](todo/edit-page.md) |
+| Track 1 as the main story | yes (pp. 647, 649, 716, 721, 727) | no; the Trim tool and Sync Lock ripple (pp. 1061, 1074–1076) | §6, D21–D25 | Cut page |
+| Track types | not named | yes (pp. 808, 849, 1099–1100) | §6 | Change Track Type on the Cut page; [moves](todo/edit-page.md) |
+| Links, Link Clips, Linked Selection | not named | yes (pp. 913–917) | §6 | Cut page, with the out-of-sync box; [moves](todo/edit-page.md) |
+| Resync Clip | yes (pp. 646, 711) | not named | §6 | no ([gaps](todo/gaps.md)) |
+| Smart Indicator, Smart Insert | yes (pp. 696–697) | no; Insert edits at the playhead (pp. 889, 981) | §7.1, §7.2 | Cut page |
+| Append | a button (p. 697) | Append at End, Shift+F12 (pp. 819, 889) | §7.2 | Cut page |
+| Ripple Overwrite | a button (p. 698) | the edit overlay, Shift+F10 (pp. 819, 889) | §7.2 | Cut page |
+| Overwrite | F10 (p. 701) | the edit overlay, F10 (pp. 819, 889) | §7.2 | Cut page |
+| Place On Top | a button (pp. 699–700) | the edit overlay, F12 (pp. 819, 889) | §7.2 | Cut page |
+| Close Up | yes (pp. 698–699) | not named | §7.2 | Cut page |
+| Source Overwrite | yes (pp. 700–701) | Insert Selected Clips Using Timecode (pp. 895, 991) | §7.2 | Cut page |
+| Replace, Fit to Fill | no | yes (pp. 819, 983–988) | — | no |
+| Drag and drop from the pool | its own rules (pp. 694–695) | other rules (pp. 891–896) | §7.3 | Cut page |
+| Video Only, Audio Only | yes (p. 694) | Alt-drag, Shift-drag and the overlays of the Source Viewer (pp. 893–894) | §2 | Cut page |
+| Sync Bin, Sync Clips window | yes (pp. 706–710) | not named | §7.4, §7.5 | Cut page |
+| Select clips, Alt+Shift+V | yes (p. 719) | yes (pp. 899–902) | §8.1 | Cut page |
+| Shift+V, Ctrl and the arrow keys | not named | yes (pp. 899–902) | §8.1 | Cut page; [moves](todo/edit-page.md) |
+| Select edits, V and U | yes (p. 720) | yes (pp. 900–902) | §8.1 | Cut page |
+| Several selected edits | not named | yes (pp. 1078–1082) | §8.1 | Cut page; [moves](todo/edit-page.md) |
+| Move clips | the rules of Track 1 (pp. 720–723) | the Selection tool overwrites (pp. 943–945) | §8.2 | Cut page |
+| Copy, cut, paste | yes (p. 723) | yes, with other rules for the track (pp. 953–954) | §8.3 | Cut page |
+| Delete | ripples on Track 1 (pp. 724–725) | Delete lifts, Forward Delete ripples (p. 909) | §8.4, D9 | Cut page |
+| Split | the Split button, Ctrl+\ (pp. 646, 723) | the Blade tool, Ctrl+\ (p. 950) | §8.5, D2 | Cut page |
+| Join Match Edit Clips | yes (p. 646) | Delete on a through edit (p. 951) | D49 | Cut page |
+| Resize, roll, slip with the pointer | yes (pp. 726–727) | yes (pp. 1061–1063) | §8.6 | Cut page |
+| Slide with the pointer | no; slide only in Dynamic Trim (p. 731) | the Trim tool (pp. 1061–1063) | §8.6 | Cut page, in Dynamic Trim only |
+| Trim Editor | in the viewer (pp. 729–730) | in the place of the Source Viewer (pp. 1067–1068) | §8.6, D52 | Cut page |
+| Safe Edit, Trim to Audio | yes (pp. 718, 732) | not named | §8.6 | Cut page |
+| Trim Start and End to Playhead | Edit Actions (p. 729) | the Trim menu (p. 1088) | §8.6, D4 | Cut page |
+| Roll Start and End to Playhead | not named | the Trim menu (pp. 1087–1088) | §8.6 | Cut page; [moves](todo/edit-page.md) |
+| Change Clip Duration | yes, with Extend Beyond Clip Length (p. 693) | yes (p. 946) | §8.6 | Cut page |
+| Change Clip Speed | the Inspector and the Speed tool (pp. 737, 769) | the Inspector and the speed controls (pp. 922, 1215–1218) | §8.6, D48 | Cut page |
+| Dynamic Trim | yes (pp. 730–732) | yes (pp. 1085–1086) | §8.6, D32 | Cut page |
+| Trim with `,` and `.` | not named | yes (pp. 944, 1069–1070) | D20 | Cut page; [moves](todo/edit-page.md) |
+| J/L cuts | in the band of a main track (p. 728) | Alt-click selects one part of a linked edit (p. 913) | §8.7 | Cut page |
+| Snapping | yes (pp. 716–717) | yes (p. 852) | §8.8 | Cut page |
+| Markers | yes (p. 718) | yes, and flags (pp. 1012–1018) | §8.9 | Cut page, with no flags |
+| Undo and History | yes (pp. 651–652) | yes (p. 834) | §8.10 | Cut page |
+| Transitions | the Cut, Dissolve and Smooth Cut buttons (p. 758) | the Effects Library (pp. 802–804, 1157–1173) | §8.11 | Cut page |
+| Subtitles | yes (p. 702) | yes (pp. 1227–1248) | §8.12 | Cut page |
+| Text-based editing | yes (p. 714) | yes (pp. 994–1009) | §8.13 | Cut page |
+| Titles, generators, effects | yes (pp. 762–766) | yes (pp. 1143–1156, 1175–1197) | §8.14, §8.16, §8.17 | Cut page |
+| Compound clips | not named | yes (pp. 1051–1055) | §8.18 | Cut page; [moves](todo/edit-page.md) |
+| The Inspector | yes (pp. 733–755) | yes (pp. 918–940) | §8.15 | Cut page |
+| The Tools of the viewer | yes (pp. 766–771) | the overlay menu of the Timeline Viewer (p. 815) | §8.15, §8.16 | Cut page |
+| The Keyframes tab | yes (pp. 636, 1255) | yes, also in a window of its own (pp. 795, 1255, 1260) | §2 | Cut page |
+| The keyframe tray | yes (p. 1259) | yes (pp. 827, 1259) | §2 | Cut page |
+| Mark > Add Audio Keyframe | off (measured) | yes (measured) | §2 | Cut page; [moves](todo/edit-page.md) |
+| The volume line on clips, its keyframes | no; measured | yes (pp. 1109, 1112–1113) | §9, D77, D81 | Cut page; the line: [keep asked](todo/edit-page.md); the keyframes: [moves](todo/edit-page.md) |
+| Fade handles on clips | no; measured | yes (pp. 1113–1114) | §9 | the Audio page |
+| The Mixer | yes (pp. 649–650) | yes (pp. 1125–1126) | §9 | Cut page |
+| Ripple Delete Silence, Detect Scene Cuts | yes (pp. 690, 773) | yes (pp. 963, 1124) | §5, D29 | Cut page |
+| Boring Detector | yes (p. 690) | not named | §5 | Cut page |
+| Paste Attributes | yes (p. 702) | yes (pp. 1155–1156) | §8.26 | Cut page |
+| Keys with † in §11 | not measured | yes (pp. 889–890, 1069–1070) | §11, D13 | Cut page; F9 to F12 and the transport keys: [keep asked](todo/edit-page.md); the others: [moves](todo/edit-page.md) |
 
 ## 2. Layout (pp. 636–637)
 
