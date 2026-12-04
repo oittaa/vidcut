@@ -10,7 +10,9 @@
 - CEA-608 and EAS708 captions, and MXF files.
 - Export and import of a subtitle preset as a `.preset` file.
 - KeyKode in the timecode menu of the viewer.
-- Undo puts the playhead back where an edit moved it.
+- The Replace edit (F11). Measure it first. In 1 case, it put the whole source from frame 0 at the playhead, past the source In and Out.
+- Ripple Delete moves the playhead with the clips after the cut. Measure more cases first: 1 case shows it.
+- Ripple Overwrite of a picture alone keeps the sound of the old clip, cut to the new length. Measure more cases first: 1 case shows it.
 - The Additional Gamut of the CIE Chromaticity scope.
 - Colorize, Extents and the sliders of each scope.
 - Copy and paste of the Equalizer settings of a clip.
@@ -26,7 +28,8 @@
 - Don't show until next copy in Paste Attributes.
 - Paste Attributes of a copied speed that has keyframes.
 - The Stabilization tool of the viewer, and the Stabilizer mode and the graph of the Tracker palette.
-- Resync Clip in the Edit Actions of the Cut page.
+- The red sync warning of a clip on the Cut page. Measure first what sets it.
+- Resync Clip: measure which clips it moves. It moved Sync Bin cameras, but not clip 1 of `x-ap-p35r-bc25`. Then make `edit.resync` follow it.
 - The information overlay of a thumbnail in the Media Pool.
 - Analyze Clips for People, and the Face Refinement effect with Detect Faces in Frame.
 - The timeline badge of a clip with a composition.

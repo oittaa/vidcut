@@ -1,5 +1,5 @@
 use crate::error::{Error, Result};
-use crate::model::{AlphaMode, Clip, MatteNode, Media, Project};
+use crate::model::{AlphaMode, Clip, Grade, GradeTool, MatteNode, Media, Project};
 
 use super::grade::GradeOf;
 use super::locate;
@@ -8,9 +8,37 @@ pub fn no_matte(n: u32) -> Error {
     Error::invalid(format!("node {n} is not a matte node"))
 }
 
-pub fn takes(c: &Clip, m: &Media) -> bool {
+fn belongs(c: &Clip, m: &Media) -> bool {
     let of = m.matte.as_ref().map(|x| x.of.as_deref());
-    !m.removed && (m.id == c.media || of.is_some_and(|o| o.is_none_or(|o| o == c.media)))
+    m.id == c.media || of.is_some_and(|o| o.is_none_or(|o| o == c.media))
+}
+
+pub fn takes(c: &Clip, m: &Media) -> bool {
+    !m.removed && belongs(c, m)
+}
+
+fn moved<'a>(p: &'a Project, c: &'a Clip, from: &Media) -> Option<&'a Media> {
+    let pictured = |m: &&Media| m.info.video.is_some();
+    let clip: Vec<&Media> = p.clip_mattes(&c.media).filter(pictured).collect();
+    let timeline = (p.pool_media().filter(pictured))
+        .find(|m| m.matte.as_ref().is_some_and(|x| x.of.is_none()));
+    (clip.iter().find(|m| m.path == from.path))
+        .or(clip.first())
+        .copied()
+        .or(timeline)
+}
+
+pub fn fit(p: &Project, c: &Clip, g: &mut Grade) {
+    for d in g.every_node_mut() {
+        let GradeTool::Matte(m) = &mut d.tool else {
+            continue;
+        };
+        let from = p.media(&m.media).filter(|f| !belongs(c, f));
+        if let Some(to) = from.and_then(|f| moved(p, c, f)) {
+            m.media = to.id.clone();
+            d.label = to.name.clone();
+        }
+    }
 }
 
 pub struct Item {
@@ -32,14 +60,34 @@ impl Choices {
     }
 }
 
-fn name_key(name: &str) -> Vec<(u8, char)> {
-    (name.to_lowercase().chars())
-        .map(|c| match c {
-            c if c.is_alphabetic() => (2, c),
-            c if c.is_numeric() => (1, c),
-            c => (0, c),
-        })
-        .collect()
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Part {
+    Mark(char),
+    Number(usize, String, usize),
+    Letter(char),
+}
+
+fn name_key(name: &str) -> (Vec<Part>, usize, String) {
+    let low = name.to_lowercase();
+    let mut chars = low.chars().peekable();
+    let mut parts = Vec::new();
+    while let Some(c) = chars.next() {
+        let part = match c {
+            '-' => continue,
+            c if c.is_ascii_digit() => {
+                let mut run = String::from(c);
+                while let Some(d) = chars.next_if(char::is_ascii_digit) {
+                    run.push(d);
+                }
+                let value = run.trim_start_matches('0').to_string();
+                Part::Number(value.len(), value, run.len())
+            }
+            c if c.is_alphanumeric() => Part::Letter(c),
+            c => Part::Mark(c),
+        };
+        parts.push(part);
+    }
+    (parts, name.matches('-').count(), name.to_string())
 }
 
 fn items<'a>(mattes: impl Iterator<Item = &'a Media>) -> Vec<Item> {

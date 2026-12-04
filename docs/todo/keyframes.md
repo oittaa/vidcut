@@ -7,7 +7,9 @@
 - The menu items of the Keyframes tab: time ruler units, curve tooltips and parameter filters.
 - The link icon on the Zoom X track.
 - The Speed group: Retime Frame and Retime Speed tracks, and no Speed group on a still.
-- Step In, Step Out, Loop, Ping Pong, and smooth points on the motion path.
+- Smooth points on the motion path.
+- Loop Type > Relative, and Loop and Ping Pong on a Transform value and an effect value: not measured.
+- Measure a removal, a move and Reverse Keyframes on keyframes with a step or a repeat.
 - The Shape Box, track lock, handles, Hand Mode and a Shift-click range select.
 - Display Speed Keyframes, and one group button for Volume and Pan.
 - Film Grain Freeze: the Keyframe button on the Cut page.

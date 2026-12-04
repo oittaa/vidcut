@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -1570,6 +1570,8 @@ pub enum Request {
     /// sound clips is. Clips with a speed change have no sync offset. A
     /// picture with two or more sound clips takes only the `others` fixes.
     /// A picture with one sound clip takes no fix that moves a clip later.
+    /// `timecode` (Resync Clip) lines the clip up with the timeline
+    /// timecode instead, whether it is out of sync with its links or not.
     /// One undo step.
     #[serde(rename = "edit.resync")]
     EditResync { clip: ClipRef, how: Resync },
@@ -2502,6 +2504,34 @@ pub enum Request {
         clip: ClipRef,
         #[serde(default)]
         keys: Option<Vec<KeyPicks>>,
+    },
+    /// Step In or Step Out: each change between two keyframes of `clip`
+    /// that are next to each other and both picked becomes a step. The
+    /// other changes stay as they are. `keys` picks as in `keyframes.copy`.
+    /// Without `keys`, every keyframe of the clip. The anchor point, the
+    /// position of a title's text and speed take no step. Returns the
+    /// keyframes of the clip, as `keyframes.list` does.
+    #[serde(rename = "keyframes.step")]
+    KeyframesStep {
+        clip: ClipRef,
+        #[serde(default)]
+        keys: Option<Vec<KeyPicks>>,
+        step: StepType,
+    },
+    /// Loop Type: from the first picked keyframe of a value of `clip` to its
+    /// last, the curve plays again and again. The repeat goes on up to the
+    /// next keyframe after the last, or to the end of the clip. Before the
+    /// first and from that next keyframe on, the curve stays. One picked
+    /// keyframe takes no repeat, and `none` takes the repeats there off.
+    /// `keys` picks as in `keyframes.copy`. Without `keys`, every keyframe
+    /// of the clip. Returns the keyframes of the clip, as `keyframes.list`
+    /// does.
+    #[serde(rename = "keyframes.loop")]
+    KeyframesLoop {
+        clip: ClipRef,
+        #[serde(default)]
+        keys: Option<Vec<KeyPicks>>,
+        loop_type: LoopType,
     },
     /// Paste keyframes (Ctrl+V in the Keyframes tab or the keyframe tray)
     /// on each of `clips`: the first at `at` in the earliest of `clips`,
@@ -4470,11 +4500,44 @@ pub enum Request {
         #[serde(default)]
         download: bool,
     },
+    /// Magic Mask: paint on the mask of a corrector of the grade of a clip,
+    /// on one frame. An add stroke makes the mask 1 under it, and a
+    /// subtract stroke makes it 0. The strokes act in their order, after
+    /// the maps and before the Matte Finesse. A track keeps them. The mask
+    /// needs a click first, and takes 256 strokes at most. Returns the
+    /// number of the `stroke`.
+    #[serde(rename = "grade.mask.paint")]
+    GradeMaskPaint {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Left out: layer 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        /// The number of the corrector, from 1. Left out: node 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<u32>,
+        /// The frame of the stroke. Left out: the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+        /// The points of the middle line of the stroke, each `[x, y]` from 0
+        /// to 1 across and down the frame. One point gives a dot, and 2048
+        /// points are the most.
+        points: Vec<[f64; 2]>,
+        /// The width of the stroke, from 0 to 1, as a part of the frame
+        /// width. A stroke is at least one pixel wide. The Brush Size of the
+        /// palette starts at 0.0278.
+        width: f64,
+        /// A Subtract Paint Stroke. Left out: an Add Paint Stroke.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        subtract: bool,
+    },
     /// Change the Magic Mask of a corrector of the grade of a clip: Invert
     /// Mask, Quality, the Matte Finesse, or one click. The masks of the
     /// changed click's subject come again from its clicks. A change of
-    /// Quality makes the masks of all the clicks again with the other model.
-    /// A change of the Matte Finesse keeps the masks and the tracks.
+    /// Quality makes the masks of all the clicks again with the other model,
+    /// and deletes the paint strokes. A change of the Matte Finesse keeps
+    /// the masks and the tracks.
     #[serde(rename = "grade.mask.set")]
     GradeMaskSet {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4541,11 +4604,11 @@ pub enum Request {
         download: bool,
     },
     /// Delete one click of the Magic Mask of a corrector of the grade of a
-    /// clip, the clicks of one frame or of a range of the timeline, or with
-    /// none of them all the clicks. The clicks after a deleted click move
-    /// up. The mask of its subject comes again from the clicks that stay.
-    /// With no click left, the track goes, and Invert Mask, Quality and the
-    /// Matte Finesse stay.
+    /// clip, the clicks and paint strokes of one frame, the clicks of a range
+    /// of the timeline, or with none of them all the clicks and strokes. The
+    /// clicks after a deleted click move up. The mask of its subject comes
+    /// again from the clicks that stay. With no click left, the track goes,
+    /// and Invert Mask, Quality and the Matte Finesse stay.
     #[serde(rename = "grade.mask.clear")]
     GradeMaskClear {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4561,8 +4624,8 @@ pub enum Request {
         /// clicks.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         click: Option<usize>,
-        /// Delete the clicks on this frame, in place of one `click`. A frame
-        /// with no click is an error.
+        /// Delete the clicks and the paint strokes on this frame, in place
+        /// of one `click`. A frame with neither is an error.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
         /// With `to`: delete the clicks on the frames of the timeline from
@@ -5704,11 +5767,17 @@ pub enum Request {
     #[serde(rename = "services.remove_key")]
     ServicesRemoveKey { service: SpeechService },
 
+    /// Undo the last `steps` steps. When some of them moved the playhead,
+    /// `playhead` is where it was before the oldest of those. The GUI puts
+    /// the playhead there.
     #[serde(rename = "history.undo")]
     HistoryUndo {
         #[serde(default = "one")]
         steps: u32,
     },
+    /// Redo the next `steps` steps. When some of them moved the playhead,
+    /// `playhead` is where the newest of those put it. The GUI puts the
+    /// playhead there.
     #[serde(rename = "history.redo")]
     HistoryRedo {
         #[serde(default = "one")]
@@ -5716,7 +5785,8 @@ pub enum Request {
     },
     /// Go to a step of the undo history as one action: undo or redo until
     /// `step` steps are done. 0 is the project before them all;
-    /// `history.get` numbers the steps.
+    /// `history.get` numbers the steps. The result gives `playhead` as
+    /// `history.undo` and `history.redo` do.
     #[serde(rename = "history.go")]
     HistoryGo { step: usize },
     /// Name a step of the undo history as a version to come back to:
@@ -5752,8 +5822,10 @@ pub enum Request {
     /// each with its `label`, who made it (`by`: `gui`, `cli`, `mcp`, `ipc`
     /// or `file`, another program writing the project file, and a `name`
     /// the client gave), when (`time`, milliseconds since 1970 UTC), the
-    /// clips and frames it changed (`clips`, `spans`), the commands of an
-    /// `apply` (`parts`), when the GUI that made it opened the project
+    /// clips and frames it changed (`clips`, `spans`), the frames of the
+    /// playhead before and after it where it moved the playhead
+    /// (`playhead`), the commands of an `apply` (`parts`), when the GUI
+    /// that made it opened the project
     /// (`opened`), its `id`, the `request` that made it (its `method` and
     /// `params`; none for a `file` step) and its `kind` (that method), and
     /// whether it is `done` (redo steps are not). `at` is the step the
@@ -6474,6 +6546,22 @@ pub enum Request {
         video_only: Option<bool>,
         #[serde(default)]
         audio_only: Option<bool>,
+    },
+    /// The source controls at the left of the track headers. Each edit
+    /// gives them as its `source_tracks`. A field left out stays as it is.
+    /// The choice lasts for this session. It is not in the project.
+    #[serde(rename = "gui.source_tracks")]
+    GuiSourceTracks {
+        /// The tracks of the source that put nothing on the timeline, as
+        /// `["V1", "A2"]`.
+        #[serde(default)]
+        off: Option<BTreeSet<String>>,
+        /// A sound track of the source on the row of another sound track of
+        /// the source, as `{"A1": "A2", "A2": "A1"}`. The tracks that it
+        /// names change places among their rows. An empty map puts each one
+        /// on its own row.
+        #[serde(default)]
+        rows: Option<BTreeMap<String, String>>,
     },
     /// The target track, as a click on a track header's name picks it:
     /// edit functions put clips there (spec D3). Answers what `gui.state`
@@ -7791,6 +7879,52 @@ impl KeyParam {
     }
 }
 
+/// A step between keyframes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StepType {
+    /// The earlier value holds up to the frame before the later keyframe.
+    In,
+    /// The later value starts on the frame after the earlier keyframe.
+    Out,
+    /// No step: the curve between the keyframes.
+    None,
+}
+
+impl StepType {
+    pub fn step(self) -> Option<crate::model::KeyStep> {
+        match self {
+            Self::In => Some(crate::model::KeyStep::In),
+            Self::Out => Some(crate::model::KeyStep::Out),
+            Self::None => None,
+        }
+    }
+}
+
+/// How picked keyframes repeat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LoopType {
+    /// No repeat.
+    None,
+    /// Each repeat starts again from the first keyframe. The frame of the
+    /// last keyframe shows the value of the first.
+    Loop,
+    /// The curve plays forward to the last keyframe, then back to the
+    /// first.
+    PingPong,
+}
+
+impl LoopType {
+    pub fn repeat(self) -> Option<crate::model::KeyRepeat> {
+        match self {
+            Self::None => None,
+            Self::Loop => Some(crate::model::KeyRepeat::Loop),
+            Self::PingPong => Some(crate::model::KeyRepeat::PingPong),
+        }
+    }
+}
+
 /// The keyframes of one value to copy or cut.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct KeyPicks {
@@ -8034,6 +8168,11 @@ pub enum Resync {
     /// Move Others into Place: move each other clip of its group that is
     /// out of sync with it, each by its own offset, over what is there.
     MoveOthers,
+    /// Resync Clip: move the clip until its source timecode is the
+    /// timeline timecode, with its linked clips, over what is there. The
+    /// source start and the length stay. A clip with a speed change, or
+    /// with no source timecode, does not take it.
+    Timecode,
 }
 
 /// What a trim of an edit moves.
@@ -8567,12 +8706,134 @@ pub struct SourceParams {
     /// track of its kind plus its number minus 1.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub inner_tracks: BTreeMap<String, Option<String>>,
+    /// The source controls of the track headers: the timeline track for a
+    /// track of the source, as `{"A1": "A2", "A2": "A1", "A3": null}`. `null`
+    /// leaves that track of the source out, and `"V1": null` leaves out the
+    /// picture. `V1` goes on `track` when it is not named. Sound track `An`
+    /// goes on the audio track of the picture's number plus n − 1. A track
+    /// that is not there is made at the end. With Automatically Create
+    /// Tracks on Edit off, that sound track is left out.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub source_tracks: BTreeMap<String, Option<String>>,
     /// A part of the Multi Source viewer: the frames left empty before the
     /// clip. `edit.append`, `edit.smart_insert`, `edit.ripple_overwrite` and
     /// `edit.place_on_top` read it. With it, `edit.place_on_top` keeps the
     /// clip's length between timeline marks.
     #[serde(default)]
     pub lead: Option<i64>,
+}
+
+/// The source controls at the left of the track headers.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SourceControls {
+    /// The tracks of the source that put nothing on the timeline.
+    pub off: BTreeSet<String>,
+    /// A sound track of the source on the row of another sound track.
+    pub rows: BTreeMap<String, String>,
+}
+
+fn sound_number(id: &str) -> Option<usize> {
+    id.strip_prefix('A')?
+        .parse()
+        .ok()
+        .filter(|&n| n >= 1 && id == format!("A{n}"))
+}
+
+impl SourceControls {
+    pub fn checked(&self) -> std::result::Result<(), String> {
+        if let Some(bad) = self
+            .off
+            .iter()
+            .find(|id| *id != "V1" && sound_number(id).is_none())
+        {
+            return Err(format!("{bad} is not a track of a source (V1, A1, A2…)"));
+        }
+        for (from, to) in &self.rows {
+            if sound_number(from).is_none() || sound_number(to).is_none() {
+                return Err(format!("{from} cannot go on {to}"));
+            }
+        }
+        let named: BTreeSet<&String> = self.rows.keys().collect();
+        let taken: BTreeSet<&String> = self.rows.values().collect();
+        if named != taken || taken.len() != self.rows.len() {
+            return Err("the rows change places: each row that they name takes one track".into());
+        }
+        Ok(())
+    }
+
+    pub fn picture_leads(&self, picture: bool, audio_only: bool, target: Option<&str>) -> bool {
+        picture
+            && !audio_only
+            && !self.off.contains("V1")
+            && !target.is_some_and(|t| t.starts_with('A'))
+    }
+
+    pub fn rows_of(
+        &self,
+        picture: bool,
+        sounds: usize,
+        audio_only: bool,
+        target: Option<&str>,
+    ) -> Vec<(String, String)> {
+        let video = target.filter(|t| t.starts_with('V')).unwrap_or("V1");
+        let base = match self.picture_leads(picture, audio_only, target) {
+            true => video[1..].parse().unwrap_or(1),
+            false => target.and_then(sound_number).unwrap_or(1),
+        };
+        let own = |n: usize| format!("A{}", base + n - 1);
+        let routed = |n: usize| {
+            self.rows
+                .get(&format!("A{n}"))
+                .and_then(|to| sound_number(to))
+                .filter(|&m| m <= sounds)
+                .map_or_else(|| own(n), own)
+        };
+        let mut sound: Vec<String> = (1..=sounds).map(routed).collect();
+        let unique: BTreeSet<&String> = sound.iter().collect();
+        if unique.len() != sound.len() {
+            sound = (1..=sounds).map(own).collect();
+        }
+        let mut out: Vec<(String, String)> = Vec::new();
+        if picture {
+            out.push(("V1".into(), video.to_string()));
+        }
+        out.extend(
+            sound
+                .into_iter()
+                .enumerate()
+                .map(|(k, row)| (format!("A{}", k + 1), row)),
+        );
+        out
+    }
+
+    pub fn edit_tracks(
+        &self,
+        picture: bool,
+        rows: &[(String, String)],
+    ) -> BTreeMap<String, Option<String>> {
+        let mut out = BTreeMap::new();
+        if picture && self.off.contains("V1") {
+            out.insert("V1".to_string(), None);
+        }
+        for (id, row) in rows.iter().filter(|(id, _)| id.starts_with('A')) {
+            if self.off.contains(id) {
+                out.insert(id.clone(), None);
+            } else if self.rows.contains_key(id) {
+                out.insert(id.clone(), Some(row.clone()));
+            }
+        }
+        out
+    }
+
+    pub fn swapped(&self, a: &str, b: &str) -> Self {
+        let place = |id: &str| self.rows.get(id).cloned().unwrap_or_else(|| id.to_string());
+        let (pa, pb) = (place(a), place(b));
+        let mut out = self.clone();
+        out.rows.insert(a.to_string(), pb);
+        out.rows.insert(b.to_string(), pa);
+        out.rows.retain(|from, to| from != to);
+        out
+    }
 }
 
 /// A new timeline (File > New Timeline).
@@ -10900,6 +11161,7 @@ impl Request {
                 | Self::GuiPageTime { .. }
                 | Self::GuiState {}
                 | Self::GuiOnly { .. }
+                | Self::GuiSourceTracks { .. }
                 | Self::GuiTarget { .. }
                 | Self::GuiTimeline(_)
                 | Self::GuiTrimEditor { .. }
