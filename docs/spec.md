@@ -6758,7 +6758,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Go To First Frame of Tracked Area goes back to the nearest frame with a click, or to the first tracked frame (6 cases).
     - With neither before the playhead, the playhead stays.
   - Go To Last Frame of Tracked Area goes on to the nearest frame with a click, or to the last tracked frame (4 cases).
-  - Red (255, 0, 0) shows tracked frames that need a track again. The Mask Overlay shows no mask on them.
+  - Red (255, 0, 0) shows tracked frames that need a track again.
   - Clear All Strokes from In to Out moved the playhead to frame 0. It kept the clicks and the track (1 case).
 - Measured in a second run, on the same clip:
   - The reference frame is the frame of the first click on the mask when it has no click (9 states).
@@ -6788,9 +6788,19 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The fit has an rms of 0.38 codes over 22254 px. Outside the key, the picture does not change.
     - With Invert Mask on, the tint is on the inverted key.
     - The viewer shows the picture of the selected node. A node after it does not show (1 case).
-    - With the Primaries palette open, the viewer shows no tint (1 case). The other palettes were not measured.
+    - With the Curves, Qualifier, Window, Key or Primaries palette open, the viewer shows no tint (1 clip, 2 states).
     - In the first run, frames with no mask showed the whole picture tinted in 2 cases, and no tint in 1 case.
     - Frames with a mask showed no tint in 3 cases of the first run. These cases were not explained.
+    - In a later run, a Magic Mask with no map tinted the whole frame (3 cases).
+      - The cases: the click frame after a reset, a red frame with no click, and an applied grade file before a track.
+      - With a map, the tint was on the mask only (3 cases).
+      - A node with no Magic Mask showed no tint (3 cases), also when another node of the clip had a tracked mask.
+    - The trash button of the only click deleted the Magic Mask of the node (1 case).
+    - With a window on the same node, the tint is on the mask times the weight of the window (4 cases).
+      - Where the window is soft, the tint is graded. An inverted window gives 1 minus its weight.
+  - A render of a one-frame clip whose bar had no check gave a key of 1 on the whole frame (4 clips).
+    - Each clip had one click, from a copied grade, and typed Matte Finesse values. With Invert Mask, the key was 0.
+    - One Track Forward press gave the check. The next render gave the key of the subject.
   - The Mask Settings have these rows, left and right:
     - Quality and Smart Refine. Mode and Shape. Radius and Iterations. Smoothing and Denoise.
     - Blur Radius and In/Out Ratio. Clean Black and Black Clip. Clean White and White Clip. Post Filter.
@@ -6805,7 +6815,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The panel has no Consistency control, which the manual names (p. 3287).
   - A round arrow at the right of Quality resets the Mask Settings (2 presses, on 1 clip of one frame):
     - Each value goes back to its default, and Quality goes to Faster. The click stays.
-    - Overall Track then had no check and no tracked frame. The viewer showed no mask on the frame of the click until the next track.
+    - Overall Track then had no check and no tracked frame. The viewer tinted the whole frame of the click until the next track.
   - The same press on 3 tracked clips of 20 frames: Better with Blur Radius 10, Faster with Radius 2, and Faster at the defaults:
     - The press set Faster and the defaults. Smart Refine turned gray.
     - The whole bar turned red, and Overall Track lost its check. This also occurred where no value changed.
@@ -6911,7 +6921,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The viewer and the export always use the same maps:
     - A change before the node makes all the maps of the mask again from the new picture, the tracked maps too.
     - A move of the clip and a change after the node keep the maps. A trim, a slip and a split make them again.
-    - The viewer makes the missing maps in the background. Until then, it shows no mask on their frames.
+    - The viewer makes the missing maps in the background. Until a map is made, the key leaves it out.
     - An export, `frame.render` and `frame.scope` make the missing maps first. Without the model, they are an error.
     - An export and a render that make a picture first track the red frames again, as measured. This is one undo step, `grade.mask.retrack`.
       - It goes through the clips of the open timeline that are on. Clips in compound clips and jobs of other timelines are not tracked ([todo](todo/subject-masks.md)).
@@ -6929,7 +6939,10 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The mask is 1 where the value of a subject is above 0, and 0 elsewhere.
     - Faster gives such a mask, as measured. Better gives a soft edge in the measurement ([todo](todo/subject-masks.md)).
     - The cut of the map is not always on the edge of the picture. On a straight edge at x 959.5, it is at x 956.7.
-  - The mask of a frame is the union of the maps of its subjects. A frame with no clicks and no track has an empty mask.
+  - The mask of a frame is the union of the maps of its subjects.
+  - A frame with no map has a mask of 1 on the whole frame, as measured. Invert Mask gives 0 there.
+    - Red frames and frames that no track reached have no map. The frame of a click has the map of its clicks.
+    - The Matte Finesse does not change this mask, as measured. The viewer and the export give the same key.
   - The rules of a track:
     - A frame with clicks of a subject keeps the map of its clicks. A track does not replace it, as measured.
     - Where a reset took that map, the track makes it again from the clicks.
@@ -7006,6 +7019,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The tint is 0.2 × k toward red, with k the key. A soft key is not measured.
     - The tint is on the values of the picture of the node. With color management, this is not measured.
     - A node with no click that is on shows the output of the grade, with no tint.
+    - On a frame with no map, the tint is on the whole frame, as measured.
   - The paint tools, the time ruler and the other items of the menu come later ([todo](todo/subject-masks.md)).
 
 ### 8.30 Smart Reframe (pp. 735, 771–772, 815, 920, 956–957, 1208)

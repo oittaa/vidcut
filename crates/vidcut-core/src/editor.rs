@@ -9981,7 +9981,9 @@ pub fn masks_made_only(p: &mut Project) {
     };
     ops::shared::each_node(p, unmade, |d| {
         if let Some(m) = &mut d.magic_mask {
-            m.maps.retain(|v| crate::masks::has(&v.name));
+            for v in m.maps.iter_mut().filter(|v| !crate::masks::has(&v.name)) {
+                v.name = crate::masks::UNMADE.to_string();
+            }
         }
     });
 }

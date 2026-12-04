@@ -568,7 +568,9 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 - It also reads each compound clip that plays, opened alone in a copy. It puts the renamed pictures back into the compound.
 - The viewer runs it on its copy of the project before each plan (`Live::make_masks`).
   - It makes the missing maps on the thread `vidcut-masks`. Then `Msg::MasksMade` loads the plan again.
-  - The plan holds only the maps that the store has (`editor::masks_made_only`). Thus a new map changes the plan, and the player draws the frame again.
+  - The plan names only the maps that the store has (`editor::masks_made_only`). Thus a new map changes the plan, and the player draws the frame again.
+  - A map that the store does not have yet keeps its place with the name `masks::UNMADE`. The `Mask` pass leaves it out.
+  - Why: the frame still has a map, so it is not `unmapped`. Until its maps are made, its mask is 0, and not the whole frame.
   - A map that failed is not made again until a preference changes (`MASK_FAILS_KEPT`). The viewer shows a notice.
   - Why: a change of `gpu.acceleration` can remove the cause of the fault.
 
@@ -590,6 +592,7 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 **The key.** `Grade::at` keeps only the maps of its frame. `key_steps` adds `KeySource::Mask` after the windows and the qualifier.
 
 - `Pass::Mask` names the maps of the frame (`Masking`). `mask_into` in the screen puts them into one storage buffer.
+- A frame with no map gets no `Pass::Mask`. Its mask is the flat key 1 (`unmapped`), as measured.
 - `fs_mask_key` maps each pixel to the frame, samples each map bilinear and gives 1 where a map is above `MASK_CUT`.
 - A `Pass::KeyFold` then applies Invert Mask and folds the mask into the key of the corrector.
 
