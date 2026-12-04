@@ -280,6 +280,9 @@ pub(super) fn checked(w: &GradeWindow) -> Result<()> {
         ..WindowChange::default()
     };
     changed(&mut w.clone(), &all)?;
+    if w.track.is_some() && matches!(w.shape, WindowShape::Gradient { .. }) {
+        return Err(Error::invalid(GRADIENT_UNTRACKED));
+    }
     w.track.as_ref().map_or(Ok(()), track_checked)?;
     moves_checked(&w.moves)
 }
@@ -373,9 +376,21 @@ fn keyed_move(w: &mut GradeWindow, frame: i64) -> Result<&mut WindowMove> {
                 "a window has {MOVES_KEPT} Frame mode keyframes at most"
             )));
         }
-        let now = w
-            .move_at(frame as f64)
-            .ok_or_else(|| Error::invalid("a window with no Frame mode keyframe has no blend"))?;
+        let now = match w.keys.is_empty() {
+            true => w.move_at(frame as f64).ok_or_else(|| {
+                Error::invalid("a window with no Frame mode keyframe has no blend")
+            })?,
+            false => {
+                let shown = w.placed_at(frame as f64);
+                WindowMove {
+                    frame,
+                    size: shown.size - w.size,
+                    pan: shown.pan - w.pan,
+                    tilt: shown.tilt - w.tilt,
+                    rotate: shown.rotate - w.rotate,
+                }
+            }
+        };
         w.moves.insert(i, WindowMove { frame, ..now });
     }
     Ok(&mut w.moves[i])
@@ -506,11 +521,8 @@ pub fn set_frame(
     edited(p, of, |g| {
         let d = corrector(g, n)?;
         window(d, n, i)?;
-        let shown = d.windows_at(frame as f64)[i].clone();
         let w = &mut d.windows[i];
-        let now = w
-            .move_at(frame as f64)
-            .map_or(shown.clone(), |m| shown.moved(&m));
+        let now = w.placed_at(frame as f64);
         let mut next = now.clone();
         changed(&mut next, &moved)?;
         started(w, head);
@@ -635,6 +647,8 @@ pub fn paste(
     Ok(made)
 }
 
+const GRADIENT_UNTRACKED: &str = "a gradient window takes no track";
+
 pub fn track(
     p: &mut Project,
     of: &GradeOf,
@@ -649,6 +663,9 @@ pub fn track(
         let d = corrector(g, n)?;
         let w = window(d, n, i)?;
         match t {
+            Some(_) if matches!(w.shape, WindowShape::Gradient { .. }) => {
+                return Err(Error::invalid(GRADIENT_UNTRACKED));
+            }
             Some(t) => {
                 w.track = Some(t.clone());
                 started(w, head);

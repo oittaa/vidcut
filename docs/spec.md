@@ -6217,8 +6217,13 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
       - With Perspective 3D, two rules fit Rotate on four frames: the mean angle of the two columns, and atan2(m10 − m01, m00 + m11).
     - Clear Selected Track Data removes the matrices of the frames in a box that is dragged in the graph.
       - It removes the whole matrix of each frame, also when the box covers only one curve.
-      - In two reads, the window on those frames is on the straight line between its places at the ends of the gap.
-      - The tracked patch moved on a straight line in both reads. Thus they do not show the rule of the gap.
+      - In a gap, the window is on the straight line between its places at the ends of the gap. The graph draws a straight curve over the gap.
+      - Eight frames in three gaps fit this to 0.02 pixels. The tracked patch moved on an arc, and the track had Pan and Tilt only.
+      - A frame before the first matrix or after the last matrix takes the matrix of the nearest frame. Six clears at the ends of two tracks show this.
+      - A clear at the start of a track also removes the identity on the frame where the track started.
+      - With no matrix left, the window is at its palette place on each frame. The graph has no curves, and its numbers are 0.
+      - A clear over the first frame of a track that started on frame 12 removed the keyframe of the graph there (one read).
+      - The keyframes of the graph on frames 0 and 47 stayed after clears over those frames.
     - A trim of the head of the clip does not move the track. The track stays on the source frames.
     - In Clip mode, a change of a window value moves the window on all frames.
     - In Frame mode, a change adds a keyframe to the graph, on the frame of the playhead.
@@ -6230,17 +6235,39 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - Reset Track Data on Active Window removes the track and the keyframes of the graph. The window then has its values of frame 0 on all frames.
     - The palette values do not change on the tracked frames. A track adds no keyframe to the Keyframes panel.
     - Copy Track Data and Paste Track Data copy all matrices.
+    - A tracked linear window at an Aspect other than 50: Size and Aspect scale its corners. Rotate turns them, and then the matrix moves them.
+      - The ramp of the left and the right side scales with the width of the window. The ramp of the top and the bottom scales with its height.
+      - Four reads fit this to 0.00002. They have Aspect 25, 75 and 90 and Rotate 0 and 30, on frames 0, 24 and 47.
+    - The key of a tracked curve is its own key at the place that the inverse of the matrix gives, as on a circle. The soft edge grows with a zoom.
+      - Six frames of three tracks fit this to a mean error of 0.0005. The largest errors are at the hard inside edge.
+    - Paste Track Data onto a curve gives the curve its own matrices. Each is the matrix of the copy, moved to a pivot: T(c) × M × T(−c).
+      - In three reads, c is the mean of the stored points of the curve, with their handles. It is not the mean of the points or the middle of their box.
+      - The circle of the copy was at the middle in each read. Thus the reads do not show whether its place changes c.
+      - The graph of the curve shows Pan and Tilt of its own matrix.
+    - A gradient window takes no track. Copy Track Data and Paste Track Data are grey for it, and its key is the same on each frame (three reads).
+    - In Frame mode, a change of Tilt blends in the same way as a change of Pan and of Size. Three reads show this, two of them with a track.
+      - With a zoom in the track, the change of place is scaled by the zoom (one read).
+    - In Frame mode, Rotate is kept in the keyframe. On a round circle, it changes neither the key nor the middle (three reads).
+    - The Frame mode keyframes and the keyframes of the window are in one list. Three reads show this:
+      - Each keyframe of the window keeps its own values. The values blend linearly next to a Frame mode keyframe.
+      - A Static keyframe before a Frame mode keyframe also blends linearly into it (one read).
+      - A new keyframe of the window takes the values on its frame, the Frame mode change included.
+      - The Keyframes panel shows no mark for a Frame mode keyframe.
+    - The palette shows the values of the last keyframe at or before the playhead, of the window or of Frame mode. Clip mode and Frame mode show the same values.
+      - Right after a change, it shows the blended values of the other fields.
   - vidcut: `track` of a window holds one matrix for each frame from `first` on. `grade.window.track.set` puts a track on a window.
     - `grade.window.track.clear` takes the track off, as Reset Track Data on Active Window.
     - `grade.window.track.clear` with `frames` does Clear Selected Track Data. Those frames then have no matrix.
       - A frame in a gap blends the two matrices at the ends of the gap linearly, number by number.
-      - This fits the two reads on a straight path. On other paths, it is not measured.
-      - A clear at the start or at the end of the track makes the track shorter (not measured). A track with no matrix left goes.
+      - This fits the reads. A gap in a track with Zoom or Rotate is not measured.
+      - A clear at the start or at the end of the track makes the track shorter. A track with no matrix left goes.
+      - A clear keeps the Frame mode keyframes.
     - The window values act on the place of the window before the track. Thus a change of the window offsets it from the tracked path.
     - The track counts source frames, as the keyframes do. Thus it stays on its content through trims, slips and splits.
     - A frame before the first matrix takes the first matrix. A frame after the last matrix takes the last matrix.
     - The pixel (960, 540) is the place of a window at Pan 50 and Tilt 50. vidcut uses that place on each timeline size (not measured).
-    - A curve and a gradient window take the rule of the circle (not measured).
+    - A curve takes the rule of the circle. A gradient window takes no track: `grade.window.track.set` refuses one.
+    - `grade.window.track.set` puts the matrices on a curve as they are. The pivot of a paste onto a curve is not there yet ([todo](todo/window-tracking.md)).
     - `grade.window.set` with `frame_mode` makes a change in Frame mode. Without it, a change acts as in Clip mode.
       - The `moves` of a window are its Frame mode keyframes. Each holds what it adds to Size, Pan, Tilt and Rotate on its frame.
       - A change in Frame mode goes to the keyframe on its frame. A new keyframe first takes the values that the window has there.
@@ -6249,8 +6276,12 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
       - `grade.window.move.add` does Add Keyframe, and `grade.window.move.remove` does Delete Keyframe.
       - Six reads fit this, with and without a track. On the keyframes and after the last one, the key is within the 8-bit step.
       - Between two keyframes, the window lags the straight line by about 0.05 % of the change. This is 0.13 pixels at most in the reads.
-      - Tilt and Rotate are in Frame mode, as the manual says. Their changes are not measured.
-      - The Frame mode keyframes add to the values of the keyframes of the window (not measured).
+      - Tilt and Rotate change in the same way as Size and Pan. Rotate on a shape that is not round is not measured.
+      - The track scales a Frame mode change of place by its zoom, because the window values act before the track.
+      - The `keys` and the `moves` of a window make one list. A `keys` entry holds the window, and a `moves` entry holds the window values plus its change.
+      - Next to a `moves` entry, the window blends linearly. Between two `keys` entries, the keyframe rule acts. After the last entry, its values hold.
+      - A `moves` entry before the first `keys` entry also blends linearly into it (not measured).
+      - A new keyframe of a window takes the values on its frame, the Frame mode change included.
       - After a trim of the head of the clip, the keyframes stay on their source frames (not measured).
       - `grade.window.track.set` adds its keyframes also as a paste of track data (not measured).
       - Reset Track Data keeps the values of the first keyframe. On the first frame of the clip, these are the values of frame 0.
@@ -6259,7 +6290,7 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - `grade.get` shows each track. `grade.window.track.set` with that track on another window does Copy Track Data and Paste Track Data.
     - A copy of a node to another clip moves the frames of its tracks as it moves its keyframes (not measured).
     - An applied still moves its tracks in the same way. When it holds its keyframes on the frame of the still, each track holds its matrix of that frame (not measured).
-    - A tracked linear window follows the measured rule, also at an Aspect other than 50 (not measured).
+    - A tracked linear window follows the measured rule at each Aspect.
     - The Tracker palette and the outline of a tracked window in the viewer are not there yet ([todo](todo/window-tracking.md)).
 
 Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.window.convert`, `grade.window.copy`, `grade.window.paste`, `grade.window.track.set`, `grade.window.track.clear`, `grade.window.move.add` and `grade.window.move.remove`.
