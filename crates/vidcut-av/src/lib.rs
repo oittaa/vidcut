@@ -43,6 +43,7 @@ pub mod render_cache;
 pub mod route;
 pub mod salience;
 pub mod screen;
+pub(crate) mod sound_header;
 pub mod speech_api;
 pub mod stabilize;
 pub(crate) mod stretch;

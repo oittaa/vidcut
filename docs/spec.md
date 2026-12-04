@@ -973,20 +973,26 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - An Adaptive track of more than 24 channels holds all its channels. In an Adaptive 36 track, channels 25 to 36 are in the output of All Timeline Tracks at their full level.
     - vidcut: it holds its first 24 channels, the speakers of 22.2 ([todo](todo/audio-page.md)). A bus of 24 channels or fewer gets the same sound.
 - **Sound tracks of a file:**
-  - A file has a sound track for each audio stream of one to four channels.
-    - The sound track is Mono for one channel, Stereo for two, and Adaptive 3 or 4 for more.
+  - A file has a sound track for each audio stream of one or two channels. It is Mono for one channel and Stereo for two.
   - A stream of five channels or more has a Mono sound track for each channel.
     - Measured by script on MOV streams of 7, 10, 12, 16 and 24 channels.
     - Measured by script on WAV streams of 5 to 10, 12, 16, 24, 32 and 36 channels.
     - vidcut does the same.
-  - Measured by script: a WAV stream of 3 or 4 channels with no channel mask has a Mono sound track for each channel.
-    - A MOV stream of 3.0 or quad has one Adaptive 3 or Adaptive 4 sound track.
-    - Not measured: a WAV with a channel mask of 3 or 4 channels, and a MOV stream of 3 or 4 channels with no layout. Thus the rule is not known.
-    - vidcut: a stream of 3 or 4 channels has one Adaptive sound track, in each kind of file ([todo](todo/gaps.md)).
+  - The header of a stream of 3 or 4 channels decides its sound tracks. It has one Adaptive track, or a Mono track for each channel.
+    - A WAV file with a WAVE_FORMAT_PCM header has a Mono track for each channel (2 files).
+    - A WAV file with a WAVE_FORMAT_EXTENSIBLE header has one Adaptive track, with each channel mask and with no mask (9 files).
+    - In a MOV file, a `chan` atom with a layout tag gives one Adaptive track (6 files, 6 tags).
+    - A `chan` atom with a channel bitmap gives a Mono track for each channel, also for 3.0, quad and 4.0 (5 files).
+    - A MOV stream with no `chan` atom has a Mono track for each channel (3 files).
+    - An ambisonic layout tag gives one track of the type Ambisonics 1st Order (3 files). This type is new in Resolve 21.2.1.
+    - Measured by script on 28 files. The timeline track of an ambisonic clip is not measured.
+    - vidcut does the same. It gives an ambisonic stream one Adaptive 4 track ([todo](todo/audio-page.md)).
+    - vidcut: a WAV header of another kind, such as IEEE float, gives a Mono track for each channel (not measured).
+    - vidcut: a `chan` atom with channel descriptions, and the files of other kinds such as MP4 and MXF, give one Adaptive track (not measured).
   - An edit makes one sound clip for each sound track of the file, all linked with the picture. Each clip goes on the next audio track (D24).
   - A new audio track gets the type of its sound track. An audio track that is there keeps its type. Thus A1 stays Stereo with a Mono clip.
     - vidcut: a new timeline has no A1. The edit that makes A1 makes it Stereo, as the A1 of a new timeline in Resolve is.
-  - A clip of a stream of three or four channels holds them all, on one track.
+  - A clip of an Adaptive 3 or 4 sound track holds all its channels, on one track.
   - An OTIO export writes `Audio Type` on each audio track. Measured by script for each type:
     - Mono, Stereo, 5.0, 5.1, 7.0 and 7.1 write their names. 5.1 Film and 7.1 Film write `5.1 Film` and `7.1 Film`.
     - LRC writes `3.0`. Adaptive n writes `Adaptive n`.

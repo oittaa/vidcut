@@ -1173,6 +1173,7 @@ fn convert(info: &vidcut_av::probe::MediaInfo) -> Result<MediaInfo> {
             codec: a.codec.clone(),
             sample_rate: a.sample_rate,
             channels: a.channels,
+            split: a.split,
             first_pts: a.first_secs.or(a.start_secs).unwrap_or(0.0),
             duration: (a.duration_secs.or(info.duration).unwrap_or(0.0)
                 - (a.first_secs.unwrap_or(0.0) - a.start_secs.unwrap_or(0.0)))

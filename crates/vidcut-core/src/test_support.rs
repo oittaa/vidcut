@@ -47,6 +47,7 @@ pub fn media_info(secs: f64, fps: Rational, audio: bool) -> MediaInfo {
                 codec: "aac".into(),
                 sample_rate: 48_000,
                 channels: 2,
+                split: false,
                 first_pts: 0.0,
                 duration: secs,
             }]
