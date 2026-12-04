@@ -939,7 +939,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - The clips of a locked track are stippled. The clips of a disabled track are dimmed.
 - A disabled clip is dull. A muted clip shows a mute icon.
 
-**Track headers** (pp. 647, 650, 678, 717): Enlarge (one track at a time), Lock, Solo (audio), Mute (audio) and Video Enable icons (D43).
+**Track headers** (pp. 647, 678, 717): Enlarge (one track at a time), Lock, Mute (audio) and Video Enable icons (D43).
 - The Mute of a video row shows the state of the audio track of its label.
   - A click sets each audio track that holds the linked sound of its clips to the other state. Other audio tracks do not change.
   - The tooltip is Mute Track or Unmute Track.
@@ -949,9 +949,10 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - Each icon has its own column from the left, the same on each track. A track without an icon leaves its column empty.
 - A subtitle track has Lock and Enable only, in the Lock and Video Enable columns.
 - The labels of the tracks (V1, A1, ST1) are plain text in a column at the right end of the headers. A line separates the column from the icons.
-- The Solo icon (S) is between Lock and Mute. A video track has no Solo (Resolve Studio 21.2.1).
-- The S of a track header is the S of the Mixer strip of that track. The Mixer shows each change of the header at once (4 cases).
-- vidcut: the S acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9). A video track leaves its column empty.
+- A Solo icon (S) is between Lock and Mute.
+- On the Edit page, the S of an audio track header is the S of its Mixer strip. The Mixer shows each change at once (4 cases).
+- On the Edit page, a video track header has no Solo (Resolve Studio 21.2.1, p. 824). The Solo of a video row here is not measured.
+- vidcut: the S of an audio row acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9). A video row leaves its column empty.
 - vidcut: the name of a track shows between the icons and the label, when the track has a name. A subtitle track always shows its name.
 
 **Automatic tools** (p. 690):
