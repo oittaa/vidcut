@@ -10072,12 +10072,12 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
             if points.is_empty() {
                 return Err(Error::usage("a stroke needs at least one point"));
             }
-            let inside = |v: f64| (0.0..=1.0).contains(&v);
-            if !points.iter().flatten().all(|v| inside(*v)) {
-                return Err(Error::invalid("each point is from 0 to 1 across and down"));
-            }
-            if !(0.0..=1.0).contains(width) {
-                return Err(Error::invalid("the width is from 0 to 1"));
+            ops::grade_masks::stroked(points, *width)?;
+            if mask.strokes.len() >= ops::grade_masks::MOST_STROKES {
+                return Err(Error::invalid(format!(
+                    "a Magic Mask takes {} strokes at most",
+                    ops::grade_masks::MOST_STROKES
+                )));
             }
             let t = time_or_playhead(p, at.as_ref(), playhead)?.ok_or_else(|| {
                 Error::usage("grade.mask.paint needs `at` (--at): there is no playhead")

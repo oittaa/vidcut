@@ -6937,6 +6937,8 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - After a delete of the last click in another way, this is not measured.
   - `grade.mask.paint` adds a paint stroke on one frame: its points, its width as a part of the frame width, and add or subtract.
     - The mask needs a click first (not measured). Each stroke is one step of Undo, as measured.
+    - A mask takes 256 strokes at most, and a stroke takes 2048 points at most. The palette adds no point to a drag past 2048.
+    - `grade.set` and a project file check the strokes with the same ranges and limits.
   - Quality selects the model:
     - Faster: SAM 2.1 tiny. Better: SAM 2.1 large.
     - The usual Quality is Faster, as measured in a new project. It stays Faster after the first click.

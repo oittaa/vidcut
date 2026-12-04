@@ -4459,7 +4459,8 @@ pub enum Request {
     /// on one frame. An add stroke makes the mask 1 under it, and a
     /// subtract stroke makes it 0. The strokes act in their order, after
     /// the maps and before the Matte Finesse. A track keeps them. The mask
-    /// needs a click first. Returns the number of the `stroke`.
+    /// needs a click first, and takes 256 strokes at most. Returns the
+    /// number of the `stroke`.
     #[serde(rename = "grade.mask.paint")]
     GradeMaskPaint {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4475,7 +4476,8 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
         /// The points of the middle line of the stroke, each `[x, y]` from 0
-        /// to 1 across and down the frame. One point gives a dot.
+        /// to 1 across and down the frame. One point gives a dot, and 2048
+        /// points are the most.
         points: Vec<[f64; 2]>,
         /// The width of the stroke, from 0 to 1, as a part of the frame
         /// width. A stroke is at least one pixel wide. The Brush Size of the

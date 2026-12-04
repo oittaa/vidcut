@@ -595,6 +595,8 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 **The key.** `Grade::at` keeps only the maps of its frame. `key_steps` adds `KeySource::Mask` after the windows and the qualifier.
 
 - `Pass::Mask` names the maps of the frame (`Masking`). `mask_into` in the screen puts them into one storage buffer.
+- `grade_masks::stroked` checks each stroke of `grade.mask.paint`, and `grade_masks::checked` checks all the strokes of a mask.
+  - `MOST_STROKES` and `MOST_POINTS` hold the work of the shader, as `MOST_CLICKS` holds the clicks.
 - `Grade::at` also keeps only the strokes of its frame. `Masking` carries them, and `stroke_cells` puts them after the maps.
   - Each stroke has its points in frame pixels, its half width, its value and a box around it.
 - A frame with no map and no stroke gets no `Pass::Mask`. Its mask is the flat key 1 (`whole_mask`), as measured.

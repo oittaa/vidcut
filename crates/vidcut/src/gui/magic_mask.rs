@@ -10,7 +10,7 @@ use vidcut_core::model::{
 };
 use vidcut_core::ops::grade::GradeOf;
 use vidcut_core::ops::grade_masks::time_at;
-use vidcut_core::ops::grade_masks::{MOST_BLUR, MOST_ITERATIONS, MOST_RADIUS};
+use vidcut_core::ops::grade_masks::{MOST_BLUR, MOST_ITERATIONS, MOST_POINTS, MOST_RADIUS};
 use vidcut_core::request::{Envelope, GradePalette, Page, Request};
 
 use super::inspector::Wanted;
@@ -613,6 +613,7 @@ impl Workspace {
         if let Some(d) = state.drawing.as_mut() {
             if down {
                 if let Some(p) = pointer
+                    && d.points.len() < MOST_POINTS
                     && (d.points.last()).is_none_or(|v| screen(*v).distance(p) >= 1.0)
                 {
                     d.points.push(place(p));
