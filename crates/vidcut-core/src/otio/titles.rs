@@ -1185,13 +1185,24 @@ fn from_scroll(all: &[&Value], height: u32) -> Option<Title> {
         TitleAlign::Middle => middle,
         TitleAlign::Right => middle + 0.5,
     };
-    let font = look("font")
-        .as_str()
+    let font_string = look("font").as_str();
+    let font = font_string
         .and_then(|f| f.split(',').next())
         .map(str::to_string)
         .filter(|f| crate::ops::subtitles::checked_font(Some(f), "title").is_ok());
+    let in_points = font_string
+        .and_then(|f| f.split(',').nth(1))
+        .and_then(|p| p.trim().parse::<f64>().ok())
+        .is_some_and(|p| p > 0.0);
     let size = look("size")
         .as_f64()
+        .map(|p| {
+            if in_points {
+                (p * Title::SCROLL_POINT).round()
+            } else {
+                p
+            }
+        })
         .map(|p| p / f64::from(height.max(1)))
         .filter(|s| size_fits(*s, Title::MOST_SIZE));
     let color = look("color")

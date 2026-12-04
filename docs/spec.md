@@ -10895,10 +10895,18 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - A Text title takes the alignment of its first line and the `anchor` of its group. The manual gives one alignment and one anchor for the entire title (p. 1178).
   - **A Scroll** has these parts:
     - a `Text` group, with its plain `text` and its `position`. The x of the position is the anchor's column in a text box as wide as the picture, the middle by default.
-    - a `Formatting` group, with its `font` as Qt writes one, its `size` in points (pixels, as above), its `alignment`, `anchor` and `color`. The `alignment` is 0 left, 1 middle or 2 right in that box.
+    - a `Formatting` group, with its `font` as Qt writes one, its `size`, its `alignment`, `anchor` and `color`. The `alignment` is 0 left, 1 middle or 2 right in that box.
     - then `Drop Shadow` and `Background`, with no `Stroke`
   - vidcut writes the left edge, middle or right edge of its lines there, in plain text, because Resolve's Scroll has no rich text.
   - vidcut reads a Scroll back with no outline.
+  - The `font` of a Scroll gives the unit of its `size` (measured in Resolve Studio 21.2.1, 42 cases in 5 fonts):
+    - A size in pixels, as in `Arial,-1,58,…`: the em is `size` pixels (25 cases at 48 to 144).
+    - A size in points, as in `Arial,8.25,-1,…`: the em is `size` × 4/3 pixels, rounded to a whole pixel (14 cases, and 1 from the Inspector).
+    - Thus a `size` of 100 in points draws an em of 133 pixels, and 101 draws 135.
+    - The points in the `font` have no effect. 8.25, 12 and 30 give the same picture.
+    - Resolve's own Scroll writes a size in pixels. A font picked in the Inspector writes a size in points ([gotchas](gotchas.md#resolves-renders)).
+  - vidcut writes a size in pixels. It reads a size in points as its em in pixels. Thus 100 in points comes in as 133.
+    - The line distance and the start of a Scroll with a size in points are not measured. vidcut gives them from the em, as for a size in pixels.
   - vidcut reads the generators that it draws (§8.17). It carries the other generators.
   - Resolve writes Text+ as a `MissingReference`, and loses it itself.
   - vidcut reads Text+ as a clip with no media (D40).
