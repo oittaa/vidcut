@@ -4370,6 +4370,14 @@ The Color tab (pp. 2358–2360):
 - Gradient Type sets the form of a gradient (p. 2359). Usual: Linear.
   - The gradient works in pixels. Start and End are at (x × W, y × H). P is the pixel, S is Start and E is End.
   - Linear: the projection of P − S on E − S, as a part of the length from S to E. Before Start it is below 0.
+    - 24 renders at 1920x1080, 1080x1080, 1080x1920 and 1440x1080 agree with this rule to 0.00001:
+    - Pixel (i, j), with j from the top row, is at x = i ÷ (W − 1) and y = 1 − j ÷ (H − 1).
+    - r = H ÷ W, and d = End − Start. k = ((x − Sx) × dX + (y − Sy) × dY × r²) ÷ (dX² + dY² × r²).
+    - N = √((dX × (W − 1))² + (dY × (H − 1) × r)²). The part is (k − 1 ÷ (2N)) ÷ (1 − 1 ÷ N).
+    - Thus x = 0 is the center of the first column, and x = 1 is the center of the last column.
+    - A horizontal ramp ends half a pixel inside Start and End. A vertical ramp ends 0.5 × W ÷ H rows inside.
+    - N with W and H in place of W − 1 and H − 1 also agrees, to 0.000011. The renders do not separate the two.
+    - vidcut: with N of 1 or less, the part is k (not measured).
   - Reflect: the absolute value of Linear.
   - Square: the larger of the distances across and up from S to P, divided by the length from S to E.
   - Cross: the smaller of the two distances, divided by the length from S to E.
