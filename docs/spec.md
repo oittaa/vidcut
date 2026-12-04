@@ -2630,7 +2630,12 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - A 1920×1080 picture that fills its frame thus has a sigma of 0.05625 × Strength² × 1920.
     - Measured in Resolve 21.2, at Strength 0.4, with a picture that fills the frame: on 6 timelines, the sigma is within 0.11% of this rule.
     - The timelines are 1920×1080, 1080×1920, 1080×1080, 1080×1350, 720×1280 and 2160×3840.
-    - Not measured: a picture that does not fill the frame. Mosaic Blur and Glow follow the picture on the frame in the same way.
+    - A picture that does not fill the frame follows the picture on the frame, not the frame (5 cases, 4 pairs of frame and picture).
+      - A 1080×1350 picture in a 1080×1080 frame and a 1080×1080 picture in a 1920×1080 frame are within 0.09% of the rule.
+      - A 16:9 or a 9:16 picture fit at a scale of 0.5625 is 2.7% under the rule: 9.46 px, not 9.72 px (3 cases).
+      - The cause of the 2.7% is not measured.
+    - vidcut: the rule above, also at a scale of 0.5625 ([todo](todo/effects-library.md)).
+    - vidcut: Mosaic Blur and Glow follow the picture on the frame in the same way (not measured).
   - A channel value multiplies the sigma of that channel in that direction. A value of 0 gives no blur.
   - The resolution of the source does not change the sigma.
   - It works on the code values of the timeline, with no conversion to linear light.
