@@ -1948,7 +1948,7 @@ pub enum Request {
     #[serde(rename = "bus.list")]
     BusList {},
     /// Add Bus: add a bus at the end of the list, at most 256 buses with
-    /// 512 channels in all. The bus takes the lowest number that no bus
+    /// 2048 channels in all. The bus takes the lowest number that no bus
     /// has: its id is `B` and that number. Left out, the name is Bus and
     /// that number. Returns the id of the bus as `bus`. No track outputs to
     /// it yet.

@@ -8383,12 +8383,15 @@ The Audio page follows the Fairlight page of the manual.
   - Each timeline has its own buses. A new timeline has one bus, Bus 1. Each audio track outputs to Bus 1 (p. 3802).
   - Bus 1 of a new timeline is Stereo. This is also true in a timeline that has only 5.1 tracks.
   - A bus has a name and a format. The formats are the types of an audio track (§6), but not Adaptive.
-  - The Bus Format window shows the buses and their channels as "Used: 1/256 (2/512)".
-  - The Used text gives 256 buses and 512 channels as the limits. The limit of 512 channels is measured (1 timeline). A count of 256 buses is not measured.
-    - At a limit, nothing in the Bus Format window goes grey. A change past a limit opens the message "Out of Bus resources", and nothing changes.
-    - Add Bus gives "There are no free buses." Duplicate gives "There are not enough free buses to create this duplicate."
-    - A change of the format gives "There are not enough free buses to change to this format." The bus keeps its format.
-    - Add Bus gave "There are no free buses." also at 67 buses, with all 512 channels used.
+  - The Bus Format window shows the buses and their channels as "Used: 1/256 (2/2048)" (Resolve Studio 21.2.1).
+  - The Used text gives 256 buses and 2048 channels as the limits. Neither limit is measured.
+    - 74, 104 and 149 buses of 7.1 (592, 832 and 1192 channels) were taken with no message (1 timeline).
+    - The largest format has 8 channels. Thus 256 buses have 2048 channels at most.
+  - Resolve Studio 21.2 had a limit of 512 channels. At that limit, it opened the message "Out of Bus resources", and nothing changed.
+    - Add Bus gave "There are no free buses." Duplicate gave "There are not enough free buses to create this duplicate."
+    - A change of the format gave "There are not enough free buses to change to this format." The bus kept its format.
+    - Nothing in the Bus Format window went grey. The messages of 21.2.1 at a limit are not measured.
+  - vidcut uses the limits of the text: 256 buses and 2048 channels.
   - vidcut: `bus.add` and `bus.set` refuse a change past a limit. The error names the limit.
   - `bus.list` gives the buses of the open timeline. For each bus, it gives the id (`B1`, `B2`, …), the name, the format, the fader and the mute. It also gives the outputs and the tracks that output to the bus.
   - `bus.add` (Add Bus, p. 3810) adds a bus at the end of the list. The bus is Stereo. `format` gives another format.
