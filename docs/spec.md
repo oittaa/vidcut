@@ -6765,6 +6765,20 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Clear All Strokes deletes all the clicks. The list then shows "No Mask". After one new click, the bar had no tracked frame (1 case).
   - Clear All Strokes at Current Frame deleted the click of the frame at the playhead (1 case). On a frame with no click, it changed nothing (1 case).
     - A frame with two clicks is not measured.
+  - Measured on a second clip of 47 frames, with In and Out set by script:
+    - Clear All Strokes from In to Out deletes the clicks between In and Out. The other clicks stay (4 cases).
+    - It does not move the playhead (3 cases). When it deletes the only click, the palette shows "No Mask" (2 cases).
+    - When it deletes the first click and 2 clicks or more stay, the rows start at "Click 0" (2 cases).
+      - "Click 0" has no delete button. The row Overall Track goes, and the bar has no line.
+    - When it leaves 1 click, the whole mask goes, also the click outside In to Out (1 setup).
+    - Clear Selected Stroke from In to Out deletes the selected click when its frame is from In to Out (4 cases).
+      - A selected click outside In to Out stays (1 case).
+      - While other clicks stay, the playhead goes to the frame of the selected click (4 cases). It also did so for a click that stayed.
+      - When the selected click is the only click, it goes, and the playhead stays (1 case).
+    - Show Strokes off hides the clicks in the viewer. A click in the viewer then adds no click (3 clicks).
+      - It stays off on another clip, on a new node and after a change of page.
+    - Clear Selected Tracking Data, Use Fast Tracking and Track Selected Stroke Only stayed grey in each state tried.
+    - Legacy Object Mask deletes the clicks. The title then is "AI Magic Mask - Object". Off, the clicks do not come back.
   - The toolbar has the nine tracking controls in the order of the manual.
     - Then come Add Click, Subtract Click, Add Paint Stroke, Subtract Paint Stroke and Brush Size.
     - Then come Invert Mask, Toggle Mask Overlay and Mask Settings.
@@ -7068,9 +7082,22 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - A track makes the maps of the clicks again on each frame that it reaches, the reference frame too.
     - A new click or a change of a click makes the map of its subject on its frame again.
     - Undo gives back the values and the tracked maps ([gotchas](gotchas.md#resolves-edits)).
-  - The menu at the right of Reset has Clear All Strokes and Clear All Strokes at Current Frame. They act after the first click.
+  - The menu at the right of Reset has Clear All Strokes and Clear All Strokes at Current Frame.
+    - Then come Clear All Strokes from In to Out and Clear Selected Stroke from In to Out.
+    - These act after the first click. Then comes Show Strokes, with a tick. vidcut has no other items of the menu.
     - Clear All Strokes sends `grade.mask.clear` with no click. The palette keeps showing the Mask Settings, as measured.
     - Clear All Strokes at Current Frame sends `grade.mask.clear` with `at`. On a frame with no click, it sends nothing.
+    - Clear All Strokes from In to Out sends `grade.mask.clear` with `from` and `to`, the In and the Out of the timeline.
+      - The playhead stays, as measured. Each deleted click changes the bar as its delete button does.
+      - It acts only with both In and Out (not measured). With no click from In up to Out, it sends nothing.
+      - The Out of vidcut is the end of the range, so a click on the frame at the Out stays. Resolve's edges are not measured.
+      - When it deletes the click of the reference frame, the tracked frames turn red, as for its delete button.
+      - In Resolve, the rows then start at "Click 0", and the track goes (2 cases). vidcut keeps its numbers, and does not copy this yet.
+    - Clear Selected Stroke from In to Out acts with a selected click, an In and an Out.
+      - It sends `grade.mask.clear` with the click when the frame of the click is from In up to Out, as measured.
+      - While other clicks stay, it also sends `player.seek` to the frame of the click, as measured. Thus it seeks also for a click outside (1 case).
+    - Show Strokes shows and hides the clicks in the viewer. While they are hidden, a click in the viewer adds none, as measured.
+      - It is one setting for all clips and nodes. `gui.page` with `show_strokes` sets it too.
   - Mask Overlay is a button between Invert Mask and Mask Settings. `gui.page` with `mask_overlay` sets it too. It starts off (not measured).
     - While the palette is open, the viewer shows the picture of the current node, with the measured tint where its key is.
     - The tint is 0.2 × k toward red, with k the key. A soft key is not measured.

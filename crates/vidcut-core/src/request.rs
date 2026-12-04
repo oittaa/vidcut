@@ -4541,10 +4541,11 @@ pub enum Request {
         download: bool,
     },
     /// Delete one click of the Magic Mask of a corrector of the grade of a
-    /// clip, the clicks of one frame, or with neither all the clicks. The
-    /// clicks after a deleted click move up. The mask of its subject comes
-    /// again from the clicks that stay. With no click left, the track goes,
-    /// and Invert Mask, Quality and the Matte Finesse stay.
+    /// clip, the clicks of one frame or of a range of the timeline, or with
+    /// none of them all the clicks. The clicks after a deleted click move
+    /// up. The mask of its subject comes again from the clicks that stay.
+    /// With no click left, the track goes, and Invert Mask, Quality and the
+    /// Matte Finesse stay.
     #[serde(rename = "grade.mask.clear")]
     GradeMaskClear {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4564,6 +4565,15 @@ pub enum Request {
         /// with no click is an error.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
+        /// With `to`: delete the clicks on the frames of the timeline from
+        /// this time up to `to`, in place of `click` or `at`. A range with
+        /// no click is an error.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<TimeSpec>,
+        /// The end of the range of `from`. The click on the frame at `to`
+        /// stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<TimeSpec>,
         /// Download the model of the Quality when it is not on this
         /// computer, checked against its SHA-256.
         #[serde(default)]
@@ -6310,6 +6320,10 @@ pub enum Request {
         /// key tinted red. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mask_overlay: Option<bool>,
+        /// Show Strokes of the Magic Mask palette. Off, the viewer hides the
+        /// clicks, and a click in the viewer adds none. Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        show_strokes: Option<bool>,
         /// The selected jobs of the render queue (`r1`). Render then renders
         /// them, and with none, all jobs. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
