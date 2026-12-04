@@ -196,6 +196,7 @@ pub(crate) fn placed(origin: [i32; 2], made: (u32, u32), size: (u32, u32), m: Mo
         clock: Default::default(),
         adjustment: false,
         overlay: None,
+        mattes: Vec::new(),
     }
 }
 

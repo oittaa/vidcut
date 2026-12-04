@@ -954,8 +954,12 @@ The effects of a picture ([spec §8.16](../spec.md#816-effects-pp-765-3526-3536)
   - `color_spaces::Curve` gives each curve as a kind and twelve numbers (`Curve::shader`). One kind serves all the curves of one form.
   - `color_spaces::between` makes the matrix through CIE XYZ, from the primaries and the white of `TransformSpace::primaries`.
   - `color_spaces::adapted` adds a linear CAT02 between the two whites. `Converting::of` takes it when Use White Point Adaptation is on.
-  - `TransformGamma::ootf` gives the scale and the gain of the OOTF of a gamma. `Ootf::curves` gives its two curves: Rec.709 and Gamma 2.4.
+    - The whites of the CAT02 come from `TransformSpace::adapts_to`. It is the white of the matrix, except for DCDM: the DCI white.
+  - `TransformGamma::ootf` gives the OOTF of a gamma: its scale, its gain and its two curves. `Ootf::curves` gives the usual two: Rec.709 and Gamma 2.4.
+    - With Use HDR Standard Conversion off, an HLG gamma has the HLG OOTF. Its curves are `Curve::HlgCamera` and `Curve::Hlg`.
+    - `Curve::HlgCamera` is the HLG kind with a gamma of 1: the HLG camera curve alone.
     - Thus the OOTF uses the curves of the menus, and no second copy of them.
+  - With that box off and both OOTF boxes on, `Converting::of` gives no inverse OOTF.
   - The same input and output, no OOTF and no clip is no work at all (`Converting::still`).
   - Use timeline is an item of `TransformSpace` and `TransformGamma`. `TransformSpace::on` and `TransformGamma::on` give the item for a timeline.
     - `Screen::draw` sets each Use timeline to the timeline color space before it places the layers (`Picture::on_timeline`).
@@ -1020,6 +1024,7 @@ The draw:
     - PQ uses `decode` of `transfer.wgsl` and `encode` of `picture.wgsl`. HLG uses `hlg_scene` and `hlg_signal` of `transfer.wgsl`.
     - Thus the timeline and the effect share one copy of each HDR curve.
   - `scene_to_display` and `display_to_scene` do the OOTF with `encoded` and `decoded`.
+    - Each takes a `Look`: the kinds and the numbers of two curves. The tone steps, the inverse OOTF and the forward OOTF each have one.
   - Tone Mapping Clip uses the same two functions for its steps between scene and display light. `reach` gives the scale of an HDR side.
     - `tone_levels` finds the peaks, the top, the low end and the limit from the two curves: `decoded` at the codes 0 and 1.
     - Why in the shader: the curves are only in WGSL. A second copy in Rust could drift from the first.
@@ -1027,6 +1032,7 @@ The draw:
     - The codes of the low end and of a gray at the top, through the same steps, bound the code (`fs_color_transform`).
     - Why on the code: for each curve without HLG, a stop on the code is a stop on the light. HLG takes its luminance before the stop.
   - With the same color space in and out, it skips the matrix. Why: a code value far above 1 can decode past the range of a 32-bit float, and 0 × infinity is NaN.
+  - `finite` keeps the values of each step in the range of 32-bit floats. Why: an infinite value through a matrix with values of two signs gives NaN.
   - It always works on the color without its alpha and multiplies the output by the alpha. Use Alpha does not change it.
 - A canvas with fewer pixels than the frame draws a frame with a Sharpen whole, at the frame size (`place::whole_frame`, `Working::at_frame_size`).
   - A second `Screen` draws the layers, the compound clips, the adjustment clips and the timeline grade at the frame size (`Screen::draw_whole`).
@@ -1129,8 +1135,11 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
     - A gray picture reads the source for its alpha. Thus the source stays until the last `Gray` pass.
     - `grade::passed` takes a gray picture as a picture from the source. A Parallel Mixer with a gray picture on an input thus has the source as its base.
   - The link of the Alpha Output counts as one more reader of a key slot. After the last node, an `Alpha` pass changes the output with `fs_key_alpha`.
-    - It clamps the key to 0 to 1 and multiplies the alpha of the picture by it. The colors without their alpha stay.
-    - Why: the picture of a clip is premultiplied, and its alpha holds the crop and the soft edge. The placement then composites it as any clip with alpha.
+    - It clamps the key to 0 to 1 and puts it in the place of the alpha. The colors without their alpha get the key as their alpha.
+    - Why: the alpha of the media is not in the measured alpha. The picture of a clip is premultiplied, and the placement composites it as any clip with alpha.
+    - The alpha of the picture also holds the crop and the soft edge. These go too.
+    - An Alpha Output with no link gets an `Alpha` pass with a key of 1.
+    - `Grade::stacked` takes the Alpha Output of the last layer that has one, also with no link.
     - The plans that read the picture into a node for analysis leave the Alpha Output out (`mask_plan`, `solo_plan`).
   - `key_steps` gives the steps of the key of a node. Each step folds one key into the key so far (`KeyFold`, `key_join`), in the order of the spec ([spec §8.21](../spec.md#821-color-page-nodes-pp-33853399-34093415)).
     - A corrector folds the key of its windows first, then the key of its qualifier, its Magic Mask and the key on its key input. A key mixer folds its Mask inputs, then its Matte inputs.
@@ -1158,6 +1167,19 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
     - `grade::passed` gives each output its own path. Thus the base of two outputs of one splitter is the input of the splitter.
   - A combiner takes the texture of its first input that has a link. A `Take` pass then puts the channel of each other linked input into it.
     - A `Clear` pass sets the channel of an input with no link to 0.
+  - A matte node has no input. Its picture comes from the file of a pool item (`MatteNode`, `Pass::Matte`).
+    - `render::mattes_of` gives each pool item that the matte nodes of a grade name, once (`MatteFile`). `Placed::mattes` carries them.
+    - `VideoFrames::matte_frames` reads the frame of each file for the source frame of the clip (`MatteFile::frame_at`). The frame loops.
+    - `VideoFrames::matte_picture` reads it with a `VideoFrames` of its own, at the timeline size. Thus the file takes the input stage of a clip.
+    - The picture with no alpha stays on the GPU (`Handoff::Held`). The alpha side comes back as a float frame with its alpha.
+      - Why: a held frame keeps only RGB.
+    - `MatteFile::alpha` is there only when a matte node of the item has `lum` off. Why: only that output reads the alpha of the file.
+    - The frames go with the layer to the screen (`MatteFrame`, `Matted`). `Blurred::mattes` puts them into textures of that layer (`MatteTexture`).
+      - The node thumbnails of the clip read the same textures (`Blurred::layer_mattes`).
+    - A `Matte` pass draws a texture into a register with `fs_matte`. It maps each pixel through `Spot::map`, as a window does.
+    - Outside the matte, each value is 0. A pool item with no texture also gives 0: the pass clears the register.
+    - The key outputs have key slots of their own (`KEY_SLOTS`, `key_of`). `matted` gives the Alpha a `Luma` pass with `lum` on.
+    - A `Spread` pass gives each color that a node reads. Thus an output that no node reads costs no pass.
   - A corrector whose picture no node reads gives only its key. It gets no `Correct` pass, except in `Graded::tapped`, where its thumbnail shows its picture.
   - `Keying::shaped` gives each window in pixels of the timeline frame, in the order of the join ([spec §8.23](../spec.md#823-windows-pp-32653279)). `fs_window_key` makes the key, with the Key Output.
   - `track_on` gives the matrix of a tracked window in pixels of the timeline frame, with y down.
@@ -1308,7 +1330,7 @@ The keyframes of a grade (`GradeKey`, the `grade.keys` requests, the Keyframes p
   - Why: the curve of a frame between keyframes is the blend of the two curves at each input (spec §8.34). A blend point by point gives another curve.
 - `GradeNode::key_output_at` gives the Key Output on a frame in the same way (`KeyOutput::blended`).
   - Invert cannot blend. It keeps the value of the keyframe before the frame.
-- `GradeNode::windows_at` gives the windows on a frame in the same way, each from its own keyframes (`GradeWindow::at`, `GradeWindow::blended`).
+- `GradeWindow::at` gives a window on a frame in the same way, from its own keyframes (`GradeWindow::blended`).
   - The Size blends by its scale (`circle_scale`, `linear_scale`), and `circle_size` or `linear_size` gives the Size back.
   - Why: on a circle, the radius moves in a straight line (spec §8.23).
   - On, Invert, Mask, the name, and a point list of another length keep the value of the keyframe before the frame.
@@ -1326,14 +1348,19 @@ The keyframes of a grade (`GradeKey`, the `grade.keys` requests, the Keyframes p
   - `frame.render` and the storyboard give `Finish` the timeline grade of their frame.
   - `Grade::at` also keeps only the maps of a Magic Mask on its frame (`Grade::is_masked`).
   - `Grade::at` also keeps only the matrix of each window track on its frame (`WindowTrack::held`, `Grade::is_tracked`).
-  - `Grade::at` adds the Frame mode keyframes of each window on its frame to the window values (`GradeWindow::move_at`). The result has no `moves`.
-    - Why: a keyframe of Frame mode holds a change, not the values. A change in Clip mode then moves the window on all keyframes, as the measurements show.
+  - `Grade::at` gives each window with its Frame mode keyframes on its frame (`GradeWindow::placed_at`). The result has no `moves`.
+    - A Frame mode keyframe holds a change, not the values (`GradeWindow::moved`). Why: a change in Clip mode then moves the window on all keyframes, as the measurements show.
+    - The keyframes of a window and its Frame mode keyframes make one list (`listed_around`). On a tie, the keyframe of the window comes first.
+    - Next to a Frame mode keyframe, the window blends linearly. Between two keyframes of the window, `GradeWindow::at` gives it.
+    - Between two Frame mode keyframes, `GradeWindow::move_at` gives the change. Before the first entry of the list, the change of `GradeWindow::move_at` goes on `GradeWindow::at`.
+    - Why: the measurements show one list with linear blends next to a Frame mode keyframe (spec §8.23).
 - `ops::grade_keys` changes the keyframes for `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.remove`.
   - `at` is a timeline time. On a clip, `Clip::content_at` gives its source frame (`ops::grade::frame_of`).
   - A new keyframe takes the values of the node on its frame, and the `start` and `end` of `Settings::dynamics_profile` (`GradeNode::key_here`).
   - `ops::grade_keys::add_marks` puts a Static keyframe with `edl` on each edit of the video tracks (`edl_frames`). `ops::grade_keys::remove_marks` removes only those.
   - With `GradeNode::auto_key` on, a change first adds a Dynamic keyframe on its frame (`GradeNode::auto_keyed`). `grade.set`, `grade.printer`, `grade.clear` and `grade.auto_color` call it (`ops::grade::auto_keyed`).
   - A change of a window goes to the keyframes of that window (`GradeWindow::change_at`). With `GradeWindow::auto_key` or `GradeNode::auto_key` on, it first adds a Dynamic keyframe to the window (`GradeWindow::key_here`).
+  - A new keyframe of a window takes the window on its frame with its Frame mode keyframes (`GradeWindow::placed_at`).
   - `window` limits a request to the keyframes of one window. Without it, a request acts on the node and on each window (`ops::grade_keys`).
   - The Keyframes panel shows one row for each node, with the keyframes of the node and of its windows (`GradeNode::marks`).
 - `grade.set` and `grade.printer` change the values with `GradeNode::change_at`:

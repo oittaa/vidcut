@@ -1,8 +1,8 @@
 use vidcut_core::color_spaces::{self, Light, Ootf};
 use vidcut_core::grade::{
     CURVE_TABLE, Graded, Grading, HALF_KNOTS, HSL_TABLE, Key, KeyFold, LOG_KNOTS, LogCurve,
-    MASK_TINT, MASK_TINT_LEVEL, MATTE_BLUR_STEP, Masking, Pass as GradePass, Qualifying,
-    THUMBNAIL_GRAY, TONE_EPS, TONE_SIZE, Tap, key_blur_spread, tone_filter,
+    MASK_TINT, MASK_TINT_LEVEL, MATTE_BLUR_STEP, MATTE_RADIUS_STEP, Masking, Pass as GradePass,
+    Qualifying, THUMBNAIL_GRAY, TONE_EPS, TONE_SIZE, Tap, key_blur_spread, tone_filter,
 };
 use vidcut_core::lru::{ByBytes, Lru};
 use vidcut_core::model::{
@@ -151,6 +151,7 @@ pub(super) struct Pipes {
     key_alpha: wgpu::RenderPipeline,
     key_qualify: wgpu::RenderPipeline,
     mask_key: wgpu::RenderPipeline,
+    matte: wgpu::RenderPipeline,
     key_morph: wgpu::RenderPipeline,
     key_levels: wgpu::RenderPipeline,
     mask_tint: wgpu::RenderPipeline,
@@ -285,6 +286,7 @@ impl Pipes {
             key_alpha: pipeline(&plain, "fs_key_alpha"),
             key_qualify: pipeline(&plain, "fs_key_qualify"),
             mask_key: pipeline(&of(&reading), "fs_mask_key"),
+            matte: pipeline(&plain, "fs_matte"),
             key_morph: pipeline(&plain, "fs_key_morph"),
             key_levels: pipeline(&plain, "fs_key_levels"),
             mask_tint: pipeline(&plain, "fs_mask_tint"),
@@ -1394,9 +1396,6 @@ fn convert_bytes(converting: &Converting, effect: &Working) -> Vec<u8> {
     let white = converting.white;
     let (into, inward) = converting.input.shader(white);
     let (onto, outward) = converting.output.shader(white);
-    let (camera, display) = Ootf::curves();
-    let (camera, camera_shape) = camera.shader(white);
-    let (display, display_shape) = display.shader(white);
     let tone = converting.tone;
     let mut out = Vec::new();
     let same = u32::from(converting.matrix == color_spaces::IDENTITY);
@@ -1422,17 +1421,17 @@ fn convert_bytes(converting: &Converting, effect: &Working) -> Vec<u8> {
     for row in converting.matrix {
         out.extend(float_bytes(&[row[0], row[1], row[2], 0.0]));
     }
-    for v in [camera, display, 0, 0] {
-        out.extend_from_slice(&v.to_le_bytes());
+    let inverse = converting.inverse.unwrap_or_else(Ootf::unit);
+    let forward = converting.forward.unwrap_or_else(Ootf::unit);
+    for look in [Ootf::unit(), inverse, forward] {
+        let (camera, camera_shape) = look.camera.shader(white);
+        let (display, display_shape) = look.display.shader(white);
+        for v in [camera, display, 0, 0] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend(float_bytes(&camera_shape));
+        out.extend(float_bytes(&display_shape));
     }
-    out.extend(float_bytes(&camera_shape));
-    out.extend(float_bytes(&display_shape));
-    let unit = Ootf {
-        scale: 1.0,
-        gain: 1.0,
-    };
-    let inverse = converting.inverse.unwrap_or(unit);
-    let forward = converting.forward.unwrap_or(unit);
     out.extend(float_bytes(&[
         inverse.scale,
         inverse.gain,
@@ -1527,6 +1526,47 @@ struct Worked {
     masks: Option<[Texture; 2]>,
     padded: Option<[Texture; 2]>,
     across: Option<Texture>,
+    mattes: Vec<Vec<MatteTexture>>,
+    layer: usize,
+}
+
+pub(super) struct MatteTexture {
+    media: String,
+    alpha: bool,
+    size: (u32, u32),
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    kept: Option<wgpu::Buffer>,
+}
+
+impl MatteTexture {
+    fn new(gpu: &Gpu, size: (u32, u32)) -> Self {
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("vidcut matte"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        Self {
+            media: String::new(),
+            alpha: false,
+            size,
+            texture,
+            view,
+            kept: None,
+        }
+    }
 }
 
 fn uploaded(gpu: &Gpu, texture: &Texture, inked: &Inked) {
@@ -2003,6 +2043,7 @@ impl Blurred {
         self.worked.frame = [f64::from(frame.0), f64::from(frame.1)];
         self.layers.resize_with(n, || None);
         self.masks.resize_with(n, || None);
+        self.worked.mattes.resize_with(n, Vec::new);
     }
 
     pub(super) fn make_scratch(&mut self, gpu: &Gpu) {
@@ -2123,12 +2164,49 @@ impl Blurred {
         );
     }
 
+    pub(super) fn mattes(
+        &mut self,
+        gpu: &Gpu,
+        i: usize,
+        mattes: &[crate::player::Matted],
+        encoder: &mut wgpu::CommandEncoder,
+    ) {
+        let Some(kept) = self.worked.mattes.get_mut(i) else {
+            return;
+        };
+        let mut was = std::mem::take(kept);
+        for m in mattes {
+            let frame = m.picture.frame();
+            let size = (frame.width().max(1), frame.height().max(1));
+            let mut t = match was.iter().position(|t| t.size == size) {
+                Some(i) => was.swap_remove(i),
+                None => MatteTexture::new(gpu, size),
+            };
+            let Some((buffer, _)) = super::rgb_source(gpu, frame, &mut t.kept) else {
+                continue;
+            };
+            let depth = super::held::Depth::of(frame);
+            gpu.held
+                .unpack(&gpu.device, encoder, &buffer, &t.texture, depth);
+            t.media = m.media.clone();
+            t.alpha = m.alpha;
+            kept.push(t);
+        }
+    }
+
+    pub(super) fn layer_mattes(&self, i: usize) -> &[MatteTexture] {
+        self.worked.mattes.get(i).map_or(&[], Vec::as_slice)
+    }
+
     pub(super) fn drop_layer(&mut self, i: usize) {
         for t in [self.layers.get_mut(i), self.masks.get_mut(i)]
             .into_iter()
             .flatten()
         {
             *t = None;
+        }
+        if let Some(m) = self.worked.mattes.get_mut(i) {
+            m.clear();
         }
     }
 
@@ -2142,6 +2220,7 @@ impl Blurred {
     ) -> &wgpu::TextureView {
         let size = self.size;
         self.masks[i] = None;
+        self.worked.layer = i;
         let own = self.layers[i].get_or_insert_with(|| Texture::new(gpu, size));
         add(gpu, &own.view, drawn, encoder);
         let scratch = self
@@ -2188,6 +2267,7 @@ impl Blurred {
         encoder: &mut wgpu::CommandEncoder,
     ) -> (&wgpu::TextureView, &wgpu::TextureView, f64) {
         let size = self.size;
+        self.worked.layer = i;
         let own = self.layers[i].get_or_insert_with(|| Texture::new(gpu, size));
         add(gpu, &own.view, drawn, encoder);
         let mask = self.masks[i].get_or_insert_with(|| Texture::new(gpu, size));
@@ -2953,7 +3033,8 @@ fn finesse_into(
     encoder: &mut wgpu::CommandEncoder,
 ) {
     let size = on.texture.size();
-    let [rx, ry] = texel_spread(spot, (size.width, size.height), f64::from(f.radius));
+    let radius = MATTE_RADIUS_STEP * f64::from(f.radius) * spot.frame[0];
+    let [rx, ry] = texel_spread(spot, (size.width, size.height), radius);
     if f.radius > 0 && rx.max(ry) >= 1.0 {
         let ways: &[bool] = match f.mode {
             MorphMode::Shrink => &[false],
@@ -3088,15 +3169,59 @@ fn spread_into(
     }
 }
 
+fn matte_into(
+    gpu: &Gpu,
+    to: &Texture,
+    (media, alpha): (&str, bool),
+    (mattes, spot): (&[MatteTexture], &Spot),
+    encoder: &mut wgpu::CommandEncoder,
+) {
+    let found = mattes.iter().find(|t| t.media == media && t.alpha == alpha);
+    let Some(m) = found else {
+        drop(begin(encoder, &to.view, Some(wgpu::Color::TRANSPARENT)));
+        return;
+    };
+    let [m0, m1, m2, m3, m4, m5, m6, m7, m8] = spot.map;
+    let [w, h] = spot.frame;
+    let bytes = float_bytes(&[
+        m0,
+        m1,
+        m2,
+        0.0,
+        m3,
+        m4,
+        m5,
+        0.0,
+        m6,
+        m7,
+        m8,
+        0.0,
+        w,
+        h,
+        flag(alpha),
+        0.0,
+    ]);
+    draw_step(
+        gpu,
+        (&gpu.blur().matte, &bytes[..]),
+        Views::same(&m.view),
+        &to.view,
+        encoder,
+    );
+}
+
 fn pass_into(
     gpu: &Gpu,
     pass: &GradePass,
     at: &[&Texture],
-    (scratch, spare): (&[Texture; 2], &mut Spare),
+    (scratch, spare, mattes): (&[Texture; 2], &mut Spare, &[MatteTexture]),
     (blend, spot): (f64, &Spot),
     encoder: &mut wgpu::CommandEncoder,
 ) {
     match pass {
+        GradePass::Matte { to, media, alpha } => {
+            matte_into(gpu, at[*to], (media, *alpha), (mattes, spot), encoder);
+        }
         GradePass::Key { to, keying } => {
             key_into(gpu, at[*to], (keying, spot), (scratch, spare), encoder);
         }
@@ -3208,7 +3333,7 @@ fn pass_into(
 fn graded_into(
     gpu: &Gpu,
     own: &Texture,
-    (scratch, spare): (&[Texture; 2], &mut Spare),
+    (scratch, spare, mattes): (&[Texture; 2], &mut Spare, &[MatteTexture]),
     (graded, effect, spot): (&Graded, &Working, &Spot),
     encoder: &mut wgpu::CommandEncoder,
 ) {
@@ -3218,7 +3343,7 @@ fn graded_into(
     let at: Vec<&Texture> = std::iter::once(own).chain(&taken).collect();
     for pass in &graded.passes {
         let how = (effect.blend, spot);
-        pass_into(gpu, pass, &at, (scratch, &mut *spare), how, encoder);
+        pass_into(gpu, pass, &at, (scratch, &mut *spare, mattes), how, encoder);
     }
     registers_back(spare, size, taken);
 }
@@ -3289,7 +3414,7 @@ fn tap_into(
 pub(super) fn tapped_into(
     gpu: &Gpu,
     own: &Texture,
-    (scratch, spare): (&[Texture; 2], &mut Spare),
+    (scratch, spare, mattes): (&[Texture; 2], &mut Spare, &[MatteTexture]),
     (graded, back, frame): (&Graded, &[f64; 8], [f64; 2]),
     (atlas, places): (&wgpu::Texture, &[(u32, u32)]),
     encoder: &mut wgpu::CommandEncoder,
@@ -3310,7 +3435,7 @@ pub(super) fn tapped_into(
                 gpu,
                 pass,
                 &at,
-                (scratch, &mut *spare),
+                (scratch, &mut *spare, mattes),
                 (1.0, &spot),
                 encoder,
             );
@@ -3476,7 +3601,11 @@ fn effects_into(
             }
             Work::Grade { graded, back } => {
                 let spot = Spot::of(back, worked.frame);
-                let room = (scratch, &mut worked.spare);
+                let mattes = worked
+                    .mattes
+                    .get(worked.layer)
+                    .map_or(&[][..], Vec::as_slice);
+                let room = (scratch, &mut worked.spare, mattes);
                 graded_into(gpu, own, room, (graded.as_ref(), effect, &spot), encoder);
                 continue;
             }

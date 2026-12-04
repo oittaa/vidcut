@@ -3134,7 +3134,29 @@ fn clip_ids(ids: &[String]) -> Value {
     v
 }
 
+fn matte_target(p: &Project, matte: Option<&crate::model::Matte>, bin: bool) -> Result<()> {
+    let Some(of) = matte.and_then(|m| m.of.as_deref()) else {
+        return Ok(());
+    };
+    if bin {
+        return Err(Error::usage(
+            "a clip matte goes with its pool item: give no bin",
+        ));
+    }
+    let item = p
+        .pooled(of)
+        .ok_or_else(|| Error::not_found(format!("no media {of}")))?;
+    if item.matte.is_some() {
+        return Err(Error::invalid(format!("{of} is a matte itself")));
+    }
+    Ok(())
+}
+
 fn remove_media(p: &mut Project, media: &str) {
+    let mattes: Vec<String> = p.clip_mattes(media).map(|m| m.id.clone()).collect();
+    for m in &mattes {
+        remove_media(p, m);
+    }
     if let Some(m) = p.media.iter_mut().find(|m| m.id == media) {
         m.removed = true;
         m.bin.clear();
@@ -3205,11 +3227,16 @@ fn drop_unused_removed(p: &mut Project) {
     if !p.media.iter().any(|m| m.removed) {
         return;
     }
-    let unused: HashSet<String> = (p.media.iter())
-        .filter(|m| m.removed && !p.is_used(&m.id))
-        .map(|m| m.id.clone())
-        .collect();
-    p.media.retain(|m| !unused.contains(&m.id));
+    loop {
+        let unused: HashSet<String> = (p.media.iter())
+            .filter(|m| m.removed && !p.is_used(&m.id) && p.clip_mattes_kept(&m.id).is_none())
+            .map(|m| m.id.clone())
+            .collect();
+        if unused.is_empty() {
+            return;
+        }
+        p.media.retain(|m| !unused.contains(&m.id));
+    }
 }
 
 fn copied_json(
@@ -3536,12 +3563,14 @@ fn mutate(
             bin,
             sequence,
             fps,
+            matte,
         } => {
             if fps.is_some() && !sequence {
                 return Err(Error::usage(
                     "fps is the frame rate of image sequences: add them with sequence",
                 ));
             }
+            matte_target(p, matte.as_ref(), bin.is_some())?;
             let mut ids = Vec::new();
             let mut files = PoolFiles::of(p);
             for path in paths {
@@ -3549,8 +3578,14 @@ fn mutate(
                     true => env.probe_sequence(path, fps.unwrap_or(p.fps()))?,
                     false => env.probe(path)?,
                 };
+                if matte.is_some() && probed.info.video.is_none() {
+                    return Err(Error::invalid(format!(
+                        "{} has no pictures to be a matte",
+                        path.display()
+                    )));
+                }
                 let still = still_secs(p, env)?;
-                let (id, subclips) = add_media(p, &mut files, probed, still);
+                let (id, subclips) = add_media(p, &mut files, (probed, matte.as_ref()), still);
                 for id in std::iter::once(id).chain(subclips) {
                     if !ids.contains(&id) {
                         ids.push(id);
@@ -5553,6 +5588,7 @@ fn mutate(
             clips,
             position,
             zoom,
+            zoom_link,
             rotation,
             anchor,
             pitch,
@@ -5589,6 +5625,7 @@ fn mutate(
                     .as_ref()
                     .map(|z| ops::picture::zoom(&z.to_vec(), "picture"))
                     .transpose()?,
+                zoom_link: *zoom_link,
                 rotation: *rotation,
                 anchor: anchor
                     .as_deref()
@@ -5716,9 +5753,13 @@ fn mutate(
             node,
             place,
             window,
+            matte,
         } => {
             let of = grade_of(p, clip, (*timeline, *layer, *group), playhead)?;
-            ops::grade::add(p, &of, *add, (*node, *place), *window)?
+            let matte = (matte.as_deref())
+                .map(|m| ops::grade_mattes::node_of(p, &of, m))
+                .transpose()?;
+            ops::grade::add(p, &of, *add, (*node, *place), (*window, matte))?
         }
         Request::GalleryGrab {
             at,
@@ -6312,11 +6353,27 @@ fn mutate(
         }
         Request::GradeMaskTrack { .. } => {
             let edit = mask_track(p, request, playhead)?;
-            if !dry_run && let Some(need) = &edit.need {
-                mask_tracked(env, need)?;
+            if !dry_run {
+                for need in &edit.needs {
+                    mask_made(env, need)?;
+                }
+                if let Some(need) = &edit.need {
+                    mask_tracked(env, need)?;
+                }
             }
             ops::grade_masks::put(p, &edit.of, edit.n, edit.mask)?;
             edit.out
+        }
+        Request::GradeMaskRetrack { download } => {
+            let mut after = p.clone();
+            let (frames, needs) = mask_retrack(&mut after, *download)?;
+            if !dry_run {
+                for need in &needs {
+                    mask_tracked(env, need)?;
+                }
+            }
+            *p = after;
+            json!({ "frames": frames })
         }
         Request::GradeWindowPaste {
             clip,
@@ -7257,14 +7314,14 @@ impl PoolFiles {
     fn find<'p>(
         &self,
         p: &'p Project,
-        path: &Path,
-        sequence: &Option<ImageSequence>,
+        (path, sequence): (&Path, &Option<ImageSequence>),
+        matte: Option<&crate::model::Matte>,
     ) -> Option<&'p Media> {
         self.0
             .get(path)?
             .iter()
             .map(|&i| &p.media[i])
-            .filter(|m| &m.sequence == sequence)
+            .filter(|m| &m.sequence == sequence && m.matte.as_ref() == matte)
             .min_by_key(|m| m.removed)
     }
 
@@ -7278,11 +7335,12 @@ impl PoolFiles {
 fn add_media(
     p: &mut Project,
     files: &mut PoolFiles,
-    probed: ProbedMedia,
+    (probed, matte): (ProbedMedia, Option<&crate::model::Matte>),
     still: f64,
 ) -> (String, Vec<String>) {
     let removed: Vec<(String, bool)> = (p.media.iter())
         .filter(|m| m.removed && m.path == probed.path && m.sequence == probed.sequence)
+        .filter(|m| m.matte.as_ref() == matte)
         .map(|m| (m.id.clone(), m.subclip.is_some()))
         .collect();
     let mut subclips = Vec::new();
@@ -7291,7 +7349,7 @@ fn add_media(
             subclips.push(id);
         }
     }
-    if let Some(existing) = files.find(p, &probed.path, &probed.sequence)
+    if let Some(existing) = files.find(p, (&probed.path, &probed.sequence), matte)
         && !existing.removed
     {
         return (existing.id.clone(), subclips);
@@ -7342,6 +7400,7 @@ fn add_media(
         subclip: None,
         markers: Vec::new(),
         removed: false,
+        matte: matte.cloned(),
     });
     files.note(p, p.media.len() - 1);
     (id, subclips)
@@ -7448,7 +7507,7 @@ fn add_folder(
             }
         };
         let still = still_secs(p, env)?;
-        let (id, subclips) = add_media(p, files, probed, still);
+        let (id, subclips) = add_media(p, files, (probed, None), still);
         let added: Vec<String> = std::iter::once(id).chain(subclips).collect();
         ops::move_media(p, &added, bin)?;
         for id in added {
@@ -7755,7 +7814,7 @@ fn find_media<'a>(
         match probed {
             Some(probed) => {
                 let still = still_secs(p, env)?;
-                let (id, _) = add_media(p, &mut files, probed, still);
+                let (id, _) = add_media(p, &mut files, (probed, None), still);
                 if found.insert(id.clone()) {
                     media.push(id.clone());
                 }
@@ -9058,12 +9117,15 @@ fn join_pool(
     let mut ids = HashMap::new();
     let mut files = PoolFiles::of(p);
     for m in meta.media.iter().filter(|m| wanted.contains(&m.id)) {
+        let matte = (m.matte.as_ref()).map(|x| crate::model::Matte {
+            of: x.of.as_ref().and_then(|of| ids.get(of).cloned()),
+        });
         let same = match m.subclip {
             Some(s) => p
                 .media
                 .iter()
                 .find(|x| x.path == m.path && x.subclip.is_some_and(|own| own.same_part(s))),
-            None => files.find(p, &m.path, &m.sequence),
+            None => files.find(p, (&m.path, &m.sequence), matte.as_ref()),
         };
         let bin = match m.bin.as_str() {
             "" => bin.to_string(),
@@ -9095,6 +9157,7 @@ fn join_pool(
                     bin,
                     proxy: None,
                     removed: false,
+                    matte,
                     ..m.clone()
                 });
                 files.note(p, p.media.len() - 1);
@@ -10074,8 +10137,8 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
             }
             if *reset {
                 mask.finesse = crate::model::MaskFinesse::default();
-                mask.tracked = None;
                 mask.current = None;
+                mask.maps.clear();
             }
             if let Some(v) = invert {
                 mask.invert = *v;
@@ -10099,9 +10162,11 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
                 mask.quality = q;
                 mask.current = None;
                 mask.strokes.clear();
-                touched.extend(mask.clicks.iter().map(|c| (c.frame, c.subject)));
-                touched.sort_unstable();
-                touched.dedup();
+                if !*reset {
+                    touched.extend(mask.clicks.iter().map(|c| (c.frame, c.subject)));
+                    touched.sort_unstable();
+                    touched.dedup();
+                }
             }
             (of, n, mask, touched, Value::Null, *download)
         }
@@ -10140,7 +10205,7 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
                     removed?
                 }
                 (None, None) => {
-                    mask = crate::model::MagicMask::default();
+                    mask = ops::grade_masks::settings_of(&mask);
                     Vec::new()
                 }
             };
@@ -10165,16 +10230,26 @@ fn mask_maps(
     touched: &[(i64, u32)],
     download: bool,
 ) -> Result<Vec<MaskNeed>> {
-    let size = crate::masks::Size::of(mask.quality);
-    let mut frames: Vec<i64> = touched.iter().map(|v| v.0).collect();
-    frames.sort_unstable();
-    frames.dedup();
-    for &f in &frames {
+    for &(f, _) in touched {
         mask.current = ops::grade_masks::outdated(mask.current, mask.reference, f);
     }
     let current = mask.current;
     mask.maps
         .retain(|m| m.from.is_none() || current.is_some_and(|[a, b]| (a..=b).contains(&m.frame)));
+    click_maps(p, (of, n), mask, touched, download)
+}
+
+fn click_maps(
+    p: &Project,
+    (of, n): (&ops::grade::GradeOf, u32),
+    mask: &mut crate::model::MagicMask,
+    touched: &[(i64, u32)],
+    download: bool,
+) -> Result<Vec<MaskNeed>> {
+    let size = crate::masks::Size::of(mask.quality);
+    let mut frames: Vec<i64> = touched.iter().map(|v| v.0).collect();
+    frames.sort_unstable();
+    frames.dedup();
     let input = mask_input(p, of, n)?;
     let mut needs = Vec::new();
     for frame in frames {
@@ -10223,9 +10298,11 @@ pub struct TrackNeed {
     pub size: crate::masks::Size,
     pub source: std::path::PathBuf,
     pub at: i64,
+    pub clip: usize,
     pub backward: bool,
     pub forward: bool,
     pub subjects: Vec<Vec<crate::masks::Point>>,
+    pub later: Vec<(i64, usize, Vec<crate::masks::Point>)>,
     pub names: Vec<(i64, usize, String)>,
     pub download: bool,
 }
@@ -10234,6 +10311,7 @@ struct TrackEdit {
     of: ops::grade::GradeOf,
     n: u32,
     mask: crate::model::MagicMask,
+    needs: Vec<MaskNeed>,
     need: Option<TrackNeed>,
     out: Value,
 }
@@ -10301,22 +10379,40 @@ fn mask_track(p: &Project, request: &Request, playhead: Option<i64>) -> Result<T
     let clicked: Vec<Vec<crate::masks::Point>> = (subjects.iter())
         .map(|s| ops::grade_masks::points(&mask, frame, *s))
         .collect();
+    let mut bare: Vec<(i64, u32)> = (std::iter::once(frame).chain(reached.iter().map(|v| v.1)))
+        .flat_map(|f| {
+            ops::grade_masks::clicked_subjects(&mask, f)
+                .into_iter()
+                .map(move |s| (f, s))
+        })
+        .filter(|(f, s)| !(mask.maps.iter()).any(|m| m.frame == *f && m.subject == *s))
+        .collect();
+    bare.sort_unstable();
+    bare.dedup();
+    let needs = click_maps(p, (&of, n), &mut mask, &bare, *download)?;
     let mut names = Vec::new();
     let mut made = Vec::new();
+    let mut later = Vec::new();
     for &(i, f) in &reached {
         for (k, &s) in subjects.iter().enumerate() {
-            let stays = !ops::grade_masks::points(&mask, f, s).is_empty();
+            let points = ops::grade_masks::points(&mask, f, s);
+            let stays = !points.is_empty();
+            if stays {
+                later.push((i, k, points));
+            }
             if stays && crate::masks::RULES.clicked_stays {
                 continue;
             }
-            let looked = format!("{input}\ntrack {frame} {f}");
-            let name = crate::masks::name(size.model().id, &looked, &clicked[k]);
+            let start = ops::grade_masks::track_start(&mask, frame, f, s);
+            let looked = format!("{input}\ntrack {start} {f}");
+            let carried = ops::grade_masks::points(&mask, start, s);
+            let name = crate::masks::name(size.model().id, &looked, &carried);
             names.push((i, k, name.clone()));
             made.push(crate::model::MaskMap {
                 frame: f,
                 subject: s,
                 name,
-                from: Some(frame),
+                from: Some(start),
             });
         }
     }
@@ -10346,9 +10442,11 @@ fn mask_track(p: &Project, request: &Request, playhead: Option<i64>) -> Result<T
         size,
         source,
         at: t - t0,
+        clip: usize::try_from(c.duration).unwrap_or(0),
         backward: way.backward(),
         forward: way.forward(),
         subjects: clicked,
+        later,
         names,
         download: *download,
     });
@@ -10356,9 +10454,74 @@ fn mask_track(p: &Project, request: &Request, playhead: Option<i64>) -> Result<T
         of,
         n,
         mask,
+        needs,
         need,
         out,
     })
+}
+
+fn mask_retrack(p: &mut Project, download: bool) -> Result<(usize, Vec<TrackNeed>)> {
+    let mut found = Vec::new();
+    for c in p.tracks.iter().flat_map(|t| &t.clips).filter(|c| c.enabled) {
+        let Some(whole) = graded(c) else {
+            continue;
+        };
+        for (i, g) in std::iter::once(whole).chain(&whole.layers).enumerate() {
+            for (k, d) in g.nodes.iter().enumerate() {
+                let stale = (d.magic_mask.as_ref()).is_some_and(|m| m.stale().next().is_some());
+                if stale {
+                    found.push((c.id.clone(), i + 1, k as u32 + 1));
+                }
+            }
+        }
+    }
+    let mut frames = 0;
+    let mut needs = Vec::new();
+    for (id, layer, node) in found {
+        let of = ops::grade::GradeOf::Clip(id.clone(), layer);
+        let Ok(mask) = ops::grade_masks::mask_of(p, &of, node) else {
+            continue;
+        };
+        let Some(r) = mask.reference else {
+            continue;
+        };
+        let before = mask.stale().count();
+        let ways = [
+            (
+                crate::model::TrackWay::Forward,
+                mask.stale().filter(|f| *f >= r).max().map(|f| f - r),
+            ),
+            (
+                crate::model::TrackWay::Backward,
+                mask.stale().filter(|f| *f < r).min().map(|f| r - f),
+            ),
+        ];
+        for (way, length) in ways {
+            let Some(length) = length.and_then(|v| u32::try_from(v).ok()) else {
+                continue;
+            };
+            let request = Request::GradeMaskTrack {
+                clip: Some(id.clone()),
+                layer: Some(layer),
+                node: Some(node),
+                way,
+                length: Some(length),
+                download,
+            };
+            let Ok(edit) = mask_track(p, &request, None) else {
+                continue;
+            };
+            needs.extend(edit.need);
+            ops::grade_masks::put(p, &edit.of, edit.n, edit.mask)?;
+        }
+        let after = ops::grade_masks::mask_of(p, &of, node).map_or(before, |m| m.stale().count());
+        frames += before.saturating_sub(after);
+    }
+    Ok((frames, needs))
+}
+
+pub fn mask_retrack_looks(p: &Project, download: bool) -> (usize, Vec<TrackNeed>) {
+    mask_retrack(&mut p.clone(), download).unwrap_or_default()
 }
 
 pub fn mask_tracked(env: &dyn Env, need: &TrackNeed) -> Result<()> {
@@ -10442,6 +10605,7 @@ fn track_remake(
     if !(missing.iter()).any(|m| ops::grade_masks::time_at(p, of, m.frame).is_ok()) {
         return None;
     }
+    let whole = p.clip(id)?.duration;
     let lo = ours.iter().map(|m| m.frame).chain([from]).min()?;
     let hi = ours.iter().map(|m| m.frame).chain([from]).max()?;
     let wide = widened(p, id, (lo, hi))?;
@@ -10457,15 +10621,26 @@ fn track_remake(
             Some((m.frame - lo, k, m.name.clone()))
         })
         .collect();
+    let mut later = Vec::new();
+    for g in (lo..=hi).filter(|g| *g != from) {
+        for (k, &s) in subjects.iter().enumerate() {
+            let points = ops::grade_masks::points(mask, g, s);
+            if !points.is_empty() {
+                later.push((g - lo, k, points));
+            }
+        }
+    }
     let source = (p.media(&c.media).map(|m| m.path.clone())).unwrap_or_default();
     Some(TrackNeed {
         plan,
         size: crate::masks::Size::of(mask.quality),
         source,
         at: from - lo,
+        clip: usize::try_from(whole).unwrap_or(0),
         backward: lo < from,
         forward: from < hi,
         subjects: clicked,
+        later,
         names,
         download,
     })
@@ -13177,6 +13352,9 @@ fn media_json(p: &Project, m: &Media, env: &dyn Env, proxies: &Path) -> Value {
     }
     if !m.bin.is_empty() {
         v["bin"] = json!(m.bin);
+    }
+    if let Some(x) = &m.matte {
+        v["matte"] = json!(x);
     }
     if let Some(c) = &m.color {
         v["color"] = json!(c);

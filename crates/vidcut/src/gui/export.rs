@@ -2236,6 +2236,7 @@ fn job_method(j: &JobInfo) -> Option<&'static str> {
         "find" => Some("motion.find"),
         "track" => Some("motion.track"),
         "mask_track" => Some("grade.mask.track"),
+        "mask_retrack" => Some("grade.mask.retrack"),
         "stabilize" => Some("picture.stabilize"),
         "reframe" => Some("picture.reframe"),
         _ => None,

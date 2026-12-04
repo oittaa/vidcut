@@ -260,7 +260,7 @@ cargo run --release -p vidcut-av --example make_fixture -- hevc10 mkv 3840x2160 
 - `kernel_check` runs GPU compute and attention kernels against a 64-bit float CPU reference with NaN guard bands.
 - `mask_bench [tiny|large|all] [--download] [--frames N] [--subjects 1|2] [--models DIR] [--compare]` times Magic Mask tracking on a synthetic 1280×720 scene.
   - It prints the adapter and active compute features, with no clip files needed.
-  - `--compare` compares the fast path against `VIDCUT_GPU_MATH=ref` and prints speedup and IoU.
+  - `--compare` checks mask IoU against `VIDCUT_GPU_MATH=ref` and prints the steady-state frame time, FPS and IoU.
 
 **The viewer's picture:** `vidcut frame render --at TIME --out F.png --viewer` draws a frame of the timeline as the viewer draws it, with no window.
 

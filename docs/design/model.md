@@ -157,6 +157,12 @@ classDiagram
     - It does so only when the project stays valid with the file as it is now. Else the file comes in as a new item, and the clips stay offline.
     - Why: a file can change at the same path, and the clips can then need frames that it no longer has.
   - `join_pool` puts a removed item of the same file back in the pool, with its id.
+  - A remove of an item also removes its clip mattes (`remove_media`).
+  - `drop_unused_removed` keeps a removed item while `Project::clip_mattes_kept` finds a matte of it. Thus `Matte::of` always names an item.
+- `Media::matte` marks a matte. `Matte::of` names the pool item of a clip matte (spec §3).
+  - `Project::clip_mattes` gives the clip mattes of an item in the pool. `PoolView::media` leaves them out, and the List view puts them under their item.
+  - `PoolFiles` and `add_media` take an item for a file only when its `matte` is the same. Thus one file can be a clip, a clip matte and a timeline matte.
+  - `join_pool` gives `of` the new id of the item. An item that does not come in leaves a timeline matte.
 - `tracks` are the video tracks, then the audio tracks. A video track holds pictures, and an audio track holds sound.
 - A clip on a video track carries its picture only. A clip on an audio track carries its sound in its `ClipAudio`. `validate` refuses sound on a video track.
 - A picture clip and its sound clips have one link group (`Clip::link`). A J/L cut is a sound clip that starts or ends apart from its picture.
@@ -164,6 +170,10 @@ classDiagram
 - An audio track has a `TrackFormat`: its channels and their order. It plays the first channels of each clip, as many as it has (spec §6).
 - `ClipAudio::channels` holds the channels of the stream that the clip holds. Empty means all of them.
   - `MediaInfo::sound_tracks` gives the sound tracks of a file. An edit puts one sound clip for each of them (`linked::with_sound`).
+    - A stream of 3 or 4 channels with `AudioInfo::split` gives a Mono sound track for each channel. Without it, the stream is one Adaptive track.
+    - The probe reads `split` from the header (`sound_header::Splits`): the format tag of a WAV, and the `chan` atom of each sound track of a MOV.
+    - Why not the channel layout of FFmpeg: it is the same for a WAVE_FORMAT_PCM header and for an EXTENSIBLE one with no mask.
+      - It is also the same for a `chan` atom with a layout tag and one with a bitmap.
   - `ops::ensure_sound_track` gives a new audio track the type of its sound track. A new A1 is Stereo.
   - Why: a new timeline has only V1, and the first sound makes A1. A new timeline in Resolve starts with a Stereo A1 (spec §6).
   - `MediaInfo::embedded` and `MediaInfo::of_embedded` count the channels of a file from 1, over all its streams (Audio Channel).
@@ -654,7 +664,7 @@ Writing:
   - A Text title or a scroll is one `TitlePart::Whole`.
   - A lower third is a `TitlePart::Lower` under a `TitlePart::Upper`, with a `TitlePart::Backing` under them when the title has a background. Each line has its own point, as in the file.
   - `Title::block_text` gives the text of a block.
-- A title's zoom has an X and a Y, as the zoom of a `Picture`: `zoom`, `zoom_keys` and `zoom_y`. `Title::scale` gives both.
+- A title's zoom has an X and a Y: `zoom`, `zoom_keys` and `zoom_y`. `Title::scale` gives both.
 - `zoom_link` is the Zoom link of the title, and of each `TitleLine`. It is a stored switch, because the link stays on when Zoom X and Zoom Y are different.
 - A handle of a title's position key is a point in the picture, not frames and a value. Thus it is not a `Handle` of the `Keyframe`:
   - `Title::place_at` gives the point on the path. It uses the same `cubic` as the other curves, at one speed along the length.
@@ -708,7 +718,7 @@ Writing:
 
 - Footage, a still, an image sequence, a compound clip, a drawing generator, a title or an adjustment clip can carry a `Picture`. A `Picture` holds ([spec D75](../spec.md#12-decisions-on-gaps-and-contradictions)):
   - `position`: where the middle of the whole picture goes, before the zoom and the rotation
-  - its `zoom` across and down, and its `rotation`
+  - its `zoom` across and down, its Zoom link (`zoom_link`), and its `rotation`
   - its `anchor`: the point that the zoom and the turn work about (`Picture::pivot`)
   - its `pitch` and its `yaw` (`Picture::pitch`, `Picture::yaw`)
   - its flips
@@ -722,8 +732,12 @@ Writing:
 - Each value is left out at its usual value. A picture that `Picture::is_usual` accepts only goes into the frame by the timeline's `Scaling`.
 - Each value of `keyframes::PictureValue` can hold `Keyframe`s beside the plain value. `Picture::is_usual` is false while a value has keyframes.
   - These values are position, zoom, rotation, the anchor point, pitch, yaw, each crop side, the crop softness and the opacity.
-  - `position_keys` holds X, and `position_y` holds Y, one number for each keyframe. Zoom and the anchor point do the same.
-  - A handle `value` moves X. Y keeps the handle `frames`, with a value offset of 0 (`value_paired`).
+  - `position_keys` holds X, and `position_y_keys` holds Y. Each list has its own frames, values and handles. Zoom does the same with `zoom_y_keys`.
+  - Each axis plays its own list (`Picture::channel_at`). An axis with no keyframes keeps its plain value.
+  - `anchor_keys` holds X of the anchor point, and `anchor_y_keys` holds Y, on the same frames. Why: the file keeps one key with X and Y.
+  - `Picture::paired` gives one key on each frame of either list, with X on the key and Y beside it. `Picture::keys_of` gives these keys.
+    - The `keyframes` requests and the Keyframes tab show these keys. An edit of one of them changes the key on that frame in each list.
+  - `Picture::set_handle` gives the handle to X. Y gets the same handle `frames`, with a value of 0 (`keyframes::y_keys`).
   - The keyframes of a compound clip count the frames of the compound clip.
   - An import at another rate moves the keyframes to the frames of the project (`at_project_rate`, `Picture::scale_times`), as it moves the volume keyframes.
 - `ops::picture` holds the edits:
@@ -894,6 +908,7 @@ Writing:
   - A path keeps one sample at least.
 - A Tracker has at most `Tracker::PATTERNS_KEPT` patterns. A path has at most `SAMPLES_KEPT` samples, `TRACKS_KEPT` parts and `BENDS_KEPT` bends.
 - The track of a grade window (`WindowTrack`) has at most `MATRICES_KEPT` matrices. `ops::grade::checked` refuses a longer list.
+- A gradient window (`WindowShape::Gradient`) has no track. `ops::grade::checked` and `grade.window.track.set` refuse one.
 - A grade window has at most `MOVES_KEPT` Frame mode keyframes (`WindowMove`). `ops::grade::checked` refuses a longer list.
 - `motion::samples_problem` is the check that the requests, `ops::paste`, `ops::picture::checked` and `validate::violations` share. `motion::parts_problem` checks the parts and the bends in the same places.
 - An OTIO file keeps the paths in the `Picture` of the `vidcut` metadata of the video item, on the same frames of the file.

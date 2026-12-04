@@ -1247,6 +1247,20 @@ pub struct Media {
     /// again puts it back. Left out while it is in the pool.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub removed: bool,
+    /// It is a matte: a clip matte of one pool item, or a timeline matte.
+    /// Left out for other media.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matte: Option<Matte>,
+}
+
+/// What a matte belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Matte {
+    /// The pool item that it is a clip matte of. The pool shows it under
+    /// that item. Left out for a timeline matte, which the pool shows as an
+    /// item of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<String>,
 }
 
 /// The part of a file that a subclip is, in frames from the file's first
@@ -2091,6 +2105,11 @@ pub struct AudioInfo {
     pub codec: String,
     pub sample_rate: u32,
     pub channels: u16,
+    /// Each channel of this stream of 3 or 4 channels is a Mono sound track
+    /// of its own, as its header asks. Left out when the channels make one
+    /// sound track.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub split: bool,
     /// Raw timestamp of the first sample in seconds.
     pub first_pts: f64,
     pub duration: f64,
@@ -2288,7 +2307,7 @@ pub struct Bus {
 
 pub const OUTPUTS_MOST: usize = 10;
 pub const BUSES_MOST: usize = 256;
-pub const BUS_CHANNELS_MOST: usize = 512;
+pub const BUS_CHANNELS_MOST: usize = 2048;
 
 impl Bus {
     pub fn first() -> Self {
@@ -2537,7 +2556,7 @@ impl MediaInfo {
         let mut out = Vec::new();
         for (k, a) in self.audio.iter().enumerate() {
             let stream = k as u32;
-            if a.channels >= SPLIT_FROM {
+            if a.channels >= SPLIT_FROM || a.split {
                 out.extend((0..u32::from(a.channels)).map(|ch| SoundTrack {
                     stream,
                     channels: vec![ch],
@@ -4917,32 +4936,36 @@ pub struct Picture {
     /// height as its scaling maps it, before the zoom, with Y down. Thus a
     /// narrower picture moves less. With an anchor away from the middle, the
     /// zoom and the rotation then move the middle about the anchor. Usual:
-    /// `[0.5, 0.5]`. With `position_keys`, the place at a frame is that curve.
+    /// `[0.5, 0.5]`. An axis with keyframes plays them in its place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<[f64; 2]>,
-    /// Position keyframes, one for X and Y (decision D75). `value` is X.
-    /// `position_y` is Y, one number for each keyframe, in the same order.
-    /// A handle value moves X. Y keeps the handle frames and a value
-    /// offset of 0. Left out when the position has no keyframes.
+    /// Position X keyframes (decision D75). X plays its own keyframes, and
+    /// Y plays `position_y_keys`. Without keyframes, an axis keeps its value
+    /// of `position`. Left out when X has no keyframes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub position_keys: Vec<Keyframe>,
-    /// Y of each `position_keys` entry. Left out with those keyframes.
+    /// Position Y keyframes, on frames of their own. Left out when Y has no
+    /// keyframes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub position_y: Vec<f64>,
+    pub position_y_keys: Vec<Keyframe>,
     /// How much larger it is drawn across and down, about its anchor, `[x,
     /// y]`, each from 0 to 100. At 0, it does not show. Usual: `[1, 1]`.
-    /// With `zoom_keys`, the zoom at a frame is that curve.
+    /// An axis with keyframes plays them in its place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zoom: Option<[f64; 2]>,
-    /// Zoom keyframes, one for X and Y (decision D75). `value` is X.
-    /// `zoom_y` is Y, one number for each keyframe, in the same order.
-    /// A handle value moves X. Y keeps the handle frames and a value
-    /// offset of 0. Left out when the zoom has no keyframes.
+    /// Zoom X keyframes (decision D75). X plays its own keyframes, and Y
+    /// plays `zoom_y_keys`. Without keyframes, an axis keeps its value of
+    /// `zoom`. Left out when X has no keyframes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub zoom_keys: Vec<Keyframe>,
-    /// Y of each `zoom_keys` entry. Left out with those keyframes.
+    /// Zoom Y keyframes, on frames of their own. Left out when Y has no
+    /// keyframes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub zoom_y: Vec<f64>,
+    pub zoom_y_keys: Vec<Keyframe>,
+    /// The Zoom link: `false` when it is off. Off, Zoom X and Zoom Y change
+    /// apart in the Inspector. It changes no zoom. Left out when on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom_link: Option<bool>,
     /// Degrees it is turned counterclockwise about its anchor, from -100000
     /// to 100000. Usual: 0. With `rotation_keys`, the angle at a frame is
     /// that curve.
@@ -4959,15 +4982,15 @@ pub struct Picture {
     /// point at a frame is that curve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<[f64; 2]>,
-    /// Anchor point keyframes, one for X and Y (decision D92). `value` is
-    /// X. `anchor_y` is Y, one number for each keyframe, in the same
-    /// order. A handle value moves X. Y keeps the handle frames and a
-    /// value offset of 0. Left out when the anchor point has no keyframes.
+    /// Anchor point X keyframes (decision D92), one for X and Y: Y has a
+    /// keyframe on each of their frames, in `anchor_y_keys`. Left out when
+    /// the anchor point has no keyframes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub anchor_keys: Vec<Keyframe>,
-    /// Y of each `anchor_keys` entry. Left out with those keyframes.
+    /// Anchor point Y keyframes, on the frames of `anchor_keys`. Left out
+    /// with those keyframes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub anchor_y: Vec<f64>,
+    pub anchor_y_keys: Vec<Keyframe>,
     /// Pitch about the middle of the picture, in its own axes, before the
     /// zoom and the rotation, from -1.5 to 1.5. Positive puts the top
     /// farther away. Usual: 0. With `pitch_keys`, the pitch at a frame is
@@ -5311,8 +5334,9 @@ pub struct GradeLink {
     /// The number of the node, or 0 for the picture that comes into the
     /// grade.
     pub node: u32,
-    /// The link leaves the key output of the node, not its RGB output. A
-    /// corrector and a key mixer have a key output. Left out when not.
+    /// The link leaves a key output of the node, not its RGB output. A
+    /// corrector, a key mixer and a matte node have a key output. Left out
+    /// when not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub key: bool,
     /// The order in which the links were made: a link made later has a
@@ -5323,20 +5347,21 @@ pub struct GradeLink {
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub made: u32,
     /// The RGB output of a splitter that the link leaves: 0 red, 1 green,
-    /// 2 blue. Left out at 0, the one RGB output of the other nodes.
+    /// 2 blue. With `key`, the key output of a matte node: 0 alpha, 1 red,
+    /// 2 green, 3 blue. Left out at 0, the one output of the other nodes.
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub output: u8,
 }
 
-/// An Alpha Output: its link gives the alpha of the clip. A key goes in as
-/// it is, clamped to 0 to 1, and a picture gives its Rec. 709 luma. The
-/// colors stay as the output gives them, and the clip goes over the tracks
-/// below as color x alpha + below x (1 - alpha). The node stack layers
-/// after it keep that alpha.
+/// An Alpha Output: its link gives the alpha of the clip, in place of the
+/// alpha of its media. A key goes in as it is, clamped to 0 to 1, and a
+/// picture gives its Rec. 709 luma. The colors stay as the output gives
+/// them, and the clip goes over the tracks below as color x alpha + below
+/// x (1 - alpha). The last node stack layer with an Alpha Output gives the
+/// alpha. A layer with none keeps the alpha of the layer before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct AlphaOutput {
-    /// What goes in. Left out when nothing goes in: then the Alpha Output
-    /// does not change the picture.
+    /// What goes in. Left out when nothing goes in: then the alpha is 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<GradeLink>,
 }
@@ -5371,6 +5396,13 @@ impl GradeLink {
         Self {
             output,
             ..Self::new(node, false)
+        }
+    }
+
+    pub fn matte_key(node: u32, output: u8) -> Self {
+        Self {
+            output,
+            ..Self::new(node, true)
         }
     }
 
@@ -5531,8 +5563,10 @@ impl Grade {
                 key_from: d.key_from.and_then(moved),
                 ..d.clone()
             }));
-            if let Some(l) = layer.alpha.and_then(|a| a.link) {
-                whole.alpha = Some(AlphaOutput { link: moved(l) });
+            if let Some(a) = layer.alpha {
+                whole.alpha = Some(AlphaOutput {
+                    link: a.link.and_then(moved),
+                });
             }
             whole.output = layer.output.and_then(moved);
         }
@@ -5782,13 +5816,15 @@ pub struct GradeWindow {
     /// The share of the key of the window, from 0 to 100. Usual: 100.
     pub opacity: f64,
     /// Where the picture under the window moves. The key of the window
-    /// moves with it. Only the `windows` of a node have it. Left out when
-    /// the window has no track.
+    /// moves with it. Only the `windows` of a node have it, and a gradient
+    /// has none. Left out when the window has no track.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track: Option<WindowTrack>,
     /// The keyframes of Frame mode, by frame. Each adds to the window
     /// values on its frame. Between two keyframes, the change blends
-    /// linearly. Before the first and after the last, it holds. Only the
+    /// linearly. Before the first and after the last, it holds. With `keys`,
+    /// they make one list: each `keys` entry holds its own window there, and
+    /// next to a Frame mode keyframe the window blends linearly. Only the
     /// `windows` of a node have them. Left out when the window has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moves: Vec<WindowMove>,
@@ -6064,7 +6100,8 @@ fn scaled_key((gain, offset, invert): (f64, f64, bool), key: f64) -> f64 {
 /// where all of them are. On a frame with no map, the mask is empty.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct MagicMask {
-    /// The clicks, in the order that they came.
+    /// The clicks, in the order that they came. With no click, the mask
+    /// keeps only Invert Mask, Quality and the Matte Finesse.
     pub clicks: Vec<MaskClick>,
     /// Invert Mask: the mask is where the subjects are not. Left out when
     /// off.
@@ -6119,6 +6156,14 @@ pub struct MaskStroke {
     /// Paint Stroke, under which the mask is 1.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub subtract: bool,
+}
+
+impl MagicMask {
+    pub fn stale(&self) -> impl Iterator<Item = i64> + '_ {
+        let [a, b] = self.tracked.unwrap_or([1, 0]);
+        let current = self.current;
+        (a..=b).filter(move |f| current.is_none_or(|[c, d]| !(c..=d).contains(f)))
+    }
 }
 
 /// The Quality of a Magic Mask.
@@ -6633,11 +6678,46 @@ pub enum GradeTool {
     /// that has a link. An input with no link gives 0 to its channel. At
     /// least one input needs a link. It has no key input or key output.
     Combiner,
+    /// It gives the picture of a file on each frame of the clip. It has no
+    /// input. Its RGB output gives the colors of the file. Its key outputs
+    /// give the alpha (`output` 0), red (1), green (2) and blue (3) of the
+    /// file. The picture fits into the frame, in the middle, and each
+    /// output is 0 outside the picture. On a clip frame, the matte shows
+    /// the source frame of the clip, counted from the first frame of its
+    /// file, modulo the frames of the matte. Only a clip grade has it.
+    Matte(MatteNode),
+}
+
+/// The file of a matte node and how its alpha goes out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MatteNode {
+    /// The pool item of the file: the clip's own item, a clip matte of it,
+    /// or a timeline matte. While the item is out of the pool, each output
+    /// gives 0.
+    pub media: String,
+    /// The alpha output gives the Rec. 709 luma of the colors. Off, it
+    /// gives the alpha of the file, or 1 for a file with no alpha.
+    pub lum: bool,
 }
 
 impl GradeTool {
     pub fn is_mixer(&self) -> bool {
         !matches!(self, Self::Corrector(_))
+    }
+
+    pub fn matte(&self) -> Option<&MatteNode> {
+        match self {
+            Self::Matte(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    pub fn key_outputs(&self) -> u8 {
+        match self {
+            Self::Corrector(_) | Self::KeyMixer { .. } => 1,
+            Self::Matte(_) => MATTE_KEYS,
+            _ => 0,
+        }
     }
 
     pub fn takes_inputs(&self) -> bool {
@@ -6656,6 +6736,8 @@ impl GradeTool {
 }
 
 pub const SPLIT_OUTPUTS: u8 = 3;
+
+pub const MATTE_KEYS: u8 = 4;
 
 pub const COMBINER_INPUTS: usize = 3;
 
@@ -9713,6 +9795,12 @@ pub struct ColorSpaceTransform {
     /// Off, it is 100 nits. Usual: true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diffuse_white_203: Option<bool>,
+    /// On, the OOTF of an ST2084 or HLG gamma is the PQ OOTF. Off, an HLG
+    /// gamma takes the HLG OOTF, with 1.0 of the scene light at 1200 nits,
+    /// and the inverse OOTF does nothing while the forward OOTF is on.
+    /// Usual: true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hdr_standard_conversion: Option<bool>,
 }
 
 /// How a color space transform fits the light of the input into the range
@@ -9787,6 +9875,9 @@ pub enum TransformSpace {
     /// DaVinci Wide Gamut.
     #[serde(rename = "davinci_wide_gamut")]
     DaVinciWideGamut,
+    /// DCDM: the axes of CIE XYZ. Use White Point Adaptation changes the
+    /// white to the DCI white: x 0.314, y 0.351.
+    Dcdm,
     /// DJI D-Gamut.
     DjiDGamut,
     /// Fujifilm F-Gamut C.
@@ -9822,7 +9913,7 @@ pub enum TransformSpace {
 }
 
 impl TransformSpace {
-    pub const ALL: [TransformSpace; 25] = [
+    pub const ALL: [TransformSpace; 26] = [
         Self::UseTimeline,
         Self::AcesAp0,
         Self::AcesAp1,
@@ -9832,6 +9923,7 @@ impl TransformSpace {
         Self::BlackmagicWideGamut,
         Self::CanonCinemaGamut,
         Self::DaVinciWideGamut,
+        Self::Dcdm,
         Self::DjiDGamut,
         Self::FujifilmFGamutC,
         Self::PanasonicVGamut,
@@ -9861,6 +9953,7 @@ impl TransformSpace {
             Self::BlackmagicWideGamut => "Blackmagic Design Wide Gamut Gen 4 / 5",
             Self::CanonCinemaGamut => "Canon Cinema Gamut",
             Self::DaVinciWideGamut => "DaVinci Wide Gamut",
+            Self::Dcdm => "DCDM",
             Self::DjiDGamut => "DJI D-Gamut",
             Self::FujifilmFGamutC => "Fujifilm F-Gamut C",
             Self::PanasonicVGamut => "Panasonic V-Gamut",
@@ -9915,6 +10008,8 @@ pub enum TransformGamma {
     /// DaVinci Intermediate.
     #[serde(rename = "davinci_intermediate")]
     DaVinciIntermediate,
+    /// DCI: a power of 2.6 of the light × 48 / 52.37, as DCDM X'Y'Z'.
+    Dci,
     /// DJI D-Log.
     DjiDLog,
     /// Fujifilm F-Log.
@@ -9982,7 +10077,7 @@ pub enum TransformGamma {
 }
 
 impl TransformGamma {
-    pub const ALL: [TransformGamma; 41] = [
+    pub const ALL: [TransformGamma; 42] = [
         Self::UseTimeline,
         Self::Acescct,
         Self::AdobeRgb,
@@ -9995,6 +10090,7 @@ impl TransformGamma {
         Self::CanonLog2,
         Self::CanonLog3,
         Self::DaVinciIntermediate,
+        Self::Dci,
         Self::DjiDLog,
         Self::FujifilmFLog,
         Self::FujifilmFLog2,
@@ -10040,6 +10136,7 @@ impl TransformGamma {
             Self::CanonLog2 => "Canon Log 2",
             Self::CanonLog3 => "Canon Log 3",
             Self::DaVinciIntermediate => "DaVinci Intermediate",
+            Self::Dci => "DCI",
             Self::DjiDLog => "DJI D-Log",
             Self::FujifilmFLog => "Fujifilm F-Log",
             Self::FujifilmFLog2 => "Fujifilm F-Log2",
@@ -11203,6 +11300,10 @@ impl ColorSpaceTransform {
 
     pub fn white_203(&self) -> bool {
         self.diffuse_white_203.unwrap_or(true)
+    }
+
+    pub fn standard_conversion(&self) -> bool {
+        self.hdr_standard_conversion.unwrap_or(true)
     }
 
     pub fn on_timeline(&self, timeline: Option<Hdr>) -> Self {
@@ -13859,6 +13960,15 @@ impl Project {
 
     pub fn pooled(&self, id: &str) -> Option<&Media> {
         self.media(id).filter(|m| !m.removed)
+    }
+
+    pub fn clip_mattes_kept(&self, of: &str) -> Option<&Media> {
+        (self.media.iter()).find(|m| m.matte.as_ref().and_then(|x| x.of.as_deref()) == Some(of))
+    }
+
+    pub fn clip_mattes<'a>(&'a self, of: &'a str) -> impl Iterator<Item = &'a Media> {
+        self.pool_media()
+            .filter(move |m| m.matte.as_ref().and_then(|x| x.of.as_deref()) == Some(of))
     }
 
     pub fn offline_in<'a>(&'a self, clips: impl IntoIterator<Item = &'a Clip>) -> Vec<&'a Media> {

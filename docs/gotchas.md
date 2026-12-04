@@ -740,6 +740,11 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
 - **An undo of a Magic Mask click turns all the tracked frames red.**
   - Red shows the frames that need a track again. The undo of an add, a delete or a move of a click did this (3 cases).
   - vidcut: Undo gives back the tracked maps of the step ([spec §8.29](spec.md#829-magic-mask-pp-32813289-3292-32963297)).
+- **Undo of a Magic Mask reset does not give back the track.**
+  - A reset of the Mask Settings turned all the tracked frames red. A render then tracked them again.
+  - The first Ctrl+Z after the render showed no change. The second gave back the values from before the reset (3 cases).
+  - The bar then was red, with no check. Thus the tracked state did not come back.
+  - vidcut: one Undo gives back the values and the tracked maps ([spec §8.29](spec.md#829-magic-mask-pp-32813289-3292-32963297)).
 - **Track Forward after a change of Quality can leave the last frame red.**
   - A change to Faster and back to Better turned all the tracked frames red. Track Forward from frame 0 then made frames 0 to 18 blue.
   - Frame 19, the last frame, stayed red, and Overall Track had no check. A second clip also had no check after the same steps.
@@ -1028,6 +1033,13 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - One frame before the end of a 100-frame blend, w is 1012.99/1024.
   - The start curves read the curve at u = floor(1024 t) / 1024.
   - vidcut does not copy this fault. `Dissolve::at` gives the curve itself ([spec §8.22](spec.md#822-color-page-keyframes-pp-34533465)).
+- **Resolve rounds the weights of a `.vlt` LUT to 1/256.**
+  - Grid point n of a `.vlt` table is at the input n / 16. The weight between two grid points is round(256 (16 x − n)) / 256.
+  - Thus the weights have 8 bits. On a ramp, a result can be off by 1/512 of the difference between two grid points.
+  - Red and blue follow this rule in each pixel of 3 renders of a ramp. In the same renders, green is one weight step off in 812 of 1920 pixels.
+    - These are the same pixels in the 3 renders. The cause is not measured.
+  - A `.cube` table is not measured for this rounding.
+  - vidcut does not copy this loss of precision. `through_cube` interpolates with weights in 32-bit floats ([spec](spec.md#the-lut-tables)).
 - **The Dynamic Attributes window of Resolve offers 11, but a keyframe does not keep it.**
   - The window draws Start 11 as a steep start. After OK, the keyframe has Start 1 and End 1. Start 11 also resets End.
   - A grade file with 11 renders as 1.
@@ -1245,11 +1257,21 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - A setting by hand in the Inspector gives the same. Thus the fault is not in the scripts.
   - The other 23 color spaces of vidcut convert with the primaries of their papers, within 5e-7.
   - vidcut does not copy this fault. Adobe RGB has the primaries of Adobe RGB (1998) (`TransformSpace::primaries`).
+- **Resolve's Gaussian Blur gives less blur for sigmas of about 9.0 to 10.6 px.**
+  - These are renders of Resolve Studio 21.2.1, at Strength 0.4.
+  - The sigma of the blur is 0.075 × Strength² × √(width × height), with the size of the picture on the frame.
+  - Under 9.0 px and over 10.6 px, renders are within 0.010 px of this rule.
+  - In the band, the blur is up to 0.33 px (3.5%) smaller. From 9.12 to 9.30 px of the rule, it stays near 9.08 px.
+  - vidcut does not copy this fault. Its sigma follows the rule at each size (`GaussianBlur::SPREAD`).
 - **With Tone Mapping Clip, Resolve's Color Space Transform gives 0 for a log code whose decode overflows 32-bit floats.**
   - Resolve then gives 0 in place of the top of the output.
   - Sony S-Log3 at a code of 10.27 or more shows it, to Sony S-Log3 and to ARRI LogC3.
   - ARRI LogC3 at a code of 9.94 shows it, to ARRI LogC3.
   - vidcut does not copy this fault. Such a value stops at the top of the output, as all large values do.
+- **Resolve's Color Space Transform gives NaN for an HLG code of 13.33 or more.**
+  - The gray code 13.11 gives a finite value. The gray code 13.33 gives NaN.
+  - Three transforms from Rec.2100 HLG show it: to Rec.709 Linear, to Rec.2020 Linear, and to Rec.709 Gamma 2.4 with Apply Inverse OOTF.
+  - vidcut does not copy this fault. Each step of the effect keeps its values finite (`finite` in `color_transform.wgsl`).
 
 ## Resolve's key files
 

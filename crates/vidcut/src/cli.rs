@@ -476,7 +476,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ),
     (
         "media.add",
-        "vidcut media add cam.mp4 screen.mkv --bin Interviews\n  vidcut media add renders/frame_000001.png --sequence --fps 60",
+        "vidcut media add cam.mp4 screen.mkv --bin Interviews\n  vidcut media add renders/frame_000001.png --sequence --fps 60\n  vidcut media add key.mov --matte '{\"of\":\"m1\"}'\n  vidcut media add grain.mov --matte '{}'",
     ),
     (
         "media.add_folder",

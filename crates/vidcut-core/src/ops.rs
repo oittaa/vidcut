@@ -16,6 +16,7 @@ pub mod generators;
 pub mod grade;
 pub mod grade_keys;
 pub mod grade_masks;
+pub mod grade_mattes;
 pub mod grade_windows;
 pub mod keyframes;
 pub mod linked;
@@ -338,6 +339,12 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
     if media.subtitles.is_some() {
         return Err(Error::invalid(format!(
             "{} is a subtitle file: put its cues on a subtitle track (subtitles.import with media)",
+            media.id
+        )));
+    }
+    if media.matte.is_some() {
+        return Err(Error::invalid(format!(
+            "{} is a matte: a matte makes no clip",
             media.id
         )));
     }

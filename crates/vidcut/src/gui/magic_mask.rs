@@ -289,7 +289,9 @@ fn click_list(ui: &mut Ui, mask: &MagicMask, rows: &Rows, sends: &mut Vec<Asks>)
                 .clicked()
             {
                 let mut asks = vec![("grade.mask.clear", target.clone())];
-                if let Some(t) = time_of(rows.p, rows.of, c.frame) {
+                if mask.clicks.len() > 1
+                    && let Some(t) = time_of(rows.p, rows.of, c.frame)
+                {
                     asks.push(("player.seek", json!({ "at": t })));
                 }
                 sends.push(asks);
@@ -433,7 +435,12 @@ fn mask_settings(
                     if ui.add_enabled(has, b).clicked() && mask.quality != q {
                         let params =
                             Workspace::mask_target(rows.of, rows.n, json!({ "quality": q }));
-                        sends.push(vec![("grade.mask.set", params)]);
+                        let mut asks = vec![("grade.mask.set", params)];
+                        let to = mask.reference.and_then(|r| time_of(rows.p, rows.of, r));
+                        if let Some(t) = to {
+                            asks.push(("player.seek", json!({ "at": t })));
+                        }
+                        sends.push(asks);
                     }
                 }
                 let back = egui::Button::new(icon::ARROW_COUNTER_CLOCKWISE).small();

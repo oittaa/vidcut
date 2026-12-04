@@ -87,13 +87,13 @@ fn a_bus_has_no_adaptive_format() {
 }
 
 #[test]
-fn the_buses_have_512_channels_at_most() {
+fn a_timeline_has_256_buses_at_most() {
     let mut f = with_sound();
-    for _ in 0..63 {
+    for _ in 0..255 {
         f.ok(req("bus.add", json!({"format": "7.1"})));
     }
     let e = f.err(req("bus.add", json!({"format": "7.1"})));
-    assert_eq!(e.message, "the buses have 514 channels, more than 512");
+    assert_eq!(e.message, "257 buses, more than 256");
 }
 
 #[test]

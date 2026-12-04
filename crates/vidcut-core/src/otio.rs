@@ -299,6 +299,7 @@ pub fn exported(c: &Clip, a: i64, b: i64) -> bool {
 
 fn with_picture(c: &Clip, effects: Vec<Value>, g: i64, source: i64) -> Vec<Value> {
     let out = match &c.picture {
+        None if crate::ops::picture::has_picture(c) => picture::with_link(effects, g, source),
         None => effects,
         Some(x) => {
             let x = crate::ops::picture::working((**x).clone());

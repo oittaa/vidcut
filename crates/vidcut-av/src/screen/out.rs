@@ -594,7 +594,7 @@ impl Screen {
             && layout
                 .planes
                 .iter()
-                .any(|p| matches!(p.kind, ALPHA | AYUV | RGBA | FLOAT_ALPHA))
+                .any(|p| matches!(p.kind, ALPHA | AYUV | RGBA | FLOAT_ALPHA | FLOAT_RGBA))
         {
             layout.alpha = match writing.premultiplied {
                 true => KEEPS_PREMULTIPLIED,

@@ -97,6 +97,11 @@ pub enum Request {
         /// Frame rate of the image sequences (default: the project's).
         #[serde(default)]
         fps: Option<Rational>,
+        /// Add the files as mattes: with `of`, clip mattes of that pool
+        /// item, which take no `bin`; without, timeline mattes. A file that
+        /// is already a matte of the same kind gives that item.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        matte: Option<crate::model::Matte>,
     },
     /// Bring a folder in as a bin, with a bin inside it for each folder in it.
     /// Subtitle files come in too, as with `media.add`. Files that aren't
@@ -1943,7 +1948,7 @@ pub enum Request {
     #[serde(rename = "bus.list")]
     BusList {},
     /// Add Bus: add a bus at the end of the list, at most 256 buses with
-    /// 512 channels in all. The bus takes the lowest number that no bus
+    /// 2048 channels in all. The bus takes the lowest number that no bus
     /// has: its id is `B` and that number. Left out, the name is Bus and
     /// that number. Returns the id of the bus as `bus`. No track outputs to
     /// it yet.
@@ -3164,11 +3169,11 @@ pub enum Request {
     },
 
     /// Where a clip's picture goes over the frame (`c3`, or `V2@15s`): the
-    /// `position` of its middle, its `zoom` across and down, its `rotation`,
-    /// its `anchor`, its `pitch`, its `yaw`, its flips, its `crop`, its
-    /// `dynamic_zoom` (null when it has none), its `composite_mode`, its
-    /// `opacity`, its `scaling` and its `stabilization`, every value given,
-    /// usual ones too. In `stabilization`, `stabilized` tells that the clip
+    /// `position` of its middle, its `zoom` across and down, its
+    /// `zoom_link`, its `rotation`, its `anchor`, its `pitch`, its `yaw`,
+    /// its flips, its `crop`, its `dynamic_zoom` (null when it has none),
+    /// its `composite_mode`, its `opacity`, its `scaling` and its
+    /// `stabilization`, every value given, usual ones too. In `stabilization`, `stabilized` tells that the clip
     /// has a correction, and `changed` that a value changed after it was made.
     #[serde(rename = "picture.get")]
     PictureGet { clip: ClipRef },
@@ -3197,6 +3202,10 @@ pub enum Request {
         /// usual size.
         #[serde(default)]
         zoom: Option<OneOrMany<f64>>,
+        /// The Zoom link: on or off. Off, Zoom X and Zoom Y change apart in
+        /// the Inspector. It changes no zoom.
+        #[serde(default)]
+        zoom_link: Option<bool>,
         /// Degrees turned counterclockwise about its anchor, from -100000
         /// to 100000; 0 for none.
         #[serde(default)]
@@ -3587,16 +3596,19 @@ pub enum Request {
         group: Option<GroupGrade>,
         add: GradeAdd,
         /// The node it goes beside: for `serial`, `before`, `parallel`,
-        /// `layer`, `outside` and `splitter_combiner`.
+        /// `layer`, `outside`, `splitter_combiner` and `matte`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
         /// Its place in the node editor, for `corrector`, `key_mixer`,
-        /// `splitter` and `combiner`.
+        /// `splitter`, `combiner` and a `matte` with no `node`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         place: Option<[f64; 2]>,
         /// The first window of this kind of the new corrector is on.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<WindowKind>,
+        /// The pool item of the file of the new node, for `matte`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        matte: Option<String>,
     },
     /// Take a node out of the grade of a clip, or with `timeline` of the
     /// timeline grade. A corrector or the output that took the picture of
@@ -3664,7 +3676,8 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         key: bool,
         /// The RGB output of the splitter `from`: 0 red, 1 green, 2 blue.
-        /// Left out: 0.
+        /// With `key`, the key output of the matte node `from`: 0 alpha, 1
+        /// red, 2 green, 3 blue. Left out: 0.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output: Option<u8>,
     },
@@ -4313,6 +4326,7 @@ pub enum Request {
     /// moves with it. The new track takes the place of the old one. The
     /// window values stay. The window gets Frame mode keyframes on the first
     /// and the last frame of the track, and on the first frame of the clip. `grade.get` shows the track of each window.
+    /// A gradient window takes no track.
     #[serde(rename = "grade.window.track.set")]
     GradeWindowTrackSet {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4489,8 +4503,8 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
         /// Reset the Mask Settings: Quality `faster` and the usual Matte
-        /// Finesse. The track ends: no frame stays tracked. The other values
-        /// of the request then apply.
+        /// Finesse. All the tracked frames need a track again, also when no
+        /// value changes. The other values of the request then apply.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         reset: bool,
         /// Invert Mask: the mask is where the subjects are not.
@@ -4545,7 +4559,8 @@ pub enum Request {
     /// Delete one click of the Magic Mask of a corrector of the grade of a
     /// clip, the clicks and paint strokes of one frame, or with neither all
     /// of them. The clicks after a deleted click move up. The mask of its
-    /// subject comes again from the clicks that stay.
+    /// subject comes again from the clicks that stay. With no click left,
+    /// the track goes, and Invert Mask, Quality and the Matte Finesse stay.
     #[serde(rename = "grade.mask.clear")]
     GradeMaskClear {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4575,12 +4590,13 @@ pub enum Request {
     /// subject on the frames that it has seen, and finds it again on the
     /// next frame. Each frame that the track reaches gets a map of each
     /// subject. A frame with clicks of a subject keeps the map of its
-    /// clicks. A track replaces the maps of the frames that it reaches. A
-    /// change of a click makes its frame and the tracked frames past it,
-    /// away from the reference frame, need a track again. Returns the
-    /// `subjects`, the
-    /// first and the last frame of the track (`first`, `last`), and the
-    /// count of the new `maps`.
+    /// clicks. Past that frame, away from the reference frame, the track
+    /// of the subject starts again from those clicks. A track replaces the
+    /// maps of the frames that it reaches. A change of a click makes its
+    /// frame and the tracked frames past it, away from the reference frame,
+    /// need a track again. Returns the `subjects`, the first and the last
+    /// frame of the track (`first`, `last`), and the count of the new
+    /// `maps`.
     #[serde(rename = "grade.mask.track")]
     GradeMaskTrack {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4600,6 +4616,20 @@ pub enum Request {
         /// goes to the start or the end of the clip.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         length: Option<u32>,
+        /// Download the model of the Quality when it is not on this
+        /// computer, checked against its SHA-256.
+        #[serde(default)]
+        download: bool,
+    },
+    /// Magic Mask: track again the frames that need a track, the red
+    /// frames of the Overall Track bar. It goes through each Magic Mask of
+    /// the clips of the timeline that are on. Each track starts at the
+    /// reference frame of its mask and reaches the last red frame in each
+    /// way. A mask with no click on its reference frame keeps its red
+    /// frames. An export and a render do this first, when they make a
+    /// picture. Returns the count of the `frames` that are no longer red.
+    #[serde(rename = "grade.mask.retrack")]
+    GradeMaskRetrack {
         /// Download the model of the Quality when it is not on this
         /// computer, checked against its SHA-256.
         #[serde(default)]
@@ -6804,6 +6834,17 @@ pub struct GradeNodeChange {
     /// where the node has no keyframe first adds a Dynamic keyframe there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_key: Option<bool>,
+    /// The pool item of the file of a matte node (Select Matte): the clip's
+    /// own item, a clip matte of it, or a timeline matte. The label becomes
+    /// the name of the item. `lum` turns on for a file with no alpha, and
+    /// off for a file with alpha.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matte: Option<String>,
+    /// The alpha output of a matte node gives the Rec. 709 luma of the
+    /// colors (Use Lum for Alpha Output). Off, it gives the alpha of the
+    /// file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lum: Option<bool>,
 }
 
 /// A palette of a corrector on the Color page.
@@ -6941,6 +6982,12 @@ pub enum GradeAdd {
     Splitter,
     /// A combiner whose three inputs take nothing, at `place`.
     Combiner,
+    /// A matte node of the pool item `matte`, as `grade.set` with `matte`
+    /// makes it. With `node`, a corrector, it goes below and to the left
+    /// of `node`, and its alpha output goes to the key input of `node`.
+    /// Without `node`, it joins nothing and goes at `place`. Only a clip
+    /// grade takes it.
+    Matte,
 }
 
 /// The channels of a printer point.
@@ -7031,9 +7078,9 @@ pub struct ExportParams {
     pub suffix: Option<String>,
     /// Leave the frame count out of the per-clip names. The count is the
     /// source timecode of the clip's first frame, in frames of the source,
-    /// with `video.filename_digits` digits (8 when unset). A movie name that
-    /// ends in a digit gets `_` before it. An image sequence numbers its
-    /// frames from it. Not with an image sequence.
+    /// with `video.filename_digits` digits (8 when unset). A name that ends
+    /// in a digit gets `_` before it. An image sequence numbers its frames
+    /// from it. Not with an image sequence.
     #[serde(default)]
     pub no_frame_count: bool,
     /// Put the clip's track and its place on the track (`V1-0001`) before
@@ -7517,10 +7564,14 @@ pub enum KeyParam {
     /// The pan of a clip's sound, from -100 to 100. A value past an end is
     /// set to that end.
     Pan,
-    /// Position X and Y, one keyframe for both: on a clip, as `position`
-    /// of `picture.set`; on a title, as fractions of the frame.
+    /// Position X and Y: on a clip, as `position` of `picture.set`; on a
+    /// title, as fractions of the frame. On a clip, X and Y each play
+    /// keyframes of their own, and a keyframe here is a frame of either.
+    /// On a title, one keyframe holds both.
     Position,
-    /// Zoom X and Y, one keyframe for both. One number in `value` sets both.
+    /// Zoom X and Y. One number in `value` sets both. On a clip, X and Y
+    /// each play keyframes of their own, and a keyframe here is a frame of
+    /// either. On a title, one keyframe holds both.
     Zoom,
     /// Rotation in degrees.
     Rotation,
@@ -10051,6 +10102,11 @@ pub struct KindChange {
     /// and HLG gammas is 203 nits, not 100.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diffuse_white_203: Option<bool>,
+    /// Whether a Color Space Transform uses the standard HDR conversion.
+    /// Off, an OOTF of an HLG gamma is the HLG OOTF, and the inverse OOTF
+    /// does nothing while the forward OOTF is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hdr_standard_conversion: Option<bool>,
 }
 
 /// A change to a clip's Dynamic Zoom: each field given replaces its own,

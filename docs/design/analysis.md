@@ -397,7 +397,7 @@ flowchart TD
     - Why runs, not shots: on a picture with no room, each shot change gave two keyframes at the same place.
     - The pixels are those of a frame whose long side is `LONG` pixels. Why: Resolve gives the same keyframes at two sizes of each shape of the frame.
     - Why the long side: in 9:16 and 16:9 timelines, the two sides give the same keyframes. In a 1:1 timeline, only the long side gives as many keyframes as Resolve.
-- `ops::picture::reframed` puts the keyframes in `Picture.position_keys` and `Picture.position_y`.
+- `ops::picture::reframed` puts the keyframes in `Picture.position_keys` and `Picture.position_y_keys`, on the same frames.
 - In a GUI, `Live::measuring` measures first, as a job of kind `reframe`. Headless, `work_first` measures on `vidcut-subjects`.
 
 ## Subject masks
@@ -416,8 +416,10 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 - `editor::mask_maps` makes the needs of the subjects that the request changed (`MaskNeed`).
   - Each changed frame outdates itself and the tracked frames past it, away from the reference frame (`grade_masks::outdated`). Their tracked maps go.
   - A change of Quality changes all the subjects of all the frames with clicks, and outdates all the tracked frames.
-  - A reset of the Mask Settings (`reset`) sets Quality and the Matte Finesse to the defaults. It also clears `tracked` and `current`, so the tracked maps go.
+  - A reset of the Mask Settings (`reset`) sets Quality and the Matte Finesse to the defaults. It also clears `current` and all the maps. Thus all of `tracked` is red, and the frames of the clicks have no map.
   - `grade.mask.clear` with `at` deletes the clicks of one frame in one step.
+  - A mask with no click left keeps only Invert Mask, Quality and the Matte Finesse (`grade_masks::settings_of`).
+    - `grade_masks::put` stores no mask when these are the defaults.
   - `masks::Size::of` gives the model from Quality: SAM 2.1 tiny for Faster, SAM 2.1 large for Better. Each need holds it.
     - Why no SAM 2.1 base+: it is slower than tiny, and its masks are not better.
     - On DAVIS 2017 val, with one click on each object, vidcut's J&F is 70.1 (tiny), 68.0 (base+) and 75.5 (large).
@@ -445,9 +447,12 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 - The subjects are those with clicks that are on, on the reference frame (`grade_masks::clicked_subjects`).
 - `mask_track_plan` gives the picture that comes into the corrector on all the frames of the track.
   - It is the plan of `solo_plan` over a range of frames. The grade keeps its keyframes, and the renderer resolves them on each frame.
-- Each frame of the clip that the track reaches gets a `MaskMap` with `from`, the reference frame.
+- Each frame of the clip that the track reaches gets a `MaskMap` with `from`, the frame of the clicks that its track started from.
+  - `grade_masks::track_start` gives that frame: the nearest frame with clicks of the subject between the reference frame and the map, else the reference frame.
+  - `TrackNeed::later` lists the frames with clicks of each subject that the track reaches, with their clicks.
   - The track replaces the maps of the frames that it reaches. It joins its frames to `tracked` and to `current`.
   - A retimed clip can show one frame of the clip on more than one frame of the timeline. The first of them that the track reaches gives the map.
+- A frame with clicks and no map of their subject gets the map of the clicks again (`editor::click_maps`, `TrackEdit::needs`).
 - The name of a tracked map is a digest of the model, the input of the node and the clicks of its subject. It also holds its own frame and the frame of the clicks.
 - `TrackNeed` lists the names with their frames in the plan. `editor::mask_tracked` runs `Env::subject_tracks` when the store lacks a name.
   - `Env::subject_tracks` gives the maps of each frame as it makes them. `mask_tracked` puts them into the store at once.
@@ -457,12 +462,23 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - `clicked_stays`: a frame with clicks of a subject keeps the map of its clicks.
 - The edge of the mask is `MASK_CUT` in the key shader.
 
+**The track before an export.** `grade.mask.retrack` goes through `editor::mask_retrack`:
+
+- It finds the masks with red frames (`MagicMask::stale`) on the clips of the open timeline that are on.
+- For each mask, it makes `grade.mask.track` edits from the reference frame. They reach the last red frame after it and the first red frame before it.
+- The result counts the frames that are no longer red.
+- `session::masks_first` tells if an export or a render makes a picture and finds red frames.
+  - Headless, `export.start` and `render.start` then apply the retrack as its own step (`session::tracked_first`).
+  - In a GUI, `Live::track_first` runs the retrack as a job. When its edit is done, `Live::start_after` starts the export or the render.
+- The report gets the note of `session::masks_note`. In a GUI, the `notes` of the `Job` carry it to the reply.
+
 **The Matte Finesse.** `grade_masks::finessed` checks the values of `grade.mask.set` and rounds them. A change makes no need and outdates no frame.
 
 - `grade_masks::checked` checks the same ranges for a whole mask, from `grade.set` or a project file.
 
 - `finesse_into` in vidcut-av changes the key on the GPU after `fs_mask_key`:
   - `fs_key_morph` takes the lowest or the highest value under the shape. Mode gives the passes, and Iterations repeats them.
+    - `MATTE_RADIUS_STEP` gives the size of the shape from Radius and the frame width.
   - `spread_into` blurs the key with the passes of the Key Input blur. `MATTE_BLUR_STEP` gives the sigma.
   - `fs_key_levels` applies In/Out Ratio, then Black Clip and White Clip.
 - A node whose only key is its Magic Mask takes the key with no join (`KeyFold::alone`).
@@ -482,7 +498,8 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - Track One Frame finds its `length` and its frame from `current` and the reference frame (`magic_mask::one_frame`).
   - The jumps to the first and the last frame stop at click frames and at the ends of `current` (`magic_mask::stop`).
   - Stop Tracking cancels the jobs of kind `mask_track`.
-- The delete button of a row also sends a `player.seek` to the frame of the click. A right-click opens Delete Stroke.
+- While other rows stay, the delete button of a row also sends a `player.seek` to the frame of the click. A right-click opens Delete Stroke.
+- A change of Quality also sends a `player.seek` to the reference frame.
 - Mask Settings hides the right half (`MaskPalette::hide_settings`).
 - The right half draws Quality and the Matte Finesse (`magic_mask::mask_settings`).
   - The round arrow next to Quality sends the reset.
@@ -524,6 +541,10 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - The way back reads parts of at most `PART_BYTES` forward. Then it gives the frames of each part to the model in reverse.
 - `Track::start` encodes the frame of the clicks. `Net::first` decodes each subject with its clicks and remembers the result.
 - `Track::next` encodes the next frame. For each subject, `Net::next` recalls the memory, decodes with no clicks, and remembers the result.
+  - On a frame of `mask::Later`, the subject gets a new `Bank`. `Net::first` decodes its clicks there, as on the frame of the clicks.
+  - Thus a map from a later frame is the same as the map of a track that starts there. `editor::track_remake` can make it again from that frame.
+- `Run::clip` is the frame count of the clip. The model normalizes the positions of the object pointers with it, also for a track with a `length`.
+  - Why: a track from the reference frame and a remake from a later frame then give the same maps.
 - Each subject has its own memory, a `Bank`. One encode of a frame serves all the subjects.
   - The memory holds the frame of the clicks and the last six frames, each as features of 64 × 64 × 64.
   - It also holds the object pointers of the last 16 frames: one token of the decoder of each frame.

@@ -539,6 +539,48 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - Relink Media finds the files in a folder that you select, and in its subfolders.
   - Relink… on a clip selects one file.
   - vidcut checks each file that it finds (deviation X1).
+- **Mattes** (pp. 373–375, 3421):
+  - A matte is a media file whose channels a grade can use as keys (p. 3421).
+  - Add to Media Pool as a Matte, in the menu of a file in Media Storage, adds the file as a matte (p. 375).
+    - With a clip selected in the pool, the file becomes a clip matte of that clip.
+    - With no clip selected, it becomes a timeline matte. The pool shows it as a clip of its own (p. 374).
+  - In Icon view, a clip with a clip matte has a badge. In List view, its clip mattes are under it (p. 375).
+  - Remove Selected Clips on a clip matte removes it. The grades that use it lose its key (p. 375).
+  - Measured in Resolve Studio 21.2, with mattes that a script added to 2 clips:
+    - In List view, a clip with clip mattes has an arrow on its left. Its list is folded at first (2 clips, 2 pages).
+    - The clip mattes are under the clip, indented, with a matte icon and gray text.
+    - In Thumbnail view, a clip matte is not an item. A still with clip mattes showed no matte badge (1 case).
+    - The clip mattes are in the order of their adding, not of their names (2 clips).
+    - A timeline matte is an item of its bin, of the type Matte. List view shows it with a matte icon and gray text.
+      - Thumbnail view shows its picture and a matte badge.
+    - Append with a clip matte or a timeline matte selected adds no clip (2 items, 2 ways each).
+    - The menu of a timeline matte has Clip Attributes. The menu of a clip matte has none, and fewer items. No menu has Rename.
+    - A clip and one of its clip mattes cannot be selected together (3 tries).
+    - Remove Selected Clip on a clip matte opens no dialog. The file stays on the disk (1 case).
+    - Remove Selected Clip on a clip asks first. Its clip mattes then go with it, and Undo gives back both (1 case).
+    - A move of a clip to another bin takes its clip mattes along (1 case).
+    - A file that was a timeline matte did not become a clip matte of a clip in the same bin (1 case).
+  - vidcut:
+    - `media.add` with `matte` adds the files as mattes. With `of`, they are clip mattes of that pool item. Without `of`, they are timeline mattes.
+    - A clip matte takes no `bin`. A matte needs pictures. A matte has no clip mattes of its own.
+    - vidcut has no Media Storage. Thus Add Clip Matte… in the menu of a pool clip opens a file dialog.
+      - Add Timeline Matte… in the menu of the empty pool does the same for a timeline matte.
+    - In List view, a clip with clip mattes has an arrow before its name. The arrow shows and hides them, as measured.
+      - They are hidden at first. They are rows under the clip, in the order of their adding.
+      - A matte row has a matte icon and gray text, as measured. A clip matte row is indented.
+    - The other views do not show clip mattes, as measured.
+    - A timeline matte has a matte badge at the lower right, as measured.
+      - A clip with clip mattes has one too, as the manual says (p. 374). The measured still had none (1 case).
+    - An edit with a matte makes no clip, as measured for Append. The request is an error. A matte has no Append to Timeline item.
+    - The menu of a clip matte has Clip Info…, Clip Color, the input LUT, Relink… and Remove from Pool.
+      - Thus it has no clip attributes, as measured.
+    - A selection does not hold a clip and one of its clip mattes, as measured.
+      - A click that would make such a selection selects the clicked item alone. A box keeps the clip (not measured).
+    - Remove from Pool removes a matte as it removes other items. Its matte nodes stay and give 0 ([§8.21](#821-color-page-nodes-pp-33853399-34093415)).
+    - Remove from Pool on a clip also removes its clip mattes, and Undo gives back both (1 case).
+    - A clip matte takes no bin. Thus a move of its clip to another bin takes it along, as measured.
+    - One file can be a pool clip, a clip matte of each clip and a timeline matte. Each is an item of its own.
+      - In Resolve, a file that was a timeline matte did not become a clip matte (1 case).
 - **Interaction:**
   - A click selects a clip.
   - In Source Clip mode, the Viewer shows the clip. In Source Tape mode, the playhead jumps to it (pp. 680, 704).
@@ -931,20 +973,26 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - An Adaptive track of more than 24 channels holds all its channels. In an Adaptive 36 track, channels 25 to 36 are in the output of All Timeline Tracks at their full level.
     - vidcut: it holds its first 24 channels, the speakers of 22.2 ([todo](todo/audio-page.md)). A bus of 24 channels or fewer gets the same sound.
 - **Sound tracks of a file:**
-  - A file has a sound track for each audio stream of one to four channels.
-    - The sound track is Mono for one channel, Stereo for two, and Adaptive 3 or 4 for more.
+  - A file has a sound track for each audio stream of one or two channels. It is Mono for one channel and Stereo for two.
   - A stream of five channels or more has a Mono sound track for each channel.
     - Measured by script on MOV streams of 7, 10, 12, 16 and 24 channels.
     - Measured by script on WAV streams of 5 to 10, 12, 16, 24, 32 and 36 channels.
     - vidcut does the same.
-  - Measured by script: a WAV stream of 3 or 4 channels with no channel mask has a Mono sound track for each channel.
-    - A MOV stream of 3.0 or quad has one Adaptive 3 or Adaptive 4 sound track.
-    - Not measured: a WAV with a channel mask of 3 or 4 channels, and a MOV stream of 3 or 4 channels with no layout. Thus the rule is not known.
-    - vidcut: a stream of 3 or 4 channels has one Adaptive sound track, in each kind of file ([todo](todo/gaps.md)).
+  - The header of a stream of 3 or 4 channels decides its sound tracks. It has one Adaptive track, or a Mono track for each channel.
+    - A WAV file with a WAVE_FORMAT_PCM header has a Mono track for each channel (2 files).
+    - A WAV file with a WAVE_FORMAT_EXTENSIBLE header has one Adaptive track, with each channel mask and with no mask (9 files).
+    - In a MOV file, a `chan` atom with a layout tag gives one Adaptive track (6 files, 6 tags).
+    - A `chan` atom with a channel bitmap gives a Mono track for each channel, also for 3.0, quad and 4.0 (5 files).
+    - A MOV stream with no `chan` atom has a Mono track for each channel (3 files).
+    - An ambisonic layout tag gives one track of the type Ambisonics 1st Order (3 files). This type is new in Resolve 21.2.1.
+    - Measured by script on 28 files. The timeline track of an ambisonic clip is not measured.
+    - vidcut does the same. It gives an ambisonic stream one Adaptive 4 track ([todo](todo/audio-page.md)).
+    - vidcut: a WAV header of another kind, such as IEEE float, gives a Mono track for each channel (not measured).
+    - vidcut: a `chan` atom with channel descriptions, and the files of other kinds such as MP4 and MXF, give one Adaptive track (not measured).
   - An edit makes one sound clip for each sound track of the file, all linked with the picture. Each clip goes on the next audio track (D24).
   - A new audio track gets the type of its sound track. An audio track that is there keeps its type. Thus A1 stays Stereo with a Mono clip.
     - vidcut: a new timeline has no A1. The edit that makes A1 makes it Stereo, as the A1 of a new timeline in Resolve is.
-  - A clip of a stream of three or four channels holds them all, on one track.
+  - A clip of an Adaptive 3 or 4 sound track holds all its channels, on one track.
   - An OTIO export writes `Audio Type` on each audio track. Measured by script for each type:
     - Mono, Stereo, 5.0, 5.1, 7.0 and 7.1 write their names. 5.1 Film and 7.1 Film write `5.1 Film` and `7.1 Film`.
     - LRC writes `3.0`. Adaptive n writes `Adaptive n`.
@@ -2247,7 +2295,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - On Center and Offset, Ease Out on the first key and Ease In on the last key do not stay set ([gotchas](gotchas.md#resolves-edits)).
 - **Keyframes in vidcut:**
   - A Text title and a lower third take keyframes on the position, the zoom and the rotation of the text: `text_position`, `text_zoom` and `text_rotation`. A scroll takes them only on the position of its text.
-  - The zoom of the text is one keyframe for X and Y, as on a clip (§8.15).
+  - The zoom of the text is one keyframe for X and Y.
   - Each line of a lower third takes its own keyframes. `upper_position`, `lower_position` and the like in the `keyframes` requests name the line.
   - The picture of the clip takes keyframes as on a media clip, with the same names. Its opacity is the opacity of the whole title.
   - The Keyframes tab of a title has the rows of its clip's picture. It also has the rows Text Position, Text Zoom and Text Rotation. The text of a scroll has only Text Position.
@@ -2373,7 +2421,9 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Details: D75.
 - **How they play:** a clip covers the tracks below it only where its picture covers the frame. Its composite mode mixes it with them. Its opacity and its soft edges let them show through. Details: D75.
 - **Keyframes** (D75):
-  - Position is one keyframe for X and Y. Zoom is one keyframe for X and Y. The anchor point is one keyframe for X and Y.
+  - Position X, Position Y, Zoom X and Zoom Y each play keyframes of their own, at their own frames. Measured in 10 cases.
+  - The Zoom link does not change how keyed Zoom X and Zoom Y play.
+  - The anchor point is one keyframe for X and Y.
   - Rotation, Pitch and Yaw are values of their own. Each crop side, Softness and Opacity are values of their own.
   - The flips have no keyframes.
   - Dynamic Zoom has no Keyframe button. Its two boxes stay at the ends of the clip.
@@ -2432,7 +2482,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - Dynamic Zoom, Composite, Speed and the other Audio rows have no switch ([gaps](todo/gaps.md)).
     - The label of a value that is not at its default is in the accent color. Such a value has its own Reset button.
     - With several clips, the accent color and the Reset show when one of the clips has such a value. A value that is off has no accent color, and its Reset does nothing.
-    - The link button of Zoom turns the link on again, and makes Zoom Y equal to Zoom X. A picture with two different zooms shows the link off.
+    - The link button of Zoom shows the Zoom link of the clip, `zoom_link` of `picture.set`. The link stays on when Zoom X and Zoom Y differ.
+    - A click that turns the link on makes Zoom Y equal to Zoom X. The Reset of Zoom turns the link on.
   - vidcut: its Audio section has Volume, Pan, Mute, Compressor, Noise Reduction and Voice Isolation for the selected clips with sound.
     - Mute does what Mute and Unmute in the right-click menu of the clip do.
     - A drag on Volume sends one change on release. The sound does not change during the drag.
@@ -2588,7 +2639,18 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - A 1920×1080 picture that fills its frame thus has a sigma of 0.05625 × Strength² × 1920.
     - Measured in Resolve 21.2, at Strength 0.4, with a picture that fills the frame: on 6 timelines, the sigma is within 0.11% of this rule.
     - The timelines are 1920×1080, 1080×1920, 1080×1080, 1080×1350, 720×1280 and 2160×3840.
-    - Not measured: a picture that does not fill the frame. Mosaic Blur and Glow follow the picture on the frame in the same way.
+    - A picture that does not fill the frame follows the picture on the frame, not the frame.
+      - A 1080×1350 picture in a 1080×1080 frame and a 1080×1080 picture in a 1920×1080 frame are within 0.09% of the rule.
+      - Pictures fit at a scale of 0.5, 0.5625 and 0.75 are within 0.010 px of the rule (4 cases, Resolve 21.2.1).
+    - Rule sigmas from about 9.0 to 10.6 px give less blur than the rule (Resolve 21.2.1, 10 cases).
+      - The sigma depends only on the rule sigma. Three shapes with a rule sigma of 9.72 px give 9.456 to 9.462 px.
+      - From 9.12 to 9.30 px of the rule, the sigma stays near 9.08 px.
+      - The largest difference is 0.33 px (3.5%), at 9.48 to 9.60 px. At 10.56 px it is 0.03 px.
+      - Under 9.0 px and over 10.6 px, the sigma is at most 0.010 px under the rule.
+      - Thus a 16:9 picture fit into a 9:16 frame of 1080×1920 gives 9.46 px, not 9.72 px (3 cases). The scale does not cause this.
+      - Not measured: the edges of the band to better than about 0.15 px, and the band at other Strength values.
+      - vidcut does not copy this fault ([gotchas](gotchas.md#resolves-renders)). It uses the rule at each sigma.
+    - vidcut: Mosaic Blur and Glow follow the picture on the frame in the same way (not measured).
   - A channel value multiplies the sigma of that channel in that direction. A value of 0 gives no blur.
   - The resolution of the source does not change the sigma.
   - It works on the code values of the timeline, with no conversion to linear light.
@@ -2958,6 +3020,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - Linear to Linear and Gamma 2.4 to Gamma 2.4 give the picture unchanged.
     - sRGB and Rec.709 are a line below their cut, also below 0. Above it, they are the curves of IEC 61966-2-1 and ITU-R BT.709.
     - Gamma 2.2, 2.4, 2.5 and 2.6 are pure powers. Adobe RGB is a pure power of 563 / 256. They mirror below 0.
+    - DCI is a power of 2.6 of the light × 48 / 52.37, the X'Y'Z' of SMPTE ST 428-1. It mirrors below 0 (1 case).
     - These curves are those of the papers of their makers, also outside 0 to 1:
       - ACEScct, Apple Log, ARRI LogC3 at EI 800, ARRI LogC4, Blackmagic Design Film Gen 5, DaVinci Intermediate, DJI D-Log.
       - Fujifilm F-Log2, Leica L-Log, Panasonic V-Log, RED Log3G10, Sony S-Log, Sony S-Log2 and Sony S-Log3.
@@ -2977,7 +3040,9 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - ACES (AP0) and ACES (AP1) have the ACES white: x 0.32168, y 0.33767.
     - P3-D60 has the white x 0.32169, y 0.3378. This is not the ACES white. P3-DCI has the white x 0.314, y 0.351.
     - XYZ (CIE) has the white E: x 1/3, y 1/3.
-    - DCDM has the white E with the box off. With the box on, DCDM to Rec.709 does not give plain CAT02. Its rule is not measured.
+    - DCDM has the three axes of CIE XYZ as its primaries, and the white E for its matrix. With the box off, only the primaries change.
+    - With the box on, a linear CAT02 changes the white of the input to the DCI white, x 0.314, y 0.351. Five cases show it.
+    - The cases: Rec.709, P3-D65 and ACES (AP0) to DCDM, DCDM to Rec.709, and Rec.709 to DCDM with the DCI gamma.
     - Adobe RGB converts nothing ([gotchas](gotchas.md#resolves-renders)). Adobe RGB to Rec.709, Rec.709 to Adobe RGB and Adobe RGB to Rec.2020 give the picture unchanged.
     - A setting by hand in the Inspector gives the same. Rec.709 to Rec.2020 by hand gives the values of the script.
   - The HDR gammas, with Rec.709 as both color spaces, both methods at None and both HDR boxes on:
@@ -3015,7 +3080,9 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - Thus the white of SDR, 1.0 in y, is 203 nits. L is the linear light of the HDR gamma.
     - The peak of a side, in y:
       - Display and Linear: 1. A scene gamma: the decode of its code 1, for example 38.42 for Sony S-Log3.
-      - ACEScct is different. Its output does not stop at the decode of its code 1, 222.86. It passes 247.9, the largest value of the test.
+      - ACEScct is different. Its output does not stop at the decode of its code 1, 222.86. It does not stop at 247.9 or 65504 either.
+      - The input 1024 gives 1.125571, with Tone Mapping None and Clip. ACEScc gives the same value. Three cases show it.
+      - Rec.2020 Linear to ACES (AP1) ACEScct, with Max. Output 1000, gives 0.744402 for 1024. This is the code of 10.0 (1 case).
       - Rec.2100 ST2084, Rec.2100 ST2084 (Scene) and each HLG item: 1000 nits. ST2084: 10000 nits.
       - The other ST2084 items: the nits of their names.
       - With a Gamma 2.4 output, each ST2084 input gives the same values. Thus the peak of an ST2084 input is not measured.
@@ -3026,13 +3093,15 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - When the peak of the input is above the peak of the output, the input stops at 0 and at the peak of the output.
       - This occurs in the input gamut. Sony S-Log3 to Rec.2100 ST2084 stops at 1000 nits here, not at 998.
       - The top of the output then stays the top of the output gamma, also with Max. Output. Two cases show it.
-      - Else Max. Output is also the top of the output.
+      - Else Max. Output is also the top of an output without HDR. For an HDR output, it is the limit below.
     - The low end of the output is 0, or the decode of the code 0 of the output gamma.
       - It is that decode when the decode is below 0 and the peak of the input is not below the peak of the output.
       - The pairs with a log output show it, for example Canon Log to Sony S-Log3 and ACEScct to Sony S-Log3.
     - When the peak of the input is below the peak of the output, the display light stops at 0 and at a limit.
       - The limit of a display, Linear or scene output is its top.
       - The limit of Rec.2100 HLG and Rec.2100 HLG (Scene) is 1000 nits. The limit of ARIB STD-B67 HLG is 1200 nits.
+      - With Max. Output on, the limit of an HDR output is Max. Output, also above 1000 nits. An HLG code still stops at 0.999694.
+      - Four cases show it, with Max. Output from 500 to 2000 nits. ARIB STD-B67 HLG and Rec.2100 HLG then give the same values (1 case).
       - The limit shows only in an HLG output, because the HLG curve uses the luminance of the three values.
     - When the peak of the input is not below the peak of the output, the display light does not stop.
       - Thus an HLG output takes the luminance of the colors before any stop. Sony S-Log3 and Rec.2100 ST2084 to Rec.2100 HLG show it.
@@ -3040,21 +3109,30 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - As an input, ARIB STD-B67 HLG gives the same values as Rec.2100 HLG (Scene).
     - The camera curve of Rec.709 uses 1.099 and 0.018 here too.
     - Resolve gives 0 for a log code whose decode overflows 32-bit floats ([gotchas](gotchas.md#resolves-renders)).
-    - The limit of an HLG output with Max. Output on is not measured.
   - Use HDR 203 Nits Diffuse White off, in 6 cases: 1.0 in linear light is 100 nits, in each step.
     - The ST2084 and HLG curves take 100 nits as 1.0. The scale of the HDR step of Tone Mapping Clip is 1.
     - The OOTF of an ST2084 or HLG gamma takes the light × 59.5208 × 100 / 10000, and the result comes out as it is.
     - A grey box keeps its value, and the value works: an HLG input to a Linear output shows it.
-  - Use HDR Standard Conversion off changes nothing with Tone Mapping None and the OOTF boxes off, in 2 cases.
+  - Use HDR Standard Conversion off changes nothing with Tone Mapping None and the OOTF boxes off, in 3 cases.
+  - Use HDR Standard Conversion off with the OOTF boxes, with Tone Mapping None, in 6 cases:
+    - An OOTF box of an ST2084, Gamma 2.4 or Linear side works as with Use HDR Standard Conversion on (3 cases).
+    - An OOTF box of an HLG side uses the HLG OOTF of BT.2100 (3 cases):
+      - The forward OOTF encodes the light in nits / 1200 with the HLG camera curve. Then the HLG curve of the output decodes it.
+      - Thus Gamma 2.4 to Rec.2100 HLG with Apply Forward OOTF gives the HLG camera curve of the light × 203 / 1200.
+      - The inverse OOTF is its reverse. The HLG curve of the input encodes the light, and the HLG camera curve decodes it.
+      - Thus a pixel with a luminance below 0 takes both floors of the HLG curve. It comes out 1.1308 times larger.
+    - With both OOTF boxes on, Apply Inverse OOTF does nothing. Two cases show it, so the rule is not measured.
 - **How the color space transform works in vidcut:**
   - It decodes the Input Gamma to linear light, and the inverse OOTF can follow. A 3 × 3 matrix changes the primaries.
   - Gamut Mapping Clip and the forward OOTF can follow. Then it encodes the Output Gamma.
   - A curve gives full range code values: 0 to 1 is 0 to 1023 of 10 bits.
-  - Each gamma of vidcut is the curve above. vidcut and Resolve give the same values for all 40 gammas, in both directions:
+  - Each gamma of vidcut is the curve above. vidcut and Resolve give the same values for 40 of its 41 gammas, in both directions:
     - For the 27 gammas without HDR, the difference is 3e-6 or less from −1.25 to 1.25, and 6e-5 or less of the value above.
+    - DCI is not in that set. Rec.709 Linear to DCDM DCI is within 2.5e-5 of the value, in 1 case. Its decode is not measured.
     - For the 10 ST2084 gammas, it is 3e-5 or less of the code value, and 6e-7 or less of the linear light.
     - For the 3 HLG gammas, it is 1.3e-4 or less of the code value, and 8e-6 or less of the linear light.
-    - An HLG code above 13 is past the range of 32-bit floats. Resolve gives NaN or Inf, and vidcut gives the largest float.
+    - Resolve gives NaN for an HLG code of 13.33 or more ([gotchas](gotchas.md#resolves-renders)).
+    - Each step of vidcut keeps its values finite. A value past the range of 32-bit floats becomes the largest float.
   - The OOTF and Gamut Mapping Clip match within 1.5e-4 of the value, in 23 cases.
     - One exception is HLG with the forward OOTF, where the luminance is near 0 and a value is below 0.
     - There, the 32-bit rounding of Resolve moves Yd. The difference is 5e-3 or less, in 240 pixels.
@@ -3070,12 +3148,15 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - XYZ (CIE) has the three axes of CIE XYZ as its primaries.
   - The whites of the color spaces are those above. The other color spaces have a D65 white.
   - vidcut and Resolve give the same values for the 23 color spaces other than Adobe RGB, within 5e-7, in 90 cases.
+  - DCDM matches within 6e-7 in 5 cases. Its matrix has the white E, and Use White Point Adaptation takes the DCI white.
   - vidcut converts Adobe RGB. Resolve does not.
   - With the same input and output, the picture does not change.
   - Tone Mapping Clip does the steps above (`place::Toning`). The shader finds the peaks and the low ends from the curves.
-    - The peak of ACEScct is the top of its curve, 65504. Values above 247.9 are not measured.
+    - The peak of ACEScct is the top of its curve, 65504. Thus the input 1024 gives 1.125571, as in Resolve.
     - The top of an HDR output is 2 nits below its peak.
-    - With Max. Output on, the limit of an HLG output is the lower of its limit and Max. Output (not measured).
+    - With Max. Output on, Max. Output is the limit of an HDR output. The top of the code stays the top of the curve.
+    - There, vidcut and Resolve give the same values within 1.6e-4 in 5 of 6 cases.
+    - Sony S-Log3 to Rec.2100 HLG is within 1.2e-3. Its largest differences have a luminance near 0, as below.
     - vidcut and Resolve give the same values for Tone Mapping Clip within 2.6e-4, in 119 of 121 cases.
     - Only one gray of 32 pixels is above 1e-4 in each case. It is at the cut of the Rec.709 camera curve.
     - Sony S-Log3 to Rec.2100 HLG is within 4.5e-4. Its 14 pixels above 2.6e-4 have a luminance near 0.
@@ -3085,33 +3166,44 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Only the curves above, Gamut Mapping Clip and Tone Mapping Clip stop the colors. Nothing else stops them at 0 or 1.
   - The alpha, with Use Alpha on: the effect works on the color without its alpha. Then the output is multiplied by the alpha.
     - The alpha does not change. Where the alpha is 0, the output is 0.
-    - Two renders of a picture with 460080 pixels of partial alpha show it. Use Alpha off is not measured.
+    - Two renders of a picture with 460080 pixels of partial alpha show it.
+    - Use Alpha off gives the same values, bit-equal, also the alpha. Four more renders with it off follow the same rule.
+    - Use Alpha off over a clip on another track is not measured.
   - Use timeline is the color space and the gamma of the timeline. Three timelines show it, as the input:
     - Rec.709 Gamma 2.4: Rec.709 and Gamma 2.4. Rec.2020 Gamma 2.4: Rec.2020 and Gamma 2.4.
     - Rec.2100 ST2084: Rec.2020 and Rec.2100 ST2084.
     - In each, the menus at Use timeline and the menus of the timeline give the same values within 7.6e-6.
-    - Use timeline as the output and the HLG timelines are not measured. p. 3543 does not tell what Use timeline is.
+    - Rec.2100 HLG: Rec.2020 and Rec.2100 HLG.
+    - As the output, Use timeline is the timeline color space too. The Rec.709 Gamma 2.4, Rec.2100 HLG and Rec.2100 ST2084 timelines show it.
+    - In the HLG and ST2084 timelines, Use timeline and the menus of the timeline are not bit-equal.
+      - For codes from 0 to 1, they differ by 1.7e-4 or less. The HLG timeline differs more above 1.
+    - Use timeline as the input and as the output gives the input, bit-equal, in the three timelines.
+    - p. 3543 does not tell what Use timeline is.
   - An OTIO export of Resolve does not hold the effect. Each of 21 clips with the effect has only a Dynamic Zoom effect, off.
 - **Color Space Transform in vidcut:**
   - The menus have the color spaces of `TransformSpace` and the gammas of `TransformGamma`, with the names and the order of the menus above.
-  - vidcut has 25 of the 48 color spaces and 41 of the 66 gammas ([todo](todo/color-space-transform.md)).
+  - vidcut has 26 of the 48 color spaces and 42 of the 66 gammas ([todo](todo/color-space-transform.md)).
   - The four menus are Use timeline by default. Thus a new effect changes nothing.
   - Use timeline is the timeline color space of the project (D50):
     - SDR: Rec.709 and Gamma 2.4. vidcut and Resolve give the same values within 7.9e-8 in that timeline.
-    - HDR PQ: Rec.2100 and Rec.2100 ST2084. HDR HLG: Rec.2100 and Rec.2100 HLG (not measured).
-    - The output takes the same rule (not measured). vidcut has no Rec.2020 Gamma 2.4 timeline.
+    - HDR PQ: Rec.2100 and Rec.2100 ST2084. HDR HLG: Rec.2100 and Rec.2100 HLG. The output takes the same rule.
+    - In the HLG and PQ timelines, vidcut and Resolve give the same values within 5.1e-4, for codes from 0 to 1.
+    - One exception is a code near black in the PQ timeline, within 5.5e-3. The menus of the timeline give the same difference.
+    - vidcut has no Rec.2020 Gamma 2.4 timeline.
   - Tone Mapping Method has None and Clip, and its default is None. Gamut Mapping Method has None and Clip ([todo](todo/color-space-transform.md)).
     - Clip has Use Custom Max. Output and Max. Output. Max. Output is grey until Use Custom Max. Output is on.
   - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation. They are always active, and the menus do not change them.
-  - Advanced also has Use HDR 203 Nits Diffuse White. It is grey when the output gamma is not HDR. Its value works also then.
-    - An output at Use timeline is HDR in an HDR timeline.
-  - vidcut does not have Use HDR Standard Conversion. It works as with that box on.
+  - Advanced also has Use HDR Standard Conversion and Use HDR 203 Nits Diffuse White. They are grey when the output gamma is not HDR.
+    - Their values work also then. An output at Use timeline is HDR in an HDR timeline.
+  - Use HDR Standard Conversion off works as above. vidcut and Resolve give the same values within 2.8e-4 in 7 cases.
+    - The HLG OOTF uses the HLG curve of the menus twice. Its camera curve is that curve with a gamma of 1.
+    - Rec.2100 ST2084 to Gamma 2.4 has 288 pixels near black above 1e-4. With the box on, it gives the same values.
   - Swap sets the input to the output and the output to the input, also the two OOTF boxes, in one undo step.
   - Max. Output takes keyframes. The menus and the boxes take none.
   - `effects.set` takes these values:
     - `input_color_space`, `input_gamma`, `output_color_space`, `output_gamma`, `tone_mapping`, `custom_max_output` and `max_output`.
-    - `gamut_mapping`, `forward_ootf`, `inverse_ootf`, `white_point_adaptation` and `diffuse_white_203`.
-  - The alpha works as in Resolve with Use Alpha on, within 1.9e-6 in two cases. Use Alpha off works the same (not measured).
+    - `gamut_mapping`, `forward_ootf`, `inverse_ootf`, `white_point_adaptation`, `diffuse_white_203` and `hdr_standard_conversion`.
+  - The alpha works as in Resolve, within 4.7e-6 in six cases. Four of them have Use Alpha off.
   - An OTIO file holds the effect in the vidcut metadata of the clip, as the other effects.
 - **Keyframes of effect values** (pp. 747, 1250–1251):
   - Each group of an applied effect in the Effects panel of the Inspector has a Keyframe button with Previous and Next buttons (p. 747).
@@ -4313,6 +4405,14 @@ The Color tab (pp. 2358–2360):
 - Gradient Type sets the form of a gradient (p. 2359). Usual: Linear.
   - The gradient works in pixels. Start and End are at (x × W, y × H). P is the pixel, S is Start and E is End.
   - Linear: the projection of P − S on E − S, as a part of the length from S to E. Before Start it is below 0.
+    - 24 renders at 1920x1080, 1080x1080, 1080x1920 and 1440x1080 agree with this rule to 0.00001:
+    - Pixel (i, j), with j from the top row, is at x = i ÷ (W − 1) and y = 1 − j ÷ (H − 1).
+    - r = H ÷ W, and d = End − Start. k = ((x − Sx) × dX + (y − Sy) × dY × r²) ÷ (dX² + dY² × r²).
+    - N = √((dX × (W − 1))² + (dY × (H − 1) × r)²). The part is (k − 1 ÷ (2N)) ÷ (1 − 1 ÷ N).
+    - Thus x = 0 is the center of the first column, and x = 1 is the center of the last column.
+    - A horizontal ramp ends half a pixel inside Start and End. A vertical ramp ends 0.5 × W ÷ H rows inside.
+    - N with W and H in place of W − 1 and H − 1 also agrees, to 0.000011. The renders do not separate the two.
+    - vidcut: with N of 1 or less, the part is k (not measured).
   - Reflect: the absolute value of Linear.
   - Square: the larger of the distances across and up from S to P, divided by the length from S to E.
   - Cross: the smaller of the two distances, divided by the length from S to E.
@@ -5652,6 +5752,65 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
     - Their Add Node submenu has Add Serial (Alt+S) and Add Serial Before (Shift+S).
   - vidcut: the Add Node submenu of a Splitter has only Add Serial Before ([todo](todo/color-page.md)).
 
+- **Matte nodes** (pp. 3421–3424):
+  - A clip matte or a timeline matte acts in a grade through a matte node (p. 3422).
+  - A drag of a clip from the Media Pool of the Color page into the Node Editor makes a matte node of it (p. 3421).
+  - A matte node has four key outputs and one RGB output (p. 3422).
+    - For a file with RGBA, the key outputs give Alpha, Red, Green and Blue. For a file with RGB, the first gives the luma (p. 3422).
+    - Use Lum for Alpha Output in the menu of the node gives the luma on the first output (p. 3422).
+    - The RGB output gives the colors of the file to an RGB input, for example of a Layer Mixer (p. 3422).
+  - Add Matte in the menu of a node adds a matte node. Its first output goes to the key input of that node (p. 3423).
+  - The Key palette of a matte node has its own controls: transform, flip, loop and freeze (pp. 3423–3424).
+  - Measured:
+    - The outputs, from the top: Alpha, Red, Green and Blue (key outputs), then RGB.
+    - The menu of a corrector has Add Matte after Channels. The menu of a group node has no Add Matte.
+    - Add Matte and Select Matte open the same submenu: the clip, a line, its clip mattes, a line, then Timeline Mattes (4 clips).
+      - With no clip matte, the submenu has only one line (1 clip).
+      - The clip mattes and the timeline mattes are in name order, not in the order of their adding (4 menus).
+      - `mk_[0000-0029].png` came before `mk10_[0000-0009].png` (1 menu).
+      - Select Matte shows a check mark on the matte of the node. Add Matte shows none.
+    - Add Matte puts the matte node below and to the left of the node. Its Alpha goes to the key input of the node.
+    - A new matte node has Use Lum for Alpha Output on.
+    - The menu of a matte node: Reset Node Grade, Node Label, Node Color, Lock Node, Add Node and Delete Node.
+      - Then it has Use Lum for Alpha Output and Select Matte.
+    - Select Matte changes the file of the node. The label changes to the new name, and the links stay (5 changes).
+      - It turns Use Lum on for a file with no alpha, and off for a file with alpha (3 changes).
+    - The node shows the name of its file. A long name is cut at the width of the node, with "..." (3 nodes).
+      - The Node Label field has the full name (2 nodes).
+    - A drag of a pool clip into the Node Editor gives a matte node with no links. The file becomes a clip matte of the clip (1 case).
+    - The matte frame is the source frame of the clip, from the first frame of the file (5 cases).
+      - The numbers in the file names of the matte and the source timecode do not count.
+      - A matte with fewer frames loops: the matte frame is the source frame modulo its number of frames (5 cases).
+      - A still matte is on each frame (1 case).
+      - On a clip of a sequence numbered from 100, each matte stayed on its frame 0 (4 mattes, 1 clip). The cause is not measured.
+    - The matte fits into the frame, in the middle (3 cases). Each output is 0 outside the picture of the matte.
+      - The edges of a scaled matte ring. The values go below 0 and above 1, with no clip (2 cases).
+    - Red, Green and Blue give the channels of the file. Use Lum does not change them, and the alpha does not multiply them.
+    - With Use Lum on, Alpha gives the Rec. 709 luma of the RGB. The alpha of the file does not count (4 mattes).
+    - With Use Lum off, Alpha gives the alpha of the file, or 1 for a file with no alpha (4 mattes).
+    - The RGB output gives the colors of the file as they are (2 color sciences, 1 matte).
+    - A video matte with Data Level Auto or Video gives the luma (Y − 64)/876. With Full, it gives Y/1023.
+    - The key input of a node applies Q to a matte, as to each key (Key Input, above). This is the External Key (6 values).
+    - Delete Node on a matte node removes its link. The key input of the node then gives 1, and Undo gives back both (1 case).
+    - The remove of a clip matte keeps the matte nodes that use it, with their labels and links (3 cases).
+      - Each output then gives 0, and Select Matte shows no check mark. Undo gives back the matte (1 case).
+  - vidcut:
+    - `grade.add` with `matte` adds a matte node of the pool item `matte`. With `node`, it acts as Add Matte on that corrector.
+    - `grade.connect` with `key` and `output` 1, 2 or 3 links Red, Green or Blue. These go only to a key input or the Alpha Output.
+    - `grade.set` with `matte` is Select Matte, and `lum` is Use Lum for Alpha Output.
+    - A matte node takes the item of its clip, the clip mattes of that item and the timeline mattes.
+    - Only the clip grade of a clip of a file has matte nodes. Group grades, the timeline grade, compound clips and generators have none.
+    - The menu of a corrector ends with Add Matte. The menu of a matte node has no Reset Node Grade, and vidcut has no Node Color.
+    - The Add Node submenu of a matte node has Add Serial (not measured).
+    - In the name order, a mark comes before a digit and a digit before a letter, as measured. Other names are not measured.
+    - The matte goes through the input stage of a clip: decode, input colors and the fit. Thus its edges ring as the edges of a clip ring.
+    - vidcut has no Data Level. A video matte gives the luma of Auto.
+    - On a clip of a sequence numbered from 100, the matte frame counts from the first file too ([todo](todo/color-page.md)).
+    - The matte follows the clip as the windows do: it moves with the Edit Sizing of the clip (not measured).
+    - A removed matte acts as measured. The remove of a timeline matte acts the same (not measured).
+    - The Key palette of a matte node and a drag of a pool clip into the Node Editor are not in vidcut ([todo](todo/color-page.md)).
+    - A matte node shows no picture of its matte ([todo](todo/color-page.md)).
+
 - **Alpha Output** (pp. 3390, 3422, 3446–3449):
   - A link from a key output to the optional Alpha Output makes parts of the clip transparent (p. 3390).
   - The clips on the lower tracks then show through (p. 3446).
@@ -5668,7 +5827,20 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
     - A right-click on the Alpha Output gives the same menu. Remove Alpha Output removes it (1 case, with no link).
     - The menu of a corrector has no Use Lum for Alpha Output. A new matte node has it on.
     - The matte output Alpha of an RGB matte gives the Rec. 709 luma of the matte with Use Lum on, and 1 with it off.
-    - A qualifier key, a key that changes over the picture and media with alpha are not measured.
+  - Measured with a gray ramp, a clip with alpha and two node stack layers, in the same renders:
+    - With a linked Alpha Output, A is the key output of the node with its Key Output Gain.
+    - The alpha of the media is not in A. A is not the key × the alpha of the media (3 cases).
+    - With no Alpha Output, A is the alpha of the media. With an Alpha Output and no link, A is 1.
+    - RGB is the picture × A (9 cases). Over V1, RGB is that RGB + bg × (1 − A), and A is 1 (10 cases).
+    - With 2 node stack layers, the alpha comes from the Alpha Output of layer 2 (3 cases).
+      - With no link there, A is 1. The linked Alpha Output of layer 1 does not pass through (1 case).
+      - A layer 2 with no Alpha Output keeps the alpha of layer 1 (6 frames).
+    - Add Alpha Output is only in the menu of the clip node graph. The timeline graph and the two group graphs have none.
+    - Each of these is 1 case, and its cause is not measured:
+      - An HSL qualifier with Lum 25 to 75 gave a key of 1 on a ramp up to 254/255, not the band.
+      - A node with no tools on a clip with alpha gave A = 1, but RGB = fg × the alpha of the media.
+      - With 2 layers and no link in layer 1, A was 0.25 over V1, and the bg was not under it.
+      - A layer 2 with no Alpha Output after a Key Output Gain of 0.5 gave A = 1.
   - vidcut:
     - `grade.alpha.add` adds an Alpha Output to the clip grade of a clip. `grade.alpha.remove` removes it with its link.
     - The menu of the empty Node Editor has Add Alpha Output after Add Node. Remove Alpha Output follows while the grade has one.
@@ -5677,14 +5849,18 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
     - `grade.connect` with `node` 0 and `input` 1 links it. A key goes in as it is, clamped to 0 to 1. A picture gives its Rec. 709 luma.
       - A splitter output does not link to it, as it does not link to a key input (not measured).
       - A deleted node whose input comes from a splitter leaves the Alpha Output with no link (not measured).
-    - The alpha of the clip becomes that value × the alpha that the clip had: its crop, its soft edge and the alpha of its media.
-      - Media with alpha is not measured.
+    - The value takes the place of the alpha of the clip, as measured. The alpha of the media is not in it.
+      - The crop and the soft edge of the clip are not in it either (not measured).
+      - Where the alpha of the media is 0, the picture has no colors. There, the RGB is 0, not fg × A ([todo](todo/color-page.md)).
+    - An Alpha Output with no link gives A = 1, as measured.
+    - The 1-case results above follow the rules (not measured).
     - The colors stay as the output gives them. Thus the composite, the viewer and an export with alpha give the measured values.
-    - Only a clip grade has an Alpha Output. The timeline grade and the grades of a color group have none (not measured).
-    - Each node stack layer can have an Alpha Output. The last layer with a linked Alpha Output gives the alpha (not measured).
+    - Only a clip grade has an Alpha Output. The timeline grade and the grades of a color group have none, as measured.
+    - Each node stack layer can have an Alpha Output. The last layer with an Alpha Output gives the alpha, as measured.
+      - A layer with no Alpha Output keeps the alpha of the layer before it.
     - A deleted node gives its picture link to the Alpha Output as it gives it to the output. A link from its key goes (not measured).
     - Reset All Grades and Nodes removes the Alpha Output (not measured).
-    - vidcut has no matte nodes. Thus it has no Use Lum for Alpha Output ([todo](todo/color-page.md)).
+    - The matte node has Use Lum for Alpha Output, as measured (Matte nodes, above).
 
 - **Node Stack Layers** (pp. 3400–3401):
   - Node Stack Layers split the grade of a clip into node graphs that act one after the other (p. 3400).
@@ -6143,8 +6319,13 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
       - With Perspective 3D, two rules fit Rotate on four frames: the mean angle of the two columns, and atan2(m10 − m01, m00 + m11).
     - Clear Selected Track Data removes the matrices of the frames in a box that is dragged in the graph.
       - It removes the whole matrix of each frame, also when the box covers only one curve.
-      - In two reads, the window on those frames is on the straight line between its places at the ends of the gap.
-      - The tracked patch moved on a straight line in both reads. Thus they do not show the rule of the gap.
+      - In a gap, the window is on the straight line between its places at the ends of the gap. The graph draws a straight curve over the gap.
+      - Eight frames in three gaps fit this to 0.02 pixels. The tracked patch moved on an arc, and the track had Pan and Tilt only.
+      - A frame before the first matrix or after the last matrix takes the matrix of the nearest frame. Six clears at the ends of two tracks show this.
+      - A clear at the start of a track also removes the identity on the frame where the track started.
+      - With no matrix left, the window is at its palette place on each frame. The graph has no curves, and its numbers are 0.
+      - A clear over the first frame of a track that started on frame 12 removed the keyframe of the graph there (one read).
+      - The keyframes of the graph on frames 0 and 47 stayed after clears over those frames.
     - A trim of the head of the clip does not move the track. The track stays on the source frames.
     - In Clip mode, a change of a window value moves the window on all frames.
     - In Frame mode, a change adds a keyframe to the graph, on the frame of the playhead.
@@ -6156,17 +6337,39 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - Reset Track Data on Active Window removes the track and the keyframes of the graph. The window then has its values of frame 0 on all frames.
     - The palette values do not change on the tracked frames. A track adds no keyframe to the Keyframes panel.
     - Copy Track Data and Paste Track Data copy all matrices.
+    - A tracked linear window at an Aspect other than 50: Size and Aspect scale its corners. Rotate turns them, and then the matrix moves them.
+      - The ramp of the left and the right side scales with the width of the window. The ramp of the top and the bottom scales with its height.
+      - Four reads fit this to 0.00002. They have Aspect 25, 75 and 90 and Rotate 0 and 30, on frames 0, 24 and 47.
+    - The key of a tracked curve is its own key at the place that the inverse of the matrix gives, as on a circle. The soft edge grows with a zoom.
+      - Six frames of three tracks fit this to a mean error of 0.0005. The largest errors are at the hard inside edge.
+    - Paste Track Data onto a curve gives the curve its own matrices. Each is the matrix of the copy, moved to a pivot: T(c) × M × T(−c).
+      - In three reads, c is the mean of the stored points of the curve, with their handles. It is not the mean of the points or the middle of their box.
+      - The circle of the copy was at the middle in each read. Thus the reads do not show whether its place changes c.
+      - The graph of the curve shows Pan and Tilt of its own matrix.
+    - A gradient window takes no track. Copy Track Data and Paste Track Data are grey for it, and its key is the same on each frame (three reads).
+    - In Frame mode, a change of Tilt blends in the same way as a change of Pan and of Size. Three reads show this, two of them with a track.
+      - With a zoom in the track, the change of place is scaled by the zoom (one read).
+    - In Frame mode, Rotate is kept in the keyframe. On a round circle, it changes neither the key nor the middle (three reads).
+    - The Frame mode keyframes and the keyframes of the window are in one list. Three reads show this:
+      - Each keyframe of the window keeps its own values. The values blend linearly next to a Frame mode keyframe.
+      - A Static keyframe before a Frame mode keyframe also blends linearly into it (one read).
+      - A new keyframe of the window takes the values on its frame, the Frame mode change included.
+      - The Keyframes panel shows no mark for a Frame mode keyframe.
+    - The palette shows the values of the last keyframe at or before the playhead, of the window or of Frame mode. Clip mode and Frame mode show the same values.
+      - Right after a change, it shows the blended values of the other fields.
   - vidcut: `track` of a window holds one matrix for each frame from `first` on. `grade.window.track.set` puts a track on a window.
     - `grade.window.track.clear` takes the track off, as Reset Track Data on Active Window.
     - `grade.window.track.clear` with `frames` does Clear Selected Track Data. Those frames then have no matrix.
       - A frame in a gap blends the two matrices at the ends of the gap linearly, number by number.
-      - This fits the two reads on a straight path. On other paths, it is not measured.
-      - A clear at the start or at the end of the track makes the track shorter (not measured). A track with no matrix left goes.
+      - This fits the reads. A gap in a track with Zoom or Rotate is not measured.
+      - A clear at the start or at the end of the track makes the track shorter. A track with no matrix left goes.
+      - A clear keeps the Frame mode keyframes.
     - The window values act on the place of the window before the track. Thus a change of the window offsets it from the tracked path.
     - The track counts source frames, as the keyframes do. Thus it stays on its content through trims, slips and splits.
     - A frame before the first matrix takes the first matrix. A frame after the last matrix takes the last matrix.
     - The pixel (960, 540) is the place of a window at Pan 50 and Tilt 50. vidcut uses that place on each timeline size (not measured).
-    - A curve and a gradient window take the rule of the circle (not measured).
+    - A curve takes the rule of the circle. A gradient window takes no track: `grade.window.track.set` refuses one.
+    - `grade.window.track.set` puts the matrices on a curve as they are. The pivot of a paste onto a curve is not there yet ([todo](todo/window-tracking.md)).
     - `grade.window.set` with `frame_mode` makes a change in Frame mode. Without it, a change acts as in Clip mode.
       - The `moves` of a window are its Frame mode keyframes. Each holds what it adds to Size, Pan, Tilt and Rotate on its frame.
       - A change in Frame mode goes to the keyframe on its frame. A new keyframe first takes the values that the window has there.
@@ -6175,8 +6378,12 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
       - `grade.window.move.add` does Add Keyframe, and `grade.window.move.remove` does Delete Keyframe.
       - Six reads fit this, with and without a track. On the keyframes and after the last one, the key is within the 8-bit step.
       - Between two keyframes, the window lags the straight line by about 0.05 % of the change. This is 0.13 pixels at most in the reads.
-      - Tilt and Rotate are in Frame mode, as the manual says. Their changes are not measured.
-      - The Frame mode keyframes add to the values of the keyframes of the window (not measured).
+      - Tilt and Rotate change in the same way as Size and Pan. Rotate on a shape that is not round is not measured.
+      - The track scales a Frame mode change of place by its zoom, because the window values act before the track.
+      - The `keys` and the `moves` of a window make one list. A `keys` entry holds the window, and a `moves` entry holds the window values plus its change.
+      - Next to a `moves` entry, the window blends linearly. Between two `keys` entries, the keyframe rule acts. After the last entry, its values hold.
+      - A `moves` entry before the first `keys` entry also blends linearly into it (not measured).
+      - A new keyframe of a window takes the values on its frame, the Frame mode change included.
       - After a trim of the head of the clip, the keyframes stay on their source frames (not measured).
       - `grade.window.track.set` adds its keyframes also as a paste of track data (not measured).
       - Reset Track Data keeps the values of the first keyframe. On the first frame of the clip, these are the values of frame 0.
@@ -6185,7 +6392,7 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - `grade.get` shows each track. `grade.window.track.set` with that track on another window does Copy Track Data and Paste Track Data.
     - A copy of a node to another clip moves the frames of its tracks as it moves its keyframes (not measured).
     - An applied still moves its tracks in the same way. When it holds its keyframes on the frame of the still, each track holds its matrix of that frame (not measured).
-    - A tracked linear window follows the measured rule, also at an Aspect other than 50 (not measured).
+    - A tracked linear window follows the measured rule at each Aspect.
     - The Tracker palette and the outline of a tracked window in the viewer are not there yet ([todo](todo/window-tracking.md)).
 
 Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.window.convert`, `grade.window.copy`, `grade.window.paste`, `grade.window.track.set`, `grade.window.track.clear`, `grade.window.move.add` and `grade.window.move.remove`.
@@ -6621,10 +6828,31 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - A round arrow at the right of Quality resets the Mask Settings (2 presses, on 1 clip of one frame):
     - Each value goes back to its default, and Quality goes to Faster. The click stays.
     - Overall Track then had no check and no tracked frame. The viewer tinted the whole frame of the click until the next track.
+  - The same press on 3 tracked clips of 20 frames: Better with Blur Radius 10, Faster with Radius 2, and Faster at the defaults:
+    - The press set Faster and the defaults. Smart Refine turned gray.
+    - The whole bar turned red, and Overall Track lost its check. This also occurred where no value changed.
+    - The playhead did not move (2 cases).
+    - The render then tracked the whole clip again, the frame of the click too. It took 10.7 s to 27.8 s, against 1.3 s with no change.
+    - Each frame of the render was bit-equal to the key of a Faster track at the defaults. Where no value changed, the key did not change.
+    - After the render, the bar was blue, with the check.
+  - After the reset, the frames of the clicks have no map in the viewer either (3 cases).
+    - All the frames of the clip turn red, and the check goes. The playhead stays (2 cases).
+    - Right after a new click on such a frame, the viewer showed the key of the click there (1 case).
   - A change of these values keeps the track. A change from Faster to Better turns all the tracked frames red.
   - The key output of the node, with one control changed at a time, on the disk:
     - Faster gives the disk exactly, with values 0 and 1.
     - Better gives a soft edge. It goes from 10 % to 90 % in 1.81 px, with 0.5 on the edge of the disk.
+      - On 14 subjects and frame sizes, the 0.5 point is within 0.09 px of the edge of the picture in each hard subject.
+      - At 1920×1080, the edge width across changes with the size of the subject, with no order.
+        - It is 1.70 px to 1.81 px at radius 60, 270 and 480, and 4.92 px to 6.27 px at radius 254, 262 and 310.
+      - At the same size, the shape does not change the width: disk 1.81 px, square 1.83 px, straight edge 1.74 px.
+      - Down, the width is 0.85 px to 0.94 px in 7 of 8 subjects. It is less than the width across in each.
+      - A frame of a tracked clip and a clip of that one frame give the same width (3 cases).
+      - The width across has no single unit of the frame size: 1.81 px, 3.64 px, 1.02 px and 0.81 px.
+        - These are at 1920×1080, 3840×2160, 1080×1920 and 2560×1080. Down they are 0.93, 1.40, 5.44 and 0.94 px.
+      - A gray disk at level 128 gives a width of 2.23 px, with 1.0 inside (1 case).
+      - A picture edge that is soft over 16 px gives a key edge of 15.6 px. Its 0.5 point is 2.4 px out (1 case).
+      - The formula of the edge was not found.
     - White Clip w gives min(1, A / (w / 100)), where A is the key at the defaults. Exact, for 3 values.
     - Black Clip b gives max(0, (A − b / 100) / (1 − b / 100)). Exact, for 3 values.
     - In/Out Ratio −50 gives the key of Black Clip 50, and 50 that of White Clip 50. In/Out Ratio 100 gives 1 where A is above 0.
@@ -6635,8 +6863,13 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Radius 1 with Iterations n moves the edge as n passes of the filter do (n is 2, 5 and 30).
     - Opening and Closing with Radius 3 do not move the edge of the disk.
     - Smoothing 1 and 2, and Blur Radius 1, do not change the key of one frame.
+      - Smoothing 1 and 2 also do not change the key of a disk that moves, flickers, pulses or grows (4 tracked clips).
     - Blur Radius 10 and 100 give edges of 3.54 px and 27.77 px, from 10 % to 90 %. The 0.5 edge stays within 0.3 px.
     - Clean Black, Clean White, Denoise, Post Filter and Smart Refine change the soft parts of the edge. Their formulas were not found.
+      - On a straight edge with Blur Radius 100, the key is near a function of the key with no value (12 clips).
+      - With no blur, Clean Black 100 sets 0 from the edge out. Clean White 100 sets 1 up to the edge (1 case each).
+      - Clean Black 50 and Clean White 50 together move the 0.5 point by 0.21 px. Alone, they move it by −0.56 px and 0.56 px (1 case).
+      - Smart Refine 100 added a wide, low halo on a straight edge (2 clips). On two disks that touch, it did not (1 case).
 - Measured in a fourth run, on 3 clips of 20 frames with two disks that move. Each has one click on frame 0, Better and a track:
   - A click or a drag of a point on a later frame turns red the frames from its frame to the clip end. The frame of the point is red too (3 cases each).
   - After the next track, a click on a later frame changes the key from its frame to the clip end. The frames before it do not change (3 cases).
@@ -6650,6 +6883,31 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - A change to Faster, and back to Better, turned all the frames red. The playhead went to frame 0, the reference frame (2 cases, 1 clip).
     - In 2 cases, the next Track Forward left the last frame red. In 12 other tracks, it did not ([gotchas](gotchas.md#resolves-edits)).
   - Track Reverse after a click on another frame is not measured.
+- Measured with Invert Mask and at other frame sizes, on the disk of radius 270:
+  - Invert Mask gives 1 minus the key of the Matte Finesse (11 cases).
+    - Grow with Radius 3 and Invert Mask gives 1 minus the Grow key, not 1 minus the Shrink key.
+    - Clean Black and Clean White with Invert Mask give 1 minus the same setting, not 1 minus the other control (4 cases).
+  - Radius 3 moves the edge by 3 × the frame width / 1920 px: 4.01 px at 2560×1080, 1.77 at 1080×1920 and 6.0 at 3840×2160.
+  - Blur Radius 100 gives an edge of 27.77 × the frame height / 1080 px from 10 % to 90 %.
+    - It is 27.72 px at 2560×1080, 48.83 and 49.67 px at 1080×1920, and 55.52 px at 3840×2160.
+  - With no value at 1080×1920, the edge goes from 10 % to 90 % in 1.02 px across and 5.44 px down (1 case).
+- Measured in a fifth run, on clips of 47, 46 and 20 frames:
+  - Clear All Strokes keeps the Mask Settings and Invert Mask. The palette shows them under "No Mask" too (3 cases).
+  - The rows are in the order of the clicks, not in the order of their frames (1 case).
+  - The delete button of a row moves the playhead to the frame of its click while other rows stay (4 cases).
+    - The delete button of the last row leaves the playhead. The list then shows "No Mask" (3 cases).
+  - A change of Quality moves the playhead to the reference frame, also after a delete of the first click (3 cases).
+    - It does not go to the frame of Click 1.
+  - Regenerate Object Mask > Selected Clips tracks the red frames. The bar is then blue, with the check (3 cases).
+    - Its key is bit-equal to that of Track Forward and Reverse on the same clicks (2 cases).
+  - Delete Object Mask > Selected Clips turns the tracked frames red. The clicks stay.
+    - The viewer then shows no map on any frame, the frames of the clicks too (2 setups, 5 frames).
+    - A render after it is bit-equal to the render before it (4 renders, 3 setups). Then the tracked frames are blue again.
+  - A render of a mask with no track gave a key of 1 on all frames but one (1 case).
+    - The frame of the click had the key of the click.
+  - On a clip with red frames, a click on another frame was refused with the message "Adding Point Failed" (1 case).
+  - Track Forward and Reverse ended on the last frame in 2 cases, and on frame 0 in 4 cases.
+    - Regenerate left the playhead on frame 0 in 2 cases, and on the last frame in 1 case. These rules are not known.
 - Measured, paint on the mask, on a clip of one frame and a clip of 20 frames, 1920x1080:
   - Brush Size is a button with a down arrow after Subtract Paint Stroke. It opens only with a paint tool selected.
     - It opens a slider with no number. The brush in the viewer is a green ring.
@@ -6675,6 +6933,8 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The Magic Mask is a part of a corrector of the grade of a clip ([design](design/analysis.md#subject-masks)).
   - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality, the Matte Finesse or one click.
   - `grade.mask.clear` deletes one click, the clicks and the strokes of one frame (`at`), or all of them.
+    - With no click left, the track goes. Invert Mask, Quality and the Matte Finesse stay, as measured after Clear All Strokes.
+    - After a delete of the last click in another way, this is not measured.
   - `grade.mask.paint` adds a paint stroke on one frame: its points, its width as a part of the frame width, and add or subtract.
     - The mask needs a click first (not measured). Each stroke is one step of Undo, as measured.
   - Quality selects the model:
@@ -6698,7 +6958,13 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - A move of the clip and a change after the node keep the maps. A trim, a slip and a split make them again.
     - The viewer makes the missing maps in the background. Until a map is made, the key leaves it out.
     - An export, `frame.render` and `frame.scope` make the missing maps first. Without the model, they are an error.
-    - In Resolve, a render also tracks the red frames again. vidcut does not yet ([todo](todo/subject-masks.md)).
+    - An export and a render that make a picture first track the red frames again, as measured. This is one undo step, `grade.mask.retrack`.
+      - It goes through the clips of the open timeline that are on. Clips in compound clips and jobs of other timelines are not tracked ([todo](todo/subject-masks.md)).
+      - It tracks the red frames outside the range of the export too (not measured).
+      - Each track starts at the reference frame and reaches the last red frame on each side. A mask with no click on its reference frame stays red.
+      - A note in the report of the export or the render gives the count of the frames.
+      - An export with no picture does not track (not measured).
+    - The viewer does not track the red frames. They have no tracked map.
     - What Resolve does after a change before the node is not measured.
   - A positive click outside the mask starts a new subject. A click on the mask of a subject goes to that subject (not measured).
   - A negative click outside the mask goes to the last subject of its frame.
@@ -6707,6 +6973,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - For each subject on each frame, the model gives 256 by 256 values over the frame. The values scale to the frame size, bilinear.
   - The mask is 1 where the value of a subject is above 0, and 0 elsewhere.
     - Faster gives such a mask, as measured. Better gives a soft edge in the measurement ([todo](todo/subject-masks.md)).
+    - The cut of the map is not always on the edge of the picture. On a straight edge at x 959.5, it is at x 956.7.
   - The mask of a frame is the union of the maps of its subjects.
   - Then the strokes of the frame act, in their order, before the Matte Finesse and Invert Mask, as measured.
     - Under a stroke, the mask goes to 1 for an add stroke and to 0 for a subtract stroke.
@@ -6719,13 +6986,18 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The Matte Finesse does not change this mask, as measured. The viewer and the export give the same key.
   - The rules of a track:
     - A frame with clicks of a subject keeps the map of its clicks. A track does not replace it, as measured.
+    - Where a reset took that map, the track makes it again from the clicks.
     - A track replaces the maps of the earlier tracks of its subjects on the frames that it reaches (not measured).
     - A change of a click outdates its frame and the tracked frames past it, away from the reference frame, as measured. Their tracked maps go.
       - The frame keeps the maps of its clicks. A change on the reference frame outdates all the tracked frames.
       - Before the reference frame, whether the frame of the click turns red is not measured.
     - A change of Quality outdates all the tracked frames (not measured).
-    - A track uses only the clicks of the reference frame. A subject with no click there is not tracked, as in the measured case.
-    - In Resolve, a click on a later frame changes the track from its frame on. vidcut's track does not use it yet ([todo](todo/subject-masks.md)).
+    - A track carries the subjects of the reference frame. A subject with no click there is not tracked, as in the measured case.
+    - Past a frame with clicks of a subject, the track of that subject starts again from those clicks.
+      - Thus a click on a later frame changes the maps from its frame to the clip end, as measured. The frames before it keep their maps.
+      - The track from that frame does not remember the frames before it. A track that starts there gives the same maps.
+      - Thus a Subtract Click that takes the whole subject from its frame takes it from all the later frames, as in the measured case.
+      - Before the reference frame, the track does the same toward the clip start. What Resolve does there is not measured.
     - Undo gives back the tracked maps of the step ([gotchas](gotchas.md#resolves-edits)).
   - The mask folds into the key of the corrector after the windows and the qualifier, with Matte when a window or a qualifier is on.
     - With a window and a qualifier, the key is the intersection of all three. The manual names two at a time ([todo](todo/subject-masks.md)).
@@ -6735,10 +7007,10 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - `grade.mask.set` with `mode`, `shape`, `radius`, `iterations`, `blur_radius`, `in_out_ratio`, `black_clip` and `white_clip` sets the Matte Finesse.
     - They have the measured defaults and ranges. A value outside its range is an error. The values with decimals round to one place.
     - A change keeps the maps and the tracks, as measured.
-  - The Matte Finesse changes the mask of each frame before Invert Mask. The order and Invert Mask are not measured.
+  - The Matte Finesse changes the mask of each frame before Invert Mask, as measured.
     - First Mode, with the measured filters, Iterations times. Opening is Shrink, then Grow. Closing is Grow, then Shrink.
-    - Radius counts pixels of the timeline frame. At other frame sizes, this is not measured.
-    - Then Blur Radius: a Gaussian blur with a sigma of 0.106 × Blur Radius px at 1080 lines, in proportion to the frame height.
+    - Radius counts pixels of a frame 1920 px wide. It is in proportion to the frame width, as measured.
+    - Then Blur Radius: a Gaussian blur with a sigma of 0.106 × Blur Radius px at 1080 lines. It is in proportion to the frame height, as measured.
       - This sigma fits the two measured edge widths within 2 %.
     - Then In/Out Ratio r: below 0 it acts as Black Clip −r, and above 0 as White Clip 100 − r.
     - Then Black Clip b and White Clip w, together clamp((A − b) / (w − b)) with b and w from 0 to 1. Both at once are not measured.
@@ -6766,13 +7038,14 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The Click list has Overall Track and a row for each click, as measured.
     - The Overall Track bar shows the current tracked frames in blue, and the other tracked frames in red.
     - A row has its name, a delete button and its bar. A right-click on the name or the bar opens Delete Stroke.
-    - The delete button also moves the playhead to the frame of the click. Delete Stroke leaves the playhead (not measured).
+    - While other clicks stay, the delete button also moves the playhead to the frame of the click, as measured.
+    - The delete button of the last click leaves the playhead, as measured. Delete Stroke leaves the playhead (not measured).
     - The bars show the playhead as a line. A pick of a row selects the click, and the playhead stays.
   - The track buttons follow the measured rules. Each sends `grade.mask.track`, then `player.seek` to the measured end frame.
     - Track One Frame sends the `length` that reaches one frame past the current frames.
     - The track buttons are off while the reference frame has no click that is on.
     - Track Forward does nothing while the frames from the reference frame to the end of the clip are current, as measured.
-    - A change of Quality does not move the playhead. Whether Resolve goes to the first frame or to the reference frame is not measured.
+    - A change of Quality also sends `player.seek` to the reference frame, as measured.
   - Stop Tracking cancels the job of the track (`jobs.cancel`). It is not dim.
   - Go To Reference Frame goes to the reference frame.
   - Go To First Frame of Tracked Area and Go To Last Frame of Tracked Area follow the measured rule.
@@ -6781,11 +7054,13 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Reset in the palette sends `grade.clear` with `palette` `magic_mask`. It deletes the Magic Mask of the node (not measured).
   - The round arrow at the right of Quality sends `grade.mask.set` with `reset`. It acts after the first click.
     - The Matte Finesse goes to its defaults and Quality to Faster, as measured. The clicks stay.
-    - The track ends: no frame stays tracked, and the bar has no color, as measured.
-    - The frame of a click keeps the map of its clicks. A render after the reset is not measured ([todo](todo/subject-masks.md)).
+    - All the tracked frames turn red, also when no value changes, as measured. The playhead stays.
+    - The frames of the clicks lose their maps too, as measured. A frame with no map has the mask of such a frame.
+    - A track makes the maps of the clicks again on each frame that it reaches, the reference frame too.
+    - A new click or a change of a click makes the map of its subject on its frame again.
+    - Undo gives back the values and the tracked maps ([gotchas](gotchas.md#resolves-edits)).
   - The menu at the right of Reset has Clear All Strokes and Clear All Strokes at Current Frame. They act after the first click.
-    - Clear All Strokes sends `grade.mask.clear` with no click. It deletes the Magic Mask of the node, with its settings.
-    - The settings after Clear All Strokes are not measured.
+    - Clear All Strokes sends `grade.mask.clear` with no click. The palette keeps showing the Mask Settings, as measured.
     - Clear All Strokes at Current Frame sends `grade.mask.clear` with `at`. On a frame with no click and no stroke, it sends nothing.
   - Mask Overlay is a button between Invert Mask and Mask Settings. `gui.page` with `mask_overlay` sets it too. It starts off (not measured).
     - While the palette is open, the viewer shows the picture of the current node, with the measured tint where its key is.
@@ -8170,12 +8445,15 @@ The Audio page follows the Fairlight page of the manual.
   - Each timeline has its own buses. A new timeline has one bus, Bus 1. Each audio track outputs to Bus 1 (p. 3802).
   - Bus 1 of a new timeline is Stereo. This is also true in a timeline that has only 5.1 tracks.
   - A bus has a name and a format. The formats are the types of an audio track (§6), but not Adaptive.
-  - The Bus Format window shows the buses and their channels as "Used: 1/256 (2/512)".
-  - The Used text gives 256 buses and 512 channels as the limits. The limit of 512 channels is measured (1 timeline). A count of 256 buses is not measured.
-    - At a limit, nothing in the Bus Format window goes grey. A change past a limit opens the message "Out of Bus resources", and nothing changes.
-    - Add Bus gives "There are no free buses." Duplicate gives "There are not enough free buses to create this duplicate."
-    - A change of the format gives "There are not enough free buses to change to this format." The bus keeps its format.
-    - Add Bus gave "There are no free buses." also at 67 buses, with all 512 channels used.
+  - The Bus Format window shows the buses and their channels as "Used: 1/256 (2/2048)" (Resolve Studio 21.2.1).
+  - The Used text gives 256 buses and 2048 channels as the limits. Neither limit is measured.
+    - 74, 104 and 149 buses of 7.1 (592, 832 and 1192 channels) were taken with no message (1 timeline).
+    - The largest format has 8 channels. Thus 256 buses have 2048 channels at most.
+  - Resolve Studio 21.2 had a limit of 512 channels. At that limit, it opened the message "Out of Bus resources", and nothing changed.
+    - Add Bus gave "There are no free buses." Duplicate gave "There are not enough free buses to create this duplicate."
+    - A change of the format gave "There are not enough free buses to change to this format." The bus kept its format.
+    - Nothing in the Bus Format window went grey. The messages of 21.2.1 at a limit are not measured.
+  - vidcut uses the limits of the text: 256 buses and 2048 channels.
   - vidcut: `bus.add` and `bus.set` refuse a change past a limit. The error names the limit.
   - `bus.list` gives the buses of the open timeline. For each bus, it gives the id (`B1`, `B2`, …), the name, the format, the fader and the mute. It also gives the outputs and the tracks that output to the bus.
   - `bus.add` (Add Bus, p. 3810) adds a bus at the end of the list. The bus is Stereo. `format` gives another format.
@@ -8339,11 +8617,19 @@ The Audio page follows the Fairlight page of the manual.
     - Thus a 5.1 clip on an Adaptive 4 track gives L, R, C and LFE to channels 1 to 4. A 5.1 bus gets them on L, R, C and LFE.
     - The places of the clip channels do not change this. A 5.1 or a 7.1 clip goes where a WAV without places goes.
     - Measured with a 5.1 clip on Adaptive 4 and 6, and a 7.1 clip on Adaptive 4. Each was on a Mono, a Stereo, a 5.1 and a 7.1 bus.
-  - A 5.1 clip on an Adaptive 4 track that outputs to two buses gives another result. Bus 1 is Stereo, and Bus 2 is 5.1 or 7.1.
-    - Bus 2 gets the L and the R of the clip on L and R. The C and the LFE both go to the C at 0 dB.
-    - The Ls and the Rs are not heard (3 timelines: 2 with a 5.1 Bus 2, 1 with a 7.1 Bus 2).
-    - With the track on one bus only, channel 4 goes to the LFE (above).
-    - vidcut: channel 4 goes to the LFE in both setups ([todo](todo/audio-page.md)).
+  - An Adaptive track that outputs to two buses gives each bus its channels by the rule of channel k (15 cases).
+    - Thus channel 4 of an Adaptive 4 track goes to the LFE of each 5.1 and 7.1 bus. A Stereo bus gets channels 1 and 2 only.
+    - Measured with Adaptive 4 and a WAV of 36 channels, a 5.1 clip and a 7.1 clip.
+    - Bus 1 and Bus 2: Stereo and 5.1, Stereo and 7.1, 5.1 and Stereo, and 5.1 and 5.1.
+    - A track pan of 50L acts on channels 1 and 2 of both buses by the stereo law. Channels 3 and 4 do not change (1 case).
+  - An Adaptive 6 track with a 5.1 clip follows the rule of channel k in 4 of the 5 setups.
+    - With Bus 1 Stereo and Bus 2 5.1, one of 2 renders gives another result on Bus 2.
+    - There, channels 5 and 6 go at −3 dB to L and Ls, and to R and Rs. The other render follows the rule.
+    - The cause is not measured.
+    - vidcut: channels 5 and 6 go to Ls and Rs at 0 dB, by the rule of channel k ([todo](todo/audio-page.md)).
+  - 3 other timelines give another result. There, a 5.1 clip on an Adaptive 4 track gives its C and its LFE both to the C of Bus 2.
+    - Bus 1 is Stereo there, and Bus 2 is 5.1 or 7.1. The cause is not measured. Two buses and a moved pan do not give it.
+    - vidcut: channel 4 goes to the LFE, by the rule of channel k ([todo](todo/audio-page.md)).
   - A bus that outputs to another bus has a pan. It acts as the pan of a track of the format of the bus (3 timelines, 12 cases).
     - A Stereo bus pans by the law of a Stereo track. No sound crosses to the other side. A 5.1 bus gets the same gains on L and R (5 cases).
     - A Mono bus pans into a Stereo bus by the law of a Mono track (4 cases).
@@ -8940,7 +9226,8 @@ The Audio page follows the Fairlight page of the manual.
   - The requests have the same fields: `name`, `source_names`, `suffix`, `unique`, `no_frame_count`, `subfolder`, `separate_folders`, `source_levels` and `levels_from`.
   - The Custom Name takes `{source}` and the other parts of `name`. It is `{source}` by default.
   - The frame count is the source timecode of the clip's first frame, as a frame count at the rate of the source. Filename Digits sets its digits, also for a movie. It is 8 by default.
-  - In the name of a movie, a name that ends in a digit gets `_` before the frame count. An image sequence does not get it.
+  - A name that ends in a digit gets `_` before the frame count of a movie. An image sequence gets it before the frame number.
+    - Measured with EXR: 3 names that end in a digit and 1 other name, at 8 and at 5 digits.
   - A source at a rate that is not the rate of the timeline gets the count of its first frame too.
   - An export of one movie file refuses `video.filename_digits`, because its name has no frame number.
   - An image sequence numbers its frames from the source frame. First Frame is 1 when it is turned on.
@@ -10684,13 +10971,16 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - **Keyframes:**
     - Position, zoom, rotation, the anchor point, pitch, yaw, each crop side, the crop softness and the opacity can have keyframes.
     - A keyframe is the volume `Keyframe`: a source frame, a value, an In handle and an Out handle (D81).
-    - Position stores X on the keyframe and Y beside it, one Y for each keyframe.
-    - Zoom and the anchor point do the same. The other values store one value.
+    - Position X and Position Y each have their own keyframes, with their own frames, values and handles. Zoom X and Zoom Y do the same.
+    - The anchor point keeps X and Y on the same frames. The other values store one value.
     - The curve between two keyframes is the volume Bezier curve ([gotchas](gotchas.md#resolves-renders)).
     - The curve changes the value itself. Thus a Zoom from 0.1 to 0.4 is 0.25 halfway. Position, Rotation and the crop change in the same way.
     - A handle value moves the key's own value.
-    - Position Y, zoom Y and anchor Y keep the handle frames and use a value offset of 0.
-    - Before the first keyframe the value is the first. After the last it is the last.
+    - Handles that `keyframes.set` gives to Position or Zoom go on X. Y gets the same handle frames, with a value offset of 0.
+    - Each axis plays its own keyframes. An axis with no keyframes keeps its plain value. Measured in 10 cases, within 0.0001.
+    - Before the first keyframe the value is the first. After the last it is the last. One keyframe gives its value on each frame.
+    - The Keyframes tab and the `keyframes` requests show one keyframe on each frame of X or Y ([todo](todo/keyframes.md)).
+      - Its value is the value of each axis on that frame. An edit of it changes X and Y on that frame.
     - With keyframes, that curve is the value. The plain value is not played.
     - A first keyframe does not change the plain value. When the last keyframes of a value go, the plain value returns.
     - The viewer and the export sample the curve at the source frame of each frame.
@@ -10807,7 +11097,13 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - The anchor point of Transform becomes the `anchor`.
     - Keyframes of position, zoom, rotation, the anchor point, pitch, yaw and crop are read and played when they fit this model.
     - A parameter vidcut does not key, or a keyframe it cannot read, leaves Transform, Cropping and Retime and Scaling on the clip, unplayed (D40).
-      - X and Y keys on different frames are such keyframes ([todo](todo/keyframes.md)). So are anchor point keys with Bezier handles.
+      - Anchor point keys with Bezier handles are such keyframes.
+    - Pan, Tilt, Zoom X and Zoom Y each have their own `Key Frames`. An import reads each list apart. An export writes each key as it was read.
+    - A time in `Key Frames` counts from the first frame of the clip, on an image sequence and on a still. Measured with keys from −86400 to 86424.
+    - `transformationZoomLink` is the Zoom link (`zoom_link`).
+      - With the link on, the export writes it with `Default Parameter Value` false and `Parameter Value` true. With the link off, the export leaves it out.
+      - A clip with a usual picture also gets a Transform with the link on, as in Resolve's export. A Transform kept from the file stays as it is.
+      - An import reads the link from `Parameter Value`. A Transform without it has the link off.
     - Resolve imports its own file with anchor point, Pitch and Yaw keys, and gives the same keys.
     - Resolve imports a file that vidcut writes with these keys. It renders and exports the same keys.
     - Pitch and yaw are played, with or without keyframes (D93).
@@ -11434,14 +11730,19 @@ The Panasonic spec of the `.vlt` format (VARICAM 3DLUT Reference Manual, Rev. 1.
 - The 17 grid points of each input are 0, 256, 512, …, 3584, 3840 and 4095.
 - Red changes fastest, then green, then blue. The file has 4913 rows.
 
+Resolve with a `.vlt` file, on a ramp from 0 to 1:
+
+- A value `v` of the file is `v / 4095` (3 cases). `v / 4096` does not fit.
+- Grid point `n`, from 0 to 16, is at the input `n / 16` (4 cases). The codes 0, 256, …, 3840 and 4095 do not set the places.
+- Resolve rounds the weight between two grid points to the nearest 1/256 ([gotchas](gotchas.md#resolves-renders)).
+
 In vidcut:
 
 - vidcut reads `.cube` and `.vlt` files in all places that take a LUT. The extension, in upper or lower case, selects the reader.
   - A path with another extension is read as a `.cube` file.
 - A value `v` of a `.vlt` file is `v / 4095`.
-- The grid points of a `.vlt` file stay where the Panasonic spec puts them: at `256 k / 4095`, and the last one at 1.
-  - Thus a `.vlt` file whose rows repeat their grid points gives each input unchanged.
-  - Resolve is not measured with a `.vlt` file ([todo](todo/luts.md)).
+- Grid point `n` of a `.vlt` file is at the input `n / 16`, as in Resolve.
+- The weight between two grid points is a 32-bit float.
 - vidcut refuses a `.vlt` file that the Panasonic spec does not allow:
   - a size other than 17;
   - a 1D table or an input range;

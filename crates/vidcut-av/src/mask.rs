@@ -236,14 +236,18 @@ impl Track {
 
     pub fn next(&mut self, picture: (u32, u32, &[[f32; 3]])) -> Result<Vec<Found>> {
         picture_checked(picture)?;
-        self.next_with(|net| net.encode((picture.0, picture.1), picture.2))
+        self.next_with(|net| net.encode((picture.0, picture.1), picture.2), &[])
     }
 
-    fn next_frame(&mut self, frame: &Frame) -> Result<Vec<Found>> {
-        self.next_with(|net| frame.encode_on(net))
+    fn next_frame(&mut self, frame: &Frame, clicks: &[Option<&[Click]>]) -> Result<Vec<Found>> {
+        self.next_with(|net| frame.encode_on(net), clicks)
     }
 
-    fn next_with(&mut self, encode: impl FnOnce(&net::Net) -> Result<()>) -> Result<Vec<Found>> {
+    fn next_with(
+        &mut self,
+        encode: impl FnOnce(&net::Net) -> Result<()>,
+        clicks: &[Option<&[Click]>],
+    ) -> Result<Vec<Found>> {
         crate::cancel::stop()?;
         let frames = self.frames;
         self.run(|net, work, banks, step| {
@@ -251,8 +255,14 @@ impl Track {
             if let Some(dir) = dumped()? {
                 net.dump(&dir, Some(step))?;
             }
-            (banks.iter_mut())
-                .map(|bank| net.next(work, bank, frames))
+            (banks.iter_mut().enumerate())
+                .map(|(k, bank)| match clicks.get(k).copied().flatten() {
+                    Some(clicks) => {
+                        *bank = net.bank();
+                        net.first(work, bank, clicks)
+                    }
+                    None => net.next(work, bank, frames),
+                })
                 .collect()
         })
     }
@@ -349,13 +359,30 @@ pub struct Run<'a> {
     pub backward: bool,
     pub forward: bool,
     pub decoder: Option<&'a crate::hw::GpuDecoder>,
+    pub clip: usize,
+}
+
+pub struct Later {
+    pub frame: i64,
+    pub subject: usize,
+    pub clicks: Vec<Click>,
+}
+
+fn later_on(later: &[Later], frame: i64, subjects: usize) -> Vec<Option<&[Click]>> {
+    (0..subjects)
+        .map(|k| {
+            (later.iter())
+                .find(|l| l.frame == frame && l.subject == k)
+                .map(|l| &l.clicks[..])
+        })
+        .collect()
 }
 
 pub fn track(
     dir: &Path,
     size: Size,
     run: &Run,
-    subjects: &[Vec<Click>],
+    (subjects, later): (&[Vec<Click>], &[Later]),
     mut each: impl FnMut(i64, Vec<Found>) -> Result<()>,
 ) -> Result<()> {
     let frames = run.plan.frames.max(0);
@@ -368,7 +395,7 @@ pub fn track(
     let first = Pictures::read_held(run.plan, (run.at, run.at + 1), run.decoder)?
         .next_held()?
         .ok_or_else(|| ended(run.at))?;
-    let count = frames as usize;
+    let count = run.clip;
     let ahead = if run.forward { frames - run.at - 1 } else { 0 };
     let behind = if run.backward { run.at } else { 0 };
     let shown = crate::tracking::Shown {
@@ -382,6 +409,7 @@ pub fn track(
         shown.report(done);
         each(f, found)
     };
+    let n = subjects.len();
     if run.forward && run.at + 1 < frames {
         let (mut track, _) = Track::start_frame(dir, size, &first, subjects, count)?;
         let (tx, rx) = std::sync::mpsc::sync_channel::<Result<Frame>>(1);
@@ -423,7 +451,8 @@ pub fn track(
                         break;
                     }
                 };
-                if let Err(e) = track.next_frame(&p).and_then(|found| each(f, found)) {
+                let clicks = later_on(later, f, n);
+                if let Err(e) = (track.next_frame(&p, &clicks)).and_then(|found| each(f, found)) {
                     result = Err(e);
                     break;
                 }
@@ -446,7 +475,7 @@ pub fn track(
                 part.push(pictures.next_held()?.ok_or_else(|| ended(f))?);
             }
             for (f, p) in (start..end).rev().zip(part.iter().rev()) {
-                each(f, track.next_frame(p)?)?;
+                each(f, track.next_frame(p, &later_on(later, f, n))?)?;
             }
             end = start;
         }

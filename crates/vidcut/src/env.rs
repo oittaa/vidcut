@@ -706,19 +706,28 @@ impl Env for AvEnv {
             backward: need.backward,
             forward: need.forward,
             decoder: decoder.as_ref(),
+            clip: need.clip,
         };
-        let subjects: Vec<Vec<vidcut_av::mask::Click>> = (need.subjects.iter())
-            .map(|points| {
-                (points.iter())
-                    .map(|p| vidcut_av::mask::Click {
-                        at: p.at,
-                        positive: !p.negative,
-                    })
-                    .collect()
+        let clicks = |points: &[vidcut_core::masks::Point]| -> Vec<vidcut_av::mask::Click> {
+            (points.iter())
+                .map(|p| vidcut_av::mask::Click {
+                    at: p.at,
+                    positive: !p.negative,
+                })
+                .collect()
+        };
+        let subjects: Vec<Vec<vidcut_av::mask::Click>> =
+            need.subjects.iter().map(|points| clicks(points)).collect();
+        let later: Vec<vidcut_av::mask::Later> = (need.later.iter())
+            .map(|(frame, subject, points)| vidcut_av::mask::Later {
+                frame: *frame,
+                subject: *subject,
+                clicks: clicks(points),
             })
             .collect();
         let mut failed = None;
-        let tracked = vidcut_av::mask::track(&dir, size, &run, &subjects, |f, found| {
+        let picked = (&subjects[..], &later[..]);
+        let tracked = vidcut_av::mask::track(&dir, size, &run, picked, |f, found| {
             let maps = found.into_iter().map(|v| v.logits.into()).collect();
             each(f, maps).map_err(|e| {
                 let text = e.to_string();
@@ -1164,6 +1173,7 @@ fn convert(info: &vidcut_av::probe::MediaInfo) -> Result<MediaInfo> {
             codec: a.codec.clone(),
             sample_rate: a.sample_rate,
             channels: a.channels,
+            split: a.split,
             first_pts: a.first_secs.or(a.start_secs).unwrap_or(0.0),
             duration: (a.duration_secs.or(info.duration).unwrap_or(0.0)
                 - (a.first_secs.unwrap_or(0.0) - a.start_secs.unwrap_or(0.0)))

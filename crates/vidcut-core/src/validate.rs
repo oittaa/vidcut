@@ -443,6 +443,15 @@ pub fn violations(p: &Project) -> Vec<String> {
     }
     compounds(p, &pool, &mut v);
     for m in &p.media {
+        let of = m.matte.as_ref().and_then(|x| x.of.as_deref());
+        if let Some(of) = of
+            && pool.get(of).is_none_or(|x| x.matte.is_some())
+        {
+            v.push(format!(
+                "{} is a clip matte of {of}, which is no clip",
+                m.id
+            ));
+        }
         if let Some(s) = m.subclip
             && (s.start < 0 || s.end <= s.start)
         {

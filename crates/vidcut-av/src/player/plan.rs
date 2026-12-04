@@ -339,6 +339,11 @@ fn source_key(piece: &VideoPiece, plan: &RenderPlan) -> Arc<str> {
             let lut = input_lut.as_deref().map_or(String::new(), |lut| {
                 format!("|{}", vidcut_core::cube::stamp(lut))
             });
+            let mattes: Vec<_> = placed.iter().flat_map(|p| &p.mattes).collect();
+            let lut = match mattes.is_empty() {
+                true => lut,
+                false => format!("{lut}|{mattes:?}"),
+            };
             let pictures = || -> Vec<_> {
                 placed
                     .iter()
@@ -535,6 +540,7 @@ mod tests {
                 clock: Default::default(),
                 adjustment: false,
                 overlay: None,
+                mattes: Vec::new(),
             }],
             cache: Default::default(),
             excluded: false,
