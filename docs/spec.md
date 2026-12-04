@@ -10923,6 +10923,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - A time in `Key Frames` counts from the first frame of the clip, on an image sequence and on a still. Measured with keys from −86400 to 86424.
     - `transformationZoomLink` is the Zoom link (`zoom_link`).
       - With the link on, the export writes it with `Default Parameter Value` false and `Parameter Value` true. With the link off, the export leaves it out.
+      - A clip with a usual picture also gets a Transform with the link on, as in Resolve's export. A Transform kept from the file stays as it is.
       - An import reads the link from `Parameter Value`. A Transform without it has the link off.
     - Resolve imports its own file with anchor point, Pitch and Yaw keys, and gives the same keys.
     - Resolve imports a file that vidcut writes with these keys. It renders and exports the same keys.

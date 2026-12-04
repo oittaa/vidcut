@@ -87,6 +87,13 @@ fn mode_param(e: &Value) -> Option<Value> {
         .cloned()
 }
 
+pub(crate) fn with_link(kept: Vec<Value>, g: i64, source: i64) -> Vec<Value> {
+    match kept.iter().any(|e| kind(e) == Some(TRANSFORM)) {
+        true => kept,
+        false => joined(kept, effects(&Picture::default(), g, source)),
+    }
+}
+
 pub(crate) fn joined(kept: Vec<Value>, mut made: Vec<Value>) -> Vec<Value> {
     let composite = |e: &Value| e["metadata"][EDITOR]["Effect Name"] == COMPOSITE;
     let Some(ours) = made.iter_mut().find(|e| composite(e)) else {
@@ -981,6 +988,7 @@ mod tests {
         let transform = [
             (ZOOM_X, json!(2.0)),
             (ZOOM_Y, json!(2.0)),
+            (ZOOM_LINK, json!(true)),
             (ROTATION, json!(30.0)),
             (PAN, json!(0.1)),
             (ANCHOR, json!([0.25, 0.1])),
@@ -998,7 +1006,11 @@ mod tests {
 
     #[test]
     fn a_transform_without_an_anchor_reads_without_one() {
-        let transform = [(ZOOM_X, json!(2.0)), (ZOOM_Y, json!(2.0))];
+        let transform = [
+            (ZOOM_X, json!(2.0)),
+            (ZOOM_Y, json!(2.0)),
+            (ZOOM_LINK, json!(true)),
+        ];
         let got = read(&given(&transform));
         let want = Picture {
             zoom: Some([2.0, 2.0]),
