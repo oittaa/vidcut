@@ -317,6 +317,7 @@ pub fn describe_at(
             "slip" => format!("Slip {} into place", d.clips("clip")),
             "move" => format!("Move {} into place", d.clips("clip")),
             "slip_others" => format!("Slip the clips linked to {} into place", d.clips("clip")),
+            "timecode" => format!("Resync {}", d.clips("clip")),
             _ => format!("Move the clips linked to {} into place", d.clips("clip")),
         },
         "clip.fade_to_playhead" if d.text("fade") == "out" => {

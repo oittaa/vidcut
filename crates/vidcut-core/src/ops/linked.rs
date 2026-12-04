@@ -547,28 +547,64 @@ fn into_place(p: &mut Project, id: &str, d: i64, slip: bool) -> Result<()> {
     })
 }
 
+fn source_timecode(p: &Project, c: &Clip) -> Result<i64> {
+    if c.speed.is_some() {
+        return Err(Error::invalid(format!("{} has a speed change", c.id)));
+    }
+    let fps = p.fps();
+    let first = match p.clip_compound(c) {
+        Some(k) => Some(k.timecode_at(fps)),
+        None => (p.media(&c.media))
+            .filter(|m| m.info.timecode.is_some())
+            .map(|m| m.timecode_at(fps)),
+    };
+    let first = first.ok_or_else(|| Error::invalid(format!("{} has no source timecode", c.id)))?;
+    Ok(first.round() as i64 + c.source_in)
+}
+
+pub fn timecode_offset(p: &Project, c: &Clip) -> Option<i64> {
+    let d = source_timecode(p, c).ok()? - (p.start_tc() + c.start);
+    (d != 0).then_some(d)
+}
+
+fn in_time(p: &mut Project, id: &str) -> Result<()> {
+    let (ti, ci) = locate(p, id)?;
+    let c = &p.tracks[ti].clips[ci];
+    let to = source_timecode(p, c)? - p.start_tc();
+    if to == c.start {
+        return Err(Error::invalid(format!(
+            "{id} is in sync with the timeline timecode"
+        )));
+    }
+    if to < 0 {
+        return Err(Error::invalid(format!(
+            "the source timecode of {id} is before the start of the timeline"
+        )));
+    }
+    super::move_clips(p, &[id.to_string()], to, super::MoveMode::Overwrite, None)
+}
+
 pub fn resync(p: &mut Project, id: &str, how: crate::request::Resync) -> Result<()> {
     use crate::request::Resync;
-    let (ti, ci) = locate(p, id)?;
-    let d = offset(p, &p.tracks[ti].clips[ci])
-        .ok_or_else(|| Error::invalid(format!("{id} is in sync")))?;
     let n = match how {
+        Resync::Timecode => return in_time(p, id),
         Resync::Slip => 0,
         Resync::Move => 1,
         Resync::SlipOthers => 2,
         Resync::MoveOthers => 3,
     };
+    let (ti, ci) = locate(p, id)?;
+    let d = offset(p, &p.tracks[ti].clips[ci])
+        .ok_or_else(|| Error::invalid(format!("{id} is in sync")))?;
     if !fixes(p, id).is_some_and(|on| on[n]) {
         return Err(Error::invalid(format!("{id} does not take this fix")));
     }
     let slip = matches!(how, Resync::Slip | Resync::SlipOthers);
-    match how {
-        Resync::Slip | Resync::Move => into_place(p, id, d, slip),
-        Resync::SlipOthers | Resync::MoveOthers => {
-            for (o, d) in others(p, id) {
-                into_place(p, &o, d, slip)?;
-            }
-            Ok(())
-        }
+    if n < 2 {
+        return into_place(p, id, d, slip);
     }
+    for (o, d) in others(p, id) {
+        into_place(p, &o, d, slip)?;
+    }
+    Ok(())
 }
