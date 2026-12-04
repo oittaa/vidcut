@@ -10040,6 +10040,11 @@ pub struct KindChange {
     /// and HLG gammas is 203 nits, not 100.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diffuse_white_203: Option<bool>,
+    /// Whether a Color Space Transform uses the standard HDR conversion.
+    /// Off, an OOTF of an HLG gamma is the HLG OOTF, and the inverse OOTF
+    /// does nothing while the forward OOTF is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hdr_standard_conversion: Option<bool>,
 }
 
 /// A change to a clip's Dynamic Zoom: each field given replaces its own,

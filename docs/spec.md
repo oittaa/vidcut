@@ -3005,6 +3005,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - Linear to Linear and Gamma 2.4 to Gamma 2.4 give the picture unchanged.
     - sRGB and Rec.709 are a line below their cut, also below 0. Above it, they are the curves of IEC 61966-2-1 and ITU-R BT.709.
     - Gamma 2.2, 2.4, 2.5 and 2.6 are pure powers. Adobe RGB is a pure power of 563 / 256. They mirror below 0.
+    - DCI is a power of 2.6 of the light × 48 / 52.37, the X'Y'Z' of SMPTE ST 428-1. It mirrors below 0 (1 case).
     - These curves are those of the papers of their makers, also outside 0 to 1:
       - ACEScct, Apple Log, ARRI LogC3 at EI 800, ARRI LogC4, Blackmagic Design Film Gen 5, DaVinci Intermediate, DJI D-Log.
       - Fujifilm F-Log2, Leica L-Log, Panasonic V-Log, RED Log3G10, Sony S-Log, Sony S-Log2 and Sony S-Log3.
@@ -3024,7 +3025,9 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - ACES (AP0) and ACES (AP1) have the ACES white: x 0.32168, y 0.33767.
     - P3-D60 has the white x 0.32169, y 0.3378. This is not the ACES white. P3-DCI has the white x 0.314, y 0.351.
     - XYZ (CIE) has the white E: x 1/3, y 1/3.
-    - DCDM has the white E with the box off. With the box on, DCDM to Rec.709 does not give plain CAT02. Its rule is not measured.
+    - DCDM has the three axes of CIE XYZ as its primaries, and the white E for its matrix. With the box off, only the primaries change.
+    - With the box on, a linear CAT02 changes the white of the input to the DCI white, x 0.314, y 0.351. Five cases show it.
+    - The cases: Rec.709, P3-D65 and ACES (AP0) to DCDM, DCDM to Rec.709, and Rec.709 to DCDM with the DCI gamma.
     - Adobe RGB converts nothing ([gotchas](gotchas.md#resolves-renders)). Adobe RGB to Rec.709, Rec.709 to Adobe RGB and Adobe RGB to Rec.2020 give the picture unchanged.
     - A setting by hand in the Inspector gives the same. Rec.709 to Rec.2020 by hand gives the values of the script.
   - The HDR gammas, with Rec.709 as both color spaces, both methods at None and both HDR boxes on:
@@ -3096,12 +3099,21 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The OOTF of an ST2084 or HLG gamma takes the light × 59.5208 × 100 / 10000, and the result comes out as it is.
     - A grey box keeps its value, and the value works: an HLG input to a Linear output shows it.
   - Use HDR Standard Conversion off changes nothing with Tone Mapping None and the OOTF boxes off, in 3 cases.
+  - Use HDR Standard Conversion off with the OOTF boxes, with Tone Mapping None, in 6 cases:
+    - An OOTF box of an ST2084, Gamma 2.4 or Linear side works as with Use HDR Standard Conversion on (3 cases).
+    - An OOTF box of an HLG side uses the HLG OOTF of BT.2100 (3 cases):
+      - The forward OOTF encodes the light in nits / 1200 with the HLG camera curve. Then the HLG curve of the output decodes it.
+      - Thus Gamma 2.4 to Rec.2100 HLG with Apply Forward OOTF gives the HLG camera curve of the light × 203 / 1200.
+      - The inverse OOTF is its reverse. The HLG curve of the input encodes the light, and the HLG camera curve decodes it.
+      - Thus a pixel with a luminance below 0 takes both floors of the HLG curve. It comes out 1.1308 times larger.
+    - With both OOTF boxes on, Apply Inverse OOTF does nothing. Two cases show it, so the rule is not measured.
 - **How the color space transform works in vidcut:**
   - It decodes the Input Gamma to linear light, and the inverse OOTF can follow. A 3 × 3 matrix changes the primaries.
   - Gamut Mapping Clip and the forward OOTF can follow. Then it encodes the Output Gamma.
   - A curve gives full range code values: 0 to 1 is 0 to 1023 of 10 bits.
-  - Each gamma of vidcut is the curve above. vidcut and Resolve give the same values for all 40 gammas, in both directions:
+  - Each gamma of vidcut is the curve above. vidcut and Resolve give the same values for 40 of its 41 gammas, in both directions:
     - For the 27 gammas without HDR, the difference is 3e-6 or less from −1.25 to 1.25, and 6e-5 or less of the value above.
+    - DCI is not in that set. Rec.709 Linear to DCDM DCI is within 2.5e-5 of the value, in 1 case. Its decode is not measured.
     - For the 10 ST2084 gammas, it is 3e-5 or less of the code value, and 6e-7 or less of the linear light.
     - For the 3 HLG gammas, it is 1.3e-4 or less of the code value, and 8e-6 or less of the linear light.
     - Resolve gives NaN for an HLG code of 13.33 or more ([gotchas](gotchas.md#resolves-renders)).
@@ -3121,6 +3133,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - XYZ (CIE) has the three axes of CIE XYZ as its primaries.
   - The whites of the color spaces are those above. The other color spaces have a D65 white.
   - vidcut and Resolve give the same values for the 23 color spaces other than Adobe RGB, within 5e-7, in 90 cases.
+  - DCDM matches within 6e-7 in 5 cases. Its matrix has the white E, and Use White Point Adaptation takes the DCI white.
   - vidcut converts Adobe RGB. Resolve does not.
   - With the same input and output, the picture does not change.
   - Tone Mapping Clip does the steps above (`place::Toning`). The shader finds the peaks and the low ends from the curves.
@@ -3154,7 +3167,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - An OTIO export of Resolve does not hold the effect. Each of 21 clips with the effect has only a Dynamic Zoom effect, off.
 - **Color Space Transform in vidcut:**
   - The menus have the color spaces of `TransformSpace` and the gammas of `TransformGamma`, with the names and the order of the menus above.
-  - vidcut has 25 of the 48 color spaces and 41 of the 66 gammas ([todo](todo/color-space-transform.md)).
+  - vidcut has 26 of the 48 color spaces and 42 of the 66 gammas ([todo](todo/color-space-transform.md)).
   - The four menus are Use timeline by default. Thus a new effect changes nothing.
   - Use timeline is the timeline color space of the project (D50):
     - SDR: Rec.709 and Gamma 2.4. vidcut and Resolve give the same values within 7.9e-8 in that timeline.
@@ -3165,14 +3178,16 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Tone Mapping Method has None and Clip, and its default is None. Gamut Mapping Method has None and Clip ([todo](todo/color-space-transform.md)).
     - Clip has Use Custom Max. Output and Max. Output. Max. Output is grey until Use Custom Max. Output is on.
   - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation. They are always active, and the menus do not change them.
-  - Advanced also has Use HDR 203 Nits Diffuse White. It is grey when the output gamma is not HDR. Its value works also then.
-    - An output at Use timeline is HDR in an HDR timeline.
-  - vidcut does not have Use HDR Standard Conversion. It works as with that box on.
+  - Advanced also has Use HDR Standard Conversion and Use HDR 203 Nits Diffuse White. They are grey when the output gamma is not HDR.
+    - Their values work also then. An output at Use timeline is HDR in an HDR timeline.
+  - Use HDR Standard Conversion off works as above. vidcut and Resolve give the same values within 2.8e-4 in 7 cases.
+    - The HLG OOTF uses the HLG curve of the menus twice. Its camera curve is that curve with a gamma of 1.
+    - Rec.2100 ST2084 to Gamma 2.4 has 288 pixels near black above 1e-4. With the box on, it gives the same values.
   - Swap sets the input to the output and the output to the input, also the two OOTF boxes, in one undo step.
   - Max. Output takes keyframes. The menus and the boxes take none.
   - `effects.set` takes these values:
     - `input_color_space`, `input_gamma`, `output_color_space`, `output_gamma`, `tone_mapping`, `custom_max_output` and `max_output`.
-    - `gamut_mapping`, `forward_ootf`, `inverse_ootf`, `white_point_adaptation` and `diffuse_white_203`.
+    - `gamut_mapping`, `forward_ootf`, `inverse_ootf`, `white_point_adaptation`, `diffuse_white_203` and `hdr_standard_conversion`.
   - The alpha works as in Resolve, within 4.7e-6 in six cases. Four of them have Use Alpha off.
   - An OTIO file holds the effect in the vidcut metadata of the clip, as the other effects.
 - **Keyframes of effect values** (pp. 747, 1250–1251):

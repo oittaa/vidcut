@@ -6038,6 +6038,13 @@ fn transform_folds(
         let shown = (n, "Use White Point Adaptation", t.adapts(), true);
         check(ui, shown, "white_point_adaptation", acts);
         let hdr = matches!(t.output_curve().on(i.timeline).light(), Light::Hdr { .. });
+        let shown = (
+            n,
+            "Use HDR Standard Conversion",
+            t.standard_conversion(),
+            true,
+        );
+        check_if(ui, shown, ("hdr_standard_conversion", hdr), acts);
         let shown = (n, "Use HDR 203 Nits Diffuse White", t.white_203(), true);
         check_if(ui, shown, ("diffuse_white_203", hdr), acts);
     });
