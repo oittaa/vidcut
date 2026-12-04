@@ -2381,7 +2381,17 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The box has 4 corner handles, 4 side handles, a center handle and a handle above the center.
     - The center handle moves the anchor point, and the picture does not move. The manual text is not correct here.
     - The handle above the center turns the picture. A clockwise drag gives a negative angle.
-    - A corner keeps Zoom X and Y the same. A side changes one of them, and the opposite side moves in by the same distance.
+    - A corner keeps the ratio of Zoom X to Zoom Y. A side changes one of them, and the opposite side moves in by the same distance.
+    - A corner with no key multiplies Zoom X and Zoom Y by one factor. Thus their ratio stays (13 drags).
+      - The factor is the smaller of the two axis factors, within 0.004.
+      - The factor of an axis is the distance from the center to the pointer on that axis, divided by the half size of the box.
+      - From Zoom 1, the distance is a whole number of frame pixels in each read (6 drags).
+      - The larger factor, the distance to the center and the projection on the diagonal do not fit the reads.
+      - A corner that goes out in X and in in Y makes the box smaller: X 1.149 and Y 0.930 give 0.930.
+      - The rule takes the smaller value, not the smaller change: X 1.050 and Y 0.831 give 0.833.
+      - From 2 × 1, 1.5 × 1 and 1 × 0.5, read X ÷ read Y equals start X ÷ start Y to 7 digits (7 drags).
+      - No drag changes Position, Rotation, Anchor Point, Pitch or Yaw.
+      - Measured in the Edit page viewer at 50 % and at Fit, on a 1920×1080 timeline.
     - Shift inside the box keeps the move on the axis of the larger move.
     - Shift on the center handle keeps the anchor move on one axis.
       - Two reads agree. A third read with the same drag also moved Y. It is one odd read.
@@ -2397,6 +2407,9 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut: the Inspector shows Position X and Y in timeline pixels, Zoom as a factor and Rotation in degrees.
   - vidcut: Anchor X and Y are pixels of the mapped picture from its middle, with Y up.
   - vidcut: the zoom and the rotation work about the anchor point, and a cross marks it in the viewer (D92).
+  - vidcut: a corner with no key follows the measured rule.
+    - The distances are from the anchor point, on the axes of the box.
+    - A turned box, a moved anchor point and a crop are not measured. vidcut uses the same rule.
   - vidcut: the handles do the same with Shift, Alt and Ctrl. Alt with Shift is not measured.
   - vidcut: Pitch and Yaw are in the Inspector, and the viewer does not set them, as measured (D93).
   - Details: D75.
@@ -6752,6 +6765,20 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Clear All Strokes deletes all the clicks. The list then shows "No Mask". After one new click, the bar had no tracked frame (1 case).
   - Clear All Strokes at Current Frame deleted the click of the frame at the playhead (1 case). On a frame with no click, it changed nothing (1 case).
     - A frame with two clicks is not measured.
+  - Measured on a second clip of 47 frames, with In and Out set by script:
+    - Clear All Strokes from In to Out deletes the clicks between In and Out. The other clicks stay (4 cases).
+    - It does not move the playhead (3 cases). When it deletes the only click, the palette shows "No Mask" (2 cases).
+    - When it deletes the first click and 2 clicks or more stay, the rows start at "Click 0" (2 cases).
+      - "Click 0" has no delete button. The row Overall Track goes, and the bar has no line.
+    - When it leaves 1 click, the whole mask goes, also the click outside In to Out (1 setup).
+    - Clear Selected Stroke from In to Out deletes the selected click when its frame is from In to Out (4 cases).
+      - A selected click outside In to Out stays (1 case).
+      - While other clicks stay, the playhead goes to the frame of the selected click (4 cases). It also did so for a click that stayed.
+      - When the selected click is the only click, it goes, and the playhead stays (1 case).
+    - Show Strokes off hides the clicks in the viewer. A click in the viewer then adds no click (3 clicks).
+      - It stays off on another clip, on a new node and after a change of page.
+    - Clear Selected Tracking Data, Use Fast Tracking and Track Selected Stroke Only stayed grey in each state tried.
+    - Legacy Object Mask deletes the clicks. The title then is "AI Magic Mask - Object". Off, the clicks do not come back.
   - The toolbar has the nine tracking controls in the order of the manual.
     - Then come Add Click, Subtract Click, Add Paint Stroke, Subtract Paint Stroke and Brush Size.
     - Then come Invert Mask, Toggle Mask Overlay and Mask Settings.
@@ -7093,9 +7120,22 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - A track makes the maps of the clicks again on each frame that it reaches, the reference frame too.
     - A new click or a change of a click makes the map of its subject on its frame again.
     - Undo gives back the values and the tracked maps ([gotchas](gotchas.md#resolves-edits)).
-  - The menu at the right of Reset has Clear All Strokes and Clear All Strokes at Current Frame. They act after the first click.
+  - The menu at the right of Reset has Clear All Strokes and Clear All Strokes at Current Frame.
+    - Then come Clear All Strokes from In to Out and Clear Selected Stroke from In to Out.
+    - These act after the first click. Then comes Show Strokes, with a tick. vidcut has no other items of the menu.
     - Clear All Strokes sends `grade.mask.clear` with no click. The palette keeps showing the Mask Settings, as measured.
     - Clear All Strokes at Current Frame sends `grade.mask.clear` with `at`. On a frame with no click and no stroke, it sends nothing.
+    - Clear All Strokes from In to Out sends `grade.mask.clear` with `from` and `to`, the In and the Out of the timeline.
+      - The playhead stays, as measured. Each deleted click changes the bar as its delete button does.
+      - It acts only with both In and Out (not measured). With no click from In up to Out, it sends nothing.
+      - The Out of vidcut is the end of the range, so a click on the frame at the Out stays. Resolve's edges are not measured.
+      - When it deletes the click of the reference frame, the tracked frames turn red, as for its delete button.
+      - In Resolve, the rows then start at "Click 0", and the track goes (2 cases). vidcut keeps its numbers, and does not copy this yet.
+    - Clear Selected Stroke from In to Out acts with a selected click, an In and an Out.
+      - It sends `grade.mask.clear` with the click when the frame of the click is from In up to Out, as measured.
+      - While other clicks stay, it also sends `player.seek` to the frame of the click, as measured. Thus it seeks also for a click outside (1 case).
+    - Show Strokes shows and hides the clicks in the viewer. While they are hidden, a click in the viewer adds none, as measured.
+      - It is one setting for all clips and nodes. `gui.page` with `show_strokes` sets it too.
   - Mask Overlay is a button between Invert Mask and Mask Settings. `gui.page` with `mask_overlay` sets it too. It starts off (not measured).
     - While the palette is open, the viewer shows the picture of the current node, with the measured tint where its key is.
     - The tint is 0.2 × k toward red, with k the key. A soft key is not measured.
@@ -11098,8 +11138,8 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - Shift keeps the drag on the axis of the larger move, and Alt turns snapping off.
     - A corner zooms both ways in proportion, and a side zooms one way, about the anchor point. The pointer shows the zoom.
     - With Shift, a corner zooms each way apart, as two sides do. A side zooms both ways by the same factor.
-    - A corner reaches Zoom 0 with the pointer on the anchor point. Past that point the zoom grows again, with no mirror.
-    - The handles of a picture at Zoom 0 stay on the anchor point. A corner drag from there sets the zoom from the distance to the anchor point.
+    - A corner reaches Zoom 0 with the pointer on an axis of the box through the anchor point. Past it the zoom grows again, with no mirror.
+    - The handles of a picture at Zoom 0 stay on the anchor point. A corner drag from there sets the zoom by the rule of a corner ([§8.15](#815-transform-and-crop-pp-766768)).
     - The handle above the box, or a drag just outside a corner, turns the picture about the anchor point. The pointer shows the angle.
     - With Alt, that drag does not turn the picture. It puts the anchor point at the pointer.
     - A cross marks the anchor point. A drag of the cross moves the anchor point, and Shift keeps it on the axis of the larger move.

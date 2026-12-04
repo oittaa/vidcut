@@ -515,7 +515,10 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 - With a paint tool, `Workspace::paint_controls` draws the brush ring and keeps the points of the drag (`Drawing`).
   - When the button comes up, `Workspace::mask_paint` sends the stroke. `brush_width` gives the width from the knob.
   - `MaskPalette::page_changed` puts back Add Click after a change of page.
-- The menu of the palette title has Clear All Strokes and Clear All Strokes at Current Frame (`magic_mask::mask_menu`, `Workspace::mask_menu_act`).
+- The menu of the palette title has the clear items and Show Strokes (`magic_mask::mask_menu`, `Workspace::mask_menu_act`).
+  - Clear Selected Stroke from In to Out reads the selected click (`Workspace::mask_choice`).
+  - Clear All Strokes from In to Out sends the In and the Out of the timeline as `from` and `to`.
+  - Show Strokes is `MaskPalette::hide_strokes`. While it hides the clicks, `Workspace::mask_controls` draws no click and adds none.
 
 **The model.** `AvEnv::subject_masks` renders the frame of the plan in float with `floats_sized`. Then `mask::find` in vidcut-av runs SAM 2.1:
 

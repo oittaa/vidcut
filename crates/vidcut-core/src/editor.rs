@@ -10216,15 +10216,38 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
             node,
             click,
             at,
+            from,
+            to,
             download,
         } => {
             let (of, n, mut mask) = opened(clip, layer, node)?;
-            let touched = match (click, at) {
-                (Some(_), Some(_)) => {
-                    return Err(Error::usage("give `click` or `at`, not both"));
+            let range = match (from, to) {
+                (Some(a), Some(b)) => Some((a, b)),
+                (None, None) => None,
+                _ => return Err(Error::usage("give both `from` and `to`")),
+            };
+            let touched = match (click, at, range) {
+                (Some(k), None, None) => vec![click_removed(&mut mask, *k)?],
+                (None, None, Some((a, b))) => {
+                    let (a, b) = (resolve(p, a, playhead)?, resolve(p, b, playhead)?);
+                    let gone: Vec<usize> = (mask.clicks.iter().enumerate())
+                        .filter(|(_, c)| {
+                            ops::grade_masks::time_at(p, &of, c.frame)
+                                .is_ok_and(|t| a <= t && t < b)
+                        })
+                        .map(|(i, _)| i + 1)
+                        .collect();
+                    if gone.is_empty() {
+                        return Err(Error::not_found(format!(
+                            "the Magic Mask of node {n} has no click from {a} up to {b}"
+                        )));
+                    }
+                    let removed: Result<Vec<_>> = (gone.into_iter().rev())
+                        .map(|k| click_removed(&mut mask, k))
+                        .collect();
+                    removed?
                 }
-                (Some(k), None) => vec![click_removed(&mut mask, *k)?],
-                (None, Some(at)) => {
+                (None, Some(at), None) => {
                     let t = time_or_playhead(p, Some(at), playhead)?
                         .ok_or_else(|| Error::usage("grade.mask.clear needs a frame for `at`"))?;
                     let frame = ops::grade::frame_of(p, &of, t)?;
@@ -10244,10 +10267,11 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
                         .collect();
                     removed?
                 }
-                (None, None) => {
+                (None, None, None) => {
                     mask = ops::grade_masks::settings_of(&mask);
                     Vec::new()
                 }
+                _ => return Err(Error::usage("give one of `click`, `at` and `from`")),
             };
             (of, n, mask, touched, Value::Null, *download)
         }
