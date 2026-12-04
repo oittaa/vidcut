@@ -387,6 +387,7 @@ pub fn describe_at(
         "generators.add" => format!("Generator at {}", d.time("at")),
         "generators.set" => format!("Change generator {}", d.clips("clip")),
         "adjustment.add" => format!("Adjustment clip at {}", d.time("at")),
+        "grade.mask.retrack" => "Track the red frames of the Magic Masks".into(),
         "picture.set" => d.picture_set(),
         "effects.add" => format!("Add {} to {}", d.effect_name(), d.clips("clips")),
         "effects.set" => format!("Change effect {} of {}", d.effect(), d.clips("clip")),

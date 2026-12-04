@@ -9,6 +9,7 @@
 - Editable Splines, Add Default Anchors, the histograms and Expand of the Curves palette.
 - A click that adds a curve point and a drag of that point as one undo step, as in Resolve.
 - Matte nodes (Add Matte), with their outputs and Use Lum for Alpha Output.
-- Alpha Output: measure a qualifier key, media with alpha, node stack layers, and the timeline and group grades.
+- Alpha Output: keep the colors where the alpha of the media is 0, as Resolve does.
+- Measure an Alpha Output on a clip with a crop and on a clip with a soft edge.
 - A new timeline grade with no node, as Resolve has. vidcut starts it with one corrector.
 - Effects in a node of a grade. Effects Search on the Color page then puts its effect into the current node.
