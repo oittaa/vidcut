@@ -10461,7 +10461,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - For a cue placed in the middle, the middle of the block is at 50%. For a cue at the top, it is at 20%.
   - An export at another size scales the whole picture, thus these pixels too.
   - The font is Open Sans where it is installed, else the sans-serif font of the system.
-  - For scripts that the font does not have, the system's fonts are used.
+  - A letter that the font does not have comes from the fonts that a title uses for it (D65).
   - Cues that show together at one place are one block, in the order they start.
   - HDR white is 203 cd/m², the graphics white of ITU-R BT.2408.
   - A track's style (`track.set`, the Subtitle Track section of the Inspector) replaces that look where it is set:
@@ -10627,6 +10627,20 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - The font's kerning also goes across a space, a hyphen and a slash, inside one style. A change of style stops it, and tracking keeps it.
     - A scroll and subtitles do not have this kerning across words (not measured)
     - Each letter goes over the letters before it. A letter has only its fill, with no edge around it.
+    - A letter that the font does not have comes from another font (measured in Resolve Studio 21.2.1, 45 Text titles at 192):
+      - Resolve takes it from the first of these fonts that has it:
+        - Segoe UI Emoji, for a letter with an emoji look (Unicode `Emoji_Presentation`), such as ⚡, 😀 and ☕ (7 letters).
+        - Tahoma. Resolve's title text has the body font `MS Shell Dlg 2`, and Windows gives Tahoma for it.
+        - The fonts that Windows links to Tahoma (`SystemLink`), in their order:
+          - MS UI Gothic, PMingLiU, SimSun, Gulim, Yu Gothic UI, Microsoft JhengHei UI, Microsoft YaHei UI, Malgun Gothic, Segoe UI Symbol
+      - The font of the title does not change this list (Arial, Georgia, Times New Roman, Segoe UI and Microsoft Sans Serif).
+      - Segoe UI and Microsoft Sans Serif have link lists of their own. Resolve does not use them (6 cases).
+      - The order shows in 13 letters. 峯, ♔ and Ⓐ come from MS UI Gothic. 们, 这 and 门 come from SimSun before Yu Gothic UI and YaHei UI. ก comes from Tahoma before Leelawadee UI.
+      - A letter with a text look, such as ❤, ✈ and ☀, comes from the list, also where Segoe UI Emoji has it (5 letters).
+      - A letter in none of these fonts came from Ebrima, Nirmala UI or Calibri. In the 4 cases where more fonts have the letter, the font is the first family by name. Not measured: whether this is the rule.
+    - vidcut takes such a letter from the same fonts in the same order, where they are installed. Then it uses the fonts of the system for the script of the letter.
+      - Thus vidcut gives the font of Resolve in 39 of the 45 cases. The 6 others are letters in none of the listed fonts ([todo](todo/titles.md)).
+      - Subtitles and Text+ take their missing letters from the same fonts (not measured).
     - Curves are straight lines within 1/6 of a pixel.
     - Zoom draws the letters as the bigger font. The height of a line is its height at zoom 1, in whole pixels, times the zoom.
     - A scroll keeps hinted letters. Subtitles keep them too.

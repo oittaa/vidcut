@@ -1,10 +1,12 @@
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use cosmic_text::{
-    Align, Attrs, Buffer, CacheKey, CacheKeyFlags, Color, Family, Font, FontSystem, LayoutGlyph,
-    LayoutRun, Metrics, Renderer, Shaping, Style, SwashCache, SwashContent, UnderlineStyle, Weight,
-    Wrap, fontdb,
+    Align, Attrs, Buffer, CacheKey, CacheKeyFlags, Color, Fallback, Family, Font, FontSystem,
+    LayoutGlyph, LayoutRun, Metrics, PlatformFallback, Renderer, Shaping, Style, SwashCache,
+    SwashContent, UnderlineStyle, Weight, Wrap, fontdb,
 };
+use unicode_properties::{EmojiStatus, UnicodeEmoji};
+use unicode_script::{Script, UnicodeScript};
 use vidcut_core::lru::ByBytes;
 use vidcut_core::model::{
     Place, SubtitleAlign, SubtitleStyle, TextStroke, Title, TitleAlign, TitleBlock, TitleCase,
@@ -31,6 +33,19 @@ const FAMILIES: &[&str] = &[
     "Arial",
     "Liberation Sans",
 ];
+const LINKED: &[&str] = &[
+    "Tahoma",
+    "MS UI Gothic",
+    "PMingLiU",
+    "SimSun",
+    "Gulim",
+    "Yu Gothic UI",
+    "Microsoft JhengHei UI",
+    "Microsoft YaHei UI",
+    "Malgun Gothic",
+    "Segoe UI Symbol",
+];
+const EMOJI: &str = "Segoe UI Emoji";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sprite {
@@ -133,12 +148,57 @@ fn add_family_names(db: &mut fontdb::Database) {
     }
 }
 
+struct Linked {
+    common: Vec<&'static str>,
+    forbidden: Vec<&'static str>,
+    scripts: Vec<Vec<&'static str>>,
+}
+
+impl Linked {
+    fn new(locale: &str) -> Self {
+        let platform = PlatformFallback;
+        let linked = |own: &[&'static str]| LINKED.iter().chain(own).copied().collect::<Vec<_>>();
+        let mut scripts = vec![Vec::new(); usize::from(u8::MAX) + 1];
+        for script in (0..=u32::from(char::MAX))
+            .filter_map(char::from_u32)
+            .map(|c| c.script())
+        {
+            let slot = &mut scripts[script as usize];
+            if slot.is_empty() {
+                *slot = linked(platform.script_fallback(script, locale));
+            }
+        }
+        Self {
+            common: linked(platform.common_fallback()),
+            forbidden: platform.forbidden_fallback().to_vec(),
+            scripts,
+        }
+    }
+}
+
+impl Fallback for Linked {
+    fn common_fallback(&self) -> &[&'static str] {
+        &self.common
+    }
+
+    fn forbidden_fallback(&self) -> &[&'static str] {
+        &self.forbidden
+    }
+
+    fn script_fallback(&self, script: Script, _: &str) -> &[&'static str] {
+        self.scripts
+            .get(script as usize)
+            .map_or(LINKED, Vec::as_slice)
+    }
+}
+
 fn fonts() -> &'static Mutex<Fonts> {
     static FONTS: OnceLock<Mutex<Fonts>> = OnceLock::new();
     FONTS.get_or_init(|| {
         let (locale, mut db) = FontSystem::new().into_locale_and_db();
         add_family_names(&mut db);
-        let mut system = FontSystem::new_with_locale_and_db(locale, db);
+        let fallback = Linked::new(&locale);
+        let mut system = FontSystem::new_with_locale_and_db_and_fallback(locale, db, fallback);
         if let Some(name) = installed_usual(&system) {
             system.db_mut().set_sans_serif_family(name);
         }
@@ -636,7 +696,11 @@ fn laid_line(line: Line, look: &Typeset) -> Option<Laid> {
 }
 
 fn installed(f: &Fonts, name: &str) -> Option<String> {
-    f.system.db().faces().find_map(|face| {
+    installed_in(&f.system, name)
+}
+
+fn installed_in(system: &FontSystem, name: &str) -> Option<String> {
+    system.db().faces().find_map(|face| {
         face.families
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(name))
@@ -1143,6 +1207,67 @@ fn face_of(system: &FontSystem, attrs: &Attrs<'_>) -> Option<fontdb::ID> {
     })
 }
 
+fn draws_as_emoji(c: char) -> bool {
+    matches!(
+        c.emoji_status(),
+        EmojiStatus::EmojiPresentation
+            | EmojiStatus::EmojiPresentationAndModifierBase
+            | EmojiStatus::EmojiPresentationAndEmojiComponent
+            | EmojiStatus::EmojiPresentationAndModifierAndEmojiComponent
+    )
+}
+
+fn emoji_split<'a>(
+    system: &FontSystem,
+    spans: Vec<(String, Attrs<'a>)>,
+) -> Vec<(String, Attrs<'a>)> {
+    if installed_in(system, EMOJI).is_none() {
+        return spans;
+    }
+    let mut out = Vec::with_capacity(spans.len());
+    for (text, attrs) in spans {
+        if !text.chars().any(draws_as_emoji) {
+            out.push((text, attrs));
+            continue;
+        }
+        let missing: Vec<bool> = face_of(system, &attrs)
+            .and_then(|id| {
+                system.db().with_face_data(id, |data, index| {
+                    use skrifa::MetadataProvider;
+                    let font = skrifa::FontRef::from_index(data, index).ok()?;
+                    let map = font.charmap();
+                    let mut joined = false;
+                    Some(
+                        text.chars()
+                            .map(|c| {
+                                joined = (draws_as_emoji(c) && map.map(c).is_none())
+                                    || (joined
+                                        && c.emoji_status()
+                                            == EmojiStatus::NonEmojiButEmojiComponent);
+                                joined
+                            })
+                            .collect(),
+                    )
+                })
+            })
+            .flatten()
+            .unwrap_or_else(|| vec![false; text.chars().count()]);
+        let emoji = with_face_weight(system, attrs.clone().family(Family::Name(EMOJI)));
+        let mut piece = String::new();
+        let mut own = false;
+        for (c, away) in text.chars().zip(missing) {
+            if away != own && !piece.is_empty() {
+                let look = if own { emoji.clone() } else { attrs.clone() };
+                out.push((std::mem::take(&mut piece), look));
+            }
+            own = away;
+            piece.push(c);
+        }
+        out.push((piece, if own { emoji } else { attrs }));
+    }
+    out
+}
+
 fn with_face_weight<'a>(system: &FontSystem, attrs: Attrs<'a>) -> Attrs<'a> {
     use skrifa::MetadataProvider;
     let Some(face) = face_of(system, &attrs).and_then(|id| system.db().face(id)) else {
@@ -1580,6 +1705,7 @@ fn lay_out(look: &Typeset) -> Option<Laid> {
             })
             .collect(),
     };
+    let spans = emoji_split(&f.system, spans);
     buffer.set_rich_text(
         spans.iter().map(|(s, a)| (s.as_str(), a.clone())),
         &base,
