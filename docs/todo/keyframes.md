@@ -9,3 +9,4 @@
 - Film Grain Freeze: the Keyframe button on the Cut page.
 - Film Grain Freeze: the grain before the first Freeze keyframe.
 - Dynamic Zoom keys at times other than the ends of the clip.
+- Measure Mark > Add Audio Keyframe during playback, on a locked track and with auto select off.

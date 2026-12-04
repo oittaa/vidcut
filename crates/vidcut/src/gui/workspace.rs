@@ -1397,6 +1397,7 @@ impl Workspace {
                     }
                 }
                 self.static_key_item(ui);
+                self.audio_key_item(ui);
                 if let Some(why) = shared {
                     super::dialog::why(ui, why);
                 }

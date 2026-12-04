@@ -2378,6 +2378,21 @@ pub enum Request {
         #[serde(default)]
         ease: Option<Ease>,
     },
+    /// Add a volume keyframe at `at` (the playhead by default), at the
+    /// volume there (Mark > Add Audio Keyframe). Each clip with sound in
+    /// `clips`, the selected clips, takes it, also with `at` outside the
+    /// clip. A picture clip in `clips` takes none, and neither does its
+    /// linked sound. With no `clips`, the clip at `at` on the lowest audio
+    /// track takes it. A keyframe already on that frame does not change.
+    /// Returns the `clips` with the source `frame` of each keyframe, none
+    /// when no clip takes one.
+    #[serde(rename = "keyframes.add_audio")]
+    KeyframesAddAudio {
+        #[serde(default)]
+        clips: Vec<ClipRef>,
+        #[serde(default)]
+        at: Option<TimeSpec>,
+    },
     /// Change the keyframes of `clips`: those on the source `frames`, those
     /// at the timeline frames `at`, or, with neither, all of them. Give a
     /// `value` or `by`, and an `ease` or handles. A handle given makes the

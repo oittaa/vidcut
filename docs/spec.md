@@ -176,6 +176,19 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
       - The manual says that Add Keyframe works also during playback, and that the context picks the value (pp. 1254–1255). Its order is the retime controls, the open curve of the editor, the Inspector control changed last, and the audio gain.
       - The selected row picks it instead.
       - The value changed last in the Inspector and the curve in view do not pick it.
+    - Mark > Add Audio Keyframe adds one volume keyframe at the playhead. It sends `keyframes.add_audio`. Resolve 21.2.1 adds the item (15 cases).
+      - No other value takes a keyframe. The value is that of the volume curve at the playhead.
+        - After the last keyframe, the curve keeps the value of the last.
+        - Between two keyframes, the curve is a straight line in dB. Thus −6 dB at frame 72 and −12 dB at frame 150 give −9 dB at frame 111.
+      - Each selected clip with sound takes the keyframe, also with the playhead outside the clip. A clip that is not selected takes none.
+      - With no clip selected, the clip at the playhead on the lowest audio track takes it. Thus a clip on A1 takes it, and a clip on A2 does not.
+      - With only picture clips selected, no clip takes a keyframe. Their linked sound clips take none either (2 cases).
+      - With no clip at the playhead and none selected, nothing changes. A keyframe at the playhead does not change.
+      - Undo removes the keyframe in one step. The item has no shortcut.
+      - In an OTIO file, the keyframe is in the effect "Fairlight Clip Volume and Fades", in the value `volume`. Its time counts from the first frame of the clip.
+      - In Resolve, the item is off on the Cut page. On the Fairlight page with no clip selected, it is off too.
+      - vidcut: the item works on the Cut page. On the other pages, it is off.
+      - Not measured: the item during playback, on a locked track and with auto select off ([todo](todo/keyframes.md)).
     - Mark > Delete Keyframe (Alt+]) removes the selected keyframes. With none selected, it removes the keyframes of the selected rows at the playhead.
     - Mark > Delete All Keyframes removes the selected keyframes. With none selected, it asks first. Then it removes all the keyframes of the selected rows.
       - The question names the values, the number of keyframes and the clip ([gotchas](gotchas.md#resolves-edits)). Cancel has the focus.

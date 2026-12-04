@@ -2147,6 +2147,20 @@ impl Workspace {
         }
     }
 
+    pub(super) fn audio_key_item(&mut self, ui: &mut egui::Ui) {
+        let on = self.snap.project.is_some()
+            && self.effects_page.page == vidcut_core::request::Page::Cut;
+        if ui
+            .add_enabled(on, egui::Button::new("Add Audio Keyframe"))
+            .clicked()
+        {
+            let at = self.snap.timeline.position;
+            let clips = self.snap.selection.clips.clone();
+            self.send("keyframes.add_audio", json!({ "clips": clips, "at": at }));
+            ui.close();
+        }
+    }
+
     fn speed_cmd(&mut self, cmd: KeyCmd) {
         let Ok(clips) = self.speed_clips() else {
             return;
