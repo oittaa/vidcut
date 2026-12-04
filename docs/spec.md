@@ -272,7 +272,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
     - After them, vidcut has Add Title (D66), Add Subtitle, Re-time Subtitles to Speech (§8.12) and Ripple Delete Silence (§9).
   - **Timeline** in the menu bar: Create Subtitles from Audio is under AI Tools (p. 1234).
     - vidcut: the menu also has Keyframes and Audio Scrubbing. The other items of Timeline Actions follow.
-  - **Edit Actions:** Trim Start to Playhead, Trim End to Playhead.
+  - **Edit Actions:** Trim Start to Playhead, Trim End to Playhead, Resync Clip (Resolve 21.2.1).
 - **Timeline buttons** (p. 649): Ripple On, Dynamic Trim, Split, Marker. After them is the Keyframes button, which shows the keyframe tray (p. 1259).
   - vidcut also has a Snap button among them.
   - The buttons are spread evenly across their row.
@@ -1066,7 +1066,22 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
     - vidcut: the clip menu of a clip with an offset has the four fixes. `edit.resync` refuses a fix that is off.
   - **Resync Clip** (p. 646, Edit Actions on the Cut page) puts a clip that slipped from the rest of the program back in sync.
     - It does not change a linked clip that has an offset to its group. The four fixes change it.
-    - vidcut has no Resync Clip.
+    - It moves the clip on its track until its source timecode is the timeline timecode (Resolve 21.2.1).
+      - 5 cases, with offsets of +5, −12, −7, +5 and +10 frames. The move is the offset.
+      - The source start and the length do not change. Thus the clip does not slip.
+    - The linked sound clip moves with the picture (1 case).
+    - The moved clip writes over the clips at its new place on its track (1 case). The clips on other tracks do not change.
+    - It also acts on a clip that shows no sync warning (1 case).
+    - The playhead does not move (5 cases). Undo takes it back in one step (1 case).
+    - The sync warning is a red icon at the lower left of a clip, before its duration (p. 711). It has no tooltip.
+      - It showed on 4 clips that Source Overwrite put down and a slip then moved. Resync Clip removed it.
+      - It did not show on 5 clips that a script put down off their timecode. Thus what sets it is [not measured](todo/gaps.md).
+    - vidcut: Resync Clip in Edit Actions acts on the selected clip, with its linked clips. How Resolve picks the clip is not measured.
+      - It is off when no selected clip is off its source timecode, or when the selected clips that are off belong to two groups.
+      - `edit.resync` with `how` `timecode` does the same for one clip.
+      - The linked clips move with it, and it writes over the clips in the way, as in Resolve (1 case each).
+      - A clip with a speed change, or with no source timecode, does not take it (not measured).
+      - vidcut shows no sync warning.
 
 ## 7. Edit functions (pp. 696–701)
 

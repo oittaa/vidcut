@@ -27,7 +27,7 @@
 - Don't show until next copy in Paste Attributes.
 - Paste Attributes of a copied speed that has keyframes.
 - The Stabilization tool of the viewer, and the Stabilizer mode and the graph of the Tracker palette.
-- Resync Clip in the Edit Actions of the Cut page.
+- The red sync warning of a clip on the Cut page. Measure first what sets it.
 - The information overlay of a thumbnail in the Media Pool.
 - Analyze Clips for People, and the Face Refinement effect with Detect Faces in Frame.
 - The timeline badge of a clip with a composition.

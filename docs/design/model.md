@@ -1104,6 +1104,9 @@ Import:
   - `linked::resync` slips or moves the clip, or the other clips of its group that are out of sync with it, by their offsets. Each part acts alone.
     - `linked::others` gives the other clips only for a clip with an offset. Thus the four fixes go with the offset.
     - `linked::fixes` tells which of the four fixes a clip takes. `linked::resync` refuses the others.
+  - With `timecode` (Resync Clip), `linked::resync` moves the clip by `move_clips` in overwrite mode. Its linked clips go with it.
+    - `linked::timecode_offset` is the source timecode of the first frame, less the timeline timecode of the clip start. The GUI turns Resync Clip on with it.
+    - Why a move and not a slip: Resolve keeps the source start and the length.
   - `edit.split` with `alone` uses `linked::apart` too. `split_at` gives the part after the cut no link, because the clip has none during the edit.
   - The OpenTimelineIO export writes `linked_at` in the vidcut metadata of each clip, and the import reads it back.
 - `clear_range` keeps the link groups of the clips that it cuts:

@@ -1570,6 +1570,8 @@ pub enum Request {
     /// sound clips is. Clips with a speed change have no sync offset. A
     /// picture with two or more sound clips takes only the `others` fixes.
     /// A picture with one sound clip takes no fix that moves a clip later.
+    /// `timecode` (Resync Clip) lines the clip up with the timeline
+    /// timecode instead, whether it is out of sync with its links or not.
     /// One undo step.
     #[serde(rename = "edit.resync")]
     EditResync { clip: ClipRef, how: Resync },
@@ -8007,6 +8009,11 @@ pub enum Resync {
     /// Move Others into Place: move each other clip of its group that is
     /// out of sync with it, each by its own offset, over what is there.
     MoveOthers,
+    /// Resync Clip: move the clip until its source timecode is the
+    /// timeline timecode, with its linked clips, over what is there. The
+    /// source start and the length stay. A clip with a speed change, or
+    /// with no source timecode, does not take it.
+    Timecode,
 }
 
 /// What a trim of an edit moves.
