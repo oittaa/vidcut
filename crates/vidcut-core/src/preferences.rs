@@ -53,6 +53,10 @@ pub struct Editing {
     /// An edit of a compound clip puts the clips inside it on the timeline,
     /// in place of the compound clip. Default off.
     pub decompose_on_edit: bool,
+    /// An edit makes a new audio track at the end for a sound track of the
+    /// source whose row has no track. Off, it leaves that sound track out.
+    /// Default on.
+    pub create_tracks_on_edit: bool,
 }
 
 impl Default for Editing {
@@ -60,6 +64,7 @@ impl Default for Editing {
         Self {
             still_duration: TimeSpec::Seconds(5.0),
             decompose_on_edit: false,
+            create_tracks_on_edit: true,
         }
     }
 }
@@ -146,6 +151,9 @@ pub struct EditingPatch {
     /// On or off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decompose_on_edit: Option<bool>,
+    /// On or off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub create_tracks_on_edit: Option<bool>,
 }
 
 /// How this computer makes the render cache of the project that is open
@@ -1423,6 +1431,9 @@ impl Preferences {
         }
         if let Some(on) = patch.editing.as_ref().and_then(|e| e.decompose_on_edit) {
             p.editing.decompose_on_edit = on;
+        }
+        if let Some(on) = patch.editing.as_ref().and_then(|e| e.create_tracks_on_edit) {
+            p.editing.create_tracks_on_edit = on;
         }
         if let Some(x) = &patch.color {
             let c = &mut p.color;

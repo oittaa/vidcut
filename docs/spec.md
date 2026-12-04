@@ -1422,6 +1422,37 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - A clip already on the timeline stays as it is. vidcut has no clip of a group on the timeline: Source Overwrite makes clips of one file ([todo](todo/sync-bin.md)).
 - **Cancel,** Escape or the close button changes nothing.
 
+### 7.6 Source controls (pp. 896–897, 968–970)
+
+Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture and four mono sound tracks (7 cases).
+
+- The header of each track has the source control at the left and the destination control at the right.
+  - Both have the label of the track: V1, A1, A2.
+  - A source track with no timeline track has a row under the last audio track. The row shows the format of the source track, for example 1.0.
+  - These rows show also with Automatically Create Tracks on Edit off.
+- A source control that is off puts nothing on its track. The track stays empty (p. 970, 4 cases, with the option on and off).
+  - With V1 off, the sound goes on its rows.
+- A right-click on a source control gives a menu of the other source tracks (p. 969, 1 case).
+  - A choice swaps the two source controls between their rows.
+  - The edit puts each source track on the row of its control.
+- **Automatically Create Tracks on Edit** is in Edit > Edit Options. It is on by default (p. 896).
+  - On, a source track with no timeline track gets a new track at the end (4 cases). A mono source track gets a mono track.
+  - Off, such a source track is left out. The edit makes no track (3 cases).
+- Edit > Edit Options also has Switch to Timeline After Edit (on) and Decompose Compound Clips On Edit (off).
+- One undo takes back the edit and the tracks that it made (4 cases). The option, the source controls and their rows stay.
+- **vidcut:**
+  - The source controls show when the Source viewer has a clip, a compound clip or a generator.
+  - A click on a source control turns it off or on. A right-click on the control of a sound track swaps it with the control that you choose.
+  - `gui.source_tracks` sets the controls: `off`, and the sound tracks that change places (`rows`). They are not in the project, and an undo does not change them.
+  - Each edit from the GUI gives the controls as its `source_tracks`. A script gives `source_tracks` to an edit request.
+  - A sound track that `source_tracks` does not name goes on the audio track of the picture's number, plus its number minus 1.
+  - With V1 off, Audio Only or an audio track as the target, the first sound track that is on goes first. Each sound track goes on its row.
+  - Two source tracks on one track are refused.
+  - `preferences.set` with `editing.create_tracks_on_edit` sets the option. The Edit menu has Edit Options > Automatically Create Tracks on Edit.
+  - A timeline that an edit makes has no audio track. With the option off, an edit still makes A1 there, because a new timeline in Resolve has A1.
+  - A row after the next new track makes the tracks before it too. This is not measured ([todo](todo/destination-controls.md)).
+  - vidcut does not have Switch to Timeline After Edit.
+
 ## 8. Timeline editing (Ch. 36, pp. 715–732)
 
 ### 8.1 Selection (pp. 719–720)
@@ -1432,7 +1463,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Alt+Shift+V selects all clips under the playhead.
   - Shift+V selects one clip under the playhead (pp. 889, 900, 942).
     - It takes the lowest track that has a clip there.
-    - The manual ties this key to the Source Track Selector of the Edit page. vidcut has no such control.
+    - The manual ties this key to the Source Track Selector of the Edit page. vidcut does not tie it to the source controls ([§7.6](#76-source-controls-pp-896897-968970)).
   - Ctrl+Left and Ctrl+Right select the previous or the next clip. Ctrl+Up and Ctrl+Down select a clip on another track (pp. 825, 900).
     - Measured in Resolve 21.2 on one timeline of 3 video and 2 audio tracks, with gaps, a locked track and linked pairs:
       - Ctrl+Right selects the next clip on the same track, also across a gap. Ctrl+Left selects the previous clip.

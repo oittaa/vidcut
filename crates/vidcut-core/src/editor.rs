@@ -329,6 +329,10 @@ pub trait Env {
         crate::preferences::Editing::default().decompose_on_edit
     }
 
+    fn create_tracks_on_edit(&self) -> bool {
+        crate::preferences::Editing::default().create_tracks_on_edit
+    }
+
     fn follows_edits(&self) -> bool {
         false
     }
@@ -3133,7 +3137,118 @@ fn resolve_sources(p: &Project, params: &SourceParams, env: &dyn Env) -> Result<
     }
     let kept: Vec<Source> = kept.into_iter().map(|s| decomposing(s, env)).collect();
     routed(params, &kept)?;
-    Ok(kept)
+    let fixed = !env.create_tracks_on_edit();
+    kept.into_iter()
+        .map(|s| source_rows(p, params, fixed, s))
+        .collect()
+}
+
+fn source_parts(p: &Project, s: &Source) -> (bool, usize) {
+    if s.generator.is_some() || s.adjustment {
+        return (true, 0);
+    }
+    if let Some(k) = s.compound.as_deref().and_then(|id| p.pooled_compound(id)) {
+        return (
+            k.has_picture() || !k.has_sound(),
+            usize::from(k.has_sound()),
+        );
+    }
+    p.media(&s.media).map_or((false, 0), |m| {
+        (m.info.video.is_some(), m.info.sound_tracks().len())
+    })
+}
+
+fn audio_number(track: &str) -> Option<usize> {
+    track
+        .strip_prefix('A')?
+        .parse()
+        .ok()
+        .filter(|&n| (1..=ops::AUDIO_TRACKS as usize).contains(&n))
+}
+
+fn source_rows(p: &Project, params: &SourceParams, fixed: bool, s: Source) -> Result<Source> {
+    let mut s = Source {
+        fixed_tracks: fixed,
+        ..s
+    };
+    if params.source_tracks.is_empty() {
+        return Ok(s);
+    }
+    if s.decompose {
+        return Err(Error::usage(
+            "source_tracks does not go with Decompose Compound Clips On Edit: use inner_tracks",
+        ));
+    }
+    let (picture, sounds) = source_parts(p, &s);
+    for (from, to) in &params.source_tracks {
+        if from == "V1" && picture {
+            match to {
+                None => s.audio_only = true,
+                Some(t) if p.track(t).is_some_and(|x| x.kind == TrackKind::Video) => {
+                    if s.track.as_ref().is_some_and(|given| given != t) {
+                        return Err(Error::usage(format!(
+                            "track and source_tracks V1 name two tracks: {} and {t}",
+                            s.track.as_deref().unwrap_or_default()
+                        )));
+                    }
+                    s.track = Some(t.clone());
+                }
+                Some(t) => return Err(Error::usage(format!("V1 cannot go on {t}"))),
+            }
+            continue;
+        }
+        let Some(row) = audio_number(from).map(|n| n - 1).filter(|&n| n < sounds) else {
+            if params.tape {
+                continue;
+            }
+            return Err(Error::not_found(format!("the source has no {from}")));
+        };
+        if let Some(t) = to
+            && audio_number(t).is_none()
+        {
+            return Err(Error::usage(format!("{from} cannot go on {t}")));
+        }
+        s.sound_rows.insert(row, to.clone());
+    }
+    if s.video_only && s.audio_only {
+        return Err(Error::invalid(
+            "no track of the source goes on the timeline",
+        ));
+    }
+    if picture && s.track.as_deref().and_then(audio_number).is_some() {
+        s.audio_only = !s.video_only;
+    }
+    if s.video_only || (picture && !s.audio_only) {
+        return Ok(s);
+    }
+    let base = match &s.track {
+        Some(t) => audio_number(t).unwrap_or(1),
+        None => 1,
+    };
+    let lead = (0..sounds).find_map(|k| {
+        let row = match s.sound_rows.get(&k) {
+            Some(None) => return None,
+            Some(Some(row)) => row.clone(),
+            None => format!("A{}", base + k),
+        };
+        let kept = !fixed || row == "A1" || p.track(&row).is_some();
+        kept.then_some((k, row))
+    });
+    let Some((k, row)) = lead else {
+        return Err(Error::invalid(
+            "no track of the source goes on the timeline",
+        ));
+    };
+    s.lead_sound = k;
+    if k > 0 || s.sound_rows.contains_key(&k) {
+        s.track = Some(row);
+        for j in (0..sounds).filter(|&j| j != k) {
+            s.sound_rows
+                .entry(j)
+                .or_insert_with(|| Some(format!("A{}", base + j)));
+        }
+    }
+    Ok(s)
 }
 
 fn routed<'a>(params: &SourceParams, sources: impl IntoIterator<Item = &'a Source>) -> Result<()> {
@@ -3186,6 +3301,9 @@ fn tape_sources(p: &Project, params: &SourceParams) -> Result<Vec<Source>> {
             decompose: false,
             inner_tracks: BTreeMap::new(),
             adjustment: false,
+            sound_rows: BTreeMap::new(),
+            lead_sound: 0,
+            fixed_tracks: false,
         })
         .collect())
 }
@@ -3371,6 +3489,9 @@ fn generator_source(p: &Project, params: &SourceParams, generator: Generator) ->
         decompose: false,
         inner_tracks: BTreeMap::new(),
         adjustment: false,
+        sound_rows: BTreeMap::new(),
+        lead_sound: 0,
+        fixed_tracks: false,
     })
 }
 
@@ -3396,6 +3517,9 @@ fn adjustment_source(p: &Project, params: &SourceParams) -> Result<Source> {
         decompose: false,
         inner_tracks: BTreeMap::new(),
         adjustment: true,
+        sound_rows: BTreeMap::new(),
+        lead_sound: 0,
+        fixed_tracks: false,
     })
 }
 
@@ -3456,6 +3580,9 @@ fn compound_source(p: &Project, params: &SourceParams, query: &str) -> Result<So
         decompose: false,
         inner_tracks: inner_tracks(p, k, &params.inner_tracks)?,
         adjustment: false,
+        sound_rows: BTreeMap::new(),
+        lead_sound: 0,
+        fixed_tracks: false,
     })
 }
 
@@ -3515,6 +3642,9 @@ fn source(p: &Project, params: &SourceParams) -> Result<Source> {
         decompose: false,
         inner_tracks: BTreeMap::new(),
         adjustment: false,
+        sound_rows: BTreeMap::new(),
+        lead_sound: 0,
+        fixed_tracks: false,
     })
 }
 
