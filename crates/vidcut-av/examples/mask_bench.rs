@@ -96,11 +96,9 @@ fn synthetic_frames(count: usize, two_subjects: bool) -> (Vec<Vec<[f32; 3]>>, Ve
 
 struct BenchStats {
     frame0_ms: f64,
-    steady_ms: f64,
-    fullbank_ms: f64,
-    cov_pct: f64,
+    frame_ms: f64,
+    mask_pct: f64,
     min_obj: f32,
-    non_finite: bool,
 }
 
 fn eval_found(found: &[Found], logits_out: Option<&mut Vec<u8>>) -> (usize, usize, f32, bool) {
@@ -158,14 +156,13 @@ fn measure_one(
     if let (Some(path), Some(bytes)) = (dump_path, raw) {
         std::fs::write(path, bytes).unwrap();
     }
-    let steady_ms = step_ms.iter().sum::<f64>() / step_ms.len().max(1) as f64;
-    let fullbank_ms = if step_ms.len() >= 7 {
-        let tail = &step_ms[6..];
-        tail.iter().sum::<f64>() / tail.len() as f64
+    let avg = |s: &[f64]| s.iter().sum::<f64>() / s.len().max(1) as f64;
+    let frame_ms = if step_ms.len() >= 7 {
+        avg(&step_ms[6..])
     } else {
-        steady_ms
+        avg(&step_ms)
     };
-    let cov_pct = 100.0 * pos as f64 / total.max(1) as f64;
+    let mask_pct = 100.0 * pos as f64 / total.max(1) as f64;
     if non_finite || min_obj <= 0.0 {
         eprintln!(
             "warning: {} {} subj check failed (min_obj={min_obj:.3}, non_finite={non_finite})",
@@ -175,11 +172,9 @@ fn measure_one(
     }
     BenchStats {
         frame0_ms,
-        steady_ms,
-        fullbank_ms,
-        cov_pct,
+        frame_ms,
+        mask_pct,
         min_obj,
-        non_finite,
     }
 }
 
@@ -222,24 +217,13 @@ fn run_bench_dump(args: &[String]) {
     let out = PathBuf::from(&args[4]);
     let (frames, subjects) = synthetic_frames(frames_n, subjects_n > 1);
     let st = measure_one(&dir, size, &frames, &subjects, Some(&out));
-    println!(
-        "STATS {:.4} {:.4} {:.4} {:.4} {:.4} {}",
-        st.frame0_ms, st.steady_ms, st.fullbank_ms, st.cov_pct, st.min_obj, st.non_finite
-    );
+    println!("STATS {:.4}", st.frame_ms);
 }
 
-fn parse_stats_line(stdout: &str) -> BenchStats {
+fn parse_frame_ms(stdout: &str) -> f64 {
     for line in stdout.lines() {
         if let Some(rest) = line.strip_prefix("STATS ") {
-            let p: Vec<&str> = rest.split_whitespace().collect();
-            return BenchStats {
-                frame0_ms: p[0].parse().unwrap(),
-                steady_ms: p[1].parse().unwrap(),
-                fullbank_ms: p[2].parse().unwrap(),
-                cov_pct: p[3].parse().unwrap(),
-                min_obj: p[4].parse().unwrap(),
-                non_finite: p[5].parse().unwrap(),
-            };
+            return rest.trim().parse().unwrap();
         }
     }
     panic!("missing STATS line in child output:\n{stdout}");
@@ -291,7 +275,7 @@ fn spawn_child(
     dir: &Path,
     out: &Path,
     ref_mode: bool,
-) -> BenchStats {
+) -> f64 {
     let exe = std::env::current_exe().unwrap();
     let mut cmd = Command::new(exe);
     cmd.args([
@@ -308,15 +292,17 @@ fn spawn_child(
         cmd.env_remove("VIDCUT_GPU_MATH");
     }
     let out = cmd.output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    for line in stderr.lines() {
+        if line.starts_with("warning:") {
+            eprintln!("{line}");
+        }
+    }
     if !out.status.success() {
-        eprintln!(
-            "child benchmark failed ({}):\n{}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr)
-        );
+        eprintln!("child benchmark failed ({}):\n{stderr}", out.status);
         std::process::exit(1);
     }
-    parse_stats_line(&String::from_utf8_lossy(&out.stdout))
+    parse_frame_ms(&String::from_utf8_lossy(&out.stdout))
 }
 
 fn run_bench(args: &[String]) {
@@ -397,8 +383,8 @@ fn run_bench(args: &[String]) {
 
     if compare {
         println!(
-            "{:<7} {:>4} {:>9} {:>9} {:>8} {:>9} {:>9} {:>9}",
-            "model", "subj", "ref_ms", "fast_ms", "speedup", "fast_fps", "mean_iou", "worst_iou"
+            "{:<7} {:>4} {:>10} {:>8} {:>9} {:>9}",
+            "model", "subj", "ms/frame", "fps", "mean_iou", "worst_iou"
         );
         let pid = std::process::id();
         for &size in &sizes {
@@ -411,21 +397,19 @@ fn run_bench(args: &[String]) {
                     "vidcut-mb-ref-{pid}-{}-{subj}.f32",
                     size_name(size)
                 ));
-                let fast = spawn_child(size, frames_n, subj, &models_dir, &p_fast, false);
-                let ref_s = spawn_child(size, frames_n, subj, &models_dir, &p_ref, true);
+                let frame_ms = spawn_child(size, frames_n, subj, &models_dir, &p_fast, false);
+                let _ = spawn_child(size, frames_n, subj, &models_dir, &p_ref, true);
                 let a = read_logits(&p_fast);
                 let b = read_logits(&p_ref);
                 let _ = std::fs::remove_file(&p_fast);
                 let _ = std::fs::remove_file(&p_ref);
                 let (mean_iou, worst_iou) = logits_iou(&a, &b, frames_n, subj);
                 println!(
-                    "{:<7} {:>4} {:>9.2} {:>9.2} {:>7.2}x {:>9.2} {:>9.4} {:>9.4}",
+                    "{:<7} {:>4} {:>8.2}ms {:>8.2} {:>9.4} {:>9.4}",
                     size_name(size),
                     subj,
-                    ref_s.fullbank_ms,
-                    fast.fullbank_ms,
-                    ref_s.fullbank_ms / fast.fullbank_ms,
-                    1000.0 / fast.fullbank_ms,
+                    frame_ms,
+                    1000.0 / frame_ms,
                     mean_iou,
                     worst_iou
                 );
@@ -435,8 +419,8 @@ fn run_bench(args: &[String]) {
     }
 
     println!(
-        "{:<7} {:>4} {:>9} {:>10} {:>10} {:>8} {:>7} {:>8}",
-        "model", "subj", "frame0", "steady", "fullbank", "fps", "cov%", "min_obj"
+        "{:<7} {:>4} {:>10} {:>10} {:>8} {:>7} {:>8}",
+        "model", "subj", "frame0", "ms/frame", "fps", "mask%", "min_obj"
     );
     let scene1 = synthetic_frames(frames_n, false);
     let scene2 = synthetic_frames(frames_n, true);
@@ -445,14 +429,13 @@ fn run_bench(args: &[String]) {
             let (frames, subjects) = if subj == 1 { &scene1 } else { &scene2 };
             let st = measure_one(&models_dir, size, frames, subjects, None);
             println!(
-                "{:<7} {:>4} {:>7.2}ms {:>8.2}ms {:>8.2}ms {:>8.2} {:>6.2}% {:>8.2}",
+                "{:<7} {:>4} {:>8.2}ms {:>8.2}ms {:>8.2} {:>6.2}% {:>8.2}",
                 size_name(size),
                 subj,
                 st.frame0_ms,
-                st.steady_ms,
-                st.fullbank_ms,
-                1000.0 / st.fullbank_ms,
-                st.cov_pct,
+                st.frame_ms,
+                1000.0 / st.frame_ms,
+                st.mask_pct,
                 st.min_obj
             );
         }

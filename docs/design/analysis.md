@@ -416,7 +416,7 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 - `editor::mask_maps` makes the needs of the subjects that the request changed (`MaskNeed`).
   - Each changed frame outdates itself and the tracked frames past it, away from the reference frame (`grade_masks::outdated`). Their tracked maps go.
   - A change of Quality changes all the subjects of all the frames with clicks, and outdates all the tracked frames.
-  - A reset of the Mask Settings (`reset`) sets Quality and the Matte Finesse to the defaults. It also clears `tracked` and `current`, so the tracked maps go.
+  - A reset of the Mask Settings (`reset`) sets Quality and the Matte Finesse to the defaults. It also clears `current` and all the maps. Thus all of `tracked` is red, and the frames of the clicks have no map.
   - `grade.mask.clear` with `at` deletes the clicks of one frame in one step.
   - `masks::Size::of` gives the model from Quality: SAM 2.1 tiny for Faster, SAM 2.1 large for Better. Each need holds it.
     - Why no SAM 2.1 base+: it is slower than tiny, and its masks are not better.
@@ -450,6 +450,7 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - `TrackNeed::later` lists the frames with clicks of each subject that the track reaches, with their clicks.
   - The track replaces the maps of the frames that it reaches. It joins its frames to `tracked` and to `current`.
   - A retimed clip can show one frame of the clip on more than one frame of the timeline. The first of them that the track reaches gives the map.
+- A frame with clicks and no map of their subject gets the map of the clicks again (`editor::click_maps`, `TrackEdit::needs`).
 - The name of a tracked map is a digest of the model, the input of the node and the clicks of its subject. It also holds its own frame and the frame of the clicks.
 - `TrackNeed` lists the names with their frames in the plan. `editor::mask_tracked` runs `Env::subject_tracks` when the store lacks a name.
   - `Env::subject_tracks` gives the maps of each frame as it makes them. `mask_tracked` puts them into the store at once.
@@ -459,12 +460,23 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - `clicked_stays`: a frame with clicks of a subject keeps the map of its clicks.
 - The edge of the mask is `MASK_CUT` in the key shader.
 
+**The track before an export.** `grade.mask.retrack` goes through `editor::mask_retrack`:
+
+- It finds the masks with red frames (`MagicMask::stale`) on the clips of the open timeline that are on.
+- For each mask, it makes `grade.mask.track` edits from the reference frame. They reach the last red frame after it and the first red frame before it.
+- The result counts the frames that are no longer red.
+- `session::masks_first` tells if an export or a render makes a picture and finds red frames.
+  - Headless, `export.start` and `render.start` then apply the retrack as its own step (`session::tracked_first`).
+  - In a GUI, `Live::track_first` runs the retrack as a job. When its edit is done, `Live::start_after` starts the export or the render.
+- The report gets the note of `session::masks_note`. In a GUI, the `notes` of the `Job` carry it to the reply.
+
 **The Matte Finesse.** `grade_masks::finessed` checks the values of `grade.mask.set` and rounds them. A change makes no need and outdates no frame.
 
 - `grade_masks::checked` checks the same ranges for a whole mask, from `grade.set` or a project file.
 
 - `finesse_into` in vidcut-av changes the key on the GPU after `fs_mask_key`:
   - `fs_key_morph` takes the lowest or the highest value under the shape. Mode gives the passes, and Iterations repeats them.
+    - `MATTE_RADIUS_STEP` gives the size of the shape from Radius and the frame width.
   - `spread_into` blurs the key with the passes of the Key Input blur. `MATTE_BLUR_STEP` gives the sigma.
   - `fs_key_levels` applies In/Out Ratio, then Black Clip and White Clip.
 - A node whose only key is its Magic Mask takes the key with no join (`KeyFold::alone`).
