@@ -5329,8 +5329,9 @@ pub struct GradeLink {
     /// The number of the node, or 0 for the picture that comes into the
     /// grade.
     pub node: u32,
-    /// The link leaves the key output of the node, not its RGB output. A
-    /// corrector and a key mixer have a key output. Left out when not.
+    /// The link leaves a key output of the node, not its RGB output. A
+    /// corrector, a key mixer and a matte node have a key output. Left out
+    /// when not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub key: bool,
     /// The order in which the links were made: a link made later has a
@@ -5341,7 +5342,8 @@ pub struct GradeLink {
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub made: u32,
     /// The RGB output of a splitter that the link leaves: 0 red, 1 green,
-    /// 2 blue. Left out at 0, the one RGB output of the other nodes.
+    /// 2 blue. With `key`, the key output of a matte node: 0 alpha, 1 red,
+    /// 2 green, 3 blue. Left out at 0, the one output of the other nodes.
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub output: u8,
 }
@@ -5389,6 +5391,13 @@ impl GradeLink {
         Self {
             output,
             ..Self::new(node, false)
+        }
+    }
+
+    pub fn matte_key(node: u32, output: u8) -> Self {
+        Self {
+            output,
+            ..Self::new(node, true)
         }
     }
 
@@ -6641,11 +6650,46 @@ pub enum GradeTool {
     /// that has a link. An input with no link gives 0 to its channel. At
     /// least one input needs a link. It has no key input or key output.
     Combiner,
+    /// It gives the picture of a file on each frame of the clip. It has no
+    /// input. Its RGB output gives the colors of the file. Its key outputs
+    /// give the alpha (`output` 0), red (1), green (2) and blue (3) of the
+    /// file. The picture fits into the frame, in the middle, and each
+    /// output is 0 outside the picture. On a clip frame, the matte shows
+    /// the source frame of the clip, counted from the first frame of its
+    /// file, modulo the frames of the matte. Only a clip grade has it.
+    Matte(MatteNode),
+}
+
+/// The file of a matte node and how its alpha goes out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MatteNode {
+    /// The pool item of the file: the clip's own item, a clip matte of it,
+    /// or a timeline matte. While the item is out of the pool, each output
+    /// gives 0.
+    pub media: String,
+    /// The alpha output gives the Rec. 709 luma of the colors. Off, it
+    /// gives the alpha of the file, or 1 for a file with no alpha.
+    pub lum: bool,
 }
 
 impl GradeTool {
     pub fn is_mixer(&self) -> bool {
         !matches!(self, Self::Corrector(_))
+    }
+
+    pub fn matte(&self) -> Option<&MatteNode> {
+        match self {
+            Self::Matte(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    pub fn key_outputs(&self) -> u8 {
+        match self {
+            Self::Corrector(_) | Self::KeyMixer { .. } => 1,
+            Self::Matte(_) => MATTE_KEYS,
+            _ => 0,
+        }
     }
 
     pub fn takes_inputs(&self) -> bool {
@@ -6664,6 +6708,8 @@ impl GradeTool {
 }
 
 pub const SPLIT_OUTPUTS: u8 = 3;
+
+pub const MATTE_KEYS: u8 = 4;
 
 pub const COMBINER_INPUTS: usize = 3;
 

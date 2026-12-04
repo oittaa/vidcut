@@ -729,6 +729,7 @@ impl Smooth {
             clock: Default::default(),
             adjustment: false,
             overlay: None,
+            mattes: Vec::new(),
         }));
     }
 
@@ -815,6 +816,98 @@ pub struct Placed {
     /// the nodes of all the node stack layers. Left out for the output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlay: Option<u32>,
+    /// The files of the matte nodes of its grade, one for each pool item.
+    /// Left out when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mattes: Vec<MatteFile>,
+}
+
+/// The file of the matte nodes of a grade that name one pool item.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MatteFile {
+    /// The pool item, as the matte nodes name it.
+    pub media: String,
+    /// The pictures of the file, with no alpha, each fitted into the frame.
+    /// At the rate of the file, frame `k` shows frame `k` of the file.
+    pub pieces: Arc<[VideoPiece]>,
+    /// The same pictures with the alpha of the file, or alpha 1 for a file
+    /// with no alpha. Left out when each matte node of the item has `lum`
+    /// on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alpha: Option<Arc<[VideoPiece]>>,
+    /// The rate of the file.
+    pub rate: Rational,
+    /// The frames of the file.
+    pub frames: i64,
+}
+
+impl MatteFile {
+    pub fn of(p: &Project, m: &Media, alpha: bool) -> Option<Self> {
+        if m.removed || m.info.video.is_none() {
+            return None;
+        }
+        let s = p.flat_settings();
+        let frames = p.whole_clip_frames(m).max(1);
+        let (path, origin) = origin_of(m);
+        let piece = |alpha_mode| -> Arc<[VideoPiece]> {
+            Arc::from(vec![VideoPiece::Source {
+                media: m.id.clone(),
+                path: path.clone(),
+                origin,
+                source_frame: 0,
+                phase: 0.0,
+                per_frame: Rational::one(),
+                frames,
+                image: image_of(m),
+                pace: Pace::default(),
+                color_space: m.color_space,
+                alpha_mode,
+                upscale: Upscale::default(),
+                retime: Retime::Nearest,
+                placed: Vec::new(),
+                cache: ClipCache::Auto,
+                excluded: false,
+                made: None,
+                input_lut: m.input_lut.clone().or_else(|| s.input_lut.clone()),
+            }])
+        };
+        let mode = match crate::ops::grade_mattes::has_alpha(m) {
+            true => m.alpha_mode,
+            false => AlphaMode::None,
+        };
+        Some(Self {
+            media: m.id.clone(),
+            pieces: piece(AlphaMode::None),
+            alpha: alpha.then(|| piece(mode)),
+            rate: m.rate(p.settings.fps),
+            frames,
+        })
+    }
+
+    pub fn frame_at(&self, source: i64) -> i64 {
+        source.rem_euclid(self.frames.max(1))
+    }
+}
+
+pub fn mattes_of(p: &Project, g: Option<&Grade>) -> Vec<MatteFile> {
+    let Some(g) = g else {
+        return Vec::new();
+    };
+    let mut ids: Vec<(&str, bool)> = (g.every_node())
+        .filter_map(|d| d.tool.matte())
+        .map(|m| (m.media.as_str(), !m.lum))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup_by(|b, a| match a.0 == b.0 {
+        true => {
+            a.1 |= b.1;
+            true
+        }
+        false => false,
+    });
+    (ids.into_iter())
+        .filter_map(|(id, alpha)| MatteFile::of(p, p.media(id)?, alpha))
+        .collect()
 }
 
 fn zero_i64(n: &i64) -> bool {
@@ -936,6 +1029,7 @@ impl Placed {
             clock: FileClock::default(),
             adjustment: clip.adjustment,
             overlay: None,
+            mattes: Vec::new(),
         }
     }
 
@@ -957,6 +1051,7 @@ impl Placed {
             clock: FileClock::default(),
             adjustment: clip.adjustment,
             overlay: None,
+            mattes: Vec::new(),
         }
     }
 
@@ -1029,6 +1124,7 @@ impl Placed {
             clock: self.clock.clone(),
             adjustment: self.adjustment,
             overlay: self.overlay,
+            mattes: self.mattes.clone(),
         }
     }
 
@@ -1061,6 +1157,7 @@ impl Placed {
             clock: self.clock.clone(),
             adjustment: self.adjustment,
             overlay: self.overlay,
+            mattes: self.mattes.clone(),
         })
     }
 }
@@ -2801,6 +2898,7 @@ fn crossing(d: &transitions::Playing, inside: bool) -> Option<Placed> {
         clock: Default::default(),
         adjustment: false,
         overlay: None,
+        mattes: Vec::new(),
     })
 }
 
@@ -4046,6 +4144,8 @@ impl VideoPlan<'_> {
         if let Some(own) = placed.first_mut().filter(|o| o.clip == c.id) {
             own.clock = FileClock::of(self.p, c);
             own.mapped = self.mapped(c, m);
+            let grade = c.picture.as_ref().and_then(|p| p.grade.as_ref());
+            own.mattes = mattes_of(self.p, grade);
         }
         Ok(VideoPiece::Source {
             media: c.media.clone(),

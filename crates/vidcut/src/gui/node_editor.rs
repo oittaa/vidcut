@@ -864,13 +864,12 @@ pub(super) fn show<K: Clone + PartialEq + Hash + Debug>(
             }
             None => (r.center(), Align2::CENTER_CENTER, r.center().y),
         };
-        let label = painter.text(
-            at,
-            align,
-            &t.label,
-            FontId::proportional(12.0 * z.clamp(0.6, 1.4)),
-            c.text.gamma_multiply(fade),
-        );
+        let font = FontId::proportional(12.0 * z.clamp(0.6, 1.4));
+        let color = c.text.gamma_multiply(fade);
+        let room = r.width() - 4.0 * KNOT * z;
+        let shown = super::history::one_line(ui, &t.label, room, font, color);
+        let label = align.anchor_size(at, shown.size());
+        painter.galley(label.min, shown.clone(), color);
         if let Some(shot) = &t.shot {
             let top = vec2(SHOT_MARGIN, SHOT_MARGIN) * z;
             let inset = vec2(SHOT_MARGIN, STRIP) * z;
@@ -884,6 +883,9 @@ pub(super) fn show<K: Clone + PartialEq + Hash + Debug>(
         let mark = FontId::proportional(10.0 * z.clamp(0.6, 1.4));
         let mut right = r.right() - 2.0 * KNOT * z;
         let hover = node_resp.hover_pos();
+        if shown.elided && hover.is_some_and(|p| label.contains(p)) {
+            node_resp = node_resp.on_hover_text(t.label.clone());
+        }
         let lock = (t.locked == Some(true)).then_some(LOCKED);
         for b in t.badges.iter().chain(lock.iter()).rev() {
             let at = pos2(right, line);

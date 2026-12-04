@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use vidcut_core::render::RenderPlan;
 
-pub(crate) use frame::AlphaUse;
+pub(crate) use frame::{AlphaUse, Matted};
 pub use frame::{
     Cached, Fit, Layout, Made, Making, Origin, Over, Picture, Sampling, Shown, TitleOver,
     TitlePicture, Upscaled, Woven,

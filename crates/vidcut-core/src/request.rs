@@ -3596,16 +3596,19 @@ pub enum Request {
         group: Option<GroupGrade>,
         add: GradeAdd,
         /// The node it goes beside: for `serial`, `before`, `parallel`,
-        /// `layer`, `outside` and `splitter_combiner`.
+        /// `layer`, `outside`, `splitter_combiner` and `matte`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
         /// Its place in the node editor, for `corrector`, `key_mixer`,
-        /// `splitter` and `combiner`.
+        /// `splitter`, `combiner` and a `matte` with no `node`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         place: Option<[f64; 2]>,
         /// The first window of this kind of the new corrector is on.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<WindowKind>,
+        /// The pool item of the file of the new node, for `matte`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        matte: Option<String>,
     },
     /// Take a node out of the grade of a clip, or with `timeline` of the
     /// timeline grade. A corrector or the output that took the picture of
@@ -3673,7 +3676,8 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         key: bool,
         /// The RGB output of the splitter `from`: 0 red, 1 green, 2 blue.
-        /// Left out: 0.
+        /// With `key`, the key output of the matte node `from`: 0 alpha, 1
+        /// red, 2 green, 3 blue. Left out: 0.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         output: Option<u8>,
     },
@@ -6799,6 +6803,17 @@ pub struct GradeNodeChange {
     /// where the node has no keyframe first adds a Dynamic keyframe there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_key: Option<bool>,
+    /// The pool item of the file of a matte node (Select Matte): the clip's
+    /// own item, a clip matte of it, or a timeline matte. The label becomes
+    /// the name of the item. `lum` turns on for a file with no alpha, and
+    /// off for a file with alpha.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matte: Option<String>,
+    /// The alpha output of a matte node gives the Rec. 709 luma of the
+    /// colors (Use Lum for Alpha Output). Off, it gives the alpha of the
+    /// file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lum: Option<bool>,
 }
 
 /// A palette of a corrector on the Color page.
@@ -6936,6 +6951,12 @@ pub enum GradeAdd {
     Splitter,
     /// A combiner whose three inputs take nothing, at `place`.
     Combiner,
+    /// A matte node of the pool item `matte`, as `grade.set` with `matte`
+    /// makes it. With `node`, a corrector, it goes below and to the left
+    /// of `node`, and its alpha output goes to the key input of `node`.
+    /// Without `node`, it joins nothing and goes at `place`. Only a clip
+    /// grade takes it.
+    Matte,
 }
 
 /// The channels of a printer point.
