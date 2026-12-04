@@ -1,8 +1,8 @@
 use vidcut_core::color_spaces::{self, Light, Ootf};
 use vidcut_core::grade::{
     CURVE_TABLE, Graded, Grading, HALF_KNOTS, HSL_TABLE, Key, KeyFold, LOG_KNOTS, LogCurve,
-    MASK_TINT, MASK_TINT_LEVEL, MATTE_BLUR_STEP, Masking, Pass as GradePass, Qualifying,
-    THUMBNAIL_GRAY, TONE_EPS, TONE_SIZE, Tap, key_blur_spread, tone_filter,
+    MASK_TINT, MASK_TINT_LEVEL, MATTE_BLUR_STEP, MATTE_RADIUS_STEP, Masking, Pass as GradePass,
+    Qualifying, THUMBNAIL_GRAY, TONE_EPS, TONE_SIZE, Tap, key_blur_spread, tone_filter,
 };
 use vidcut_core::lru::{ByBytes, Lru};
 use vidcut_core::model::{
@@ -2985,7 +2985,8 @@ fn finesse_into(
     encoder: &mut wgpu::CommandEncoder,
 ) {
     let size = on.texture.size();
-    let [rx, ry] = texel_spread(spot, (size.width, size.height), f64::from(f.radius));
+    let radius = MATTE_RADIUS_STEP * f64::from(f.radius) * spot.frame[0];
+    let [rx, ry] = texel_spread(spot, (size.width, size.height), radius);
     if f.radius > 0 && rx.max(ry) >= 1.0 {
         let ways: &[bool] = match f.mode {
             MorphMode::Shrink => &[false],

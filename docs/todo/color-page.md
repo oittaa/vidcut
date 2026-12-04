@@ -14,6 +14,7 @@
 - Measure why a matte stays on its frame 0 on a clip of a sequence numbered from 100.
 - Measure the name order of the Add Matte submenu with digits, capitals and spaces.
 - Measure the Add Node submenu of a matte node, and a copy of a grade with a matte node to another clip.
-- Alpha Output: measure a qualifier key, media with alpha, node stack layers, and the timeline and group grades.
+- Alpha Output: keep the colors where the alpha of the media is 0, as Resolve does.
+- Measure an Alpha Output on a clip with a crop and on a clip with a soft edge.
 - A new timeline grade with no node, as Resolve has. vidcut starts it with one corrector.
 - Effects in a node of a grade. Effects Search on the Color page then puts its effect into the current node.

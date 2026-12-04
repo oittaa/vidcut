@@ -177,10 +177,7 @@ The [spec](../spec.md#the-lut-tables) gives the math of a table. vidcut reads a 
   - a keyword in lower case;
   - too few rows, or a row that is not three finite numbers.
 - `cube::parse_vlt` reads the file with `cube::parse`. Then it refuses what the Panasonic spec does not allow, and divides each value by 4095.
-- The grid points of a `.vlt` file are not evenly spaced: 0, 256, …, 3840 and 4095. A 3D table on the GPU has evenly spaced points.
-  - Thus `parse_vlt` puts a 1D table before the 3D table (`vlt_grid`). The 1D table moves each input to its place among the evenly spaced points.
-  - The 1D table has one row for each 15 code values. Why: 15 divides 3840 and 4095. Thus the bend at 3840 is on a row, and the linear lookup gives the exact place.
-  - Thus a `.vlt` file needs no other shader.
+- The grid points of a `.vlt` file are evenly spaced, as in a `.cube` file ([spec](../spec.md#the-lut-tables)). Thus `parse_vlt` gives only a 3D table, and a `.vlt` file needs no other shader.
 - `Editor` reads the file when a request sets the path (`checked_lut`). Thus a request cannot put a broken file into the project.
 - The menus of LUTs list the `.cube` and `.vlt` files (`cube::EXTENSIONS`) that `LutList::read` finds:
   - in the LUT folder of vidcut (`luts::dir`, `LUT` in the config dir);

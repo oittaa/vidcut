@@ -4322,6 +4322,7 @@ pub enum Request {
     /// moves with it. The new track takes the place of the old one. The
     /// window values stay. The window gets Frame mode keyframes on the first
     /// and the last frame of the track, and on the first frame of the clip. `grade.get` shows the track of each window.
+    /// A gradient window takes no track.
     #[serde(rename = "grade.window.track.set")]
     GradeWindowTrackSet {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4467,8 +4468,8 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
         /// Reset the Mask Settings: Quality `faster` and the usual Matte
-        /// Finesse. The track ends: no frame stays tracked. The other values
-        /// of the request then apply.
+        /// Finesse. All the tracked frames need a track again, also when no
+        /// value changes. The other values of the request then apply.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         reset: bool,
         /// Invert Mask: the mask is where the subjects are not.
@@ -4578,6 +4579,20 @@ pub enum Request {
         /// goes to the start or the end of the clip.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         length: Option<u32>,
+        /// Download the model of the Quality when it is not on this
+        /// computer, checked against its SHA-256.
+        #[serde(default)]
+        download: bool,
+    },
+    /// Magic Mask: track again the frames that need a track, the red
+    /// frames of the Overall Track bar. It goes through each Magic Mask of
+    /// the clips of the timeline that are on. Each track starts at the
+    /// reference frame of its mask and reaches the last red frame in each
+    /// way. A mask with no click on its reference frame keeps its red
+    /// frames. An export and a render do this first, when they make a
+    /// picture. Returns the count of the `frames` that are no longer red.
+    #[serde(rename = "grade.mask.retrack")]
+    GradeMaskRetrack {
         /// Download the model of the Quality when it is not on this
         /// computer, checked against its SHA-256.
         #[serde(default)]
@@ -7026,9 +7041,9 @@ pub struct ExportParams {
     pub suffix: Option<String>,
     /// Leave the frame count out of the per-clip names. The count is the
     /// source timecode of the clip's first frame, in frames of the source,
-    /// with `video.filename_digits` digits (8 when unset). A movie name that
-    /// ends in a digit gets `_` before it. An image sequence numbers its
-    /// frames from it. Not with an image sequence.
+    /// with `video.filename_digits` digits (8 when unset). A name that ends
+    /// in a digit gets `_` before it. An image sequence numbers its frames
+    /// from it. Not with an image sequence.
     #[serde(default)]
     pub no_frame_count: bool,
     /// Put the clip's track and its place on the track (`V1-0001`) before

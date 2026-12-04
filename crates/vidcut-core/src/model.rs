@@ -5344,15 +5344,15 @@ pub struct GradeLink {
     pub output: u8,
 }
 
-/// An Alpha Output: its link gives the alpha of the clip. A key goes in as
-/// it is, clamped to 0 to 1, and a picture gives its Rec. 709 luma. The
-/// colors stay as the output gives them, and the clip goes over the tracks
-/// below as color x alpha + below x (1 - alpha). The node stack layers
-/// after it keep that alpha.
+/// An Alpha Output: its link gives the alpha of the clip, in place of the
+/// alpha of its media. A key goes in as it is, clamped to 0 to 1, and a
+/// picture gives its Rec. 709 luma. The colors stay as the output gives
+/// them, and the clip goes over the tracks below as color x alpha + below
+/// x (1 - alpha). The last node stack layer with an Alpha Output gives the
+/// alpha. A layer with none keeps the alpha of the layer before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct AlphaOutput {
-    /// What goes in. Left out when nothing goes in: then the Alpha Output
-    /// does not change the picture.
+    /// What goes in. Left out when nothing goes in: then the alpha is 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<GradeLink>,
 }
@@ -5554,8 +5554,10 @@ impl Grade {
                 key_from: d.key_from.and_then(moved),
                 ..d.clone()
             }));
-            if let Some(l) = layer.alpha.and_then(|a| a.link) {
-                whole.alpha = Some(AlphaOutput { link: moved(l) });
+            if let Some(a) = layer.alpha {
+                whole.alpha = Some(AlphaOutput {
+                    link: a.link.and_then(moved),
+                });
             }
             whole.output = layer.output.and_then(moved);
         }
@@ -5805,13 +5807,15 @@ pub struct GradeWindow {
     /// The share of the key of the window, from 0 to 100. Usual: 100.
     pub opacity: f64,
     /// Where the picture under the window moves. The key of the window
-    /// moves with it. Only the `windows` of a node have it. Left out when
-    /// the window has no track.
+    /// moves with it. Only the `windows` of a node have it, and a gradient
+    /// has none. Left out when the window has no track.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track: Option<WindowTrack>,
     /// The keyframes of Frame mode, by frame. Each adds to the window
     /// values on its frame. Between two keyframes, the change blends
-    /// linearly. Before the first and after the last, it holds. Only the
+    /// linearly. Before the first and after the last, it holds. With `keys`,
+    /// they make one list: each `keys` entry holds its own window there, and
+    /// next to a Frame mode keyframe the window blends linearly. Only the
     /// `windows` of a node have them. Left out when the window has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moves: Vec<WindowMove>,
@@ -6119,6 +6123,14 @@ pub struct MagicMask {
     /// there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub maps: Vec<MaskMap>,
+}
+
+impl MagicMask {
+    pub fn stale(&self) -> impl Iterator<Item = i64> + '_ {
+        let [a, b] = self.tracked.unwrap_or([1, 0]);
+        let current = self.current;
+        (a..=b).filter(move |f| current.is_none_or(|[c, d]| !(c..=d).contains(f)))
+    }
 }
 
 /// The Quality of a Magic Mask.

@@ -6350,11 +6350,27 @@ fn mutate(
         }
         Request::GradeMaskTrack { .. } => {
             let edit = mask_track(p, request, playhead)?;
-            if !dry_run && let Some(need) = &edit.need {
-                mask_tracked(env, need)?;
+            if !dry_run {
+                for need in &edit.needs {
+                    mask_made(env, need)?;
+                }
+                if let Some(need) = &edit.need {
+                    mask_tracked(env, need)?;
+                }
             }
             ops::grade_masks::put(p, &edit.of, edit.n, edit.mask)?;
             edit.out
+        }
+        Request::GradeMaskRetrack { download } => {
+            let mut after = p.clone();
+            let (frames, needs) = mask_retrack(&mut after, *download)?;
+            if !dry_run {
+                for need in &needs {
+                    mask_tracked(env, need)?;
+                }
+            }
+            *p = after;
+            json!({ "frames": frames })
         }
         Request::GradeWindowPaste {
             clip,
@@ -10078,8 +10094,8 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
             }
             if *reset {
                 mask.finesse = crate::model::MaskFinesse::default();
-                mask.tracked = None;
                 mask.current = None;
+                mask.maps.clear();
             }
             if let Some(v) = invert {
                 mask.invert = *v;
@@ -10102,9 +10118,11 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
             if let Some(q) = other {
                 mask.quality = q;
                 mask.current = None;
-                touched.extend(mask.clicks.iter().map(|c| (c.frame, c.subject)));
-                touched.sort_unstable();
-                touched.dedup();
+                if !*reset {
+                    touched.extend(mask.clicks.iter().map(|c| (c.frame, c.subject)));
+                    touched.sort_unstable();
+                    touched.dedup();
+                }
             }
             (of, n, mask, touched, Value::Null, *download)
         }
@@ -10166,16 +10184,26 @@ fn mask_maps(
     touched: &[(i64, u32)],
     download: bool,
 ) -> Result<Vec<MaskNeed>> {
-    let size = crate::masks::Size::of(mask.quality);
-    let mut frames: Vec<i64> = touched.iter().map(|v| v.0).collect();
-    frames.sort_unstable();
-    frames.dedup();
-    for &f in &frames {
+    for &(f, _) in touched {
         mask.current = ops::grade_masks::outdated(mask.current, mask.reference, f);
     }
     let current = mask.current;
     mask.maps
         .retain(|m| m.from.is_none() || current.is_some_and(|[a, b]| (a..=b).contains(&m.frame)));
+    click_maps(p, (of, n), mask, touched, download)
+}
+
+fn click_maps(
+    p: &Project,
+    (of, n): (&ops::grade::GradeOf, u32),
+    mask: &mut crate::model::MagicMask,
+    touched: &[(i64, u32)],
+    download: bool,
+) -> Result<Vec<MaskNeed>> {
+    let size = crate::masks::Size::of(mask.quality);
+    let mut frames: Vec<i64> = touched.iter().map(|v| v.0).collect();
+    frames.sort_unstable();
+    frames.dedup();
     let input = mask_input(p, of, n)?;
     let mut needs = Vec::new();
     for frame in frames {
@@ -10235,6 +10263,7 @@ struct TrackEdit {
     of: ops::grade::GradeOf,
     n: u32,
     mask: crate::model::MagicMask,
+    needs: Vec<MaskNeed>,
     need: Option<TrackNeed>,
     out: Value,
 }
@@ -10302,6 +10331,17 @@ fn mask_track(p: &Project, request: &Request, playhead: Option<i64>) -> Result<T
     let clicked: Vec<Vec<crate::masks::Point>> = (subjects.iter())
         .map(|s| ops::grade_masks::points(&mask, frame, *s))
         .collect();
+    let mut bare: Vec<(i64, u32)> = (std::iter::once(frame).chain(reached.iter().map(|v| v.1)))
+        .flat_map(|f| {
+            ops::grade_masks::clicked_subjects(&mask, f)
+                .into_iter()
+                .map(move |s| (f, s))
+        })
+        .filter(|(f, s)| !(mask.maps.iter()).any(|m| m.frame == *f && m.subject == *s))
+        .collect();
+    bare.sort_unstable();
+    bare.dedup();
+    let needs = click_maps(p, (&of, n), &mut mask, &bare, *download)?;
     let mut names = Vec::new();
     let mut made = Vec::new();
     for &(i, f) in &reached {
@@ -10357,9 +10397,74 @@ fn mask_track(p: &Project, request: &Request, playhead: Option<i64>) -> Result<T
         of,
         n,
         mask,
+        needs,
         need,
         out,
     })
+}
+
+fn mask_retrack(p: &mut Project, download: bool) -> Result<(usize, Vec<TrackNeed>)> {
+    let mut found = Vec::new();
+    for c in p.tracks.iter().flat_map(|t| &t.clips).filter(|c| c.enabled) {
+        let Some(whole) = graded(c) else {
+            continue;
+        };
+        for (i, g) in std::iter::once(whole).chain(&whole.layers).enumerate() {
+            for (k, d) in g.nodes.iter().enumerate() {
+                let stale = (d.magic_mask.as_ref()).is_some_and(|m| m.stale().next().is_some());
+                if stale {
+                    found.push((c.id.clone(), i + 1, k as u32 + 1));
+                }
+            }
+        }
+    }
+    let mut frames = 0;
+    let mut needs = Vec::new();
+    for (id, layer, node) in found {
+        let of = ops::grade::GradeOf::Clip(id.clone(), layer);
+        let Ok(mask) = ops::grade_masks::mask_of(p, &of, node) else {
+            continue;
+        };
+        let Some(r) = mask.reference else {
+            continue;
+        };
+        let before = mask.stale().count();
+        let ways = [
+            (
+                crate::model::TrackWay::Forward,
+                mask.stale().filter(|f| *f >= r).max().map(|f| f - r),
+            ),
+            (
+                crate::model::TrackWay::Backward,
+                mask.stale().filter(|f| *f < r).min().map(|f| r - f),
+            ),
+        ];
+        for (way, length) in ways {
+            let Some(length) = length.and_then(|v| u32::try_from(v).ok()) else {
+                continue;
+            };
+            let request = Request::GradeMaskTrack {
+                clip: Some(id.clone()),
+                layer: Some(layer),
+                node: Some(node),
+                way,
+                length: Some(length),
+                download,
+            };
+            let Ok(edit) = mask_track(p, &request, None) else {
+                continue;
+            };
+            needs.extend(edit.need);
+            ops::grade_masks::put(p, &edit.of, edit.n, edit.mask)?;
+        }
+        let after = ops::grade_masks::mask_of(p, &of, node).map_or(before, |m| m.stale().count());
+        frames += before.saturating_sub(after);
+    }
+    Ok((frames, needs))
+}
+
+pub fn mask_retrack_looks(p: &Project, download: bool) -> (usize, Vec<TrackNeed>) {
+    mask_retrack(&mut p.clone(), download).unwrap_or_default()
 }
 
 pub fn mask_tracked(env: &dyn Env, need: &TrackNeed) -> Result<()> {
