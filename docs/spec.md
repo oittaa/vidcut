@@ -1060,10 +1060,11 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
 - Each icon has its own column from the left, the same on each track. A track without an icon leaves its column empty.
 - A subtitle track has Lock and Enable only, in the Lock and Video Enable columns.
 - The labels of the tracks (V1, A1, ST1) are plain text in a column at the right end of the headers. A line separates the column from the icons.
-- On the Edit page, the Solo icon (S) is between Lock and Mute (p. 824). A video track has no Solo (Resolve Studio 21.2.1).
-- The S of an Edit page track header is the S of the Mixer strip of that track. The Mixer shows each change of the header at once (4 cases).
+- On the Edit page, the Solo icon (S) is between Lock and Mute (p. 824).
+- On the Edit page, the S of an audio track header is the S of its Mixer strip. The Mixer shows each change at once (4 cases).
+- On the Edit page, a video track header has no Solo (Resolve Studio 21.2.1, p. 824). The Solo of a video row here is not measured.
 - The Cut chapters name no Solo in a track header. The Mixer has Solo (p. 650). The Cut page header is not measured ([todo](todo/edit-page.md)).
-- vidcut: the S acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9). A video track leaves its column empty.
+- vidcut: the S of an audio row acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9). A video row leaves its column empty.
 - vidcut: the name of a track shows between the icons and the label, when the track has a name. A subtitle track always shows its name.
 
 **Automatic tools** (p. 690):
