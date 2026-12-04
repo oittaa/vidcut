@@ -2,9 +2,10 @@
 
 The Cut page stays the quick page. The Edit page gets the precise tools. [spec §1.1](../spec.md#11-the-cut-page-and-the-edit-page) sorts the features by page.
 
-- The Effects Library and the Edit Index at the left of the Edit page (pp. 794, 802–809).
+- The Effects Library and the Edit Index at the left of the Edit page (pp. 794, 802–810).
 - Subtitles in the Timeline Viewer while the Source Viewer has the focus.
-- Track heights and the timeline view options of the Edit page (pp. 824–828, 846–853).
+- The Offline and Audio Track modes of the Source Viewer (p. 815).
+- Track heights and the timeline view options of the Edit page (pp. 824–827, 846–849, 853).
 - Full track headers: color, Source Track Selector, Lock, Sync Lock, Auto Select, Solo, Enable or Mute, type, name and clip count (pp. 823–824, 849, 905–908).
 - The destination controls, one for each source track, with Automatically Create Tracks on Edit (pp. 896, 968–970).
 - The tools Selection (A), Trim (T), Dynamic Trim (W) and Blade (B) (pp. 827–828, 950, 1061–1063, 1085–1086).

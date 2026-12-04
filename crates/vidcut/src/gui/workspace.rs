@@ -1452,13 +1452,6 @@ impl Workspace {
                 ui.menu_button("Viewer Overlay", |ui| self.viewer_overlay_menu(ui));
                 ui.menu_button("Safe Area", |ui| self.safe_area_menu(ui));
                 ui.menu_button("Scopes", |ui| self.scopes_menu(ui));
-                let edit = self.effects_page.page == Page::Edit;
-                let mut single = !self.edit_page.source;
-                let item = egui::Checkbox::new(&mut single, "Single Viewer Mode");
-                if ui.add_enabled(edit, item).clicked() {
-                    self.edit_page.source = !single;
-                    ui.close();
-                }
                 let mut on = self.snap.show_upscale;
                 if ui.checkbox(&mut on, "Show Upscale").clicked() {
                     self.send("preferences.set", json!({ "viewer": { "upscale": on } }));
@@ -1468,6 +1461,15 @@ impl Workspace {
             ui.menu_button("Playback", |ui| self.playback_menu(ui));
             ui.menu_button("Color", |ui| self.color_menu(ui));
             ui.menu_button("Audio", |ui| self.audio_menu(ui));
+            ui.menu_button("Workspace", |ui| {
+                let edit = self.effects_page.page == Page::Edit;
+                let mut single = !self.edit_page.source;
+                let item = egui::Checkbox::new(&mut single, "Single Viewer Mode");
+                if ui.add_enabled(edit, item).clicked() {
+                    self.edit_page.source = !single;
+                    ui.close();
+                }
+            });
             ui.separator();
             self.bar_buttons(ui);
         });

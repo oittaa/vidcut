@@ -344,7 +344,7 @@ The bar and the Jobs button:
   - While the meter panel shows, `mixer_panel` leaves out the loudness meter. Thus the page shows it once.
   - The headers, the meter panel and the Mixer read their levels from `timeline_levels`.
 
-**The Edit page** ([spec §2.1](../spec.md#21-the-edit-page-pp-794795-810812-822823)).
+**The Edit page** ([spec §2.1](../spec.md#21-the-edit-page-pp-794795-810815-822823)).
 
 - `edit_page_ui` draws the panels of the page. `EditPage` holds the switches of its Media tab, Inspector and Source Viewer.
   - While the page shows, `gui.show` and `gui.close` set these switches (`EditPage::panel`).

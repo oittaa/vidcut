@@ -66,7 +66,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - The Cut page is for fast edits (Ch. 33–39, pp. 635–790). It has one viewer, an upper and a lower timeline, and the smart edit buttons.
   - The Edit page has the precise tools (Ch. 40–53, pp. 792–1141). It has a source viewer, a timeline viewer and one timeline with full track headers.
   - The chapters on effects, transitions, titles, speed, subtitles and keyframes are for both pages (Ch. 54–60, pp. 1143–1269).
-- vidcut has both pages ([§2.1](#21-the-edit-page-pp-794795-810812-822823)). The Cut page also has some tools of the Edit page. The [todo](todo/edit-page.md) lists the parts of the Edit page that are still to do.
+- vidcut has both pages ([§2.1](#21-the-edit-page-pp-794795-810815-822823)). The Cut page also has some tools of the Edit page. The [todo](todo/edit-page.md) lists the parts of the Edit page that are still to do.
 - A rule with its pages in pp. 635–790 is for the Cut page. A rule from other pages names its page where the two pages differ.
 - The table sorts the editing features of vidcut by page. "Not named" means that the chapters of that page do not name the feature.
 - The vidcut column tells where vidcut has the feature now.
@@ -395,30 +395,40 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
   - The two cannot both be on.
   - `gui.only` sets them. The choice lasts for this session.
 
-### 2.1 The Edit page (pp. 794–795, 810–812, 822–823)
+### 2.1 The Edit page (pp. 794–795, 810–815, 822–823)
 
 - `gui.page edit` shows the Edit page. Its button is between Cut and Effects in the page bar.
 - **Main areas** (p. 794):
-  - The Media Pool is at the top left. The viewers are at the top. One timeline is across the bottom, at the full width.
-  - The Inspector shows at the right of the viewers (p. 822). The Mixer shows at the right too.
+  - The Edit page has three regions: the browsers at the left, the viewers at the top and the timeline at the bottom.
+  - With the browsers at half height, the Media Pool is at the top left, and the timeline has the full width.
+  - vidcut: the Media Pool is at half height.
+  - When the Inspector is open, the viewers move to the left of it (p. 822).
   - Media, Inspector and Mixer in the top bar show or hide their panels (pp. 794–795). `gui.show` and `gui.close` with `media`, `inspector` and `mixer` do the same.
+  - vidcut: the Mixer shows at the right, above the timeline (not measured).
   - vidcut: at first, the Media Pool shows and the Inspector is hidden (not measured).
   - vidcut: the edit buttons of the Cut page are under the Media Pool. They stay there until the Edit page has its own ([todo](todo/edit-page.md)).
-  - A double-click on a transition opens the Inspector (p. 822). A double-click on a title or a subtitle opens it too.
-- **Viewers** (pp. 810, 812):
-  - The Source Viewer is at the left. The Timeline Viewer is at the right.
-  - One viewer has the focus. Its name shows in the accent color. The manual gives orange (p. 810).
-  - A click in a viewer gives it the focus. Q gives the focus to the other viewer (p. 810). `viewer.set` with `mode` does the same.
-  - The Source Viewer has the modes Source Clip, Source Tape and Multi Source. The Timeline Viewer shows the name of the timeline.
+  - A double-click on a transition opens the Inspector when it is closed (p. 822).
+  - vidcut: a double-click on a title or a subtitle opens the Inspector too.
+- **Viewers** (pp. 810–815):
+  - The Source Viewer shows the clips of the Media Pool. The Timeline Viewer shows the frame at the playhead of the timeline (p. 810).
+  - vidcut: the Source Viewer is at the left, and the Timeline Viewer is at the right (not measured).
+  - A click in a viewer gives it the focus. Q moves the focus to the other viewer (pp. 795, 810).
+  - The name of the viewer with the focus shows in orange (p. 810).
+  - vidcut: the name shows in the accent color. `viewer.set` with `mode` gives the focus too.
+  - The title bar of the Timeline Viewer shows the name of the timeline (p. 813).
+  - The Source Viewer Mode menu has Source, Offline, Audio Track and Multicam (p. 815).
+  - vidcut: the Source Viewer has the modes of the Cut page viewer: Source Clip, Source Tape and Multi Source. The other modes are still to do ([todo](todo/edit-page.md)).
   - vidcut: the viewer without the focus shows the frame at its own playhead.
   - vidcut: a click on that viewer only gives it the focus. The next click acts on its controls.
   - vidcut: the Timeline Viewer shows no subtitles while the Source Viewer has the focus ([todo](todo/edit-page.md)).
-  - View > Single Viewer Mode shows one viewer (p. 812). It shows the source or the timeline, as the focus picks.
-  - `gui.close source_viewer` turns Single Viewer Mode on. `gui.show source_viewer` turns it off.
+  - Workspace > Single Viewer Mode hides the Source Viewer (p. 812). The one viewer shows the selected source clip or the frame of the timeline.
+  - vidcut: the one viewer shows the source or the timeline, as the focus picks.
+  - vidcut: `gui.close source_viewer` turns Single Viewer Mode on. `gui.show source_viewer` turns it off.
   - vidcut: Full Screen shows the viewer with the focus.
 - **Timeline** (pp. 822–823):
-  - The timeline is the lower timeline of the Cut page, with its track headers. The keyframe tray is under the tracks.
-  - The Timeline Options, Timeline Actions and Edit Actions menus and the tool buttons are at its top left, above the track headers.
+  - The timeline shows the timeline that is open (p. 822). Each track has a header at its left (p. 823).
+  - vidcut: the timeline is the lower timeline of the Cut page, with its track headers. The keyframe tray is under the tracks.
+  - vidcut: the Timeline Options, Timeline Actions and Edit Actions menus and the tools of the Cut page are at the top left of the timeline.
 
 ## 3. Media Pool (Ch. 34, pp. 653–675)
 
