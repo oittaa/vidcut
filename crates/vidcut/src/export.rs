@@ -771,13 +771,15 @@ fn clip_path(params: &ExportParams, settings: &ExportSettings, c: &ClipName) -> 
         true => source.to_string(),
         false => file_name(params.name.as_deref().unwrap_or("{source}"), c, &source),
     };
-    if !params.source_names && !params.no_frame_count && !settings.container.image_sequence() {
-        let digits = settings.video.as_ref().and_then(|v| v.filename_digits);
-        let digits = usize::from(digits.unwrap_or(FILENAME_DIGITS));
+    if !params.source_names && !params.no_frame_count {
         if stem.ends_with(|ch: char| ch.is_ascii_digit()) {
             stem.push('_');
         }
-        stem.push_str(&padded_frame(c.count.max(0) as u64, digits));
+        if !settings.container.image_sequence() {
+            let digits = settings.video.as_ref().and_then(|v| v.filename_digits);
+            let digits = usize::from(digits.unwrap_or(FILENAME_DIGITS));
+            stem.push_str(&padded_frame(c.count.max(0) as u64, digits));
+        }
     }
     if let Some(suffix) = params.suffix.as_deref().filter(|_| !params.source_names) {
         stem.push_str(suffix);

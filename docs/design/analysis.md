@@ -418,6 +418,8 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - A change of Quality changes all the subjects of all the frames with clicks, and outdates all the tracked frames.
   - A reset of the Mask Settings (`reset`) sets Quality and the Matte Finesse to the defaults. It also clears `current` and all the maps. Thus all of `tracked` is red, and the frames of the clicks have no map.
   - `grade.mask.clear` with `at` deletes the clicks of one frame in one step.
+  - A mask with no click left keeps only Invert Mask, Quality and the Matte Finesse (`grade_masks::settings_of`).
+    - `grade_masks::put` stores no mask when these are the defaults.
   - `masks::Size::of` gives the model from Quality: SAM 2.1 tiny for Faster, SAM 2.1 large for Better. Each need holds it.
     - Why no SAM 2.1 base+: it is slower than tiny, and its masks are not better.
     - On DAVIS 2017 val, with one click on each object, vidcut's J&F is 70.1 (tiny), 68.0 (base+) and 75.5 (large).
@@ -496,7 +498,8 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - Track One Frame finds its `length` and its frame from `current` and the reference frame (`magic_mask::one_frame`).
   - The jumps to the first and the last frame stop at click frames and at the ends of `current` (`magic_mask::stop`).
   - Stop Tracking cancels the jobs of kind `mask_track`.
-- The delete button of a row also sends a `player.seek` to the frame of the click. A right-click opens Delete Stroke.
+- While other rows stay, the delete button of a row also sends a `player.seek` to the frame of the click. A right-click opens Delete Stroke.
+- A change of Quality also sends a `player.seek` to the reference frame.
 - Mask Settings hides the right half (`MaskPalette::hide_settings`).
 - The right half draws Quality and the Matte Finesse (`magic_mask::mask_settings`).
   - The round arrow next to Quality sends the reset.

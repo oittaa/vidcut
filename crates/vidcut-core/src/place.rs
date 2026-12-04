@@ -983,23 +983,30 @@ impl Toning {
 
 impl Converting {
     fn of(t: &ColorSpaceTransform) -> Self {
-        let move_primaries = if t.adapts() {
-            color_spaces::adapted
+        let (from, to) = (t.input_space(), t.output_space());
+        let matrix = if t.adapts() {
+            color_spaces::adapted(
+                from.primaries(),
+                to.primaries(),
+                [from.adapts_to(), to.adapts_to()],
+            )
         } else {
-            color_spaces::between
+            color_spaces::between(from.primaries(), to.primaries())
         };
         let white = if t.white_203() {
             color_spaces::REFERENCE_WHITE
         } else {
             color_spaces::SDR_PEAK
         };
+        let standard = t.standard_conversion();
         Self {
             input: t.input_curve().curve(),
             output: t.output_curve().curve(),
             white,
-            matrix: move_primaries(t.input_space().primaries(), t.output_space().primaries()),
-            inverse: t.inverse().then(|| t.input_curve().ootf(white)),
-            forward: t.forward().then(|| t.output_curve().ootf(white)),
+            matrix,
+            inverse: (t.inverse() && (standard || !t.forward()))
+                .then(|| t.input_curve().ootf(white, standard)),
+            forward: t.forward().then(|| t.output_curve().ootf(white, standard)),
             clip: t.gamut() == TransformGamutMapping::Clip,
             tone: Toning::of(t),
         }
