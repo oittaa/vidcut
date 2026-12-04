@@ -76,53 +76,53 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 
 | Feature | Cut page | Edit page | Spec | vidcut |
 |---|---|---|---|---|
-| Viewer | one viewer: Source Clip, Source Tape, Timeline (pp. 680–681) | a Source Viewer and a Timeline Viewer (pp. 810–819); Source Tape in the Source Viewer (p. 876) | §4.1 | Cut page |
+| Viewer | one viewer: Source Clip, Source Tape, Timeline (pp. 679–681) | a Source Viewer and a Timeline Viewer (pp. 810–820); Source Tape in the Source Viewer (p. 876) | §4.1 | Cut page |
 | Multi Source | yes (pp. 679, 682) | the Multicam mode of the Source Viewer (pp. 815, 1035–1048) | §4.1 | Cut page |
-| Transport, J/K/L, marks, timecode | yes (pp. 640, 687–693) | yes (pp. 816, 864, 870–872) | §4.2–§4.4 | Cut page |
+| Transport, J/K/L, marks, timecode | yes (pp. 640, 687–693, 696, 716) | yes (pp. 816, 864, 869–872) | §4.2–§4.4 | Cut page |
 | Safe areas, Fast Review, full screen | yes (pp. 640, 682–688) | yes (pp. 817–819) | §4.5 | Cut page |
-| Timelines | an upper and a lower timeline (pp. 643–644) | one timeline (pp. 823–828) | §5 | Cut page |
+| Timelines | an upper and a lower timeline (pp. 643–644) | one timeline (pp. 822–828) | §5 | Cut page |
 | Fixed playhead | yes, on at first (pp. 689, 716) | an option of the view (pp. 824, 846–848) | D1 | Cut page |
 | Track headers | Enlarge, Lock, Mute, Video Enable (pp. 647, 678–679, 717) | color, Source Track Selector, Lock, Sync Lock, Solo, Enable or Mute, type, name (pp. 823–824, 849) | §5 | Cut page |
-| Solo in a track header | not named; the Mixer has Solo (p. 650) | yes (p. 823; measured) | §5 | Cut page; [moves](todo/edit-page.md) |
+| Solo in a track header | not named; the Mixer has Solo (p. 650) | yes (p. 824; measured) | §5 | Cut page; [moves](todo/edit-page.md) |
 | Track 1 as the main story | yes (pp. 647, 649, 716, 721, 727) | no; the Trim tool and Sync Lock ripple (pp. 1061, 1074–1076) | §6, D21–D25 | Cut page |
-| Track types | not named | yes (pp. 808, 849, 1099–1100) | §6 | Change Track Type on the Cut page; [moves](todo/edit-page.md) |
+| Track types | not named | yes (pp. 808, 848, 850, 954, 1099–1100) | §6 | Change Track Type on the Cut page; [moves](todo/edit-page.md) |
 | Links, Link Clips, Linked Selection | not named | yes (pp. 913–917) | §6 | Cut page, with the out-of-sync box; [moves](todo/edit-page.md) |
 | Resync Clip | yes (pp. 646, 711) | not named | §6 | Cut page; [open cases](todo/gaps.md) |
-| Smart Indicator, Smart Insert | yes (pp. 696–697) | no; Insert edits at the playhead (pp. 889, 981) | §7.1, §7.2 | Cut page |
-| Append | a button (p. 697) | Append at End, Shift+F12 (pp. 819, 890) | §7.2 | Cut page |
-| Ripple Overwrite | a button (p. 698) | the edit overlay, Shift+F10 (pp. 819, 890) | §7.2 | Cut page |
-| Overwrite | F10 (p. 701) | the edit overlay, F10 (pp. 819, 889) | §7.2 | Cut page |
-| Place On Top | a button (pp. 699–700) | the edit overlay, F12 (pp. 819, 890) | §7.2 | Cut page |
+| Smart Indicator, Smart Insert | yes (pp. 696–697) | no; Insert edits at the playhead (pp. 889, 982) | §7.1, §7.2 | Cut page |
+| Append | a button (pp. 696–697) | Append at End, Shift+F12 (pp. 820, 890) | §7.2 | Cut page |
+| Ripple Overwrite | a button (pp. 696, 698) | the edit overlay, Shift+F10 (pp. 819–820, 890) | §7.2 | Cut page |
+| Overwrite | F10 (p. 701) | the edit overlay, F10 (pp. 819–820, 889) | §7.2 | Cut page |
+| Place On Top | a button (pp. 696, 699–700) | the edit overlay, F12 (pp. 819–820, 890) | §7.2 | Cut page |
 | Close Up | yes (pp. 698–699) | not named | §7.2 | Cut page |
 | Source Overwrite | yes (pp. 700–701) | Insert Selected Clips Using Timecode (pp. 895, 991) | §7.2 | Cut page |
-| Replace, Fit to Fill | no | yes (pp. 819, 983–988) | — | no |
-| Drag and drop from the pool | its own rules (pp. 694–695) | other rules (pp. 891–896) | §7.3 | Cut page |
+| Replace, Fit to Fill | no | yes (pp. 820, 983–988) | — | no |
+| Drag and drop from the pool | its own rules (pp. 694–695) | other rules (pp. 890–896) | §7.3 | Cut page |
 | Video Only, Audio Only | yes (p. 694) | Alt-drag, Shift-drag and the overlays of the Source Viewer (pp. 893–894) | §2 | Cut page |
-| Sync Bin, Sync Clips window | yes (pp. 706–710) | not named | §7.4, §7.5 | Cut page |
-| Select clips, Alt+Shift+V | yes (p. 719) | yes (pp. 899–902) | §8.1 | Cut page |
-| Shift+V, Ctrl and the arrow keys | not named | yes (pp. 899–902) | §8.1 | Cut page; [moves](todo/edit-page.md) |
+| Sync Bin, Sync Clips window | yes (pp. 706–711) | not named | §7.4, §7.5 | Cut page |
+| Select clips, Alt+Shift+V | yes (p. 719) | yes (pp. 899–900) | §8.1 | Cut page |
+| Shift+V, Ctrl and the arrow keys | not named | yes (p. 900) | §8.1 | Cut page; [moves](todo/edit-page.md) |
 | Select edits, V and U | yes (p. 720) | yes (pp. 900–902) | §8.1 | Cut page |
 | Several selected edits | not named | yes (pp. 1078–1082) | §8.1 | Cut page; [moves](todo/edit-page.md) |
 | Move clips | the rules of Track 1 (pp. 720–723) | the Selection tool overwrites (pp. 943–945) | §8.2 | Cut page |
 | Copy, cut, paste | yes (p. 723) | yes, with other rules for the track (pp. 953–954) | §8.3 | Cut page |
-| Delete | ripples on Track 1 (pp. 724–725) | Delete lifts, Forward Delete ripples (p. 909) | §8.4, D9 | Cut page |
+| Delete | ripples on Track 1 (p. 725) | Delete lifts, Forward Delete ripples (p. 909) | §8.4, D9 | Cut page |
 | Split | the Split button, Ctrl+\ (pp. 646, 723) | the Blade tool, Ctrl+\ (p. 950) | §8.5, D2 | Cut page |
 | Join Match Edit Clips | yes (p. 646) | Delete on a through edit (p. 951) | D49 | Cut page |
-| Resize, roll, slip with the pointer | yes (pp. 726–727) | yes (pp. 1061–1063) | §8.6 | Cut page |
-| Slide with the pointer | no; slide only in Dynamic Trim (p. 731) | the Trim tool (pp. 1061–1063) | §8.6 | Cut page, in Dynamic Trim only |
+| Resize, roll, slip with the pointer | yes (pp. 726–727) | yes (pp. 943–944, 1063–1066) | §8.6 | Cut page |
+| Slide with the pointer | no; slide only in Dynamic Trim (p. 731) | the Trim tool (p. 1064) | §8.6 | Cut page, in Dynamic Trim only |
 | Trim Editor | in the viewer (pp. 729–730) | in the place of the Source Viewer (pp. 1067–1068) | §8.6, D52 | Cut page |
 | Safe Edit, Trim to Audio | yes (pp. 718, 732) | not named | §8.6 | Cut page |
-| Trim Start and End to Playhead | Edit Actions (p. 729) | the Trim menu (p. 1088) | §8.6, D4 | Cut page |
-| Roll Start and End to Playhead | not named | the Trim menu (pp. 1087–1088) | §8.6 | Cut page; [moves](todo/edit-page.md) |
+| Trim Start and End to Playhead | Edit Actions (p. 729) | the Trim menu (pp. 1086–1088) | §8.6, D4 | Cut page |
+| Roll Start and End to Playhead | not named | the Trim menu (p. 1088) | §8.6 | Cut page; [moves](todo/edit-page.md) |
 | Change Clip Duration | yes, with Extend Beyond Clip Length (p. 693) | yes (p. 946) | §8.6 | Cut page |
-| Change Clip Speed | the Inspector and the Speed tool (pp. 737, 769) | the Inspector and the speed controls (pp. 922, 1215–1218) | §8.6, D48 | Cut page |
+| Change Clip Speed | the Inspector and the Speed tool (pp. 737, 769) | the Inspector and the speed controls (pp. 922, 1216–1218) | §8.6, D48 | Cut page |
 | Dynamic Trim | yes (pp. 730–732) | yes (pp. 1085–1086) | §8.6, D32 | Cut page |
 | Trim with `,` and `.` | not named | yes (pp. 945, 1069–1070) | D20 | Cut page; [moves](todo/edit-page.md) |
-| J/L cuts | in the band of a main track (p. 728) | Alt-click selects one part of a linked edit (p. 913) | §8.7 | Cut page |
+| J/L cuts | in the band of a main track (p. 728) | Alt-click selects one part of a linked edit (p. 914) | §8.7 | Cut page |
 | Snapping | yes (pp. 716–717) | yes (p. 852) | §8.8 | Cut page |
-| Markers | yes (p. 718) | yes, and flags (pp. 1012–1018) | §8.9 | Cut page, with no flags |
-| Undo and History | yes (pp. 651–652) | yes (p. 834) | §8.10 | Cut page |
-| Transitions | the Cut, Dissolve and Smooth Cut buttons (p. 758) | the Effects Library (pp. 802–804, 1157–1173) | §8.11 | Cut page |
+| Markers | yes (p. 718) | yes, and flags (pp. 1012–1025) | §8.9 | Cut page, with no flags |
+| Undo and History | yes (pp. 651–652) | yes (pp. 834–835) | §8.10 | Cut page |
+| Transitions | the Cut, Dissolve and Smooth Cut buttons (p. 758) | the Effects Library (pp. 802–804, 1157–1174) | §8.11 | Cut page |
 | Subtitles | yes (p. 702) | yes (pp. 1227–1248) | §8.12 | Cut page |
 | Text-based editing | yes (p. 714) | yes (pp. 994–1009) | §8.13 | Cut page |
 | Titles, generators, effects | yes (pp. 762–766) | yes (pp. 1143–1156, 1175–1197) | §8.14, §8.16, §8.17 | Cut page |
@@ -138,7 +138,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Ripple Delete Silence, Detect Scene Cuts | yes (pp. 690, 773) | yes (pp. 963, 1124) | §5, D29 | Cut page |
 | Boring Detector | yes (p. 690) | not named | §5 | Cut page |
 | Paste Attributes | yes (p. 702) | yes (pp. 1155–1156) | §8.26 | Cut page |
-| Keys with † in §11 | not measured | yes (pp. 889–890, 1069–1070) | §11, D13 | Cut page; F9 to F12 and the transport keys: [keep asked](todo/edit-page.md); the others: [moves](todo/edit-page.md) |
+| Keys with † in §11 | not measured | yes (pp. 864, 870–871, 889–890, 1069–1070) | §11, D13 | Cut page; F9 to F12 and the transport keys: [keep asked](todo/edit-page.md); the others: [moves](todo/edit-page.md) |
 
 ## 2. Layout (pp. 636–637)
 
@@ -1032,7 +1032,7 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
 - Each icon has its own column from the left, the same on each track. A track without an icon leaves its column empty.
 - A subtitle track has Lock and Enable only, in the Lock and Video Enable columns.
 - The labels of the tracks (V1, A1, ST1) are plain text in a column at the right end of the headers. A line separates the column from the icons.
-- On the Edit page, the Solo icon (S) is between Lock and Mute (p. 823). A video track has no Solo (Resolve Studio 21.2.1).
+- On the Edit page, the Solo icon (S) is between Lock and Mute (p. 824). A video track has no Solo (Resolve Studio 21.2.1).
 - The S of an Edit page track header is the S of the Mixer strip of that track. The Mixer shows each change of the header at once (4 cases).
 - The Cut chapters name no Solo in a track header. The Mixer has Solo (p. 650). The Cut page header is not measured ([todo](todo/edit-page.md)).
 - vidcut: the S acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9). A video track leaves its column empty.
@@ -1063,7 +1063,7 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
   - The sound of a picture on Vn goes on An. Each next sound track of the file goes on the next audio track (D24).
   - Media without video go there by default (D26).
 - **Track types** (pp. 1099–1100, 3804–3805, 3807):
-  - The Edit page and the Fairlight page have them (pp. 808, 849). The Cut chapters do not name them.
+  - The Edit page and the Fairlight page have them (pp. 808, 848, 850, 3752, 3807). The Cut chapters do not name them.
   - An audio track has a type:
     - Mono, Stereo, LRC, LCR, LRCS, LCRS and Quad.
     - 5.0, 5.0 Film, 5.1, 5.1 Film, 7.0, 7.0 Film, 7.1 and 7.1 Film.
@@ -1137,7 +1137,7 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
 - **Track header** (p. 647):
   - A click makes the track the target (D3).
   - A right-click adds a video or audio track, or removes one (p. 679, D27).
-  - On the Edit page, the menu of an audio track also has Change Track Type to (pp. 808, 849). vidcut has it on the Cut page (not measured there).
+  - On the Edit page, the menu of an audio track also has Change Track Type to (pp. 808, 954, 1100). vidcut has it on the Cut page (not measured there).
 - **Overlapping video:**
   - The highest enabled track is visible (p. 647).
   - A disabled clip, or a track with its video off, shows what is under it.
@@ -1226,7 +1226,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 
 ### 7.2 Edit functions
 - **Smart Insert** (p. 697):
-  - The Cut chapters give it no key. On the Edit page, F9 is Insert at the playhead (pp. 889, 981). vidcut gives F9 to Smart Insert (D13).
+  - The Cut chapters give it no key. On the Edit page, F9 is Insert at the playhead (pp. 889, 982). vidcut gives F9 to Smart Insert (D13).
   - It inserts at the edit point of the Smart Indicator on the target track, never at any other frame.
   - On Track 1, everything after it moves right by the incoming duration.
 - **Append** (Shift+F12; p. 697): it ignores the playhead, and puts the clip after the last clip.
@@ -1605,7 +1605,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 
 ### 8.6 Trimming (pp. 693, 716, 718, 726–732)
 - These rules are for the Cut page.
-  - On the Edit page, the tool decides the trim: Selection (A), Trim (T), Dynamic Trim (W) or Blade (B) (pp. 827–828, 950, 1061–1063).
+  - On the Edit page, the tool decides the trim: Selection (A), Trim (T), Dynamic Trim (W) or Blade (B) (pp. 827–828, 950, 1061–1063, 1085).
   - The Trim tool also slides a clip, and Selection resizes with no ripple (p. 1061).
 - **The pointer position selects the operation:**
   - **Clip edge: resize.**
@@ -9772,7 +9772,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - **Cut page:** keys that the Cut chapters do not give come from the Edit page. §11 marks them with †.
     - Not measured: which of these keys the Cut page of Resolve takes ([todo](todo/edit-page.md)).
   - **Edit page:** the keys of the Edit chapters (pp. 795, 889–890, 967–968, 1069–1070). Some keys of §11 do another thing there:
-    - F9 is Insert at the playhead, not Smart Insert (p. 889).
+    - F9 is Insert at the playhead, not Smart Insert (pp. 889, 982).
     - A, T and B choose the Selection, Trim and Blade tools (pp. 950, 1069). In vidcut, T shows the Transform handles.
     - Q goes between the Source Viewer and the Timeline Viewer (p. 795).
     - V selects the nearest edit on the lowest track with its Source Track Selector on (p. 902). In vidcut, V uses the edits of Track 1 (D36).
@@ -9787,7 +9787,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - After Place On Top of sound alone, the playhead moves to the frame after the new clip. After Place On Top of a picture, the playhead stays.
   - The Viewer keeps its mode, so Q reviews the result (p. 696).
   - A drop does not move the playhead.
-  - On the Edit page, an edit moves the playhead to the end of the new clip (pp. 897–898).
+  - On the Edit page, an overwrite edit moves the playhead to the end of the new clip (p. 898).
   - The Cut chapters do not say where the playhead goes. They name only Source Overwrite from the Sync Bin (p. 710).
     - Measured on the Cut page: Place On Top of sound alone, Close Up and Source Overwrite.
     - Not measured on the Cut page: Smart Insert, Append, Overwrite, Ripple Overwrite, Place On Top of a picture and Paste ([todo](todo/edit-page.md)).
