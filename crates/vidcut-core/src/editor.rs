@@ -329,6 +329,10 @@ pub trait Env {
         crate::preferences::Editing::default().decompose_on_edit
     }
 
+    fn follows_edits(&self) -> bool {
+        false
+    }
+
     fn printer_lights(&self) -> crate::preferences::ColorPrefs {
         crate::preferences::ColorPrefs::default()
     }
@@ -900,12 +904,16 @@ impl Editor {
             }
             _ => label_of(&request, &self.project, playhead),
         };
+        let moved = playhead
+            .filter(|_| env.follows_edits())
+            .zip(moved_to(&request, &result, &working));
         let step = Step {
             label,
             kind: Some(request.method()),
             by: client,
             request: crate::steps::Call::of(&request),
             parts,
+            playhead: moved.map(|(before, after)| [before, after]),
             ..Step::default()
         };
         let mut warnings = Vec::new();
@@ -1325,12 +1333,15 @@ impl Editor {
         };
         let labels: Vec<&str> = moved.iter().map(|s| s.label.as_str()).collect();
         let (clips, spans) = crate::steps::union(&moved);
-        let result = json!({
+        let mut result = json!({
             if undo { "undone" } else { "redone" }: labels,
             "at": at,
             "clips": clips,
             "spans": spans,
         });
+        if let Some([before, after]) = moved.iter().rev().find_map(|s| s.playhead) {
+            result["playhead"] = json!(if undo { before } else { after });
+        }
         if dry_run {
             return Ok(Response {
                 rev: self.project.rev,
@@ -1361,6 +1372,38 @@ impl Editor {
             warnings: Vec::new(),
         })
     }
+}
+
+pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
+    let moves = match request {
+        Request::EditPlaceOnTop { .. } | Request::SubtitlesImport { .. } => {
+            result.get("playhead").is_some()
+        }
+        Request::EditAppend(_)
+        | Request::EditSmartInsert { .. }
+        | Request::EditInsert { .. }
+        | Request::EditOverwrite { .. }
+        | Request::EditRippleOverwrite { .. }
+        | Request::EditCloseUp { .. }
+        | Request::EditSourceOverwrite { .. }
+        | Request::EditPaste { .. } => true,
+        _ => false,
+    };
+    if !moves {
+        return None;
+    }
+    if let Some(at) = result["playhead"].as_i64() {
+        return Some(at);
+    }
+    let placed: Vec<&str> = match &result["clips"] {
+        Value::Array(ids) => ids.iter().filter_map(Value::as_str).collect(),
+        _ => result["clip"].as_str().into_iter().collect(),
+    };
+    placed
+        .into_iter()
+        .filter_map(|id| p.clip(id))
+        .map(crate::model::Clip::end)
+        .max()
 }
 
 fn what(p: &Project, path: &[String]) -> String {
