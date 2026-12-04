@@ -137,7 +137,8 @@ Buses:
 
 Solo:
 
-- `solo_look` draws the Solo button of a Mixer strip and of a track header on the Audio page. It is green with `solo`, and blue with `solo_safe`.
+- `solo_look` draws the Solo button of a Mixer strip and of the header of an audio track. It is green with `solo`, and blue with `solo_safe`.
+  - `Workspace::solo_button` puts it in the headers of the Edit page and of the Audio page.
 - `Workspace::solo_clicked` handles a click on it. Ctrl+Shift+click sends `track.set` with `solo_safe`. A click sends `solo` with `exclusive`.
   - `exclusive` is the Exclusive Solo switch of the Mixer menu. It is in the timeline `Options`, and it stays between runs.
 - `ops::set_track` takes the solo off the other tracks for `exclusive`. Thus the change is one undo step.
@@ -946,6 +947,8 @@ The bar and the Jobs button:
   - Each copy of clips gives `Snapshot::copied_clip`: its name, the boxes to check and a count of the copies.
   - `Workspace::attributes_window` keeps the last choices for the same copy (`PasteChoice`).
 - The keyframe tray (`Workspace::keyframe_tray`) draws the same track rows under the lower timeline, on its `Scale`.
+  - It draws a block for each selected clip (`Workspace::tray_clips`). The block of the clip selected first has the rows of the tab. The other blocks only draw their keys (`Workspace::passive_rows`).
+  - `Editor::tray_all` keeps the choice of the tray's ⋯ menu (`Workspace::tray_header`).
   - The tray and the tab share one `Editor`. Thus a selection in one shows in the other.
   - `Editor::tray` tells which of the two draws. A box and the ease menu stay in the one where they started.
 

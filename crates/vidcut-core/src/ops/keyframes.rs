@@ -756,16 +756,21 @@ pub fn list(p: &Project, ids: Option<&[String]>) -> Result<Value> {
             }
             if let Some(title) = &c.title {
                 let lower = title.upper.is_some().then_some(LowerThirdLine::Lower);
-                let rows = listed_values(p, c, &t.id, &title.as_picture(), text_names(lower));
+                let text = (&PictureValue::ALL[..], text_names(lower));
+                let rows = listed_values(p, c, &t.id, &title.as_picture(), text);
                 clips.extend(rows);
                 if title.upper.is_some() {
                     let picture = title.upper_view().as_picture();
-                    let upper = text_names(Some(LowerThirdLine::Upper));
+                    let upper = (
+                        &PictureValue::ALL[..],
+                        text_names(Some(LowerThirdLine::Upper)),
+                    );
                     clips.extend(listed_values(p, c, &t.id, &picture, upper));
                 }
             }
             if let Some(picture) = &c.picture {
-                clips.extend(listed_values(p, c, &t.id, picture, clip_names));
+                let names = (&PictureValue::TRACKS[..], clip_names);
+                clips.extend(listed_values(p, c, &t.id, picture, names));
             }
         }
     }
@@ -774,7 +779,8 @@ pub fn list(p: &Project, ids: Option<&[String]>) -> Result<Value> {
             if ids.is_none_or(|ids| ids.contains(&q.id))
                 && let Some(picture) = &q.picture
             {
-                clips.extend(listed_values(p, &q.as_clip(), &t.id, picture, clip_names));
+                let names = (&PictureValue::TRACKS[..], clip_names);
+                clips.extend(listed_values(p, &q.as_clip(), &t.id, picture, names));
             }
         }
     }
@@ -824,10 +830,11 @@ fn listed_values(
     c: &Clip,
     track: &str,
     picture: &Picture,
-    named: impl Fn(PictureValue) -> Option<Named>,
+    (values, named): (&[PictureValue], impl Fn(PictureValue) -> Option<Named>),
 ) -> Vec<Value> {
-    PictureValue::ALL
-        .into_iter()
+    values
+        .iter()
+        .copied()
         .filter(|v| picture.has_keys(*v))
         .filter_map(|v| Some((v, named(v)?)))
         .map(|(v, (param, text))| {
@@ -1223,6 +1230,10 @@ fn picture_param(param: KeyParam) -> Option<PictureValue> {
         KeyParam::Zoom | KeyParam::TextZoom | KeyParam::UpperZoom | KeyParam::LowerZoom => {
             Some(PictureValue::Zoom)
         }
+        KeyParam::PositionX => Some(PictureValue::PositionX),
+        KeyParam::PositionY => Some(PictureValue::PositionY),
+        KeyParam::ZoomX => Some(PictureValue::ZoomX),
+        KeyParam::ZoomY => Some(PictureValue::ZoomY),
         KeyParam::Rotation
         | KeyParam::TextRotation
         | KeyParam::UpperRotation

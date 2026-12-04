@@ -743,9 +743,13 @@ Writing:
   - `position_keys` holds X, and `position_y_keys` holds Y. Each list has its own frames, values and handles. Zoom does the same with `zoom_y_keys`.
   - Each axis plays its own list (`Picture::channel_at`). An axis with no keyframes keeps its plain value.
   - `anchor_keys` holds X of the anchor point, and `anchor_y_keys` holds Y, on the same frames. Why: the file keeps one key with X and Y.
-  - `Picture::paired` gives one key on each frame of either list, with X on the key and Y beside it. `Picture::keys_of` gives these keys.
-    - The `keyframes` requests and the Keyframes tab show these keys. An edit of one of them changes the key on that frame in each list.
-  - `Picture::set_handle` gives the handle to X. Y gets the same handle `frames`, with a value of 0 (`keyframes::y_keys`).
+  - `PictureValue::PositionX`, `PictureValue::PositionY`, `PictureValue::ZoomX` and `PictureValue::ZoomY` name one list. They are not in `PictureValue::ALL`. Thus a loop over all values sees each list once.
+    - `PictureValue::axis_of` gives the value with X and Y and the index of the axis.
+    - The `keyframes` requests take them as `position_x`, `position_y`, `zoom_x` and `zoom_y`. An edit changes only that list.
+    - `keyframes.list` and the Keyframes tab show a clip's lists in the order of `PictureValue::TRACKS`.
+  - `Picture::paired` gives one key on each frame of either list, with X on the key and Y beside it. `Picture::keys_of` gives these keys for `PictureValue::Position` and `PictureValue::Zoom`.
+    - An edit of one of these keys changes the key on that frame in each list.
+  - `Picture::set_handle` on a pair gives the handle to X. Y gets the same handle `frames`, with a value of 0 (`keyframes::y_keys`). On one list, the handle keeps its value.
   - The keyframes of a compound clip count the frames of the compound clip.
   - An import at another rate moves the keyframes to the frames of the project (`at_project_rate`, `Picture::scale_times`), as it moves the volume keyframes.
 - `ops::picture` holds the edits:

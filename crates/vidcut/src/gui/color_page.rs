@@ -2363,6 +2363,10 @@ impl Workspace {
         let mut reset = false;
         let mut auto = false;
         let mut mask_menu = None;
+        let marked =
+            (self.project()).is_some_and(|p| p.marks.mark_in.zip(p.marks.mark_out).is_some());
+        let strokes = !self.effects_page.mask.hide_strokes;
+        let chosen = self.mask_choice(&of, &grade, n).is_some();
         ui.horizontal(|ui| {
             ui.strong(name);
             ui.label(format!("Node {n:02}"));
@@ -2383,7 +2387,8 @@ impl Workspace {
             if palette != GradePalette::Primaries {
                 reset = ui.button("Reset").clicked();
                 if palette == GradePalette::MagicMask && of.clip().is_some() {
-                    mask_menu = super::magic_mask::mask_menu(ui, &grade, n);
+                    let state = (marked, chosen, strokes);
+                    mask_menu = super::magic_mask::mask_menu(ui, (&grade, n), state);
                 }
                 picked = grade_switch(ui, &choice);
                 return;

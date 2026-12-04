@@ -2334,7 +2334,22 @@ impl Workspace {
                     self.send(method, change);
                 }
             }
+            if t.kind == vidcut_core::model::TrackKind::Audio {
+                self.solo_button(&mut child, parts.icons[2], t, p);
+            }
         }
+    }
+
+    fn solo_button(&mut self, ui: &mut egui::Ui, at: Rect, t: &Track, p: &Project) {
+        let vca = p.vca_level(t.vca.as_deref());
+        let solo = ui.put(
+            at,
+            super::mixer::solo_look(t, vca, RichText::new("S").size(13.0)),
+        );
+        let name = format!("Solo {}", t.id);
+        solo.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, t.solo, &name));
+        let solo = solo.on_hover_text("Solo");
+        self.solo_clicked(&solo, t);
     }
 
     fn audio_headers(&mut self, ui: &mut egui::Ui, lower_rect: Rect, rows: &Rows, p: &Project) {
@@ -2418,16 +2433,7 @@ impl Workspace {
                     self.send("track.set", json!({ "track": t.id, key: !own }));
                 }
             }
-            let solo = child.put(
-                solo_at,
-                super::mixer::solo_look(t, vca, RichText::new("S").size(13.0)),
-            );
-            let name = format!("Solo {}", t.id);
-            solo.widget_info(|| {
-                egui::WidgetInfo::selected(egui::Role::Button, true, t.solo, &name)
-            });
-            let solo = solo.on_hover_text("Solo");
-            self.solo_clicked(&solo, t);
+            self.solo_button(&mut child, solo_at, t, p);
             self.fader_field(&mut child, parts.fader, t, vca.volume_db);
             self.track_meter(child.painter(), parts.meter, &t.id, &meters.of(&t.id));
         }

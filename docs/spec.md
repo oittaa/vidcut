@@ -87,9 +87,20 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - When that item leaves the selection, the tab shows the next item selected, not the earliest on the timeline. Clips and subtitles share this order.
   - **Tracks** (pp. 1255–1256):
     - Each value that can have keyframes has a track, in a group for its section.
-    - Volume is a track. Position is one track. Zoom is one track. The anchor point is one track.
+    - The Transform group has these tracks, in this order: Zoom X, Zoom Y, Position X, Position Y, Rotation Angle, Anchor Point, Pitch and Yaw. Measured in Resolve Studio 21.2.1 (4 clips).
+      - Zoom X and Zoom Y are two tracks. Position X and Position Y are two tracks. Each track shows only its own keyframes.
+      - The anchor point is one track for X and Y.
+      - Resolve shows a link icon on the Zoom X track. vidcut does not show it ([todo](todo/keyframes.md)).
+    - Then come the groups Cropping (Crop Left, Crop Right, Crop Top, Crop Bottom and Softness) and Composite (Opacity).
+      - Resolve then has a Lens Correction group with Distortion. vidcut has no lens correction.
+    - An effect adds a group with one track for each of its values.
+    - A clip that plays from a sequence has a Speed group. A still has none ([todo](todo/keyframes.md)).
+      - Resolve's Speed group has two tracks: Retime Frame and Retime Speed.
+      - vidcut: Speed is one track. It shows the speed keyframes of the clip (D48, [gotchas](gotchas.md#resolves-edits)).
+    - Dynamic Zoom has no track. Its boxes stay at the ends of the clip. Measured in the tab and in the tray, with Dynamic Zoom on (1 clip).
+      - Display Selected Parameters > Video in the tray has no Dynamic Zoom item either.
+      - Not measured: the Keyframes panel of the Color page with Dynamic Zoom on.
     - Volume and Pan are tracks in an Audio group.
-    - Speed is one track, in a Speed group. It shows the speed keyframes of the clip (D48, [gotchas](gotchas.md#resolves-edits)).
     - The ⋯ menu has Display All Parameters and Display Parameters with Keyframes. All is the default.
     - A click on the name of a group opens or closes it. The ⋯ menu also has Expand All Parameters and Collapse All Parameters.
   - **Track controls** (p. 1257):
@@ -145,7 +156,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
       - vidcut: it does not act on a handle, or on a Shift-drag that changes only the value.
     - A drag on a group track moves that group's keyframes at that time.
     - A drag on an In or Out handle changes that handle. A handle value moves the key's own value.
-    - On Position, Zoom and the anchor point, Y keeps the handle frames and uses a value offset of 0.
+    - On the anchor point and a title's text position and zoom, Y keeps the handle frames with a value offset of 0.
     - One click selects one keyframe. A click on an empty part clears the selection.
     - Ctrl-click (Cmd-click on the Mac) adds a keyframe to the selection (p. 1257). Ctrl-click on a selected keyframe removes it from the selection.
     - Shift-click selects that keyframe alone, as a plain click does.
@@ -163,7 +174,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
         - Position X counts in the timeline frame. The anchor point X and the crop count in the fitted picture.
       - Zoom: 0.2, that is 20%. Rotation: 0.02°. Pitch and Yaw: 0.001. Crop softness: 0.2. Opacity: 0.2%. Volume: 0.2 dB.
       - The Inspector shows Pitch and Yaw with three decimals, so one step shows.
-      - On Position, Zoom and the anchor point, the step goes to X and to Y.
+      - On the anchor point, the step goes to X and to Y.
       - A value stops at its limit. The rest of that step is lost.
     - A click on the name of a value selects its row alone. Ctrl-click and Shift-click do the same.
       - A click on a keyframe also adds its row to the selected rows. A click on an empty part does not change the rows.
@@ -256,14 +267,27 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
     - A keyframe that the Keyframe button or a double-click adds is selected. Thus the bar shows it at once.
   - **Keyframe tray** (p. 1259):
     - The Keyframes button of the lower timeline's toolbar shows a tray under the tracks of the lower timeline. The upper timeline does not change.
-    - The tray has a track for each value of the item selected first that has keyframes. Its time is the time of the lower timeline.
-    - Its tracks work as the tracks of the Keyframes tab, with Reset Keyframes and without the curve. They share the selection of the tab.
+    - The tray has one block for each selected clip, in the order of the selection. Measured in Resolve Studio 21.2.1 (3 cases).
+      - A block has a row with the name of the clip, then the groups and their tracks, as in the Keyframes tab.
+      - Each block draws its keyframes at the clip's time in the timeline. The time of the tray is the time of the lower timeline.
+    - The tracks of the item selected first work as the tracks of the Keyframes tab, with Reset Keyframes and without the curve. They share the selection of the tab.
+      - vidcut: the blocks of the other clips show their keyframes. A click on a keyframe there changes nothing ([todo](todo/keyframes.md)).
+    - The ⋯ menu of the tray has Display Parameters with Keyframes, Display All Parameters, Expand All Parameters and Collapse All Parameters.
+      - Display Parameters with Keyframes shows only the tracks that have keyframes. vidcut starts with it.
+      - Display All Parameters shows all the tracks, also the groups of the effects.
+      - The tray and the tab share the open and closed groups.
     - `gui.show keyframe_tray` opens the tray. `gui.close keyframe_tray` closes it.
     - Resolve's tray has more. vidcut does not have these parts ([todo](todo/keyframes.md)):
       - A divider that changes the height of the tray.
-      - Group tracks for each effect, under a track with the clip's name.
-      - A curve view, and a Parameters menu that chooses the shown values.
-      - With no clip selected, the clip under the playhead. With more than one clip selected, a group for each clip.
+      - In the ⋯ menu: Display Selected Parameters and Reset Keyframe UI.
+        - Display Selected Parameters has a Video submenu and a submenu for each effect. Each has a check item for each value.
+      - In the header: two mode buttons, the curve view and the tracks.
+      - The curve view. Its tools are, from the left: pointer, box select, hand, Add Keyframe, Flat Handle Mode, the four eases, Step In, Step Out and zoom.
+        - Its ⋯ menu has Show Curve Tooltips, Show Handles, Enable Snapping, Auto Zoom Graph Height, Reverse Keyframes, Loop Type and Legacy Speed Mode.
+        - Reverse Keyframes and the Loop Type items are off when no keyframe is selected.
+        - Each track has a curve button. A click on the name of a track makes its curve the active one, and the tools act on it.
+        - A keyframe selection made in the tracks stays in the curve view.
+      - Not measured: the tray with no clip selected. In 2 cases, it showed the top clip under the playhead.
   - The Sync Bin tab ([§7.4](#74-sync-bin-pp-708710)).
   - vidcut's bar also has Jobs and Help. Jobs shows the progress of each job, and can cancel it (§10).
   - vidcut: F1, or Help in the top bar, opens the Help window.
@@ -942,7 +966,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - The clips of a locked track are stippled. The clips of a disabled track are dimmed.
 - A disabled clip is dull. A muted clip shows a mute icon.
 
-**Track headers** (pp. 647, 678, 717): Enlarge (one track at a time), Lock, Mute (audio) and Video Enable icons (D43).
+**Track headers** (pp. 647, 650, 678, 717): Enlarge (one track at a time), Lock, Solo (audio), Mute (audio) and Video Enable icons (D43).
 - The Mute of a video row shows the state of the audio track of its label.
   - A click sets each audio track that holds the linked sound of its clips to the other state. Other audio tracks do not change.
   - The tooltip is Mute Track or Unmute Track.
@@ -952,8 +976,9 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - Each icon has its own column from the left, the same on each track. A track without an icon leaves its column empty.
 - A subtitle track has Lock and Enable only, in the Lock and Video Enable columns.
 - The labels of the tracks (V1, A1, ST1) are plain text in a column at the right end of the headers. A line separates the column from the icons.
-- A Solo icon is between Lock and Mute.
-- vidcut has no Solo icon. Its column stays empty, so Mute and Video Enable are in the columns of Resolve.
+- The Solo icon (S) is between Lock and Mute. A video track has no Solo (Resolve Studio 21.2.1).
+- The S of a track header is the S of the Mixer strip of that track. The Mixer shows each change of the header at once (4 cases).
+- vidcut: the S acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9). A video track leaves its column empty.
 - vidcut: the name of a track shows between the icons and the label, when the track has a name. A subtitle track always shows its name.
 
 **Automatic tools** (p. 690):
@@ -2408,7 +2433,17 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The box has 4 corner handles, 4 side handles, a center handle and a handle above the center.
     - The center handle moves the anchor point, and the picture does not move. The manual text is not correct here.
     - The handle above the center turns the picture. A clockwise drag gives a negative angle.
-    - A corner keeps Zoom X and Y the same. A side changes one of them, and the opposite side moves in by the same distance.
+    - A corner keeps the ratio of Zoom X to Zoom Y. A side changes one of them, and the opposite side moves in by the same distance.
+    - A corner with no key multiplies Zoom X and Zoom Y by one factor. Thus their ratio stays (13 drags).
+      - The factor is the smaller of the two axis factors, within 0.004.
+      - The factor of an axis is the distance from the center to the pointer on that axis, divided by the half size of the box.
+      - From Zoom 1, the distance is a whole number of frame pixels in each read (6 drags).
+      - The larger factor, the distance to the center and the projection on the diagonal do not fit the reads.
+      - A corner that goes out in X and in in Y makes the box smaller: X 1.149 and Y 0.930 give 0.930.
+      - The rule takes the smaller value, not the smaller change: X 1.050 and Y 0.831 give 0.833.
+      - From 2 × 1, 1.5 × 1 and 1 × 0.5, read X ÷ read Y equals start X ÷ start Y to 7 digits (7 drags).
+      - No drag changes Position, Rotation, Anchor Point, Pitch or Yaw.
+      - Measured in the Edit page viewer at 50 % and at Fit, on a 1920×1080 timeline.
     - Shift inside the box keeps the move on the axis of the larger move.
     - Shift on the center handle keeps the anchor move on one axis.
       - Two reads agree. A third read with the same drag also moved Y. It is one odd read.
@@ -2424,6 +2459,9 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut: the Inspector shows Position X and Y in timeline pixels, Zoom as a factor and Rotation in degrees.
   - vidcut: Anchor X and Y are pixels of the mapped picture from its middle, with Y up.
   - vidcut: the zoom and the rotation work about the anchor point, and a cross marks it in the viewer (D92).
+  - vidcut: a corner with no key follows the measured rule.
+    - The distances are from the anchor point, on the axes of the box.
+    - A turned box, a moved anchor point and a crop are not measured. vidcut uses the same rule.
   - vidcut: the handles do the same with Shift, Alt and Ctrl. Alt with Shift is not measured.
   - vidcut: Pitch and Yaw are in the Inspector, and the viewer does not set them, as measured (D93).
   - Details: D75.
@@ -6779,6 +6817,20 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Clear All Strokes deletes all the clicks. The list then shows "No Mask". After one new click, the bar had no tracked frame (1 case).
   - Clear All Strokes at Current Frame deleted the click of the frame at the playhead (1 case). On a frame with no click, it changed nothing (1 case).
     - A frame with two clicks is not measured.
+  - Measured on a second clip of 47 frames, with In and Out set by script:
+    - Clear All Strokes from In to Out deletes the clicks between In and Out. The other clicks stay (4 cases).
+    - It does not move the playhead (3 cases). When it deletes the only click, the palette shows "No Mask" (2 cases).
+    - When it deletes the first click and 2 clicks or more stay, the rows start at "Click 0" (2 cases).
+      - "Click 0" has no delete button. The row Overall Track goes, and the bar has no line.
+    - When it leaves 1 click, the whole mask goes, also the click outside In to Out (1 setup).
+    - Clear Selected Stroke from In to Out deletes the selected click when its frame is from In to Out (4 cases).
+      - A selected click outside In to Out stays (1 case).
+      - While other clicks stay, the playhead goes to the frame of the selected click (4 cases). It also did so for a click that stayed.
+      - When the selected click is the only click, it goes, and the playhead stays (1 case).
+    - Show Strokes off hides the clicks in the viewer. A click in the viewer then adds no click (3 clicks).
+      - It stays off on another clip, on a new node and after a change of page.
+    - Clear Selected Tracking Data, Use Fast Tracking and Track Selected Stroke Only stayed grey in each state tried.
+    - Legacy Object Mask deletes the clicks. The title then is "AI Magic Mask - Object". Off, the clicks do not come back.
   - The toolbar has the nine tracking controls in the order of the manual.
     - Then come Add Click, Subtract Click, Add Paint Stroke, Subtract Paint Stroke and Brush Size.
     - Then come Invert Mask, Toggle Mask Overlay and Mask Settings.
@@ -7082,9 +7134,22 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - A track makes the maps of the clicks again on each frame that it reaches, the reference frame too.
     - A new click or a change of a click makes the map of its subject on its frame again.
     - Undo gives back the values and the tracked maps ([gotchas](gotchas.md#resolves-edits)).
-  - The menu at the right of Reset has Clear All Strokes and Clear All Strokes at Current Frame. They act after the first click.
+  - The menu at the right of Reset has Clear All Strokes and Clear All Strokes at Current Frame.
+    - Then come Clear All Strokes from In to Out and Clear Selected Stroke from In to Out.
+    - These act after the first click. Then comes Show Strokes, with a tick. vidcut has no other items of the menu.
     - Clear All Strokes sends `grade.mask.clear` with no click. The palette keeps showing the Mask Settings, as measured.
     - Clear All Strokes at Current Frame sends `grade.mask.clear` with `at`. On a frame with no click, it sends nothing.
+    - Clear All Strokes from In to Out sends `grade.mask.clear` with `from` and `to`, the In and the Out of the timeline.
+      - The playhead stays, as measured. Each deleted click changes the bar as its delete button does.
+      - It acts only with both In and Out (not measured). With no click from In up to Out, it sends nothing.
+      - The Out of vidcut is the end of the range, so a click on the frame at the Out stays. Resolve's edges are not measured.
+      - When it deletes the click of the reference frame, the tracked frames turn red, as for its delete button.
+      - In Resolve, the rows then start at "Click 0", and the track goes (2 cases). vidcut keeps its numbers, and does not copy this yet.
+    - Clear Selected Stroke from In to Out acts with a selected click, an In and an Out.
+      - It sends `grade.mask.clear` with the click when the frame of the click is from In up to Out, as measured.
+      - While other clicks stay, it also sends `player.seek` to the frame of the click, as measured. Thus it seeks also for a click outside (1 case).
+    - Show Strokes shows and hides the clicks in the viewer. While they are hidden, a click in the viewer adds none, as measured.
+      - It is one setting for all clips and nodes. `gui.page` with `show_strokes` sets it too.
   - Mask Overlay is a button between Invert Mask and Mask Settings. `gui.page` with `mask_overlay` sets it too. It starts off (not measured).
     - While the palette is open, the viewer shows the picture of the current node, with the measured tint where its key is.
     - The tint is 0.2 × k toward red, with k the key. A soft key is not measured.
@@ -7705,8 +7770,14 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
   - A drag of the handle of a fader changes the level. A double-click on the handle sets the level to 0 dB (p. 3965).
   - vidcut: a drag of the handle moves the level from where it is. A click on the rail away from the handle puts the handle at the pointer.
   - It has a meter for the mix.
-  - Solo silences the tracks that are not soloed.
+  - Solo silences the tracks that are not soloed. A soloed track keeps its level (4 cases).
   - Mute and solo apply to the export too (p. 650).
+  - Mute is stronger than Solo. A muted track is silent also with Solo on (2 cases).
+  - With each Solo and each Mute off, all tracks sound (2 cases).
+  - A click on S or on M is one undo step (3 cases).
+  - An OTIO export writes `SoloOn` in the `Resolve_OTIO` metadata of each audio track. A video track has only `Locked`.
+  - An OTIO export writes Mute as `"enabled": false` on the track. An OTIO import restores Solo and Mute (1 case).
+  - These rules are measured in Resolve Studio 21.2.1, with a tone on each of three tracks. vidcut gives the same levels.
   - **Solo Safe** (p. 3965):
     - Ctrl+Shift+click (Cmd+Shift+click on a Mac) on a Solo button turns Solo Safe on or off. The button is blue while it is on (not measured).
     - A Solo Safe track is heard also while other tracks are soloed. This applies to the export too (not measured).
@@ -9939,11 +10010,11 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - MaxCLL takes 1 to 10000 cd/m². MaxFALL takes 1 to MaxCLL.
     - A typed value past an end of its range goes to that end, and a MaxFALL above MaxCLL counts as MaxCLL.
     - A whole value takes the nearest whole number. A value that is not a finite number is refused.
-    - The SEI of the stream and the boxes of the file hold the same values ([gotchas](gotchas.md#resolves-renders)).
+    - The SEI of the stream and the boxes of the file hold the same values.
     - A grade or a LUT does not change the values.
     - HLG and SDR output get none. HLG output is not measured ([todo](todo/hdr-metadata-more.md)).
     - Manual writes no HDR10+ and no Dolby Vision.
-  - **Resolve's export** (renders of Resolve Studio 21.2):
+  - **Resolve's export** (renders of Resolve Studio 21.2 and 21.2.1):
     - Static metadata comes only with the Embed HDR10 Metadata box on (p. 4117). With the box off, the file has none.
     - Export HDR10 Metadata alone writes nothing into the file, and no file next to it.
     - The primaries follow the output color space. Rec.2100 ST2084 gives BT.2020, and P3-D65 ST2084 gives P3.
@@ -9952,7 +10023,13 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - The field also drops a decimal point. Thus 123.4 gives 1234 ([gotchas](gotchas.md#resolves-edits)).
     - Each render was PQ output. Resolve with an HLG output is not measured.
     - "1000 nits" in the name of an output color space does not change the peak.
-    - The SEI holds MaxCLL 1000 and MaxFALL 400, also after an analysis.
+    - Without an HDR10+ analysis, MaxCLL is 1000 and MaxFALL is 400.
+    - After Analyze All Shots, MaxCLL and MaxFALL come from the analysis (21.2.1, 3 renders).
+      - They were 6508 and 27, 10000 and 1161, and 10000 and 529. The HDR10+ target max was 6507, 10000 and 10000.
+      - The HDR report gave a Max FALL of 26.150, 1133.297 and 522.285 for the same pictures.
+      - How the analysis gives these values is not measured.
+    - The SEI of the stream and the `clli` box of an MP4 hold the same values (21.2.1, 4 renders).
+    - vidcut: Manual has no HDR10+ analysis. Thus MaxCLL and MaxFALL are the typed values ([todo](todo/hdr-metadata-more.md)).
     - The HDR10+ of a source never reaches a render.
     - HDR10+ comes only from Analyze All Shots, with one set of values for each shot (pp. 259–260).
     - With Dolby Vision on and analyzed, an H.265 MP4 has no RPU and no Dolby Vision box.
@@ -11081,8 +11158,8 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - Shift keeps the drag on the axis of the larger move, and Alt turns snapping off.
     - A corner zooms both ways in proportion, and a side zooms one way, about the anchor point. The pointer shows the zoom.
     - With Shift, a corner zooms each way apart, as two sides do. A side zooms both ways by the same factor.
-    - A corner reaches Zoom 0 with the pointer on the anchor point. Past that point the zoom grows again, with no mirror.
-    - The handles of a picture at Zoom 0 stay on the anchor point. A corner drag from there sets the zoom from the distance to the anchor point.
+    - A corner reaches Zoom 0 with the pointer on an axis of the box through the anchor point. Past it the zoom grows again, with no mirror.
+    - The handles of a picture at Zoom 0 stay on the anchor point. A corner drag from there sets the zoom by the rule of a corner ([§8.15](#815-transform-and-crop-pp-766768)).
     - The handle above the box, or a drag just outside a corner, turns the picture about the anchor point. The pointer shows the angle.
     - With Alt, that drag does not turn the picture. It puts the anchor point at the pointer.
     - A cross marks the anchor point. A drag of the cross moves the anchor point, and Shift keeps it on the axis of the larger move.

@@ -1891,8 +1891,10 @@ impl PictureChange {
 
     fn names(&self, v: PictureValue) -> bool {
         match v {
-            PictureValue::Position => self.position.is_some(),
-            PictureValue::Zoom => self.zoom.is_some(),
+            PictureValue::Position | PictureValue::PositionX | PictureValue::PositionY => {
+                self.position.is_some()
+            }
+            PictureValue::Zoom | PictureValue::ZoomX | PictureValue::ZoomY => self.zoom.is_some(),
             PictureValue::Rotation => self.rotation.is_some(),
             PictureValue::Anchor => self.anchor.is_some(),
             PictureValue::Pitch => self.pitch.is_some(),

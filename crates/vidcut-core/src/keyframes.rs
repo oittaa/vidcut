@@ -646,12 +646,33 @@ pub enum PictureValue {
     CropBottom,
     CropSoftness,
     Opacity,
+    PositionX,
+    PositionY,
+    ZoomX,
+    ZoomY,
 }
 
 impl PictureValue {
     pub const ALL: [PictureValue; 12] = [
         PictureValue::Position,
         PictureValue::Zoom,
+        PictureValue::Rotation,
+        PictureValue::Anchor,
+        PictureValue::Pitch,
+        PictureValue::Yaw,
+        PictureValue::CropLeft,
+        PictureValue::CropRight,
+        PictureValue::CropTop,
+        PictureValue::CropBottom,
+        PictureValue::CropSoftness,
+        PictureValue::Opacity,
+    ];
+
+    pub const TRACKS: [PictureValue; 14] = [
+        PictureValue::ZoomX,
+        PictureValue::ZoomY,
+        PictureValue::PositionX,
+        PictureValue::PositionY,
         PictureValue::Rotation,
         PictureValue::Anchor,
         PictureValue::Pitch,
@@ -678,6 +699,20 @@ impl PictureValue {
             PictureValue::CropBottom => "crop_bottom",
             PictureValue::CropSoftness => "crop_softness",
             PictureValue::Opacity => "opacity",
+            PictureValue::PositionX => "position_x",
+            PictureValue::PositionY => "position_y",
+            PictureValue::ZoomX => "zoom_x",
+            PictureValue::ZoomY => "zoom_y",
+        }
+    }
+
+    pub fn axis_of(self) -> Option<(PictureValue, usize)> {
+        match self {
+            PictureValue::PositionX => Some((PictureValue::Position, 0)),
+            PictureValue::PositionY => Some((PictureValue::Position, 1)),
+            PictureValue::ZoomX => Some((PictureValue::Zoom, 0)),
+            PictureValue::ZoomY => Some((PictureValue::Zoom, 1)),
+            _ => None,
         }
     }
 
@@ -722,7 +757,7 @@ pub fn y_keys(keys: &[Keyframe], y: &[f64]) -> Vec<Keyframe> {
 
 type Part<'a> = (&'a Vec<Keyframe>, Option<&'a Vec<Keyframe>>);
 
-fn parts(p: &Picture) -> [Part<'_>; 12] {
+fn parts(p: &Picture) -> [Part<'_>; 16] {
     [
         (&p.position_keys, Some(&p.position_y_keys)),
         (&p.zoom_keys, Some(&p.zoom_y_keys)),
@@ -736,6 +771,10 @@ fn parts(p: &Picture) -> [Part<'_>; 12] {
         (&p.crop_bottom_keys, None),
         (&p.crop_softness_keys, None),
         (&p.opacity_keys, None),
+        (&p.position_keys, None),
+        (&p.position_y_keys, None),
+        (&p.zoom_keys, None),
+        (&p.zoom_y_keys, None),
     ]
 }
 
@@ -753,6 +792,10 @@ fn parts_mut(p: &mut Picture, v: PictureValue) -> (&mut Vec<Keyframe>, Option<&m
         PictureValue::CropBottom => (&mut p.crop_bottom_keys, None),
         PictureValue::CropSoftness => (&mut p.crop_softness_keys, None),
         PictureValue::Opacity => (&mut p.opacity_keys, None),
+        PictureValue::PositionX => (&mut p.position_keys, None),
+        PictureValue::PositionY => (&mut p.position_y_keys, None),
+        PictureValue::ZoomX => (&mut p.zoom_keys, None),
+        PictureValue::ZoomY => (&mut p.zoom_y_keys, None),
     }
 }
 
@@ -783,6 +826,10 @@ fn plain_of(p: &Picture, v: PictureValue) -> [f64; 2] {
         PictureValue::CropBottom => [p.crop.bottom, 0.0],
         PictureValue::CropSoftness => [p.softness(), 0.0],
         PictureValue::Opacity => [p.opaque(), 0.0],
+        PictureValue::PositionX => [p.place()[0], 0.0],
+        PictureValue::PositionY => [p.place()[1], 0.0],
+        PictureValue::ZoomX => [p.scale()[0], 0.0],
+        PictureValue::ZoomY => [p.scale()[1], 0.0],
     }
 }
 
@@ -800,6 +847,18 @@ fn write_plain(p: &mut Picture, v: PictureValue, value: [f64; 2]) {
         PictureValue::CropBottom => p.crop.bottom = value[0],
         PictureValue::CropSoftness => p.crop_softness = Some(value[0]).filter(|s| *s != 0.0),
         PictureValue::Opacity => p.opacity = Some(value[0]).filter(|o| *o != 1.0),
+        PictureValue::PositionX
+        | PictureValue::PositionY
+        | PictureValue::ZoomX
+        | PictureValue::ZoomY => write_axis(p, v, value[0]),
+    }
+}
+
+fn write_axis(p: &mut Picture, v: PictureValue, value: f64) {
+    if let Some((whole, axis)) = v.axis_of() {
+        let mut both = plain_of(p, whole);
+        both[axis] = value;
+        write_plain(p, whole, both);
     }
 }
 
@@ -1611,9 +1670,13 @@ pub fn value_problem(v: PictureValue, value: [f64; 2]) -> Option<&'static str> {
     let reach = |n: &f64| (n - 0.5).abs() <= Picture::REACH;
     let ok = match v {
         PictureValue::Position | PictureValue::Anchor => value.iter().all(reach),
+        PictureValue::PositionX | PictureValue::PositionY => reach(&value[0]),
         PictureValue::Zoom => value
             .iter()
             .all(|n| (Picture::ZOOM.0..=Picture::ZOOM.1).contains(n)),
+        PictureValue::ZoomX | PictureValue::ZoomY => {
+            (Picture::ZOOM.0..=Picture::ZOOM.1).contains(&value[0])
+        }
         PictureValue::Rotation => value[0].abs() <= Picture::TURNS,
         PictureValue::Pitch | PictureValue::Yaw => value[0].abs() <= Picture::LEAN,
         PictureValue::CropSoftness => value[0].abs() <= Picture::SOFT,
@@ -1627,7 +1690,12 @@ pub fn value_problem(v: PictureValue, value: [f64; 2]) -> Option<&'static str> {
         PictureValue::Position => {
             "a picture's position is two fractions of the frame, each from -3.5 to 4.5"
         }
-        PictureValue::Zoom => "a picture's zoom is from 0 to 100",
+        PictureValue::PositionX | PictureValue::PositionY => {
+            "a picture's position is a fraction of the frame, from -3.5 to 4.5"
+        }
+        PictureValue::Zoom | PictureValue::ZoomX | PictureValue::ZoomY => {
+            "a picture's zoom is from 0 to 100"
+        }
         PictureValue::Rotation => "a picture's rotation is degrees, from -100000 to 100000",
         PictureValue::Anchor => {
             "a picture's anchor is two fractions of the picture, each from -3.5 to 4.5"

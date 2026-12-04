@@ -10,7 +10,6 @@
 - CEA-608 and EAS708 captions, and MXF files.
 - Export and import of a subtitle preset as a `.preset` file.
 - KeyKode in the timecode menu of the viewer.
-- The Solo icon of a track header.
 - Undo puts the playhead back where an edit moved it.
 - The Additional Gamut of the CIE Chromaticity scope.
 - Colorize, Extents and the sliders of each scope.
