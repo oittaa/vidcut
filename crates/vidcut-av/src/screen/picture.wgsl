@@ -4047,6 +4047,10 @@ struct KeyQualifying {
     luma: vec4<f32>,
     chroma: vec4<f32>,
     out: vec4<f32>,
+    red: vec4<f32>,
+    green: vec4<f32>,
+    blue: vec4<f32>,
+    mode: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> key_qualifying: KeyQualifying;
@@ -4076,6 +4080,10 @@ fn qualify_high(v: f32, a: f32, b: f32) -> f32 {
     return qualify_fall((v - a) / (b - a));
 }
 
+fn qualify_range(v: f32, e: vec4<f32>) -> f32 {
+    return qualify_low(v, e.x, e.y) * qualify_high(v, e.z, e.w);
+}
+
 @fragment
 fn fs_key_qualify(in: Out) -> @location(0) vec4<f32> {
     let px = vec2<i32>(in.position.xy);
@@ -4086,7 +4094,19 @@ fn fs_key_qualify(in: Out) -> @location(0) vec4<f32> {
     let cr = (w.y * (c.r - c.g) + w.z * (c.r - c.b)) / q.chroma.x;
     let cb = (w.x * (c.b - c.r) + w.y * (c.b - c.g)) / q.chroma.y;
     var key = 1.0;
-    if q.parts.x > 0.5 {
+    if q.mode.x > 0.5 {
+        let v = q.chroma.w + c * q.luma.w;
+        if q.parts.x > 0.5 {
+            key = min(key, qualify_range(v.r, q.red));
+        }
+        if q.parts.y > 0.5 {
+            key = min(key, qualify_range(v.g, q.green));
+        }
+        if q.parts.z > 0.5 {
+            key = min(key, qualify_range(v.b, q.blue));
+        }
+    }
+    if q.mode.x <= 0.5 && q.parts.x > 0.5 {
         var angle = 0.0;
         if cr != 0.0 || cb != 0.0 {
             angle = degrees(atan2(cr, cb));
@@ -4096,13 +4116,13 @@ fn fs_key_qualify(in: Out) -> @location(0) vec4<f32> {
         let outer = select(q.hue.w, q.hue.z, d >= 0.0);
         key *= qualify_high(abs(d), q.hue.y, outer);
     }
-    if q.parts.y > 0.5 {
+    if q.mode.x <= 0.5 && q.parts.y > 0.5 {
         let s = q.chroma.z * length(vec2<f32>(cb, cr));
-        key *= qualify_low(s, q.sat.x, q.sat.y) * qualify_high(s, q.sat.z, q.sat.w);
+        key *= qualify_range(s, q.sat);
     }
-    if q.parts.z > 0.5 {
+    if q.mode.x <= 0.5 && q.parts.z > 0.5 {
         let l = q.chroma.w + y * q.luma.w;
-        key *= qualify_low(l, q.lum.x, q.lum.y) * qualify_high(l, q.lum.z, q.lum.w);
+        key *= qualify_range(l, q.lum);
     }
     if q.parts.w > 0.5 {
         key = 1.0 - key;

@@ -2281,6 +2281,20 @@ impl Live {
                 Ok(())
             }));
         }
+        if let Request::GradeQualifierPick { place, .. } = &envelope.request {
+            let place = *place;
+            let looks = vidcut_core::editor::qualifier_pick_looks(p, &envelope.request, playhead);
+            if looks.is_empty() {
+                return None;
+            }
+            return Some(plain(move || {
+                use vidcut_core::Env;
+                for plan in &looks {
+                    AvEnv::new().picked_color(plan, place)?;
+                }
+                Ok(())
+            }));
+        }
         if let Request::GradeMaskClick { .. }
         | Request::GradeMaskSet { .. }
         | Request::GradeMaskClear { .. } = &envelope.request
@@ -4371,6 +4385,7 @@ impl Live {
             Request::EditRippleDeleteSilence { .. }
             | Request::EditDetectSceneCuts { .. }
             | Request::GradeAutoColor { .. }
+            | Request::GradeQualifierPick { .. }
             | Request::EditCloseUp { .. }
             | Request::GradeMaskClick { .. }
             | Request::GradeMaskSet { .. }
@@ -6604,6 +6619,7 @@ fn runs_long(r: &Request) -> bool {
         | Request::ClipNormalize { .. }
         | Request::EditDetectSceneCuts { .. }
         | Request::GradeAutoColor { .. }
+        | Request::GradeQualifierPick { .. }
         | Request::GalleryGrab { .. }
         | Request::MotionFind { .. }
         | Request::GradeMaskClick { .. }

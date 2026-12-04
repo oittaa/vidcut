@@ -6816,6 +6816,11 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The Qualifier Invert of the Key palette also inverts the key of the palette. The Output Invert inverts the key of the whole node (p. 3263).
   - A qualifier key and a window give the intersection of the two keys (p. 3263).
   - The Key palette has the Qualifier controls (p. 3436).
+  - One click of the picker samples one pixel. A drag samples a range of pixels (p. 3247).
+  - The RGB mode keys a range and a softness of the red, the green and the blue channel (p. 3254).
+  - Each channel has Low, High, Low Soft and High Soft (p. 3255).
+  - The Luma mode keys the luma alone. It is the HSL mode with Hue and Sat off, and it turns off their controls (p. 3255).
+  - The Luma mode has Lum Low, High, Low Soft and High Soft (p. 3256).
 - With YRGB, a Rec.709 timeline and no color management:
   - The usual values are Hue Center 50, Width 100, Soft 0 and Sym 50. Sat and Lum have Low 0, High 100, L.Soft 0 and H.Soft 0. The three switches are on.
   - A new node with HSL and the usual values gives the key 1 at each pixel.
@@ -6839,8 +6844,39 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Thus a switch that changes nothing, such as Lum off at Low 0 and High 100, changes the soft shape.
   - With a window w in the node, the qualifier key x folds as a key input does ([§8.21](#821-color-page-nodes-pp-33853399-34093415)). x is the key after the Gain, the Offset and the Invert of the row.
     - Matte gives clamp(1 − U(1 − Q(w), 1 − x)). Mask gives clamp(U(Q(w), x)).
+- The RGB and LUM modes, measured on a chart of ramps and flat patches, with the key on the Alpha Output:
+  - The mode buttons at the top right of the palette are HSL, RGB, LUM and 3D, from left to right.
+  - A channel value c of RGB has the place 50 + 25 c on the 0 to 100 scale. Thus 0 to 100 is c −2 to 2, as for Lum.
+  - Each channel has the edges of Sat and Lum (4 cases, max error 5.6e-7).
+  - The RGB key is the smallest key of the channels. It is not the product (3 cases with two or three soft channels on one pixel).
+  - With the three switches on, the RGB key has no Q.
+  - A switch off makes the fields of its channel gray. The key does not use that channel (1 case, with hard edges).
+  - A channel value exactly on a hard edge gave the key 1 in one case and 0 in another. The cause is not measured.
+  - The LUM key is the HSL key with Hue and Sat off. It is Q of the Lum key (3 cases, max error 1.2e-6).
+    - Y has the exact Rec. 601 weights. An HSL key with Hue and Sat off and the same Lum gave the same render (1 case).
+  - One click of the picker on a flat patch:
+    - In RGB, each channel gets Low q − 2, High q + 2, L.Soft 1 and H.Soft 1. q is the place of the channel value (3 cases).
+    - In LUM, Lum gets Low L − 5, High L + 5, L.Soft 2.5 and H.Soft 2.5. L = 50 + 25 Y of the pixel (5 cases).
+    - The LUM values are not rounded. For Y = 0.5835, the key fits Low 59.587.
+    - In LUM, the picker also sets the gray Hue and Sat values. Their rule is not measured.
+  - The Lum fields show 0.1 more than the typed value ([gotchas](gotchas.md#resolves-edits)).
+  - Blur Radius 20 of Matte Finesse blurs an RGB key of a 1920×1080 frame. The blur is a Gaussian with an sd of 2.14 px (1 case).
 - vidcut:
-  - Qualifier at the top of the palette selects the Qualifier palette. It has the HSL mode, with the same key.
+  - Qualifier at the top of the palette selects the Qualifier palette. A switch selects HSL, RGB or LUM. Each mode has the measured key.
+  - RGB shows a Red, a Green and a Blue row. LUM shows the HSL rows with Hue and Sat gray.
+  - `grade.set` with `qualifier_mode` sets the mode. The `qualifier_red_`, `qualifier_green_` and `qualifier_blue_` values set the RGB ranges.
+  - In RGB, the usual values are Low 0, High 100 and soft 0, with the three switches on (not measured).
+  - In RGB with a switch off, the key goes through Q, as in HSL (not measured). With the three switches off, the key is 1.
+  - LUM uses the Lum values of HSL. A change of mode keeps the values of the other modes (not measured).
+  - The picker works in RGB and LUM. A click on the viewer, or `grade.qualifier.pick`, reads one pixel of the picture that comes into the corrector.
+    - The pixel is at the place of the click on the frame. Which picture Resolve reads is not measured: the input or the output of the node.
+    - It sets the ranges as measured, with a value past an end at that end (not measured). It is one undo step.
+    - It leaves the switches. In LUM, it leaves the Hue and Sat values.
+  - Measured against the renders of the RGB and LUM cases above, on the same chart:
+    - The typed RGB and LUM cases give the key within 2.6e-6. The RGB picker cases give it within 1.3e-5.
+    - The LUM picker cases give it within 5.2e-4. In 3 of 5 cases, the Lum values of vidcut are up to 0.001 lower ([todo](todo/color-page.md)).
+    - A channel value exactly on a hard edge gives the key 1. Thus 3 patches of 2 cases differ from Resolve.
+  - The HSL picker, a drag of the picker, the 3D mode and Matte Finesse come later ([todo](todo/color-page.md)).
   - The palette has Invert, and the switch and the four values of each part.
   - The Key palette has the Qualifier row after the Key Output: Invert, Matte, Gain and Offset.
   - `grade.set` with the `qualifier_` values. It refuses a value past an end, and a Soft above 2 times Width.
@@ -6848,10 +6884,9 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - A typed Soft stays as it is.
   - The qualifier reads the picture that comes into the corrector. A gray pixel has the hue 0.
   - A qualifier at its usual values gives no key.
-  - Each keyframe of a corrector holds its qualifier. The values blend as the values of the corrector do. The switches and the buttons change on the frame of the next keyframe.
-  - Reset in the Qualifier palette resets the HSL values. Reset in the Key palette also resets the Qualifier row.
-  - The node shows a Qualifier badge when the HSL values are not at their usual values. The Qualifier row counts for the Key badge.
-  - The 3D, RGB and Luma modes, the pickers and Matte Finesse come later ([todo](todo/color-page.md)).
+  - Each keyframe of a corrector holds its qualifier. The values blend as the values of the corrector do. The mode, the switches and the buttons change on the frame of the next keyframe.
+  - Reset in the Qualifier palette resets the mode and the values. Reset in the Key palette also resets the Qualifier row.
+  - The node shows a Qualifier badge when the mode or the values are not at their usual values. The Qualifier row counts for the Key badge.
 
 ### 8.29 Magic Mask (pp. 3281–3289, 3292, 3296–3297)
 

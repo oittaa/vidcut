@@ -128,6 +128,18 @@ impl GradeNodeChange {
 
     fn changes_qualifier(&self) -> bool {
         let values = [
+            self.qualifier_red_low,
+            self.qualifier_red_high,
+            self.qualifier_red_low_soft,
+            self.qualifier_red_high_soft,
+            self.qualifier_green_low,
+            self.qualifier_green_high,
+            self.qualifier_green_low_soft,
+            self.qualifier_green_high_soft,
+            self.qualifier_blue_low,
+            self.qualifier_blue_high,
+            self.qualifier_blue_low_soft,
+            self.qualifier_blue_high_soft,
             self.qualifier_hue_center,
             self.qualifier_hue_sym,
             self.qualifier_sat_low,
@@ -147,15 +159,21 @@ impl GradeNodeChange {
             self.qualifier_hue,
             self.qualifier_sat,
             self.qualifier_lum,
+            self.qualifier_red,
+            self.qualifier_green,
+            self.qualifier_blue,
             self.qualifier_invert,
             self.qualifier_key_invert,
             self.qualifier_mask,
         ];
-        values.iter().any(Option::is_some) || flags.iter().any(Option::is_some)
+        values.iter().any(Option::is_some)
+            || flags.iter().any(Option::is_some)
+            || self.qualifier_mode.is_some()
     }
 
     fn qualifier_changed(&self, q: Qualifier) -> Qualifier {
         let mut q = Qualifier {
+            mode: self.qualifier_mode.unwrap_or(q.mode),
             hue_center: self.qualifier_hue_center.unwrap_or(q.hue_center),
             hue_sym: self.qualifier_hue_sym.unwrap_or(q.hue_sym),
             sat_low: self.qualifier_sat_low.unwrap_or(q.sat_low),
@@ -166,11 +184,26 @@ impl GradeNodeChange {
             lum_high: self.qualifier_lum_high.unwrap_or(q.lum_high),
             lum_low_soft: self.qualifier_lum_low_soft.unwrap_or(q.lum_low_soft),
             lum_high_soft: self.qualifier_lum_high_soft.unwrap_or(q.lum_high_soft),
+            red_low: self.qualifier_red_low.unwrap_or(q.red_low),
+            red_high: self.qualifier_red_high.unwrap_or(q.red_high),
+            red_low_soft: self.qualifier_red_low_soft.unwrap_or(q.red_low_soft),
+            red_high_soft: self.qualifier_red_high_soft.unwrap_or(q.red_high_soft),
+            green_low: self.qualifier_green_low.unwrap_or(q.green_low),
+            green_high: self.qualifier_green_high.unwrap_or(q.green_high),
+            green_low_soft: self.qualifier_green_low_soft.unwrap_or(q.green_low_soft),
+            green_high_soft: self.qualifier_green_high_soft.unwrap_or(q.green_high_soft),
+            blue_low: self.qualifier_blue_low.unwrap_or(q.blue_low),
+            blue_high: self.qualifier_blue_high.unwrap_or(q.blue_high),
+            blue_low_soft: self.qualifier_blue_low_soft.unwrap_or(q.blue_low_soft),
+            blue_high_soft: self.qualifier_blue_high_soft.unwrap_or(q.blue_high_soft),
             gain: self.qualifier_gain.unwrap_or(q.gain),
             offset: self.qualifier_offset.unwrap_or(q.offset),
             hue: self.qualifier_hue.unwrap_or(q.hue),
             sat: self.qualifier_sat.unwrap_or(q.sat),
             lum: self.qualifier_lum.unwrap_or(q.lum),
+            red: self.qualifier_red.unwrap_or(q.red),
+            green: self.qualifier_green.unwrap_or(q.green),
+            blue: self.qualifier_blue.unwrap_or(q.blue),
             invert: self.qualifier_invert.unwrap_or(q.invert),
             key_invert: self.qualifier_key_invert.unwrap_or(q.key_invert),
             mask: self.qualifier_mask.unwrap_or(q.mask),
@@ -421,6 +454,18 @@ fn qualifier_checked(q: &Qualifier) -> Result<()> {
     within(q.lum_high, (0.0, 100.0), "qualifier_lum_high")?;
     within(q.lum_low_soft, (0.0, 100.0), "qualifier_lum_low_soft")?;
     within(q.lum_high_soft, (0.0, 100.0), "qualifier_lum_high_soft")?;
+    within(q.red_low, (0.0, 100.0), "qualifier_red_low")?;
+    within(q.red_high, (0.0, 100.0), "qualifier_red_high")?;
+    within(q.red_low_soft, (0.0, 100.0), "qualifier_red_low_soft")?;
+    within(q.red_high_soft, (0.0, 100.0), "qualifier_red_high_soft")?;
+    within(q.green_low, (0.0, 100.0), "qualifier_green_low")?;
+    within(q.green_high, (0.0, 100.0), "qualifier_green_high")?;
+    within(q.green_low_soft, (0.0, 100.0), "qualifier_green_low_soft")?;
+    within(q.green_high_soft, (0.0, 100.0), "qualifier_green_high_soft")?;
+    within(q.blue_low, (0.0, 100.0), "qualifier_blue_low")?;
+    within(q.blue_high, (0.0, 100.0), "qualifier_blue_high")?;
+    within(q.blue_low_soft, (0.0, 100.0), "qualifier_blue_low_soft")?;
+    within(q.blue_high_soft, (0.0, 100.0), "qualifier_blue_high_soft")?;
     within(q.gain, (0.0, 2.0), "qualifier_gain")?;
     within(q.offset, (-1.0, 1.0), "qualifier_offset")?;
     if q.hue_soft > 2.0 * q.hue_width {
@@ -1246,6 +1291,32 @@ pub fn printer(
         })?;
     }
     Ok(())
+}
+
+pub fn qualifier_pick(
+    p: &mut Project,
+    of: &GradeOf,
+    (n, at): (u32, Option<i64>),
+    color: [f64; 3],
+) -> Result<()> {
+    let frame = key_frame(p, of, at)?;
+    let profile = p.settings.dynamics_profile;
+    edited(p, of, |g| {
+        auto_keyed(g, n, frame, profile);
+        let mut hsl = false;
+        qualifier_changed(g, n, frame, |q| {
+            q.picked(color).unwrap_or_else(|| {
+                hsl = true;
+                q
+            })
+        })?;
+        match hsl {
+            true => Err(Error::invalid(format!(
+                "node {n} has the HSL qualifier: the picker works in RGB and LUM"
+            ))),
+            false => Ok(()),
+        }
+    })
 }
 
 pub fn auto_color(
