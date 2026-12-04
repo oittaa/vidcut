@@ -190,12 +190,16 @@ pub fn eased(ease: MotionEase, frames: i64) -> Vec<Keyframe> {
             value: 0.0,
             in_handle: None,
             out_handle: if slow_in { flat(reach) } else { None },
+            step: None,
+            repeat: None,
         },
         Keyframe {
             frame: frames,
             value: 1.0,
             in_handle: if slow_out { flat(-reach) } else { None },
             out_handle: None,
+            step: None,
+            repeat: None,
         },
     ]
 }
@@ -238,6 +242,8 @@ pub fn toggle_key(m: &mut Course, frames: i64, frame: i64) {
             value: m.progress,
             in_handle: None,
             out_handle: None,
+            step: None,
+            repeat: None,
         });
     } else {
         crate::keyframes::split(&mut m.curve, frame);
@@ -313,6 +319,8 @@ fn curve_in(values: &[Value]) -> Vec<Keyframe> {
                 value: key["Value"].as_f64()?,
                 in_handle: handle(key, "InBez"),
                 out_handle: handle(key, "OutBez"),
+                step: None,
+                repeat: None,
             })
         })
         .collect();
@@ -538,6 +546,8 @@ pub fn course_played(t: &Transition, frames: i64) -> Option<(PictureTransition, 
             value: course.progress,
             in_handle: None,
             out_handle: None,
+            step: None,
+            repeat: None,
         }],
         (_, keys) => keys,
     };

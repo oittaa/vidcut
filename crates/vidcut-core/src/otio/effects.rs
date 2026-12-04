@@ -309,6 +309,8 @@ fn read_keys(param: Option<&Value>, range: std::ops::RangeInclusive<f64>) -> Vec
                 value: k["Value"].as_f64()?.clamp(*range.start(), *range.end()),
                 in_handle: handle(k, before, true),
                 out_handle: handle(k, after, false),
+                step: None,
+                repeat: None,
             })
         })
         .collect();

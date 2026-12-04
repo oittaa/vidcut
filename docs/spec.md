@@ -296,13 +296,40 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
       - A pasted keyframe can be past the clip's ends (p. 1258).
       - `keyframes.copy`, `keyframes.cut` and `keyframes.paste` do this.
     - Keyframes and clips share one clipboard. A copy of keyframes replaces the copied clips, and a copy of clips replaces the copied keyframes.
+      - Each place pastes only its own kind. Ctrl+V in the timeline pastes no keyframes, and Ctrl+V in the tab or the tray pastes no clips.
     - The ⋯ menu has Reverse Keyframes (pp. 1264, 1267). It runs the selected keyframes backward over their span.
       - Each keyframe goes as far from the last as it was from the first. It keeps its value, and it stays selected.
       - Its In and Out handles change places. Thus Ease In becomes Ease Out.
       - The span is that of all the selected keyframes. Thus the timing between the values stays.
       - A reversed keyframe takes the place of a keyframe on its new frame.
       - Speed keyframes do not reverse. `keyframes.reverse` does this.
-      - Each place pastes only its own kind. Ctrl+V in the timeline pastes no keyframes, and Ctrl+V in the tab or the tray pastes no clips.
+    - The curve view has the buttons Step In and Step Out (p. 1266). Measured on Opacity in 4 cases.
+      - Each changes each segment between two selected keyframes that are next to each other. The other segments do not change.
+      - Step In: the value holds the earlier keyframe's value up to the frame before the later keyframe. The later keyframe's frame has its own value.
+      - Step Out: from the frame after the earlier keyframe, the value is the later keyframe's value, up to and including the later keyframe.
+      - A selection with an unselected keyframe between two selected ones changes nothing. One selected keyframe changes nothing. Measured in 5 cases.
+      - `keyframes.step` does this. `none` gives the curve back.
+      - vidcut: the Keyframes tab and the tray have no Step In or Step Out button yet ([todo](todo/keyframes.md)).
+      - vidcut: an ease does not take a step off.
+      - vidcut: the anchor point, the position of a title's text and speed take no step and no loop.
+        - A request without `keys` skips these values.
+    - The ⋯ menu of the curve view has Loop Type: No Loop, Loop, Ping Pong and Relative. Measured on Opacity in 7 cases.
+      - Loop: the first selected keyframe is at f, and the last is at l. The value at frame t is the curve at f + ((t − f) mod (l − f)).
+      - Thus the frame of l shows the value of f. The value of l is on no frame.
+      - Ping Pong: the curve plays forward from f to l, then back from l to f, again and again. Each keyframe's value is on its frame.
+      - Before f, the curve does not change. A step in the span repeats with it.
+      - With no keyframe after l, the repeat goes on to the end of the clip.
+      - A keyframe after l stops the repeat. That keyframe has its own value, and the curve from it on does not change.
+      - `keyframes.loop` does this, and `none` is No Loop. vidcut has no Relative ([todo](todo/keyframes.md)).
+      - vidcut: the Keyframes tab and the tray have no Loop Type menu yet ([todo](todo/keyframes.md)).
+      - vidcut: one selected keyframe takes no repeat. No Loop takes off each repeat that has a selected keyframe.
+      - vidcut: the removal of the first or the last keyframe of a repeat takes the repeat off. Resolve is not measured.
+        - So does a move that puts the first keyframe on or after the last.
+        - Two repeats that come to overlap keep only the earlier one.
+        - Reverse Keyframes takes off the steps of the reversed keyframes, and each repeat that starts or ends on one.
+      - vidcut plays Loop and Ping Pong on each value as on Opacity. Other values are not measured.
+    - Resolve's OTIO export has no field for a step or a loop. It writes the keyframes as they are. Measured in 7 clips.
+      - vidcut writes them as they are too. Its own metadata keeps the step and the repeat of each keyframe.
     - The header has the buttons Linear, Ease In, Ease In and Out, and Ease Out (pp. 1262–1263). Each sets its ease on all the selected keyframes.
       - A button is off when no selected keyframe takes its ease.
       - The eases are the curves of the volume line ([gotchas](gotchas.md#resolves-renders)). The anchor point's keyframes take no ease (D92).
@@ -1512,6 +1539,37 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - A clip already on the timeline stays as it is. vidcut has no clip of a group on the timeline: Source Overwrite makes clips of one file ([todo](todo/sync-bin.md)).
 - **Cancel,** Escape or the close button changes nothing.
 
+### 7.6 Source controls (pp. 896–897, 968–970)
+
+Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture and four mono sound tracks (7 cases).
+
+- The header of each track has the source control at the left and the destination control at the right.
+  - Both have the label of the track: V1, A1, A2.
+  - A source track with no timeline track has a row under the last audio track. The row shows the format of the source track, for example 1.0.
+  - These rows show also with Automatically Create Tracks on Edit off.
+- A source control that is off puts nothing on its track. The track stays empty (p. 970, 4 cases, with the option on and off).
+  - With V1 off, the sound goes on its rows.
+- A right-click on a source control gives a menu of the other source tracks (p. 969, 1 case).
+  - A choice swaps the two source controls between their rows.
+  - The edit puts each source track on the row of its control.
+- **Automatically Create Tracks on Edit** is in Edit > Edit Options. It is on by default (p. 896).
+  - On, a source track with no timeline track gets a new track at the end (4 cases). A mono source track gets a mono track.
+  - Off, such a source track is left out. The edit makes no track (3 cases).
+- Edit > Edit Options also has Switch to Timeline After Edit (on) and Decompose Compound Clips On Edit (off).
+- One undo takes back the edit and the tracks that it made (4 cases). The option, the source controls and their rows stay.
+- **vidcut:**
+  - The source controls show when the Source viewer has a clip, a compound clip or a generator.
+  - A click on a source control turns it off or on. A right-click on the control of a sound track swaps it with the control that you choose.
+  - `gui.source_tracks` sets the controls: `off`, and the sound tracks that change places (`rows`). They are not in the project, and an undo does not change them.
+  - Each edit from the GUI gives the controls as its `source_tracks`. A script gives `source_tracks` to an edit request.
+  - A sound track that `source_tracks` does not name goes on the audio track of the picture's number, plus its number minus 1.
+  - With V1 off, Audio Only or an audio track as the target, the first sound track that is on goes first. Each sound track goes on its row.
+  - Two source tracks on one track are refused.
+  - `preferences.set` with `editing.create_tracks_on_edit` sets the option. The Edit menu has Edit Options > Automatically Create Tracks on Edit.
+  - A timeline that an edit makes has no audio track. With the option off, an edit still makes A1 there, because a new timeline in Resolve has A1.
+  - A row after the next new track makes the tracks before it too. This is not measured ([todo](todo/destination-controls.md)).
+  - vidcut does not have Switch to Timeline After Edit.
+
 ## 8. Timeline editing (Ch. 36, pp. 715–732)
 
 ### 8.1 Selection (pp. 719–720)
@@ -1522,7 +1580,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Alt+Shift+V selects all clips under the playhead.
   - Shift+V selects one clip under the playhead (Edit page, pp. 889, 900, 942).
     - It takes the lowest track that has a clip there.
-    - The manual ties this key to the Source Track Selector of the Edit page. vidcut has no such control.
+    - The manual ties this key to the Source Track Selector of the Edit page. vidcut does not tie it to the source controls ([§7.6](#76-source-controls-pp-896897-968970)).
   - Ctrl+Left and Ctrl+Right select the previous or the next clip. Ctrl+Up and Ctrl+Down select a clip on another track (Edit page, pp. 825, 900).
     - Measured in Resolve 21.2 on one timeline of 3 video and 2 audio tracks, with gaps, a locked track and linked pairs:
       - Ctrl+Right selects the next clip on the same track, also across a gap. Ctrl+Left selects the previous clip.

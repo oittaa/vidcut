@@ -178,6 +178,8 @@ fn fitted(keys: &[Keyframe], by: f64, low: f64, high: f64) -> Vec<Keyframe> {
             in_handle: k.in_handle.map(scaled),
             out_handle: k.out_handle.map(scaled),
             frame: k.frame,
+            step: None,
+            repeat: None,
         })
         .collect()
 }
@@ -197,6 +199,8 @@ fn point_keys(
                 value: x,
                 in_handle: None,
                 out_handle: None,
+                step: None,
+                repeat: None,
             };
             rows.push((key, y));
         }

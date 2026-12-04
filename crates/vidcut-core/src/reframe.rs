@@ -307,6 +307,8 @@ pub fn moved(frames: &[Frame], shape: &Shape, rules: &Rules) -> Moved {
                 value: rounded(places[t][0]),
                 in_handle: None,
                 out_handle: None,
+                step: None,
+                repeat: None,
             });
             out.y.push(rounded(places[t][1]));
         }
