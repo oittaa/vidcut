@@ -7571,6 +7571,17 @@ pub enum KeyParam {
     /// each play keyframes of their own, and a keyframe here is a frame of
     /// either. On a title, one keyframe holds both.
     Zoom,
+    /// Position X alone, on a clip or a subtitle. Its keyframes are apart
+    /// from those of Y. `keyframes.list` shows a clip's position in this
+    /// form.
+    PositionX,
+    /// Position Y alone, as `position_x`.
+    PositionY,
+    /// Zoom X alone, on a clip or a subtitle. Its keyframes are apart from
+    /// those of Y. `keyframes.list` shows a clip's zoom in this form.
+    ZoomX,
+    /// Zoom Y alone, as `zoom_x`.
+    ZoomY,
     /// Rotation in degrees.
     Rotation,
     /// The anchor point X and Y, one keyframe for both, as fractions of
@@ -7669,11 +7680,13 @@ pub enum KeyParam {
 }
 
 impl KeyParam {
-    pub const ALL: [KeyParam; 35] = [
+    pub const ALL: [KeyParam; 37] = [
         KeyParam::Volume,
         KeyParam::Pan,
-        KeyParam::Position,
-        KeyParam::Zoom,
+        KeyParam::ZoomX,
+        KeyParam::ZoomY,
+        KeyParam::PositionX,
+        KeyParam::PositionY,
         KeyParam::Rotation,
         KeyParam::Anchor,
         KeyParam::Pitch,

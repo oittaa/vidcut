@@ -56,7 +56,7 @@ const HIT: f32 = 8.0;
 const LINE_HIT: f32 = 6.0;
 const TICK_GAP: f32 = 96.0;
 const FIELD_W: f32 = 72.0;
-const TRAY_ROWS: usize = 4;
+const TRAY_ROWS: usize = 7;
 const SELECT_ONE: &str = "Select a clip or a subtitle.";
 const GROUPS: [Group; 6] = [
     Group::Generator,
@@ -424,6 +424,7 @@ pub struct Editor {
     menu_curve: bool,
     menu_tray: bool,
     keyed_only: bool,
+    tray_all: bool,
     snap_off: bool,
     closed: Vec<Group>,
     curves: Vec<KeyParam>,
@@ -462,6 +463,10 @@ fn group_of(param: KeyParam) -> Group {
     match param {
         KeyParam::Position
         | KeyParam::Zoom
+        | KeyParam::PositionX
+        | KeyParam::PositionY
+        | KeyParam::ZoomX
+        | KeyParam::ZoomY
         | KeyParam::Rotation
         | KeyParam::Anchor
         | KeyParam::Pitch
@@ -513,7 +518,7 @@ fn group_name(group: Group, clip: &Clip) -> String {
     match group {
         Group::Generator => "Generator".to_string(),
         Group::Transform => "Transform".to_string(),
-        Group::Crop => "Crop".to_string(),
+        Group::Crop => "Cropping".to_string(),
         Group::Composite => "Composite".to_string(),
         Group::Effect(n) => effect_name(clip, n),
         Group::Speed => "Speed".to_string(),
@@ -565,7 +570,11 @@ fn plain_lane_name(param: KeyParam) -> &'static str {
         KeyParam::Pan => "Pan",
         KeyParam::Position => "Position",
         KeyParam::Zoom => "Zoom",
-        KeyParam::Rotation => "Rotation",
+        KeyParam::PositionX => "Position X",
+        KeyParam::PositionY => "Position Y",
+        KeyParam::ZoomX => "Zoom X",
+        KeyParam::ZoomY => "Zoom Y",
+        KeyParam::Rotation => "Rotation Angle",
         KeyParam::TextPosition => "Text Position",
         KeyParam::TextZoom => "Text Zoom",
         KeyParam::TextRotation => "Text Rotation",
@@ -582,7 +591,7 @@ fn plain_lane_name(param: KeyParam) -> &'static str {
         KeyParam::CropRight => "Crop Right",
         KeyParam::CropTop => "Crop Top",
         KeyParam::CropBottom => "Crop Bottom",
-        KeyParam::CropSoftness => "Crop Softness",
+        KeyParam::CropSoftness => "Softness",
         KeyParam::Opacity => "Opacity",
         KeyParam::Speed => "Speed",
         KeyParam::CenterX => "Center X",
@@ -604,13 +613,18 @@ fn limits(param: KeyParam) -> (f64, f64) {
         KeyParam::Volume => (*GAIN.start(), *GAIN.end()),
         KeyParam::Pan => (*PAN.start(), *PAN.end()),
         KeyParam::Position
+        | KeyParam::PositionX
+        | KeyParam::PositionY
         | KeyParam::TextPosition
         | KeyParam::UpperPosition
         | KeyParam::LowerPosition
         | KeyParam::Anchor => (0.5 - Picture::REACH, 0.5 + Picture::REACH),
-        KeyParam::Zoom | KeyParam::TextZoom | KeyParam::UpperZoom | KeyParam::LowerZoom => {
-            Picture::ZOOM
-        }
+        KeyParam::Zoom
+        | KeyParam::ZoomX
+        | KeyParam::ZoomY
+        | KeyParam::TextZoom
+        | KeyParam::UpperZoom
+        | KeyParam::LowerZoom => Picture::ZOOM,
         KeyParam::Rotation
         | KeyParam::TextRotation
         | KeyParam::UpperRotation
@@ -655,7 +669,12 @@ fn least_span(param: KeyParam) -> f64 {
     match param {
         KeyParam::Volume => 6.0,
         KeyParam::Pan => 20.0,
-        KeyParam::Zoom | KeyParam::TextZoom | KeyParam::UpperZoom | KeyParam::LowerZoom => 0.1,
+        KeyParam::Zoom
+        | KeyParam::ZoomX
+        | KeyParam::ZoomY
+        | KeyParam::TextZoom
+        | KeyParam::UpperZoom
+        | KeyParam::LowerZoom => 0.1,
         KeyParam::Rotation
         | KeyParam::TextRotation
         | KeyParam::UpperRotation
@@ -677,7 +696,9 @@ fn shown_value(param: KeyParam, v: f64, y: bool, f: &Frame) -> f64 {
         {
             (0.5 - v) * h
         }
+        KeyParam::PositionY => (0.5 - v) * h,
         KeyParam::Position
+        | KeyParam::PositionX
         | KeyParam::TextPosition
         | KeyParam::UpperPosition
         | KeyParam::LowerPosition => (v - 0.5) * w,
@@ -686,6 +707,8 @@ fn shown_value(param: KeyParam, v: f64, y: bool, f: &Frame) -> f64 {
         KeyParam::ShadowOffset | KeyParam::BackgroundCenter if y => 0.0 - v * h,
         KeyParam::ShadowOffset | KeyParam::BackgroundCenter => v * w,
         KeyParam::Zoom
+        | KeyParam::ZoomX
+        | KeyParam::ZoomY
         | KeyParam::TextZoom
         | KeyParam::UpperZoom
         | KeyParam::LowerZoom
@@ -726,7 +749,9 @@ fn stored_value(param: KeyParam, v: f64, y: bool, f: &Frame) -> f64 {
         {
             0.5 - v / h
         }
+        KeyParam::PositionY => 0.5 - v / h,
         KeyParam::Position
+        | KeyParam::PositionX
         | KeyParam::TextPosition
         | KeyParam::UpperPosition
         | KeyParam::LowerPosition => v / w + 0.5,
@@ -735,6 +760,8 @@ fn stored_value(param: KeyParam, v: f64, y: bool, f: &Frame) -> f64 {
         KeyParam::ShadowOffset | KeyParam::BackgroundCenter if y => 0.0 - v / h,
         KeyParam::ShadowOffset | KeyParam::BackgroundCenter => v / w,
         KeyParam::Zoom
+        | KeyParam::ZoomX
+        | KeyParam::ZoomY
         | KeyParam::TextZoom
         | KeyParam::UpperZoom
         | KeyParam::LowerZoom
@@ -768,6 +795,8 @@ fn unit(param: KeyParam) -> &'static str {
     match param {
         KeyParam::Volume => " dB",
         KeyParam::Zoom
+        | KeyParam::ZoomX
+        | KeyParam::ZoomY
         | KeyParam::TextZoom
         | KeyParam::UpperZoom
         | KeyParam::LowerZoom
@@ -785,6 +814,8 @@ fn places(param: KeyParam) -> usize {
         KeyParam::Volume
         | KeyParam::Pan
         | KeyParam::Zoom
+        | KeyParam::ZoomX
+        | KeyParam::ZoomY
         | KeyParam::TextZoom
         | KeyParam::UpperZoom
         | KeyParam::LowerZoom
@@ -880,6 +911,8 @@ fn limits_of(clip: &Clip, param: KeyParam, axis: Axis) -> (f64, f64) {
 fn nudge_step(param: KeyParam, sign: f64, y: bool) -> f64 {
     let step = match param {
         KeyParam::Zoom
+        | KeyParam::ZoomX
+        | KeyParam::ZoomY
         | KeyParam::TextZoom
         | KeyParam::UpperZoom
         | KeyParam::LowerZoom
@@ -894,6 +927,8 @@ fn nudge_step(param: KeyParam, sign: f64, y: bool) -> f64 {
         KeyParam::Speed | KeyParam::ShadowOpacity | KeyParam::BackgroundOpacity => 0.01,
         KeyParam::ShadowBlur | KeyParam::BackgroundOutlineWidth => 1.0,
         KeyParam::Position
+        | KeyParam::PositionX
+        | KeyParam::PositionY
         | KeyParam::TextPosition
         | KeyParam::UpperPosition
         | KeyParam::LowerPosition
@@ -922,7 +957,8 @@ fn nudge_step(param: KeyParam, sign: f64, y: bool) -> f64 {
             | KeyParam::Anchor
             | KeyParam::ShadowOffset
             | KeyParam::BackgroundCenter
-    ) && y;
+    ) && y
+        || param == KeyParam::PositionY;
     if down { -step * sign } else { step * sign }
 }
 
@@ -1337,7 +1373,7 @@ fn lanes_of(clip: &Clip, keyed_only: bool) -> Vec<Lane> {
     }
     if has_picture(clip) {
         let picture = clip.picture.clone().unwrap_or_default();
-        for v in PictureValue::ALL {
+        for v in PictureValue::TRACKS {
             if v == PictureValue::Anchor && is_cue(clip) {
                 continue;
             }
@@ -1433,6 +1469,10 @@ fn lane_from(picture: &Picture, v: PictureValue) -> Lane {
         PictureValue::CropBottom => KeyParam::CropBottom,
         PictureValue::CropSoftness => KeyParam::CropSoftness,
         PictureValue::Opacity => KeyParam::Opacity,
+        PictureValue::PositionX => KeyParam::PositionX,
+        PictureValue::PositionY => KeyParam::PositionY,
+        PictureValue::ZoomX => KeyParam::ZoomX,
+        PictureValue::ZoomY => KeyParam::ZoomY,
     };
     let (keys, extra) = match v.pair() {
         true => picture.paired(v),
@@ -1606,16 +1646,30 @@ impl Workspace {
         Some(clip)
     }
 
+    fn tray_clips(&self, p: &Project) -> Vec<Clip> {
+        let order = &self.snap.selection.order;
+        order.iter().filter_map(|id| p.key_holder(id)).collect()
+    }
+
     pub(super) fn tray_height(&self, spacing: &egui::style::Spacing) -> f32 {
         if !self.key_tray {
             return 0.0;
         }
-        let rows = self
-            .project_shared()
-            .and_then(|p| self.first_clip(&p))
-            .map_or(0, |c| lanes_of(&c, true).len());
+        let keyed = !self.key_editor.tray_all;
+        let rows: usize = self.project_shared().map_or(0, |p| {
+            (self.tray_clips(&p).iter())
+                .map(|c| {
+                    let lanes = lanes_of(c, keyed);
+                    let groups = groups_of(c)
+                        .into_iter()
+                        .filter(|g| lanes.iter().any(|l| group_of(l.param) == *g))
+                        .count();
+                    1 + groups + lanes.len()
+                })
+                .sum()
+        });
         let gap = spacing.item_spacing.y;
-        rows.clamp(1, TRAY_ROWS) as f32 * (TRACK_H + gap) + gap
+        (rows + 1).clamp(2, TRAY_ROWS) as f32 * (TRACK_H + gap) + gap
     }
 
     pub(super) fn keyframe_tray(
@@ -1638,15 +1692,24 @@ impl Workspace {
         let Some(p) = self.project_shared() else {
             return;
         };
+        let clips = self.tray_clips(&p);
+        let gap = ui.spacing().item_spacing.x;
+        let base = Plot {
+            lo,
+            hi,
+            label: label - gap,
+            width: (rect.width() - label).max(48.0),
+            play: self.snap.timeline.position,
+            snap: None,
+            tray: true,
+        };
+        self.tray_header(ui, &clips, base);
         let Some(clip) = self.editor_clip(&p, true) else {
             ui.label(dim(SELECT_ONE));
             return;
         };
-        let lanes = lanes_of(&clip, true);
-        if lanes.is_empty() {
-            ui.label(dim("No Keyframes"));
-            return;
-        }
+        let keyed = !self.key_editor.tray_all;
+        let lanes = lanes_of(&clip, keyed);
         self.select_fresh(&clip, &lanes);
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.key_editor.drag = None;
@@ -1654,31 +1717,118 @@ impl Workspace {
         }
         self.expire_pending(&clip, p.rev);
         let shift = self.shown_shift(ui, &clip, &lanes);
-        let gap = ui.spacing().item_spacing.x;
         let plot = Plot {
-            lo,
-            hi,
-            label: label - gap,
-            width: (rect.width() - label).max(48.0),
-            play: self.snap.timeline.position,
             snap: shift.as_ref().and_then(|s| s.snap),
-            tray: true,
+            ..base
         };
-        let all = lanes_of(&clip, false);
+        let frame = shape(&p, &clip);
         egui::ScrollArea::vertical()
             .id_salt("keyframe-tray")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for lane in &lanes {
-                    let rows = shown_lane(lane, shift.as_ref());
-                    let color = hue(&all, lane.param);
-                    self.track_row(ui, &clip, lane, &rows, plot, color);
+                self.name_row(ui, &p, &clip, plot);
+                self.key_rows(ui, &clip, &lanes, plot, &frame, shift.as_ref());
+                for other in clips.iter().filter(|c| c.id != clip.id) {
+                    self.name_row(ui, &p, other, plot);
+                    self.passive_rows(ui, other, &lanes_of(other, keyed), plot);
                 }
             });
         self.box_select(ui, rect, &clip);
         let live = live_marks(&lanes, shift.as_ref());
         self.key_editor.selected.retain(|m| live.contains(m));
         self.finish_drag(ui, &clip, &lanes, p.rev);
+    }
+
+    fn tray_header(&mut self, ui: &mut egui::Ui, clips: &[Clip], plot: Plot) {
+        let editor = &mut self.key_editor;
+        ui.horizontal(|ui| {
+            row_head(ui, GROUP_H, plot.label.max(GROUP_H), |ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.menu_button(DOTS_THREE, |ui| {
+                        ui.radio_value(
+                            &mut editor.tray_all,
+                            false,
+                            "Display Parameters with Keyframes",
+                        );
+                        ui.radio_value(&mut editor.tray_all, true, "Display All Parameters");
+                        ui.separator();
+                        if ui.button("Expand All Parameters").clicked() {
+                            editor.closed.clear();
+                            ui.close();
+                        }
+                        if ui.button("Collapse All Parameters").clicked() {
+                            editor.closed.clear();
+                            for g in clips.iter().flat_map(groups_of) {
+                                if !editor.closed.contains(&g) {
+                                    editor.closed.push(g);
+                                }
+                            }
+                            ui.close();
+                        }
+                    });
+                });
+            });
+        });
+    }
+
+    fn name_row(&self, ui: &mut egui::Ui, p: &Project, clip: &Clip, plot: Plot) {
+        let name = p.clip_name(clip).unwrap_or_default();
+        let (rect, _) = row(ui, GROUP_H, plot, |ui| {
+            ui.add(egui::Label::new(RichText::new(name).small().strong()).truncate());
+        });
+        let painter = ui.painter_at(rect);
+        let map = TimeMap::of(plot.lo, plot.hi, rect);
+        painter.rect_filled(rect, 2.0, theme::colors().panel_dark);
+        painter.rect_filled(clip_band(map, clip, rect), 0.0, theme::colors().faint);
+        playhead(&painter, map, rect, plot);
+    }
+
+    fn passive_rows(&mut self, ui: &mut egui::Ui, clip: &Clip, lanes: &[Lane], plot: Plot) {
+        let all = lanes_of(clip, false);
+        for group in groups_of(clip) {
+            let members: Vec<&Lane> = lanes
+                .iter()
+                .filter(|l| group_of(l.param) == group)
+                .collect();
+            if members.is_empty() {
+                continue;
+            }
+            let open = !self.key_editor.closed.contains(&group);
+            let mut flip = false;
+            let (rect, _) = row(ui, GROUP_H, plot, |ui| {
+                let icon = if open { CARET_DOWN } else { CARET_RIGHT };
+                let text = RichText::new(format!("{icon} {}", group_name(group, clip))).small();
+                flip = ui.add(egui::Button::new(text).frame(false)).clicked();
+            });
+            let times: Vec<f64> = (members.iter())
+                .flat_map(|l| l.keys.iter().map(|k| clip.key_time(k.frame)))
+                .collect();
+            passive_keys(ui, clip, rect, plot, &times, theme::colors().text);
+            if flip {
+                if open {
+                    self.key_editor.closed.push(group);
+                } else {
+                    self.key_editor.closed.retain(|g| *g != group);
+                }
+            }
+            if !open {
+                continue;
+            }
+            for lane in members {
+                let color = hue(&all, lane.param);
+                let (rect, _) = row(ui, TRACK_H, plot, |ui| {
+                    let (dot_at, _) = ui.allocate_exact_size(vec2(DOT, DOT), Sense::hover());
+                    ui.painter()
+                        .circle_filled(dot_at.center(), DOT / 2.0 - 1.0, color);
+                    ui.add(
+                        egui::Label::new(RichText::new(lane_name(lane.param)).small())
+                            .selectable(false),
+                    );
+                });
+                let times: Vec<f64> = lane.keys.iter().map(|k| clip.key_time(k.frame)).collect();
+                passive_keys(ui, clip, rect, plot, &times, theme::colors().text_dim);
+            }
+        }
     }
 
     pub(super) fn keyframe_panel(&mut self, ui: &mut egui::Ui) {
@@ -1775,7 +1925,7 @@ impl Workspace {
         frame: &Frame,
         shift: Option<&Shift>,
     ) {
-        let graph = self.key_editor.graph;
+        let graph = self.key_editor.graph && !plot.tray;
         let all = lanes_of(clip, false);
         for group in groups_of(clip) {
             let members: Vec<&Lane> = lanes
@@ -1792,7 +1942,8 @@ impl Workspace {
             for lane in &members {
                 let rows = shown_lane(lane, shift);
                 self.track_row(ui, clip, lane, &rows, plot, hue(&all, lane.param));
-                if !graph && !lane.keys.is_empty() && self.key_editor.curves.contains(&lane.param) {
+                let curve = !plot.tray && self.key_editor.curves.contains(&lane.param);
+                if !graph && curve && !lane.keys.is_empty() {
                     self.curve_row(ui, clip, lane, &rows, plot, frame);
                 }
             }
@@ -2766,7 +2917,7 @@ impl Workspace {
                 flip = true;
             }
         };
-        let lane_area = if self.key_editor.graph {
+        let lane_area = if self.key_editor.graph && !plot.tray {
             row_head(ui, GROUP_H, plot.label, label);
             None
         } else {
@@ -3326,6 +3477,8 @@ impl Workspace {
         if !matches!(
             lane.param,
             KeyParam::Position
+                | KeyParam::PositionX
+                | KeyParam::PositionY
                 | KeyParam::TextPosition
                 | KeyParam::UpperPosition
                 | KeyParam::LowerPosition
@@ -3616,6 +3769,8 @@ impl Workspace {
             KeyParam::Volume => 0.1,
             KeyParam::Pan
             | KeyParam::Zoom
+            | KeyParam::ZoomX
+            | KeyParam::ZoomY
             | KeyParam::TextZoom
             | KeyParam::UpperZoom
             | KeyParam::LowerZoom
@@ -4096,6 +4251,16 @@ fn graphed<'a>(clip: &Clip, lanes: &'a [Lane], off: &[KeyParam]) -> Vec<(&'a Lan
 fn hue(all: &[Lane], param: KeyParam) -> Color32 {
     let i = all.iter().position(|l| l.param == param).unwrap_or(0);
     HUES[i % HUES.len()]
+}
+
+fn passive_keys(ui: &egui::Ui, clip: &Clip, rect: Rect, plot: Plot, times: &[f64], color: Color32) {
+    let map = TimeMap::of(plot.lo, plot.hi, rect);
+    let painter = ui.painter_at(rect);
+    lane_back(&painter, clip, rect, plot, false);
+    for &t in times {
+        diamond(&painter, pos2(map.x(t), rect.center().y), 4.5, color);
+    }
+    edge_arrows(&painter, rect, times, map);
 }
 
 fn lane_back(painter: &egui::Painter, clip: &Clip, rect: Rect, plot: Plot, picked: bool) {

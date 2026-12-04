@@ -87,9 +87,20 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - When that item leaves the selection, the tab shows the next item selected, not the earliest on the timeline. Clips and subtitles share this order.
   - **Tracks** (pp. 1255–1256):
     - Each value that can have keyframes has a track, in a group for its section.
-    - Volume is a track. Position is one track. Zoom is one track. The anchor point is one track.
+    - The Transform group has these tracks, in this order: Zoom X, Zoom Y, Position X, Position Y, Rotation Angle, Anchor Point, Pitch and Yaw. Measured in Resolve Studio 21.2.1 (4 clips).
+      - Zoom X and Zoom Y are two tracks. Position X and Position Y are two tracks. Each track shows only its own keyframes.
+      - The anchor point is one track for X and Y.
+      - Resolve shows a link icon on the Zoom X track. vidcut does not show it ([todo](todo/keyframes.md)).
+    - Then come the groups Cropping (Crop Left, Crop Right, Crop Top, Crop Bottom and Softness) and Composite (Opacity).
+      - Resolve then has a Lens Correction group with Distortion. vidcut has no lens correction.
+    - An effect adds a group with one track for each of its values.
+    - A clip that plays from a sequence has a Speed group. A still has none ([todo](todo/keyframes.md)).
+      - Resolve's Speed group has two tracks: Retime Frame and Retime Speed.
+      - vidcut: Speed is one track. It shows the speed keyframes of the clip (D48, [gotchas](gotchas.md#resolves-edits)).
+    - Dynamic Zoom has no track. Its boxes stay at the ends of the clip. Measured in the tab and in the tray, with Dynamic Zoom on (1 clip).
+      - Display Selected Parameters > Video in the tray has no Dynamic Zoom item either.
+      - Not measured: the Keyframes panel of the Color page with Dynamic Zoom on.
     - Volume and Pan are tracks in an Audio group.
-    - Speed is one track, in a Speed group. It shows the speed keyframes of the clip (D48, [gotchas](gotchas.md#resolves-edits)).
     - The ⋯ menu has Display All Parameters and Display Parameters with Keyframes. All is the default.
     - A click on the name of a group opens or closes it. The ⋯ menu also has Expand All Parameters and Collapse All Parameters.
   - **Track controls** (p. 1257):
@@ -145,7 +156,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
       - vidcut: it does not act on a handle, or on a Shift-drag that changes only the value.
     - A drag on a group track moves that group's keyframes at that time.
     - A drag on an In or Out handle changes that handle. A handle value moves the key's own value.
-    - On Position, Zoom and the anchor point, Y keeps the handle frames and uses a value offset of 0.
+    - On the anchor point and a title's text position and zoom, Y keeps the handle frames with a value offset of 0.
     - One click selects one keyframe. A click on an empty part clears the selection.
     - Ctrl-click (Cmd-click on the Mac) adds a keyframe to the selection (p. 1257). Ctrl-click on a selected keyframe removes it from the selection.
     - Shift-click selects that keyframe alone, as a plain click does.
@@ -163,7 +174,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
         - Position X counts in the timeline frame. The anchor point X and the crop count in the fitted picture.
       - Zoom: 0.2, that is 20%. Rotation: 0.02°. Pitch and Yaw: 0.001. Crop softness: 0.2. Opacity: 0.2%. Volume: 0.2 dB.
       - The Inspector shows Pitch and Yaw with three decimals, so one step shows.
-      - On Position, Zoom and the anchor point, the step goes to X and to Y.
+      - On the anchor point, the step goes to X and to Y.
       - A value stops at its limit. The rest of that step is lost.
     - A click on the name of a value selects its row alone. Ctrl-click and Shift-click do the same.
       - A click on a keyframe also adds its row to the selected rows. A click on an empty part does not change the rows.
@@ -229,14 +240,27 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
     - A keyframe that the Keyframe button or a double-click adds is selected. Thus the bar shows it at once.
   - **Keyframe tray** (p. 1259):
     - The Keyframes button of the lower timeline's toolbar shows a tray under the tracks of the lower timeline. The upper timeline does not change.
-    - The tray has a track for each value of the item selected first that has keyframes. Its time is the time of the lower timeline.
-    - Its tracks work as the tracks of the Keyframes tab, with Reset Keyframes and without the curve. They share the selection of the tab.
+    - The tray has one block for each selected clip, in the order of the selection. Measured in Resolve Studio 21.2.1 (3 cases).
+      - A block has a row with the name of the clip, then the groups and their tracks, as in the Keyframes tab.
+      - Each block draws its keyframes at the clip's time in the timeline. The time of the tray is the time of the lower timeline.
+    - The tracks of the item selected first work as the tracks of the Keyframes tab, with Reset Keyframes and without the curve. They share the selection of the tab.
+      - vidcut: the blocks of the other clips show their keyframes. A click on a keyframe there changes nothing ([todo](todo/keyframes.md)).
+    - The ⋯ menu of the tray has Display Parameters with Keyframes, Display All Parameters, Expand All Parameters and Collapse All Parameters.
+      - Display Parameters with Keyframes shows only the tracks that have keyframes. vidcut starts with it.
+      - Display All Parameters shows all the tracks, also the groups of the effects.
+      - The tray and the tab share the open and closed groups.
     - `gui.show keyframe_tray` opens the tray. `gui.close keyframe_tray` closes it.
     - Resolve's tray has more. vidcut does not have these parts ([todo](todo/keyframes.md)):
       - A divider that changes the height of the tray.
-      - Group tracks for each effect, under a track with the clip's name.
-      - A curve view, and a Parameters menu that chooses the shown values.
-      - With no clip selected, the clip under the playhead. With more than one clip selected, a group for each clip.
+      - In the ⋯ menu: Display Selected Parameters and Reset Keyframe UI.
+        - Display Selected Parameters has a Video submenu and a submenu for each effect. Each has a check item for each value.
+      - In the header: two mode buttons, the curve view and the tracks.
+      - The curve view. Its tools are, from the left: pointer, box select, hand, Add Keyframe, Flat Handle Mode, the four eases, Step In, Step Out and zoom.
+        - Its ⋯ menu has Show Curve Tooltips, Show Handles, Enable Snapping, Auto Zoom Graph Height, Reverse Keyframes, Loop Type and Legacy Speed Mode.
+        - Reverse Keyframes and the Loop Type items are off when no keyframe is selected.
+        - Each track has a curve button. A click on the name of a track makes its curve the active one, and the tools act on it.
+        - A keyframe selection made in the tracks stays in the curve view.
+      - Not measured: the tray with no clip selected. In 2 cases, it showed the top clip under the playhead.
   - The Sync Bin tab ([§7.4](#74-sync-bin-pp-708710)).
   - vidcut's bar also has Jobs and Help. Jobs shows the progress of each job, and can cancel it (§10).
   - vidcut: F1, or Help in the top bar, opens the Help window.
