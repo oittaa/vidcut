@@ -1750,6 +1750,7 @@ mod tests {
             subtitles: None,
             still_secs: None,
             removed: false,
+            matte: None,
         }
     }
 
