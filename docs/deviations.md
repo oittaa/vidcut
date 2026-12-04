@@ -62,7 +62,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
 
 - **Resolve:**
   - An HDR export carries the metadata of the grading setup, with the Embed HDR10 Metadata box on (p. 4117).
-  - The mastering display follows the output color space and the HDR mastering peak. MaxCLL and MaxFALL are 1000 and 400.
+  - The mastering display follows the output color space and the HDR mastering peak. MaxCLL and MaxFALL are 1000 and 400, or those of an HDR10+ analysis.
   - HDR10+ comes only from Resolve's own analysis of each shot (pp. 259–260).
 - **vidcut:**
   - HDR Metadata is Automatic by default ([D46](spec.md#12-decisions-on-gaps-and-contradictions)).
