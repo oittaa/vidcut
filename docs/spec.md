@@ -176,6 +176,19 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
       - The manual says that Add Keyframe works also during playback, and that the context picks the value (pp. 1254–1255). Its order is the retime controls, the open curve of the editor, the Inspector control changed last, and the audio gain.
       - The selected row picks it instead.
       - The value changed last in the Inspector and the curve in view do not pick it.
+    - Mark > Add Audio Keyframe adds one volume keyframe at the playhead. It sends `keyframes.add_audio`. Resolve 21.2.1 adds the item (15 cases).
+      - No other value takes a keyframe. The value is that of the volume curve at the playhead.
+        - After the last keyframe, the curve keeps the value of the last.
+        - Between two keyframes, the curve is a straight line in dB. Thus −6 dB at frame 72 and −12 dB at frame 150 give −9 dB at frame 111.
+      - Each selected clip with sound takes the keyframe, also with the playhead outside the clip. A clip that is not selected takes none.
+      - With no clip selected, the clip at the playhead on the lowest audio track takes it. Thus a clip on A1 takes it, and a clip on A2 does not.
+      - With only picture clips selected, no clip takes a keyframe. Their linked sound clips take none either (2 cases).
+      - With no clip at the playhead and none selected, nothing changes. A keyframe at the playhead does not change.
+      - Undo removes the keyframe in one step. The item has no shortcut.
+      - In an OTIO file, the keyframe is in the effect "Fairlight Clip Volume and Fades", in the value `volume`. Its time counts from the first frame of the clip.
+      - In Resolve, the item is off on the Cut page. On the Fairlight page with no clip selected, it is off too.
+      - vidcut: the item works on the Cut page. On the other pages, it is off.
+      - Not measured: the item during playback, on a locked track and with auto select off ([todo](todo/keyframes.md)).
     - Mark > Delete Keyframe (Alt+]) removes the selected keyframes. With none selected, it removes the keyframes of the selected rows at the playhead.
     - Mark > Delete All Keyframes removes the selected keyframes. With none selected, it asks first. Then it removes all the keyframes of the selected rows.
       - The question names the values, the number of keyframes and the clip ([gotchas](gotchas.md#resolves-edits)). Cancel has the focus.
@@ -6749,7 +6762,20 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The row of a click has its name, a delete button and a bar. The bar has a dot of the click color, 2 pixels across, at the frame of the click.
     - The bar of Overall Track shows each tracked frame in blue (51, 173, 220), 2 pixels tall. Before a track, it has no blue.
     - A green check follows Overall Track when all the frames of the clip are tracked.
-    - The bars cover the frames of the clip. A clip with handles was not measured.
+    - The bars cover the frames of the clip from edge to edge, with no handles (1 trim of 10 frames at each end).
+  - A time ruler is above the rows. It spans the same frames as the bars.
+    - Its labels are the source timecode of the clip, HH:MM:SS:FF. The first label is on the first frame of the clip.
+    - A long tick is at the left of each label. The ruler has no short ticks.
+    - A tick at the right end has no label when the label does not fit.
+    - With the Mask Settings shown, the label step splits the frames minus 1 into 3 parts or fewer. It is the smallest such whole number (6 cases).
+      - With the Mask Settings hidden, it splits them into 6 parts or fewer. The ruler is then 550 screen pixels wide, against 282.
+      - A step from a least spacing in pixels does not fit the cases.
+      - On a clip of one frame, the labels were 00:00:00:00, 00:00:04:01 and 00:00:08:02 (1 case). The rule does not give them.
+    - The ruler is RGB 31, 32, 36. Its ticks and labels are gray, RGB 100 to 128 in JPEG screenshots. The rows are RGB 8, 9, 13.
+    - The playhead has a red head on the ruler (RGB 228, 75, 61). Its red line goes down through all the rows.
+    - A click on the ruler moves the playhead to that frame. A drag moves it to the end of the drag (1 case each).
+    - A click on a bar does not move the playhead. The mouse wheel on the ruler and the bars does nothing (5 cases).
+    - After a trim, the ruler showed the new frames only after the playhead left the clip and came back (1 case).
   - A positive click is blue (51, 173, 219), and a negative click is red (242, 0, 33).
   - A dot is 8 screen pixels across, and 12 when its click is selected.
   - The new click is the selected click. The name of the selected row is bright.
@@ -7043,6 +7069,12 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - While other clicks stay, the delete button also moves the playhead to the frame of the click, as measured.
     - The delete button of the last click leaves the playhead, as measured. Delete Stroke leaves the playhead (not measured).
     - The bars show the playhead as a line. A pick of a row selects the click, and the playhead stays.
+    - The bars take the width of the list, so they are wider with the Mask Settings hidden, as measured.
+  - A time ruler is above the rows, with the measured labels, ticks, colors and label step.
+    - A label shows only when it fits before the next tick or the right end. The measured rule is for the right end.
+    - A clip of one frame shows one label. Resolve's ruler for such a clip is not measured enough ([todo](todo/subject-masks.md)).
+    - A click or a drag on the ruler sends `player.seek` to the frame under the pointer.
+    - The playhead has a head on the ruler, as on the timeline. The gray of the ticks is RGB 114, 114, 114.
   - The track buttons follow the measured rules. Each sends `grade.mask.track`, then `player.seek` to the measured end frame.
     - Track One Frame sends the `length` that reaches one frame past the current frames.
     - The track buttons are off while the reference frame has no click that is on.
@@ -7070,7 +7102,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The tint is on the values of the picture of the node. With color management, this is not measured.
     - A node with no click that is on shows the output of the grade, with no tint.
     - On a frame with no map, the tint is on the whole frame, as measured.
-  - The time ruler and the other items of the menu come later ([todo](todo/subject-masks.md)).
+  - The other items of the menu come later ([todo](todo/subject-masks.md)).
 
 ### 8.30 Smart Reframe (pp. 735, 771–772, 815, 920, 956–957, 1208)
 
@@ -9918,11 +9950,11 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - MaxCLL takes 1 to 10000 cd/m². MaxFALL takes 1 to MaxCLL.
     - A typed value past an end of its range goes to that end, and a MaxFALL above MaxCLL counts as MaxCLL.
     - A whole value takes the nearest whole number. A value that is not a finite number is refused.
-    - The SEI of the stream and the boxes of the file hold the same values ([gotchas](gotchas.md#resolves-renders)).
+    - The SEI of the stream and the boxes of the file hold the same values.
     - A grade or a LUT does not change the values.
     - HLG and SDR output get none. HLG output is not measured ([todo](todo/hdr-metadata-more.md)).
     - Manual writes no HDR10+ and no Dolby Vision.
-  - **Resolve's export** (renders of Resolve Studio 21.2):
+  - **Resolve's export** (renders of Resolve Studio 21.2 and 21.2.1):
     - Static metadata comes only with the Embed HDR10 Metadata box on (p. 4117). With the box off, the file has none.
     - Export HDR10 Metadata alone writes nothing into the file, and no file next to it.
     - The primaries follow the output color space. Rec.2100 ST2084 gives BT.2020, and P3-D65 ST2084 gives P3.
@@ -9931,7 +9963,13 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - The field also drops a decimal point. Thus 123.4 gives 1234 ([gotchas](gotchas.md#resolves-edits)).
     - Each render was PQ output. Resolve with an HLG output is not measured.
     - "1000 nits" in the name of an output color space does not change the peak.
-    - The SEI holds MaxCLL 1000 and MaxFALL 400, also after an analysis.
+    - Without an HDR10+ analysis, MaxCLL is 1000 and MaxFALL is 400.
+    - After Analyze All Shots, MaxCLL and MaxFALL come from the analysis (21.2.1, 3 renders).
+      - They were 6508 and 27, 10000 and 1161, and 10000 and 529. The HDR10+ target max was 6507, 10000 and 10000.
+      - The HDR report gave a Max FALL of 26.150, 1133.297 and 522.285 for the same pictures.
+      - How the analysis gives these values is not measured.
+    - The SEI of the stream and the `clli` box of an MP4 hold the same values (21.2.1, 4 renders).
+    - vidcut: Manual has no HDR10+ analysis. Thus MaxCLL and MaxFALL are the typed values ([todo](todo/hdr-metadata-more.md)).
     - The HDR10+ of a source never reaches a render.
     - HDR10+ comes only from Analyze All Shots, with one set of values for each shot (pp. 259–260).
     - With Dolby Vision on and analyzed, an H.265 MP4 has no RPU and no Dolby Vision box.

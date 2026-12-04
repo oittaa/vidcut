@@ -52,25 +52,27 @@ fn look(p: &Project, settings: &[u8], c: &Clip, m: Option<&Media>) -> String {
     vidcut_core::fingerprint::short_digest(&bytes)
 }
 
+pub(super) fn source_timecode(p: &Project, c: &Clip, frame: i64) -> String {
+    let Some(m) = p.media(&c.media) else {
+        return format_timecode(frame, p.fps(), 0, false);
+    };
+    let source_rate = p.settings.fps;
+    let rate = m.rate(source_rate);
+    let per = vidcut_core::render::per_frame(m, source_rate, p.fps());
+    let start = m.timecode_at(rate).round() as i64;
+    let first = vidcut_core::render::shown_frame(per, frame as f64 + c.phase);
+    let drop = m.info.timecode.as_ref().is_some_and(|tc| tc.drop_frame);
+    format_timecode(first, rate, start, drop)
+}
+
 fn thumbs(p: &Project, filtered: bool) -> Vec<Thumb> {
     let filter = (p.timeline().map(|t| &t.clip_filter)).filter(|f| filtered && !f.is_all());
     let clips = clip_filter::strip(p, filter);
-    let source_rate = p.settings.fps;
     let settings = serde_json::to_vec(&p.settings).unwrap_or_default();
     (clips.into_iter().enumerate())
         .map(|(i, (t, c))| {
             let media = p.media(&c.media);
-            let timecode = media.map_or_else(
-                || format_timecode(c.source_in, p.fps(), 0, false),
-                |m| {
-                    let rate = m.rate(source_rate);
-                    let per = vidcut_core::render::per_frame(m, source_rate, p.fps());
-                    let start = m.timecode_at(rate).round() as i64;
-                    let first = vidcut_core::render::shown_frame(per, c.source_in as f64 + c.phase);
-                    let drop = m.info.timecode.as_ref().is_some_and(|tc| tc.drop_frame);
-                    format_timecode(first, rate, start, drop)
-                },
-            );
+            let timecode = source_timecode(p, c, c.source_in);
             let codec = match &c.compound {
                 Some(_) => Some(COMPOUND.to_string()),
                 None => (media.and_then(|m| m.info.video.as_ref())).map(|v| v.codec.clone()),

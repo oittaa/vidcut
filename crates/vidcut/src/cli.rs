@@ -80,6 +80,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("clip.remove_attributes", &["clips"]),
     ("keyframes.list", &["clips"]),
     ("keyframes.add", &["clips"]),
+    ("keyframes.add_audio", &["clips"]),
     ("keyframes.set", &["clips"]),
     ("keyframes.move", &["clips"]),
     ("keyframes.remove", &["clips"]),
@@ -518,6 +519,11 @@ const EXAMPLES: &[(&str, &str)] = &[
         "vidcut keyframes add c4 --at 10s\n  vidcut keyframes add c4 --at 12s --value -20 --ease ease_in\n  \
          vidcut keyframes add c4 --at 2s --param '{\"effect\": 0, \"value\": \"strength\"}' --value 0.7\n  \
          vidcut keyframes list c4",
+    ),
+    (
+        "keyframes.add_audio",
+        "vidcut keyframes add-audio
+  vidcut keyframes add-audio c4 c7 --at 10s",
     ),
     (
         "proxy.generate",

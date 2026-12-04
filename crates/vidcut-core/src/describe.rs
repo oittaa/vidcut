@@ -336,6 +336,7 @@ pub fn describe_at(
                 v => format!(", {}", d.key_value(v)),
             }
         ),
+        "keyframes.add_audio" => format!("Add Audio Keyframe at {}", d.time("at")),
         "keyframes.set" => format!(
             "Change {} of {}: {}",
             d.keyframes(),
