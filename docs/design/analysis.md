@@ -493,6 +493,9 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - A click adds a click of the tool, and selects it. A drag away from a dot adds a click at the press (`Workspace::mask_click`).
   - A drag of a dot moves its click, and `grade.mask.set` goes when the mouse button comes up.
 - The Overall Track bar draws `tracked` in red and `current` in blue over it (`magic_mask::overall`).
+- `magic_mask::ruler` draws the time ruler above the rows. A click or a drag on it sends a `player.seek`.
+  - `magic_mask::label_step` gives the frames from one label to the next. The labels use `source_timecode`, as the Thumbnail timeline does.
+  - The ruler and the bars are in the last column of the grid, which takes the rest of the width of the list.
 - A track button sends the track, then a `player.seek` to its end frame (`magic_mask::track_end`).
   - Track Forward does nothing while `current` reaches from the reference frame to the end of the clip (`magic_mask::tracked_on`).
   - Track One Frame finds its `length` and its frame from `current` and the reference frame (`magic_mask::one_frame`).

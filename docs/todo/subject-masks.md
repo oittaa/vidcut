@@ -6,7 +6,8 @@
 - Magic Mask: measure Clean Black, Clean White, Denoise, Post Filter, Smoothing and Smart Refine, then copy them.
 - Magic Mask: measure the Matte Finesse controls together, and Clean Black with Clean White at other values.
 - Magic Mask Better: find the rule of the soft edge on the edge of the picture, then copy it. vidcut cuts both qualities hard.
-- The time ruler and the other items of the menu of the Magic Mask palette.
+- The other items of the menu of the Magic Mask palette.
+- Magic Mask ruler: measure the labels on clips of 1 to 3 frames, then copy them.
 - Magic Mask: measure Clear All Strokes at Current Frame on a frame with two clicks, and the settings after the delete of the last click.
 - Paint on the mask.
 - Render in Place of a Magic Mask.

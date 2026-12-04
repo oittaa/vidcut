@@ -6762,7 +6762,20 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The row of a click has its name, a delete button and a bar. The bar has a dot of the click color, 2 pixels across, at the frame of the click.
     - The bar of Overall Track shows each tracked frame in blue (51, 173, 220), 2 pixels tall. Before a track, it has no blue.
     - A green check follows Overall Track when all the frames of the clip are tracked.
-    - The bars cover the frames of the clip. A clip with handles was not measured.
+    - The bars cover the frames of the clip from edge to edge, with no handles (1 trim of 10 frames at each end).
+  - A time ruler is above the rows. It spans the same frames as the bars.
+    - Its labels are the source timecode of the clip, HH:MM:SS:FF. The first label is on the first frame of the clip.
+    - A long tick is at the left of each label. The ruler has no short ticks.
+    - A tick at the right end has no label when the label does not fit.
+    - With the Mask Settings shown, the label step splits the frames minus 1 into 3 parts or fewer. It is the smallest such whole number (6 cases).
+      - With the Mask Settings hidden, it splits them into 6 parts or fewer. The ruler is then 550 screen pixels wide, against 282.
+      - A step from a least spacing in pixels does not fit the cases.
+      - On a clip of one frame, the labels were 00:00:00:00, 00:00:04:01 and 00:00:08:02 (1 case). The rule does not give them.
+    - The ruler is RGB 31, 32, 36. Its ticks and labels are gray, RGB 100 to 128 in JPEG screenshots. The rows are RGB 8, 9, 13.
+    - The playhead has a red head on the ruler (RGB 228, 75, 61). Its red line goes down through all the rows.
+    - A click on the ruler moves the playhead to that frame. A drag moves it to the end of the drag (1 case each).
+    - A click on a bar does not move the playhead. The mouse wheel on the ruler and the bars does nothing (5 cases).
+    - After a trim, the ruler showed the new frames only after the playhead left the clip and came back (1 case).
   - A positive click is blue (51, 173, 219), and a negative click is red (242, 0, 33).
   - A dot is 8 screen pixels across, and 12 when its click is selected.
   - The new click is the selected click. The name of the selected row is bright.
@@ -7018,6 +7031,12 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - While other clicks stay, the delete button also moves the playhead to the frame of the click, as measured.
     - The delete button of the last click leaves the playhead, as measured. Delete Stroke leaves the playhead (not measured).
     - The bars show the playhead as a line. A pick of a row selects the click, and the playhead stays.
+    - The bars take the width of the list, so they are wider with the Mask Settings hidden, as measured.
+  - A time ruler is above the rows, with the measured labels, ticks, colors and label step.
+    - A label shows only when it fits before the next tick or the right end. The measured rule is for the right end.
+    - A clip of one frame shows one label. Resolve's ruler for such a clip is not measured enough ([todo](todo/subject-masks.md)).
+    - A click or a drag on the ruler sends `player.seek` to the frame under the pointer.
+    - The playhead has a head on the ruler, as on the timeline. The gray of the ticks is RGB 114, 114, 114.
   - The track buttons follow the measured rules. Each sends `grade.mask.track`, then `player.seek` to the measured end frame.
     - Track One Frame sends the `length` that reaches one frame past the current frames.
     - The track buttons are off while the reference frame has no click that is on.
@@ -7045,7 +7064,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The tint is on the values of the picture of the node. With color management, this is not measured.
     - A node with no click that is on shows the output of the grade, with no tint.
     - On a frame with no map, the tint is on the whole frame, as measured.
-  - The paint tools, the time ruler and the other items of the menu come later ([todo](todo/subject-masks.md)).
+  - The paint tools and the other items of the menu come later ([todo](todo/subject-masks.md)).
 
 ### 8.30 Smart Reframe (pp. 735, 771–772, 815, 920, 956–957, 1208)
 
