@@ -1134,8 +1134,11 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
     - A gray picture reads the source for its alpha. Thus the source stays until the last `Gray` pass.
     - `grade::passed` takes a gray picture as a picture from the source. A Parallel Mixer with a gray picture on an input thus has the source as its base.
   - The link of the Alpha Output counts as one more reader of a key slot. After the last node, an `Alpha` pass changes the output with `fs_key_alpha`.
-    - It clamps the key to 0 to 1 and multiplies the alpha of the picture by it. The colors without their alpha stay.
-    - Why: the picture of a clip is premultiplied, and its alpha holds the crop and the soft edge. The placement then composites it as any clip with alpha.
+    - It clamps the key to 0 to 1 and puts it in the place of the alpha. The colors without their alpha get the key as their alpha.
+    - Why: the alpha of the media is not in the measured alpha. The picture of a clip is premultiplied, and the placement composites it as any clip with alpha.
+    - The alpha of the picture also holds the crop and the soft edge. These go too.
+    - An Alpha Output with no link gets an `Alpha` pass with a key of 1.
+    - `Grade::stacked` takes the Alpha Output of the last layer that has one, also with no link.
     - The plans that read the picture into a node for analysis leave the Alpha Output out (`mask_plan`, `solo_plan`).
   - `key_steps` gives the steps of the key of a node. Each step folds one key into the key so far (`KeyFold`, `key_join`), in the order of the spec ([spec §8.21](../spec.md#821-color-page-nodes-pp-33853399-34093415)).
     - A corrector folds the key of its windows first, then the key of its qualifier, its Magic Mask and the key on its key input. A key mixer folds its Mask inputs, then its Matte inputs.

@@ -341,6 +341,12 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
             media.id
         )));
     }
+    if media.matte.is_some() {
+        return Err(Error::invalid(format!(
+            "{} is a matte: a matte makes no clip",
+            media.id
+        )));
+    }
     let video = media.info.video.is_some() && !src.audio_only;
     let audio = !media.info.audio.is_empty() && !src.video_only;
     if !video && !audio {
