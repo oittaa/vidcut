@@ -23,6 +23,7 @@
 - Measure a move to another VCA from a VCA that is not at 0, and the VCA box of a strip on no VCA.
 - The color of a bus.
 - The Bus Format window: a selection of several rows, and the question before Remove of a bus in use.
+- Measure the bus limits of Resolve 21.2.1: 256 buses, 2048 channels and the messages at a limit.
 - The pan grid of a 5.1 and a 7.1 bus in the Mixer. vidcut shows the bar of a Stereo pan.
 - Measure the pan of a Mono track into an LCR, an LRC, an LRCS and an LCRS bus.
 - Measure the pan of an Adaptive track on a bus.

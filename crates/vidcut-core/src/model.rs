@@ -2302,7 +2302,7 @@ pub struct Bus {
 
 pub const OUTPUTS_MOST: usize = 10;
 pub const BUSES_MOST: usize = 256;
-pub const BUS_CHANNELS_MOST: usize = 512;
+pub const BUS_CHANNELS_MOST: usize = 2048;
 
 impl Bus {
     pub fn first() -> Self {
