@@ -109,6 +109,7 @@ pub enum GuiChange {
     Window(usize),
     MaskSettings(bool),
     MaskOverlay(bool),
+    ShowStrokes(bool),
     QueueJobs(Vec<String>),
     JobDetails(bool),
     Clips(bool),
@@ -205,6 +206,7 @@ pub struct GuiState {
     pub window: usize,
     pub mask_settings: bool,
     pub mask_overlay: bool,
+    pub show_strokes: bool,
     pub clip: Option<String>,
     pub nodes: Vec<String>,
     pub node: Option<String>,
@@ -3958,6 +3960,7 @@ impl Live {
                 window,
                 mask_settings,
                 mask_overlay,
+                show_strokes,
                 jobs,
                 job_details,
                 clips,
@@ -3974,6 +3977,7 @@ impl Live {
                     .chain(window.map(GuiChange::Window))
                     .chain(mask_settings.map(GuiChange::MaskSettings))
                     .chain(mask_overlay.map(GuiChange::MaskOverlay))
+                    .chain(show_strokes.map(GuiChange::ShowStrokes))
                     .chain(jobs.map(GuiChange::QueueJobs))
                     .chain(job_details.map(GuiChange::JobDetails))
                     .chain(clips.map(GuiChange::Clips))

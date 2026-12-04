@@ -137,7 +137,8 @@ Buses:
 
 Solo:
 
-- `solo_look` draws the Solo button of a Mixer strip and of a track header on the Audio page. It is green with `solo`, and blue with `solo_safe`.
+- `solo_look` draws the Solo button of a Mixer strip and of the header of an audio track. It is green with `solo`, and blue with `solo_safe`.
+  - `Workspace::solo_button` puts it in the headers of the Edit page and of the Audio page.
 - `Workspace::solo_clicked` handles a click on it. Ctrl+Shift+click sends `track.set` with `solo_safe`. A click sends `solo` with `exclusive`.
   - `exclusive` is the Exclusive Solo switch of the Mixer menu. It is in the timeline `Options`, and it stays between runs.
 - `ops::set_track` takes the solo off the other tracks for `exclusive`. Thus the change is one undo step.

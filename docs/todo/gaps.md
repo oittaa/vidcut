@@ -10,7 +10,6 @@
 - CEA-608 and EAS708 captions, and MXF files.
 - Export and import of a subtitle preset as a `.preset` file.
 - KeyKode in the timecode menu of the viewer.
-- The Solo icon of a track header.
 - The Replace edit (F11). Measure it first. In 1 case, it put the whole source from frame 0 at the playhead, past the source In and Out.
 - Ripple Delete moves the playhead with the clips after the cut. Measure more cases first: 1 case shows it.
 - Ripple Overwrite of a picture alone keeps the sound of the old clip, cut to the new length. Measure more cases first: 1 case shows it.
