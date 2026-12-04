@@ -5588,6 +5588,7 @@ fn mutate(
             clips,
             position,
             zoom,
+            zoom_link,
             rotation,
             anchor,
             pitch,
@@ -5624,6 +5625,7 @@ fn mutate(
                     .as_ref()
                     .map(|z| ops::picture::zoom(&z.to_vec(), "picture"))
                     .transpose()?,
+                zoom_link: *zoom_link,
                 rotation: *rotation,
                 anchor: anchor
                     .as_deref()
@@ -10157,7 +10159,7 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
                     removed?
                 }
                 (None, None) => {
-                    mask = crate::model::MagicMask::default();
+                    mask = ops::grade_masks::settings_of(&mask);
                     Vec::new()
                 }
             };
@@ -10250,9 +10252,11 @@ pub struct TrackNeed {
     pub size: crate::masks::Size,
     pub source: std::path::PathBuf,
     pub at: i64,
+    pub clip: usize,
     pub backward: bool,
     pub forward: bool,
     pub subjects: Vec<Vec<crate::masks::Point>>,
+    pub later: Vec<(i64, usize, Vec<crate::masks::Point>)>,
     pub names: Vec<(i64, usize, String)>,
     pub download: bool,
 }
@@ -10342,20 +10346,27 @@ fn mask_track(p: &Project, request: &Request, playhead: Option<i64>) -> Result<T
     let needs = click_maps(p, (&of, n), &mut mask, &bare, *download)?;
     let mut names = Vec::new();
     let mut made = Vec::new();
+    let mut later = Vec::new();
     for &(i, f) in &reached {
         for (k, &s) in subjects.iter().enumerate() {
-            let stays = !ops::grade_masks::points(&mask, f, s).is_empty();
+            let points = ops::grade_masks::points(&mask, f, s);
+            let stays = !points.is_empty();
+            if stays {
+                later.push((i, k, points));
+            }
             if stays && crate::masks::RULES.clicked_stays {
                 continue;
             }
-            let looked = format!("{input}\ntrack {frame} {f}");
-            let name = crate::masks::name(size.model().id, &looked, &clicked[k]);
+            let start = ops::grade_masks::track_start(&mask, frame, f, s);
+            let looked = format!("{input}\ntrack {start} {f}");
+            let carried = ops::grade_masks::points(&mask, start, s);
+            let name = crate::masks::name(size.model().id, &looked, &carried);
             names.push((i, k, name.clone()));
             made.push(crate::model::MaskMap {
                 frame: f,
                 subject: s,
                 name,
-                from: Some(frame),
+                from: Some(start),
             });
         }
     }
@@ -10385,9 +10396,11 @@ fn mask_track(p: &Project, request: &Request, playhead: Option<i64>) -> Result<T
         size,
         source,
         at: t - t0,
+        clip: usize::try_from(c.duration).unwrap_or(0),
         backward: way.backward(),
         forward: way.forward(),
         subjects: clicked,
+        later,
         names,
         download: *download,
     });
@@ -10546,6 +10559,7 @@ fn track_remake(
     if !(missing.iter()).any(|m| ops::grade_masks::time_at(p, of, m.frame).is_ok()) {
         return None;
     }
+    let whole = p.clip(id)?.duration;
     let lo = ours.iter().map(|m| m.frame).chain([from]).min()?;
     let hi = ours.iter().map(|m| m.frame).chain([from]).max()?;
     let wide = widened(p, id, (lo, hi))?;
@@ -10561,15 +10575,26 @@ fn track_remake(
             Some((m.frame - lo, k, m.name.clone()))
         })
         .collect();
+    let mut later = Vec::new();
+    for g in (lo..=hi).filter(|g| *g != from) {
+        for (k, &s) in subjects.iter().enumerate() {
+            let points = ops::grade_masks::points(mask, g, s);
+            if !points.is_empty() {
+                later.push((g - lo, k, points));
+            }
+        }
+    }
     let source = (p.media(&c.media).map(|m| m.path.clone())).unwrap_or_default();
     Some(TrackNeed {
         plan,
         size: crate::masks::Size::of(mask.quality),
         source,
         at: from - lo,
+        clip: usize::try_from(whole).unwrap_or(0),
         backward: lo < from,
         forward: from < hi,
         subjects: clicked,
+        later,
         names,
         download,
     })

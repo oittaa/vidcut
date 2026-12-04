@@ -593,23 +593,40 @@ impl PictureValue {
     }
 }
 
-fn pair_at(keys: &[Keyframe], y: &[f64], frame: f64) -> Option<[f64; 2]> {
-    if keys.is_empty() || keys.len() != y.len() {
-        return None;
-    }
-    Some([value_at(keys, frame)?, value_paired(keys, frame, |i| y[i])?])
-}
-
 fn one_at(keys: &[Keyframe], frame: f64) -> Option<f64> {
     (!keys.is_empty()).then(|| value_at(keys, frame)).flatten()
 }
 
-fn parts(p: &Picture) -> [(&Vec<Keyframe>, Option<&Vec<f64>>); 12] {
+fn held_at(keys: &[Keyframe], frame: i64) -> Option<f64> {
+    (keys.iter().find(|k| k.frame == frame))
+        .map(|k| k.value)
+        .or_else(|| one_at(keys, frame as f64))
+}
+
+fn same_frames(x: &[Keyframe], y: &[Keyframe]) -> bool {
+    x.len() == y.len() && x.iter().zip(y).all(|(a, b)| a.frame == b.frame)
+}
+
+pub fn y_keys(keys: &[Keyframe], y: &[f64]) -> Vec<Keyframe> {
+    let flat = |h: Option<Handle>| h.map(|h| Handle { value: 0.0, ..h });
+    (keys.iter().zip(y))
+        .map(|(k, v)| Keyframe {
+            frame: k.frame,
+            value: *v,
+            in_handle: flat(k.in_handle),
+            out_handle: flat(k.out_handle),
+        })
+        .collect()
+}
+
+type Part<'a> = (&'a Vec<Keyframe>, Option<&'a Vec<Keyframe>>);
+
+fn parts(p: &Picture) -> [Part<'_>; 12] {
     [
-        (&p.position_keys, Some(&p.position_y)),
-        (&p.zoom_keys, Some(&p.zoom_y)),
+        (&p.position_keys, Some(&p.position_y_keys)),
+        (&p.zoom_keys, Some(&p.zoom_y_keys)),
         (&p.rotation_keys, None),
-        (&p.anchor_keys, Some(&p.anchor_y)),
+        (&p.anchor_keys, Some(&p.anchor_y_keys)),
         (&p.pitch_keys, None),
         (&p.yaw_keys, None),
         (&p.crop_left_keys, None),
@@ -621,12 +638,12 @@ fn parts(p: &Picture) -> [(&Vec<Keyframe>, Option<&Vec<f64>>); 12] {
     ]
 }
 
-fn parts_mut(p: &mut Picture, v: PictureValue) -> (&mut Vec<Keyframe>, Option<&mut Vec<f64>>) {
+fn parts_mut(p: &mut Picture, v: PictureValue) -> (&mut Vec<Keyframe>, Option<&mut Vec<Keyframe>>) {
     match v {
-        PictureValue::Position => (&mut p.position_keys, Some(&mut p.position_y)),
-        PictureValue::Zoom => (&mut p.zoom_keys, Some(&mut p.zoom_y)),
+        PictureValue::Position => (&mut p.position_keys, Some(&mut p.position_y_keys)),
+        PictureValue::Zoom => (&mut p.zoom_keys, Some(&mut p.zoom_y_keys)),
         PictureValue::Rotation => (&mut p.rotation_keys, None),
-        PictureValue::Anchor => (&mut p.anchor_keys, Some(&mut p.anchor_y)),
+        PictureValue::Anchor => (&mut p.anchor_keys, Some(&mut p.anchor_y_keys)),
         PictureValue::Pitch => (&mut p.pitch_keys, None),
         PictureValue::Yaw => (&mut p.yaw_keys, None),
         PictureValue::CropLeft => (&mut p.crop_left_keys, None),
@@ -636,6 +653,11 @@ fn parts_mut(p: &mut Picture, v: PictureValue) -> (&mut Vec<Keyframe>, Option<&m
         PictureValue::CropSoftness => (&mut p.crop_softness_keys, None),
         PictureValue::Opacity => (&mut p.opacity_keys, None),
     }
+}
+
+fn lists_mut(p: &mut Picture, v: PictureValue) -> impl Iterator<Item = &mut Vec<Keyframe>> {
+    let (x, y) = parts_mut(p, v);
+    std::iter::once(x).chain(y)
 }
 
 pub fn plain_channel(p: &Picture, v: PictureValue) -> [f64; 2] {
@@ -661,18 +683,6 @@ fn plain_of(p: &Picture, v: PictureValue) -> [f64; 2] {
         PictureValue::CropSoftness => [p.softness(), 0.0],
         PictureValue::Opacity => [p.opaque(), 0.0],
     }
-}
-
-fn varies(p: &Picture, v: PictureValue, axis: usize) -> bool {
-    let keys = p.keys_of(v);
-    let first = keys.first().map(|k| p.channel_at(v, k.frame as f64)[axis]);
-    keys.iter().any(|k| {
-        let shaped = [k.in_handle, k.out_handle]
-            .into_iter()
-            .flatten()
-            .any(|h| h.value != 0.0);
-        Some(p.channel_at(v, k.frame as f64)[axis]) != first || (axis == 0 && shaped)
-    })
 }
 
 fn write_plain(p: &mut Picture, v: PictureValue, value: [f64; 2]) {
@@ -709,7 +719,8 @@ impl Picture {
     }
 
     pub fn has_keys(&self, v: PictureValue) -> bool {
-        !parts(self)[v as usize].0.is_empty()
+        let (x, y) = parts(self)[v as usize];
+        !x.is_empty() || y.is_some_and(|y| !y.is_empty())
     }
 
     pub fn keyed_names(&self) -> Vec<&'static str> {
@@ -720,16 +731,38 @@ impl Picture {
             .collect()
     }
 
-    pub fn keys_of(&self, v: PictureValue) -> &[Keyframe] {
-        parts(self)[v as usize].0
+    pub fn keys_of(&self, v: PictureValue) -> std::borrow::Cow<'_, [Keyframe]> {
+        match parts(self)[v as usize] {
+            (x, Some(y)) if !same_frames(x, y) => std::borrow::Cow::Owned(self.paired(v).0),
+            (x, _) => std::borrow::Cow::Borrowed(x),
+        }
+    }
+
+    pub fn paired(&self, v: PictureValue) -> (Vec<Keyframe>, Vec<f64>) {
+        let (x, y) = parts(self)[v as usize];
+        let plain = plain_of(self, v);
+        let y = y.map_or(&[][..], |y| &y[..]);
+        let mut frames: Vec<i64> = x.iter().chain(y).map(|k| k.frame).collect();
+        frames.sort_unstable();
+        frames.dedup();
+        (frames.into_iter())
+            .map(|f| {
+                let key = (x.iter().find(|k| k.frame == f).copied())
+                    .unwrap_or_else(|| key_at(f, held_at(x, f).unwrap_or(plain[0])));
+                (key, held_at(y, f).unwrap_or(plain[1]))
+            })
+            .unzip()
     }
 
     pub fn channel_at(&self, v: PictureValue, frame: f64) -> [f64; 2] {
-        let (keys, y) = parts(self)[v as usize];
-        if let Some(y) = y {
-            pair_at(keys, y, frame).unwrap_or_else(|| plain_of(self, v))
-        } else {
-            one_at(keys, frame).map_or_else(|| plain_of(self, v), |n| [n, 0.0])
+        let (x, y) = parts(self)[v as usize];
+        let plain = plain_of(self, v);
+        match y {
+            Some(y) => [
+                one_at(x, frame).unwrap_or(plain[0]),
+                one_at(y, frame).unwrap_or(plain[1]),
+            ],
+            None => one_at(x, frame).map_or(plain, |n| [n, 0.0]),
         }
     }
 
@@ -772,14 +805,12 @@ impl Picture {
     }
 
     pub fn largest_zoom(&self) -> f64 {
-        if self.zoom_keys.is_empty() {
-            let [x, y] = self.scale();
-            return x.max(y);
-        }
-        self.zoom_keys
-            .iter()
-            .zip(&self.zoom_y)
-            .fold(0.0, |m, (k, y)| m.max(k.value).max(*y))
+        let [x, y] = self.scale();
+        let top = |keys: &[Keyframe], plain: f64| match keys.is_empty() {
+            true => plain,
+            false => keys.iter().fold(0.0_f64, |m, k| m.max(k.value)),
+        };
+        top(&self.zoom_keys, x).max(top(&self.zoom_y_keys, y))
     }
 
     pub fn clear_keys(&mut self) {
@@ -795,10 +826,8 @@ impl Picture {
     }
 
     pub fn clear_channel(&mut self, v: PictureValue) {
-        let (keys, y) = parts_mut(self, v);
-        keys.clear();
-        if let Some(y) = y {
-            y.clear();
+        for keys in lists_mut(self, v) {
+            keys.clear();
         }
     }
 
@@ -828,14 +857,11 @@ impl Picture {
     }
 
     pub fn put_channel(&mut self, v: PictureValue, frame: i64, value: [f64; 2]) {
-        let (keys, y) = parts_mut(self, v);
-        if let Some(y) = y {
-            put_pair(keys, y, frame, value);
-        } else {
+        for (keys, n) in lists_mut(self, v).zip(value) {
             reshape(keys, |marked| {
                 match marked.iter_mut().find(|(k, _)| k.frame == frame) {
-                    Some((k, _)) => k.value = value[0],
-                    None => marked.push((key_at(frame, value[0]), None)),
+                    Some((k, _)) => k.value = n,
+                    None => marked.push((key_at(frame, n), None)),
                 }
             });
         }
@@ -843,63 +869,23 @@ impl Picture {
 
     pub fn take_channel(&mut self, from: &Picture, v: PictureValue) {
         write_plain(self, v, plain_of(from, v));
-        let (from_keys, from_y) = parts(from)[v as usize];
-        let (keys, y) = parts_mut(self, v);
-        keys.clone_from(from_keys);
+        let (from_x, from_y) = parts(from)[v as usize];
+        let (x, y) = parts_mut(self, v);
+        x.clone_from(from_x);
         if let (Some(y), Some(from_y)) = (y, from_y) {
             y.clone_from(from_y);
         }
     }
 
     pub fn take_axis(&mut self, from: &Picture, v: PictureValue, axis: usize) {
-        let (xs, ys) = if axis == 0 {
-            (from, &*self)
-        } else {
-            (&*self, from)
-        };
-        let mut shape: Vec<Keyframe> = Vec::new();
-        for (p, i) in [(xs, 0), (ys, 1)] {
-            if !varies(p, v, i) {
-                continue;
-            }
-            for k in p.keys_of(v) {
-                if shape.iter().any(|s| s.frame == k.frame) {
-                    continue;
-                }
-                let flat = |h: Option<Handle>| h.map(|h| Handle { value: 0.0, ..h });
-                shape.push(match xs.keys_of(v).iter().find(|x| x.frame == k.frame) {
-                    Some(x) => *x,
-                    None => Keyframe {
-                        in_handle: flat(k.in_handle),
-                        out_handle: flat(k.out_handle),
-                        ..*k
-                    },
-                });
-            }
-        }
-        shape.sort_by_key(|k| k.frame);
-        let at = |p: &Picture, i: usize, frame: f64| p.channel_at(v, frame)[i];
-        let first = |p: &Picture| p.keys_of(v).first().map_or(0.0, |k| k.frame as f64);
-        let plain = if shape.is_empty() {
-            [at(xs, 0, first(xs)), at(ys, 1, first(ys))]
-        } else {
-            let mut plain = plain_of(self, v);
-            plain[axis] = plain_of(from, v)[axis];
-            plain
-        };
-        let values: Vec<[f64; 2]> = (shape.iter())
-            .map(|k| [at(xs, 0, k.frame as f64), at(ys, 1, k.frame as f64)])
-            .collect();
+        let mut plain = plain_of(self, v);
+        plain[axis] = plain_of(from, v)[axis];
         write_plain(self, v, plain);
-        let (keys, y) = parts_mut(self, v);
-        *keys = (shape.into_iter().zip(&values))
-            .map(|(k, value)| Keyframe {
-                value: value[0],
-                ..k
-            })
-            .collect();
-        if let Some(y) = y {
-            *y = values.iter().map(|value| value[1]).collect();
+        let (from_x, from_y) = parts(from)[v as usize];
+        match (axis, parts_mut(self, v), from_y) {
+            (0, (x, _), _) => x.clone_from(from_x),
+            (_, (_, Some(y)), Some(from_y)) => y.clone_from(from_y),
+            _ => {}
         }
     }
 
@@ -937,8 +923,9 @@ impl Picture {
 
     pub fn split_keys(&mut self, frame: i64) {
         for v in PictureValue::ALL {
-            let (keys, y) = parts_mut(self, v);
-            split_channel(keys, y, frame);
+            for keys in lists_mut(self, v) {
+                split_inside(keys, frame);
+            }
         }
         for e in &mut self.effects {
             e.split_keys(frame);
@@ -947,8 +934,9 @@ impl Picture {
 
     pub fn hold_keys(&mut self, at: i64, until: i64) {
         for v in PictureValue::ALL {
-            let (keys, y) = parts_mut(self, v);
-            hold_channel(keys, y, at, until);
+            for keys in lists_mut(self, v) {
+                hold(keys, at, until);
+            }
         }
         for e in &mut self.effects {
             e.hold_keys(at, until);
@@ -967,15 +955,17 @@ impl Picture {
 
     pub fn scale_value_times(&mut self, conv: &impl Fn(i64) -> i64, ratio: &impl Fn(i64) -> f64) {
         for v in PictureValue::ALL {
-            let (keys, y) = parts_mut(self, v);
-            scale_channel(keys, y, &conv, ratio);
+            for keys in lists_mut(self, v) {
+                scale_channel(keys, None, &conv, ratio);
+            }
         }
     }
 
     pub fn retimed_to(&mut self, old: &Clip, new: &Clip) {
         for v in PictureValue::ALL {
-            let (keys, y) = parts_mut(self, v);
-            retime_channel(keys, y, old, new);
+            for keys in lists_mut(self, v) {
+                retime_channel(keys, None, old, new);
+            }
         }
         for e in &mut self.effects {
             e.retime_keys(old, new);
@@ -987,8 +977,9 @@ impl Picture {
 
     pub fn retarget(&mut self, map: impl Fn(i64) -> i64) {
         for v in PictureValue::ALL {
-            let (keys, y) = parts_mut(self, v);
-            retarget_channel(keys, y, &map);
+            for keys in lists_mut(self, v) {
+                retarget_channel(keys, None, &map);
+            }
         }
         for e in &mut self.effects {
             e.retarget_keys(&map);
@@ -999,29 +990,40 @@ impl Picture {
     }
 
     pub fn key_value(&self, v: PictureValue, frame: i64) -> Option<[f64; 2]> {
-        let (keys, y) = parts(self)[v as usize];
-        let i = keys.iter().position(|k| k.frame == frame)?;
-        Some([
-            keys[i].value,
-            y.and_then(|y| y.get(i).copied()).unwrap_or(0.0),
-        ])
+        let (x, y) = parts(self)[v as usize];
+        let keyed = |keys: &[Keyframe]| keys.iter().any(|k| k.frame == frame);
+        if !keyed(x) && !y.is_some_and(|y| keyed(y)) {
+            return None;
+        }
+        let plain = plain_of(self, v);
+        Some(match y {
+            Some(y) => [
+                held_at(x, frame).unwrap_or(plain[0]),
+                held_at(y, frame).unwrap_or(plain[1]),
+            ],
+            None => [held_at(x, frame).unwrap_or(plain[0]), 0.0],
+        })
     }
 
     pub fn set_handle(&mut self, v: PictureValue, frame: i64, into: bool, handle: Option<Handle>) {
-        let (keys, _) = parts_mut(self, v);
-        reshape(keys, |marked| {
-            if let Some(entry) = marked.iter_mut().find(|(k, _)| k.frame == frame) {
-                if into {
-                    (entry.0.in_handle, entry.1) = (handle, None);
-                } else {
-                    (entry.0.out_handle, entry.1) = (handle, None);
+        let flat = handle.map(|h| Handle { value: 0.0, ..h });
+        for (keys, h) in lists_mut(self, v).zip([handle, flat]) {
+            reshape(keys, |marked| {
+                if let Some(entry) = marked.iter_mut().find(|(k, _)| k.frame == frame) {
+                    if into {
+                        (entry.0.in_handle, entry.1) = (h, None);
+                    } else {
+                        (entry.0.out_handle, entry.1) = (h, None);
+                    }
                 }
-            }
-        });
+            });
+        }
     }
 
     pub fn mark_ease(&mut self, v: PictureValue, frame: i64, ease: Ease) {
-        ease_mark(parts_mut(self, v).0, frame, ease);
+        for keys in lists_mut(self, v) {
+            ease_mark(keys, frame, ease);
+        }
     }
 
     pub fn move_chosen(
@@ -1030,13 +1032,15 @@ impl Picture {
         chosen: &std::collections::HashSet<i64>,
         moved: impl Fn(i64) -> i64,
     ) {
-        let (keys, y) = parts_mut(self, v);
-        move_channel(keys, y, chosen, moved);
+        for keys in lists_mut(self, v) {
+            move_channel(keys, None, chosen, &moved);
+        }
     }
 
     pub fn drop_chosen(&mut self, v: PictureValue, chosen: &std::collections::HashSet<i64>) {
-        let (keys, y) = parts_mut(self, v);
-        drop_channel(keys, y, chosen);
+        for keys in lists_mut(self, v) {
+            drop_channel(keys, None, chosen);
+        }
     }
 }
 
@@ -1212,10 +1216,10 @@ impl Title {
         Picture {
             position: Some(self.place()),
             position_keys: self.position_keys.clone(),
-            position_y: self.position_y.clone(),
+            position_y_keys: y_keys(&self.position_keys, &self.position_y),
             zoom: Some(self.scale()),
             zoom_keys: self.zoom_keys.clone(),
-            zoom_y: self.zoom_y.clone(),
+            zoom_y_keys: y_keys(&self.zoom_keys, &self.zoom_y),
             rotation: self.rotation,
             rotation_keys: self.rotation_keys.clone(),
             ..Picture::default()
@@ -1225,13 +1229,11 @@ impl Title {
     pub fn take_picture(&mut self, p: &Picture) {
         let at = p.place();
         self.position = (at != Self::usual_position(self.kind, self.align())).then_some(at);
-        self.position_keys.clone_from(&p.position_keys);
-        self.position_y.clone_from(&p.position_y);
-        let held = |h: &PositionHandles| p.position_keys.iter().any(|k| k.frame == h.frame);
-        self.position_handles.retain(held);
+        (self.position_keys, self.position_y) = p.paired(PictureValue::Position);
+        let frames: Vec<i64> = self.position_keys.iter().map(|k| k.frame).collect();
+        self.position_handles.retain(|h| frames.contains(&h.frame));
         self.zoom = Some(p.scale()).filter(|z| *z != [1.0, 1.0]);
-        self.zoom_keys.clone_from(&p.zoom_keys);
-        self.zoom_y.clone_from(&p.zoom_y);
+        (self.zoom_keys, self.zoom_y) = p.paired(PictureValue::Zoom);
         self.rotation = p.rotation;
         self.rotation_keys.clone_from(&p.rotation_keys);
     }
@@ -1432,52 +1434,35 @@ pub fn put_pair(keys: &mut Vec<Keyframe>, y: &mut Vec<f64>, frame: i64, value: [
 }
 
 pub fn picture_problem(p: &Picture) -> Option<String> {
-    PictureValue::ALL.into_iter().find_map(|v| {
-        let (keys, y) = parts(p)[v as usize];
-        channel_problem(v, keys, y, true)
-    })
+    PictureValue::ALL
+        .into_iter()
+        .find_map(|v| lists_problem(p, v, true))
 }
 
 pub fn title_keys_problem(p: &Picture) -> Option<String> {
-    PictureValue::ALL.into_iter().find_map(|v| {
-        let (keys, y) = parts(p)[v as usize];
-        channel_problem(v, keys, y, v != PictureValue::Position)
-    })
+    PictureValue::ALL
+        .into_iter()
+        .find_map(|v| lists_problem(p, v, v != PictureValue::Position))
 }
 
-fn channel_problem(
-    v: PictureValue,
-    keys: &[Keyframe],
-    y: Option<&Vec<f64>>,
-    ranged: bool,
-) -> Option<String> {
-    if keys.is_empty() {
-        return y.filter(|y| !y.is_empty()).map(|_| {
-            format!(
-                "{} keyframes need one Y for each keyframe",
-                v.name().replace('_', " ")
-            )
-        });
+fn lists_problem(p: &Picture, v: PictureValue, ranged: bool) -> Option<String> {
+    let (x, y) = parts(p)[v as usize];
+    if v == PictureValue::Anchor && y.is_some_and(|y| !same_frames(x, y)) {
+        return Some("anchor keyframes need an X and a Y on each frame".into());
     }
+    std::iter::once(x)
+        .chain(y)
+        .find_map(|keys| channel_problem(v, keys, ranged))
+}
+
+fn channel_problem(v: PictureValue, keys: &[Keyframe], ranged: bool) -> Option<String> {
     if keys.windows(2).any(|w| w[0].frame >= w[1].frame) {
         return Some(format!(
             "{} keyframes out of order or on one frame",
             v.name().replace('_', " ")
         ));
     }
-    if let Some(y) = y
-        && y.len() != keys.len()
-    {
-        return Some(format!(
-            "{} keyframes need one Y for each keyframe",
-            v.name().replace('_', " ")
-        ));
-    }
-    keys.iter().enumerate().find_map(|(i, k)| {
-        let value = match y {
-            Some(y) => [k.value, y[i]],
-            None => [k.value, 0.0],
-        };
+    keys.iter().find_map(|k| {
         let handle = [k.in_handle, k.out_handle]
             .into_iter()
             .zip([true, false])
@@ -1485,7 +1470,7 @@ fn channel_problem(
                 h.and_then(|h| checked_handle(h, before).err().map(|e| e.message))
             });
         let range = if ranged {
-            value_problem(v, value).map(String::from)
+            value_problem(v, [k.value, k.value]).map(String::from)
         } else {
             None
         };
@@ -1582,7 +1567,7 @@ mod tests {
     fn linear_zoom_is_a_quarter_at_the_middle() {
         let p = Picture {
             zoom_keys: vec![key(0, 0.1), key(30, 0.4)],
-            zoom_y: vec![0.1, 0.4],
+            zoom_y_keys: vec![key(0, 0.1), key(30, 0.4)],
             ..Picture::default()
         };
         assert_eq!(p.scale_at(15.0), [0.25, 0.25]);
@@ -1597,7 +1582,7 @@ mod tests {
         });
         let p = Picture {
             position_keys: vec![first, key(30, 10.0)],
-            position_y: vec![0.0, 0.0],
+            position_y_keys: vec![key(0, 0.0), key(30, 0.0)],
             ..Picture::default()
         };
         assert_eq!(p.place_at(15.0)[1], 0.0);

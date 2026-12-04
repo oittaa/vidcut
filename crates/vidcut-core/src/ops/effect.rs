@@ -222,6 +222,10 @@ fn transform_values(c: &mut KindChange, t: &mut ColorSpaceTransform) {
     given(&mut c.inverse_ootf, &mut t.inverse_ootf);
     given(&mut c.white_point_adaptation, &mut t.white_point_adaptation);
     given(&mut c.diffuse_white_203, &mut t.diffuse_white_203);
+    given(
+        &mut c.hdr_standard_conversion,
+        &mut t.hdr_standard_conversion,
+    );
 }
 
 fn applied(e: &Effect, change: &EffectChange) -> Result<Effect> {

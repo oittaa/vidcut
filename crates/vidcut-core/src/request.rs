@@ -3169,11 +3169,11 @@ pub enum Request {
     },
 
     /// Where a clip's picture goes over the frame (`c3`, or `V2@15s`): the
-    /// `position` of its middle, its `zoom` across and down, its `rotation`,
-    /// its `anchor`, its `pitch`, its `yaw`, its flips, its `crop`, its
-    /// `dynamic_zoom` (null when it has none), its `composite_mode`, its
-    /// `opacity`, its `scaling` and its `stabilization`, every value given,
-    /// usual ones too. In `stabilization`, `stabilized` tells that the clip
+    /// `position` of its middle, its `zoom` across and down, its
+    /// `zoom_link`, its `rotation`, its `anchor`, its `pitch`, its `yaw`,
+    /// its flips, its `crop`, its `dynamic_zoom` (null when it has none),
+    /// its `composite_mode`, its `opacity`, its `scaling` and its
+    /// `stabilization`, every value given, usual ones too. In `stabilization`, `stabilized` tells that the clip
     /// has a correction, and `changed` that a value changed after it was made.
     #[serde(rename = "picture.get")]
     PictureGet { clip: ClipRef },
@@ -3202,6 +3202,10 @@ pub enum Request {
         /// usual size.
         #[serde(default)]
         zoom: Option<OneOrMany<f64>>,
+        /// The Zoom link: on or off. Off, Zoom X and Zoom Y change apart in
+        /// the Inspector. It changes no zoom.
+        #[serde(default)]
+        zoom_link: Option<bool>,
         /// Degrees turned counterclockwise about its anchor, from -100000
         /// to 100000; 0 for none.
         #[serde(default)]
@@ -4318,6 +4322,7 @@ pub enum Request {
     /// moves with it. The new track takes the place of the old one. The
     /// window values stay. The window gets Frame mode keyframes on the first
     /// and the last frame of the track, and on the first frame of the clip. `grade.get` shows the track of each window.
+    /// A gradient window takes no track.
     #[serde(rename = "grade.window.track.set")]
     GradeWindowTrackSet {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4519,7 +4524,8 @@ pub enum Request {
     /// Delete one click of the Magic Mask of a corrector of the grade of a
     /// clip, the clicks of one frame, or with neither all the clicks. The
     /// clicks after a deleted click move up. The mask of its subject comes
-    /// again from the clicks that stay.
+    /// again from the clicks that stay. With no click left, the track goes,
+    /// and Invert Mask, Quality and the Matte Finesse stay.
     #[serde(rename = "grade.mask.clear")]
     GradeMaskClear {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4549,12 +4555,13 @@ pub enum Request {
     /// subject on the frames that it has seen, and finds it again on the
     /// next frame. Each frame that the track reaches gets a map of each
     /// subject. A frame with clicks of a subject keeps the map of its
-    /// clicks. A track replaces the maps of the frames that it reaches. A
-    /// change of a click makes its frame and the tracked frames past it,
-    /// away from the reference frame, need a track again. Returns the
-    /// `subjects`, the
-    /// first and the last frame of the track (`first`, `last`), and the
-    /// count of the new `maps`.
+    /// clicks. Past that frame, away from the reference frame, the track
+    /// of the subject starts again from those clicks. A track replaces the
+    /// maps of the frames that it reaches. A change of a click makes its
+    /// frame and the tracked frames past it, away from the reference frame,
+    /// need a track again. Returns the `subjects`, the first and the last
+    /// frame of the track (`first`, `last`), and the count of the new
+    /// `maps`.
     #[serde(rename = "grade.mask.track")]
     GradeMaskTrack {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7505,10 +7512,14 @@ pub enum KeyParam {
     /// The pan of a clip's sound, from -100 to 100. A value past an end is
     /// set to that end.
     Pan,
-    /// Position X and Y, one keyframe for both: on a clip, as `position`
-    /// of `picture.set`; on a title, as fractions of the frame.
+    /// Position X and Y: on a clip, as `position` of `picture.set`; on a
+    /// title, as fractions of the frame. On a clip, X and Y each play
+    /// keyframes of their own, and a keyframe here is a frame of either.
+    /// On a title, one keyframe holds both.
     Position,
-    /// Zoom X and Y, one keyframe for both. One number in `value` sets both.
+    /// Zoom X and Y. One number in `value` sets both. On a clip, X and Y
+    /// each play keyframes of their own, and a keyframe here is a frame of
+    /// either. On a title, one keyframe holds both.
     Zoom,
     /// Rotation in degrees.
     Rotation,
@@ -10039,6 +10050,11 @@ pub struct KindChange {
     /// and HLG gammas is 203 nits, not 100.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diffuse_white_203: Option<bool>,
+    /// Whether a Color Space Transform uses the standard HDR conversion.
+    /// Off, an OOTF of an HLG gamma is the HLG OOTF, and the inverse OOTF
+    /// does nothing while the forward OOTF is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hdr_standard_conversion: Option<bool>,
 }
 
 /// A change to a clip's Dynamic Zoom: each field given replaces its own,

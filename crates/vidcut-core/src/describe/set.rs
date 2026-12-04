@@ -631,6 +631,9 @@ impl Words<'_> {
             });
         }
         s.zooms(&number, |q| q.zoom);
+        s.usual("zoom_link", "Zoom Link", &on_off, json!(true), |q| {
+            json!(q.zoom_link)
+        });
         s.usual("rotation", "Rotation", &degrees, json!(0.0), |q| {
             json!(q.rotation)
         });

@@ -2601,7 +2601,11 @@ fn paint_along(at: vec2<f32>) -> f32 {
             return t - floor(t);
         }
         default: {
-            return dot(d, way) / (run * run);
+            let size = painting.more.yz;
+            let span = max(size - 1.0, vec2<f32>(1.0));
+            let k = dot((at - 0.5) * size / span - begin, way) / (run * run);
+            let n = length(way * span / size.x);
+            return select(k, (k - 0.5 / n) / (1.0 - 1.0 / n), n > 1.0);
         }
     }
 }

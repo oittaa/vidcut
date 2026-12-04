@@ -1804,8 +1804,8 @@ pub fn reframed(p: &mut Project, id: &str, moved: crate::reframe::Moved) -> Resu
     let c = &mut p.tracks[ti].clips[ci];
     let frames = c.duration.max(1) as f64;
     let mut picture = c.picture.clone().unwrap_or_default();
+    picture.position_y_keys = crate::keyframes::y_keys(&moved.keys, &moved.y);
     picture.position_keys = moved.keys;
-    picture.position_y = moved.y;
     c.picture = checked(&picture)?;
     let axes = [("pan", moved.axes[0]), ("tilt", moved.axes[1])];
     let axes: Vec<&str> = axes.iter().filter(|(_, on)| *on).map(|(a, _)| *a).collect();
@@ -1866,6 +1866,7 @@ pub(super) fn takes(p: &Project, ti: usize, c: &Clip) -> Result<()> {
 pub struct PictureChange {
     pub position: Option<Option<[f64; 2]>>,
     pub zoom: Option<[f64; 2]>,
+    pub zoom_link: Option<bool>,
     pub rotation: Option<f64>,
     pub anchor: Option<Option<[f64; 2]>>,
     pub pitch: Option<f64>,
@@ -1913,6 +1914,9 @@ pub fn changed(old: &Picture, change: &PictureChange) -> Picture {
     }
     if let Some(z) = change.zoom {
         p.zoom = Some(z);
+    }
+    if let Some(on) = change.zoom_link {
+        p.zoom_link = (!on).then_some(false);
     }
     if let Some(r) = change.rotation {
         p.rotation = Some(r);
@@ -2011,6 +2015,10 @@ pub fn set(p: &mut Project, ids: &[String], change: &PictureChange, at: Option<i
                 crate::keyframes::write_channel(&mut picture, v, now);
                 wrote = true;
             }
+        }
+        if next.zoom_link != old.zoom_link {
+            picture.zoom_link = next.zoom_link;
+            wrote = true;
         }
         if next.flip_horizontal != old.flip_horizontal {
             picture.flip_horizontal = next.flip_horizontal;
@@ -2161,6 +2169,7 @@ pub fn shown(c: &Clip) -> Value {
         "clip": c.id,
         "position": p.place(),
         "zoom": p.scale(),
+        "zoom_link": p.zoom_link != Some(false),
         "rotation": p.turn(),
         "anchor": p.pivot(),
         "pitch": p.pitch(),
@@ -2314,6 +2323,7 @@ pub fn effect_shown(e: &Effect) -> Value {
             "inverse_ootf": t.inverse(),
             "white_point_adaptation": t.adapts(),
             "diffuse_white_203": t.white_203(),
+            "hdr_standard_conversion": t.standard_conversion(),
         }),
     };
     if let (Some(out), Some(more)) = (out.as_object_mut(), more.as_object()) {

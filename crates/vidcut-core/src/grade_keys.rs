@@ -534,7 +534,7 @@ impl GradeWindow {
             kind,
             start: profile.start,
             end: profile.end,
-            window: self.at(frame as f64).untracked(),
+            window: self.placed_at(frame as f64),
             edl: false,
         }
     }
@@ -580,6 +580,43 @@ impl GradeWindow {
             tilt: one(a.tilt, b.tilt),
             rotate: one(a.rotate, b.rotate),
         })
+    }
+
+    pub fn placed_at(&self, frame: f64) -> GradeWindow {
+        let keyed = self.at(frame).untracked();
+        let both = !self.keys.is_empty() && !self.moves.is_empty();
+        let ends = both.then(|| listed_around(self, frame));
+        let plain = || match self.move_at(frame) {
+            Some(m) => keyed.moved(&m),
+            None => keyed.clone(),
+        };
+        let Some((Some(a), b)) = ends else {
+            return plain();
+        };
+        let value = |p: Listed| match p {
+            Listed::Key(i) => self.keys[i].window.untracked(),
+            Listed::Move(i) => self.untracked().moved(&self.moves[i]),
+        };
+        match (a, b) {
+            (a, None) => value(a),
+            (Listed::Key(_), Some(Listed::Key(_))) => keyed,
+            (Listed::Move(_), Some(Listed::Move(_))) => match self.move_at(frame) {
+                Some(m) => self.untracked().moved(&m),
+                None => plain(),
+            },
+            (a, Some(b)) => {
+                let (fa, fb) = (self.listed_frame(a), self.listed_frame(b));
+                let w = (frame - fa as f64) / (fb - fa) as f64;
+                value(a).blended(&value(b), w)
+            }
+        }
+    }
+
+    fn listed_frame(&self, p: Listed) -> i64 {
+        match p {
+            Listed::Key(i) => self.keys[i].frame,
+            Listed::Move(i) => self.moves[i].frame,
+        }
     }
 
     pub fn moved(&self, by: &WindowMove) -> GradeWindow {
@@ -843,6 +880,28 @@ fn paired_key<K: Keyed>(keys: &[K], key: Option<usize>) -> Option<Option<usize>>
     }
 }
 
+#[derive(Clone, Copy)]
+enum Listed {
+    Key(usize),
+    Move(usize),
+}
+
+fn listed_around(w: &GradeWindow, frame: f64) -> (Option<Listed>, Option<Listed>) {
+    let keys = w.keys.partition_point(|k| k.frame as f64 <= frame);
+    let moves = w.moves.partition_point(|m| m.frame as f64 <= frame);
+    let before = match (keys.checked_sub(1), moves.checked_sub(1)) {
+        (Some(k), Some(m)) if w.moves[m].frame > w.keys[k].frame => Some(Listed::Move(m)),
+        (Some(k), _) => Some(Listed::Key(k)),
+        (None, m) => m.map(Listed::Move),
+    };
+    let after = match (w.keys.get(keys), w.moves.get(moves)) {
+        (Some(k), Some(m)) if m.frame < k.frame => Some(Listed::Move(moves)),
+        (Some(_), _) => Some(Listed::Key(keys)),
+        (None, m) => m.map(|_| Listed::Move(moves)),
+    };
+    (before, after)
+}
+
 fn span<K: Keyed>(keys: &[K], frame: f64) -> Option<(&K, Option<(&K, f64)>)> {
     let i = keys.partition_point(|k| k.frame() as f64 <= frame);
     let k = &keys[i.checked_sub(1)?];
@@ -924,12 +983,6 @@ impl GradeNode {
         }
         self.windows.get_mut(i)?.change_at(frame, change);
         Some(())
-    }
-
-    pub fn windows_at(&self, frame: f64) -> Vec<GradeWindow> {
-        (self.windows.iter())
-            .map(|w| w.at(frame).into_owned())
-            .collect()
     }
 
     pub fn key_frames(&self) -> Vec<i64> {
@@ -1221,14 +1274,12 @@ impl Grade {
             d.key = from.key_output_at(frame);
             d.key_input = from.key_input_at(frame);
             d.qualifier = from.qualifier_at(frame);
-            d.windows = from.windows_at(frame);
-            for (w, own) in d.windows.iter_mut().zip(&from.windows) {
-                *w = w.untracked();
-                w.track = own.track.as_ref().and_then(|t| t.held(whole));
-                if let Some(m) = own.move_at(frame) {
-                    *w = w.moved(&m);
-                }
-            }
+            d.windows = (from.windows.iter())
+                .map(|own| GradeWindow {
+                    track: own.track.as_ref().and_then(|t| t.held(whole)),
+                    ..own.placed_at(frame)
+                })
+                .collect();
             d.keys.clear();
             d.animated = false;
         }

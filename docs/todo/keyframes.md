@@ -4,7 +4,7 @@
 - The menu items of the Keyframes tab: time ruler units, curve tooltips and parameter filters.
 - Step In, Step Out, Loop, Ping Pong, and smooth points on the motion path.
 - The Shape Box, track lock, handles, Hand Mode and a Shift-click range select.
-- Position X and Y, and Zoom X and Y, keyed apart.
+- The Keyframes tab when X and Y of Position or Zoom have keys on different frames: one track or two.
 - Display Speed Keyframes, and one group button for Volume and Pan.
 - Film Grain Freeze: the Keyframe button on the Cut page.
 - Film Grain Freeze: the grain before the first Freeze keyframe.
