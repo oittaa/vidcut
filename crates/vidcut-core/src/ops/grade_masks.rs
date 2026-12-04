@@ -99,10 +99,28 @@ pub fn mask_of(p: &Project, of: &GradeOf, n: u32) -> Result<MagicMask> {
     }
 }
 
+pub fn settings_of(mask: &MagicMask) -> MagicMask {
+    MagicMask {
+        invert: mask.invert,
+        quality: mask.quality,
+        finesse: mask.finesse,
+        ..MagicMask::default()
+    }
+}
+
+fn kept(mask: MagicMask) -> Option<MagicMask> {
+    if !mask.clicks.is_empty() {
+        return Some(mask);
+    }
+    let settings = settings_of(&mask);
+    (settings != MagicMask::default()).then_some(settings)
+}
+
 pub fn put(p: &mut Project, of: &GradeOf, n: u32, mask: MagicMask) -> Result<()> {
+    let mask = kept(mask);
     edited(p, of, |g| {
         let d = node(g, n)?;
-        d.magic_mask = (!mask.clicks.is_empty()).then_some(mask);
+        d.magic_mask = mask;
         Ok(())
     })
 }
@@ -136,8 +154,10 @@ fn is_name(name: &str) -> bool {
 }
 
 pub fn checked(mask: &MagicMask) -> Result<()> {
-    if mask.clicks.is_empty() {
-        return Err(Error::invalid("a Magic Mask has one click at least"));
+    if mask.clicks.is_empty() && kept(mask.clone()).as_ref() != Some(mask) {
+        return Err(Error::invalid(
+            "a Magic Mask with no click keeps only Invert Mask, Quality and the Matte Finesse, not all at the defaults",
+        ));
     }
     let mut counts: BTreeMap<(i64, u32), usize> = BTreeMap::new();
     for c in &mask.clicks {

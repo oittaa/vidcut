@@ -10155,7 +10155,7 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
                     removed?
                 }
                 (None, None) => {
-                    mask = crate::model::MagicMask::default();
+                    mask = ops::grade_masks::settings_of(&mask);
                     Vec::new()
                 }
             };

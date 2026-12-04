@@ -4520,7 +4520,8 @@ pub enum Request {
     /// Delete one click of the Magic Mask of a corrector of the grade of a
     /// clip, the clicks of one frame, or with neither all the clicks. The
     /// clicks after a deleted click move up. The mask of its subject comes
-    /// again from the clicks that stay.
+    /// again from the clicks that stay. With no click left, the track goes,
+    /// and Invert Mask, Quality and the Matte Finesse stay.
     #[serde(rename = "grade.mask.clear")]
     GradeMaskClear {
         #[serde(default, skip_serializing_if = "Option::is_none")]

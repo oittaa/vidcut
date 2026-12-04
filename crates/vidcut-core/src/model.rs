@@ -6082,7 +6082,8 @@ fn scaled_key((gain, offset, invert): (f64, f64, bool), key: f64) -> f64 {
 /// where all of them are. On a frame with no map, the mask is empty.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct MagicMask {
-    /// The clicks, in the order that they came.
+    /// The clicks, in the order that they came. With no click, the mask
+    /// keeps only Invert Mask, Quality and the Matte Finesse.
     pub clicks: Vec<MaskClick>,
     /// Invert Mask: the mask is where the subjects are not. Left out when
     /// off.

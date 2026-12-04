@@ -6807,10 +6807,29 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Blur Radius 100 gives an edge of 27.77 × the frame height / 1080 px from 10 % to 90 %.
     - It is 27.72 px at 2560×1080, 48.83 and 49.67 px at 1080×1920, and 55.52 px at 3840×2160.
   - With no value at 1080×1920, the edge goes from 10 % to 90 % in 1.02 px across and 5.44 px down (1 case).
+- Measured in a fifth run, on clips of 47, 46 and 20 frames:
+  - Clear All Strokes keeps the Mask Settings and Invert Mask. The palette shows them under "No Mask" too (3 cases).
+  - The rows are in the order of the clicks, not in the order of their frames (1 case).
+  - The delete button of a row moves the playhead to the frame of its click while other rows stay (4 cases).
+    - The delete button of the last row leaves the playhead. The list then shows "No Mask" (3 cases).
+  - A change of Quality moves the playhead to the reference frame, also after a delete of the first click (3 cases).
+    - It does not go to the frame of Click 1.
+  - Regenerate Object Mask > Selected Clips tracks the red frames. The bar is then blue, with the check (3 cases).
+    - Its key is bit-equal to that of Track Forward and Reverse on the same clicks (2 cases).
+  - Delete Object Mask > Selected Clips turns the tracked frames red. The clicks stay.
+    - The viewer then shows no map on any frame, the frames of the clicks too (2 setups, 5 frames).
+    - A render after it is bit-equal to the render before it (4 renders, 3 setups). Then the tracked frames are blue again.
+  - A render of a mask with no track gave a key of 1 on all frames but one (1 case).
+    - The frame of the click had the key of the click.
+  - On a clip with red frames, a click on another frame was refused with the message "Adding Point Failed" (1 case).
+  - Track Forward and Reverse ended on the last frame in 2 cases, and on frame 0 in 4 cases.
+    - Regenerate left the playhead on frame 0 in 2 cases, and on the last frame in 1 case. These rules are not known.
 - vidcut:
   - The Magic Mask is a part of a corrector of the grade of a clip ([design](design/analysis.md#subject-masks)).
   - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality, the Matte Finesse or one click.
   - `grade.mask.clear` deletes one click, the clicks of one frame (`at`), or all of them.
+    - With no click left, the track goes. Invert Mask, Quality and the Matte Finesse stay, as measured after Clear All Strokes.
+    - After a delete of the last click in another way, this is not measured.
   - Quality selects the model:
     - Faster: SAM 2.1 tiny. Better: SAM 2.1 large.
     - The usual Quality is Faster, as measured in a new project. It stays Faster after the first click.
@@ -6892,13 +6911,14 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The Click list has Overall Track and a row for each click, as measured.
     - The Overall Track bar shows the current tracked frames in blue, and the other tracked frames in red.
     - A row has its name, a delete button and its bar. A right-click on the name or the bar opens Delete Stroke.
-    - The delete button also moves the playhead to the frame of the click. Delete Stroke leaves the playhead (not measured).
+    - While other clicks stay, the delete button also moves the playhead to the frame of the click, as measured.
+    - The delete button of the last click leaves the playhead, as measured. Delete Stroke leaves the playhead (not measured).
     - The bars show the playhead as a line. A pick of a row selects the click, and the playhead stays.
   - The track buttons follow the measured rules. Each sends `grade.mask.track`, then `player.seek` to the measured end frame.
     - Track One Frame sends the `length` that reaches one frame past the current frames.
     - The track buttons are off while the reference frame has no click that is on.
     - Track Forward does nothing while the frames from the reference frame to the end of the clip are current, as measured.
-    - A change of Quality does not move the playhead. Whether Resolve goes to the first frame or to the reference frame is not measured.
+    - A change of Quality also sends `player.seek` to the reference frame, as measured.
   - Stop Tracking cancels the job of the track (`jobs.cancel`). It is not dim.
   - Go To Reference Frame goes to the reference frame.
   - Go To First Frame of Tracked Area and Go To Last Frame of Tracked Area follow the measured rule.
@@ -6913,8 +6933,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - A new click or a change of a click makes the map of its subject on its frame again.
     - Undo gives back the values and the tracked maps ([gotchas](gotchas.md#resolves-edits)).
   - The menu at the right of Reset has Clear All Strokes and Clear All Strokes at Current Frame. They act after the first click.
-    - Clear All Strokes sends `grade.mask.clear` with no click. It deletes the Magic Mask of the node, with its settings.
-    - The settings after Clear All Strokes are not measured.
+    - Clear All Strokes sends `grade.mask.clear` with no click. The palette keeps showing the Mask Settings, as measured.
     - Clear All Strokes at Current Frame sends `grade.mask.clear` with `at`. On a frame with no click, it sends nothing.
   - Mask Overlay is a button between Invert Mask and Mask Settings. `gui.page` with `mask_overlay` sets it too. It starts off (not measured).
     - While the palette is open, the viewer shows the picture of the current node, with the measured tint where its key is.
