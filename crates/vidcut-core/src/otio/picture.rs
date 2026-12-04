@@ -362,6 +362,7 @@ struct Placement {
     yaw: f64,
     anchor: [f64; 2],
     flips: [bool; 2],
+    linked: bool,
     crop: [f64; 4],
     softness: f64,
     scaling: ClipScaling,
@@ -412,6 +413,7 @@ fn placement(effects: &[Value]) -> Option<Placement> {
         yaw: number(YAW, 0.0)?,
         anchor,
         flips: [switch(FLIP_X)?, switch(FLIP_Y)?],
+        linked: !found.contains(&TRANSFORM) || switch(ZOOM_LINK)?,
         crop,
         softness: number(SOFTNESS, 0.0)?,
         scaling,
@@ -440,6 +442,7 @@ impl Placement {
         Picture {
             position: Some([rounded(0.5 + self.moved[0]), rounded(0.5 - self.moved[1])]),
             zoom: Some([rounded(zx), rounded(zy)]),
+            zoom_link: (!self.linked).then_some(false),
             rotation: Some(rounded(turn)),
             anchor: Some([rounded(0.5 + ax), rounded(0.5 - ay)]),
             pitch: (pitch != 0.0).then_some(pitch),
@@ -468,11 +471,12 @@ impl Placement {
             Some((_, p)) => read_keys(p, origin),
         };
         let mut picture = self.picture();
-        let zoom = merge(keys(ZOOM_X)?, keys(ZOOM_Y)?, self.zoom[0], self.zoom[1])?;
-        (picture.anchor_keys, picture.anchor_y) = match values.iter().find(|(k, _)| *k == ANCHOR) {
+        let (anchor, anchor_y) = match values.iter().find(|(k, _)| *k == ANCHOR) {
             None => (Vec::new(), Vec::new()),
             Some((_, p)) => read_point_keys(p, origin)?,
         };
+        picture.anchor_y_keys = crate::keyframes::y_keys(&anchor, &anchor_y);
+        picture.anchor_keys = anchor;
         picture.pitch_keys = keys(PITCH)?
             .into_iter()
             .map(|k| Keyframe {
@@ -487,9 +491,10 @@ impl Placement {
                 ..k
             })
             .collect();
-        (picture.zoom_keys, picture.zoom_y) = rounded_pair(zoom);
-        let moved = merge(keys(PAN)?, keys(TILT)?, self.moved[0], self.moved[1])?;
-        (picture.position_keys, picture.position_y) = placed_pair(moved);
+        picture.zoom_keys = placed_keys(keys(ZOOM_X)?, |v| v, 1.0);
+        picture.zoom_y_keys = placed_keys(keys(ZOOM_Y)?, |v| v, 1.0);
+        picture.position_keys = placed_keys(keys(PAN)?, |v| 0.5 + v, 1.0);
+        picture.position_y_keys = placed_keys(keys(TILT)?, |v| 0.5 - v, -1.0);
         picture.rotation_keys = keys(ROTATION)?
             .into_iter()
             .map(|k| Keyframe {
@@ -692,28 +697,15 @@ fn scale_handle(h: Option<Handle>, factor: f64) -> Option<Handle> {
     })
 }
 
-fn rounded_pair((x, y): (Vec<Keyframe>, Vec<f64>)) -> (Vec<Keyframe>, Vec<f64>) {
-    let keys = x
-        .into_iter()
+fn placed_keys(keys: Vec<Keyframe>, place: impl Fn(f64) -> f64, slope: f64) -> Vec<Keyframe> {
+    (keys.into_iter())
         .map(|k| Keyframe {
-            value: rounded(k.value),
+            value: rounded(place(k.value)),
+            in_handle: scale_handle(k.in_handle, slope),
+            out_handle: scale_handle(k.out_handle, slope),
             ..k
         })
-        .collect();
-    (keys, y.into_iter().map(rounded).collect())
-}
-
-fn placed_pair((x, y): (Vec<Keyframe>, Vec<f64>)) -> (Vec<Keyframe>, Vec<f64>) {
-    let mut keys = Vec::new();
-    let mut ys = Vec::new();
-    for (k, tilt) in x.into_iter().zip(y) {
-        keys.push(Keyframe {
-            value: rounded(0.5 + k.value),
-            ..k
-        });
-        ys.push(rounded(0.5 - tilt));
-    }
-    (keys, ys)
+        .collect()
 }
 
 pub(super) fn file_curve(
@@ -758,14 +750,14 @@ fn key_name(at: f64) -> String {
     }
 }
 
-fn point_curve(keys: &[Keyframe], y: &[f64], source: i64) -> Option<Value> {
+fn point_curve(keys: &[Keyframe], y: &[Keyframe], source: i64) -> Option<Value> {
     if keys.is_empty() {
         return None;
     }
     let mut out = serde_json::Map::new();
     for (k, ay) in keys.iter().zip(y) {
         let at = (k.frame - source) as f64;
-        let value = [rounded(k.value - 0.5), rounded(0.5 - ay)];
+        let value = [rounded(k.value - 0.5), rounded(0.5 - ay.value)];
         out.insert(
             key_name(at),
             json!({ "Value": value, "Variant Type": "POINTF" }),
@@ -844,7 +836,7 @@ pub(crate) fn effects(p: &Picture, g: i64, source: i64) -> Vec<Value> {
     let [pan, tilt] = moved_at(p.place());
     let (zoom, reach) = (Picture::ZOOM, (-REACH, REACH));
     let zoom_x = file_curve(&p.zoom_keys, None, source, |v| v, 1.0);
-    let zoom_y = file_curve(&p.zoom_keys, Some(&p.zoom_y), source, |v| v, 1.0);
+    let zoom_y = file_curve(&p.zoom_y_keys, None, source, |v| v, 1.0);
     let pan_keys = file_curve(
         &p.position_keys,
         None,
@@ -853,46 +845,32 @@ pub(crate) fn effects(p: &Picture, g: i64, source: i64) -> Vec<Value> {
         1.0,
     );
     let tilt_keys = file_curve(
-        &p.position_keys,
-        Some(&p.position_y),
+        &p.position_y_keys,
+        None,
         source,
         |v| moved_at([0.5, v])[1],
         -1.0,
     );
     let turn_keys = file_curve(&p.rotation_keys, None, source, |v| v, 1.0);
     let zx = p.zoom_keys.first().map_or(zx, |k| k.value);
-    let zy = p.zoom_y.first().copied().unwrap_or(zy);
-    let pan = p
-        .position_keys
-        .first()
-        .map_or(pan, |k| moved_at([k.value, 0.5])[0]);
-    let tilt = p
-        .position_y
-        .first()
-        .copied()
-        .map_or(tilt, |y| moved_at([0.5, y])[1]);
+    let zy = p.zoom_y_keys.first().map_or(zy, |k| k.value);
+    let pan = (p.position_keys.first()).map_or(pan, |k| moved_at([k.value, 0.5])[0]);
+    let tilt = (p.position_y_keys.first()).map_or(tilt, |k| moved_at([0.5, k.value])[1]);
     let turn = p.rotation_keys.first().map_or(p.turn(), |k| k.value);
-    let anchor_keys = point_curve(&p.anchor_keys, &p.anchor_y, source);
-    let (ax, ay) = match (p.anchor_keys.first(), p.anchor_y.first()) {
-        (Some(k), Some(y)) => (k.value, *y),
+    let anchor_keys = point_curve(&p.anchor_keys, &p.anchor_y_keys, source);
+    let (ax, ay) = match (p.anchor_keys.first(), p.anchor_y_keys.first()) {
+        (Some(k), Some(y)) => (k.value, y.value),
         _ => (ax, ay),
     };
     let pitch_keys = file_curve(&p.pitch_keys, None, source, |v| v, 1.0);
     let pitch = p.pitch_keys.first().map_or(p.pitch(), |k| k.value);
     let yaw_keys = file_curve(&p.yaw_keys, None, source, |v| v, 1.0);
     let yaw = p.yaw_keys.first().map_or(p.yaw(), |k| k.value);
-    let linked = match p.zoom_keys.is_empty() {
-        true => zx == zy,
-        false => p
-            .zoom_keys
-            .iter()
-            .zip(&p.zoom_y)
-            .all(|(k, y)| k.value == *y),
-    };
+    let linked = p.zoom_link != Some(false);
     let transform: Vec<Value> = [
         double_frames(ZOOM_X, zx, 1.0, zoom, zoom_x),
         double_frames(ZOOM_Y, zy, 1.0, zoom, zoom_y),
-        boolean(ZOOM_LINK, linked, true),
+        linked.then(|| plain(ZOOM_LINK, json!(true), json!(false), "Bool")),
         double_frames(PAN, pan, 0.0, reach, pan_keys),
         double_frames(TILT, tilt, 0.0, reach, tilt_keys),
         double_frames(ROTATION, turn, 0.0, (-100000.0, 100000.0), turn_keys),
@@ -1081,9 +1059,9 @@ mod tests {
         };
         let p = Picture {
             position_keys: vec![at(0.5)],
-            position_y: vec![0.5],
+            position_y_keys: crate::keyframes::y_keys(&[at(0.5)], &[0.5]),
             zoom_keys: vec![at(1.0)],
-            zoom_y: vec![1.0],
+            zoom_y_keys: crate::keyframes::y_keys(&[at(1.0)], &[1.0]),
             ..Picture::default()
         };
         let written = effects(&p, 0, 0);

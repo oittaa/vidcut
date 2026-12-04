@@ -2289,7 +2289,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - On Center and Offset, Ease Out on the first key and Ease In on the last key do not stay set ([gotchas](gotchas.md#resolves-edits)).
 - **Keyframes in vidcut:**
   - A Text title and a lower third take keyframes on the position, the zoom and the rotation of the text: `text_position`, `text_zoom` and `text_rotation`. A scroll takes them only on the position of its text.
-  - The zoom of the text is one keyframe for X and Y, as on a clip (§8.15).
+  - The zoom of the text is one keyframe for X and Y.
   - Each line of a lower third takes its own keyframes. `upper_position`, `lower_position` and the like in the `keyframes` requests name the line.
   - The picture of the clip takes keyframes as on a media clip, with the same names. Its opacity is the opacity of the whole title.
   - The Keyframes tab of a title has the rows of its clip's picture. It also has the rows Text Position, Text Zoom and Text Rotation. The text of a scroll has only Text Position.
@@ -2415,7 +2415,9 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Details: D75.
 - **How they play:** a clip covers the tracks below it only where its picture covers the frame. Its composite mode mixes it with them. Its opacity and its soft edges let them show through. Details: D75.
 - **Keyframes** (D75):
-  - Position is one keyframe for X and Y. Zoom is one keyframe for X and Y. The anchor point is one keyframe for X and Y.
+  - Position X, Position Y, Zoom X and Zoom Y each play keyframes of their own, at their own frames. Measured in 10 cases.
+  - The Zoom link does not change how keyed Zoom X and Zoom Y play.
+  - The anchor point is one keyframe for X and Y.
   - Rotation, Pitch and Yaw are values of their own. Each crop side, Softness and Opacity are values of their own.
   - The flips have no keyframes.
   - Dynamic Zoom has no Keyframe button. Its two boxes stay at the ends of the clip.
@@ -2474,7 +2476,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - Dynamic Zoom, Composite, Speed and the other Audio rows have no switch ([gaps](todo/gaps.md)).
     - The label of a value that is not at its default is in the accent color. Such a value has its own Reset button.
     - With several clips, the accent color and the Reset show when one of the clips has such a value. A value that is off has no accent color, and its Reset does nothing.
-    - The link button of Zoom turns the link on again, and makes Zoom Y equal to Zoom X. A picture with two different zooms shows the link off.
+    - The link button of Zoom shows the Zoom link of the clip, `zoom_link` of `picture.set`. The link stays on when Zoom X and Zoom Y differ.
+    - A click that turns the link on makes Zoom Y equal to Zoom X. The Reset of Zoom turns the link on.
   - vidcut: its Audio section has Volume, Pan, Mute, Compressor, Noise Reduction and Voice Isolation for the selected clips with sound.
     - Mute does what Mute and Unmute in the right-click menu of the clip do.
     - A drag on Volume sends one change on release. The sound does not change during the drag.
@@ -10789,13 +10792,16 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - **Keyframes:**
     - Position, zoom, rotation, the anchor point, pitch, yaw, each crop side, the crop softness and the opacity can have keyframes.
     - A keyframe is the volume `Keyframe`: a source frame, a value, an In handle and an Out handle (D81).
-    - Position stores X on the keyframe and Y beside it, one Y for each keyframe.
-    - Zoom and the anchor point do the same. The other values store one value.
+    - Position X and Position Y each have their own keyframes, with their own frames, values and handles. Zoom X and Zoom Y do the same.
+    - The anchor point keeps X and Y on the same frames. The other values store one value.
     - The curve between two keyframes is the volume Bezier curve ([gotchas](gotchas.md#resolves-renders)).
     - The curve changes the value itself. Thus a Zoom from 0.1 to 0.4 is 0.25 halfway. Position, Rotation and the crop change in the same way.
     - A handle value moves the key's own value.
-    - Position Y, zoom Y and anchor Y keep the handle frames and use a value offset of 0.
-    - Before the first keyframe the value is the first. After the last it is the last.
+    - Handles that `keyframes.set` gives to Position or Zoom go on X. Y gets the same handle frames, with a value offset of 0.
+    - Each axis plays its own keyframes. An axis with no keyframes keeps its plain value. Measured in 10 cases, within 0.0001.
+    - Before the first keyframe the value is the first. After the last it is the last. One keyframe gives its value on each frame.
+    - The Keyframes tab and the `keyframes` requests show one keyframe on each frame of X or Y ([todo](todo/keyframes.md)).
+      - Its value is the value of each axis on that frame. An edit of it changes X and Y on that frame.
     - With keyframes, that curve is the value. The plain value is not played.
     - A first keyframe does not change the plain value. When the last keyframes of a value go, the plain value returns.
     - The viewer and the export sample the curve at the source frame of each frame.
@@ -10912,7 +10918,12 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - The anchor point of Transform becomes the `anchor`.
     - Keyframes of position, zoom, rotation, the anchor point, pitch, yaw and crop are read and played when they fit this model.
     - A parameter vidcut does not key, or a keyframe it cannot read, leaves Transform, Cropping and Retime and Scaling on the clip, unplayed (D40).
-      - X and Y keys on different frames are such keyframes ([todo](todo/keyframes.md)). So are anchor point keys with Bezier handles.
+      - Anchor point keys with Bezier handles are such keyframes.
+    - Pan, Tilt, Zoom X and Zoom Y each have their own `Key Frames`. An import reads each list apart. An export writes each key as it was read.
+    - A time in `Key Frames` counts from the first frame of the clip, on an image sequence and on a still. Measured with keys from −86400 to 86424.
+    - `transformationZoomLink` is the Zoom link (`zoom_link`).
+      - With the link on, the export writes it with `Default Parameter Value` false and `Parameter Value` true. With the link off, the export leaves it out.
+      - An import reads the link from `Parameter Value`. A Transform without it has the link off.
     - Resolve imports its own file with anchor point, Pitch and Yaw keys, and gives the same keys.
     - Resolve imports a file that vidcut writes with these keys. It renders and exports the same keys.
     - Pitch and yaw are played, with or without keyframes (D93).

@@ -4360,7 +4360,6 @@ struct Gained {
 
 #[derive(Debug, Default)]
 pub struct Inspector {
-    unlinked: bool,
     held: Option<Held>,
     landing: Option<Landing>,
     gained: Option<Gained>,
@@ -4627,7 +4626,7 @@ fn key_mark(f: Field, p: &Project, at: i64, chosen: &[Chosen]) -> Option<KeyMark
     f.channel().filter(|_| chosen.len() == 1).and_then(|v| {
         let c = p.clip(&chosen[0].id)?;
         let picture = c.picture.clone().unwrap_or_default();
-        Some(mark(c, picture.keys_of(v), at))
+        Some(mark(c, &picture.keys_of(v), at))
     })
 }
 
@@ -5034,7 +5033,7 @@ fn group_values(tool: PictureTool) -> &'static [PictureValue] {
 }
 
 fn value_times(c: &Clip, v: PictureValue) -> Vec<i64> {
-    let keys = c.picture.as_ref().map_or(&[][..], |pic| pic.keys_of(v));
+    let keys = (c.picture.as_ref()).map_or_else(Vec::new, |pic| pic.keys_of(v).into_owned());
     keys.iter()
         .map(|k| c.key_time(k.frame).round() as i64)
         .collect()
@@ -5047,8 +5046,9 @@ fn group_mark(tool: PictureTool, p: &Project, at: i64, chosen: &[Chosen]) -> Opt
     let c = p.clip(&one.id)?;
     let keys: Vec<Keyframe> = group_values(tool)
         .iter()
-        .flat_map(|v| c.picture.as_ref().map_or(&[][..], |pic| pic.keys_of(*v)))
-        .copied()
+        .flat_map(|v| {
+            (c.picture.as_ref()).map_or_else(Vec::new, |pic| pic.keys_of(*v).into_owned())
+        })
         .collect();
     Some(mark(c, &keys, at))
 }
@@ -5072,8 +5072,7 @@ fn transform(
         (set, Some(!first.shown.transform_off), keys),
         acts,
         |ui, acts| {
-            let [zx, zy] = first.shown.sampled(first.frame as f64).scale();
-            let linked = !i.unlinked && zx == zy;
+            let linked = first.shown.zoom_link != Some(false);
             let zoom = if linked {
                 [Field::Zoom, Field::LinkedZoomY]
             } else {
@@ -7148,9 +7147,6 @@ impl Workspace {
         let Some(v) = field.channel() else {
             return;
         };
-        if v == PictureValue::Zoom {
-            self.inspector.unlinked = false;
-        }
         let keyed: Vec<&str> = chosen
             .iter()
             .filter(|c| c.stored.has_keys(v))
@@ -7165,9 +7161,12 @@ impl Workspace {
                 let mut base = plain.clone();
                 let now = c.stored.channel_at(v, c.frame as f64);
                 vidcut_core::keyframes::write_channel(&mut base, v, now);
-                let to = field.axes().iter().fold(base, |b, f| {
+                let mut to = field.axes().iter().fold(base, |b, f| {
                     f.put_at(&b, &c.shape, f.usual(), Some(c.frame))
                 });
+                if v == PictureValue::Zoom {
+                    to.zoom_link = None;
+                }
                 changed(&c.id, &plain, &to).map(|mut p| {
                     p["at"] = json!(at);
                     p
@@ -7775,18 +7774,14 @@ impl Workspace {
                 Direction::Forward.turn(d);
                 d.set_percent(Key::Speed.usual());
             }),
-            Act::Link(on) => {
-                self.inspector.unlinked = !on;
-                if on {
-                    self.send_pictures(chosen, |c| {
-                        let [zx, zy] = c.shown.scale();
-                        (zx != zy).then(|| Picture {
-                            zoom: Some([zx, zx]),
-                            ..c.shown.clone()
-                        })
-                    });
-                }
-            }
+            Act::Link(on) => self.send_pictures(chosen, |c| {
+                let [zx, zy] = c.shown.scale();
+                Some(Picture {
+                    zoom: (on && zx != zy).then_some([zx, zx]).or(c.shown.zoom),
+                    zoom_link: (!on).then_some(false),
+                    ..c.shown.clone()
+                })
+            }),
             Act::Flips([across, down]) => self.send_pictures(chosen, |c| {
                 Some(Picture {
                     flip_horizontal: across.unwrap_or(c.shown.flip_horizontal),
