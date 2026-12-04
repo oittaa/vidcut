@@ -946,6 +946,8 @@ The bar and the Jobs button:
   - Each copy of clips gives `Snapshot::copied_clip`: its name, the boxes to check and a count of the copies.
   - `Workspace::attributes_window` keeps the last choices for the same copy (`PasteChoice`).
 - The keyframe tray (`Workspace::keyframe_tray`) draws the same track rows under the lower timeline, on its `Scale`.
+  - It draws a block for each selected clip (`Workspace::tray_clips`). The block of the clip selected first has the rows of the tab. The other blocks only draw their keys (`Workspace::passive_rows`).
+  - `Editor::tray_all` keeps the choice of the tray's ⋯ menu (`Workspace::tray_header`).
   - The tray and the tab share one `Editor`. Thus a selection in one shows in the other.
   - `Editor::tray` tells which of the two draws. A box and the ease menu stay in the one where they started.
 
