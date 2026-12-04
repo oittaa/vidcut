@@ -1997,6 +1997,17 @@ impl Workspace {
                 ui.close();
             }
         }
+        let target = (self.project()).and_then(|p| resync_target(p, &self.snap.selection.clips));
+        if ui
+            .add_enabled(target.is_some(), egui::Button::new("Resync Clip"))
+            .on_disabled_hover_text("Select a clip that is off its source timecode")
+            .clicked()
+        {
+            if let Some(id) = target {
+                self.send("edit.resync", json!({ "clip": id, "how": "timecode" }));
+            }
+            ui.close();
+        }
         if ui
             .add_enabled(
                 !self.snap.selection.clips.is_empty(),
@@ -5057,6 +5068,18 @@ enum Toolbar {
     ZoomOut,
     ZoomIn,
     Summary,
+}
+
+fn resync_target(p: &Project, ids: &[String]) -> Option<String> {
+    let off: Vec<&Clip> = (ids.iter())
+        .filter_map(|id| p.clip(id))
+        .filter(|c| ops::linked::timecode_offset(p, c).is_some())
+        .collect();
+    let group = |c: &Clip| (c.link, c.link.is_none().then(|| c.id.clone()));
+    let first = off.first()?;
+    off.iter()
+        .all(|c| group(c) == group(first))
+        .then(|| off.iter().find(|c| c.video).unwrap_or(first).id.clone())
 }
 
 #[cfg(test)]
