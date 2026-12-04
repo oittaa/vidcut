@@ -1,3 +1,7 @@
 # Destination controls
 
-- The destination controls of the Edit page, one for each source track, with Automatically Create Tracks on Edit.
+- Measure Automatically Create Tracks on Edit with source tracks of other formats: stereo, 5.1 and Adaptive.
+- Measure the routing in more cases: a swap with a row that has no track, and the V1 control on another video track.
+- Measure a source control that is off over a track that has a clip.
+- Measure a row after the next new track: with A2 off and A3 on, and the timeline with only A1.
+- Measure the source controls with the other edits: Insert, Append, Place On Top, Replace and Fit to Fill.

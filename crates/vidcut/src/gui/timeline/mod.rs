@@ -1731,6 +1731,134 @@ impl Workspace {
             self.video_only = self.snap.video_only;
             self.audio_only = self.snap.audio_only;
         }
+        let id = egui::Id::unique("source-controls-rev");
+        let seen = ui.data(|d| d.get_temp::<u64>(id).unwrap_or(0));
+        if self.snap.source_controls_rev != seen {
+            ui.data_mut(|d| d.insert_temp(id, self.snap.source_controls_rev));
+            self.source_controls = self.snap.source_controls.clone();
+        }
+    }
+
+    fn source_shape(&self, p: &Project) -> Option<(bool, Vec<TrackFormat>)> {
+        if self.snap.open_generator().is_some() {
+            return Some((true, Vec::new()));
+        }
+        if let Some(k) = self.snap.open_compound() {
+            let sound = k.has_sound().then_some(TrackFormat::Stereo);
+            return (!self.snap.decompose_on_edit).then(|| {
+                (
+                    k.has_picture() || !k.has_sound(),
+                    sound.into_iter().collect(),
+                )
+            });
+        }
+        if self.snap.viewer != vidcut_core::request::ViewerMode::SourceClip {
+            return None;
+        }
+        let m = p.media(self.snap.source_media.as_deref()?)?;
+        let formats = m.info.sound_tracks().iter().map(|t| t.format).collect();
+        Some((m.info.video.is_some(), formats))
+    }
+
+    fn source_rows(&self, p: &Project) -> (Vec<TrackFormat>, Vec<(String, String)>) {
+        let Some((picture, formats)) = self.source_shape(p) else {
+            return (Vec::new(), Vec::new());
+        };
+        let target = self.target.as_deref().filter(|t| p.track(t).is_some());
+        let rows = self
+            .source_controls
+            .rows_of(picture, formats.len(), self.audio_only, target);
+        (formats, rows)
+    }
+
+    fn source_control(&mut self, ui: &mut egui::Ui, at: Rect, id: &str, rows: &[(String, String)]) {
+        let on = !self.source_controls.off.contains(id);
+        let r = header_button(ui, at, id, &format!("Source {id}"), on);
+        if r.clicked() {
+            let mut off = self.source_controls.off.clone();
+            if on {
+                off.insert(id.to_string());
+            } else {
+                off.remove(id);
+            }
+            self.source_controls.off = off.clone();
+            self.send("gui.source_tracks", json!({ "off": off }));
+        }
+        if !id.starts_with('A') {
+            return;
+        }
+        r.context_menu(|ui| {
+            for (other, _) in rows.iter().filter(|(o, _)| o.starts_with('A') && o != id) {
+                if ui.button(other).clicked() {
+                    let next = self.source_controls.swapped(id, other);
+                    self.send("gui.source_tracks", json!({ "rows": next.rows }));
+                    self.source_controls = next;
+                    ui.close();
+                }
+            }
+        });
+    }
+
+    fn source_only_rows(
+        &mut self,
+        ui: &mut egui::Ui,
+        lower_rect: Rect,
+        rows: &Rows,
+        p: &Project,
+        source: &(Vec<TrackFormat>, Vec<(String, String)>),
+    ) {
+        let (formats, all) = source;
+        let mut lone: Vec<(usize, &String, &String)> = all
+            .iter()
+            .filter(|(id, row)| id.starts_with('A') && p.track(row).is_none())
+            .filter_map(|(id, row)| Some((row[1..].parse().ok()?, id, row)))
+            .collect();
+        lone.sort();
+        let Some(bottom) = rows
+            .rows
+            .iter()
+            .filter(|r| p.track(&r.track).is_some())
+            .map(|r| r.rect.rect.bottom())
+            .reduce(f32::max)
+        else {
+            return;
+        };
+        for (k, (_, id, row)) in lone.into_iter().enumerate() {
+            let top = bottom + k as f32 * geometry::SOURCE_ROW;
+            let line = Rect::from_min_max(
+                pos2(lower_rect.left() + 2.0, top),
+                pos2(lower_rect.left() + HEADER - 4.0, top + geometry::SOURCE_ROW),
+            );
+            if !line.intersects(rows.area) {
+                continue;
+            }
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(line));
+            child.set_clip_rect(line.intersect(child.clip_rect()));
+            let (at, rest) = geometry::source_strip(line);
+            self.source_control(&mut child, at, id, all);
+            let format = id[1..]
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| formats.get(n - 1))
+                .map_or(String::new(), |f| f.label());
+            let c = theme::colors();
+            let font = egui::TextStyle::Small.resolve(child.style());
+            let painter = child.painter();
+            painter.text(
+                rest.right_center() - vec2(4.0, 0.0),
+                Align2::RIGHT_CENTER,
+                row,
+                font.clone(),
+                c.text_dim,
+            );
+            painter.text(
+                rest.right_center() - vec2(geometry::HEADER_LABEL + 6.0, 0.0),
+                Align2::RIGHT_CENTER,
+                format,
+                font,
+                c.text_dim,
+            );
+        }
     }
 
     pub(crate) fn edit_only_toggles(&mut self, ui: &mut egui::Ui, size: f32) {
@@ -1997,6 +2125,17 @@ impl Workspace {
                 ui.close();
             }
         }
+        let target = (self.project()).and_then(|p| resync_target(p, &self.snap.selection.clips));
+        if ui
+            .add_enabled(target.is_some(), egui::Button::new("Resync Clip"))
+            .on_disabled_hover_text("Select a clip that is off its source timecode")
+            .clicked()
+        {
+            if let Some(id) = target {
+                self.send("edit.resync", json!({ "clip": id, "how": "timecode" }));
+            }
+            ui.close();
+        }
         if ui
             .add_enabled(
                 !self.snap.selection.clips.is_empty(),
@@ -2152,6 +2291,7 @@ impl Workspace {
     }
 
     fn track_headers(&mut self, ui: &mut egui::Ui, lower_rect: Rect, rows: &Rows, p: &Project) {
+        let source = self.source_rows(p);
         for row in &rows.rows {
             let r = row.rect.rect;
             if !r.intersects(rows.area) {
@@ -2171,6 +2311,10 @@ impl Workspace {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
             child.set_clip_rect(rect.intersect(child.clip_rect()));
             child.spacing_mut().button_padding.x = 3.0;
+            let (source_at, rect) = geometry::source_strip(rect);
+            if let Some((id, _)) = source.1.iter().find(|(_, r)| *r == t.id) {
+                self.source_control(&mut child, source_at, id, &source.1);
+            }
             let parts = geometry::header_parts(rect);
             label_line(&child, parts.label);
             let area = child.interact(
@@ -2338,6 +2482,7 @@ impl Workspace {
                 self.solo_button(&mut child, parts.icons[2], t, p);
             }
         }
+        self.source_only_rows(ui, lower_rect, rows, p, &source);
     }
 
     fn solo_button(&mut self, ui: &mut egui::Ui, at: Rect, t: &Track, p: &Project) {
@@ -5057,6 +5202,18 @@ enum Toolbar {
     ZoomOut,
     ZoomIn,
     Summary,
+}
+
+fn resync_target(p: &Project, ids: &[String]) -> Option<String> {
+    let off: Vec<&Clip> = (ids.iter())
+        .filter_map(|id| p.clip(id))
+        .filter(|c| ops::linked::timecode_offset(p, c).is_some())
+        .collect();
+    let group = |c: &Clip| (c.link, c.link.is_none().then(|| c.id.clone()));
+    let first = off.first()?;
+    off.iter()
+        .all(|c| group(c) == group(first))
+        .then(|| off.iter().find(|c| c.video).unwrap_or(first).id.clone())
 }
 
 #[cfg(test)]

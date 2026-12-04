@@ -791,10 +791,11 @@ pub(super) fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> 
     Ok(())
 }
 
-fn put_whole(p: &mut Project, id: &str, grade: Grade) -> Result<()> {
+fn put_whole(p: &mut Project, id: &str, mut grade: Grade) -> Result<()> {
     checked(&grade)?;
-    let grade = (!grade.is_usual(p.frame_size())).then_some(grade);
     let (ti, ci) = locate(p, id)?;
+    super::grade_mattes::fit(p, &p.tracks[ti].clips[ci], &mut grade);
+    let grade = (!grade.is_usual(p.frame_size())).then_some(grade);
     let c = &mut p.tracks[ti].clips[ci];
     let mut picture = c.picture.take().unwrap_or_default();
     picture.grade = grade;

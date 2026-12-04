@@ -3892,6 +3892,8 @@ impl Speed {
                 value: s.speed,
                 in_handle: None,
                 out_handle: None,
+                step: None,
+                repeat: None,
             })
             .collect()
     }
@@ -4516,7 +4518,7 @@ impl Title {
     pub const LOWER_DOWN: f64 = 0.78;
     pub const UPPER_DROP: f64 = 0.02;
     pub const SCROLL_IN: f64 = 0.01;
-    pub const SCROLL_LINE: f64 = 4.0 / 3.0;
+    pub const SCROLL_POINT: f64 = 4.0 / 3.0;
     pub const SCROLL_LEAD: f64 = 10.0;
     pub const SCROLL_SIZE: f64 = 108.0;
     pub const UPPER_SIZE: f64 = 48.0 / 1080.0;
@@ -4716,7 +4718,7 @@ impl Title {
     }
 
     pub fn scroll_em(text: f64, pixel: f64) -> u32 {
-        (text / pixel * Self::SCROLL_LINE).round().max(1.0) as u32
+        (text / pixel * Self::SCROLL_POINT).round().max(1.0) as u32
     }
 
     pub fn scroll_gap(screen: u32, pixel: f64) -> f64 {
@@ -6133,6 +6135,29 @@ pub struct MagicMask {
     /// there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub maps: Vec<MaskMap>,
+    /// The paint strokes, in the order that they came, 256 at most. Each
+    /// acts on its frame only, after the maps and before the Matte Finesse.
+    /// Left out when there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strokes: Vec<MaskStroke>,
+}
+
+/// A paint stroke of a Magic Mask: a line with round ends and a hard edge.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MaskStroke {
+    /// The source frame of the stroke, counted as the `frame` of a
+    /// `GradeKey` is.
+    pub frame: i64,
+    /// The points of its middle line, 1 to 2048, each `[x, y]` from 0 to 1
+    /// across and down the frame. One point gives a round dot.
+    pub points: Vec<[f64; 2]>,
+    /// Its width, from 0 to 1, as a part of the frame width. A stroke is at
+    /// least one pixel wide.
+    pub width: f64,
+    /// A Subtract Paint Stroke: the mask is 0 under it. Left out for an Add
+    /// Paint Stroke, under which the mask is 1.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub subtract: bool,
 }
 
 impl MagicMask {
@@ -11986,6 +12011,39 @@ pub struct Keyframe {
     /// The Out handle, which shapes the change after the keyframe.
     #[serde(rename = "out", default, skip_serializing_if = "Option::is_none")]
     pub out_handle: Option<Handle>,
+    /// A step to the next keyframe in place of the curve. Left out for the
+    /// curve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<KeyStep>,
+    /// A repeat: `loop` or `ping_pong` on its first keyframe, and `end` on
+    /// its last. Left out on the other keyframes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<KeyRepeat>,
+}
+
+/// How a value goes from a keyframe to the next one in a step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyStep {
+    /// The value holds up to the frame before the next keyframe.
+    In,
+    /// The value is the next keyframe's from the frame after this one.
+    Out,
+}
+
+/// A part of a repeat of keyframes. A repeat goes on up to the next
+/// keyframe after its `end`, or to the end of the clip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyRepeat {
+    /// From here, the curve up to the `end` plays again and again. The
+    /// frame of the `end` shows the value of this keyframe.
+    Loop,
+    /// From here, the curve plays forward to the `end` and back again,
+    /// again and again.
+    PingPong,
+    /// The last keyframe of a repeat.
+    End,
 }
 
 /// A Bezier handle of a keyframe: a point `frames` and `value` from it.

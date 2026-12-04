@@ -214,13 +214,40 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
       - A pasted keyframe can be past the clip's ends (p. 1258).
       - `keyframes.copy`, `keyframes.cut` and `keyframes.paste` do this.
     - Keyframes and clips share one clipboard. A copy of keyframes replaces the copied clips, and a copy of clips replaces the copied keyframes.
+      - Each place pastes only its own kind. Ctrl+V in the timeline pastes no keyframes, and Ctrl+V in the tab or the tray pastes no clips.
     - The ⋯ menu has Reverse Keyframes (pp. 1264, 1267). It runs the selected keyframes backward over their span.
       - Each keyframe goes as far from the last as it was from the first. It keeps its value, and it stays selected.
       - Its In and Out handles change places. Thus Ease In becomes Ease Out.
       - The span is that of all the selected keyframes. Thus the timing between the values stays.
       - A reversed keyframe takes the place of a keyframe on its new frame.
       - Speed keyframes do not reverse. `keyframes.reverse` does this.
-      - Each place pastes only its own kind. Ctrl+V in the timeline pastes no keyframes, and Ctrl+V in the tab or the tray pastes no clips.
+    - The curve view has the buttons Step In and Step Out (p. 1266). Measured on Opacity in 4 cases.
+      - Each changes each segment between two selected keyframes that are next to each other. The other segments do not change.
+      - Step In: the value holds the earlier keyframe's value up to the frame before the later keyframe. The later keyframe's frame has its own value.
+      - Step Out: from the frame after the earlier keyframe, the value is the later keyframe's value, up to and including the later keyframe.
+      - A selection with an unselected keyframe between two selected ones changes nothing. One selected keyframe changes nothing. Measured in 5 cases.
+      - `keyframes.step` does this. `none` gives the curve back.
+      - vidcut: the Keyframes tab and the tray have no Step In or Step Out button yet ([todo](todo/keyframes.md)).
+      - vidcut: an ease does not take a step off.
+      - vidcut: the anchor point, the position of a title's text and speed take no step and no loop.
+        - A request without `keys` skips these values.
+    - The ⋯ menu of the curve view has Loop Type: No Loop, Loop, Ping Pong and Relative. Measured on Opacity in 7 cases.
+      - Loop: the first selected keyframe is at f, and the last is at l. The value at frame t is the curve at f + ((t − f) mod (l − f)).
+      - Thus the frame of l shows the value of f. The value of l is on no frame.
+      - Ping Pong: the curve plays forward from f to l, then back from l to f, again and again. Each keyframe's value is on its frame.
+      - Before f, the curve does not change. A step in the span repeats with it.
+      - With no keyframe after l, the repeat goes on to the end of the clip.
+      - A keyframe after l stops the repeat. That keyframe has its own value, and the curve from it on does not change.
+      - `keyframes.loop` does this, and `none` is No Loop. vidcut has no Relative ([todo](todo/keyframes.md)).
+      - vidcut: the Keyframes tab and the tray have no Loop Type menu yet ([todo](todo/keyframes.md)).
+      - vidcut: one selected keyframe takes no repeat. No Loop takes off each repeat that has a selected keyframe.
+      - vidcut: the removal of the first or the last keyframe of a repeat takes the repeat off. Resolve is not measured.
+        - So does a move that puts the first keyframe on or after the last.
+        - Two repeats that come to overlap keep only the earlier one.
+        - Reverse Keyframes takes off the steps of the reversed keyframes, and each repeat that starts or ends on one.
+      - vidcut plays Loop and Ping Pong on each value as on Opacity. Other values are not measured.
+    - Resolve's OTIO export has no field for a step or a loop. It writes the keyframes as they are. Measured in 7 clips.
+      - vidcut writes them as they are too. Its own metadata keeps the step and the repeat of each keyframe.
     - The header has the buttons Linear, Ease In, Ease In and Out, and Ease Out (pp. 1262–1263). Each sets its ease on all the selected keyframes.
       - A button is off when no selected keyframe takes its ease.
       - The eases are the curves of the volume line ([gotchas](gotchas.md#resolves-renders)). The anchor point's keyframes take no ease (D92).
@@ -296,7 +323,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
     - After them, vidcut has Add Title (D66), Add Subtitle, Re-time Subtitles to Speech (§8.12) and Ripple Delete Silence (§9).
   - **Timeline** in the menu bar: Create Subtitles from Audio is under AI Tools (p. 1234).
     - vidcut: the menu also has Keyframes and Audio Scrubbing. The other items of Timeline Actions follow.
-  - **Edit Actions:** Trim Start to Playhead, Trim End to Playhead.
+  - **Edit Actions:** Trim Start to Playhead, Trim End to Playhead, Resync Clip (Resolve 21.2.1).
 - **Timeline buttons** (p. 649): Ripple On, Dynamic Trim, Split, Marker. After them is the Keyframes button, which shows the keyframe tray (p. 1259).
   - vidcut also has a Snap button among them.
   - The buttons are spread evenly across their row.
@@ -939,7 +966,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - The clips of a locked track are stippled. The clips of a disabled track are dimmed.
 - A disabled clip is dull. A muted clip shows a mute icon.
 
-**Track headers** (pp. 647, 650, 678, 717): Enlarge (one track at a time), Lock, Solo (audio), Mute (audio) and Video Enable icons (D43).
+**Track headers** (pp. 647, 678, 717): Enlarge (one track at a time), Lock, Mute (audio) and Video Enable icons (D43).
 - The Mute of a video row shows the state of the audio track of its label.
   - A click sets each audio track that holds the linked sound of its clips to the other state. Other audio tracks do not change.
   - The tooltip is Mute Track or Unmute Track.
@@ -949,9 +976,10 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - Each icon has its own column from the left, the same on each track. A track without an icon leaves its column empty.
 - A subtitle track has Lock and Enable only, in the Lock and Video Enable columns.
 - The labels of the tracks (V1, A1, ST1) are plain text in a column at the right end of the headers. A line separates the column from the icons.
-- The Solo icon (S) is between Lock and Mute. A video track has no Solo (Resolve Studio 21.2.1).
-- The S of a track header is the S of the Mixer strip of that track. The Mixer shows each change of the header at once (4 cases).
-- vidcut: the S acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9). A video track leaves its column empty.
+- A Solo icon (S) is between Lock and Mute.
+- On the Edit page, the S of an audio track header is the S of its Mixer strip. The Mixer shows each change at once (4 cases).
+- On the Edit page, a video track header has no Solo (Resolve Studio 21.2.1, p. 824). The Solo of a video row here is not measured.
+- vidcut: the S of an audio row acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9). A video row leaves its column empty.
 - vidcut: the name of a track shows between the icons and the label, when the track has a name. A subtitle track always shows its name.
 
 **Automatic tools** (p. 690):
@@ -1091,7 +1119,31 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
     - vidcut: the clip menu of a clip with an offset has the four fixes. `edit.resync` refuses a fix that is off.
   - **Resync Clip** (p. 646, Edit Actions on the Cut page) puts a clip that slipped from the rest of the program back in sync.
     - It does not change a linked clip that has an offset to its group. The four fixes change it.
-    - vidcut has no Resync Clip.
+    - In the 5 cases of one timeline, it moves the clip on its track until its source timecode is the timeline timecode (Resolve 21.2.1).
+      - The offsets are +5, −12, −7, +5 and +10 frames. The move is the offset.
+      - The source start and the length do not change. Thus the clip does not slip.
+      - The moved clips are cameras of a Sync Bin. V1 of that timeline is on the timeline timecode.
+      - Thus a sync to the timeline timecode and a sync to the other synced clips give the same move.
+    - In 4 other cases, Resync Clip changed nothing. Each has the same two clips of one file, which starts at 01:00:00:00:
+      - Clip 1 at frame 0 plays from source frame 50. Clip 2 at frame 100 plays from source frame 300.
+      - Thus the two clips cannot both be on the timeline timecode. Clip 1 is on it only with a timeline start of 01:00:02:00. The reads do not give the start.
+      - `x-ap-p35r-bc25`: the sound of clip 1 is 10 frames late. With clip 1 selected, and with nothing selected, Resync Clip changed nothing.
+      - `x-ap-p35s-bc25`: the sound of clip 1 is slipped 10 frames. `x-ap-p35w-bc25`: it is dragged 10 frames later. Resync Clip changed nothing.
+    - What tells the 4 cases apart from the 5 cases is [not measured](todo/gaps.md).
+    - The linked sound clip moves with the picture (1 case).
+    - The moved clip writes over the clips at its new place on its track (1 case). The clips on other tracks do not change.
+    - It also acts on a clip that shows no sync warning (1 case).
+    - The playhead does not move (5 cases). Undo takes it back in one step (1 case).
+    - The sync warning is a red icon at the lower left of a clip, before its duration (p. 711). It has no tooltip.
+      - It showed on 4 clips that Source Overwrite put down and a slip then moved. Resync Clip removed it.
+      - It did not show on 5 clips that a script put down off their timecode. Thus what sets it is [not measured](todo/gaps.md).
+    - vidcut: Resync Clip in Edit Actions acts on the selected clip, with its linked clips. How Resolve picks the clip is not measured.
+      - It is off when no selected clip is off its source timecode, or when the selected clips that are off belong to two groups.
+      - `edit.resync` with `how` `timecode` does the same for one clip.
+      - The linked clips move with it, and it writes over the clips in the way, as in Resolve (1 case each).
+      - A clip with a speed change, or with no source timecode, does not take it (not measured).
+      - vidcut moves each clip that is off its source timecode. Thus it moves clip 1 of `x-ap-p35r-bc25`, which Resolve did not move ([todo](todo/gaps.md)).
+      - vidcut shows no sync warning.
 
 ## 7. Edit functions (pp. 696–701)
 
@@ -1398,6 +1450,37 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - A clip already on the timeline stays as it is. vidcut has no clip of a group on the timeline: Source Overwrite makes clips of one file ([todo](todo/sync-bin.md)).
 - **Cancel,** Escape or the close button changes nothing.
 
+### 7.6 Source controls (pp. 896–897, 968–970)
+
+Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture and four mono sound tracks (7 cases).
+
+- The header of each track has the source control at the left and the destination control at the right.
+  - Both have the label of the track: V1, A1, A2.
+  - A source track with no timeline track has a row under the last audio track. The row shows the format of the source track, for example 1.0.
+  - These rows show also with Automatically Create Tracks on Edit off.
+- A source control that is off puts nothing on its track. The track stays empty (p. 970, 4 cases, with the option on and off).
+  - With V1 off, the sound goes on its rows.
+- A right-click on a source control gives a menu of the other source tracks (p. 969, 1 case).
+  - A choice swaps the two source controls between their rows.
+  - The edit puts each source track on the row of its control.
+- **Automatically Create Tracks on Edit** is in Edit > Edit Options. It is on by default (p. 896).
+  - On, a source track with no timeline track gets a new track at the end (4 cases). A mono source track gets a mono track.
+  - Off, such a source track is left out. The edit makes no track (3 cases).
+- Edit > Edit Options also has Switch to Timeline After Edit (on) and Decompose Compound Clips On Edit (off).
+- One undo takes back the edit and the tracks that it made (4 cases). The option, the source controls and their rows stay.
+- **vidcut:**
+  - The source controls show when the Source viewer has a clip, a compound clip or a generator.
+  - A click on a source control turns it off or on. A right-click on the control of a sound track swaps it with the control that you choose.
+  - `gui.source_tracks` sets the controls: `off`, and the sound tracks that change places (`rows`). They are not in the project, and an undo does not change them.
+  - Each edit from the GUI gives the controls as its `source_tracks`. A script gives `source_tracks` to an edit request.
+  - A sound track that `source_tracks` does not name goes on the audio track of the picture's number, plus its number minus 1.
+  - With V1 off, Audio Only or an audio track as the target, the first sound track that is on goes first. Each sound track goes on its row.
+  - Two source tracks on one track are refused.
+  - `preferences.set` with `editing.create_tracks_on_edit` sets the option. The Edit menu has Edit Options > Automatically Create Tracks on Edit.
+  - A timeline that an edit makes has no audio track. With the option off, an edit still makes A1 there, because a new timeline in Resolve has A1.
+  - A row after the next new track makes the tracks before it too. This is not measured ([todo](todo/destination-controls.md)).
+  - vidcut does not have Switch to Timeline After Edit.
+
 ## 8. Timeline editing (Ch. 36, pp. 715–732)
 
 ### 8.1 Selection (pp. 719–720)
@@ -1408,7 +1491,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Alt+Shift+V selects all clips under the playhead.
   - Shift+V selects one clip under the playhead (pp. 889, 900, 942).
     - It takes the lowest track that has a clip there.
-    - The manual ties this key to the Source Track Selector of the Edit page. vidcut has no such control.
+    - The manual ties this key to the Source Track Selector of the Edit page. vidcut does not tie it to the source controls ([§7.6](#76-source-controls-pp-896897-968970)).
   - Ctrl+Left and Ctrl+Right select the previous or the next clip. Ctrl+Up and Ctrl+Down select a clip on another track (pp. 825, 900).
     - Measured in Resolve 21.2 on one timeline of 3 video and 2 audio tracks, with gaps, a locked track and linked pairs:
       - Ctrl+Right selects the next clip on the same track, also across a gap. Ctrl+Left selects the previous clip.
@@ -1613,6 +1696,23 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 - Resolve has named timeline backups, as copies beside the project.
 - A new change discards the steps that could be redone. vidcut keeps them as a version (vidcut's versions, below).
 - Details: D55.
+- **The playhead after an edit, an undo and a redo** (measured in Resolve Studio 21.2.1, on the Edit page):
+  - Insert, Overwrite, Place on Top, Ripple Overwrite and Append at End put the playhead at the end of the new clip (1 case each).
+  - Replace, Split and Delete do not move the playhead (4 cases).
+  - Ripple Delete moved the playhead with the clips after the cut. It stayed on the same frame of the next clip (1 case).
+  - After an edit that moved the playhead, one undo puts the playhead where it was before the edit (9 cases).
+    - This is so also when the user moved the playhead after the edit (3 cases).
+    - Thus the undo sets the old frame. It does not move the playhead back by the distance of the edit.
+  - A redo puts the playhead where the edit put it (5 cases). A redo after a move of the playhead is 1 case.
+  - The undo and the redo of an edit that did not move the playhead do not move it (3 cases: Replace, Split and Delete).
+  - The edit, its new tracks and its move of the playhead are one undo step.
+  - vidcut: a step keeps the frames of the playhead before and after an edit that moved it. Undo and redo put the playhead there.
+    - An undo of several steps goes to the frame before the oldest of them that moved the playhead (not measured).
+    - A redo of several steps goes to the frame after the newest of them that moved the playhead (not measured).
+    - A drag onto the timeline does not move the playhead. Thus its undo does not move it either.
+    - An edit without a GUI has no playhead. Its undo in a GUI does not move the playhead.
+    - Going to a step in the History window keeps its own rule (below).
+    - vidcut's Ripple Delete does not move the playhead ([todo](todo/gaps.md)).
 - **vidcut's undo history:**
   - The history lives inside the `.vidcut` file. Thus it stays after a restart, between CLI runs, and when the file moves.
   - It keeps up to 131,072 steps ([design/requests.md](design/requests.md#undo-history)).
@@ -1938,7 +2038,6 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - `subtitles.import` with `media` is Insert Selected Subtitles to Timeline Using Timecode. With no cue to put, it makes no track.
     - With `timecode` false, it counts the times of the file from the start of the timeline.
     - A drop on a subtitle track puts the cues on that track, and they overwrite the cues there.
-    - Undo does not put the playhead back after the insert.
   - Details: D58; [gotchas](gotchas.md#resolves-imports).
 - **Export** (pp. 1247–1248):
   - File > Export Subtitle, or Export Subtitle on a subtitle track header, writes a track as SRT or WebVTT.
@@ -5819,21 +5918,30 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
       - With no clip matte, the submenu has only one line (1 clip).
       - The clip mattes and the timeline mattes are in name order, not in the order of their adding (4 menus).
       - `mk_[0000-0029].png` came before `mk10_[0000-0009].png` (1 menu).
+      - 9 clip mattes came in this order: `a 1`, `a_1`, `A1`, `a-1`, `a1x`, `a2`, `a10`, `b` and `B2` (1 menu).
+        - The digits sort by their value. Case does not count. A space and `_` come before a digit.
+        - `a-1` comes after `A1`. Thus `-` does not count in the first compare. The full rule is not measured.
+      - With a timeline matte on the node, Timeline Mattes and that matte have a check mark (1 case).
       - Select Matte shows a check mark on the matte of the node. Add Matte shows none.
     - Add Matte puts the matte node below and to the left of the node. Its Alpha goes to the key input of the node.
     - A new matte node has Use Lum for Alpha Output on.
     - The menu of a matte node: Reset Node Grade, Node Label, Node Color, Lock Node, Add Node and Delete Node.
       - Then it has Use Lum for Alpha Output and Select Matte.
+    - The Add Node submenu of a matte node has one item: Add Serial, with Alt+S (3 nodes).
     - Select Matte changes the file of the node. The label changes to the new name, and the links stay (5 changes).
       - It turns Use Lum on for a file with no alpha, and off for a file with alpha (3 changes).
     - The node shows the name of its file. A long name is cut at the width of the node, with "..." (3 nodes).
       - The Node Label field has the full name (2 nodes).
-    - A drag of a pool clip into the Node Editor gives a matte node with no links. The file becomes a clip matte of the clip (1 case).
+    - A drag of a pool clip into the Node Editor gives a matte node at the drop point, with no links (3 cases).
+      - The file becomes a clip matte of the clip, the last in the order of their adding (3 cases).
+      - A drag of a clip matte gives no node (3 cases).
+      - A drag of a timeline matte gives a matte node. The file also becomes a clip matte, and stays a timeline matte (1 case).
     - The matte frame is the source frame of the clip, from the first frame of the file (5 cases).
       - The numbers in the file names of the matte and the source timecode do not count.
       - A matte with fewer frames loops: the matte frame is the source frame modulo its number of frames (5 cases).
       - A still matte is on each frame (1 case).
-      - On a clip of a sequence numbered from 100, each matte stayed on its frame 0 (4 mattes, 1 clip). The cause is not measured.
+      - The numbers of an image sequence do not count. Sequences from 0, 1, 10 and 100 gave the same frames (12 cases).
+      - A clip that a script made with a source range outside its file stayed on matte frame 0. Its frames are not measured.
     - The matte fits into the frame, in the middle (3 cases). Each output is 0 outside the picture of the matte.
       - The edges of a scaled matte ring. The values go below 0 and above 1, with no clip (2 cases).
     - Red, Green and Blue give the channels of the file. Use Lum does not change them, and the alpha does not multiply them.
@@ -5845,6 +5953,33 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
     - Delete Node on a matte node removes its link. The key input of the node then gives 1, and Undo gives back both (1 case).
     - The remove of a clip matte keeps the matte nodes that use it, with their labels and links (3 cases).
       - Each output then gives 0, and Select Matte shows no check mark. Undo gives back the matte (1 case).
+    - The remove of a timeline matte that matte nodes use opens no dialog (3 cases).
+      - Each output then gives 0. The nodes keep their labels and links. Select Matte shows no check mark (3 cases).
+      - Undo gives back the matte, the last in the pool, and the same values (3 cases).
+    - A copy of a grade to another clip by `CopyGrades` of the script API gives each matte node a matte of that clip:
+      - A clip with a clip matte of the same file gets that clip matte (4 targets).
+      - Else, a clip with clip mattes gets the first of them in the order of their adding, not of their names (4 targets).
+      - Else, the clip gets the first timeline matte (3 targets). It is not the first by name. The order of adding is 1 case.
+      - The label of the node becomes the name of that matte. A node on a timeline matte keeps it on each clip (4 targets).
+      - Not measured: timeline mattes in other bins, and a copy in the Node Editor.
+    - The Key palette of a matte node, on 1920 x 1080:
+      - With Lock Matte on, the matte follows the Zoom, Pan and Rotation of the Edit page (3 cases).
+      - With Lock Matte off, it does not follow them (3 cases). Then the transform of the Key palette acts (7 renders).
+      - With Lock Matte on, that transform does not act. Its fields are grey and keep their values (3 cases).
+      - A unit of Pan or Tilt is 1/4096 of the frame on its axis: Pan 300 moves 140.6 pixels (3 cases, 2 axes).
+        - The Pan of the Edit page is in pixels. Not measured: another frame size.
+      - A positive Pan moves the matte right, and a positive Tilt moves it up. Zoom acts about the middle of the frame (2 cases).
+      - Rotate 90 turns the matte the other way from Rotation 90 of the Edit page (1 case each).
+      - A Pan of a part of a pixel resamples the matte, and its edges ring (2 cases).
+      - The matte frame is (s + Offset) modulo its number of frames N. s is the source frame from the first file (12 cases).
+      - With Freeze on and Loop off, the matte frame is Offset on each frame. With Offset outside 0 to N − 1, each output is 0 (5 cases).
+      - Lock Matte does not change the matte frame (5 cases).
+      - The settings stay after Select Matte, also to a timeline matte (4 cases). A copy of the grade takes them along (4 targets).
+    - The picture in a matte node and in the Key palette is its Alpha output in gray (3 mattes).
+      - Thus it is the luma with Use Lum on, and the alpha of the file with it off. The colors do not show.
+      - The node makes its picture at Select Matte, on the frame of the playhead. It does not follow the playhead (2 moves).
+      - The picture in the Key palette follows the playhead (2 frames).
+      - After the remove of a timeline matte, the node picture is black. After the remove of a clip matte, it stays.
   - vidcut:
     - `grade.add` with `matte` adds a matte node of the pool item `matte`. With `node`, it acts as Add Matte on that corrector.
     - `grade.connect` with `key` and `output` 1, 2 or 3 links Red, Green or Blue. These go only to a key input or the Alpha Output.
@@ -5852,13 +5987,21 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
     - A matte node takes the item of its clip, the clip mattes of that item and the timeline mattes.
     - Only the clip grade of a clip of a file has matte nodes. Group grades, the timeline grade, compound clips and generators have none.
     - The menu of a corrector ends with Add Matte. The menu of a matte node has no Reset Node Grade, and vidcut has no Node Color.
-    - The Add Node submenu of a matte node has Add Serial (not measured).
-    - In the name order, a mark comes before a digit and a digit before a letter, as measured. Other names are not measured.
+    - The Add Node submenu of a matte node has Add Serial with Alt+S, as measured.
+    - The name order:
+      - Case does not count. A run of digits counts as its value. A mark comes before a digit, and a digit before a letter.
+      - `-` does not count at first. Of two names that are then the same, the one with fewer `-` comes first.
+      - These rules give the measured orders. Other names are not measured.
+    - With a timeline matte on the node, Timeline Mattes and that matte have a check mark, as measured.
     - The matte goes through the input stage of a clip: decode, input colors and the fit. Thus its edges ring as the edges of a clip ring.
     - vidcut has no Data Level. A video matte gives the luma of Auto.
-    - On a clip of a sequence numbered from 100, the matte frame counts from the first file too ([todo](todo/color-page.md)).
-    - The matte follows the clip as the windows do: it moves with the Edit Sizing of the clip (not measured).
-    - A removed matte acts as measured. The remove of a timeline matte acts the same (not measured).
+    - The matte frame counts from the first file, as measured.
+    - The matte follows the Edit Sizing of the clip, as with Lock Matte on.
+    - The remove of a clip matte or of a timeline matte acts as measured.
+    - A grade that comes from another clip gets the mattes of its new clip, by the measured rule of `CopyGrades`.
+      - This holds for `grade.apply`, a still and Append Node Graph. `grade.paste` gives no matte node.
+      - A node on the item of the other clip follows the same rule (not measured).
+      - With no matte for it, the node keeps its item. Use Lum stays as it was (not measured).
     - The Key palette of a matte node and a drag of a pool clip into the Node Editor are not in vidcut ([todo](todo/color-page.md)).
     - A matte node shows no picture of its matte ([todo](todo/color-page.md)).
 
@@ -6809,7 +6952,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Then come Invert Mask, Toggle Mask Overlay and Mask Settings.
   - Under the toolbar, the left half has the Click list. The right half has the Mask Settings: Quality, Smart Refine and the Matte Finesse controls.
   - With no click, the list shows "No Mask" and "Draw a point in the viewer to create a mask."
-  - Add Click is on when the palette first opens. One of Add Click and Subtract Click is always on. The tool stays after a change of palette.
+  - Add Click is on when the palette first opens. One of the click and paint tools is always on. The tool stays after a change of palette.
   - The list has the row Overall Track. Then it has one row for each click: "Click 1", "Click 2". After a delete, the next clicks get new numbers.
     - The row of a click has its name, a delete button and a bar. The bar has a dot of the click color, 2 pixels across, at the frame of the click.
     - The bar of Overall Track shows each tracked frame in blue (51, 173, 220), 2 pixels tall. Before a track, it has no blue.
@@ -6986,12 +7129,37 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - On a clip with red frames, a click on another frame was refused with the message "Adding Point Failed" (1 case).
   - Track Forward and Reverse ended on the last frame in 2 cases, and on frame 0 in 4 cases.
     - Regenerate left the playhead on frame 0 in 2 cases, and on the last frame in 1 case. These rules are not known.
+- Measured, paint on the mask, on a clip of one frame and a clip of 20 frames, 1920x1080:
+  - Brush Size is a button with a down arrow after Subtract Paint Stroke. It opens only with a paint tool selected.
+    - It opens a slider with no number. The brush in the viewer is a green ring.
+    - The knob at 0 gives a stroke of 1 px. At 0.30 of its travel, where it first is, 53.3 px. At 0.51, 259.2 px.
+    - At the right end, the ring is 1918 px across. That stroke was not rendered.
+    - The width follows the frame, not the zoom of the viewer (1 case).
+  - An add stroke gives 1 under it. A subtract stroke gives 0 under it, with the same shape.
+    - The edge is hard: from 10 % to 90 % in 1.5 px or less. The ends are round, with a radius of half the width.
+    - The middle line is as long as the drag. A stroke of 1 px is one row of pixels with no soft edge.
+    - At the ends of a stroke of 259 px, the key rises in a straight ramp of 6 px (1 case). Its cause is not measured.
+  - A stroke acts on its frame only (1 case). It adds no row to the Click list and no mark to the bars.
+  - A stroke does not turn the frame red (8 strokes). It shows in the viewer only with the Mask Overlay on (2 cases).
+  - A right-click on a stroke opens the usual menu of the viewer, with no item for strokes (1 case).
+  - Track Forward and Regenerate Object Mask keep the strokes. The render stays bit-equal (1 case each).
+  - A stroke on a red frame stays after Track Forward (1 case).
+  - A change of Quality deletes the strokes of the clip (2 cases).
+  - Blur Radius blurs the strokes with the key. Invert Mask gives 1 − the key with the strokes (1 case each).
+  - Clear All Strokes at Current Frame deletes the stroke of the frame. The click and the playhead stay (1 case).
+  - Ctrl+Z after a stroke deletes the stroke in one step (3 cases).
+  - The same stroke under Faster and under Better gives the same key (1 case).
+  - After a change of page, the tool is Add Click (2 cases).
 - vidcut:
   - The Magic Mask is a part of a corrector of the grade of a clip ([design](design/analysis.md#subject-masks)).
   - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality, the Matte Finesse or one click.
-  - `grade.mask.clear` deletes one click, the clicks of one frame (`at`), or all of them.
+  - `grade.mask.clear` deletes one click, the clicks and the strokes of one frame (`at`), or all of them.
     - With no click left, the track goes. Invert Mask, Quality and the Matte Finesse stay, as measured after Clear All Strokes.
     - After a delete of the last click in another way, this is not measured.
+  - `grade.mask.paint` adds a paint stroke on one frame: its points, its width as a part of the frame width, and add or subtract.
+    - The mask needs a click first (not measured). Each stroke is one step of Undo, as measured.
+    - A mask takes 256 strokes at most, and a stroke takes 2048 points at most. The palette adds no point to a drag past 2048.
+    - `grade.set` and a project file check the strokes with the same ranges and limits.
   - Quality selects the model:
     - Faster: SAM 2.1 tiny. Better: SAM 2.1 large.
     - The usual Quality is Faster, as measured in a new project. It stays Faster after the first click.
@@ -7030,6 +7198,12 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Faster gives such a mask, as measured. Better gives a soft edge in the measurement ([todo](todo/subject-masks.md)).
     - The cut of the map is not always on the edge of the picture. On a straight edge at x 959.5, it is at x 956.7.
   - The mask of a frame is the union of the maps of its subjects.
+  - Then the strokes of the frame act, in their order, before the Matte Finesse and Invert Mask, as measured.
+    - Under a stroke, the mask goes to 1 for an add stroke and to 0 for a subtract stroke.
+    - The edge is one pixel wide. A stroke is at least 1 px wide. The ends are round, with a radius of half the width.
+    - A partly covered pixel of a soft mask goes that part of the way (not measured).
+    - The width scales with the frame width (not measured at other sizes). vidcut has no ramp at the ends of a wide stroke.
+    - A track and Regenerate keep the strokes. A stroke does not turn its frame red. A change of Quality deletes them.
   - A frame with no map has a mask of 1 on the whole frame, as measured. Invert Mask gives 0 there.
     - Red frames and frames that no track reached have no map. The frame of a click has the map of its clicks.
     - The Matte Finesse does not change this mask, as measured. The viewer and the export give the same key.
@@ -7073,6 +7247,13 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The toolbar, the two halves under it and the empty list are as measured. The toolbar has the controls that vidcut has.
     - The right half has Quality and the Matte Finesse controls of vidcut, each in its measured row and column.
   - A click in the viewer sends `grade.mask.click`. Add Click makes a positive click, and Subtract Click a negative click.
+  - With Add Paint Stroke or Subtract Paint Stroke, a drag in the viewer sends `grade.mask.paint` when the button comes up.
+    - The viewer shows the brush as a green ring, and the drag as a line of the brush width.
+    - A click with no drag makes a round dot (not measured). Painting acts after the first click on the mask.
+    - Brush Size opens a slider with no number. The width is the cube of the knob place, times the frame width.
+      - This scale comes near the three measured places. The scale of Resolve is not measured.
+    - The slider starts at 0.0278 of the frame width, the measured first width.
+    - After a change of page, the tool is Add Click, as measured.
     - The click tool, the selection of a new click and a drag away from a dot are as measured.
   - The viewer shows the clicks of the frame at the playhead, in the measured colors and sizes.
     - A click that `grade.mask.set` turned off is gray.
@@ -7111,7 +7292,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Then come Clear All Strokes from In to Out and Clear Selected Stroke from In to Out.
     - These act after the first click. Then comes Show Strokes, with a tick. vidcut has no other items of the menu.
     - Clear All Strokes sends `grade.mask.clear` with no click. The palette keeps showing the Mask Settings, as measured.
-    - Clear All Strokes at Current Frame sends `grade.mask.clear` with `at`. On a frame with no click, it sends nothing.
+    - Clear All Strokes at Current Frame sends `grade.mask.clear` with `at`. On a frame with no click and no stroke, it sends nothing.
     - Clear All Strokes from In to Out sends `grade.mask.clear` with `from` and `to`, the In and the Out of the timeline.
       - The playhead stays, as measured. Each deleted click changes the bar as its delete button does.
       - It acts only with both In and Out (not measured). With no click from In up to Out, it sends nothing.
@@ -7129,7 +7310,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The tint is on the values of the picture of the node. With color management, this is not measured.
     - A node with no click that is on shows the output of the grade, with no tint.
     - On a frame with no map, the tint is on the whole frame, as measured.
-  - The paint tools and the other items of the menu come later ([todo](todo/subject-masks.md)).
+  - The other items of the menu come later ([todo](todo/subject-masks.md)).
 
 ### 8.30 Smart Reframe (pp. 735, 771–772, 815, 920, 956–957, 1208)
 
@@ -10790,10 +10971,18 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - A Text title takes the alignment of its first line and the `anchor` of its group. The manual gives one alignment and one anchor for the entire title (p. 1178).
   - **A Scroll** has these parts:
     - a `Text` group, with its plain `text` and its `position`. The x of the position is the anchor's column in a text box as wide as the picture, the middle by default.
-    - a `Formatting` group, with its `font` as Qt writes one, its `size` in points (pixels, as above), its `alignment`, `anchor` and `color`. The `alignment` is 0 left, 1 middle or 2 right in that box.
+    - a `Formatting` group, with its `font` as Qt writes one, its `size`, its `alignment`, `anchor` and `color`. The `alignment` is 0 left, 1 middle or 2 right in that box.
     - then `Drop Shadow` and `Background`, with no `Stroke`
   - vidcut writes the left edge, middle or right edge of its lines there, in plain text, because Resolve's Scroll has no rich text.
   - vidcut reads a Scroll back with no outline.
+  - The `font` of a Scroll gives the unit of its `size` (measured in Resolve Studio 21.2.1, 42 cases in 5 fonts):
+    - A size in pixels, as in `Arial,-1,58,…`: the em is `size` pixels (25 cases at 48 to 144).
+    - A size in points, as in `Arial,8.25,-1,…`: the em is `size` × 4/3 pixels, rounded to a whole pixel (14 cases, and 1 from the Inspector).
+    - Thus a `size` of 100 in points draws an em of 133 pixels, and 101 draws 135.
+    - The points in the `font` have no effect. 8.25, 12 and 30 give the same picture.
+    - Resolve's own Scroll writes a size in pixels. A font picked in the Inspector writes a size in points ([gotchas](gotchas.md#resolves-renders)).
+  - vidcut writes a size in pixels. It reads a size in points as its em in pixels. Thus 100 in points comes in as 133.
+    - The line distance and the start of a Scroll with a size in points are not measured. vidcut gives them from the em, as for a size in pixels.
   - vidcut reads the generators that it draws (§8.17). It carries the other generators.
   - Resolve writes Text+ as a `MissingReference`, and loses it itself.
   - vidcut reads Text+ as a clip with no media (D40).

@@ -8,8 +8,8 @@ use vidcut_core::lru::{ByBytes, Lru};
 use vidcut_core::model::{
     ApplyMode, BackgroundFill, CircleShape, FilterMethod, GradientRepeat, GradientStop,
     GradientType, ImageEdges, ImageSampling, InterpolationSpace, JoinStyle, MandelbrotGradient,
-    MaskChannel, MaskFinesse, MergeEdges, MergeOperator, MorphMode, MorphShape, NoiseColoring,
-    PaintMode, PlasmaOperation, WindowMethod,
+    MaskChannel, MaskFinesse, MaskStroke, MergeEdges, MergeOperator, MorphMode, MorphShape,
+    NoiseColoring, PaintMode, PlasmaOperation, WindowMethod,
 };
 use vidcut_core::model::{
     BlendMode, GlowOutput, KeyOutput, QUALIFIER_CHROMA, QUALIFIER_LUM_MIDDLE, QUALIFIER_LUM_SCALE,
@@ -2944,6 +2944,7 @@ fn mask_into(
         .iter()
         .flat_map(|m| m.iter().flat_map(|v| v.to_le_bytes()))
         .collect();
+    cells.extend(float_bytes(&stroke_cells(&masking.strokes, spot.frame)));
     if cells.is_empty() {
         cells.extend(0f32.to_le_bytes());
     }
@@ -2957,8 +2958,28 @@ fn mask_into(
     let [m0, m1, m2, m3, m4, m5, m6, m7, m8] = spot.map;
     let [w, h] = spot.frame;
     let count = maps.len() as f64;
+    let strokes = masking.strokes.len() as f64;
     let bytes = float_bytes(&[
-        m0, m1, m2, 0.0, m3, m4, m5, 0.0, m6, m7, m8, 0.0, w, h, count, 0.0,
+        m0,
+        m1,
+        m2,
+        0.0,
+        m3,
+        m4,
+        m5,
+        0.0,
+        m6,
+        m7,
+        m8,
+        0.0,
+        w,
+        h,
+        count,
+        0.0,
+        strokes,
+        flag(masking.whole),
+        0.0,
+        0.0,
     ]);
     let views = Views {
         cells: Some(&buffer),
@@ -2972,6 +2993,36 @@ fn mask_into(
         encoder,
     );
     finesse_into(gpu, to, (&masking.finesse, spot), scratch, encoder);
+}
+
+fn stroke_cells(strokes: &[MaskStroke], [w, h]: [f64; 2]) -> Vec<f64> {
+    let mut out = Vec::new();
+    for s in strokes {
+        let reach = (s.width * w).max(1.0) / 2.0;
+        let points: Vec<[f64; 2]> = s.points.iter().map(|[x, y]| [x * w, y * h]).collect();
+        let edge = reach + 1.0;
+        let low = |i: usize| points.iter().map(|v| v[i]).fold(f64::INFINITY, f64::min) - edge;
+        let high = |i: usize| {
+            points
+                .iter()
+                .map(|v| v[i])
+                .fold(f64::NEG_INFINITY, f64::max)
+                + edge
+        };
+        let to = if s.subtract { 0.0 } else { 1.0 };
+        out.extend([
+            points.len() as f64,
+            reach,
+            to,
+            low(0),
+            low(1),
+            high(0),
+            high(1),
+            0.0,
+        ]);
+        out.extend(points.iter().flatten());
+    }
+    out
 }
 
 fn finesse_into(

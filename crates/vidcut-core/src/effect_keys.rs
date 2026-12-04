@@ -1599,6 +1599,8 @@ mod tests {
             value,
             in_handle: None,
             out_handle: None,
+            step: None,
+            repeat: None,
         }
     }
 

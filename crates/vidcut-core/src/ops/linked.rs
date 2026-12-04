@@ -219,27 +219,88 @@ fn sound_of(c: &Clip, track: Option<&SoundTrack>) -> Clip {
     }
 }
 
-fn sound_parts(p: &Project, c: &Clip, src: &Source) -> Vec<(Clip, TrackFormat)> {
+struct Part {
+    row: usize,
+    clip: Clip,
+    format: TrackFormat,
+}
+
+fn sound_parts(p: &Project, c: &Clip, src: &Source) -> (usize, Vec<Part>) {
     if src.video_only {
-        return Vec::new();
+        return (0, Vec::new());
     }
     if c.compound.is_some() {
         let heard = c.video && p.clip_compound(c).is_some_and(Compound::has_sound);
-        return heard
-            .then(|| (sound_of(c, None), TrackFormat::Stereo))
-            .into_iter()
-            .collect();
+        let parts = heard.then(|| Part {
+            row: 0,
+            clip: sound_of(c, None),
+            format: TrackFormat::Stereo,
+        });
+        return (0, parts.into_iter().collect());
     }
     let Some(m) = p.media(&c.media) else {
-        return Vec::new();
+        return (0, Vec::new());
     };
     let own = c.audio.as_ref().map(|a| (a.stream, &a.channels));
-    m.info
-        .sound_tracks()
+    let all = m.info.sound_tracks();
+    let lead = all
         .iter()
-        .filter(|t| Some((t.stream, &t.channels)) != own)
-        .map(|t| (sound_of(c, Some(t)), t.format))
-        .collect()
+        .position(|t| Some((t.stream, &t.channels)) == own)
+        .unwrap_or(0);
+    let parts = all
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| Some((t.stream, &t.channels)) != own)
+        .map(|(row, t)| Part {
+            row,
+            clip: sound_of(c, Some(t)),
+            format: t.format,
+        })
+        .collect();
+    (lead, parts)
+}
+
+fn rows(
+    p: &Project,
+    src: &Source,
+    base: i64,
+    lead: Option<&str>,
+    parts: Vec<Part>,
+) -> Result<Vec<(String, Part)>> {
+    let mut out: Vec<(String, Part)> = Vec::new();
+    for part in parts {
+        let row = match src.sound_rows.get(&part.row) {
+            Some(None) => continue,
+            Some(Some(row)) => row.clone(),
+            None => match base + part.row as i64 {
+                n if n >= 1 => format!("A{n}"),
+                _ => {
+                    return Err(Error::usage(format!(
+                        "A{} of the source has no audio track: name one in source_tracks",
+                        part.row + 1
+                    )));
+                }
+            },
+        };
+        if lead == Some(row.as_str()) {
+            return Err(Error::usage(format!(
+                "A{} of the source goes on {row}, the track of the edit",
+                part.row + 1
+            )));
+        }
+        if let Some((_, twin)) = out.iter().find(|(r, _)| *r == row) {
+            return Err(Error::usage(format!(
+                "A{} and A{} of the source both go on {row}",
+                twin.row + 1,
+                part.row + 1
+            )));
+        }
+        if src.fixed_tracks && p.track(&row).is_none() && row != "A1" {
+            continue;
+        }
+        out.push((row, part));
+    }
+    Ok(out)
 }
 
 fn fit_around(t: &Track, s: &mut Clip) -> Result<()> {
@@ -290,18 +351,21 @@ fn place_sounds(
         }
         let (ti, ci) = locate(p, id)?;
         let c = &p.tracks[ti].clips[ci];
-        let parts = sound_parts(p, c, src);
+        let (lead, parts) = sound_parts(p, c, src);
+        let base = match c.video {
+            true => n as i64,
+            false => p.tracks[ti].number() as i64 - lead as i64,
+        };
+        let own = (!c.video).then(|| p.tracks[ti].id.clone());
+        let parts = rows(p, src, base, own.as_deref(), parts)?;
         if parts.is_empty() {
             continue;
         }
-        let first = match c.video {
-            true => n,
-            false => p.tracks[ti].number() + 1,
-        };
         let link = c.link.unwrap_or_else(|| p.free_link());
         p.tracks[ti].clips[ci].link = Some(link);
-        for (k, (mut s, format)) in parts.into_iter().enumerate() {
-            let ai = ensure_sound_track(p, &format!("A{}", first + k), format)?;
+        for (row, part) in parts {
+            let (mut s, format) = (part.clip, part.format);
+            let ai = ensure_sound_track(p, &row, format)?;
             unlocked(p, ai)?;
             s.id = p.alloc_clip_id();
             s.link = Some(link);
@@ -547,28 +611,64 @@ fn into_place(p: &mut Project, id: &str, d: i64, slip: bool) -> Result<()> {
     })
 }
 
+fn source_timecode(p: &Project, c: &Clip) -> Result<i64> {
+    if c.speed.is_some() {
+        return Err(Error::invalid(format!("{} has a speed change", c.id)));
+    }
+    let fps = p.fps();
+    let first = match p.clip_compound(c) {
+        Some(k) => Some(k.timecode_at(fps)),
+        None => (p.media(&c.media))
+            .filter(|m| m.info.timecode.is_some())
+            .map(|m| m.timecode_at(fps)),
+    };
+    let first = first.ok_or_else(|| Error::invalid(format!("{} has no source timecode", c.id)))?;
+    Ok(first.round() as i64 + c.source_in)
+}
+
+pub fn timecode_offset(p: &Project, c: &Clip) -> Option<i64> {
+    let d = source_timecode(p, c).ok()? - (p.start_tc() + c.start);
+    (d != 0).then_some(d)
+}
+
+fn in_time(p: &mut Project, id: &str) -> Result<()> {
+    let (ti, ci) = locate(p, id)?;
+    let c = &p.tracks[ti].clips[ci];
+    let to = source_timecode(p, c)? - p.start_tc();
+    if to == c.start {
+        return Err(Error::invalid(format!(
+            "{id} is in sync with the timeline timecode"
+        )));
+    }
+    if to < 0 {
+        return Err(Error::invalid(format!(
+            "the source timecode of {id} is before the start of the timeline"
+        )));
+    }
+    super::move_clips(p, &[id.to_string()], to, super::MoveMode::Overwrite, None)
+}
+
 pub fn resync(p: &mut Project, id: &str, how: crate::request::Resync) -> Result<()> {
     use crate::request::Resync;
-    let (ti, ci) = locate(p, id)?;
-    let d = offset(p, &p.tracks[ti].clips[ci])
-        .ok_or_else(|| Error::invalid(format!("{id} is in sync")))?;
     let n = match how {
+        Resync::Timecode => return in_time(p, id),
         Resync::Slip => 0,
         Resync::Move => 1,
         Resync::SlipOthers => 2,
         Resync::MoveOthers => 3,
     };
+    let (ti, ci) = locate(p, id)?;
+    let d = offset(p, &p.tracks[ti].clips[ci])
+        .ok_or_else(|| Error::invalid(format!("{id} is in sync")))?;
     if !fixes(p, id).is_some_and(|on| on[n]) {
         return Err(Error::invalid(format!("{id} does not take this fix")));
     }
     let slip = matches!(how, Resync::Slip | Resync::SlipOthers);
-    match how {
-        Resync::Slip | Resync::Move => into_place(p, id, d, slip),
-        Resync::SlipOthers | Resync::MoveOthers => {
-            for (o, d) in others(p, id) {
-                into_place(p, &o, d, slip)?;
-            }
-            Ok(())
-        }
+    if n < 2 {
+        return into_place(p, id, d, slip);
     }
+    for (o, d) in others(p, id) {
+        into_place(p, &o, d, slip)?;
+    }
+    Ok(())
 }

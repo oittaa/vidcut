@@ -1225,6 +1225,20 @@ const HEADER_GAP: f32 = 2.0;
 const HEADER_LINE: f32 = 18.0;
 pub const HEADER_LABEL: f32 = 28.0;
 
+pub fn source_strip(header: Rect) -> (Rect, Rect) {
+    let h = HEADER_LINE.min(header.height() - 2.0).max(1.0);
+    let top = (header.center().y - h / 2.0).round();
+    let left = header.left().round();
+    let control = Rect::from_min_max(pos2(left, top), pos2(left + HEADER_LABEL, top + h));
+    let rest = Rect::from_min_max(
+        pos2(control.right() + 2.0 * HEADER_GAP, header.top()),
+        header.max,
+    );
+    (control, rest)
+}
+
+pub const SOURCE_ROW: f32 = HEADER_LINE + 2.0 * HEADER_GAP;
+
 pub fn header_parts(header: Rect) -> HeaderParts {
     let h = HEADER_LINE.min(header.height() - 2.0).max(1.0);
     let top = (header.center().y - h / 2.0).round();

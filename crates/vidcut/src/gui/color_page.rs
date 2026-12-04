@@ -1464,8 +1464,12 @@ fn matte_menu(
             all.by_ref().take(list.clip.len()).for_each(|i| item(ui, i));
             ui.separator();
         }
+        let on = list.timeline.iter().any(|m| now == Some(m.id.as_str()));
         ui.add_enabled_ui(!list.timeline.is_empty(), |ui| {
-            ui.menu_button("Timeline Mattes", |ui| all.for_each(|i| item(ui, i)));
+            let arrow = egui::containers::menu::SubMenuButton::arrow_atom(None);
+            let button = egui::Button::selectable(on, "Timeline Mattes").right_text(arrow);
+            egui::containers::menu::SubMenuButton::from_button(button)
+                .ui(ui, |ui| all.for_each(|i| item(ui, i)));
         });
     });
 }
