@@ -915,7 +915,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - The clips of a locked track are stippled. The clips of a disabled track are dimmed.
 - A disabled clip is dull. A muted clip shows a mute icon.
 
-**Track headers** (pp. 647, 678, 717): Enlarge (one track at a time), Lock, Mute (audio) and Video Enable icons (D43).
+**Track headers** (pp. 647, 650, 678, 717): Enlarge (one track at a time), Lock, Solo (audio), Mute (audio) and Video Enable icons (D43).
 - The Mute of a video row shows the state of the audio track of its label.
   - A click sets each audio track that holds the linked sound of its clips to the other state. Other audio tracks do not change.
   - The tooltip is Mute Track or Unmute Track.
@@ -925,8 +925,9 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - Each icon has its own column from the left, the same on each track. A track without an icon leaves its column empty.
 - A subtitle track has Lock and Enable only, in the Lock and Video Enable columns.
 - The labels of the tracks (V1, A1, ST1) are plain text in a column at the right end of the headers. A line separates the column from the icons.
-- A Solo icon is between Lock and Mute.
-- vidcut has no Solo icon. Its column stays empty, so Mute and Video Enable are in the columns of Resolve.
+- The Solo icon (S) is between Lock and Mute. A video track has no Solo (Resolve Studio 21.2.1).
+- The S of a track header is the S of the Mixer strip of that track. The Mixer shows each change of the header at once (4 cases).
+- vidcut: the S acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9). A video track leaves its column empty.
 - vidcut: the name of a track shows between the icons and the label, when the track has a name. A subtitle track always shows its name.
 
 **Automatic tools** (p. 690):
@@ -7659,8 +7660,14 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
   - A drag of the handle of a fader changes the level. A double-click on the handle sets the level to 0 dB (p. 3965).
   - vidcut: a drag of the handle moves the level from where it is. A click on the rail away from the handle puts the handle at the pointer.
   - It has a meter for the mix.
-  - Solo silences the tracks that are not soloed.
+  - Solo silences the tracks that are not soloed. A soloed track keeps its level (4 cases).
   - Mute and solo apply to the export too (p. 650).
+  - Mute is stronger than Solo. A muted track is silent also with Solo on (2 cases).
+  - With each Solo and each Mute off, all tracks sound (2 cases).
+  - A click on S or on M is one undo step (3 cases).
+  - An OTIO export writes `SoloOn` in the `Resolve_OTIO` metadata of each audio track. A video track has only `Locked`.
+  - An OTIO export writes Mute as `"enabled": false` on the track. An OTIO import restores Solo and Mute (1 case).
+  - These rules are measured in Resolve Studio 21.2.1, with a tone on each of three tracks. vidcut gives the same levels.
   - **Solo Safe** (p. 3965):
     - Ctrl+Shift+click (Cmd+Shift+click on a Mac) on a Solo button turns Solo Safe on or off. The button is blue while it is on (not measured).
     - A Solo Safe track is heard also while other tracks are soloed. This applies to the export too (not measured).
