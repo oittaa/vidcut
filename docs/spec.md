@@ -1398,7 +1398,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - A clip already on the timeline stays as it is. vidcut has no clip of a group on the timeline: Source Overwrite makes clips of one file ([todo](todo/sync-bin.md)).
 - **Cancel,** Escape or the close button changes nothing.
 
-### 7.6 Source controls (pp. 895, 968–969)
+### 7.6 Source controls (pp. 896–897, 968–970)
 
 Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture and four mono sound tracks (7 cases).
 
@@ -1406,12 +1406,12 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
   - Both have the label of the track: V1, A1, A2.
   - A source track with no timeline track has a row under the last audio track. The row shows the format of the source track, for example 1.0.
   - These rows show also with Automatically Create Tracks on Edit off.
-- A source control that is off puts nothing on its track. The track stays empty (4 cases, with the option on and off).
+- A source control that is off puts nothing on its track. The track stays empty (p. 970, 4 cases, with the option on and off).
   - With V1 off, the sound goes on its rows.
-- A right-click on a source control gives a menu of the other source tracks (1 case).
+- A right-click on a source control gives a menu of the other source tracks (p. 969, 1 case).
   - A choice swaps the two source controls between their rows.
   - The edit puts each source track on the row of its control.
-- **Automatically Create Tracks on Edit** is in Edit > Edit Options. It is on by default (p. 895).
+- **Automatically Create Tracks on Edit** is in Edit > Edit Options. It is on by default (p. 896).
   - On, a source track with no timeline track gets a new track at the end (4 cases). A mono source track gets a mono track.
   - Off, such a source track is left out. The edit makes no track (3 cases).
 - Edit > Edit Options also has Switch to Timeline After Edit (on) and Decompose Compound Clips On Edit (off).
@@ -1439,7 +1439,7 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
   - Alt+Shift+V selects all clips under the playhead.
   - Shift+V selects one clip under the playhead (pp. 889, 900, 942).
     - It takes the lowest track that has a clip there.
-    - The manual ties this key to the Source Track Selector of the Edit page. vidcut does not tie it to the source controls ([§7.6](#76-source-controls-pp-895-968969)).
+    - The manual ties this key to the Source Track Selector of the Edit page. vidcut does not tie it to the source controls ([§7.6](#76-source-controls-pp-896897-968970)).
   - Ctrl+Left and Ctrl+Right select the previous or the next clip. Ctrl+Up and Ctrl+Down select a clip on another track (pp. 825, 900).
     - Measured in Resolve 21.2 on one timeline of 3 video and 2 audio tracks, with gaps, a locked track and linked pairs:
       - Ctrl+Right selects the next clip on the same track, also across a gap. Ctrl+Left selects the previous clip.
