@@ -1097,6 +1097,9 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - With an `area`, `filled` then stretches the columns and the rows to fill it. The nodes never come closer than in the grid.
   - `grade.swap` and `grade.paste` change the settings of correctors, not the tree. A copied keyframe keeps its distance from the start of its clip (`start_of`).
   - `grade.apply` puts a whole clip grade in other clips (`ops::grade::apply`). The keyframes keep their source frames, because a clip grade keeps its keyframes on source frames.
+  - `put_whole` passes each whole grade that goes into a clip to `grade_mattes::fit`. A matte node on an item of another clip gets a matte of this clip.
+    - Why there: `grade.apply`, a still and Append Node Graph all put the grade into the clip in that one place.
+    - A matte of this clip that is out of the pool stays on the node. Thus a removed matte gives 0, and Undo gives it back.
   - `grade.ripple` (`ops::ripple::ripple`) compares the JSON of two `CopiedNode` values, part by part. Why: one comparison covers each setting of a corrector, also a new one.
     - A part that only one side has goes whole. Why: a part at its usual value is left out of the JSON, and a part of it could be incomplete.
     - A Custom curve of one channel goes whole (`WHOLE_LISTS`). Why: the points of two curves do not mix into a valid curve.

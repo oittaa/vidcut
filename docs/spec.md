@@ -5918,21 +5918,30 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
       - With no clip matte, the submenu has only one line (1 clip).
       - The clip mattes and the timeline mattes are in name order, not in the order of their adding (4 menus).
       - `mk_[0000-0029].png` came before `mk10_[0000-0009].png` (1 menu).
+      - 9 clip mattes came in this order: `a 1`, `a_1`, `A1`, `a-1`, `a1x`, `a2`, `a10`, `b` and `B2` (1 menu).
+        - The digits sort by their value. Case does not count. A space and `_` come before a digit.
+        - `a-1` comes after `A1`. Thus `-` does not count in the first compare. The full rule is not measured.
+      - With a timeline matte on the node, Timeline Mattes and that matte have a check mark (1 case).
       - Select Matte shows a check mark on the matte of the node. Add Matte shows none.
     - Add Matte puts the matte node below and to the left of the node. Its Alpha goes to the key input of the node.
     - A new matte node has Use Lum for Alpha Output on.
     - The menu of a matte node: Reset Node Grade, Node Label, Node Color, Lock Node, Add Node and Delete Node.
       - Then it has Use Lum for Alpha Output and Select Matte.
+    - The Add Node submenu of a matte node has one item: Add Serial, with Alt+S (3 nodes).
     - Select Matte changes the file of the node. The label changes to the new name, and the links stay (5 changes).
       - It turns Use Lum on for a file with no alpha, and off for a file with alpha (3 changes).
     - The node shows the name of its file. A long name is cut at the width of the node, with "..." (3 nodes).
       - The Node Label field has the full name (2 nodes).
-    - A drag of a pool clip into the Node Editor gives a matte node with no links. The file becomes a clip matte of the clip (1 case).
+    - A drag of a pool clip into the Node Editor gives a matte node at the drop point, with no links (3 cases).
+      - The file becomes a clip matte of the clip, the last in the order of their adding (3 cases).
+      - A drag of a clip matte gives no node (3 cases).
+      - A drag of a timeline matte gives a matte node. The file also becomes a clip matte, and stays a timeline matte (1 case).
     - The matte frame is the source frame of the clip, from the first frame of the file (5 cases).
       - The numbers in the file names of the matte and the source timecode do not count.
       - A matte with fewer frames loops: the matte frame is the source frame modulo its number of frames (5 cases).
       - A still matte is on each frame (1 case).
-      - On a clip of a sequence numbered from 100, each matte stayed on its frame 0 (4 mattes, 1 clip). The cause is not measured.
+      - The numbers of an image sequence do not count. Sequences from 0, 1, 10 and 100 gave the same frames (12 cases).
+      - A clip that a script made with a source range outside its file stayed on matte frame 0. Its frames are not measured.
     - The matte fits into the frame, in the middle (3 cases). Each output is 0 outside the picture of the matte.
       - The edges of a scaled matte ring. The values go below 0 and above 1, with no clip (2 cases).
     - Red, Green and Blue give the channels of the file. Use Lum does not change them, and the alpha does not multiply them.
@@ -5944,6 +5953,33 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
     - Delete Node on a matte node removes its link. The key input of the node then gives 1, and Undo gives back both (1 case).
     - The remove of a clip matte keeps the matte nodes that use it, with their labels and links (3 cases).
       - Each output then gives 0, and Select Matte shows no check mark. Undo gives back the matte (1 case).
+    - The remove of a timeline matte that matte nodes use opens no dialog (3 cases).
+      - Each output then gives 0. The nodes keep their labels and links. Select Matte shows no check mark (3 cases).
+      - Undo gives back the matte, the last in the pool, and the same values (3 cases).
+    - A copy of a grade to another clip by `CopyGrades` of the script API gives each matte node a matte of that clip:
+      - A clip with a clip matte of the same file gets that clip matte (4 targets).
+      - Else, a clip with clip mattes gets the first of them in the order of their adding, not of their names (4 targets).
+      - Else, the clip gets the first timeline matte (3 targets). It is not the first by name. The order of adding is 1 case.
+      - The label of the node becomes the name of that matte. A node on a timeline matte keeps it on each clip (4 targets).
+      - Not measured: timeline mattes in other bins, and a copy in the Node Editor.
+    - The Key palette of a matte node, on 1920 x 1080:
+      - With Lock Matte on, the matte follows the Zoom, Pan and Rotation of the Edit page (3 cases).
+      - With Lock Matte off, it does not follow them (3 cases). Then the transform of the Key palette acts (7 renders).
+      - With Lock Matte on, that transform does not act. Its fields are grey and keep their values (3 cases).
+      - A unit of Pan or Tilt is 1/4096 of the frame on its axis: Pan 300 moves 140.6 pixels (3 cases, 2 axes).
+        - The Pan of the Edit page is in pixels. Not measured: another frame size.
+      - A positive Pan moves the matte right, and a positive Tilt moves it up. Zoom acts about the middle of the frame (2 cases).
+      - Rotate 90 turns the matte the other way from Rotation 90 of the Edit page (1 case each).
+      - A Pan of a part of a pixel resamples the matte, and its edges ring (2 cases).
+      - The matte frame is (s + Offset) modulo its number of frames N. s is the source frame from the first file (12 cases).
+      - With Freeze on and Loop off, the matte frame is Offset on each frame. With Offset outside 0 to N − 1, each output is 0 (5 cases).
+      - Lock Matte does not change the matte frame (5 cases).
+      - The settings stay after Select Matte, also to a timeline matte (4 cases). A copy of the grade takes them along (4 targets).
+    - The picture in a matte node and in the Key palette is its Alpha output in gray (3 mattes).
+      - Thus it is the luma with Use Lum on, and the alpha of the file with it off. The colors do not show.
+      - The node makes its picture at Select Matte, on the frame of the playhead. It does not follow the playhead (2 moves).
+      - The picture in the Key palette follows the playhead (2 frames).
+      - After the remove of a timeline matte, the node picture is black. After the remove of a clip matte, it stays.
   - vidcut:
     - `grade.add` with `matte` adds a matte node of the pool item `matte`. With `node`, it acts as Add Matte on that corrector.
     - `grade.connect` with `key` and `output` 1, 2 or 3 links Red, Green or Blue. These go only to a key input or the Alpha Output.
@@ -5951,13 +5987,21 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
     - A matte node takes the item of its clip, the clip mattes of that item and the timeline mattes.
     - Only the clip grade of a clip of a file has matte nodes. Group grades, the timeline grade, compound clips and generators have none.
     - The menu of a corrector ends with Add Matte. The menu of a matte node has no Reset Node Grade, and vidcut has no Node Color.
-    - The Add Node submenu of a matte node has Add Serial (not measured).
-    - In the name order, a mark comes before a digit and a digit before a letter, as measured. Other names are not measured.
+    - The Add Node submenu of a matte node has Add Serial with Alt+S, as measured.
+    - The name order:
+      - Case does not count. A run of digits counts as its value. A mark comes before a digit, and a digit before a letter.
+      - `-` does not count at first. Of two names that are then the same, the one with fewer `-` comes first.
+      - These rules give the measured orders. Other names are not measured.
+    - With a timeline matte on the node, Timeline Mattes and that matte have a check mark, as measured.
     - The matte goes through the input stage of a clip: decode, input colors and the fit. Thus its edges ring as the edges of a clip ring.
     - vidcut has no Data Level. A video matte gives the luma of Auto.
-    - On a clip of a sequence numbered from 100, the matte frame counts from the first file too ([todo](todo/color-page.md)).
-    - The matte follows the clip as the windows do: it moves with the Edit Sizing of the clip (not measured).
-    - A removed matte acts as measured. The remove of a timeline matte acts the same (not measured).
+    - The matte frame counts from the first file, as measured.
+    - The matte follows the Edit Sizing of the clip, as with Lock Matte on.
+    - The remove of a clip matte or of a timeline matte acts as measured.
+    - A grade that comes from another clip gets the mattes of its new clip, by the measured rule of `CopyGrades`.
+      - This holds for `grade.apply`, a still and Append Node Graph. `grade.paste` gives no matte node.
+      - A node on the item of the other clip follows the same rule (not measured).
+      - With no matte for it, the node keeps its item. Use Lum stays as it was (not measured).
     - The Key palette of a matte node and a drag of a pool clip into the Node Editor are not in vidcut ([todo](todo/color-page.md)).
     - A matte node shows no picture of its matte ([todo](todo/color-page.md)).
 
