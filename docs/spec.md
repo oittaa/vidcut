@@ -11487,14 +11487,19 @@ The Panasonic spec of the `.vlt` format (VARICAM 3DLUT Reference Manual, Rev. 1.
 - The 17 grid points of each input are 0, 256, 512, …, 3584, 3840 and 4095.
 - Red changes fastest, then green, then blue. The file has 4913 rows.
 
+Resolve with a `.vlt` file, on a ramp from 0 to 1:
+
+- A value `v` of the file is `v / 4095` (3 cases). `v / 4096` does not fit.
+- Grid point `n`, from 0 to 16, is at the input `n / 16` (4 cases). The codes 0, 256, …, 3840 and 4095 do not set the places.
+- Resolve rounds the weight between two grid points to the nearest 1/256 ([gotchas](gotchas.md#resolves-renders)).
+
 In vidcut:
 
 - vidcut reads `.cube` and `.vlt` files in all places that take a LUT. The extension, in upper or lower case, selects the reader.
   - A path with another extension is read as a `.cube` file.
 - A value `v` of a `.vlt` file is `v / 4095`.
-- The grid points of a `.vlt` file stay where the Panasonic spec puts them: at `256 k / 4095`, and the last one at 1.
-  - Thus a `.vlt` file whose rows repeat their grid points gives each input unchanged.
-  - Resolve is not measured with a `.vlt` file ([todo](todo/luts.md)).
+- Grid point `n` of a `.vlt` file is at the input `n / 16`, as in Resolve.
+- The weight between two grid points is a 32-bit float.
 - vidcut refuses a `.vlt` file that the Panasonic spec does not allow:
   - a size other than 17;
   - a 1D table or an input range;
