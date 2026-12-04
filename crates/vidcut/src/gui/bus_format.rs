@@ -204,7 +204,7 @@ mod tests {
     #[test]
     fn used_counts_the_buses_and_their_channels() {
         let buses = [Bus::first(), Bus::new(2, TrackFormat::FiveOne)];
-        assert_eq!(used(&buses), "Used: 2/256 (8/512)");
+        assert_eq!(used(&buses), "Used: 2/256 (8/2048)");
     }
 
     #[test]

@@ -1434,17 +1434,11 @@ fn lane_from(picture: &Picture, v: PictureValue) -> Lane {
         PictureValue::CropSoftness => KeyParam::CropSoftness,
         PictureValue::Opacity => KeyParam::Opacity,
     };
-    let extra = match v {
-        PictureValue::Position => picture.position_y.clone(),
-        PictureValue::Zoom => picture.zoom_y.clone(),
-        PictureValue::Anchor => picture.anchor_y.clone(),
-        _ => Vec::new(),
+    let (keys, extra) = match v.pair() {
+        true => picture.paired(v),
+        false => (picture.keys_of(v).into_owned(), Vec::new()),
     };
-    Lane {
-        param,
-        keys: picture.keys_of(v).to_vec(),
-        extra,
-    }
+    Lane { param, keys, extra }
 }
 
 fn lane_items(clip: &Clip, lanes: &[&Lane]) -> Vec<(KeyParam, i64, i64)> {
@@ -2144,6 +2138,20 @@ impl Workspace {
                 Some("The clip has no speed keyframes")
             }
             _ => None,
+        }
+    }
+
+    pub(super) fn audio_key_item(&mut self, ui: &mut egui::Ui) {
+        let on = self.snap.project.is_some()
+            && self.effects_page.page == vidcut_core::request::Page::Cut;
+        if ui
+            .add_enabled(on, egui::Button::new("Add Audio Keyframe"))
+            .clicked()
+        {
+            let at = self.snap.timeline.position;
+            let clips = self.snap.selection.clips.clone();
+            self.send("keyframes.add_audio", json!({ "clips": clips, "at": at }));
+            ui.close();
         }
     }
 

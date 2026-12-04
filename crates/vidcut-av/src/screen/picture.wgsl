@@ -2601,7 +2601,11 @@ fn paint_along(at: vec2<f32>) -> f32 {
             return t - floor(t);
         }
         default: {
-            return dot(d, way) / (run * run);
+            let size = painting.more.yz;
+            let span = max(size - 1.0, vec2<f32>(1.0));
+            let k = dot((at - 0.5) * size / span - begin, way) / (run * run);
+            let n = length(way * span / size.x);
+            return select(k, (k - 0.5 / n) / (1.0 - 1.0 / n), n > 1.0);
         }
     }
 }
@@ -3810,6 +3814,43 @@ struct MaskKeying {
 
 @group(0) @binding(0) var<uniform> mask_keying: MaskKeying;
 @group(0) @binding(3) var<storage, read> mask_maps: array<f32>;
+
+struct Matting {
+    map0: vec4<f32>,
+    map1: vec4<f32>,
+    map2: vec4<f32>,
+    size: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> matting: Matting;
+
+fn matte_texel(at: vec2<i32>, size: vec2<i32>) -> vec4<f32> {
+    if any(at < vec2<i32>(0)) || any(at >= size) {
+        return vec4<f32>(0.0);
+    }
+    return textureLoad(blur_source, at, 0);
+}
+
+@fragment
+fn fs_matte(in: Out) -> @location(0) vec4<f32> {
+    let f = vec3<f32>(in.position.xy, 1.0);
+    let h = vec3<f32>(dot(matting.map0.xyz, f), dot(matting.map1.xyz, f), dot(matting.map2.xyz, f));
+    if abs(h.z) < 1e-6 {
+        return vec4<f32>(0.0);
+    }
+    let size = vec2<i32>(textureDimensions(blur_source));
+    let p = h.xy / h.z / matting.size.xy * vec2<f32>(size) - 0.5;
+    let p0 = floor(p);
+    let t = p - p0;
+    let i = vec2<i32>(p0);
+    let top = mix(matte_texel(i, size), matte_texel(i + vec2<i32>(1, 0), size), t.x);
+    let low = mix(matte_texel(i + vec2<i32>(0, 1), size), matte_texel(i + vec2<i32>(1, 1), size), t.x);
+    let c = mix(top, low, t.y);
+    if matting.size.z > 0.5 {
+        return vec4<f32>(c.a);
+    }
+    return c;
+}
 
 const MASK_SIDE: u32 = 256u;
 const MASK_CUT: f32 = 0.0;

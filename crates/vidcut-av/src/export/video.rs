@@ -859,6 +859,13 @@ pub(crate) struct Layer {
     pub(crate) alpha_use: AlphaUse,
     pub(crate) matte: Option<frame::Video>,
     pub(crate) lut: Option<crate::screen::Lut>,
+    pub(crate) mattes: Vec<MatteFrame>,
+}
+
+pub(crate) struct MatteFrame {
+    pub(crate) media: String,
+    pub(crate) alpha: bool,
+    pub(crate) frame: frame::Video,
 }
 
 const PLACED_MOST: f64 = 16384.0;
@@ -1704,6 +1711,8 @@ enum Side {
 
 const FLATS_KEPT: usize = 2;
 
+const MATTES_KEPT: usize = 4;
+
 struct FlatSide {
     pieces: std::sync::Arc<[VideoPiece]>,
     reader: VideoFrames,
@@ -1716,6 +1725,15 @@ impl FlatSide {
         self.reader.drawer.as_ref().is_none_or(|d| {
             crate::screen::offscreen().is_ok_and(|o| std::sync::Arc::ptr_eq(&d.on, &o))
         })
+    }
+
+    fn new(pieces: &std::sync::Arc<[VideoPiece]>, reader: VideoFrames) -> Self {
+        Self {
+            pieces: pieces.clone(),
+            reader,
+            next: 0,
+            last: None,
+        }
     }
 
     fn frame(&mut self, at: i64, colors: Option<Hdr>) -> Result<frame::Video> {
@@ -1734,7 +1752,7 @@ impl FlatSide {
         let mut made = self
             .reader
             .next_frame()?
-            .ok_or_else(|| Error::Invalid("a compound clip has no frame to show".into()))?;
+            .ok_or_else(|| Error::Invalid(format!("no picture to show on frame {at}")))?;
         self.next += 1;
         crate::screen::held::tag(&mut made, colors);
         let out = frame_ref(&made)?;
@@ -1812,6 +1830,7 @@ pub struct VideoFrames {
     generated: Lru<(Pattern, (u32, u32)), frame::Video, GENERATED_KEPT>,
     color_sides: ColorSides,
     flats: Lru<(usize, (u32, u32)), FlatSide, FLATS_KEPT>,
+    mattes: Lru<(u64, (u32, u32)), FlatSide, MATTES_KEPT>,
     decoder: Option<crate::hw::GpuDecoder>,
     maker: Maker,
     gpu_made: i64,
@@ -2236,6 +2255,7 @@ impl VideoFrames {
             generated: Lru::new(),
             color_sides: ColorSides::new(),
             flats: Lru::new(),
+            mattes: Lru::new(),
             decoder: None,
             maker: Maker::new(
                 (width, height, format::Pixel::YUV420P),
@@ -2795,6 +2815,7 @@ impl VideoFrames {
                             },
                             alpha_use: AlphaUse::Shown,
                             matte: None,
+                            mattes: Vec::new(),
                         });
                         if let Some(smooth) = smooth {
                             self.smoothed(&mut made, &piece, i, smooth, started)?;
@@ -2866,6 +2887,7 @@ impl VideoFrames {
                     Some(m) => (Some(frame_ref(&m.frame)?), m.mode, m.alpha_use),
                     None => (None, *alpha_mode, AlphaUse::Shown),
                 };
+                let mattes = self.matte_frames(at)?;
                 made.push(Layer {
                     frame: Some(frame),
                     weight,
@@ -2891,6 +2913,7 @@ impl VideoFrames {
                     alpha_mode,
                     alpha_use,
                     matte,
+                    mattes,
                 });
                 if let Some(smooth) = smooth
                     && !backward
@@ -3800,19 +3823,61 @@ impl VideoFrames {
                 .writing_alpha(Some(AlphaOut::Premultiplied));
             reader.timeline = self.timeline;
             reader.decoder = self.decoder.clone();
-            let side = FlatSide {
-                pieces: pieces.clone(),
-                reader,
-                next: 0,
-                last: None,
-            };
-            self.flats.insert(key, side);
+            self.flats.insert(key, FlatSide::new(pieces, reader));
         }
         let colors = self.timeline;
         self.flats
             .get_mut(&key)
             .expect("just set")
             .frame(at, colors)
+    }
+
+    fn matte_picture(
+        &mut self,
+        (pieces, alpha): (&std::sync::Arc<[VideoPiece]>, bool),
+        rate: Rational,
+        at: i64,
+    ) -> Result<frame::Video> {
+        let (w, h) = self.made_size();
+        let mut hash = std::hash::DefaultHasher::new();
+        format!("{pieces:?}|{rate:?}|{alpha}").hash(&mut hash);
+        let key = (hash.finish(), (w, h));
+        if self.mattes.peek(&key).is_some_and(|f| !f.on_offscreen()) {
+            self.mattes.remove(&key);
+        }
+        if !self.mattes.contains(&key) {
+            let pixel = format::Pixel::RGBAF32LE;
+            let mut reader = VideoFrames::new(pieces, rate, w, h, pixel, self.timeline)
+                .writing_alpha(alpha.then_some(AlphaOut::Premultiplied))
+                .encode_on((!alpha).then_some(Handoff::Held));
+            reader.decoder = self.decoder.clone();
+            self.mattes.insert(key, FlatSide::new(pieces, reader));
+        }
+        let colors = self.timeline;
+        self.mattes
+            .get_mut(&key)
+            .expect("just set")
+            .frame(at, colors)
+    }
+
+    fn matte_frames(&mut self, at: &[Placed]) -> Result<Vec<MatteFrame>> {
+        let Some(own) = at.first().filter(|o| !o.mattes.is_empty()) else {
+            return Ok(Vec::new());
+        };
+        let source = own.clock.file(own.source);
+        let mut out = Vec::new();
+        for m in &own.mattes {
+            let f = m.frame_at(source);
+            let sides = std::iter::once((&m.pieces, false));
+            for (pieces, alpha) in sides.chain(m.alpha.as_ref().map(|a| (a, true))) {
+                out.push(MatteFrame {
+                    media: m.media.clone(),
+                    alpha,
+                    frame: self.matte_picture((pieces, alpha), m.rate, f)?,
+                });
+            }
+        }
+        Ok(out)
     }
 
     fn flat_of(&mut self, piece: &VideoPiece, j: usize) -> Result<Option<frame::Video>> {

@@ -1761,6 +1761,9 @@ pub(super) fn changed(clip: &str, a: &Picture, b: &Picture) -> Option<Value> {
     if a.yaw() != b.yaw() {
         params["yaw"] = json!(b.yaw());
     }
+    if a.zoom_link != b.zoom_link {
+        params["zoom_link"] = json!(b.zoom_link != Some(false));
+    }
     if a.flip_horizontal != b.flip_horizontal {
         params["flip_horizontal"] = json!(b.flip_horizontal);
     }

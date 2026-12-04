@@ -882,6 +882,7 @@ pub(crate) fn picture(layers: Vec<Layer>) -> Picture {
             .with_alpha_mode(l.alpha_mode)
             .with_alpha_use(l.alpha_use)
             .with_matte(l.matte)
+            .with_mattes(l.mattes)
             .with_lut(lut.clone());
         match l.woven {
             Some((top_first, before, after)) => {

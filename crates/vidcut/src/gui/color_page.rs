@@ -6,10 +6,11 @@ use serde_json::{Map, Value, json};
 use vidcut_av::screen::{ShotsOf, ShotsWanted};
 use vidcut_core::model::{
     BlendMode, Corrector, Grade, GradeLink, GradeNode, GradeTool, GradeWindow, KeyInput, KeyMix,
-    KeyOutput, Picture, Project, Qualifier, Settings, SharedNode, WindowKind,
+    KeyOutput, MATTE_KEYS, Picture, Project, Qualifier, Settings, SharedNode, WindowKind,
 };
 use vidcut_core::ops::color_groups;
 use vidcut_core::ops::grade::{GradeOf, checked, corrector_checked, printed, taken_out};
+use vidcut_core::ops::grade_mattes::{self, Choices};
 use vidcut_core::preferences::SwitchingClips;
 use vidcut_core::request::{
     CurveMode, GradeAdd, GradeLevel, GradeMixer, GradePalette, GroupGrade, NodeZoom, Page,
@@ -111,6 +112,21 @@ const MEMORY_KEYS: [(Action, char); 8] = [
 const KEY_PORT: usize = 1;
 
 const SPLIT_NAMES: [&str; 3] = ["Red", "Green", "Blue"];
+
+const MATTE_NAMES: [&str; MATTE_KEYS as usize] = ["Alpha", "Red", "Green", "Blue"];
+
+const MATTE_SLOT: usize = 3;
+
+fn key_slot(output: u8) -> usize {
+    match output {
+        0 => KEY_PORT,
+        j => MATTE_SLOT + usize::from(j),
+    }
+}
+
+fn key_out(slot: usize) -> bool {
+    slot == KEY_PORT || slot > MATTE_SLOT
+}
 
 fn outlet_slot(output: u8) -> usize {
     match output {
@@ -228,6 +244,9 @@ enum NodeAct {
     Unshare,
     AddShared(u64),
     DeleteShared(u64),
+    AddMatte(usize),
+    SelectMatte(usize),
+    Lum,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -930,6 +949,7 @@ fn kind(tool: &GradeTool) -> &'static str {
         GradeTool::KeyMixer { .. } => "Key Mixer",
         GradeTool::Splitter => "Splitter",
         GradeTool::Combiner => "Combiner",
+        GradeTool::Matte(_) => "Matte",
     }
 }
 
@@ -970,11 +990,7 @@ fn tiles(g: &Grade, shots: Option<(&NodeShots, ShotPlace)>) -> Vec<Tile<Port>> {
     let outlet = |slot: usize, name: &str| Outlet {
         slot,
         name: name.into(),
-        color: if slot == KEY_PORT {
-            MASK_KNOT
-        } else {
-            RGB_KNOT
-        },
+        color: if key_out(slot) { MASK_KNOT } else { RGB_KNOT },
     };
     let mut out = vec![Tile {
         key: Port::Source,
@@ -1028,6 +1044,16 @@ fn tiles(g: &Grade, shots: Option<(&NodeShots, ShotPlace)>) -> Vec<Tile<Port>> {
                 vec![outlet(0, "RGB Output")],
                 None,
             ),
+            GradeTool::Matte(_) => (
+                d.label.clone(),
+                Vec::new(),
+                (0u8..)
+                    .zip(MATTE_NAMES)
+                    .map(|(j, name)| outlet(key_slot(j), name))
+                    .chain([outlet(0, "RGB")])
+                    .collect(),
+                None,
+            ),
             tool => (
                 kind(tool).to_string(),
                 (0..d.inputs.len())
@@ -1037,6 +1063,10 @@ fn tiles(g: &Grade, shots: Option<(&NodeShots, ShotPlace)>) -> Vec<Tile<Port>> {
                 None,
             ),
         };
+        let note = match d.tool {
+            GradeTool::Matte(_) => String::new(),
+            _ => d.label.clone(),
+        };
         out.push(Tile {
             key: Port::Node(n),
             label,
@@ -1044,7 +1074,7 @@ fn tiles(g: &Grade, shots: Option<(&NodeShots, ShotPlace)>) -> Vec<Tile<Port>> {
             faded: !d.on,
             switch: !d.tool.is_mixer(),
             drops: !d.tool.is_mixer(),
-            note: d.label.clone(),
+            note,
             badges: badges(d),
             locked: Some(d.locked),
             outlets,
@@ -1096,7 +1126,7 @@ fn wires(g: &Grade) -> Vec<Wire<Port>> {
     let wire = |l: GradeLink, (to, slot): (Port, usize)| Wire {
         from: port(l.node),
         out: if l.key {
-            KEY_PORT
+            key_slot(l.output)
         } else {
             outlet_slot(l.output)
         },
@@ -1142,8 +1172,11 @@ fn inlet(g: &Grade, to: Port, slot: usize) -> Option<bool> {
 }
 
 fn link_of((from, out): (Port, usize)) -> Option<GradeLink> {
-    let key = out == KEY_PORT;
-    let output = output_of(out);
+    let (key, output) = match out {
+        KEY_PORT => (true, 0),
+        s if s > MATTE_SLOT => (true, u8::try_from(s - MATTE_SLOT).ok()?),
+        s => (false, output_of(s)),
+    };
     from_number(from).map(|node| GradeLink {
         output,
         ..GradeLink::new(node, key)
@@ -1154,7 +1187,7 @@ fn gives(g: &Grade, from: Port, key: bool) -> bool {
     match (from, key) {
         (Port::Source, false) => true,
         (Port::Node(n), key) => g.node(n).is_some_and(|d| match &d.tool {
-            GradeTool::Corrector(_) => true,
+            GradeTool::Corrector(_) | GradeTool::Matte(_) => true,
             GradeTool::KeyMixer { .. } => key,
             _ => !key,
         }),
@@ -1208,6 +1241,7 @@ fn grade_links(g: &Grade, of: &GradeOf, l: &Link<Port>) -> Vec<Value> {
             Port::Source => return None,
         };
         match (tool, key) {
+            (GradeTool::Matte(_), _) => None,
             (GradeTool::Corrector(_), true) => Some(Some(KEY_PORT)),
             (GradeTool::Corrector(_), false) => Some(Some(0)),
             (GradeTool::KeyMixer { .. }, true) => Some(None),
@@ -1221,7 +1255,7 @@ fn grade_links(g: &Grade, of: &GradeOf, l: &Link<Port>) -> Vec<Value> {
         }
         (End::Output(src, out), Spot::Tile(dst)) => match l.pulled {
             Some((pd, ps)) if pd == *dst => Some((*dst, Some(ps), (*src, *out))),
-            _ => onto(*dst, *out == KEY_PORT).map(|s| (*dst, s, (*src, *out))),
+            _ => onto(*dst, key_out(*out)).map(|s| (*dst, s, (*src, *out))),
         },
         (End::Input(dst, s), Spot::Knot(End::Output(src, out))) => {
             inlet(g, *dst, *s).map(|_| (*dst, Some(*s), (*src, *out)))
@@ -1266,7 +1300,7 @@ fn grade_pick(mut picked: Vec<u32>, current: Option<u32>) -> (Vec<u32>, bool) {
 fn node_menu(
     ui: &mut Ui,
     (d, shared, group): (&GradeNode, Option<&[SharedNode]>, bool),
-    keys: &Bindings,
+    (keys, mattes): (&Bindings, Option<&Choices>),
     act: &mut Option<NodeAct>,
 ) {
     let key = |a: Action| keys.first(a).unwrap_or_default();
@@ -1280,8 +1314,8 @@ fn node_menu(
         let reset = egui::Button::new("Reset Node Grade");
         pick(ui, true, reset, NodeAct::Reset);
     }
-    let corrector = matches!(d.tool, GradeTool::Corrector(_));
-    if !corrector {
+    let own = matches!(d.tool, GradeTool::Corrector(_) | GradeTool::Matte(_));
+    if !own {
         add_menu(ui, (d, shared, keys), &mut pick);
     }
     let delete = || egui::Button::new("Delete Node").shortcut_text(key(Action::DeleteNode));
@@ -1310,6 +1344,29 @@ fn node_menu(
                 NodeAct::Extract,
             );
             pick(ui, true, delete(), NodeAct::Delete);
+            if let Some(list) = mattes {
+                matte_menu(ui, ("Add Matte", None), list, &mut pick, NodeAct::AddMatte);
+            }
+            return;
+        }
+        GradeTool::Matte(m) => {
+            pick(ui, true, egui::Button::new("Node Label"), NodeAct::Label);
+            let lock = egui::Button::selectable(d.locked, "Lock Node");
+            pick(ui, true, lock, NodeAct::Lock);
+            add_menu(ui, (d, shared, keys), &mut pick);
+            pick(ui, true, delete(), NodeAct::Delete);
+            let lum = egui::Button::selectable(m.lum, "Use Lum for Alpha Output");
+            pick(ui, true, lum, NodeAct::Lum);
+            if let Some(list) = mattes {
+                let now = Some(m.media.as_str());
+                matte_menu(
+                    ui,
+                    ("Select Matte", now),
+                    list,
+                    &mut pick,
+                    NodeAct::SelectMatte,
+                );
+            }
             return;
         }
         GradeTool::KeyMixer { .. } => {
@@ -1366,6 +1423,7 @@ fn add_menu(
     let adds: &[(GradeAdd, &str)] = match &d.tool {
         GradeTool::Corrector(_) => &ADD_MENU,
         GradeTool::Splitter => &MIXER_ADD_MENU[1..],
+        GradeTool::Matte(_) => &MIXER_ADD_MENU[..1],
         _ => &MIXER_ADD_MENU,
     };
     let keyed = d.takes_keys();
@@ -1384,6 +1442,31 @@ fn add_menu(
                 pick(ui, true, item, NodeAct::AddShared(s.number));
             }
         }
+    });
+}
+
+fn matte_menu(
+    ui: &mut Ui,
+    (title, now): (&str, Option<&str>),
+    list: &Choices,
+    pick: &mut impl FnMut(&mut Ui, bool, egui::Button, NodeAct),
+    act: fn(usize) -> NodeAct,
+) {
+    let mut item = |ui: &mut Ui, (i, m): (usize, &grade_mattes::Item)| {
+        let button = egui::Button::selectable(now == Some(m.id.as_str()), m.name.as_str());
+        pick(ui, true, button, act(i));
+    };
+    ui.menu_button(title, |ui| {
+        let mut all = list.all().enumerate();
+        all.next().into_iter().for_each(|i| item(ui, i));
+        ui.separator();
+        if !list.clip.is_empty() {
+            all.by_ref().take(list.clip.len()).for_each(|i| item(ui, i));
+            ui.separator();
+        }
+        ui.add_enabled_ui(!list.timeline.is_empty(), |ui| {
+            ui.menu_button("Timeline Mattes", |ui| all.for_each(|i| item(ui, i)));
+        });
     });
 }
 
@@ -3419,9 +3502,28 @@ impl Workspace {
         let Some(d) = g.node(n) else {
             return;
         };
+        let matte = |i: usize| {
+            let p = self.project()?;
+            let GradeOf::Clip(id, _) = of else {
+                return None;
+            };
+            Some(grade_mattes::choices(p, id)?.all().nth(i)?.id.clone())
+        };
+        let matte = match act {
+            NodeAct::AddMatte(i) | NodeAct::SelectMatte(i) => match matte(i) {
+                Some(m) => m,
+                None => return,
+            },
+            _ => String::new(),
+        };
         match act {
             NodeAct::Add(add) => {
                 self.grade_add_sent(of, g, (add, Some(n)), None);
+                return;
+            }
+            NodeAct::AddMatte(_) => {
+                let more = json!({ "add": GradeAdd::Matte, "node": n, "matte": matte });
+                self.send("grade.add", params(of, "clip", more));
                 return;
             }
             NodeAct::Delete => {
@@ -3458,6 +3560,12 @@ impl Workspace {
             }
             NodeAct::Toggle => set(json!({ "on": !d.on })),
             NodeAct::Lock => set(json!({ "locked": !d.locked })),
+            NodeAct::AddMatte(_) => return,
+            NodeAct::SelectMatte(_) => set(json!({ "matte": matte })),
+            NodeAct::Lum => match d.tool.matte() {
+                Some(m) => set(json!({ "lum": !m.lum })),
+                None => return,
+            },
             NodeAct::Morph(to) => set(json!({ "mixer": to })),
             NodeAct::Mode(mode) => set(json!({ "mode": mode })),
             NodeAct::AddInput => {
@@ -3636,6 +3744,10 @@ impl Workspace {
         let mut field_act: Option<FieldAct> = None;
         let shared_nodes = self.project_shared();
         let group = matches!(of, GradeOf::Group(..));
+        let mattes = match &of {
+            GradeOf::Clip(id, _) => (self.project()).and_then(|p| grade_mattes::choices(p, id)),
+            _ => None,
+        };
         let menu = |ui: &mut Ui, p: &Port| {
             let Port::Node(n) = *p else {
                 return;
@@ -3645,7 +3757,8 @@ impl Workspace {
             };
             let mut act = None;
             let shared = shared_nodes.as_ref().map(|p| p.shared_nodes.as_slice());
-            node_menu(ui, (d, shared, group), &self.snap.bindings, &mut act);
+            let how = (&*self.snap.bindings, mattes.as_ref());
+            node_menu(ui, (d, shared, group), how, &mut act);
             if let Some(a) = act {
                 node_act = Some((a, n));
             }
