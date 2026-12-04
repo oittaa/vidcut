@@ -1138,6 +1138,8 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
     - It clamps the key to 0 to 1 and puts it in the place of the alpha. The colors without their alpha get the key as their alpha.
     - Why: the alpha of the media is not in the measured alpha. The picture of a clip is premultiplied, and the placement composites it as any clip with alpha.
     - The alpha of the picture also holds the crop and the soft edge. These go too.
+      - Why: `Blurred::layer` draws the picture with its crop before the effects and the grade. Thus the nodes get the cropped picture.
+      - `blur::shown_bind` then shows the layer with no crop of its own. Thus the crop does not cut the Alpha Output.
     - An Alpha Output with no link gets an `Alpha` pass with a key of 1.
     - `Grade::stacked` takes the Alpha Output of the last layer that has one, also with no link.
     - The plans that read the picture into a node for analysis leave the Alpha Output out (`mask_plan`, `solo_plan`).
