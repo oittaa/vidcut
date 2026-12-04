@@ -63,11 +63,11 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 ### 1.1 The Cut page and the Edit page
 
 - Resolve has two editing pages. They show the same timelines (p. 643).
-  - The Cut page is for fast edits (Ch. 33–39, pp. 635–791). It has one viewer, an upper and a lower timeline, and the smart edit buttons.
-  - The Edit page has the precise tools (Ch. 40–53, pp. 792–1142). It has a source viewer, a timeline viewer and one timeline with full track headers.
+  - The Cut page is for fast edits (Ch. 33–39, pp. 635–790). It has one viewer, an upper and a lower timeline, and the smart edit buttons.
+  - The Edit page has the precise tools (Ch. 40–53, pp. 792–1141). It has a source viewer, a timeline viewer and one timeline with full track headers.
   - The chapters on effects, transitions, titles, speed, subtitles and keyframes are for both pages (Ch. 54–60, pp. 1143–1269).
 - vidcut has one editing page, the Cut page. It also has some tools of the Edit page. The Edit page is still to do ([todo](todo/edit-page.md)).
-- A rule with its pages in pp. 635–791 is for the Cut page. A rule from other pages names its page where the two pages differ.
+- A rule with its pages in pp. 635–790 is for the Cut page. A rule from other pages names its page where the two pages differ.
 - The table sorts the editing features of vidcut by page. "Not named" means that the chapters of that page do not name the feature.
 - The vidcut column tells where vidcut has the feature now.
   - "Moves" marks a feature of the Edit page only. It leaves the Cut page when vidcut has an Edit page.
@@ -87,12 +87,12 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Track 1 as the main story | yes (pp. 647, 649, 716, 721, 727) | no; the Trim tool and Sync Lock ripple (pp. 1061, 1074–1076) | §6, D21–D25 | Cut page |
 | Track types | not named | yes (pp. 808, 849, 1099–1100) | §6 | Change Track Type on the Cut page; [moves](todo/edit-page.md) |
 | Links, Link Clips, Linked Selection | not named | yes (pp. 913–917) | §6 | Cut page, with the out-of-sync box; [moves](todo/edit-page.md) |
-| Resync Clip | yes (pp. 646, 711) | not named | §6 | no ([gaps](todo/gaps.md)) |
+| Resync Clip | yes (pp. 646, 711) | not named | §6 | Cut page; [open cases](todo/gaps.md) |
 | Smart Indicator, Smart Insert | yes (pp. 696–697) | no; Insert edits at the playhead (pp. 889, 981) | §7.1, §7.2 | Cut page |
-| Append | a button (p. 697) | Append at End, Shift+F12 (pp. 819, 889) | §7.2 | Cut page |
-| Ripple Overwrite | a button (p. 698) | the edit overlay, Shift+F10 (pp. 819, 889) | §7.2 | Cut page |
+| Append | a button (p. 697) | Append at End, Shift+F12 (pp. 819, 890) | §7.2 | Cut page |
+| Ripple Overwrite | a button (p. 698) | the edit overlay, Shift+F10 (pp. 819, 890) | §7.2 | Cut page |
 | Overwrite | F10 (p. 701) | the edit overlay, F10 (pp. 819, 889) | §7.2 | Cut page |
-| Place On Top | a button (pp. 699–700) | the edit overlay, F12 (pp. 819, 889) | §7.2 | Cut page |
+| Place On Top | a button (pp. 699–700) | the edit overlay, F12 (pp. 819, 890) | §7.2 | Cut page |
 | Close Up | yes (pp. 698–699) | not named | §7.2 | Cut page |
 | Source Overwrite | yes (pp. 700–701) | Insert Selected Clips Using Timecode (pp. 895, 991) | §7.2 | Cut page |
 | Replace, Fit to Fill | no | yes (pp. 819, 983–988) | — | no |
@@ -117,7 +117,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Change Clip Duration | yes, with Extend Beyond Clip Length (p. 693) | yes (p. 946) | §8.6 | Cut page |
 | Change Clip Speed | the Inspector and the Speed tool (pp. 737, 769) | the Inspector and the speed controls (pp. 922, 1215–1218) | §8.6, D48 | Cut page |
 | Dynamic Trim | yes (pp. 730–732) | yes (pp. 1085–1086) | §8.6, D32 | Cut page |
-| Trim with `,` and `.` | not named | yes (pp. 944, 1069–1070) | D20 | Cut page; [moves](todo/edit-page.md) |
+| Trim with `,` and `.` | not named | yes (pp. 945, 1069–1070) | D20 | Cut page; [moves](todo/edit-page.md) |
 | J/L cuts | in the band of a main track (p. 728) | Alt-click selects one part of a linked edit (p. 913) | §8.7 | Cut page |
 | Snapping | yes (pp. 716–717) | yes (p. 852) | §8.8 | Cut page |
 | Markers | yes (p. 718) | yes, and flags (pp. 1012–1018) | §8.9 | Cut page, with no flags |
@@ -9777,7 +9777,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - Q goes between the Source Viewer and the Timeline Viewer (p. 795).
     - V selects the nearest edit on the lowest track with its Source Track Selector on (p. 902). In vidcut, V uses the edits of Track 1 (D36).
     - The Delete key of a Mac lifts, and Forward Delete ripples (p. 909).
-    - Shift with `,` or `.` moves by a fast nudge, 5 frames at first (pp. 944, 1070). In vidcut, Shift moves 1 second.
+    - Shift with `,` or `.` moves by a fast nudge, 5 frames at first (pp. 945, 1069–1070). In vidcut, Shift moves 1 second.
 - **D14. J/L cuts at an edit point.**
   - A J/L cut (§8.7) is a roll of the edit between two sound clips on an audio track. The picture cut stays.
   - With a gap on one side, the sound clip on the other side moves its edge alone. It stops at the nearest sound on the track.
@@ -9813,7 +9813,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
 - **D20. Keyboard trimming.**
   - With an edit selected (V, U or a click), `,` and `.` trim it by a frame, or with Shift by a second.
   - They trim the Out, the In or both.
-  - They are the nudge keys of the Edit page (pp. 944, 1069–1070). There, Shift moves 5 frames at first.
+  - They are the nudge keys of the Edit page (pp. 945, 1069–1070). There, Shift moves 5 frames at first.
   - The Cut chapters give no such keys. The keyboard trimming of the Cut page is Dynamic Trim (D32). Not measured on the Cut page ([todo](todo/edit-page.md)).
   - On a J/L handle, they move the audio edit, and leave the picture cut (D36).
 - **D21. Following Track 1** (pp. 649, 727).

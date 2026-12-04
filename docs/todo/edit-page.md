@@ -14,7 +14,7 @@ The Cut page stays the quick page. The Edit page gets the precise tools. [spec �
 - Drag and drop of the Edit page: overwrite, Alt or Shift for picture or sound only, new tracks (pp. 891–896).
 - Trims with the Trim tool: ripple, roll, slip and slide, with the 2-up and 4-up display (pp. 1061–1067).
 - The Trim Editor in the place of the Source Viewer (pp. 1067–1068).
-- Keyboard trims: `,` and `.` with a fast nudge of 5 frames, Shift+[ and Shift+], and E to extend (pp. 944, 1069–1070, 1088–1089).
+- Keyboard trims: `,` and `.` with a fast nudge of 5 frames, Shift+[ and Shift+], and E to extend (pp. 945, 1069–1070, 1088–1089).
 - Delete that lifts, Forward Delete that ripples, and gaps that you can select and delete (pp. 909–913).
 - Clip moves with the Selection tool: overwrite, Shift for a track change only, Alt+Up and Alt+Down, and nudge (pp. 943–945).
 - Linked Selection on the toolbar, Position Lock and Sync Lock (pp. 828, 907–908, 913–917, 1074–1076).
