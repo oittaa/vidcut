@@ -174,6 +174,42 @@ pub fn repeat_keys(keys: &mut [Keyframe], chosen: &HashSet<i64>, repeat: Option<
     }
 }
 
+fn repeat_pairs(keys: &[Keyframe]) -> Vec<(i64, i64, KeyRepeat)> {
+    let mut start = None;
+    let mut out = Vec::new();
+    for k in keys {
+        match k.repeat {
+            Some(KeyRepeat::End) => out.extend(start.take().map(|(s, r)| (s, k.frame, r))),
+            Some(r) => start = Some((k.frame, r)),
+            None => {}
+        }
+    }
+    out
+}
+
+pub fn keep_repeats(was: &[Keyframe], keys: &mut [Keyframe], moved: impl Fn(i64) -> Option<i64>) {
+    let mut pairs: Vec<(i64, i64, KeyRepeat)> = repeat_pairs(was)
+        .into_iter()
+        .filter_map(|(s, e, r)| Some((moved(s)?, moved(e)?, r)))
+        .filter(|(s, e, _)| s < e)
+        .collect();
+    pairs.sort_by_key(|(s, ..)| *s);
+    for k in keys.iter_mut() {
+        k.repeat = None;
+    }
+    let mut after = i64::MIN;
+    for (s, e, r) in pairs {
+        let at = |f: i64| keys.iter().position(|k| k.frame == f);
+        if s <= after {
+            continue;
+        }
+        if let (Some(i), Some(j)) = (at(s), at(e)) {
+            (keys[i].repeat, keys[j].repeat) = (Some(r), Some(KeyRepeat::End));
+            after = e;
+        }
+    }
+}
+
 pub fn value_mapped(keys: &[Keyframe], frame: f64, value: impl Fn(usize) -> f64) -> Option<f64> {
     mapped(keys, frame, ValueOffset::Handle, value)
 }
@@ -363,6 +399,7 @@ pub fn hold(keys: &mut Vec<Keyframe>, at: i64, until: i64) -> Option<usize> {
     let held = Keyframe {
         frame: until,
         in_handle: None,
+        repeat: None,
         ..keys[i]
     };
     keys[i].out_handle = None;
@@ -393,6 +430,7 @@ pub fn scaled_by(
         .collect();
     out.sort_by_key(|k| k.frame);
     out.dedup_by_key(|k| k.frame);
+    keep_repeats(keys, &mut out, |f| Some(frame(f)));
     out
 }
 
@@ -1120,6 +1158,7 @@ pub fn move_channel(
     moved: impl Fn(i64) -> i64,
 ) {
     let y_was = y.as_deref().cloned().unwrap_or_default();
+    let was = keys.clone();
     let mut rows: Vec<(Keyframe, f64)> = keys
         .iter()
         .enumerate()
@@ -1138,6 +1177,9 @@ pub fn move_channel(
     rows.sort_by_key(|(k, _)| k.frame);
     rows.dedup_by_key(|(k, _)| k.frame);
     *keys = rows.iter().map(|(k, _)| *k).collect();
+    keep_repeats(&was, keys, |f| {
+        Some(if chosen.contains(&f) { moved(f) } else { f })
+    });
     if let Some(y) = y {
         *y = rows.into_iter().map(|(_, n)| n).collect();
     }
@@ -1155,7 +1197,9 @@ pub fn drop_channel(
         .filter(|(_, k)| !chosen.contains(&k.frame))
         .map(|(i, k)| (*k, y_was.get(i).copied().unwrap_or(0.0)))
         .collect();
+    let was = std::mem::take(keys);
     *keys = rows.iter().map(|(k, _)| *k).collect();
+    keep_repeats(&was, keys, |f| (!chosen.contains(&f)).then_some(f));
     if let Some(y) = y {
         *y = rows.into_iter().map(|(_, n)| n).collect();
     }
@@ -1359,7 +1403,9 @@ pub fn scale_channel(
         .collect();
     rows.sort_by_key(|(k, _)| k.frame);
     rows.dedup_by_key(|(k, _)| k.frame);
+    let was = std::mem::take(keys);
     *keys = rows.iter().map(|(k, _)| *k).collect();
+    keep_repeats(&was, keys, |f| Some(conv(f)));
     if let Some(y) = y {
         *y = rows.into_iter().map(|(_, v)| v).collect();
     }
@@ -1380,7 +1426,10 @@ pub fn retime_channel(keys: &mut Vec<Keyframe>, y: Option<&mut Vec<f64>>, old: &
             )
         })
         .collect();
-    let next = retimed(keys, old, new);
+    let mut next = retimed(keys, old, new);
+    keep_repeats(keys, &mut next, |f| {
+        Some(new.key_at(old.key_time(f)).round() as i64)
+    });
     if let Some(y) = y {
         *y = next
             .iter()
@@ -1417,7 +1466,9 @@ pub fn retarget_channel(
         .collect();
     rows.sort_by_key(|(k, _)| k.frame);
     rows.dedup_by_key(|(k, _)| k.frame);
+    let was = std::mem::take(keys);
     *keys = rows.iter().map(|(k, _)| *k).collect();
+    keep_repeats(&was, keys, |f| Some(map(f)));
     if let Some(y) = y {
         *y = rows.into_iter().map(|(_, v)| v).collect();
     }

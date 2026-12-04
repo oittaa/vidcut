@@ -628,10 +628,14 @@ fn shift_number(
                 })
                 .collect()
         });
+        let was = keys.clone();
         reshape(keys, |marked| {
             for (k, _) in marked.iter_mut().filter(|(k, _)| chosen.contains(&k.frame)) {
                 k.frame = moved(k.frame);
             }
+        });
+        crate::keyframes::keep_repeats(&was, keys, |f| {
+            Some(if chosen.contains(&f) { moved(f) } else { f })
         });
         if let (Some(y), Some(follow)) = (y, follow) {
             *y = ys_after(keys, &follow);
@@ -663,9 +667,11 @@ fn remove_number(p: &mut Project, ids: &[String], number: Number, pick: &Pick) -
                 .zip(y.iter().copied())
                 .collect()
         });
+        let was = keys.clone();
         reshape(keys, |marked| {
             marked.retain(|(k, _)| !chosen.contains(&k.frame));
         });
+        crate::keyframes::keep_repeats(&was, keys, |f| (!chosen.contains(&f)).then_some(f));
         if let (Some(y), Some(follow)) = (y, follow) {
             *y = ys_after(keys, &follow);
         }
@@ -985,6 +991,13 @@ impl Shape {
     }
 }
 
+pub fn takes_shape(param: KeyParam) -> bool {
+    !matches!(
+        param.on_line().0,
+        KeyParam::Anchor | KeyParam::TextPosition | KeyParam::Speed
+    )
+}
+
 pub fn shape(p: &mut Project, id: &str, picks: &[ChosenKeys], shape: Shape) -> Result<()> {
     let ids = [id.to_string()];
     for (param, frames) in picks {
@@ -1005,13 +1018,13 @@ fn shape_one(
 ) -> Result<()> {
     if let Some(v) = picture_param(param) {
         let held = (v, param.on_text());
-        let (mut picture, c) = owned_picture(p, id, held)?;
-        if v == PictureValue::Anchor || bends(&c, held) {
+        if !takes_shape(param) {
             return Err(Error::invalid(format!(
                 "{id}'s {} keyframes take no step or loop",
                 named(held)
             )));
         }
+        let (mut picture, _) = owned_picture(p, id, held)?;
         picture.shape_keys(v, |keys| shape.apply(keys, chosen));
         return save(p, id, held.1, &picture);
     }

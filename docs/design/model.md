@@ -245,6 +245,10 @@ Volume and Pan keyframes ([spec D81](../spec.md#12-decisions-on-gaps-and-contrad
   - `keyframes::value_at` and `keyframes::value_mapped` play them for each kind of value.
   - Why marks on the keyframes: they move with their keyframes, and each list of keyframes takes them.
   - `keyframes::step_keys` and `keyframes::repeat_keys` set them. `ops::keyframes::shape` finds the lists of each kind of value.
+  - `ops::keyframes::takes_shape` names the values that take no step and no repeat.
+  - Each edit that removes or moves keyframes calls `keyframes::keep_repeats`. It keeps each repeat whose two ends are still there, in order, and apart from an earlier repeat.
+    - Why: a mark without its partner, or two repeats that overlap, would play a span that no request set.
+  - `keyframes::hold` gives the held keyframe no repeat mark. Thus a freeze keeps the span of a repeat.
 - `ops::keyframes` holds the requests. `ops::change_speed` moves the keyframes with `keyframes::retimed`.
 
 Clip fades ([spec §9](../spec.md#9-audio-pp-642-649650-743744-771-773-778779)):

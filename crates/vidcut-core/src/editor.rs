@@ -2927,7 +2927,10 @@ fn shaped_keys(
     {
         return Err(Error::invalid("speed keyframes take no step or loop"));
     }
-    let picks = ops::keyframes::chosen(p, &id, keys)?;
+    let mut picks = ops::keyframes::chosen(p, &id, keys)?;
+    if keys.is_none() {
+        picks.retain(|(param, _)| ops::keyframes::takes_shape(*param));
+    }
     ops::keyframes::shape(p, &id, &picks, shape)?;
     ops::keyframes::list(p, Some(std::slice::from_ref(&id)))
 }
