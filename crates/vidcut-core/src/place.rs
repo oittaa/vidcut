@@ -983,23 +983,30 @@ impl Toning {
 
 impl Converting {
     fn of(t: &ColorSpaceTransform) -> Self {
-        let move_primaries = if t.adapts() {
-            color_spaces::adapted
+        let (from, to) = (t.input_space(), t.output_space());
+        let matrix = if t.adapts() {
+            color_spaces::adapted(
+                from.primaries(),
+                to.primaries(),
+                [from.adapts_to(), to.adapts_to()],
+            )
         } else {
-            color_spaces::between
+            color_spaces::between(from.primaries(), to.primaries())
         };
         let white = if t.white_203() {
             color_spaces::REFERENCE_WHITE
         } else {
             color_spaces::SDR_PEAK
         };
+        let standard = t.standard_conversion();
         Self {
             input: t.input_curve().curve(),
             output: t.output_curve().curve(),
             white,
-            matrix: move_primaries(t.input_space().primaries(), t.output_space().primaries()),
-            inverse: t.inverse().then(|| t.input_curve().ootf(white)),
-            forward: t.forward().then(|| t.output_curve().ootf(white)),
+            matrix,
+            inverse: (t.inverse() && (standard || !t.forward()))
+                .then(|| t.input_curve().ootf(white, standard)),
+            forward: t.forward().then(|| t.output_curve().ootf(white, standard)),
             clip: t.gamut() == TransformGamutMapping::Clip,
             tone: Toning::of(t),
         }
@@ -3767,6 +3774,7 @@ mod tests {
             clock: Default::default(),
             adjustment: false,
             overlay: None,
+            mattes: Vec::new(),
         };
         let frame = (1920.0, 1080.0);
         let level = Placing::whole(&[placed], frame).level;
@@ -3804,6 +3812,7 @@ mod tests {
             clock: Default::default(),
             adjustment: false,
             overlay: None,
+            mattes: Vec::new(),
         };
         let placing = Placing::whole(&[placed], (1920.0, 1080.0));
         let Work::Blur(b) = &placing.effects[0].work else {
@@ -3832,6 +3841,7 @@ mod tests {
             clock: Default::default(),
             adjustment: false,
             overlay: None,
+            mattes: Vec::new(),
         };
         let placing = Placing::whole(&[placed], (1080.0, 1920.0));
         let Work::Blur(b) = &placing.effects[0].work else {
@@ -3858,7 +3868,15 @@ mod tests {
                     out_handle: None,
                 },
             ],
-            zoom_y: vec![0.1, 0.4],
+            zoom_y_keys: crate::keyframes::y_keys(
+                &[crate::model::Keyframe {
+                    frame: 0,
+                    value: 0.1,
+                    in_handle: None,
+                    out_handle: None,
+                }],
+                &[0.1],
+            ),
             ..Picture::default()
         };
         let placed = Placed {
@@ -3876,6 +3894,7 @@ mod tests {
             clock: Default::default(),
             adjustment: false,
             overlay: None,
+            mattes: Vec::new(),
         };
         assert_eq!(detail(&[placed]), 0.4);
     }
@@ -3899,6 +3918,7 @@ mod tests {
             clock: Default::default(),
             adjustment: false,
             overlay: None,
+            mattes: Vec::new(),
         };
         Placing::whole(&[placed], (1280.0, 720.0)).level
     }

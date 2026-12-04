@@ -1,6 +1,7 @@
 # Effects library
 
-- Measure Gaussian Blur on a 16:9 picture in a 1080×1920 timeline. One older read gave 9.46 px, and the rule gives 9.72 px.
+- Find why Gaussian Blur on a 16:9 picture fit at a scale of 0.5625 is 2.7% under the rule.
+  - Measure a picture that fills a 1080×608 frame, and a 3840×2160 picture fit into a 2160×3840 frame.
 - Reverb.
 - Generators, Adjustment Clip, transitions and sound effects in the Effects Search window.
 - Favorites.

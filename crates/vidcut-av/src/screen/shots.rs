@@ -41,6 +41,7 @@ pub(super) struct Source {
     pub(super) height: u32,
     pub(super) frame: [f64; 2],
     pub(super) grade: Grade,
+    pub(super) layer: Option<usize>,
 }
 
 fn shot_back([x, y, fw, fh]: [f64; 4], [fx, fy]: [f64; 2], aspect: f64) -> [f64; 8] {
@@ -112,6 +113,7 @@ impl Shots {
         &mut self,
         gpu: &Gpu,
         source: Option<Source>,
+        mattes: &[blur::MatteTexture],
         encoder: &mut wgpu::CommandEncoder,
     ) {
         self.cells.clear();
@@ -158,7 +160,7 @@ impl Shots {
         let places: Vec<(u32, u32)> = (0..count)
             .map(|i| ((i % COLUMNS) * w, (i / COLUMNS) * h))
             .collect();
-        let room_parts = (&room.scratch, &mut room.spare);
+        let room_parts = (&room.scratch, &mut room.spare, mattes);
         let into = (&atlas.wide.texture, &places[..]);
         let back = shot_back(fit, source.frame, source.aspect);
         let how = (&graded, &back, source.frame);

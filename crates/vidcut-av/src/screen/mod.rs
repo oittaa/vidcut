@@ -2179,6 +2179,9 @@ impl Screen {
                 };
                 let how = (open.as_ref().or(placing.as_ref()), kernel, colors, adds);
                 let bind = slot.prepare(gpu, picture, size, how, &mut encoder);
+                if blurs {
+                    blurred.mattes(gpu, i, picture.mattes(), &mut encoder);
+                }
                 let shown = [1.0, factor, f64::from(mode), adds];
                 let bind = match (blurs, made) {
                     (false, _) => {
@@ -2529,9 +2532,12 @@ impl Screen {
                     height,
                     frame,
                     grade: (self.shots.timeline.clone()).unwrap_or_else(|| Grade::usual(frame)),
+                    layer: None,
                 }),
             };
-            self.shots.draw(gpu, source, &mut encoder);
+            let layer = source.as_ref().and_then(|s| s.layer);
+            let mattes = layer.map_or(&[][..], |i| self.blurred.layer_mattes(i));
+            self.shots.draw(gpu, source, mattes, &mut encoder);
         }
         self.shots.settle();
         if let (Some(w), Some(work)) = (wide, &graded) {
@@ -2836,6 +2842,7 @@ fn clip_shot(
             height,
             frame,
             grade,
+            layer: None,
         });
     }
     let picture = layers[i].0;
@@ -2852,6 +2859,7 @@ fn clip_shot(
         height,
         frame,
         grade,
+        layer: Some(i),
     })
 }
 
@@ -3858,59 +3866,71 @@ impl Slot {
         matte: bool,
         encoder: &mut wgpu::CommandEncoder,
     ) {
-        let found = held::of(frame);
-        let lent = match found {
-            Some(h) if h.on(gpu) => Some(h.buffer().clone()),
-            Some(h) => match h.imported_on(&gpu.device) {
-                Some(Ok(buffer)) => Some(buffer),
-                Some(Err(e)) => {
-                    held::stop_sharing(&e);
-                    None
-                }
-                None => None,
-            },
-            None => None,
+        let kept = if matte {
+            &mut self.rgb_matte
+        } else {
+            &mut self.rgb
+        };
+        let Some((source, lent)) = rgb_source(gpu, frame, kept) else {
+            return;
         };
         if !matte {
-            self.held_shared = lent.is_some();
+            self.held_shared = lent;
         }
         let depth = held::Depth::of(frame);
-        let source = match lent {
-            Some(buffer) => buffer,
-            None => {
-                let bytes = match found {
-                    Some(_) => held::rgb(frame),
-                    None => Ok(crate::buffers::packed(frame, held::rgb_pixel(depth).1)),
-                };
-                let mut bytes = match bytes {
-                    Ok(bytes) => bytes,
-                    Err(e) => return eprintln!("vidcut: an RGB picture didn't reach the GPU: {e}"),
-                };
-                bytes.resize(bytes.len().next_multiple_of(4), 0);
-                let size = bytes.len() as u64;
-                let kept = if matte {
-                    &mut self.rgb_matte
-                } else {
-                    &mut self.rgb
-                };
-                if kept.as_ref().is_none_or(|b| b.size() != size) {
-                    *kept = Some(gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                        label: Some("vidcut rgb picture"),
-                        size,
-                        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                        mapped_at_creation: false,
-                    }));
-                }
-                let buffer = kept.clone().expect("made above");
-                gpu.queue.write_buffer(&buffer, 0, &bytes);
-                crate::copies::up(frame);
-                buffer
-            }
-        };
         let planes = self.planes.as_ref().expect("made for it");
         let plane = if matte { &planes.a } else { &planes.y };
         gpu.held.unpack(&gpu.device, encoder, &source, plane, depth);
     }
+}
+
+fn rgb_source(
+    gpu: &Gpu,
+    frame: &crate::ffmpeg::frame::Video,
+    kept: &mut Option<wgpu::Buffer>,
+) -> Option<(wgpu::Buffer, bool)> {
+    let found = held::of(frame);
+    let lent = match found {
+        Some(h) if h.on(gpu) => Some(h.buffer().clone()),
+        Some(h) => match h.imported_on(&gpu.device) {
+            Some(Ok(buffer)) => Some(buffer),
+            Some(Err(e)) => {
+                held::stop_sharing(&e);
+                None
+            }
+            None => None,
+        },
+        None => None,
+    };
+    if let Some(buffer) = lent {
+        return Some((buffer, true));
+    }
+    let depth = held::Depth::of(frame);
+    let bytes = match found {
+        Some(_) => held::rgb(frame),
+        None => Ok(crate::buffers::packed(frame, held::rgb_pixel(depth).1)),
+    };
+    let mut bytes = match bytes {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            eprintln!("vidcut: an RGB picture didn't reach the GPU: {e}");
+            return None;
+        }
+    };
+    bytes.resize(bytes.len().next_multiple_of(4), 0);
+    let size = bytes.len() as u64;
+    if kept.as_ref().is_none_or(|b| b.size() != size) {
+        *kept = Some(gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vidcut rgb picture"),
+            size,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }));
+    }
+    let buffer = kept.clone().expect("made above");
+    gpu.queue.write_buffer(&buffer, 0, &bytes);
+    crate::copies::up(frame);
+    Some((buffer, false))
 }
 
 impl Screen {

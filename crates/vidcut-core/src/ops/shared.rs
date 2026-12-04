@@ -77,7 +77,7 @@ pub fn unshare(p: &mut Project, of: &GradeOf, n: u32) -> Result<()> {
 
 pub fn add(p: &mut Project, of: &GradeOf, after: u32, number: u64) -> Result<u32> {
     let part = found(p, number)?.node.clone();
-    let added = grade::add(p, of, GradeAdd::Serial, (Some(after), None), None)?;
+    let added = grade::add(p, of, GradeAdd::Serial, (Some(after), None), (None, None))?;
     let made = (added["node"].as_u64())
         .and_then(|n| u32::try_from(n).ok())
         .ok_or_else(|| Error::internal("the new node has no number"))?;

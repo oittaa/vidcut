@@ -66,6 +66,8 @@ fn held(name: &str, map: Arc<[f32]>) {
     k.fit(MAPS_BYTES);
 }
 
+pub const UNMADE: &str = "";
+
 pub fn name(model: &str, picture: &str, points: &[Point]) -> String {
     let mut text = format!("{model}\n{picture}");
     for p in points {

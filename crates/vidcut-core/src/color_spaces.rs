@@ -8,6 +8,8 @@ const ACES_WHITE: Xy = [0.32168, 0.33767];
 const D60_WHITE: Xy = [0.32169, 0.3378];
 const DCI_WHITE: Xy = [0.314, 0.351];
 const E_WHITE: Xy = [1.0 / 3.0, 1.0 / 3.0];
+const DCI_WHITE_NITS: f64 = 48.0;
+const DCI_PEAK_NITS: f64 = 52.37;
 const CAT02: Matrix = [
     [0.7328, 0.4296, -0.1624],
     [-0.7036, 1.6975, 0.0061],
@@ -28,6 +30,7 @@ const HLG_PEAK: f64 = 1000.0;
 const NOMINAL_PEAK: f64 = 1000.0;
 const ARIB_LIMIT: f64 = 1200.0;
 const PQ_SCENE: f64 = 59.5208;
+const HLG_SCENE_PEAK: f64 = 1200.0;
 
 fn white_xyz([x, y]: Xy) -> [f64; 3] {
     [x / y, 1.0, (1.0 - x - y) / y]
@@ -69,11 +72,14 @@ pub fn between(from: ([Xy; 3], Xy), to: ([Xy; 3], Xy)) -> Matrix {
     mat_mul(invert(to_xyz(to.0, to.1)), to_xyz(from.0, from.1))
 }
 
-pub fn adapted(from: ([Xy; 3], Xy), to: ([Xy; 3], Xy)) -> Matrix {
-    if from.1 == to.1 {
+pub fn adapted(from: ([Xy; 3], Xy), to: ([Xy; 3], Xy), whites: [Xy; 2]) -> Matrix {
+    if whites[0] == whites[1] {
         return between(from, to);
     }
-    let (a, b) = (mul(CAT02, white_xyz(from.1)), mul(CAT02, white_xyz(to.1)));
+    let (a, b) = (
+        mul(CAT02, white_xyz(whites[0])),
+        mul(CAT02, white_xyz(whites[1])),
+    );
     let gain = [
         [b[0] / a[0], 0.0, 0.0],
         [0.0, b[1] / a[1], 0.0],
@@ -91,6 +97,7 @@ pub enum Curve {
     Linear,
     Power {
         gamma: f64,
+        scale: f64,
     },
     ToePower {
         a: f64,
@@ -139,6 +146,7 @@ pub enum Curve {
         nits: f64,
     },
     Hlg,
+    HlgCamera,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -168,6 +176,8 @@ impl Light {
 pub struct Ootf {
     pub scale: f64,
     pub gain: f64,
+    pub camera: Curve,
+    pub display: Curve,
 }
 
 impl Ootf {
@@ -176,6 +186,20 @@ impl Ootf {
             TransformGamma::Rec709.curve(),
             TransformGamma::Gamma24.curve(),
         )
+    }
+
+    fn of(scale: f64, gain: f64) -> Self {
+        let (camera, display) = Self::curves();
+        Self {
+            scale,
+            gain,
+            camera,
+            display,
+        }
+    }
+
+    pub fn unit() -> Self {
+        Self::of(1.0, 1.0)
     }
 }
 
@@ -190,7 +214,7 @@ impl Curve {
     pub fn shader(self, white: f64) -> (u32, [f64; 12]) {
         let (kind, mut out) = match self {
             Curve::Linear => (0, vec![]),
-            Curve::Power { gamma } => (1, vec![gamma]),
+            Curve::Power { gamma, scale } => (1, vec![gamma, scale]),
             Curve::ToePower {
                 a,
                 gamma,
@@ -238,12 +262,15 @@ impl Curve {
                 7,
                 vec![PQ_PEAK / white, nits / white, white / REFERENCE_WHITE],
             ),
-            Curve::Hlg => {
+            Curve::Hlg | Curve::HlgCamera => {
                 let floor = f64::from(f32::EPSILON);
                 let [r, g, b] = BT2020_LUMA;
-                let peak = HLG_PEAK / white;
+                let (peak, gamma) = match self {
+                    Curve::Hlg => (HLG_PEAK / white, HLG_GAMMA),
+                    _ => (1.0, 1.0),
+                };
                 let floors = [floor / 12.0, floor / HLG_PEAK];
-                (8, vec![peak, HLG_GAMMA, floors[0], floors[1], r, g, b])
+                (8, vec![peak, gamma, floors[0], floors[1], r, g, b])
             }
         };
         out.resize(12, 0.0);
@@ -347,10 +374,24 @@ impl TransformGamma {
         match self {
             G::UseTimeline => self.on(None).curve(),
             G::Linear => Curve::Linear,
-            G::Gamma22 => Curve::Power { gamma: 2.2 },
-            G::Gamma24 => Curve::Power { gamma: 2.4 },
-            G::Gamma25 => Curve::Power { gamma: 2.5 },
+            G::Gamma22 => Curve::Power {
+                gamma: 2.2,
+                scale: 1.0,
+            },
+            G::Gamma24 => Curve::Power {
+                gamma: 2.4,
+                scale: 1.0,
+            },
+            G::Gamma25 => Curve::Power {
+                gamma: 2.5,
+                scale: 1.0,
+            },
+            G::Dci => Curve::Power {
+                gamma: 2.6,
+                scale: DCI_WHITE_NITS / DCI_PEAK_NITS,
+            },
             G::AdobeRgb => Curve::Power {
+                scale: 1.0,
                 gamma: 563.0 / 256.0,
             },
             G::Acescct => Curve::Log {
@@ -375,7 +416,10 @@ impl TransformGamma {
                 code_cut: 0.138,
                 top: None,
             },
-            G::Gamma26 => Curve::Power { gamma: 2.6 },
+            G::Gamma26 => Curve::Power {
+                gamma: 2.6,
+                scale: 1.0,
+            },
             G::Srgb => Curve::ToePower {
                 a: 1.055,
                 gamma: 2.4,
@@ -526,16 +570,16 @@ impl TransformGamma {
         }
     }
 
-    pub fn ootf(self, white: f64) -> Ootf {
+    pub fn ootf(self, white: f64, standard: bool) -> Ootf {
         match self.curve() {
-            Curve::Pq { .. } | Curve::Hlg => Ootf {
-                scale: PQ_SCENE * white / PQ_PEAK,
-                gain: SDR_PEAK / white,
-            },
-            _ => Ootf {
-                scale: 1.0,
+            Curve::Hlg if !standard => Ootf {
+                scale: white / HLG_SCENE_PEAK,
                 gain: 1.0,
+                camera: Curve::HlgCamera,
+                display: Curve::Hlg,
             },
+            Curve::Pq { .. } | Curve::Hlg => Ootf::of(PQ_SCENE * white / PQ_PEAK, SDR_PEAK / white),
+            _ => Ootf::unit(),
         }
     }
 
@@ -544,7 +588,7 @@ impl TransformGamma {
         match self {
             G::UseTimeline => self.on(None).light(),
             G::Linear => Light::Linear,
-            G::Gamma22 | G::Gamma24 | G::Gamma25 | G::Gamma26 | G::Srgb | G::AdobeRgb => {
+            G::Gamma22 | G::Gamma24 | G::Gamma25 | G::Gamma26 | G::Srgb | G::AdobeRgb | G::Dci => {
                 Light::Display
             }
             G::St2084 => Light::hdr(PQ_PEAK),
@@ -585,13 +629,13 @@ impl TransformSpace {
             S::AcesAp0 | S::AcesAp1 => ACES_WHITE,
             S::P3D60 => D60_WHITE,
             S::P3Dci => DCI_WHITE,
-            S::XyzCie => E_WHITE,
+            S::XyzCie | S::Dcdm => E_WHITE,
             _ => D65,
         };
         let p = match self {
             S::AcesAp0 => [[0.7347, 0.2653], [0.0, 1.0], [0.0001, -0.077]],
             S::AcesAp1 => [[0.713, 0.293], [0.165, 0.830], [0.128, 0.044]],
-            S::XyzCie => [[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]],
+            S::XyzCie | S::Dcdm => [[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]],
             S::UseTimeline => return self.on(None).primaries(),
             S::Rec709 | S::Srgb => BT709,
             S::Rec2020 | S::Rec2100 => BT2020,
@@ -619,5 +663,12 @@ impl TransformSpace {
             S::SonySGamut3Cine => [[0.766, 0.275], [0.225, 0.800], [0.089, -0.087]],
         };
         (p, white)
+    }
+
+    pub fn adapts_to(self) -> Xy {
+        match self {
+            Self::Dcdm => DCI_WHITE,
+            _ => self.primaries().1,
+        }
     }
 }

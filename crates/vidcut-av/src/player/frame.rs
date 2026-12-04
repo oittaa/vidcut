@@ -139,6 +139,14 @@ pub struct Picture {
     alpha_use: AlphaUse,
     matte: Option<Arc<Picture>>,
     lut: Option<crate::screen::Lut>,
+    mattes: Vec<Matted>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Matted {
+    pub(crate) media: String,
+    pub(crate) alpha: bool,
+    pub(crate) picture: Arc<Picture>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -238,6 +246,7 @@ impl Picture {
             alpha_use: AlphaUse::Shown,
             matte: None,
             lut: None,
+            mattes: Vec::new(),
         }
     }
 
@@ -266,6 +275,21 @@ impl Picture {
 
     pub(crate) fn matte(&self) -> Option<&Arc<Picture>> {
         self.matte.as_ref()
+    }
+
+    pub(crate) fn with_mattes(mut self, mattes: Vec<crate::export::video::MatteFrame>) -> Self {
+        self.mattes = (mattes.into_iter())
+            .map(|m| Matted {
+                media: m.media,
+                alpha: m.alpha,
+                picture: Arc::new(Self::new(m.frame, 0, None, None)),
+            })
+            .collect();
+        self
+    }
+
+    pub(crate) fn mattes(&self) -> &[Matted] {
+        &self.mattes
     }
 
     pub(crate) fn with_lut(mut self, lut: Option<crate::screen::Lut>) -> Self {
@@ -309,6 +333,7 @@ impl Picture {
             .map(|o| &o.picture)
             .chain(self.woven.iter().flat_map(Woven::pictures))
             .chain(self.matte.iter())
+            .chain(self.mattes.iter().map(|m| &m.picture))
     }
 
     pub(crate) fn with_over(mut self, over: Vec<Over>) -> Self {
@@ -451,6 +476,7 @@ impl Picture {
             .with_lut(self.lut.clone());
         let alone = Self {
             matte: self.matte.clone(),
+            mattes: self.mattes.clone(),
             ..alone
         };
         Ok(match &self.woven {
@@ -476,7 +502,19 @@ impl Picture {
             .with_alpha_mode(self.alpha_mode)
             .with_alpha_use(self.alpha_use)
             .with_lut(self.lut.clone());
-        Ok(Self { matte, ..alone })
+        let mattes = (self.mattes.iter())
+            .map(|m| {
+                Ok(Matted {
+                    picture: Arc::new(m.picture.alone_copied_down()?),
+                    ..m.clone()
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self {
+            matte,
+            mattes,
+            ..alone
+        })
     }
 
     pub(crate) fn pools(&self) -> Vec<usize> {
@@ -503,12 +541,14 @@ impl Picture {
     pub fn bytes(&self) -> usize {
         self.bytes
             + self.matte.as_ref().map_or(0, |m| m.bytes())
+            + self.mattes.iter().map(|m| m.picture.bytes()).sum::<usize>()
             + self.over.iter().map(|o| o.picture.bytes()).sum::<usize>()
     }
 
     pub(crate) fn layers(&self) -> Vec<(usize, Option<crate::hw::Kind>, bool)> {
         std::iter::once((self.bytes, self.gpu(), self.held()))
             .chain(self.matte.iter().flat_map(|m| m.layers()))
+            .chain(self.mattes.iter().flat_map(|m| m.picture.layers()))
             .chain(self.over.iter().flat_map(|o| o.picture.layers()))
             .collect()
     }

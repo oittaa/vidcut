@@ -5,7 +5,7 @@ use crate::error::{Error, Result};
 use crate::model::{
     AlphaOutput, AutoColor, COMBINER_INPUTS, Clip, Corrector, DynamicsProfile, FULL_INTENSITY,
     Grade, GradeKey, GradeLink, GradeNode, GradeTool, GradeWindow, HslCurve, KeyInput, KeyMix,
-    KeyOutput, MOST_CURVE_POINTS, Project, Qualifier, SPLIT_OUTPUTS, Track, WindowKind,
+    KeyOutput, MOST_CURVE_POINTS, MatteNode, Project, Qualifier, SPLIT_OUTPUTS, Track, WindowKind,
 };
 use crate::preferences::ColorPrefs;
 use crate::request::{
@@ -433,9 +433,16 @@ fn qualifier_checked(q: &Qualifier) -> Result<()> {
 
 fn gives(g: &Grade, l: GradeLink) -> Result<()> {
     let d = g.node(l.node);
-    let keyed = d.is_some_and(|d| matches!(d.tool, GradeTool::Corrector(_)) || d.takes_keys());
+    let keyed = d.is_some_and(|d| d.tool.key_outputs() > 0);
     let outputs = d.map_or(1, |d| d.tool.outputs());
-    if l.output > 0 && (l.key || l.output >= outputs) {
+    let keys = d.map_or(1, |d| d.tool.key_outputs());
+    if l.key && l.output > 0 && l.output >= keys {
+        return Err(Error::invalid(format!(
+            "node {} has no key output {}: a matte node has key outputs 0, 1, 2 and 3",
+            l.node, l.output
+        )));
+    }
+    if !l.key && l.output > 0 && l.output >= outputs {
         return Err(Error::invalid(format!(
             "node {} has no RGB output {}: a splitter has outputs 0, 1 and 2",
             l.node, l.output
@@ -443,7 +450,7 @@ fn gives(g: &Grade, l: GradeLink) -> Result<()> {
     }
     match (l.key, d) {
         (true, _) if !keyed => Err(Error::invalid(format!(
-            "node {} gives out no key: a corrector or a key mixer gives a key",
+            "node {} gives out no key: a corrector, a key mixer or a matte node gives a key",
             l.node
         ))),
         (false, Some(d)) if d.takes_keys() => Err(Error::invalid(format!(
@@ -461,6 +468,13 @@ fn links_checked(g: &Grade, n: &GradeNode, k: u32) -> Result<()> {
     }
     for l in n.links() {
         gives(g, l)?;
+    }
+    let pictures = n.inputs.iter().flatten().filter(|_| !n.takes_keys());
+    if let Some(l) = pictures.copied().find(colored) {
+        return Err(Error::invalid(format!(
+            "key output {} of matte node {} goes only to a key input or the Alpha Output",
+            l.output, l.node
+        )));
     }
     let keyed = n.key_from.into_iter().chain(match n.takes_keys() {
         true => n.inputs.iter().flatten().copied().collect(),
@@ -492,6 +506,10 @@ fn links_checked(g: &Grade, n: &GradeNode, k: u32) -> Result<()> {
     key_input_checked(&n.key_input)
 }
 
+fn colored(l: &GradeLink) -> bool {
+    l.key && l.output > 0
+}
+
 fn split(g: &Grade, n: u32) -> bool {
     g.node(n)
         .is_some_and(|d| matches!(d.tool, GradeTool::Splitter))
@@ -516,6 +534,12 @@ pub fn checked(g: &Grade) -> Result<()> {
             return Err(no_node(o.node));
         }
         gives(g, o)?;
+    }
+    if let Some(o) = g.output.filter(colored) {
+        return Err(Error::invalid(format!(
+            "key output {} of matte node {} goes only to a key input or the Alpha Output",
+            o.output, o.node
+        )));
     }
     if let Some(l) = g.alpha.and_then(|a| a.link).filter(|l| split(g, l.node)) {
         return Err(Error::invalid(format!(
@@ -545,6 +569,10 @@ pub fn checked(g: &Grade) -> Result<()> {
             GradeTool::Combiner if n.inputs.len() != COMBINER_INPUTS => {
                 return Err(Error::invalid(format!("combiner {k} has three inputs")));
             }
+            GradeTool::Matte(_) if !n.inputs.is_empty() => {
+                return Err(Error::invalid(format!("matte node {k} has no input")));
+            }
+            GradeTool::Matte(_) => {}
             _ if n.inputs.is_empty() => {
                 return Err(Error::invalid(format!("mixer {k} needs an input")));
             }
@@ -730,6 +758,9 @@ pub(super) fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> 
             if grade.is_masked() {
                 return Err(Error::invalid("the timeline grade has no Magic Mask"));
             }
+            if grade.is_matted() {
+                return Err(Error::invalid("the timeline grade has no matte node"));
+            }
             let grade = (!grade.is_usual(frame)).then_some(grade.clone());
             p.timeline_mut().ok_or_else(no_timeline)?.grade = grade;
         }
@@ -741,6 +772,9 @@ pub(super) fn store(p: &mut Project, of: &GradeOf, grade: &Grade) -> Result<()> 
         GradeOf::Group(id, side) => {
             if grade.is_masked() {
                 return Err(Error::invalid("a group grade has no Magic Mask"));
+            }
+            if grade.is_matted() {
+                return Err(Error::invalid("a group grade has no matte node"));
             }
             whole(p, id)?;
             let gid = super::color_groups::of_clip(p, id)?.id.clone();
@@ -946,7 +980,18 @@ pub fn set(
         || node_change.changes_mix();
     for one in of {
         let frame = key_frame(p, one, at)?;
+        let matte = (node_change.matte.as_deref())
+            .map(|m| super::grade_mattes::node_of(p, one, m))
+            .transpose()?;
         edited(p, one, |g| {
+            if let Some((m, label)) = matte {
+                let d = node(g, n)?;
+                if d.tool.matte().is_none() {
+                    return Err(super::grade_mattes::no_matte(n));
+                }
+                d.tool = GradeTool::Matte(m);
+                d.label = label;
+            }
             if keyed {
                 auto_keyed(g, n, frame, profile);
             }
@@ -1005,6 +1050,12 @@ fn node_changed(g: &mut Grade, n: u32, change: &GradeNodeChange) -> Result<()> {
     }
     if let Some(label) = &change.label {
         d.label = label.clone();
+    }
+    if let Some(lum) = change.lum {
+        match &mut d.tool {
+            GradeTool::Matte(m) => m.lum = lum,
+            _ => return Err(super::grade_mattes::no_matte(n)),
+        }
     }
     if let Some(to) = change.mixer {
         d.tool = match (&d.tool, to) {
@@ -1468,7 +1519,7 @@ fn walked(g: &mut Grade) -> Vec<u32> {
 }
 
 pub fn added_number(g: &Grade, kind: GradeAdd, n: Option<u32>, frame: [f64; 2]) -> Option<u32> {
-    grown(&mut g.clone(), kind, (n, None), None, frame).ok()
+    grown(&mut g.clone(), kind, (n, None), (None, None), frame).ok()
 }
 
 pub fn add(
@@ -1476,8 +1527,14 @@ pub fn add(
     of: &GradeOf,
     kind: GradeAdd,
     at: (Option<u32>, Option<[f64; 2]>),
-    window: Option<WindowKind>,
+    (window, matte): (Option<WindowKind>, Option<(MatteNode, String)>),
 ) -> Result<Value> {
+    if matte.is_some() != (kind == GradeAdd::Matte) {
+        return Err(Error::usage("give `matte` with `matte`, and only with it"));
+    }
+    if window.is_some() && kind == GradeAdd::Matte {
+        return Err(Error::invalid("a matte node has no window"));
+    }
     if window.is_some() && kind == GradeAdd::KeyMixer {
         return Err(Error::invalid("a key mixer has no window"));
     }
@@ -1493,7 +1550,7 @@ pub fn add(
     let frame = p.frame_size();
     let mut made = 0;
     edited(p, of, |g| {
-        made = grown(g, kind, at, window, frame)?;
+        made = grown(g, kind, at, (window, matte), frame)?;
         Ok(())
     })?;
     Ok(json!({ "node": made }))
@@ -1503,7 +1560,7 @@ fn grown(
     g: &mut Grade,
     kind: GradeAdd,
     (n, place): (Option<u32>, Option<[f64; 2]>),
-    window: Option<WindowKind>,
+    (window, matte): (Option<WindowKind>, Option<(MatteNode, String)>),
     frame: [f64; 2],
 ) -> Result<u32> {
     let before = g.clone();
@@ -1596,6 +1653,25 @@ fn grown(
             let inputs = vec![None; COMBINER_INPUTS];
             g.nodes
                 .push(GradeNode::mixer(GradeTool::Combiner, inputs, at));
+            added
+        }
+        GradeAdd::Matte => {
+            let (m, label) = matte.ok_or_else(|| Error::usage("give `matte`"))?;
+            let mut d = GradeNode::mixer(GradeTool::Matte(m), Vec::new(), [0.0, below]);
+            d.label = label;
+            match n {
+                Some(n) => {
+                    let [x, y] = node(g, n)?.place;
+                    values(node(g, n)?, n)?;
+                    d.place = free_from(g, [x - 1.0, y + 1.0]);
+                    g.nodes.push(d);
+                    node(g, n)?.key_from = Some(GradeLink::matte_key(added, 0));
+                }
+                None => {
+                    d.place = place.unwrap_or(d.place);
+                    g.nodes.push(d);
+                }
+            }
             added
         }
         GradeAdd::SplitterCombiner => {
