@@ -1127,7 +1127,8 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - The file writes the font `Arial,8.25,-1,5,127,0,0,0,0,0,Regular`.
   - The letters are those of Arial Black: the stem of the H is 0.305 of its height, as in `ariblk.ttf`. In Arial, it is 0.132.
   - The family of `ariblk.ttf` in its typographic names is Arial, with the face Black.
-  - vidcut does not copy this fault. It draws Arial for the family Arial ([spec §8.14](spec.md#814-titles-pp-762764-11761178)).
+  - The letters also get larger. The Size stays, but the file now gives it in points, and the em is 4/3 of it ([spec D67](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - vidcut does not copy these faults. It draws Arial for the family Arial ([spec §8.14](spec.md#814-titles-pp-762764-11761178)). A font picked in the Title section keeps the size of the letters.
 - **Stretch makes a file with pixels that are not square too wide.**
   - Stretch scales the stored pixels to the frame. Then the pixel aspect ratio makes the picture wider again.
   - Thus the picture is W × PAR wide, and it goes out of the frame at the left and the right.

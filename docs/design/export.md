@@ -768,7 +768,9 @@ Cancel:
 - `VideoFrames::with_burn` draws the cues over each picture that they span, in both runs of a two-pass encode.
 - `SubtitleStyle::for_cue` gives a cue its style, and a word its style on top of that. A field that a style leaves out keeps the style of the level above.
 - `subtitles::shown` gives what each cue draws at the frame ([spec D69](../spec.md#12-decisions-on-gaps-and-contradictions)). It gives the pieces, the spoken word in its color, the words not yet spoken, and the size of a pop.
-- `burn::draw` lays out the cues with cosmic-text: shaping, right-to-left text, and system fonts for the scripts that the first font does not have.
+- `burn::draw` lays out the cues with cosmic-text: shaping, right-to-left text, and fallback fonts for the letters that the first font does not have.
+  - `Linked` puts the fonts that Windows links to Tahoma before the fonts of cosmic-text for each script. `emoji_split` gives a letter with an emoji look its own span in Segoe UI Emoji ([spec D65](../spec.md#12-decisions-on-gaps-and-contradictions)).
+  - Titles and Text+ share these fonts.
 - `burn::paint` draws one picture for each run of cues that share a place and a style. A popping word is a picture of its own over it.
 - `SubtitleStyle::block_box` places the block. The point of the longest line that `anchor` names goes to the `position`, else to the middle of the picture. Without an anchor, it is the middle. The width comes from the `widest` field of `Laid`. The alignment moves only the shorter lines.
 - The last lines laid out stay in a `ByBytes` with a fixed limit (`laid_line`, `LINES_BYTES`). Why: exports use them, also with no viewer.
@@ -1095,6 +1097,9 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - With an `area`, `filled` then stretches the columns and the rows to fill it. The nodes never come closer than in the grid.
   - `grade.swap` and `grade.paste` change the settings of correctors, not the tree. A copied keyframe keeps its distance from the start of its clip (`start_of`).
   - `grade.apply` puts a whole clip grade in other clips (`ops::grade::apply`). The keyframes keep their source frames, because a clip grade keeps its keyframes on source frames.
+  - `put_whole` passes each whole grade that goes into a clip to `grade_mattes::fit`. A matte node on an item of another clip gets a matte of this clip.
+    - Why there: `grade.apply`, a still and Append Node Graph all put the grade into the clip in that one place.
+    - A matte of this clip that is out of the pool stays on the node. Thus a removed matte gives 0, and Undo gives it back.
   - `grade.ripple` (`ops::ripple::ripple`) compares the JSON of two `CopiedNode` values, part by part. Why: one comparison covers each setting of a corrector, also a new one.
     - A part that only one side has goes whole. Why: a part at its usual value is left out of the JSON, and a part of it could be incomplete.
     - A Custom curve of one channel goes whole (`WHOLE_LISTS`). Why: the points of two curves do not mix into a valid curve.
@@ -1138,6 +1143,8 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
     - It clamps the key to 0 to 1 and puts it in the place of the alpha. The colors without their alpha get the key as their alpha.
     - Why: the alpha of the media is not in the measured alpha. The picture of a clip is premultiplied, and the placement composites it as any clip with alpha.
     - The alpha of the picture also holds the crop and the soft edge. These go too.
+      - Why: `Blurred::layer` draws the picture with its crop before the effects and the grade. Thus the nodes get the cropped picture.
+      - `blur::shown_bind` then shows the layer with no crop of its own. Thus the crop does not cut the Alpha Output.
     - An Alpha Output with no link gets an `Alpha` pass with a key of 1.
     - `Grade::stacked` takes the Alpha Output of the last layer that has one, also with no link.
     - The plans that read the picture into a node for analysis leave the Alpha Output out (`mask_plan`, `solo_plan`).

@@ -4518,7 +4518,7 @@ impl Title {
     pub const LOWER_DOWN: f64 = 0.78;
     pub const UPPER_DROP: f64 = 0.02;
     pub const SCROLL_IN: f64 = 0.01;
-    pub const SCROLL_LINE: f64 = 4.0 / 3.0;
+    pub const SCROLL_POINT: f64 = 4.0 / 3.0;
     pub const SCROLL_LEAD: f64 = 10.0;
     pub const SCROLL_SIZE: f64 = 108.0;
     pub const UPPER_SIZE: f64 = 48.0 / 1080.0;
@@ -4718,7 +4718,7 @@ impl Title {
     }
 
     pub fn scroll_em(text: f64, pixel: f64) -> u32 {
-        (text / pixel * Self::SCROLL_LINE).round().max(1.0) as u32
+        (text / pixel * Self::SCROLL_POINT).round().max(1.0) as u32
     }
 
     pub fn scroll_gap(screen: u32, pixel: f64) -> f64 {
