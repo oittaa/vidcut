@@ -20,12 +20,10 @@ use serde_json::{Value, json};
 use vidcut_core::disk_cache::{self, Kind};
 use vidcut_core::duck::Unmeasured;
 use vidcut_core::editor::{
-    Env, compound_context, media_context, resolve_clip, resolve_cue, source_context,
+    Env, compound_context, media_context, moved_to, resolve_clip, resolve_cue, source_context,
 };
 use vidcut_core::lru::Lru;
-use vidcut_core::model::{
-    ApplyKeys, Clip, Format, Generator, GeneratorKind, Marks, RenderStatus, Title,
-};
+use vidcut_core::model::{ApplyKeys, Format, Generator, GeneratorKind, Marks, RenderStatus, Title};
 use vidcut_core::ops::ClipSpans;
 use vidcut_core::render::{self, RenderPlan, TapeEntry};
 use vidcut_core::request::{
@@ -111,6 +109,7 @@ pub enum GuiChange {
     Window(usize),
     MaskSettings(bool),
     MaskOverlay(bool),
+    ShowStrokes(bool),
     QueueJobs(Vec<String>),
     JobDetails(bool),
     Clips(bool),
@@ -207,6 +206,7 @@ pub struct GuiState {
     pub window: usize,
     pub mask_settings: bool,
     pub mask_overlay: bool,
+    pub show_strokes: bool,
     pub clip: Option<String>,
     pub nodes: Vec<String>,
     pub node: Option<String>,
@@ -3986,6 +3986,7 @@ impl Live {
                 window,
                 mask_settings,
                 mask_overlay,
+                show_strokes,
                 jobs,
                 job_details,
                 clips,
@@ -4002,6 +4003,7 @@ impl Live {
                     .chain(window.map(GuiChange::Window))
                     .chain(mask_settings.map(GuiChange::MaskSettings))
                     .chain(mask_overlay.map(GuiChange::MaskOverlay))
+                    .chain(show_strokes.map(GuiChange::ShowStrokes))
                     .chain(jobs.map(GuiChange::QueueJobs))
                     .chain(job_details.map(GuiChange::JobDetails))
                     .chain(clips.map(GuiChange::Clips))
@@ -4728,7 +4730,8 @@ impl Live {
             .as_ref()
             .map(|open| AvEnv::for_project(open.store.path()).heard_only())
             .unwrap_or_default()
-            .with_tracks(handed);
+            .with_tracks(handed)
+            .following(origin != (Origin::Gui { drag: true }));
         let Some(open) = self.project.as_mut() else {
             return Err(no_project());
         };
@@ -4823,11 +4826,20 @@ impl Live {
                 }
                 _ => {}
             }
+            let to = match &request {
+                Request::HistoryUndo { .. } | Request::HistoryRedo { .. } => {
+                    r.result["playhead"].as_i64()
+                }
+                _ if origin == (Origin::Gui { drag: true }) => None,
+                _ => self
+                    .project
+                    .as_ref()
+                    .and_then(|o| moved_to(&request, &r.result, o.project())),
+            };
             if !r.dry_run
-                && moves_playhead(&request, &r.result)
-                && origin != (Origin::Gui { drag: true })
+                && let Some(at) = to
             {
-                self.playhead_after_edit(r);
+                self.seek(TIMELINE, at, false);
             }
         }
         result
@@ -6136,27 +6148,6 @@ impl Live {
         }
     }
 
-    fn playhead_after_edit(&mut self, r: &Response) {
-        if let Some(at) = r.result["playhead"].as_i64() {
-            self.seek(TIMELINE, at, false);
-            return;
-        }
-        let Some(open) = &self.project else { return };
-        let p = open.project();
-        let placed: Vec<&str> = match &r.result["clips"] {
-            Value::Array(ids) => ids.iter().filter_map(Value::as_str).collect(),
-            _ => r.result["clip"].as_str().into_iter().collect(),
-        };
-        let end = placed
-            .into_iter()
-            .filter_map(|id| p.clip(id))
-            .map(Clip::end)
-            .max();
-        if let Some(end) = end {
-            self.seek(TIMELINE, end, false);
-        }
-    }
-
     fn set_selection(
         &mut self,
         clips: Option<OneOrMany<String>>,
@@ -6699,29 +6690,6 @@ pub(crate) fn render_cache(
 
 fn cancelled() -> Error {
     Error::new(vidcut_core::ErrorCode::Cancelled, "cancelled")
-}
-
-fn is_edit_function(r: &Request) -> bool {
-    matches!(
-        r,
-        Request::EditAppend(_)
-            | Request::EditSmartInsert { .. }
-            | Request::EditInsert { .. }
-            | Request::EditOverwrite { .. }
-            | Request::EditRippleOverwrite { .. }
-            | Request::EditCloseUp { .. }
-            | Request::EditSourceOverwrite { .. }
-            | Request::EditPaste { .. }
-    )
-}
-
-fn moves_playhead(r: &Request, result: &Value) -> bool {
-    match r {
-        Request::EditPlaceOnTop { .. } | Request::SubtitlesImport { .. } => {
-            result.get("playhead").is_some()
-        }
-        _ => is_edit_function(r),
-    }
 }
 
 fn bind_playhead(mut envelope: Envelope, context: &TimeContext) -> Envelope {

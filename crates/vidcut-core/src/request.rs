@@ -4470,11 +4470,44 @@ pub enum Request {
         #[serde(default)]
         download: bool,
     },
+    /// Magic Mask: paint on the mask of a corrector of the grade of a clip,
+    /// on one frame. An add stroke makes the mask 1 under it, and a
+    /// subtract stroke makes it 0. The strokes act in their order, after
+    /// the maps and before the Matte Finesse. A track keeps them. The mask
+    /// needs a click first, and takes 256 strokes at most. Returns the
+    /// number of the `stroke`.
+    #[serde(rename = "grade.mask.paint")]
+    GradeMaskPaint {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Left out: layer 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        /// The number of the corrector, from 1. Left out: node 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<u32>,
+        /// The frame of the stroke. Left out: the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+        /// The points of the middle line of the stroke, each `[x, y]` from 0
+        /// to 1 across and down the frame. One point gives a dot, and 2048
+        /// points are the most.
+        points: Vec<[f64; 2]>,
+        /// The width of the stroke, from 0 to 1, as a part of the frame
+        /// width. A stroke is at least one pixel wide. The Brush Size of the
+        /// palette starts at 0.0278.
+        width: f64,
+        /// A Subtract Paint Stroke. Left out: an Add Paint Stroke.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        subtract: bool,
+    },
     /// Change the Magic Mask of a corrector of the grade of a clip: Invert
     /// Mask, Quality, the Matte Finesse, or one click. The masks of the
     /// changed click's subject come again from its clicks. A change of
-    /// Quality makes the masks of all the clicks again with the other model.
-    /// A change of the Matte Finesse keeps the masks and the tracks.
+    /// Quality makes the masks of all the clicks again with the other model,
+    /// and deletes the paint strokes. A change of the Matte Finesse keeps
+    /// the masks and the tracks.
     #[serde(rename = "grade.mask.set")]
     GradeMaskSet {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4541,7 +4574,8 @@ pub enum Request {
         download: bool,
     },
     /// Delete one click of the Magic Mask of a corrector of the grade of a
-    /// clip, the clicks of one frame, or with neither all the clicks. The
+    /// clip, the clicks and paint strokes of one frame, the clicks of a range
+    /// of the timeline, or with none of them all the clicks and strokes. The
     /// clicks after a deleted click move up. The mask of its subject comes
     /// again from the clicks that stay. With no click left, the track goes,
     /// and Invert Mask, Quality and the Matte Finesse stay.
@@ -4560,10 +4594,19 @@ pub enum Request {
         /// clicks.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         click: Option<usize>,
-        /// Delete the clicks on this frame, in place of one `click`. A frame
-        /// with no click is an error.
+        /// Delete the clicks and the paint strokes on this frame, in place
+        /// of one `click`. A frame with neither is an error.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
+        /// With `to`: delete the clicks on the frames of the timeline from
+        /// this time up to `to`, in place of `click` or `at`. A range with
+        /// no click is an error.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<TimeSpec>,
+        /// The end of the range of `from`. The click on the frame at `to`
+        /// stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<TimeSpec>,
         /// Download the model of the Quality when it is not on this
         /// computer, checked against its SHA-256.
         #[serde(default)]
@@ -5694,11 +5737,17 @@ pub enum Request {
     #[serde(rename = "services.remove_key")]
     ServicesRemoveKey { service: SpeechService },
 
+    /// Undo the last `steps` steps. When some of them moved the playhead,
+    /// `playhead` is where it was before the oldest of those. The GUI puts
+    /// the playhead there.
     #[serde(rename = "history.undo")]
     HistoryUndo {
         #[serde(default = "one")]
         steps: u32,
     },
+    /// Redo the next `steps` steps. When some of them moved the playhead,
+    /// `playhead` is where the newest of those put it. The GUI puts the
+    /// playhead there.
     #[serde(rename = "history.redo")]
     HistoryRedo {
         #[serde(default = "one")]
@@ -5706,7 +5755,8 @@ pub enum Request {
     },
     /// Go to a step of the undo history as one action: undo or redo until
     /// `step` steps are done. 0 is the project before them all;
-    /// `history.get` numbers the steps.
+    /// `history.get` numbers the steps. The result gives `playhead` as
+    /// `history.undo` and `history.redo` do.
     #[serde(rename = "history.go")]
     HistoryGo { step: usize },
     /// Name a step of the undo history as a version to come back to:
@@ -5742,8 +5792,10 @@ pub enum Request {
     /// each with its `label`, who made it (`by`: `gui`, `cli`, `mcp`, `ipc`
     /// or `file`, another program writing the project file, and a `name`
     /// the client gave), when (`time`, milliseconds since 1970 UTC), the
-    /// clips and frames it changed (`clips`, `spans`), the commands of an
-    /// `apply` (`parts`), when the GUI that made it opened the project
+    /// clips and frames it changed (`clips`, `spans`), the frames of the
+    /// playhead before and after it where it moved the playhead
+    /// (`playhead`), the commands of an `apply` (`parts`), when the GUI
+    /// that made it opened the project
     /// (`opened`), its `id`, the `request` that made it (its `method` and
     /// `params`; none for a `file` step) and its `kind` (that method), and
     /// whether it is `done` (redo steps are not). `at` is the step the
@@ -6310,6 +6362,10 @@ pub enum Request {
         /// key tinted red. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mask_overlay: Option<bool>,
+        /// Show Strokes of the Magic Mask palette. Off, the viewer hides the
+        /// clicks, and a click in the viewer adds none. Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        show_strokes: Option<bool>,
         /// The selected jobs of the render queue (`r1`). Render then renders
         /// them, and with none, all jobs. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7573,6 +7629,17 @@ pub enum KeyParam {
     /// each play keyframes of their own, and a keyframe here is a frame of
     /// either. On a title, one keyframe holds both.
     Zoom,
+    /// Position X alone, on a clip or a subtitle. Its keyframes are apart
+    /// from those of Y. `keyframes.list` shows a clip's position in this
+    /// form.
+    PositionX,
+    /// Position Y alone, as `position_x`.
+    PositionY,
+    /// Zoom X alone, on a clip or a subtitle. Its keyframes are apart from
+    /// those of Y. `keyframes.list` shows a clip's zoom in this form.
+    ZoomX,
+    /// Zoom Y alone, as `zoom_x`.
+    ZoomY,
     /// Rotation in degrees.
     Rotation,
     /// The anchor point X and Y, one keyframe for both, as fractions of
@@ -7671,11 +7738,13 @@ pub enum KeyParam {
 }
 
 impl KeyParam {
-    pub const ALL: [KeyParam; 35] = [
+    pub const ALL: [KeyParam; 37] = [
         KeyParam::Volume,
         KeyParam::Pan,
-        KeyParam::Position,
-        KeyParam::Zoom,
+        KeyParam::ZoomX,
+        KeyParam::ZoomY,
+        KeyParam::PositionX,
+        KeyParam::PositionY,
         KeyParam::Rotation,
         KeyParam::Anchor,
         KeyParam::Pitch,

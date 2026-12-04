@@ -45,6 +45,7 @@ pub struct AvEnv {
     heard_only: bool,
     memos: Arc<Memos>,
     handed: Handed,
+    follows: bool,
 }
 
 pub type Handed = Vec<(MeasureKey, Arc<Tracked>)>;
@@ -70,6 +71,10 @@ impl AvEnv {
 
     pub fn with_tracks(self, handed: Handed) -> Self {
         Self { handed, ..self }
+    }
+
+    pub fn following(self, follows: bool) -> Self {
+        Self { follows, ..self }
     }
 
     pub fn track(
@@ -886,6 +891,10 @@ impl Env for AvEnv {
             .map(|p| p.editing)
             .unwrap_or_default()
             .create_tracks_on_edit
+    }
+
+    fn follows_edits(&self) -> bool {
+        self.follows
     }
 
     fn printer_lights(&self) -> vidcut_core::preferences::ColorPrefs {

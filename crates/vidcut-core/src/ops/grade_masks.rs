@@ -38,6 +38,26 @@ pub const MOST_ITERATIONS: u32 = 30;
 
 pub const MOST_BLUR: f64 = 2000.0;
 
+pub const MOST_STROKES: usize = 256;
+
+pub const MOST_POINTS: usize = 2048;
+
+pub fn stroked(points: &[[f64; 2]], width: f64) -> Result<()> {
+    if points.is_empty() || points.len() > MOST_POINTS {
+        return Err(Error::invalid(format!(
+            "a stroke has 1 to {MOST_POINTS} points"
+        )));
+    }
+    let inside = |v: f64| (0.0..=1.0).contains(&v);
+    if !points.iter().flatten().all(|v| inside(*v)) {
+        return Err(Error::invalid("each point is from 0 to 1 across and down"));
+    }
+    if !inside(width) {
+        return Err(Error::invalid("the width is from 0 to 1"));
+    }
+    Ok(())
+}
+
 fn tenths(v: Option<f64>, (low, high): (f64, f64), what: &str) -> Result<Option<f64>> {
     let Some(v) = v else {
         return Ok(None);
@@ -194,6 +214,14 @@ pub fn checked(mask: &MagicMask) -> Result<()> {
                 m.subject, m.frame
             )));
         }
+    }
+    if mask.strokes.len() > MOST_STROKES {
+        return Err(Error::invalid(format!(
+            "a Magic Mask takes {MOST_STROKES} strokes at most"
+        )));
+    }
+    for s in &mask.strokes {
+        stroked(&s.points, s.width)?;
     }
     let ordered = |r: Option<[i64; 2]>| r.is_none_or(|[a, b]| a <= b);
     let inside = match (mask.current, mask.tracked) {
