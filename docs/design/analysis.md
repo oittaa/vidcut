@@ -512,6 +512,9 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - `Viewer::sync_overlay` hands them to the viewer thread. That thread sets `overlay` on the `Placed` of the clip.
   - Such a clip takes `Graded::overlaid`: the passes up to the tap of the node, then `Pass::Tint` with its key (`fs_mask_tint`).
 - The Delete key deletes the selected click (`Workspace::delete_mask_click`).
+- With a paint tool, `Workspace::paint_controls` draws the brush ring and keeps the points of the drag (`Drawing`).
+  - When the button comes up, `Workspace::mask_paint` sends the stroke. `brush_width` gives the width from the knob.
+  - `MaskPalette::page_changed` puts back Add Click after a change of page.
 - The menu of the palette title has the clear items and Show Strokes (`magic_mask::mask_menu`, `Workspace::mask_menu_act`).
   - Clear Selected Stroke from In to Out reads the selected click (`Workspace::mask_choice`).
   - Clear All Strokes from In to Out sends the In and the Out of the timeline as `from` and `to`.
@@ -598,8 +601,14 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 **The key.** `Grade::at` keeps only the maps of its frame. `key_steps` adds `KeySource::Mask` after the windows and the qualifier.
 
 - `Pass::Mask` names the maps of the frame (`Masking`). `mask_into` in the screen puts them into one storage buffer.
-- A frame with no map gets no `Pass::Mask`. Its mask is the flat key 1 (`unmapped`), as measured.
+- `grade_masks::stroked` checks each stroke of `grade.mask.paint`, and `grade_masks::checked` checks all the strokes of a mask.
+  - `MOST_STROKES` and `MOST_POINTS` hold the work of the shader, as `MOST_CLICKS` holds the clicks.
+- `Grade::at` also keeps only the strokes of its frame. `Masking` carries them, and `stroke_cells` puts them after the maps.
+  - Each stroke has its points in frame pixels, its half width, its value and a box around it.
+- A frame with no map and no stroke gets no `Pass::Mask`. Its mask is the flat key 1 (`whole_mask`), as measured.
+  - With a stroke, the pass starts from 1 (`Masking::whole`).
 - `fs_mask_key` maps each pixel to the frame, samples each map bilinear and gives 1 where a map is above `MASK_CUT`.
+  - Then it walks the strokes. `stroke_distance` gives the distance to the middle line, and a one-pixel edge gives the cover.
 - A `Pass::KeyFold` then applies Invert Mask and folds the mask into the key of the corrector.
 
 **Checks.** The scripts and results are in the sam2 folder of the test data.

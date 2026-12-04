@@ -329,6 +329,10 @@ pub trait Env {
         crate::preferences::Editing::default().decompose_on_edit
     }
 
+    fn follows_edits(&self) -> bool {
+        false
+    }
+
     fn printer_lights(&self) -> crate::preferences::ColorPrefs {
         crate::preferences::ColorPrefs::default()
     }
@@ -900,12 +904,16 @@ impl Editor {
             }
             _ => label_of(&request, &self.project, playhead),
         };
+        let moved = playhead
+            .filter(|_| env.follows_edits())
+            .zip(moved_to(&request, &result, &working));
         let step = Step {
             label,
             kind: Some(request.method()),
             by: client,
             request: crate::steps::Call::of(&request),
             parts,
+            playhead: moved.map(|(before, after)| [before, after]),
             ..Step::default()
         };
         let mut warnings = Vec::new();
@@ -1325,12 +1333,15 @@ impl Editor {
         };
         let labels: Vec<&str> = moved.iter().map(|s| s.label.as_str()).collect();
         let (clips, spans) = crate::steps::union(&moved);
-        let result = json!({
+        let mut result = json!({
             if undo { "undone" } else { "redone" }: labels,
             "at": at,
             "clips": clips,
             "spans": spans,
         });
+        if let Some([before, after]) = moved.iter().rev().find_map(|s| s.playhead) {
+            result["playhead"] = json!(if undo { before } else { after });
+        }
         if dry_run {
             return Ok(Response {
                 rev: self.project.rev,
@@ -1361,6 +1372,38 @@ impl Editor {
             warnings: Vec::new(),
         })
     }
+}
+
+pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
+    let moves = match request {
+        Request::EditPlaceOnTop { .. } | Request::SubtitlesImport { .. } => {
+            result.get("playhead").is_some()
+        }
+        Request::EditAppend(_)
+        | Request::EditSmartInsert { .. }
+        | Request::EditInsert { .. }
+        | Request::EditOverwrite { .. }
+        | Request::EditRippleOverwrite { .. }
+        | Request::EditCloseUp { .. }
+        | Request::EditSourceOverwrite { .. }
+        | Request::EditPaste { .. } => true,
+        _ => false,
+    };
+    if !moves {
+        return None;
+    }
+    if let Some(at) = result["playhead"].as_i64() {
+        return Some(at);
+    }
+    let placed: Vec<&str> = match &result["clips"] {
+        Value::Array(ids) => ids.iter().filter_map(Value::as_str).collect(),
+        _ => result["clip"].as_str().into_iter().collect(),
+    };
+    placed
+        .into_iter()
+        .filter_map(|id| p.clip(id))
+        .map(crate::model::Clip::end)
+        .max()
 }
 
 fn what(p: &Project, path: &[String]) -> String {
@@ -6379,6 +6422,7 @@ fn mutate(
             json!({ "window": ops::grade_windows::convert(p, &of, *node, *window)? })
         }
         Request::GradeMaskClick { .. }
+        | Request::GradeMaskPaint { .. }
         | Request::GradeMaskSet { .. }
         | Request::GradeMaskClear { .. } => {
             let edit = mask_edit(p, request, playhead)?;
@@ -10093,6 +10137,44 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
             let out = json!({ "subject": s, "click": click });
             (of, n, mask, vec![(frame, s)], out, *download)
         }
+        Request::GradeMaskPaint {
+            clip,
+            layer,
+            node,
+            at,
+            points,
+            width,
+            subtract,
+        } => {
+            let (of, n, mut mask) = opened(clip, layer, node)?;
+            if mask.clicks.is_empty() {
+                return Err(Error::invalid(format!(
+                    "the Magic Mask of node {n} has no click: click first"
+                )));
+            }
+            if points.is_empty() {
+                return Err(Error::usage("a stroke needs at least one point"));
+            }
+            ops::grade_masks::stroked(points, *width)?;
+            if mask.strokes.len() >= ops::grade_masks::MOST_STROKES {
+                return Err(Error::invalid(format!(
+                    "a Magic Mask takes {} strokes at most",
+                    ops::grade_masks::MOST_STROKES
+                )));
+            }
+            let t = time_or_playhead(p, at.as_ref(), playhead)?.ok_or_else(|| {
+                Error::usage("grade.mask.paint needs `at` (--at): there is no playhead")
+            })?;
+            let frame = ops::grade::frame_of(p, &of, t)?;
+            mask.strokes.push(crate::model::MaskStroke {
+                frame,
+                points: points.clone(),
+                width: *width,
+                subtract: *subtract,
+            });
+            let out = json!({ "stroke": mask.strokes.len() });
+            (of, n, mask, Vec::new(), out, false)
+        }
         Request::GradeMaskSet {
             clip,
             layer,
@@ -10162,6 +10244,7 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
             if let Some(q) = other {
                 mask.quality = q;
                 mask.current = None;
+                mask.strokes.clear();
                 if !*reset {
                     touched.extend(mask.clicks.iter().map(|c| (c.frame, c.subject)));
                     touched.sort_unstable();
@@ -10215,9 +10298,11 @@ fn mask_edit(p: &Project, request: &Request, playhead: Option<i64>) -> Result<Ma
                         .filter(|(_, c)| c.frame == frame)
                         .map(|(i, _)| i + 1)
                         .collect();
-                    if gone.is_empty() {
+                    let strokes = mask.strokes.len();
+                    mask.strokes.retain(|s| s.frame != frame);
+                    if gone.is_empty() && mask.strokes.len() == strokes {
                         return Err(Error::not_found(format!(
-                            "the Magic Mask of node {n} has no click on frame {frame}"
+                            "the Magic Mask of node {n} has no click or stroke on frame {frame}"
                         )));
                     }
                     let removed: Result<Vec<_>> = (gone.into_iter().rev())
