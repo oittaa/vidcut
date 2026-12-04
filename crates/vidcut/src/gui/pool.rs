@@ -526,6 +526,7 @@ impl Workspace {
             && match self.effects_page.page {
                 Page::Audio => self.audio_page.media,
                 Page::Effects | Page::Export => false,
+                Page::Edit => self.edit_page.media,
                 Page::Cut | Page::Color => self.left == LeftTab::Pool,
             }
     }

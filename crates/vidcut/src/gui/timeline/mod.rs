@@ -583,14 +583,15 @@ fn upper_others(p: &Project) -> f32 {
     (p.tracks.len().saturating_sub(1) + p.subtitles.len()).min(6) as f32
 }
 
-fn tracks_least(p: &Project) -> f32 {
-    UPPER_RULER
-        + UPPER_TRACK
-        + UPPER_OTHER * upper_others(p)
-        + 6.0
-        + LOWER_RULER
-        + 2.0
-        + LOWER_ROWS[0]
+fn upper_height(p: &Project, one: bool) -> f32 {
+    match one {
+        true => 0.0,
+        false => UPPER_RULER + UPPER_TRACK + UPPER_OTHER * upper_others(p) + 6.0,
+    }
+}
+
+fn tracks_least(p: &Project, one: bool) -> f32 {
+    upper_height(p, one) + LOWER_RULER + 2.0 + LOWER_ROWS[0]
 }
 
 fn icon_toggle(ui: &mut egui::Ui, icon: &str, name: &str, on: bool) -> egui::Response {
@@ -778,20 +779,25 @@ impl Workspace {
         });
     }
 
+    fn one_timeline(&self) -> bool {
+        matches!(self.effects_page.page, Page::Audio | Page::Edit)
+    }
+
     pub(crate) fn timeline_least(&mut self, spacing: &egui::style::Spacing) -> Option<f32> {
         let p = self.shown_project()?;
+        let one = self.one_timeline();
         let tray = self.tray_height(spacing);
         let bar = if p.compound_path.is_empty() {
             0.0
         } else {
             PATH_BAR + 2.0
         };
-        Some(tracks_least(&p) + bar + if tray > 0.0 { tray + TRAY_GAP } else { 0.0 })
+        Some(tracks_least(&p, one) + bar + if tray > 0.0 { tray + TRAY_GAP } else { 0.0 })
     }
 
     pub(crate) fn timeline_wanted(&mut self) -> Option<f32> {
         let p = self.shown_project()?;
-        let others = upper_others(&p);
+        let upper = upper_height(&p, self.one_timeline());
         let [v1, video, audio] = LOWER_ROWS;
         let subtitle = if self.timeline.options.minimize_subtitles {
             LOWER_SUBTITLE_MINIMIZED
@@ -813,17 +819,7 @@ impl Workspace {
         } else {
             PATH_BAR + 2.0
         };
-        Some(
-            UPPER_RULER
-                + UPPER_TRACK
-                + UPPER_OTHER * others
-                + 6.0
-                + LOWER_RULER
-                + 2.0
-                + rows
-                + NEW_TRACK_STRIP
-                + bar,
-        )
+        Some(upper + LOWER_RULER + 2.0 + rows + NEW_TRACK_STRIP + bar)
     }
 
     pub(crate) fn timeline_panel(&mut self, ui: &mut egui::Ui) {
@@ -846,7 +842,8 @@ impl Workspace {
             Some(b) => Rect::from_min_max(full.min, pos2(full.right(), b.top() - 2.0)),
             None => full,
         };
-        let room = full.height() - tracks_least(shape) - TRAY_GAP;
+        let one = self.one_timeline();
+        let room = full.height() - tracks_least(shape, one) - TRAY_GAP;
         let tray_h = self.tray_height(ui.spacing()).min(room);
         let tray = (tray_h > 0.0)
             .then(|| Rect::from_min_max(pos2(full.left(), full.bottom() - tray_h), full.max));
@@ -855,10 +852,9 @@ impl Workspace {
             None => full,
         };
         let audio_page = self.effects_page.page == Page::Audio;
-        let others = upper_others(shape);
-        let (upper_h, gap) = match audio_page {
+        let (upper_h, gap) = match one {
             true => (0.0, 0.0),
-            false => (UPPER_RULER + UPPER_TRACK + UPPER_OTHER * others, 6.0),
+            false => (upper_height(shape, false) - 6.0, 6.0),
         };
         let upper_rect = Rect::from_min_size(
             pos2(full.left() + HEADER, full.top()),
@@ -913,7 +909,7 @@ impl Workspace {
         };
         let upper_ruler =
             Rect::from_min_size(upper_rect.min, vec2(upper_rect.width(), UPPER_RULER));
-        let upper = match audio_page {
+        let upper = match one {
             true => Rows::none(upper_rect),
             false => Rows::layout(
                 shape,
@@ -1051,7 +1047,7 @@ impl Workspace {
                     .map(|d| (d.cue.as_str(), d.text.as_str())),
             )
             .collect();
-        if !audio_page {
+        if !one {
             let painter = ui.painter_at(upper_rect);
             paint::ruler(
                 &painter,
@@ -1680,7 +1676,7 @@ impl Workspace {
         rows: &Rows,
         p: &Project,
     ) {
-        if self.effects_page.page == Page::Audio {
+        if self.one_timeline() {
             let area = lower.shrink2(vec2(3.0, 0.0));
             let split = area.left() + area.width() / 3.0;
             let menus = Rect::from_min_max(area.min, pos2(split, area.bottom()));
@@ -3205,7 +3201,7 @@ impl Workspace {
                 }
             } else if let Some((track, at)) = faded {
                 self.select_transition(track, at);
-                self.left = crate::gui::title_browser::LeftTab::Inspector;
+                self.open_inspector();
             } else if let Hit::Clip(id) | Hit::Slip(id) = &what
                 && p.clip(id).is_some_and(|c| c.title.is_some())
             {

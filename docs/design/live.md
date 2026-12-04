@@ -343,6 +343,17 @@ The bar and the Jobs button:
   - In the Mixer, the loudness meter is as tall as the Mix strip (`master_strip`).
   - While the meter panel shows, `mixer_panel` leaves out the loudness meter. Thus the page shows it once.
   - The headers, the meter panel and the Mixer read their levels from `timeline_levels`.
+
+**The Edit page** ([spec §2.1](../spec.md#21-the-edit-page-pp-794795-810812-822823)).
+
+- `edit_page_ui` draws the panels of the page. `EditPage` holds the switches of its Media tab, Inspector and Source Viewer.
+  - While the page shows, `gui.show` and `gui.close` set these switches (`EditPage::panel`).
+  - `Workspace::open_inspector` opens the Inspector of the page that shows.
+- `edit_viewers` draws the viewer with the focus as the Cut page draws its viewer (`viewer_panel`).
+  - `idle_viewer` draws the other viewer from a copy of the `Snapshot` with the mode of that viewer. Thus its controls show its own position and marks.
+  - With `idle`, `viewer_body` sends no request and changes no state of the viewer with the focus. The picture is `Workspace::other_picture`.
+  - A press on the idle viewer sends `viewer.set`. Why: the requests of the controls act on the viewer with the focus.
+- The timeline is the lower timeline of the Cut page, with no upper timeline (`timeline_panel`, `upper_height`).
   - They share one peak hold for each track.
 - A resizable panel keeps the size that its content had in the frame before. Thus content that is larger than its panel makes the panel grow on each frame.
   - `loudness_meter` gets the height of the whole meter. It lays out its buttons from the bottom first, and gives the rest to the bars.
