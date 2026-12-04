@@ -2630,7 +2630,12 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - A 1920×1080 picture that fills its frame thus has a sigma of 0.05625 × Strength² × 1920.
     - Measured in Resolve 21.2, at Strength 0.4, with a picture that fills the frame: on 6 timelines, the sigma is within 0.11% of this rule.
     - The timelines are 1920×1080, 1080×1920, 1080×1080, 1080×1350, 720×1280 and 2160×3840.
-    - Not measured: a picture that does not fill the frame. Mosaic Blur and Glow follow the picture on the frame in the same way.
+    - A picture that does not fill the frame follows the picture on the frame, not the frame (5 cases, 4 pairs of frame and picture).
+      - A 1080×1350 picture in a 1080×1080 frame and a 1080×1080 picture in a 1920×1080 frame are within 0.09% of the rule.
+      - A 16:9 or a 9:16 picture fit at a scale of 0.5625 is 2.7% under the rule: 9.46 px, not 9.72 px (3 cases).
+      - The cause of the 2.7% is not measured.
+    - vidcut: the rule above, also at a scale of 0.5625 ([todo](todo/effects-library.md)).
+    - vidcut: Mosaic Blur and Glow follow the picture on the frame in the same way (not measured).
   - A channel value multiplies the sigma of that channel in that direction. A value of 0 gives no blur.
   - The resolution of the source does not change the sigma.
   - It works on the code values of the timeline, with no conversion to linear light.
@@ -3000,6 +3005,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - Linear to Linear and Gamma 2.4 to Gamma 2.4 give the picture unchanged.
     - sRGB and Rec.709 are a line below their cut, also below 0. Above it, they are the curves of IEC 61966-2-1 and ITU-R BT.709.
     - Gamma 2.2, 2.4, 2.5 and 2.6 are pure powers. Adobe RGB is a pure power of 563 / 256. They mirror below 0.
+    - DCI is a power of 2.6 of the light × 48 / 52.37, the X'Y'Z' of SMPTE ST 428-1. It mirrors below 0 (1 case).
     - These curves are those of the papers of their makers, also outside 0 to 1:
       - ACEScct, Apple Log, ARRI LogC3 at EI 800, ARRI LogC4, Blackmagic Design Film Gen 5, DaVinci Intermediate, DJI D-Log.
       - Fujifilm F-Log2, Leica L-Log, Panasonic V-Log, RED Log3G10, Sony S-Log, Sony S-Log2 and Sony S-Log3.
@@ -3019,7 +3025,9 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - ACES (AP0) and ACES (AP1) have the ACES white: x 0.32168, y 0.33767.
     - P3-D60 has the white x 0.32169, y 0.3378. This is not the ACES white. P3-DCI has the white x 0.314, y 0.351.
     - XYZ (CIE) has the white E: x 1/3, y 1/3.
-    - DCDM has the white E with the box off. With the box on, DCDM to Rec.709 does not give plain CAT02. Its rule is not measured.
+    - DCDM has the three axes of CIE XYZ as its primaries, and the white E for its matrix. With the box off, only the primaries change.
+    - With the box on, a linear CAT02 changes the white of the input to the DCI white, x 0.314, y 0.351. Five cases show it.
+    - The cases: Rec.709, P3-D65 and ACES (AP0) to DCDM, DCDM to Rec.709, and Rec.709 to DCDM with the DCI gamma.
     - Adobe RGB converts nothing ([gotchas](gotchas.md#resolves-renders)). Adobe RGB to Rec.709, Rec.709 to Adobe RGB and Adobe RGB to Rec.2020 give the picture unchanged.
     - A setting by hand in the Inspector gives the same. Rec.709 to Rec.2020 by hand gives the values of the script.
   - The HDR gammas, with Rec.709 as both color spaces, both methods at None and both HDR boxes on:
@@ -3103,8 +3111,9 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - It decodes the Input Gamma to linear light, and the inverse OOTF can follow. A 3 × 3 matrix changes the primaries.
   - Gamut Mapping Clip and the forward OOTF can follow. Then it encodes the Output Gamma.
   - A curve gives full range code values: 0 to 1 is 0 to 1023 of 10 bits.
-  - Each gamma of vidcut is the curve above. vidcut and Resolve give the same values for all 40 gammas, in both directions:
+  - Each gamma of vidcut is the curve above. vidcut and Resolve give the same values for 40 of its 41 gammas, in both directions:
     - For the 27 gammas without HDR, the difference is 3e-6 or less from −1.25 to 1.25, and 6e-5 or less of the value above.
+    - DCI is not in that set. Rec.709 Linear to DCDM DCI is within 2.5e-5 of the value, in 1 case. Its decode is not measured.
     - For the 10 ST2084 gammas, it is 3e-5 or less of the code value, and 6e-7 or less of the linear light.
     - For the 3 HLG gammas, it is 1.3e-4 or less of the code value, and 8e-6 or less of the linear light.
     - Resolve gives NaN for an HLG code of 13.33 or more ([gotchas](gotchas.md#resolves-renders)).
@@ -3124,6 +3133,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - XYZ (CIE) has the three axes of CIE XYZ as its primaries.
   - The whites of the color spaces are those above. The other color spaces have a D65 white.
   - vidcut and Resolve give the same values for the 23 color spaces other than Adobe RGB, within 5e-7, in 90 cases.
+  - DCDM matches within 6e-7 in 5 cases. Its matrix has the white E, and Use White Point Adaptation takes the DCI white.
   - vidcut converts Adobe RGB. Resolve does not.
   - With the same input and output, the picture does not change.
   - Tone Mapping Clip does the steps above (`place::Toning`). The shader finds the peaks and the low ends from the curves.
@@ -3157,7 +3167,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - An OTIO export of Resolve does not hold the effect. Each of 21 clips with the effect has only a Dynamic Zoom effect, off.
 - **Color Space Transform in vidcut:**
   - The menus have the color spaces of `TransformSpace` and the gammas of `TransformGamma`, with the names and the order of the menus above.
-  - vidcut has 25 of the 48 color spaces and 41 of the 66 gammas ([todo](todo/color-space-transform.md)).
+  - vidcut has 26 of the 48 color spaces and 42 of the 66 gammas ([todo](todo/color-space-transform.md)).
   - The four menus are Use timeline by default. Thus a new effect changes nothing.
   - Use timeline is the timeline color space of the project (D50):
     - SDR: Rec.709 and Gamma 2.4. vidcut and Resolve give the same values within 7.9e-8 in that timeline.
@@ -4380,6 +4390,14 @@ The Color tab (pp. 2358–2360):
 - Gradient Type sets the form of a gradient (p. 2359). Usual: Linear.
   - The gradient works in pixels. Start and End are at (x × W, y × H). P is the pixel, S is Start and E is End.
   - Linear: the projection of P − S on E − S, as a part of the length from S to E. Before Start it is below 0.
+    - 24 renders at 1920x1080, 1080x1080, 1080x1920 and 1440x1080 agree with this rule to 0.00001:
+    - Pixel (i, j), with j from the top row, is at x = i ÷ (W − 1) and y = 1 − j ÷ (H − 1).
+    - r = H ÷ W, and d = End − Start. k = ((x − Sx) × dX + (y − Sy) × dY × r²) ÷ (dX² + dY² × r²).
+    - N = √((dX × (W − 1))² + (dY × (H − 1) × r)²). The part is (k − 1 ÷ (2N)) ÷ (1 − 1 ÷ N).
+    - Thus x = 0 is the center of the first column, and x = 1 is the center of the last column.
+    - A horizontal ramp ends half a pixel inside Start and End. A vertical ramp ends 0.5 × W ÷ H rows inside.
+    - N with W and H in place of W − 1 and H − 1 also agrees, to 0.000011. The renders do not separate the two.
+    - vidcut: with N of 1 or less, the part is k (not measured).
   - Reflect: the absolute value of Linear.
   - Square: the larger of the distances across and up from S to P, divided by the length from S to E.
   - Cross: the smaller of the two distances, divided by the length from S to E.
@@ -6227,8 +6245,13 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
       - With Perspective 3D, two rules fit Rotate on four frames: the mean angle of the two columns, and atan2(m10 − m01, m00 + m11).
     - Clear Selected Track Data removes the matrices of the frames in a box that is dragged in the graph.
       - It removes the whole matrix of each frame, also when the box covers only one curve.
-      - In two reads, the window on those frames is on the straight line between its places at the ends of the gap.
-      - The tracked patch moved on a straight line in both reads. Thus they do not show the rule of the gap.
+      - In a gap, the window is on the straight line between its places at the ends of the gap. The graph draws a straight curve over the gap.
+      - Eight frames in three gaps fit this to 0.02 pixels. The tracked patch moved on an arc, and the track had Pan and Tilt only.
+      - A frame before the first matrix or after the last matrix takes the matrix of the nearest frame. Six clears at the ends of two tracks show this.
+      - A clear at the start of a track also removes the identity on the frame where the track started.
+      - With no matrix left, the window is at its palette place on each frame. The graph has no curves, and its numbers are 0.
+      - A clear over the first frame of a track that started on frame 12 removed the keyframe of the graph there (one read).
+      - The keyframes of the graph on frames 0 and 47 stayed after clears over those frames.
     - A trim of the head of the clip does not move the track. The track stays on the source frames.
     - In Clip mode, a change of a window value moves the window on all frames.
     - In Frame mode, a change adds a keyframe to the graph, on the frame of the playhead.
@@ -6240,17 +6263,39 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - Reset Track Data on Active Window removes the track and the keyframes of the graph. The window then has its values of frame 0 on all frames.
     - The palette values do not change on the tracked frames. A track adds no keyframe to the Keyframes panel.
     - Copy Track Data and Paste Track Data copy all matrices.
+    - A tracked linear window at an Aspect other than 50: Size and Aspect scale its corners. Rotate turns them, and then the matrix moves them.
+      - The ramp of the left and the right side scales with the width of the window. The ramp of the top and the bottom scales with its height.
+      - Four reads fit this to 0.00002. They have Aspect 25, 75 and 90 and Rotate 0 and 30, on frames 0, 24 and 47.
+    - The key of a tracked curve is its own key at the place that the inverse of the matrix gives, as on a circle. The soft edge grows with a zoom.
+      - Six frames of three tracks fit this to a mean error of 0.0005. The largest errors are at the hard inside edge.
+    - Paste Track Data onto a curve gives the curve its own matrices. Each is the matrix of the copy, moved to a pivot: T(c) × M × T(−c).
+      - In three reads, c is the mean of the stored points of the curve, with their handles. It is not the mean of the points or the middle of their box.
+      - The circle of the copy was at the middle in each read. Thus the reads do not show whether its place changes c.
+      - The graph of the curve shows Pan and Tilt of its own matrix.
+    - A gradient window takes no track. Copy Track Data and Paste Track Data are grey for it, and its key is the same on each frame (three reads).
+    - In Frame mode, a change of Tilt blends in the same way as a change of Pan and of Size. Three reads show this, two of them with a track.
+      - With a zoom in the track, the change of place is scaled by the zoom (one read).
+    - In Frame mode, Rotate is kept in the keyframe. On a round circle, it changes neither the key nor the middle (three reads).
+    - The Frame mode keyframes and the keyframes of the window are in one list. Three reads show this:
+      - Each keyframe of the window keeps its own values. The values blend linearly next to a Frame mode keyframe.
+      - A Static keyframe before a Frame mode keyframe also blends linearly into it (one read).
+      - A new keyframe of the window takes the values on its frame, the Frame mode change included.
+      - The Keyframes panel shows no mark for a Frame mode keyframe.
+    - The palette shows the values of the last keyframe at or before the playhead, of the window or of Frame mode. Clip mode and Frame mode show the same values.
+      - Right after a change, it shows the blended values of the other fields.
   - vidcut: `track` of a window holds one matrix for each frame from `first` on. `grade.window.track.set` puts a track on a window.
     - `grade.window.track.clear` takes the track off, as Reset Track Data on Active Window.
     - `grade.window.track.clear` with `frames` does Clear Selected Track Data. Those frames then have no matrix.
       - A frame in a gap blends the two matrices at the ends of the gap linearly, number by number.
-      - This fits the two reads on a straight path. On other paths, it is not measured.
-      - A clear at the start or at the end of the track makes the track shorter (not measured). A track with no matrix left goes.
+      - This fits the reads. A gap in a track with Zoom or Rotate is not measured.
+      - A clear at the start or at the end of the track makes the track shorter. A track with no matrix left goes.
+      - A clear keeps the Frame mode keyframes.
     - The window values act on the place of the window before the track. Thus a change of the window offsets it from the tracked path.
     - The track counts source frames, as the keyframes do. Thus it stays on its content through trims, slips and splits.
     - A frame before the first matrix takes the first matrix. A frame after the last matrix takes the last matrix.
     - The pixel (960, 540) is the place of a window at Pan 50 and Tilt 50. vidcut uses that place on each timeline size (not measured).
-    - A curve and a gradient window take the rule of the circle (not measured).
+    - A curve takes the rule of the circle. A gradient window takes no track: `grade.window.track.set` refuses one.
+    - `grade.window.track.set` puts the matrices on a curve as they are. The pivot of a paste onto a curve is not there yet ([todo](todo/window-tracking.md)).
     - `grade.window.set` with `frame_mode` makes a change in Frame mode. Without it, a change acts as in Clip mode.
       - The `moves` of a window are its Frame mode keyframes. Each holds what it adds to Size, Pan, Tilt and Rotate on its frame.
       - A change in Frame mode goes to the keyframe on its frame. A new keyframe first takes the values that the window has there.
@@ -6259,8 +6304,12 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
       - `grade.window.move.add` does Add Keyframe, and `grade.window.move.remove` does Delete Keyframe.
       - Six reads fit this, with and without a track. On the keyframes and after the last one, the key is within the 8-bit step.
       - Between two keyframes, the window lags the straight line by about 0.05 % of the change. This is 0.13 pixels at most in the reads.
-      - Tilt and Rotate are in Frame mode, as the manual says. Their changes are not measured.
-      - The Frame mode keyframes add to the values of the keyframes of the window (not measured).
+      - Tilt and Rotate change in the same way as Size and Pan. Rotate on a shape that is not round is not measured.
+      - The track scales a Frame mode change of place by its zoom, because the window values act before the track.
+      - The `keys` and the `moves` of a window make one list. A `keys` entry holds the window, and a `moves` entry holds the window values plus its change.
+      - Next to a `moves` entry, the window blends linearly. Between two `keys` entries, the keyframe rule acts. After the last entry, its values hold.
+      - A `moves` entry before the first `keys` entry also blends linearly into it (not measured).
+      - A new keyframe of a window takes the values on its frame, the Frame mode change included.
       - After a trim of the head of the clip, the keyframes stay on their source frames (not measured).
       - `grade.window.track.set` adds its keyframes also as a paste of track data (not measured).
       - Reset Track Data keeps the values of the first keyframe. On the first frame of the clip, these are the values of frame 0.
@@ -6269,7 +6318,7 @@ Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.
     - `grade.get` shows each track. `grade.window.track.set` with that track on another window does Copy Track Data and Paste Track Data.
     - A copy of a node to another clip moves the frames of its tracks as it moves its keyframes (not measured).
     - An applied still moves its tracks in the same way. When it holds its keyframes on the frame of the still, each track holds its matrix of that frame (not measured).
-    - A tracked linear window follows the measured rule, also at an Aspect other than 50 (not measured).
+    - A tracked linear window follows the measured rule at each Aspect.
     - The Tracker palette and the outline of a tracked window in the viewer are not there yet ([todo](todo/window-tracking.md)).
 
 Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.window.convert`, `grade.window.copy`, `grade.window.paste`, `grade.window.track.set`, `grade.window.track.clear`, `grade.window.move.add` and `grade.window.move.remove`.
@@ -8401,11 +8450,19 @@ The Audio page follows the Fairlight page of the manual.
     - Thus a 5.1 clip on an Adaptive 4 track gives L, R, C and LFE to channels 1 to 4. A 5.1 bus gets them on L, R, C and LFE.
     - The places of the clip channels do not change this. A 5.1 or a 7.1 clip goes where a WAV without places goes.
     - Measured with a 5.1 clip on Adaptive 4 and 6, and a 7.1 clip on Adaptive 4. Each was on a Mono, a Stereo, a 5.1 and a 7.1 bus.
-  - A 5.1 clip on an Adaptive 4 track that outputs to two buses gives another result. Bus 1 is Stereo, and Bus 2 is 5.1 or 7.1.
-    - Bus 2 gets the L and the R of the clip on L and R. The C and the LFE both go to the C at 0 dB.
-    - The Ls and the Rs are not heard (3 timelines: 2 with a 5.1 Bus 2, 1 with a 7.1 Bus 2).
-    - With the track on one bus only, channel 4 goes to the LFE (above).
-    - vidcut: channel 4 goes to the LFE in both setups ([todo](todo/audio-page.md)).
+  - An Adaptive track that outputs to two buses gives each bus its channels by the rule of channel k (15 cases).
+    - Thus channel 4 of an Adaptive 4 track goes to the LFE of each 5.1 and 7.1 bus. A Stereo bus gets channels 1 and 2 only.
+    - Measured with Adaptive 4 and a WAV of 36 channels, a 5.1 clip and a 7.1 clip.
+    - Bus 1 and Bus 2: Stereo and 5.1, Stereo and 7.1, 5.1 and Stereo, and 5.1 and 5.1.
+    - A track pan of 50L acts on channels 1 and 2 of both buses by the stereo law. Channels 3 and 4 do not change (1 case).
+  - An Adaptive 6 track with a 5.1 clip follows the rule of channel k in 4 of the 5 setups.
+    - With Bus 1 Stereo and Bus 2 5.1, one of 2 renders gives another result on Bus 2.
+    - There, channels 5 and 6 go at −3 dB to L and Ls, and to R and Rs. The other render follows the rule.
+    - The cause is not measured.
+    - vidcut: channels 5 and 6 go to Ls and Rs at 0 dB, by the rule of channel k ([todo](todo/audio-page.md)).
+  - 3 other timelines give another result. There, a 5.1 clip on an Adaptive 4 track gives its C and its LFE both to the C of Bus 2.
+    - Bus 1 is Stereo there, and Bus 2 is 5.1 or 7.1. The cause is not measured. Two buses and a moved pan do not give it.
+    - vidcut: channel 4 goes to the LFE, by the rule of channel k ([todo](todo/audio-page.md)).
   - A bus that outputs to another bus has a pan. It acts as the pan of a track of the format of the bus (3 timelines, 12 cases).
     - A Stereo bus pans by the law of a Stereo track. No sound crosses to the other side. A 5.1 bus gets the same gains on L and R (5 cases).
     - A Mono bus pans into a Stereo bus by the law of a Mono track (4 cases).
@@ -9002,7 +9059,8 @@ The Audio page follows the Fairlight page of the manual.
   - The requests have the same fields: `name`, `source_names`, `suffix`, `unique`, `no_frame_count`, `subfolder`, `separate_folders`, `source_levels` and `levels_from`.
   - The Custom Name takes `{source}` and the other parts of `name`. It is `{source}` by default.
   - The frame count is the source timecode of the clip's first frame, as a frame count at the rate of the source. Filename Digits sets its digits, also for a movie. It is 8 by default.
-  - In the name of a movie, a name that ends in a digit gets `_` before the frame count. An image sequence does not get it.
+  - A name that ends in a digit gets `_` before the frame count of a movie. An image sequence gets it before the frame number.
+    - Measured with EXR: 3 names that end in a digit and 1 other name, at 8 and at 5 digits.
   - A source at a rate that is not the rate of the timeline gets the count of its first frame too.
   - An export of one movie file refuses `video.filename_digits`, because its name has no frame number.
   - An image sequence numbers its frames from the source frame. First Frame is 1 when it is turned on.
@@ -11496,14 +11554,19 @@ The Panasonic spec of the `.vlt` format (VARICAM 3DLUT Reference Manual, Rev. 1.
 - The 17 grid points of each input are 0, 256, 512, …, 3584, 3840 and 4095.
 - Red changes fastest, then green, then blue. The file has 4913 rows.
 
+Resolve with a `.vlt` file, on a ramp from 0 to 1:
+
+- A value `v` of the file is `v / 4095` (3 cases). `v / 4096` does not fit.
+- Grid point `n`, from 0 to 16, is at the input `n / 16` (4 cases). The codes 0, 256, …, 3840 and 4095 do not set the places.
+- Resolve rounds the weight between two grid points to the nearest 1/256 ([gotchas](gotchas.md#resolves-renders)).
+
 In vidcut:
 
 - vidcut reads `.cube` and `.vlt` files in all places that take a LUT. The extension, in upper or lower case, selects the reader.
   - A path with another extension is read as a `.cube` file.
 - A value `v` of a `.vlt` file is `v / 4095`.
-- The grid points of a `.vlt` file stay where the Panasonic spec puts them: at `256 k / 4095`, and the last one at 1.
-  - Thus a `.vlt` file whose rows repeat their grid points gives each input unchanged.
-  - Resolve is not measured with a `.vlt` file ([todo](todo/luts.md)).
+- Grid point `n` of a `.vlt` file is at the input `n / 16`, as in Resolve.
+- The weight between two grid points is a 32-bit float.
 - vidcut refuses a `.vlt` file that the Panasonic spec does not allow:
   - a size other than 17;
   - a 1D table or an input range;

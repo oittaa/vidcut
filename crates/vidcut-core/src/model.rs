@@ -5798,13 +5798,15 @@ pub struct GradeWindow {
     /// The share of the key of the window, from 0 to 100. Usual: 100.
     pub opacity: f64,
     /// Where the picture under the window moves. The key of the window
-    /// moves with it. Only the `windows` of a node have it. Left out when
-    /// the window has no track.
+    /// moves with it. Only the `windows` of a node have it, and a gradient
+    /// has none. Left out when the window has no track.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub track: Option<WindowTrack>,
     /// The keyframes of Frame mode, by frame. Each adds to the window
     /// values on its frame. Between two keyframes, the change blends
-    /// linearly. Before the first and after the last, it holds. Only the
+    /// linearly. Before the first and after the last, it holds. With `keys`,
+    /// they make one list: each `keys` entry holds its own window there, and
+    /// next to a Frame mode keyframe the window blends linearly. Only the
     /// `windows` of a node have them. Left out when the window has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moves: Vec<WindowMove>,
@@ -9794,6 +9796,9 @@ pub enum TransformSpace {
     /// DaVinci Wide Gamut.
     #[serde(rename = "davinci_wide_gamut")]
     DaVinciWideGamut,
+    /// DCDM: the axes of CIE XYZ. Use White Point Adaptation changes the
+    /// white to the DCI white: x 0.314, y 0.351.
+    Dcdm,
     /// DJI D-Gamut.
     DjiDGamut,
     /// Fujifilm F-Gamut C.
@@ -9829,7 +9834,7 @@ pub enum TransformSpace {
 }
 
 impl TransformSpace {
-    pub const ALL: [TransformSpace; 25] = [
+    pub const ALL: [TransformSpace; 26] = [
         Self::UseTimeline,
         Self::AcesAp0,
         Self::AcesAp1,
@@ -9839,6 +9844,7 @@ impl TransformSpace {
         Self::BlackmagicWideGamut,
         Self::CanonCinemaGamut,
         Self::DaVinciWideGamut,
+        Self::Dcdm,
         Self::DjiDGamut,
         Self::FujifilmFGamutC,
         Self::PanasonicVGamut,
@@ -9868,6 +9874,7 @@ impl TransformSpace {
             Self::BlackmagicWideGamut => "Blackmagic Design Wide Gamut Gen 4 / 5",
             Self::CanonCinemaGamut => "Canon Cinema Gamut",
             Self::DaVinciWideGamut => "DaVinci Wide Gamut",
+            Self::Dcdm => "DCDM",
             Self::DjiDGamut => "DJI D-Gamut",
             Self::FujifilmFGamutC => "Fujifilm F-Gamut C",
             Self::PanasonicVGamut => "Panasonic V-Gamut",
@@ -9922,6 +9929,8 @@ pub enum TransformGamma {
     /// DaVinci Intermediate.
     #[serde(rename = "davinci_intermediate")]
     DaVinciIntermediate,
+    /// DCI: a power of 2.6 of the light × 48 / 52.37, as DCDM X'Y'Z'.
+    Dci,
     /// DJI D-Log.
     DjiDLog,
     /// Fujifilm F-Log.
@@ -9989,7 +9998,7 @@ pub enum TransformGamma {
 }
 
 impl TransformGamma {
-    pub const ALL: [TransformGamma; 41] = [
+    pub const ALL: [TransformGamma; 42] = [
         Self::UseTimeline,
         Self::Acescct,
         Self::AdobeRgb,
@@ -10002,6 +10011,7 @@ impl TransformGamma {
         Self::CanonLog2,
         Self::CanonLog3,
         Self::DaVinciIntermediate,
+        Self::Dci,
         Self::DjiDLog,
         Self::FujifilmFLog,
         Self::FujifilmFLog2,
@@ -10047,6 +10057,7 @@ impl TransformGamma {
             Self::CanonLog2 => "Canon Log 2",
             Self::CanonLog3 => "Canon Log 3",
             Self::DaVinciIntermediate => "DaVinci Intermediate",
+            Self::Dci => "DCI",
             Self::DjiDLog => "DJI D-Log",
             Self::FujifilmFLog => "Fujifilm F-Log",
             Self::FujifilmFLog2 => "Fujifilm F-Log2",

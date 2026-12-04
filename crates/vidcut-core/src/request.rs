@@ -4318,6 +4318,7 @@ pub enum Request {
     /// moves with it. The new track takes the place of the old one. The
     /// window values stay. The window gets Frame mode keyframes on the first
     /// and the last frame of the track, and on the first frame of the clip. `grade.get` shows the track of each window.
+    /// A gradient window takes no track.
     #[serde(rename = "grade.window.track.set")]
     GradeWindowTrackSet {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -7019,9 +7020,9 @@ pub struct ExportParams {
     pub suffix: Option<String>,
     /// Leave the frame count out of the per-clip names. The count is the
     /// source timecode of the clip's first frame, in frames of the source,
-    /// with `video.filename_digits` digits (8 when unset). A movie name that
-    /// ends in a digit gets `_` before it. An image sequence numbers its
-    /// frames from it. Not with an image sequence.
+    /// with `video.filename_digits` digits (8 when unset). A name that ends
+    /// in a digit gets `_` before it. An image sequence numbers its frames
+    /// from it. Not with an image sequence.
     #[serde(default)]
     pub no_frame_count: bool,
     /// Put the clip's track and its place on the track (`V1-0001`) before
