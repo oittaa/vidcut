@@ -2939,6 +2939,27 @@ fn key_holders(
     })
 }
 
+fn audio_key_holders(
+    p: &Project,
+    refs: &[ClipRef],
+    playhead: Option<i64>,
+    at: i64,
+) -> Result<Vec<String>> {
+    if refs.is_empty() {
+        let lowest = (p.tracks.iter())
+            .filter(|t| t.has_sound())
+            .filter_map(|t| Some((t.number(), &t.clips[t.clip_covering(at)?])))
+            .filter(|(_, c)| c.audio.is_some())
+            .min_by_key(|(n, _)| *n);
+        return Ok(lowest.map(|(_, c)| c.id.clone()).into_iter().collect());
+    }
+    let ids = resolve_holders(p, refs, playhead)?;
+    Ok(ids
+        .into_iter()
+        .filter(|id| p.clip(id).is_some_and(|c| c.audio.is_some()))
+        .collect())
+}
+
 fn resolve_holders(p: &Project, refs: &[ClipRef], playhead: Option<i64>) -> Result<Vec<String>> {
     refs.iter()
         .map(|r| resolve_holder(p, r, playhead))
@@ -4883,6 +4904,25 @@ fn mutate(
             let added = ops::keyframes::on_line(p, &ids, *param, |p, param| {
                 ops::keyframes::add(p, &ids, param, at, *value, *ease)
             })?;
+            let added: Vec<Value> = added
+                .into_iter()
+                .map(|(clip, frame)| json!({ "clip": clip, "frame": frame }))
+                .collect();
+            json!({ "at": at, "clips": added })
+        }
+        Request::KeyframesAddAudio { clips, at } => {
+            let at = match at {
+                Some(t) => resolve(p, t, playhead)?,
+                None => playhead
+                    .ok_or_else(|| Error::usage("keyframes.add_audio needs `at` (no playhead)"))?,
+            };
+            let ids = audio_key_holders(p, clips, playhead, at)?;
+            let added = match ids.is_empty() {
+                true => Vec::new(),
+                false => {
+                    ops::keyframes::add(p, &ids, crate::request::KeyParam::Volume, at, None, None)?
+                }
+            };
             let added: Vec<Value> = added
                 .into_iter()
                 .map(|(clip, frame)| json!({ "clip": clip, "frame": frame }))
