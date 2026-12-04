@@ -2505,6 +2505,34 @@ pub enum Request {
         #[serde(default)]
         keys: Option<Vec<KeyPicks>>,
     },
+    /// Step In or Step Out: each change between two keyframes of `clip`
+    /// that are next to each other and both picked becomes a step. The
+    /// other changes stay as they are. `keys` picks as in `keyframes.copy`.
+    /// Without `keys`, every keyframe of the clip. The anchor point, the
+    /// position of a title's text and speed take no step. Returns the
+    /// keyframes of the clip, as `keyframes.list` does.
+    #[serde(rename = "keyframes.step")]
+    KeyframesStep {
+        clip: ClipRef,
+        #[serde(default)]
+        keys: Option<Vec<KeyPicks>>,
+        step: StepType,
+    },
+    /// Loop Type: from the first picked keyframe of a value of `clip` to its
+    /// last, the curve plays again and again. The repeat goes on up to the
+    /// next keyframe after the last, or to the end of the clip. Before the
+    /// first and from that next keyframe on, the curve stays. One picked
+    /// keyframe takes no repeat, and `none` takes the repeats there off.
+    /// `keys` picks as in `keyframes.copy`. Without `keys`, every keyframe
+    /// of the clip. Returns the keyframes of the clip, as `keyframes.list`
+    /// does.
+    #[serde(rename = "keyframes.loop")]
+    KeyframesLoop {
+        clip: ClipRef,
+        #[serde(default)]
+        keys: Option<Vec<KeyPicks>>,
+        loop_type: LoopType,
+    },
     /// Paste keyframes (Ctrl+V in the Keyframes tab or the keyframe tray)
     /// on each of `clips`: the first at `at` in the earliest of `clips`,
     /// each other one at its offset from it. Each clip takes the keyframes
@@ -7848,6 +7876,52 @@ impl KeyParam {
             self.on_line().0,
             KeyParam::TextPosition | KeyParam::TextZoom | KeyParam::TextRotation
         )
+    }
+}
+
+/// A step between keyframes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StepType {
+    /// The earlier value holds up to the frame before the later keyframe.
+    In,
+    /// The later value starts on the frame after the earlier keyframe.
+    Out,
+    /// No step: the curve between the keyframes.
+    None,
+}
+
+impl StepType {
+    pub fn step(self) -> Option<crate::model::KeyStep> {
+        match self {
+            Self::In => Some(crate::model::KeyStep::In),
+            Self::Out => Some(crate::model::KeyStep::Out),
+            Self::None => None,
+        }
+    }
+}
+
+/// How picked keyframes repeat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LoopType {
+    /// No repeat.
+    None,
+    /// Each repeat starts again from the first keyframe. The frame of the
+    /// last keyframe shows the value of the first.
+    Loop,
+    /// The curve plays forward to the last keyframe, then back to the
+    /// first.
+    PingPong,
+}
+
+impl LoopType {
+    pub fn repeat(self) -> Option<crate::model::KeyRepeat> {
+        match self {
+            Self::None => None,
+            Self::Loop => Some(crate::model::KeyRepeat::Loop),
+            Self::PingPong => Some(crate::model::KeyRepeat::PingPong),
+        }
     }
 }
 

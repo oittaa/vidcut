@@ -2961,6 +2961,27 @@ fn grade_of(
     }
 }
 
+fn shaped_keys(
+    p: &mut Project,
+    id: String,
+    keys: Option<&[crate::request::KeyPicks]>,
+    shape: ops::keyframes::Shape,
+) -> Result<Value> {
+    if keys
+        .into_iter()
+        .flatten()
+        .any(|k| k.param == crate::request::KeyParam::Speed)
+    {
+        return Err(Error::invalid("speed keyframes take no step or loop"));
+    }
+    let mut picks = ops::keyframes::chosen(p, &id, keys)?;
+    if keys.is_none() {
+        picks.retain(|(param, _)| ops::keyframes::takes_shape(*param));
+    }
+    ops::keyframes::shape(p, &id, &picks, shape)?;
+    ops::keyframes::list(p, Some(std::slice::from_ref(&id)))
+}
+
 fn resolve_holder(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<String> {
     let on_subtitles = r
         .split_once('@')
@@ -5176,6 +5197,28 @@ fn mutate(
             let id = resolve_holder(p, clip, playhead)?;
             let picks = ops::keyframes::chosen(p, &id, keys.as_deref())?;
             json!({ "clip": id, "keyframes": ops::keyframes::reverse(p, &id, &picks)? })
+        }
+        Request::KeyframesStep { clip, keys, step } => {
+            let shape = ops::keyframes::Shape::Step(step.step());
+            shaped_keys(
+                p,
+                resolve_holder(p, clip, playhead)?,
+                keys.as_deref(),
+                shape,
+            )?
+        }
+        Request::KeyframesLoop {
+            clip,
+            keys,
+            loop_type,
+        } => {
+            let shape = ops::keyframes::Shape::Repeat(loop_type.repeat());
+            shaped_keys(
+                p,
+                resolve_holder(p, clip, playhead)?,
+                keys.as_deref(),
+                shape,
+            )?
         }
         Request::KeyframesPaste {
             clips,

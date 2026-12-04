@@ -214,13 +214,40 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
       - A pasted keyframe can be past the clip's ends (p. 1258).
       - `keyframes.copy`, `keyframes.cut` and `keyframes.paste` do this.
     - Keyframes and clips share one clipboard. A copy of keyframes replaces the copied clips, and a copy of clips replaces the copied keyframes.
+      - Each place pastes only its own kind. Ctrl+V in the timeline pastes no keyframes, and Ctrl+V in the tab or the tray pastes no clips.
     - The ⋯ menu has Reverse Keyframes (pp. 1264, 1267). It runs the selected keyframes backward over their span.
       - Each keyframe goes as far from the last as it was from the first. It keeps its value, and it stays selected.
       - Its In and Out handles change places. Thus Ease In becomes Ease Out.
       - The span is that of all the selected keyframes. Thus the timing between the values stays.
       - A reversed keyframe takes the place of a keyframe on its new frame.
       - Speed keyframes do not reverse. `keyframes.reverse` does this.
-      - Each place pastes only its own kind. Ctrl+V in the timeline pastes no keyframes, and Ctrl+V in the tab or the tray pastes no clips.
+    - The curve view has the buttons Step In and Step Out (p. 1266). Measured on Opacity in 4 cases.
+      - Each changes each segment between two selected keyframes that are next to each other. The other segments do not change.
+      - Step In: the value holds the earlier keyframe's value up to the frame before the later keyframe. The later keyframe's frame has its own value.
+      - Step Out: from the frame after the earlier keyframe, the value is the later keyframe's value, up to and including the later keyframe.
+      - A selection with an unselected keyframe between two selected ones changes nothing. One selected keyframe changes nothing. Measured in 5 cases.
+      - `keyframes.step` does this. `none` gives the curve back.
+      - vidcut: the Keyframes tab and the tray have no Step In or Step Out button yet ([todo](todo/keyframes.md)).
+      - vidcut: an ease does not take a step off.
+      - vidcut: the anchor point, the position of a title's text and speed take no step and no loop.
+        - A request without `keys` skips these values.
+    - The ⋯ menu of the curve view has Loop Type: No Loop, Loop, Ping Pong and Relative. Measured on Opacity in 7 cases.
+      - Loop: the first selected keyframe is at f, and the last is at l. The value at frame t is the curve at f + ((t − f) mod (l − f)).
+      - Thus the frame of l shows the value of f. The value of l is on no frame.
+      - Ping Pong: the curve plays forward from f to l, then back from l to f, again and again. Each keyframe's value is on its frame.
+      - Before f, the curve does not change. A step in the span repeats with it.
+      - With no keyframe after l, the repeat goes on to the end of the clip.
+      - A keyframe after l stops the repeat. That keyframe has its own value, and the curve from it on does not change.
+      - `keyframes.loop` does this, and `none` is No Loop. vidcut has no Relative ([todo](todo/keyframes.md)).
+      - vidcut: the Keyframes tab and the tray have no Loop Type menu yet ([todo](todo/keyframes.md)).
+      - vidcut: one selected keyframe takes no repeat. No Loop takes off each repeat that has a selected keyframe.
+      - vidcut: the removal of the first or the last keyframe of a repeat takes the repeat off. Resolve is not measured.
+        - So does a move that puts the first keyframe on or after the last.
+        - Two repeats that come to overlap keep only the earlier one.
+        - Reverse Keyframes takes off the steps of the reversed keyframes, and each repeat that starts or ends on one.
+      - vidcut plays Loop and Ping Pong on each value as on Opacity. Other values are not measured.
+    - Resolve's OTIO export has no field for a step or a loop. It writes the keyframes as they are. Measured in 7 clips.
+      - vidcut writes them as they are too. Its own metadata keeps the step and the repeat of each keyframe.
     - The header has the buttons Linear, Ease In, Ease In and Out, and Ease Out (pp. 1262–1263). Each sets its ease on all the selected keyframes.
       - A button is off when no selected keyframe takes its ease.
       - The eases are the curves of the volume line ([gotchas](gotchas.md#resolves-renders)). The anchor point's keyframes take no ease (D92).

@@ -241,6 +241,14 @@ Volume and Pan keyframes ([spec D81](../spec.md#12-decisions-on-gaps-and-contrad
 - With volume keyframes, the volume is their curve (`keyframes::value_at`), and `gain_db` is not heard.
 - With pan keyframes and `pan_on`, the pan is their curve (`ClipAudio::pan_at`), and `pan` is not heard.
 - `keyframes::reshape` makes each change. It keeps the order, one keyframe on a frame, and the ease of each keyframe.
+- A `Keyframe` can hold a `KeyStep` for the segment after it. It can also hold a `KeyRepeat`: `loop` or `ping_pong` on the first keyframe of a repeat, and `end` on its last.
+  - `keyframes::value_at` and `keyframes::value_mapped` play them for each kind of value.
+  - Why marks on the keyframes: they move with their keyframes, and each list of keyframes takes them.
+  - `keyframes::step_keys` and `keyframes::repeat_keys` set them. `ops::keyframes::shape` finds the lists of each kind of value.
+  - `ops::keyframes::takes_shape` names the values that take no step and no repeat.
+  - Each edit that removes or moves keyframes calls `keyframes::keep_repeats`. It keeps each repeat whose two ends are still there, in order, and apart from an earlier repeat.
+    - Why: a mark without its partner, or two repeats that overlap, would play a span that no request set.
+  - `keyframes::hold` gives the held keyframe no repeat mark. Thus a freeze keeps the span of a repeat.
 - `ops::keyframes` holds the requests. `ops::change_speed` moves the keyframes with `keyframes::retimed`.
 
 Clip fades ([spec §9](../spec.md#9-audio-pp-642-649650-743744-771-773-778779)):

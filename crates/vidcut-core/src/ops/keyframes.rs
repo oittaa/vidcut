@@ -11,8 +11,8 @@ use crate::keyframes::{
     PictureValue, checked, checked_handle, clamped_pan, ease_mark, ease_of, put_pair, reshape,
 };
 use crate::model::{
-    Clip, ClipAudio, Ease, Effect, EffectValue, Generator, Gradient, Handle, Keyframe,
-    LowerThirdLine, Picture, Project, Title, TitleKind,
+    Clip, ClipAudio, Ease, Effect, EffectValue, Generator, Gradient, Handle, KeyRepeat, KeyStep,
+    Keyframe, LowerThirdLine, Picture, Project, Title, TitleKind,
 };
 use crate::request::{CopiedKey, EffectParam, KeyParam, KeyPicks, KeyValue};
 use crate::validate::{GAIN, PAN};
@@ -77,6 +77,8 @@ pub fn put_value(keys: &mut Vec<Keyframe>, frame: i64, value: f64) {
                     value,
                     in_handle: None,
                     out_handle: None,
+                    step: None,
+                    repeat: None,
                 },
                 None,
             )),
@@ -402,6 +404,8 @@ fn add_number(
                             value: v,
                             in_handle: None,
                             out_handle: None,
+                            step: None,
+                            repeat: None,
                         },
                         None,
                     ));
@@ -624,10 +628,14 @@ fn shift_number(
                 })
                 .collect()
         });
+        let was = keys.clone();
         reshape(keys, |marked| {
             for (k, _) in marked.iter_mut().filter(|(k, _)| chosen.contains(&k.frame)) {
                 k.frame = moved(k.frame);
             }
+        });
+        crate::keyframes::keep_repeats(&was, keys, |f| {
+            Some(if chosen.contains(&f) { moved(f) } else { f })
         });
         if let (Some(y), Some(follow)) = (y, follow) {
             *y = ys_after(keys, &follow);
@@ -659,9 +667,11 @@ fn remove_number(p: &mut Project, ids: &[String], number: Number, pick: &Pick) -
                 .zip(y.iter().copied())
                 .collect()
         });
+        let was = keys.clone();
         reshape(keys, |marked| {
             marked.retain(|(k, _)| !chosen.contains(&k.frame));
         });
+        crate::keyframes::keep_repeats(&was, keys, |f| (!chosen.contains(&f)).then_some(f));
         if let (Some(y), Some(follow)) = (y, follow) {
             *y = ys_after(keys, &follow);
         }
@@ -713,6 +723,7 @@ pub fn list(p: &Project, ids: Option<&[String]>) -> Result<Value> {
                         if let Some(h) = k.out_handle {
                             v["out"] = json!(h);
                         }
+                        shown_shape(&mut v, k);
                         v
                     })
                     .collect();
@@ -970,6 +981,64 @@ pub fn chosen(p: &Project, id: &str, picks: Option<&[KeyPicks]>) -> Result<Vec<C
         return Err(Error::invalid(format!("{id} has no keyframes")));
     }
     Ok(out)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    Step(Option<KeyStep>),
+    Repeat(Option<KeyRepeat>),
+}
+
+impl Shape {
+    fn apply(self, keys: &mut [Keyframe], chosen: &HashSet<i64>) {
+        match self {
+            Self::Step(s) => crate::keyframes::step_keys(keys, chosen, s),
+            Self::Repeat(r) => crate::keyframes::repeat_keys(keys, chosen, r),
+        }
+    }
+}
+
+pub fn takes_shape(param: KeyParam) -> bool {
+    !matches!(
+        param.on_line().0,
+        KeyParam::Anchor | KeyParam::TextPosition | KeyParam::Speed
+    )
+}
+
+pub fn shape(p: &mut Project, id: &str, picks: &[ChosenKeys], shape: Shape) -> Result<()> {
+    let ids = [id.to_string()];
+    for (param, frames) in picks {
+        let chosen: HashSet<i64> = frames.iter().copied().collect();
+        on_line(p, &ids, *param, |p, param| {
+            shape_one(p, id, param, &chosen, shape)
+        })?;
+    }
+    Ok(())
+}
+
+fn shape_one(
+    p: &mut Project,
+    id: &str,
+    param: KeyParam,
+    chosen: &HashSet<i64>,
+    shape: Shape,
+) -> Result<()> {
+    if let Some(v) = picture_param(param) {
+        let held = (v, param.on_text());
+        if !takes_shape(param) {
+            return Err(Error::invalid(format!(
+                "{id}'s {} keyframes take no step or loop",
+                named(held)
+            )));
+        }
+        let (mut picture, _) = owned_picture(p, id, held)?;
+        picture.shape_keys(v, |keys| shape.apply(keys, chosen));
+        return save(p, id, held.1, &picture);
+    }
+    let number = Number::of(param);
+    let ((keys, _), _) = keyed_number(p, id, number)?;
+    shape.apply(keys, chosen);
+    Ok(())
 }
 
 pub fn copy(p: &Project, id: &str, picks: &[ChosenKeys]) -> Result<Vec<CopiedKey>> {
@@ -1499,6 +1568,15 @@ fn picked_name(c: &Clip, keys: &[Keyframe], pick: &Pick, held: Held) -> Result<H
     picked_as(c, keys, pick, &named(held))
 }
 
+fn shown_shape(row: &mut Value, k: &Keyframe) {
+    if let Some(s) = k.step {
+        row["step"] = json!(s);
+    }
+    if let Some(r) = k.repeat {
+        row["repeat"] = json!(r);
+    }
+}
+
 fn listed(p: &Project, c: &Clip, picture: &Picture, (v, text): Held) -> Vec<Value> {
     let keys = picture.keys_of(v);
     keys.iter()
@@ -1519,6 +1597,7 @@ fn listed(p: &Project, c: &Clip, picture: &Picture, (v, text): Held) -> Vec<Valu
             if let Some(h) = k.out_handle {
                 row["out"] = json!(h);
             }
+            shown_shape(&mut row, k);
             let path = c
                 .title
                 .as_ref()
