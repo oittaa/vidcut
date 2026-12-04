@@ -8435,11 +8435,19 @@ The Audio page follows the Fairlight page of the manual.
     - Thus a 5.1 clip on an Adaptive 4 track gives L, R, C and LFE to channels 1 to 4. A 5.1 bus gets them on L, R, C and LFE.
     - The places of the clip channels do not change this. A 5.1 or a 7.1 clip goes where a WAV without places goes.
     - Measured with a 5.1 clip on Adaptive 4 and 6, and a 7.1 clip on Adaptive 4. Each was on a Mono, a Stereo, a 5.1 and a 7.1 bus.
-  - A 5.1 clip on an Adaptive 4 track that outputs to two buses gives another result. Bus 1 is Stereo, and Bus 2 is 5.1 or 7.1.
-    - Bus 2 gets the L and the R of the clip on L and R. The C and the LFE both go to the C at 0 dB.
-    - The Ls and the Rs are not heard (3 timelines: 2 with a 5.1 Bus 2, 1 with a 7.1 Bus 2).
-    - With the track on one bus only, channel 4 goes to the LFE (above).
-    - vidcut: channel 4 goes to the LFE in both setups ([todo](todo/audio-page.md)).
+  - An Adaptive track that outputs to two buses gives each bus its channels by the rule of channel k (15 cases).
+    - Thus channel 4 of an Adaptive 4 track goes to the LFE of each 5.1 and 7.1 bus. A Stereo bus gets channels 1 and 2 only.
+    - Measured with Adaptive 4 and a WAV of 36 channels, a 5.1 clip and a 7.1 clip.
+    - Bus 1 and Bus 2: Stereo and 5.1, Stereo and 7.1, 5.1 and Stereo, and 5.1 and 5.1.
+    - A track pan of 50L acts on channels 1 and 2 of both buses by the stereo law. Channels 3 and 4 do not change (1 case).
+  - An Adaptive 6 track with a 5.1 clip follows the rule of channel k in 4 of the 5 setups.
+    - With Bus 1 Stereo and Bus 2 5.1, one of 2 renders gives another result on Bus 2.
+    - There, channels 5 and 6 go at −3 dB to L and Ls, and to R and Rs. The other render follows the rule.
+    - The cause is not measured.
+    - vidcut: channels 5 and 6 go to Ls and Rs at 0 dB, by the rule of channel k ([todo](todo/audio-page.md)).
+  - 3 other timelines give another result. There, a 5.1 clip on an Adaptive 4 track gives its C and its LFE both to the C of Bus 2.
+    - Bus 1 is Stereo there, and Bus 2 is 5.1 or 7.1. The cause is not measured. Two buses and a moved pan do not give it.
+    - vidcut: channel 4 goes to the LFE, by the rule of channel k ([todo](todo/audio-page.md)).
   - A bus that outputs to another bus has a pan. It acts as the pan of a track of the format of the bus (3 timelines, 12 cases).
     - A Stereo bus pans by the law of a Stereo track. No sound crosses to the other side. A 5.1 bus gets the same gains on L and R (5 cases).
     - A Mono bus pans into a Stereo bus by the law of a Mono track (4 cases).
