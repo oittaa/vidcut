@@ -1257,6 +1257,12 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - A setting by hand in the Inspector gives the same. Thus the fault is not in the scripts.
   - The other 23 color spaces of vidcut convert with the primaries of their papers, within 5e-7.
   - vidcut does not copy this fault. Adobe RGB has the primaries of Adobe RGB (1998) (`TransformSpace::primaries`).
+- **Resolve's Gaussian Blur gives less blur for sigmas of about 9.0 to 10.6 px.**
+  - These are renders of Resolve Studio 21.2.1, at Strength 0.4.
+  - The sigma of the blur is 0.075 × Strength² × √(width × height), with the size of the picture on the frame.
+  - Under 9.0 px and over 10.6 px, renders are within 0.010 px of this rule.
+  - In the band, the blur is up to 0.33 px (3.5%) smaller. From 9.12 to 9.30 px of the rule, it stays near 9.08 px.
+  - vidcut does not copy this fault. Its sigma follows the rule at each size (`GaussianBlur::SPREAD`).
 - **With Tone Mapping Clip, Resolve's Color Space Transform gives 0 for a log code whose decode overflows 32-bit floats.**
   - Resolve then gives 0 in place of the top of the output.
   - Sony S-Log3 at a code of 10.27 or more shows it, to Sony S-Log3 and to ARRI LogC3.
