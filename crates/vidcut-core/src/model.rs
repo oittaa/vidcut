@@ -2105,6 +2105,11 @@ pub struct AudioInfo {
     pub codec: String,
     pub sample_rate: u32,
     pub channels: u16,
+    /// Each channel of this stream of 3 or 4 channels is a Mono sound track
+    /// of its own, as its header asks. Left out when the channels make one
+    /// sound track.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub split: bool,
     /// Raw timestamp of the first sample in seconds.
     pub first_pts: f64,
     pub duration: f64,
@@ -2551,7 +2556,7 @@ impl MediaInfo {
         let mut out = Vec::new();
         for (k, a) in self.audio.iter().enumerate() {
             let stream = k as u32;
-            if a.channels >= SPLIT_FROM {
+            if a.channels >= SPLIT_FROM || a.split {
                 out.extend((0..u32::from(a.channels)).map(|ch| SoundTrack {
                     stream,
                     channels: vec![ch],

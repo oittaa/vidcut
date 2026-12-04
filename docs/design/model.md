@@ -170,6 +170,10 @@ classDiagram
 - An audio track has a `TrackFormat`: its channels and their order. It plays the first channels of each clip, as many as it has (spec §6).
 - `ClipAudio::channels` holds the channels of the stream that the clip holds. Empty means all of them.
   - `MediaInfo::sound_tracks` gives the sound tracks of a file. An edit puts one sound clip for each of them (`linked::with_sound`).
+    - A stream of 3 or 4 channels with `AudioInfo::split` gives a Mono sound track for each channel. Without it, the stream is one Adaptive track.
+    - The probe reads `split` from the header (`sound_header::Splits`): the format tag of a WAV, and the `chan` atom of each sound track of a MOV.
+    - Why not the channel layout of FFmpeg: it is the same for a WAVE_FORMAT_PCM header and for an EXTENSIBLE one with no mask.
+      - It is also the same for a `chan` atom with a layout tag and one with a bitmap.
   - `ops::ensure_sound_track` gives a new audio track the type of its sound track. A new A1 is Stereo.
   - Why: a new timeline has only V1, and the first sound makes A1. A new timeline in Resolve starts with a Stereo A1 (spec §6).
   - `MediaInfo::embedded` and `MediaInfo::of_embedded` count the channels of a file from 1, over all its streams (Audio Channel).
