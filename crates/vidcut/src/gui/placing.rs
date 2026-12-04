@@ -1408,18 +1408,26 @@ impl Workspace {
                     .min_by(|a, b| near[*a].total_cmp(&near[*b]))
                     .unwrap_or(0);
                 let one = s.corners_on(&s.unzoomed);
+                let [zx, zy] = p0.scale();
+                let most = zx.max(zy);
+                let ratio = if most > 0.0 {
+                    [zx / most, zy / most]
+                } else {
+                    [1.0, 1.0]
+                };
                 let pixels = |v: Vec2, axis: Vec2| f64::from(v.dot(axis).abs() / s.scale.x);
-                let z = [one[1] - one[0], one[3] - one[0]]
+                let size = [one[1] - one[0], one[3] - one[0]]
                     .into_iter()
-                    .filter_map(|axis| {
+                    .zip(ratio)
+                    .filter_map(|(axis, r)| {
                         let axis = axis.normalized();
-                        let reach = pixels(one[i] - pivot, axis);
+                        let reach = pixels(one[i] - pivot, axis) * r;
                         (reach > 1e-3).then(|| pixels(to - pivot, axis).round() / reach)
                     })
                     .reduce(f64::min);
-                if let Some(z) = z {
-                    let z = rounded(z.min(ZOOM.1), 4);
-                    next.now.zoom = Some([z, z]);
+                if let Some(size) = size {
+                    let size = size.min(ZOOM.1);
+                    next.now.zoom = Some(ratio.map(|r| rounded(r * size, 4)));
                 }
             }
             Hold::Stretch(side) => {

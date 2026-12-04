@@ -2346,7 +2346,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut: the zoom and the rotation work about the anchor point, and a cross marks it in the viewer (D92).
   - vidcut: a corner with no key sets Zoom X and Y by the measured rule.
     - The distances are from the anchor point, on the axes of the box. The half sizes are those of the box at Zoom 1.
-    - Not measured: a start with Zoom X and Y apart, a turned box, a moved anchor point and a crop. vidcut uses the same rule.
+    - With Zoom X and Y apart at the start, their ratio stays. The corner reaches the pointer on the axis of the smaller box ([todo](todo/transform.md)).
+    - A turned box, a moved anchor point and a crop are not measured. vidcut uses the same rule.
   - vidcut: the handles do the same with Shift, Alt and Ctrl. Alt with Shift is not measured.
   - vidcut: Pitch and Yaw are in the Inspector, and the viewer does not set them, as measured (D93).
   - Details: D75.
