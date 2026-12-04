@@ -1,0 +1,41 @@
+# Edit page
+
+The Cut page stays the quick page. The Edit page gets the precise tools. [spec §1.1](../spec.md#11-the-cut-page-and-the-edit-page) sorts the features by page.
+
+- The Edit page in the page bar, with the Media Pool, the Effects Library and the Edit Index at the left (pp. 794–809).
+- A Source Viewer and a Timeline Viewer, Single Viewer Mode, and Q to go between them (pp. 795, 810–819).
+- One tall timeline with zoom, scroll, track heights and the timeline view options (pp. 823–828, 846–853).
+- Full track headers: color, Source Track Selector, Lock, Sync Lock, Auto Select, Solo, Enable or Mute, type, name and clip count (pp. 823–824, 849, 905–908).
+- The destination controls, one for each source track, with Automatically Create Tracks on Edit (pp. 896, 968–970).
+- The tools Selection (A), Trim (T), Dynamic Trim (W) and Blade (B) (pp. 827–828, 950, 1061–1063, 1085–1086).
+- The edit overlay of the Timeline Viewer, and the edit buttons of the toolbar (pp. 819–820, 828).
+- Insert, Overwrite, Replace, Fit to Fill, Place On Top, Ripple Overwrite and Append at End, with F9 to F12 (pp. 889–890, 981–992).
+- Three- and four-point edits, split marks and preview marks (pp. 972–977).
+- Drag and drop of the Edit page: overwrite, Alt or Shift for picture or sound only, new tracks (pp. 891–896).
+- Trims with the Trim tool: ripple, roll, slip and slide, with the 2-up and 4-up display (pp. 1061–1067).
+- The Trim Editor in the place of the Source Viewer (pp. 1067–1068).
+- Keyboard trims: `,` and `.` with a fast nudge of 5 frames, Shift+[ and Shift+], and E to extend (pp. 944, 1069–1070, 1088–1089).
+- Delete that lifts, Forward Delete that ripples, and gaps that you can select and delete (pp. 909–913).
+- Clip moves with the Selection tool: overwrite, Shift for a track change only, Alt+Up and Alt+Down, and nudge (pp. 943–945).
+- Linked Selection on the toolbar, Position Lock and Sync Lock (pp. 828, 907–908, 913–917, 1074–1076).
+- The volume line, the fade handles and the audio keyframes on the clips of the timeline (pp. 1109–1114).
+- The keyframe tray under the timeline, its curve view, and the Keyframe Editor in a window of its own (pp. 827, 1255–1264).
+- The Inspector beside the viewers (pp. 822, 918–940).
+- Flags, Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1012, 1030–1033).
+- Take selectors and nested timelines (pp. 1050–1059).
+- Full Screen Timeline and the Dual Screen layout (pp. 831–833).
+- Move Mark > Add Audio Keyframe to the Edit page. The Cut page of Resolve has it off (measured).
+- Move the volume line and its keyframes to the Edit page. The Cut page timeline of Resolve has no volume overlay (measured).
+- Measure the playhead on the Cut page after Smart Insert, Append, Overwrite, Ripple Overwrite, Place On Top of a picture and Paste.
+- Measure which keys with † in spec §11 the Cut page takes: F9, Shift+F10, F12, Shift+F12, Shift+V, the Ctrl and arrow keys, R, [ and ].
+- Measure `,` and `.` with an edit selected on the Cut page, and Shift with them on each page.
+- Measure Delete, Backspace, Shift+Backspace and Alt+Delete on the Cut page and on the Edit page.
+- Measure the track header of the Cut page: a Solo icon, and the items of its menu, Change Track Type among them.
+- Measure Linked Selection, Link Clips and the out-of-sync box on the Cut page.
+- Measure Trim > Roll > Start to Playhead and End to Playhead on the Cut page.
+- Measure Paste on each page: which track takes the clips, with Auto Select on and off.
+- Measure Split on the Edit page with Auto Select on and off, against D2.
+- Measure V and Up and Down on each page: the track of the edit, and whether the playhead moves.
+- Measure when the Trim Editor shows on the Edit page: after a click on an edit, after V and after a double-click.
+- Measure Q, T and A on the Cut page.
+- Measure a drop from the Media Pool onto a clip on the Edit page, at once and after a hover.
