@@ -5892,6 +5892,18 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
       - A node with no tools on a clip with alpha gave A = 1, but RGB = fg × the alpha of the media.
       - With 2 layers and no link in layer 1, A was 0.25 over V1, and the bg was not under it.
       - A layer 2 with no Alpha Output after a Key Output Gain of 0.5 gave A = 1.
+  - Measured with an Edit page crop and Softness on the clip, in the same renders (13 frames):
+    - With no Alpha Output, the crop gives A: 0 outside the crop, and the fade of the soft edge. RGB is fg × A (4 cases).
+    - With an Alpha Output, A outside the crop is its value. The crop does not cut it (3 cases: 0.5, 0.25 and 1).
+      - The picture is black outside the crop. Thus the RGB is 0 there, and the composite is bg × (1 − A).
+      - With A = 1, the cropped part is opaque black over the tracks below.
+    - The node graph gets the cropped picture. The luma of the RGB of a node is 0 outside the crop (1 case).
+    - With an Alpha Output and a Softness, the RGB is fg × A to the outer end of the fade, and 0 past it (2 cases).
+      - Neither the RGB nor A has the fade there.
+      - Thus the crop gives the colors with no fade, and the fade only in the alpha. The Alpha Output takes the place of that alpha.
+    - The fade has the length and the shape of the soft edges of D75 ([§12](#12-decisions-on-gaps-and-contradictions)) in 3 cases.
+      - At a corner, A is not the product of the two fades (1 case).
+    - Not measured: a qualifier key with a crop, and the fade on another clip size or timeline size.
   - vidcut:
     - `grade.alpha.add` adds an Alpha Output to the clip grade of a clip. `grade.alpha.remove` removes it with its link.
     - The menu of the empty Node Editor has Add Alpha Output after Add Node. Remove Alpha Output follows while the grade has one.
@@ -5901,7 +5913,7 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
       - A splitter output does not link to it, as it does not link to a key input (not measured).
       - A deleted node whose input comes from a splitter leaves the Alpha Output with no link (not measured).
     - The value takes the place of the alpha of the clip, as measured. The alpha of the media is not in it.
-      - The crop and the soft edge of the clip are not in it either (not measured).
+      - The crop and the soft edge of the clip are not in it either, as measured. Outside the crop, the RGB is 0.
       - Where the alpha of the media is 0, the picture has no colors. There, the RGB is 0, not fg × A ([todo](todo/color-page.md)).
     - An Alpha Output with no link gives A = 1, as measured.
     - The 1-case results above follow the rules (not measured).
