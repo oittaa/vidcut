@@ -447,7 +447,9 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
 - The subjects are those with clicks that are on, on the reference frame (`grade_masks::clicked_subjects`).
 - `mask_track_plan` gives the picture that comes into the corrector on all the frames of the track.
   - It is the plan of `solo_plan` over a range of frames. The grade keeps its keyframes, and the renderer resolves them on each frame.
-- Each frame of the clip that the track reaches gets a `MaskMap` with `from`, the reference frame.
+- Each frame of the clip that the track reaches gets a `MaskMap` with `from`, the frame of the clicks that its track started from.
+  - `grade_masks::track_start` gives that frame: the nearest frame with clicks of the subject between the reference frame and the map, else the reference frame.
+  - `TrackNeed::later` lists the frames with clicks of each subject that the track reaches, with their clicks.
   - The track replaces the maps of the frames that it reaches. It joins its frames to `tracked` and to `current`.
   - A retimed clip can show one frame of the clip on more than one frame of the timeline. The first of them that the track reaches gives the map.
 - A frame with clicks and no map of their subject gets the map of the clicks again (`editor::click_maps`, `TrackEdit::needs`).
@@ -536,6 +538,10 @@ The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292
   - The way back reads parts of at most `PART_BYTES` forward. Then it gives the frames of each part to the model in reverse.
 - `Track::start` encodes the frame of the clicks. `Net::first` decodes each subject with its clicks and remembers the result.
 - `Track::next` encodes the next frame. For each subject, `Net::next` recalls the memory, decodes with no clicks, and remembers the result.
+  - On a frame of `mask::Later`, the subject gets a new `Bank`. `Net::first` decodes its clicks there, as on the frame of the clicks.
+  - Thus a map from a later frame is the same as the map of a track that starts there. `editor::track_remake` can make it again from that frame.
+- `Run::clip` is the frame count of the clip. The model normalizes the positions of the object pointers with it, also for a track with a `length`.
+  - Why: a track from the reference frame and a remake from a later frame then give the same maps.
 - Each subject has its own memory, a `Bank`. One encode of a frame serves all the subjects.
   - The memory holds the frame of the clicks and the last six frames, each as features of 64 × 64 × 64.
   - It also holds the object pointers of the last 16 frames: one token of the decoder of each frame.

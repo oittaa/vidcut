@@ -239,6 +239,15 @@ pub fn points(mask: &MagicMask, frame: i64, subject: u32) -> Vec<Point> {
         .collect()
 }
 
+pub fn track_start(mask: &MagicMask, reference: i64, frame: i64, subject: u32) -> i64 {
+    let (lo, hi) = (reference.min(frame), reference.max(frame));
+    (mask.clicks.iter())
+        .filter(|c| c.on && c.subject == subject && c.frame > lo && c.frame < hi)
+        .map(|c| c.frame)
+        .min_by_key(|f| (frame - f).abs())
+        .unwrap_or(reference)
+}
+
 pub fn subject_at(mask: &MagicMask, frame: i64, at: [f64; 2]) -> Option<u32> {
     let mut found = None;
     for m in mask.maps.iter().filter(|m| m.frame == frame) {

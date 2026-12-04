@@ -6879,8 +6879,12 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
       - The frame keeps the maps of its clicks. A change on the reference frame outdates all the tracked frames.
       - Before the reference frame, whether the frame of the click turns red is not measured.
     - A change of Quality outdates all the tracked frames (not measured).
-    - A track uses only the clicks of the reference frame. A subject with no click there is not tracked, as in the measured case.
-    - In Resolve, a click on a later frame changes the track from its frame on. vidcut's track does not use it yet ([todo](todo/subject-masks.md)).
+    - A track carries the subjects of the reference frame. A subject with no click there is not tracked, as in the measured case.
+    - Past a frame with clicks of a subject, the track of that subject starts again from those clicks.
+      - Thus a click on a later frame changes the maps from its frame to the clip end, as measured. The frames before it keep their maps.
+      - The track from that frame does not remember the frames before it. A track that starts there gives the same maps.
+      - Thus a Subtract Click that takes the whole subject from its frame takes it from all the later frames, as in the measured case.
+      - Before the reference frame, the track does the same toward the clip start. What Resolve does there is not measured.
     - Undo gives back the tracked maps of the step ([gotchas](gotchas.md#resolves-edits)).
   - The mask folds into the key of the corrector after the windows and the qualifier, with Matte when a window or a qualifier is on.
     - With a window and a qualifier, the key is the intersection of all three. The manual names two at a time ([todo](todo/subject-masks.md)).

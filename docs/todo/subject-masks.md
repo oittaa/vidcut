@@ -1,6 +1,5 @@
 # Subject masks
 
-- Magic Mask: a click on a later frame changes the track from its frame on (measured). Copy it in the track.
 - Magic Mask: measure Track Reverse after a click on another frame.
 - Magic Mask: measure where Track Forward and Reverse and Regenerate leave the playhead.
 - Magic Mask: measure whether a render tracks the red frames in compound clips and outside its range, then copy it.
