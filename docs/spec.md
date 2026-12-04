@@ -2630,11 +2630,17 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - A 1920×1080 picture that fills its frame thus has a sigma of 0.05625 × Strength² × 1920.
     - Measured in Resolve 21.2, at Strength 0.4, with a picture that fills the frame: on 6 timelines, the sigma is within 0.11% of this rule.
     - The timelines are 1920×1080, 1080×1920, 1080×1080, 1080×1350, 720×1280 and 2160×3840.
-    - A picture that does not fill the frame follows the picture on the frame, not the frame (5 cases, 4 pairs of frame and picture).
+    - A picture that does not fill the frame follows the picture on the frame, not the frame.
       - A 1080×1350 picture in a 1080×1080 frame and a 1080×1080 picture in a 1920×1080 frame are within 0.09% of the rule.
-      - A 16:9 or a 9:16 picture fit at a scale of 0.5625 is 2.7% under the rule: 9.46 px, not 9.72 px (3 cases).
-      - The cause of the 2.7% is not measured.
-    - vidcut: the rule above, also at a scale of 0.5625 ([todo](todo/effects-library.md)).
+      - Pictures fit at a scale of 0.5, 0.5625 and 0.75 are within 0.010 px of the rule (4 cases, Resolve 21.2.1).
+    - Rule sigmas from about 9.0 to 10.6 px give less blur than the rule (Resolve 21.2.1, 10 cases).
+      - The sigma depends only on the rule sigma. Three shapes with a rule sigma of 9.72 px give 9.456 to 9.462 px.
+      - From 9.12 to 9.30 px of the rule, the sigma stays near 9.08 px.
+      - The largest difference is 0.33 px (3.5%), at 9.48 to 9.60 px. At 10.56 px it is 0.03 px.
+      - Under 9.0 px and over 10.6 px, the sigma is at most 0.010 px under the rule.
+      - Thus a 16:9 picture fit into a 9:16 frame of 1080×1920 gives 9.46 px, not 9.72 px (3 cases). The scale does not cause this.
+      - Not measured: the edges of the band to better than about 0.15 px, and the band at other Strength values.
+      - vidcut does not copy this fault ([gotchas](gotchas.md#resolves-renders)). It uses the rule at each sigma.
     - vidcut: Mosaic Blur and Glow follow the picture on the frame in the same way (not measured).
   - A channel value multiplies the sigma of that channel in that direction. A value of 0 gives no blur.
   - The resolution of the source does not change the sigma.
