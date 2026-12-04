@@ -97,6 +97,11 @@ pub enum Request {
         /// Frame rate of the image sequences (default: the project's).
         #[serde(default)]
         fps: Option<Rational>,
+        /// Add the files as mattes: with `of`, clip mattes of that pool
+        /// item, which take no `bin`; without, timeline mattes. A file that
+        /// is already a matte of the same kind gives that item.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        matte: Option<crate::model::Matte>,
     },
     /// Bring a folder in as a bin, with a bin inside it for each folder in it.
     /// Subtitle files come in too, as with `media.add`. Files that aren't
@@ -4458,8 +4463,8 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         node: Option<u32>,
         /// Reset the Mask Settings: Quality `faster` and the usual Matte
-        /// Finesse. The track ends: no frame stays tracked. The other values
-        /// of the request then apply.
+        /// Finesse. All the tracked frames need a track again, also when no
+        /// value changes. The other values of the request then apply.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         reset: bool,
         /// Invert Mask: the mask is where the subjects are not.
@@ -4569,6 +4574,20 @@ pub enum Request {
         /// goes to the start or the end of the clip.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         length: Option<u32>,
+        /// Download the model of the Quality when it is not on this
+        /// computer, checked against its SHA-256.
+        #[serde(default)]
+        download: bool,
+    },
+    /// Magic Mask: track again the frames that need a track, the red
+    /// frames of the Overall Track bar. It goes through each Magic Mask of
+    /// the clips of the timeline that are on. Each track starts at the
+    /// reference frame of its mask and reaches the last red frame in each
+    /// way. A mask with no click on its reference frame keeps its red
+    /// frames. An export and a render do this first, when they make a
+    /// picture. Returns the count of the `frames` that are no longer red.
+    #[serde(rename = "grade.mask.retrack")]
+    GradeMaskRetrack {
         /// Download the model of the Quality when it is not on this
         /// computer, checked against its SHA-256.
         #[serde(default)]
