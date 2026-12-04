@@ -6665,7 +6665,13 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - A move of the clip and a change after the node keep the maps. A trim, a slip and a split make them again.
     - The viewer makes the missing maps in the background. Until then, it shows no mask on their frames.
     - An export, `frame.render` and `frame.scope` make the missing maps first. Without the model, they are an error.
-    - In Resolve, a render also tracks the red frames again. vidcut does not yet ([todo](todo/subject-masks.md)).
+    - An export and a render that make a picture first track the red frames again, as measured. This is one undo step, `grade.mask.retrack`.
+      - It goes through the clips of the open timeline that are on. Clips in compound clips and jobs of other timelines are not tracked ([todo](todo/subject-masks.md)).
+      - It tracks the red frames outside the range of the export too (not measured).
+      - Each track starts at the reference frame and reaches the last red frame on each side. A mask with no click on its reference frame stays red.
+      - A note in the report of the export or the render gives the count of the frames.
+      - An export with no picture does not track (not measured).
+    - The viewer does not track the red frames. They have no tracked map.
     - What Resolve does after a change before the node is not measured.
   - A positive click outside the mask starts a new subject. A click on the mask of a subject goes to that subject (not measured).
   - A negative click outside the mask goes to the last subject of its frame.

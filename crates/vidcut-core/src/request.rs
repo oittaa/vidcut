@@ -4574,6 +4574,20 @@ pub enum Request {
         #[serde(default)]
         download: bool,
     },
+    /// Magic Mask: track again the frames that need a track, the red
+    /// frames of the Overall Track bar. It goes through each Magic Mask of
+    /// the clips of the timeline that are on. Each track starts at the
+    /// reference frame of its mask and reaches the last red frame in each
+    /// way. A mask with no click on its reference frame keeps its red
+    /// frames. An export and a render do this first, when they make a
+    /// picture. Returns the count of the `frames` that are no longer red.
+    #[serde(rename = "grade.mask.retrack")]
+    GradeMaskRetrack {
+        /// Download the model of the Quality when it is not on this
+        /// computer, checked against its SHA-256.
+        #[serde(default)]
+        download: bool,
+    },
     /// The stills of the Gallery of the Color page, the oldest first. Each
     /// has its id, album, clip, timeline, frame, still ID (`number`), label
     /// and the path of its picture. `keyframes` tells if its clip grade has

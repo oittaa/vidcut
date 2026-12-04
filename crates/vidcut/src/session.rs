@@ -384,8 +384,27 @@ pub fn run_with(
                  process); start one with `vidcut -p FILE`, or export without background",
             ));
         }
+        Request::ExportStart(params) => {
+            let store = open(project)?;
+            let editor = store.load_project()?;
+            envelope.check_rev(editor.project().rev)?;
+            let proxies = AvEnv::for_project(store.path()).proxy_dir();
+            let exports = std::iter::once((editor.project(), params));
+            let first = match dry_run {
+                true => None,
+                false => masks_first(editor.project(), &proxies, exports),
+            };
+            let tracked = first.is_some();
+            let note = tracked_first(&store, first)?;
+            let editor = match tracked {
+                true => store.load_project()?,
+                false => editor,
+            };
+            let mut r = render(editor.project(), store.path(), &envelope, hooks)?;
+            noted(&mut r, note);
+            r
+        }
         Request::ExportPlan(_)
-        | Request::ExportStart(_)
         | Request::FrameRender { .. }
         | Request::FrameScope { .. }
         | Request::StoryboardRender { .. }
@@ -491,11 +510,19 @@ fn render_queue(
 ) -> Result<Response> {
     let env = AvEnv::for_project(store.path());
     let editor = store.load_project()?;
-    let plan = crate::queue::plan(editor.project(), &env.proxy_dir(), jobs, again, replace)?;
+    let mut plan = crate::queue::plan(editor.project(), &env.proxy_dir(), jobs, again, replace)?;
     if dry_run {
         return Ok(answer(plan.json()));
     }
     plan.refuse(again)?;
+    let exports = plan.render.iter().map(|j| (&j.project, &j.params));
+    let first = masks_first(editor.project(), &env.proxy_dir(), exports);
+    let tracked = first.is_some();
+    let note = tracked_first(store, first)?;
+    if tracked {
+        let editor = store.load_project()?;
+        plan = crate::queue::plan(editor.project(), &env.proxy_dir(), jobs, again, replace)?;
+    }
     let mut rendered = Vec::new();
     let mut failed = None;
     for picked in &plan.render {
@@ -525,9 +552,61 @@ fn render_queue(
     }
     match failed {
         Some(e) => Err(e),
-        None => Ok(answer(
-            json!({ "rendered": rendered, "skipped": plan.skipped }),
-        )),
+        None => {
+            let mut r = answer(json!({ "rendered": rendered, "skipped": plan.skipped }));
+            noted(&mut r, note);
+            Ok(r)
+        }
+    }
+}
+
+pub fn masks_first<'a>(
+    p: &Project,
+    proxies: &Path,
+    exports: impl Iterator<Item = (&'a Project, &'a vidcut_core::request::ExportParams)>,
+) -> Option<Request> {
+    if !vidcut_core::editor::masked(p) {
+        return None;
+    }
+    let mut download = None;
+    for (q, params) in exports {
+        let picture = export::timeline_format(&params.output).is_none()
+            && export::prepare(q, params, None, proxies).is_ok_and(|x| x.settings.video.is_some());
+        if picture {
+            download = Some(download.unwrap_or(false) || params.download);
+        }
+    }
+    let download = download?;
+    let (frames, _) = vidcut_core::editor::mask_retrack_looks(p, download);
+    (frames > 0).then_some(Request::GradeMaskRetrack { download })
+}
+
+fn tracked_first(store: &Store, first: Option<Request>) -> Result<Option<Value>> {
+    let Some(first) = first else {
+        return Ok(None);
+    };
+    let env = AvEnv::for_project(store.path());
+    let r = store.transact(|editor| editor.apply(Envelope::new(first), &env, None))?;
+    Ok(masks_note(&r.result))
+}
+
+pub fn masks_note(result: &Value) -> Option<Value> {
+    let frames = result["frames"].as_u64().filter(|f| *f > 0)?;
+    Some(json!({
+        "code": "masks_tracked",
+        "message": format!("tracked {frames} red frames of the Magic Masks first"),
+    }))
+}
+
+pub fn noted(r: &mut Response, note: Option<Value>) {
+    let (Some(note), Some(m)) = (note, r.result.as_object_mut()) else {
+        return;
+    };
+    match m.get_mut("notes").and_then(Value::as_array_mut) {
+        Some(notes) => notes.insert(0, note),
+        None => {
+            m.insert("notes".into(), json!([note]));
+        }
     }
 }
 

@@ -6098,6 +6098,14 @@ pub struct MagicMask {
     pub maps: Vec<MaskMap>,
 }
 
+impl MagicMask {
+    pub fn stale(&self) -> impl Iterator<Item = i64> + '_ {
+        let [a, b] = self.tracked.unwrap_or([1, 0]);
+        let current = self.current;
+        (a..=b).filter(move |f| current.is_none_or(|[c, d]| !(c..=d).contains(f)))
+    }
+}
+
 /// The Quality of a Magic Mask.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
