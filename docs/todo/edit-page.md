@@ -6,7 +6,6 @@ The Cut page stays the quick page. The Edit page gets the precise tools. [spec �
 - A Source Viewer and a Timeline Viewer, Single Viewer Mode, and Q to go between them (pp. 795, 810–812).
 - One tall timeline with zoom, scroll, track heights and the timeline view options (pp. 822–828, 846–853).
 - Full track headers: color, Source Track Selector, Lock, Sync Lock, Auto Select, Solo, Enable or Mute, type, name and clip count (pp. 823–824, 849–850, 903–908).
-- The destination controls, one for each source track, with Automatically Create Tracks on Edit (pp. 896, 968–970).
 - The tools Selection (A), Trim (T), Dynamic Trim (W) and Blade (B) (pp. 827–828, 950, 1061–1063, 1085–1086).
 - The edit overlay of the Timeline Viewer, and the edit buttons of the toolbar (pp. 819–820, 828).
 - Insert, Overwrite, Replace, Fit to Fill, Place On Top, Ripple Overwrite and Append at End, with F9 to F12 (pp. 889–890, 981–992).
@@ -28,6 +27,7 @@ The Cut page stays the quick page. The Edit page gets the precise tools. [spec �
 - Move the keyframes of the volume line, with [ and ], to the Edit page. The Cut page timeline of Resolve has no volume overlay (measured).
 - Move the Solo of the track header to the Edit page, if the Cut page of Resolve has none.
 - Move Change Track Type in the track header menu to the Edit page, if the Cut page of Resolve has none.
+- Move the source controls of the track headers to the Edit page, if the Cut page of Resolve has none. Automatically Create Tracks on Edit goes with them (spec §7.6).
 - Move Link Clips, Linked Selection and the out-of-sync box with its four fixes to the Edit page, if the Cut page of Resolve has none.
 - Move Shift+V, Ctrl with the arrows, R and the keys with † that no owner line names to the Edit page. Keep a key that the Cut page of Resolve takes.
 - Move the trim of several selected edits to the Edit page, if the Cut page of Resolve has none.
@@ -41,7 +41,7 @@ The Cut page stays the quick page. The Edit page gets the precise tools. [spec �
 - Measure which keys with † in spec §11 the Cut page takes: F9 to F12, Shift+V, Ctrl and the arrows, R, Home, End, Shift+I and Shift+O.
 - Measure `,` and `.` with an edit selected on the Cut page, and Shift with them on each page.
 - Measure Delete, Backspace, Shift+Backspace and Alt+Delete on the Cut page and on the Edit page.
-- Measure the track header of the Cut page: a Solo icon, and the items of its menu, Change Track Type among them.
+- Measure the track header of the Cut page: a Solo icon, source controls, and the items of its menu, Change Track Type among them.
 - Measure Linked Selection, Link Clips and the out-of-sync box on the Cut page.
 - Measure Trim > Roll > Start to Playhead and End to Playhead on the Cut page.
 - Measure Paste on each page: which track takes the clips, with Auto Select on and off.

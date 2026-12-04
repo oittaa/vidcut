@@ -99,6 +99,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Drag and drop from the pool | its own rules (pp. 694–695) | other rules (pp. 890–896) | §7.3 | Cut page |
 | Video Only, Audio Only | yes (p. 694) | Alt-drag, Shift-drag and the overlays of the Source Viewer (pp. 893–894) | §2 | Cut page |
 | Sync Bin, Sync Clips window | yes (pp. 706–711) | not named | §7.4, §7.5 | Cut page |
+| Source controls, Automatically Create Tracks on Edit | not named | the Source Track Selector (pp. 896–897, 968–970) | §7.6 | Cut page; [moves](todo/edit-page.md) |
 | Select clips, Alt+Shift+V | yes (p. 719) | yes (pp. 899–900) | §8.1 | Cut page |
 | Shift+V, Ctrl and the arrow keys | not named | yes (p. 900) | §8.1 | Cut page; [moves](todo/edit-page.md) |
 | Select edits, V and U | yes (p. 720) | yes (pp. 900–902) | §8.1 | Cut page |
@@ -9795,7 +9796,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - Place On Top selects its own track (D24).
   - Source Overwrite selects its own track ([§7.2](#72-edit-functions)).
   - These are rules of the Cut page. There, a click on the label of a track makes it the target (pp. 643, 696).
-  - On the Edit page, the destination controls of the track headers choose the tracks (pp. 968–970) ([todo](todo/edit-page.md)).
+  - On the Edit page, the destination controls of the track headers choose the tracks (pp. 968–970). vidcut has them as the source controls of the Cut page ([§7.6](#76-source-controls-pp-896897-968970)).
 - **D4. Trim Start/End to Playhead.**
   - It applies to the selected clips.
   - With no clip selected, it applies to the Track 1 clip under the playhead.
