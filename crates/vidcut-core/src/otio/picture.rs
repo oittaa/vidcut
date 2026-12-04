@@ -635,6 +635,8 @@ pub(super) fn read_keys(p: &Value, origin: i64) -> Option<Vec<Keyframe>> {
             value,
             in_handle: handle(before, true),
             out_handle: handle(after, false),
+            step: None,
+            repeat: None,
         });
     }
     out.sort_by_key(|k| k.frame);
@@ -660,6 +662,8 @@ fn read_point_keys(p: &Value, origin: i64) -> Option<(Vec<Keyframe>, Vec<f64>)> 
             value: rounded(0.5 + x(0)?),
             in_handle: None,
             out_handle: None,
+            step: None,
+            repeat: None,
         };
         out.push((key, rounded(0.5 - x(1)?)));
     }
@@ -1068,6 +1072,8 @@ mod tests {
             value,
             in_handle: None,
             out_handle: Some(handle),
+            step: None,
+            repeat: None,
         };
         let p = Picture {
             position_keys: vec![at(0.5)],

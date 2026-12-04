@@ -3892,6 +3892,8 @@ impl Speed {
                 value: s.speed,
                 in_handle: None,
                 out_handle: None,
+                step: None,
+                repeat: None,
             })
             .collect()
     }
@@ -11986,6 +11988,39 @@ pub struct Keyframe {
     /// The Out handle, which shapes the change after the keyframe.
     #[serde(rename = "out", default, skip_serializing_if = "Option::is_none")]
     pub out_handle: Option<Handle>,
+    /// A step to the next keyframe in place of the curve. Left out for the
+    /// curve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<KeyStep>,
+    /// A repeat: `loop` or `ping_pong` on its first keyframe, and `end` on
+    /// its last. Left out on the other keyframes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<KeyRepeat>,
+}
+
+/// How a value goes from a keyframe to the next one in a step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyStep {
+    /// The value holds up to the frame before the next keyframe.
+    In,
+    /// The value is the next keyframe's from the frame after this one.
+    Out,
+}
+
+/// A part of a repeat of keyframes. A repeat goes on up to the next
+/// keyframe after its `end`, or to the end of the clip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyRepeat {
+    /// From here, the curve up to the `end` plays again and again. The
+    /// frame of the `end` shows the value of this keyframe.
+    Loop,
+    /// From here, the curve plays forward to the `end` and back again,
+    /// again and again.
+    PingPong,
+    /// The last keyframe of a repeat.
+    End,
 }
 
 /// A Bezier handle of a keyframe: a point `frames` and `value` from it.

@@ -347,6 +347,8 @@ pub fn describe_at(
         "keyframes.remove" => format!("Remove {} of {}", d.keyframes(), d.clips("clips")),
         "keyframes.cut" => format!("Cut keyframes of {}", d.clips("clip")),
         "keyframes.reverse" => format!("Reverse keyframes of {}", d.clips("clip")),
+        "keyframes.step" => format!("Step keyframes of {}", d.clips("clip")),
+        "keyframes.loop" => format!("Loop keyframes of {}", d.clips("clip")),
         "keyframes.paste" => format!(
             "Paste keyframes on {} at {}",
             d.clips("clips"),

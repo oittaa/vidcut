@@ -4310,6 +4310,8 @@ mod tests {
             value: 0.0,
             in_handle: None,
             out_handle: None,
+            step: None,
+            repeat: None,
         }
     }
 
@@ -4466,6 +4468,8 @@ mod tests {
                     frames: 10.0,
                     value: 4.0,
                 }),
+                step: None,
+                repeat: None,
             },
             y: 2.0,
             paired: true,

@@ -1,7 +1,9 @@
+use std::collections::HashSet;
+
 use crate::effect_keys::Keyed;
 use crate::model::{
-    Clip, ClipAudio, Composition, Crop, Ease, Effect, Grade, Handle, Keyframe, Node, Picture,
-    PositionHandles, Title, TitleKind,
+    Clip, ClipAudio, Composition, Crop, Ease, Effect, Grade, Handle, KeyRepeat, KeyStep, Keyframe,
+    Node, Picture, PositionHandles, Title, TitleKind,
 };
 use crate::otio::effects::rounded;
 use crate::validate::{GAIN, PAN};
@@ -14,25 +16,37 @@ const PATH_STEPS: usize = 256;
 const PATH_EASE: f64 = 0.125;
 
 pub fn value_at(keys: &[Keyframe], frame: f64) -> Option<f64> {
-    let (first, last) = (keys.first()?, keys.last()?);
-    if frame <= first.frame as f64 {
-        return Some(first.value);
+    mapped(keys, frame, ValueOffset::Handle, |i| keys[i].value)
+}
+
+fn repeated(keys: &[Keyframe], frame: f64) -> f64 {
+    let starts = |k: &Keyframe| matches!(k.repeat, Some(KeyRepeat::Loop | KeyRepeat::PingPong));
+    let Some(s) = keys
+        .iter()
+        .rposition(|k| k.frame as f64 <= frame && starts(k))
+    else {
+        return frame;
+    };
+    let Some(e) = (keys[s + 1..].iter().position(|k| k.repeat.is_some())).map(|j| s + 1 + j) else {
+        return frame;
+    };
+    let until = keys.get(e + 1).map_or(f64::INFINITY, |k| k.frame as f64);
+    let (f, l) = (keys[s].frame as f64, keys[e].frame as f64);
+    if keys[e].repeat != Some(KeyRepeat::End) || frame >= until || l <= f {
+        return frame;
     }
-    if frame >= last.frame as f64 {
-        return Some(last.value);
-    }
-    let i = keys.partition_point(|k| k.frame as f64 <= frame);
-    Some(between(&keys[i - 1], &keys[i], frame))
+    let span = l - f;
+    let p = match keys[s].repeat {
+        Some(KeyRepeat::PingPong) => (frame - f).rem_euclid(2.0 * span),
+        _ => (frame - f).rem_euclid(span),
+    };
+    f + if p > span { 2.0 * span - p } else { p }
 }
 
 #[derive(Clone, Copy)]
 enum ValueOffset {
     Handle,
     Zero,
-}
-
-fn between(a: &Keyframe, b: &Keyframe, frame: f64) -> f64 {
-    between_values(a, a.value, b, b.value, frame, ValueOffset::Handle)
 }
 
 fn between_values(
@@ -45,6 +59,11 @@ fn between_values(
 ) -> f64 {
     let len = (b.frame - a.frame) as f64;
     let x = frame - a.frame as f64;
+    match a.step {
+        Some(KeyStep::In) => return av,
+        Some(KeyStep::Out) => return if x > 0.0 { bv } else { av },
+        None => {}
+    }
     if a.out_handle.is_none() && b.in_handle.is_none() {
         return av + (bv - av) * x / len;
     }
@@ -79,8 +98,15 @@ pub fn split(keys: &mut Vec<Keyframe>, frame: i64) -> usize {
         value: value_at(keys, frame as f64).unwrap_or(0.0),
         in_handle: None,
         out_handle: None,
+        step: None,
+        repeat: None,
     };
-    if i > 0 && i < keys.len() && (keys[i - 1].out_handle.is_some() || keys[i].in_handle.is_some())
+    let stepped = i > 0 && i < keys.len() && keys[i - 1].step.is_some();
+    if stepped {
+        key.step = keys[i - 1].step;
+    } else if i > 0
+        && i < keys.len()
+        && (keys[i - 1].out_handle.is_some() || keys[i].in_handle.is_some())
     {
         let (a, b) = (&keys[i - 1], &keys[i]);
         let xs = reach(a, b);
@@ -113,6 +139,41 @@ pub fn split(keys: &mut Vec<Keyframe>, frame: i64) -> usize {
     i
 }
 
+pub fn step_keys(keys: &mut [Keyframe], chosen: &HashSet<i64>, step: Option<KeyStep>) {
+    for i in 1..keys.len() {
+        if chosen.contains(&keys[i - 1].frame) && chosen.contains(&keys[i].frame) {
+            keys[i - 1].step = step;
+        }
+    }
+}
+
+pub fn repeat_keys(keys: &mut [Keyframe], chosen: &HashSet<i64>, repeat: Option<KeyRepeat>) {
+    let picked: Vec<usize> = (0..keys.len())
+        .filter(|i| chosen.contains(&keys[*i].frame))
+        .collect();
+    let (Some(&first), Some(&last)) = (picked.first(), picked.last()) else {
+        return;
+    };
+    let mut start = None;
+    let mut spans = Vec::new();
+    for (i, k) in keys.iter().enumerate() {
+        match k.repeat {
+            Some(KeyRepeat::End) => spans.extend(start.take().map(|s| (s, i))),
+            Some(_) => start = Some(i),
+            None => {}
+        }
+    }
+    for (s, e) in spans.into_iter().filter(|(s, e)| *s <= last && *e >= first) {
+        (keys[s].repeat, keys[e].repeat) = (None, None);
+    }
+    for k in &mut keys[first..=last] {
+        k.repeat = None;
+    }
+    if let Some(r) = repeat.filter(|_| last > first) {
+        (keys[first].repeat, keys[last].repeat) = (Some(r), Some(KeyRepeat::End));
+    }
+}
+
 pub fn value_mapped(keys: &[Keyframe], frame: f64, value: impl Fn(usize) -> f64) -> Option<f64> {
     mapped(keys, frame, ValueOffset::Handle, value)
 }
@@ -128,6 +189,7 @@ fn mapped(
     value: impl Fn(usize) -> f64,
 ) -> Option<f64> {
     let (first, last) = (keys.first()?, keys.last()?);
+    let frame = repeated(keys, frame);
     if frame <= first.frame as f64 {
         return Some(value(0));
     }
@@ -615,6 +677,7 @@ pub fn y_keys(keys: &[Keyframe], y: &[f64]) -> Vec<Keyframe> {
             value: *v,
             in_handle: flat(k.in_handle),
             out_handle: flat(k.out_handle),
+            ..*k
         })
         .collect()
 }
@@ -1020,6 +1083,12 @@ impl Picture {
         }
     }
 
+    pub fn shape_keys(&mut self, v: PictureValue, mut shape: impl FnMut(&mut Vec<Keyframe>)) {
+        for keys in lists_mut(self, v) {
+            shape(keys);
+        }
+    }
+
     pub fn mark_ease(&mut self, v: PictureValue, frame: i64, ease: Ease) {
         for keys in lists_mut(self, v) {
             ease_mark(keys, frame, ease);
@@ -1406,6 +1475,8 @@ fn key_at(frame: i64, value: f64) -> Keyframe {
         value,
         in_handle: None,
         out_handle: None,
+        step: None,
+        repeat: None,
     }
 }
 
@@ -1544,6 +1615,8 @@ mod tests {
             value,
             in_handle: None,
             out_handle: None,
+            step: None,
+            repeat: None,
         }
     }
 
