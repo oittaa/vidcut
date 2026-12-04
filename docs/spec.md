@@ -9912,11 +9912,11 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - MaxCLL takes 1 to 10000 cd/m². MaxFALL takes 1 to MaxCLL.
     - A typed value past an end of its range goes to that end, and a MaxFALL above MaxCLL counts as MaxCLL.
     - A whole value takes the nearest whole number. A value that is not a finite number is refused.
-    - The SEI of the stream and the boxes of the file hold the same values ([gotchas](gotchas.md#resolves-renders)).
+    - The SEI of the stream and the boxes of the file hold the same values.
     - A grade or a LUT does not change the values.
     - HLG and SDR output get none. HLG output is not measured ([todo](todo/hdr-metadata-more.md)).
     - Manual writes no HDR10+ and no Dolby Vision.
-  - **Resolve's export** (renders of Resolve Studio 21.2):
+  - **Resolve's export** (renders of Resolve Studio 21.2 and 21.2.1):
     - Static metadata comes only with the Embed HDR10 Metadata box on (p. 4117). With the box off, the file has none.
     - Export HDR10 Metadata alone writes nothing into the file, and no file next to it.
     - The primaries follow the output color space. Rec.2100 ST2084 gives BT.2020, and P3-D65 ST2084 gives P3.
@@ -9925,7 +9925,13 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - The field also drops a decimal point. Thus 123.4 gives 1234 ([gotchas](gotchas.md#resolves-edits)).
     - Each render was PQ output. Resolve with an HLG output is not measured.
     - "1000 nits" in the name of an output color space does not change the peak.
-    - The SEI holds MaxCLL 1000 and MaxFALL 400, also after an analysis.
+    - Without an HDR10+ analysis, MaxCLL is 1000 and MaxFALL is 400.
+    - After Analyze All Shots, MaxCLL and MaxFALL come from the analysis (21.2.1, 3 renders).
+      - They were 6508 and 27, 10000 and 1161, and 10000 and 529. The HDR10+ target max was 6507, 10000 and 10000.
+      - The HDR report gave a Max FALL of 26.150, 1133.297 and 522.285 for the same pictures.
+      - How the analysis gives these values is not measured.
+    - The SEI of the stream and the `clli` box of an MP4 hold the same values (21.2.1, 4 renders).
+    - vidcut: Manual has no HDR10+ analysis. Thus MaxCLL and MaxFALL are the typed values ([todo](todo/hdr-metadata-more.md)).
     - The HDR10+ of a source never reaches a render.
     - HDR10+ comes only from Analyze All Shots, with one set of values for each shot (pp. 259–260).
     - With Dolby Vision on and analyzed, an H.265 MP4 has no RPU and no Dolby Vision box.
