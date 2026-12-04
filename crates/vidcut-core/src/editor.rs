@@ -3134,7 +3134,29 @@ fn clip_ids(ids: &[String]) -> Value {
     v
 }
 
+fn matte_target(p: &Project, matte: Option<&crate::model::Matte>, bin: bool) -> Result<()> {
+    let Some(of) = matte.and_then(|m| m.of.as_deref()) else {
+        return Ok(());
+    };
+    if bin {
+        return Err(Error::usage(
+            "a clip matte goes with its pool item: give no bin",
+        ));
+    }
+    let item = p
+        .pooled(of)
+        .ok_or_else(|| Error::not_found(format!("no media {of}")))?;
+    if item.matte.is_some() {
+        return Err(Error::invalid(format!("{of} is a matte itself")));
+    }
+    Ok(())
+}
+
 fn remove_media(p: &mut Project, media: &str) {
+    let mattes: Vec<String> = p.clip_mattes(media).map(|m| m.id.clone()).collect();
+    for m in &mattes {
+        remove_media(p, m);
+    }
     if let Some(m) = p.media.iter_mut().find(|m| m.id == media) {
         m.removed = true;
         m.bin.clear();
@@ -3205,11 +3227,16 @@ fn drop_unused_removed(p: &mut Project) {
     if !p.media.iter().any(|m| m.removed) {
         return;
     }
-    let unused: HashSet<String> = (p.media.iter())
-        .filter(|m| m.removed && !p.is_used(&m.id))
-        .map(|m| m.id.clone())
-        .collect();
-    p.media.retain(|m| !unused.contains(&m.id));
+    loop {
+        let unused: HashSet<String> = (p.media.iter())
+            .filter(|m| m.removed && !p.is_used(&m.id) && p.clip_mattes_kept(&m.id).is_none())
+            .map(|m| m.id.clone())
+            .collect();
+        if unused.is_empty() {
+            return;
+        }
+        p.media.retain(|m| !unused.contains(&m.id));
+    }
 }
 
 fn copied_json(
@@ -3536,12 +3563,14 @@ fn mutate(
             bin,
             sequence,
             fps,
+            matte,
         } => {
             if fps.is_some() && !sequence {
                 return Err(Error::usage(
                     "fps is the frame rate of image sequences: add them with sequence",
                 ));
             }
+            matte_target(p, matte.as_ref(), bin.is_some())?;
             let mut ids = Vec::new();
             let mut files = PoolFiles::of(p);
             for path in paths {
@@ -3549,8 +3578,14 @@ fn mutate(
                     true => env.probe_sequence(path, fps.unwrap_or(p.fps()))?,
                     false => env.probe(path)?,
                 };
+                if matte.is_some() && probed.info.video.is_none() {
+                    return Err(Error::invalid(format!(
+                        "{} has no pictures to be a matte",
+                        path.display()
+                    )));
+                }
                 let still = still_secs(p, env)?;
-                let (id, subclips) = add_media(p, &mut files, probed, still);
+                let (id, subclips) = add_media(p, &mut files, (probed, matte.as_ref()), still);
                 for id in std::iter::once(id).chain(subclips) {
                     if !ids.contains(&id) {
                         ids.push(id);
@@ -7272,14 +7307,14 @@ impl PoolFiles {
     fn find<'p>(
         &self,
         p: &'p Project,
-        path: &Path,
-        sequence: &Option<ImageSequence>,
+        (path, sequence): (&Path, &Option<ImageSequence>),
+        matte: Option<&crate::model::Matte>,
     ) -> Option<&'p Media> {
         self.0
             .get(path)?
             .iter()
             .map(|&i| &p.media[i])
-            .filter(|m| &m.sequence == sequence)
+            .filter(|m| &m.sequence == sequence && m.matte.as_ref() == matte)
             .min_by_key(|m| m.removed)
     }
 
@@ -7293,11 +7328,12 @@ impl PoolFiles {
 fn add_media(
     p: &mut Project,
     files: &mut PoolFiles,
-    probed: ProbedMedia,
+    (probed, matte): (ProbedMedia, Option<&crate::model::Matte>),
     still: f64,
 ) -> (String, Vec<String>) {
     let removed: Vec<(String, bool)> = (p.media.iter())
         .filter(|m| m.removed && m.path == probed.path && m.sequence == probed.sequence)
+        .filter(|m| m.matte.as_ref() == matte)
         .map(|m| (m.id.clone(), m.subclip.is_some()))
         .collect();
     let mut subclips = Vec::new();
@@ -7306,7 +7342,7 @@ fn add_media(
             subclips.push(id);
         }
     }
-    if let Some(existing) = files.find(p, &probed.path, &probed.sequence)
+    if let Some(existing) = files.find(p, (&probed.path, &probed.sequence), matte)
         && !existing.removed
     {
         return (existing.id.clone(), subclips);
@@ -7357,6 +7393,7 @@ fn add_media(
         subclip: None,
         markers: Vec::new(),
         removed: false,
+        matte: matte.cloned(),
     });
     files.note(p, p.media.len() - 1);
     (id, subclips)
@@ -7463,7 +7500,7 @@ fn add_folder(
             }
         };
         let still = still_secs(p, env)?;
-        let (id, subclips) = add_media(p, files, probed, still);
+        let (id, subclips) = add_media(p, files, (probed, None), still);
         let added: Vec<String> = std::iter::once(id).chain(subclips).collect();
         ops::move_media(p, &added, bin)?;
         for id in added {
@@ -7770,7 +7807,7 @@ fn find_media<'a>(
         match probed {
             Some(probed) => {
                 let still = still_secs(p, env)?;
-                let (id, _) = add_media(p, &mut files, probed, still);
+                let (id, _) = add_media(p, &mut files, (probed, None), still);
                 if found.insert(id.clone()) {
                     media.push(id.clone());
                 }
@@ -9073,12 +9110,15 @@ fn join_pool(
     let mut ids = HashMap::new();
     let mut files = PoolFiles::of(p);
     for m in meta.media.iter().filter(|m| wanted.contains(&m.id)) {
+        let matte = (m.matte.as_ref()).map(|x| crate::model::Matte {
+            of: x.of.as_ref().and_then(|of| ids.get(of).cloned()),
+        });
         let same = match m.subclip {
             Some(s) => p
                 .media
                 .iter()
                 .find(|x| x.path == m.path && x.subclip.is_some_and(|own| own.same_part(s))),
-            None => files.find(p, &m.path, &m.sequence),
+            None => files.find(p, (&m.path, &m.sequence), matte.as_ref()),
         };
         let bin = match m.bin.as_str() {
             "" => bin.to_string(),
@@ -9110,6 +9150,7 @@ fn join_pool(
                     bin,
                     proxy: None,
                     removed: false,
+                    matte,
                     ..m.clone()
                 });
                 files.note(p, p.media.len() - 1);
@@ -13238,6 +13279,9 @@ fn media_json(p: &Project, m: &Media, env: &dyn Env, proxies: &Path) -> Value {
     }
     if !m.bin.is_empty() {
         v["bin"] = json!(m.bin);
+    }
+    if let Some(x) = &m.matte {
+        v["matte"] = json!(x);
     }
     if let Some(c) = &m.color {
         v["color"] = json!(c);
