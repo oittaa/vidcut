@@ -6470,9 +6470,10 @@ pub enum Request {
         /// `["V1", "A2"]`.
         #[serde(default)]
         off: Option<BTreeSet<String>>,
-        /// A sound track of the source on another row, as
-        /// `{"A1": "A2", "A2": "A1"}`. An empty map puts each one on its own
-        /// row.
+        /// A sound track of the source on the row of another sound track of
+        /// the source, as `{"A1": "A2", "A2": "A1"}`. The tracks that it
+        /// names change places among their rows. An empty map puts each one
+        /// on its own row.
         #[serde(default)]
         rows: Option<BTreeMap<String, String>>,
     },
@@ -8577,7 +8578,7 @@ pub struct SourceParams {
 pub struct SourceControls {
     /// The tracks of the source that put nothing on the timeline.
     pub off: BTreeSet<String>,
-    /// A sound track of the source on another row.
+    /// A sound track of the source on the row of another sound track.
     pub rows: BTreeMap<String, String>,
 }
 
@@ -8597,14 +8598,15 @@ impl SourceControls {
         {
             return Err(format!("{bad} is not a track of a source (V1, A1, A2…)"));
         }
-        let mut seen = BTreeSet::new();
         for (from, to) in &self.rows {
             if sound_number(from).is_none() || sound_number(to).is_none() {
                 return Err(format!("{from} cannot go on {to}"));
             }
-            if !seen.insert(to) {
-                return Err(format!("two tracks of the source go on {to}"));
-            }
+        }
+        let named: BTreeSet<&String> = self.rows.keys().collect();
+        let taken: BTreeSet<&String> = self.rows.values().collect();
+        if named != taken || taken.len() != self.rows.len() {
+            return Err("the rows change places: each row that they name takes one track".into());
         }
         Ok(())
     }
@@ -8628,45 +8630,58 @@ impl SourceControls {
             true => video[1..].parse().unwrap_or(1),
             false => target.and_then(sound_number).unwrap_or(1),
         };
+        let own = |n: usize| format!("A{}", base + n - 1);
+        let routed = |n: usize| {
+            self.rows
+                .get(&format!("A{n}"))
+                .and_then(|to| sound_number(to))
+                .filter(|&m| m <= sounds)
+                .map_or_else(|| own(n), own)
+        };
+        let mut sound: Vec<String> = (1..=sounds).map(routed).collect();
+        let unique: BTreeSet<&String> = sound.iter().collect();
+        if unique.len() != sound.len() {
+            sound = (1..=sounds).map(own).collect();
+        }
         let mut out: Vec<(String, String)> = Vec::new();
         if picture {
             out.push(("V1".into(), video.to_string()));
         }
-        for n in 1..=sounds {
-            let id = format!("A{n}");
-            let row = match self.rows.get(&id) {
-                Some(row) => row.clone(),
-                None => format!("A{}", base + n - 1),
-            };
-            out.push((id, row));
-        }
+        out.extend(
+            sound
+                .into_iter()
+                .enumerate()
+                .map(|(k, row)| (format!("A{}", k + 1), row)),
+        );
         out
     }
 
-    pub fn edit_tracks(&self, picture: bool, sounds: usize) -> BTreeMap<String, Option<String>> {
+    pub fn edit_tracks(
+        &self,
+        picture: bool,
+        rows: &[(String, String)],
+    ) -> BTreeMap<String, Option<String>> {
         let mut out = BTreeMap::new();
         if picture && self.off.contains("V1") {
             out.insert("V1".to_string(), None);
         }
-        for n in 1..=sounds {
-            let id = format!("A{n}");
-            if self.off.contains(&id) {
-                out.insert(id, None);
-            } else if let Some(row) = self.rows.get(&id) {
-                out.insert(id, Some(row.clone()));
+        for (id, row) in rows.iter().filter(|(id, _)| id.starts_with('A')) {
+            if self.off.contains(id) {
+                out.insert(id.clone(), None);
+            } else if self.rows.contains_key(id) {
+                out.insert(id.clone(), Some(row.clone()));
             }
         }
         out
     }
 
-    pub fn swapped(&self, rows: &[(String, String)], a: &str, b: &str) -> Self {
-        let row = |id: &str| rows.iter().find(|(s, _)| s == id).map(|(_, r)| r.clone());
-        let (Some(ra), Some(rb)) = (row(a), row(b)) else {
-            return self.clone();
-        };
+    pub fn swapped(&self, a: &str, b: &str) -> Self {
+        let place = |id: &str| self.rows.get(id).cloned().unwrap_or_else(|| id.to_string());
+        let (pa, pb) = (place(a), place(b));
         let mut out = self.clone();
-        out.rows.insert(a.to_string(), rb);
-        out.rows.insert(b.to_string(), ra);
+        out.rows.insert(a.to_string(), pb);
+        out.rows.insert(b.to_string(), pa);
+        out.rows.retain(|from, to| from != to);
         out
     }
 }

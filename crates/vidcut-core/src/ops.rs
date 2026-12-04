@@ -474,7 +474,7 @@ fn home(p: &mut Project, clips: &mut [Clip], src: &Source) -> Result<usize> {
             }
             clip.video = false;
             if clip.compound.is_none() {
-                clip.audio = p.media(&clip.media).map(|m| lead_sound(m, 0));
+                clip.audio = p.media(&clip.media).map(|m| lead_sound(m, src.lead_sound));
             }
         }
         if let Some(c) = clips.first() {

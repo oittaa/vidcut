@@ -989,7 +989,7 @@ impl Workspace {
         self.edit_from(method, self.edit_sources());
     }
 
-    fn source_tracks_to(&self, source: &mut Value) {
+    fn source_tracks_to(&self, source: &mut Value, target: Option<&str>) {
         let Some(p) = self.project() else {
             return;
         };
@@ -1014,7 +1014,10 @@ impl Workspace {
         let Some((picture, sounds)) = shape else {
             return;
         };
-        let tracks = self.source_controls.edit_tracks(picture, sounds);
+        let rows = self
+            .source_controls
+            .rows_of(picture, sounds, self.audio_only, target);
+        let tracks = self.source_controls.edit_tracks(picture, &rows);
         if !tracks.is_empty() {
             source["source_tracks"] = json!(tracks);
         }
@@ -1068,7 +1071,7 @@ impl Workspace {
             .into_iter()
             .map(|mut s| {
                 self.only_toggles(&mut s);
-                self.source_tracks_to(&mut s);
+                self.source_tracks_to(&mut s, target.as_deref());
                 if let Some(t) = &target {
                     s["track"] = json!(t);
                 }

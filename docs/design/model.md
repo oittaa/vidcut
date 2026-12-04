@@ -1086,6 +1086,7 @@ Import:
     - `Source::fixed_tracks` leaves out a sound track whose track is not there, except A1. It comes from `Env::create_tracks_on_edit`.
     - Why one place: each edit puts its sound with `with_sound`. Thus the source controls act on each edit in the same way.
     - `SourceControls` holds the source controls of the GUI. `edit_tracks` gives the `source_tracks` of an edit, and `rows_of` gives the row of each control.
+      - `SourceControls::rows` holds the places among the sound tracks of the source, not tracks of the timeline. Why: a new target track then moves the rows together, and no two meet.
     - `ops::append_block` calls `linked::with_sound_around`. It does not write over a clip ([spec §7.2](../spec.md#72-edit-functions)).
     - `fit_around` starts the sound after a clip at its first frame, and stops it at the next clip. `Clip::move_head` keeps it in sync. When no part fits, the edit fails.
     - `above_main_row` gives the track of sound alone in an append: the audio track after the last one with sound linked to V1.

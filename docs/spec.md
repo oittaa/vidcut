@@ -1394,10 +1394,10 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
 - **vidcut:**
   - The source controls show when the Source viewer has a clip, a compound clip or a generator.
   - A click on a source control turns it off or on. A right-click on the control of a sound track swaps it with the control that you choose.
-  - `gui.source_tracks` sets the controls: `off` and `rows`. They are not in the project, and an undo does not change them.
+  - `gui.source_tracks` sets the controls: `off`, and the sound tracks that change places (`rows`). They are not in the project, and an undo does not change them.
   - Each edit from the GUI gives the controls as its `source_tracks`. A script gives `source_tracks` to an edit request.
   - A sound track that `source_tracks` does not name goes on the audio track of the picture's number, plus its number minus 1.
-  - With V1 off or Audio Only, the first sound track that is on goes first. Each sound track goes on its row.
+  - With V1 off, Audio Only or an audio track as the target, the first sound track that is on goes first. Each sound track goes on its row.
   - Two source tracks on one track are refused.
   - `preferences.set` with `editing.create_tracks_on_edit` sets the option. The Edit menu has Edit Options > Automatically Create Tracks on Edit.
   - A timeline that an edit makes has no audio track. With the option off, an edit still makes A1 there, because a new timeline in Resolve has A1.

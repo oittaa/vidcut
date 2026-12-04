@@ -1790,7 +1790,7 @@ impl Workspace {
         r.context_menu(|ui| {
             for (other, _) in rows.iter().filter(|(o, _)| o.starts_with('A') && o != id) {
                 if ui.button(other).clicked() {
-                    let next = self.source_controls.swapped(rows, id, other);
+                    let next = self.source_controls.swapped(id, other);
                     self.send("gui.source_tracks", json!({ "rows": next.rows }));
                     self.source_controls = next;
                     ui.close();

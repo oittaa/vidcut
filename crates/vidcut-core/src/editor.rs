@@ -3167,6 +3167,14 @@ fn source_rows(p: &Project, params: &SourceParams, fixed: bool, s: Source) -> Re
         }
         s.sound_rows.insert(row, to.clone());
     }
+    if s.video_only && s.audio_only {
+        return Err(Error::invalid(
+            "no track of the source goes on the timeline",
+        ));
+    }
+    if picture && s.track.as_deref().and_then(audio_number).is_some() {
+        s.audio_only = !s.video_only;
+    }
     if s.video_only || (picture && !s.audio_only) {
         return Ok(s);
     }
