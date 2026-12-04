@@ -2320,15 +2320,17 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The box has 4 corner handles, 4 side handles, a center handle and a handle above the center.
     - The center handle moves the anchor point, and the picture does not move. The manual text is not correct here.
     - The handle above the center turns the picture. A clockwise drag gives a negative angle.
-    - A corner keeps Zoom X and Y the same. A side changes one of them, and the opposite side moves in by the same distance.
-    - A corner with no key sets Zoom X and Zoom Y to the smaller of the two axis zooms (6 drags, within 0.0025).
-      - The zoom of an axis is the distance from the center to the pointer on that axis, divided by half the width or height.
-      - The distance is a whole number of frame pixels in each read.
-      - The larger zoom, the distance to the center and the projection on the diagonal do not fit the reads.
+    - A corner keeps the ratio of Zoom X to Zoom Y. A side changes one of them, and the opposite side moves in by the same distance.
+    - A corner with no key multiplies Zoom X and Zoom Y by one factor. Thus their ratio stays (13 drags).
+      - The factor is the smaller of the two axis factors, within 0.004.
+      - The factor of an axis is the distance from the center to the pointer on that axis, divided by the half size of the box.
+      - From Zoom 1, the distance is a whole number of frame pixels in each read (6 drags).
+      - The larger factor, the distance to the center and the projection on the diagonal do not fit the reads.
       - A corner that goes out in X and in in Y makes the box smaller: X 1.149 and Y 0.930 give 0.930.
       - The rule takes the smaller value, not the smaller change: X 1.050 and Y 0.831 give 0.833.
-      - Each drag starts at the default values. No drag changes Position, Rotation, Anchor Point, Pitch or Yaw.
-      - Measured in the Edit page viewer at 50 %, on a 1920×1080 timeline.
+      - From 2 × 1, 1.5 × 1 and 1 × 0.5, read X ÷ read Y equals start X ÷ start Y to 7 digits (7 drags).
+      - No drag changes Position, Rotation, Anchor Point, Pitch or Yaw.
+      - Measured in the Edit page viewer at 50 % and at Fit, on a 1920×1080 timeline.
     - Shift inside the box keeps the move on the axis of the larger move.
     - Shift on the center handle keeps the anchor move on one axis.
       - Two reads agree. A third read with the same drag also moved Y. It is one odd read.
@@ -2344,9 +2346,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut: the Inspector shows Position X and Y in timeline pixels, Zoom as a factor and Rotation in degrees.
   - vidcut: Anchor X and Y are pixels of the mapped picture from its middle, with Y up.
   - vidcut: the zoom and the rotation work about the anchor point, and a cross marks it in the viewer (D92).
-  - vidcut: a corner with no key sets Zoom X and Y by the measured rule.
-    - The distances are from the anchor point, on the axes of the box. The half sizes are those of the box at Zoom 1.
-    - With Zoom X and Y apart at the start, their ratio stays. The corner reaches the pointer on the axis of the smaller box ([todo](todo/transform.md)).
+  - vidcut: a corner with no key follows the measured rule.
+    - The distances are from the anchor point, on the axes of the box.
     - A turned box, a moved anchor point and a crop are not measured. vidcut uses the same rule.
   - vidcut: the handles do the same with Shift, Alt and Ctrl. Alt with Shift is not measured.
   - vidcut: Pitch and Yaw are in the Inspector, and the viewer does not set them, as measured (D93).
