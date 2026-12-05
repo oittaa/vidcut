@@ -10721,7 +10721,15 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
       - Otherwise, it is the font's own width of X, rounded.
     - The space on a letter goes toward 0, to a step of 1/64 of a pixel.
     - After the last letter of a line, a negative value takes 1 pixel at most off the block.
-    - A block is wider than these rules when a letter at an end has ink outside its advance.
+    - A letter at the start of a line with ink left of its advance makes the block wider (measured in Resolve Studio 21.2.1):
+      - Its pad is the left edge of the letter's outline, with the font's hinting for one-bit drawing at the size in whole pixels. The pad is that edge, rounded to a whole pixel, as a positive number.
+      - The block is wider by the pad on each side. The line starts the pad from the left of the block.
+      - Thus Arial j pads 4 pixels at 96 and 9 at 192. Arial A pads 1 at 96 and none at 192.
+      - This rule gives the block width of all 20 measured lines at 96 and 192. The fonts are Arial, Times New Roman, Georgia, Segoe UI, Calibri and Verdana.
+      - It also gives the start of the line within 0.4 pixels in 28 lines, with Gabriola.
+    - A letter at the end of a line with ink right of its advance also makes the block wider. The pad is 1.2 to 1.9 times that ink in 22 lines. No exact rule fits them.
+    - vidcut pads the start as above, and it does not pad the end ([todo](todo/titles.md)).
+      - A block of several lines takes the largest pad of its lines (not measured).
     - A scroll has no line spacing, tracking or case, as in Resolve's own Scroll.
     - Font case is `mixed`, `upper`, `lower`, `small` or `title`: Mixed, All Caps, All Lowercase, Small Caps and Title Caps (p. 1184).
     - `small` draws small letters as capitals at 0.7 of the size in whole pixels at zoom 1, rounded to a whole pixel. The zoom scales it.

@@ -544,17 +544,20 @@ impl Rules<'_> {
         &self,
         ends: &[(f32, f32)],
         (widest, wrap): (f32, f32),
-        lines: f32,
-        above: f32,
+        (lines, above): (f32, f32),
+        pad: f32,
     ) -> Option<[f32; 2]> {
         let Rules::Title(t) = self else {
             return None;
         };
         let s = t.seat?;
         let pixel = t.pixel;
+        let padded = 2.0 * f64::from(pad);
         let width = ends
             .iter()
-            .map(|&(line, freed)| Title::block_width(f64::from(line), f64::from(freed), pixel))
+            .map(|&(line, freed)| {
+                Title::block_width(f64::from(line) + padded, f64::from(freed), pixel)
+            })
             .fold(0.0, f64::max);
         let left = t.title.seated_left(
             s.anchor[0],
@@ -565,7 +568,19 @@ impl Rules<'_> {
         );
         let edge = ((f64::from(s.edge) / pixel).round() * pixel) as f32;
         let top = block_top(edge, s.part, s.anchor[1] as f32, lines, above);
-        Some([left as f32, top.ceil()])
+        Some([left as f32 + pad, top.ceil()])
+    }
+
+    fn start_pad(&self, system: &FontSystem, runs: &[LayoutRun<'_>]) -> f32 {
+        match self {
+            Rules::Title(t) if t.seat.is_some() => runs
+                .iter()
+                .filter_map(|run| run.glyphs.iter().min_by(|a, b| a.x.total_cmp(&b.x)))
+                .filter_map(|g| hinted_left(system, g, t.scale))
+                .map(|left| (-left.round()).max(0.0) * t.scale)
+                .fold(0.0, f32::max),
+            _ => 0.0,
+        }
     }
 }
 
@@ -1198,6 +1213,55 @@ fn rounded_past(x: f32, y: f32, half: [f32; 2], corner: f32) -> f32 {
     k0 * (k0 - 1.0) / k1
 }
 
+struct LeftEdge(f32);
+
+impl skrifa::outline::OutlinePen for LeftEdge {
+    fn move_to(&mut self, x: f32, _: f32) {
+        self.0 = self.0.min(x);
+    }
+
+    fn line_to(&mut self, x: f32, _: f32) {
+        self.0 = self.0.min(x);
+    }
+
+    fn quad_to(&mut self, cx: f32, _: f32, x: f32, _: f32) {
+        self.0 = self.0.min(cx).min(x);
+    }
+
+    fn curve_to(&mut self, cx0: f32, _: f32, cx1: f32, _: f32, x: f32, _: f32) {
+        self.0 = self.0.min(cx0).min(cx1).min(x);
+    }
+
+    fn close(&mut self) {}
+}
+
+fn hinted_left(system: &FontSystem, g: &LayoutGlyph, scale: f32) -> Option<f32> {
+    use skrifa::MetadataProvider;
+    use skrifa::instance::Size;
+    use skrifa::outline::{DrawSettings, Engine, HintingInstance, HintingOptions, Target};
+    let ppem = (g.font_size / scale).round().max(1.0);
+    system
+        .db()
+        .with_face_data(g.font_id, |data, index| {
+            let font = skrifa::FontRef::from_index(data, index).ok()?;
+            let location = font.axes().location([("wght", f32::from(g.font_weight.0))]);
+            let outlines = font.outline_glyphs();
+            let glyph = outlines.get(skrifa::GlyphId::from(g.glyph_id))?;
+            let options = HintingOptions {
+                engine: Engine::Interpreter,
+                target: Target::Mono,
+            };
+            let hinting =
+                HintingInstance::new(&outlines, Size::new(ppem), &location, options).ok()?;
+            let mut edge = LeftEdge(f32::INFINITY);
+            glyph
+                .draw(DrawSettings::hinted(&hinting, false), &mut edge)
+                .ok()?;
+            edge.0.is_finite().then_some(edge.0)
+        })
+        .flatten()
+}
+
 fn face_of(system: &FontSystem, attrs: &Attrs<'_>) -> Option<fontdb::ID> {
     system.db().query(&fontdb::Query {
         families: &[attrs.family],
@@ -1780,7 +1844,10 @@ fn lay_out(look: &Typeset) -> Option<Laid> {
             (r.line_w, end)
         })
         .collect();
-    let seated = look.rules.seated(&ends, (widest, look.wrap), lines, above);
+    let pad = look.rules.start_pad(&f.system, &runs);
+    let seated = look
+        .rules
+        .seated(&ends, (widest, look.wrap), (lines, above), pad);
     let exact = seated.map(|at| at.map(|v| v - v.round()));
     let popped = runs.iter().find_map(|run| {
         let (x0, x1) = run
