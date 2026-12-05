@@ -29,7 +29,6 @@ struct Sound {
     wave: Arc<Waveform>,
     origin: f64,
     rate: f64,
-    first: i64,
     frames: i64,
     at: i64,
     marks: (i64, i64),
@@ -37,7 +36,7 @@ struct Sound {
 
 impl Sound {
     fn secs(&self, frame: f64) -> f64 {
-        self.origin + (self.first as f64 + frame) / self.rate
+        self.origin + frame / self.rate
     }
 
     fn lanes(&self) -> Vec<(&Waveform, usize)> {
@@ -96,11 +95,19 @@ impl Workspace {
             wave: self.snap.waveforms.get(media)?.clone(),
             origin: m.origin(),
             rate: m.rate(p.settings.fps).as_f64().max(1.0),
-            first: p.subclip_span(m).map_or(0, |s| s.0),
             frames: p.clip_frames(m).max(1),
             at,
             marks: self.marked_range(media),
         })
+    }
+
+    fn open_silent(&self) -> bool {
+        let Some((media, _)) = self.snap.source_at() else {
+            return false;
+        };
+        self.project()
+            .and_then(|p| p.media(media))
+            .is_some_and(|m| m.info.audio.is_empty())
     }
 
     pub(super) fn audio_track_view(&mut self, ui: &mut egui::Ui, area: Rect, idle: bool) {
@@ -112,6 +119,9 @@ impl Workspace {
         let painter = ui.painter_at(area);
         painter.rect_filled(area, CornerRadius::ZERO, Color32::from_rgb(12, 12, 13));
         let Some(s) = self.open_sound() else {
+            if !self.open_silent() {
+                return;
+            }
             painter.text(
                 area.center(),
                 Align2::CENTER_CENTER,
@@ -155,7 +165,8 @@ impl Workspace {
         if let Some(to) = to {
             let to = (to.round() as i64).clamp(0, s.frames - 1);
             if to != s.at {
-                self.seek(PlayerId::Source, to, resp.dragged());
+                let place = self.snap.source_position(to);
+                self.seek(PlayerId::Source, place, resp.dragged());
             }
         }
     }

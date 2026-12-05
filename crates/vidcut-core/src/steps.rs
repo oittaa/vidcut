@@ -291,6 +291,7 @@ pub fn category(kind: &str) -> &'static str {
         | "edit.overwrite"
         | "edit.smart_insert"
         | "edit.ripple_overwrite"
+        | "edit.fit_to_fill"
         | "edit.place_on_top"
         | "edit.close_up"
         | "edit.source_overwrite"
@@ -310,6 +311,7 @@ pub fn category(kind: &str) -> &'static str {
         "edit.delete"
         | "edit.delete_range"
         | "edit.close_gap"
+        | "edit.delete_gaps"
         | "edit.ripple_delete_silence"
         | "edit.cut"
         | "edit.ripple_delete_words" => "Deletes",

@@ -877,6 +877,14 @@ pub fn count_layers(p: &mut Project, count: usize) {
     for k in &mut p.compounds {
         counted(&mut k.tracks);
     }
+    for i in 0..p.media.len() {
+        if p.media[i].remote_versions.iter().any(|v| v.grade.is_some()) {
+            let stored = p.media[i].remote_versions.iter_mut();
+            for g in stored.filter_map(|v| v.grade.as_mut()) {
+                g.counted(count, frame);
+            }
+        }
+    }
 }
 
 pub(super) fn edited(

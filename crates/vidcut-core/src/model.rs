@@ -687,6 +687,10 @@ pub struct Settings {
     pub channels: u16,
     /// Track 1 ripples on insert, delete, move and trim (Ripple On).
     pub ripple_on: bool,
+    /// Position Lock of all tracks: no edit moves a clip left, right or to
+    /// another track, and nothing ripples. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub position_lock: bool,
     /// The automation of an audio track goes with the clips under it when
     /// they move, and goes away when they are deleted (Automation Follows
     /// Edit). Left out when it is on.
@@ -784,6 +788,10 @@ pub struct Settings {
     /// while there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub version_names: Vec<String>,
+    /// The clips that come onto a timeline use remote versions of their
+    /// grades, not local versions. Left out while it is off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remote_versions: bool,
 }
 
 /// How an applied grade of a still gives its keyframes.
@@ -821,6 +829,7 @@ impl Default for Settings {
             sample_rate: 48_000,
             channels: 2,
             ripple_on: true,
+            position_lock: false,
             automation_follows_edit: true,
             drop_frame: false,
             auto_format: true,
@@ -843,6 +852,7 @@ impl Default for Settings {
             apply_keys: ApplyKeys::None,
             preserve_nodes: 0,
             version_names: Vec::new(),
+            remote_versions: false,
         }
     }
 }
@@ -1271,6 +1281,11 @@ pub struct Media {
     /// Left out for other media.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matte: Option<Matte>,
+    /// The remote versions of the grades of its clips, the default version
+    /// first. The clips that use the same remote version share its grade,
+    /// in every timeline. Left out while there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote_versions: Vec<GradeVersion>,
 }
 
 /// What a matte belongs to.
@@ -2844,6 +2859,21 @@ pub struct Track {
     /// A name shown in the track header and the mixer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Sync Lock: the track moves with the ripple of an edit on another
+    /// track. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub sync_lock: bool,
+    /// Auto Select: the edits of the timeline take the track in. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub auto_select: bool,
+    /// The color of the track header. Left out for the default color: blue
+    /// for a video track, green for an audio track.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Position Lock of this track: no edit moves its clips left, right or
+    /// to another track, and nothing ripples it. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub position_lock: bool,
     /// Transitions on its edit points, carried from another editor: picture
     /// transitions on a video track, sound transitions on an audio track.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -3475,13 +3505,29 @@ pub struct Clip {
     pub versions: Option<GradeVersions>,
 }
 
-/// The local versions of the grade of a clip. The clip uses one of them.
+/// The versions of the grade of a clip. The clip uses one of its local
+/// versions or one of the remote versions of its media.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct GradeVersions {
-    /// The versions, the default version first. A clip has one at least.
+    /// The local versions, the default version first. While the clip uses a
+    /// local version, there is one at least.
     pub local: Vec<GradeVersion>,
     /// The number of the version in use, from 1.
     pub current: usize,
+    /// The version in use is a remote version of the media of the clip.
+    /// Left out while it is a local version.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub remote: bool,
+}
+
+/// A kind of grade version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VersionKind {
+    /// A version of one clip.
+    Local,
+    /// A version of a media item, which its clips share.
+    Remote,
 }
 
 impl GradeVersions {
@@ -3497,8 +3543,9 @@ pub struct GradeVersion {
     /// number.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub name: String,
-    /// The grade. The version in use leaves it out: its grade is the grade
-    /// of the picture of the clip. Left out at its usual value.
+    /// The grade. Left out at its usual value. The local version in use
+    /// also leaves it out: its grade is the grade of the picture of the
+    /// clip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grade: Option<Grade>,
 }
@@ -13136,6 +13183,10 @@ impl Clip {
         self.versions.iter_mut().flat_map(GradeVersions::grades_mut)
     }
 
+    pub fn shares_grade(&self) -> bool {
+        self.versions.as_ref().is_some_and(|v| v.remote)
+    }
+
     pub fn tied_with(&self, o: &Clip) -> bool {
         self.link.is_some() && self.link == o.link
     }
@@ -15156,6 +15207,10 @@ impl Track {
             vca: None,
             automation: crate::automation::Automation::default(),
             name: None,
+            sync_lock: true,
+            auto_select: true,
+            color: None,
+            position_lock: false,
             transitions: Vec::new(),
             render_cache: true,
         }

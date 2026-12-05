@@ -1715,6 +1715,7 @@ fn live(method: &str, r: &Response) -> Option<()> {
                     windows.join(" ")
                 }
             );
+            println!("audio track zoom {} s", v["audio_zoom"]);
             let hidden = v["hidden_overlay"].as_str();
             println!("hidden overlay {}", hidden.unwrap_or("-"));
         }

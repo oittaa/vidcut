@@ -888,6 +888,9 @@ fn export_with(
                 if let Some(v) = &c.versions {
                     meta["versions"] = json!(v);
                 }
+                if let Some(r) = m.map(|m| &m.remote_versions).filter(|r| !r.is_empty()) {
+                    meta["remote_versions"] = json!(r);
+                }
                 if m.is_some_and(Media::is_still) {
                     meta["source_in"] = json!(c.source_at(s));
                 }
@@ -1146,6 +1149,18 @@ fn export_with(
         }
         if !t.render_cache {
             meta["render_cache"] = json!(false);
+        }
+        if !t.sync_lock {
+            meta["sync_lock"] = json!(false);
+        }
+        if !t.auto_select {
+            meta["auto_select"] = json!(false);
+        }
+        if let Some(c) = &t.color {
+            meta["color"] = json!(c);
+        }
+        if t.position_lock {
+            meta["position_lock"] = json!(true);
         }
         let mut sound = json!({ "Locked": t.locked, "SoloOn": t.solo });
         if t.kind == TrackKind::Audio {
@@ -1489,6 +1504,10 @@ fn compound_item(
     if let Some(x) = &c.versions {
         v["metadata"][VIDCUT]["versions"] = json!(x);
     }
+    let remote = p.media(&c.media).map(|m| &m.remote_versions);
+    if let Some(r) = remote.filter(|r| !r.is_empty()) {
+        v["metadata"][VIDCUT]["remote_versions"] = json!(r);
+    }
     if let Some(n) = c.angle {
         v["metadata"][VIDCUT]["angle"] = json!(n);
     }
@@ -1685,6 +1704,7 @@ pub struct ImportedClip {
     pub linked_at: Option<i64>,
     pub color_group: Option<String>,
     pub versions: Option<crate::model::GradeVersions>,
+    pub remote_versions: Vec<crate::model::GradeVersion>,
     pub effects: Vec<Value>,
     pub audio_effects: Vec<Value>,
     pub generator: Option<Value>,
@@ -1789,6 +1809,7 @@ impl ImportedClip {
             linked_at: item["metadata"][VIDCUT]["linked_at"].as_i64(),
             color_group: our_str(item, "color_group"),
             versions: our_versions(item),
+            remote_versions: our_remote_versions(item),
             effects: Vec::new(),
             audio_effects: Vec::new(),
             generator: None,
@@ -1835,6 +1856,10 @@ pub struct ImportedTrack {
     pub pan_on: bool,
     pub video_enabled: bool,
     pub render_cache: bool,
+    pub sync_lock: bool,
+    pub auto_select: bool,
+    pub color: Option<String>,
+    pub position_lock: bool,
     pub format: crate::model::TrackFormat,
     pub outputs: Vec<String>,
     pub sends: Vec<crate::model::BusSend>,
@@ -1898,6 +1923,13 @@ impl ImportedTrack {
             pan_on: !audio || meta["pan_on"].as_bool().unwrap_or(true),
             video_enabled: meta["video_enabled"].as_bool().unwrap_or(audio || enabled),
             render_cache: meta["render_cache"].as_bool().unwrap_or(true),
+            sync_lock: meta["sync_lock"].as_bool().unwrap_or(true),
+            auto_select: meta["auto_select"].as_bool().unwrap_or(true),
+            color: meta["color"]
+                .as_str()
+                .filter(|c| crate::ops::track_colors().iter().any(|(x, _)| x == c))
+                .map(String::from),
+            position_lock: meta["position_lock"].as_bool().unwrap_or(false),
             format: meta["format"]
                 .as_str()
                 .and_then(crate::model::TrackFormat::parse)
@@ -2472,9 +2504,25 @@ fn our_versions(item: &Value) -> Option<crate::model::GradeVersions> {
     for x in &mut v.local {
         x.grade.iter_mut().for_each(Grade::unshared);
     }
-    crate::ops::grade_versions::problem(&v)
-        .is_none()
-        .then_some(v)
+    let held = our_remote_versions(item).len();
+    let fits = !v.remote || (1..=held).contains(&v.current);
+    let fine = crate::ops::grade_versions::local_problem(&v).is_none();
+    (fits && fine).then_some(v)
+}
+
+fn our_remote_versions(item: &Value) -> Vec<crate::model::GradeVersion> {
+    let Some(v) = item["metadata"][VIDCUT].get("remote_versions") else {
+        return Vec::new();
+    };
+    let mut v: Vec<crate::model::GradeVersion> =
+        serde_json::from_value(v.clone()).unwrap_or_default();
+    for x in &mut v {
+        x.grade.iter_mut().for_each(Grade::unshared);
+    }
+    match crate::ops::grade_versions::store_problem(&v) {
+        None => v,
+        Some(_) => Vec::new(),
+    }
 }
 
 fn our_picture(item: &Value) -> Option<Picture> {
