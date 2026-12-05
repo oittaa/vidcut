@@ -220,6 +220,15 @@ pub struct Notice {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TimelineSource {
+    pub clip: String,
+    pub media: String,
+    pub name: String,
+    pub marks: Marks,
+    pub position: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SourceGenerator {
     pub kind: GeneratorKind,
     pub settings: GeneratorSettings,
@@ -265,6 +274,7 @@ pub struct Snapshot {
     pub source_media: Option<String>,
     pub source_generator: Option<SourceGenerator>,
     pub source_compound: Option<String>,
+    pub source_timeline: Option<TimelineSource>,
     pub source_grid: Arc<vidcut_core::multicam::SourceGrid>,
     pub multi_marks: Marks,
     pub multi_alone: bool,
@@ -349,13 +359,20 @@ impl Snapshot {
         self.project()?.pooled_compound(id).filter(|_| shown)
     }
 
+    pub fn open_timeline_clip(&self) -> Option<&TimelineSource> {
+        self.source_timeline.as_ref().filter(|t| {
+            self.viewer == ViewerMode::SourceClip
+                && self.source_media.as_deref() == Some(t.media.as_str())
+        })
+    }
+
     pub fn viewer_marks(&self) -> Option<&Marks> {
         match self.viewer {
             ViewerMode::MultiSource if !self.multi_alone => Some(&self.multi_marks),
             _ => match (self.open_generator(), self.open_compound()) {
                 (Some(g), _) => Some(&g.marks),
                 (None, Some(k)) => self.project().map(|p| p.compound_sheet(k).marks),
-                (None, None) => None,
+                (None, None) => self.open_timeline_clip().map(|t| &t.marks),
             },
         }
     }

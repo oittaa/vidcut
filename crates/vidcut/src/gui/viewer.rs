@@ -1113,7 +1113,10 @@ impl Workspace {
                 self.snap.open_generator(),
                 self.snap.open_compound(),
             ) {
-                (Some((m, _)), _, _) => elide(&name(m), 60),
+                (Some((m, _)), _, _) => {
+                    let shown = self.snap.open_timeline_clip();
+                    elide(&shown.map_or_else(|| name(m), |t| t.name.clone()), 60)
+                }
                 (None, Some(g), _) => g.name().to_string(),
                 (None, None, Some(k)) => elide(&k.name, 60),
                 (None, None, None) => String::new(),
@@ -2040,7 +2043,10 @@ impl Workspace {
             (None, None) => (p.marks.clone(), p.end(), None),
         };
         let length = marks.mark_out.unwrap_or(end) - marks.mark_in.unwrap_or(0);
-        let current = match media.as_deref().and_then(|m| p.media(m)) {
+        let file = media
+            .as_deref()
+            .or(self.snap.open_timeline_clip().map(|t| t.media.as_str()));
+        let current = match file.and_then(|m| p.media(m)) {
             Some(m) => p.clip_timecode(m, length),
             None => self.src_tc(length),
         };
