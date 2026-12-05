@@ -407,6 +407,7 @@ impl Workspace {
             GuiPanel::Transform => self.show_picture_tool(PictureTool::Transform),
             GuiPanel::Crop => self.show_picture_tool(PictureTool::Crop),
             GuiPanel::DynamicZoom => self.show_picture_tool(PictureTool::DynamicZoom),
+            GuiPanel::SpeedTool => self.show_speed_tool(),
             GuiPanel::ColorTool => self.show_color_tool(),
             GuiPanel::SmartReframe => self.show_reframe_tool(),
             GuiPanel::EffectsOverlay => self.show_effects_overlay(),
@@ -629,6 +630,7 @@ impl Workspace {
                     g.tool = None;
                 }
             }
+            GuiPanel::SpeedTool => self.timeline.picture_grab.speed = false,
             GuiPanel::ColorTool => self.timeline.picture_grab.color = false,
             GuiPanel::SmartReframe => self.timeline.picture_grab.reframe = false,
             GuiPanel::EffectsOverlay => self.timeline.picture_grab.effects = false,
@@ -725,6 +727,10 @@ impl Workspace {
             (
                 GuiPanel::DynamicZoom,
                 tool == Some(PictureTool::DynamicZoom),
+            ),
+            (
+                GuiPanel::SpeedTool,
+                tool.is_none() && self.timeline.picture_grab.speed,
             ),
             (
                 GuiPanel::ColorTool,

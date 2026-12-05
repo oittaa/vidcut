@@ -966,6 +966,10 @@ The bar and the Jobs button:
   - `Act::Drag` stops a drag at the start of `SpeedDialog::PERCENT`.
   - The Ease row shows `ops::speed::section_eases` and sends `speed.ease` for each clip (`Workspace::ease_sections`).
   - `speed_keys` draws the diamond and the arrows of the header. They act as the keyframe buttons of the picture and volume fields.
+- `Workspace::speed_tools` draws the Speed tool of the viewer's Tools row (`Overlay::Speed`). It acts on the clip of the Tools row (`Workspace::paced_of`).
+  - Its keyframe buttons, Duration and Reset go through `Workspace::inspect`, as in `speed_section`.
+  - Speed is a multiplier, and a negative value plays backward. `Workspace::send_factor` sends the direction and the speed in one request.
+  - Why: a separate direction and speed would be two undo steps.
 - `Workspace::stabilization_section` shows the Stabilization section for the selected clips that take a stabilization (`ops::picture::steadies`).
   - Each change sends `picture.set` with `stabilization` for all of them. Reset sends `picture.clear`.
   - A dragged number keeps its value in `Drag` until the release. Thus one drag is one undo step.

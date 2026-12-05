@@ -14,6 +14,7 @@
     - An OpenTimelineIO export writes a tool that is off at its usual values.
     - The right-click menu of the clip has Transform, Crop, Reset Transform and Reset Crop.
     - Dynamic Zoom has no switch.
+    - The Speed tool comes after Dynamic Zoom ([D48](editing.md#decisions)).
     - The Color tool comes after them ([§8.25](color-correction.md#825-auto-color-pp-117-771-31283129)).
     - Effects Overlay comes after Color. It shows the handle of the selected effect of the Inspector's clip ([§8.16](effects.md#816-effects-pp-765-3526-3536)).
 - **Transform** (p. 767):

@@ -9460,6 +9460,9 @@ pub enum GuiPanel {
     /// The viewer's Dynamic Zoom boxes on the selected clip: the start box
     /// and the end box.
     DynamicZoom,
+    /// The viewer's Speed tool on the selected clip: Add Speed Point, the
+    /// speed keyframe buttons, Speed as a multiplier, Duration and Reset.
+    SpeedTool,
     /// The viewer's Color tool on the selected clip: the switch, Auto Color
     /// and Reset of the Auto Color tool of node 1.
     ColorTool,

@@ -5287,7 +5287,13 @@ impl Workspace {
             }
         }
         if fired.pressed(Action::ChangeSpeed) && !self.snap.selection.clips.is_empty() {
-            self.open_speed_dialog();
+            match self.effects_page.page {
+                Page::Cut => {
+                    self.timeline.picture_grab.row = true;
+                    self.show_speed_tool();
+                }
+                _ => self.open_speed_dialog(),
+            }
         }
         if fired.pressed(Action::DynamicTrim) {
             self.toggle_dynamic();
