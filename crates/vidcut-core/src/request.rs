@@ -1176,10 +1176,10 @@ pub enum Request {
         #[serde(default)]
         across: bool,
     },
-    /// Fit to Fill (Shift+F11): the source fills the timeline In–Out, or
-    /// without marks the clip or gap at `at` on the target track. Its speed
-    /// changes to fit. It writes over the range, and nothing moves. The
-    /// marks clear after the edit.
+    /// Fit to Fill (Shift+F11): the source fills the timeline In–Out, else
+    /// the clip or gap at `at` on the target track. A lone In or Out does
+    /// not count. Its speed changes to fit. It writes over the range, and
+    /// nothing moves. The marks clear after the edit.
     #[serde(rename = "edit.fit_to_fill")]
     EditFitToFill {
         #[serde(flatten)]

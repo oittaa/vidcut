@@ -4517,7 +4517,7 @@ fn mutate(
                 Some(t) => Some(resolve(p, t, playhead)?),
                 None => playhead,
             };
-            let marked = p.marks.mark_in.is_some() || p.marks.mark_out.is_some();
+            let marked = p.marks.mark_in.is_some() && p.marks.mark_out.is_some();
             let at = if marked {
                 at.unwrap_or(0)
             } else {

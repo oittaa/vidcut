@@ -847,12 +847,7 @@ pub fn fit_to_fill_block(p: &mut Project, srcs: &[Source], at: i64) -> Result<Ve
     let ti = home(p, &mut clips, &srcs[0])?;
     let (a, b) = match (p.marks.mark_in, p.marks.mark_out) {
         (Some(i), Some(o)) if i < o => (i, o),
-        (None, None) => fill_range(&p.tracks[ti], at)?,
-        _ => {
-            return Err(Error::invalid(
-                "Fit to Fill takes a timeline In and Out, or neither",
-            ));
-        }
+        _ => fill_range(&p.tracks[ti], at)?,
     };
     let total = block_len(&clips);
     let speed = total as f64 / (b - a) as f64;

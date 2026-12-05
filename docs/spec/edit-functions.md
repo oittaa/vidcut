@@ -38,15 +38,18 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - On Track 1, everything after it moves right by the incoming duration.
 - **Insert** (F9 on the Edit page; p. 982):
   - It cuts the clips at the playhead or at the timeline In. The later clips move right by the length of the new clip.
-  - The manual says that a clip of another track across the insert frame stays in place (p. 982).
-  - Sync Lock is on for all tracks at first. Such tracks ripple together (pp. 910, 1075).
-  - vidcut: every unlocked track opens at the frame. A clip across it is cut, and its second part moves (`edit.insert` with `across`).
+  - A clip of another track across the insert frame is cut. Its second part moves right, and a gap stays.
+    - The manual says that such a clip stays in place (p. 982).
+  - The Insert item of the Timeline Viewer overlay does the same.
+  - Sync Lock is on for all tracks at first (p. 1075), and Auto Select too. A track stays as it is only when both are off.
+  - vidcut: every unlocked track opens at the frame (`edit.insert` with `across`). The tracks have no Sync Lock or Auto Select yet ([todo](../todo/edit-page.md)).
 - **Fit to Fill** (Shift+F11; pp. 986–988):
   - The source In–Out fills the timeline In–Out. The speed of the clip changes to fit.
   - With no timeline In and Out, the clip or the gap under the playhead on the target track gives the range.
   - It writes over the range. It does not ripple.
+  - With only a timeline In or only an Out, the mark does not count. The clip under the playhead gives the range.
+  - The marks clear, and the playhead goes to the end of the new clip.
   - vidcut: the sound of the clip gets the same speed.
-  - vidcut: with only a timeline In or only an Out, the edit is refused ([todo](../todo/edit-page.md)).
   - vidcut: past the last clip of the target track, no gap is under the playhead. The edit is refused.
 - **Append** (Shift+F12; p. 697): it ignores the playhead, and puts the clip after the last clip.
   - On the Edit page, Append at End puts the picture after the last clip of the timeline, on any track (p. 991).

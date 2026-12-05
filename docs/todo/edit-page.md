@@ -10,8 +10,7 @@
 - The preference "Timeline overlay retains the last performed action" (p. 820).
 - Measure a drop from the Media Pool with Ctrl or Shift held.
 - Split marks and preview marks (pp. 973–974, 977).
-- Measure Insert on the Edit page with a clip of another track across the insert frame. p. 982 says that the clip stays.
-- Measure Fit to Fill with only a timeline In or only an Out (pp. 986–987).
+- Sync Lock and Auto Select for each track (p. 1075). An Insert of the Edit page leaves a track whole only when both are off.
 - Drag and drop of the Edit page: overwrite, Alt or Shift for picture or sound only, new tracks (pp. 890–896).
 - The 2-up and 4-up display of a ripple, a roll, a slip and a slide (pp. 1063–1066).
 - A slide of several selected clips with the Trim tool: contiguous clips slide as one (p. 1083).
