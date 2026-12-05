@@ -8112,6 +8112,18 @@ pub enum KeyParam {
     /// The opacity of a title's background, from 0 to 1 in steps of 0.01. The
     /// title needs a `background`.
     BackgroundOpacity,
+    /// The text size of a title, as a fraction of the picture height, from
+    /// 1/1080 to 4096/1080. On a lower third, it is the size of both lines.
+    TextSize,
+    /// The tracking of a title, from -4096 to 4096, as `tracking` in `style`.
+    /// A scroll has none.
+    TextTracking,
+    /// The line spacing of a title, in pixels of the timeline from -4096 to
+    /// 4096. A scroll has none.
+    TextLineSpacing,
+    /// The outline width of a title's text, in pixels of the timeline from 0
+    /// to 16.
+    TextOutlineSize,
     /// A value of an effect, as `{"effect": 0, "value": "strength"}`. Its
     /// numbers are those of `effects.set`. One number of a color has a value
     /// of its own, for example `color_red`. A `position` or a `center` is one
@@ -8122,7 +8134,7 @@ pub enum KeyParam {
 }
 
 impl KeyParam {
-    pub const ALL: [KeyParam; 37] = [
+    pub const ALL: [KeyParam; 41] = [
         KeyParam::Volume,
         KeyParam::Pan,
         KeyParam::ZoomX,
@@ -8160,9 +8172,13 @@ impl KeyParam {
         KeyParam::BackgroundCornerRadius,
         KeyParam::BackgroundCenter,
         KeyParam::BackgroundOpacity,
+        KeyParam::TextSize,
+        KeyParam::TextTracking,
+        KeyParam::TextLineSpacing,
+        KeyParam::TextOutlineSize,
     ];
 
-    pub const STYLED: [(KeyParam, EffectValue); 9] = [
+    pub const STYLED: [(KeyParam, EffectValue); 13] = [
         (KeyParam::ShadowOffset, EffectValue::ShadowOffset),
         (KeyParam::ShadowBlur, EffectValue::ShadowBlur),
         (KeyParam::ShadowOpacity, EffectValue::ShadowOpacity),
@@ -8178,6 +8194,10 @@ impl KeyParam {
         ),
         (KeyParam::BackgroundCenter, EffectValue::BackgroundCenter),
         (KeyParam::BackgroundOpacity, EffectValue::BackgroundOpacity),
+        (KeyParam::TextSize, EffectValue::TextSize),
+        (KeyParam::TextTracking, EffectValue::TextTracking),
+        (KeyParam::TextLineSpacing, EffectValue::TextLineSpacing),
+        (KeyParam::TextOutlineSize, EffectValue::TextOutlineSize),
     ];
 
     pub fn style_value(self) -> Option<EffectValue> {

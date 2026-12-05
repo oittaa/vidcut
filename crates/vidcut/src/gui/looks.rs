@@ -720,11 +720,14 @@ impl TextFields {
         changed |= font_list(ui, &format!("{salt}-font"), &mut self.font, families);
         ui.end_row();
         changed |= row(ui, true, "Size", &mut self.size, usual.size);
+        keys(ui, EffectValue::TextSize);
         ui.end_row();
         if let Some((tracking, spacing)) = spaced {
             changed |= row(ui, true, "Tracking", tracking, "0");
+            keys(ui, EffectValue::TextTracking);
             ui.end_row();
             changed |= row(ui, true, "Line Spacing", spacing, "0");
+            keys(ui, EffectValue::TextLineSpacing);
             ui.end_row();
         }
         changed |= row(ui, true, "Color", &mut self.color, "#ffffff");
@@ -740,6 +743,7 @@ impl TextFields {
             &mut self.outline_size,
             usual.outline_size,
         );
+        keys(ui, EffectValue::TextOutlineSize);
         ui.end_row();
         ui.label("Outside Only");
         changed |= ui.checkbox(&mut self.outside, "").changed();
