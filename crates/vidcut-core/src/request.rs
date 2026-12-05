@@ -1119,15 +1119,28 @@ pub enum Request {
     /// clip: with a clip at its first frame, it starts at the end of that
     /// clip, in sync, and stops at the next clip. The append fails and
     /// changes nothing when a clip starts inside a sound whose first frame
-    /// is free, or when no frame of the sound is left.
+    /// is free, or when no frame of the sound is left. The timeline marks
+    /// clear after the edit.
     #[serde(rename = "edit.append")]
-    EditAppend(SourceParams),
-    /// Insert at the edit point nearest `playhead` (Smart Insert, F9).
+    EditAppend {
+        #[serde(flatten)]
+        source: SourceParams,
+        /// `true` keeps the timeline In and Out.
+        #[serde(default)]
+        keep_marks: bool,
+    },
+    /// Smart Insert (F9): at the edit point nearest `playhead`. With timeline
+    /// marks, at the timeline In, or backtimed to a lone Out; In and Out cut
+    /// the clip to their length. The marks clear after the edit. Returns
+    /// the frame where the clip went in as `at`.
     #[serde(rename = "edit.smart_insert")]
     EditSmartInsert {
         #[serde(flatten)]
         source: SourceParams,
         playhead: TimeSpec,
+        /// `false` ignores the timeline In/Out and keeps them.
+        #[serde(default = "yes")]
+        use_marks: bool,
     },
     /// Insert at an exact frame, splitting a clip there.
     #[serde(rename = "edit.insert")]
@@ -1155,7 +1168,8 @@ pub enum Request {
         #[serde(default = "yes")]
         use_marks: bool,
     },
-    /// Ripple Overwrite (Shift+F10): replace the In–Out range or the clip at `at`.
+    /// Ripple Overwrite (Shift+F10): replace the In–Out range or the clip at
+    /// `at`. The marks clear after the edit.
     #[serde(rename = "edit.ripple_overwrite")]
     EditRippleOverwrite {
         #[serde(flatten)]
@@ -1165,6 +1179,9 @@ pub enum Request {
         /// `false` ignores the timeline In/Out and replaces the clip at `at`.
         #[serde(default = "yes")]
         use_marks: bool,
+        /// `true` keeps the timeline In and Out after the edit.
+        #[serde(default)]
+        keep_marks: bool,
     },
 
     /// Place On Top (F12): on the first track above every clip in its span

@@ -1044,7 +1044,7 @@ fn source_preview(
     let end = t.end();
     if t.clips.is_empty() || pos.x > ctx.scale.xf(end) + DROP_EDIT_PX {
         return Preview {
-            request: request("edit.append", source),
+            request: request("edit.append", with(source, json!({ "keep_marks": true }))),
             target: Target::Append,
             ghost: Some((end, end + len)),
             row,

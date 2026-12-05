@@ -230,7 +230,10 @@ impl Workspace {
     }
 
     pub(super) fn overlay_drop(&mut self, item: usize, g: &Gesture) {
-        if let (Some(method), Some(source)) = (OVERLAY[item].1, overlay_source(g)) {
+        if let (Some(method), Some(mut source)) = (OVERLAY[item].1, overlay_source(g)) {
+            if method == "edit.ripple_overwrite" {
+                source["keep_marks"] = json!(true);
+            }
             self.edit_from(method, vec![source]);
         }
     }
