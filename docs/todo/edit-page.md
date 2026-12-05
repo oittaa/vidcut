@@ -23,6 +23,7 @@
 - The volume line, the fade handles and the audio keyframes on the clips of the timeline (pp. 1109–1114).
 - The curve view of the keyframe tray, and the Keyframe Editor in a window of its own (pp. 827, 1255–1264).
 - Flags, Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1012, 1031–1033).
+- Option and a double-click on a clip open a match frame of the clip (p. 947).
 - Take selectors and nested timelines (pp. 1050–1058).
 - Full Screen Timeline and the Dual Screen layout (pp. 831–833).
 - Move Mark > Add Audio Keyframe to the Edit page. The Cut page of Resolve has it off (measured).
@@ -31,16 +32,31 @@
 - The Speed tool in the Tools row of the viewer: Add Speed Point, Speed and Duration (p. 769). R on the Cut page opens it (3 cases).
 - Measure what Home does on the Cut page. It is not Timeline Start: the viewer plays from an earlier frame to the frame where Home was pressed (4 cases).
 - Measure [ and ] with keyframes, Alt+F, Shift+F, Esc and a tap of J or L on the Cut page.
-- Measure Shift+`,` as a key and one side with a Ctrl+clicked edit on each page. Measure `,` and Shift+`.` with a clip selected on the Cut page, and `.` on the Edit page.
+- Measure one side with a Ctrl+clicked edit on each page.
+- Measure the playhead after a Cut page delete when the playhead is inside the cut.
+- Measure `,` and `.` with a clip selected next to a locked track, with several clips selected, and with a dissolve on the clip.
+- Measure `,` and `.` on the Cut page with a clip of another track over the moved clip. Link that clip to another Track 1 clip.
+- Measure Backspace and Shift+Backspace on an edit and on a gap, on each page.
+- Measure Delete with edits selected on two tracks, and with a gap next to a locked track.
+- Measure Delete on the Cut page with clips of other tracks over both ends of the gap, and over all of it.
+- Measure Ctrl+X of the last clip on the Cut page with the playhead in it.
+- Measure Shift+`,` as a key on each page, with a US keyboard layout.
+- Measure Delete on a through edit whose parts have another speed, other settings or a dissolve.
+- Measure Delete on a through edit whose linked parts do not join, for example with the picture of one part off.
+- Measure the playhead after a Delete of a timeline In/Out range, on each page.
+- Measure a lift and a delete with Ripple On off of a clip with a part on a locked track.
 - Select several tracks on the Audio page with Ctrl+click, and remove them with Delete Tracks.
 - Measure Delete Track on a locked track and on a pair with a locked track, on each page.
-- Measure Delete on each page with a locked track, with clips selected on two tracks, and with an edit or a gap selected.
 - Measure Trim > Roll > Start to Playhead with a clip selected and the playhead outside it. 1 case changed nothing.
 - Measure Paste with a clip selected, with several clips copied together, and into another timeline.
 - The Trim Editor of the Edit page over both viewers, with a close button at the top left and trim buttons under it.
 - Measure a double-click on a clip on the Edit page, with the lined-up source frame after the end of the media.
 - Shift-V and then Return or Enter opens the selected clip in the Source Viewer (p. 947). Enter now edits a selected subtitle.
-- Trims through the Source Viewer (pp. 947–948). A new In or Out of an open timeline clip resizes the clip, or ripples with the Trim tool. Shift slips it.
+- The Trim tool of the Edit page sends the ripple of a new In or Out in the Source Viewer (p. 948).
+- A clip at another speed in the Source Viewer: Left and Right step one timeline frame, and a new In or Out trims the clip.
+- Measure an In from the Source Viewer that would start the clip 1 frame before the timeline start.
+- Measure the Trim tool ripple from the Source Viewer with a locked track, and on a clip that is not on V1.
+- Measure a still clip in the timeline that is longer than the Source Viewer shows the still.
 - Measure which clip Source Clip shows after Source Tape on the Cut page. 1 case showed the first clip of the tape.
 - Measure Open in Timeline on the Edit page, and what the Cut page then shows. 1 case is not sufficient.
 - Measure a plain click on a clip or an edit of a selection of several, on each page.

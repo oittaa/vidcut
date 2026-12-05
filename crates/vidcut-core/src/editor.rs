@@ -1394,6 +1394,8 @@ pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
     let moves = match request {
         Request::SubtitlesImport { .. }
         | Request::EditDelete { .. }
+        | Request::EditDeleteRange { .. }
+        | Request::EditCut { .. }
         | Request::EditCloseGap { .. } => result.get("playhead").is_some(),
         Request::EditAppend { .. }
         | Request::EditPlaceOnTop { .. }
@@ -4763,8 +4765,12 @@ fn mutate(
         }
         Request::EditDeleteRange { range, lift } => {
             let (a, b) = ctx(p, playhead).range(range)?;
+            let ripple = !*lift && p.settings.ripple_on;
             ops::delete_range(p, a, b, *lift)?;
-            Value::Null
+            match ripple {
+                true => past_cuts(playhead, &[(a, b)]),
+                false => Value::Null,
+            }
         }
         Request::EditCloseGap { at } => {
             let at = resolve(p, at, playhead)?;
@@ -4783,6 +4789,17 @@ fn mutate(
             ops::linked::apart(p, *alone, &ids, |p| {
                 ops::move_clips(p, &ids, to, *mode, track.as_deref())
             })?;
+            Value::Null
+        }
+        Request::EditNudge {
+            clips,
+            by,
+            attached,
+            alone,
+        } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            let by = length(p, by)?;
+            ops::linked::apart(p, *alone, &ids, |p| ops::nudge(p, &ids, by, *attached))?;
             Value::Null
         }
         Request::EditReplace { clip, onto } => {
@@ -5375,13 +5392,22 @@ fn mutate(
             };
             json!({ "at": at, "keyframes": ops::keyframes::paste(p, &ids, at, keys)? })
         }
-        Request::EditCut { clips, range, cues } => match (clips, range, cues) {
+        Request::EditCut {
+            clips,
+            range,
+            cues,
+            lift,
+        } => match (clips, range, cues) {
             (Some(clips), None, None) => {
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let copied = ops::copy_clips(p, &ids)?;
                 let compounds = ops::compound::copied_compounds(p, &copied);
-                ops::delete(p, &ids, false, false)?;
-                copied_json(p, copied, compounds)
+                let taken = ops::delete(p, &ids, *lift, false)?;
+                let mut out = copied_json(p, copied, compounds);
+                if let Some(to) = past_cuts(playhead, &taken).get("playhead") {
+                    out["playhead"] = to.clone();
+                }
+                out
             }
             (None, Some(range), None) => {
                 let (a, b) = ctx(p, playhead).range(range)?;

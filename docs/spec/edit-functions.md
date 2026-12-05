@@ -196,6 +196,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - With two groups or more in the bin, the group of the clip at the playhead counts.
   - A file in more than one group counts for its newest group.
 - **No saved group:** the rows are the rows of [§3](media-pool.md#3-media-pool-ch-34-pp-653675) by timecode, so the rows are those of the Sync Clips window. A row with no name has the label Camera and its number among those rows.
+  - Files with one start timecode go by their names ([D99](media-pool.md#decisions)).
 - **The file of a row** at a time is the file whose visible part holds that time.
   - Example: tags 01:00:05:00 and 01:00:10:00 on one camera. At source 01:00:15:00 the row shows the first file. At source 01:00:38:00 it shows the second file, 5 seconds long.
 - **The time of a file:** by its synced group when it is in one, and by its timecode otherwise.

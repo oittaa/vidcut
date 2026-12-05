@@ -160,7 +160,10 @@ pub enum Request {
         /// earliest marker between its marks lines up; a file with none lines
         /// up at its first used frame. By marker, files with no name go in
         /// timecode order. By timecode, In, Out and marker, files of a row go
-        /// in timecode order; with one timecode, they go in the given order.
+        /// in timecode order. With one timecode, such files go by name: a run
+        /// of digits counts as a number, case plays no part, and white space
+        /// only ends a run of digits. Files with the same name go in the given
+        /// order.
         /// By sound, files of a row go in the order of their places; with one
         /// place, they go in the given order. By sound the answer also has
         /// `unmatched`, the media that match no other file, and `pairs`, how
@@ -1283,7 +1286,9 @@ pub enum Request {
     /// Join Match Edit Clips: clips that a split left join back into one.
     /// Two or more `clips` join where they meet. Otherwise the clips that
     /// meet at `at` (default: the playhead) join, only the given ones if
-    /// any are there (decision D49).
+    /// any are there (decision D49). Their linked clips that meet each
+    /// other on one track join too. When such a pair cannot join, nothing
+    /// joins.
     #[serde(rename = "edit.join")]
     EditJoin {
         /// Where the clips meet. Default: the playhead.
@@ -1382,9 +1387,8 @@ pub enum Request {
     },
     /// Delete clips. On V1 it ripples unless `lift`: V1 closes the part
     /// of the gap that is empty on every track, and the clips after it
-    /// follow. Elsewhere gaps close only where V1 has nothing. After a
-    /// ripple that removed the V1 clip under the playhead, returns the
-    /// new `playhead`: the start of that clip.
+    /// follow. Elsewhere gaps close only where V1 has nothing. When a
+    /// ripple moves the playhead, returns the new `playhead`.
     #[serde(rename = "edit.delete")]
     EditDelete {
         clips: OneOrMany<ClipRef>,
@@ -1395,18 +1399,22 @@ pub enum Request {
         #[serde(default)]
         alone: bool,
         /// Ripple every unlocked track: take the frames of the clips out
-        /// of all tracks, as Delete on the Edit page does.
+        /// of all tracks, as Delete on the Edit page does. A clip on a
+        /// locked track stays.
         #[serde(default)]
         across: bool,
     },
-    /// Delete a range on every unlocked track; ripples unless `lift`.
+    /// Delete a range on every unlocked track; ripples unless `lift` or
+    /// Ripple On is off. When the ripple moves the playhead, returns the
+    /// new `playhead`.
     #[serde(rename = "edit.delete_range")]
     EditDeleteRange {
         range: RangeSpec,
         #[serde(default)]
         lift: bool,
     },
-    /// Close the gap containing `at`.
+    /// Close the V1 gap containing `at`. The clips of other tracks after
+    /// the gap move back with V1. A clip that starts in the gap stays.
     #[serde(rename = "edit.close_gap")]
     EditCloseGap { at: TimeSpec },
     /// Move clips to an edit point (`insert`) or over whatever is there
@@ -1423,6 +1431,24 @@ pub enum Request {
         mode: MoveMode,
         #[serde(default)]
         track: Option<String>,
+        /// Act on these clips alone, not on the clips linked to them
+        /// (Linked Selection off). The clips stay in their link groups.
+        #[serde(default)]
+        alone: bool,
+    },
+    /// Nudge clips `by` frames (`.` and `,`). Each clip writes over what
+    /// it moves into, and leaves a gap where it was. The other clips of
+    /// its track do not move. No clip moves before frame 0. With
+    /// `attached`, a clip of another track whose first frame is over a
+    /// moved V1 clip moves with it and with its linked clips (the Cut
+    /// page). A clip linked to a V1 clip that does not move stays.
+    #[serde(rename = "edit.nudge")]
+    EditNudge {
+        clips: OneOrMany<ClipRef>,
+        /// Frames to move: positive is later.
+        by: TimeSpec,
+        #[serde(default)]
+        attached: bool,
         /// Act on these clips alone, not on the clips linked to them
         /// (Linked Selection off). The clips stay in their link groups.
         #[serde(default)]
@@ -1829,7 +1855,8 @@ pub enum Request {
         #[serde(default)]
         cues: Option<OneOrMany<String>>,
     },
-    /// Cut clips (Ctrl+X): copy, then delete with ripple on Track 1. With
+    /// Cut clips (Ctrl+X): copy, then delete them as `edit.delete` does. When
+    /// the ripple moves the playhead, returns the new `playhead`. With
     /// `range` instead of `clips`: copy the parts in that range, then take
     /// them out of every unlocked track and leave a gap (Cut in the
     /// Transcription window). With `cues` instead (`q3`, or `S1@15s`): copy
@@ -1843,6 +1870,10 @@ pub enum Request {
         range: Option<RangeSpec>,
         #[serde(default)]
         cues: Option<OneOrMany<String>>,
+        /// With `clips`: leave a gap, with no ripple (Ctrl+X on the Edit
+        /// page).
+        #[serde(default)]
+        lift: bool,
     },
     /// Paste clips (Ctrl+V) at `at`, each over its own track, keeping their
     /// spacing. Defaults: the GUI's clipboard and playhead. With `insert`
@@ -6149,10 +6180,15 @@ pub enum Request {
     /// timeline clip open as the source, or of a compound clip open in the
     /// Source viewer. `out` is exclusive. In the Multi Source viewer they are
     /// frames of its scroll area and hold for each camera. The files' own
-    /// source marks do not change. A change of bin clears them. The marks of
-    /// a generator or a timeline clip last until another source opens, and
-    /// they are not in the project. A compound clip's marks are in the
-    /// project, as `media.marks.set` sets them.
+    /// source marks do not change. A change of bin clears them. A
+    /// generator's marks last until another source opens, and they are not
+    /// in the project. A compound clip's marks are in the project, as
+    /// `media.marks.set` sets them. A timeline clip's marks are its ends: a
+    /// new In or Out trims the clip, as `edit.trim` does. Without `ripple`,
+    /// the clip keeps its place, so a gap opens or the next clip is
+    /// overwritten. A linked clip on a locked track stays as it is. An In
+    /// that would start the clip or a linked clip before 0 changes nothing.
+    /// The answer gives the marks after the trim.
     #[serde(rename = "viewer.marks.set")]
     ViewerMarksSet {
         #[serde(rename = "in", default)]
@@ -6164,10 +6200,22 @@ pub enum Request {
         /// In. Not with `out`.
         #[serde(default)]
         duration: Option<DurationSpec>,
+        /// With a timeline clip: the trim ripples the clips after it, as the
+        /// Trim tool does. Not with `slip`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ripple: bool,
+        /// With a timeline clip: both marks move by the change of the one
+        /// given, and the clip slips, as `edit.slip` does. Give `in` or `out`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        slip: bool,
+        /// With a timeline clip: trim it alone, not the clips linked to it
+        /// (Linked Selection off).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        alone: bool,
     },
-    /// Clear the In and Out of the Multi Source viewer, of a generator or a
-    /// timeline clip open as the source, or of a compound clip open in the
-    /// Source viewer.
+    /// Clear the In and Out of the Multi Source viewer, of a generator open as
+    /// the source, or of a compound clip open in the Source viewer. A
+    /// timeline clip keeps its marks.
     #[serde(rename = "viewer.marks.clear")]
     ViewerMarksClear {},
     /// Viewer framing and safe-area guides (decision D90). Stored in

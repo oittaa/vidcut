@@ -139,7 +139,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Copy, cut, paste | yes (p. 723) | yes, with other rules for the track (pp. 953–954) | §8.3 | Cut page |
 | Delete | ripples on Track 1, up to the clips over the gap (p. 725) | on a Mac, Delete lifts and Forward Delete ripples (p. 909); on Windows, Backspace lifts, and Delete and Shift+Backspace ripple | §8.4, D9 | both pages |
 | Split | the Split button, Ctrl+\ (pp. 646, 723) | the Blade tool, Ctrl+\ (p. 950) | §8.5, D2 | Cut page |
-| Join Match Edit Clips | yes (p. 646) | Delete on a through edit (p. 951) | D49 | Cut page |
+| Join Match Edit Clips | yes (p. 646); Delete on a through edit | Delete on a through edit (p. 951) | D49 | both pages |
 | Resize, roll, slip with the pointer | yes (pp. 726–727) | yes (pp. 943–944, 1063–1066) | §8.6 | Cut page |
 | Slide with the pointer | no; slide only in Dynamic Trim (p. 731) | the Trim tool (p. 1064) | §8.6 | Cut page, in Dynamic Trim only |
 | Trim Editor | in the viewer (pp. 729–730) | in the place of the Source Viewer (pp. 1067–1068) | §8.6, D52 | Cut page |
@@ -179,7 +179,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
 Each decision is in the file of its area, under Decisions:
 
 - [Layout](layout.md#decisions): D72
-- [Media Pool](media-pool.md#decisions): D33, D37, D38, D39, D41, D53, D59
+- [Media Pool](media-pool.md#decisions): D33, D37, D38, D39, D41, D53, D59, D99
 - [Viewer](viewer.md#decisions): D16, D17, D42, D47, D51, D54, D60, D74, D90, D91, D98
 - [Timeline and tracks](timeline.md#decisions): D1, D21, D22, D27, D30, D31, D43
 - [Edit functions and Sync Bin](edit-functions.md#decisions): D3, D5, D6, D7, D8, D10, D11, D15, D18, D23, D24, D26

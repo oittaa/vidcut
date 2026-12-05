@@ -1200,12 +1200,14 @@ impl Workspace {
         let shown = self.snap.source_at().map(|(m, _)| m.to_string());
         let mut handles = None;
         let mut opened = None;
+        let slips = self.snap.open_timeline_clip().is_some() && ui.input(|i| i.modifiers.shift);
         if let Some((mut a, mut b)) = span {
             if let Some(Drag::TapeMark { is_in, frame }) = &self.drag {
-                if *is_in {
-                    a = *frame;
-                } else {
-                    b = *frame;
+                match (slips, *is_in) {
+                    (true, true) => (a, b) = (*frame, b + *frame - a),
+                    (true, false) => (a, b) = (a + *frame - b, *frame),
+                    (false, true) => a = *frame,
+                    (false, false) => b = *frame,
                 }
             }
             let unmarked = self.snap.viewer_marks().is_some_and(Marks::is_empty)
@@ -1402,7 +1404,11 @@ impl Workspace {
                 Some(Drag::TapeMark { is_in, frame }) => {
                     let key = if is_in { "in" } else { "out" };
                     if self.snap.viewer_marks().is_some() {
-                        self.send("viewer.marks.set", json!({ key: frame }));
+                        let mut params = json!({ key: frame });
+                        if slips {
+                            params["slip"] = json!(true);
+                        }
+                        self.set_viewer_marks(params);
                     } else {
                         let order = self.tape_order();
                         self.send("tape.marks.set", json!({ key: frame, "order": order }));
@@ -1523,7 +1529,7 @@ impl Workspace {
         if let Some((inn, out)) = self.viewer_span() {
             let (inn, out) = jogged_mark(is_in, inn, out, by, self.snap.source.frames);
             let (key, value) = if is_in { ("in", inn) } else { ("out", out) };
-            self.send("viewer.marks.set", json!({ key: value }));
+            self.set_viewer_marks(json!({ key: value }));
             return;
         }
         let Some(media) = self.snap.source_at().map(|(m, _)| m.to_string()) else {
@@ -2063,7 +2069,7 @@ impl Workspace {
                 let text = text.trim();
                 if submit && !text.is_empty() {
                     match media {
-                        _ if multi => self.send("viewer.marks.set", json!({ "duration": text })),
+                        _ if multi => self.set_viewer_marks(json!({ "duration": text })),
                         Some(m) => {
                             self.send("media.marks.set", json!({ "media": m, "duration": text }))
                         }

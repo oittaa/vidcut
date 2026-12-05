@@ -179,6 +179,7 @@ pub fn describe_at(
                 .or_else(|| d.track_of("clips"))
                 .unwrap_or_default()
         ),
+        "edit.nudge" => format!("Nudge {} {}", d.clips("clips"), d.by()),
         "edit.replace" => format!("Replace {} with {}", d.clips("onto"), d.clips("clip")),
         "edit.trim" => format!(
             "Trim the {} of {} {}{}",

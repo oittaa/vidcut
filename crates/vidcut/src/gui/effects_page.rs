@@ -1189,6 +1189,7 @@ impl Workspace {
         if page == self.effects_page.page {
             return;
         }
+        self.timeline.gap = None;
         self.leave_inspector();
         if page != Page::Effects {
             self.effects_page.leave();
