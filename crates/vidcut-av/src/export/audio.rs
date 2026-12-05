@@ -1317,21 +1317,19 @@ impl Lane {
                         (None, None) => source.read(n, out),
                     }
                 };
-                let (denoiser, reverb) = (&mut self.denoiser, &mut self.reverb);
+                let denoiser = &mut self.denoiser;
                 let mut clean = |n: usize, out: &mut Vec<f32>| -> Result<()> {
-                    let from = out.len();
                     match denoiser.as_mut() {
-                        Some(d) => d.read(n, out, &mut read)?,
-                        None => read(n, out)?,
+                        Some(d) => d.read(n, out, &mut read),
+                        None => read(n, out),
                     }
-                    if let Some(r) = reverb.as_mut() {
-                        r.run(&mut out[from..]);
-                    }
-                    Ok(())
                 };
                 match self.leveler.as_mut() {
                     Some(leveler) => leveler.read(take, &mut self.scratch, clean)?,
                     None => clean(take, &mut self.scratch)?,
+                }
+                if let Some(reverb) = self.reverb.as_mut() {
+                    reverb.run(&mut self.scratch[..take * ch]);
                 }
                 if let Some(filter) = self.filter.as_mut() {
                     filter.run(&mut self.scratch[..take * ch]);

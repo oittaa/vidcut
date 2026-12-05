@@ -528,7 +528,7 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - Each channel has its own noise profile, which starts at the first frame of the piece.
   - The profile of a bin follows the lowest level of that bin, and it rises slowly.
 - A piece has the `reverb` of its clip when `Reverb::heard` is true.
-  - `Reverberator` gets the sound after `Denoiser` and before the Dialogue Leveler.
+  - `Reverberator` gets the sound after the Dialogue Leveler and before the equalizer.
   - `reverb::echoes` gives the echoes of the early reflections: a delay, a gain and the signs of each echo.
   - On two channels, an echo adds the other channel with its sign (`cross`). On one channel, it has its own sign (`mono`).
   - `Tone` is the shelves of the early reflections. A `Filter` runs it on the sum of the echoes.
@@ -541,7 +541,7 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
 - A piece has the `leveler` of its clip when the switch and a process of its Dialogue Leveler are on.
   - `Leveler::clip` makes it with the rule of a clip. That rule follows the level of the speech before.
   - `Leveler` reads ahead of the piece, as `Isolator` does, so the look ahead adds no delay.
-  - It gets the sound after Voice Isolation, and the equalizer gets the sound after it.
+  - It gets the sound after `Denoiser`. `Reverberator` gets the sound after it.
   - At the start of a piece that does not continue the one before, a new `Leveler` starts with no history.
 - A piece has the `equalizer` of its clip when it changes the sound.
   - `Filter` runs the bands one after the other on each channel, before the gain and the Pan.

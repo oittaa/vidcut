@@ -8836,6 +8836,8 @@ Requests: `grade.sizing.set`, `grade.clear` with `palette` `sizing`, and `grade.
     - The stereo signs, in the order of the delays: + + + − + + − − + − + − − − − +.
     - On a mono track, each tap has a sign. The mono signs, in the order of the delays: + + + + − − − + − − + + − + − +.
     - A tap is on two samples, n − 1 and n. The part on n − 1 is 5 to 21% of the tap. Its rule is not found.
+    - The part on n − 1 changes with the time of the input. The sum of the two samples stays the same (3 shifts).
+    - Thus the Reverb is not time-invariant. The clock that the part follows is not measured.
   - Early Reflection Tone is a low shelf and a high shelf with Q 1/3 on the ER path. A gain of 0 dB gives no shelf.
     - The frequency of a shelf is f0: tan(π f0 / 48000) = tan(π f / 48000) × 10^(∓|g| / 80). f is the shown frequency, and g the gain.
     - The sign is minus for the low shelf and plus for the high shelf.
@@ -8851,13 +8853,23 @@ Requests: `grade.sizing.set`, `grade.clear` with `palette` `sizing`, and `grade.
   - Modulation does not change the render (4 values).
   - The sound stops at the last sample of the clip. The tail does not continue after the clip.
   - The OTIO export and the FCPXML export do not write the Reverb. An OTIO import gives the clips with no effect.
+  - The clip FX run in the order of their list. The Reverb first, then Noise Reduction, is that order to the last bit (3 inputs).
+    - Noise Reduction first is nearest to that order. The difference is −14 to −45 dB in each second (3 inputs).
+  - The Dialogue Leveler of the clip comes before the Reverb (3 cases).
+    - The chain is nearest to that order. The difference is −15 to −22 dB in the speech pauses.
+  - The clip Volume comes after the Dialogue Leveler (3 cases). The Volume and the Reverb are linear, so their order does not show.
+  - The order of the Reverb and the clip Equalizer is not measured.
+  - A clip at 44.1 or 96 kHz goes to 48 kHz before the Reverb (2 cases). Thus its delays in seconds are those of a 48 kHz clip.
+  - A timeline at another sample rate is not measured.
   - vidcut: the Reverb row of the Audio section and `clip.set` set `reverb`. The button of the row opens the Reverb window.
   - vidcut: a level is the gain that it shows. Its top is 6.02 dB.
   - vidcut: the Reverb has the direct path and the ER path. The late path is not built ([todo](todo/effects-library.md)).
     - Thus Reverb Time, Brightness, Reverb Tone and the Reverb level do not change the sound.
   - vidcut: each tap is on the sample n alone ([todo](todo/effects-library.md)).
-  - vidcut: at another sample rate, the delays are the delays at 48 kHz, scaled to that rate. Other rates are not measured.
-  - vidcut: the Reverb comes after Noise Reduction and before the Dialogue Leveler, the equalizer and the clip gain. This order is not measured.
+  - vidcut: a clip goes to the sample rate of the export before the Reverb.
+    - At an export rate other than 48 kHz, the delays are scaled from 48 kHz. These rates are not measured.
+  - vidcut: the order is Voice Isolation, Noise Reduction, the Dialogue Leveler, the Reverb, the equalizer, the Compressor and the clip gain.
+    - Noise Reduction always comes before the Reverb. Their order cannot be changed ([todo](todo/effects-library.md)).
   - vidcut: a clip on a track of more than 2 channels takes no Reverb. A Reverb that a clip keeps on such a track is not heard ([todo](todo/effects-library.md)).
   - vidcut: Room Size and Room Ratio show the values that Length and Width give. They cannot be set.
   - vidcut: an OTIO file keeps the Reverb in the metadata of vidcut. Its export tells that other editors do not hear it.
