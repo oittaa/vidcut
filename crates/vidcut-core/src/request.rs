@@ -161,8 +161,9 @@ pub enum Request {
         /// up at its first used frame. By marker, files with no name go in
         /// timecode order. By timecode, In, Out and marker, files of a row go
         /// in timecode order. With one timecode, such files go by name: a run
-        /// of digits counts as a number, and case and white space play no
-        /// part. Files with the same name go in the given order.
+        /// of digits counts as a number, case plays no part, and white space
+        /// only ends a run of digits. Files with the same name go in the given
+        /// order.
         /// By sound, files of a row go in the order of their places; with one
         /// place, they go in the given order. By sound the answer also has
         /// `unmatched`, the media that match no other file, and `pairs`, how

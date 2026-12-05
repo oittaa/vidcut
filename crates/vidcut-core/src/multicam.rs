@@ -935,12 +935,13 @@ pub fn frames(p: &Project, g: &SyncGroup) -> i64 {
 }
 
 fn name_key(name: &str) -> (Vec<(char, usize, String)>, String) {
-    let low: String = (name.to_lowercase().chars())
-        .filter(|c| !c.is_whitespace())
-        .collect();
+    let low = name.to_lowercase();
     let mut chars = low.chars().peekable();
     let mut parts = Vec::new();
     while let Some(c) = chars.next() {
+        if c.is_whitespace() {
+            continue;
+        }
         if !c.is_ascii_digit() {
             parts.push((c, 0, String::new()));
             continue;

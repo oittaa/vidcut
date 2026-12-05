@@ -168,7 +168,7 @@
   - By `in` or `out`, the marks of the items line up. The start timecode of the whole is 01:00:00:00.
     - One mark counts for each row. By `in`, it is the In of the file with the earliest timecode. By `out`, it is the Out of the file with the latest timecode.
     - With one timecode, by `in` the first file by name counts, and by `out` the last file by name ([D99](#decisions)).
-    - The other files of the row keep their timecode distance from that file. The order of the request plays no part.
+    - The other files of the row keep their timecode distance from that file. The order of the request plays no part, unless two names are the same ([D99](#decisions)).
   - By `marker`, one marker lines up each row (measured in Resolve Studio 21.2.1, 34 multicam clips):
     - A file with no name is a row of its own. Its first marker counts.
     - In a named row, only the file with the earliest start timecode counts. Its first marker lines up the row (7 cases).
@@ -522,7 +522,9 @@
 - **D99. Files with one start timecode in a multicam clip** (§3).
   - Resolve gives such files one fixed order in 20 multicam clips. Its rule is not known ([gotchas](../gotchas.md#resolves-edits)).
   - vidcut puts them in the natural order of their names in the Media Pool. Thus Cam 2 comes before Cam 10.
-  - A run of digits counts as a number. Case and white space play no part. Thus Cam1, Cam 1 and cam 1 are equal.
+  - A run of digits counts as a number. Case plays no part. White space only ends a run of digits.
+  - Thus Cam1, Cam 1 and cam 1 are equal. Shot 1 2 comes before Shot 12, and Clip 1 10 comes before Clip 2 1.
   - Equal names go in the order of their characters. Only identical names go in the order of the request.
   - `multicam.layout`, `multicam.create`, `multicam.clip`, the Sync Clips window and the Sync Bin with no saved group use this order.
+  - `multicam.create` with `rows` keeps the rows as the request gives them. This order then plays no part.
   - By `sound`, a tie of places goes in the order of the request. This decision does not change it.
