@@ -109,6 +109,8 @@ pub enum GuiChange {
     Window(usize),
     TrackerFinds(Vec<vidcut_core::model::WindowFind>),
     TrackerFrame(bool),
+    TrackerHeight(f64),
+    TrackerZoom(f64),
     MaskSettings(bool),
     MaskOverlay(bool),
     ShowStrokes(bool),
@@ -209,6 +211,8 @@ pub struct GuiState {
     pub window: usize,
     pub tracker_finds: Vec<vidcut_core::model::WindowFind>,
     pub tracker_frame: bool,
+    pub tracker_height: f64,
+    pub tracker_zoom: f64,
     pub mask_settings: bool,
     pub mask_overlay: bool,
     pub show_strokes: bool,
@@ -246,6 +250,7 @@ pub struct GuiState {
 pub type GuiDone = Box<dyn FnOnce(std::result::Result<GuiState, String>) + Send>;
 
 pub const MAX_SPEED: f64 = 64.0;
+pub const TRACKER_SCALE_MOST: f64 = 50.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DynamicTrim {
@@ -4077,6 +4082,19 @@ impl Live {
                 self.gui_change(vec![GuiChange::ViewerOverlay(on)], |s| json!(s))
             }
             Request::GuiPage {
+                tracker_height,
+                tracker_zoom,
+                ..
+            } if [tracker_height, tracker_zoom]
+                .into_iter()
+                .flatten()
+                .any(|v| !(1.0..=TRACKER_SCALE_MOST).contains(&v)) =>
+            {
+                Step::Now(Err(Error::usage(format!(
+                    "`tracker_height` and `tracker_zoom` are from 1 to {TRACKER_SCALE_MOST}"
+                ))))
+            }
+            Request::GuiPage {
                 page,
                 grade,
                 layer,
@@ -4087,6 +4105,8 @@ impl Live {
                 window,
                 tracker_finds,
                 tracker_frame,
+                tracker_height,
+                tracker_zoom,
                 mask_settings,
                 mask_overlay,
                 show_strokes,
@@ -4106,6 +4126,8 @@ impl Live {
                     .chain(window.map(GuiChange::Window))
                     .chain(tracker_finds.map(GuiChange::TrackerFinds))
                     .chain(tracker_frame.map(GuiChange::TrackerFrame))
+                    .chain(tracker_height.map(GuiChange::TrackerHeight))
+                    .chain(tracker_zoom.map(GuiChange::TrackerZoom))
                     .chain(mask_settings.map(GuiChange::MaskSettings))
                     .chain(mask_overlay.map(GuiChange::MaskOverlay))
                     .chain(show_strokes.map(GuiChange::ShowStrokes))

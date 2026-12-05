@@ -233,7 +233,7 @@ fn dot(painter: &egui::Painter, at: Pos2, c: &MaskClick, picked: bool) {
     painter.circle_filled(at, radius, color_of(c));
 }
 
-fn clip_frames(c: &Clip) -> (i64, i64) {
+pub(super) fn clip_frames(c: &Clip) -> (i64, i64) {
     (c.content_at(c.start), c.content_at(c.end() - 1))
 }
 
@@ -269,20 +269,20 @@ fn label_step(frames: i64, parts: i64) -> i64 {
     ((frames - 1).max(1) + parts - 1) / parts
 }
 
-fn ruler(ui: &mut Ui, rows: &Rows) -> Option<i64> {
-    let (lo, hi) = rows.frames;
-    let size = Vec2::new(ui.available_width().max(BAR.x), RULER);
+pub(super) fn ruler(
+    ui: &mut Ui,
+    width: f32,
+    (p, clip): (&Project, &Clip),
+    (lo, hi): (i64, i64),
+    (frame, parts): (i64, i64),
+) -> (Rect, Option<i64>) {
+    let size = Vec2::new(width, RULER);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, RULER_BACK);
     let count = hi - lo + 1;
     let span = count.max(1) as f32;
     let x = |f: f32| rect.left() + (f - lo as f32) / span * rect.width();
-    let parts = if rows.hidden {
-        PARTS_HIDDEN
-    } else {
-        PARTS_SHOWN
-    };
     let step = label_step(count, parts);
     let font = egui::TextStyle::Small.resolve(ui.style());
     for f in (lo..=hi).step_by(step as usize) {
@@ -292,23 +292,21 @@ fn ruler(ui: &mut Ui, rows: &Rows) -> Option<i64> {
             true => x((f + step) as f32),
             false => rect.right(),
         };
-        let text = super::thumbnail_timeline::source_timecode(rows.p, rows.clip, f);
+        let text = super::thumbnail_timeline::source_timecode(p, clip, f);
         let galley = painter.layout_no_wrap(text, font.clone(), RULER_MARK);
         if at + LABEL_GAP + galley.size().x <= room {
             let top = rect.center().y - galley.size().y / 2.0;
             painter.galley(Pos2::new(at + LABEL_GAP, top), galley, RULER_MARK);
         }
     }
-    if (lo..=hi).contains(&rows.frame) {
-        let at = x(rows.frame as f32 + 0.5);
+    if (lo..=hi).contains(&frame) {
+        let at = x(frame as f32 + 0.5);
         let color = theme::colors().playhead;
         super::timeline::paint::playhead(&painter, at, rect, rect.bottom(), color);
     }
-    let pointer = resp
-        .interact_pointer_pos()
-        .filter(|_| resp.clicked() || resp.dragged())?;
-    let f = lo + ((pointer.x - rect.left()) / rect.width() * span).floor() as i64;
-    Some(f.clamp(lo, hi)).filter(|f| *f != rows.frame)
+    let pointer = (resp.interact_pointer_pos()).filter(|_| resp.clicked() || resp.dragged());
+    let to = pointer.map(|at| lo + ((at.x - rect.left()) / rect.width() * span).floor() as i64);
+    (rect, to.map(|f| f.clamp(lo, hi)).filter(|f| *f != frame))
 }
 
 fn click_list(ui: &mut Ui, mask: &MagicMask, rows: &Rows, sends: &mut Vec<Asks>) -> Option<usize> {
@@ -324,7 +322,19 @@ fn click_list(ui: &mut Ui, mask: &MagicMask, rows: &Rows, sends: &mut Vec<Asks>)
         .show(ui, |ui| {
             ui.label("");
             ui.label("");
-            if let Some(t) = ruler(ui, rows).and_then(|f| time_of(rows.p, rows.of, f)) {
+            let parts = match rows.hidden {
+                true => PARTS_HIDDEN,
+                false => PARTS_SHOWN,
+            };
+            let width = ui.available_width().max(BAR.x);
+            let (_, to) = ruler(
+                ui,
+                width,
+                (rows.p, rows.clip),
+                rows.frames,
+                (rows.frame, parts),
+            );
+            if let Some(t) = to.and_then(|f| time_of(rows.p, rows.of, f)) {
                 sends.push(vec![("player.seek", json!({ "at": t }))]);
             }
             ui.end_row();
@@ -620,7 +630,7 @@ fn has_clicks(mask: &MagicMask, locked: bool) -> bool {
     !locked && !mask.clicks.is_empty()
 }
 
-fn time_of(p: &Project, of: &GradeOf, frame: i64) -> Option<i64> {
+pub(super) fn time_of(p: &Project, of: &GradeOf, frame: i64) -> Option<i64> {
     time_at(p, of, frame).ok()
 }
 

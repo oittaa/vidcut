@@ -230,6 +230,9 @@
     - The Tracker palette in Window mode tracks the windows of the current node. Pan, Tilt, Zoom, Rotate and Perspective 3D set what a track finds (p. 3313).
     - The tracking data is separate from the window values. A change of the window offsets it from the tracked path (p. 3309).
     - On a frame with no tracking data, the window stays where it was at the first or the last tracked frame (p. 3310).
+    - A track of a window across a transition goes on for the whole video of the clip under the transition (p. 3310):
+      - A Track Forward on the clip before a dissolve goes to the last frame of its video under the dissolve.
+      - A Track Reverse on the clip after a dissolve goes back to the first frame of its video under the dissolve.
     - Copy Track Data and Paste Track Data work between windows of one node. A paste keeps the shape of the window (p. 3311).
     - Clear Selected Track Data deletes the parts of the curves in a box in the graph. Those parts then get linear interpolation (p. 3315).
     - Color > Tracker has these commands (pp. 3308–3309):
@@ -245,6 +248,18 @@
     - Clip and Frame set how a change of a tracked window acts. Clip is the default (p. 3313).
       - In Clip mode, a change of the place of the window moves it along the whole track.
       - In Frame mode, a change of the place or the shape of the window makes a keyframe on the frame of the playhead.
+      - In Frame mode, a change of the place does not move the whole tracked path. The graph blends from keyframe to keyframe (p. 3310).
+    - The Tracker graph shows the tracking data (p. 3314):
+      - Each of the five transforms that a track can find has its own curve. A curve has the color of the label of its box.
+      - A vertical slider at the right of the graph scales the height of the curves.
+      - A horizontal slider under the graph zooms the curves in time.
+      - A ruler above the graph has a playhead. It is locked to the playhead of the viewer and of the Keyframes panel.
+      - A box dragged in the graph selects parts of the curves. A click in the graph removes the box.
+    - The Options menu of the Tracker palette has these commands (p. 3315):
+      - Reset Track Data on Active Window deletes the tracking data of the current window.
+      - Delete Keyframe deletes the keyframes of the graph on the frame of the playhead.
+      - Show Track shows the path of the track.
+      - Copy Track Data and Paste Track Data copy the track data of the current window to another window.
   - A track holds a 3 × 3 matrix for each tracked frame.
   - On a window with no track, a track forward has the identity on the frame where it starts. Each matrix moves a place on that frame to its place on its own frame.
   - Before the first tracked frame, the window is at its place on that frame.
@@ -353,9 +368,20 @@
       - A change of the window or of the clip during the job refuses the track.
       - The palette tracks the windows of a clip grade only.
     - In Frame mode, a change of Size, Pan, Tilt or Rotate in the viewer or in the Window palette goes to a Frame mode keyframe.
+      - vidcut: in Frame mode, a change of the shape acts as in Clip mode ([todo](../todo/window-tracking.md)).
       - On a group grade, a change acts as in Clip mode.
     - The viewer shows each window at its place on the frame, with its track and its Frame mode keyframes. A drag of a tracked window acts through its track.
-    - The graph of the Tracker palette is not there yet ([todo](../todo/window-tracking.md)).
+    - vidcut: the Tracker graph draws Pan, Tilt, Zoom and Rotate of each matrix of the track as curves. Its numbers are those of the playhead frame.
+      - The middle line of the graph is no move. Pan and Tilt count in frame heights, and Zoom counts from 1.
+      - At a height of 1, the largest value of the track fills the graph.
+      - The graph shows the frames of the clip and the frames with tracking data. The ruler shows their source timecode and the Frame mode keyframes.
+      - A click or a drag in the ruler moves the playhead.
+      - A box selects the points in it. Clear Selected Track Data clears the frames from the first to the last selected point.
+      - The Options menu has Reset Track Data on Active Window, Clear Selected Track Data and Delete Keyframe.
+      - Show Track, Copy Track Data and Paste Track Data are not in the menu yet ([todo](../todo/window-tracking.md)).
+      - `gui.page` sets the height of the curves (`tracker_height`) and the zoom in time (`tracker_zoom`). `gui.state` shows them.
+      - The graph has no curve for Perspective 3D ([todo](../todo/window-tracking.md)).
+    - vidcut: a track stops at the first and the last frame of the clip, also under a transition ([todo](../todo/window-tracking.md)).
 
 Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.window.convert`, `grade.window.copy`, `grade.window.paste`, `grade.window.track.set`, `grade.window.track.clear`, `grade.window.track.run`, `grade.window.move.add` and `grade.window.move.remove`.
 
