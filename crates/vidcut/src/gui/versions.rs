@@ -1,7 +1,7 @@
 use eframe::egui;
 use egui_phosphor::regular::CHECK;
 use serde_json::json;
-use vidcut_core::model::{Clip, GradeVersion, Project};
+use vidcut_core::model::{Clip, GradeVersion, Project, VersionKind};
 use vidcut_core::ops::grade_versions::fresh_name;
 
 use super::dialog;
@@ -9,6 +9,7 @@ use super::workspace::Workspace;
 
 struct Naming {
     clips: Vec<String>,
+    kind: VersionKind,
     version: Option<usize>,
     text: String,
     focus: bool,
@@ -21,30 +22,118 @@ pub(super) struct Versions {
 }
 
 pub(super) enum VersionAct {
-    Create,
-    Load(usize),
-    Rename(usize),
-    Delete(usize),
-    DeleteAll,
+    Create(VersionKind),
+    Load(VersionKind, usize),
+    Rename(VersionKind, usize),
+    Delete(VersionKind, usize),
+    ToLocal(usize),
+    DeleteAll(Option<VersionKind>),
     DeleteUnused,
+    Use(VersionKind),
+    Copy(VersionKind),
 }
 
-fn listed(c: &Clip) -> (Vec<GradeVersion>, usize) {
+struct Listed<'a> {
+    local: Vec<GradeVersion>,
+    remote: &'a [GradeVersion],
+    current: usize,
+    on_remote: bool,
+    pooled: bool,
+}
+
+fn listed<'a>(p: &'a Project, c: &Clip) -> Listed<'a> {
+    let media = p.media(&c.media);
+    let remote = media.map_or(&[][..], |m| m.remote_versions.as_slice());
+    let pooled = media.is_some();
     match &c.versions {
-        Some(v) => (v.local.clone(), v.current),
-        None => (vec![GradeVersion::default()], 1),
+        Some(v) => Listed {
+            local: v.local.clone(),
+            remote,
+            current: v.current,
+            on_remote: v.remote,
+            pooled,
+        },
+        None => Listed {
+            local: vec![GradeVersion::default()],
+            remote,
+            current: 1,
+            on_remote: false,
+            pooled,
+        },
     }
 }
 
-pub(super) fn version_label(c: &Clip) -> String {
-    let (local, current) = listed(c);
-    local[current - 1].shown(current)
+impl Listed<'_> {
+    fn of(&self, kind: VersionKind) -> &[GradeVersion] {
+        match kind {
+            VersionKind::Local => &self.local,
+            VersionKind::Remote => self.remote,
+        }
+    }
+
+    fn uses(&self, kind: VersionKind, n: usize) -> bool {
+        self.on_remote == (kind == VersionKind::Remote) && self.current == n
+    }
+
+    fn kind(&self) -> VersionKind {
+        match self.on_remote {
+            true => VersionKind::Remote,
+            false => VersionKind::Local,
+        }
+    }
+}
+
+pub(super) fn version_label(p: &Project, c: &Clip) -> String {
+    let l = listed(p, c);
+    let shown = (l.of(l.kind()).get(l.current - 1))
+        .map_or_else(|| format!("Version {}", l.current), |v| v.shown(l.current));
+    match l.on_remote {
+        true => format!("{shown} (R)"),
+        false => shown,
+    }
+}
+
+pub(super) fn remote_in_use(c: &Clip) -> Option<usize> {
+    c.versions.as_ref().filter(|v| v.remote).map(|v| v.current)
 }
 
 fn item(ui: &mut egui::Ui, on: bool, text: &str, a: VersionAct, act: &mut Option<VersionAct>) {
     if ui.add_enabled(on, egui::Button::new(text)).clicked() {
         *act = Some(a);
         ui.close();
+    }
+}
+
+fn kind_items(ui: &mut egui::Ui, l: &Listed, kind: VersionKind, act: &mut Option<VersionAct>) {
+    let list = l.of(kind);
+    let title = match kind {
+        VersionKind::Local => "Local Versions",
+        VersionKind::Remote => "Remote Versions",
+    };
+    let kept = usize::from(l.kind() == kind);
+    ui.menu_button(title, |ui| {
+        item(
+            ui,
+            true,
+            "Create New Version",
+            VersionAct::Create(kind),
+            act,
+        );
+        let all = VersionAct::DeleteAll(Some(kind));
+        item(ui, list.len() > kept, "Delete All Versions", all, act);
+    });
+    for (i, v) in list.iter().enumerate() {
+        let n = i + 1;
+        let used = l.uses(kind, n);
+        let mark = if used { CHECK } else { "   " };
+        ui.menu_button(format!("{mark}  {}", v.shown(n)), |ui| {
+            item(ui, true, "Load", VersionAct::Load(kind, n), act);
+            item(ui, true, "Rename", VersionAct::Rename(kind, n), act);
+            item(ui, !used, "Delete", VersionAct::Delete(kind, n), act);
+            if kind == VersionKind::Remote {
+                item(ui, true, "Copy to Local", VersionAct::ToLocal(n), act);
+            }
+        });
     }
 }
 
@@ -57,30 +146,26 @@ pub(super) fn version_items(
     let Some(c) = p.clip(clip) else {
         return;
     };
-    let (local, current) = listed(c);
-    let more = local.len() > 1;
-    ui.menu_button("Local Versions", |ui| {
-        item(ui, true, "Create New Version", VersionAct::Create, act);
-        item(ui, more, "Delete All Versions", VersionAct::DeleteAll, act);
-    });
-    for (i, v) in local.iter().enumerate() {
-        let n = i + 1;
-        let mark = if n == current { CHECK } else { "   " };
-        ui.menu_button(format!("{mark}  {}", v.shown(n)), |ui| {
-            item(ui, true, "Load", VersionAct::Load(n), act);
-            item(ui, true, "Rename", VersionAct::Rename(n), act);
-            item(ui, n != current, "Delete", VersionAct::Delete(n), act);
-        });
+    let l = listed(p, c);
+    kind_items(ui, &l, VersionKind::Local, act);
+    if l.pooled {
+        kind_items(ui, &l, VersionKind::Remote, act);
     }
     ui.separator();
-    item(ui, more, "Delete All Versions", VersionAct::DeleteAll, act);
-    item(
-        ui,
-        more,
-        "Delete Unused Versions",
-        VersionAct::DeleteUnused,
-        act,
-    );
+    let more = l.local.len() + l.remote.len() > 1;
+    let all = VersionAct::DeleteAll(None);
+    item(ui, more, "Delete All Versions", all, act);
+    let unused = l.of(l.kind()).len() > 1;
+    let tidy = VersionAct::DeleteUnused;
+    item(ui, unused, "Delete Unused Versions", tidy, act);
+    ui.separator();
+    let (local, remote) = (VersionKind::Local, VersionKind::Remote);
+    let to_local = VersionAct::Copy(local);
+    item(ui, true, "Copy Remote Grades to Local", to_local, act);
+    let to_remote = VersionAct::Copy(remote);
+    item(ui, true, "Copy Local Grades to Remote", to_remote, act);
+    item(ui, true, "Use Local Grades", VersionAct::Use(local), act);
+    item(ui, true, "Use Remote Grades", VersionAct::Use(remote), act);
 }
 
 impl Workspace {
@@ -91,34 +176,50 @@ impl Workspace {
         let Some(c) = p.clip(&clip) else {
             return;
         };
-        let (local, _) = listed(c);
-        let naming = |version: Option<usize>, text: String| Naming {
+        let l = listed(&p, c);
+        let naming = |kind: VersionKind, version: Option<usize>, text: String| Naming {
             clips: clips.clone(),
+            kind,
             version,
             text,
             focus: true,
             first_mark_only: false,
         };
         match act {
-            VersionAct::Create => {
-                self.versions.naming = Some(naming(None, fresh_name(&local)));
+            VersionAct::Create(kind) => {
+                let text = fresh_name(l.of(kind));
+                self.versions.naming = Some(naming(kind, None, text));
             }
-            VersionAct::Rename(n) => {
-                let text = local.get(n - 1).map(|v| v.shown(n)).unwrap_or_default();
-                self.versions.naming = Some(naming(Some(n), text));
+            VersionAct::Rename(kind, n) => {
+                let text = (l.of(kind).get(n - 1))
+                    .map(|v| v.shown(n))
+                    .unwrap_or_default();
+                self.versions.naming = Some(naming(kind, Some(n), text));
             }
-            VersionAct::Load(n) => self.send(
+            VersionAct::Load(kind, n) => self.send(
                 "grade.version.load",
-                json!({ "clips": clips, "version": n }),
+                json!({ "clips": clips, "version": n, "kind": kind }),
             ),
-            VersionAct::Delete(n) => self.send(
+            VersionAct::Delete(kind, n) => self.send(
                 "grade.version.remove",
+                json!({ "clips": clips, "version": n, "kind": kind }),
+            ),
+            VersionAct::ToLocal(n) => self.send(
+                "grade.version.to_local",
                 json!({ "clips": clips, "version": n }),
             ),
-            VersionAct::DeleteAll => self.send("grade.version.remove", json!({ "clips": clips })),
+            VersionAct::DeleteAll(Some(kind)) => self.send(
+                "grade.version.remove",
+                json!({ "clips": clips, "kind": kind }),
+            ),
+            VersionAct::DeleteAll(None) => {
+                self.send("grade.version.remove", json!({ "clips": clips }));
+            }
             VersionAct::DeleteUnused => {
                 self.send("grade.version.remove_unused", json!({ "clips": clips }));
             }
+            VersionAct::Use(kind) => self.send("grade.version.use", json!({ "kind": kind })),
+            VersionAct::Copy(to) => self.send("grade.version.copy", json!({ "to": to })),
         }
     }
 
@@ -198,13 +299,14 @@ impl Workspace {
         match n.version {
             Some(version) => self.send(
                 "grade.version.rename",
-                json!({ "clips": n.clips, "version": version, "name": name }),
+                json!({ "clips": n.clips, "version": version, "name": name, "kind": n.kind }),
             ),
             None => self.send(
                 "grade.version.add",
                 json!({
                     "clips": n.clips,
                     "name": name,
+                    "kind": n.kind,
                     "first_mark_only": n.first_mark_only,
                 }),
             ),

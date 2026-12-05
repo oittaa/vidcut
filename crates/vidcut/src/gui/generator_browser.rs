@@ -10,6 +10,7 @@ use vidcut_core::ops::titles::default_length;
 use vidcut_core::render::Generated;
 use vidcut_core::request::GeneratorSettings;
 
+use super::library::cards_area;
 use super::theme;
 use super::workspace::Workspace;
 
@@ -91,45 +92,47 @@ fn paint(ui: &egui::Ui, rect: Rect, kind: GeneratorKind) {
 
 impl Workspace {
     pub(super) fn generators_panel(&mut self, ui: &mut egui::Ui) {
+        self.generators_cards(ui, false);
+    }
+
+    pub(super) fn generators_cards(&mut self, ui: &mut egui::Ui, flat: bool) {
         let cell = vec2(
             CARD_WIDTH,
             CARD_HEIGHT + ui.spacing().item_spacing.y + ui.text_style_height(&TextStyle::Body),
         );
         let mut grabbed = None;
         let mut doubled = None;
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.label(RichText::new("Generators").strong());
-                ui.horizontal_wrapped(|ui| {
-                    for (label, kind) in CARDS {
-                        ui.allocate_ui_with_layout(cell, Layout::top_down(Align::Min), |ui| {
-                            let (rect, resp) = ui.allocate_exact_size(
-                                vec2(CARD_WIDTH, CARD_HEIGHT),
-                                Sense::click_and_drag(),
+        cards_area(ui, flat, |ui| {
+            ui.label(RichText::new("Generators").strong());
+            ui.horizontal_wrapped(|ui| {
+                for (label, kind) in CARDS {
+                    ui.allocate_ui_with_layout(cell, Layout::top_down(Align::Min), |ui| {
+                        let (rect, resp) = ui.allocate_exact_size(
+                            vec2(CARD_WIDTH, CARD_HEIGHT),
+                            Sense::click_and_drag(),
+                        );
+                        paint(ui, rect, kind);
+                        if resp.hovered() {
+                            ui.painter().rect_stroke(
+                                rect,
+                                2.0,
+                                Stroke::new(1.5, theme::colors().accent),
+                                StrokeKind::Inside,
                             );
-                            paint(ui, rect, kind);
-                            if resp.hovered() {
-                                ui.painter().rect_stroke(
-                                    rect,
-                                    2.0,
-                                    Stroke::new(1.5, theme::colors().accent),
-                                    StrokeKind::Inside,
-                                );
-                            }
-                            ui.add(egui::Label::new(label).truncate());
-                            if resp.drag_started()
-                                && let Some(press) = ui.input(|i| i.pointer.press_origin())
-                            {
-                                grabbed = Some(((kind, label), press));
-                            }
-                            if resp.double_clicked() {
-                                doubled = Some(kind);
-                            }
-                        });
-                    }
-                });
+                        }
+                        ui.add(egui::Label::new(label).truncate());
+                        if resp.drag_started()
+                            && let Some(press) = ui.input(|i| i.pointer.press_origin())
+                        {
+                            grabbed = Some(((kind, label), press));
+                        }
+                        if resp.double_clicked() {
+                            doubled = Some(kind);
+                        }
+                    });
+                }
             });
+        });
         if let Some(((kind, label), press)) = grabbed
             && let Some(p) = self.project_shared()
         {

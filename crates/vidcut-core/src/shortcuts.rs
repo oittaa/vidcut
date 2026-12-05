@@ -2375,7 +2375,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         Action::GradeVersionDefault,
         &["Ctrl+U"],
         "Load the default grade version",
-        Some("The selected clips use their version 1."),
+        Some("The selected clips use version 1 of the kind in use."),
     ),
     own(
         Color,

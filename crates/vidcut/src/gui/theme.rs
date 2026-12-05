@@ -17,6 +17,7 @@ pub const LANE_LINE: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 60);
 pub const WINDOW_ON: Color32 = Color32::from_rgb(220, 50, 50);
 pub const SOLO_SAFE: Color32 = Color32::from_rgb(70, 130, 230);
 pub const AUTOMATION: Color32 = Color32::from_rgb(90, 220, 120);
+pub const REMOTE_LINK: Color32 = Color32::from_rgb(235, 110, 170);
 
 thread_local! {
     static CURRENT: RefCell<Rc<Theme>> =
