@@ -115,7 +115,10 @@
 
 ### 8.3 Copy, cut, paste (p. 723)
 - Ctrl+C copies.
-- Ctrl+X cuts, and closes the gap with a ripple.
+- Ctrl+X cuts. On the Cut page, it closes the gap with a ripple (p. 723). On the Edit page, it lifts.
+  - On the Edit page, the clip goes, a gap stays, and the playhead stays.
+  - On the Cut page, Ctrl+X ripples as Delete does (§8.4), also for the playhead.
+  - vidcut: `edit.cut` takes `lift`, which the Edit page sends. The other pages use the rule of the Cut page.
 - Ctrl+V pastes at the playhead on the tracks that the clips came from.
   - The manual says that the paste overwrites (p. 723).
   - On the Edit page, the paste overwrites. It does not follow the destination controls.
@@ -135,8 +138,11 @@
 - **With one clip selected:**
   - On the Cut page, Delete, Backspace and Shift+Backspace do the same thing.
   - On the Cut page, a delete on Track 1 closes only the part of the gap that is empty on all tracks.
-    - The clips on other tracks over the gap keep their place and their frames.
+    - The clips on other tracks over the start of the gap or inside it keep their place and their frames.
     - The clips after the gap move back with Track 1.
+    - A clip of another track over the end of the gap moves back with the clips after the gap. Track 1 then closes only the part before that clip.
+    - The amount is the same when that clip is on a locked track and stays.
+  - vidcut: Track 1 closes the last part of the gap that is empty on all tracks. Clips of other tracks from the end of that part move back with Track 1.
   - On the Cut page, a clip on another track over Track 1 goes, and nothing moves (D22).
   - On the Edit page, Delete and Shift+Backspace ripple. They take the frames of the clip out of all tracks.
     - A clip of another track inside these frames goes. A clip over their start or their end is cut short. A clip over all of them is cut in two.
@@ -148,10 +154,38 @@
     - A playhead before a stays. It can stay past the new end of the timeline.
     - Where no frames go out, the playhead stays. An example is a clip over Track 1 on the Cut page.
     - The delete of a gap follows the same rule.
-  - vidcut: `edit.delete` and `edit.close_gap` move the playhead by this rule. With several cuts, each cut moves it in turn.
+    - With several cuts, each cut moves it in turn.
+  - vidcut: `edit.delete`, `edit.delete_range`, `edit.close_gap` and `edit.cut` move the playhead by this rule, on each page.
+- **With a locked track, two tracks, a gap or an edit:**
+  - A ripple Delete does not move or cut a locked track.
+    - The other tracks do what they do with no lock.
+    - On the Edit page, the part of a selected clip on a locked track stays.
+    - On the Cut page, the sound of the selected clip on a locked A1 goes, and A1 does not move.
+  - On the Edit page, Delete with clips selected on two tracks takes the frames of all of them out of all tracks.
+  - On the Cut page, Delete with clips selected on two tracks removes all of them, and Track 1 closes.
+    - A selected clip over the gap does not keep the gap open.
+    - For a selected clip on another track, nothing moves.
+  - On the Edit page, a click selects a gap on any track. Delete takes the frames of the gap out of all tracks.
+    - A clip of another track over the gap loses those frames.
+  - On the Cut page, a click selects only a gap on Track 1. Delete closes all of the gap, also under a clip of another track.
+    - The clips of other tracks over the gap keep their place and their frames. The clips after the gap move back with Track 1.
+    - This is not the rule for a deleted clip, which closes only the part that is empty on all tracks.
+    - A click on a gap of another track selects nothing, and Delete changes nothing.
+  - On both pages, Delete with both sides of an edit selected joins the two clips.
+    - This occurs when the second clip starts at the source frame after the last frame of the first, in the same file.
+    - Otherwise an error dialog says that the frames are not adjacent source frames. Nothing changes.
+  - With one side of an edit selected, Delete does nothing and shows no message.
+  - One undo gives back each delete of clips or of a gap.
+- vidcut: Delete with both sides of an edit selected sends `edit.join` with the two clips of the edit. The error tells why they do not join.
+  - With a gap selected, Delete on the Edit page sends `edit.delete_range` with the gap. The other pages send `edit.close_gap`.
+  - Backspace on the Edit page lifts. It does nothing on an edit or a gap. Alt+Delete does the same on each page.
+  - With Ripple On off, Delete does nothing on a gap.
 - vidcut: `edit.delete` does the rule of the Cut page. With `across`, it does the rule of the Edit page.
   - The Edit page sends `across` for Delete and Shift+Backspace. Its Backspace sends `lift`.
-  - Ctrl+X and the other pages use the rule of the Cut page.
+  - With `across`, a ripple keeps the part of a clip on a locked track.
+  - A lift, or a delete with Ripple On off, gives an error when a part of a clip is on a locked track.
+  - With Track 1 locked, a Delete of a gap or a range takes the frames out of the other tracks.
+  - The other pages use the rule of the Cut page. For Ctrl+X, see §8.3.
 - With a timeline In/Out set, it removes that range (D68).
 - D disables or enables the video of a clip.
 - Right-click > Mute silences the audio of a clip.
@@ -424,8 +458,22 @@
     - On the Cut page, one side of an edit ripples: the later clips move.
     - On the Edit page in Selection mode, one side does not ripple. It cuts into the next clip, or it leaves a gap. The manual says the same (p. 945).
     - vidcut: on the Edit page, `,` and `.` send `edit.trim` with `ripple` off. vidcut has no Trim mode yet ([todo](../todo/edit-page.md)).
-    - On the Cut page, `.` with a clip selected moves the clip and its linked sound 1 frame later. On Track 1, it writes over the next clip and leaves a 1-frame gap.
-    - vidcut: on the Cut page, `,` and `.` with clips and no edit selected send `edit.move` with `overwrite`. `,` moves 1 frame earlier, and Shift moves 5 frames.
+  - With a clip selected and no edit, on both pages:
+    - `,` moves the clip 1 frame earlier, and `.` 1 frame later. Shift+`.` moves it 5 frames.
+    - Trim > Nudge > Multiframe Left moves it 5 frames earlier.
+    - The clip writes over the clip that it moves into, and leaves a gap where it was. The other clips of its track do not move.
+    - Its picture and its sound move together. The clip stays selected, and the playhead does not move.
+    - A clip at the timeline start does not move earlier, and nothing shows. A clip at the end makes the timeline longer.
+    - On the Cut page, a clip of another track whose first frame is over the moved Track 1 clip moves with it.
+      - It moves also when it ends after the moved clip.
+      - A clip whose first frame is over another Track 1 clip stays. This is the attach rule of [timeline.md](timeline.md).
+    - On the Edit page, the clips of other tracks do not move.
+    - The menu shows Shift+`,` for Multiframe Left, and the manual names Shift-Comma (p. 945).
+    - vidcut: Shift+`,` moves the clip 5 frames earlier.
+    - vidcut: on both pages, the keys send `edit.nudge`. The Cut page sends `attached`.
+      - A clip of another track that moves with the clip takes its linked clips with it. It writes over what it moves into.
+      - A clip linked to a Track 1 clip that does not move stays, also when it starts over the moved clip.
+      - A clip with a linked part on a locked track stays.
   - On a J/L handle, they move the audio edit, and leave the picture cut (D36).
 - **D25. Moving clips between tracks.**
   - A move gives positions as they are before the move.
@@ -587,6 +635,9 @@
   - No frames are missing, and no fade or transition is between them.
   - With two or more clips selected, the selected clips that meet join.
   - Otherwise the clips at the playhead join. They are selected as for Split (D2).
+    - When a selected clip starts or ends there, only the selected clips join. When they cannot join, nothing joins.
+  - On both pages, Delete with both sides of an edit selected joins the clips of that edit (§8.4).
+  - vidcut: their linked clips that meet each other on one track join too. When such a pair cannot join, nothing joins, and an error tells which.
   - The first part keeps its id.
 - **D52. When the Trim Editor shows** (§8.6; pp. 729–731).
   - These are rules of the Cut page. On the Edit page, the Timeline Viewer shows two or four frames during a trim (pp. 1063–1067).

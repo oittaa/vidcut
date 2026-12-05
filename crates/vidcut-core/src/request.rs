@@ -1286,7 +1286,9 @@ pub enum Request {
     /// Join Match Edit Clips: clips that a split left join back into one.
     /// Two or more `clips` join where they meet. Otherwise the clips that
     /// meet at `at` (default: the playhead) join, only the given ones if
-    /// any are there (decision D49).
+    /// any are there (decision D49). Their linked clips that meet each
+    /// other on one track join too. When such a pair cannot join, nothing
+    /// joins.
     #[serde(rename = "edit.join")]
     EditJoin {
         /// Where the clips meet. Default: the playhead.
@@ -1385,9 +1387,8 @@ pub enum Request {
     },
     /// Delete clips. On V1 it ripples unless `lift`: V1 closes the part
     /// of the gap that is empty on every track, and the clips after it
-    /// follow. Elsewhere gaps close only where V1 has nothing. After a
-    /// ripple that removed the V1 clip under the playhead, returns the
-    /// new `playhead`: the start of that clip.
+    /// follow. Elsewhere gaps close only where V1 has nothing. When a
+    /// ripple moves the playhead, returns the new `playhead`.
     #[serde(rename = "edit.delete")]
     EditDelete {
         clips: OneOrMany<ClipRef>,
@@ -1398,18 +1399,22 @@ pub enum Request {
         #[serde(default)]
         alone: bool,
         /// Ripple every unlocked track: take the frames of the clips out
-        /// of all tracks, as Delete on the Edit page does.
+        /// of all tracks, as Delete on the Edit page does. A clip on a
+        /// locked track stays.
         #[serde(default)]
         across: bool,
     },
-    /// Delete a range on every unlocked track; ripples unless `lift`.
+    /// Delete a range on every unlocked track; ripples unless `lift` or
+    /// Ripple On is off. When the ripple moves the playhead, returns the
+    /// new `playhead`.
     #[serde(rename = "edit.delete_range")]
     EditDeleteRange {
         range: RangeSpec,
         #[serde(default)]
         lift: bool,
     },
-    /// Close the gap containing `at`.
+    /// Close the V1 gap containing `at`. The clips of other tracks after
+    /// the gap move back with V1. A clip that starts in the gap stays.
     #[serde(rename = "edit.close_gap")]
     EditCloseGap { at: TimeSpec },
     /// Move clips to an edit point (`insert`) or over whatever is there
@@ -1426,6 +1431,24 @@ pub enum Request {
         mode: MoveMode,
         #[serde(default)]
         track: Option<String>,
+        /// Act on these clips alone, not on the clips linked to them
+        /// (Linked Selection off). The clips stay in their link groups.
+        #[serde(default)]
+        alone: bool,
+    },
+    /// Nudge clips `by` frames (`.` and `,`). Each clip writes over what
+    /// it moves into, and leaves a gap where it was. The other clips of
+    /// its track do not move. No clip moves before frame 0. With
+    /// `attached`, a clip of another track whose first frame is over a
+    /// moved V1 clip moves with it and with its linked clips (the Cut
+    /// page). A clip linked to a V1 clip that does not move stays.
+    #[serde(rename = "edit.nudge")]
+    EditNudge {
+        clips: OneOrMany<ClipRef>,
+        /// Frames to move: positive is later.
+        by: TimeSpec,
+        #[serde(default)]
+        attached: bool,
         /// Act on these clips alone, not on the clips linked to them
         /// (Linked Selection off). The clips stay in their link groups.
         #[serde(default)]
@@ -1832,7 +1855,8 @@ pub enum Request {
         #[serde(default)]
         cues: Option<OneOrMany<String>>,
     },
-    /// Cut clips (Ctrl+X): copy, then delete with ripple on Track 1. With
+    /// Cut clips (Ctrl+X): copy, then delete them as `edit.delete` does. When
+    /// the ripple moves the playhead, returns the new `playhead`. With
     /// `range` instead of `clips`: copy the parts in that range, then take
     /// them out of every unlocked track and leave a gap (Cut in the
     /// Transcription window). With `cues` instead (`q3`, or `S1@15s`): copy
@@ -1846,6 +1870,10 @@ pub enum Request {
         range: Option<RangeSpec>,
         #[serde(default)]
         cues: Option<OneOrMany<String>>,
+        /// With `clips`: leave a gap, with no ripple (Ctrl+X on the Edit
+        /// page).
+        #[serde(default)]
+        lift: bool,
     },
     /// Paste clips (Ctrl+V) at `at`, each over its own track, keeping their
     /// spacing. Defaults: the GUI's clipboard and playhead. With `insert`

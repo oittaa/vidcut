@@ -36,10 +36,21 @@
 - Owner to decide: keep the volume line on the Cut page, with a drag that sets the clip gain. Reason: it sets levels faster than the Inspector.
 - Measure what Home does on the Cut page. It is not Timeline Start: the viewer plays from an earlier frame to the frame where Home was pressed (4 cases).
 - Measure [ and ] with keyframes, Alt+F, Shift+F, Esc and a tap of J or L on the Cut page.
-- Measure Shift+`,` as a key and one side with a Ctrl+clicked edit on each page. Measure `,` and Shift+`.` with a clip selected on the Cut page, and `.` on the Edit page.
+- Measure one side with a Ctrl+clicked edit on each page.
+- Measure the playhead after a Cut page delete when the playhead is inside the cut.
+- Measure `,` and `.` with a clip selected next to a locked track, with several clips selected, and with a dissolve on the clip.
+- Measure `,` and `.` on the Cut page with a clip of another track over the moved clip. Link that clip to another Track 1 clip.
+- Measure Backspace and Shift+Backspace on an edit and on a gap, on each page.
+- Measure Delete with edits selected on two tracks, and with a gap next to a locked track.
+- Measure Delete on the Cut page with clips of other tracks over both ends of the gap, and over all of it.
+- Measure Ctrl+X of the last clip on the Cut page with the playhead in it.
+- Measure Shift+`,` as a key on each page, with a US keyboard layout.
+- Measure Delete on a through edit whose parts have another speed, other settings or a dissolve.
+- Measure Delete on a through edit whose linked parts do not join, for example with the picture of one part off.
+- Measure the playhead after a Delete of a timeline In/Out range, on each page.
+- Measure a lift and a delete with Ripple On off of a clip with a part on a locked track.
 - Select several tracks on the Audio page with Ctrl+click, and remove them with Delete Tracks.
 - Measure Delete Track on a locked track and on a pair with a locked track, on each page.
-- Measure Delete on each page with a locked track, with clips selected on two tracks, and with an edit or a gap selected.
 - Measure Trim > Roll > Start to Playhead with a clip selected and the playhead outside it. 1 case changed nothing.
 - Measure Paste with a clip selected, with several clips copied together, and into another timeline.
 - The Trim Editor of the Edit page over both viewers, with a close button at the top left and trim buttons under it.
