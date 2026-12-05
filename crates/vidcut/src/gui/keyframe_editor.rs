@@ -427,6 +427,7 @@ pub struct Editor {
     keyed_only: bool,
     tray_all: bool,
     snap_off: bool,
+    flat_off: bool,
     closed: Vec<Group>,
     curves: Vec<KeyParam>,
     names_off: bool,
@@ -2712,6 +2713,9 @@ impl Workspace {
                         eased = Some(e);
                     }
                 }
+                if flat_button(ui, !editor.flat_off).clicked() {
+                    editor.flat_off = !editor.flat_off;
+                }
                 if ui
                     .add(egui::Button::selectable(editor.graph, CHART_LINE))
                     .on_hover_text("Graph")
@@ -2765,7 +2769,7 @@ impl Workspace {
             None => {}
         }
         if let Some(e) = eased {
-            send_parts(self, ease_parts(clip, lanes, &marks, e));
+            send_eases(self, ease_parts(clip, lanes, &marks, e));
         }
         if reverse {
             self.reverse_editor_keys(clip);
@@ -3778,7 +3782,7 @@ impl Workspace {
                     });
                 });
                 if let Some(e) = ease {
-                    send_parts(self, ease_parts(clip, lanes, many, e));
+                    send_eases(self, ease_parts(clip, lanes, many, e));
                 }
             }
         }
@@ -3860,9 +3864,12 @@ impl Workspace {
             }
         }
         if let Some(e) = ease {
-            self.send(
-                "keyframes.set",
-                ease_body(&clip.id, mark.param, &[mark.frame], e),
+            send_eases(
+                self,
+                vec![(
+                    "keyframes.set",
+                    ease_body(&clip.id, mark.param, &[mark.frame], e),
+                )],
             );
         }
         gone
@@ -4160,7 +4167,7 @@ impl Workspace {
                     .selectable_label(current == Some(ease), ease_label(ease))
                     .clicked()
                 {
-                    send_parts(self, ease_parts(clip, &lanes, &marks, ease));
+                    send_eases(self, ease_parts(clip, &lanes, &marks, ease));
                     self.key_editor.menu = None;
                     ui.close();
                 }
@@ -4192,6 +4199,22 @@ fn step_button(ui: &mut egui::Ui, step: KeyStep, on: bool, lit: bool) -> egui::R
         label,
         (on, lit),
         &[(0.0, 0.0), (x, 0.0), (x, 1.0), (1.0, 1.0)],
+    )
+}
+
+fn flat_button(ui: &mut egui::Ui, lit: bool) -> egui::Response {
+    glyph_button(
+        ui,
+        "Flat Handle Mode",
+        (true, lit),
+        &[
+            (0.0, 0.3),
+            (0.0, 0.7),
+            (0.0, 0.5),
+            (1.0, 0.5),
+            (1.0, 0.7),
+            (1.0, 0.3),
+        ],
     )
 }
 
@@ -4597,6 +4620,15 @@ fn listed(names: &[&str]) -> String {
         [one] => (*one).to_string(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
+}
+
+fn send_eases(ws: &Workspace, mut parts: Vec<(&'static str, Value)>) {
+    if ws.key_editor.flat_off {
+        for (_, params) in &mut parts {
+            params["flat"] = json!(false);
+        }
+    }
+    send_parts(ws, parts);
 }
 
 fn send_parts(ws: &Workspace, parts: Vec<(&'static str, Value)>) {
