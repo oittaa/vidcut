@@ -84,19 +84,33 @@
     - The new track has the name Subtitle 1, as a new subtitle track has. It does not take the name of the file.
     - After the insert, the playhead is at the end of the last cue.
     - One undo takes back the cues, the move of the playhead and the end of the timeline.
-    - An insert on a timeline that has a subtitle track is not measured.
+    - With subtitle tracks, the cues go on the enabled subtitle track with the lowest number (4 cases, 2 timelines). They overwrite the cues there.
+    - In one of these cases, Subtitle 1 was disabled and Subtitle 2 was enabled. The cues went on Subtitle 2.
+    - With no subtitle track enabled, the insert made a new track, and that track was enabled (1 case, not a rule).
+    - The playhead does not change where the cues go (2 cases).
+    - An insert of several selected subtitle clips is not measured.
   - Drag a subtitle clip onto a subtitle track, or above the video tracks for a new track. Its first cue goes where you drop it. Measured in Resolve Studio 21.2:
     - The time before the first cue of the file is not kept. The gaps between the cues are kept.
     - A drop on a video or audio track makes a new subtitle track only when the timeline has none.
     - With subtitle tracks, the cues go on Subtitle 1, and they overwrite the cues there. The video and audio tracks do not change.
     - This is so also when Subtitle 1 is disabled and Subtitle 2 is enabled. The destination controls were not read.
-    - A drop on a subtitle track or on the gray area is not measured.
+    - A drop on a subtitle track puts the cues on that track, also on a disabled track (3 cases).
+    - A drag over the space between the subtitle tracks and V1 shows a new subtitle row above the subtitle tracks.
+    - A drop on that row makes a new subtitle track with the cues (2 cases). In both cases the new track was disabled, and Subtitle 1 was enabled.
+    - A drop in the space itself changes nothing (1 case).
+    - With Snapping on, the first cue can move to the edge of a cue near it.
+    - One undo takes back each insert and each drop.
+    - A drop below the audio tracks is not measured.
   - vidcut:
     - Import Media, Import Media Folder and File > Import Subtitle bring in SRT, WebVTT and TTML files. vidcut does not read `.srtx`.
     - A subtitle item in the pool shows the text of its first cue, and how many cues it holds.
     - `subtitles.import` with `media` is Insert Selected Subtitles to Timeline Using Timecode. With no cue to put, it makes no track.
+    - Without `track`, it puts the cues on the shown track. With no shown track, it makes a new track, and that track shows (D56).
+    - An insert of several subtitle items puts them on the same track, one file after the other.
     - With `timecode` false, it counts the times of the file from the start of the timeline.
     - A drop on a subtitle track puts the cues on that track, and they overwrite the cues there.
+    - A drop above the top track makes a new subtitle track, and that track shows (D56).
+    - A drop on the line between two tracks, or below the audio tracks, changes nothing.
   - Details: D58; [gotchas](../gotchas.md#resolves-imports).
 - **Export** (pp. 1247–1248):
   - File > Export Subtitle, or Export Subtitle on a subtitle track header, writes a track as SRT or WebVTT.
@@ -272,7 +286,7 @@
   - These two cues keep their words and keyframes as a split does (D70, §8.12).
   - The new cue has the text "Subtitle", selected in the text box.
   - `subtitles.add` alone does not overwrite. A script that wants the overwrite sends its own `apply`.
-  - `subtitles.set` and `subtitles.move` alone do not overwrite either. Scripts and imports keep the cues that overlap.
+  - `subtitles.set` and `subtitles.move` alone do not overwrite either. Scripts keep the cues that overlap. `subtitles.import` overwrites them.
   - Cues of one track can overlap, and show together.
   - On the timeline, cues that overlap share the height of their track, each in its own lane.
   - Split leaves its text in both parts.

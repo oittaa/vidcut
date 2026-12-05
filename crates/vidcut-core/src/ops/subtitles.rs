@@ -991,9 +991,12 @@ pub fn import(
     if kept.is_empty() && track.is_none() {
         return Ok(imported);
     }
-    let ti = match track {
-        Some(id) => {
-            let ti = target(p, Some(id))?;
+    let existing = match track {
+        Some(id) => p.subtitle_index(id),
+        None => p.subtitles.iter().position(|t| t.shown),
+    };
+    let ti = match existing {
+        Some(ti) => {
             unlocked(p, ti)?;
             for &(_, (s, duration)) in &kept {
                 overwrite(p, ti, s, s + duration)?;
@@ -1001,7 +1004,10 @@ pub fn import(
             ti
         }
         None => {
-            let ti = add_shown_track(p, None);
+            let ti = match track {
+                Some(id) => target(p, Some(id))?,
+                None => add_shown_track(p, None),
+            };
             p.subtitles[ti].language = read.language.clone();
             let style = &mut p.subtitles[ti].style;
             if shared.is_some_and(|a| a != style.line_align()) {
