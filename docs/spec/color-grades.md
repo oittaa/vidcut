@@ -458,6 +458,13 @@
   - Color > Grade Version has Previous Version (Ctrl+B), Next Version (Ctrl+N), Add Version (Ctrl+Y) and Default Version (Ctrl+U).
   - Default Version on a clip with a remote version in use goes to remote Version 1.
   - Previous Version on the first version goes to the last version. Next Version on the last version goes to the first version.
+  - Render Disabled and Enable Flat Pass each show a tick when they are on. The version in use can have them.
+    - A remote version has both. A flag of a remote version is the same for each clip of its source.
+    - While Enable Flat Pass is on, Render Disabled shows no tick. It keeps its value, and a click on it changes it ([gotcha](../gotchas.md#resolves-edits)).
+    - A change of a flag is not an undo step ([gotcha](../gotchas.md#resolves-edits)).
+    - A new version has both flags off. Copy to Local copies no flag.
+    - A thumbnail shows no mark for a flag. The viewers show the grade of a version with Enable Flat Pass.
+  - The Deliver page has no Versions submenu, against p. 3360. The text under its thumbnails shows the version in use.
     - The order is the order of the versions of the kind in use in the menu.
   - Delete Unused Versions on a clip with a local version in use keeps that version, with its name.
     - It deletes the other local versions of the clip. The remote versions stay, and the other clips do not change.
@@ -482,7 +489,8 @@
     - On a clip with a remote version in use, it deletes the remote versions that no clip uses, as p. 3360 says ([gotcha](../gotchas.md#resolves-edits)).
   - `grade.version.to_local` is Copy to Local.
   - `grade.version.set` sets Render Disabled and Enable Flat Pass of a version (`render_disabled`, `flat_pass`).
-    - The submenu of a version shows a tick at each one that is on.
+    - The submenu of a version shows a tick at each one that is on, also at Render Disabled while Enable Flat Pass is on.
+    - Each change of a flag is one undo step.
   - `grade.version.use` is Use Local Grades and Use Remote Grades. `grade.version.copy` is Copy Remote Grades to Local and Copy Local Grades to Remote.
   - Color > Grade Version and the menu of each thumbnail have the items above.
     - Each key acts on the selected thumbnails and the clip at the playhead.

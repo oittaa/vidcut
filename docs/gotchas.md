@@ -785,6 +785,13 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
 - **Use Local Grades and Copy Remote Grades To Local are not undo steps.**
   - The manual says so (p. 3356).
   - vidcut: `grade.version.use` and `grade.version.copy` are each one undo step ([spec §8.36](spec/color-grades.md#836-grade-versions-pp-157158-3054-31103111-33513360)).
+- **Render Disabled shows no tick while Enable Flat Pass is on.**
+  - A version had Render Disabled on. With Enable Flat Pass on too, the menu showed no tick at Render Disabled. With Enable Flat Pass off, the tick was back.
+  - A click on Render Disabled while it showed no tick turned it off.
+  - vidcut: the submenu shows the tick of each flag that is on ([spec §8.36](spec/color-grades.md#836-grade-versions-pp-157158-3054-31103111-33513360)).
+- **A change of Render Disabled or Enable Flat Pass is not an undo step.**
+  - Ctrl+Z and Edit > Undo left the tick as it was.
+  - vidcut: `grade.version.set` is one undo step ([spec §8.36](spec/color-grades.md#836-grade-versions-pp-157158-3054-31103111-33513360)).
 - **A copy of a shared node in the timeline grade does not show a change from a clip.**
   - A copy in a clip was turned off. The node of the timeline grade did not turn grey.
   - Ctrl+D on that node then turned the copies in the clips on. Thus the node was off, and only its drawing was old.

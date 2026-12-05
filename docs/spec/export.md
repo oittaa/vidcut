@@ -505,6 +505,7 @@
   - The Color page and the Deliver page share this selection. The timeline of the Cut and Edit pages has its own selection.
   - `thumbnails` of `selection.set` sets the clips with a red outline, and `selection.get` gives them. A change of the open timeline clears them.
   - The right-click menu has Mark In, Mark Out and Render This Clip. Mark In sets the In at the first frame of the clip. Mark Out sets the Out at its last frame.
+    - It has no Versions submenu, against p. 3360.
   - Render This Clip sets both marks. Each of the three switches Entire Timeline to In/Out Range, in one undo step with the marks.
   - On the Color page, the menu also has Apply Grade ([§8.32](color-grades.md#832-copying-grades-between-clips-pp-33613364-3464)). On the clip at the playhead, it has the group items ([§8.33](color-grades.md#833-color-groups-pp-33763381-3400)).
   - On the Color page, the Thumbnail timeline is over the timeline too. An arrow next to Clips opens the filters.
