@@ -90,6 +90,7 @@ fn pairs_in(before: &[Gray], after: &[Gray], region: &Region) -> Pairs {
 struct Walk<'a> {
     size: (u32, u32),
     region: &'a [[f64; 2]],
+    middle: [f64; 2],
     finds: Finds,
     measurer: Measurer,
     now: Matrix,
@@ -102,12 +103,12 @@ impl Walk<'_> {
         let Some(pairs) = self.measurer.step(frame, &region)? else {
             return Ok(None);
         };
-        let step = self.moved(&pairs, &placed);
+        let step = self.moved(&pairs, on(&self.now, self.middle));
         self.now = flat(times(&step, &self.now));
         Ok(Some(self.now))
     }
 
-    fn moved(&self, pairs: &Pairs, placed: &[[f64; 2]]) -> Matrix {
+    fn moved(&self, pairs: &Pairs, c: [f64; 2]) -> Matrix {
         let (w, h) = (f64::from(self.size.0), f64::from(self.size.1));
         let unit = [
             1.0 / h,
@@ -127,8 +128,6 @@ impl Walk<'_> {
             return SAME;
         };
         let m = times(&times(&inverse(&unit), &m), &unit);
-        let n = placed.len().max(1) as f64;
-        let c = (placed.iter()).fold([0.0, 0.0], |s, q| [s[0] + q[0] / n, s[1] + q[1] / n]);
         let went = on(&m, c);
         let kept = [
             if self.finds.pan { went[0] } else { c[0] },
@@ -215,10 +214,12 @@ pub fn measure(
     let from_plan = inverse(&to_plan);
     let region: Vec<[f64; 2]> = look.region.iter().map(|q| on(&from_plan, *q)).collect();
     let finds = Finds::of(&look.finds);
+    let middle = on(&from_plan, look.middle);
     let walk = || -> Result<Walk<'_>> {
         Ok(Walk {
             size,
             region: &region,
+            middle,
             finds,
             measurer: Measurer::start(size, on_gpu)?,
             now: SAME,

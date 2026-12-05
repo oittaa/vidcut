@@ -11634,6 +11634,7 @@ fn window_run(p: &Project, request: &Request, playhead: Option<i64>) -> Result<W
         way: *way,
         finds,
         region,
+        middle: crate::window_key::middle(&shown, p.frame_size()),
     };
     Ok(WindowRun {
         of,

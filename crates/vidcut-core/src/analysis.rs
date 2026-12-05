@@ -335,6 +335,7 @@ pub struct WindowLook {
     pub way: crate::model::TrackWay,
     pub finds: Vec<crate::model::WindowFind>,
     pub region: Vec<[f64; 2]>,
+    pub middle: [f64; 2],
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

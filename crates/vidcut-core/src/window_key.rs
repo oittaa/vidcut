@@ -370,6 +370,11 @@ pub fn on_middle(m: &Matrix, frame: [f64; 2]) -> Matrix {
     times(&times(&to_middle(frame), m), &to_pixels(frame))
 }
 
+pub fn middle(window: &GradeWindow, frame: [f64; 2]) -> [f64; 2] {
+    let middle = shaped(window, frame).middle;
+    track_on(window, frame).map_or(middle, |m| moved(&m, middle))
+}
+
 pub fn region(window: &GradeWindow, frame: [f64; 2]) -> Vec<[f64; 2]> {
     let tracked = track_on(window, frame);
     let s = shaped_on(window, frame, tracked);

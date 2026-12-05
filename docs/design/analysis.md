@@ -379,7 +379,7 @@ flowchart TD
     - Perspective 3D fits a homography.
     - Zoom and Rotate fit a similarity. Zoom alone fits a scale, and Rotate alone fits a turn.
     - Pan or Tilt alone fits a move.
-  - With Pan or Tilt off, the step moves the middle of the outline only on the axes that are on.
+  - With Pan or Tilt off, the step moves the middle of the window only on the axes that are on (`window_key::middle`).
   - The matrix of each frame is the product of the steps from the start frame.
   - A run in reverse reads parts of `PART_BYTES` forward. It follows the frames of each part in reverse order.
   - A cancel ends the run. The result keeps the frames that the run reached, and `WindowFlow::whole` is false.

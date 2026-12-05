@@ -91,7 +91,7 @@ impl AvEnv {
             .map(|f| format!("{f:?}"))
             .collect::<Vec<_>>()
             .join("+");
-        let region: Vec<i64> = (look.region.iter().flatten())
+        let region: Vec<i64> = (look.region.iter().chain([&look.middle]).flatten())
             .map(|v| (v * 1e3).round() as i64)
             .collect();
         let region = format!("{region:?}");
