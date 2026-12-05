@@ -297,6 +297,7 @@ pub struct Options {
     pub minimize_subtitles: bool,
     pub extend_beyond: bool,
     pub exclusive_solo: bool,
+    pub multiview: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
 }
@@ -322,6 +323,7 @@ impl Default for Options {
             minimize_subtitles: false,
             extend_beyond: false,
             exclusive_solo: false,
+            multiview: true,
             flag_color: ops::MARKER_COLORS[0].to_string(),
             hidden_flags: Vec::new(),
         }
@@ -5743,6 +5745,7 @@ impl Workspace {
         o.jump_frames = set.jump_frames.unwrap_or(o.jump_frames);
         o.minimize_subtitles = set.minimize_subtitles.unwrap_or(o.minimize_subtitles);
         o.exclusive_solo = set.exclusive_solo.unwrap_or(o.exclusive_solo);
+        o.multiview = set.multiview.unwrap_or(o.multiview);
         if let Some(c) = &set.flag_color {
             o.flag_color.clone_from(c);
         }
@@ -5777,6 +5780,7 @@ impl Workspace {
             jump_frames: o.jump_frames,
             minimize_subtitles: o.minimize_subtitles,
             exclusive_solo: o.exclusive_solo,
+            multiview: o.multiview,
             flag_color: o.flag_color.clone(),
             hidden_flags: o.hidden_flags.clone(),
         }

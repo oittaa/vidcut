@@ -418,7 +418,8 @@ Faders:
 
 ## The two-up
 
-- The Trim Editor and Dynamic Trim show two frames, or four while a slip or slide runs.
+- The Trim Editor and Dynamic Trim show two frames, or four while a slip or slide runs. The Multiview Edit Preview of the Edit page does the same during a timeline drag.
+  - Its one frame of the whole timeline is a cell with the plan of `render::flatten` for that frame.
 - `Cells` gives each frame its own engine on the media of the clip (`render::tape`, no sound), with `ManualOutput`. The engines keep their pictures in the cache of the viewer.
 - In each UI frame, `Player::follow` gives each engine its frame and the speed of the trim. The engine decodes ahead as if it plays.
 - The windows behind decode on `vidcut-play-windows`: one at a time across the followed players, and none while a player moves forward.

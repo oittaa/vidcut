@@ -9151,6 +9151,12 @@ pub struct TimelineOptions {
     /// each other track that is not Solo Safe.
     #[serde(default)]
     pub exclusive_solo: Option<bool>,
+    /// Enable Multiview Edit Preview: on the Edit page, the Timeline Viewer
+    /// shows two frames during a ripple or a roll, and four during a slip
+    /// or a slide. Shift held during the drag shows the frame at the
+    /// playhead.
+    #[serde(default)]
+    pub multiview: Option<bool>,
     /// The current flag color, which Mark > Add Flag > Current Selected adds.
     #[serde(default)]
     pub flag_color: Option<String>,

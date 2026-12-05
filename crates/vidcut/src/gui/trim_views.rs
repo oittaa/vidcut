@@ -1,0 +1,256 @@
+use eframe::egui::{self, CursorIcon, Key, Rect, RichText, Sense, pos2, vec2};
+use vidcut_core::model::{Clip, Project};
+use vidcut_core::ops::Edge;
+use vidcut_core::request::{Page, Request};
+
+use super::timeline::gesture::Gesture;
+use super::timeline::tools::first_clip;
+use super::timeline::{EditSel, Side, TrackRef, edits};
+use super::trim_strips::{Ends, ROLL_GRAB, ends, shift_of};
+use super::viewer::TwoUpMode;
+use super::workspace::Workspace;
+use crate::live::PlayerId;
+
+const OUT: &str = "Out (outgoing)";
+const IN: &str = "In (incoming)";
+const BAR: f32 = 30.0;
+
+pub(super) struct Multiview {
+    project: Project,
+    view: View,
+}
+
+enum View {
+    Cells(String, Vec<(i64, &'static str)>),
+    Whole(i64),
+}
+
+fn two(at: i64) -> Vec<(i64, &'static str)> {
+    vec![(at - 1, OUT), (at, IN)]
+}
+
+fn four(c: &Clip) -> Vec<(i64, &'static str)> {
+    vec![
+        (c.start, "First frame"),
+        (c.end() - 1, "Last frame"),
+        (c.start - 1, "Before"),
+        (c.end(), "After"),
+    ]
+}
+
+fn picture_track(p: &Project, clip: &str) -> Option<String> {
+    TrackRef::of_clip(p, clip)
+        .filter(|t| !t.audio)
+        .map(|t| t.id())
+}
+
+fn at_edit(track: Option<String>, at: i64) -> View {
+    match track {
+        Some(track) => View::Cells(track, two(at)),
+        None => View::Whole(at),
+    }
+}
+
+fn nudged(side: Side, (out, inc): Ends) -> Option<Side> {
+    match (side, out.is_some(), inc.is_some()) {
+        (Side::Both, true, true) => Some(Side::Both),
+        (Side::Out | Side::Both, true, _) => Some(Side::Out),
+        (Side::In | Side::Both, _, true) => Some(Side::In),
+        _ => None,
+    }
+}
+
+fn centered(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let id = ui.scope_id().with("centered");
+    let width: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
+    ui.horizontal_centered(|ui| {
+        ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
+        let start = ui.cursor().min.x;
+        add(ui);
+        let used = ui.cursor().min.x - start - ui.spacing().item_spacing.x;
+        if (used - width).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(id, used));
+            ui.ctx().request_repaint();
+        }
+    });
+}
+
+impl Workspace {
+    pub(super) fn multiview(&mut self, shift: bool) -> Option<Multiview> {
+        if self.effects_page.page != Page::Edit || !self.timeline.options.multiview || shift {
+            return None;
+        }
+        let p = self.shown_project()?;
+        let d = self.timeline.drag.as_ref()?;
+        let q = match (&d.drag.gesture, &d.preview.request) {
+            (Gesture::Edits { .. }, _) => d.preview.moved(&p).unwrap_or_else(|| Project::clone(&p)),
+            (_, Some(r)) => {
+                let request =
+                    Request::from_parts(r["method"].as_str()?, Some(r["params"].clone())).ok()?;
+                vidcut_core::editor::trimmed(&p, &request, &crate::env::AvEnv::new()).ok()?
+            }
+            (_, None) => Project::clone(&p),
+        };
+        let view = match &d.drag.gesture {
+            Gesture::Trim {
+                clip,
+                edge,
+                ripple: edits::Ripple::Across,
+                ..
+            } => {
+                let c = q.clip(clip)?;
+                let at = match edge {
+                    Edge::Head => c.start,
+                    Edge::Tail => c.end(),
+                };
+                at_edit(picture_track(&q, clip), at)
+            }
+            Gesture::Trim { clip, edge, .. } => {
+                let c = q.clip(clip)?;
+                View::Whole(match edge {
+                    Edge::Head => c.start,
+                    Edge::Tail => c.end() - 1,
+                })
+            }
+            Gesture::Roll { outgoing, .. } => {
+                at_edit(picture_track(&q, outgoing), q.clip(outgoing)?.end())
+            }
+            Gesture::Edits { lead, .. } => {
+                let at = edits::moved(&d.preview.trims, &q)
+                    .into_iter()
+                    .find(|(was, _)| was == lead)
+                    .map_or(lead.at, |(_, now)| now.at);
+                at_edit((!lead.track.audio).then(|| lead.track.id()), at)
+            }
+            Gesture::Slip { clips } => {
+                let c = first_clip(&q, clips)?;
+                View::Cells(picture_track(&q, &c.id)?, four(c))
+            }
+            Gesture::Slide { clip } => View::Cells(picture_track(&q, clip)?, four(q.clip(clip)?)),
+            _ => return None,
+        };
+        Some(Multiview { project: q, view })
+    }
+
+    pub(super) fn multiview_view(&mut self, ui: &mut egui::Ui, area: Rect, m: &Multiview) {
+        match &m.view {
+            View::Cells(track, cells) => {
+                self.draw_two_up(ui, area, &m.project, track, TwoUpMode::Multiview, cells);
+            }
+            View::Whole(at) => self.draw_whole(ui, area, &m.project, *at),
+        }
+        ui.add_space(4.0);
+        self.clip_edge_hint(ui);
+        self.transport(ui, PlayerId::Timeline, None);
+    }
+
+    pub(super) fn edit_trim_editor(&mut self, ui: &mut egui::Ui, area: Rect, e: EditSel) {
+        let Some(p) = self.shown_project() else {
+            return;
+        };
+        if ui.input(|i| i.key_pressed(Key::Escape)) {
+            self.timeline.set_edit(None);
+            return;
+        }
+        let pictures = Rect::from_min_max(area.min, pos2(area.right(), area.bottom() - BAR));
+        let dragged = self.strip_drawn(&p);
+        let (drawn, at) = match &dragged {
+            Some((q, at)) => (q, *at),
+            None => (&*p, e.at),
+        };
+        self.draw_two_up(
+            ui,
+            pictures,
+            drawn,
+            &e.track.id(),
+            TwoUpMode::TrimEditor,
+            &[(at - 1, OUT), (at, IN)],
+        );
+        let (out, inc) = ends(&p, e);
+        let (out_moved, in_moved) = self.anchored(e.track, (out, inc));
+        let cut = pictures.center().x;
+        let zone = |rect: Rect, label: &str, cursor: CursorIcon| {
+            let r = ui
+                .interact(
+                    rect,
+                    ui.scope_id().with(("trim-picture", label)),
+                    Sense::drag(),
+                )
+                .on_hover_cursor(cursor);
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Unknown, true, label));
+            r
+        };
+        let half = ROLL_GRAB / 2.0;
+        let left = Rect::from_x_y_ranges(pictures.left()..=cut - half, pictures.y_range());
+        let right = Rect::from_x_y_ranges(cut + half..=pictures.right(), pictures.y_range());
+        let divide = Rect::from_x_y_ranges(cut - half..=cut + half, pictures.y_range());
+        let handles = [
+            (
+                Side::Both,
+                out.and(inc)
+                    .map(|_| zone(divide, "Roll the edit", CursorIcon::ResizeColumn)),
+            ),
+            (
+                Side::Out,
+                out.map(|_| zone(left, "Trim the Out", CursorIcon::ResizeWest)),
+            ),
+            (
+                Side::In,
+                inc.map(|_| zone(right, "Trim the In", CursorIcon::ResizeEast)),
+            ),
+        ];
+        let held = self.trim_held(ui, &p, e, &handles);
+        let close = Rect::from_min_size(pictures.left_top() + vec2(8.0, 8.0), vec2(24.0, 24.0));
+        let r = ui
+            .put(close, egui::Button::new(egui_phosphor::regular::X))
+            .on_hover_text("Close Trim Editor");
+        if r.clicked() {
+            self.timeline.set_edit(None);
+            return;
+        }
+        let counts = [
+            (out_moved + shift_of(held, Side::Out), "Out Frames Trimmed"),
+            (in_moved + shift_of(held, Side::In), "In Frames Trimmed"),
+        ];
+        let side = nudged(e.side, (out, inc));
+        let mut by = 0;
+        let mut transition = false;
+        ui.allocate_ui(vec2(ui.available_width(), BAR - 4.0), |ui| {
+            centered(ui, |ui| {
+                let count = |ui: &mut egui::Ui, (n, tip): (i64, &str)| {
+                    ui.label(RichText::new(format!("{n:+}")).monospace())
+                        .on_hover_text(tip);
+                };
+                count(ui, counts[0]);
+                for (n, text, tip) in [
+                    (-5, "-5", "Nudge Trim -5 Frames"),
+                    (-1, "-1", "Nudge Trim -1 Frame"),
+                ] {
+                    let r = ui.add_enabled(side.is_some(), egui::Button::new(text));
+                    if r.on_hover_text(tip).clicked() {
+                        by = n;
+                    }
+                }
+                transition = ui.button("Add Transition").clicked();
+                for (n, text, tip) in [
+                    (1, "+1", "Nudge Trim +1 Frame"),
+                    (5, "+5", "Nudge Trim +5 Frames"),
+                ] {
+                    let r = ui.add_enabled(side.is_some(), egui::Button::new(text));
+                    if r.on_hover_text(tip).clicked() {
+                        by = n;
+                    }
+                }
+                count(ui, counts[1]);
+            });
+        });
+        if let Some(side) = side.filter(|_| by != 0) {
+            self.nudge_edit(side, by);
+        }
+        if transition {
+            self.send("edit.dissolve", self.dissolve_target());
+        }
+        self.trim_dropped(e, held);
+        self.transport(ui, PlayerId::Timeline, None);
+    }
+}

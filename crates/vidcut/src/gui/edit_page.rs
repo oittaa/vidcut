@@ -271,7 +271,7 @@ impl Workspace {
 
     fn edit_viewers(&mut self, ui: &mut egui::Ui) {
         self.overlay_area = None;
-        if !self.two_viewers() {
+        if !self.two_viewers() || self.trim_editor_edit().is_some() {
             self.viewer_panel(ui);
             return;
         }

@@ -3826,6 +3826,22 @@ fn batch(
     Ok(json!({ "results": results }))
 }
 
+pub fn trimmed(p: &Project, request: &Request, env: &dyn Env) -> Result<Project> {
+    let one = |q: &mut Project, r: &Request| match r {
+        Request::EditTrim { .. }
+        | Request::EditRoll { .. }
+        | Request::EditSlip { .. }
+        | Request::EditSlide { .. } => mutate(q, r, env, None, true).map(drop),
+        _ => Err(Error::usage(format!("{} is not a trim", r.method()))),
+    };
+    let mut q = p.clone();
+    match request {
+        Request::Apply { commands, .. } => commands.iter().try_for_each(|r| one(&mut q, r))?,
+        r => one(&mut q, r)?,
+    }
+    Ok(q)
+}
+
 fn mutate(
     p: &mut Project,
     request: &Request,

@@ -202,6 +202,7 @@ pub struct TimelineState {
     pub jump_frames: i64,
     pub minimize_subtitles: bool,
     pub exclusive_solo: bool,
+    pub multiview: bool,
     pub flag_color: String,
     pub hidden_flags: Vec<String>,
 }
