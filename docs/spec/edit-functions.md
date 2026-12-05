@@ -17,7 +17,10 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 - Some functions use this edit point instead of the exact playhead frame.
 - After a time without input, the marker bobs.
 - Then the edit that it selected flashes green. It flashes red if the clip there has no media past its edge.
-- vidcut: the marker does not show while the timeline has an In or an Out, because the edits then use the marks. What Resolve shows then is not measured ([todo](../todo/edit-page.md)).
+- Timeline marks do not move or hide the marker. It stays at the edit nearest the playhead, and that edit strobes green (measured on the Cut page, 7 cases).
+- With a timeline In, an orange chevron shows on the ruler at the In (5 cases). No chevron shows at the Out.
+  - The marked range is a grey bar at the top of the ruler. With a lone In, the bar runs to the end.
+  - vidcut: a light triangle shows at the In and at the Out, and the bar is at the bottom of the ruler ([todo](../todo/edit-page.md)).
 
 ### 7.2 Edit functions
 - **Smart Insert** (p. 697):
@@ -381,16 +384,21 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
   - Ripple Overwrite (Shift+F10) with marks past the end of Track 1 clears them on both pages (measured, 8 cases).
     - The cases are 4 on the Cut page, with Ripple On and Off, and 4 on the Edit page. The page changes nothing.
     - One undo gives the marks back.
-  - vidcut clears them after Insert, Overwrite, Place On Top and Ripple Overwrite on both pages. On the Cut page, it also clears them after Smart Insert and Append.
-  - vidcut: on the Edit page, Append keeps the timeline marks. So do Append at End and Ripple Overwrite of the Timeline Viewer overlay. This is not measured ([todo](../todo/edit-page.md)).
+  - On the Edit page, Append at End (Shift+F12) and the edits of the Timeline Viewer overlay clear them too (measured, 9 cases).
+    - Append at End: with In and Out (2 cases) and with a lone In (1 case). The clip goes at the end.
+    - The overlay: Insert (2 cases), Overwrite (2 cases), Place On Top (1 case) and Append at End (1 case). Each edit except Append goes to the In.
+    - One undo gives the marks back.
+  - vidcut clears them after each edit function on both pages, and after the edits of the overlay.
+  - vidcut: Ripple Overwrite of the overlay keeps them. This is not measured ([todo](../todo/edit-page.md)).
   - vidcut: the other edits keep the timeline marks until you clear them (Alt+X). Such edits are:
     - a drop, and Append to Timeline in the pool menu;
-    - Append in the Transcription window;
-    - Smart Insert of an adjustment clip from the Effects Library. It ignores the marks and goes to the nearest edit.
+    - Append in the Transcription window (not measured);
+    - Smart Insert of an adjustment clip from the Effects Library (not measured). It ignores the marks and goes to the nearest edit.
 - **D7. Insert, Overwrite and Place On Top with timeline marks** (measured on the Edit page, and on the Cut page where it says so).
   - With In and Out, the clip starts at the In with the source In.
     - Its length is the shorter of the timeline range and the source range (9 cases).
     - With too little media for the range, the edit takes the frames up to the end of the clip. No message shows (3 cases).
+    - The edits of the Timeline Viewer overlay gave the same: the timeline range in 2 cases, the source range in 2 cases.
   - With a lone Out and a source with sound, the last frame of the clip is on the Out (5 cases, 3 files).
   - With a lone Out and a picture-only source, the clip starts one file length before the frame after the Out.
     - Overwrite: 13 cases, 5 files. Insert (4 cases) and Place On Top (3 cases): 1 file.

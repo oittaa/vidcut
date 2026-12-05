@@ -1073,11 +1073,7 @@ impl Workspace {
     pub(super) fn edit_from(&mut self, method: &str, sources: Vec<Value>) {
         let playhead = self.snap.timeline.position;
         let multi = self.multi_on();
-        let edit_page = self.effects_page.page == Page::Edit;
         let with_position = |mut s: Value| {
-            if edit_page && method == "edit.append" {
-                s["keep_marks"] = json!(true);
-            }
             match method {
                 "edit.smart_insert" => s["playhead"] = json!(playhead),
                 "edit.insert" => {
