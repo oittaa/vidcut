@@ -1057,6 +1057,12 @@ pub fn delete(
         unlocked(p, ti)?;
     }
     if !(ripple && across) {
+        let ids: Vec<String> = ids
+            .iter()
+            .zip(&on)
+            .filter(|&(_, &(ti, _))| !across || !p.tracks[ti].locked)
+            .map(|(id, _)| id.clone())
+            .collect();
         return delete_clips(p, &ids, ripple);
     }
     let spans: Vec<(i64, i64)> = on
@@ -1730,12 +1736,21 @@ pub fn nudge(p: &mut Project, ids: &[String], by: i64, attached: bool) -> Result
         place(p, *ti, c);
     }
     let main = main_index(p);
-    if attached && moving.iter().any(|(ti, _)| *ti == main) {
+    let over: Vec<(i64, i64)> = moving
+        .iter()
+        .filter(|(ti, _)| *ti == main)
+        .map(|(_, c)| match by > 0 {
+            true => (c.end(), c.end() + by),
+            false => (c.start + by, c.start),
+        })
+        .collect();
+    if attached && !over.is_empty() {
         follow::follow(
             p,
             &before,
             &Edit {
                 placed: &ids,
+                kept: &over,
                 ..Edit::default()
             },
         );

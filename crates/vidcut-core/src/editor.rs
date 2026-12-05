@@ -1394,6 +1394,7 @@ pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
     let moves = match request {
         Request::SubtitlesImport { .. }
         | Request::EditDelete { .. }
+        | Request::EditDeleteRange { .. }
         | Request::EditCloseGap { .. } => result.get("playhead").is_some(),
         Request::EditAppend(_)
         | Request::EditPlaceOnTop { .. }
@@ -4736,7 +4737,10 @@ fn mutate(
         Request::EditDeleteRange { range, lift } => {
             let (a, b) = ctx(p, playhead).range(range)?;
             ops::delete_range(p, a, b, *lift)?;
-            Value::Null
+            match lift {
+                true => Value::Null,
+                false => past_cuts(playhead, &[(a, b)]),
+            }
         }
         Request::EditCloseGap { at } => {
             let at = resolve(p, at, playhead)?;

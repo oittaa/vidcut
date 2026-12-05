@@ -133,9 +133,9 @@
     - A playhead before a stays (3 cases). It can stay past the new end of the timeline.
     - Where no frames go out, the playhead stays. An example is a clip over Track 1 on the Cut page (2 cases).
     - The delete of a gap follows the same rule (2 cases).
-  - vidcut: `edit.delete` and `edit.close_gap` move the playhead by this rule. With several cuts, each cut moves it in turn (not measured).
+  - vidcut: `edit.delete`, `edit.delete_range` and `edit.close_gap` move the playhead by this rule. With several cuts, each cut moves it in turn (not measured).
   - The Sync Lock of the tracks in these cases is not recorded.
-- **Measured in Resolve Studio 21.2.1, with a locked track, two tracks, a gap or an edit (37 cases):**
+- **Measured in Resolve Studio 21.2.1, with a locked track, two tracks, a gap or an edit (41 cases):**
   - A ripple Delete does not move or cut a locked track (Edit page 4 cases, Cut page 2 cases).
     - On the Edit page, the part of a selected clip on a locked track stays (1 case).
     - On the Cut page, the sound of the selected clip on a locked A1 goes, and A1 does not move (1 case).
@@ -162,6 +162,7 @@
   - With Ripple On off, Delete does nothing on a gap.
 - vidcut: `edit.delete` does the rule of the Cut page. With `across`, it does the rule of the Edit page.
   - The Edit page sends `across` for Delete and Shift+Backspace. Its Backspace sends `lift`.
+  - With `across`, a clip on a locked track stays, also in a lift (not measured).
   - Ctrl+X and the other pages use the rule of the Cut page (not measured).
 - With a timeline In/Out set, it removes that range (D68).
 - D disables or enables the video of a clip.
