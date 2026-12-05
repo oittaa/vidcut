@@ -1657,6 +1657,14 @@ pub fn delete_gaps(p: &mut Project) -> Result<Vec<(i64, i64)>> {
     if gaps.is_empty() {
         return Err(Error::invalid("the timeline has no gap between its clips"));
     }
+    let first = gaps[0].1;
+    let moves = (p.tracks.iter())
+        .any(|t| !t.locked && t.sync_lock && t.clips.iter().any(|c| c.end() > first));
+    if !moves {
+        return Err(Error::invalid(
+            "no unlocked track with Sync Lock on has clips after a gap",
+        ));
+    }
     for &(a, b) in gaps.iter().rev() {
         take_out(p, a, b, true, |t| t.sync_lock);
     }

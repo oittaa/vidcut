@@ -14,9 +14,8 @@
 - The preference "Timeline overlay retains the last performed action" (p. 820).
 - Measure a drop from the Media Pool with Ctrl or Shift held.
 - Split marks and preview marks (pp. 973–974, 977).
-- The gap delete of the Edit page ripples only the tracks with Sync Lock on (p. 912). Today each unlocked track ripples.
-- Measure the Trim tool ripple with Sync Lock off and Auto Select on, and the reverse, on more timelines.
-- Measure an Insert of the Edit page with both controls off on V1 and A1, on more timelines: whether V2 and A2 stay.
+- The gap delete of the Edit page ripples only the tracks with Sync Lock on (p. 912).
+- Insert of the Edit page: with both controls off on the destination tracks, V2 and A2 stay, also with their own controls on.
 - Drag and drop of the Edit page: overwrite, Alt or Shift for picture or sound only, new tracks (pp. 890–896).
 - The 2-up and 4-up display of a ripple, a roll, a slip and a slide (pp. 1063–1066).
 - Measure the slide of several selected clips: a block and a clip apart on one track, and clips on two tracks.
@@ -32,7 +31,6 @@
 - The Trim Editor in the place of the Source Viewer (pp. 1067–1068).
 - The length of the fast nudge in the preferences (pp. 945, 1083).
 - Clip moves with the Selection tool: Shift for a track change only, Alt+Up and Alt+Down, and nudge (pp. 943–945).
-- Measure Position Lock with a roll, a trim of one side, Overwrite, a lift, Insert, Alt+Up and Delete on more timelines (p. 907).
 - The volume line, the fade handles and the audio keyframes on the clips of the timeline (pp. 1109–1114).
 - The curve view of the keyframe tray, and the Keyframe Editor in a window of its own (pp. 827, 1255–1264).
 - Flags, Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1012, 1031–1033).

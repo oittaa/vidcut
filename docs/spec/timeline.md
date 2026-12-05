@@ -79,6 +79,7 @@
     - Sync Lock is on at first also on a new track.
     - vidcut: `track.set` with `sync_lock` sets it. Each Shift-click is one undo step.
   - A Shift-click on Auto Select or Sync Lock gives all tracks of that type the opposite state of the clicked control. The tracks of the other type do not change.
+  - vidcut: with Linked Selection on, a video row also stands for the audio tracks under it. Its Lock, Sync Lock and Auto Select set those audio tracks too, also with Shift or Alt.
   - The name is "Video 1" or "Audio 1" at first. A click on it edits it, and Return keeps the new name (pp. 824, 849).
     - vidcut: Esc keeps the old name. An empty name gives the first name back.
   - The number of clips shows only when the track is tall enough (p. 824).
