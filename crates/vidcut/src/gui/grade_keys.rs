@@ -135,6 +135,7 @@ struct Span {
     lo: f64,
     hi: f64,
     clip: Option<Clip>,
+    sizing: Option<InputSizing>,
 }
 
 impl Span {
@@ -142,16 +143,21 @@ impl Span {
         match of.clip() {
             Some(id) => {
                 let c = p.clip(id)?;
+                let sizing = (c.picture.as_ref())
+                    .and_then(|x| x.input_sizing.clone())
+                    .filter(|_| matches!(of, GradeOf::Clip(..)));
                 Some(Self {
                     lo: c.start as f64,
                     hi: c.end() as f64,
                     clip: Some(c.clone()),
+                    sizing,
                 })
             }
             None => Some(Self {
                 lo: 0.0,
                 hi: p.end().max(1) as f64,
                 clip: None,
+                sizing: None,
             }),
         }
     }
@@ -163,7 +169,7 @@ impl Span {
     }
 
     fn sizing(&self) -> Option<&InputSizing> {
-        self.clip.as_ref()?.picture.as_ref()?.input_sizing.as_ref()
+        self.sizing.as_ref()
     }
 }
 

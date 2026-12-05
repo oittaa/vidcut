@@ -7907,11 +7907,13 @@ Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sa
   - The order is the flips, then Width and Height, then Zoom, then Rotate, then Pan and Tilt (not measured).
   - The transform goes into the map from the frame to the source, after the Edit Sizing. Thus the picture is sampled once.
   - A window of the grade moves with the Input Sizing, as it moves with the Edit Sizing (not measured).
-  - The Keyframes panel has a Sizing track under the node tracks, on a clip. The switch at the top has All, Color and Sizing.
+  - The Keyframes panel has a Sizing track under the node tracks, on the grade of a clip. A group grade has no Sizing track.
+  - The switch at the top of the Keyframes panel has All, Color and Sizing.
   - A keyframe of the Sizing track holds every Input Sizing value. Between two keyframes, the numbers blend as the values of a corrector do (not measured). The flips change on the frame of the next keyframe.
   - In All mode, the panel adds, moves and deletes the keyframes of the nodes and of the Sizing track in one undo step.
   - A request with `sizing` acts on the Sizing track only. A request without it acts on the nodes only.
   - The timeline filter Input Sizing shows the clips with a changed Input Sizing.
+  - The resets of the Inspector (`picture.clear`) keep the Input Sizing and its keyframes.
 
 Requests: `grade.sizing.set`, `grade.clear` with `palette` `sizing`, and `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.remove` with `sizing`. `picture.get` gives `input_sizing`.
 

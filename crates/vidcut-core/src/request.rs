@@ -3440,9 +3440,9 @@ pub enum Request {
     /// (its sides and softness), the `dynamic_zoom`, the `composite` (the
     /// composite mode and the opacity), the `stabilization` (its values and
     /// its correction), or all of them when no `tool` is given. Their
-    /// effects and compositions stay. `composition` takes off the
-    /// composition with the motion paths of its trackers, and each picture
-    /// comes as it is.
+    /// effects, compositions, grades and Input Sizing stay. `composition`
+    /// takes off the composition with the motion paths of its trackers, and
+    /// each picture comes as it is.
     #[serde(rename = "picture.clear")]
     PictureClear {
         clips: OneOrMany<ClipRef>,

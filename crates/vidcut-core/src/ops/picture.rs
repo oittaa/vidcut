@@ -2087,6 +2087,7 @@ pub fn clear(p: &mut Project, ids: &[String], tool: Option<PictureTool>) -> Resu
                 composition: old.composition.clone(),
                 grade: old.grade.clone(),
                 scaling: old.scaling,
+                input_sizing: old.input_sizing.clone(),
                 ..Picture::default()
             },
         };
@@ -2117,6 +2118,7 @@ pub fn cleared(old: &Picture, tool: PictureTool) -> Picture {
             grade: old.grade,
             scaling: old.scaling,
             stabilization: old.stabilization,
+            input_sizing: old.input_sizing,
             ..Picture::default()
         },
         PictureTool::Crop => {
