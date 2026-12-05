@@ -461,7 +461,7 @@
     - In a compound clip, t follows the frame of the inner clip that shows. A reversed compound plays the zoom backward, and a frozen one holds it.
     - **Turned on**, it is a pull out from 125%, with Linear. The start box has the size 0.8 and the end box the size 1, both in the middle.
     - **How it plays:** a clip with a Dynamic Zoom is placed over the tracks below it. The viewer and the export draw the same frame.
-    - **In the viewer**, Alt+T shows the boxes on the clip that T uses (§8.15).
+    - **In the viewer**, Alt+T shows the boxes on the clip of the Transform handles (§8.15).
     - The viewer still draws that clip with its Dynamic Zoom, as the output shows it.
     - The boxes on the screen are not the `start` and `end` boxes of the data. They show where these boxes put the picture.
     - The green box shows where the picture is at the start of the clip. The red box shows where it is at the end.

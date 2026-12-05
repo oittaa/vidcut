@@ -2098,11 +2098,12 @@ impl Workspace {
         if fired.pressed(Action::Dissolve) {
             self.send("edit.dissolve", self.dissolve_target());
         }
-        for (action, tool) in [
-            (Action::Transform, PictureTool::Transform),
+        let transform = (self.effects_page.page != Page::Cut)
+            .then_some((Action::Transform, PictureTool::Transform));
+        for (action, tool) in transform.into_iter().chain([
             (Action::Crop, PictureTool::Crop),
             (Action::DynamicZoom, PictureTool::DynamicZoom),
-        ] {
+        ]) {
             if fired.pressed(action) {
                 self.picture_tool(tool);
             }

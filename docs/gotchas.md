@@ -718,6 +718,11 @@ These facts come from measurements in Resolve Studio 21.1.1 and 21.1.2, through 
 
 These facts come from measurements in Resolve Studio 21.2, by hand and through its scripting API.
 
+- **On the Cut page, Ctrl+click and Shift+click select only the clicked clip or edit.**
+  - The manual says that Ctrl+click adds clips anywhere on the timeline, and Shift+click selects a range (p. 719). Ctrl+click selects several edit points (p. 720).
+  - Measured: Ctrl+click and Shift+click on a second clip selected only that clip. A box drag from an empty area selected both.
+  - Measured: a Ctrl+click or a Shift+click on a second edit replaced the selection in 8 tries on 2 timelines. 1 other case trimmed both rolls.
+  - vidcut follows the manual ([spec §8.1](spec/editing.md#81-selection-pp-719720)).
 - **The field "HDR mastering is for" drops a decimal point.**
   - 123.4, then Tab, shows 1234.
   - vidcut does not copy this fault. A typed 123.4 gives 123 cd/m².

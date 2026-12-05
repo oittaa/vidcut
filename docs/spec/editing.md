@@ -4,13 +4,14 @@
 
 ### 8.1 Selection (pp. 719–720)
 - **Clips:**
-  - A click selects. Ctrl+click toggles. Shift+click selects a range.
+  - A click selects. Ctrl+click adds a clip anywhere on the timeline, and takes a selected clip out. Shift+click selects a range (p. 719).
   - A marquee from empty space selects what it touches.
   - A click on empty space, or Ctrl+Shift+A, deselects.
   - Each page keeps its own clip selection. A clip selected on the Cut page was not selected on the Edit page, and the reverse (2 cases).
     - vidcut: the Cut page and the Edit page each keep their own clip selection. The other pages show the selection of the page before them (not measured).
-  - On the Cut page, Ctrl+click and Shift+click on a second clip select only that clip. A box drag from an empty area selects both.
-    - vidcut: on each page, Ctrl+click adds the clip to the selection, and Shift+click selects a range on its track. The owner decides ([todo](../todo/edit-page.md)).
+  - Measured: on the Cut page, Ctrl+click and Shift+click on a second clip selected only that clip. A box drag from an empty area selected both.
+    - This is a fault of Resolve against its manual ([gotchas](../gotchas.md#resolves-edits)).
+    - vidcut follows the manual (p. 719). On each page, Ctrl+click adds the clip to the selection, and Shift+click selects a range on its track.
   - Alt+Shift+V selects all clips under the playhead.
   - Shift+V selects one clip under the playhead (Edit page, pp. 889, 900, 942).
     - It takes the lowest track that has a clip there.
@@ -62,7 +63,7 @@
 - **Edit points:**
   - The pointer at the center of an edit selects both sides (a roll).
   - The pointer just left or right of the edit selects one side (a resize).
-  - Ctrl+click on an edit adds it to the selection. Ctrl+click on a selected edit takes it out.
+  - Ctrl+click on an edit adds it to the selection. Ctrl+click on a selected edit takes it out (p. 720).
   - V selects the edit nearest the playhead. U cycles through both, incoming and outgoing.
   - In both timelines, each selected side of an edit has a bracket on the cut: ] on the outgoing side, [ on the incoming side.
   - A glow is behind each bracket. The glow pulses about once a second.
@@ -410,8 +411,9 @@
     - A roll moves the edit and nothing else (3 timelines on each page).
     - On the Edit page, two rolls selected with Ctrl+click trim together (1 timeline).
     - On the Cut page, a Ctrl+click or a Shift+click on a second edit replaced the selection (8 tries on 2 timelines). `.` then rolled only that edit (5 cases).
-      - 1 other case trimmed both rolls. Thus a trim of two edits on the Cut page is not measured ([todo](../todo/edit-page.md)).
-      - vidcut: on each page, Ctrl+click adds an edit to the selection, and `,` and `.` trim all the selected edits.
+      - 1 other case trimmed both rolls.
+      - The manual says that Ctrl+click selects several edit points (p. 720). Thus this is a fault of Resolve ([gotchas](../gotchas.md#resolves-edits)).
+      - vidcut follows the manual. On each page, Ctrl+click adds an edit to the selection, and `,` and `.` trim all the selected edits.
     - On the Cut page, one side of an edit ripples: the later clips move (3 cases).
     - On the Edit page in Selection mode, one side does not ripple. It cuts into the next clip, or it leaves a gap (3 cases). The manual says the same (p. 945).
     - vidcut: on the Edit page, `,` and `.` send `edit.trim` with `ripple` off. vidcut has no Trim mode yet ([todo](../todo/edit-page.md)).

@@ -3820,18 +3820,20 @@ impl Workspace {
         }
         if c.compound.is_some() {
             ui.separator();
-            item(
-                ui,
-                "Open in Timeline",
-                "compound.open",
-                json!({ "clip": c.id }),
-            );
-            item(
-                ui,
-                "Decompose in Place",
-                "edit.decompose",
-                json!({ "clips": [c.id] }),
-            );
+            let cut_page = self.effects_page.page == Page::Cut;
+            if !cut_page {
+                item(
+                    ui,
+                    "Open in Timeline",
+                    "compound.open",
+                    json!({ "clip": c.id }),
+                );
+            }
+            let decompose = egui::Button::new("Decompose in Place");
+            if ui.add_enabled(!cut_page, decompose).clicked() {
+                self.send("edit.decompose", json!({ "clips": [c.id] }));
+                ui.close();
+            }
             self.clip_angle_menu(ui, c);
         }
         match attributes {
@@ -3863,7 +3865,11 @@ impl Workspace {
                     PictureTool::DynamicZoom,
                 ),
             ] {
-                if ui.button(bindings.named(label, action)).clicked() {
+                let label = match (action, self.effects_page.page) {
+                    (Action::Transform, Page::Cut) => label.to_string(),
+                    _ => bindings.named(label, action),
+                };
+                if ui.button(label).clicked() {
                     self.send("selection.set", json!({ "clips": [c.id] }));
                     if !(c.start..c.end()).contains(&at) {
                         self.send("player.seek", json!({ "at": c.start }));

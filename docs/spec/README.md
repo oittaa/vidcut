@@ -160,7 +160,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Subtitles | yes (p. 702) | yes (pp. 1227–1248) | §8.12 | Cut page |
 | Text-based editing | yes (p. 714) | yes (pp. 994–1009) | §8.13 | Cut page |
 | Titles, generators, effects | yes (pp. 762–766) | yes (pp. 1143–1156, 1175–1197) | §8.14, §8.16, §8.17 | Cut page |
-| Compound clips | New Compound Clip only; Open in Timeline and Decompose in Place are gray (measured) | yes (pp. 1051–1055) | §8.18 | both pages; [owner decides](../todo/edit-page.md) |
+| Compound clips | New Compound Clip only; Open in Timeline and Decompose in Place are gray (measured) | yes (pp. 1051–1055) | §8.18 | New Compound Clip: both pages; Open in Timeline and Decompose in Place: Edit page and Audio page |
 | The Inspector | yes (pp. 733–755) | yes (pp. 918–940) | §8.15 | both pages |
 | The Tools of the viewer | yes (pp. 766–771) | the overlay menu of the Timeline Viewer (p. 815) | §8.15, §8.16 | both pages |
 | The Keyframes tab | yes (pp. 636, 1255) | yes, also in a window of its own (pp. 795, 1255, 1260) | §2 | Cut page |

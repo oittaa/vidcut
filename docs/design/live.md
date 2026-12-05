@@ -628,7 +628,7 @@ The bar and the Jobs button:
 
 **Pictures.**
 
-- T, Shift+T, Alt+T, the clip menu, the Tools row (`Workspace::picture_tools_row`) and `gui.show` set the viewer's tool (`placing::Grab`).
+- T, Shift+T, Alt+T, the clip menu, the Tools row (`Workspace::picture_tools_row`) and `gui.show` set the viewer's tool (`placing::Grab`). T does nothing on the Cut page.
   - The Tools row has Transform, Crop, Dynamic Zoom, Color, Effects Overlay and Smart Reframe.
   - `Grab::show` sets the tool. Only one tool shows at a time.
   - Shift+`, View > Viewer Overlay > Toggle On/Off and `gui.viewer_overlay` call `Workspace::viewer_overlay`.

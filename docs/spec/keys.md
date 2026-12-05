@@ -163,9 +163,9 @@
 | Alt+D | Ducking of the selected clip's track on or off (X11) |
 | Ctrl+D | Change clip or dissolve duration |
 | R† | Change clip speed (D48) |
-| T / Shift+T | Transform / Crop handles on the selected clip, on or off (§8.15) |
+| Shift+T | Crop handles on the selected clip, on or off (§8.15) |
 | Shift+` | The handles of the viewer's tool, off or on (§8.16) |
-| Wheel / Alt+wheel over the picture, with T's handles | Zoom / turn it (§8.15) |
+| Wheel / Alt+wheel over the picture, with the Transform handles | Zoom / turn it (§8.15) |
 | Enter | Edit the selected subtitle (§8.12) |
 | N | Snapping on/off |
 | M / Alt+M | Add or edit / delete marker |
@@ -204,13 +204,13 @@
       - A double-click on a clip in the Media Pool changes the viewer to Source Clip.
       - Not measured: which clip Source Clip shows after Source Tape ([todo](../todo/edit-page.md)).
     - T and A do nothing on the Cut page. They do not change the tool of the Edit page (1 case each).
-      - vidcut: A has no key. T shows the Transform handles ([todo](../todo/edit-page.md)).
+      - vidcut does the same. A has no key, and T does nothing on the Cut page. The Transform button of the viewer's Tools row stays.
     - In the Trim menu, Normal Edit Mode, Trim Mode, Range Selection Mode, Focus Mode and Blade Edit Mode are gray (1 look).
       - Dynamic Trim Mode, Toggle Slip/Slide Mode and Trim Editor are on.
     - Not measured: [ and ] with keyframes; Alt+F, Shift+F and Esc; a tap of J or L.
   - **Edit page:** the keys of the Edit chapters (pp. 795, 889–890, 967–968, 1069–1070). Some keys of §11 do another thing there:
     - F9 is Insert at the playhead, not Smart Insert (pp. 889, 982).
-    - A, T and B choose the Selection, Trim and Blade tools (pp. 950, 1069). In vidcut, T shows the Transform handles.
+    - A, T and B choose the Selection, Trim and Blade tools (pp. 950, 1069). In vidcut, T shows the Transform handles, on the Edit page only.
     - Q goes between the Source Viewer and the Timeline Viewer (p. 795).
     - The manual says that V selects the nearest edit on the lowest track with its Source Track Selector on (p. 902). Measured: V takes the edits of all tracks (D36).
     - The Delete key of a Mac lifts, and Forward Delete ripples (p. 909). On Windows, Backspace lifts, and Delete and Shift+Backspace ripple all tracks (§8.4).
