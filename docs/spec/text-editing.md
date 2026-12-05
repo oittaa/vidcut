@@ -1,0 +1,155 @@
+# Text-based editing
+
+### 8.13 Text-based editing (pp. 714, 994–1009)
+
+- **Transcripts** (pp. 994–1002; Studio):
+  - The Neural Engine transcribes a Media Pool clip or a timeline.
+  - The Transcription window shows the text with its timecodes, the speakers, and the silences as (...).
+  - Its search highlights the matches.
+  - Clear Transcription removes the transcription of a clip (p. 996).
+- **Editing from the text** (pp. 999–1000, 1004–1008), on the Cut page too:
+  - A click on a word moves the playhead to the end of the word.
+  - A drag over words sets In and Out. X selects a sentence.
+  - Delete strikes text through, and leaves its range out of edits. Undelete brings it back.
+  - Remove Silent Portions deletes all (...).
+  - Place on Top, Insert and Append edit the selection into the timeline. Create Subclip and Add Marker use it.
+  - In Timeline Transcription mode, Cut, Paste and Delete on the text do the same to the timeline, from the transcripts of its clips.
+  - Ripple On changes how they act:
+    - Cut leaves a gap, with Ripple On on or off.
+    - With Ripple On, Paste inserts and Delete closes the gap at the word edges.
+    - With Ripple On off, Paste overwrites and Delete leaves a gap.
+    - Paste over selected words takes only as many frames as the words.
+- **vidcut:**
+  - Transcribe Audio, in the right-click menu of a pool item (`media.transcribe`), keeps its words.
+  - Transcribed media show a speech mark, in the pool and on their clips with sound.
+  - Its window tells when the file already has a transcript made with the same settings. Then Transcribe Again makes that transcript again (`again`).
+  - The Transcription window (Transcription in the top bar) shows the words of the source clip, or the words of the timeline from its clips.
+  - The Transcription window has:
+    - a click on a word, a drag over words, X, Delete and Undelete
+    - Remove Silent Portions and Delete Filler Words
+    - Place on Top, Insert, Append, Create Subclip and Add Marker on a source clip
+    - Cut, Paste and Add Marker on the timeline
+    - search: First, Previous, Next, Last and a count of the matches
+    - Edit, Copy and Follow
+    - the Transcript menu and the differences between transcripts
+  - On a source clip, Delete leaves the words out of every edit of the media (`media.leave_out`). This includes the edits of the viewer, of the pool and of scripts.
+  - On a source clip, Create Subclip opens a window with a Name and Create (p. 1005).
+    - The subclip holds the selected words (p. 998). It goes in the bin that the pool shows (p. 864).
+    - `media.subclip` does this. It takes a `range`, a `name` and a `bin`.
+    - A subclip works like any other pool item (pp. 460–461, 885–886).
+    - The words of the subclip come from the transcript of its file.
+  - The Source Clip viewer also makes a subclip, from the In and Out of its clip (pp. 460–461, 885–886).
+    - Mark > Create Subclip and Alt+B open the New Subclip window.
+    - Create Subclip in the menu of the scroll area also opens it. A drag from the viewer to the pool also opens it.
+    - A drop on a bin of the pool moves the clip to that bin. The window does not open.
+    - The window has a Name, Use Full Clip Extents and Create. The subclip goes in the bin that the pool shows (p. 864).
+    - Without an In, the subclip starts at the first frame of the clip. Without an Out, it ends at the last frame.
+    - Use Full Clip Extents makes the subclip hold the whole file (pp. 460–461).
+    - `media.subclip` does this. `full_extents` is the checkbox.
+  - Edit Subclip changes the part of the file that a subclip holds (pp. 461, 886).
+    - It is in the right-click menu of a subclip in the pool, and of a clip of a subclip in the timeline.
+    - The window title is Edit and the name. It shows the Current Subclip times, the New Subclip times and Use Full Clip Extents.
+    - Update stays off until the new times differ from the current times.
+    - Ends is the frame after the last frame of the subclip.
+    - `media.subclip_set` does this. It takes a `range` in frames from the first frame of the file, or `full_extents`.
+    - The clips of the subclip, its marks and its markers stay on the same frames of the file.
+    - A clip outside the new times refuses the change. A synced group outside the new times also refuses it.
+    - A mark outside the new times is cleared.
+    - A marker outside the new times stays and does not show. It shows again when the times hold it.
+  - Add Marker puts a marker at one selected word, or a marker with a duration over more words (p. 998).
+    - On a source clip, the marker is on that clip, at its source frame (`markers.add` with `media`).
+    - The scroll area of the Source Clip viewer shows it. A marker with a duration also shows as a bar (p. 1018).
+    - A double-click on it there opens the marker dialog.
+    - `markers.list` with `media` lists them. `markers.move`, `markers.set` and `markers.remove` take their ids.
+  - On the timeline, Delete takes the words out of every unlocked track (`edit.ripple_delete_words`, D63).
+    - With Ripple On, the gap closes. With it off, a gap is left (`lift`).
+    - The edges move to the quiet points around the words (`quiet`, X14).
+  - On the timeline, Cut takes the selected words out of every unlocked track and leaves a gap (`edit.cut` with `range`).
+  - Copy on the timeline also keeps the selected words for Paste (`edit.copy` with `range`).
+  - Paste puts them in at the first selected word, else at the playhead (`edit.paste`).
+    - With Ripple On, the later clips move to make room (`insert`). With it off, Paste covers what is there.
+    - With words selected, only as many frames as the words are pasted (`duration`).
+  - On the timeline, each gap between clips shows as (...), whatever its length. Thus Delete can close it.
+  - Remove Silent Portions deletes every pause. Each cut is at the quiet points around the pause.
+  - Delete Filler Words deletes the filler words of a language in one step.
+    - The language is the one that the speech model reported, or the one selected beside the button.
+    - Edit… beside the button changes the words of a language for the project or for all projects.
+  - Edit corrects the selected words (`media.words.set`). The undo history keeps the change.
+  - Follow keeps the word under the playhead in view during playback.
+  - While the pointer is over the window, Delete, X, Ctrl+A, Ctrl+C and Esc act on the window. On the timeline, Ctrl+X and Ctrl+V do too.
+  - With speakers, a paragraph starts at each person, under the name of the person.
+  - A double-click on the name of a speaker opens a field for a new name (p. 1001).
+  - vidcut: the right-click menu of the name has Rename, Same Person As and Separate.
+  - Assign To gives the selected words to another person.
+  - Several transcripts of a file:
+    - Transcribe Audio keeps the transcript with the file. It does not keep it in the project.
+    - A file has one transcript for each model and group of settings.
+    - A transcription with the same model and settings replaces the transcript that they made.
+    - The project takes its words from the newest transcript. The Transcript menu of the Transcription window selects another one.
+    - Remove, beside the menu, removes a transcript from the list.
+    - Where the transcripts do not agree, the words have a dotted line under them.
+    - A click on these words shows what each transcript heard. A click on a choice, or its number key, takes those words with their times.
+    - First, Previous, Next and Last go to the differences.
+    - The project keeps the words that it took. They stay when their transcript is removed.
+  - `analyze.words`, `media.leave_out`, `media.words.set`, `edit.ripple_delete_words`, `edit.cut`, `edit.copy` and `edit.paste` do the same by request.
+  - Details: D63, D73; deviations X9 and X14.
+
+## Decisions
+
+- **D63. Word times and cutting them** (§8.13; pp. 1004–1008).
+  - The manual does not say how the time of a word becomes frames.
+  - It does not say what a delete of words that touch cuts.
+  - `analyze.words` answers with each word, its frames, and whether it joins the word before it without a space (`joined`).
+  - The words come from one of these:
+    - the words that the project takes from the transcripts of a media (§8.13), in source frames
+    - the media of each clip, in timeline frames through the range and speed of the clip (a word whose middle is in the clip)
+    - speech heard from the same mix as Create Subtitles from Audio
+  - Only a model that times words can give them:
+    - Parakeet Ultra times words.
+    - Whisper large-v3 times phrases, and Qwen3-ASR gives no times. Thus they are refused.
+    - The estimates used for their cues are never returned as word times.
+  - `edit.ripple_delete_words` takes the named spans out of every unlocked track, and closes the gap, with ripple on or off. With `lift`, a gap is left.
+  - Spans that touch are one cut.
+  - Times go to the nearest frame. A word shorter than a frame still takes one frame.
+  - A cut at the word edges of the model can take the start of the next word, where no pause separates them.
+  - With `quiet`, as the Transcription window cuts, each edge moves to the quietest frame boundary nearby:
+    - It uses the sound of the tracks heard there.
+    - When two boundaries are equally quiet, it takes the nearer one.
+    - The limits that follow apply as far as the transcripts of the clips show the words.
+    - Inward, it moves no further than a third into any word fully inside the cut, whichever track's transcript has the word.
+    - Thus each word that is cut loses its middle.
+    - Outward, it moves only into the pause beside it, up to the next word, within about a tenth of a second.
+    - Without a transcript, the edges stay.
+  - Filler words are marked from built-in lists, one for each of the 25 languages of Parakeet Ultra.
+  - The list is for the language of the transcript, or for the language that `language` names. With neither, no words are marked.
+  - A list for a language in the preferences (`transcripts.fillers`) replaces its built-in list.
+  - The list of a project (`project.set` `fillers`) replaces both.
+  - A word matches whatever its capitals and the punctuation around it.
+  - The Transcription window shows a pause of a second or more between words as (...).
+  - X takes the sentence around a word: from after the last word that ends with . ! ? or … up to the next such word.
+- **D73. Speakers** (§8.13; pp. 997–1001; deviation X9).
+  - The manual's Speaker Detection numbers speakers, and remembers their voices across the clips of a project.
+  - It does not say how a word gets its speaker, or how many speakers there can be.
+  - vidcut numbers the speakers for each run. It uses one of these:
+    - On this computer: MOSS-Transcribe-Diarize for English and Chinese, else NVIDIA's Sortformer.
+    - xAI's diarization, over every file of one request.
+    - Gemini's diarization, over its one request.
+  - MOSS-Transcribe-Diarize can tell more than 4 people apart.
+  - Sortformer works for each file, with up to 4 speakers. More speakers share these 4.
+  - The answer warns when Sortformer tells 4 speakers apart.
+  - The Speakers checkbox names the model selected, when it is known before the run.
+  - With the language on Auto, MOSS is used when the speech model reports English or Chinese. Else Sortformer is used.
+  - If MOSS is not downloaded, `download` downloads it. Without `download`, the run stops and says so.
+  - If MOSS fails, the run stops with its error. The error points to Sortformer under Speakers By.
+  - Create Subtitles from Audio over In–Out hears only that part (deviation X7).
+  - Speakers By, under Advanced (`speaker_model`), selects one of the two models on this computer instead.
+  - Its Automatic also names that model.
+  - A kept transcript is used again only when the selected model told its speakers.
+  - A Gemini request takes 30 minutes of speech at most (`SpeechModel::longest_secs`). More is refused before anything is sent.
+  - The answer warns when Gemini tells 8 speakers apart, its most.
+  - xAI takes 100 words to listen for at most, of 50 characters each. More is refused before anything is sent.
+  - A word gets the speaker heard over most of it.
+  - A person is `Speaker N` until named.
+  - These belong to the project (`speakers.*`): names, colors, speakers joined across files, and words given to another person.
+  - A transcript kept with a file keeps only its numbers.
+  - A cue of Create Subtitles from Audio ends where the person changes, and keeps that person (§8.12).

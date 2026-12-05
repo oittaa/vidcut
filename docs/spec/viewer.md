@@ -1,0 +1,509 @@
+# Viewer
+
+## 4. Viewer (pp. 639–640, 679–693, 713)
+
+### 4.1 Modes
+- **Source Clip** (p. 680):
+  - The Viewer shows the selected pool clip.
+  - It steps through the frames of the clip, at the frame rate of the clip.
+    - The source marks of the clip are on these frames.
+    - vidcut puts the markers of the clip on these frames too.
+    - A still or a sound file has the frame rate of the project.
+  - A scroll area under the picture stands for the whole clip. It has the playhead, a zoomed-in waveform and In/Out handles that you can drag.
+  - vidcut draws the waveform of the whole clip across the scroll area, from the bottom edge up.
+    - With marks, the waveform is green between In and Out, and gray outside them.
+    - Without marks, the waveform is green.
+    - The waveform does not zoom ([gaps](../todo/gaps.md)).
+  - Jog In and Jog Out controls at its ends move the marks frame by frame (p. 692).
+    - Jog In is at the left of the scroll area. Jog Out is at the right.
+    - A drag moves that mark. 8 pixels is one frame (D97).
+    - A click moves that mark one frame later.
+    - `media.marks.set` sets a clip mark. `tape.marks.set` sets a tape mark.
+- **Source Tape** (pp. 680–681, 704–706):
+  - All pool clips play end to end as one tape, in the pool sort order.
+  - The tape steps through frames of the project.
+    - A clip at another frame rate shows the frame that each frame of the tape falls in, rounded down.
+    - The source timecode is that frame of the clip, at the frame rate of the clip.
+  - The clip under the playhead becomes selected in the pool.
+- **Multi Source** (pp. 679, 682):
+  - The Viewer shows the video files and stills of the current bin and its subfolders in a grid. All of them follow one playhead.
+  - `viewer.set` with `multi_source` opens it. It needs no synced group and no timeline.
+  - An audio file gets no cell and is not counted. The title is the count and the bin, for example "3 Clips - S1".
+  - Files line up by file timecode. A saved synced group plays no part.
+  - The scroll area stands for all the material, and it closes the gaps between files.
+  - A grid cell:
+    - Each camera name has one cell. Each file with no camera name has its own cell.
+    - Named cameras come first, by name. The others follow in pool order.
+    - The label is "Camera", then the name. A camera with no name counts from 1 among the unnamed cameras.
+    - The number at the top left stays with the camera.
+    - A camera with no frame at the playhead has no cell, and the grid closes up.
+    - Two files of one camera at one time show the first file.
+  - The grid has the round-up of the square root of its cells as columns. It has no limit on cells.
+  - One camera is active. It plays its sound, edits use it, and it has a red outline and a red corner.
+    - The first camera is the default.
+    - When the active camera has no frame at the playhead, the first cell becomes active. It does not come back by itself.
+  - A click on a cell, or a number key, opens that camera alone (`viewer.set` with `angle` and `alone`).
+    - The title is the file name, the pool selects the file, and the position stays.
+    - A number key also changes the camera in that view.
+    - The close button returns to the grid, with that camera active.
+  - In and Out in the grid are marks of the viewer (`viewer.marks.set`, `viewer.marks.clear`). They are not on the files (p. 682).
+    - A change of bin clears them, sets the position to 0 and makes the first camera active.
+    - Opening a camera alone gives its file these marks, cut at the ends of the file. With no marks, the file loses its marks.
+    - In and Out in the view of one camera are on that file only.
+    - The Duration field takes a typed length (`viewer.marks.set` with `duration`). The Out moves to the In plus it. With no In, the In goes to the first frame. The marks hold exactly the typed length.
+  - An edit in the grid takes the marks' part of the active camera. The marks of the files play no part, and the viewer's marks stay:
+    - An In with no Out takes the file to its end.
+    - An Out with no In counts position 0 as the In.
+    - Marks outside the file: nothing happens.
+    - With no marks, Append does nothing. Smart Insert adds nothing, and the playhead moves to the nearest edit. Ripple Overwrite, Place On Top and Source Overwrite take the whole file, with no empty part.
+    - An In before the file: the part before the file stays empty on the timeline, before the clip (`lead`).
+      - Append: after the last clip.
+      - Smart Insert: at the nearest edit. Later clips move by the empty part plus the clip.
+      - Ripple Overwrite: from the start of the clip at the playhead, or from the timeline In. Later clips move.
+      - Place On Top: from the playhead, or from the timeline In.
+    - Place On Top and Ripple Overwrite keep the clip's length between timeline marks.
+    - Source Overwrite has no empty part, because it lines up by file timecode (`grid`):
+      - The reference is the clip under the playhead if it shows part of the marks, or of the file with no marks. Else it is the first clip that does.
+      - The playhead goes to the clip's end, also on a new track.
+  - An edit in the view of one camera uses the marks of the file. With no marks, it takes the whole file. Then the grid comes back.
+  - Escape leaves the view of one camera, as the close button does.
+  - Multi Source keeps its own active camera and position. A clip open in Source Clip does not change them.
+  - F10 Overwrite in the grid places the marks' part at the playhead, with no empty part. With no marks, it places the whole file (not measured).
+  - A bin with no video files opens an empty grid (not measured).
+- **Timeline** (p. 681):
+  - The Viewer shows the timeline at its playhead, with no scroll area.
+  - Icons mark the first and the last frame of a clip.
+- **Switching:**
+  - Q toggles between Timeline and the last source mode (p. 696).
+  - A click or a drag in the timeline area switches to Timeline (p. 681).
+
+### 4.2 Transport (pp. 640, 687–688, 870–872)
+- The buttons are those of the viewers of the Edit page (p. 870): Previous, Play Reverse, Stop, Play Forward, Next and Loop.
+  - In vidcut, Play Reverse or Play Forward is lit while the viewer plays in its direction.
+- §11 gives the keys.
+- J/K/L shuttle (pp. 696, 871; D54):
+  - Each repeated J or L makes the speed higher, from 2× to 64×.
+  - K held with J or L plays slowly.
+  - K held with a tap of J or L steps a frame.
+- Ctrl+/ loops playback (D51).
+- A drag on the jog control scrubs finely (p. 640, D97).
+  - The Jog control is on the viewer transport, before Previous.
+  - A drag of 8 pixels moves one frame.
+  - `player.seek` moves the playhead the same way.
+
+### 4.3 Timecode (pp. 640, 688, 713–714)
+- **Go to a time:**
+  - Click the timecode field and type.
+  - Or type `=` and a timecode, or `+` or `-` and a value to jump by.
+  - Digits fill a timecode from the right. Each field takes two digits: the hours, the minutes, the seconds and the frames.
+  - A field that the digits do not reach keeps its value from the timecode that the field shows.
+  - Example: `305` on `01:00:12:10` gives `01:00:03:05`.
+  - A value to jump by starts from zero. Thus `+100` jumps 1 second, and `+10000` jumps 1 minute.
+  - At 119.88 and 120 fps, the frames take three digits. Thus `+1000` is 1 second, and `+100` is 100 frames.
+  - The same rule applies in the Duration of Speed Change, the In and Out of a subtitle, and Edit Subclip.
+  - The field of Change Clip Duration starts empty. Thus its digits count from zero.
+  - A value with a unit (`5s`, `450f`) is that duration.
+- **Display:**
+  - The frames of a timecode have as many digits as the last frame of a second: two, or three at 119.88 and 120 fps.
+  - Thus `01:00:00:000` is the hour at 120 fps, and `01:00:00:00` is the hour at 100 fps.
+  - The Cut and Edit pages show three digits there. The timecode field also takes three digits for the frames.
+  - The source modes show source timecode. Timeline mode shows record timecode.
+  - The timecode is drop-frame where the project counts drop-frame (D47).
+  - That default is Auto (D91).
+  - A right-click chooses another count (D91).
+  - There is no KeyKode ([gaps](../todo/gaps.md)).
+- **Stats for Nerds** (vidcut):
+  - The right-click menu of the viewer opens a panel over the picture.
+  - The panel has a group for each of these:
+    - decoding, the picture and how it was made
+    - Upscale and Retime Process
+    - the viewer, playback, the kept pictures and the sound
+  - The group How It Was Made tells about the picture on the screen, also when playback is paused.
+  - The Upscale group shows when the clip under the playhead has Upscale on. It names the upscaler and the factor.
+  - `player stats` shows or hides the panel.
+
+### 4.4 In/Out (pp. 691–693, 700)
+- **Source In/Out:** I/O in a source mode or over a pool thumbnail, or the handles of the scroll area.
+- **Timeline In/Out:**
+  - I/O in Timeline mode, or while you drag the ruler of either timeline.
+  - The range shows on both rulers, and you can drag it there.
+- **Clearing:** Alt+X clears In and Out.
+- **Duration field:**
+  - It shows the marked duration.
+  - A change to it moves the Out mark (p. 693; D60).
+  - It takes a number of frames, + or − and a number to change it by, or a timecode.
+
+### 4.5 Other viewer features
+- Full Screen (Shift+F) fills the display with the viewer.
+  - Shift+F again returns to the page.
+  - The Full Screen button in the top bar does the same thing.
+  - `viewer.frame` with `full_screen` or `page` does it from a script.
+- Enhanced viewer (Alt+F) fills the page with the viewer.
+  - The Media Pool, the timelines and the bars are covered.
+  - Alt+F again returns to the page.
+  - `viewer.frame` with `enhanced` does it from a script.
+- Esc returns to the page from full screen and from the enhanced viewer.
+- Safe areas (pp. 682–683, 1177):
+  - A Safe Area control at the right of the viewer's transport toggles framing guides.
+  - Its menu, and View > Safe Area, pick the framing aspect and the safe-area lines.
+  - Framing aspects:
+    - Social Media: 1:1, 4:5, 9:16, 1.91:1 and 16:9.
+    - Broadcast and Film: Default (the timeline's aspect), 1.33, 1.66, 1.77, 1.85 and 2.35.
+  - Safe-area lines, each on its own: Extents, Action, Title and Center.
+  - The framing box is the chosen aspect, fitted inside the picture.
+  - Default uses the picture itself.
+  - Extents is the boundary of the framing box.
+  - The safe-area lines use that box, also while framing guides are off.
+  - Framing guides shade outside that box when it does not fill the picture.
+  - Action is 93% of the extents width and height, centered. Title is 90% (D90).
+  - Center is a cross through the middle of the extents.
+  - The guides draw in Timeline mode and in both source modes.
+  - They do not draw in the Trim Editor or during Dynamic Trim ([gotchas](../gotchas.md#resolves-edits)).
+  - An export never shows them.
+  - The choice is a user preference (`viewer.guides`), not part of the project.
+  - With no fields, `viewer.guides` toggles framing guides.
+  - A field that is left out stays as it is. `preferences.set` does not toggle.
+- Fast Review plays a long clip faster than a short clip (p. 640, D97).
+  - The Fast Review button is on the viewer transport.
+  - `player.fast_review` turns it on or off. It lasts for this session.
+  - A clip of 10 seconds or less plays at 1×.
+  - A longer clip plays at its length in seconds divided by 10, at most 8×.
+  - Play and Space use that speed. J and L keep their shuttle speeds.
+- Skimming with C held (p. 640).
+  - Hold C and move the pointer across the picture.
+  - The horizontal place of the pointer is the frame.
+  - The playhead goes there with `player.seek`.
+- **D97. Fast Review speed** (p. 640).
+  - The manual says that a long clip plays faster than a short clip.
+  - It does not give the speed.
+  - A clip of 10 seconds or less plays at 1×.
+  - A longer clip plays at its seconds divided by 10.
+  - The speed is at most 8×.
+  - 10 seconds is one short shot. 8× stays slow enough to see the picture.
+  - The jog control and Jog In and Jog Out move one frame for each 8 pixels.
+  - 8 pixels is a small drag, so the scrub stays fine.
+- Audio scrubbing (Shift+S; on by default, p. 876):
+  - A drag of the playhead, and frame steps, play the sound under it (D42).
+  - Timeline > Audio Scrubbing also switches it.
+- Scopes: Resolve shows them on the Color, Media and Deliver pages (pp. 3092–3093).
+  - vidcut: the View menu and the header of the viewer turn on each scope by itself.
+  - vidcut: they are in a column at the right of the viewer picture. The Trim Editor, Dynamic Trim, Multi Source and a synced grid show none.
+  - The lines of the scales and the graticules are orange (90, 72, 20). The labels of the scales are orange (182, 144, 44).
+  - vidcut: the letters of the Vectorscope have the color of the GUI text (not measured).
+  - The Waveform has the modes Y, CbCr and RGB (p. 3103).
+    - Y shows luma. CbCr shows the two color differences over one another. RGB shows red, green and blue over one another (p. 3097).
+    - In RGB mode, the R, G and B buttons turn each graph on and off (p. 3103).
+  - The Parade has the modes RGB, YRGB and YCbCr (p. 3102). It shows the graphs of a mode side by side.
+  - The Option button of each scope opens the options of that scope (p. 3102). A click outside the options closes them.
+    - vidcut: the button is at the corner of the scope, at the right of its name.
+    - vidcut: the scopes menu also has the options of each scope, in a submenu for each scope.
+  - vidcut: Waveform Options and Parade Options set the modes. `viewer.scopes` sets them too.
+  - RGB is the default of the Waveform and of the Parade. R, G and B are on.
+  - vidcut: a graph of red, green or blue is in its color. A graph of Y, Cb or Cr is white.
+    - Resolve's Colorize changes the colors of the graphs (p. 3103). vidcut has no Colorize ([gaps](../todo/gaps.md)).
+  - vidcut: a color difference of zero is at the middle of the scale, code 512.
+  - The Vectorscope has Show Skin Tone Indicator (p. 3103). It shows a line at the traditional In-phase angle, a guide for average skin tone.
+    - The line goes from the center to the circle, at 123.14 degrees counterclockwise from the Cb axis.
+    - Its color is dark gray (63, 63, 63) with the Graticule slider at the middle. It is off by default.
+    - vidcut: Vectorscope Options turns it on. `viewer.scopes` with `skin_tone` turns it on too.
+  - The Histogram shows how many pixels have each value, from black at the left to white at the right (p. 3099).
+    - It has the modes RGB and YRGB (p. 3104). Waveform Scale Style also sets its scale (p. 3093).
+    - vidcut: it has one band for each channel, from top to bottom. Each band fills the area under its curve in its color.
+    - vidcut: the labels of the scale are at the top. Video Level Scopes moves its values as in the Waveform.
+    - The Histogram spans the codes 0 to 1023. With Video Level Scopes, Percentage shows 0 to 100 on it, with no −10 and 110.
+    - The height of a bin is linear in its share of the pixels. At the default Gain, a bin with 1/64 of the pixels fills its band.
+    - A taller bin is cut at the top of its band. The Gain slider sets the height (p. 3104).
+    - vidcut: a bin is one column of the scope (not measured).
+    - RGB is the default. vidcut: Histogram Options sets the mode.
+  - The CIE Chromaticity scope plots the chromaticity of the picture in a CIE 1931 xy graph or a CIE 1976 uv graph (pp. 3099–3100, 3104).
+    - It shows the horseshoe of the visible colors, the black body locus, a triangle of the gamut and its white point (pp. 3099–3100).
+    - A label names the gamut, with the coordinates of its red, green, blue and white (p. 3099).
+    - The Additional Gamut adds a second triangle (p. 3104). vidcut does not have it ([gaps](../todo/gaps.md)).
+    - The gamut is Rec.709 with the D65 white, also on a Rec.2100 ST2084 timeline.
+    - The name of the gamut is at the left of its green corner.
+    - vidcut: each point of the graph is in the color of its chromaticity.
+    - The axes go from 0 to 1. There is a line each 0.1 and a label each 0.2. There is no line at 0.
+    - Short ticks on the two axes mark each 0.025.
+    - The grid, its ticks and the labels of the axes are in the orange of the graticule.
+    - The graph is a square at the left of the scope. The names of the axes are beside the 1.0 labels (pp. 3100–3101).
+    - The name of the gamut and its coordinates are in a column at the right of the scope (pp. 3100–3101).
+    - vidcut: the horseshoe uses the CIE 1931 2-degree observer from 380 nm to 700 nm.
+    - The horseshoe has a short tick outside it each 10 nm, with no numbers.
+    - The black body locus goes from about 1390 K to its end at infinite temperature.
+    - The horseshoe, its ticks and the black body locus are gray (190, 190, 190). The gamut is dark gray (76, 76, 76).
+    - The white point is a small circle in gray (229, 229, 229).
+    - The name of the gamut and the column of coordinates are gray (152, 152, 152).
+    - In a graph with a side of 1270 px, the ticks of the horseshoe are about 12 px long. The ticks of the axes are 14 px long.
+    - At that size, the circle has a radius of 6 px.
+    - vidcut: these lengths are in proportion to the side of the graph. The radius of the circle is 2 px or more (not measured).
+    - CIE 1931 xy is the default. vidcut: CIE Chromaticity Options sets the graph.
+  - Waveform Scale Style sets the scale of the Waveform, the Parade and the Histogram (p. 3093). `viewer.scopes` with `scale` sets it too.
+  - The choices are 10-bit, 12-bit, Percentage, mV and HDR (ST.2084/HLG). 10-bit is the default.
+  - Each scale spans the full range of the code values.
+  - 10-bit has a line each 128, 12-bit each 512, Percentage each 10, and mV each 100.
+  - HDR has lines at 0, 1, 10, 100, 1000 and 10000 nits on the PQ curve.
+  - HDR also has dashed lines with no label between those lines.
+    - The dashed lines are at 26, 203 and 2000 nits (p. 3092).
+  - HDR is the same scale on a Rec.2100 ST2084, a Rec.2100 HLG and a Rec.709 timeline. It uses the PQ curve.
+    - The manual says that without color management, the HDR scale always shows HDR levels (p. 256).
+  - The same menu has Video Level Scopes and Data Level Scopes (p. 3095). Data Level Scopes is the default.
+    - Video Level Scopes changes only what the scopes show. The monitor and the export do not change (p. 3095).
+    - The figure on p. 3095 shows full-range white at code 940 of the 10-bit scale with Video Level Scopes.
+    - With Video Level Scopes, the Waveform and the Parade show black at code 64 and white at code 940.
+    - The lines and labels of 10-bit stay where they are.
+    - vidcut: the lines of 12-bit stay too (not measured).
+    - The lines and labels of Percentage, mV and HDR move with the picture.
+      - Percentage: 0 is on code 64 and 100 on code 940. Lines at −10 and 110 are added.
+      - mV: 0 is on code 64 and 700 on code 940.
+      - HDR: each line is on code 64 plus 876 times the PQ value of its nits. This holds for the dashed lines too.
+    - The Vectorscope does not change.
+    - `viewer.scopes` with `video_levels` sets it.
+
+## Decisions
+
+- **D16. Mark Out includes the frame under the playhead,** as in Resolve.
+  - Ranges are stored half-open: O at frame `f` stores `out = f + 1`.
+- **D17. Source Tape In/Out** (p. 692).
+  - In Source Tape mode, I/O mark the tape.
+  - The marks are kept as tape frames, with the pool order of that moment.
+  - Thus an edit takes the same span, whatever the pool shows later.
+  - Within one clip, the marks are also the source marks of that clip (D5).
+  - An edit puts the span as one block, in one undo step.
+  - When one of its clips is removed or relinked, the marks are cleared.
+- **D42. Audio scrubbing** (§4.5; p. 876).
+  - The manual says only that a drag of the playhead plays the sound.
+  - A frame step, and every move of a paused playhead, plays that frame of the mix.
+  - The frame is faded over 3 ms, against clicks.
+  - It plays forward, also when stepping back: a reversed frame is not heard as backward.
+  - A newer frame replaces any frame that waits. Thus a held key does not pile up frames.
+  - Backward play plays the sound reversed.
+- **D47. Drop-frame timecode** (§4.3).
+  - At 29.97, 59.94 and 119.88 fps, record timecode can count drop-frame, as Resolve's project settings offer.
+  - Resolve refuses it at other rates, also at 23.976, 47.952 and 95.904.
+  - Each minute, drop-frame skips the frame numbers 00 and 01, except each tenth minute.
+    - At 59.94, it skips 00–03.
+    - At 119.88, it skips 000–007. Thus ten minutes have 71,928 frames, which is 600 s at 119.88 fps.
+  - New Project and Project Settings offer it.
+  - It turns on when the media's timecode counts drop-frame, in two cases:
+    - The first video sets the format (D37).
+    - An OTIO import goes into an empty timeline.
+  - It shows as `;` before the frames.
+  - When you type a timecode, `;` means drop-frame. So does `:` in a drop-frame project.
+  - A skipped label is refused. Digits that fill one land on the first frame of the minute.
+- **D51. Loop** (§4.2; p. 640).
+  - The manual says only that Loop Playback loops.
+  - With Loop on, play that reaches the end continues from the start.
+  - With both In and Out set in the viewer, play that reaches the Out continues from the In.
+  - Play from past the Out runs to the end, then continues from the In.
+  - Backward play loops in the opposite direction.
+  - The sound continues without a break.
+  - Loop is off at the start, and it is not in the project.
+- **D54. Slow play with K** (§4.2; pp. 731, 871).
+  - The manual gives no speed, and no duration for a tap.
+  - Resolve plays at half speed with the sound slowed, in playback and in Dynamic Trim.
+  - With K held, a J or L released within 0.25 s is a tap.
+  - On release, a tap steps a frame (not measured)
+  - In Dynamic Trim, a tap trims one frame.
+  - Held longer, J or L plays in that direction at half speed until J, L or K is released.
+  - In Dynamic Trim, it runs the trim at half speed.
+  - The run then applies as K applies it, as one undo step, as in D32 (not measured)
+  - vidcut: the sound plays slowed, with its pitch kept, as at any speed other than 1×. It does so forward and backward, on every system.
+  - Measured in Resolve 21.2 on Windows: Play Slow (Shift+K) at 0.5x keeps the pitch of a 1 kHz tone, forward and backward.
+    - The manual names pitch-corrected slow play only for macOS (p. 871).
+    - Not measured: K held with J or L, other slow speeds, and Linux.
+  - The repeats of a held key are not presses. Thus L held alone plays at 1×.
+- **D60. The Duration field** (§4.4; p. 693).
+  - The manual lists what the field takes. It does not say how it reads it, or what it counts from.
+  - A number alone is frames (`48`). It is not digits that fill a timecode, as in the timecode field (§4.3).
+  - A timecode, or a time with a unit (`00:00:02:00`, `2s`), is that duration.
+  - `+` or `−` before either changes the duration shown by that amount (`+12`, `-5`).
+  - The Out moves to the In plus the new duration.
+  - With no In, the duration counts from the first frame of the clip or the timeline. That frame becomes the In.
+  - With no Out, the duration shown runs to the end of the clip or the timeline.
+  - A duration of less than one frame is refused.
+  - A source Out past the end of the media is refused.
+  - `marks.set` and `media.marks.set` take the same values as `duration`.
+- **D74. Dragging marks on a ruler** (§4.4; pp. 691–693).
+  - The manual says that you can drag the timeline In/Out and markers on the rulers.
+  - It does not say which part of a ruler grabs them.
+  - The bottom strip of a ruler, where the In/Out flags and the markers are drawn, drags them.
+  - Over a mark, the pointer becomes a left-right arrow.
+  - The rest of the ruler, and the space under the tracks of the lower timeline, move the playhead.
+  - A dragged mark is drawn where it goes. The change occurs on release.
+- **D90. Safe Area sizes** (§4.5; pp. 682–683, 1177).
+  - The manual does not give the Action and Title sizes as percents of the frame.
+  - Action safe is 93% of the extents width and of its height, centered.
+  - Title safe is 90% of the extents width and of its height, centered.
+  - These are the values in SMPTE ST 2046-1 and EBU R 95.
+  - Title layout still uses 90% of the picture (D65). The overlay uses the same share of the extents.
+  - The extents are the framing box. Default framing uses the picture.
+- **D91. The viewer timecode menu** (§4.3; pp. 713–714).
+  - Auto is the default. It follows the viewer.
+  - Source modes show Source Timecode.
+  - Timeline mode shows record timecode.
+  - Source Timecode is the media frame on screen plus the file start timecode, at the frame rate of the clip.
+  - A file without a start timecode starts at 00:00:00:00.
+  - Source Frame is that frame as a whole number, from 0.
+  - Record Timecode is the playhead on screen plus the timeline start.
+  - Record Frame is that playhead as a whole number, from 0.
+  - On a tape, Source Frame is the frame of the clip that the tape shows.
+  - Record Frame on a tape is the frame along the tape.
+  - On the timeline, the source frame is the frame of the media of the top shown clip.
+  - `FileClock::frame` gives it, so a speed is included.
+  - In the timeline viewer of the Edit page, Source Timecode counts at the frame rate of the media. Source Frame counts frames of the media.
+  - A gap, a title, a generator, or a compound has no source frame.
+  - The field then shows a dash.
+  - Timer 2 is the playhead as a timecode from 0.
+  - It ignores the timeline start. It has no reset.
+  - Timer 1 is the playhead minus a zero, as a timecode from 0.
+  - Reset Timer 1 stores the playhead on screen as that player's zero.
+  - The other player's zero stays.
+  - Until a reset, Timer 1 matches Timer 2.
+  - The count and the zeros last for the session.
+  - They are not in the project, and not in `preferences.toml`.
+  - A new session starts at Auto, with no zeros.
+  - Opening a project leaves them.
+  - Drop-frame follows D47.
+  - A timecode uses `;` before the frames when the project drops frames.
+  - A frame count has no drop-frame mark.
+  - Copy Timecode copies the text in the field.
+  - `player.state` returns that text, the count, and the zeros.
+  - Paste Timecode and Enter move the playhead on screen to that count.
+  - In Auto, a source viewer reads a typed timecode as Source Timecode. Thus the text that the field shows goes to the frame on screen.
+  - A typed frame count is a whole number.
+  - Digits in a frame count are not filled as a timecode.
+  - `viewer.set` sets the viewer, the count, the zero, and a paste.
+- **D98. Render cache** (deviations X19 and X20; the render cache pages, pp. 143–144 and 199–206, are outside the Cut page).
+  - The render cache keeps on disk the frames that are slow to make. The viewer plays them from there. Exports do not use it.
+  - The project has a mode (`render_cache`): Off, Smart or User. A new project has Off, as in Resolve.
+    - Playback > Render Cache sets it. `project.set` with `render_cache` also sets it.
+  - Each clip has a Render Cache value: Auto, On or Off.
+    - The menu of a clip has Render Cache (p. 205). `clip.set` with `render_cache` also sets it.
+    - Off keeps the slow media and the AI Upscale of the clip out of both modes.
+    - Off does not stop speed changes, Retime Processes, transitions, opacity and composite modes. Resolve caches these in its sequence cache, and no clip setting reaches it (p. 204).
+    - With Off, a speed change of the clip renders only at the timeline level.
+  - Each effect of a clip has a Render Cache check. It is off, unless set.
+    - The menu of a clip has Render Cache Effects, with each effect of the clip in its order (p. 205). `effects.set` with `render_cache` also sets it.
+    - A checked effect renders in Smart and in User mode, as in Resolve (p. 204). A checked effect that is off renders nothing.
+    - Off on the clip does not stop its checked effects. Why: Resolve has two settings for them.
+  - A video track can be out of the cache.
+    - The menu of the track header has Exclude Track from Caching (p. 205). `track.set` with `render_cache` also sets it.
+    - In User mode, the track gives none of its speed changes, Retime Processes, transitions, opacity and composite modes. Why: Resolve caches these in its sequence cache (p. 204). The setting is part of the User mode options of that cache (p. 205).
+    - Its clips set to On, its checked effects and its AI Upscale still render.
+    - The manual gives this setting for User mode only. Thus it does nothing in Smart mode.
+  - Smart renders each part of the timeline that has one of these:
+    - a clip set to On
+    - a checked effect
+    - media that are slow to decode (X19)
+    - a speed change
+    - a Retime Process other than Nearest (X19)
+    - AI Upscale (X19)
+    - a transition
+    - an opacity below 100%, or keyframes of the opacity
+    - a composite mode other than Normal
+    - a part where frames drop steadily during play (X19)
+  - Smart marks a part where frames drop steadily:
+    - The timeline plays forward, at normal speed.
+    - Frames drop in each second of a stretch of at least 5 s. In each of these seconds, a quarter of the frames or more come late or are skipped.
+    - The frames of the stretch took longer to make than their frame time, on average.
+      - Why: then the frames themselves are slow. A late draw on the screen does not mark a part.
+    - The first second after a start or a seek does not count.
+    - The time of a job, of the background render and of a hidden window does not count.
+    - The mark covers each part of the plan that holds the stretch. A moved part keeps its mark. An edit that changes the frames of a part makes a new part without a mark.
+    - The marks are on this computer, with the cache. Delete Render Cache > All removes them.
+    - Only Smart marks parts and uses the marks.
+  - User renders the clips set to On and the checked effects. It also renders the kinds that Preferences turns on:
+    - Transitions: off, unless set.
+    - Composites: off, unless set. It includes opacity, as in Resolve.
+    - AI: on, unless set. It is AI Upscale and the AI Retime Processes. It stands in for the Fusion effects of Resolve.
+  - The cache has two levels, as in Resolve (pp. 203–204).
+  - The clip level keeps the picture of one clip, before the tracks mix. It is the Render Cache Fusion Output of Resolve (p. 203).
+    - It holds the clips set to On, media that are slow to decode, speed changes and AI Upscale.
+    - It holds stills too.
+    - It holds a Retime Process other than Nearest, and the checked effects (p. 204).
+      - It holds the frame at the size of the timeline. Why: a Retime Process and an effect make each frame at the size that the clip shows.
+      - With a checked effect, it holds the effects of the clip up to the last checked effect. The viewer applies the later effects, as in Resolve (p. 202).
+      - With a Retime Process, it holds all the effects and the grade of the clip. Why: they come before Speed Effects (§13).
+      - It never holds the effects of a compound clip around the clip. A checked effect there makes no file. Why: that effect can work on the mix of the compound clip.
+      - For a placed clip, it holds the colors of the frame, with no edges and no alpha. The viewer makes them again from the placement. Thus the cache needs no alpha.
+      - A change of the Transform, the crop or an effect that it holds renders it again.
+      - A move, a split, a trim, or a change of the opacity, the composite mode or an effect after the last checked effect keeps it.
+    - A move, a split, a trim or an edit on another track keeps it.
+    - Without a Retime Process or a checked effect, it holds the picture at the size of the media, or of its proxy with proxies on. Effects and Transform come after it.
+    - With AI Upscale, it holds the enlarged picture, at the size that the upscaler makes. A change of the zoom or of the timeline size can change that size. Then the clip renders again.
+    - Media with an alpha channel is at the clip level only with Uncompressed 16-bit Float, ProRes 4444 or 4444 XQ (p. 201, X20). Its file then keeps the alpha channel.
+      - With an Alpha Mode of None, it counts as media with no alpha channel.
+      - With an Alpha Mode of Premultiplied, it stays at the timeline level. Why: a file keeps straight alpha, which cannot hold a color at an alpha of 0. An integer file also cannot hold a color above its alpha.
+      - With a checked effect, or with a Retime Process while it plays forward, it stays at the timeline level. Why: its file holds only the colors of the placed clip.
+      - With another codec, it stays at the timeline level.
+  - The timeline level keeps the frame after the tracks mix. It holds the other reasons.
+    - A part that moves keeps its cache when the tracks under it stay the same.
+    - An edit that changes the frames of a part renders it again.
+  - The background render starts after a time without activity: 5 s, unless set (`render_cache.after_secs`). The time goes from 1 to 30 s.
+    - Activity is an edit, a play, a seek, a scrub, the preview of a change, or a job.
+    - Each activity stops the render at once. The render continues later.
+    - It renders from the playhead forward, then from the start of the timeline.
+    - Where the memory keeps the frames that played before the playhead, it starts at the first of them (X19).
+    - With proxies off, it draws a frame that the memory keeps. It does not make that frame again.
+    - At the clip level, it makes these frames again:
+      - a frame of a placed clip with a Retime Process
+      - a frame of a clip with a checked effect
+      - a frame of a Smooth Cut
+    - A frame of a Smooth Cut comes from two clips. Thus it is not a frame of one clip.
+    - `render_cache.background` turns it off. Then the cache keeps what it has, and renders nothing new.
+  - The codec of the cache files is a preference of this computer (X19). Proxies and Render Cache > Advanced > Codec sets it. `render_cache.codec` also sets it.
+    - It is Automatic, unless set. With proxies on, Automatic takes the codec of proxies. With proxies off, it takes ProRes 422 HQ, HEVC or AV1 ([playback](../design/playback.md#the-render-cache)).
+    - The other choices:
+      - Uncompressed 16-bit Float
+      - ProRes 422 Proxy, LT, 422 and HQ, and ProRes 4444 and 4444 XQ
+      - DNxHR LB, SQ, HQ, HQX and 444
+      - HEVC and AV1
+    - Uncompressed 16-bit Float keeps each value of the picture, also below 0 and above 1, as half floats (pp. 201, 203). It also keeps the alpha channel (p. 201).
+    - A chosen codec goes to the encoder as it is. No other codec takes its place.
+    - When no encoder on this computer makes it, the cache stays empty. Preferences then says so under Codec, and `cache.status` gives the error.
+    - DNxHR LB, SQ and HQ have 8 bits. Thus an HDR timeline gets no cache with them.
+    - DNxHR 444 files keep no alpha channel. The DNxHR encoder of FFmpeg has no pixel format with alpha.
+    - A change of the codec renders the cache again. The files of the other codec stay until Delete Render Cache > Unused removes them.
+  - The cache files are in `render-cache` in the folder of playback files, beside the proxies (X5).
+    - Proxies and Render Cache > Folder sets that folder for proxies and the render cache.
+    - Proxies and Render Cache > Advanced > Folder sets a folder for the render cache only (`playback_files.render_cache`).
+    - Outside the cache dir, the files do not count in the limit of the disk cache. Delete Render Cache removes them.
+    - Outside the cache dir, the render stops when the disk of the folder has less than 10% free. `cache.status` then gives the error. In the cache dir, the limit of the disk cache keeps that space free.
+  - Playback does not write the cache (X19).
+  - Playback > Delete Render Cache has three choices:
+    - All empties the cache. It removes the cache files and leaves any other file in the folder.
+    - Unused keeps only the frames of the open timeline.
+    - All and Unused also remove the frames of the other projects that share the folder.
+    - Selected Clips removes the files that hold frames at the times of the selected clips. At the clip level, it removes only the frames of their media. The media of a compound clip are the media of the clips in it.
+  - Playback > Manage Render Cache shows the render cache of each project that vidcut opened on this computer (p. 206).
+    - A project whose file is gone is not in the list.
+    - It opens also when no project is open.
+    - Current Project shows the row of the open project.
+    - Location and Project Library select the rows to show. Location has All, Local and Network.
+    - Location is Network when a network drive holds the project file. Else it is Local.
+    - Project Library is the folder that holds the project file. vidcut has no project libraries (X1).
+    - Projects whose render cache is in one folder share a row. By default, the projects in one folder share a render cache folder (X5).
+    - The names of the cache files come from their content. Thus two projects can share a file, and vidcut clears only a full folder.
+    - The columns are Location, Project Library, Project Name and Render Cache. A click on a column title sorts the rows. A second click reverses the order.
+    - Render Cache shows the size of the cache, also when it is 0 kB. Its checkbox selects the row.
+    - Clear Selected Cache deletes the cache of each checked row that is shown. As in Resolve, there is no warning and no undo.
+    - Clear Selected Cache clears the folder of a shared row for all of its projects.
+    - When it deletes the cache of the open project, the render of that cache starts again.
+    - Close closes the window.
+  - In Smart and User mode, a line along the bottom of the ruler of both timelines shows the state (p. 203).
+    - Red: the mode renders this part. Blue: the part plays from the cache.
+    - A part plays from the cache where its timeline level is cached. A part that needs only the clip level plays from the cache where each of its clips is cached.
+    - The pointer over the line shows the reasons of the part.
+    - A Retime Process and AI Upscale name their process, as Stats for Nerds does. Example: "Retime Process: Frame Blend".
+    - During the preview of a drag, a trim or a step of the history, the line is not shown. Why: the line is of the timeline before the change.
+  - Stats for Nerds has a Render Cache row in How It Was Made.
+    - It tells for the frame on screen: Cached, To render with the reasons, or Not needed.
+    - For a picture from the cache, How It Was Made shows how each layer was made when the cache was written.
+    - Cached then also tells when the cache file was written. Example: "Cached, written 2 min ago".
+  - For a picture from the cache, the Upscale group names the AI upscaler that made it, from the render cache.
+  - The Retime Process group names the Retime Process in the same way.
+  - `cache.status` gives the parts to render, their reasons and their cached frames, and the size on disk. `cache.delete` deletes.
+  - `cache.list` gives the rows of Manage Render Cache. `cache.clear` deletes the cache of the given project files.
+  - `cache.render` renders the cache now, for scripts.
+    - In a running GUI, it starts the background render at once, also with `render_cache.background` off. It answers at once, as `cache.status`.
+    - Without a GUI, the CLI renders all that the mode renders, and then answers. Ctrl-C stops it.

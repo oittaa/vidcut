@@ -3,6 +3,7 @@
 - The Effects Library and the Edit Index at the left of the Edit page (pp. 794, 802–810).
 - Subtitles in the Timeline Viewer while the Source Viewer has the focus.
 - The Offline and Audio Track modes of the Source Viewer (p. 815).
+- The Multicam grid in the Source Viewer, while the Timeline Viewer shows the timeline (p. 1041).
 - Track heights and the timeline view options of the Edit page (pp. 824–827, 846–849, 853).
 - Full track headers: color, Source Track Selector, Lock, Sync Lock, Auto Select, Solo, Enable or Mute, type, name and clip count (pp. 823–824, 849–850, 903–908).
 - The tools Selection (A), Trim (T), Dynamic Trim (W) and Blade (B) (pp. 827–828, 950, 1061–1063, 1085–1086).

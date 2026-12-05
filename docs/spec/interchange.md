@@ -1,0 +1,76 @@
+# Timeline interchange
+
+## Decisions
+
+- **D40. Timeline interchange with Resolve** (pp. 527–530, 4160).
+  - Resolve moves timelines as EDL, AAF, XML or OTIO files. File > Import Timeline and File > Export do this, off the Cut page.
+  - vidcut reads and writes only OpenTimelineIO (OTIO). EDL, AAF and FCPXML are not done yet ([gaps](../todo/gaps.md)).
+    - OTIO is an open standard that Resolve and other editors read and write. Thus a cut can go to a finishing tool and come back.
+    - The EDL of Resolve keeps one video track, and no audio tracks or markers. Its FCPXML (1.10) keeps no markers.
+  - File > Export Timeline is `export start cut.otio`. With Media, the export is a bundle ([model](../design/model.md#opentimelineio)).
+  - An OTIO file also opens as a new project.
+  - OTIO has no drop-frame flag. An imported timeline takes the drop-frame setting of the project.
+    - A project that had no timeline before the import also turns drop-frame on when the timecode of the media is drop-frame.
+    - An import into a project with no media turns drop-frame off.
+  - Clip effects, transitions, generators that vidcut does not draw, compound clips and speed changes come in as data. vidcut writes them back while they fit.
+    - Dissolves, cross fades (D50), wipes and speeds (D48) play. The generators of [§8.17](generators.md#817-generators-p-766) play.
+    - Other transitions play as cuts, and other generators play as gaps. Other effects do not play.
+    - vidcut carries what it does not draw. Thus a cut that is finished in Resolve can come back for a recut and go back intact.
+  - The Text and lower-third titles of Resolve come in as titles of vidcut. The titles of vidcut go out in the shape that Resolve uses (D67).
+  - The Transform, Cropping, Dynamic Zoom, Composite and Retime and Scaling of Resolve come in as the picture of a clip. The picture of a clip goes out as these effects (D75).
+  - Resolve Studio 21.1.1 imports `.otio` and `.otioz` files. It imports an `.otiod` folder by its `content.otio`.
+    - It keeps tracks and their names, link groups, J/L cuts, clip gain, markers, stills, image sequences and the timecode of sources.
+    - It also keeps clip effects and their keyframes, transitions, generators, speeds, and compound clips with their picture and sound linked.
+  - The manual describes Resolve's OTIO import and export, not the files.
+  - vidcut's OTIO uses the shapes that Resolve writes and needs: source ranges in media timecode, plain paths, link groups, marker notes.
+  - Thus a cut goes to Resolve and back with its media linked, and with its audio together with its video.
+  - **A file with tracks and no clips.** Resolve imports it as an empty timeline, with V1, A1 and the start timecode of the file.
+    - `project create --from` and `timeline.import` with `new` or `replace` make an empty timeline. It takes the start timecode of the file.
+    - `timeline.import` with `append`, `compound` or `media` refuses such a file. Resolve has no such modes for an OTIO file.
+      - An import of an AAF, XML, OTIO or EDL file makes a new timeline (p. 505).
+      - An AAF file can go into the open timeline, with Import AAF to Current Timeline (pp. 513, 521).
+      - An EDL can go to a new track of a timeline, with EDL to New Track (p. 526). An OTIO file cannot.
+    - A file whose clips cannot be read also refuses, and the error names them.
+  - Mapping: [model](../design/model.md#opentimelineio).
+  - **A multicam clip in a file of Resolve:**
+    - It is a `Stack` with the `Sequence Type` "Multicam Clip".
+    - The `Stack` has one video track and one audio track for each angle.
+    - The shift of an angle is its leading `Gap` and the source start of its clip. No field holds a shift.
+    - Only the name of the `Stack` tells the video angle. The file does not hold the audio angle.
+    - With `importSourceClips` off, Resolve imports each `Stack` as one plain clip, with the name and the source range of the `Stack`.
+    - The clip has no pool item, and the multicam is lost. Its export is a `Clip` with a `MissingReference`.
+    - A cut multicam clip has one `Stack` for each part. It gives one clip for each part, on the video track and on the audio track.
+    - The audio mode All has one audio `Stack` on each audio track. It gives one clip on each audio track.
+    - A `Sequence Fps` that is not the rate of the timeline does not change the result. The clip has the frame count of the file.
+  - **A clip with no media in `timeline.import`.** This is a multicam `Stack`, or a `Clip` with a `MissingReference` that has no `Media Url`:
+    - Each one makes one clip on its track, with its name and its source range.
+    - The pool gets no media. The import does not read the files of the angles.
+    - The clip plays as a gap, with no sound.
+    - The timeline shows it red, and the viewer shows Media Offline for a clip on a video track.
+    - An import warning names the clip.
+    - An OTIO export writes a `Clip` with a `MissingReference` on its track.
+    - Clips with the same link group in the file stay in one link group.
+    - A sound transition at such a clip stays in the export. vidcut plays no fade on the clip with no media.
+  - **Linked clips.** Each part is a clip on its track. The clips of one link group act together, as linked clips do in Resolve:
+    - An edit of a clip with picture and sound gives the picture clip and its sound clips one link group.
+    - The edit that makes a compound clip gives its picture and its sound one link group.
+    - An import keeps the link groups of the file. In a file with no link groups, a sound clip links to the picture clip of the same media at the same place.
+      - The picture and the sound of a compound clip need the same sequence, start, length, source start and speed.
+    - A request that names one part acts on each part: `edit.delete`, `edit.cut`, `edit.copy`, `edit.move`, `edit.replace`, `edit.trim`, `edit.roll`, `edit.slip`, `edit.slide`, `edit.split`, `edit.join`, `edit.change_duration` and `edit.change_speed`.
+    - The part on V1 leads. The rules of V1 apply to it. The other parts move and change by the same amount.
+    - An insert into such a clip on V1 splits each part at that frame.
+    - A move to another track moves each part by the same count of tracks of its own kind.
+      - Thus a picture from V1 to V2 takes its sound from A1 to A2. A sound from A1 to A2 takes its picture from V1 to V2.
+      - Each part writes over the clips at its new place. A clip on a track that no part goes to is not changed.
+      - Measured in Resolve 21.2 with 4 drags of a linked picture and sound. Two of them had clips in the way on A1, or on A1 and A2.
+      - Each drag changed one track. A change of 2 or more tracks is not measured.
+    - A part on a locked track stays where it is. The other parts move, and they stay linked. Thus they are out of sync.
+      - Measured with a drag of the picture to another track, with the sound on a locked track.
+    - vidcut: a part on a locked track also stays in a move on the same track (not measured).
+    - vidcut: a part whose new track is locked stays where it is (not measured).
+    - vidcut: a part that would go above the first track of its kind goes on that first track. A missing track is added (not measured).
+    - vidcut: a move of a part, while the part on V1 is on a locked track, is refused (not measured).
+    - vidcut: each other edit of a clip with a part on a locked track is refused (not measured).
+    - An edit that writes on one track does not write on the other parts: `edit.overwrite`, `edit.ripple_overwrite`, `edit.place_on_top`, `edit.source_overwrite` and `edit.paste`.
+    - After such an edit the parts can differ in place or length. They stay in their link group.
+    - A timeline drag shows only the part under the pointer. The other parts move when the drag ends.

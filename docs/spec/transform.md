@@ -1,0 +1,522 @@
+# Transform and Crop
+
+### 8.15 Transform and Crop (pp. 766–768)
+
+- **Tools** (pp. 766–767):
+  - The Tools button of the viewer opens a bar of effects for the current clip, with onscreen controls in the viewer.
+  - Each effect has a toggle that turns it off and keeps its settings.
+  - Each effect has a Reset of all its values (p. 767).
+  - vidcut: the Tools button under the viewer shows a row:
+    - Transform and Crop show and hide their handles on the selected clip, as T and Shift+T do.
+    - Each of these two buttons is lit while its handles show.
+    - With Transform come its switch, Flip Horizontal, Flip Vertical and Reset. With Crop come its switch and Reset.
+    - A switch that is off keeps the values of the tool, and they do nothing. The Inspector has the same switch.
+    - An OpenTimelineIO export writes a tool that is off at its usual values.
+    - The right-click menu of the clip has Transform, Crop, Reset Transform and Reset Crop.
+    - Dynamic Zoom has no switch.
+    - The Color tool comes after them ([§8.25](color-correction.md#825-auto-color-pp-117-771-31283129)).
+    - Effects Overlay comes after Color. It shows the handle of the selected effect of the Inspector's clip ([§8.16](effects.md#816-effects-pp-765-3526-3536)).
+- **Transform** (p. 767):
+  - A drag inside the box of the clip moves it.
+  - A drag on a corner resizes it in proportion. A drag on a side stretches or squeezes it in one direction.
+  - The center handle turns it.
+  - Shift keeps a move on one axis.
+  - Its values are Zoom (width and height, linked or not), Position X and Y, and Rotation Angle about the anchor point.
+  - Its other values are Pitch, Yaw, and Flip Horizontal and Vertical.
+  - Measured, in the Edit page viewer and the Cut page viewer:
+    - The box has 4 corner handles, 4 side handles, a center handle and a handle above the center.
+    - The center handle moves the anchor point, and the picture does not move. The manual text is not correct here.
+    - The handle above the center turns the picture. A clockwise drag gives a negative angle.
+    - A corner keeps the ratio of Zoom X to Zoom Y. A side changes one of them, and the opposite side moves in by the same distance.
+    - A corner with no key multiplies Zoom X and Zoom Y by one factor. Thus their ratio stays (13 drags).
+      - The factor is the smaller of the two axis factors, within 0.004.
+      - The factor of an axis is the distance from the center to the pointer on that axis, divided by the half size of the box.
+      - From Zoom 1, the distance is a whole number of frame pixels in each read (6 drags).
+      - The larger factor, the distance to the center and the projection on the diagonal do not fit the reads.
+      - A corner that goes out in X and in in Y makes the box smaller: X 1.149 and Y 0.930 give 0.930.
+      - The rule takes the smaller value, not the smaller change: X 1.050 and Y 0.831 give 0.833.
+      - From 2 × 1, 1.5 × 1 and 1 × 0.5, read X ÷ read Y equals start X ÷ start Y to 7 digits (7 drags).
+      - No drag changes Position, Rotation, Anchor Point, Pitch or Yaw.
+      - Measured in the Edit page viewer at 50 % and at Fit, on a 1920×1080 timeline.
+    - Shift inside the box keeps the move on the axis of the larger move.
+    - Shift on the center handle keeps the anchor move on one axis.
+      - Two reads agree. A third read with the same drag also moved Y. It is one odd read.
+    - Shift on a corner lets Zoom X and Y change apart. Shift on a side changes the two by the same amount.
+    - Shift on the handle above the center turns the picture as with no key.
+    - Alt on the handle above the center does not turn the picture. The anchor point goes to the release point.
+    - After a drag of the anchor point, Zoom 2 and Rotation 30 zoom and turn the picture about the new point.
+      - The anchor point stays still on the screen, and Position stays 0, 0.
+      - Measured in the Edit page viewer only, on a 3840×2160 timeline, at 2 anchor points, within 1 screen pixel.
+    - Alt on the other handles, and Ctrl on each handle, give the values of no key.
+    - No drag changes Pitch or Yaw, with no key, Shift, Alt or Ctrl.
+  - vidcut: a title has handles of its own ([§8.14](titles.md#814-titles-pp-762764-11761178)).
+  - vidcut: the Inspector shows Position X and Y in timeline pixels, Zoom as a factor and Rotation in degrees.
+  - vidcut: Anchor X and Y are pixels of the mapped picture from its middle, with Y up.
+  - vidcut: the zoom and the rotation work about the anchor point, and a cross marks it in the viewer (D92).
+  - vidcut: a corner with no key follows the measured rule.
+    - The distances are from the anchor point, on the axes of the box.
+    - A turned box, a moved anchor point and a crop are not measured. vidcut uses the same rule.
+  - vidcut: the handles do the same with Shift, Alt and Ctrl. Alt with Shift is not measured.
+  - vidcut: Pitch and Yaw are in the Inspector, and the viewer does not set them, as measured (D93).
+  - Details: D75.
+- **Crop** (p. 768):
+  - A handle on each side crops that side.
+  - Crop Left, Right, Top and Bottom are in pixels.
+  - The cropped area is transparent, so what is under it shows through.
+  - Softness goes from −100 to 100. It softens the edges of the crop (p. 768).
+  - Details: D75.
+- **Dynamic Zoom** (p. 768): a slow push or pull and pan from a start box to an end box.
+  - The green box is the start and the red box is the end.
+  - Each box is moved and resized in the viewer, and a path shows the motion.
+  - Swap reverses the boxes. The ease is Linear, Ease In, Ease Out or Ease In and Out.
+  - Shift keeps a drag on one axis.
+  - vidcut: Alt+T shows the boxes. The eases are curves of their own ([gotchas](../gotchas.md#resolves-otio-files)).
+  - vidcut: the Tools row has Dynamic Zoom, lit while its boxes show. With it come Swap, a menu of the four eases and Reset.
+  - vidcut: the right-click menu of the clip has Dynamic Zoom and Reset Dynamic Zoom.
+  - vidcut: the Dynamic Zoom rows of the Inspector are Off or On, the start box, the end box, the Ease, Show Boxes and Swap.
+    - Each box has a Zoom, an X and a Y: Start Zoom, Start X and Start Y, and End Zoom, End X and End Y.
+    - The Zoom of a box is in percent. Its X and Y are where the middle of the picture is at the start or at the end.
+    - X and Y are pixels of the mapped picture from the middle of the clip, with Y up. A new Zoom of a box keeps the middle of the picture in place.
+    - Off takes the Dynamic Zoom off the clip. A value typed while it is off turns it on.
+    - Show Boxes shows the start box and the end box in the viewer, as Alt+T does. On also shows them.
+    - If the playhead is not on a selected clip, Show Boxes and On move it to the first frame of the first selected clip.
+  - Details: D75.
+- **Composite** (p. 769):
+  - Opacity goes from 0 to 100. The tracks below show through the rest.
+  - The composite modes mix the clip with the tracks below in other ways (pp. 1199–1203).
+  - A clip with an alpha channel composites over the tracks below it (p. 769).
+  - Its Alpha Mode (§3) tells how to read that channel.
+  - For a Straight clip of color c and alpha α over a picture b:
+    - The opacity and the Softness of the crop multiply α.
+    - A composite mode mixes first. Then α fades the mix M: b + (M − b) × α.
+  - vidcut: a Premultiplied clip at an opacity or Softness of k gives c × k + b × (1 − α × k). Its colors fade with it.
+  - Details: D75.
+- **How they play:** a clip covers the tracks below it only where its picture covers the frame. Its composite mode mixes it with them. Its opacity and its soft edges let them show through. Details: D75.
+- **Keyframes** (D75):
+  - Position X, Position Y, Zoom X and Zoom Y each play keyframes of their own, at their own frames. Measured in 10 cases.
+  - The Zoom link does not change how keyed Zoom X and Zoom Y play.
+  - The anchor point is one keyframe for X and Y.
+  - Rotation, Pitch and Yaw are values of their own. Each crop side, Softness and Opacity are values of their own.
+  - The flips have no keyframes.
+  - Dynamic Zoom has no Keyframe button. Its two boxes stay at the ends of the clip.
+  - A Keyframe button sits between Previous and Next arrows on each keyed value.
+  - Resolve's Inspector also has a Keyframe button between Previous and Next arrows on each group.
+    - The groups with buttons are Transform, Cropping, Composite, Speed Change, Lens Correction, Retime and Scaling, and Volume and Pan.
+    - The text of the Video panel names no Keyframe buttons for Transform, Cropping or Dynamic Zoom (pp. 734–737).
+    - The button of a group adds or removes a keyframe at the playhead on each value of the group. The manual tells this for the groups of the Effects panel (p. 747).
+    - vidcut has no group button for Volume and Pan ([todo](../todo/keyframes.md)).
+  - The Transform, Crop and Composite sections have the group button, with one clip selected:
+    - On a frame with a keyframe of the section, it removes each keyframe of the section on that frame.
+    - On any other frame, it adds a keyframe on each value of the section, at the value of that frame.
+    - A right-click on the button sets the ease of the keyframes on that frame. The anchor point stays linear.
+    - The arrows go to the keyframes of all the values of the section.
+    - The button sends one `apply` with a `keyframes.add`, `keyframes.remove` or `keyframes.set` for each value.
+  - A right-click on the button sets the ease. The ease is the volume curve ([gotchas](../gotchas.md#resolves-renders)).
+  - After the first keyframe, a change at another frame adds a keyframe.
+  - This applies to the Inspector and to the viewer handles.
+  - The Reset of a value removes its keyframes. The Reset of a section removes that section's keyframes.
+  - A clip with keyframes shows a mark on the timeline.
+  - The Volume of the Audio section has the same button.
+- **Inspector** (pp. 734–744):
+  - The Inspector button at the top right of the UI toolbar opens it.
+  - Its panels are Video, Audio, Effects, Transition, Image and File. A panel that does not apply is gray.
+  - Each group has an on/off toggle and a Reset.
+  - The groups of the Video panel are Transform, Cropping, Dynamic Zoom, Composite, Speed Change, and Retime and Scaling.
+  - Transform has Zoom X and Y, linked or not, Position X and Y, Rotation Angle, Anchor Point, Pitch, Yaw and Flip.
+  - Cropping has Left, Right, Top and Bottom in pixels, Softness, and Retain Image Position.
+  - Dynamic Zoom has Ease and Swap.
+  - Retime and Scaling has Retime Process, Motion Estimation, Scaling and Resize Filter (pp. 739–740).
+  - vidcut: Retime Process is in its Speed section, with AI models in the place of Optical Flow (X15).
+    - Its values are Project Settings, the default, Nearest, Frame Blend, AI Fast and AI Slow. On macOS, they are Project Settings, Nearest, Frame Blend and AI.
+    - `clip.set` sets it too. The Change Clip Speed window also sets it ([§8.6](editing.md#86-trimming-pp-693-716-718-726732)).
+    - AI Fast (RIFE 4.25) and AI Slow (EMA-VFI) are AI models on the GPU. Each makes the frame from the motion between the two source frames.
+    - The models make a frame at any point between the two source frames.
+    - Their weights download at their first use: 25 MB and 264 MB. vidcut does not ship them.
+    - Before a change that makes the timeline use a model that this computer does not have, the GUI asks to download it.
+    - On macOS, AI is the frame rate conversion of macOS. macOS does not download a model for it.
+    - An export on another system refuses AI. An export on macOS refuses AI Fast and AI Slow.
+    - Between two source frames with a shot change, the frame is the nearer source frame.
+    - On OTIO import, Optical Flow with modes 0 to 4 reads as the AI of this computer: AI on macOS and AI Fast elsewhere.
+  - vidcut: the project's Retime Process is in Project Settings. Its default is Auto, not Nearest (X15).
+    - Its values are Auto, Nearest, Frame Blend, AI Fast and AI Slow. On macOS, they are Auto, Nearest, Frame Blend and AI.
+    - Auto gives slow motion the AI of the computer that plays or exports: AI on macOS, AI Fast elsewhere.
+    - Auto gives Nearest to clips at 100% or faster, and to frozen and backward clips.
+    - The lists name the process that Auto and Project Settings give on this computer, as in Project Settings (AI Fast).
+  - vidcut: Scaling is in a Scaling group after Composite ([input scaling](order-of-operations.md#input-scaling-pp-292293)).
+  - The Audio panel opens in Clip mode when the user selects an audio clip (p. 742).
+  - The Audio panel has Volume, Pan, Pitch, Equalizer, Voice Isolation, Dialogue Leveler and Music Remixer (p. 743).
+  - vidcut: an Inspector tab in the place of the Media Pool (X12).
+    - It shows the Title section of a title and the Subtitle section of a subtitle. Other clips get the picture, Speed, Audio, Equalizer and Dialogue Leveler sections.
+    - Of the Title, Subtitle and Subtitle Track sections, one shows at a time. Another selection puts its changes in first. A field that is not valid then loses its change.
+    - With nothing selected that it can show, it shows one line.
+    - With several clips selected, a section shows the first clip that it acts on. Its header gives the number of these clips.
+    - The Transform, Crop, Equalizer and Dialogue Leveler sections have a switch at the left of their names. The Pan row has a switch too.
+    - Dynamic Zoom, Composite, Speed and the other Audio rows have no switch ([gaps](../todo/gaps.md)).
+    - The label of a value that is not at its default is in the accent color. Such a value has its own Reset button.
+    - With several clips, the accent color and the Reset show when one of the clips has such a value. A value that is off has no accent color, and its Reset does nothing.
+    - The link button of Zoom shows the Zoom link of the clip, `zoom_link` of `picture.set`. The link stays on when Zoom X and Zoom Y differ.
+    - A click that turns the link on makes Zoom Y equal to Zoom X. The Reset of Zoom turns the link on.
+  - vidcut: its Audio section has Volume, Pan, Mute, Compressor, Noise Reduction and Voice Isolation for the selected clips with sound.
+    - Mute does what Mute and Unmute in the right-click menu of the clip do.
+    - A drag on Volume sends one change on release. The sound does not change during the drag.
+    - The Audio section has no Reset of the whole section.
+    - Normalize in the header opens Normalize Audio Levels for the clips of the section ([§9](audio.md#9-audio-pp-642-649650-743744-771-773-778779)).
+    - Voice Isolation and its Amount do what Voice Isolation in the right-click menu does, with the same download question (§9).
+    - Pan sets the pan of the selected clips (§9).
+    - The Compressor row and the Noise Reduction row each have a switch and a button that opens the window of the effect (§9).
+    - The Audio section has no Pitch or Music Remixer ([todo](../todo/audio-page.md)).
+  - vidcut: an Equalizer section and then a Dialogue Leveler section follow the Audio section ([§9](audio.md#9-audio-pp-642-649650-743744-771-773-778779)).
+  - vidcut: its Crop section has Softness, and its Composite section has Composite Mode and Opacity.
+- **The units of the Inspector:**
+  - Position X and Y are timeline pixels from the middle, with Y up.
+  - The OTIO `Pan` is Position X divided by the timeline width. `Tilt` is Position Y divided by the timeline height.
+  - Thus a picture narrower than the frame moves less than its number. A 4:3 picture in a 16:9 timeline moves 150 pixels at Position X 200.
+  - Crop is in pixels of the picture as it is fitted in the timeline. Crop Left 100 on a 4:3 picture in a 1920×1080 timeline is a `cropLeft` of 100/1440.
+    - On pixels that are not square, `cropLeft` is the crop / (f × the source width). f is the factor of the fit, with no pixel aspect ratio in it.
+  - Zoom is a factor (1.000). Rotation is in degrees.
+
+## Decisions
+
+- **D75. Transform and Crop** (§8.15; pp. 766–768).
+  - The manual gives the controls.
+  - It does not give the units, the order in which they work, or how a placed clip plays over the tracks below.
+  - The order, and how a placed clip plays, match Resolve's renders.
+  - **Order:**
+    - The picture of a clip goes into the frame by its scaling ([input scaling](order-of-operations.md#input-scaling-pp-292293)).
+    - Then it is cropped, flipped, leaned by pitch and yaw, zoomed, turned and moved, in that order (D93).
+    - Its composite mode then mixes it with the tracks below.
+    - The soft edges of the crop and the opacity fade that mix over the tracks below.
+    - The crop and the flips work about the middle of the whole picture.
+    - The zoom and the turn work about its anchor point (D92). The usual anchor point is the middle.
+    - Pitch and yaw work about the middle of the picture, in its own axes (D93).
+    - The zoom works across and down in the picture's own axes, before the turn.
+    - The rotation is counterclockwise.
+    - On pixels that are not square, the turn is not rigid:
+      - With the pixel aspect ratio p and the Rotation θ, the picture turns by atan(tan θ / p).
+      - In its own axes, it scales by √(cos²θ + sin²θ / p²) across and by √(cos²θ + p² sin²θ) down. It stays rectangular.
+      - Thus a small Rotation leaves corner gaps of W / 2 × θ / p and H / 2 × θ / p, with θ in radians.
+      - p is the shape of one source pixel in the frame, width over height:
+        - With the Stretch scaling, p is the shape of the stretched pixel.
+        - Example: a square 1280 x 720 picture in a 1280 x 960 frame at Stretch has p = 0.75. Rotation 30 then turns it by 37.6°.
+        - Zoom X and Zoom Y act in the picture's own axes, before the turn.
+      - vidcut turns the picture in this way, with the Zoom and the Stretch scaling.
+        - Its Stretch fills the frame, also on pixels that are not square ([input scaling](order-of-operations.md#input-scaling-pp-292293)). Thus its p at Stretch has no pixel aspect ratio in it.
+      - The anchor point on such pixels:
+        - Anchor Point X counts in source pixels × f, as the crop. Anchor Point Y counts in frame pixels.
+        - The Inspector shows the values that a script sets with `SetProperty`.
+        - The anchor is X × PAR frame pixels right of the middle, and Y frame pixels up.
+        - `GetProperty` gives X × PAR × W / w. W is the width of the timeline, and w is the width of the picture in the frame.
+      - In a turn on such pixels, the anchor point moves. On square pixels, it stays.
+        - An anchor typed in the Inspector gives the same renders as the same anchor set by script.
+        - A point P goes to P′ = c + M Z (P − c) + D (I − R Z) D⁻¹ d.
+        - c is the middle of the frame, and d is the offset of the anchor point. Z is the Zoom.
+        - M is the turn of those pixels, R is the plain turn, and D is diag(PAR, 1).
+      - vidcut moves the anchor point in a turn in this way. In D, it uses p, the shape of one source pixel in the frame.
+      - The Inspector and the keyframe editor count Anchor Point X in source pixels × f.
+    - The crop cuts the source picture, and what is left stays where it was.
+    - The crop cuts only whole source pixels:
+      - The number of pixels that a side loses is its crop in source pixels, rounded down.
+      - Example: in a 1280 x 720 timeline, Crop Left 1.5 on a 3840 x 2160 picture is 4.5 source pixels. It cuts 4.
+      - The rule is the same with Zoom, Rotation and Softness.
+      - Pixels that are not square and a rotation in the file:
+        - The cut is floor(crop / f) source pixels, as for square pixels. f is the factor of the fit, with no pixel aspect ratio in it.
+        - A source pixel of a 2:1 file is 2 timeline pixels wide. Thus at f = 1, Crop Left 3.0 moves the edge by 6 timeline pixels.
+        - On a file with a rotation, some crops cut another side of the upright picture ([gotchas](../gotchas.md#resolves-renders)).
+      - vidcut uses the rule in the pixels of the upright file. It cuts the side that each crop names, on the upright picture.
+        - The Inspector and the keyframe editor count a crop in source pixels × f, with no pixel aspect ratio.
+      - A crop with keyframes:
+        - At each frame, the cut is floor(v / f) source pixels. v is the value of the crop, linear between the keys.
+      - vidcut reads the crop on each frame, and cuts whole source pixels in the same way.
+      - The crop of a compound clip:
+        - It can hold one clip with no change of place, size or crop. Then its crop is a crop of that clip, in that clip's source pixels.
+        - Example: a 960 x 720 picture in a 1280 x 720 timeline starts at x = 160. Crop Left 10 on the compound clip moves that edge to x = 167.
+        - The opacity of the clip inside does not change this.
+        - In all other cases, the crop cuts the frame of the compound clip in whole pixels of the timeline.
+        - **vidcut:** a flip, a turn, pitch, yaw, a Dynamic Zoom, a Push or a Slide inside is also a change of place.
+  - **Over the tracks below:**
+    - A clip covers the tracks below it only where its picture covers the frame, at its usual values too.
+    - The tracks below show in the bars around a picture of another shape, outside a placed picture, and where it is cropped.
+    - Where there are no tracks below, these areas are black.
+    - A clip whose fitted picture leaves no bar covers them all ([§13](order-of-operations.md#the-limit-for-a-thin-bar)).
+    - Its edges are smoothed over a pixel.
+    - The two sides of a dissolve mix into each other first, and then go over the tracks below.
+    - Thus the tracks below do not show through where both sides cover the frame (D50).
+    - In a dissolve and in a wipe, the composite mode of the outgoing clip then mixes the two sides with the tracks below.
+    - The composite mode of the incoming clip has no effect during the transition.
+  - **Soft edges and opacity:**
+    - Opacity mixes the clip with what is below it: below + (clip − below) × opacity.
+    - The fade of Softness is |Softness| × the width of the mapped picture / 400 pixels, rounded down ([input scaling](order-of-operations.md#input-scaling-pp-292293)). The zoom scales it with the picture.
+    - Above 0, each cropped side fades out over what it cuts off. The edge of the picture still cuts it. Thus a side that is not cropped stays hard.
+    - Below 0, all four sides fade in over the picture, cropped or not. The crop still cuts it.
+    - Across the fade, the coverage follows a smoothstep. It is full over the first eighth of the fade.
+    - At a corner, the distances outside the two sides join in a smooth maximum. Thus the corners are round.
+    - Keyframes of Softness and Opacity without handles change in a straight line. After the last keyframe, the value stays.
+  - **Composite modes:**
+    - A mode works on the R'G'B' code values of the clip (a) and of what is below it (b).
+    - Where there are no tracks below, b is black.
+    - The mix of the mode is M. The result is b + (M − b) × the opacity.
+    - vidcut also fades M by the coverage of the edges and the soft edges, as it fades a clip at Normal.
+    - Resolve keeps values above 1 and below 0 between the layers.
+    - Each channel apart:
+      - Add and Linear Dodge: a + b. Subtract: b − a. Difference: |a − b|.
+      - Multiply: a × b. Screen: 1 − (1 − a)(1 − b). Exclusion: a + b − 2ab.
+      - Darken and Lighten: the smaller and the larger of a and b.
+      - Overlay: H(b, a). Hardlight: H(a, b). H(x, y) is 2xy for x ≤ 0.5. Above 0.5, it is 1 − 2(1 − x)(1 − y).
+      - Softlight: the soft light of the W3C, with a as the source.
+      - Color Dodge: b / (1 − a), with no cap. For a ≥ 1, it is 1.
+      - Color Burn: 1 − (1 − b) / a, with no floor. For a ≤ 0, it is 0.
+      - Divide: b / (a + 0.000001), with no cap.
+      - Linear Burn: max(0, a + b − 1). Linear Light: b + 2a − 1.
+      - Vivid Light: the Color Burn of b by 2a for a ≤ 0.5. Above 0.5, the Color Dodge of b by 2a − 1.
+      - Pin Light: min(b, 2a) for a < 0.5. From 0.5, max(b, 2a − 1).
+      - Hard Mix: 1 when the 32-bit float sum a + b is 1 or more, else 0.
+      - A 16-bit render clips these results to 0..1.
+    - The whole color:
+      - Lighter Color and Darker Color take the color with the larger or the smaller sum of R, G and B. On a tie, they take a.
+      - The spread of a color is the length of (R − G, G − B, B − R). The luma here is the luma of BT.709.
+      - Hue: the luma of b, plus a minus the luma of a. That difference is scaled by the spread of b over the spread of a.
+      - Saturation: the luma of b, plus b minus its luma. That difference is scaled by the spread of a over the spread of b.
+      - Color: the BT.601 Y of b with the Cb and Cr of a. Luminosity: the Y of a with the Cb and Cr of b.
+      - Resolve goes back from Y, Cb and Cr by a matrix a little off BT.601. vidcut uses the matrix fitted to the renders.
+    - The manual's words do not match the renders for some modes, for example Subtract and Hard Mix (pp. 1200–1202). vidcut follows the renders.
+    - vidcut also keeps these values between the layers, in 32-bit floats.
+    - Mask modes:
+      - Foreground, Alpha, Inverted Alpha, Lum and Inverted Lum pair across tracks.
+      - One or more contiguous mask clips directly below a Foreground clip pair with it. Empty tracks do not break the run.
+      - A normal clip, a title or a transition on the clip breaks the pairing. The first Foreground clip consumes the mask run.
+      - An unpaired mask or Foreground clip draws as Normal and keeps its opacity. Paired mask and Foreground clips ignore clip opacity.
+      - Alpha and Inverted Alpha take signal `s` from the clip alpha, including soft crop edges. Outside the clip or at zero alpha, `s` is 0.
+      - Lum and Inverted Lum take `s` from the BT.709 luma of straight R'G'B' where pixel alpha is above 0, clamped to 0..1. Outside the clip or at zero alpha, `s` is 0.
+      - Let `smin(a, b) = max(min(a, b) − 0.5 × h², 0) × 8/7` with `h = max(0.5 − |a − b|, 0)`, and `c(x) = smin(x, 1)`.
+      - One mask clip gives `m = s` for Alpha or Lum, and `1 − c(s)` for Inverted Alpha or Inverted Lum.
+      - Each mask clip has hole `u = 1 − s`, or `s` when inverted. Stacking sets `u = smin(u_next, c(u))` and `m = 1 − u`.
+      - The Foreground clip composites premultiplied over the tracks below with alpha `a = smin(m, 1 − c(1 − fg_alpha))`.
+    - A title between layers does not cut their sum at 1.
+  - **Units** (vidcut's):
+    - `position` is where the middle of the picture goes before the zoom and the turn: `[x, y]` in fractions of the frame from its top left.
+    - Each value of `position` is from −3.5 to 4.5: 4 frames either way from the middle. `[0.5, 0.5]` leaves the picture in place.
+    - `zoom` is how much larger the picture is drawn across and down, each from 0 to 100. One number sets both. A zoom of 0 shows nothing of the picture.
+    - `rotation` is in degrees, from −100000 to 100000.
+    - `anchor` is the point that the zoom and the turn work about, in fractions of the picture (D92). Each value is from −3.5 to 4.5.
+    - `pitch` and `yaw` are each from −1.5 to 1.5. Usual: 0.
+    - Positive pitch puts the top farther away. Positive yaw puts the left closer.
+    - The flips mirror the picture left to right and top to bottom.
+    - The crop cuts each side by a fraction of the source picture, from 0 to 1. The sides have no limit together. A crop of the whole picture shows nothing of it.
+    - `crop_softness` is from −100 to 100, as Softness in Resolve. Usual: 0.
+    - `scaling` is `project`, `crop`, `fit`, `fill` or `stretch` ([input scaling](order-of-operations.md#input-scaling-pp-292293)). Usual: `project`.
+    - `composite_mode` is `normal` or the name of another mode in snake case, for example `color_dodge`. Usual: `normal`.
+    - `opacity` is from 0 to 1. Usual: 1.
+    - Values at their usual place are left out of the project file.
+  - **Keyframes:**
+    - Position, zoom, rotation, the anchor point, pitch, yaw, each crop side, the crop softness and the opacity can have keyframes.
+    - A keyframe is the volume `Keyframe`: a source frame, a value, an In handle and an Out handle (D81).
+    - Position X and Position Y each have their own keyframes, with their own frames, values and handles. Zoom X and Zoom Y do the same.
+    - The anchor point keeps X and Y on the same frames. The other values store one value.
+    - The curve between two keyframes is the volume Bezier curve ([gotchas](../gotchas.md#resolves-renders)).
+    - The curve changes the value itself. Thus a Zoom from 0.1 to 0.4 is 0.25 halfway. Position, Rotation and the crop change in the same way.
+    - A handle value moves the key's own value.
+    - Handles that `keyframes.set` gives to Position or Zoom go on X. Y gets the same handle frames, with a value offset of 0.
+    - Each axis plays its own keyframes. An axis with no keyframes keeps its plain value. Measured in 10 cases, within 0.0001.
+    - Before the first keyframe the value is the first. After the last it is the last. One keyframe gives its value on each frame.
+    - The Keyframes tab and the `keyframes` requests show one keyframe on each frame of X or Y ([todo](../todo/keyframes.md)).
+      - Its value is the value of each axis on that frame. An edit of it changes X and Y on that frame.
+    - With keyframes, that curve is the value. The plain value is not played.
+    - A first keyframe does not change the plain value. When the last keyframes of a value go, the plain value returns.
+    - The viewer and the export sample the curve at the source frame of each frame.
+    - A change of a keyed value at `at` sets a keyframe there, as volume does (D82).
+    - `picture.set` takes `at`. With no `at`, it uses the playhead.
+    - A value with no keyframes ignores `at`.
+    - `keyframes.list`, `keyframes.add`, `keyframes.set`, `keyframes.move` and `keyframes.remove` take these values in `param`.
+    - `keyframes.copy`, `keyframes.cut` and `keyframes.paste` take them in `param` too.
+    - `timeline.get` names each picture value that has keyframes, as it names `volume`.
+    - The Inspector shows the value at the playhead. Its Keyframe button adds or removes the keyframe there.
+      - With the playhead outside the clip, the clip time is the playhead's frame minus the clip's first frame.
+      - The Inspector then shows the curve at that time, and the button or a new number adds the keyframe there, outside the clip.
+    - With several clips selected, the header of Resolve's Inspector is Multiple Clips, on the Cut page and the Edit page.
+      - No value has a Keyframe button or arrows.
+      - A value with keyframes on one of these clips is off. It takes no typed number, and its Reset does nothing.
+      - A value without keyframes takes a typed number on all these clips.
+      - vidcut's Inspector has the same rules. The Reset shows on a value that is off.
+      - A request that names several clips still keys each clip at its own frame under `at`.
+    - Previous and Next move the playhead to the keyframe before or after it, also outside the clip.
+    - A right-click on the button sets Linear, Ease In, Ease Out or Ease In and Out.
+    - The Reset of one value removes its keyframes and puts the usual value back.
+      - Zoom, Position and Anchor Point each have X and Y on one row with one Reset.
+      - That Reset removes all the keyframes of the row. X and Y go back to 0, or to 1 on Zoom. The Reset of Zoom also turns the link on.
+    - The Reset of Transform, Crop or Composite removes the keyframes of that section.
+    - A clip with any keyframes shows a mark on its timeline bar.
+    - Flips, the composite mode and Dynamic Zoom have no keyframes.
+    - A speed change keeps each keyframe at its frame of the clip, as volume does (D81). Stretch to Fit in Change Clip Speed keeps it on its source frame ([§8.6](editing.md#86-trimming-pp-693-716-718-726732)).
+  - **Compound clips:**
+    - A compound clip is placed as one picture. The pictures and the titles inside it go with it, cut at its frame and by its crop.
+    - That picture has the size of the frame, and it is made first. Thus:
+      - A clip at Zoom 0.5 in a compound clip at Zoom 2 is softer than a clip at Zoom 1. One picture and two pictures inside give the same softness.
+      - An effect on a clip inside works before the crop of the compound clip. Thus the cut edge stays hard.
+    - The pictures of the compound clip in the frame set how they mix. This rule is for each frame.
+    - **One picture in the frame:** it acts as if it were on the timeline ([gotchas](../gotchas.md#resolves-renders)).
+      - Its composite mode mixes with the tracks below the compound clip.
+      - Its opacity and the opacity of the compound clip multiply.
+      - A composite mode on the compound clip replaces its mode.
+      - A nested compound clip with one picture acts in the same way.
+    - **Two or more pictures in the frame:** they mix alone, over nothing.
+      - Where a picture has nothing of the compound clip below it, its mode does nothing.
+      - Where the picture below it is partly clear, the result is (1 − ab) × Cs + ab × blend(Cb, Cs), with an alpha of 1.
+        - Cb and ab are the color and the alpha below. Cs is the color above.
+      - The values are not clipped between the layers.
+      - The alpha of a soft edge of the upper picture mixes between the color below and that result.
+      - The opacity of the compound clip then fades the finished mix. At 50% over white, the frame is 0.5 × the mix + 0.5.
+      - Its composite mode mixes the finished mix with the tracks below. At Multiply over 50% gray, the frame is 0.5 × the mix.
+    - **Soft edges:** the soft edges of the compound clip fade the mix once, at the frame of the compound clip.
+      - A picture inside it at Zoom 0.5, away from the edge of that frame, gets no fade.
+      - The soft edges of a picture inside it also act.
+    - **Effects:** the effects of the compound clip work on the mix, after its transform, as on a plain clip.
+      - The width of a Gaussian Blur follows the Zoom of the compound clip. The Zoom of a picture inside it does not change that width.
+      - A blur spreads past the edge of the compound clip, over the tracks below.
+      - A picture alone with a composite mode keeps the mode, on the blurred picture.
+    - **Titles:** a title counts as a picture.
+      - A title alone takes the composite mode of the compound clip.
+      - A composite mode on the title acts as on a picture. Alone, it mixes with the tracks below. Above a picture, it mixes with that picture.
+      - The compound clip crops and fades a title at its own frame.
+    - These rules also hold:
+      - A hard edge of the compound clip covers the mix once, as a soft edge does.
+      - A picture at an opacity of 0 counts as a picture.
+      - An upper soft edge over a partly clear picture gives the premultiplied sum of the same formula.
+      - A Gaussian Blur on the compound clip works on a title alone.
+      - Mosaic Blur, Glow, Vignette and Sharpen on the compound clip follow the rule of the Gaussian Blur, at their default values.
+      - A Film Grain on the compound clip counts its frames from the first frame of the compound clip.
+      - A trim or a move of the compound clip does not change the pattern of the grain.
+      - Float values stay exact inside a compound clip. A value above 1 is not clipped, and a value between 8-bit steps is not rounded.
+    - A title inside it keeps its own place, zoom and rotation in the frame of the compound clip.
+    - The tracks below it show wherever its tracks leave its frame uncovered.
+    - A clip inside it that fills the frame at its usual values has the edges of the compound clip only. Thus they are smoothed once.
+  - An export fits a placed picture at the size it shows, up to the size of the source. Thus a punch-in keeps the detail of the source.
+  - The viewer draws it from the decoded picture with the same sums.
+  - Titles keep their own place.
+  - **Viewer handles** (those of a title, §8.14):
+    - A drag inside moves the picture. Its middle, as drawn, snaps to the middle and thirds of the frame, and a guide shows.
+    - Shift keeps the drag on the axis of the larger move, and Alt turns snapping off.
+    - A corner zooms both ways in proportion, and a side zooms one way, about the anchor point. The pointer shows the zoom.
+    - With Shift, a corner zooms each way apart, as two sides do. A side zooms both ways by the same factor.
+    - A corner reaches Zoom 0 with the pointer on an axis of the box through the anchor point. Past it the zoom grows again, with no mirror.
+    - The handles of a picture at Zoom 0 stay on the anchor point. A corner drag from there sets the zoom by the rule of a corner ([§8.15](#815-transform-and-crop-pp-766768)).
+    - The handle above the box, or a drag just outside a corner, turns the picture about the anchor point. The pointer shows the angle.
+    - With Alt, that drag does not turn the picture. It puts the anchor point at the pointer.
+    - A cross marks the anchor point. A drag of the cross moves the anchor point, and Shift keeps it on the axis of the larger move.
+      - With a zoom or a turn, the picture then zooms and turns about the new point, as the Inspector values do. Resolve does the same, as measured ([§8.15](#815-transform-and-crop-pp-766768)).
+    - Ctrl does not change a drag.
+    - The Crop handles move one side each. The uncropped picture shows dashed.
+    - A Crop handle crosses the picture until the crop of its side is 1, the whole picture. The handle stays.
+    - When two Crop handles are on the same point, a drag takes the side with the larger crop.
+    - With the Transform handles and two or more Position keyframes, the viewer shows the motion path (pp. 1252–1254).
+      - The path goes through the anchor point of each frame, from the first Position keyframe to the last.
+      - A dot marks each frame. Thus close dots show slow motion.
+      - A square marks each keyframe. A drag on it moves the position of that keyframe, and the path and the picture follow.
+      - One `keyframes.set` with the `frames` of the keyframe follows on release.
+      - The right-click menu of a square has Delete Keyframe. It sends `keyframes.remove`.
+      - Smooth points are not in vidcut yet ([todo](../todo/keyframes.md)).
+    - While the Transform handles show, the wheel or a pinch over the picture zooms it as a corner does, 10% for each notch.
+    - Alt+wheel turns it, 1° for each notch, counterclockwise for wheel up.
+    - With Shift too, Alt+wheel turns it to the next multiple of 15°.
+    - The picture follows the drag or the wheel.
+    - One `picture.set` follows on release, or when the wheel has been still for a moment.
+    - It also follows when the handles hide, the clip changes or a drag starts.
+  - **Tools row:**
+    - Each flip is one `picture.set`.
+    - Reset is `picture.clear`, as in the right-click menu.
+    - They act on the clip that the handles go on: the selected clip at the playhead, else the top clip there.
+    - While there is no such clip, the buttons of the row are greyed out.
+    - A lit Transform or Crop is not greyed out, and still hides its handles.
+  - `picture.get`, `picture.set` and `picture.clear` do the same from a script.
+  - `edit.copy` and `edit.paste` carry the picture of a clip.
+  - **OTIO:**
+    - The picture goes in the `vidcut` metadata of the clip.
+    - It also goes in Resolve's Transform, Cropping and Retime and Scaling.
+    - An import takes vidcut's own metadata. Else it reads those effects.
+    - The `scale` of Retime and Scaling is the `scaling` of the clip ([gotchas](../gotchas.md#resolves-otio-files)).
+    - The anchor point of Transform becomes the `anchor`.
+    - Keyframes of position, zoom, rotation, the anchor point, pitch, yaw and crop are read and played when they fit this model.
+    - A parameter vidcut does not key, or a keyframe it cannot read, leaves Transform, Cropping and Retime and Scaling on the clip, unplayed (D40).
+      - Anchor point keys with Bezier handles are such keyframes.
+    - Pan, Tilt, Zoom X and Zoom Y each have their own `Key Frames`. An import reads each list apart. An export writes each key as it was read.
+    - A time in `Key Frames` counts from the first frame of the clip, on an image sequence and on a still. Measured with keys from −86400 to 86424.
+    - `transformationZoomLink` is the Zoom link (`zoom_link`).
+      - With the link on, the export writes it with `Default Parameter Value` false and `Parameter Value` true. With the link off, the export leaves it out.
+      - A clip with a usual picture also gets a Transform with the link on, as in Resolve's export. A Transform kept from the file stays as it is.
+      - An import reads the link from `Parameter Value`. A Transform without it has the link off.
+    - Resolve imports its own file with anchor point, Pitch and Yaw keys, and gives the same keys.
+    - Resolve imports a file that vidcut writes with these keys. It renders and exports the same keys.
+    - Pitch and yaw are played, with or without keyframes (D93).
+    - This is also true when they make a picture that vidcut refuses, such as a crop that leaves nothing.
+    - The export names the clips moved further than Resolve's Pan and Tilt go, 4 pictures, and writes them at 4.
+  - **Dynamic Zoom.** The manual gives the boxes and the eases, not the units or the timing.
+    - The units, the order and the timing match Resolve ([gotchas](../gotchas.md#resolves-otio-files)). The eases are vidcut's own ([gotchas](../gotchas.md#resolves-otio-files)).
+    - **The boxes.** `dynamic_zoom` has a `start` box, an `end` box and an `ease`. A box has the shape of the picture.
+    - The `center` of a box is `[x, y]` in fractions of the picture from its top left, each from −100 to 100.
+    - The `size` of a box is its width and height as a fraction of those of the picture, from 1/100 to 100.
+    - **The order.** The picture is drawn at 1/size about the center of the box, and that center goes to the middle of the picture.
+    - This step comes after the flips and before the zoom: fit, crop, flip, Dynamic Zoom, pitch and yaw, zoom, turn, move.
+    - The crop moves with the picture, and the outline of the picture grows with the zoom.
+    - **The timing.** On frame k of the clip's n frames, t is k/n, and e is the ease of t.
+    - The box is e of the way from `start` to `end`, on a straight line. Thus the end box comes one frame after the last frame.
+    - In a compound clip, t follows the frame of the inner clip that shows. A reversed compound plays the zoom backward, and a frozen one holds it.
+    - **Turned on**, it is a pull out from 125%, with Linear. The start box has the size 0.8 and the end box the size 1, both in the middle.
+    - **How it plays:** a clip with a Dynamic Zoom is placed over the tracks below it. The viewer and the export draw the same frame.
+    - **In the viewer**, Alt+T shows the boxes on the clip that T uses (§8.15).
+    - The viewer still draws that clip with its Dynamic Zoom, as the output shows it.
+    - The boxes on the screen are not the `start` and `end` boxes of the data. They show where these boxes put the picture.
+    - The green box shows where the picture is at the start of the clip. The red box shows where it is at the end.
+    - A Start Zoom of 71% in the Inspector is a `size` of 1/0.71. Then the green box is 71% of the width and of the height of the clip.
+    - The boxes stay in place while the clip plays. The picture moves from the green box to the red box.
+    - The manual says that the green box shows the starting size and position of the transform, and the red box the ending ones (p. 768).
+    - A line joins the centers of the two boxes.
+    - A drag inside a box moves it, and Shift keeps the move on one axis.
+    - A drag at a corner resizes the box about its center. One `picture.set` follows on release.
+    - Dashed boxes show a clip without a Dynamic Zoom, and a drag turns it on.
+    - **From a script**, `picture.set` takes `dynamic_zoom`: the fields given replace their own, and null removes it.
+    - `picture.clear` with the tool `dynamic_zoom` removes it too.
+    - **In an OTIO file**, the Dynamic Zoom is in the `vidcut` metadata of the clip and in Resolve's Dynamic Zoom effect.
+    - An import reads Resolve's effect when its center and its scale each have exactly two keys.
+    - Otherwise the effect stays on the clip unplayed (D40), with Transform, Cropping and Retime and Scaling.
+- **D92. The anchor point** (§8.15; pp. 735, 767).
+  - The manual gives Anchor Point X and Y in the Inspector (p. 735).
+  - It says that all transforms are centered on the anchor point, and that the rotation turns about it (pp. 735, 767).
+  - Resolve's files show that Resolve flips about the middle ([gotchas](../gotchas.md#resolves-otio-files)). vidcut does the same.
+  - The zoom and the turn work about the anchor point. The flips and the Dynamic Zoom work about the middle.
+  - **Order:** fit, crop, flip, Dynamic Zoom, pitch and yaw about the middle (D93), zoom and turn about the anchor point, move.
+  - `position` is the move. The anchor point stays where `position` puts it, whatever the zoom and the turn.
+  - Thus the zoom and turn handles of the viewer keep the anchor point still. They do not change `position`.
+  - The anchor point is a point of the picture as it shows after the flips.
+  - **Units:** `anchor` is `[x, y]` in fractions of the picture from its top left, each from −3.5 to 4.5.
+  - `[0.5, 0.5]` is the middle. This is the usual value, and the project file leaves it out.
+  - **Dynamic Zoom:** the anchor point is a point of the place of the picture, not of its content. A Dynamic Zoom does not move it.
+  - Thus the picture zooms and turns about one point of the screen for the whole clip.
+  - An anchor point on the content would move across the screen while the box moves.
+  - **OTIO:** an import reads the anchor point of Resolve's Transform as `anchor`. An export writes it back.
+  - **Keyframes:** the anchor point is one keyframe for X and Y, as Position is (D75).
+    - Each key in the `Key Frames` of `transformationAnchorPoint` is a `POINTF`, as the keys of `dynamicZoomCenter` are.
+    - On a 1920×1080 clip, the key's value is `[X / 1920, Y / 1080]`, with the signs of the Inspector.
+    - In Resolve, an anchor point keyframe stays linear. The ease menu of the Inspector and the curve tools of the tray do not change it.
+    - The tray draws no curve for the anchor point. Resolve writes no Bezier handles on these keys.
+    - Thus vidcut's anchor point keyframes are linear. `keyframes.add` and `keyframes.set` refuse an ease or handles on them.
+    - Resolve imports its own file with anchor point keys and gives the same keys.
+    - An import reads these keys only without Bezier handles.
+  - `picture.set` takes `anchor`. `picture.clear` with `transform` puts it back in the middle.
+- **D93. Pitch and yaw** (§8.15; pp. 735, 767).
+  - The manual lists Pitch and Yaw with the other Transform values (pp. 735, 767).
+  - It does not give their units or the order in which they work.
+  - The range, the order and the lean come from Resolve's stills and OTIO files ([gotchas](../gotchas.md#resolves-otio-files)).
+  - Each is a number from −1.5 to 1.5. Usual: 0. The project file leaves 0 out.
+  - They lean the picture about its middle, in its own axes.
+  - The lean comes before the zoom and the turn about the anchor, and before the move.
+  - The lean is a projective divide about the middle. There is no cosine foreshortening.
+  - The flips and the crop come before the lean ([gotchas](../gotchas.md#resolves-otio-files)).
+  - vidcut also leans the picture after the Dynamic Zoom (not measured)
+  - Positive pitch puts the top farther away, and the bottom closer.
+  - Positive yaw puts the left closer, and the right farther.
+  - With no rotation, yaw keeps vertical edges vertical.
+  - With no rotation, pitch keeps horizontal edges horizontal.
+  - The viewer and the export use the same map.
+  - The Inspector sets them. The viewer handles do not set them, as measured (§8.15).
+  - `picture.set` takes `pitch` and `yaw`. `picture.clear` with `transform` puts both back to 0.
+  - An import reads `transformationPitch` and `transformationYaw`. An export writes them back.
+  - Each can have keyframes (D75). Their keys have the form of the keys of the rotation, in the units of the plain value.

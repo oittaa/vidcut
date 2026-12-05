@@ -1,0 +1,521 @@
+# Compositions: the Effects page
+
+#### Edits
+
+- Add a tool with a node selected: the tool goes after it, in its picture's way (p. 1385). With no node selected, it joins nothing.
+- Add a Text+ or a generator with a node selected: a new Merge goes after that node. The new tool joins the Foreground of the Merge. The Merge is then the selected node. One undo takes both away.
+  - With a mask selected, no Merge comes. The Text+ or the generator joins nothing.
+  - vidcut: a Media In added with a node selected does the same.
+- Add a mask with a tool selected: the mask goes on its effect mask. With a mask selected, the new mask goes after it. The first mask then goes into the new mask's effect mask.
+- Delete a node (Delete or Backspace, p. 1390): the nodes on each side join. The node before it becomes the selected node. The masks of a deleted tool stay, joined to nothing.
+- Pass-through (Ctrl+P): the node does nothing (p. 1420). A tool passes on its input. The node shows dim.
+- Lock (Ctrl+L): no changes can be made to the node (pp. 1313, 1424). The node shows a lock badge at the right of its name (p. 1424).
+  - A locked node refuses a typed value, a drag of a value and Reset.
+  - A locked node can still be renamed, moved, joined, deleted and passed through.
+  - vidcut: as the node takes no change (p. 1313), a drag of its handles in the viewer changes nothing (not measured).
+  - The Keyframe button of a locked node adds a key with the value 0 in Resolve ([gotchas](../gotchas.md#resolves-edits)). vidcut refuses it.
+- Ctrl+1 sets the Node Editor back to its usual scale (p. 1310).
+  - In Resolve, Ctrl+1 in a viewer sets the viewer to 100 percent (p. 1290). vidcut has no zoom of the viewer yet. Thus Ctrl+1 acts on the Node Editor from all of the page.
+- Rename (F2): a name keeps letters, digits and `_`. Digits at the start go. A name that another node has is refused, and the old name stays.
+  - With several nodes selected, a Rename window opens for each node in turn (p. 1416).
+- Copy (Ctrl+C) and Cut (Ctrl+X) take the selected tools and masks, with their values at that moment.
+- Paste (Ctrl+V) of one node: the copy goes after the active node. It has the same values. Its name is the old name with `_1`.
+- Paste of several nodes:
+  - The copies keep the joins between them. They join no other node, and they do not go between other nodes.
+  - The copies keep their places to each other. Their top left goes one place right of the active node.
+  - The copies are then the selected nodes, and the last copy is the active node.
+- Paste with no node selected: the copies join no node. Their top left goes to the place of the last click in the Node Editor (p. 1408).
+  - A right-click on the empty Node Editor has Paste. The copies go to that place (p. 1408).
+- Paste in the menu of a node replaces that node with the copy. A window asks first (p. 1409).
+  - The copy takes the place and the joins of that node. vidcut: a join that the copy cannot take goes.
+  - vidcut: the item works when one node is copied.
+- Move (p. 1414): a drag of a node moves it. A drag of a selected node moves all the selected nodes.
+- A right-click on a node opens a menu: Rename, Pass Through, Locked, Copy, Paste and Delete.
+- Join (pp. 1394–1397):
+  - Drag from an output to an input, or from an input to an output.
+  - A drop on a node joins its input. A mask joins the effect mask input.
+  - When the main input is joined, a drop joins the next input. For a node with one input, that can be the effect mask input (p. 1395).
+  - Thus a Background dropped on a Blur with its input joined joins the effect mask input. That join is blue.
+  - A Background dropped on a Merge with its Background and Foreground joined joins the effect mask input (p. 1403).
+  - A Background dropped on a Merge with only its Background joined joins the Foreground.
+  - A drop joins only a free input. Thus a mask dropped on a tool with a mask on its effect mask joins nothing.
+  - The effect mask input of a mask takes only a mask. Thus a Background dropped on a mask joins nothing.
+  - A pointer on a knot shows its name.
+- Part and move a join (pp. 1400–1401):
+  - A pointer on a join shows the half under it in blue.
+  - A click on the input half parts the join.
+  - A drag of a half takes that end of the join. A drop on a knot or a node joins it there. A drop on an empty place parts the join.
+- Select (pp. 1390–1391):
+  - A drag on the empty Node Editor selects the nodes in its box. A Ctrl-drag takes them out of the selection.
+  - After a box select, no node is active. The Inspector shows the header of each selected node, closed.
+  - Ctrl+A selects all the nodes. Ctrl+Shift+A selects none.
+- Alt+[ and Alt+] move the playhead to the keyframes of the active node (p. 1303).
+- The MediaIn and the MediaOut nodes can be deleted. Undo puts them back.
+- An OTIO export of Resolve holds nothing of a composition. vidcut keeps the composition in its own metadata of the clip, in the picture (§8.16). The motion paths of its Tracker patterns go with it.
+
+#### The Effects page
+
+- The Effects page shows the composition of the topmost visible clip at the playhead (p. 1332).
+- The viewer shows that clip alone, at the size of its own picture (p. 1332).
+- There are two viewers, side by side (p. 1288). Each viewer shows the output of one node, or nothing.
+  - The left viewer of a clip that was not on the page before is empty. The right viewer shows the MediaOut node (p. 1290).
+  - Each clip keeps the nodes of its viewers. A change to another clip and back shows them again.
+  - The title bar of a viewer shows the name of its node (p. 1291). vidcut also shows the name of the clip.
+  - The Viewer button at the right of a title bar keeps only that viewer. A second click shows the two viewers again (p. 1288).
+  - The hidden viewer keeps its node.
+  - A node can be in the two viewers at the same time. A new node goes in no viewer.
+  - A viewed mask shows as a white shape on black.
+  - The size of the picture shows at the top right of the viewer.
+  - The viewers are not in the undo history. Undo of a delete does not put the node back in the viewer.
+  - A delete of a viewed node puts the node on its input in that viewer. With no such node, the viewer is empty.
+    - On a Merge, this is the node on its Background input. On a mask, this is the node on its Effect Mask input.
+    - When nodes are deleted together, the viewer takes the nearest node before them that is not deleted.
+    - A delete of a node in the two viewers puts its input in both.
+  - A change to another page and back keeps the viewers.
+- Two dots at the bottom left of a node put the node in a viewer (pp. 1290, 1392–1393):
+  - The left dot is the left viewer. A white dot shows that the node is in that viewer.
+  - The dots show while the node is in a viewer. Else they show only while the pointer is on the node.
+  - The dots keep their size at each zoom of the Node Editor.
+  - A click on a dot puts the node in that viewer, or takes it out. The node that was in that viewer goes out.
+  - A click on a dot does not change the selection.
+- Other ways to put a node in a viewer (p. 1290):
+  - 1 and 2 put the active node in the left or the right viewer, or take it out.
+  - View On, in the menu of a node and in the menu of its header in the Inspector: None, Left Viewer and Right Viewer.
+    - None takes the node out of the two viewers. A check mark shows each viewer of the node.
+  - A drag of a node onto a viewer puts the node there. The node stays at its place in the Node Editor.
+    - After the drop, the Inspector is empty.
+- A click on a viewer makes it the active viewer. A thin red line shows at its top (p. 1291).
+  - ` empties the active viewer. With no active viewer, it empties the two viewers (p. 1291).
+- The Effects Library is at the left and the Inspector is at the right. Both take the full height (p. 1287).
+- The Node Editor is under the viewer (p. 1287).
+- The Time Ruler and the transport controls are under the viewer (p. 1293).
+  - The ruler covers the whole source of the clip: the head before its In and the tail after its Out (p. 1293).
+  - Yellow lines mark the In and the Out of the clip (p. 1293).
+  - The manual says that the frames between the yellow lines "are the only frames visible" (p. 1293). The page also shows and plays the frames of the head and the tail.
+  - The ruler counts the frames of the file of the clip:
+    - Frame 0 is the In of the clip when the composition is made. The frames of the head have negative numbers.
+    - A later trim moves the In on the ruler. The numbers of the frames stay, and the keyframes stay on their frames.
+    - Thus a file at twice the frame rate of the timeline counts two frames for each frame of the timeline.
+  - The page does not use a speed change of the clip (p. 1641). The ruler counts the frames of the file in their order.
+  - The keyframes of the nodes are on these frames.
+  - A click or a drag on the ruler moves the playhead. The playhead cannot leave the source (pp. 1293, 1295).
+  - A gray bar with two handles zooms and scrolls the ruler. A drag with the middle mouse button on the ruler scrolls it (p. 1295).
+  - The keyframes of the selected node show as tick marks on the Time Ruler (p. 1302).
+- The render range sets the frames that the page plays (p. 1294). Usual: from the In to the Out of the clip, between the yellow lines (p. 1293).
+  - The Render Start and Render End fields at the left of the transport set it (p. 1297). A typed value moves its yellow line.
+  - The manual names more ways (p. 1294): a Ctrl-drag on the ruler, a drag of a yellow line and a node dropped on the ruler. Set Render Range in the menu of the ruler is one more.
+  - The menu of the ruler has Auto Render Range and Set to Output Range. It has no Set Render Range.
+  - Set to Output Range sets the range from the In to the Out.
+  - Auto Render Range sets the whole source of the clip. The manual says that it gives back the In and the Out (p. 1294) ([gotchas](../gotchas.md#resolves-fusion-page)).
+  - A MediaIn node dropped on the ruler sets the whole source.
+  - A change to the Edit page and back keeps a set range. The manual says that it gives back the In and the Out (p. 1294) ([gotchas](../gotchas.md#resolves-fusion-page)).
+  - vidcut: the render range is always the In and the Out of the clip ([todo](../todo/effects-page.md)).
+- The transport has six buttons: First Frame, Play Reverse, Stop, Play Forward, Last Frame and Loop (p. 1295).
+  - The first and the last frame are the ends of the source, because the composition covers the whole source (p. 1294).
+  - The Current Time field at the right shows the frame of the playhead. A drag on it or a number typed in it moves the playhead (p. 1297).
+  - A right-click on Play Forward opens a menu with the frame increment (p. 1296):
+    - Playback Update is a submenu: Auto, Fast or Full. Usual: Auto.
+    - The frame increment: 0.5, 1, 2, 3, 4, 5, 8, 10, 15, 16, 20, 25 or 30. Usual: 1.
+    - Left and Right move by the increment.
+    - Play moves by the increment. It stops at the last step inside the render range.
+- Keys (pp. 1295–1296):
+  - Space plays and stops. J, K and L play backward, stop and play forward.
+  - Left and Right move one frame. Shift+Left and Shift+Right go to the first and the last frame of the source.
+    - With a render range set, Shift+Left and Shift+Right also go to the ends of the source.
+  - Ctrl+Left and Ctrl+Right (Command on a Mac) go to the start and the end of the render range (p. 1296). Usual: the In and the Out.
+    - Ctrl+Left at the start of the range stays there. Left there moves out of the range.
+- Play:
+  - Play forward from a frame between the In and the Out stops at the Out. Play backward stops at the In.
+  - Play forward from the head goes through the head and on to the Out. Play backward from the tail goes through the tail and on to the In.
+  - Play forward from the tail starts at the In. Play backward from the head starts at the Out.
+  - With Loop on, play forward from the Out goes on from the In. Play backward from the In goes on from the Out.
+  - With a render range set, play forward uses the ends of the range in the place of the In and the Out. This is true with Loop on and off.
+  - A right-click on Loop picks the way it loops (p. 1296). The menu has Loop and Ping Pong.
+  - With Ping Pong, play turns back at the In and at the Out. The manual says that it turns back at the ends of the Time Ruler (p. 1296).
+  - With Ping Pong, play from the head and from the tail starts as it does with Loop.
+  - Each composition keeps its own Loop and its own way to loop. Loop is on in a new composition.
+  - The timeline playhead follows the playhead of the page only between the In and the Out. In the head and the tail, it stays where it was.
+  - Play shows each frame of the file at the frame rate of the file. A speed change of the clip does not change this.
+- The page plays the sound of the timeline (p. 1297). Play in the head and in the tail has no sound.
+  - The Audio button mutes the sound. It is at the left of the transport, right of the render range fields (p. 1297).
+  - Its tooltip is "Mute". Usual: the sound is on, and the button shows a speaker with waves.
+  - Its right-click menu picks the source of the sound. With one clip, the menu has Mute Audio and MediaIn1, with a dot at MediaIn1.
+- Select:
+  - A click on a node selects it. Ctrl-click (Command on a Mac) adds a node to the selection, or takes it out (pp. 1390–1391).
+  - One selected node is the active node. New tools go after it (p. 1391).
+  - Alt-click (Option on a Mac) on a selected node makes it the active node. The selection stays (p. 1391).
+  - A click on the empty Node Editor selects none (p. 1391).
+- A click on a tool in the Effects Library adds it after the active node (p. 1287).
+- Shift+Space opens the Select Tool window (p. 1386).
+  - The typed text finds the tools by their name or by their kind, for example "mask".
+  - Up and Down pick a tool. Return or the main button adds it as a click in the Effects Library does.
+  - The window keeps the text for the next time. Thus Shift+Space and Return add the same tool again.
+- The Inspector shows the controls of each selected node (pp. 1313–1314).
+  - Each node has a header with its name and Reset (p. 1314). A click on the name makes it the active node (p. 1391).
+  - A switch at the left of the header turns a tool on and off. It is the same as Pass Through (p. 1424).
+  - The Lock button at the right of the header locks the node (p. 1313). It is left of Reset.
+  - The controls of a tool are in the order of the manual (pp. 2110–2111, 2474–2475, 2481–2483, 2491–2493).
+  - The Center of a Vignette is one row with an X and a Y field. The viewer shows no point for it.
+- Each value has a Keyframe button at its right (p. 1519).
+  - It puts a keyframe at the playhead. On a keyframe, it removes the keyframe.
+  - Its arrows go to the keyframes on each side.
+  - After a value has a keyframe, a change on another frame puts a keyframe there.
+- The header of a node in the Inspector:
+  - From left to right: the switch that turns the node on and off, the name, Set Color, Versions, Pin, Lock and Reset.
+  - Set Color is a dot and a chevron. Its menu has Clear Color and 16 colors (p. 1313).
+    - The colors: Orange, Apricot, Yellow, Lime, Olive, Green, Teal, Navy, Blue, Purple, Violet, Pink, Tan, Beige, Brown and Chocolate.
+    - A color tints the tile of the node and the line under its name. The dot takes the color.
+    - Clear Color gives back the color of the category of the tool. A Blur is then orange.
+  - Versions shows a row of six buttons under the header (p. 1313). Each button keeps one set of values of the node.
+    - The first visit to a version copies the current values.
+    - The number of a used version is white.
+    - The right-click menu of a version button has one item, Clear.
+  - Pin keeps a node in the Inspector when the selection changes (p. 1314).
+    - The selected node shows at the top, and the pinned node under it.
+    - A click on the empty Node Editor then keeps both in the Inspector.
+    - Unpin turns the pin gray. The node stays until the selection changes.
+  - vidcut: the header has no Set Color, Versions or Pin ([todo](../todo/effects-page.md)).
+- Each viewer with a picture shows the edge, the center and the handles of each selected mask with Show View Controls on (p. 2491). A drag of one changes that mask.
+  - The handles show whatever node the viewer shows.
+  - A mask whose Center is joined to a tracker shows its center at the joined point. A drag of the center moves nothing.
+- The Angle of an ellipse or a rectangle has a control in the viewer. The manual names a small circle at the end of a dashed line (p. 2493).
+  - The control is a dashed ring about the center. The ring keeps its size on the screen.
+  - A drag on the ring turns the shape as far as the pointer turns about the center.
+  - While the shape turns, the ring is red, with a line from the center at the angle.
+- The viewer shows the handles of each selected Merge:
+  - A thin line around the foreground, after its flip, Size, Angle and Center.
+  - A square at the Center. A drag of it moves the Center with the pointer.
+  - An arrow to the right and an arrow up from the Center. They stay on the axes of the screen at each Angle.
+    - A drag of the right arrow changes only X. A drag of the up arrow changes only Y.
+  - A line from the Center at the Angle, and a dashed ring about the Center.
+    - A drag of either turns the foreground as far as the pointer turns about the Center. The Angle can go past 360.
+  - No handle changes Size. A drag inside the foreground, off the handles, does nothing.
+  - A Merge whose Center is joined to a tracker shows the same handles, at the joined point.
+    - A drag of the square or of an arrow moves nothing. It changes no value.
+
+#### The Tracker
+
+The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
+
+- The Tracker has these inputs (pp. 2839–2840):
+  - Background: the picture to track.
+  - Foreground: a picture that the Operation puts on the background (p. 2839).
+  - Effect Mask: the manual says that a mask on it limits the tracking (p. 2839). It limits only what the Operation shows:
+    - The masks do not change the track, also with Multiply by Mask on. The path is the same with and without a mask.
+    - With Operation None, the output is the input. The masks and Multiply by Mask do not change it.
+    - With Match Move, the masks limit where the moved picture replaces the input, as on other tools. Outside them, the input shows.
+    - With Match Move and Multiply by Mask on, the moved picture is multiplied by the masks. Outside them, the picture is clear.
+    - vidcut: the mask does not change what Find finds.
+- A new Tracker has one pattern (p. 1783).
+  - Its box is 0.03 of the width and 0.0534 of the height of the picture. Its middle is at (0.25, 0.75).
+  - Each side of the box is from 0.001 to 0.5.
+  - The first pattern is an IntelliTrack, which uses the DaVinci Neural Engine. Add Point and Add IntelliTrack add patterns (p. 2845).
+  - vidcut: a model tracks the patterns that Add Pattern adds. Their names are Pattern and a number.
+  - Add Point adds a Point pattern (p. 2841). The first Add Point of a new Tracker gives Point 2.
+    - The name of a new pattern is its kind and a number, for example Point 2 or IntelliTrack 6.
+    - The number counts each pattern that the Tracker made, of both kinds. A deleted number does not come again. A delete does not change the other names.
+    - The place of a new pattern follows the same count. Patterns 1 to 4 are at (0.25, 0.75), (0.75, 0.75), (0.25, 0.25) and (0.75, 0.25). Each later pattern is at (0.5, 0.5).
+    - A corner that a delete makes free is not used again.
+    - The new pattern becomes the selected pattern.
+  - A new Point pattern is 0.05 of the width and 0.05 of the height of the picture. Its search area is 0.125 of the width and 0.125 of the height.
+  - The trash icon of a pattern deletes it at once, with no dialog.
+    - A delete of the selected pattern selects the pattern above it. A delete of another pattern keeps the selection.
+  - A Point pattern has Pattern Width, Pattern Height, Search Width and Search Height in the Inspector. An IntelliTrack pattern has none of them.
+    - Their sliders go from 0.001 to 0.5. A search area smaller than the box stays.
+    - Search Width and Search Height have keyframes. Pattern Width and Pattern Height have none.
+    - The search on each frame uses the search size of that frame. Five tracks with keys on Search Width or Search Height showed it.
+    - Example: a dot moved 0.02 of the width on each frame, in a pattern of 0.05. With 0.125 to frame 9 and 0.07 from frame 10, the track lost the dot at frame 10.
+    - A typed value outside the slider is not measured. A typed Pattern Width of 1000000 crashes Resolve ([gotchas](../gotchas.md#resolves-fusion-page)).
+  - X Offset and Y Offset of a pattern have keyframes and no limit. A typed 1000000 and -1000000 stay.
+    - vidcut: each offset is from -1000000 to 1000000.
+    - In one read, the values between two keys of X Offset are linear.
+  - Select Time of a pattern is the frame where Add made it. A drag of its handle sets it to the frame of the drag.
+    - The Inspector shows it as text, with Go. Go moves the playhead to Select Time.
+    - A drag of the offset point does not change it.
+    - vidcut: the Inspector shows Select Time for a Point pattern only.
+- The viewer shows the box of each pattern of a selected Tracker (p. 1783).
+  - The box of a Point pattern has a small handle at the top left. A drag of it moves the box, with a zoomed view (pp. 1783–1784).
+    - The path does not change. Tracked Center does not change.
+    - Until the next track, the box shows at the dragged place on each frame. After a track, the box follows the path, also on Select Time.
+    - On a pattern with no path, Tracked Center stays at the place where Add made the pattern.
+    - The Offset position of that pattern follows the dragged place on each frame. Thus a node that follows it moves with the handle.
+    - The box of the first pattern has no handle at the top left. A press there starts a selection.
+  - A drag of an edge resizes the box from its middle (p. 1783).
+  - The middle of the box is a point of the path. On a frame of the path, a drag of this point changes the path on that frame only.
+    - After a drag of the handle, the cross of Tracked Center stays on the path, away from the box.
+    - A drag of that cross changes Tracked Center on that frame only. The box does not move.
+    - vidcut: until the next track, a drag of an edge resizes the box, as the handle moves it.
+  - Before the path and after it, the drag changes the first or the last frame of the path. It adds no frame to the path.
+  - The search area of a Point pattern is a dashed box around its box. It shows when the pointer is over the box (pp. 1783, 2842).
+    - A drag of an edge of the search area, or Search Width and Search Height in the Inspector, change its size (p. 2847).
+    - vidcut: a drag resizes the search area from its middle, as for the box. Each side is from 0.001 to 1.
+  - vidcut: a found path has no box before its first frame and after its last frame. There, the viewer shows no box for its pattern. Its masks have no effect there.
+- A track of a Point pattern looks for the pixels of its box (pp. 1785–1787, 2842–2847):
+  - On the next frame, the track looks for the pattern only in the search area (p. 2842). A larger area follows a faster move, and it takes longer.
+  - The manual says that the Tracker picks the channel from the contrast, the clarity and the reliability of each channel (pp. 1785, 2846). The user can pick a color channel, the luminance or the alpha instead (p. 1785).
+    - The channel buttons are R, G, B, Alpha, Luminance and A (Automatic). A new pattern has Luminance.
+    - A click on a button selects that channel. A track does not change it.
+    - Automatic selects at once the channel with the largest step in the box. After a change of the picture, it selects again.
+    - vidcut: Channel Auto picks the channel with the most variance in the box on the first frame of the track. On a tie, it picks the luminance.
+    - The luminance is 0.2126 red, 0.7152 green and 0.0722 blue.
+  - Adaptive Mode has three choices (pp. 1787, 2845). It acts on each Point pattern of a track. A new Tracker has None.
+    - None: the track looks for the pattern of the first frame on each frame.
+    - Every Frame: the track takes the pattern again on each frame, where it found it. This follows slow changes of the pattern, and it can drift.
+    - Best Match: as Every Frame. But when the new pattern differs from the first one by more than Match Tolerance, the track keeps the last pattern.
+    - Match Tolerance shows only with Best Match. Its default is 0.1. Its slider goes from 0 to 0.25, and a typed value is held from 0 to 1.
+    - On a bar that grows and turns, Best Match at 0, 0.1 and 1 gives the path of Every Frame to 6 decimals. None ends about 0.006 away after 30 frames.
+  - vidcut: the track compares the pattern with each place of the search area by normalized cross-correlation, in the channel.
+    - A parabola through the scores next to the best place gives the place between pixels.
+    - On a frame where no place matches, the pattern keeps its last place.
+    - The change of Best Match is 1 minus the correlation of the new pattern with the first one, from 0 to 1.
+  - A Point pattern keeps its size, and it follows no turn.
+- The track buttons are at the top of the Inspector (pp. 1784–1785). The manual lists Track Reverse From Current Time and Track Forward From Current Time instead (p. 2844).
+  - The first row has Track Reverse, Track Fwd Then Reverse and Track Forward.
+  - Track Reverse tracks backward from the playhead. Track Forward tracks forward from the playhead to the end of the render range.
+  - The manual says that they start at the end and at the start of the render range (p. 2844).
+  - Track Fwd Then Reverse tracks forward from the playhead to the end of the render range. Then it tracks backward from the playhead to the start.
+  - The second row has Track Reverse One Frame, Stop Tracking and Track Forward One Frame.
+  - A One Frame button tracks one frame from the playhead. Then the playhead is on that frame.
+    - In one read, the first frame of a One Frame track got a key. In another read, it got no key.
+  - The render range is from the In to the Out. A track stops at its end (p. 1785).
+    - Track Forward from a frame after the render range renders no frame. A window says "Render did not complete".
+    - After that, the Tracker does not track again ([gotchas](../gotchas.md#resolves-fusion-page)).
+    - vidcut: a track from a frame outside the In and the Out gets an error. The Tracker stays as it was.
+  - Stop Tracking and Escape stop a track (p. 1785). The frames that it tracked stay (pp. 1788, 2844).
+    - The frames of the old path that the track did not reach also stay.
+    - Stop Tracking asks "Are you sure you wish to do this?" first.
+  - A track does not stop at a lost pattern or at a shot change. The user stops it (pp. 1785, 1788).
+  - The buttons track each enabled pattern (p. 1787). The check box of a pattern in the list enables it.
+  - While a track runs, the Node Editor takes no work (p. 1784).
+  - A track of a Point pattern that starts on its Select Time starts at its box. This is also so where the path has another place on that frame.
+    - The frames before the start keep the old path. The frames after it follow the picture in the box.
+  - After a drag of the handle, a track that starts on another frame starts at the best match of the pattern of Select Time.
+    - The track looks for it around the dragged place. On each side, the area reaches (Search Width − Pattern Width) / 2 and (Search Height − Pattern Height) / 2.
+    - Where the picture moved less than that, the start is the dragged place plus the move of the picture in the box. Reads on two clips show it.
+    - Where the picture moved more, the start is the best match inside the area. It is not the move cut at the edge of the area.
+    - On flat gray, the start is the dragged place.
+    - The old path does not change the start. A start after a delete of the path is the same.
+  - vidcut: with no drag of the handle since the last track, a track starts from the path on its first frame. Where there is no path, it starts from the box.
+  - Path Center has Pattern Center (default) and Track Center (Append).
+    - Track Center (Append) moves the new part of the path, so that it continues the old path. Two reads show the rules below.
+    - From Select Time, the first frame keeps the old value. The drag of the box does not move the path.
+    - From a later frame, the first frame is the old value on Select Time, plus the jump of the start from the dragged place.
+    - On a Select Time after the end of the old path, the first frame is the last value of the old path.
+    - With no old path, the track gives the path of Pattern Center.
+    - vidcut: with no drag of the handle since the last track, the first frame keeps the old value on that frame.
+- The Tracker looks at the picture on its input, with the nodes before it (p. 1784). It tracks on each frame of the file.
+- The trim buttons take off the tracking data of the selected patterns (p. 2844):
+  - Trim to Start takes off the data before the playhead.
+  - The Delete button takes off all of it.
+    - Then Tracked Center on each frame is the value of the path on the frame of the delete. Two reads show it.
+  - Trim to End takes off the data after the playhead.
+  - vidcut: the trim buttons are in the Trim row under the track buttons. They act on the picked pattern.
+- When a track ends, its path is connected to the pattern (p. 1785).
+  - A gap between two tracks is linear between the keys at its ends. Three reads show it. vidcut gives a linear gap too.
+  - The time ruler has ticks on the tracked frames only.
+- The right pattern display of the Inspector is a flipbook (p. 1785). It shows the pattern on each tracked frame, with the frame number.
+  - Its buttons are Frame back, Play/Stop, Frame forward, Loop and Clear.
+  - Play plays the kept images once, in the order of their frames. With Loop on, Play starts at the first image, and the first image comes after the last.
+  - Frame back and Frame forward step one image. The flipbook does not change the time of the composition.
+  - It keeps the images of tracks that Undo took away, and of paths that Delete took away. A new track of a frame replaces its image.
+  - Clear takes away the images. One image with no number stays on the display, and Play then does nothing.
+  - The rate of Play is not known. The reads gave 26.5 to 26.7 images per second on 30 fps, and 26.6 and 19.0 on 24 fps.
+  - After the project opens again, the flipbook is black, Loop is off and Play does nothing.
+    - The paths, Select Time and the patterns with no path stay.
+    - In one read, the left pattern display was then black. In another read, it showed the pattern of Select Time.
+- The confidence bar next to the flipbook shows how well each tracked frame matches the pattern.
+  - It is green only. Its height changes with the match. It is lower where the pattern changes or something covers it.
+  - In one read, the bar was empty while the pattern was gone. In another read, the track found a match on each frame, and the bar was never empty.
+  - Play shows the bar of the last tracked frame on each image. After the project opens again, the bar is empty.
+  - vidcut: the flipbook and the confidence bar are not built yet.
+- A click on a tracked part of a path in the viewer selects the path. In one read, two clicks on a gap did not select it.
+  - The toolbar of the viewer then shows the tools of a polyline. Among them are Insert and Modify, Modify Only, Smooth, Linear, Delete Points and Show Key Points.
+  - Modify Only is lit first. Three reads show the rules below.
+  - On a tracked part, a click adds nothing. A drag moves only the nearest frame point, by the move of the pointer. The frames next to it do not change.
+  - In a gap, a click with Insert and Modify adds a point with no frame, no key and no tick. A drag of that point changes each frame of the gap.
+    - The keys at the ends of the gap stay.
+    - In four reads, the frames of the gap move at a constant speed along the lines through the added points. The reads had one or two added points.
+    - The lengths of these lines are in fractions of the width and of the height.
+    - An added point shows only with Show Key Points on.
+  - In one read, a drag with Modify Only on the line between two added points moved nothing.
+  - Undo takes back each drag.
+  - A click on a point of a polyline selects it. Command-click adds a point to the selection or takes it out (p. 1736). A selected point is yellow.
+  - Delete, Backspace and the Delete Point button take away the selected points (p. 1738). This also works with Modify Only (p. 1735).
+    - In one read, Delete took away the key of a frame point inside a tracked part. That frame then had the midpoint of the frames next to it.
+    - The ticks of the time ruler did not change. Undo put the key back.
+  - With the key focus in the viewer, Shift-I selects Insert and Modify, and Shift-M selects Modify Only (p. 1735). In one read, the playhead stayed.
+  - In one read, a new track over all of a gap kept the two added points of the gap. They then were between the end of the gap and the frame before it.
+  - vidcut: the toolbar shows only Insert and Modify, Modify Only and Delete Points. The added points of a selected path always show ([todo](../todo/motion-tracking.md)).
+  - vidcut: only the added points and the frame points inside a tracked part can be selected. What Delete does to the other frame points is not measured ([todo](../todo/motion-tracking.md)).
+  - vidcut: Shift+I and Shift+M select the tools while a path is selected. The pointer can be anywhere on the page.
+  - vidcut: a new key or a new track in a gap takes away the added points of that gap. The rule of the reads is not known yet ([todo](../todo/motion-tracking.md)).
+- X Offset and Y Offset move the point that other nodes follow away from the middle of the pattern (p. 1789).
+  - The viewer shows a dashed line from the middle of the pattern to that point (p. 1789).
+  - The output Offset position of a pattern is Tracked Center plus the offsets.
+  - The button "Allow moving the positioner offsets" of the viewer toolbar lets a drag move that point. The point goes to the pointer.
+    - An offset with keys gets a key on the frame of the drag. An offset with no keys changes on each frame. Three reads show it.
+    - The drag does not change Tracked Center, the box or Select Time.
+    - With the button not lit, a drag never changes the offsets. It takes what is under the pointer: Tracked Center, an edge of the box or nothing.
+    - vidcut: the button is Move Offsets in the transport row of the Effects page. While it is on, the offset point shows also with no offset.
+- A right-click on the Center of a mask has Connect To (pp. 1789, 1804). Its menu names each Tracker, and each pattern as "IntelliTrack 1: Offset position".
+  - The Center then follows that point.
+  - Remove (vidcut: Disconnect) leaves the Center at the point that it shows on that frame.
+  - The Center can also connect to the other outputs of a Tracker, and a number to its numbers. They are under The Operation of the Tracker, below.
+  - vidcut: Disconnect on a number leaves it at the value that it shows on that frame (not measured).
+  - vidcut: the menu of a connected Center also has Disconnect.
+  - vidcut: Follow Size makes the mask also grow and shrink with the box of the pattern.
+- vidcut: Find in the Inspector of a Tracker finds the things of a subject in the clip. It is `motion.find`.
+  - It looks at each frame of the file in the clip. The subjects are `face`, the default, `text`, `person` and `vehicle`.
+  - A vehicle is a bicycle, a car, a motorcycle, a bus, a train or a truck.
+  - The Tracker gets a pattern for each thing, with its motion path.
+  - A found path holds its first box for 0.2 seconds before the first frame where the model finds its thing. It holds its last box for 0.2 seconds after the last such frame.
+    - It holds no box over a shot change or outside the clip.
+    - Before and after that, it has no box. Thus a mask that follows it ends soon after its thing is gone.
+  - A shot change inside a clip ends each path. For a file with another frame rate than the project, `motion.find` and Detect Scene Cuts can find different shot changes.
+  - The text model sees the picture with a longer side of 960 pixels. Thus it does not find very small text.
+  - A face has two models. `fast`, the default, is a small network on the CPU. `slow` is a larger network on the GPU.
+  - After a Find, the status line tells how many things it found.
+  - Blur there adds a Mosaic Blur before Media Out. For each pattern that has a path, it adds a mask on the blur. The mask follows that pattern with Follow Size.
+  - A pattern without a path does not move. Blur gives it no mask.
+
+The Operation of the Tracker (pp. 2848–2854):
+
+- The Operation menu has None, Match Move, Corner Positioning and Perspective Positioning (p. 2848). The default is None.
+  - With None, the output is the background.
+- Match Move moves a picture with the patterns (pp. 2848–2849). It compares the place of each enabled pattern on the current frame with its reference place.
+  - A place q from 0 to 1 is at q × size − 0.5 pixels. Thus 0 and 1 are the outer edges of the picture.
+  - Each pattern has a weight. The weights are below, under Reference Time.
+  - The pivot is the weighted mean place of the enabled patterns. This is Pivot Type Tracker Average, the default (p. 2853).
+  - With Selected Tracker, the pivot is the place of one pattern, also of a disabled pattern. With Manual, it is the point of Pivot X and Pivot Y. Their default is (0.5, 0.5).
+  - For each enabled pattern that is not at the pivot, v0 goes from the pivot to the pattern at the reference. v1 is the same on the current frame. Both are in pixels.
+  - The turn is the mean change of the angle from v0 to v1. Each change is from −180° to 180°.
+    - Where both vectors turned by 180°, the turn was 0 (1 case, with two patterns).
+    - vidcut: a change is the difference of the two angles. It moves by 360° only when it is outside −180° to 180°. In the measured case, the two changes are −180° and 180°, and their mean is 0.
+  - The size is the number of these patterns divided by the sum of |v0| / |v1|.
+  - The map T moves a point x to pivot(now) + size × turn(x − pivot(reference)).
+  - Position off removes the move of the pivot from T. Rotation off makes the turn 0, and Scaling off makes the size 1. All three are on (p. 2852).
+  - vidcut: the turn and the size are weighted means with the same weights (not measured).
+- The Merge menu has BG Only, FG Only, FG Over BG and BG Over FG (p. 2849). The default is FG Over BG.
+  - BG Only: the background, read at T(x). Thus the patterns stay where they were at the reference.
+  - FG Only: the foreground, read at the inverse of T. Thus it moves with the patterns. Around it, the picture is clear.
+  - FG Over BG: the moved foreground over the background. The background does not move.
+  - BG Over FG: the background of BG Only, over the foreground. The foreground does not move.
+  - Apply Mode, Operator and Subtractive/Additive show only with FG Over BG and BG Over FG. They act as on a [Merge](compositions.md#the-merge) (p. 2849).
+  - With nothing on the Foreground input, FG Only and FG Over BG give the background. The background does not move.
+  - vidcut: BG Over FG then also gives the background.
+- Blend on the Settings tab mixes the output of Match Move with a picture that comes in. Its row takes keyframes.
+  - In one read with FG Over BG and Blend 0.5, the output was the mean of the merged picture and the background.
+  - FG Only mixes with the foreground as it comes in. Blend b gives b × the moved foreground + (1 − b) × that foreground.
+  - This held for b 0.25 and 0.5, at two pixels on two frames. It also held where the moved foreground was clear.
+  - BG Only mixes with the background as it comes in. BG Over FG mixes with the foreground as it comes in. Each was read at Blend 0.5, at two pixels.
+  - With None, the output is the background, also with Blend 0.5.
+  - A mask on the effect mask input mixes with the same picture. The output is that picture + (the output with no mask − that picture) × the mask.
+    - This held to 6e-8 for each Merge choice, with a hard mask at Level 1, 0.5 and 0.25. 12 cases.
+    - Example: with BG Over FG at Level 1, the output outside the mask is the foreground as it comes in.
+- Edges sets what lies around the moved picture (p. 2852). The menu has Black, Wrap, Duplicate and Mirror. The default is Black.
+  - Black leaves it clear. Wrap fills it from the other side, and Duplicate repeats the edge pixel. Mirror fills it with the mirrored picture.
+  - The Edges act on the moved picture of each Merge choice. With Wrap or Mirror, the foreground of FG Over BG covers the whole frame.
+- Filter Method: Linear (p. 2852). The menu has the 11 filters of the Filter Method of a [Merge](compositions.md#the-merge), in the same order. The manual does not list Nearest Neighbor.
+  - Window Method shows under Filter Method with Sinc and Bessel. It has the 4 windows of a Merge, and its default is Hanning.
+  - The Tracker reads the moved picture as a Merge does, with the same kernels. Its output equals a Merge with the Unsteady Position, Unsteady Size and Unsteady Angle of the Tracker.
+    - This held to the bit for 9 filters at a size of 8 and of 0.25, with no turn. 18 cases.
+    - vidcut: it reads the moved picture in one step, also with a turn. A turn is not measured ([todo](../todo/motion-tracking.md)).
+- Flatten Transform: off. It shows only with Match Move. On, the Tracker applies its transform at once and breaks the concatenation (p. 2852).
+  - A Merge with Size 0.5 after a Tracker with FG Only reads the foreground once, through the two transforms.
+  - The moved foreground then shows outside the frame of the Tracker.
+  - With Flatten Transform on in the Tracker, only the edge rows change. The two reads make them softer.
+  - A Merge with Size 2 on the foreground of the Tracker: its picture outside its frame fills the rows that the move uncovers.
+  - Flatten Transform on in that Merge gives the same reads.
+  - vidcut: the Tracker joins the transforms of the picture that it moves, as a [Merge](compositions.md#the-merge) does.
+  - vidcut: that picture is the foreground of FG Over BG and FG Only, and the background of BG Over FG.
+  - vidcut: BG Only, and FG Only with masks or a Blend, read a joined picture as it is (not measured).
+- The manual says that Corner Positioning tracks the corners of a rectangle and puts a new picture in it (p. 2849).
+  - With fewer than four patterns, the choice adds patterns until the Tracker has four (p. 2849).
+  - With one pattern, the new patterns 2, 3 and 4 are at (0.75, 0.75), (0.25, 0.25) and (0.75, 0.25).
+  - The new patterns are IntelliTrack patterns. With two patterns, the new patterns 3 and 4 are at (0.25, 0.25) and (0.75, 0.25). With six patterns, it adds none.
+  - The menus Top Left, Top Right, Bottom Left and Bottom Right select the pattern of each corner (p. 2853). Their defaults are the patterns 1 to 4.
+  - Each menu lists each pattern of the Tracker.
+  - Each corner of the foreground goes onto the place of the pattern of its menu. The viewer draws a red quad through the four places.
+  - A place q from 0 to 1 is at q × size pixels, on the output and on the foreground. Match Move uses q × size − 0.5.
+  - With Mapping Type Perspective, the default, the map is projective. With Bi-Linear, it is bilinear.
+  - The manual says that Bi-Linear does not correct for perspective (p. 2853).
+  - Rotate Clockwise gives each corner the pattern of the next corner, clockwise (p. 2853). The foreground then turns 90° clockwise.
+  - Rotate Counter-Clockwise gives the menus back.
+  - The rows are Merge, Apply Mode, Operator, Subtractive/Additive, Edges, Mapping Type, the four corner menus and the two Rotate buttons. The Match Move Settings follow.
+  - Corner Positioning has no Filter Method, Position, Rotation, Scaling or Flatten Transform.
+  - The corners use the places on the current frame. Reference Time and the check box of a pattern do not change them.
+  - The manual says that Custom Time sets the origin of Corner Positioning and Perspective Positioning (p. 2854). Custom Time 0 and 30 give the same picture.
+  - A hard edge of the foreground gives one partial pixel. This holds where one output pixel spans 1.6 and 1.9 pixels of the foreground.
+  - In that pixel, the foreground covers the background by its alpha.
+  - vidcut: it reads the four nearest pixels of the foreground, also where the foreground gets smaller. The foreground alone at the edge is not measured ([todo](../todo/motion-tracking.md)).
+  - Outside the corners, Black, Wrap, Duplicate and Mirror give the same picture. FG Only gives clear pixels there, and FG Over BG gives the background.
+  - vidcut: it reads the foreground as Black does, whatever Edges holds. Next to the edges of the quad, inside it, this is not measured.
+  - With FG Only, the rows Apply Mode, Operator and Subtractive/Additive go.
+  - With an opaque background, BG Only and BG Over FG give the background at its own pixel.
+  - vidcut: BG Over FG puts the background over the foreground, and neither moves. With a background that is not opaque, this is not measured.
+  - vidcut: while a corner menu has no pattern, the Tracker gives the background as it is.
+  - vidcut: with two corners on one pattern, the red lines join the three places. Two corners on one pattern are not measured.
+    - With Perspective, the map of Corner Positioning then has no inverse. The Tracker gives the background as it is.
+- The manual says that Perspective Positioning is the inverse of Corner Positioning (p. 2849). It maps the four patterns to the four corners of the frame.
+  - The manual says that it is mostly for taking the perspective out of a picture (p. 2849).
+  - It adds patterns as Corner Positioning does (p. 2849). It shows the rows of Corner Positioning.
+  - The manual says that Mapping Type shows only with Corner Positioning (p. 2852). It shows and acts also with Perspective Positioning.
+  - With Mapping Type Perspective, it uses the pixel rule of Corner Positioning.
+  - With Bi-Linear, the output pixel at the place (u, v) reads the foreground at a bilinear mix of the four places. (u, v) gives the weights.
+  - BG Only gives the background as it is. With an opaque background, BG Over FG gives the background at its own pixel.
+  - vidcut: it reads the foreground as Corner Positioning does, also outside the frame of the foreground (not measured).
+- Reference Time sets the reference place of each pattern (pp. 2853–2854). The default is Start Time.
+  - Start Time: the place on the first frame of the path of that pattern. End Time: the place on the last frame of its path.
+  - Custom Time: the place on the frame in the Custom Time field. Set puts the frame of the playhead there, and Go moves the playhead to it.
+  - Before its first frame, a path keeps its first place. Thus a Custom Time before the path gives the same as Start Time.
+  - Start & End: a smooth path through the places of the pattern on the first frame and on the last frame of its path. It does not stop the motion. It smooths it (p. 2853).
+  - With Start & End, Reference Intermediate Points adds that many places on frames evenly between. Its default is 0, and the path is then a straight line.
+  - The smooth path is a Catmull-Rom curve. At an inner place k, its tangent is (C(k + 1) − C(k − 1)) / 2. At an end, it is (3 (C(1) − C(0)) − m(1)) / 2.
+  - The slider of Reference Intermediate Points goes from 0 to 10. A typed value above 10 stays. A typed value is rounded, and a value below 0 gives 0.
+  - vidcut: Reference Intermediate Points goes from 0 to 1000.
+- Incomplete Tracker Fade In/Out Frames: 25. It shows only with Start & End, but it acts with each Reference Time.
+  - A pattern whose path starts after the first frame of the other paths fades in. Its weight is s((t − a + 1) / F), with a the first frame of its path.
+  - A pattern whose path ends before the other paths fades out. Its weight is s((b + 1 − t) / F), with b the last frame of its path.
+  - F is the Fade In/Out Frames value, and s(x) = 3x² − 2x³, with x from 0 to 1. Each other pattern has the weight 1.
+  - vidcut: a path fades at an end that is not the earliest first frame or the latest last frame of the paths (not measured).
+- The outputs of a Tracker are values that other nodes connect to (pp. 1792–1794, 2853–2854).
+  - Each pattern gives Offset position, Perspective Offset position, Steady Position and Unsteady Position.
+  - The Tracker gives Steady Axis, Steady Position, Unsteady Position, Steady Angle, Steady Size, Unsteady Angle and Unsteady Size.
+  - Center > Connect To > Tracker1 has 27 entries. First come the 4 entries of each pattern, in the order of the list. Then come Steady Axis, Steady Position and Unsteady Position.
+  - Size > Connect To > Tracker1 has 28 entries. Angle has the same entries. First come 4 entries for each pattern, then Steady Angle, Steady Size, Unsteady Angle and Unsteady Size.
+  - The 4 entries of a pattern there are Offset X position, Offset Y position, Perspective Offset X position and Perspective Offset Y position. Each ends in "(3D Space)".
+  - The outputs use the pivot, the reference places and the weights of Match Move. Operation None, Position off, Rotation off and Scaling off change no output.
+  - On the current frame, each place has the offsets of its pattern. At the reference, it has none.
+    - With X Offset 2 = 0.1 on one of 5 patterns, Steady Position moved by (−0.02, 0) on each frame. This was so with Start Time and with End Time.
+    - On the reference frame, Steady Angle was 5.423327 and Steady Size 1.163887, not 0 and 1.
+    - The turns and sizes on frames 0, 15 and 30 fit the rule within the rounding of the tracked places. X Offset 6 = 0.1 also fit it.
+    - The picture of Match Move takes the offsets in the same way. With X Offset 2 of 0.1, −0.05 and 0.03, it equaled a Merge with the Unsteady outputs, to the bit. 7 cases.
+    - A foreground smaller than the frame went to another place. In vidcut, each picture has the size of the frame.
+  - Steady Position is (0.5, 0.5) − (the pivot now − the pivot at the reference), in fractions of the picture. Unsteady Position is (0.5, 0.5) + that move.
+  - Steady Axis is the pivot on the current frame. It takes the offsets, as the pivot of the outputs does. Three offsets on one pattern showed it.
+  - Unsteady Angle is the turn of Match Move, counterclockwise. Steady Angle is the turn with the opposite sign (p. 1793).
+  - Steady Size is the mean of |v0| / |v1|. Thus it is 1 / the size of Match Move. Unsteady Size is the size of Match Move.
+  - Reads on frames 0, 15 and 30 fit these rules to 6 digits. They were with Start Time, End Time and a Manual pivot at (0.3, 0.6).
+  - On a second track, Position off and Scaling off gave the values of the baseline in all digits.
+  - The manual gives Steady Size 0.85 for a size of 1.15 (p. 1794). The reads do not fit this: at frame 30, the size was 0.704987 and Steady Size 1.418465.
+  - The Steady Position of a pattern is (0.5, 0.5) − (its Tracked Center now − its Tracked Center on frame 0). Its Unsteady Position is (0.5, 0.5) + that move.
+    - It does not follow the Reference Time. With End Time, it kept the values of Start Time on frames 0, 15 and 30.
+    - An X Offset of the pattern does not change it.
+    - vidcut: it refers to the first frame of the path of the pattern. In the reads, each path started on frame 0. Custom Time and Start & End are not measured.
+  - With offsets of 0, Perspective Offset position is the Tracked Center. Corner Positioning, Perspective Positioning and None gave the same values, at two patterns on two frames.
+  - With X Offset 6 = 0.1, it is the Tracked Center plus the offset, as Offset position. Perspective Positioning and Match Move gave this on frames 0 and 30.
+    - vidcut: Perspective Offset position is Offset position. A Y Offset, and Corner Positioning with an offset, are not measured.
+  - With one pattern, only Steady Position and Unsteady Position act (p. 1794). vidcut: Steady Angle is then 0, and Steady Size is 1.
+  - vidcut: Connect To on a Center lists the 4 entries of each pattern. Then it lists the 3 points of the Tracker.
+  - vidcut: Connect To on a number lists the 4 numbers of each Tracker. A node can connect each of its numbers. A Tracker connects none.
+  - vidcut: the entries of 3D Space are not built yet ([todo](../todo/motion-tracking.md)).
+  - vidcut: `motion.list` with `at` gives the outputs. Scripts can also read the outputs in Resolve (p. 2853).
+- In Resolve, FG Only and BG Over FG give a picture of the size of the foreground. In a composition of vidcut, each picture has the size of the frame.
+
+Requests: `comp.add`, `comp.set`, `comp.connect`, `comp.rename`, `comp.remove`, `comp.paste`, `comp.key`, `comp.reset` and `comp.loop`. `picture.clear` with `composition` takes it off. `gui.page` shows the page, and `gui.nodes` selects nodes.
+`gui.viewers` sets the nodes of the two viewers, and shows one viewer or the two viewers.
+`gui.page_time` moves and plays the playhead of the page. `comp.loop` sets Loop and Ping Pong. `player.bounds` holds play of the timeline between two frames.
+`comp.set` and `comp.key` take a `frame` of the composition. Without it, they take the frame at the playhead. `comp.paste` takes `after`, `place` or `replace`.
+`comp.set` with `connect` connects the Center of a node to an output of a Tracker. `connect_numbers` connects its numbers. `comp.set` with `operation` sets the Operation of a Tracker.
+`comp.set` with `mapping_type` sets the Mapping Type, and `corners` sets the four corner menus.
+`motion.track` tracks a pattern of a Tracker, and `motion.find` gives it patterns. Each pattern holds its path: `motion.list` reads it, and `motion.add`, `motion.set` and `motion.remove` change it.

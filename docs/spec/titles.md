@@ -1,0 +1,541 @@
+# Titles
+
+### 8.14 Titles (pp. 762–764, 1176–1178)
+
+- **Adding** (pp. 762–763, 1176):
+  - You drag title clips from the Titles browser onto either timeline, like any clip.
+  - Title clips are 5 s long by default (p. 763).
+  - You move, trim and superimpose them like clips.
+  - With Hover Scrub Preview on, a hover over the thumbnail of a title shows the title in the viewer.
+  - An animated title moves as the pointer crosses its thumbnail (p. 762).
+  - vidcut: the Titles tab, and Add Title in Timeline Actions or the Timeline menu.
+  - You drag the cards of the Titles tab onto either timeline, or double-click a card to add it at the playhead.
+    - vidcut: the double-click also opens the Title section of the Inspector tab.
+  - A title clip shows its title on the timeline.
+  - Details: D65, D66.
+- **Editing** (pp. 763–764, 1176):
+  - A double-click on the text of a title in the viewer edits the text there.
+  - The text is edited in place, inside a plain outline. Typing changes the Rich Text field of the Inspector at once.
+  - By mouse and keyboard:
+    - The double-click selects no text. The caret goes to the letter boundary nearest to the pointer.
+    - The outline is white and 1 pixel wide. It turns with the title.
+    - Up and Down go to the line above or below. On a title of one line, they do nothing.
+    - Ctrl+Z undoes the last burst of typing. After a click outside the title, each Ctrl+Z undoes one burst.
+    - Esc keeps the change and stays in the edit. The caret goes to the start. Only a click outside the title ends the edit.
+    - A double-click on a lower third edits only the line under the pointer, inside an outline of that line.
+    - A Scroll has no edit in place. Its text changes only in the Inspector.
+  - The Video Inspector sets its fonts, colors, drop shadows and backgrounds (p. 764).
+  - A click on the text in the viewer gives onscreen controls for its Position, Zoom and Rotation.
+  - **Zoom X and Zoom Y:**
+    - One click on the title shows a box with 4 corner handles, 4 side handles, a center handle and a handle above the box.
+    - A drag of the right side handle changes only Zoom X, also with the Zoom link on. The position stays.
+    - The box grows on both sides, about its center. The dragged side follows the pointer.
+    - A drag of the top side handle changes only Zoom Y.
+    - Each drag is one undo step.
+    - With the link on, a typed Zoom X sets Zoom Y to the same value.
+  - vidcut: a title has a Zoom X and a Zoom Y. `titles.set` takes one number for both, or `[x, y]`.
+    - The Zoom row of the Title section has Zoom X, a link button and Zoom Y, in percent.
+    - The link is a switch of the title, and of each line of a lower third. `titles.set` sets it as `zoom_link`.
+    - A new title has the link on. A new Text title in Resolve has it on, as measured.
+    - A click on the link button changes only the switch. The zoom values stay as they are, also when Zoom X and Zoom Y differ. Measured in 6 clicks, 3 each way.
+    - With the link on, a number in one box goes into the other box too.
+    - OTIO keeps the switch as `transformationZoomLink`.
+    - A drag of a corner in the viewer keeps the ratio of Zoom X to Zoom Y.
+    - The viewer shows a handle at the middle of each side of a Text title or a lower third.
+    - A drag of the left or right handle changes only Zoom X. A drag of the top or bottom handle changes only Zoom Y.
+    - The zoom changes about the position of the title. The dragged side follows the pointer, also with the link on.
+    - A drag of a side handle does not change the link.
+    - One `titles.set` follows on release. Thus each drag is one undo step.
+    - vidcut lays out the text at Zoom Y. It then stretches the text across by Zoom X / Zoom Y, about the position of the title. (not measured)
+  - A drag snaps to the centre and the thirds of the frame.
+  - Shift keeps the drag on one axis, and Option turns snapping off (pp. 763–764).
+  - vidcut: the Title section of the Inspector tab sets a title.
+    - A double-click on a title clip, or Edit Title… in its right-click menu, opens the section.
+    - While the Inspector tab shows, a click on a title clip also shows its section.
+    - The section has the text, the kind of the title, the alignment and a Look list (D71).
+    - It shows the place of the title, or of each line of a lower third, as X and Y in frame pixels.
+    - A change goes in as one `titles.set` when the user leaves the field. A button puts it in at once. Ctrl+Z undoes it.
+    - A value at its usual number shows an empty box with that number as a hint. A number in the other box of a pair keeps this usual number.
+  - vidcut: when the pointer is near a title, the viewer shows its outline, its corners and the handle above it. They work without a click.
+    - Over them, the pointer becomes a move, resize or hand cursor.
+    - The corners zoom the title, and the pointer shows the zoom. The zoom stops at 400%.
+    - A scroll moves only across.
+    - The title shows during the drag. One `titles.set` follows on release.
+  - vidcut: a double-click on a title in the viewer also opens the Title section.
+    - The double-click puts the caret at the pointer. A click or a drag in the text moves the caret or selects letters.
+    - A typed letter takes the style of the letter before it. At the start of a line, it takes the style of the letter after it.
+    - Esc or a click outside the title keeps the change and ends the edit. Then each step of the edit goes in as its own `titles.set`.
+    - A word typed without a pause is one step. A space, a deletion and a paste are each a step of their own.
+    - vidcut edits the two lines of a lower third as one text, inside one outline. vidcut also edits a Scroll in place.
+    - `gui.show` with `title_text` starts the edit, and `gui.close` ends it.
+  - With several titles selected, the Inspector shows nothing.
+  - vidcut: the Title section does not show then. The Keyframes tab still shows the item selected first (§2).
+- **Kinds** (p. 1178):
+  - L, M and R Lower 3rd put two lines at the bottom left, middle or right of title safe.
+  - Title safe is 90% of the picture by default (p. 1178).
+  - Text is one body of text.
+  - Scroll moves its text from the bottom of the picture to the top. The length of the clip sets its speed.
+  - vidcut has these five kinds:
+    - Markup in the text styles words separately (D65).
+    - The B, I, U, Overline, Strike, Super, Sub, Color, Size, Font and Plain buttons of the Title section put this markup around the selected words. Plain takes it off.
+    - The X and Y of a title are frame pixels from the bottom left, with Y up.
+    - A scroll has its own line spacing ([gotchas](../gotchas.md#resolves-renders)).
+  - Details: D65. In OTIO files: D67.
+- **How they play:** a title shows over the tracks below it, or over black where there are none. Details: D65.
+- **Clip stages** (p. 763):
+  - The manual gives titles and generators the Transform, Cropping, Speed and Composite controls of a clip (p. 763).
+  - The title draws its text into a picture of the size of the timeline.
+  - The Transform, Cropping, Dynamic Zoom and Composite of the clip then work on that whole picture, as on a media clip.
+  - The crop comes first. A Zoom of 2 doubles the distance of the text from the center of the frame, or from the anchor point.
+  - The composite modes and the opacity mix the title with the picture below by the sums of a media clip.
+  - The keyframes of the Transform play as on a media clip.
+  - An OTIO file holds the Transform, Cropping, Dynamic Zoom and Composite of a title in the effects of its clip, as on a media clip. Resolve reads them back.
+  - The scripting API adds no OpenFX effect to a title.
+  - The right-click menu of a title has no Change Clip Speed, no Retime Controls and no Open in Fusion Page.
+  - An OTIO import drops a `LinearTimeWarp` on a title.
+  - vidcut: a title clip has the Transform, Cropping, Dynamic Zoom and Composite sections of a clip (§8.15). `picture.set` sets them.
+  - vidcut: a title takes no speed, as a generator (§8.17). Its right-click menu has no Change Speed and no Add Speed Point.
+- **Keyframes:**
+  - These values take keyframes, play them and export them:
+    - the position, Zoom X and Y and the rotation of the `Rich Text` group
+    - the position of the `Text` group of a scroll
+    - the opacity of the clip's `Composite` effect, from 0 to 100
+  - Between two keyframes with no handles, each value changes evenly.
+  - A key time counts from the first frame that the clip shows.
+  - A position goes from −4 to 4 on each axis, from the bottom left.
+  - A key of Zoom, Rotation or Opacity takes `InBez` and `OutBez`. A position key takes handles too (D67).
+  - **The path of the position:**
+    - The path between two position keys is a cubic. P1 = P0 + `OutBez`, and P2 = P3 + `InBez`. A key with no handle gives a handle of zero.
+    - The title moves at one speed along that path. The fraction of the time between the keys is the fraction of the length of the path.
+    - The length is in fractions of the picture, not in pixels.
+  - **The ease menu:** a right-click on a key of Position, Zoom, Rotation or Opacity opens a menu of eases, by the place of the key:
+    - The first key has Linear and Ease Out. The last key has Linear and Ease In.
+    - A middle key has Linear, Ease In, Ease Out and Ease In and Out. A lone key has only Linear.
+    - A check mark is on the current item. A new choice replaces the old one.
+    - On Zoom, Rotation and Opacity, a handle is flat and a third of the gap to the neighbor.
+      - On a gap of 30 frames, Ease In writes `[-10, 0]`, and Ease Out writes `[10, 0]`. Zoom writes them on X and on Y.
+    - On Position, the menu writes these handles, in fractions of the picture, with Y from the bottom as in the file:
+      - The `OutBez` of a key is (the value of the next key − the value of the previous key) / 8. Its `InBez` is minus that value.
+      - A missing neighbor counts as (0, 0). The gap between the keys and the distance between them do not change the values.
+    - Ease In sets only `InBez`. Ease Out sets only `OutBez`. Ease In and Out sets both.
+    - Linear removes the handles of that key. The handles of its neighbors stay.
+    - The menu reads the neighbors when the user chooses the item. A later change of a value does not change the stored handles.
+  - A new key takes the point of the path at its frame. It has no handles, and its neighbors keep theirs.
+  - A title that is copied and pasted keeps its keys and handles.
+  - The Keyframes panel of a title has only the rows of the clip. A key on the Position of the Title tab has no row.
+  - The Inspector also has Keyframe buttons on these values of a title:
+    - Drop Shadow: Offset, Blur and Opacity
+    - Background: Outline Width, Width, Height, Corner Radius, Center and Opacity
+    - the Transform and Cropping of the clip
+  - **The shadow and the background:**
+    - Each of these values writes its keys in `Key Frames`, as `{"0": {"Value": v, "Variant Type": T}, "48": {…}}`:
+      - Drop Shadow: Offset is `shadow offset` (`POINTF`), Blur is `shadow` (`Int`) and Opacity is `shadow opacity` (`Int`).
+      - Background: Outline Width is `backgroundOutlineWidth` (`Int`), and Opacity is `backgroundOpacity` (`Int`).
+      - Background: Width, Height and Corner Radius are `backgroundWidth`, `backgroundHeight` and `backgroundCornerRadius` (`Double`).
+      - Background: Center is `backgroundCenter` (`POINTF`).
+    - A `POINTF` key is in fractions of the timeline, with the sign of the Inspector.
+    - Between two keys, each value changes evenly.
+    - An `Int` value shows the nearest whole number between keys.
+    - The ease menu has the items of the other values, by the place of the key.
+    - On a gap of 24 frames, Ease Out on the first key writes `"OutBez": {"OutBez": [8.0, 0.0], "Variant Type": "POINTF"}`.
+      - Ease In on the last key writes `InBez` [−8.0, 0.0]. An `Int` and a `Double` get the same handles.
+    - With Ease Out, a value follows a cubic with P1 = P0 + `OutBez` and P2 = P3.
+    - On Center and Offset, Ease Out on the first key and Ease In on the last key do not stay set ([gotchas](../gotchas.md#resolves-edits)).
+- **Keyframes in vidcut:**
+  - A Text title and a lower third take keyframes on the position, the zoom and the rotation of the text: `text_position`, `text_zoom` and `text_rotation`. A scroll takes them only on the position of its text.
+  - The zoom of the text is one keyframe for X and Y.
+  - Each line of a lower third takes its own keyframes. `upper_position`, `lower_position` and the like in the `keyframes` requests name the line.
+  - The picture of the clip takes keyframes as on a media clip, with the same names. Its opacity is the opacity of the whole title.
+  - The Keyframes tab of a title has the rows of its clip's picture. It also has the rows Text Position, Text Zoom and Text Rotation. The text of a scroll has only Text Position.
+    - A lower third with its lines apart has the text rows Upper Position, Upper Zoom, Upper Rotation, Lower Position, Lower Zoom and Lower Rotation.
+    - In that tab, Position has no curve button and no ease.
+  - The Across, Zoom and Rotation rows of the Title section have the Keyframe button. A lower third has these buttons on each line. The Opacity row of the Composite section has it too.
+  - The Across button holds the keyframes of Across and Down.
+  - The right-click menu of these buttons has the items of the ease menu. It sends `keyframes.set`.
+    - On Position, the check mark is on the item that the sides with a handle give.
+    - On Zoom and Rotation, it is on the item that the handles give. A key with other handles has no check mark.
+  - A scroll's Position key has no menu, and `keyframes.set` gives it no handles. (not measured)
+  - Play and export draw the position along the path of its handles.
+  - `keyframes.set` and `keyframes.add` with `ease` write the handles of the ease menu on the chosen position keys. `keyframes.list` shows the handles as `in` and `out`, with Y from the top.
+  - An ease that the place of the key does not offer follows the rule of the other values. The side with no neighbor gets no handle, and the old handles of the key go.
+  - `keyframes.set` refuses `in` and `out` on the position keys of a title. Their handles are points in the picture, not frames and a value.
+  - `edit.copy`, `edit.cut` and `edit.paste` carry the keys and the handles with the title.
+  - `keyframes.copy` and `keyframes.cut` return the handles of a position key as `in_point` and `out_point`. `keyframes.paste` puts them on the position key of a title, as they are.
+  - `titles.set` and the handles of the viewer put a new number on a keyframe at `at`, or at the playhead, when the value has keyframes.
+  - With the playhead outside the clip, the Title section shows the curve at the playhead's clip time, as the other rows do. A new number and the Keyframe buttons add a keyframe there, outside the clip.
+  - `keyframes.add`, `keyframes.set`, `keyframes.move` and `keyframes.remove` take a title in `clips`.
+  - **The shadow and the background:**
+    - The `keyframes` requests name these values `shadow_offset`, `shadow_blur`, `shadow_opacity` and `background_opacity`.
+    - The values of the background shape are `background_outline_width`, `background_width`, `background_height`, `background_corner_radius` and `background_center`.
+    - Their numbers are those of `style`. The offset and the center are fractions of the picture, right and down. The opacities are from 0 to 1.
+    - A value takes keyframes only while the title has its part: `shadow`, `background` or `shape`.
+    - A `style` or a `look` without that part drops its keyframes, as a switch to Scroll drops the zoom keyframes.
+    - The keys are on the whole title. The two lines of a lower third share them.
+    - The Blur, the Outline Width and the two opacities go to the nearest whole number between keys. Play, export and a new key take that number.
+    - An ease gives a flat handle of a third of the gap, as on Zoom.
+    - vidcut keeps each ease on Center and Offset.
+    - These rows of the Title section have the Keyframe button:
+      - the Opacity of the background
+      - Box Width, Box Height, Box Center X, Box Corner Radius and Box Outline Width
+      - Shadow opacity, Shadow across and Shadow blur
+    - Box Center X holds the keyframes of the center, and Shadow across those of the offset.
+    - The Keyframes tab lists them in the Generator group, as Shadow Offset, Background Center and the like.
+    - A `style` in `titles.set` puts a new number on a keyframe at `at`, or at the playhead, as the position does.
+  - A switch to Scroll drops the zoom and rotation keyframes and the position handles.
+  - A `look` in `titles.set` keeps the keyframes and the position handles. A look that makes a scroll drops what a switch to Scroll drops.
+  - A `look` adds no keyframe. Its number for a value with keyframes shows when the last of them goes.
+- **Later** ([todo](../todo/titles.md)):
+  - Text+ and Fusion titles (p. 1178)
+  - animation
+  - Safe area overlays in the viewer are in §4.5 (D90).
+
+## Decisions
+
+- **D65. Titles** (§8.14; pp. 763, 1178).
+  - The manual does not give the look of a title, how its text sits, or how it plays over other tracks.
+  - The usual look of a title:
+    - The font of the burn-in (D61).
+    - White, with no outline and no background.
+    - Text 96/1080 of the picture height for Text: the height of Resolve's 96-point Text title (D67).
+    - Text 108 pixels of the timeline for Scroll, at any timeline height. Thus a Scroll on a 1280×720 timeline is 108/720 of the picture height.
+      - A Text title follows the height of the timeline.
+      - The size of a Scroll is a whole number of timeline pixels, from 24 to 4096. An OTIO file with a fraction does not import.
+      - The Inspector keeps the whole-number part of a typed size. Thus 100.4, 100.5 and 100.9 all draw as 100.
+      - vidcut draws the whole-number part of a Scroll's size, and writes it to OTIO. The style keeps the exact number.
+    - For a lower third, 76/1080 on its lower line and 48/1080 on its upper line.
+    - A `size` in the style goes on both lines of a lower third.
+    - A Text title and a lower third draw a whole number of timeline pixels for the size. The style keeps the exact number.
+    - The size goes to the nearest whole number, and .5 goes up. Thus 99.5 and 100.4 draw as 100, and 100.5 draws as 101.
+    - The letters, the line height, the text lines, the tracking and the small size of `<sup>` and `<sub>` all use that whole number.
+    - A lower third has a tracking of 11 on its upper line, unless the style has a `tracking`.
+    - Resolve's OTIO export leaves that tracking out, and its reader then draws none. Thus a lower third from a file has only the tracking of the file.
+    - A font gives three heights for a line: ascent, descent and gap.
+      - If the font sets `USE_TYPO_METRICS` in its `OS/2` table, these are the three typographic values of that table.
+      - Otherwise, the ascent and the descent are `usWinAscent` and `usWinDescent`. The gap is what the `hhea` line height has more than these two, or 0.
+    - The height of a line is the sum of the three. Each one goes down to a step of 1/64 of a pixel. The sum goes up to a whole pixel.
+    - A line's baseline in a Text title or a lower third is the ascent below the line's top. The gap goes below the text.
+    - The middle of a block rounds to a whole pixel. The top of the block goes up by the anchor's part of the height. Then it goes down to a whole pixel.
+    - The left of a block starts at its middle, rounded to a whole pixel. It goes left by the anchor's part of the width.
+    - That width is the width of the widest line, rounded down to a whole pixel, plus 1 pixel.
+    - Each line sits in the block by the exact difference from the widest line, with no rounding.
+    - The letters of a Text title or a lower third have no hinting. Their advances are the font's own.
+    - The font's kerning also goes across a space, a hyphen and a slash, inside one style. A change of style stops it, and tracking keeps it.
+    - A scroll and subtitles do not have this kerning across words (not measured)
+    - Each letter goes over the letters before it. A letter has only its fill, with no edge around it.
+    - A letter that the font does not have comes from another font (measured in Resolve Studio 21.2.1, 45 Text titles at 192):
+      - Resolve takes it from the first of these fonts that has it:
+        - Segoe UI Emoji, for a letter with an emoji look (Unicode `Emoji_Presentation`), such as ⚡, 😀 and ☕ (7 letters).
+        - Tahoma. Resolve's title text has the body font `MS Shell Dlg 2`, and Windows gives Tahoma for it.
+        - The fonts that Windows links to Tahoma (`SystemLink`), in their order:
+          - MS UI Gothic, PMingLiU, SimSun, Gulim, Yu Gothic UI, Microsoft JhengHei UI, Microsoft YaHei UI, Malgun Gothic, Segoe UI Symbol
+      - The font of the title does not change this list (Arial, Georgia, Times New Roman, Segoe UI and Microsoft Sans Serif).
+      - Segoe UI and Microsoft Sans Serif have link lists of their own. Resolve does not use them (6 cases).
+      - The order shows in 13 letters. 峯, ♔ and Ⓐ come from MS UI Gothic. 们, 这 and 门 come from SimSun before Yu Gothic UI and YaHei UI. ก comes from Tahoma before Leelawadee UI.
+      - A letter with a text look, such as ❤, ✈ and ☀, comes from the list, also where Segoe UI Emoji has it (5 letters).
+      - A letter in none of these fonts came from Ebrima, Nirmala UI or Calibri. In the 4 cases where more fonts have the letter, the font is the first family by name. Not measured: whether this is the rule.
+    - vidcut takes such a letter from the same fonts in the same order, where they are installed. Then it uses the fonts of the system for the script of the letter.
+      - Thus vidcut gives the font of Resolve in 39 of the 45 cases. The 6 others are letters in none of the listed fonts ([todo](../todo/titles.md)).
+      - Subtitles and Text+ take their missing letters from the same fonts (not measured).
+    - A family name can name one face of a variable font (measured in Resolve Studio 21.2.1, 15 Text titles at 96):
+      - The name of a face draws that face (9 cases in 3 fonts). Examples are "Cascadia Code Light", "Sitka Text Semibold" and "Segoe UI Variable Display Light".
+      - A name has 31 letters at most. "Segoe UI Variable Small Semibol" draws its face, and the full name of 32 letters draws Tahoma (1 case).
+      - The family of the font draws its Regular face at weight 400 (3 cases). At 700, it draws its Bold face, with no false bold (3 cases).
+      - Bahnschrift draws a narrow face for its family name. vidcut does not copy this fault ([gotchas](../gotchas.md#resolves-renders)).
+    - vidcut gives such a name to each face whose axes other than weight are at the font's defaults:
+      - The name is the family, then the names of the face's axis values in the order of the font's `STAT` table, cut to 31 letters.
+      - It leaves out Regular, Bold and Italic, and each name that the table marks as elidable.
+      - The face draws at its own weight. Thus vidcut draws the face of Resolve in the 10 cases with such a face.
+      - It does not find a face with another optical size or width, such as Sitka Small ([todo](../todo/titles.md)).
+    - Curves are straight lines within 1/6 of a pixel.
+    - Zoom draws the letters as the bigger font. The height of a line is its height at zoom 1, in whole pixels, times the zoom.
+    - A scroll keeps hinted letters. Subtitles keep them too.
+    - A title that Resolve reads from an OTIO file has one more edge on its letters. vidcut does not draw that edge ([gotchas](../gotchas.md#resolves-otio-files)).
+    - A scroll spaces its lines by the Windows line height of the font at 4/3 of the size, plus 10 timeline pixels.
+      - That line height is the hinted ascent plus descent of the font, in whole pixels. This holds also for a font that sets `USE_TYPO_METRICS`.
+      - Thus Times New Roman at 108 has 164 + 10 = 174 pixels. Its `usWin` heights give only 159.5 + 10.
+      - The font's `VDMX` table gives the ascent and the descent at a size below 255 pixels.
+      - vidcut uses the first `VDMX` ratio record that has a character set and a ratio of 1:1, or of all ratios.
+      - Without such an entry, the ascent and the descent are `usWinAscent` and `usWinDescent`, each rounded to a whole pixel.
+      - 4/3 of the size goes to the nearest whole pixel.
+    - Line spacing adds pixels of the timeline below a line, also negative (p. 1184). `line_spacing` in the style goes on each line. `spacing` in markup goes on its line.
+    - The Inspector takes -270 to 540, and the file holds the same number in `line-height`. A file can hold more, and Resolve draws it. Thus vidcut takes -4096 to 4096.
+    - The value takes the same pixels at any timeline height, and zoom scales it.
+    - Below the last line, a positive value makes the block taller and a negative value does nothing.
+    - A very negative value keeps all the lines ([gotchas](../gotchas.md#resolves-renders)).
+    - Tracking adds space after each letter, also after the last letter (p. 1184). `tracking` in the style goes on each letter. `tracking` in markup goes on its words.
+    - The Inspector takes -100 to 100.
+    - One unit is 1/100 of the width of the font's letter X, and 1/200 below 0. Zoom scales it.
+    - The width of X is in whole pixels, for the size in whole pixels of the timeline, with no zoom.
+      - Below the size in the font's `LTSH` table for X, it is the width from the font's hinting for one-bit drawing.
+      - Otherwise, it is the font's own width of X, rounded.
+    - The space on a letter goes toward 0, to a step of 1/64 of a pixel.
+    - After the last letter of a line, a negative value takes 1 pixel at most off the block.
+    - A letter at the start of a line with ink left of its advance makes the block wider (measured in Resolve Studio 21.2.1):
+      - Its pad is the left edge of the letter's outline, with the font's hinting for one-bit drawing at the size in whole pixels. The pad is that edge, rounded to a whole pixel, as a positive number.
+      - The block is wider by the pad on each side. The line starts the pad from the left of the block.
+      - Thus Arial j pads 4 pixels at 96 and 9 at 192. Arial A pads 1 at 96 and none at 192.
+      - This rule gives the block width of all 20 measured lines at 96 and 192. The fonts are Arial, Times New Roman, Georgia, Segoe UI, Calibri and Verdana.
+      - It also gives the start of the line within 0.4 pixels in 28 lines, with Gabriola.
+    - A letter at the end of a line with ink right of its advance also makes the block wider. The pad is 1.2 to 1.9 times that ink in 22 lines. No exact rule fits them.
+    - vidcut pads the start as above, and it does not pad the end ([todo](../todo/titles.md)).
+      - A block of several lines takes the largest pad of its lines (not measured).
+    - A scroll has no line spacing, tracking or case, as in Resolve's own Scroll.
+    - Font case is `mixed`, `upper`, `lower`, `small` or `title`: Mixed, All Caps, All Lowercase, Small Caps and Title Caps (p. 1184).
+    - `small` draws small letters as capitals at 0.7 of the size in whole pixels at zoom 1, rounded to a whole pixel. The zoom scales it.
+    - Digits, punctuation and capitals stay at the full size.
+    - A small letter is a letter of the Unicode category `Ll`. `ª`, `º`, `ʰ`, `ⅷ` and `ⓐ` are in other categories, so they stay as they are, at the full size.
+    - `title` makes the first letter of each word a capital, and it keeps the other letters. `mcDONALD` becomes `McDONALD`.
+    - A word starts as in Unicode word boundaries (UAX 29), and also after `.` and `:`.
+      - A letter becomes a capital after a space, a hyphen, a comma, a bracket, or an apostrophe that is not between two letters.
+      - A letter stays after a letter, a digit, `_`, a combining mark, or an apostrophe between two letters. `rock'n'roll` becomes `Rock'n'roll`.
+    - `upper`, `lower`, `small` and `title` change each letter alone.
+      - A letter stays when its other form has more than one letter: `ß`, `ﬁ` and `ŉ` in capitals, and `İ` in small letters. With `small`, `ß`, `ﬁ` and `ŉ` draw at the small size, and `İ` at the full size.
+      - `Σ` becomes `σ` also at the end of a word.
+    - `<o>` draws a line over the words and `<s>` a line through them (p. 1184).
+    - The height of these lines and `<u>` is `underlineThickness` in the font's `post` table.
+    - The ends of a line come from the distance of the words from the left edge of the block, in exact pixels at zoom 1.
+    - The left end is that distance, rounded down to a whole pixel, times the zoom, from the edge of the block.
+    - The right end starts as that distance plus the width of the words. It then follows the same steps as the left end.
+    - The edge of the block cuts the line. Thus a line at the start of the block starts at the first whole pixel.
+    - At other places, each end can cover part of a pixel.
+    - The width of the words has a negative tracking after the last letter of a line. The width of the block has 1 pixel of it at most.
+    - The middle of `<u>` is under the baseline by a third of the thickness plus 1/2, rounded up, plus 1/2 pixel.
+    - That distance comes from the thickness at zoom 1, and the zoom scales it.
+    - The middle of `<s>` is a third of the ascent over the baseline. The middle of `<o>` is the ascent over the baseline.
+    - The top of the block cuts these lines. Thus `<o>` on the first line shows only its lower half, and `<o>` on a whole line of `<sup>` does not show.
+    - On `<sup>` and `<sub>`, these lines follow the shifted baseline. Their height and distance come from the small size.
+    - `<sup>` and `<sub>` draw the words at 2/3 of their size (p. 1184).
+    - The small size is 2/3 of the size in whole pixels at zoom 1, rounded down to a whole pixel. The zoom scales it.
+    - `<sup>` raises the words by half of the small font's ascent plus descent. `<sub>` lowers them by 1/6 of it. There is no rounding.
+    - The baseline and the height of the line stay as for the full size.
+    - Lines wrap at the width of title safe, 90% of the picture width.
+  - The block of a Text title is as wide as its widest line.
+    - `align` sets each line in the block: left, middle or right. By default, it is middle.
+    - `anchor` names the point of the block that goes to `position`: a corner, the middle of a side, or the middle.
+    - By default, `anchor` is the middle, and `position` is the middle of the picture.
+    - A change of `align` or `anchor` keeps `position`. A change of `kind` drops `anchor`.
+    - A file's `justify` reads as left. Resolve draws it as left, because its lines do not wrap.
+  - The lines of a lower third align left, center or right.
+  - The lower line of a lower third hangs from a point that is 10%, 50% or 90% across and 78% down, by its alignment.
+  - The upper line stands on a point 80% down, at the same place across.
+  - These are the points of Resolve's own lower thirds. The two lines overlap by 2% of the picture height.
+  - `position` moves the point of the lower line. Lines that go together keep the 2% between their points.
+  - Each line of a lower third has its own `anchor`. It acts on that line as on the block of a Text title.
+    - The upper line's usual anchor is the end of its bottom edge by `align`. The lower line's usual anchor is the end of its top edge by `align`.
+    - `titles.set` with `anchor` changes the lower line. With `line`, it changes the named line.
+  - The `anchor` of a Scroll acts on a text box as wide as the picture.
+    - The x of the position in the file goes to the column of the anchor. The columns are the left edge, the middle and the right edge of the box.
+    - A left column thus moves the lines half a picture right. A right column moves them half a picture left.
+    - A top row moves the lines down by half of one line's height. A bottom row moves them up by that much.
+    - That height is the font's ascent plus its descent, as above. The number of lines does not change the move.
+    - For a font that sets `USE_TYPO_METRICS`, the rows move by its typographic heights, not by the `usWin` heights of its line distance.
+    - A line wider than the box wraps at 90% of the picture width ([gotchas](../gotchas.md#resolves-renders)).
+  - Markup in the text styles words separately: `<b>`, `<i>`, `<u>`, `<o>`, `<s>`, `<sup>`, `<sub>` and `<font>`.
+  - `<font>` takes a `color`, a `face`, a `size`, a `spacing`, a `tracking` and a `case`.
+  - A line takes the height of its largest size.
+  - A larger size grows the upper line up from its point and the lower line down from its point.
+  - `size` is from 1/1080 to 4096/1080, also in markup. Size 1..4096 is the range of a title.
+  - Color, outline and background take the values and limits of the subtitle style (D61).
+  - The background is one box behind the block. It reaches 0.15 of the text height past its lines.
+  - `shape` gives the background its own size and place (p. 1185):
+    - `size` is its width and height, as fractions of the picture, from 0 to 2. A side of 0 draws no box.
+    - The box has hard edges on whole pixels. Its width and height round down, and then its left and top round to the nearest pixel.
+    - Its middle is the title's `position` plus `center`, at any anchor and any text. `center` is in fractions of the picture.
+    - A lower third's box takes the position of the lower line. The upper line does not move it or turn it.
+    - A Scroll's box stands at the middle of the text box as wide as the picture. It does not scroll with the text.
+    - The y of a Scroll's `position` moves its box, and it does not move its text.
+    - Zoom does not scale the box. Rotation turns the box and its `center` about the position.
+    - The picture's edges cut the box before it turns. A cut edge has no outline.
+    - `corner` is its radius, as a fraction of the picture height. No radius passes half of a side, on each axis apart.
+    - `outline_width` is in pixels of the timeline, and half of it is outside the box.
+    - The outline is not changed by the background's opacity.
+  - The Background controls of the Inspector:
+    - The Background of a new Text title is on, with Height 0. Thus it draws nothing.
+    - Width, Height and Corner Radius show 3 decimals. The file holds the same numbers at each picture size. Their usual values are 0.9, 0 and 1/27.
+    - Center X and Center Y are pixels of the timeline, with Y up. The file holds them as fractions of the picture width and height.
+    - Outline Width and Opacity are whole numbers. A typed fraction loses its decimals: 7.6 gives 7. Their usual values are 0 and 50.
+    - A typed value past a limit gives the limit. The limits are 0 to 2 for Width and Height, 0 to 1 for Corner Radius, and 0 to 30 for Outline Width.
+    - Opacity is from 0 to 100. Center goes 4 picture widths and 4 picture heights from the middle.
+  - The Title section shows `shape` as Box Width, Box Height, Box Center X, Box Center Y, Box Corner Radius, Box Outline and Box Outline Width. They have the units and the limits of the Inspector.
+    - A title's Opacity is a whole percent. Its usual value is 50%.
+    - Empty Width and Height fit the box to the text. Empty Width alone takes 0.9, the usual width in a file.
+  - A drop shadow is a blurred copy of the text and its outline. It is over the background and under the text, as in Resolve.
+  - By default, the shadow is black, 75% opaque and blurred 20. These are Resolve's own values.
+  - Its offset is 0, which draws no shadow.
+  - Blur and Opacity of the Drop Shadow are whole numbers. The file holds them as `Int`, as the Outline Width and the Opacity of the Background.
+  - vidcut: a title's shadow blur is a whole number from 1 to 100, and its opacity is a whole percent.
+    - `titles.set` refuses a fraction. The OTIO reader cuts the decimals, as Resolve's `Int` does.
+    - The Title section shows them as whole numbers. A typed fraction loses its decimals, and a typed value past a limit gives the limit, as on the Background rows.
+  - The blur:
+    - It is a Gaussian. Its sigma is the blur times the picture height, divided by 3370.
+    - The shadow is the blurred letters times its opacity. No other gain applies.
+    - It reaches about 3.5 sigma past the letters. vidcut's blur stops at 3.5 sigma.
+  - The precision:
+    - Plain letters are on the steps of 8-bit numbers.
+    - A soft shadow is between those steps. Thus the shadow is in floats.
+    - A box at 50% opacity is on the steps, and so are the letters on it. The edges of the letters over the box are between the steps.
+    - Thus the letters and the box are each 8-bit, and they are joined in floats.
+    - Zoom with rotation puts the values between the steps. Opacity 0.5 puts the values on steps of half of 1/255.
+    - Burned-in subtitles follow the same rules as titles.
+  - vidcut: the letters with their outline are 8-bit, and the box is 8-bit. The shadow is in 32-bit floats.
+  - vidcut joins these layers in 32-bit floats. A title or a subtitle with no shadow and no box stays 8-bit.
+  - Zoom draws the text larger, and the outline and the background box grow with it.
+  - Rotation turns the whole title, box and shadow too, counterclockwise.
+  - The picture's edges cut a title after its zoom and before it turns. Thus a turned title does not show what is past those edges.
+  - Zoom and rotation work about the `position` of a Text title.
+  - For a lower third, they work on each line about its own point (D67).
+  - Each line of a lower third has its own `position`, `zoom`, `rotation` and keyframes (p. 1178):
+    - `line` in `titles.set` names the line.
+    - In the `keyframes` requests, `text_position`, `text_zoom` and `text_rotation` name the values of the text.
+    - These values name the line: `upper_position`, `upper_zoom`, `upper_rotation`, `lower_position`, `lower_zoom` and `lower_rotation`.
+    - The Title section has Across, Down, Zoom and Rotation under Upper Line and under Lower Line.
+    - The two lines go together until a request names a line. Each line then keeps its values and goes apart.
+    - A request that names no line then changes the lower line.
+    - The `position` of a line is its own point. The Title section shows each line's point.
+    - The background box follows the place, zoom and rotation of the lower line. The upper line does not move it.
+    - Each line has its own shadow, which turns with the line.
+    - From the bottom, the order is the box, the lower line and the upper line. Each line is over its own shadow.
+    - Opacity fades them as one picture. Text at half opacity over the box does not show the box.
+    - Opacity, text and style are the whole title's.
+    - A switch to Text or Scroll drops the upper line's values.
+  - Over the tracks below (§8.14):
+    - A clip on a track above covers the title where its picture covers the frame (D75).
+    - A clip that fades in or out above the title fades over it.
+    - Subtitles go over the title.
+  - The lines of a scroll wrap at title safe, and align left, in the middle or right. By default they align left, 1% of the picture width in from its left edge.
+  - Measured: one frame before the clip, the middle of the first line's em box is on the bottom edge.
+    - The em box goes from the font's usWinAscent above the baseline to its usWinDescent below it.
+    - This rule comes within 1.9 px of 22 measured starts in Arial, at sizes 24 to 300 and heights 720 to 2160.
+    - In Times New Roman, the text starts up to 6.2 px higher than the rule, in 3 measured starts.
+  - Measured: the lines then rise at a steady speed. In the clip, they go d × (floor(H / d) + L + 1).
+    - d is the line distance, H is the picture height and L is the number of lines.
+    - This comes within 0.3 px of 25 measured scrolls. The width of the picture and the length of the clip have no effect on it.
+    - Thus the text leaves the top before the clip ends.
+  - vidcut does the same. The text moves by whole pixels.
+  - A dissolve at the edge of a title fades it in or out, as Resolve does.
+  - The title is drawn through all of the frames of the dissolve, at the level of the dissolve, on both sides of its edge.
+  - The opacity of the clip's Composite fades the whole title (§8.14).
+  - A title has no speed.
+  - It draws the same in every export, in `frame.render` and in the viewer, whatever the subtitle settings.
+  - HDR white is graphics white, as for burned-in subtitles.
+- **D66. Where Add Title goes** (§8.14; p. 763).
+  - In the manual, you drop a title where you want it.
+  - Add Title and `titles.add` without a track put a 5 s title at the playhead, over what is there.
+  - The title goes on the video track above the highest track with clips in its frames. If there is no such track, it is made.
+  - This is the track of Place On Top (D24).
+  - With nothing in those frames, the title goes on Track 1. With Ripple On, it is no later than the end of Track 1 (D10).
+  - The title of Add Title is a Text title that reads `Basic Title`.
+  - A title dragged or double-clicked from the Titles tab reads as its card does. These are Resolve's own default texts:
+    - `Basic Title`
+    - `TITLE` over `Sample`, for a lower third
+    - `Scroll Title`, for a scroll
+  - A drop puts the title where the pointer is, on the video track under it, as `titles.add` with that track and frame does.
+- **D67. Titles in OTIO files** (§8.14; D40).
+  - The manual does not say how a title goes into an OTIO file.
+  - vidcut writes a title in the shape of Resolve's own file of its titles.
+  - **The clip:**
+    - It is a `Clip.2`. Its media is a `GeneratorReference`.
+    - The kind is `Rich` for Text, `Rich Lower Left`, `Rich Lower Middle` or `Rich Lower Right` for a lower third, or `Scroll`.
+    - The name is Text, Left, Middle or Right Lower Third, or Scroll.
+    - The parameters are a `Rich Text` group for a Text title, and two for a lower third.
+    - Then come `Drop Shadow` at Resolve's defaults, `Stroke` and `Background`.
+  - **A `Rich Text` group:**
+    - It holds its lines as Qt rich text (`title blob`).
+    - It has a span for each run of words with the same style.
+    - A span has its font: for a title that names none, the family that vidcut draws it in.
+    - A span also has its size in points, its weight (600 bold, else 400), italic, underline and color.
+    - A span with tracking has it in `letter-spacing`, in `px`. One `px` is 100/85 of a unit, and 200/85 below 0.
+    - A span with lines has `underline`, `overline` or `line-through` in `text-decoration`.
+    - A shifted span has `super` or `sub` in `vertical-align`.
+    - A span has its case in `text-transform` (`uppercase`, `lowercase`) or in `font-variant` (`small-caps`).
+    - Resolve does not draw `text-transform:capitalize` from a file. Thus for `title` vidcut writes it and the capital letters.
+    - Title Caps in Resolve's Inspector writes nothing in the file, and the text stays as typed.
+    - Each paragraph has its line spacing in `line-height`. A Text title has 0, and the upper and lower line of a lower third have 1 and 0, unless a title sets another value.
+    - The group has the alignment of the lines.
+    - Its `anchor` is on a 3×3 grid, counted from the bottom left: 0 bottom left, 4 middle, 8 top right.
+    - Its `position` is in fractions of the picture, from its left and bottom.
+    - Its `transformationZoomX` and `Y` are the zoom of its title or line.
+    - Its `transformationRotationAngle` is the rotation of its title or line in degrees, counterclockwise.
+    - The zoom and the rotation are about its anchor point.
+    - Resolve zooms the text alone, and turns the background and shadow with it.
+  - **Points:**
+    - A point is a pixel of the picture, as Resolve draws a title that it reads from a file.
+    - Resolve's own titles have 1/1080 of the picture height to a point ([gotchas](../gotchas.md#resolves-otio-files)).
+  - **Positions:**
+    - The `position` of a Text title is the point of its block that its `anchor` names.
+    - The `position` of a line of a lower third is the point of that line that its `anchor` names.
+    - The upper line of a lower third stands on its point by default (anchor 0, 1 or 2). By default, this is 20% up the picture.
+    - Its lower line hangs from its point by default (6, 7 or 8). By default, this is 22% up the picture.
+    - The file holds the points of `position`, with y counted from the bottom.
+    - Resolve's own lower thirds put their upper line first. They keep that order at any anchor.
+    - The default value of `anchor` is the usual anchor of the group.
+      - The upper line has 0, 1 or 2, and the lower line has 6, 7 or 8.
+      - A Text title and a Scroll have 4.
+  - **Stroke:**
+    - `strokeSize` is the width of the outline in pixels of the timeline, as a whole number. Thus 16 is the maximum of both.
+    - `strokeOutsideOnly` holds `outside`.
+    - An outline of 0 is `strokeSize` 0.
+  - **Background:**
+    - With `shape`, these are its values. Without `shape`, it is the box that vidcut draws, with square corners.
+    - `backgroundWidth` and `backgroundHeight` are in fractions of the picture.
+    - `backgroundCenter` is from the anchor point of the last `Rich Text` group. Resolve centers its box on that point.
+    - `backgroundCornerRadius` is `corner`, and `backgroundOutlineWidth` and `backgroundOutlineColor` are the outline.
+    - No background is a height of 0. A box with keys on its width or height is there at a side of 0 too.
+  - **Drop shadow:**
+    - `shadow offset` is in fractions of the picture, right and up.
+    - `shadow` is its blur: a Gaussian whose sigma is that many 3370ths of the picture height. It is an `Int`.
+    - `shadow opacity` is in whole percents, as an `Int`, and `shadow color` is its color.
+    - No shadow is an offset of 0, which Resolve does not draw. A shadow with keys on its offset is there at an offset of 0 too.
+  - **The picture of the clip:**
+    - The Transform, Cropping, Dynamic Zoom and Composite of a title clip are in the effects of the clip, as on a media clip (§8.14, D75).
+    - The opacity of a title is the `opacity` of the clip's `Composite` effect, in percent.
+    - Resolve draws it.
+    - A `Cross Dissolve` at its edge fades it there, as in vidcut.
+  - **Keyframes:**
+    - vidcut writes the keyframes in the `Key Frames` of each parameter, on the `Rich Text` group of each line of a lower third. It reads the keyframes of each line from its own group.
+    - Position keys convert as the plain position does.
+    - A plain position key exports as `{"30": {"Value": [0.5, 0.5], "Variant Type": "POINTF"}}`.
+    - A key with a handle adds `"OutBez": {"OutBez": [x, y], "Variant Type": "POINTF"}`, or the same with `InBez`. The numbers are fractions of the picture.
+    - Resolve's import keeps these handles. vidcut reads them as the handles of the position, and writes them back, with Y turned over.
+    - A scroll reads and writes no position handles (not measured)
+    - The keys of the `Drop Shadow` and `Background` groups have the type of the plain value. A `POINTF` key is right and up.
+      - `shadow opacity` and `backgroundOpacity` keys are in whole percents. The reader cuts the fraction of an `Int` key.
+      - An ease writes `InBez` and `OutBez` as on Zoom. On an `Int`, the value of the handle is in the units of the file.
+      - vidcut writes no handles on `shadow offset` and `backgroundCenter` (§8.14) (not measured)
+      - vidcut writes the shadow keys only when the shadow shows, and the background keys only when the background shows.
+    - The `vidcut` metadata holds the keyframes on source frames, as for a picture.
+  - The `Title` itself also goes in the `vidcut` metadata of the clip. Thus vidcut reads its own titles back exactly.
+  - Resolve drops this metadata.
+  - **Import:** a Resolve title of those kinds comes in as a title, with these parts:
+    - its lines
+    - the font, size and color of its upper line (of the first line, for a Text title)
+    - an outline, from a `strokeSize` above 0
+    - its other spans as markup, where they are different from that line
+    - a background with its `shape`, from a `backgroundWidth` and a `backgroundHeight` above 0
+    - a drop shadow, from an offset other than 0
+    - the place, the zoom (X), the rotation and the keyframes of its Text group, or of each line of a lower third
+    - the Transform, Cropping, Dynamic Zoom and Composite of its clip, from the effects of the clip
+  - The lines of a lower third go apart when the place, zoom, rotation or keyframes of their two groups are different.
+  - Resolve's own lower thirds are different: the upper line stands at 20% from the bottom, and the lower line hangs from 22%.
+  - The first group of a lower third is its upper line, and the second group is its lower line. A lone group is the lower line.
+  - Each line of a lower third takes the `anchor` of its group.
+  - A Text title takes the alignment of its first line and the `anchor` of its group. The manual gives one alignment and one anchor for the entire title (p. 1178).
+  - **A Scroll** has these parts:
+    - a `Text` group, with its plain `text` and its `position`. The x of the position is the anchor's column in a text box as wide as the picture, the middle by default.
+    - a `Formatting` group, with its `font` as Qt writes one, its `size`, its `alignment`, `anchor` and `color`. The `alignment` is 0 left, 1 middle or 2 right in that box.
+    - then `Drop Shadow` and `Background`, with no `Stroke`
+  - vidcut writes the left edge, middle or right edge of its lines there, in plain text, because Resolve's Scroll has no rich text.
+  - vidcut reads a Scroll back with no outline.
+  - The `font` of a Scroll gives the unit of its `size` (measured in Resolve Studio 21.2.1, 42 cases in 5 fonts):
+    - A size in pixels, as in `Arial,-1,58,…`: the em is `size` pixels (25 cases at 48 to 144).
+    - A size in points, as in `Arial,8.25,-1,…`: the em is `size` × 4/3 pixels, rounded to a whole pixel (14 cases, and 1 from the Inspector).
+    - Thus a `size` of 100 in points draws an em of 133 pixels, and 101 draws 135.
+    - The points in the `font` have no effect. 8.25, 12 and 30 give the same picture.
+    - Resolve's own Scroll writes a size in pixels. A font picked in the Inspector writes a size in points ([gotchas](../gotchas.md#resolves-renders)).
+  - vidcut writes a size in pixels. It reads a size in points as its em in pixels. Thus 100 in points comes in as 133.
+    - The line distance and the start of a Scroll with a size in points are not measured. vidcut gives them from the em, as for a size in pixels.
+  - vidcut reads the generators that it draws (§8.17). It carries the other generators.
+  - Resolve writes Text+ as a `MissingReference`, and loses it itself.
+  - vidcut reads Text+ as a clip with no media (D40).
+  - Resolve draws a file that vidcut writes as vidcut does, within a few pixels, except for the outline.
+  - vidcut reads Resolve's export of that file back to the same titles.
