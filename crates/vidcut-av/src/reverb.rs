@@ -1,5 +1,5 @@
 use vidcut_core::equalizer::graphic::Graphic;
-use vidcut_core::equalizer::{Biquad, Filter};
+use vidcut_core::equalizer::{Biquad, Filter, flushed};
 use vidcut_core::model::Reverb;
 use vidcut_core::reverb::{self, Echo, Tone};
 
@@ -89,6 +89,7 @@ impl Late {
             let mut v = line.buffer[line.at];
             for (stage, memory) in line.stages.iter().zip(&mut line.memory) {
                 v = stage.step(v, memory);
+                *memory = memory.map(flushed);
             }
             *m = v * line.gain;
         }
@@ -99,7 +100,7 @@ impl Late {
         });
         mix(&mut self.mixed);
         for (line, m) in self.lines.iter_mut().zip(&self.mixed) {
-            line.buffer[line.at] = m + line.feed[0] * input[0] + line.feed[1] * input[1];
+            line.buffer[line.at] = flushed(m + line.feed[0] * input[0] + line.feed[1] * input[1]);
             line.at = (line.at + 1) % line.buffer.len();
         }
         out
@@ -176,17 +177,21 @@ impl Reverberator {
         }
         if self.early != 0.0 {
             self.tone.run(&mut wet);
+            self.tone.flush_subnormals();
         }
         if let Some(l) = late.as_mut() {
             l.shape.run(&mut l.sound);
             l.tone.run(&mut l.sound);
+            l.shape.flush_subnormals();
+            l.tone.flush_subnormals();
             for (w, s) in wet.iter_mut().zip(&l.sound) {
                 *w += (f64::from(*s) * l.gain) as f32;
             }
         }
         self.late = late;
         for (s, w) in samples.iter_mut().zip(&wet) {
-            *s = (f64::from(*s) * self.direct) as f32 + w;
+            let v = (f64::from(*s) * self.direct) as f32 + w;
+            *s = if v.is_subnormal() { 0.0 } else { v };
         }
         self.wet = wet;
     }

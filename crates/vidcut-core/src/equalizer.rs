@@ -177,6 +177,10 @@ pub trait Curve: Clone {
     fn stages(&self, rate: f64) -> Vec<Biquad>;
 }
 
+pub fn flushed(v: f64) -> f64 {
+    if v.is_subnormal() { 0.0 } else { v }
+}
+
 pub fn warped(freq: f64, rate: f64) -> f64 {
     (PI * freq.min(rate * 0.49) / rate).tan()
 }
@@ -353,6 +357,12 @@ impl<S: Curve> Filter<S> {
 
     pub fn clear(&mut self) {
         self.memory.fill([0.0; 2]);
+    }
+
+    pub fn flush_subnormals(&mut self) {
+        for v in self.memory.iter_mut().flatten() {
+            *v = flushed(*v);
+        }
     }
 
     pub fn run(&mut self, samples: &mut [f32]) {
