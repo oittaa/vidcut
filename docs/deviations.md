@@ -1,6 +1,6 @@
 # Deviations from Resolve
 
-vidcut follows DaVinci Resolve ([spec.md](spec.md)), except where an entry in this file tells otherwise.
+vidcut follows DaVinci Resolve ([spec/](spec/README.md)), except where an entry in this file tells otherwise.
 
 Each entry has three parts:
 
@@ -8,7 +8,7 @@ Each entry has three parts:
 - **vidcut:** what vidcut does.
 - **Why:** the reason.
 
-A feature that vidcut adds, and that Resolve does not have, is not a deviation. The spec describes it. Where the manual does not tell what to do, the spec records a decision ([spec §12](spec.md#12-decisions-on-gaps-and-contradictions)). A decision is not a deviation.
+A feature that vidcut adds, and that Resolve does not have, is not a deviation. The spec describes it. Where the manual does not tell what to do, the spec records a decision ([spec §12](spec/README.md#12-decisions-on-gaps-and-contradictions)). A decision is not a deviation.
 
 ## X1. A project is one file, and its media paths are relative
 
@@ -35,10 +35,10 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - With color management, every mix occurs before the output transform. The timeline color space changes the mix.
   - In a Rec.2100 ST2084 timeline, a dissolve is not a straight line in the PQ code values. Its working space is not known (measured in 21.1.1).
 - **vidcut:**
-  - The Timeline Color Space is Auto, SDR, HDR PQ or HDR HLG ([D50](spec.md#12-decisions-on-gaps-and-contradictions)).
-  - Each clip goes into it from the tags of the clip. Where the tags are wrong, it uses the Input Color Space of the media ([D35](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - The Timeline Color Space is Auto, SDR, HDR PQ or HDR HLG ([D50](spec/dissolves.md#decisions)).
+  - Each clip goes into it from the tags of the clip. Where the tags are wrong, it uses the Input Color Space of the media ([D35](spec/order-of-operations.md#decisions)).
   - Every mix is a straight line in the code values of the timeline.
-  - Each export converts the mixed frame to the colors that it selects ([D44](spec.md#12-decisions-on-gaps-and-contradictions)). The viewer uses the same math.
+  - Each export converts the mixed frame to the colors that it selects ([D44](spec/export.md#decisions)). The viewer uses the same math.
 - **Why:**
   - With Auto, mixed phone, camera and screen footage comes out correctly without color settings. The HDR video of a phone stays HDR.
   - The working space of Resolve's color management is not known. A straight line in the code values is what Resolve does without color management.
@@ -50,7 +50,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - Auto decides by file type: DPX and EXR files come in as one clip, and JPG files as stills (p. 366).
 - **vidcut:**
   - Each image is a still, unless `media add --sequence` asks for the numbered run around it.
-  - `media add-folder --sequence` asks for the runs in a folder ([D39](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - `media add-folder --sequence` asks for the runs in a folder ([D39](spec/media-pool.md#decisions)).
   - When the user imports numbered images in the GUI, picked or in a folder, vidcut asks which they are.
   - The question has one clip for each run already selected, for every image type.
 - **Why:**
@@ -65,7 +65,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - The mastering display follows the output color space and the HDR mastering peak. MaxCLL and MaxFALL are 1000 and 400, or those of an HDR10+ analysis.
   - HDR10+ comes only from Resolve's own analysis of each shot (pp. 259–260).
 - **vidcut:**
-  - HDR Metadata is Automatic by default ([D46](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - HDR Metadata is Automatic by default ([D46](spec/export.md#decisions)).
   - Automatic carries what the sources tell, or measures it from their frames.
   - With a grade or a LUT, Automatic measures MaxCLL and MaxFALL on the frames of the export. It takes nothing from the sources.
   - Manual writes typed values with Resolve's defaults.
@@ -99,7 +99,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
 - **vidcut:**
   - A file, or an image sequence, is one pool item.
   - When the user imports it again, it keeps its id.
-  - Import Media Folder, or an import into a bin, moves it into that bin ([D53](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - Import Media Folder, or an import into a bin, moves it into that bin ([D53](spec/media-pool.md#decisions)).
 - **Why:**
   - Scripts, the command log and OTIO files name media by id.
   - Two items for one file would split its marks, color and proxy.
@@ -180,7 +180,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
 ## X11. Ducking follows speech by default
 
 - **Resolve:**
-  - The Ducker follows the level of its sources (pp. 778–779). A fixed threshold makes a source active ([D76](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - The Ducker follows the level of its sources (pp. 778–779). A fixed threshold makes a source active ([D76](spec/audio.md#decisions)).
   - The gain moves in blocks of 10 ms from the start of the timeline. It changes in steps of 16 samples.
 - **vidcut:**
   - Detect selects Speech, the default, or Sound level.
@@ -196,7 +196,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
 ## X12. The Inspector is a tab beside the Media tab
 
 - **Resolve:**
-  - The Inspector button at the top right of the UI toolbar opens the Inspector (pp. 734–744; [spec §8.15](spec.md#815-transform-and-crop-pp-766768)).
+  - The Inspector button at the top right of the UI toolbar opens the Inspector (pp. 734–744; [spec §8.15](spec/transform.md#815-transform-and-crop-pp-766768)).
 - **vidcut:**
   - An Inspector tab is beside the Media and Titles tabs. It opens in the same place.
 - **Why:**
@@ -307,7 +307,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - Smart caches clips in formats that are slow to decode: H.264, H.265, DCP, JPEG 2000 and camera raw.
   - Smart caches speed effects and Fusion effects. The manual does not name the upscaler or frame rate conversion for Smart.
 - **vidcut:**
-  - Playback does not write the cache. Only the background render writes it ([D98](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - Playback does not write the cache. Only the background render writes it ([D98](spec/viewer.md#decisions)).
   - The render cache is outside the cache dir. It does not count in the limit of the disk cache. No preference deletes old files. Delete Render Cache removes them.
   - Preferences hold the codec, the background render, its time and the kinds of User mode. They are the settings of this computer.
   - The codecs are Uncompressed 16-bit Float, the ProRes and DNxHR grades, HEVC and AV1, and Automatic. There is no Uncompressed 10-bit format.
@@ -315,7 +315,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
     - with GPU decoding on, media of a codec with long groups of pictures that the GPU does not decode
     - media that the proxy rules pick (spec D41), while the original plays
   - Smart also renders AI Upscale, and each Retime Process other than Nearest.
-  - Smart also renders the parts where frames drop steadily during play ([D98](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - Smart also renders the parts where frames drop steadily during play ([D98](spec/viewer.md#decisions)).
 - **Why:**
   - The writes of playback would take GPU time from the frames on the screen.
   - The codec, the kinds of User mode and the time depend on the computer, not on the project. Its encoders, its decoders and its disk set them.
@@ -327,7 +327,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - Uncompressed 10-bit, Uncompressed 16-bit Float, ProRes 4444, ProRes 4444 XQ and DNxHR 444 keep the alpha channel of a cached clip (p. 201).
   - Thus Resolve can cache a clip with an alpha channel at the clip level in these formats.
 - **vidcut:**
-  - Only Uncompressed 16-bit Float, ProRes 4444 and ProRes 4444 XQ keep the alpha channel. Media with an alpha channel is at the clip level only with these codecs ([spec D98](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - Only Uncompressed 16-bit Float, ProRes 4444 and ProRes 4444 XQ keep the alpha channel. Media with an alpha channel is at the clip level only with these codecs ([spec D98](spec/viewer.md#decisions)).
   - DNxHR 444 keeps no alpha channel. vidcut has no Uncompressed 10-bit codec ([X19](#x19-the-render-cache-is-made-in-the-background)).
   - At the timeline level, the cache holds the frame after the tracks mix. The frame looks the same.
   - The name of such a frame comes from all its layers, not from its time (`Cache::keys`). Thus its cache stays while its layers stay the same.

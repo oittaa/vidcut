@@ -1,0 +1,202 @@
+# Dissolves
+
+### 8.11 Dissolves (pp. 645, 747, 758–761, 895, 1114, 1159, 1173)
+- **Dissolve and Ctrl+T** (p. 758):
+  - Dissolve puts a one-second Cross Dissolve centered on the edit nearest the playhead.
+  - Ctrl+T puts it on the selected edit (V). Else it puts it on the selected clips (p. 895), else on the edit nearest the playhead.
+  - U selects the position: ending on the edit (outgoing side), starting on it (incoming side), or centered (both).
+  - Where the sounds of the clips meet at that edit, a Cross Fade goes on the sound too (p. 1114).
+  - Details: D50.
+- **Cut** (p. 759): the edit nearest the playhead becomes a cut again.
+- **Smooth Cut** (p. 759):
+  - The button puts a 0.2-second Smooth Cut centered on the edit nearest the playhead (deviation X17).
+  - Its Mode is Better, its Process is AI and its Ease is None.
+  - Where the sounds of the clips meet at that edit, a Cross Fade 0 dB of the same length goes on the sound too.
+- **A selected dissolve** (pp. 759, 761):
+  - A click selects it.
+  - Its right-click menu has Change Transition Duration, then Start on Edit, Center on Edit and End on Edit. The current one is greyed.
+  - Change Transition Duration takes a timecode or frames (Format, remembered), or a 1, 5 or 15-second preset.
+  - The duration is shortened to the media ([gotchas](../gotchas.md#resolves-edits)).
+  - Ctrl+D also opens Change Transition Duration.
+  - Delete removes the dissolve.
+  - A change of its length or its alignment keeps its type: a wipe stays a wipe.
+  - A drag on an edge of a dissolve, in either timeline, makes it longer or shorter evenly about the edit.
+  - The drag works at the scale of that timeline. The length is shortened to the media ([gotchas](../gotchas.md#resolves-edits)).
+  - A tooltip shows the move of the edge and the new length. The drag also selects the dissolve.
+  - Each of these also acts on the Cross Fade at the edit.
+- **How it plays** (pp. 747, 760, 1159, 1173):
+  - Each clip shows its media past its edge. Thus a dissolve is as long as the clips have frames there.
+  - Pictures cross in a straight line. At a gap, they cross from or to black.
+  - The level of a Cross Fade at its middle is +3, 0 or −3 dB.
+- **A Dip To Color Dissolve** (p. 1165):
+  - In the first half of the transition, the outgoing picture fades to its color. In the second half, the incoming picture fades in from it.
+  - Its color is black unless it is set. Resolve's Start Ratio and End Ratio come later.
+  - **Over the tracks below:**
+    - The color is opaque, and it fills the frame.
+    - Each half is a dissolve between the picture of its clip and the color.
+    - That picture has the zoom, the crop, the position, the rotation and the opacity of its clip.
+    - The level is the share of the clip in that dissolve. The opacity of the clip does not fade the color.
+    - One composite mode then mixes both halves with the tracks below. It is the mode of the outgoing clip.
+    - With no outgoing clip, it is the mode of the incoming clip.
+    - With the mode Normal, a frame is level × the frame without the dip + (1 − level) × the color.
+    - The mix keeps values below 0 and above 1. Only the output clips them.
+    - Thus the tracks below fade to the color and back around a clip with a Zoom below 1. They also do so under a clip with an Opacity below 100.
+    - With no tracks below, black takes the place of the tracks below.
+    - Thus the area around a clip with a Zoom below 1 fades from black to the color and back.
+    - In an export with alpha, the color has an alpha of 1 − level there. This is also true of a dip to black.
+    - A dip with a clip on one side only has no picture in its other half. The frame without the dip is then the tracks below.
+    - A dip at an edge of a compound clip acts as the same dip at an edge of a plain clip.
+    - A compound clip with the dip inside it makes its own picture first, with the dip in it.
+    - Its zoom, its opacity and its composite mode then place that picture. Thus the tracks below do not fade around it or under it.
+  - A request makes it: `{"type": "dip_to_color", "color": "#rrggbb"}`.
+  - An OTIO file holds it as a Dip To Color Dissolve, with the color as its `color` value ([gotchas](../gotchas.md#resolves-otio-files)).
+- **An Edge Wipe** (p. 1170):
+  - It uses the same length rules as a dissolve.
+  - A straight edge crosses the frame. Behind the edge, the incoming picture shows. Ahead of it, the outgoing picture shows.
+  - Angle gives the edge, in degrees from −360 to 360. It is 0 unless set.
+    - At 0, the incoming picture comes in from the bottom. At 90, it comes in from the left. At 30, it comes in from the bottom-left.
+    - The edge is a straight line at that angle, in pixels of the frame.
+  - The edge moves evenly from the first corner of the frame that it touches to the far corner. It moves by the progress of the transition.
+  - Ease and Transition Curve give the progress, as for a Push. With Ease None, frame f of N frames is at f/N of the way.
+  - Border puts a band of Color on the edge, centered on it. Its width is a part of the timeline width. Color is white unless set.
+  - The band makes the way of the edge longer by the width of the band. Thus no band shows on the first frame.
+    - The middle of the band starts half a band before the first corner. It ends half a band past the far corner.
+  - Feather fades the incoming picture into the outgoing picture linearly across the band. The band then shows no color.
+  - The edge has no smoothing. Each pixel shows one side.
+  - At a gap, the missing side shows the tracks below.
+  - A request makes one: `{"type": "wipe", "angle": 30, "border": 0.01, "feather": true}`.
+  - A request can change a dissolve into a wipe, and a wipe into a dissolve.
+  - An OTIO file holds it as Resolve's Edge Wipe, with its values ([gotchas](../gotchas.md#resolves-otio-files)).
+- **A Push and a Slide** (pp. 1166–1167):
+  - They use the same length rules as a dissolve.
+  - In a Push, the incoming picture pushes the outgoing picture out of the frame.
+  - The Preset of a Push is Push Left, Push Right, Push Up or Push Down. Push Left moves the pictures right, so the incoming picture comes in from the left.
+  - In a Slide with the Direction In, the incoming picture slides in over the outgoing picture. With Out, the outgoing picture slides out over the incoming picture.
+  - The picture on top hides the other picture across its whole frame. Its clear parts show the tracks below.
+  - The Preset of a Slide is the edge or the corner that it comes in from: Left-Right, Right-Left, Bottom-Up, Top-Down, Top-Left or Bottom-Right.
+  - Border puts a band of Color on the moving edge. Its width is a part of the shorter side of the frame.
+  - Feather fades one picture into the other across the band. The band then shows no color.
+  - Motion Blur blurs along the move. A Push blurs the whole frame. A Slide blurs the moving picture only.
+  - Ease is None, In, Out, In & Out or Custom. A Custom ease plays the keys of its curve. Without keys, it stays at its fixed value, from 0 to 1.
+  - A change to Custom keeps the curve of the ease before it. A change to another ease gives the curve of that ease.
+  - A change of the length scales the curve, as in Resolve. A key at frame k goes to k × new / old, rounded down. The handles scale by new / old. The values stay.
+  - An import from an OTIO file at another frame rate converts the curve to the project's rate. Each key goes to the nearest frame at that rate. The handles scale by the ratio of the rates.
+  - If the scale or the conversion puts two keys on one frame, vidcut keeps the first of them. Resolve keeps the first key when it scales.
+  - At a gap, the missing side shows the tracks below. Where it covers the other picture, that picture does not show.
+  - The pictures move and blur first. Then the composite mode of the outgoing clip mixes them with the tracks below. The tracks below do not move.
+    - The composite mode of the incoming clip has no effect during the transition.
+  - With no outgoing clip, the composite mode of the incoming clip mixes them.
+  - The geometry, blur and ease of Resolve are in [gotchas](../gotchas.md#resolves-otio-files).
+  - A request makes one: `{"type": "push", "preset": "up", "border": 0.02}`, or `{"type": "slide", "preset": "top_left", "out": true}`.
+  - An OTIO file holds them as Resolve's Push and Slide, with their values.
+- **A Smooth Cut** (pp. 759, 1166):
+  - It morphs the outgoing picture into the incoming picture. It hides a jump cut, for example in an interview.
+  - It uses the same length rules as a dissolve.
+  - With the Mode Better, both clips play on, as in a dissolve. Each frame morphs the frame of one clip into the frame of the other.
+  - With the Mode Faster, it morphs two still frames. They are the outgoing clip at the first frame of the transition and the incoming clip at its last frame.
+  - The Process makes the frames between the two pictures: AI Fast, AI Slow or Frame Blend. Frame Blend gives a Cross Dissolve.
+    - AI Fast is the default. On macOS, the Process is AI, the default, or Frame Blend.
+    - These are the processes of Retime Process ([§8.15](transform.md#815-transform-and-crop-pp-766768)). Frame Blend needs no model and no download.
+    - A request sets it as `process`: `ai`, `ai_slow` or `frame_blend`. `ai` is the AI of the computer that plays or exports.
+  - Ease and Transition Curve are as for a Push. Frame f of n frames shows the morph at curve(f) + 0.5 / n, at most 1.
+  - The morph takes the nearest source frame of each clip. A clip with a speed change shows no frames between its source frames.
+  - A Solid Color side acts as a still side. Two Solid Colors give the same picture as two stills of those colors.
+  - It morphs the two pictures as they are on the frame:
+    - A side with Inspector values morphs as it shows, for example with a Pan, a Zoom or an Opacity. A bar is black in the morph.
+    - A side played backward morphs.
+    - A clip in a compound clip morphs.
+    - A gap is a black picture. Thus a Smooth Cut at the end of a clip is a morph into black.
+    - Over other tracks a gap is clear. The tracks below show through by the level of the transition.
+  - A side that is not opaque over the whole frame, over other tracks:
+    - The tracks below show through. The alpha of the morph is the alpha of the two sides, mixed by the level of the transition.
+    - The colors of the morph are premultiplied. The morph adds to what the tracks below show through.
+  - A composite mode does not stop the morph:
+    - The composite mode of the outgoing clip mixes the morph with the tracks below.
+    - The composite mode of the incoming clip has no effect during the transition.
+    - A Multiply clip with no track below is black during the transition.
+  - The values of Resolve are in [gotchas](../gotchas.md#resolves-otio-files).
+  - A request makes one: `{"type": "smooth_cut", "mode": "faster", "process": "frame_blend"}`.
+  - An OTIO file holds it as Resolve's Smooth Cut, with its values.
+    - AI Fast, AI and AI Slow are Speed Warp on. Frame Blend is Speed Warp off.
+- **The Transitions tab** (pp. 759–761):
+  - It has cards for Cross Dissolve, Dip To Color Dissolve and Smooth Cut under Dissolve.
+  - It has a card for Edge Wipe under Wipe, and cards for Push and Slide under Motion.
+  - The Edge Wipe of the card has the Angle 0. It comes in from the bottom.
+  - The Push of the card is Push Left. The Slide of the card is Left-Right, In. The Smooth Cut of the card is the Smooth Cut of the button.
+  - A drag of a card onto an edit of a video track adds that transition there, one second long. A Smooth Cut is 0.2 seconds long (X17).
+    - Left of the edit, it ends on the edit. Right of the edit, it starts on it. On the edit, it is centered.
+    - The length is shortened to the media ([gotchas](../gotchas.md#resolves-edits)).
+  - A drag of a card onto a transition changes its type. The length stays.
+  - A double-click on a card adds it on the edit nearest the playhead, as the Dissolve button does.
+  - The right-click menu of a card has Add to Selected Edit Points and Clips.
+    - It acts on the selected edit. Else it acts on the edges of the selected clips.
+  - The cards add a picture transition only. They add no Cross Fade.
+  - `gui.show transitions` opens the tab.
+- **The Transition Inspector** (pp. 747–748):
+  - A double-click on a transition selects it and opens the Inspector.
+  - The Inspector shows the selected transition: Transition Type, Duration and Alignment.
+  - Duration is in frames, with the time beside it. A change keeps the alignment. The length is shortened to the media ([gotchas](../gotchas.md#resolves-edits)).
+  - Alignment is Start on Edit, Center on Edit or End on Edit.
+  - An Edge Wipe also has Angle, Border, Feather, Color and Ease.
+  - A Dip To Color Dissolve also has Color. A change goes to the project when the color picker closes.
+  - A Push and a Slide also have Preset, Border, Feather, Color, Motion Blur and Ease. A Slide also has Direction: In or Out.
+  - Border shows the band in pixels of the timeline width, as Resolve shows it. A change of Angle, Border or Motion Blur goes to the project when the drag ends.
+  - A Smooth Cut also has Mode, Process and Ease. Mode is Faster or Better. Process is AI Fast, AI Slow or Frame Blend.
+  - A Process with an AI model that is not on the computer asks for its download first, as Retime Process does.
+  - An Edge Wipe, a Push, a Slide and a Smooth Cut also have Transition Curve: the curve at the playhead, from 0 to 1. The row has the value, the previous-key and next-key arrows, a keyframe button and Reset.
+    - The frame of a key counts from the first frame of the transition. A key can be outside the transition, as in Resolve.
+    - A change of the value with keys puts a key at the playhead. With no keys, it changes the fixed value.
+    - The keyframe button removes the key at the playhead. Else it adds a key with the value at the playhead.
+    - A new key between two keys keeps the shape of the curve. On a curved part, the key and its neighbors get the handles that cut the curve there.
+    - A change of the curve with an ease other than Custom changes the ease to Custom first.
+    - The arrows move the playhead to the previous or next key.
+    - Reset with Custom gives the straight curve from 0 to 1, and the fixed value 0.
+  - Each change is a request: `edit.transition` for the type and its values, `edit.dissolve` for the length and the alignment.
+- **Later:**
+  - Hover Scrub Preview of a transition, and favorites
+  - the other values of each type, such as the Style of a dissolve
+  - keyframes of the Angle and the Border of an Edge Wipe
+  - moving a transition to another edit
+  - Change Transition Type, Set as Default Transition
+  - cutting, copying and pasting transitions
+
+- **A title in a transition:**
+  - A title acts as a picture with clear parts.
+  - A Cross Dissolve fades it. A wipe shows a part of it.
+  - A Push moves it with its side.
+  - In a Slide, a title on the outgoing side stays, and the incoming clip covers it.
+  - In a Slide, a title on the incoming side comes in with its side.
+  - A Dip To Color Dissolve fades it to the color and from the color. Its clear parts show the tracks below.
+
+## Decisions
+
+- **D50. Dissolves** (§8.11; D40; [gotchas](../gotchas.md#resolves-renders); [gotchas](../gotchas.md#resolves-edits)).
+  - The manual says only that one picture fades as the next comes in.
+  - These rules match Resolve's renders without color management. Deviation X2 tells how they differ with it.
+  - Frame i of an n-frame dissolve shows the incoming picture at (i + ½)/n, and the outgoing picture at the rest.
+  - The mix is in the code values of the timeline color space, not in linear light.
+  - The timeline color space is a setting of the project: Auto, SDR (BT.709), HDR PQ or HDR HLG.
+  - Auto is HDR when more than half of the timeline's pictures are HDR, by duration. It is HLG when every HDR picture is HLG, else PQ.
+  - Each picture is converted into the timeline color space first, with the conversions of D35.
+  - Dissolves, wipes, placed pictures, titles and subtitles mix there.
+  - Then each export, the viewer and each render of a timeline frame convert the mixed frame to their own colors.
+  - Pictures of a single media file do not use the timeline color space: `frame.render` of a media, the tiles and the source tape. They show the file directly.
+  - An SDR picture in an HDR timeline goes through two conversions in an SDR export. The tone map lowers its white to about 96% of the code range.
+  - At a gap, the mix is with what is under the track.
+  - A Cross Fade gives the incoming sound √x (+3 dB), x (0 dB) or x^1.5 (−3 dB) at x of the way.
+  - The outgoing sound gets the same of 1 − x.
+  - The Cross Fade has no de-click at its edges.
+  - The manual names no track for the edit nearest the playhead. Thus it is the edit of Track 1 (D36).
+  - Ctrl+T on selected clips puts a dissolve on both edges of each clip, on its track.
+  - An edit between two selected clips gets one dissolve.
+  - A new dissolve is one second long.
+  - It is centered. For an odd length, its middle frame is before the edit.
+  - It is shortened to the media that each side has ([gotchas](../gotchas.md#resolves-edits)).
+  - It adds a Cross Fade of +3 dB where the sounds meet.
+  - If it is longer than both sides allow, it fills both sides, as in Resolve.
+  - Example: 999 frames on a cut between two 300-frame clips with long handles make 300 + 300.
+  - At the edge of a clip with no clip beside it, it lies inside the clip. This applies beside an empty track and at the timeline start.
+  - There, it ends on the last frame of the clip, or starts on its first frame.
+  - This is true when U selects the side of the clip, and when U selects both sides.
+  - The empty side alone takes no dissolve.
+  - A fade past the last clip, as an OTIO file can have, makes the program longer.

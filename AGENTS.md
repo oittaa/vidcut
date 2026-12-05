@@ -2,13 +2,13 @@
 
 ## Ground rules
 
-1. **Resolve is the model.** By default, vidcut does what DaVinci Resolve does. [docs/spec.md](docs/spec.md) records the behavior, with the manual's page numbers.
+1. **Resolve is the model.** By default, vidcut does what DaVinci Resolve does. [docs/spec/](docs/spec/README.md) records the behavior, with the manual's page numbers.
    - Do a different thing only when Resolve has a bug, or when a more modern way is clearly better. Example: Smooth Cut has better defaults and gives a cleaner result.
    - A feature that Resolve does not have is an extra, not a deviation.
    - If Resolve has on obvious bug, fixing it or working around it is not a deviation. Record the bug in gotchas.md.
    - Undo and redo cover every edit, also where Resolve has no undo. This is not a deviation. Record the Resolve gap in gotchas.md.
    - OTIO files go between vidcut and Resolve with as little loss as possible.
-   - The picture path is a pipeline ([spec §13](docs/spec.md#13-order-of-operations-pp-287296-3407), Chapter 144 of the manual). Each stage takes the output of the stage before it.
+   - The picture path is a pipeline ([spec §13](docs/spec/order-of-operations.md#13-order-of-operations-pp-287296-3407), Chapter 144 of the manual). Each stage takes the output of the stage before it.
    - All image data is processed as full range, uncompressed, 32-bit floating point data.
    - A stage does not branch on the kind of its input.
    - A difference from a measurement shows a fault in a stage. Fix that stage. Do not add a case for the input that failed.
@@ -101,7 +101,7 @@ The design docs name the things that a reader searches for: types, modules, requ
 
 - [README.md](README.md): what vidcut does, the requirements, the build.
 - [docs/cli.md](docs/cli.md): the CLI guide (times, JSON output, exit codes, scripts, running GUIs). `vidcut --help` gives each command and flag.
-- [docs/spec.md](docs/spec.md): the behavior spec. [docs/deviations.md](docs/deviations.md): where vidcut is different.
+- [docs/spec/](docs/spec/README.md): the behavior spec. [docs/deviations.md](docs/deviations.md): where vidcut is different.
 - [docs/design/](docs/design/README.md): how vidcut is built, with charts. Start there.
 - [docs/tools.md](docs/tools.md): debug and test tools. [docs/gotchas.md](docs/gotchas.md): FFmpeg, driver and library behavior that vidcut works around.
 - [docs/roadmap.md](docs/roadmap.md): what comes next. [docs/todo/](docs/todo/): open work, one file for each item.

@@ -43,7 +43,7 @@ flowchart TD
   - The GUI applies it with `PresetInfo::on` before the Export page loads a preset. Why: the form shows the size that the file gets.
   - A preset's name is any text that is not empty. The file holds the name.
   - The file name is the preset's name when that name is short, lowercase ASCII and safe on each system (`user_preset_path`). Otherwise it is a digest of the name. Why: two names that differ only in case stay two files.
-- **Range:** the range given, else In to Out when both marks are set, else the whole timeline ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-40954096-41044109)).
+- **Range:** the range given, else In to Out when both marks are set, else the whole timeline ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788790-40954096-41044109)).
 - **Plans:** `render::flatten` over the range. With `per_clip`, one `render::flatten_clip` for each clip.
   - `render::flatten_clip` keeps the clip and its linked clips. A clip of a moving picture goes to the frame rate of its media: `Project::set_open_fps`, then `ops::conform::track`.
   - An interlaced clip goes to twice its frame rate, and the plan gets `RenderPlan.fields`. Thus each field is a frame ([gpu](gpu.md#deinterlacing-and-hdr)).
@@ -169,7 +169,7 @@ The plan:
   - Each frame needs it. Thus a black or generated frame takes the metadata of the frame before it.
   - Black or generated frames at the start have no frame before them. Then the export has no Dolby Vision.
 
-**Export Alpha** ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-40954096-41044109)):
+**Export Alpha** ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788790-40954096-41044109)):
 
 - `VideoSettings::holds_alpha` tells which settings have alpha. `validate` refuses `video.alpha` for the others.
 - With it off, the canvas starts black, and each frame is opaque. Thus the file has no alpha channel. The pixel formats are:
@@ -187,7 +187,7 @@ The plan:
   - `VideoSettings::alpha_modes` gives the modes of a format. OpenEXR takes only `AlphaOut::Premultiplied`, and `validate` refuses Straight with it.
 - A composite mode over a part with alpha (`mode_mixed`) mixes with the color below as far as that part shows. Over nothing, the color stays as it is.
 
-**Image sequences** ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-40954096-41044109)):
+**Image sequences** ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788790-40954096-41044109)):
 
 - `Container::image_sequence` is true for TIFF and OpenEXR.
 - A packet of FFmpeg's `tiff` encoder is one whole file.
@@ -204,7 +204,7 @@ The plan:
 - For a Premultiplied TIFF, `FrameFiles` changes the ExtraSamples tag of each file to associated alpha ([gotchas](../gotchas.md#ffmpeg-encoding-and-muxing)).
 - `openexr::Writer` puts the timecode of the frame on the timeline and the frame rate (`frames_per_second`) in the header of each OpenEXR.
   - `packed_timecode` packs the timecode, as two digits for each field.
-  - The frame digits count at most 30 numbers in each second. Above 30 fps, 2, 3 or 4 frames in a row share one number. Why: Resolve writes this ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-40954096-41044109)).
+  - The frame digits count at most 30 numbers in each second. Above 30 fps, 2, 3 or 4 frames in a row share one number. Why: Resolve writes this ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788790-40954096-41044109)).
   - Bit 15 marks the second frame only where 2 frames share a number.
 - The muxer is `null`. Why: FFmpeg's image muxer takes a pattern, and a percent sign in a folder name would break the pattern.
 - `ExportSettings::frame_file` makes each name. `ExportSettings::numbering` makes the `Numbering` of an output: the first number, and the frame on the timeline for the timecode.
@@ -223,7 +223,7 @@ Sources:
   - `slate::draw` draws the box and the sign of `Pattern::Offline`. `burn::line_coverage` lays out its words with the fonts of the titles. `slate::put_text` puts them on the frame.
   - A Solid Color in an SDR timeline is RGB24.
   - Each other frame is RGBAF32LE, in 32-bit floats with an alpha of 1. It holds the code values from `generators::draw`, with the tag of the timeline colors (`screen::held::tag`).
-  - Why: Resolve draws its generators in 32-bit floats ([spec §8.17](../spec.md#817-generators-p-766)).
+  - Why: Resolve draws its generators in 32-bit floats ([spec §8.17](../spec/generators.md#817-generators-p-766)).
   - The screen takes the frame as one `Rgba32Float` texture (`Layout::Rgbaf32`). Thus the shader reads it as RGB, with no unpack pass.
   - `VideoFrames` keeps the last patterns. Why: two generators under a dissolve need two frames.
 
@@ -241,7 +241,7 @@ Notes:
 
 ## Additional outputs
 
-[Spec §10.1](../spec.md#101-export-page-pp-41034132) gives the behavior. `ExportParams::more_outputs` holds a `MoreOutput` for each additional output.
+[Spec §10.1](../spec/export.md#101-export-page-pp-41034132) gives the behavior. `ExportParams::more_outputs` holds a `MoreOutput` for each additional output.
 
 - `MoreOutput::path` gives the file: the name of `output` with the extension of its container, in the folder of `output` or in its `folder`.
 - `MoreOutput::settings` makes the `ExportSettings` of an additional output from those of output 1. It is the one place that decides them.
@@ -279,7 +279,7 @@ One render writes all outputs:
 
 ## Bypass re-encode
 
-[Spec §10](../spec.md#10-quick-export-ch-39-pp-788790-40954096-41044109) gives the rule. `VideoSettings::bypass_reencode` turns it on.
+[Spec §10](../spec/export.md#10-quick-export-ch-39-pp-788790-40954096-41044109) gives the rule. `VideoSettings::bypass_reencode` turns it on.
 
 **What the export can copy:**
 
@@ -365,7 +365,7 @@ Retimed frames ([deviation X15](../deviations.md#x15-slow-motion-uses-ai-by-defa
   - With a Retime Process, the draw of each enlarged picture of a pair takes that enlarged alpha (`Source::matted_from`, `Look::matted`).
     - Thus the colors of the pair have the alpha in them, as with no upscaler. An input LUT in that draw gives `T(clamp(C / A)) * A` in Premultiplied.
     - The draw makes the alpha only for an enlarged picture that it does not keep yet. Why: the alpha and the gray picture of a frame share one entry (`Drawings`).
-- The pair is sized and placed before the frame is made. Why: Edit Sizing comes before Speed Effects ([spec §13](../spec.md#13-order-of-operations-pp-287296-3407)).
+- The pair is sized and placed before the frame is made. Why: Edit Sizing comes before Speed Effects ([spec §13](../spec/order-of-operations.md#13-order-of-operations-pp-287296-3407)).
   - A clip with no placed picture: each frame becomes RGB on the GPU, upright. The size of the RGB is the size that it fills in the frame, rounded up to even (`fitted_size`).
     - The picture has its exact fit in that RGB (`Look::fitted`). Thus the part of a pixel at its edge is in the RGB, and the RGB goes into the frame at a whole pixel.
   - A placed clip: the draw places each frame into RGB with its Transform, Crop and Dynamic Zoom (`Sampling::Colors`). The RGB covers only the bounds of the placed picture (`placed_look`).
@@ -409,7 +409,7 @@ Pictures:
 
 ## Smooth Cuts
 
-A Smooth Cut morphs its outgoing picture into its incoming picture ([spec §8.11](../spec.md#811-dissolves-pp-645-747-758761-895-1114-1159-1173)).
+A Smooth Cut morphs its outgoing picture into its incoming picture ([spec §8.11](../spec/dissolves.md#811-dissolves-pp-645-747-758761-895-1114-1159-1173)).
 
 - `render::flatten` puts the incoming side over the outgoing side. Its `Over` holds a `render::Smooth`: the `Retime` of the Process and the keys of the curve.
 - Each side takes Nearest. With Faster, each side stays on one source frame (`Pace::of` at the speed 0).
@@ -417,7 +417,7 @@ A Smooth Cut morphs its outgoing picture into its incoming picture ([spec §8.11
 - A side with a placed picture or played backward is one side as a compound clip is (`VideoPiece::Flat`). A gap is a flat side of black, and it is clear over the layers below.
 - In a frozen compound clip, a flat side holds one frame of its track (`Span::flat`).
 - A composite mode alone does not make a placed picture here (`without_mode`). `Smooth::mode` holds the mode of the outgoing clip.
-- A side is a file, a generator's picture or a compound clip (`Side`). Why: a Solid Color acts as a still in a Smooth Cut ([spec §8.11](../spec.md#811-dissolves-pp-645-747-758761-895-1114-1159-1173)).
+- A side is a file, a generator's picture or a compound clip (`Side`). Why: a Solid Color acts as a still in a Smooth Cut ([spec §8.11](../spec/dissolves.md#811-dissolves-pp-645-747-758761-895-1114-1159-1173)).
 - A compound clip is one side (`VideoPiece::Flat`). `flat_pieces` makes the plan of that clip alone, and its inner tracks draw nothing in those frames.
 - `FlatSide` draws these pieces with a `VideoFrames` of its own, into a float frame of the timeline size. Thus its tracks, transitions and titles take the usual path.
 - `FlatSide` keeps the alpha of the side, premultiplied. `VideoFrames::smooth_frame` mixes the alpha of the two sides at `Smooth::at` (`interpolate::matte_between`). A side that is a file or a generator is opaque.
@@ -436,11 +436,11 @@ A Smooth Cut morphs its outgoing picture into its incoming picture ([spec §8.11
 
 ## Timeline colors
 
-Each mix occurs in the timeline color space ([spec D50](../spec.md#12-decisions-on-gaps-and-contradictions)).
+Each mix occurs in the timeline color space ([spec D50](../spec/dissolves.md#decisions)).
 
 - `Screen::for_export` draws each frame into `Wide`: 32-bit floats in the code values of the timeline (`VideoFrames::with_timeline`).
   - Each layer, title and subtitle goes there as in the viewer.
-  - Why: a color above 1 or below 0 stays between the layers ([spec D75](../spec.md#12-decisions-on-gaps-and-contradictions)).
+  - Why: a color above 1 or below 0 stays between the layers ([spec D75](../spec/transform.md#decisions)).
 - `fs_lut` then runs the output LUT on `Wide` (`VideoFrames::with_output_lut`, [the LUT files](README.md#lut-files)). A black piece of the plan goes through it too. The render cache holds no output LUT.
 - Then `fs_encode` writes each plane of the encoder's pixel format from `Wide` (`Screen::encoded`).
   - It converts the timeline colors to the colors of the output. An SDR output is BT.709 and an HDR output is BT.2020.
@@ -469,21 +469,21 @@ To the encoder:
 - When a hand-off to the encoder fails, the frames go through memory to the end of the export. The report tells why (`through_memory`).
 - Why: a frame stays in GPU memory from the decoder to the encoder where this is possible (AGENTS.md rule 9).
 
-The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-40954096-41044109)):
+The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788790-40954096-41044109)):
 
 - `VideoSettings::written_size` gives the size that the encoder gets. H.264 and HEVC round an odd side up. DNxHR rounds an odd width up, but DNxHR 444 keeps it. The other codecs keep the side.
 - `VideoSettings::drawn_size` gives the size of the draw:
   - With no `video.width` and `video.height`, the size of the timeline.
   - With a custom size of the timeline's shape, the written size.
-    - Why: a custom size fits the picture into the file's size with one draw ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-40954096-41044109)).
+    - Why: a custom size fits the picture into the file's size with one draw ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788790-40954096-41044109)).
   - With a custom size of another shape, the smallest size of the timeline's shape that covers the fit of the frame in the file (`frame_drawn`).
-    - Why: the whole frame of the timeline fits into the file, centered, with its bars ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-40954096-41044109)).
+    - Why: the whole frame of the timeline fits into the file, centered, with its bars ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788790-40954096-41044109)).
     - Where the fit has whole sides, the draw has the size of the fit, and `scale_whole` uses the factor 1.
 - `export::validate` refuses a `video.width` or `video.height` outside `TIMELINE_SIDE`.
 - When the draw is not at the written size, `VideoFrames::written_at` and `Screen::write_at` keep the written size.
   - This occurs with a rounded side of the timeline, and with a custom size of another shape.
 - `Screen::encoded` then draws that `Wide` as one picture into a second `Wide` at the written size (`scale_whole`). `fs_encode` reads the second `Wide`.
-  - Why: the fit of a layer is at the size of the timeline ([spec §13](../spec.md#the-fit-to-the-timeline)). A draw at the written size gives another factor and other bars.
+  - Why: the fit of a layer is at the size of the timeline ([spec §13](../spec/order-of-operations.md#the-fit-to-the-timeline)). A draw at the written size gives another factor and other bars.
   - `Level::centered` gives one factor for both axes and centers the picture. It takes the smaller factor, so that the whole picture fits.
   - 1281 x 720 into 1282 x 720 has the factor 1. Thus the picture moves by half a pixel and has half a pixel of black at each side.
   - The draw is the shader of the layers (`fs`), with the export's kernel for a change of size (`RESIZE`, `WIDENS`). Colors outside 0 to 1 stay between the two `Wide` pictures.
@@ -497,13 +497,13 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
 - `AudioMix` mixes the lanes sample-exact: clip gains, cross fades, de-click fades at cuts, and clips at other speeds, stretched with their pitch kept.
 - A piece of a clip with volume keyframes carries them (`Keyed`), and its `gain_db` is 0.
   - `AudioMix` multiplies each sample by `Keyed::gain` at the place of the sample on the keyframes' frames (`Keyed::at`).
-  - Thus the player and the export play the same curve ([spec D81](../spec.md#12-decisions-on-gaps-and-contradictions)).
+  - Thus the player and the export play the same curve ([spec D81](../spec/audio.md#decisions)).
 - `Resampler::new` converts each source to the layout of the mix. The export and the player get this conversion through `AudioMix`.
   - A source of one channel goes to each side of a mix of two channels at its full level (`swr_set_matrix`).
 - A piece holds the channels of its stream that its track plays, and the `TrackFormat` of the track (`render::Heard`).
   - `render::played` gives them: the channels of the clip, cut to the channels of the track.
   - The piece leaves `render::Heard` out for a whole stream of one or two channels on a Mono or Stereo track (`TrackFormat::spreads_mono`). Then `Resampler::new` converts the stream as above.
-  - Else `Resampler::heard` sets a matrix (`heard_matrix`). Channel k of the piece goes to speaker k of the track type (`speakers`, in the order of [spec §6](../spec.md#6-track-model-pp-647-649-716-721-727), Track types).
+  - Else `Resampler::heard` sets a matrix (`heard_matrix`). Channel k of the piece goes to speaker k of the track type (`speakers`, in the order of [spec §6](../spec/timeline.md#6-track-model-pp-647-649-716-721-727), Track types).
   - `swr_build_matrix2` gives the mix of all the speakers of the type into the layout of the mix (`downmix`). The piece uses the columns of its channels.
   - A piece of one channel goes to each side as above only on a Mono or Stereo track. On another track, it is on speaker 1 of the type.
   - Why all the speakers: FFmpeg refuses a layout with one speaker of a pair. A stereo clip on an LCR track has the left and the center only.
@@ -511,7 +511,7 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - The source that `AudioMix` opens ahead is known by its file, stream, start and `render::Heard`.
   - Why a matrix: the stream's own layout does not tell which channels the track plays, or in which order.
 - A piece has the Pan of its clip (`pan` of an `AudioPiece`), or its pan keyframes (`pan_keyed`). `PanLaw::clip_gains` gives the gain of each side.
-  - The pan of a clip adds to the pan of its track ([spec §9](../spec.md#9-audio-pp-642-649650-743744-771-773-778779), Track pan). `PanLaw::db` gives the law of the sum.
+  - The pan of a clip adds to the pan of its track ([spec §9](../spec/audio.md#9-audio-pp-642-649650-743744-771-773-778779), Track pan). `PanLaw::db` gives the law of the sum.
   - A strip has the `PanLaw` of its track (`PanLaw::of`): `PanLaw::Mono` on a mono track, `PanLaw::Stereo` on the other tracks.
   - `MONO_PAN` holds the measured gains of the mono law. Between two rows, the square root of each gain changes in a straight line.
   - Why the square root: near 100, the far gain falls as the square of the distance to 100.
@@ -629,7 +629,7 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - Thus a speed keyframe makes no de-click dip, and the pitch stays.
 - With `audio.loudness`, `analysis::tracks_loudness` first measures each Output Track with its ducking. `loudness_gain` gives each track one gain (`AudioMix::set_track_gain_db`). The gain reaches the target, with the true peak under a ceiling.
 
-Ducking ([spec D76](../spec.md#12-decisions-on-gaps-and-contradictions)):
+Ducking ([spec D76](../spec/audio.md#decisions)):
 
 - `render::flatten_lanes` adds a `Ducking` to the plan for each ducked track with lanes (`duck::planned`).
 - A `Ducking` names the lanes of its track, its `Dip`, and a `DuckSource` for each source clip near the range.
@@ -669,7 +669,7 @@ Voice Isolation:
 - GUI media exports are `background`.
 - Quick Export lists the presets marked `quick_export`. It sends one with `overwrite` and no range.
   - The presets of one `family` are one item. The first of them with `quick_export` gives the item, and its Resolution menu lists all of them.
-- The Export page ([spec §10.1](../spec.md#101-export-page-pp-41034132)) draws its panels in `export_page_ui`.
+- The Export page ([spec §10.1](../spec/export.md#101-export-page-pp-41034132)) draws its panels in `export_page_ui`.
   - The render settings (`Render`) start from a preset. They send the changes as `set` overrides, with per-clip names and `overwrite`.
   - `Render::more` holds the additional outputs, and `Render::output_tab` the open tab. `more_tab` draws the rows of an additional output.
   - The plan on the page counts and lists the files of all outputs, with the additional outputs after their output.
@@ -733,7 +733,7 @@ Cancel:
 
 ## Timeline exports
 
-- An `.otio`, `.otioz` or `.otiod` output (`export::timeline_format`) writes the edit, not pictures ([spec D40](../spec.md#12-decisions-on-gaps-and-contradictions)).
+- An `.otio`, `.otioz` or `.otiod` output (`export::timeline_format`) writes the edit, not pictures ([spec D40](../spec/interchange.md#decisions)).
 - `export::timeline` takes only a range, `overwrite` and subtitle files. It writes the document of `otio::export` through a partial path.
 - A bundle adds the media of the edit (`bundle::plan`, `bundle::write`), with byte progress and cancel.
 - In the GUI, an `.otio` runs as a task (`Live::project_task`), and a bundle runs as a job.
@@ -749,10 +749,10 @@ Cancel:
 
 - The files are SRT, unless `subtitle_format` tells otherwise. Without `subtitles`, a timeline export writes each track that has cues.
 - `subtitles::beside` names each file after the output, with the language of the track. With several tracks, a track without a language adds its name.
-- Beside media, the cues start from zero (`export::subtitles_beside`). Beside a timeline file, they keep the timecode of the timeline ([spec D58](../spec.md#12-decisions-on-gaps-and-contradictions)).
+- Beside media, the cues start from zero (`export::subtitles_beside`). Beside a timeline file, they keep the timecode of the timeline ([spec D58](../spec/subtitles.md#decisions)).
 - An existing file stops the export before it starts, unless `overwrite` is set (`export::refuse_existing`).
 - `export::write_subtitles` writes the files through partial paths after the output is done.
-- An IMSC1 file warns of cues with more lines than their region holds ([spec D64](../spec.md#12-decisions-on-gaps-and-contradictions)). The warnings go in the notes (`export::subtitle_notes`).
+- An IMSC1 file warns of cues with more lines than their region holds ([spec D64](../spec/subtitles.md#decisions)). The warnings go in the notes (`export::subtitle_notes`).
 
 **Streams.**
 
@@ -763,14 +763,14 @@ Cancel:
 - The place of a cue goes to SubRip as a tag (`subtitles::ass_tag`), and to WebVTT as a `line` setting. mov_text has no place.
 - The alignment of the lines does not go into a stream. Why: the SubRip tag moves the block with its lines, and WebVTT centers the block on its position.
 
-**Burning in** ([spec D61](../spec.md#12-decisions-on-gaps-and-contradictions)).
+**Burning in** ([spec D61](../spec/subtitles.md#decisions)).
 
 - `VideoFrames::with_burn` draws the cues over each picture that they span, in both runs of a two-pass encode.
 - `SubtitleStyle::for_cue` gives a cue its style, and a word its style on top of that. A field that a style leaves out keeps the style of the level above.
-- `subtitles::shown` gives what each cue draws at the frame ([spec D69](../spec.md#12-decisions-on-gaps-and-contradictions)). It gives the pieces, the spoken word in its color, the words not yet spoken, and the size of a pop.
+- `subtitles::shown` gives what each cue draws at the frame ([spec D69](../spec/subtitles.md#decisions)). It gives the pieces, the spoken word in its color, the words not yet spoken, and the size of a pop.
 - `burn::draw` lays out the cues with cosmic-text: shaping, right-to-left text, and fallback fonts for the letters that the first font does not have.
-  - `Linked` puts the fonts that Windows links to Tahoma before the fonts of cosmic-text for each script. `emoji_split` gives a letter with an emoji look its own span in Segoe UI Emoji ([spec D65](../spec.md#12-decisions-on-gaps-and-contradictions)).
-  - `add_instance_faces` gives a face to each named instance of a variable font, by the family name that Windows gives it ([spec D65](../spec.md#12-decisions-on-gaps-and-contradictions)).
+  - `Linked` puts the fonts that Windows links to Tahoma before the fonts of cosmic-text for each script. `emoji_split` gives a letter with an emoji look its own span in Segoe UI Emoji ([spec D65](../spec/titles.md#decisions)).
+  - `add_instance_faces` gives a face to each named instance of a variable font, by the family name that Windows gives it ([spec D65](../spec/titles.md#decisions)).
   - Titles and Text+ share these fonts.
 - `burn::paint` draws one picture for each run of cues that share a place and a style. A popping word is a picture of its own over it.
 - `SubtitleStyle::block_box` places the block. The point of the longest line that `anchor` names goes to the `position`, else to the middle of the picture. Without an anchor, it is the middle. The width comes from the `widest` field of `Laid`. The alignment moves only the shorter lines.
@@ -780,7 +780,7 @@ Cancel:
 
 ## Titles
 
-- A title is a generated picture in the plan: a `VideoPiece::Generated` that holds a `Generated::Title` ([spec D65](../spec.md#12-decisions-on-gaps-and-contradictions)).
+- A title is a generated picture in the plan: a `VideoPiece::Generated` that holds a `Generated::Title` ([spec D65](../spec/titles.md#decisions)).
   - Its `ShownTitle` holds the clip, the title and where the piece is in that clip (`Run`). `Run::top` places a scrolling title on each frame.
   - The drawing of a scroll carries its start (`Sprite::lift`) and its travel in the clip (`Sprite::travel`, from `Title::scroll_travel`).
   - The start puts the middle of the first line's em box on the bottom edge one frame before the clip. It uses the baseline as drawn, on a whole pixel.
@@ -816,7 +816,7 @@ Cancel:
     - The `drop` field of `Typeset` brings the top of the box down to where the upper line starts.
   - `lay_out` strokes the outlines of the glyphs with zeno. When a glyph has no outline, it grows the drawn letters instead (`dilate`).
   - A stroke goes over the letters. An `outside` stroke goes behind them, at the same width.
-  - A title or a subtitle with a shadow or a box keeps its layers in floats (`Typeset` and `Sprite`, their `float` field). This is what Resolve does ([spec D65](../spec.md#12-decisions-on-gaps-and-contradictions)).
+  - A title or a subtitle with a shadow or a box keeps its layers in floats (`Typeset` and `Sprite`, their `float` field). This is what Resolve does ([spec D65](../spec/titles.md#decisions)).
     - `lay_out` rounds the letters with their stroke to 8 bits, and the box to 8 bits. The shadow stays in floats.
     - It then lays the box, the shadow and the letters over each other in floats.
     - A title or a subtitle with no shadow and no box rounds to 8 bits once, at the end.
@@ -830,16 +830,16 @@ Cancel:
 
 The plan:
 
-- A placed clip ([spec D75](../spec.md#12-decisions-on-gaps-and-contradictions)) is a source piece with `placed` pictures (`render::Placed`). They are the picture of its clip, then the pictures of the compound clips around it.
+- A placed clip ([spec D75](../spec/transform.md#decisions)) is a source piece with `placed` pictures (`render::Placed`). They are the picture of its clip, then the pictures of the compound clips around it.
 - `Placed::of` and `Placed::at` take the picture through `ops::picture::working`. It puts a transform or a crop that is off back at its usual values. Thus the export, the viewer and the OpenTimelineIO export draw the same picture.
-- `Placed.mapped` holds the map of the clip's scaling over the fit ([spec](../spec.md#input-scaling-pp-292293)). `VideoPlan` sets it from the probed size of the media (`place::map_of`).
+- `Placed.mapped` holds the map of the clip's scaling over the fit ([spec](../spec/order-of-operations.md#input-scaling-pp-292293)). `VideoPlan` sets it from the probed size of the media (`place::map_of`).
   - Why the probed size: a proxy or an upscale has another size. The map must not change with it.
   - `place::level` and `Placing::over` take the fitted rectangle, then map it about the middle of the frame (`place::mapped_rect`).
   - Thus each later stage works on the mapped picture. A stage does not know the scaling.
   - A clip with a map never takes the place of the layers below (`VideoPlan::fills`).
 - `render::flatten_lanes` lays it over the tracks below, as an `Over` of a `VideoPiece::Mix` without a ramp.
-- A clip at its usual values goes over the same way where its mapped picture leaves bars. Black is under it when no other layer is. A bar can be a part of a pixel ([spec §13](../spec.md#the-fit-to-the-timeline)).
-- Where its fitted picture leaves no bar ([spec §13](../spec.md#the-limit-for-a-thin-bar)), it takes the place of the layers below (`place::fills`). Inside a placed compound clip, it takes the place of the layers of the compound.
+- A clip at its usual values goes over the same way where its mapped picture leaves bars. Black is under it when no other layer is. A bar can be a part of a pixel ([spec §13](../spec/order-of-operations.md#the-fit-to-the-timeline)).
+- Where its fitted picture leaves no bar ([spec §13](../spec/order-of-operations.md#the-limit-for-a-thin-bar)), it takes the place of the layers below (`place::fills`). Inside a placed compound clip, it takes the place of the layers of the compound.
 - A picture with an alpha channel (`VideoInfo::alpha`) fills the frame only with the Alpha Mode None (`Media::opaque`). Otherwise it goes over the layers below by its Alpha Mode ([playback](playback.md#gpu-pictures)).
 
 The pictures:
@@ -857,7 +857,7 @@ The pictures:
   - Where both sides fill the frame and the crossing has no mode, the plan leaves out the layers below. Inside a placed compound clip, it leaves out only the layers of that compound clip. Nothing of them shows.
 - A wipe, a Push or a Slide draws each side into its own picture. `fs_motion` wipes or moves them and lays them over the layers below ([playback](playback.md#the-viewer-thread)).
 
-A compound clip ([spec D75](../spec.md#12-decisions-on-gaps-and-contradictions)):
+A compound clip ([spec D75](../spec/transform.md#decisions)):
 
 - A compound clip is one picture of the frame size. `render::expanded` puts the compound clip in the `Placed` list of each clip inside it.
 - `place::Mixes` makes one `place::Mix` for each compound clip in the frame.
@@ -876,7 +876,7 @@ A compound clip ([spec D75](../spec.md#12-decisions-on-gaps-and-contradictions))
 - A clip that fills its frame removes the layers under it from the plan (`Layer::hides`). A compound clip at its usual values with no ramp passes this on. Thus the tracks below it are not decoded. A Smooth Cut with a flat side keeps them (`Smooth::clear`).
 - `Screen` keeps one picture for each depth of nesting in the frame. All the compound clips of the frame share them. A frame with no `place::Mix` frees them.
 
-A transition at an edge of a compound clip ([spec §8.18](../spec.md#818-compound-clips-pp-10521054-1126)):
+A transition at an edge of a compound clip ([spec §8.18](../spec/compound-clips.md#818-compound-clips-pp-10521054-1126)):
 
 - `render::expanded` keeps the compound clip on its track as a clip with no tracks (`hollow`). Thus `transitions::playing` still finds the transition, and the other side plays as usual.
 - `edges_on` gives the compound clip its edges. A dissolve gives its frames, and a dip to color the half of its side.
@@ -891,7 +891,7 @@ A transition at an edge of a compound clip ([spec §8.18](../spec.md#818-compoun
 - The sides of such a `place::Mix` take no composite mode (`MixDraw::lay`).
 - `edge_fades` finds the sound fades at an edge. A fade of a picture block goes to its sound block (`Project::tied`).
 - `AudioPiece::Source` holds them in `edges`. The mix multiplies them with the gain.
-- `clip_fades` gives the fades of a clip ([spec §9](../spec.md#9-audio-pp-642-649650-743744-771-773-778779)). Their curve is `Curve::Power`. They go in `edges` too. Thus the player and the export play the same fades.
+- `clip_fades` gives the fades of a clip ([spec §9](../spec/audio.md#9-audio-pp-642-649650-743744-771-773-778779)). Their curve is `Curve::Power`. They go in `edges` too. Thus the player and the export play the same fades.
 - A clip fade gives the gain 0 outside its clip, for example in the handle of a cross fade.
 
 Dynamic Zoom and keyframes (D75):
@@ -918,7 +918,7 @@ Soft crop edges:
 
 ## Effects
 
-The effects of a picture ([spec §8.16](../spec.md#816-effects-pp-765-3526-3536)):
+The effects of a picture ([spec §8.16](../spec/effects.md#816-effects-pp-765-3526-3536)):
 
 - `place::Placing` holds the effects of the picture and of the compound clips around it, the inner ones first (`Placing.effects`).
   - The effects of a compound clip that mixes first are on its `place::Mix` ([placed pictures](#placed-pictures)).
@@ -994,7 +994,7 @@ The draw:
   - `glow_atmosphere` makes the noise in the shader, with no picture of its own.
 - `fs_grain` makes the last pass of a Film Grain (`blur::grain_into`):
   - `grain::tile_bytes` makes a picture of noise at the size of the canvas, with an inverse Fourier transform. Why: a filter of that spectrum in the shader costs more at each frame.
-  - `grain::amplitudes` adds the folds of the spectrum at each frequency of the canvas ([spec §8.16](../spec.md#816-effects-pp-765-3526-3536)).
+  - `grain::amplitudes` adds the folds of the spectrum at each frequency of the canvas ([spec §8.16](../spec/effects.md#816-effects-pp-765-3526-3536)).
     - A ring that is wide in cycles for each pixel of the frame gives a flat sum. Then it uses a flat spectrum. Why: that sum has many folds, and they change nothing.
     - A canvas with fewer pixels than the frame keeps the mean of the frame's pixels in each of its pixels (`grain::Shrunk`). `Screen::set_frame_size` gives the frame.
     - On such a canvas the spectrum also holds Softness, and `fs_blur` does not soften the noise. Why: a Gaussian curve of less than one pixel blurs too little.
@@ -1048,7 +1048,7 @@ The draw:
 - `blur::landed` ends each effect, of each kind. A clip effect has no mask, thus `blur::landed` copies the result.
 - With Use Alpha off, the first pass takes the colors without their alpha (`effect_taken`). Thus a clear part of the picture does not make it darker.
   - The area around the picture stays black, and the last pass keeps the alpha of the picture that came in.
-- A Glow and a Sharpen also take the colors without their alpha with Use Alpha on (`glow_taken`, `fs_sharpen_taken`), as measured ([spec §8.16](../spec.md#816-effects-pp-765-3526-3536)).
+- A Glow and a Sharpen also take the colors without their alpha with Use Alpha on (`glow_taken`, `fs_sharpen_taken`), as measured ([spec §8.16](../spec/effects.md#816-effects-pp-765-3526-3536)).
   - A Sharpen multiplies its result by the alpha again. A Glow with Use Alpha on mixes its result with those colors, and gives it the alpha of `fs_glow`.
 - Then the layer goes over the layers below, with its opacity and its mode, as other layers do (`blur::shown_bind`).
   - A layer in the normal mode draws its premultiplied colors as they are (`placed`). Why: `mosaic_alpha` can give more color than alpha, or color with no alpha. That color adds to the layers below.
@@ -1114,7 +1114,7 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - A serial node after a key mixer takes the key of the mixer. The oldest link that took that key then takes the picture of the new node.
   - Why: a key mixer has only a key output. The links between key and RGB ports carry the key through the new corrector.
 - `Placing::new` adds the grade after the effects of the clip, as the last `place::Working` (`Work::Grade`).
-  - Thus the grade runs after the effects and before the composite mode and the opacity ([spec §13](../spec.md#13-order-of-operations-pp-287296-3407)).
+  - Thus the grade runs after the effects and before the composite mode and the opacity ([spec §13](../spec/order-of-operations.md#13-order-of-operations-pp-287296-3407)).
   - A grade at its defaults is left out (`Grade::is_usual`): one corrector at its defaults.
 - `Graded::of` makes the tree into a list of passes on numbered textures (`grade::Pass`). A grade with only copies is no grade.
   - First `Grade::stacked` joins the node stack layers into one tree. Each layer gets the numbers after the layers under it.
@@ -1149,7 +1149,7 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
     - An Alpha Output with no link gets an `Alpha` pass with a key of 1.
     - `Grade::stacked` takes the Alpha Output of the last layer that has one, also with no link.
     - The plans that read the picture into a node for analysis leave the Alpha Output out (`mask_plan`, `solo_plan`).
-  - `key_steps` gives the steps of the key of a node. Each step folds one key into the key so far (`KeyFold`, `key_join`), in the order of the spec ([spec §8.21](../spec.md#821-color-page-nodes-pp-33853399-34093415)).
+  - `key_steps` gives the steps of the key of a node. Each step folds one key into the key so far (`KeyFold`, `key_join`), in the order of the spec ([spec §8.21](../spec/color-nodes.md#821-color-page-nodes-pp-33853399-34093415)).
     - A corrector folds the key of its windows first, then the key of its qualifier, its Magic Mask and the key on its key input. A key mixer folds its Mask inputs, then its Matte inputs.
     - A qualifier at its usual values is no step. The Matte of the Qualifier row folds as a Matte input. The Mask of the row folds as a Mask input.
     - The last step clamps the key and applies the Key Output.
@@ -1160,7 +1160,7 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
     - `Qualifier::parts` gives the parts that are on in the mode (`QualifierMode`). In `Lum`, the Hue and Sat parts are off.
     - In `Rgb`, the pass takes the smallest key of the channels that are on (`Qualifier::rgb_edges`). In `Hsl` and `Lum`, it takes the product of the parts.
     - A node with only a qualifier, with all its parts on and the Qualifier row at its usual values, keeps its one `Qualify` pass. It applies the Key Output (`Qualifier::all_on`). A `Lum` qualifier always folds.
-    - Why: this key goes out with no remap, as measured. Each other qualifier key folds, and the fold gives the remap ([spec §8.28](../spec.md#828-qualifier-pp-32383256-3263-3436)).
+    - Why: this key goes out with no remap, as measured. Each other qualifier key folds, and the fold gives the remap ([spec §8.28](../spec/color-windows.md#828-qualifier-pp-32383256-3263-3436)).
   - A `Mask` pass makes the key of a Magic Mask with `fs_mask_key`, from the maps of the frame (`Masking`). A `KeyFold` always follows it ([analysis](analysis.md#subject-masks)).
     - A Magic Mask with no map of the frame is the flat key 1 (`unmapped`). It needs no pass.
   - A key on a key input with a Blur Radius other than 0 gets a copy and a `KeyBlur` pass. `key_blur_spread` gives the sigma of each axis from `KEY_BLUR_STEP` and the frame height.
@@ -1191,10 +1191,10 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
     - The key outputs have key slots of their own (`KEY_SLOTS`, `key_of`). `matted` gives the Alpha a `Luma` pass with `lum` on.
     - A `Spread` pass gives each color that a node reads. Thus an output that no node reads costs no pass.
   - A corrector whose picture no node reads gives only its key. It gets no `Correct` pass, except in `Graded::tapped`, where its thumbnail shows its picture.
-  - `Keying::shaped` gives each window in pixels of the timeline frame, in the order of the join ([spec §8.23](../spec.md#823-windows-pp-32653279)). `fs_window_key` makes the key, with the Key Output.
+  - `Keying::shaped` gives each window in pixels of the timeline frame, in the order of the join ([spec §8.23](../spec/color-windows.md#823-windows-pp-32653279)). `fs_window_key` makes the key, with the Key Output.
   - `track_on` gives the matrix of a tracked window in pixels of the timeline frame, with y down.
     - `Shaped::track` holds its inverse. `window_moved` maps each pixel with it before `window_one` and `window_curve` read the pixel.
-    - Why: the key of a tracked circle is its own key at the place that the inverse of the matrix gives ([spec §8.23](../spec.md#823-windows-pp-32653279)).
+    - Why: the key of a tracked circle is its own key at the place that the inverse of the matrix gives ([spec §8.23](../spec/color-windows.md#823-windows-pp-32653279)).
     - A polygon has the identity as `Shaped::track`. `moved` moves its corners before they go to whole pixels. Why: the measured polygon fits this.
     - A linear window has the identity too. `shaped_on` puts its corners in pixels of the frame and moves them (`Outline::Linear`, `quad`).
       - `ramp` holds half the width of the ramp of each side, in pixels of the frame.
@@ -1209,9 +1209,9 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - With more soft curves, `key_runs` splits the windows into runs. Each run is one draw of `fs_window_key`.
     - A run passes the state of the join to the next run in a texture of the `KEY_SLOTS`. The last run writes the key.
   - The grade works on textures of the render size. `texel_map` maps each fragment to a pixel of the timeline frame.
-  - `texel_map` gives `back` the index of the texel, not its middle. Why: Edit Sizing acts on a window about the pixel W/2, H/2 ([spec §8.23](../spec.md#823-windows-pp-32653279)).
+  - `texel_map` gives `back` the index of the texel, not its middle. Why: Edit Sizing acts on a window about the pixel W/2, H/2 ([spec §8.23](../spec/color-windows.md#823-windows-pp-32653279)).
   - `back` of `Work::Grade` maps a pixel of the work texture to the timeline frame. A clip chains its placement and its fit. The timeline grade uses `frame_back`, and a thumbnail `shot_back`.
-  - Why: a window moves with the Edit Sizing of its clip, but the grade works after Edit Sizing ([spec §8.23](../spec.md#823-windows-pp-32653279)).
+  - Why: a window moves with the Edit Sizing of its clip, but the grade works after Edit Sizing ([spec §8.23](../spec/color-windows.md#823-windows-pp-32653279)).
   - A corrector with the key 0 also takes the texture of its input. A Layer Mixer that reads it gives it no `Layer` pass.
   - A `Parallel` pass adds the change of one input: mix + input − base.
   - `grade::base` finds the base: the nearest node that each path to each input goes through. An input counts for its own path.
@@ -1233,7 +1233,7 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - The alpha of the first input stays. The correctors do not change the alpha, so all inputs have the same alpha.
 - `grade.set` and `grade.get` refuse a title or a generator. The Color page takes its clip with `topmost_by` and `takes_effects`, so it skips them.
 - `grade.printer` moves the Offset by printer points (`ops::grade::printed`). One point is Step Size times Density Increment of each channel (`ColorPrefs`).
-- `grade.auto_color` runs the neural or legacy Auto Color of [spec §8.25](../spec.md#825-auto-color-pp-117-771-31283129):
+- `grade.auto_color` runs the neural or legacy Auto Color of [spec §8.25](../spec/color-correction.md#825-auto-color-pp-117-771-31283129):
   - `editor::auto_color_looks` makes the `RenderPlan` of one frame and pairs it with the legacy flag (`false` with `tool`, else `ColorPrefs::use_legacy_auto_color`).
   - That frame has no transitions and no timeline grade. The clip and its track are on, as in `render::flatten_clip`.
   - In neural mode, the corrector is at its usual values in that frame. In legacy mode, only its Lift and Gain reset.
@@ -1241,7 +1241,7 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - Neural mode runs `auto_color::balance` in `vidcut-av` to give six `exposure` and three `white` values (`AutoResult::Neural`). With `gpu.acceleration` on, it runs in `compute::ops` and a GPU failure returns an error that names `gpu.acceleration`. With it off, the CPU runs the model.
   - Legacy mode runs `auto_color::balance` in `vidcut-core` to give Lift and Gain (`AutoResult::Legacy`).
   - `ops::grade::auto_color` writes the `AutoColor` tool in neural mode, or Lift and Gain in legacy mode.
-- `grade.qualifier.pick` is the picker of the RGB and LUM modes ([spec §8.28](../spec.md#828-qualifier-pp-32383256-3263-3436)):
+- `grade.qualifier.pick` is the picker of the RGB and LUM modes ([spec §8.28](../spec/color-windows.md#828-qualifier-pp-32383256-3263-3436)):
   - `editor::qualifier_pick_looks` makes the `RenderPlan` of one frame, as for Auto Color in neural mode (`node_input_plan`). The corrector is at its usual values, and the plan stops at the node. A locked node gets an error before the render.
   - `Env::picked_color` renders that frame in float and reads the pixel at `place`. `PICKS` keeps recent results keyed by plan and place.
   - `Qualifier::picked` sets the ranges around the place of the pixel (`Qualifier::place`), with `QUALIFIER_RGB_PICK` or `QUALIFIER_LUM_PICK`. `ops::grade::qualifier_pick` writes them as `grade.set` does.
@@ -1256,7 +1256,7 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - Tint moves the white along the isotemperature line. Its direction is the mean of the unit directions of the two rows, weighted as the row values.
   - The way back from the cones is `BRADFORD_BACK`, the inverse of the Bradford matrix rounded to 4 decimals. The renders fit this matrix to 6e-8, and the exact inverse to 1.6e-4 only.
   - At Temp 0 and Tint 0, the matrix is the identity. The rounded inverse would move the colors by 1.6e-4 there, and the renders show no change.
-  - `wheel` keeps Gain at `WHEEL_LEAST_GAIN` or more, and the stored Lift at `WHEEL_MOST_LIFT` or less. Lift also stops where the slope reaches `WHEEL_STEEPEST` ([spec §8.20](../spec.md#820-primaries-palette-pp-118-31413159)).
+  - `wheel` keeps Gain at `WHEEL_LEAST_GAIN` or more, and the stored Lift at `WHEEL_MOST_LIFT` or less. Lift also stops where the slope reaches `WHEEL_STEEPEST` ([spec §8.20](../spec/color-correction.md#820-primaries-palette-pp-118-31413159)).
   - Saturation and Hue give one 3×3 matrix.
   - Contrast is a curve about the pivot (`ContrastCurve`). Its knots give exact Hermite segments, with no table.
   - Each Log color is a curve (`LogCurve`). Between Low Range and High Range it is a Bezier curve, solved to 1e-12.
@@ -1432,7 +1432,7 @@ The passes:
 
 ## The Gallery
 
-The stills of the Color page ([spec §8.31](../spec.md#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405)):
+The stills of the Color page ([spec §8.31](../spec/color-grades.md#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405)):
 
 - `Project::stills` holds each `Still` in the project file. A still holds copies of the grades, not links to them. Thus a later change of the clip does not change the still.
 - `Project::albums` holds each `Album`, in the order in which they were made. `Still::album` names the album of a still.
@@ -1489,7 +1489,7 @@ The stills of the Color page ([spec §8.31](../spec.md#831-gallery-and-apply-gra
 
 ## Color groups
 
-Clips that share a Pre-Clip and a Post-Clip grade ([spec §8.33](../spec.md#833-color-groups-pp-33763381-3400)):
+Clips that share a Pre-Clip and a Post-Clip grade ([spec §8.33](../spec/color-grades.md#833-color-groups-pp-33763381-3400)):
 
 - `Project::color_groups` holds each `ColorGroup`, in the order in which they were made. `Clip::color_group` names the group of a clip.
   - `ColorGroup::pre` and `ColorGroup::post` hold the two grades. Each has one layer.
@@ -1513,7 +1513,7 @@ Clips that share a Pre-Clip and a Post-Clip grade ([spec §8.33](../spec.md#833-
   - `render::grouped` changes each clip of a group that has a grade, before the plan (`graded`):
     - `Picture::pre_clip_grade` gets the Pre-Clip grade.
     - `Picture::grade` gets the clip grade and the Post-Clip grade, joined.
-  - `Placing` runs `pre_clip_grade` before the effects of the clip, and `grade` after them ([spec §13](../spec.md#13-order-of-operations-pp-287296-3407)).
+  - `Placing` runs `pre_clip_grade` before the effects of the clip, and `grade` after them ([spec §13](../spec/order-of-operations.md#13-order-of-operations-pp-287296-3407)).
   - Why a field of `Picture`: each path that places a picture carries it, with no case for groups. These are the plan, the transitions, the compound clips and the preview of the player.
   - The render cache keys each piece by its picture. Thus a change of a group grade makes the pieces of its clips again.
   - `validate` and `ops::picture::checked` refuse `pre_clip_grade` on a clip.
@@ -1530,7 +1530,7 @@ Clips that share a Pre-Clip and a Post-Clip grade ([spec §8.33](../spec.md#833-
 
 ## Compositions
 
-The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-1385-1403-1420-21082111-2472-2480-2483-24902492-2500), [model](model.md#compositions)):
+The composition of a picture ([spec §8.19](../spec/compositions.md#819-compositions-pp-1332-1385-1403-1420-21082111-2472-2480-2483-24902492-2500), [model](model.md#compositions)):
 
 - `Placing::new` samples each node at the frame of the composition that the picture shows (`Placed.clock`, `Composition::start`). Then `place::composed` makes the composition into a `place::Program` (`Placing.composed`).
   - A program is a list of `place::Stage` values. Each stage runs one `place::Op` on numbered registers: it reads the registers of its inputs and writes one register.
@@ -1574,13 +1574,13 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - Edges other than Canvas on the node that takes it give a `place::Fold` in `Merging.fold`. It holds the map into the frame of the kept node, the edges and the map after them.
     - The shader applies those edges between the two maps (`merge_fold`). Then the read applies the edges of the kept node.
     - A read has one fold. Where a second fold comes, the kept node draws its own picture first.
-    - Why: each Merge applies its edges to the place in its own input ([spec](../spec.md#the-merge)).
+    - Why: each Merge applies its edges to the place in its own input ([spec](../spec/compositions.md#the-merge)).
   - The background of the kept node goes through the map of the node that takes it, with the filter and the edges of that node.
   - The masks of the kept node read through the same map (`Merging.mask_map`).
   - The kept node draws its sum on those pixels. The node that takes it reads that picture with no move.
   - `Merging::read_through` gives the filter and the turn of the joined map. It applies the rule of `Merging::of` to the angle of the map. The read of a Tracker has one step.
   - A node with a picture on its effect mask, or with Multiply by Mask and a mask, draws its own picture.
-  - Why: the spec reads the foreground once through the joined transforms ([spec](../spec.md#the-merge)).
+  - Why: the spec reads the foreground once through the joined transforms ([spec](../spec/compositions.md#the-merge)).
 - A Tracker with Corner Positioning or Perspective Positioning gives an `Op::Merge` as Match Move does. It gives no `place::Chained`. Its map is a `place::Lookup`.
   - `place::cornered` reads the place of each corner pattern on the frame of the file.
   - With Perspective, `place::squared` gives the projective map from the unit square to the four places. The lookup is a `Lookup::Plane`, a 3 × 3 matrix.
@@ -1602,7 +1602,7 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - A mask on a map input first gives a white `Painting` through `place::masked`, in its own register. The `from` of the `Op::Make` holds these registers.
   - `place::masked` then adds the masks and the Blend.
 - A Plasma gives an `Op::Make` with a `place::Rippling`. Each `place::Ring` holds the middle of a circle in pixels, its shape and its size.
-  - The size is 1 ÷ (the width × Scale × Circle Scale). Thus the distance in pixels times the size gives u ([spec](../spec.md#the-plasma-tool)).
+  - The size is 1 ÷ (the width × Scale × Circle Scale). Thus the distance in pixels times the size gives u ([spec](../spec/compositions-tools.md#the-plasma-tool)).
   - The phases hold Phase plus the phase of each channel. `fs_plasma` joins the values of the rings by the operation.
   - `place::masked` then adds the masks and the Blend.
 - A Mandelbrot gives an `Op::Make` with a `place::Escaping`. It holds the middle of the frame in pixels, the place in the plane and the size of one pixel in the plane.
@@ -1611,12 +1611,12 @@ The composition of a picture ([spec §8.19](../spec.md#819-compositions-pp-1332-
   - `fs_mandelbrot_level` steps the point of each pixel until it leaves the set. It writes the level of the point and a flag into the spare texture.
   - `escape_band` finds the band of the Iterations method by a test of logarithms. Thus 32-bit floats give the same floor as exact numbers.
   - `cs_escape_span` finds the lowest and the highest level with atomics. Order-preserving bits of the floats go into a storage buffer.
-  - `fs_mandelbrot` scales the levels of Continuous Potential to 0..1 and gives the colors ([spec](../spec.md#the-mandelbrot-tool)).
+  - `fs_mandelbrot` scales the levels of Continuous Potential to 0..1 and gives the colors ([spec](../spec/compositions-tools.md#the-mandelbrot-tool)).
   - `place::masked` then adds the masks and the Blend.
 - A Day Sky gives an `Op::Make` with a `place::Skying`. `Skying::of` finds the place of the sun from the latitude, the longitude, the date and the time.
   - It also holds the values of the sky model for the luminance and the two chromaticities, and the exposure of the tone mapping.
   - `Skying::HAZE_LEAST` and `Skying::HAZE_SPAN` give the turbidity of the model from the Turbidity.
-  - `fs_day_sky` gives each pixel a direction of view and writes the light of the sky ([spec](../spec.md#the-day-sky-tool)).
+  - `fs_day_sky` gives each pixel a direction of view and writes the light of the sky ([spec](../spec/compositions-tools.md#the-day-sky-tool)).
   - With tone mapping, the light goes to the spare texture first. `cs_sky_light` adds the logarithms of the light in each block of 16 × 16 pixels.
   - `cs_sky_light_sum` adds the sums of the blocks. `fs_sky_tone` then divides by the count of pixels and applies the tone map.
   - `place::masked` then adds the masks and the Blend.
@@ -1671,7 +1671,7 @@ The draw:
   - `merge_cover` stops the coverage of Normal and Screen at 1 when `Merging.clamp` is on.
   - The masks of a Merge go into one picture before the draw (`mask_room`, `mask_made`). `fs_merge` then mixes the background and the result by the mask and Blend.
   - With `Merging.replaces`, the result of `fs_merge` is the foreground that `merge_fore` reads, with no mode.
-  - `made_into` draws an `Op::Make`. `fs_background` fills the register with the colors of a `Painting` as they are. The colors are not multiplied by their alpha. Thus a Merge adds them as premultiplied colors ([spec](../spec.md#the-background-tool)). The stops go to the shader in a storage buffer.
+  - `made_into` draws an `Op::Make`. `fs_background` fills the register with the colors of a `Painting` as they are. The colors are not multiplied by their alpha. Thus a Merge adds them as premultiplied colors ([spec](../spec/compositions-tools.md#the-background-tool)). The stops go to the shader in a storage buffer.
   - `fs_noise` sums the layers of `perlin`, the noise that the Glow also uses. It reads the alpha of the map registers. Its gradient uses `paint_ramp`, as `fs_background` does. Its colors are not multiplied by their alpha either.
   - Both gradients average N x N samples in each pixel, and both use `gradient_repeat` for Repeat. `fs_noise` reads the maps once for each pixel.
   - `letters_into` draws an `Op::Text`. It clears the register and copies the text into it.

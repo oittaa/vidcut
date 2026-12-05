@@ -126,7 +126,7 @@ sequenceDiagram
 - A dry run stops here and reports the `Changes`.
 - An edit that changes nothing makes no revision and no undo step.
 - Else the clone becomes the project, and `rev` goes up by one. The history gets an `Entry`: a label (`describe`) and the `Change`.
-- The label of a request that sets fields names each field that changed (`describe::set`). [Spec §8.10](../spec.md#810-undo-pp-651652) lists these requests and the exceptions.
+- The label of a request that sets fields names each field that changed (`describe::set`). [Spec §8.10](../spec/editing.md#810-undo-pp-651652) lists these requests and the exceptions.
   - The old value comes from the project before the edit, and the new value from the params.
   - A value that the project does not have shows as "usual". A field shows no old value when the things that it changes have different old values.
   - A quiet field shows only its name, and does not count toward the limit of fields with values.
@@ -154,7 +154,7 @@ The history tables:
   - The next edit writes again. Closing the project does so too (`OpenProject::save_left`), if no other program changed the file.
   - Without a GUI, the request fails. The CLI process keeps nothing in memory.
 - A GUI sees external commits through its watcher on the database and WAL files (`Msg::FileChanged`, `OpenProject::reload`).
-- [spec §8.10](../spec.md#810-undo-pp-651652) tells the behavior.
+- [spec §8.10](../spec/editing.md#810-undo-pp-651652) tells the behavior.
 
 Steps:
 
@@ -168,7 +168,7 @@ Steps:
 - The CLI and `mcp` put the `Client` on the `Envelope` (the `client` key of a JSON-RPC request). A GUI gives its own `Client`, and the `Client` of its IPC callers, in `Live::request`.
 - The editor keeps those frames only when `Env::follows_edits` is on. `Live::edit_at` turns it on, except for a drag.
   - Why: a drag does not move the playhead, and the CLI has no playhead.
-- `history.undo` and `history.redo` give the `playhead` of the steps that they move. `Live::edit_at` seeks there ([spec §8.10](../spec.md#810-undo-pp-651652)).
+- `history.undo` and `history.redo` give the `playhead` of the steps that they move. `Live::edit_at` seeks there ([spec §8.10](../spec/editing.md#810-undo-pp-651652)).
 - `Editor::history_steps` reads step metadata without `Change` deltas (`HistoryDb::steps_now`).
 - `StepsCache` tracks `generation` and the last sequence number. Thus a GUI reads only new events until compaction.
 - `history.get` lists the steps, with the runs that one client made in a row (`steps::listing`, `steps::groups`). `history.go` undoes or redoes to a step, as one revision.
@@ -219,7 +219,7 @@ The History panel (`HistoryUi`):
   - The snapshot publishes the result (`HistoryPreview`). The timeline draws it in place of the project, and outlines what the step changed.
 - While a past state is drawn, a press on the timeline only ends the preview (`Workspace::history_swallows`).
 - An undo, redo or `history.go` from the GUI publishes a `Flash` of what it moved through.
-- [spec §8.10](../spec.md#810-undo-pp-651652) tells the behavior.
+- [spec §8.10](../spec/editing.md#810-undo-pp-651652) tells the behavior.
 
 **Why** SQLite transactions, the revision and the reload: the CLI, agents and the GUI edit one file at the same time.
 

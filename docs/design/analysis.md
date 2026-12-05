@@ -50,7 +50,7 @@ flowchart TD
 - What is between the speech is cut, less Pre Head and Post Tail, as for silence (`analysis::silent_parts`).
 - Ducking by speech uses the same probabilities. `analysis::speech_frames` gives the speech of a source clip in timeline frames, by the defaults of Silero (`retime::SPEECH`, `retime::SHORTEST_SPEECH`, `retime::SHORTEST_PAUSE`).
 - Ducking by level uses the levels. `analysis::loud_frames` gives where the peak of a clip, with its gains, reaches the threshold ([export](export.md#sound)).
-- `keyframes::Gain` gives the gain of a clip with volume keyframes at each level. Silence, ducking and the quiet edges of `edit.ripple_delete_words` use it ([spec D84](../spec.md#12-decisions-on-gaps-and-contradictions)).
+- `keyframes::Gain` gives the gain of a clip with volume keyframes at each level. Silence, ducking and the quiet edges of `edit.ripple_delete_words` use it ([spec D84](../spec/audio.md#decisions)).
 
 **Why** probabilities, not the segments of transcribe.cpp: the segments depend on the threshold and the lengths. Thus each change in the dialog would run the VAD over the whole file again. The probabilities are measured once and cached, and each change is decided again at once.
 
@@ -207,7 +207,7 @@ flowchart TD
 
 ## Saliency
 
-- `salience::find` in vidcut-av finds the part of each frame that stands out most. `picture.reframe` follows it when the request has no `subject` ([spec](../spec.md#830-smart-reframe-pp-735-771772-815-920-956957-1208)).
+- `salience::find` in vidcut-av finds the part of each frame that stands out most. `picture.reframe` follows it when the request has no `subject` ([spec](../spec/stabilization.md#830-smart-reframe-pp-735-771772-815-920-956957-1208)).
 - It reads the frames as `subjects::find` does. `subjects::looked` decodes, seeks and measures the scene scores and the `SEED` pictures for both.
   - The `Looker` trait is the part that is different. `Looking` finds boxes. `Seeing` makes saliency maps.
 - The model is UNISAL (`unisal`), with its weights for DHF1K.
@@ -232,7 +232,7 @@ flowchart TD
 
 ## Tracks
 
-- `motion.track` tracks a pattern of a Tracker node ([spec](../spec.md#the-tracker)).
+- `motion.track` tracks a pattern of a Tracker node ([spec](../spec/compositions-page.md#the-tracker)).
 - `ops::motion::start` gives the box to follow: the box of the pattern on the first frame of the track (`Pattern::area_at`).
   - Without a box of its path there, it is the own box of the pattern (`Pattern::own`).
   - A pattern that `Pattern::leads` gives its own box, and the frame of its Select Time (`Start::select`).
@@ -240,7 +240,7 @@ flowchart TD
   - The frames of a track are frames of the file (`Frames::file`), from the In to the Out of the clip.
   - A `length` keeps the track within that many frames of the composition on each side (`Start::reach`).
 - `render::node_input` gives the picture that the track reads: the composition up to the input of the Tracker (`Composition::cut_at`).
-  - The masks on the effect mask of the Tracker are not in it. Why: they do not change the track ([spec](../spec.md#the-tracker)).
+  - The masks on the effect mask of the Tracker are not in it. Why: they do not change the track ([spec](../spec/compositions-page.md#the-tracker)).
   - The plan has one frame for each frame of the file, at the rate of the file.
   - Why: the Tracker of the spec tracks the picture on its input, on each frame of the file.
 - `tracking::track` in vidcut-av measures. A `model` pattern uses the VitTrack model on the CPU:
@@ -255,7 +255,7 @@ flowchart TD
   - `Shown` reports the progress of both ways.
   - `Follow` holds the first frame, the frames of the track, the box and the ways.
 - A `point` pattern has a `Pointed` in `Follow::point`. It holds the search size on each frame of the track and the channel. It also holds the Adaptive Mode and the Match Tolerance of the Tracker.
-  - `Pointed::search_at` gives the search size of a frame. Why: Search Width and Search Height have keyframes, and each frame uses its own size ([spec](../spec.md#the-tracker)).
+  - `Pointed::search_at` gives the search size of a frame. Why: Search Width and Search Height have keyframes, and each frame uses its own size ([spec](../spec/compositions-page.md#the-tracker)).
   - `tracking::track` then follows it with `point::Point` on the CPU, and needs no model. `walked` goes through the frames for both kinds.
   - `Reader` reads RGBA frames (`point::Rgba`). The long side is at most `LONGEST` pixels (`point::working`).
   - `Point::start` cuts the pattern from the first frame (`Patch`). With `auto`, `picked` takes the channel with the most variance in the box.
@@ -267,7 +267,7 @@ flowchart TD
     - When no place scores above 0, the pattern keeps its last place.
   - `Point::adapt` takes the pattern again for `every_frame`, and for `best_match` when it differs from the first pattern by at most the Match Tolerance (`Patch::like`).
   - With `Follow::from`, `walked` first cuts the pattern from that frame. One `Point::step` on the first frame of the track gives the start.
-    - Why: the search area of that step is the area around the dragged box where the spec looks ([spec](../spec.md#the-tracker)).
+    - Why: the search area of that step is the area around the dragged box where the spec looks ([spec](../spec/compositions-page.md#the-tracker)).
   - The box keeps its size. The cache key has `point::NAME`, a digest of the search sizes and the other values of the `Pointed`.
 - The result is a `Tracked`: its first frame and one box for each frame.
   - `ops::motion::tracked` writes it into the path, and turns off `Pattern.placed`.
@@ -290,7 +290,7 @@ flowchart TD
 
 ## Stabilization
 
-- `picture.stabilize` measures the motion of the camera, and the core decides the correction ([spec](../spec.md#827-stabilization-pp-295-737738-769-923924-12091210-35023503)).
+- `picture.stabilize` measures the motion of the camera, and the core decides the correction ([spec](../spec/stabilization.md#827-stabilization-pp-295-737738-769-923924-12091210-35023503)).
 - `editor::stabilize_looks` gives the plan to measure: the own picture of the clip (`render::own_picture`).
   - That is the composition of the clip. It has one frame for each frame of its source from the In to the Out, at the rate of the source.
   - The source is the file of a clip, or the content of a compound clip.
@@ -364,7 +364,7 @@ flowchart TD
 
 ## Smart Reframe
 
-- `picture.reframe` finds the point or the thing to follow on each frame, and the core decides the move ([spec](../spec.md#830-smart-reframe-pp-735-771772-815-920-956957-1208)).
+- `picture.reframe` finds the point or the thing to follow on each frame, and the core decides the move ([spec](../spec/stabilization.md#830-smart-reframe-pp-735-771772-815-920-956957-1208)).
 - `editor::reframe_plans` gives the plan of each clip. `editor::reframe_looks` gives the measurements that a GUI runs first.
   - `reframe_frames` gives each frame of the clip: its keyframe position (`Clip::key_at`), a frame of the file and a time of the source (`Pace::exact`).
     - The frames of the file and the times of the source go evenly from the first frame of the clip to its last frame.
@@ -402,7 +402,7 @@ flowchart TD
 
 ## Subject masks
 
-The Magic Mask of a corrector ([spec](../spec.md#829-magic-mask-pp-32813289-3292-32963297)) has three parts:
+The Magic Mask of a corrector ([spec](../spec/magic-mask.md#829-magic-mask-pp-32813289-3292-32963297)) has three parts:
 
 - The project keeps the clicks, Invert Mask, Quality, the Matte Finesse and the names of the maps (`MagicMask`, `MaskClick`, `MaskFinesse`, `MaskMap`).
   - It also keeps the reference frame, the frames that the tracks reached and the current part of them.
@@ -733,12 +733,12 @@ flowchart TD
 **Cues:**
 
 - `transcript::cues` breaks the words into sentences and at pauses. It splits a sentence that is too long for one cue into even parts, and wraps the lines.
-- Words carry the times of the model. For a model without times, `transcript::spread` spreads its text over the speech of its piece ([spec D62](../spec.md#12-decisions-on-gaps-and-contradictions)).
+- Words carry the times of the model. For a model without times, `transcript::spread` spreads its text over the speech of its piece ([spec D62](../spec/subtitles.md#decisions)).
 - `transcript::cues` keeps the start of each word in its cue (`Made`).
 - Synchronize Word Timings (`subtitles.time_words`) hears the span of the cues, as Create Subtitles from Audio does.
   - `retime::word_starts` matches the words of the cues to the words heard, in order, by their longest common runs.
   - `subtitles::fill_times` spreads the words left between their matched neighbors, by characters.
-- `subtitles.set` can give new text with another number of words. Then its words come again from the transcripts of the files of the clips (`clip_speech`, without a new transcription). Else they spread ([spec D70](../spec.md#12-decisions-on-gaps-and-contradictions)).
+- `subtitles.set` can give new text with another number of words. Then its words come again from the transcripts of the files of the clips (`clip_speech`, without a new transcription). Else they spread ([spec D70](../spec/subtitles.md#decisions)).
 - Parakeet Ultra is the default (`SpeechModel`). It gives real word times. The word times of Qwen3-ASR are estimates.
 
 **Transcripts of media:**
@@ -830,7 +830,7 @@ flowchart TD
   - A word lands on a clip through its source range and speed when its middle is inside the clip (`analysis::words_in`).
 - Without `media` or `clips`, it hears the mix of the timeline, as `subtitles.transcribe` does. It returns each word that `transcript::spoken` kept, at its frames (`transcript::word_frames`).
 - It refuses a model whose times are phrases or none. Why: spread estimates are not word times.
-- `edit.ripple_delete_words` takes the spans of the words out through `ops::cut_ranges`. This closes the gap, with ripple on or off ([spec D63](../spec.md#12-decisions-on-gaps-and-contradictions)).
+- `edit.ripple_delete_words` takes the spans of the words out through `ops::cut_ranges`. This closes the gap, with ripple on or off ([spec D63](../spec/text-editing.md#decisions)).
   - With `quiet`, each edge first moves to the quietest frame boundary nearby (`analysis::quietest`), from the levels of the clips heard there.
   - The words around bound this move: no further than a third into a word inside the cut, and outward only to the next word.
   - The core first measures the levels that it does not keep yet, on a job (`Live::measuring`).

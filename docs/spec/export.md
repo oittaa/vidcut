@@ -1,0 +1,599 @@
+# Export
+
+## 10. Quick Export (Ch. 39, pp. 788–790, 4095–4096, 4104–4109)
+
+- **Flow:** File > Quick Export or the toolbar button. Then a preset from the icon row, Export, a file name and a progress dialog.
+- **Range:** the timeline In–Out range if it is set, else the whole timeline.
+- **Output:** one file. Individual clips are for the Export page (§10.1).
+- **Preset models** (Deliver page):
+  - H.264 Master (QuickTime, AAC)
+  - H.265 Master (Main10)
+  - ProRes 422 HQ (LPCM audio)
+  - YouTube 720p–2160p (MP4, H.264 High)
+  - Vimeo 720p, 1080p and 2160p (p. 4105)
+  - TikTok 720p and 1080p (MP4, H.264 High)
+- **User presets:** you can add them to the Quick Export row.
+- **TikTok** (p. 4106, measured in Resolve Studio 21.2):
+  - The Deliver page has two presets, "TikTok - 720p" and "TikTok - 1080p".
+  - The Preset menu shows them as one item. Its submenu has 720p and 1080p.
+  - On a 1920×1080 timeline, they give 1280×720 and 1920×1080. Use Vertical Resolution is off.
+  - On a 1080×1920 timeline, they turn on Use Vertical Resolution. Then they give 720×1280 and 1080×1920.
+  - Measured by script on 7 timeline sizes, from 1280×720 to 3840×2160:
+    - A timeline that is wider than high, or square, gives 1280×720 and 1920×1080. These timelines are 1280×720, 1440×1080, 2560×1080, 3840×2160 and 1080×1080.
+    - A timeline that is higher than wide gives 720×1280 and 1080×1920. These timelines are 1080×1920 and 1080×1350.
+    - The whole frame of the timeline fits into the file with one factor, and it is centered. No part of the frame is cut.
+    - Thus a 16:9 clip on a 1080×1080 timeline is a box of 720×406 in the 1280×720 file, with black around it.
+    - Not measured: Use Vertical Resolution as the Deliver page shows it on these timelines.
+  - The files are H.264 High, yuv420p, at the frame rate of the timeline. The audio is AAC at 48 kHz, in stereo.
+  - The Quick Export TikTok item has no resolution menu while no account is signed in.
+  - Then the item shows "Sign in to publish directly to TikTok" and a Sign In button.
+  - The item shows the timeline size, not 720p or 1080p. This is so on timelines of 1920×1080, 1080×1920, 1280×720 and 3840×2160.
+  - The file of the Quick Export TikTok item has the size of the timeline. This is so on 8 timeline sizes, from 1280×720 to 3840×2160, square and 1080×1350 too.
+    - The file is H.264 High, yuv420p, at the frame rate of the timeline, with AAC at 48 kHz in stereo at 320 kb/s.
+    - Export asks for the path of the file. With no account signed in, nothing is uploaded.
+- **In vidcut:**
+  - The Quick Export row is AV1, H.264 Master, H.265 Master, ProRes 422 HQ, YouTube, Vimeo and TikTok.
+  - The Deliver page has the presets TikTok 720p and TikTok 1080p. Their names are tiktok-720p and tiktok-1080p.
+  - On a timeline higher than wide, these two presets change the places of the width and the height, as Use Vertical Resolution does.
+  - On a square timeline, they give 1280×720 and 1920×1080.
+  - The whole frame of the timeline fits into the file, centered, as with each custom size of another shape.
+  - Under a custom size, the Resolution row of the Deliver page has Use Vertical Resolution.
+    - It is on when the height is more than the width.
+    - A click on it changes the places of the width and the height.
+  - The Quick Export TikTok item is the preset tiktok. It has no menu. Its file has the size of the timeline.
+  - vidcut has no HyperDeck, Presentations, Dropbox or Replay preset, and it does not upload.
+  - In a running GUI, an export is a job ([design/export.md](../design/export.md#the-guis-exports)). No progress dialog opens.
+  - Jobs shows the progress of each job, and can cancel it ([design/live.md](../design/live.md#jobs)).
+  - The suggested file name is the name of the project.
+  - AAC takes 96 to 320 kb/s, and 320 by default.
+  - The sample rate of AAC is the project's by default. The other choices are 44100 Hz and 48000 Hz.
+  - These are the values of the Deliver page. An export refuses another bitrate or another chosen sample rate.
+  - In Resolve, the YouTube and Tencent presets set AAC to 320 kb/s.
+  - In Resolve, TikTok, H.264 Master, H.265 Master, Vimeo, Dropbox, Replay and Presentations have no AAC rate. They keep the rate that was set before them.
+  - In Resolve, the rate of the preset is the rate of the file. An imported preset with 384 to 512 kb/s loads as 320 kb/s.
+  - The YouTube presets set AAC to 320 kb/s. TikTok, H.264 Master, H.265 Master and Vimeo keep the AAC rate that was set before them.
+  - A preset with no AAC rate and nothing set before, as in a script, gives 320 kb/s.
+  - H.264 and H.265 round an odd side up to even. The side is of the timeline or of a custom size.
+    - A size of 1281 x 721 gives a file of 1282 x 722. A size of 1281 x 720 gives a file of 1282 x 720.
+    - With a timeline of an odd side, one factor scales the whole picture on both axes, and the picture stays centered. Thus part of a pixel can stay black at two edges.
+    - With a custom size of the timeline's shape, the picture fits into the rounded size with one draw.
+    - With a custom size of another shape, the whole frame of the timeline fits into the file with one factor, centered. Each clip keeps its place in that frame.
+    - In Resolve, H.264 and H.265 on the CPU also round each odd side up by one, on a timeline and as a custom size.
+    - In Resolve, the picture follows these rules, at Fill and at Fit:
+      - The factor for a timeline is the smaller of file width / timeline width and file height / timeline height. The picture stays centered.
+      - With one odd side, the factor is 1. The picture moves by half a pixel, and the edge rows or columns of that axis read 0.5 of their value.
+      - With two odd sides, the width fills. The top and bottom rows then read part of their value.
+      - A custom size fits the timeline picture into the file size with one draw.
+      - With a custom size of another shape, the whole frame of the timeline fits, with its bars. A clip does not fit into the file alone.
+      - An OpenEXR file keeps the odd size. The picture fits into that size, centered.
+    - The Export page and the report of the export show both sizes.
+  - DNxHR LB, SQ, HQ and HQX round an odd width up to even. They keep an odd height.
+    - A size of 1281 x 721 gives a file of 1282 x 721. A size of 1283 x 723 gives a file of 1284 x 723.
+    - Resolve does this with these four. Its DNxHR 444 keeps an odd width and an odd height.
+  - ProRes, DNxHR 444, VP9, AV1 on the CPU and OpenEXR keep an odd side. Resolve keeps it in OpenEXR too.
+  - AV1 on NVENC writes an even size by itself. The report shows that size after the export.
+  - A side of a custom size is from 256 to 32768.
+    - Resolve makes a side under 256 into 256 with H.264 and ProRes. It makes a side over 32768 into 32768 with ProRes.
+    - Resolve writes H.264 at 8192 x 4320. A job of H.264 at 8193 x 4321 stops its scripting API. It writes ProRes at 8193 x 4321.
+    - vidcut refuses a side outside these limits. It does not change a setting without a word.
+- **Export Alpha** (Deliver page):
+  - An export writes alpha only with Export Alpha on, in a format that has alpha (p. 1205).
+  - The formats with alpha are TIFF, OpenEXR, ProRes 4444, ProRes 4444 XQ and DNxHR 444 (p. 4093).
+  - The box does not appear if the codec has no alpha (p. 4093).
+  - The Alpha Mode of the file is Premultiplied or Straight (p. 4117). Premultiplied is the default (p. 4093).
+  - When a program renders as one file, its layers composite into one picture (p. 473).
+  - With TIFF and OpenEXR, Alpha Mode shows Premultiplied and is greyed out.
+  - With Straight, TIFF, OpenEXR and ProRes 4444 still hold premultiplied colors.
+  - A PNG holds straight colors in both modes.
+  - **In vidcut:**
+    - `video.alpha` is Export Alpha. `video.alpha_mode` is `premultiplied` or `straight`. The Export page shows both only for ProRes 4444, 4444 XQ, TIFF and OpenEXR.
+    - Straight writes straight colors in a TIFF and in ProRes 4444 and 4444 XQ ([gotchas](../gotchas.md#resolves-renders)).
+    - OpenEXR takes only Premultiplied. An export refuses Straight with it, and the Export page lists only Premultiplied. Why: the OpenEXR format takes premultiplied colors, so another program reads a straight file wrongly.
+    - An export refuses `video.alpha` in another format. It does not change a setting without a word.
+    - DNxHR 444 has no alpha ([X23](../deviations.md#x23-dnxhr-444-exports-without-alpha)).
+    - With it off, the export composites over black, and the file has no alpha channel.
+    - With it on, what shows nothing is transparent: a gap, a bar beside a picture, and a dip to black.
+    - With it on, a composite mode mixes with the layers below as far as they show. Over nothing, the color stays as it is.
+- **Bypass Re-encode When Possible** (Deliver page):
+  - With it on, Resolve copies the video of timeline clips from the source file into the output. It does this when the Format, the Codec and the Type of the output match the source (p. 4120).
+  - The copy keeps alpha in a format that has alpha (p. 4120).
+  - A grade, an effect, a composite, a resize or a stabilization makes Resolve encode the whole clip. A change of the output sizing does the same (p. 4120).
+  - A transition is encoded only for its own length (p. 4120).
+  - The box is the render preset key `passthrough`. The preset H.264 Master has it off.
+  - ProRes 422 HQ into ProRes 422 HQ copies each frame. A dissolve encodes only its own frames.
+  - ProRes 422 HQ into ProRes 422 copies no frame.
+  - H.264 copies no frame, also with cuts on key frames.
+  - **In vidcut:**
+    - `video.bypass_reencode` is the box. It is off by default. The Export page shows it under Advanced.
+    - The export copies a frame when one clip shows a frame of its file with no change:
+      - The clip fills the frame. It has no Transform, Cropping, composite mode, opacity or effect.
+      - The clip plays at normal speed, with the Nearest retime.
+      - The file has no Input Color Space, Input LUT or Super Scale of its own.
+    - The file must have the codec, the profile, the size, the pixel layout and the colors of the output. Its pixels are square, its frames are progressive and it has no rotation.
+    - The export copies nothing in these cases. The report tells which one:
+      - The timeline colors are not those of the output.
+      - The output size is not the timeline size.
+      - The timeline has an output LUT.
+      - The timeline has a timeline grade.
+      - The output gets HDR10+ or Dolby Vision metadata.
+    - With `video.alpha`, the Alpha Mode of the clip must be the `video.alpha_mode` of the file. A clip with alpha copies only over a gap.
+    - H.264, HEVC, AV1 and VP9 also copy.
+    - A copy starts at a frame that a decoder can start at. The export encodes the frames before it.
+      - H.264: an IDR.
+      - HEVC: an IDR, a CRA or a BLA.
+      - AV1 and VP9: a key frame.
+      - ProRes and DNxHR: each frame.
+    - A copy stops before a frame that needs a packet after the clip.
+    - A copy also stops before a frame of the file that the timeline does not show. Thus a file at a higher rate than the timeline, or of variable rate, copies little.
+    - A transition, a title and a burned-in subtitle make their frames encoded.
+    - The encoded frames use the settings of the export. Each run of encoded frames starts with a new encoder.
+    - x264, x265, libvpx-vp9 and libsvtav1 make one pass. An export refuses `video.passes` 2 with the box on.
+    - An image sequence refuses the box.
+    - `export.plan` gives the frames that the export can copy. The report of the export gives the frames that it copied. Both tell why a file does not match.
+- **Use Proxy Media** (Deliver page, p. 214):
+  - Exports read the original media by default, also while the viewer plays proxies.
+  - With the box on, an export reads proxy files instead of the originals where proxies exist.
+  - **In vidcut:**
+    - `video.use_proxy_media` is the box. It is off by default. The Export page shows it under Advanced.
+    - For each video clip, the export reads its fresh proxy when that file is on disk, else the original.
+    - Sound stays on the originals.
+    - The plan and the export report emit a `proxy_media` note with the media that read proxies, or a fallback notice when none did.
+- **TIFF and OpenEXR** (Deliver page):
+  - Both are image sequence formats (pp. 4115-4116).
+  - OpenEXR has RGB Half and RGB Float settings, and RGB Half with DWAA or DWAB and a Compression level (p. 4115).
+  - A single clip render makes one image sequence (p. 4114).
+  - Each frame has timecode in its header and in its file name, as a frame count (p. 4114).
+  - Use filename digits sets the digits in the file name. The default is eight (p. 4126).
+  - Each clip starts at frame sets the first frame count of Individual Clips (p. 4126).
+  - Start timeline timecode at sets the first timecode of a Single Clip (p. 4126).
+  - The name has no underscore before the digits. Thus `name` from 01:00:01:00 at 60 fps gives `name00216060.tif` and on.
+  - The Audio tab is greyed out. A render from the scripting API with Export Audio on writes only the frames.
+  - A TIFF has the tags 256-262, 266, 270 (empty), 273, 274, 277-279, 284, 338 (ExtraSamples 1), 339 and 34675 (an ICC profile). It has no timecode.
+  - The header of an OpenEXR has `timeCode` and `framesPerSecond`.
+  - Some renders also have `proimCameraID`, a UUID. A render of only a 10 Step generator has none.
+  - The frame digits of `timeCode` count at most 30 numbers in each second. Thus frames in a row can share one number:
+    - At 47.952, 48, 50, 59.94 and 60 fps, 2 frames share each number. Bit 15 marks the second frame.
+    - At 72 and 90 fps, 3 frames share each number. At 95.904, 96, 100, 119.88 and 120 fps, 4 frames do. Bit 15 is 0.
+  - In drop-frame timecode, the frame digits skip the dropped numbers, but the drop-frame flag (bit 6) is 0. This is so at 29.97, 59.94 and 119.88 fps.
+  - The frame rates above 30 fps are 47.952, 48, 50, 59.94, 60, 72, 90, 95.904, 96, 100, 119.88 and 120. The scripting API refuses 144, 180 and 240.
+  - TIFF has the compressions None, LZW and ZIP. Its Compression Level row is greyed out at None and LZW.
+  - The Compression Level of a ZIP TIFF is from 0 to 9. The default is 5.
+  - OpenEXR has RGB half and RGB float, each with no compression, RLE, ZIP, ZIP1, PIZ, DWAA, DWAB, HTJ2K 32 lines or HTJ2K 256 lines.
+  - An OpenEXR shows a Compression Level row for ZIP, ZIP1, DWAA and DWAB, in half and in float. The other compressions have no row.
+  - With ZIP and ZIP1, the level is the zlib level, from 0 to 9. The default is 4. At 0 the file has nearly the size of no compression.
+  - With DWAA and DWAB, the level is the DWA level of OpenEXR, from 0 to 300. The default is 45. A higher level gives a smaller file with more loss.
+  - A DWA file nearly matches the file of an OpenEXR DWA encoder at the same level.
+  - The ZIP level and the DWA level are two different values. The file does not hold the level.
+  - The field takes whole numbers. A number outside the range becomes the nearest limit. The field drops a dot: 12.5 becomes 125.
+  - DWAA and DWAB also lose detail in a float file. Such a file has the size of the half file.
+  - A half file holds each value rounded to the nearest half float.
+  - **In vidcut:**
+    - `out.tif` gives `out00000000.tif`, `out00000001.tif` and so on. `video.filename_digits` sets the digits, from 1 to 18.
+    - The first number is the start timecode plus the first frame of the export, as a frame count.
+    - With `per_clip`, the first number is the source timecode of the clip's first frame, as a frame count.
+    - `video.first_frame` sets the first number. With `per_clip`, each clip starts at it.
+    - `video.profile` of a TIFF is `rgb8` or `rgb16` (the default), each also with `_packbits`, `_lzw` or `_deflate`.
+    - `video.profile` of an OpenEXR is `half` (the default) or `float`, each also with `_rle`, `_zip1`, `_zip16`, `_piz`, `_dwaa` or `_dwab`. `_zip16` is ZIP.
+    - With no suffix, the file has no compression.
+    - `video.compression_level` is the Compression Level of DWAA and DWAB, from 0 to 300. Unset, it is 45. The Export page shows it only for these two.
+    - An export refuses `video.compression_level` with another profile. It does not drop a setting without a word.
+    - A half OpenEXR holds each value rounded to the nearest half float, as Resolve's files do.
+    - The ZIP level of an OpenEXR is always 4, the default. A `_deflate` TIFF has zlib level 6.
+    - vidcut has no Compression Level for ZIP, and no HTJ2K ([todo](../todo/image-compression.md)).
+    - Each OpenEXR has the `timeCode` of its frame on the timeline, with the frame digits and bit 15 that Resolve writes. A TIFF has no timecode.
+    - Each OpenEXR also has the `framesPerSecond` of the timeline.
+    - A DWAA or DWAB file holds its level in `dwaCompressionLevel`.
+    - In drop-frame timecode, vidcut sets the drop-frame flag ([gotchas](../gotchas.md#resolves-renders)).
+    - The files hold the code values of the timeline. An OpenEXR keeps a value above 1, as Resolve does with no color management.
+    - The files hold no sound. An export with `audio` settings stops with an error, and it writes no files.
+    - The ExtraSamples tag of a TIFF with alpha follows the Alpha Mode: 1 for Premultiplied and 2 for Straight ([gotchas](../gotchas.md#ffmpeg-encoding-and-muxing)).
+    - A frame file name that the system refuses stops the export before the encode starts.
+
+### 10.1 Export page (pp. 4103–4132)
+
+- **Layout** (the Deliver page):
+  - The Render Settings panel is on the left, at the full height. Its title is "Render Settings - " and the name of the preset. A "..." menu is at its right.
+  - The viewer is in the middle. Its header has a menu of the timelines. A row under it shows IN, OUT and DURATION.
+  - The timeline is under the viewer. Its toolbar has "Render" and the menu of the range.
+  - The Render Queue is on the right, at half the height by default. With no jobs, it shows "No jobs in queue".
+  - Estimated File Size and Add to Render Queue are at the bottom of the Render Settings.
+- **Render Settings** (pp. 4104–4127):
+  - The preset menu is at the top (p. 4104). The "..." menu saves, updates, imports, exports and deletes presets (pp. 4111–4113).
+  - File Name shows the name of the file. Location has Browse (p. 4113).
+  - Render is Single clip or Individual clips (p. 4114). Single clip renders the range into one file. Individual clips renders one file for each clip.
+  - The Video, Audio and File tabs hold the other settings (pp. 4115–4127). Advanced Settings and Subtitle Settings are closed by default.
+- **File tab** (pp. 4125–4127):
+  - Single clip: Filename uses (Custom name or Timeline name), Custom name, File suffix and File subfolder.
+  - Then Use 8 digits in the filename, Each clip starts at frame 1 (off), Render without timecode (off) and Start timeline timecode at 01:00:00:00 (off).
+  - Then Replace existing files in place (greyed with MP4) and Render speed (Maximum). With EXR and Single clip, the tab is empty.
+  - Individual clips: Filename uses (Custom name or Source name), Custom name ("Untitled") and File suffix.
+  - Then Use unique filenames (off), Add source frame count to filename (on) and File subfolder.
+  - Then Use 8 digits, Each clip starts at frame 1 (off), and Replace existing files in place (greyed with MP4, off with EXR).
+  - Then Place clips in separate folders (off), Preserve source directory levels (on) with Preserve 0 and From tail, and Preserved Path (greyed).
+  - Then Use commercial workflow (off) and Render speed (Maximum).
+  - With Source name, File Name reads "SourceName". Custom name, File suffix and Add source frame count go away. Use unique filenames stays.
+- **File names** (Individual clips):
+  - The defaults give the source name and the source frame count in 8 digits: `clip00000000.mp4`.
+  - The count is the source timecode of the first frame of the clip, as a frame count. A clip from source frame 10 gives `clip00000010.mp4`.
+  - Thus a 24 fps source with the start timecode 01:00:00:00 gives `…00086400.mp4` from source frame 0.
+  - A name that ends in a digit gets `_` before the count.
+  - An EXR counts up from that frame.
+  - A 25 fps source with the start timecode 01:00:00:00 gives `…00090000.mp4` from source frames 0 and 10. This is a fault ([gotchas](../gotchas.md#resolves-renders)).
+  - At Add, Custom name changes from "Untitled" to a Source Name tag.
+  - A clip that is used two times gives the same name. The second render writes over the first, with no prompt.
+  - Source name gives `clip.mp4`. Add source frame count off gives the same name.
+  - File suffix `_x` gives `clip00000000_x.mp4`.
+  - Use unique filenames adds the row "Add a unique name as", with Prefix (picked) and Suffix.
+  - Prefix gives `V1-0001_clip00000010.mp4`, and Suffix gives `clip00000010_V1-0001.mp4`. The number is the place of the clip on its track.
+  - Each file gets the unique part, also a file whose name does not clash with another.
+  - With File suffix `_x`, Prefix gives `V1-0001_clip00000010_x.mp4`, and Suffix gives `clip00000010_x_V1-0001.mp4`.
+  - Thus the parts of a name go in this order: unique prefix, name, frame count, file suffix, unique suffix.
+  - File subfolder `sub` gives `sub\clip00000000.mp4`.
+  - Place clips in separate folders gives `Event__0001_0001\clip00000000.mp4`, then `Event__0001_0002` and so on.
+  - The folder is `Event__`, the track, `_` and the place on the track, 4 digits each. Thus a clip on V2 gives `Event__0002_0001`.
+  - Preserve source directory levels 0 makes no folders. After an Add with 0, the box is off again.
+  - Preserve 1 with From tail (picked) keeps the folder that holds the source file.
+  - Preserve 1 with After head keeps all the folders but the drive.
+  - Preserve 2 with After head also drops the first folder. Thus the drive is level 1.
+  - With the three folder settings, the folders go in this order: the preserved folders, the folder of the clip, the subfolder.
+  - An EXR names each frame by its source frame, in 8 digits.
+  - 4 digits with Each clip starts at frame 1 gives `clip0001.exr` and on.
+  - Replace existing files in place, with a movie source, writes the frames as usual. The source does not change.
+  - Render speed has 1, 2, 5, 10, 25, 50, 75, 100 and Maximum.
+  - Each number is a limit in frames a second.
+  - The manual says that Render speed limits the speed to 1 to 50 percent of full speed (p. 4127). Resolve does not do this.
+  - Individual clips adds Render timeline effects and Render at source resolution to the Video tab.
+- **Range** (pp. 4128–4129):
+  - The Render menu has Entire Timeline and In/Out Range.
+  - I and O set the In and the Out. IN and OUT show the first and the last frame. DURATION counts the frames (p. 4129).
+  - The Out frame is in the range. Thus In 01:00:01:07 and Out 01:00:03:09 give DURATION 00:00:02:03.
+  - In Individual clips, the In and the Out snap to the nearest clip edge (p. 4129).
+  - In/Out Range with no marks shows the whole timeline. A pick of Entire Timeline removes the marks.
+  - Each timeline keeps its own choice.
+  - The In and the Out of the Cut page show on the page, and Render reads In/Out Range. Entire Timeline also clears them on the Cut page.
+  - I on the timeline of the page, with Entire Timeline picked, switches Render to In/Out Range.
+  - O alone does the same. IN then reads the start of the timeline.
+  - Alt+X on the page clears the marks and switches Render to Entire Timeline.
+  - I on the Cut page switches Render from Entire Timeline to In/Out Range.
+  - O on the Cut page does the same. IN then reads the start of the timeline.
+  - Alt+X on the Cut page, with In/Out Range picked, switches Render to Entire Timeline.
+  - One Ctrl+Z after I on the Cut page removes the mark, and Render goes back to Entire Timeline.
+  - With Single clip, I and O go at the playhead.
+  - With Individual clips, they snap to the clip under the playhead. I goes to its first frame, and O to its last frame.
+  - I near the end of a clip goes to the start of that clip, not to the nearest clip start.
+  - With clips on V1 and V2 under the playhead, I and O snap to the V2 clip. In a gap, they set no mark.
+  - Add to Render Queue leaves the playhead. After a render, the playhead is at the In.
+- **Thumbnail timeline** (pp. 3106–3111, 4097, 4099, 4128–4129):
+  - The Thumbnail timeline is over the timeline of the page. The Clips button hides or shows it (p. 4097).
+  - It matches the Thumbnail timeline of the Color page (p. 4099).
+  - Each clip is one thumbnail with a number, whatever its duration (p. 3106).
+  - The clips are numbered by the place of their first frame, from left to right, on all video tracks (p. 3110).
+  - Of clips that start together, the clip that ends first goes first. Of clips that also end together, the clip of the lower track goes first.
+  - Generators, titles and adjustment clips are not in it. A compound clip is in it.
+  - Above each thumbnail are the clip number, the source timecode of the first frame of the clip and its track (p. 3110).
+  - The timecode is the start timecode of the media plus the source In. Media with no timecode starts at 00:00:00:00, and so does a compound clip.
+  - The thumbnails show the media as it is graded (p. 3109).
+  - The thumbnail is the first frame of the clip, with its grade. It does not follow the playhead.
+  - Under each thumbnail is the codec by default. A double-click on that text cycles the codec, the clip name and the version (pp. 3110–3111).
+  - The codec is the Video Codec of the media pool, like "H.264 High L4.0" or "Apple ProRes 422". An EXR sequence shows "EXR", and a compound clip "Compound Clip".
+  - A click on a thumbnail moves the playhead to the first frame of the clip. The clip at the playhead has an orange outline (p. 3106).
+  - Of the clips at the playhead, the clip of the top track has the outline. Its text is white, and the text of the others is grey.
+  - A Command-click or a Shift-click selects more clips. The selected clips are red (p. 3364).
+  - A click makes the clip the current clip, and the selection becomes that clip alone.
+  - When the playhead is outside the clicked clip, it moves to the first frame of the clip.
+  - A click on a clip under a clip of a higher track makes it the current clip. When the playhead is in that clip, it stays there.
+  - A Ctrl-click on a clip that is not current adds the clip or takes it out. The playhead and the current clip stay.
+  - A Ctrl-click on the current clip keeps it in the selection. It turns a red tint on the clip on or off.
+  - A Shift-click selects the span from the first to the last of these: the selected clips, the current clip and the clicked clip.
+  - The span includes the clips between them. A Shift-click inside the span changes nothing. The playhead stays.
+  - A Ctrl+Shift-click is the same as a click.
+  - The scripting API lists the selected clips in the order of the strip. It always lists the current clip.
+  - The current clip has the red tint after a Ctrl-click on it and after a Shift-click. It has no tint after a click.
+  - The Deliver page shows the selection of the Color page, and its clicks change it. Its scripting API lists no clips.
+  - The Color page does not take the selection of the Edit page.
+  - A move of the playhead to another clip on the Edit page changes the current clip. A former current clip with no red tint then leaves the selection.
+  - The new current clip comes into the selection. The other selected clips stay.
+  - A switch to the Edit page and back with no move of the playhead keeps the selection.
+  - A switch to another timeline and back keeps only the current clip selected.
+  - The clips of a disabled track are not in the Thumbnail timeline (p. 3107).
+  - The right-click menu of a thumbnail has Mark In and Mark Out (p. 4129).
+  - It also has Render This Clip. An orange bar on the ruler then shows the clip as the range to render (p. 4129).
+  - The menu has only these three items, also on a compound clip.
+  - Mark In sets the In at the first frame of the clip, and Mark Out sets the Out at its last frame. Each switches Entire Timeline to In/Out Range.
+  - Mark In alone leaves the Out at the end of the timeline.
+  - Render This Clip sets the In and the Out at the first and the last frame, and switches to In/Out Range. It adds no job.
+  - With Individual clips, Render This Clip does the same, and Individual clips stays.
+- **Clip filter** (pp. 3114–3116, 4099, 4128):
+  - The Color page has a Thumbnail timeline too. An arrow next to its Clips button opens the timeline filters (p. 3114).
+  - A filter hides the clips that do not meet it. It does not change the edit (p. 3114).
+  - The arrow is only on the Color page. Each timeline keeps its own filter, and the Thumbnail timeline of the Deliver page shows it too.
+  - A filtered strip numbers its clips from 01. A clip that is 04 under All Clips can be 01 under a filter.
+  - With a filter on, a red line is under Clips on both pages. The manual says orange (p. 3114).
+  - The menu has these groups, with a line between them:
+    - All Clips, Selected Clips.
+    - Graded Clips, Clips with Fusion Composition, Ungraded Clips, Modified Clips, Unrendered Clips.
+    - Clip Color, Flagged Clips, Marked Clips, Node Color.
+    - Keywords, People, Stereoscopic, Grouped, Tracked, HDR Graded, Magic Mask, Noise Reduction, Open FX, Different Frame Rate.
+    - Edit Sizing, Input Sizing, Common Media Pool Source, Clips in Bin, Matte Nodes, Mattes Available.
+    - Create Smart Filter.
+  - Clip Color has No Clip Color, Any Clip Color and the 16 clip colors. Marked Clips has No Marker, Any Marker and the 16 marker colors.
+  - Modified Clips has Last 1 Hour, Last 2 Hours, Last 3 Hours, Last 6 Hours and Last 24 Hours.
+  - A clip with an added node that changes nothing is ungraded. So is a clip whose Lift was changed and then reset.
+  - Edit Sizing finds the clips with changed Edit Sizing. These are the sizing controls of the Inspector (pp. 3115, 3498).
+  - With a filter on, the Render menu has In/Out Range and All Filtered Clips. It has no Entire Timeline.
+  - All Filtered Clips sets the In and the Out at the span of the filtered clips. The job renders each filtered clip, whole, to a file of its own.
+  - After a pick of All Filtered Clips, the Render button shows "Entire Timeline".
+  - With a filter on and Single clip set, the Deliver page opens the prompt "Unable to Apply Filter". Apply Filter sets Individual clips.
+  - Its text is "Clip filters can't be applied to single clips. Do you want to apply your clip filter and switch to individual clips?"
+  - Cancel keeps Single clip, and the strip of the Deliver page shows all clips. Apply Filter shows only the filtered clips there.
+  - With a filter on, a click on Single clip opens "Cannot Render Single Clip", with Cancel and Clear Filter. Cancel keeps Individual clips and the filter.
+  - Its text is "To render selection as a single clip, please clear your clip filter."
+  - Clear Filter sets Single clip, and the strip of the Deliver page shows all clips. The Color page keeps its filter, also after Cancel of the other prompt.
+  - When a filter leaves no clip, the Deliver page shows no strip. Add to Render Queue is greyed, and Estimated File Size shows 0.00 MB.
+  - Unrendered Clips looks at each timeline clip. An Individual clips render marks the clips that it renders. A Single clip render marks no clip.
+  - A grade change makes a rendered clip unrendered. A trim, a move and the removal of the job do not.
+  - A job that was stopped after all its files were complete marks its clips.
+  - Selected Clips shows the clips selected in the strip at the pick. A later selection on the Edit page does not change it.
+  - Modified Clips counts a Lift change. A trim on the Edit page and a Zoom set by a script do not count.
+  - Common Media Pool Source shows the clips of the media of the current clip. A move of the playhead on the ruler does not change the current clip.
+  - Tracked counts a window track, the Stabilizer of the Tracker palette and Stabilize of the Inspector. A Tracker node of a composition does not count.
+  - A pick of a filter is not an undo step ([gotchas](../gotchas.md#resolves-edits)).
+  - With one video track, Individual clips renders each clip with a frame in the In/Out range. Each file holds the whole clip.
+  - With two video tracks, some ranges give no file, or the clip of one track only ([gotchas](../gotchas.md#resolves-renders)).
+- **Undo and save**:
+  - On the page, Undo, Redo and History are greyed. Ctrl+Z does nothing.
+  - Add, the X, a drag, Clear Rendered and Clear All are not undo steps. Changes of the queue and of the Render Settings do not mark the project as edited.
+  - Live Save keeps a job that was added just before a quit.
+- **Render Queue** (pp. 4130–4132):
+  - Add to Render Queue adds a job with the settings and the range (p. 4130). The job goes at the bottom, and it is selected.
+  - Add asks first when the timeline has offline media: cancel, or add anyway (p. 4130).
+  - Add asks first when a file with the name is on disk: "Replace Existing File?", with Cancel, Rename and Replace. Cancel has the focus. No job is added before a choice.
+  - Rename opens a save dialog at the folder. The new name goes to the job and to File Name.
+  - A name that only another job uses gives no prompt. After Replace, the render writes over the file with no other prompt.
+  - A job shows "Job" and its place, then the project, the timeline and the path (p. 4130). The names follow the places.
+  - A double-click on the name of a job edits it. A name given so stays with its job after a drag.
+  - Render renders the selected jobs, and with no job selected, all jobs (p. 4131). Ctrl-click and Shift-click select more jobs (p. 4131).
+  - With one job selected, the button reads "Render 1", and with 2 of 3 selected, "Render 2". With none or all selected, it reads "Render All". With no jobs, it is greyed.
+  - The jobs render from the top down (p. 4131).
+  - While jobs render, the queue shows "Rendering in Progress", the job count and a bar. Stop takes the place of the button. The Render Settings are greyed.
+  - A completed job shows "Completed in" and the time of its render, in green.
+  - A render of a completed job asks first: "Re-Render Jobs?", with Don't Render and Render. Render has the focus. Don't Render skips the completed jobs and renders the others (p. 4131).
+  - A render again of a completed job writes over its file with no other prompt.
+  - After Clear Render Status, a render over a file with the same name asks first: "Replace Existing File?", with Cancel and Replace.
+  - The X removes a job with no prompt (p. 4131). A drag by the handle moves a job, with no ghost row.
+  - A pencil is at the right of each job, beside the X.
+  - A click on the pencil puts the settings of the job in the Render Settings. The timeline gets the range of the job (p. 4132).
+  - The pencil of a job of another timeline opens that timeline. The pencil of a job of the entire timeline sets Entire Timeline.
+  - Update Job then shows at the bottom of the Render Settings. It changes the job (p. 4132).
+  - During an edit, the bottom row has Cancel, Update Job and Add New Job, from left to right. It takes the place of Add to Render Queue.
+  - Cancel ends the edit. The job does not change, and the Render Settings keep the changes.
+  - Update Job keeps the status of the job. A completed job stays completed.
+  - After Update Job, no job is edited, and the job stays selected.
+  - Add New Job adds a job with the changes, and the first job does not change (p. 4132).
+  - Add New Job selects the new job. Then no job is edited.
+  - A click on the pencil again without Update Job asks Save, Cancel or Don't Save (p. 4132).
+  - A click on the pencil of the edited job asks nothing. The edit stays, and the File Name field gets the focus.
+  - A click on the pencil of another job asks "Update Render Job?", also with no changes. The text is, for example, "Job 40 is being edited and has unsaved changes."
+  - The buttons are Discard Changes, Cancel and Update Job. Update Job has the focus.
+  - Cancel keeps the edit. Discard Changes edits the other job. Update Job changes the edited job, then edits the other job.
+  - While jobs render, a click on a pencil does nothing, and the click is not kept. The pencil and the X of the job that renders are dim.
+  - A click in the empty part of the queue clears the selection.
+  - The right-click menu has Reveal in Media Storage, Open File Location and Clear Render Status (pp. 4131–4132). Clear Render Status acts on all selected jobs (p. 4131).
+  - The "..." menu has Show All Projects, Refresh, Show Job Details, Review Before Upload, Clear Rendered and Clear All. Clear All asks nothing.
+  - Show Job Details adds the frame size, the format and the frame rate, then the audio channels, the sample rate and the duration (p. 4131).
+  - Stop shows "Job Cancelled" in red.
+  - The project keeps the queue. A cancelled job stays after a reopen. A page switch keeps the jobs and their status.
+- **Additional outputs** (pp. 4126–4128):
+  - A job can write more outputs, each with its own video format, codec and data burn-in (p. 4127).
+  - Each output can render into a subfolder of the location. A subfolder that is not there is made (p. 4126).
+  - Create Additional Output adds an output. A row of numbers under the file name and the location opens each output (p. 4128).
+  - The Delete button at the bottom removes the open output (p. 4128).
+  - The "..." menu of the Render Settings has Create Additional Video Output.
+  - With additional outputs, the tab row "1 2 3 …" is under Location.
+  - Tab 1 shows the full panel. Its Export Video switch is greyed and stays on.
+  - Each other tab shows Create Additional Output, Video Format, Codec, Encoder, File Subfolder, a Data burn-in row and Delete Output.
+  - With ProRes, Type takes the place of Encoder. Type is the ProRes profile.
+  - A new additional output is H.264, with Encoder Auto and no subfolder. Its format can be MP4 or QuickTime.
+  - Create Additional Output on any tab adds a tab at the end. The open tab does not change.
+  - Delete Output removes the output at once, with no prompt. Then the tab before it shows.
+  - When the last additional output goes, the tab row goes, and Export Video is free again. Tab 1 has no Delete Output.
+  - An additional output has the file name of output 1 and the extension of its own format.
+  - All outputs have the frame size, the frame rate and the range of output 1.
+  - Each output has the audio of output 1, with its codec and its bit rate. A QuickTime output also has the AAC of an MP4 output 1.
+  - Each output has the Quality of output 1, and its own encoder applies it.
+  - With a bit rate on output 1, the other outputs do not take it. An additional output has no rate setting.
+  - Two outputs with the same path stop Add. The prompt is "Duplicate Render Paths", with one button, OK. No job is added.
+  - Its text is "Please enter unique sub-folder names for each additional output in the render settings".
+  - The queue has one job, and one render writes all outputs. The row of the job shows the path and the details of output 1.
+  - "Replace Existing File?" and the prompt before a render look at the files of all outputs.
+  - After a render, the panel shows output 1.
+- **In vidcut:**
+  - The Export page is `gui.page` with `export`. Export in the status bar opens it.
+  - On the page, the viewer shows the timeline. When another page opens, the viewer gets its earlier mode again.
+  - The range of each timeline is the `render` of `timeline.set`: `entire` or `in_out`. A new timeline renders the entire timeline.
+  - In/Out Range uses the marks that are set. Without an In, it starts at the start of the timeline. Without an Out, it goes to the end.
+  - `entire` also clears the marks of the timeline.
+  - On the page, I and O switch Entire Timeline to In/Out Range, in one undo step with the mark.
+  - With Individual clips, I and O on the page go to the first and the last frame of the clip under the playhead.
+  - With two or more clips under the playhead, they use the clip of the top video track. Where no video clip is, they use the clip of the top audio track.
+  - With no clip under the playhead, they set no mark.
+  - On the page, Alt+X sets Entire Timeline, which clears the marks.
+  - On the Cut page, I and O switch Entire Timeline to In/Out Range, in one undo step with the mark.
+  - On the Cut page, Alt+X with In/Out Range sets Entire Timeline, which clears the marks.
+  - After a render of the open timeline, the playhead goes to the first frame of the range that the job rendered.
+  - The Render Settings also show the live plan and the export as a shell command.
+  - The queue is `render.add`, `render.update`, `render.start`, `render.remove`, `render.move`, `render.rename`, `render.clear` and `render.clear_status`. The project file keeps it.
+  - Each change of the queue is an undo step. These are Add, Update Job, the X, a drag, a new name, Clear Rendered, Clear All and Clear Status.
+  - The status that a render records is not an undo step.
+  - On the page, Undo, Redo, History and Ctrl+Z work.
+  - `render.add` refuses a file that is there, unless `overwrite`. A dry run returns the files that are there. With Replace Files on, Add asks nothing.
+  - With Individual clips, the prompt at Add has no Rename, because the output is a folder.
+  - `render.start` takes `again` for completed jobs and `replace` for files that are there. A dry run tells which jobs render and which files are there.
+  - Each render is a job, and Jobs shows it too (§10).
+  - A job that failed shows "Failed:" and the error, in red.
+  - A job that renders cannot be removed, also not by Clear Rendered. Clear All is greyed while jobs render.
+  - The pencil of a job puts its settings in the Render Settings. `gui.page` with `edit_job` does the same.
+  - The timeline of the job opens. A job of the whole timeline sets Entire Timeline. A job of a part sets the marks of its range and In/Out Range.
+  - Cancel, Update Job and Add New Job then take the place of Add to Render Queue. The pencil of the job shows that it is picked.
+  - Cancel ends the edit. The job does not change, and the Render Settings keep the changes. `edit_job` with `""` does the same.
+  - Update Job is `render.update`. The job keeps its place, its name and its status. Add New Job is `render.add`.
+  - Each of them asks first about files that are there, as Add does. After each of them, no job is edited.
+  - Update Job keeps the job selected. Add New Job selects the new job.
+  - A click on the pencil of the edited job puts the focus in File Name.
+  - A click on the pencil of another job asks "Update Render Job?", with Discard Changes, Cancel and Update Job.
+  - Update Job changes the edited job, then edits the other job. Discard Changes edits the other job. Cancel keeps the edit.
+  - While jobs render, the pencils are greyed, and `edit_job` refuses a job. A job that is removed, or that starts to render, is not edited.
+  - Before the Render Settings are ready, `edit_job` waits for them. A switch to another page ends the wait.
+  - The right-click menu has no Reveal in Media Storage, because vidcut has no Media Storage.
+  - With Individual clips, the File tab has Filename Uses, Custom Name, File Suffix, Unique Names, Source Frame Count and File Subfolder.
+  - Then Filename Digits, First Frame for image sequences, Replace Files, Separate Folders, Source Folder Levels, Count Levels and Render Speed.
+  - The requests have the same fields: `name`, `source_names`, `suffix`, `unique`, `no_frame_count`, `subfolder`, `separate_folders`, `source_levels` and `levels_from`.
+  - The Custom Name takes `{source}` and the other parts of `name`. It is `{source}` by default.
+  - The frame count is the source timecode of the clip's first frame, as a frame count at the rate of the source. Filename Digits sets its digits, also for a movie. It is 8 by default.
+  - A name that ends in a digit gets `_` before the frame count of a movie. An image sequence gets it before the frame number.
+    - Measured with EXR: 3 names that end in a digit and 1 other name, at 8 and at 5 digits.
+  - A source at a rate that is not the rate of the timeline gets the count of its first frame too.
+  - An export of one movie file refuses `video.filename_digits`, because its name has no frame number.
+  - An image sequence numbers its frames from the source frame. First Frame is 1 when it is turned on.
+  - Each clip renders at the frame rate of its media (p. 4114). Its file has that frame rate.
+    - A still, a title, a generator and a compound clip render at the frame rate of the timeline.
+    - The file holds the source frames that the clip shows, and no others ([gotchas](../gotchas.md#resolves-renders)).
+    - The record timecode of the file and the times of its subtitles count at that frame rate.
+    - An interlaced source renders at its field rate, one frame for each field (D34).
+  - The parts of a name go in this order: unique prefix, name, frame count, File Suffix, unique suffix.
+  - Separate Folders puts each file in a folder of its own. An audio track counts by its own number: A2 and V2 both give `0002`.
+  - The folders go in this order: the Source Folder Levels, the folder of Separate Folders, then the File Subfolder.
+  - An export refuses Unique Names with Source Name. With an image sequence, it refuses Source Name, File Suffix, Unique Names and no frame count.
+  - Count Levels After Head drops the first levels of the path, with the drive as level 1. It needs a path with a drive letter.
+  - With Single clip, the File tab has Filename Digits and First Frame for image sequences, Replace Files and Render Speed.
+  - Render Speed limits the export to that number of frames in each second. Maximum gives no limit. The menu has the numbers of the Deliver page.
+  - `render_speed` of the settings takes each number from 1. Left out, it is Maximum.
+  - vidcut does not have the other rows of the File tab ([todo](../todo/export-file-tab.md)).
+  - `more_outputs` of `render.add`, `render.update`, `export.start` and `export.plan` holds the additional outputs. Each has `container`, `codec`, `encoder`, `profile` and `folder`.
+  - The Render Settings have the menu item, the tabs and the rows of the Deliver page. The pencil of a job loads its additional outputs.
+  - An additional output has no Data burn-in row, because vidcut has no data burn-in ([gaps](../todo/gaps.md)).
+  - Type shows for ProRes. It also shows for DNxHR, TIFF and OpenEXR, the other formats with fixed profiles (not measured).
+  - With additional outputs, the Format menu of tab 1 has only the formats that hold video. The Preset menu greys the presets with no video.
+  - An additional output gets the audio of output 1 when its format takes that codec, else no audio.
+  - An additional output gets the `quality` of output 1. With a `bitrate` on output 1, it gets no bit rate.
+  - Its codec then gives its default quality (not measured).
+  - An additional output gets the subtitle streams of output 1. Burned-in subtitles are in the picture of each output.
+  - `render.add`, `render.update` and `export.start` refuse two outputs with the same path. `export.plan` gives the note `written_twice`.
+  - The text of the prompt has no "Please", because GUI text has 12 words at most.
+  - Additional outputs refuse Individual clips, two runs of the encoder and `video.bypass_reencode`, because these cases are not measured.
+    - The CPU encoders of H.264, H.265 and VP9 make two passes in two runs. SVT-AV1 does too, from FFmpeg 8.1.
+    - NVENC makes two passes in one run, and it works with additional outputs.
+  - The job details show a Writes row for each file. The report of the export has an entry for each file.
+  - The Thumbnail timeline is over the timeline of the page. Clips in the toolbar of the timeline hides or shows it. `gui.page` with `clips` does the same.
+  - It has a picture of each clip of the video tracks that are on, in the order of their first frames. Generators, titles and adjustment clips are not in it.
+  - Of clips that start together, the clip that ends first goes first. Of clips that also end together, the clip of the lower track goes first.
+  - Above each picture are the number of the clip, the source timecode of its first frame and its track.
+  - The timecode is the start timecode of the media plus the source In. Without a start timecode, and for a compound clip, it starts at 00:00:00:00.
+  - The picture is the first frame of the clip, with the grade of the clip. The clip's transform and the timeline grade are not in it.
+  - A change of the grade makes the picture again. A compound clip has no picture.
+  - Under each picture is the codec of the clip, or its name. A double-click on that text changes it for all clips. `clip_label` of `gui.page` sets it.
+  - The codec is the one that the media pool shows. A compound clip shows "Compound Clip".
+  - The clip at the playhead has an orange outline. Of two clips there, the clip of the top track has it.
+  - The text under the clip at the playhead is white. The text under the other clips is grey.
+  - The clip at the playhead is always selected. Other clips are selected with it.
+  - A click on a picture selects that clip alone. When the playhead is not in the clip, it moves to the first frame of the clip.
+  - The outline stays on the clip of the top track at the playhead, also after a click on a clip under it ([todo](../todo/color-gallery.md)). Both clips are then selected.
+  - A Ctrl-click adds a clip to the selection or takes it out. On the clip at the playhead, it only shows or hides its red outline.
+  - A Shift-click selects the span from the first to the last of these: the selected clips, the clip at the playhead and the clicked clip.
+  - A Ctrl-click and a Shift-click do not move the playhead. A Ctrl+Shift-click does nothing ([todo](../todo/color-gallery.md)).
+  - The clip at the playhead has the orange outline. The other selected clips have a red outline. A Ctrl-click or a Shift-click can give the clip at the playhead both.
+  - A move of the playhead to another clip keeps the clips with a red outline selected.
+  - The Color page and the Deliver page share this selection. The timeline of the Cut and Edit pages has its own selection.
+  - `thumbnails` of `selection.set` sets the clips with a red outline, and `selection.get` gives them. A change of the open timeline clears them.
+  - The right-click menu has Mark In, Mark Out and Render This Clip. Mark In sets the In at the first frame of the clip. Mark Out sets the Out at its last frame.
+  - Render This Clip sets both marks. Each of the three switches Entire Timeline to In/Out Range, in one undo step with the marks.
+  - On the Color page, the menu also has Apply Grade ([§8.32](color-grades.md#832-copying-grades-between-clips-pp-33613364-3464)). On the clip at the playhead, it has the group items ([§8.33](color-grades.md#833-color-groups-pp-33763381-3400)).
+  - On the Color page, the Thumbnail timeline is over the timeline too. An arrow next to Clips opens the filters.
+  - `clip_filter` of `timeline.set` sets the filter of a timeline. A pick of a filter is an undo step.
+  - The Thumbnail timeline of both pages shows only the clips that meet the filter. It numbers them from 1.
+  - With a filter on, a red line is under Clips.
+  - vidcut has Graded, Ungraded, Clips with Composition, Clip Color, Marked Clips, Video Effects, Different Frame Rate and Edit Sizing.
+  - A graded clip has a grade that changes its picture, or a grade with keyframes. A clip with a composition has a node other than MediaIn and MediaOut.
+  - Marked Clips looks at the markers of the media in the part that the clip shows. Edit Sizing looks at the transform and the crop.
+  - The other filters are greyed. Those of features that vidcut does not have are in [gaps](../todo/gaps.md).
+  - Selected Clips, Modified Clips, Unrendered Clips, Tracked and Common Media Pool Source are greyed ([todo](../todo/clip-filter.md)).
+  - Individual clips renders each clip with a frame in the range, on each track. Each file holds the whole clip.
+  - The other parts of the page are in [gaps](../todo/gaps.md).
+
+## Decisions
+
+- **D44. An export's dynamic range follows the timeline, and its bit depth follows its footage** (§10; deviation X2).
+  - `video.hdr` `auto` (the default) follows the timeline color space (D50).
+  - The export is HDR when both of these are true:
+    - The timeline color space is HDR.
+    - The codec carries HDR (HEVC, AV1, VP9) with a 10-bit encoder on this computer.
+  - An HDR export uses the transfer of the timeline: PQ or HLG.
+  - Otherwise the export is SDR, and HDR is tone-mapped (D35).
+  - An unset depth is 10 for HDR.
+  - It is also 10 for SDR when both of these are true:
+    - Most of the picture has 10 bits or more.
+    - The 10 bits of the codec play widely (not H.264).
+  - The plan tells why.
+  - When an HDR timeline is tone-mapped and the user did not ask for it, the Export page tells so, with an Export HDR button.
+  - An HDR export of an SDR timeline has only SDR pictures. Thus its HDR metadata is the metadata of SDR pictures (D46).
+- **D45. Passes** (§10; Resolve's multi-pass option is on the Deliver page).
+  - Two passes bring an export closer to a target bitrate, and spread its bits better.
+  - At constant quality, they gain nothing worth the time.
+  - Thus an unset `video.passes` is two with a bitrate, where the encoder makes two. Otherwise it is one.
+  - A request for two passes from an encoder that makes one is an error.
+  - x264, x265, VP9 and SVT-AV1 encode the range twice. SVT-AV1 does this from FFmpeg 8.1 (libavcodec 62.24.100). NVENC makes two passes in one encode.
+  - SVT-AV1 always makes a fast first pass. Thus it refuses `video.first_pass` `full`.
+- **D46. HDR metadata follows the footage, or typed values** (§10; deviation X4).
+  - HDR Metadata (`video.hdr_values`) is Automatic or Manual. Automatic is the default.
+  - **Automatic:**
+    - With no grade and no LUT, an export carries what its sources give (`video.hdr_metadata` `auto`).
+    - PQ output gets the widest mastering display of the pictures shown.
+    - It also gets their highest MaxCLL and MaxFALL, measured where a source gives none.
+    - SDR pictures count as BT.709 at 203 cd/m². HDR pictures without a display count as BT.2020 at 1000 cd/m².
+    - HLG and SDR output get none.
+    - Each frame keeps its HDR10+ and Dolby Vision where its transfer stays:
+      - HDR10+ (PQ only) when any picture has it. For the other pictures, it is made from measured light.
+      - Dolby Vision when every picture has it, in one profile.
+    - A grade or a LUT changes the light of the picture. Thus the metadata of the sources is wrong for the frames of the export.
+    - With a clip grade, a timeline grade, an input LUT or an output LUT in the export, the export takes nothing from the sources:
+      - A mastering display and light levels that the user gives stay as given.
+      - Without given light levels, PQ output gets the MaxCLL and MaxFALL of its own frames.
+      - A first pass draws the frames as the encode does, and measures them. The encode then writes these values.
+      - The export has no HDR10+ and no Dolby Vision.
+      - When the user asks for HDR10+ or Dolby Vision, the report and the Export page name what the export drops.
+  - **Manual** writes the typed values of `video.manual_hdr`, as the grading setup of Resolve does:
+    - With Embed HDR10 Metadata on, PQ output gets a mastering display, MaxCLL and MaxFALL.
+    - With Embed HDR10 Metadata off, the export has no HDR metadata. Off is the default, as in Resolve.
+    - The mastering display has the primaries of the output colors and a D65 white. The primaries of an HDR output are BT.2020.
+    - The primaries can also be P3 with a D65 white.
+    - The defaults are a peak of 4000 cd/m², a least luminance of 0.0001 cd/m², MaxCLL 1000 and MaxFALL 400.
+    - The peak takes 100 to 10000 cd/m², and the least luminance 0.0001 to 5 cd/m².
+    - MaxCLL takes 1 to 10000 cd/m². MaxFALL takes 1 to MaxCLL.
+    - A typed value past an end of its range goes to that end, and a MaxFALL above MaxCLL counts as MaxCLL.
+    - A whole value takes the nearest whole number. A value that is not a finite number is refused.
+    - The SEI of the stream and the boxes of the file hold the same values.
+    - A grade or a LUT does not change the values.
+    - HLG and SDR output get none. HLG output is not measured ([todo](../todo/hdr-metadata-more.md)).
+    - Manual writes no HDR10+ and no Dolby Vision.
+  - **Resolve's export** (renders of Resolve Studio 21.2 and 21.2.1):
+    - Static metadata comes only with the Embed HDR10 Metadata box on (p. 4117). With the box off, the file has none.
+    - Export HDR10 Metadata alone writes nothing into the file, and no file next to it.
+    - The primaries follow the output color space. Rec.2100 ST2084 gives BT.2020, and P3-D65 ST2084 gives P3.
+    - The peak is 4000 cd/m², or the value of "HDR mastering is for". The least luminance is 0.0001 cd/m².
+    - That field sets a typed value past an end to that end. Thus 99999 gives 10000, and 1 and 0 give 100.
+    - The field also drops a decimal point. Thus 123.4 gives 1234 ([gotchas](../gotchas.md#resolves-edits)).
+    - Each render was PQ output. Resolve with an HLG output is not measured.
+    - "1000 nits" in the name of an output color space does not change the peak.
+    - Without an HDR10+ analysis, MaxCLL is 1000 and MaxFALL is 400.
+    - After Analyze All Shots, MaxCLL and MaxFALL come from the analysis (21.2.1, 3 renders).
+      - They were 6508 and 27, 10000 and 1161, and 10000 and 529. The HDR10+ target max was 6507, 10000 and 10000.
+      - The HDR report gave a Max FALL of 26.150, 1133.297 and 522.285 for the same pictures.
+      - How the analysis gives these values is not measured.
+    - The SEI of the stream and the `clli` box of an MP4 hold the same values (21.2.1, 4 renders).
+    - vidcut: Manual has no HDR10+ analysis. Thus MaxCLL and MaxFALL are the typed values ([todo](../todo/hdr-metadata-more.md)).
+    - The HDR10+ of a source never reaches a render.
+    - HDR10+ comes only from Analyze All Shots, with one set of values for each shot (pp. 259–260).
+    - With Dolby Vision on and analyzed, an H.265 MP4 has no RPU and no Dolby Vision box.
+    - Dolby Vision only sets the mastering display to the item of the Dolby Vision display list.
+    - 4000-nit P3 then gives 4000 and 0.005 cd/m², 1000-nit P3 gives 1000 and 0.0001, and 4000-nit BT.2020 gives 4000 and 0.005.
+  - The report of the export tells where each value comes from: given, from the sources, measured, or manual.

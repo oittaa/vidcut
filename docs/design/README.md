@@ -1,7 +1,7 @@
 # vidcut design
 
 - These pages tell how vidcut is built, from its code. Start here, then follow the links.
-- The [spec](../spec.md) and the [deviations](../deviations.md) tell what vidcut does for the user.
+- The [spec](../spec/README.md) and the [deviations](../deviations.md) tell what vidcut does for the user.
 - vidcut is one binary in three crates. Each action of a user, a script or an agent is a request, and each request ends in the same editor.
 - Media work (decoding, playback, export, measuring) is in its own crate, on the FFmpeg libraries.
 
@@ -56,7 +56,7 @@ flowchart LR
 
 ## Picture order
 
-One output frame takes one route. The [spec](../spec.md#13-order-of-operations-pp-287296-3407) gives the order of the picture. [Deviation X16](../deviations.md#x16-in-an-hdr-timeline-ai-slow-works-before-the-conversion) is where vidcut differs.
+One output frame takes one route. The [spec](../spec/order-of-operations.md#13-order-of-operations-pp-287296-3407) gives the order of the picture. [Deviation X16](../deviations.md#x16-in-an-hdr-timeline-ai-slow-works-before-the-conversion) is where vidcut differs.
 
 ```mermaid
 flowchart TD
@@ -158,7 +158,7 @@ vidcut has none of the other stages of the spec:
 
 ### LUT files
 
-The [spec](../spec.md#the-lut-tables) gives the math of a table. vidcut reads a `.cube` or a `.vlt` file with `cube::read` and draws it on the GPU.
+The [spec](../spec/order-of-operations.md#the-lut-tables) gives the math of a table. vidcut reads a `.cube` or a `.vlt` file with `cube::read` and draws it on the GPU.
 
 - A media item holds its `input_lut`. The project settings hold an `input_lut`, the `output_lut` and the `video_monitor_lut`. The project file stores each path as it stores a media path ([model](model.md)).
   - The settings also hold the `color_viewer_lut` and the `scopes_lut` (`MonitorLut`). Each one follows the `video_monitor_lut`, has no LUT, or names a file (`MonitorLut::file`).
@@ -177,7 +177,7 @@ The [spec](../spec.md#the-lut-tables) gives the math of a table. vidcut reads a 
   - a keyword in lower case;
   - too few rows, or a row that is not three finite numbers.
 - `cube::parse_vlt` reads the file with `cube::parse`. Then it refuses what the Panasonic spec does not allow, and divides each value by 4095.
-- The grid points of a `.vlt` file are evenly spaced, as in a `.cube` file ([spec](../spec.md#the-lut-tables)). Thus `parse_vlt` gives only a 3D table, and a `.vlt` file needs no other shader.
+- The grid points of a `.vlt` file are evenly spaced, as in a `.cube` file ([spec](../spec/order-of-operations.md#the-lut-tables)). Thus `parse_vlt` gives only a 3D table, and a `.vlt` file needs no other shader.
 - `Editor` reads the file when a request sets the path (`checked_lut`). Thus a request cannot put a broken file into the project.
 - The menus of LUTs list the `.cube` and `.vlt` files (`cube::EXTENSIONS`) that `LutList::read` finds:
   - in the LUT folder of vidcut (`luts::dir`, `LUT` in the config dir);
@@ -217,7 +217,7 @@ The [spec](../spec.md#the-lut-tables) gives the math of a table. vidcut reads a 
 - A file that goes away later stops an export or a `frame.render` with the reason. The viewer shows the picture with no output LUT, and the player's status holds the reason.
 - `fs_lut` works on colors that are not premultiplied. It leaves a pixel with no alpha as it is.
 - The canvas of a frame with no alpha starts as opaque black. Thus the output LUT also changes a gap, and the part of a clip that its alpha lets through.
-- The input LUT follows the Alpha Mode of the clip's media ([spec §13](../spec.md#the-lut-tables)). A LUT does not change alpha.
+- The input LUT follows the Alpha Mode of the clip's media ([spec §13](../spec/order-of-operations.md#the-lut-tables)). A LUT does not change alpha.
   - In Premultiplied, `fs_convert_lut` takes the alpha out of the color, looks up the color, and multiplies by the alpha again. It gives 0 where the alpha is 0.
   - In the other modes, it looks up the color as it is, before the alpha. Straight and Invert then multiply by their alpha when the picture is placed.
   - Before an AI upscaler, `Source::push` reads a Premultiplied picture in the same way (`PictureId`).

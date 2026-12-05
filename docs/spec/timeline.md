@@ -1,0 +1,304 @@
+# Timeline and tracks
+
+## 5. Dual timeline (pp. 66, 643–646, 689–692, 716–718)
+
+**Upper timeline:**
+- It shows the whole program at full width, with no zoom.
+- Its playhead moves freely. A drag on its ruler, or a sideways two-finger swipe, scrubs the program.
+- Most edits work there.
+- You can drag clips between the two timelines.
+- It shows the timeline In/Out and the markers.
+
+**Lower timeline:**
+- It is a detail view around the playhead (p. 644).
+- Alt+wheel (Option+wheel on a Mac) and the − and + buttons zoom it. Alt+wheel is the zoom of the Edit page timeline (p. 853).
+- Ctrl+wheel (Cmd+wheel on a Mac) moves along it, as on the Edit page timeline (p. 853). Wheel down moves forward.
+- On a Mac, a trackpad pinch zooms it too.
+- The manual calls its zoom fixed, but Resolve zooms it too.
+- A sideways swipe scrolls it (p. 66).
+- **Fixed Playhead on (default, D1):**
+  - The playhead stays at the center, and the clips move under it.
+  - This is also true when you drag or swipe the ruler.
+  - Clips do not snap to the playhead (p. 717).
+- **Fixed Playhead off:**
+  - The clips stay in place, and the playhead moves.
+  - The view pages when the playhead reaches an edge.
+  - A click on the ruler moves the playhead, and you can drag the playhead.
+
+**Track display:**
+- The lower timeline has one row for each video track (p. 646).
+  - The label of a video row is the track, over the lowest audio track that holds the linked sound of its clips. An example is "V1" over "A3".
+  - When V1 has no linked sound, its label is V1 over the lowest audio track.
+  - Another video track with no linked sound has the track alone as its label.
+- An audio track has its own row when these three conditions are true:
+  - It is above the audio track of the V1 label.
+  - It holds a sound clip with no linked picture.
+  - It holds no sound clip that is linked to a picture.
+- Other audio tracks have no row. The upper timeline shows the same rows.
+- A video clip shows a filmstrip. Each picture is the frame under its left edge, and the first picture is the first frame of the clip.
+  - Thus a picture that starts before a cut in the source shows the shot before the cut.
+- Its audio shows as a waveform band along the bottom. The band becomes larger with the track (p. 647).
+  - The band shows one linked sound clip of each picture: the clip on the highest audio track. It shows at its own place. Thus a J or L cut shows past the picture.
+  - The band also shows each sound clip with no linked picture on the audio track of the label. A sound clip with no linked picture on another audio track does not show.
+  - vidcut: a sound clip with no linked picture in the band takes no clicks.
+- Its duration shows as seconds:frames, at the bottom left.
+- The clips of a locked track are stippled. The clips of a disabled track are dimmed.
+- A disabled clip is dull. A muted clip shows a mute icon.
+
+**Track headers** (pp. 647, 678–679, 717): Enlarge (one track at a time), Lock, Mute (audio) and Video Enable icons (D43). vidcut also has Solo (audio).
+- The Mute of a video row shows the state of the audio track of its label.
+  - A click sets each audio track that holds the linked sound of its clips to the other state. Other audio tracks do not change.
+  - The tooltip is Mute Track or Unmute Track.
+  - A video track with no linked sound has a Mute too. A click changes no audio track.
+  - vidcut: the click is one undo step. A Mute with no audio track in its label is not lit.
+- The row of an audio track has its own Mute. It mutes only that track.
+- Each icon has its own column from the left, the same on each track. A track without an icon leaves its column empty.
+- A subtitle track has Lock and Enable only, in the Lock and Video Enable columns.
+- The labels of the tracks (V1, A1, ST1) are plain text in a column at the right end of the headers. A line separates the column from the icons.
+- On the Edit page, the Solo icon (S) is between Lock and Mute (p. 824).
+- On the Edit page, the S of an audio track header is the S of its Mixer strip. The Mixer shows each change at once (4 cases).
+- On the Edit page, a video track header has no Solo (Resolve Studio 21.2.1, p. 824). The Solo of a video row here is not measured.
+- The Cut chapters name no Solo in a track header. The Mixer has Solo (p. 650). The Cut page header is not measured ([todo](../todo/edit-page.md)).
+- vidcut: the S of an audio row acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9). A video row leaves its column empty.
+- vidcut: the name of a track shows between the icons and the label, when the track has a name. A subtitle track always shows its name.
+
+**Automatic tools** (p. 690):
+- The **Boring Detector** (Timeline Options) highlights clips on the upper timeline, live as you edit:
+  - clips longer than "Boring Clips", in light gray
+  - clips shorter than "Jump Cuts", in red
+- Analyze Timeline Edits sets both values (D31).
+- **Detect Scene Cuts** (Timeline Actions) splits the selected clips where their shots change (D30).
+
+## 6. Track model (pp. 647, 649, 716, 721, 727)
+
+- The rules of Track 1 and of the other tracks are for the Cut page.
+  - The Edit page has no main story track. Its Trim tool and the Sync Lock of each track decide the ripple (pp. 1061, 1074–1076).
+- **Track 1 is the main story (A-roll):**
+  - Insert, delete, move and trim on it ripple. Thus it never has gaps.
+  - With **Ripple On** off, it behaves like the other tracks.
+  - Alt held during a trim turns rippling off for that trim.
+- **Tracks 2+ are B-roll:**
+  - Each clip is attached to the Track 1 clip under its In point. It follows that clip when Track 1 ripples (p. 649; D21).
+  - A trim that moves the Out of the anchor clip to before the In of the attached clip deletes the attached clip (p. 727).
+  - These tracks ripple only where there is no Track 1 video under them (p. 721; D22).
+  - Clips on these tracks sit freely, with gaps.
+- **Audio tracks:**
+  - A1, A2, … are below the video tracks. They hold all the sound. A clip on a video track has picture only (pp. 646–647).
+  - The sound of a picture on Vn goes on An. Each next sound track of the file goes on the next audio track (D24).
+  - Media without video go there by default (D26).
+- **Track types** (pp. 1099–1100, 3804–3805, 3807):
+  - The Edit page and the Fairlight page have them (pp. 808, 848, 850, 3752, 3807). The Cut chapters do not name them.
+  - An audio track has a type:
+    - Mono, Stereo, LRC, LCR, LRCS, LCRS and Quad.
+    - 5.0, 5.0 Film, 5.1, 5.1 Film, 7.0, 7.0 Film, 7.1 and 7.1 Film.
+    - Adaptive 1 to 36.
+    - The manual gives Adaptive 1 to 24 (pp. 1100, 3805). The menu has 1 to 36.
+  - The type gives the channels of the track and their order (pp. 3804–3805):
+    - 5.0 and 5.1 put L, R and C first. 5.0 Film and 5.1 Film put L, C and R first. Then come the surrounds, with the LFE fourth in 5.1 and last in 5.1 Film.
+    - 7.0, 7.0 Film, 7.1 and 7.1 Film are in the same order, with the back surrounds after the side surrounds.
+    - The S of LCRS is a center surround. A file names it Cs (§9.2, Export). vidcut: it is the back center, the same channel.
+    - vidcut: the S of LRCS is a back center. Quad has two back surrounds. Adaptive n has the usual layout of n channels.
+      - A file gives these channels no places. Thus they are not measured.
+  - The menu of the track header has Change Track Type to (p. 3807).
+    - Its submenu has Mono, Stereo, 3.0, 4.0, 5.x, 7.x and Adaptive.
+    - 3.0 opens LRC and LCR. 4.0 opens LRCS, LCRS and Quad. 5.x and 7.x open their four types. Adaptive opens 1 to 36.
+  - A change of type keeps the clips with their lengths, links and channels.
+  - The track header shows the type: 1.0 for Mono, 2.0 for Stereo and (n) for Adaptive n.
+    - LRC, LCR, LRCS, LCRS, Quad, 5.0, 5.1, 7.0 and 7.1 show their names.
+    - 5.0 Film, 5.1 Film, 7.0 Film and 7.1 Film show 5.0F, 5.1F, 7.0F and 7.1F.
+    - Measured with each type, and with Adaptive 1 to 6, 8, 24 and 36.
+  - vidcut: `track.set` with `format` changes the type. `track.add` makes Stereo tracks.
+- **What a track plays** (p. 1099):
+  - A track plays the first channels of each clip, as many as the track has. The other channels of the clip are not heard.
+  - A Stereo track plays channels 1 and 2 of a 5.1, 7.1 or four-channel clip, one to each side.
+  - Clip channel n plays on track channel n. A channel of the track that the clip does not fill is silent. Measured in 12 cases.
+    - A clip channel past the last channel of the track is not on the track (7 cases).
+    - Measured with a WAV of 36 channels on Adaptive 3 to 7, and with a 5.1 and a 7.1 clip on Adaptive 4.
+  - A clip of one channel plays at its full level on each side of a Stereo track.
+  - On a track of two channels or more of another type, it plays on channel 1 only. Measured with Adaptive 2, LCR, Quad, Adaptive 4, 5.1, 5.1 Film and 7.1.
+    - Bus 1 (Stereo) then has it on the left side at its full level. The right side is silent.
+  - A mono track gives −3 dB on each side at Pan 0 (§9, Clip pan).
+  - vidcut: a track of three channels or more, and an Adaptive track, go to each of their buses by the rules of §9.2.
+  - An Adaptive track of more than 24 channels holds all its channels. In an Adaptive 36 track, channels 25 to 36 are in the output of All Timeline Tracks at their full level.
+    - vidcut: it holds its first 24 channels, the speakers of 22.2 ([todo](../todo/audio-page.md)). A bus of 24 channels or fewer gets the same sound.
+- **Sound tracks of a file:**
+  - A file has a sound track for each audio stream of one or two channels. It is Mono for one channel and Stereo for two.
+  - A stream of five channels or more has a Mono sound track for each channel.
+    - Measured by script on MOV streams of 7, 10, 12, 16 and 24 channels.
+    - Measured by script on WAV streams of 5 to 10, 12, 16, 24, 32 and 36 channels.
+    - vidcut does the same.
+  - The header of a stream of 3 or 4 channels decides its sound tracks. It has one Adaptive track, or a Mono track for each channel.
+    - A WAV file with a WAVE_FORMAT_PCM header has a Mono track for each channel (2 files).
+    - A WAV file with a WAVE_FORMAT_EXTENSIBLE header has one Adaptive track, with each channel mask and with no mask (9 files).
+    - In a MOV file, a `chan` atom with a layout tag gives one Adaptive track (6 files, 6 tags).
+    - A `chan` atom with a channel bitmap gives a Mono track for each channel, also for 3.0, quad and 4.0 (5 files).
+    - A MOV stream with no `chan` atom has a Mono track for each channel (3 files).
+    - An ambisonic layout tag gives one track of the type Ambisonics 1st Order (3 files). This type is new in Resolve 21.2.1.
+    - Measured by script on 28 files. The timeline track of an ambisonic clip is not measured.
+    - vidcut does the same. It gives an ambisonic stream one Adaptive 4 track ([todo](../todo/audio-page.md)).
+    - vidcut: a WAV header of another kind, such as IEEE float, gives a Mono track for each channel (not measured).
+    - vidcut: a `chan` atom with channel descriptions, and the files of other kinds such as MP4 and MXF, give one Adaptive track (not measured).
+  - An edit makes one sound clip for each sound track of the file, all linked with the picture. Each clip goes on the next audio track (D24).
+  - A new audio track gets the type of its sound track. An audio track that is there keeps its type. Thus A1 stays Stereo with a Mono clip.
+    - vidcut: a new timeline has no A1. The edit that makes A1 makes it Stereo, as the A1 of a new timeline in Resolve is.
+  - A clip of an Adaptive 3 or 4 sound track holds all its channels, on one track.
+  - An OTIO export writes `Audio Type` on each audio track. Measured by script for each type:
+    - Mono, Stereo, 5.0, 5.1, 7.0 and 7.1 write their names. 5.1 Film and 7.1 Film write `5.1 Film` and `7.1 Film`.
+    - LRC writes `3.0`. Adaptive n writes `Adaptive n`.
+    - LCR, LRCS, LCRS, Quad, 5.0 Film and 7.0 Film write `Unsupported`.
+    - An import gives each named type back. `Unsupported` comes back as Adaptive 16.
+    - vidcut writes and reads `Audio Type` in the same way.
+    - vidcut: a track that writes `Unsupported` keeps its type in the vidcut metadata. A vidcut import reads it there first.
+  - The `Channels` of a clip name each channel by its sound track of the file (`Source Track ID`) and its channel in that track.
+  - vidcut: its metadata keeps `stream` and `channels`. An import reads them first, and else the `Channels`.
+- **Audio Channel** (clip menu):
+  - The menu of a sound clip of one channel has Audio Channel at the bottom. A clip of more channels has none.
+  - It lists Embedded Channel 1 to n. The channels of the file count from 1, over all its audio streams in order. The channel of the clip has a check mark.
+  - A choice gives the clip and each linked sound clip of one channel that channel. Their lengths and links do not change.
+  - One undo gives each clip its channel back.
+  - vidcut: `clip.set` with `channel` chooses it.
+  - A linked clip of another file keeps its channel. Measured in 4 cases, also when that file has fewer channels than the choice.
+- **Track header** (p. 647):
+  - A click makes the track the target (D3).
+  - A right-click adds a video or audio track, or removes one (p. 679, D27).
+  - On the Edit page, the menu of an audio track also has Change Track Type to (pp. 808, 954, 1100). vidcut has it on the Cut page (not measured there).
+- **Overlapping video:**
+  - The highest enabled track is visible (p. 647).
+  - A disabled clip, or a track with its video off, shows what is under it.
+- **Linking** (pp. 913–916):
+  - Links, Link Clips and Linked Selection are tools of the Edit page (pp. 913–917). The Cut chapters do not name them.
+  - A picture clip and its sound clips are linked. They are one link group.
+  - An edit of one clip of a group acts on each clip of the group (p. 3875): move, trim, roll, slip, slide, split, join, delete, speed and paste.
+  - Each clip of a group moves and trims by the same amount. Thus a J/L cut stays (§8.7).
+  - The Cut page shows a picture clip and its linked sound as one item. The sound is the band along the bottom of the item (§5; pp. 646–647).
+  - **Link Clips** (pp. 916, 3875): one item in the clip menu, and Ctrl+Alt+L. Any number of picture and sound clips can be in one group.
+    - The item needs two or more selected clips. With one clip, it is off, and the context menu does not show it.
+    - When the selection is one whole group, the item has a check mark. A click unlinks each clip of the group.
+    - Else a click makes the selected clips one new group. Each selected clip leaves its old group.
+    - The rest of an old group stays one group when it has two or more clips. A clip that is left alone has no link.
+    - vidcut: `clip.unlink` also takes single clips out of their groups.
+  - **Linked Selection** (pp. 913–914): a switch on the timeline toolbar, and Ctrl+Shift+L. It is on at first.
+    - On, a click on a clip also selects its linked clips, and an edit acts on them all.
+    - Off, a clip is selected and edited alone. The clips stay in their group.
+    - The switch is the same for each timeline. It is not an undo step.
+    - A split with the switch off cuts the clip alone. The part before the cut stays in the group. The part after the cut has no link.
+    - vidcut: the switch is in the timeline options. Off, the picture and the sound of an item show apart, each on its own track, as on the Edit page.
+    - vidcut: each edit request that acts on clips by id takes `alone`, the same switch for one request.
+    - vidcut: the selection holds the clicked clip. With the switch on, the timeline draws its linked clips as selected too.
+    - vidcut: off, the linked clips of an edited clip stay where they are. They do not follow Track 1 (D21).
+  - **Out of sync** (p. 915): a linked clip that is out of sync shows a red box at the left of its name bar.
+    - The box gives a sign, then seconds:frames. 30 frames at 25 fps are 01:05.
+    - The picture has the opposite sign of the sound. A later sound gives the picture "-" and the sound "+".
+    - A slip gives the same offset as a move of the same frames.
+    - The offset counts from the moment of the link. Clips that are apart when a Link joins them are in sync. Linked clips of other media can be out of sync.
+    - A sound clip in sync with the picture has no box, also when another sound clip of the group is out of sync. The picture has a box when one of its sound clips is out of sync.
+    - vidcut: clips that no Link joined are in sync when their sources play at the same time. An example is a picture and its sound from one edit.
+    - vidcut: the picture shows the offset to its first sound clip that is out of sync. A clip with a speed change shows no offset.
+  - **The four fixes**: Slip into place, Move into place, Slip others into place and Move others into place, in the menu of the box.
+    - "Into place" changes only the clip of the box. "Others into place" changes each other clip of the group that is out of sync with it, each by its own offset.
+    - Slip changes the source start and keeps the place. Move changes the place and keeps the source start.
+    - A move writes over a clip in the way. That clip keeps its link and stays in sync.
+    - On a sound clip, the four fixes are on.
+    - On a picture with two or more sound clips, Slip into place and Move into place are off.
+    - On a picture with one sound clip, the fix that moves a clip later is off. A later sound turns off Move into place. An earlier sound turns off Move others into place.
+    - vidcut: the clip menu of a clip with an offset has the four fixes. `edit.resync` refuses a fix that is off.
+  - **Resync Clip** (p. 646, Edit Actions on the Cut page) puts a clip that slipped from the rest of the program back in sync.
+    - It does not change a linked clip that has an offset to its group. The four fixes change it.
+    - In the 5 cases of one timeline, it moves the clip on its track until its source timecode is the timeline timecode (Resolve 21.2.1).
+      - The offsets are +5, −12, −7, +5 and +10 frames. The move is the offset.
+      - The source start and the length do not change. Thus the clip does not slip.
+      - The moved clips are cameras of a Sync Bin. V1 of that timeline is on the timeline timecode.
+      - Thus a sync to the timeline timecode and a sync to the other synced clips give the same move.
+    - In 4 other cases, Resync Clip changed nothing. Each has the same two clips of one file, which starts at 01:00:00:00:
+      - Clip 1 at frame 0 plays from source frame 50. Clip 2 at frame 100 plays from source frame 300.
+      - Thus the two clips cannot both be on the timeline timecode. Clip 1 is on it only with a timeline start of 01:00:02:00. The reads do not give the start.
+      - `x-ap-p35r-bc25`: the sound of clip 1 is 10 frames late. With clip 1 selected, and with nothing selected, Resync Clip changed nothing.
+      - `x-ap-p35s-bc25`: the sound of clip 1 is slipped 10 frames. `x-ap-p35w-bc25`: it is dragged 10 frames later. Resync Clip changed nothing.
+    - What tells the 4 cases apart from the 5 cases is [not measured](../todo/gaps.md).
+    - The linked sound clip moves with the picture (1 case).
+    - The moved clip writes over the clips at its new place on its track (1 case). The clips on other tracks do not change.
+    - It also acts on a clip that shows no sync warning (1 case).
+    - The playhead does not move (5 cases). Undo takes it back in one step (1 case).
+    - The sync warning is a red icon at the lower left of a clip, before its duration (p. 711). It has no tooltip.
+      - It showed on 4 clips that Source Overwrite put down and a slip then moved. Resync Clip removed it.
+      - It did not show on 5 clips that a script put down off their timecode. Thus what sets it is [not measured](../todo/gaps.md).
+    - vidcut: Resync Clip in Edit Actions acts on the selected clip, with its linked clips. How Resolve picks the clip is not measured.
+      - It is off when no selected clip is off its source timecode, or when the selected clips that are off belong to two groups.
+      - `edit.resync` with `how` `timecode` does the same for one clip.
+      - The linked clips move with it, and it writes over the clips in the way, as in Resolve (1 case each).
+      - A clip with a speed change, or with no source timecode, does not take it (not measured).
+      - vidcut moves each clip that is off its source timecode. Thus it moves clip 1 of `x-ap-p35r-bc25`, which Resolve did not move ([todo](../todo/gaps.md)).
+      - vidcut shows no sync warning.
+
+## Decisions
+
+- **D1. Fixed playhead.**
+  - The playhead of the lower timeline is fixed by default.
+  - A Timeline Options toggle changes it.
+  - Reason: the manual calls it fixed (p. 689), but it also describes a toggle (pp. 645, 716).
+- **D21. Following Track 1** (pp. 649, 727).
+  - A clip on another track is attached to the Track 1 picture under its first frame.
+  - A clip that is linked to a Track 1 clip is attached to that clip instead. Thus the sound of a J/L cut moves with its picture.
+  - It moves with that picture, split parts included.
+  - When that Track 1 clip is deleted, the attached clip goes where Track 1 closed up.
+  - A trim of the tail of that Track 1 clip past the attached clip deletes the attached clip (p. 727).
+  - A trim of its head moves the attached clip to the new start.
+  - A Ripple Overwrite has its own rule. The new end is where the new clip ends. The old end is where the replaced part ended.
+    - A clip that starts before the new end stays where it is, and it stays whole.
+    - A clip from the old end on moves by the change in length, also past the last Track 1 clip.
+    - A clip on a video track that starts from the new end to the old end goes away.
+    - A clip on an audio track that starts there stays where it is.
+    - The first clip that moves back on a track ends the clips that stayed on that track. The clip under its first frame stops there. Clips that stayed after that frame go away.
+    - A timeline marker in the replaced part stays where it is, also past the new end.
+    - A timeline marker from the old end on moves by the change in length. It replaces a marker on the frame where it lands.
+  - Over a gap, the clip keeps its distance to the Track 1 clips around it.
+  - Clips on locked tracks do not follow.
+  - In other edits, a clip that would land on another clip moves to the next free track of its kind.
+- **D22. Rippling other tracks** (p. 721).
+  - With Ripple On, a delete or a trim of a clip on another track can ripple that track.
+  - It ripples only when Track 1 has no clips from the start of that clip on. Otherwise it leaves a gap.
+  - A delete of a timeline In–Out range takes the range out of every unlocked track, and closes them together (p. 725).
+- **D27. Track numbers are positions.**
+  - V1, V2, … count from the bottom. A1, A2, … count from the top.
+  - When a track is removed, the tracks after it get new numbers.
+  - The removal of a track with clips needs a confirmation.
+  - An edit or a move can name the next track number. This makes that track.
+  - Track 1 cannot be removed.
+  - **The track fader** has 66 px of travel:
+    - The top is +10 dB. The bottom is minus infinity.
+    - The table gives the place in px from the top, and the dB there.
+      | px | dB | px | dB | px | dB |
+      |---|---|---|---|---|---|
+      | 0 | +10 | 24 | −3.8 | 48 | −31 |
+      | 3 | +8.5 | 27 | −5.6 | 51 | −38 |
+      | 6 | +6.6 | 30 | −7.4 | 54 | −45 |
+      | 9 | +4.8 | 33 | −9.1 | 57 | −54 |
+      | 12 | +3.1 | 36 | −12 | 60 | −68 |
+      | 15 | +1.3 | 39 | −16 | 63 | −95 |
+      | 18 | −0.3 | 42 | −19 | 66 | −∞ |
+      | 21 | −2.1 | 45 | −24 | | |
+    - The ticks have no numbers. They are at these places in px from the top: 0, 17 (white, 0 dB), 35, 42.7, 47.7 and 51.7.
+    - Three or more ticks are close together from 57 to 63 px.
+    - By the table, the ticks at 35, 42.7, 47.7 and 51.7 px are about −10, −20, −30 and −40 dB.
+  - **The track fader in vidcut:**
+    - It uses straight lines between the rows of the table, from a place to dB and from dB to a place.
+    - The ticks are in the same share of the travel. The close ticks are at 57, 60 and 63 px.
+    - `volume_db` goes from −100 to +10 dB, because JSON has no infinity. −100 stands for the bottom.
+    - At −100, the number above the fader reads −∞, and the track is silent in playback and export.
+    - A track at −100 counts as not heard, as a muted track does. This applies to the meters, ducking sources and transcription.
+- **D30. Finding shots and black.**
+  - Detect Scene Cuts (p. 690) gives no algorithm.
+  - A frame starts a shot when the FFmpeg scdet score on its luma is 10 or more.
+  - The score is from 0 to 100. It is the mean difference from the frame before, or its change if that is smaller.
+  - Thus steady motion is not a cut.
+  - A frame is black when 98% of its pixels are within 10% of black.
+  - Black of 0.5 s or more is reported.
+- **D31. Boring Detector defaults** (p. 690).
+  - The manual gives none.
+  - Clips longer than 30 s are boring. Clips shorter than 10 frames are jump cuts.
+  - It looks at video tracks.
+  - Its settings are view options, kept between runs. They are not part of the project.
+- **D43. Enlarging a track** (pp. 647, 678).
+  - The enlarged track is three times its height, and at least 180 px.
+  - In a short timeline, the other tracks shrink first, to a line each.
+  - It is a view, like the zoom. It is not in the project or in the undo history.

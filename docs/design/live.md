@@ -278,14 +278,14 @@ The bar and the Jobs button:
   - Why a thread: a stalled network drive can hold a file check for long.
 - It sends `Msg::Missing` when either set changes. The end of a proxy job makes it look again at once.
 - Missing means absent, or a path from another system.
-- The UI marks missing media in the pool and the timeline. It offers Relink Media (`media.relink`), and the viewer shows Media Offline ([spec §3](../spec.md#3-media-pool-ch-34-pp-653675)).
+- The UI marks missing media in the pool and the timeline. It offers Relink Media (`media.relink`), and the viewer shows Media Offline ([spec §3](../spec/media-pool.md#3-media-pool-ch-34-pp-653675)).
 - The clips of removed media (`Media::removed`) are offline in the same way. Their files are not watched.
   - The timeline paints them in the offline color.
   - The plan plays them with no sound, and their picture is Media Offline (`render::flatten`).
   - The timeline viewer shows that picture with no label on it. A source viewer shows their name (`offline_name`).
 - The pool marks a lost proxy LOST PROXY.
 - While proxies play, a proxy that is lost or back reloads the plans of the viewers. Thus they play the original or the proxy again.
-- `Live::make_proxies` makes a lost proxy again when the automatic rules pick its media ([spec D41](../spec.md#12-decisions-on-gaps-and-contradictions)).
+- `Live::make_proxies` makes a lost proxy again when the automatic rules pick its media ([spec D41](../spec/media-pool.md#decisions)).
 
 ## IPC and the registry
 
@@ -331,7 +331,7 @@ The bar and the Jobs button:
 - The keys that a separate window does not use go to the main window in the next frame (`dialog::take_forwarded_keys`). Thus the shortcuts work there too.
   - Held keys do not go. Thus K with J or L works only in the main window.
 
-**The Audio page** ([spec §9.1](../spec.md#91-audio-page-pp-37483753-37673772)).
+**The Audio page** ([spec §9.1](../spec/audio-page.md#91-audio-page-pp-37483753-37673772)).
 
 - `audio_page_ui` draws the panels of the page. `AudioPage` holds the switches of its Mixer, meters, Media tab and Inspector.
   - While the page shows, `gui.show` and `gui.close` set these switches (`AudioPage::panel`). On the other pages, they act on the panels of those pages.
@@ -351,7 +351,7 @@ The bar and the Jobs button:
   - `viewer_meter` puts its mute button past the right edge of the meter. The button takes no space in the panel.
 - The Export page and the Audio page hold the viewer on the timeline (`hold_timeline_viewer`). A switch to another page sets the earlier mode again (`free_viewer`).
 
-**The Effects page** ([spec §8.19](../spec.md#819-compositions-pp-1332-1385-1403-1420-21082111-2472-2480-2483-24902492-2500)).
+**The Effects page** ([spec §8.19](../spec/compositions.md#819-compositions-pp-1332-1385-1403-1420-21082111-2472-2480-2483-24902492-2500)).
 
 - `EffectsPage` holds the page that shows, the selected nodes and the nodes of the two viewers of each clip (`viewed`). It also holds the state of the Node Editor and of a mask drag.
 - The Node Editor is `node_editor::show`. The Color page uses it too.
@@ -482,7 +482,7 @@ The bar and the Jobs button:
 - `Rows::layout` lays out the rows of the lower timeline from the bottom, and shrinks them to fit, down to a minimum.
 - When they still overflow, the wheel (`scroll_rows`) and the scrollbar (`row_scrollbar`) lift them (`TimelineView::rows_lift`, `Rows::overflow`).
 
-**Sound bands** ([spec §5](../spec.md#5-dual-timeline-pp-66-643646-689692-716718)).
+**Sound bands** ([spec §5](../spec/timeline.md#5-dual-timeline-pp-66-643646-689692-716718)).
 
 - With Linked Selection on, `Rows::layout` gives a row to each video track.
   - It gives a row to an audio track only when the track is above the label track of the main track (`own_rows`).
@@ -517,14 +517,14 @@ The bar and the Jobs button:
   - With no track in `geometry::heard_on`, a click sends nothing.
 - The row of an audio track keeps its own Mute, which sets only that track.
 
-**Clip volume** ([spec D77](../spec.md#12-decisions-on-gaps-and-contradictions)).
+**Clip volume** ([spec D77](../spec/audio.md#decisions)).
 
 - `paint::volume_line` draws the volume line of each clip with sound. With volume keyframes, the line is the curve (`geometry::curve_y`), with a mark on each keyframe.
 - `geometry::volume_target` finds the handle, keyframe or line under the pointer (`OnVolume`).
 - The drags are `Gesture::Volume`, `Gesture::Key` and `Gesture::KeyHandle`. They send `keyframes.set` and `keyframes.move`, in one `apply`.
 - `Preview::gains` draws the dragged gains. On release, `Workspace::trim_sent` shows them until the project has them.
 
-**Clip fades** ([spec §9](../spec.md#9-audio-pp-642-649650-743744-771-773-778779)).
+**Clip fades** ([spec §9](../spec/audio.md#9-audio-pp-642-649650-743744-771-773-778779)).
 
 - On the Audio page, `paint::fade_ramps` shades each fade and draws its curve (`SoundFade::along`). `paint::fade_handles` draws the handles.
 - `Look::fades` and `Rows::audio_page` turn them on. The Cut page shows no fades.
@@ -535,7 +535,7 @@ The bar and the Jobs button:
 - The Batch Fades window is `batch_fades::BatchDialog`. `TimelineView::batch_last` keeps its last `Settings` for the next window.
 - `shape_button` draws each shape of `fades::SHAPES`. Apply sends `clip.batch_fades` and waits for the result (`Ask`).
 
-**Speed keyframes** ([spec D48](../spec.md#12-decisions-on-gaps-and-contradictions)).
+**Speed keyframes** ([spec D48](../spec/editing.md#decisions)).
 
 - `paint::speed_marks` draws the strip of a clip with speed keyframes (`geometry::speed_strip`): a line at each speed keyframe and the speed of each section.
 - `geometry::speed_labels` places the speeds. The paint, the pointer and the clicks use the same places (`geometry::speed_label_at`).
@@ -558,7 +558,7 @@ The bar and the Jobs button:
   - `Selection::keep_order` removes each item that left the selection and adds each new item at the end. Items that come in one request count clips first.
   - Its `first` is the first item of `order`.
 
-**Titles** ([spec §8.14](../spec.md#814-titles-pp-762764-11761178)).
+**Titles** ([spec §8.14](../spec/titles.md#814-titles-pp-762764-11761178)).
 
 - The Title section (`TitleDialog`) works out the title of its fields (`title_of`). When the user leaves a field, the changes go as one `titles.set`. A change on each line of a lower third goes as one `titles.set` for each line.
 - The onscreen controls (`onscreen::Grab`, `Workspace::title_controls`) box each title from one upright drawing of `burn::title`. They send one `titles.set` when a drag ends.
@@ -611,7 +611,7 @@ The bar and the Jobs button:
   - `Workspace::scopes_menu` is in the View menu and in the header of the viewer. Each button sends `viewer.scopes`.
   - `Workspace::scope_options` gives the options of one scope. The submenus of `Workspace::scopes_menu` and the popup of the options button of each scope show it.
   - `Workspace::scope_column` takes a column at the right of the viewer's area. `Workspace::paint_scopes` paints each scope with its marks in egui ([gpu](gpu.md#the-scopes)).
-- `Workspace::picture_controls` boxes the handles through the `place::Placing` of the picture ([spec §8.15](../spec.md#815-transform-and-crop-pp-766768)).
+- `Workspace::picture_controls` boxes the handles through the `place::Placing` of the picture ([spec §8.15](../spec/transform.md#815-transform-and-crop-pp-766768)).
   - The handles work about the anchor point (`Shown::pivot`, from `place::anchored`).
   - A drag of the cross (`Hold::Anchor`), or Alt on the turn handle, moves the anchor point to a point of the screen (`Shown::anchor_to`).
   - A move snaps the middle of the picture as drawn, not its `position`.
@@ -953,7 +953,7 @@ The bar and the Jobs button:
   - The tray and the tab share one `Editor`. Thus a selection in one shows in the other.
   - `Editor::tray` tells which of the two draws. A box and the ease menu stay in the one where they started.
 
-**Silence stripes** ([spec §9](../spec.md#9-audio-pp-642-649650-743744-771-773-778779)).
+**Silence stripes** ([spec §9](../spec/audio.md#9-audio-pp-642-649650-743744-771-773-778779)).
 
 - `SilenceDialog` keeps the dry run of Ripple Delete Silence as `Stripe`s, and the user's edits to them (`stripe_press`, `stripe_drag`, `silence_keys`).
 - A changed setting runs the dry run again, and replaces the stripes and their edits.
@@ -1022,7 +1022,7 @@ The bar and the Jobs button:
 - `Boxing` keeps the start of the box from the top of the content. Thus the start stays on its clip when the wheel scrolls the pool.
 - On release, one `selection.set` carries the new selection (`boxed`).
 
-**The pool's cards** ([spec §3](../spec.md#3-media-pool-ch-34-pp-653675)).
+**The pool's cards** ([spec §3](../spec/media-pool.md#3-media-pool-ch-34-pp-653675)).
 
 - `Workspace::cards` draws the Metadata view. `cluster` gives the heading of each card, and `main_description` gives its first line. `card_row` draws each other line. Each run of one heading is a block of rows, and only the rows in view are drawn.
 - `Workspace::tile_picture` draws the picture of a tile and of a card.
@@ -1045,7 +1045,7 @@ The bar and the Jobs button:
 - Its changes go as requests, for example `media.leave_out`, `edit.ripple_delete_words` and `media.words.set`. Its cuts on the timeline ask for `quiet` edges.
 - On the timeline, Cut, Copy and Paste send `edit.cut`, `edit.copy` and `edit.paste` with the range of the words. The core keeps the clips that come back as its clipboard.
 
-**Rows that do not fit** ([spec D72](../spec.md#12-decisions-on-gaps-and-contradictions)).
+**Rows that do not fit** ([spec D72](../spec/layout.md#decisions)).
 
 - The bars of the window are each a `Row` that `Workspace::fit_row` lays out.
 - It draws the items once a frame in an invisible sizing pass, to measure them. Why: the font and padding of the theme count, and a label like Jobs (2) counts.
@@ -1061,7 +1061,7 @@ The bar and the Jobs button:
 
 **The two-up and Multi Source**: `Cells` owns their players on the UI thread. `Screens` draws them.
 
-**Multi Source** ([spec §4.1](../spec.md#41-modes)).
+**Multi Source** ([spec §4.1](../spec/viewer.md#41-modes)).
 
 - `multicam::source_grid` works out the cameras of the pool's files and closes the gaps between the files.
 - `SourceContent::Multi` loads `render::camera_tape` in the source player. The plan has the active camera's files at their places and black around them. Thus the transport and the sound work as in the other source modes.
@@ -1074,7 +1074,7 @@ The bar and the Jobs button:
 - `SourceLining::Grid` is the reference rule of Source Overwrite in the grid. Why: it is not the rule of the Media tab.
 - `Workspace::multi_view` gives each cell the frame of its file. `Workspace::camera_grid` draws the grid.
 
-**The Sync Bin** ([spec §7.4](../spec.md#74-sync-bin-pp-708710)).
+**The Sync Bin** ([spec §7.4](../spec/edit-functions.md#74-sync-bin-pp-708710)).
 
 - `LeftTab::SyncBin` is only a state of the GUI. Live has no Sync Bin mode. Thus the grid runs on `ViewerMode::Timeline`, and the transport and the sound stay the timeline's.
 - `multicam::sync_rows` works out the rows at a time, from the stored rows of a group or by `ruled_rows` on the timecodes. A `SyncRow` holds its files, and `media` and `frame` name the file at that time. `frame` counts the frames of the file.
@@ -1085,7 +1085,7 @@ The bar and the Jobs button:
 - The player stops at the end of its plan. Thus `SyncBin` holds a playhead past the timeline's end for the GUI, and the requests take it as `at`.
 - `Workspace::sync_overwrite` waits for the answer of the edit with `Ask`, because only a done edit returns to the grid.
 
-**The Sync Clips window** ([spec §7.5](../spec.md#75-sync-clips-window-pp-706708)).
+**The Sync Clips window** ([spec §7.5](../spec/edit-functions.md#75-sync-clips-window-pp-706708)).
 
 - `SyncClips` holds the rows in the GUI, as `GroupRow` values. Only Save Sync writes to the project, so Cancel has nothing to undo and the history has one entry.
 - Auto Sync sends `multicam.layout` with `Ask`, because a sync by sound can take long and must not hold the window. `SyncClips` keeps `files`, all files at open, so a file that a drag dropped comes back.
@@ -1102,7 +1102,7 @@ The bar and the Jobs button:
 - The clock of that `Player` is the window's playhead. Live does not know it, so the transport and the timeline's playhead do not move.
 - `nudge_of` finds the action of each key event with `owner`, as the other shortcuts do.
 
-**J and L with K held** ([spec D54](../spec.md#12-decisions-on-gaps-and-contradictions)). `Shuttle` tells a tap from a hold by the time between the press and the release of a key. It gives a frame step, slow play or its stop, for the player or for Dynamic Trim.
+**J and L with K held** ([spec D54](../spec/viewer.md#decisions)). `Shuttle` tells a tap from a hold by the time between the press and the release of a key. It gives a frame step, slow play or its stop, for the player or for Dynamic Trim.
 
 ## Themes and keys
 
@@ -1181,7 +1181,7 @@ The Keyboard Customization window:
 
 ## From a key press to a frame
 
-Ctrl+B splits at the playhead ([spec §8.5](../spec.md#85-split-pp-646-723-950)):
+Ctrl+B splits at the playhead ([spec §8.5](../spec/editing.md#85-split-pp-646-723-950)):
 
 ```mermaid
 sequenceDiagram
