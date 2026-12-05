@@ -9412,12 +9412,16 @@ pub enum GuiPanel {
     /// The Inspector tab, in the Media tab's place: the transform, crop
     /// and Dynamic Zoom of the selected clips, as numbers to type or drag.
     Inspector,
-    /// The Keyframes tab, in the Media tab's place: the keyed values of
-    /// the first selected clip.
+    /// The Keyframes tab: the keyed values of the first selected clip. On
+    /// the Edit page it is a panel of its own at the left of the viewers.
+    /// On the other pages it takes the Media tab's place.
     Keyframes,
     /// The keyframe tray under the timeline's tracks: the keyed values of
     /// the first selected clip, on the timeline's time.
     KeyframeTray,
+    /// The Keyframes tab in a window of its own, on the Edit page. Closing
+    /// it puts the tab back in its panel.
+    KeyframeWindow,
     /// The viewer's Transform handles on the selected clip: move, zoom,
     /// stretch and turn its picture.
     Transform,

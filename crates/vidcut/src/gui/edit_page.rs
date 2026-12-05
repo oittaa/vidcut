@@ -13,6 +13,7 @@ use super::workspace::{BOTTOM_SHARE, Workspace};
 
 const SIDE_WIDTH: f32 = 380.0;
 const SIDE_LEAST: f32 = 260.0;
+const KEYS_WIDTH: f32 = 560.0;
 const MIXER_WIDTH: f32 = 320.0;
 const VIEWERS_LEAST: f32 = 220.0;
 const VIEWER_GAP: f32 = 6.0;
@@ -67,6 +68,8 @@ pub struct EditPage {
     pub left: Option<EditLeft>,
     pub inspector: bool,
     pub source: bool,
+    pub keyframes: bool,
+    pub key_window: bool,
     pub bin: Bin,
     pub bins: bool,
     pub index: IndexTab,
@@ -78,6 +81,8 @@ impl Default for EditPage {
             left: Some(EditLeft::Media),
             inspector: false,
             source: true,
+            keyframes: false,
+            key_window: false,
             bin: Bin::Toolbox,
             bins: true,
             index: IndexTab::Edits,
@@ -116,6 +121,7 @@ impl EditPage {
         match panel {
             GuiPanel::Inspector => self.inspector = true,
             GuiPanel::SourceViewer => self.source = true,
+            GuiPanel::Keyframes => self.keyframes = true,
             _ => {
                 let Some((left, bin, index)) = Self::place(panel) else {
                     return false;
@@ -136,6 +142,10 @@ impl EditPage {
         match panel {
             GuiPanel::Inspector => self.inspector = false,
             GuiPanel::SourceViewer => self.source = false,
+            GuiPanel::Keyframes => {
+                self.keyframes = false;
+                self.key_window = false;
+            }
             _ => {
                 let Some(place) = Self::place(panel) else {
                     return false;
@@ -158,6 +168,7 @@ impl EditPage {
         match panel {
             GuiPanel::Inspector => Some(self.inspector),
             GuiPanel::SourceViewer => Some(self.source),
+            GuiPanel::Keyframes => Some(self.keyframes),
             _ => Self::place(panel).map(|place| self.is_open(place)),
         }
     }
@@ -218,6 +229,13 @@ impl Workspace {
         match self.effects_page.page {
             Page::Edit => self.edit_page.inspector = true,
             _ => self.left = LeftTab::Inspector,
+        }
+    }
+
+    pub(super) fn open_keyframes(&mut self) {
+        match self.effects_page.page {
+            Page::Edit => self.edit_page.keyframes = true,
+            _ => self.left = LeftTab::Keyframes,
         }
     }
 
@@ -283,10 +301,21 @@ impl Workspace {
         if !page.shows(EditLeft::Media) {
             self.pool_gone();
         }
+        let docked = page.keyframes && !page.key_window;
+        if docked {
+            egui::Panel::left("edit-keyframes")
+                .resizable(true)
+                .default_size(KEYS_WIDTH)
+                .min_size(SIDE_LEAST)
+                .frame(theme::card(panel))
+                .show(ui, |ui| {
+                    theme::decorated(ui, Deco::Card, |ui| self.keyframe_panel(ui))
+                });
+        }
         if !self.library_titles_shown() {
             self.end_title_hover();
         }
-        if !self.key_tray {
+        if !self.key_tray && !page.keyframes {
             self.key_editor.leave();
         }
         self.sync_tick();
