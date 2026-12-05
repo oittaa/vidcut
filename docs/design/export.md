@@ -1561,6 +1561,24 @@ Clips that share a Pre-Clip and a Post-Clip grade ([spec §8.33](../spec/color-g
   - `group_items` draws the group items in the menu of the thumbnail at the playhead. `Workspace::group_act` sends their requests.
   - Collapse Group Grades and Remove from Group send each target clip that is in a group.
 
+## Grade versions
+
+The versions of the grade of a clip ([spec §8.36](../spec/color-grades.md#836-grade-versions-pp-157158-3054-31103111-33513360)):
+
+- `Clip::versions` holds `GradeVersions`: the local versions (`GradeVersion`) and the number of the version in use.
+  - The version in use holds no grade. Its grade is `Picture::grade`.
+  - The render, the stills, the copies and each grade request read and write `Picture::grade`. A version adds no case to them.
+  - `Clip::grades` and `Clip::grades_mut` give the grade of the clip and the grades of its other versions.
+  - `ops::grade::count_layers` and `ops::shared::each_node` walk them. A stored version then keeps its layers and its shared nodes current.
+- `ops::grade_versions` holds the edits: `add`, `load`, `rename` and `remove`.
+  - `load` puts the grade of the clip into the version that it leaves. It then moves the grade of the new version into `Picture::grade` (`ops::grade::put_whole`).
+  - `validate` refuses a version list with no version, a wrong `current`, or a grade in the version in use (`ops::grade_versions::problem`).
+- OTIO keeps `Clip::versions` in the metadata of vidcut. The import unlinks the shared nodes in each version (`Grade::unshared`).
+- The GUI:
+  - `version_items` draws Local Versions in the menu of the thumbnail at the playhead. `Workspace::version_act` sends their requests.
+  - `Versions` holds the Version Name dialog (`version_name_window`).
+  - `Workspace::grade_version_menu` is Color > Grade Version. `strip_targets` gives the selected thumbnails and the clip at the playhead.
+
 ## Compositions
 
 The composition of a picture ([spec §8.19](../spec/compositions.md#819-compositions-pp-1332-1385-1403-1420-21082111-2472-2480-2483-24902492-2500), [model](model.md#compositions)):

@@ -775,6 +775,10 @@ pub struct Settings {
     /// nodes 1 to this number of each clip. Left out at 0.
     #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub preserve_nodes: u8,
+    /// The names that the Version Name dialog offers, ten at most. Left out
+    /// while there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub version_names: Vec<String>,
 }
 
 /// How an applied grade of a still gives its keyframes.
@@ -832,6 +836,7 @@ impl Default for Settings {
             loudness_scale: LoudnessScale::Ebu9,
             apply_keys: ApplyKeys::None,
             preserve_nodes: 0,
+            version_names: Vec::new(),
         }
     }
 }
@@ -3382,6 +3387,41 @@ pub struct Clip {
     /// multicam clip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub angle: Option<u32>,
+    /// The versions of its grade. Left out while it has one version with no
+    /// name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub versions: Option<GradeVersions>,
+}
+
+/// The local versions of the grade of a clip. The clip uses one of them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct GradeVersions {
+    /// The versions, the default version first. A clip has one at least.
+    pub local: Vec<GradeVersion>,
+    /// The number of the version in use, from 1.
+    pub current: usize,
+}
+
+/// A version of the grade of a clip.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct GradeVersion {
+    /// The name. Left out with no name: the version shows `Version` and its
+    /// number.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// The grade. The version in use leaves it out: its grade is the grade
+    /// of the picture of the clip. Left out at its usual value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade: Option<Grade>,
+}
+
+impl GradeVersion {
+    pub fn shown(&self, number: usize) -> String {
+        match self.name.is_empty() {
+            true => format!("Version {number}"),
+            false => self.name.clone(),
+        }
+    }
 }
 
 /// The motion path of a pattern of a tracker: where its thing is on the
@@ -12966,6 +13006,20 @@ impl ClipAudio {
 }
 
 impl Clip {
+    pub fn grades(&self) -> impl Iterator<Item = &Grade> {
+        let live = self.picture.as_ref().and_then(|x| x.grade.as_ref());
+        let kept = (self.versions.iter()).flat_map(|v| v.local.iter());
+        live.into_iter()
+            .chain(kept.filter_map(|v| v.grade.as_ref()))
+    }
+
+    pub fn grades_mut(&mut self) -> impl Iterator<Item = &mut Grade> {
+        let live = self.picture.as_mut().and_then(|x| x.grade.as_mut());
+        let kept = (self.versions.iter_mut()).flat_map(|v| v.local.iter_mut());
+        live.into_iter()
+            .chain(kept.filter_map(|v| v.grade.as_mut()))
+    }
+
     pub fn tied_with(&self, o: &Clip) -> bool {
         self.link.is_some() && self.link == o.link
     }
@@ -13835,6 +13889,7 @@ impl Cue {
             linked_at: None,
             color_group: None,
             angle: None,
+            versions: None,
         }
     }
 

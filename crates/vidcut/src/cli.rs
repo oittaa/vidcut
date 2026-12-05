@@ -182,6 +182,10 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("color_group.rename", &["group", "name"]),
     ("color_group.remove", &["group"]),
     ("color_group.collapse", &["clips"]),
+    ("grade.version.add", &["clips"]),
+    ("grade.version.load", &["clips", "version"]),
+    ("grade.version.rename", &["clips", "version", "name"]),
+    ("grade.version.remove", &["clips"]),
     ("gallery.apply", &["still", "clips"]),
     ("gallery.append", &["still", "clips"]),
     ("gallery.label", &["still", "label"]),
@@ -358,6 +362,10 @@ const GROUPS: &[(&str, &str)] = &[
     (
         "grade.sizing",
         "The Input Sizing of a clip: its pan, tilt, zoom and rotation",
+    ),
+    (
+        "grade.version",
+        "Versions of a clip's grade: add, load, rename and delete",
     ),
     ("grade.window", "Windows of the correctors of a grade"),
     (

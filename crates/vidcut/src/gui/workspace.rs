@@ -173,6 +173,7 @@ pub struct Workspace {
     pub(super) sync_clips: super::sync_clips::SyncClips,
     pub(super) gallery: super::gallery::Gallery,
     pub(super) color_groups: super::color_groups::ColorGroups,
+    pub(super) versions: super::versions::Versions,
 }
 
 const ALONE: [&str; 10] = [
@@ -324,6 +325,7 @@ impl Workspace {
             sync_clips: Default::default(),
             gallery: Default::default(),
             color_groups: Default::default(),
+            versions: Default::default(),
         }
     }
 
@@ -2757,6 +2759,7 @@ impl Workspace {
         if color {
             self.keep_color_group();
             self.color_group_windows(&ctx);
+            self.version_name_window(&ctx);
         }
         let pool = match self.left {
             LeftTab::Hidden => 0.0,

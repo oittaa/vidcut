@@ -18,6 +18,7 @@ pub mod grade;
 pub mod grade_keys;
 pub mod grade_masks;
 pub mod grade_mattes;
+pub mod grade_versions;
 pub mod grade_windows;
 pub mod input_sizing;
 pub mod keyframes;
@@ -317,6 +318,7 @@ pub(crate) fn block_clip(
         linked_at: None,
         color_group: None,
         angle: None,
+        versions: None,
     }
 }
 
@@ -420,6 +422,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
         linked_at: None,
         color_group: None,
         angle: None,
+        versions: None,
     })
 }
 

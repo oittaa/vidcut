@@ -6487,6 +6487,30 @@ fn mutate(
             ops::color_groups::collapse(p, &ids)?;
             Value::Null
         }
+        Request::GradeVersionAdd { clips, name } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            ops::grade_versions::add(p, &ids, name.as_deref())?;
+            Value::Null
+        }
+        Request::GradeVersionLoad { clips, version } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            ops::grade_versions::load(p, &ids, *version)?;
+            Value::Null
+        }
+        Request::GradeVersionRename {
+            clips,
+            version,
+            name,
+        } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            ops::grade_versions::rename(p, &ids, *version, name)?;
+            Value::Null
+        }
+        Request::GradeVersionRemove { clips, version } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            ops::grade_versions::remove(p, &ids, *version)?;
+            Value::Null
+        }
         Request::GalleryAlbumRemove { album } => {
             ops::gallery::remove_album(p, album)?;
             Value::Null
@@ -8944,6 +8968,7 @@ fn place_imported(
                 linked_at: None,
                 color_group: c.color_group.clone().filter(|_| keep_ids),
                 angle: c.compound.as_ref().and_then(|ic| ic.angle),
+                versions: c.versions.clone(),
             };
             clip.linked_at = clip.link.and(c.linked_at);
             if !clip.takes_speed() {
@@ -9101,6 +9126,7 @@ fn place_imported(
             linked_at: c.link.and(c.linked_at),
             color_group: c.color_group.clone().filter(|_| keep_ids),
             angle: None,
+            versions: c.versions.clone(),
         });
         placed.insert(track_of(&c.track));
     }
@@ -12372,6 +12398,17 @@ fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> Result<()> {
             )));
         }
         p.settings.preserve_nodes = n;
+    }
+    if let Some(names) = &set.version_names {
+        let names: Vec<String> = (names.iter())
+            .map(|n| n.trim().to_owned())
+            .filter(|n| !n.is_empty())
+            .collect();
+        let most = ops::grade_versions::VERSION_NAMES;
+        if names.len() > most {
+            return Err(Error::invalid(format!("give {most} version names at most")));
+        }
+        p.settings.version_names = names;
     }
     if let Some(names) = &set.node_stack_layers {
         let most = ops::grade::NODE_STACK_LAYERS;

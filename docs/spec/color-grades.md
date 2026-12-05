@@ -405,3 +405,48 @@
   - An OTIO file keeps the groups, their grades and the group of each clip in the metadata of vidcut.
   - Each group edit is one undo step. vidcut has one undo history for all clips and modes ([todo](../todo/color-gallery.md)).
   - Group versions, the Grouped filter, a mode for each timeline and Ripple Node Changes to Current Group come later ([todo](../todo/color-gallery.md)).
+
+### 8.36 Grade versions (pp. 157–158, 3054, 3110–3111, 3351–3360)
+
+- **The manual**:
+  - Each grade of a clip is a version. A clip can have more than one version. It uses one of them at a time (p. 3351).
+  - A clip has local versions and remote versions (pp. 3351, 3356).
+    - A local version is of the clip in its timeline. A change of it does not change another clip (p. 3351).
+    - Clips that use remote versions and have the same source clip in the Media Pool share their remote versions, in all timelines (pp. 3351, 3353).
+  - The first version of a clip is a local version, Version 1. It is the default version, the first version in the list (pp. 3351, 3359).
+  - In the Color section of the General Options of the Project Settings, "Use local version for new clips in timeline" is on by default (pp. 157, 3352).
+    - Off, the clips that are added to a timeline after the change use remote versions.
+  - Color > Grade Version > Add (Ctrl+Y) adds a version to each selected clip (p. 3357):
+    - The new version is of the kind in use. Its name is "Version" and a number.
+    - It gets the keyframes and the motion tracking of the version that was in use.
+  - Create New Version in the Local Versions or the Remote Versions submenu opens a dialog (pp. 3357–3358):
+    - The dialog has a name, "Copy all marks" or "Copy the first mark only", and a list of the names of the project settings.
+    - With both choices, the new version gets the motion tracking.
+  - The submenu of a version has Load, Rename and Delete. Delete is not for the version in use (p. 3358).
+  - Rename opens the Version Name dialog. The name then shows under the thumbnail (p. 3358).
+  - The Versions section of the General Options of the Project Settings has ten names for the list of the Version Name dialog (pp. 157–158, 3358).
+  - Delete All Versions deletes each version but the version in use. Local Versions and Remote Versions each have one for their kind (p. 3358).
+  - Delete Unused Versions deletes the unused versions of the kind in use. The version in use then becomes the default version (p. 3360).
+  - Color > Grade Version > Default (Ctrl+U) goes to the default version (p. 3359).
+  - A double-click on the text under a thumbnail shows the codec, the clip name, or the version name or number in turn (pp. 3110–3111).
+    - A local version shows (L). A version with no name shows "Version" and its number (p. 3111).
+  - The outline around the number of a graded clip is double when the clip has more versions (p. 3054).
+  - The Deliver page renders the version in use of each clip (p. 3360).
+- vidcut:
+  - The `versions` of a clip list its local versions, the default version first. `current` is the number of the version in use, from 1.
+    - The grade of the version in use is the grade of the clip. The other versions hold their own grades.
+    - A clip with one version with no name leaves `versions` out.
+  - `grade.version.add` adds a version to each clip, and the clip then uses it. Its name is `name`, or "Version" and a number.
+  - `grade.version.load` loads a version, and `grade.version.rename` renames one.
+  - `grade.version.remove` deletes a version. With no `version`, it deletes each version but the version in use.
+  - Color > Grade Version has Add (Ctrl+Y) and Default (Ctrl+U). Each acts on the selected thumbnails and the clip at the playhead.
+  - The menu of the thumbnail at the playhead has Local Versions:
+    - Create New Version opens the Version Name dialog. OK then adds the version with that name.
+    - Each version has Load, Rename and Delete. The version in use has a tick.
+    - Delete All Versions keeps only the version in use.
+  - The Version Name dialog has Name, and Preset with the names of the project settings.
+  - Project Settings > Versions has the ten names. `project.set` sets them as `version_names`.
+  - The text under a thumbnail goes from the codec to the clip name, and then to the version with (L). `clip_label` `version` sets it.
+  - Each version request is one undo step.
+  - An OTIO file keeps the versions of each clip in the metadata of vidcut.
+  - vidcut: the clips have no remote versions yet ([todo](../todo/versions.md)).
