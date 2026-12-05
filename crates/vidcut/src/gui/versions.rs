@@ -2,6 +2,7 @@ use eframe::egui;
 use egui_phosphor::regular::CHECK;
 use serde_json::json;
 use vidcut_core::model::{Clip, GradeVersion, Project};
+use vidcut_core::ops::grade_versions::fresh_name;
 
 use super::dialog;
 use super::workspace::Workspace;
@@ -11,6 +12,7 @@ struct Naming {
     version: Option<usize>,
     text: String,
     focus: bool,
+    first_mark_only: bool,
 }
 
 #[derive(Default)]
@@ -24,6 +26,7 @@ pub(super) enum VersionAct {
     Rename(usize),
     Delete(usize),
     DeleteAll,
+    DeleteUnused,
 }
 
 fn listed(c: &Clip) -> (Vec<GradeVersion>, usize) {
@@ -35,7 +38,14 @@ fn listed(c: &Clip) -> (Vec<GradeVersion>, usize) {
 
 pub(super) fn version_label(c: &Clip) -> String {
     let (local, current) = listed(c);
-    format!("{} (L)", local[current - 1].shown(current))
+    local[current - 1].shown(current)
+}
+
+fn item(ui: &mut egui::Ui, on: bool, text: &str, a: VersionAct, act: &mut Option<VersionAct>) {
+    if ui.add_enabled(on, egui::Button::new(text)).clicked() {
+        *act = Some(a);
+        ui.close();
+    }
 }
 
 pub(super) fn version_items(
@@ -48,32 +58,30 @@ pub(super) fn version_items(
         return;
     };
     let (local, current) = listed(c);
-    let mut pick = |ui: &mut egui::Ui, on: bool, text: &str, a: VersionAct| {
-        if ui.add_enabled(on, egui::Button::new(text)).clicked() {
-            *act = Some(a);
-            ui.close();
-        }
-    };
+    let more = local.len() > 1;
     ui.menu_button("Local Versions", |ui| {
-        pick(ui, true, "Create New Version", VersionAct::Create);
+        item(ui, true, "Create New Version", VersionAct::Create, act);
         ui.separator();
         for (i, v) in local.iter().enumerate() {
             let n = i + 1;
             let mark = if n == current { CHECK } else { "   " };
             ui.menu_button(format!("{mark}  {}", v.shown(n)), |ui| {
-                pick(ui, true, "Load", VersionAct::Load(n));
-                pick(ui, true, "Rename", VersionAct::Rename(n));
-                pick(ui, n != current, "Delete", VersionAct::Delete(n));
+                item(ui, true, "Load", VersionAct::Load(n), act);
+                item(ui, true, "Rename", VersionAct::Rename(n), act);
+                item(ui, n != current, "Delete", VersionAct::Delete(n), act);
             });
         }
         ui.separator();
-        pick(
-            ui,
-            local.len() > 1,
-            "Delete All Versions",
-            VersionAct::DeleteAll,
-        );
+        item(ui, more, "Delete All Versions", VersionAct::DeleteAll, act);
     });
+    ui.separator();
+    item(
+        ui,
+        more,
+        "Delete Unused Versions",
+        VersionAct::DeleteUnused,
+        act,
+    );
 }
 
 impl Workspace {
@@ -85,36 +93,33 @@ impl Workspace {
             return;
         };
         let (local, _) = listed(c);
+        let naming = |version: Option<usize>, text: String| Naming {
+            clips: clips.clone(),
+            version,
+            text,
+            focus: true,
+            first_mark_only: false,
+        };
         match act {
             VersionAct::Create => {
-                self.versions.naming = Some(Naming {
-                    clips,
-                    version: None,
-                    text: format!("Version {}", local.len() + 1),
-                    focus: true,
-                });
+                self.versions.naming = Some(naming(None, fresh_name(&local)));
             }
             VersionAct::Rename(n) => {
-                self.versions.naming = Some(Naming {
-                    clips,
-                    version: Some(n),
-                    text: local.get(n - 1).map(|v| v.shown(n)).unwrap_or_default(),
-                    focus: true,
-                });
+                let text = local.get(n - 1).map(|v| v.shown(n)).unwrap_or_default();
+                self.versions.naming = Some(naming(Some(n), text));
             }
-            VersionAct::Load(n) => {
-                self.send(
-                    "grade.version.load",
-                    json!({ "clips": clips, "version": n }),
-                );
-            }
-            VersionAct::Delete(n) => {
-                self.send(
-                    "grade.version.remove",
-                    json!({ "clips": clips, "version": n }),
-                );
-            }
+            VersionAct::Load(n) => self.send(
+                "grade.version.load",
+                json!({ "clips": clips, "version": n }),
+            ),
+            VersionAct::Delete(n) => self.send(
+                "grade.version.remove",
+                json!({ "clips": clips, "version": n }),
+            ),
             VersionAct::DeleteAll => self.send("grade.version.remove", json!({ "clips": clips })),
+            VersionAct::DeleteUnused => {
+                self.send("grade.version.remove_unused", json!({ "clips": clips }));
+            }
         }
     }
 
@@ -127,7 +132,11 @@ impl Workspace {
         };
         let (mut open, mut ok) = (true, false);
         let mut cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        dialog::window(ctx, "Version Name", &mut open, |ui| {
+        let title = match n.version {
+            Some(_) => "Version Name",
+            None => "New Version",
+        };
+        dialog::window(ctx, title, &mut open, |ui| {
             let mut enter = false;
             dialog::form(ui, "version-name-form", |ui| {
                 dialog::row(ui, "Name", |ui| {
@@ -161,6 +170,15 @@ impl Workspace {
                             });
                     });
                 }
+                if n.version.is_none() {
+                    dialog::row(ui, "Options", |ui| {
+                        dialog::switch(ui, |ui| {
+                            let only = &mut n.first_mark_only;
+                            ui.selectable_value(only, false, "Copy All Marks");
+                            ui.selectable_value(only, true, "Copy First Mark Only");
+                        });
+                    });
+                }
             });
             let named = !n.text.trim().is_empty();
             dialog::footer(ui, |ui| {
@@ -185,7 +203,11 @@ impl Workspace {
             ),
             None => self.send(
                 "grade.version.add",
-                json!({ "clips": n.clips, "name": name }),
+                json!({
+                    "clips": n.clips,
+                    "name": name,
+                    "first_mark_only": n.first_mark_only,
+                }),
             ),
         }
     }
@@ -193,6 +215,8 @@ impl Workspace {
     pub(super) fn grade_version_menu(&mut self, ui: &mut egui::Ui) {
         use vidcut_core::shortcuts::Action;
         for (action, text) in [
+            (Action::GradeVersionPrevious, "Previous"),
+            (Action::GradeVersionNext, "Next"),
             (Action::GradeVersionAdd, "Add"),
             (Action::GradeVersionDefault, "Default"),
         ] {
@@ -212,6 +236,10 @@ impl Workspace {
             return;
         }
         match action {
+            Action::GradeVersionPrevious => {
+                self.send("grade.version.previous", json!({ "clips": clips }));
+            }
+            Action::GradeVersionNext => self.send("grade.version.next", json!({ "clips": clips })),
             Action::GradeVersionAdd => self.send("grade.version.add", json!({ "clips": clips })),
             Action::GradeVersionDefault => {
                 self.send(

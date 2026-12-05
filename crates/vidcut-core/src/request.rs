@@ -5350,9 +5350,13 @@ pub enum Request {
     GradeVersionAdd {
         clips: OneOrMany<ClipRef>,
         /// Left out: `Version` and the number of versions of the clip with
-        /// the new one.
+        /// the new one, or the next number that no version has as its name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
+        /// Copy the first mark only: each node and each window of the new
+        /// version keeps only its first keyframe.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        first_mark_only: bool,
     },
     /// Load a version: each clip uses that version of its grade. The
     /// version that it leaves keeps its grade.
@@ -5382,6 +5386,18 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         version: Option<usize>,
     },
+    /// Next: each clip loads the version after the version in use. A clip
+    /// on its last version stays on it.
+    #[serde(rename = "grade.version.next")]
+    GradeVersionNext { clips: OneOrMany<ClipRef> },
+    /// Previous: each clip loads the version before the version in use. A
+    /// clip on its first version stays on it.
+    #[serde(rename = "grade.version.previous")]
+    GradeVersionPrevious { clips: OneOrMany<ClipRef> },
+    /// Delete Unused Versions: delete each version of each clip but the
+    /// version in use, which then becomes version 1.
+    #[serde(rename = "grade.version.remove_unused")]
+    GradeVersionRemoveUnused { clips: OneOrMany<ClipRef> },
     /// Change Label: give a still a label. The label shows under its still
     /// ID. An empty label takes the label away.
     #[serde(rename = "gallery.label")]

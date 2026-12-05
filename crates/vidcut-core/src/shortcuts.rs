@@ -256,6 +256,8 @@ actions! {
     GrabStill "grab_still",
     ApplyGradeOneClipPrior "apply_grade_one_clip_prior",
     ApplyGradeTwoClipsPrior "apply_grade_two_clips_prior",
+    GradeVersionPrevious "grade_version_previous",
+    GradeVersionNext "grade_version_next",
     GradeVersionAdd "grade_version_add",
     GradeVersionDefault "grade_version_default",
     SaveMemoryA "save_memory_a",
@@ -332,6 +334,8 @@ impl Action {
             | Action::GrabStill
             | Action::ApplyGradeOneClipPrior
             | Action::ApplyGradeTwoClipsPrior
+            | Action::GradeVersionPrevious
+            | Action::GradeVersionNext
             | Action::GradeVersionAdd
             | Action::GradeVersionDefault
             | Action::SaveMemoryA
@@ -2253,6 +2257,20 @@ pub const SHORTCUTS: &[Shortcut] = &[
         &["-"],
         "Apply grade from two clips prior",
         Some("The clip at the playhead takes the grade of the clip two places before it."),
+    ),
+    own(
+        Color,
+        Action::GradeVersionPrevious,
+        &["Ctrl+B"],
+        "Load the previous grade version",
+        Some("The selected clips load the version before the one in use."),
+    ),
+    own(
+        Color,
+        Action::GradeVersionNext,
+        &["Ctrl+N"],
+        "Load the next grade version",
+        Some("The selected clips load the version after the one in use."),
     ),
     own(
         Color,

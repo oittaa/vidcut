@@ -6487,9 +6487,28 @@ fn mutate(
             ops::color_groups::collapse(p, &ids)?;
             Value::Null
         }
-        Request::GradeVersionAdd { clips, name } => {
+        Request::GradeVersionAdd {
+            clips,
+            name,
+            first_mark_only,
+        } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-            ops::grade_versions::add(p, &ids, name.as_deref())?;
+            ops::grade_versions::add(p, &ids, name.as_deref(), *first_mark_only)?;
+            Value::Null
+        }
+        Request::GradeVersionNext { clips } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            ops::grade_versions::step(p, &ids, true)?;
+            Value::Null
+        }
+        Request::GradeVersionPrevious { clips } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            ops::grade_versions::step(p, &ids, false)?;
+            Value::Null
+        }
+        Request::GradeVersionRemoveUnused { clips } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            ops::grade_versions::remove_unused(p, &ids)?;
             Value::Null
         }
         Request::GradeVersionLoad { clips, version } => {

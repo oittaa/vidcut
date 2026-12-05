@@ -614,9 +614,16 @@ pub fn describe_at(
             d.clips("clips")
         ),
         "grade.version.remove" => match d.params["version"].as_u64() {
-            None => format!("Delete the unused grade versions of {}", d.clips("clips")),
+            None => format!("Delete the other grade versions of {}", d.clips("clips")),
             Some(n) => format!("Delete grade version {n} of {}", d.clips("clips")),
         },
+        "grade.version.next" => format!("Load the next grade version of {}", d.clips("clips")),
+        "grade.version.previous" => {
+            format!("Load the previous grade version of {}", d.clips("clips"))
+        }
+        "grade.version.remove_unused" => {
+            format!("Delete the unused grade versions of {}", d.clips("clips"))
+        }
         "gallery.album.rename" => format!("Rename album {}", d.text("album")),
         "gallery.album.remove" => format!("Remove album {}", d.text("album")),
         "gallery.remove" => match d.list("stills").as_slice() {

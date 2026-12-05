@@ -28,8 +28,9 @@ fn listed(p: &Project, id: &str) -> Result<GradeVersions> {
 
 fn put(p: &mut Project, id: &str, v: GradeVersions) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    let lone = v.local.len() == 1 && v.local[0].name.is_empty();
-    p.tracks[ti].clips[ci].versions = (!lone).then_some(v);
+    let first = |x: &GradeVersion| x.name.is_empty() || x.name == "Version 1";
+    let alone = v.local.len() == 1 && first(&v.local[0]);
+    p.tracks[ti].clips[ci].versions = (!alone).then_some(v);
     Ok(())
 }
 
@@ -62,15 +63,54 @@ fn switched(p: &mut Project, id: &str, v: &mut GradeVersions, to: usize) -> Resu
     Ok(())
 }
 
-pub fn add(p: &mut Project, clips: &[String], name: Option<&str>) -> Result<()> {
+pub fn fresh_name(list: &[GradeVersion]) -> String {
+    let taken = |n: usize| {
+        let name = format!("Version {n}");
+        (list.iter().enumerate()).any(|(i, v)| v.shown(i + 1) == name)
+    };
+    let mut n = list.len() + 1;
+    while taken(n) {
+        n += 1;
+    }
+    format!("Version {n}")
+}
+
+fn fix_names(list: &mut [GradeVersion]) {
+    for (i, v) in list.iter_mut().enumerate() {
+        if v.name.is_empty() {
+            v.name = format!("Version {}", i + 1);
+        }
+    }
+}
+
+fn first_marks(g: &mut Grade) {
+    for d in g.every_node_mut() {
+        d.keys.truncate(1);
+        for w in &mut d.windows {
+            w.keys.truncate(1);
+        }
+        d.animated = d.is_animated();
+    }
+}
+
+pub fn add(
+    p: &mut Project,
+    clips: &[String],
+    name: Option<&str>,
+    first_mark_only: bool,
+) -> Result<()> {
     let name = name.map(named).transpose()?;
     for id in unique(clips)? {
         let mut v = listed(p, id)?;
-        v.local[v.current - 1].grade = whole(p, id)?;
-        let number = v.local.len() + 1;
-        let name = (name.clone()).unwrap_or_else(|| format!("Version {number}"));
+        let live = whole(p, id)?;
+        v.local[v.current - 1].grade.clone_from(&live);
+        let name = (name.clone()).unwrap_or_else(|| fresh_name(&v.local));
         v.local.push(GradeVersion { name, grade: None });
-        v.current = number;
+        v.current = v.local.len();
+        if let Some(mut g) = live.filter(|_| first_mark_only) {
+            first_marks(&mut g);
+            put_whole(p, id, g)?;
+        }
         put(p, id, v)?;
     }
     Ok(())
@@ -82,6 +122,21 @@ pub fn load(p: &mut Project, clips: &[String], n: usize) -> Result<()> {
         let to = index(&v, id, n)?;
         switched(p, id, &mut v, to)?;
         put(p, id, v)?;
+    }
+    Ok(())
+}
+
+pub fn step(p: &mut Project, clips: &[String], forward: bool) -> Result<()> {
+    for id in unique(clips)? {
+        let mut v = listed(p, id)?;
+        let to = match forward {
+            true => (v.current < v.local.len()).then_some(v.current),
+            false => (v.current > 1).then(|| v.current - 2),
+        };
+        if let Some(i) = to {
+            switched(p, id, &mut v, i)?;
+            put(p, id, v)?;
+        }
     }
     Ok(())
 }
@@ -108,19 +163,32 @@ pub fn remove(p: &mut Project, clips: &[String], n: Option<usize>) -> Result<()>
                         "version {n} of {id} is in use: load another version first"
                     )));
                 }
+                fix_names(&mut v.local);
                 v.local.remove(i);
                 if i + 1 < v.current {
                     v.current -= 1;
                 }
             }
-            None => {
-                v.local = vec![v.local.swap_remove(v.current - 1)];
-                v.current = 1;
-            }
+            None => kept(&mut v),
         }
         put(p, id, v)?;
     }
     Ok(())
+}
+
+pub fn remove_unused(p: &mut Project, clips: &[String]) -> Result<()> {
+    for id in unique(clips)? {
+        let mut v = listed(p, id)?;
+        kept(&mut v);
+        put(p, id, v)?;
+    }
+    Ok(())
+}
+
+fn kept(v: &mut GradeVersions) {
+    fix_names(&mut v.local);
+    v.local = vec![v.local.swap_remove(v.current - 1)];
+    v.current = 1;
 }
 
 pub fn problem(v: &GradeVersions) -> Option<String> {

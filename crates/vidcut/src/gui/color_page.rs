@@ -3524,7 +3524,12 @@ impl Workspace {
                 self.window_track_go(go);
             }
         }
-        for action in [Action::GradeVersionAdd, Action::GradeVersionDefault] {
+        for action in [
+            Action::GradeVersionPrevious,
+            Action::GradeVersionNext,
+            Action::GradeVersionAdd,
+            Action::GradeVersionDefault,
+        ] {
             if struck(action) {
                 self.grade_version_key(action);
             }
