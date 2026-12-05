@@ -183,7 +183,20 @@
 
 - **D13. Keys.**
   - **Cut page:** keys that the Cut chapters do not give come from the Edit page. §11 marks them with †.
-    - Not measured: which of these keys the Cut page of Resolve takes ([todo](../todo/edit-page.md)).
+    - Measured on the Cut page of Resolve Studio 21.2.1: these keys do their command of the application level.
+      - End, Shift+I, Shift+O, Left, Right, Shift+Left and Shift+Right (3 cases each).
+      - F9, Shift+F10, F12 and Shift+F12 (3 cases each). F9 is Smart Insert there, not the Insert of the Edit page.
+      - Shift+V (5 cases) and Ctrl with the arrows ([§8.1](editing.md#81-selection-pp-719720)).
+    - Home on the Cut page is not Timeline Start (4 cases). The viewer shows an earlier frame and plays to the frame where Home was pressed.
+      - Its rule is not measured ([todo](../todo/edit-page.md)). vidcut: Home goes to the timeline start.
+      - Playback > Go To > Timeline Start goes to the start on the Cut page (1 case). On the Edit page, Home goes to the start (3 cases).
+    - R with a clip selected opens the Speed tool under the viewer, not a window (3 cases). With nothing selected, R does nothing (1 case).
+      - On the Edit page, R opened the Change Clip Speed window (1 case).
+      - vidcut has no Speed tool yet. R opens the Change Clip Speed window on each page ([todo](../todo/edit-page.md)).
+    - With nothing selected, `,` and `.` change nothing, also with Shift (2 cases). [ and ] with no keyframes do not move the playhead (1 case).
+    - In the Keyboard Customization window of Resolve, only Ctrl with the arrows, Delete, Backspace and Shift+Backspace have a command of the Cut Timeline level.
+    - Alt+Delete has no command at any level. vidcut gives it its own Lift (D9).
+    - Not measured: [ and ] with keyframes; Alt+F, Shift+F and Esc; a tap of J or L.
   - **Edit page:** the keys of the Edit chapters (pp. 795, 889–890, 967–968, 1069–1070). Some keys of §11 do another thing there:
     - F9 is Insert at the playhead, not Smart Insert (pp. 889, 982).
     - A, T and B choose the Selection, Trim and Blade tools (pp. 950, 1069). In vidcut, T shows the Transform handles.

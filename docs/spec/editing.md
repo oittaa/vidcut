@@ -7,9 +7,12 @@
   - A click selects. Ctrl+click toggles. Shift+click selects a range.
   - A marquee from empty space selects what it touches.
   - A click on empty space, or Ctrl+Shift+A, deselects.
+  - Each page keeps its own clip selection. A clip selected on the Cut page was not selected on the Edit page, and the reverse (2 cases).
+    - vidcut: the Cut page and the Edit page each keep their own clip selection. The other pages show the selection of the page before them (not measured).
   - Alt+Shift+V selects all clips under the playhead.
   - Shift+V selects one clip under the playhead (Edit page, pp. 889, 900, 942).
     - It takes the lowest track that has a clip there.
+    - Measured on the Cut page: it selected the V1 clip under the playhead, also with a V2 clip there (5 cases).
     - The manual ties this key to the Source Track Selector of the Edit page. vidcut does not tie it to the source controls ([§7.6](edit-functions.md#76-source-controls-pp-896897-968970)).
   - Ctrl+Left and Ctrl+Right select the previous or the next clip. Ctrl+Up and Ctrl+Down select a clip on another track (Edit page, pp. 825, 900).
     - Measured in Resolve 21.2 on one timeline of 3 video and 2 audio tracks, with gaps, a locked track and linked pairs:
@@ -26,6 +29,11 @@
       - With Linked Selection on, the new clip comes with its linked clips.
         - From a linked pair, Ctrl+Down went on from the audio clip. Ctrl+Up and Ctrl+Left went on from the video clip.
       - The keys do not move the playhead or a clip.
+    - On the Cut page, Ctrl+Left and Ctrl+Right stay on the track of the selected clip.
+      - From the only clip of V2, the selection did not change (3 cases). On the Edit page, the same keys selected the clip with the previous or the next start on V1 (3 cases).
+      - Ctrl+Up went from a V1 clip to the V2 clip over it, and Ctrl+Down went back (3 cases and 1 case).
+      - Ctrl+Up from a V1 clip with no V2 clip over it, and one earlier on V2, kept the selection (1 case, not a rule). vidcut selects the nearest clip there.
+      - vidcut: on the Cut page, Ctrl+Left and Ctrl+Right stay on the track. With no clip in that direction, the selection does not change.
     - Ctrl+Up and Ctrl+Down go past a track with no clips. Measured past one and two empty tracks, on video and on audio tracks.
     - Clips of the same start go in the order of the track numbers. Ctrl+Right went from V1 to V2 and V3, and Ctrl+Left back (1 timeline).
     - With no clip selected and no clip under the playhead, each key selects the clip nearest to the playhead. Thus Ctrl+Left can select a clip after the playhead (3 timelines).

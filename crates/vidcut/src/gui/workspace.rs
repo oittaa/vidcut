@@ -131,6 +131,7 @@ pub struct Workspace {
     pub(super) show_mixer: bool,
     pub(super) audio_page: super::audio_page::AudioPage,
     pub(super) edit_page: super::edit_page::EditPage,
+    pub(super) page_clips: super::edit_page::PageClips,
     pub(super) key_tray: bool,
     pub(super) asked: bool,
     pub(super) effects_page: super::effects_page::EffectsPage,
@@ -279,6 +280,7 @@ impl Workspace {
             show_mixer: false,
             audio_page: Default::default(),
             edit_page: Default::default(),
+            page_clips: Default::default(),
             key_tray: false,
             asked: false,
             effects_page: Default::default(),
@@ -2245,12 +2247,13 @@ impl Workspace {
             let at = self.snap.timeline.position;
             let picked = &self.snap.selection.clips;
             let linked = self.timeline.options.linked_selection;
+            let across = self.effects_page.page != Page::Cut;
             let clip = self.project().and_then(|p| {
                 let chosen = match linked {
                     true => vidcut_core::ops::linked::with_ties(p, picked),
                     false => picked.clone(),
                 };
-                clip_beside(p, &chosen, at, toward)
+                clip_beside(p, &chosen, at, toward, across)
             });
             if let Some(clip) = clip {
                 self.send("selection.set", json!({ "clips": [clip], "cues": [] }));

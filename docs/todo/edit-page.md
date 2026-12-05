@@ -27,15 +27,15 @@
 - Move Change Track Type in the track header menu to the Edit page, if the Cut page of Resolve has none.
 - Move the source controls of the track headers to the Edit page, if the Cut page of Resolve has none. Automatically Create Tracks on Edit goes with them (spec §7.6).
 - Move Link Clips, Linked Selection and the out-of-sync box with its four fixes to the Edit page, if the Cut page of Resolve has none.
-- Move Shift+V, Ctrl with the arrows, R and the keys with † that no owner line names to the Edit page. Keep a key that the Cut page of Resolve takes.
+- Move to the Edit page the keys with † that the Cut page of Resolve does not take.
+- The Speed tool in the Tools row of the viewer: Add Speed Point, Speed and Duration (p. 769). R on the Cut page opens it (3 cases).
 - Move the trim of several selected edits to the Edit page, if the Cut page of Resolve has none.
 - Move Trim > Roll > Start to Playhead and End to Playhead to the Edit page, if the Cut page of Resolve has none.
 - Move the trim with `,` and `.` to the Edit page, if the Cut page of Resolve has none.
 - Move the compound clip commands to the Edit page, if the Cut page of Resolve has none.
-- Owner to decide: keep F9, Shift+F10, F12 and Shift+F12 for the edit buttons of the Cut page. Reason: a key is faster than a click.
-- Owner to decide: keep the transport keys with † on the Cut page: Home, End, the arrows, Shift+I and Shift+O. Reason: fast cuts move by key.
 - Owner to decide: keep the volume line on the Cut page, with a drag that sets the clip gain. Reason: it sets levels faster than the Inspector.
-- Measure which keys with † in spec §11 the Cut page takes: F9 to F12, Shift+V, Ctrl and the arrows, R, Home, End, Shift+I and Shift+O.
+- Measure what Home does on the Cut page. It is not Timeline Start: the viewer plays from an earlier frame to the frame where Home was pressed (4 cases).
+- Measure [ and ] with keyframes, Alt+F, Shift+F, Esc and a tap of J or L on the Cut page.
 - Measure `,` and `.` with an edit selected on the Cut page, and Shift with them on each page.
 - Measure Delete, Backspace, Shift+Backspace and Alt+Delete on the Cut page and on the Edit page.
 - Measure the track header of the Cut page: a Solo icon, source controls, and the items of its menu, Change Track Type among them.

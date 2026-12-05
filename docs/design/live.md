@@ -362,6 +362,9 @@ The bar and the Jobs button:
   - A cover over the idle viewer is its last widget. Thus it takes each click and drag, and the controls under it do not act.
   - A press on the cover sends `viewer.set`. Why: the requests of the controls act on the viewer with the focus.
 - The timeline is the lower timeline of the Cut page, with no upper timeline (`timeline_panel`, `upper_height`).
+- The Cut page and the Edit page each keep their own clip selection (`PageClips`).
+  - `set_page` calls `Workspace::keep_page_clips`. It keeps the clips of the page that closes, and sends `selection.set` with the clips of the page that opens.
+  - A clip that is gone is left out. Another project clears both lists.
 
 **The Effects page** ([spec §8.19](../spec/compositions.md#819-compositions-pp-1332-1385-1403-1420-21082111-2472-2480-2483-24902492-2500)).
 
@@ -1162,6 +1165,7 @@ From an event to an action (`crates/vidcut/src/gui/shortcuts.rs`):
 
 - `owner` gives the action of one event. `Fired` holds the actions of the events of one frame, and `Workspace::keys` reads it.
 - For Ctrl+Left, Ctrl+Right, Ctrl+Up and Ctrl+Down, `ops::beside::clip_beside` finds the clip. `Workspace::keys` sends it in a `selection.set`.
+  - On the Cut page, `Workspace::keys` calls `clip_beside` with `across` off. Thus Ctrl+Left and Ctrl+Right stay on the track.
 - The modifiers must be equal to the modifiers of the `Combo`.
 - A modifier that a sign needs on the layout does not count. Why: Shift+0 makes the equals sign on a Nordic layout, and the binding is that sign.
 - The two brackets, the comma, the period, the backslash, the semicolon and the quote also match by the place of the key. Why: on a Nordic layout these places make other signs, and the keys stay at the same place.

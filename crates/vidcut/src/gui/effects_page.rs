@@ -1213,6 +1213,7 @@ impl Workspace {
         if self.effects_page.page != page {
             self.effects_page.mask.page_changed();
         }
+        self.keep_page_clips(self.effects_page.page, page);
         self.effects_page.page = page;
         self.sync_grade_preview();
         self.sync_bounds();
