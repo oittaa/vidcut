@@ -3150,6 +3150,7 @@ impl Workspace {
         }
         ui.add_enabled_ui(page, |ui| {
             ui.menu_button("Memories", |ui| self.memories_menu(ui));
+            ui.menu_button("Grade Version", |ui| self.grade_version_menu(ui));
             ui.menu_button("Tracker", |ui| self.tracker_menu(ui));
         });
         ui.separator();
@@ -3517,6 +3518,16 @@ impl Workspace {
         for (action, go, _) in super::window_tracker::TRACK_KEYS {
             if struck(action) {
                 self.window_track_go(go);
+            }
+        }
+        for action in [
+            Action::GradeVersionPrevious,
+            Action::GradeVersionNext,
+            Action::GradeVersionAdd,
+            Action::GradeVersionDefault,
+        ] {
+            if struck(action) {
+                self.grade_version_key(action);
             }
         }
         let whole = self.strip_grades();

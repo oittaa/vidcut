@@ -90,6 +90,7 @@ mod transcription;
 mod transition_browser;
 mod trim_strips;
 mod upscale;
+mod versions;
 mod video;
 mod viewer;
 mod window;

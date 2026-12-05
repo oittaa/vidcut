@@ -116,6 +116,9 @@ pub fn clip(p: &Project, c: &mut Clip, r: Rates) {
     if let Some(picture) = c.picture.as_mut() {
         picture.scale_times(&conv, &|_| ratio);
     }
+    for g in c.kept_grades_mut() {
+        g.map_key_frames(conv);
+    }
     if let Some(title) = c.title.as_mut().filter(|t| t.is_keyed()) {
         title.each_line(|line| {
             let mut picture = line.as_picture();

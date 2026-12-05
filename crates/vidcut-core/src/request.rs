@@ -5417,6 +5417,61 @@ pub enum Request {
     /// the Post-Clip grade after them. Each clip then leaves its group.
     #[serde(rename = "color_group.collapse")]
     ColorGroupCollapse { clips: OneOrMany<ClipRef> },
+    /// Add a version of the grade of each clip: a copy of the version in
+    /// use, with its keyframes and its tracks. Each clip then uses the new
+    /// version, the last in its list.
+    #[serde(rename = "grade.version.add")]
+    GradeVersionAdd {
+        clips: OneOrMany<ClipRef>,
+        /// Left out: `Version` and the number of versions of the clip with
+        /// the new one, or the next number that no version has as its name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// Copy the first mark only: each node and each window of the new
+        /// version keeps only its first keyframe.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        first_mark_only: bool,
+    },
+    /// Load a version: each clip uses that version of its grade. The
+    /// version that it leaves keeps its grade.
+    #[serde(rename = "grade.version.load")]
+    GradeVersionLoad {
+        clips: OneOrMany<ClipRef>,
+        /// The number of the version, from 1. Version 1 is the default
+        /// version.
+        version: usize,
+    },
+    /// Rename a version of the grade of each clip.
+    #[serde(rename = "grade.version.rename")]
+    GradeVersionRename {
+        clips: OneOrMany<ClipRef>,
+        /// The number of the version, from 1.
+        version: usize,
+        name: String,
+    },
+    /// Delete a version of the grade of each clip. The version in use
+    /// stays.
+    #[serde(rename = "grade.version.remove")]
+    GradeVersionRemove {
+        clips: OneOrMany<ClipRef>,
+        /// The number of the version, from 1: not the version in use. Left
+        /// out: each version but the version in use, which then becomes
+        /// version 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<usize>,
+    },
+    /// Next Version: each clip loads the version after the version in use.
+    /// A clip on its last version loads its first version.
+    #[serde(rename = "grade.version.next")]
+    GradeVersionNext { clips: OneOrMany<ClipRef> },
+    /// Previous Version: each clip loads the version before the version in
+    /// use. A clip on its first version loads its last version.
+    #[serde(rename = "grade.version.previous")]
+    GradeVersionPrevious { clips: OneOrMany<ClipRef> },
+    /// Delete Unused Versions: delete each version of each clip but the
+    /// version in use, which then becomes version 1.
+    #[serde(rename = "grade.version.remove_unused")]
+    GradeVersionRemoveUnused { clips: OneOrMany<ClipRef> },
     /// Change Label: give a still a label. The label shows under its still
     /// ID. An empty label takes the label away.
     #[serde(rename = "gallery.label")]
@@ -7812,6 +7867,8 @@ pub enum ClipLabel {
     Codec,
     /// The name of the clip.
     Name,
+    /// The version of its grade in use, with `(L)` for a local version.
+    Version,
 }
 
 /// What to export and how.
@@ -9822,6 +9879,10 @@ pub struct ProjectSet {
     /// nodes 1 to this number of each clip. Usual: 0.
     #[serde(default)]
     pub preserve_nodes: Option<u8>,
+    /// The names that the Version Name dialog offers, ten at most. Each
+    /// name loses its spaces at its ends, and an empty name drops out.
+    #[serde(default)]
+    pub version_names: Option<Vec<String>>,
     /// Download the models of the Retime Process and the upscaler that the
     /// timeline then uses, if this computer doesn't have them yet.
     #[serde(default)]

@@ -605,6 +605,28 @@ pub fn describe_at(
         "color_group.rename" => format!("Rename color group {}", d.text("group")),
         "color_group.remove" => format!("Delete color group {}", d.text("group")),
         "color_group.collapse" => format!("Collapse the group grades of {}", d.clips("clips")),
+        "grade.version.add" => format!("Add a grade version to {}", d.clips("clips")),
+        "grade.version.load" => format!(
+            "Load grade version {} of {}",
+            d.text("version"),
+            d.clips("clips")
+        ),
+        "grade.version.rename" => format!(
+            "Rename grade version {} of {}",
+            d.text("version"),
+            d.clips("clips")
+        ),
+        "grade.version.remove" => match d.params["version"].as_u64() {
+            None => format!("Delete the other grade versions of {}", d.clips("clips")),
+            Some(n) => format!("Delete grade version {n} of {}", d.clips("clips")),
+        },
+        "grade.version.next" => format!("Load the next grade version of {}", d.clips("clips")),
+        "grade.version.previous" => {
+            format!("Load the previous grade version of {}", d.clips("clips"))
+        }
+        "grade.version.remove_unused" => {
+            format!("Delete the unused grade versions of {}", d.clips("clips"))
+        }
         "gallery.album.rename" => format!("Rename album {}", d.text("album")),
         "gallery.album.remove" => format!("Remove album {}", d.text("album")),
         "gallery.remove" => match d.list("stills").as_slice() {

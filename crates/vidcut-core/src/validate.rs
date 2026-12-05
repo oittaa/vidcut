@@ -143,6 +143,13 @@ pub fn violations(p: &Project) -> Vec<String> {
     if p.settings.preserve_nodes > preserved {
         v.push(format!("preserve_nodes is from 0 to {preserved}"));
     }
+    let names = &p.settings.version_names;
+    if names.len() > crate::ops::grade_versions::VERSION_NAMES {
+        v.push(format!("{} version names", names.len()));
+    }
+    if names.iter().any(|n| n.is_empty() || n.trim() != n) {
+        v.push("a version name is empty or has spaces at its ends".into());
+    }
     let pool = p.pool();
     let mut ids = HashSet::new();
     for m in &p.media {
@@ -587,6 +594,9 @@ fn color_groups(p: &Project, v: &mut Vec<String>) {
         {
             v.push(format!("{} has a Pre-Clip grade of its own", c.id));
         }
+        if let Some(why) = (c.versions.as_ref()).and_then(crate::ops::grade_versions::problem) {
+            v.push(format!("{}: {why}", c.id));
+        }
     }
 }
 
@@ -717,10 +727,9 @@ fn shared(p: &Project, v: &mut Vec<String>) {
         }
     }
     let part = |n: u64| (p.shared_nodes.iter()).find(|s| s.number == n);
-    let clips = (p.tracks.iter()).flat_map(|t| &t.clips).filter_map(|c| {
-        let g = c.picture.as_ref()?.grade.as_ref()?;
-        Some(("clip", c.id.as_str(), g))
-    });
+    let clips = (p.tracks.iter())
+        .flat_map(|t| &t.clips)
+        .flat_map(|c| c.grades().map(|g| ("clip", c.id.as_str(), g)));
     let groups = (p.color_groups.iter()).flat_map(|g| {
         [g.pre.as_ref(), g.post.as_ref()]
             .into_iter()

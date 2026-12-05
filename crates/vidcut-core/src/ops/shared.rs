@@ -171,8 +171,7 @@ pub fn synced(p: &mut Project) {
 }
 
 fn has(c: &Clip, pick: &impl Fn(&GradeNode) -> bool) -> bool {
-    let g = c.picture.as_ref().and_then(|x| x.grade.as_ref());
-    g.is_some_and(|g| g.every_node().any(pick))
+    c.grades().any(|g| g.every_node().any(pick))
 }
 
 fn fixed(
@@ -185,8 +184,7 @@ fn fixed(
             continue;
         }
         for c in tracks[i].clips.iter_mut().filter(|c| has(c, pick)) {
-            let g = c.picture.as_mut().and_then(|x| x.grade.as_mut());
-            g.into_iter()
+            c.grades_mut()
                 .flat_map(Grade::every_node_mut)
                 .filter(|d| pick(d))
                 .for_each(&mut *fix);

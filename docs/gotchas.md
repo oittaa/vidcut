@@ -771,6 +771,10 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
     - Add into a New Group, Assign to Group, Remove from Group, Delete of a group and Collapse Group Grades.
   - Ctrl+Z took back the grade edit before the item, where there was one.
   - vidcut: each of these edits is an undo step, and Undo takes it back ([spec §8.31](spec/color-grades.md#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405), [spec §8.33](spec/color-grades.md#833-color-groups-pp-33763381-3400)).
+- **"Copy the first mark only" copies each keyframe.**
+  - A clip had keyframes on three frames. Create New Version with "Copy the first mark only" gave a version with each of them and its values.
+  - The manual says that this choice copies only the first keyframe (p. 3357).
+  - vidcut: "Copy First Mark Only" keeps the first keyframe of each node and each window ([spec §8.36](spec/color-grades.md#836-grade-versions-pp-157158-3054-31103111-33513360)).
 - **A copy of a shared node in the timeline grade does not show a change from a clip.**
   - A copy in a clip was turned off. The node of the timeline grade did not turn grey.
   - Ctrl+D on that node then turned the copies in the clips on. Thus the node was off, and only its drawing was old.

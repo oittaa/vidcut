@@ -5917,6 +5917,7 @@ mod tests {
             linked_at: None,
             color_group: None,
             angle: None,
+            versions: None,
         }
     }
 
