@@ -1138,6 +1138,18 @@ fn export_with(
         if !t.render_cache {
             meta["render_cache"] = json!(false);
         }
+        if !t.sync_lock {
+            meta["sync_lock"] = json!(false);
+        }
+        if !t.auto_select {
+            meta["auto_select"] = json!(false);
+        }
+        if let Some(c) = &t.color {
+            meta["color"] = json!(c);
+        }
+        if t.position_lock {
+            meta["position_lock"] = json!(true);
+        }
         let mut sound = json!({ "Locked": t.locked, "SoloOn": t.solo });
         if t.kind == TrackKind::Audio {
             let written = audio_type(t.format);
@@ -1819,6 +1831,10 @@ pub struct ImportedTrack {
     pub pan_on: bool,
     pub video_enabled: bool,
     pub render_cache: bool,
+    pub sync_lock: bool,
+    pub auto_select: bool,
+    pub color: Option<String>,
+    pub position_lock: bool,
     pub format: crate::model::TrackFormat,
     pub outputs: Vec<String>,
     pub sends: Vec<crate::model::BusSend>,
@@ -1871,6 +1887,13 @@ impl ImportedTrack {
             pan_on: !audio || meta["pan_on"].as_bool().unwrap_or(true),
             video_enabled: meta["video_enabled"].as_bool().unwrap_or(audio || enabled),
             render_cache: meta["render_cache"].as_bool().unwrap_or(true),
+            sync_lock: meta["sync_lock"].as_bool().unwrap_or(true),
+            auto_select: meta["auto_select"].as_bool().unwrap_or(true),
+            color: meta["color"]
+                .as_str()
+                .filter(|c| crate::ops::track_colors().iter().any(|(x, _)| x == c))
+                .map(String::from),
+            position_lock: meta["position_lock"].as_bool().unwrap_or(false),
             format: meta["format"]
                 .as_str()
                 .and_then(crate::model::TrackFormat::parse)

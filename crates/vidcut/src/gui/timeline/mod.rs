@@ -747,6 +747,53 @@ fn track_title(t: &Track) -> String {
     })
 }
 
+fn paired(p: &Project, t: &Track) -> Vec<String> {
+    let mut ids = geometry::heard_on(p, t);
+    ids.extend(geometry::over(p, t));
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+fn with_paired(p: &Project, linked: bool, change: &[(&str, bool)]) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = change
+        .iter()
+        .map(|(id, on)| (id.to_string(), *on))
+        .collect();
+    if !linked {
+        return out;
+    }
+    let mut order: Vec<&(&str, bool)> = change.iter().collect();
+    order.sort_by_key(|(_, on)| !on);
+    for (id, on) in order {
+        for a in p.track(id).map(|t| paired(p, t)).unwrap_or_default() {
+            if !out.iter().any(|(x, _)| *x == a) {
+                out.push((a, *on));
+            }
+        }
+    }
+    out
+}
+
+fn track_change(change: &[(String, bool)], field: &str, label: &str) -> Value {
+    let params = |id: &str, on: bool| {
+        let mut params = json!({ "track": id });
+        params[field] = json!(on);
+        params
+    };
+    match change {
+        [] => Value::Null,
+        [(id, on)] => params(id, *on),
+        _ => {
+            let commands: Vec<Value> = change
+                .iter()
+                .map(|(id, on)| json!({ "method": "track.set", "params": params(id, *on) }))
+                .collect();
+            json!({ "commands": commands, "label": label })
+        }
+    }
+}
+
 fn every_track(p: &Project, kind: Option<TrackKind>, field: &str, on: bool, label: &str) -> Value {
     let commands: Vec<Value> = (p.tracks.iter())
         .filter(|x| kind.is_none_or(|k| x.kind == k))
@@ -2749,30 +2796,23 @@ impl Workspace {
             let change = vec![(t.id.as_str(), !t.auto_select)];
             (change, format!("Auto Select {}", t.id))
         };
-        let change: Vec<(&str, bool)> = change
+        let change: Vec<(String, bool)> = with_paired(p, self.linked_selection(), &change)
             .into_iter()
             .filter(|(id, on)| p.track(id).is_some_and(|x| x.auto_select != *on))
             .collect();
-        self.set_tracks(&change, "auto_select", label);
+        self.send_change(track_change(&change, "auto_select", &label));
     }
 
-    fn set_tracks(&mut self, change: &[(&str, bool)], field: &str, label: String) {
-        let params = |id: &str, on: bool| {
-            let mut params = json!({ "track": id });
-            params[field] = json!(on);
-            params
-        };
-        match change {
-            [] => {}
-            [(id, on)] => self.send("track.set", params(id, *on)),
-            _ => {
-                let commands: Vec<Value> = change
-                    .iter()
-                    .map(|(id, on)| json!({ "method": "track.set", "params": params(id, *on) }))
-                    .collect();
-                self.send("apply", json!({ "commands": commands, "label": label }));
-            }
+    fn send_change(&self, change: Value) {
+        if change.is_null() {
+            return;
         }
+        let method = if change.get("commands").is_some() {
+            "apply"
+        } else {
+            "track.set"
+        };
+        self.send(method, change);
     }
 
     fn track_headers(&mut self, ui: &mut egui::Ui, lower_rect: Rect, rows: &Rows, p: &Project) {
@@ -2965,12 +3005,21 @@ impl Workspace {
             };
             let command = edit && child.input(|i| i.modifiers.command);
             let held = edit && (p.settings.position_lock || t.position_lock);
+            let linked = edit && self.linked_selection();
+            let one = |field: &str, on: bool, label: String| {
+                track_change(&with_paired(p, linked, &[(&t.id, on)]), field, &label)
+            };
             let locks = match (shift, t.locked) {
-                _ if command => json!({ "track": t.id, "position_lock": true }),
-                _ if edit && t.position_lock => json!({ "track": t.id, "position_lock": false }),
+                _ if command => one("position_lock", true, format!("Position Lock {}", t.id)),
+                _ if edit && t.position_lock => one(
+                    "position_lock",
+                    false,
+                    format!("Position Lock Off {}", t.id),
+                ),
                 (true, false) => every_track(p, None, "locked", true, "Lock All Tracks"),
                 (true, true) => every_track(p, None, "locked", false, "Unlock All Tracks"),
-                (false, _) => json!({ "track": t.id, "locked": !t.locked }),
+                (false, false) => one("locked", true, format!("Lock {}", t.id)),
+                (false, true) => one("locked", false, format!("Unlock {}", t.id)),
             };
             let tip = if held { "Position Lock" } else { "Lock Track" };
             let mut buttons = vec![("Lock", tip, t.locked, lock, locks, lock_at)];
@@ -2978,9 +3027,13 @@ impl Workspace {
                 let syncs = match shift {
                     true => {
                         let label = format!("Sync Lock {}", kind_title(t.kind));
-                        every_track(p, Some(t.kind), "sync_lock", !t.sync_lock, &label)
+                        let all: Vec<(&str, bool)> = (p.tracks.iter())
+                            .filter(|x| x.kind == t.kind)
+                            .map(|x| (x.id.as_str(), !t.sync_lock))
+                            .collect();
+                        track_change(&with_paired(p, linked, &all), "sync_lock", &label)
                     }
-                    false => json!({ "track": t.id, "sync_lock": !t.sync_lock }),
+                    false => one("sync_lock", !t.sync_lock, format!("Sync Lock {}", t.id)),
                 };
                 let tip = "Sync Lock";
                 buttons.push((
@@ -3048,14 +3101,8 @@ impl Workspace {
                 if colored_header_button(&mut child, at, glyph, &name, (lit, red))
                     .on_hover_text(tip)
                     .clicked()
-                    && !change.is_null()
                 {
-                    let method = if change.get("commands").is_some() {
-                        "apply"
-                    } else {
-                        "track.set"
-                    };
-                    self.send(method, change);
+                    self.send_change(change);
                 }
             }
             let paired = geometry::over(p, t)

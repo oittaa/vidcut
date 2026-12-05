@@ -9975,6 +9975,10 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
                     .filter(|v| ops::ISOLATION.contains(&v.amount));
                 track.video_enabled = s.video_enabled;
                 track.render_cache = s.render_cache;
+                track.sync_lock = s.sync_lock;
+                track.auto_select = s.auto_select;
+                track.color = s.color.clone();
+                track.position_lock = s.position_lock;
                 track.name = s.name.clone();
                 track.dialogue_leveler = s.dialogue_leveler;
                 track.duck = s.duck.clone();
