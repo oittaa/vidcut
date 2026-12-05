@@ -173,6 +173,8 @@
     - A tooltip shows the frame delta and the new duration.
     - On Track 1 with Ripple On, it ripples. On other tracks, only that clip changes.
   - **Edit center: roll.**
+    - A drag on an edit between two clips rolls the edit. The duration of the timeline stays the same (p. 727).
+    - During the drag, a white overlay shows the available handle media (p. 727).
     - The Trim menu has Roll > Start to Playhead and End to Playhead (Edit page, p. 1088).
     - **Measured in Resolve Studio 21.2.1:**
       - With nothing selected, Start to Playhead rolls the start of the Track 1 clip under the playhead to the playhead. End to Playhead rolls its end.
@@ -189,8 +191,6 @@
         - It does not stop at the last source frame. A roll that needs exactly the frames of the clip goes through (2 cases).
     - vidcut: `edit.roll_to_playhead` rolls the given clips, or the Track 1 clip under the playhead. On the Cut page, the menu sends the selected clips with `alone`.
     - With `alone`, the clips at the edit roll without their linked sound, as in `edit.roll`.
-    - The total duration stays the same.
-    - A white overlay shows the available handle media.
   - **Slip handle at the clip center: slip.** Several selected clips slip together.
   - **The edge of a linked sound clip on an audio track: audio-only roll**, a J/L cut (§8.7).
 - **Safe Edit** (option, p. 732):
