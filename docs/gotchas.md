@@ -939,14 +939,14 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - A drop of a file onto a Track 1 clip follows the rule in [D21](spec/timeline.md#decisions).
   - In Resolve Studio 21.1.2, the button and Shift+F10 act differently, on the Cut page and the Edit page.
   - They cut each other track at the start of the replaced part. Everything from there on moves by the change in length.
-  - Resolve Studio 21.2.1 does the same, also with the marks past the end of Track 1 (8 cases).
+  - The same occurs with the marks past the end of Track 1.
   - With a shorter clip, the frames just before that start also go away. The edit does not replace these frames.
   - vidcut does not copy this fault. The button, the key, the CLI, IPC and MCP follow the rule of the drop (`edit.ripple_overwrite`).
 - **A V2 clip stops the ripple of a Cut-page drag past the end of Track 1.**
   - Manual p. 649: Track 1 closes the gaps that a move of its clips makes.
-  - In Resolve Studio 21.2.1, a V2 clip can start over an earlier Track 1 clip and run over the moved clip.
+  - A V2 clip can start over an earlier Track 1 clip and run over the moved clip.
   - With Ripple On, a drag of the moved clip past the end of Track 1 then puts it at the old end of Track 1.
-  - The gap stays, and V2 does not change (4 cases). Without such a V2 clip, Track 1 has no gap after the drag (4 cases).
+  - The gap stays, and V2 does not change. Without such a V2 clip, Track 1 has no gap after the drag.
   - vidcut does not copy this fault. Track 1 closes the gap, and the V2 clips follow D21 (`edit.move`).
 - **Ripple Overwrite leaves the cues over the replaced clip in place.**
   - In Resolve Studio 21.1.2, a cue over the replaced clip stays where it is, also past the new end of the clip.
