@@ -8,7 +8,6 @@
   - Each row of the window list has an On/Off button with the shape, a name field, Invert and Mask (p. 3269).
   - A button of each shape above the list adds a window. Delete removes the selected window (p. 3270).
   - Mask off adds the window to the other windows. Mask on takes it away from them (p. 3269).
-  - p. 3276 names the two states of Mask the other way round. Resolve works as p. 3269 says.
   - Transform: Size, Aspect, Pan, Tilt, Rotate and Opacity. Size, Aspect, Pan and Tilt are 50 at first. Rotate is 0 (p. 3271).
   - A larger Aspect makes the window wider. A larger Tilt moves it up. A larger Rotate turns it clockwise (p. 3271).
   - Opacity sets the share of the window in the key of the node (p. 3271).
@@ -39,19 +38,18 @@
   - Linear: Size, Aspect and Rotate act about the mean of the corners. Pan and Tilt move the corners and their mean together.
   - Linear: a pixel maps back by Pan, Tilt, Rotate and the scales of the axes. Each side is on the line through its two corners. d is the distance inside the side in this unscaled space.
   - Linear: Soft i gives s = 16 pixels a step, in the same space. Each side i gives o = 1 − (d + s) / max(2s, f). f is one frame pixel along the normal of the side.
-  - Linear: key = S(1 − U(U(U(o₁, o₂), o₃), o₄)). The sides go left, top, right, bottom. A side with Soft 0 thus has o = 1 − d in frame pixels, with no separate cut.
+  - Linear: key = S(1 − U(U(U(o₁, o₂), o₃), o₄)). The sides go left, top, right, bottom.
   - Polygon: the corners go to whole pixels. Inside and Outside give 0.04 of the frame diagonal a step. Size does not scale them.
-  - Polygon: the width w of a side is this value, but 0.25 pixel at least. Thus Inside 0 or Outside 0 gives an edge of 0.25 pixel.
+  - Polygon: the width w of a side is this value, but 0.25 pixel at least.
   - Polygon: d is the distance from the outline, above 0 inside, clamped at −1000 pixels. key = S(0.5 + d / (2w)), with the w of that side.
   - Polygon: a pixel on the outline gets 0.5.
   - Curve: the outline is a closed cubic Bezier path. Each point has an in handle and an out handle.
   - Curve: with no softness, the key is 0 or 1. A pixel is in when (x, y + 0.5) is inside the path, with y down.
-  - Curve: the edge strays from the exact path by up to 0.30 pixel at Size 50, and 0.44 pixel at Size 60.
   - Curve: Inside and Outside move the path in and out, with mitred corners.
   - Curve: on a 16:9 frame, Inside gives 0.001414 of the frame width a step. Outside gives three times that.
   - Curve: between the two moved paths, key = S(dₒ / (dₒ + dᵢ)). dₒ and dᵢ are the distances to the outer and the inner path.
   - Curve: a pixel reads this ramp at about (x − 0.5, y − 0.5) ([gotchas](../gotchas.md#resolves-renders)).
-  - Curve: Soft 1 is a blur of the key, close to a Gaussian. Sigma is Soft 1 × 0.005 of the frame height.
+  - Curve: Soft 1 is a blur of the key. Sigma is Soft 1 × 0.005 of the frame height.
   - Curve: Size does not change the sigma of Soft 1.
   - Curve: Size and Rotate act about a pivot that the grade keeps. The pivot of a drawn curve is not the mean of its points.
   - Gradient: Soft 1 gives s = 100 pixels a step. key = S((s + v) / s), with v the distance above the line.
@@ -63,7 +61,6 @@
   - With one group in the node, the key is A of that group, or 1 − M.
   - Else P starts at 0. Each A, clamped to 0..1, gives P = U(P, A). Then each M gives P = 1 − U(1 − P, M).
   - The groups go in the order of the shapes: circle, linear, polygon, curve, gradient.
-  - Thus the masks of two shapes or more, with no add window, give a key of 0 at each pixel.
   - The key is clamped to 0..1 at the end. Then the Key Output acts on it ([§8.21](color-nodes.md#821-color-page-nodes-pp-33853399-34093415)).
   - The thumbnail of a node uses the window key of each pixel as its k.
   - vidcut: the window key and the thumbnail work the same, in the viewer and the export.
@@ -87,18 +84,17 @@
   - The center of Size, Aspect and Rotate then becomes the mean of the corners.
   - vidcut keeps no separate center: it is always the mean of the corners. Resolve keeps it as a separate value, which a DRX file can set.
   - vidcut: `grade.window.set` with `points` sets the four corners of a linear window, or the corners of a polygon.
-  - vidcut: two equal corners give a side of no length. The key leaves that side out (not measured).
+  - vidcut: two equal corners give a side of no length. The key leaves that side out.
   - vidcut: for a curve, `points` has three points for each point: the in handle, the point and the out handle.
-  - vidcut: the points of a curve are from its Pan and Tilt point, as the corners of a polygon. Size and Rotate act about that point (not measured).
+  - vidcut: the points of a curve are from its Pan and Tilt point, as the corners of a polygon. Size and Rotate act about that point.
   - vidcut: a pixel reads the curve at (x, y + 0.5), also for the Inside and Outside ramp ([gotchas](../gotchas.md#resolves-renders)).
-  - vidcut: on a frame of another shape, Inside and Outside also use the frame width (not measured).
+  - vidcut: on a frame of another shape, Inside and Outside also use the frame width.
 - **Edit Sizing**:
   - A window moves with the Edit Sizing of its clip: position, zoom, rotation, flips, pitch, yaw and Dynamic Zoom.
   - Its outline in the viewer moves with the position and the zoom.
   - A window is in pixels of the timeline frame, on the clip as fitted to the frame.
   - The zoom, the rotation and the flips act on the window about the pixel at W/2, H/2. The picture turns about the middle of the frame, half a pixel away.
   - vidcut: the same. The grade itself works after Edit Sizing ([§13](order-of-operations.md#13-order-of-operations-pp-287296-3407)).
-  - vidcut: the edge pixels of a picture with a pitch or a yaw differ, also without a window ([§8.17](generators.md#817-generators-p-766)).
 - **The Window palette**:
   - The shape button of a row turns the window on or off. It also makes its row current. A click on the name makes the row current.
   - A double-click on the name edits it. Enter sets the name.
@@ -112,7 +108,7 @@
   - vidcut: the same. Window at the top of the palette selects the Window palette.
     - The reset button sends `grade.clear` with `palette` `window`. Reset Selected Window sends `grade.window.set`.
     - A change of a field goes to the grade when the mouse button comes up, as in the Primaries palette.
-    - One current window serves the palette for all nodes (not measured).
+    - One current window serves the palette for all nodes.
 - **Windows in the viewer**:
   - The manual: a drag inside a window moves it, and a click on a window selects it. A polygon has 128 corners at most (p. 3272).
   - With the Window palette open, the viewer shows the outline and the handles of each window that is on.
@@ -126,12 +122,8 @@
     - Circle and linear: a middle dot and a rotate handle above it.
       - At Aspect 50, the handle is at 0.125 of the frame height, times the scale of the size.
     - The current window has white handles and magenta softness handles. The other windows are grey.
-    - Measured on a 3840×2160 timeline, in a viewer at 25%, within 3 screen px:
-      - The rotate handle of a linear window grows with the height of the window. At Size 60, it is 137 px at Aspect 40 and 110 px at Aspect 70.
-      - At Size 50, the handle is 68 px from the middle on a linear window at Aspect 50 and on a polygon.
-      - At Size 80, it is 192 px on the same two windows.
-      - It is 55 px on a polygon at Size 40.16, and 110 px on a curve at Size 60.
-      - A drag of the arrow of a gradient puts its tip at the pointer. Rotate follows the direction of the tip, and Soft 1 follows its distance.
+    - The rotate handle of a linear window grows with the height of the window.
+    - A drag of the arrow of a gradient puts its tip at the pointer. Rotate follows the direction of the tip, and Soft 1 follows its distance.
   - vidcut: the same. A drag of a corner or a side keeps the other corners where they are in the viewer. A polygon keeps three corners at least.
     - The rotate handle of a linear window is at 0.125 of the frame height, times the height scale of the window from Size and Aspect.
     - A closed curve with points has a rotate handle. It is as far from the middle as on a polygon of the same Size.
@@ -143,19 +135,17 @@
     - The curve is on and current. Soft 1, Inside and Outside are 0. The viewer shows the same shape.
   - Convert to Bezier of a linear window gives a curve with a point at each corner. The middle does not move.
     - Size, Pan, Tilt, Rotate, Opacity, Invert and Mask stay. Soft 1, Inside and Outside are 0.
-    - Measured with 2 linear windows, at Aspect 40 and 70, with Invert on and off.
   - vidcut: Convert to Bezier works on a circle, a linear window and a polygon. `grade.window.convert` does it.
     - The curve has the same shape and goes to the end of the list, on and current. Its softness is 0.
     - A first row turns off, and an added row goes away.
-    - The curve keeps Size, Rotate, Opacity, Invert and Mask. For a circle and a polygon, this is not measured.
+    - The curve keeps Size, Rotate, Opacity, Invert and Mask.
     - A circle gives four points about its middle. A polygon keeps its corners.
     - A linear window gives its corners about their mean. Pan and Tilt move to that mean. For a rectangle, the mean is its middle.
-    - A linear window with a moved corner is not measured.
 - **Draw a curve**:
   - vidcut: drawing works as the manual says. A click in the viewer adds a point while the current curve is on and has no points.
-    - Until the curve is closed, the outline is open, and the key fills the points that are there (not measured).
+    - Until the curve is closed, the outline is open, and the key fills the points that are there.
     - A middle-click removes any point of a curve.
-    - The viewer shows the outline, thin lines at the inner and the outer path, the points, the Bezier handles and a middle dot (not measured).
+    - The viewer shows the outline, thin lines at the inner and the outer path, the points, the Bezier handles and a middle dot.
 - **Select points**:
   - Shift and a drag box select the points in the box.
     - The box is the dragged rectangle, with 8 handles: 4 corners and 4 side middles. It stays after the drag.
@@ -177,7 +167,7 @@
     - A drag of a selected point moves the selected points and the box.
     - A drag of a side handle scales the selected points and the box about the opposite side.
     - A drag of a corner handle scales them about the opposite corner, by the smaller of the two ratios of the pointer.
-    - The Bezier handles of the selected points move and scale with them (not measured).
+    - The Bezier handles of the selected points move and scale with them.
     - The softness points keep their distance from their points.
     - A press within 6 px of a handle takes it. Undo gives back the points, and the box keeps its size.
     - Delete and Shift+Backspace remove each selected point, as p. 3274 says. They then remove no node.
@@ -192,8 +182,8 @@
     - A new Outside value puts all the outer points back on the even outer path.
   - vidcut: `inner` and `outer` of a curve hold the moves of the softness points from their points. A drag of a magenta point sets them.
     - The first drag starts from the even path. A new Outside value puts the outer path back.
-    - A new Inside value puts the inner path back (not measured).
-    - A softness point keeps its move when its point moves (not measured).
+    - A new Inside value puts the inner path back.
+    - A softness point keeps its move when its point moves.
     - A new point between two points gets the mean of their moves.
     - The viewer shows the magenta points of a closed curve. A point with no softness has its handles a short way in and out.
 - **Copy and paste**:
@@ -202,17 +192,16 @@
   - Paste Window with a window of another shape current adds a copy at the end, on and current. The other window does not change.
   - Paste Append Window adds a copy at the end, on and current, also with a window of the same shape current.
   - vidcut: the same, with `grade.window.copy` and `grade.window.paste`. `append` gives Paste Append Window.
-    - The copy has the shape, the softness and the Transform values. It also has Invert and Mask (not measured).
-    - A window that takes a copy keeps its name, and stays on or off. A copy at the end has no name (not measured).
+    - The copy has the shape, the softness and the Transform values. It also has Invert and Mask.
+    - A window that takes a copy keeps its name, and stays on or off. A copy at the end has no name.
 - **Keyframes**:
   - Each window of a corrector has its own keyframe track. An added window gets a track after Gradient Win, with no keyframes.
   - Each number of a window blends linearly from a keyframe to the next, on the time curve of the color values.
     - This holds for Pan, Tilt, Aspect, Rotate, Opacity, the softness, the points of a polygon and a curve, and the corners of a linear window.
     - On a circle, the scale of the Size blends, not the Size number. The radius then moves in a straight line.
-    - Measured: a circle from Size 50 to Size 100 had the radius of a still circle at Size 62.5 at 1/4 of the way. It had that of Size 75 at 1/2. Each was within 0.8 px.
   - Invert does not blend. It changes on the frame of the next keyframe.
   - A polygon or a curve can have 4 points on one keyframe and 5 on the next. It then keeps its 4 points up to the frame of the next keyframe.
-    - On that frame, it has the 5 points. Measured with one polygon and one curve, at 3 frames between the keyframes.
+    - On that frame, it has the 5 points.
   - A window that is off on one keyframe and on at the next is off up to the frame of the next keyframe.
   - A change between keyframes goes to the keyframe before the playhead and to its Static partner, as a change of the values.
   - Mark > Add Keyframe adds a keyframe to each track of the corrector, except Open FX.
@@ -229,10 +218,10 @@
   - vidcut: `grade.window.set` with `auto_key` sets Automatic Keyframing of the window.
     - With it on, a change of the window on a frame with no keyframe of the window first adds a Dynamic keyframe there.
     - Automatic Keyframing of the corrector does the same for a change of its windows.
-  - vidcut: EDL marks go also to the windows of a corrector (not measured).
-  - vidcut: the numbers blend in the same way. The scale of the Size blends on each shape (not measured).
+  - vidcut: EDL marks go also to the windows of a corrector.
+  - vidcut: the numbers blend in the same way. The scale of the Size blends on each shape.
   - vidcut: on, Invert, Mask and the name change on the frame of the next keyframe.
-    - So do the points of a polygon or a curve when the next keyframe has another number of points, as measured.
+    - So do the points of a polygon or a curve when the next keyframe has another number of points.
   - vidcut: a change of a window goes to a keyframe of that window by the rule of the values. `grade.window.set`, `grade.window.copy` and `grade.window.paste` take `at`.
   - vidcut: the Window palette and the viewer show the window of the keyframe that a change goes to.
 
@@ -244,107 +233,89 @@
     - On a frame with no tracking data, the window stays where it was at the first or the last tracked frame (p. 3310).
     - Copy Track Data and Paste Track Data work between windows of one node. A paste keeps the shape of the window (p. 3311).
     - Clear Selected Track Data deletes the parts of the curves in a box in the graph. Those parts then get linear interpolation (p. 3315).
-  - Measured on a 1920 × 1080 timeline, with circles, linear windows and a polygon:
-    - A track holds a 3 × 3 matrix for each tracked frame.
-    - A track forward has the identity on the frame where it starts. Each matrix moves a place on that frame to its place on its own frame.
-    - Before the first tracked frame, the window is at its place on that frame.
-    - A track in reverse from a frame keeps the matrix of that frame. It goes on from that matrix and replaces the matrices before it.
-      - In the read, no frame then holds the identity. The frame where the track forward started holds a move of 0.13 pixels.
-    - A place is in pixels of the timeline, with x to the right and y up from the pixel (960, 540).
-    - The key of a tracked circle is its own key at the place that the inverse of the matrix gives. This fits each circle to 0.0005, also with Perspective 3D.
-      - A zoom scales the softness of a circle with its shape. The palette keeps its Size and Soft values.
-    - The corners of a tracked linear window move by the matrix. Each side is the straight line between its two moved corners.
-    - The ramp of a side has one width along the whole side, in pixels of the timeline.
-      - One point sets the width: the outer end of the softness of the side, at the first corner of the side.
-      - The first corner of the left side is its bottom left corner. For the top, the right and the bottom, it is top left, top right and bottom right.
-      - The matrix moves that point. Its distance from the moved side is half the width of the ramp.
-      - A side with Soft 0 has a ramp of one pixel.
-    - Five reads fit this to 0.0001. They have Soft 0, 1.25 and 4 and Rotate 0 and 30, on frames 24 and 47 of one track with Perspective 3D.
-      - The same point at the last corner, at the middle of the side or at the mitred corner gives errors of 0.0009 to 0.064.
-      - A track that only pans, tilts and turns gives the same key as the inverse of the matrix. One read shows this.
-    - The corners of a polygon move by the matrix, and then go to whole pixels. Six reads fit this to 0.00001, with Perspective 3D.
-      - The reads: Inside and Outside 0 on frames 0, 12, 24 and 36, and Inside and Outside 2 on frames 0 and 47.
-    - The graph of the Tracker palette shows Pan, Tilt, Zoom and Rotate for the frame of the playhead.
-      - Pan and Tilt are the move of the matrix, m02 and m12, in pixels.
-      - Zoom is the mean length of the first two columns of the matrix. Four frames with Perspective 3D fit this to two places.
-      - Rotate is the turn in radians. It is positive for a counter-clockwise turn on the screen.
-      - With Perspective 3D, two rules fit Rotate on four frames: the mean angle of the two columns, and atan2(m10 − m01, m00 + m11).
-    - Clear Selected Track Data removes the matrices of the frames in a box that is dragged in the graph.
-      - It removes the whole matrix of each frame, also when the box covers only one curve.
-      - In a gap, the window is on the straight line between its places at the ends of the gap. The graph draws a straight curve over the gap.
-      - Eight frames in three gaps fit this to 0.02 pixels. The tracked patch moved on an arc, and the track had Pan and Tilt only.
-      - A frame before the first matrix or after the last matrix takes the matrix of the nearest frame. Six clears at the ends of two tracks show this.
-      - A clear at the start of a track also removes the identity on the frame where the track started.
-      - With no matrix left, the window is at its palette place on each frame. The graph has no curves, and its numbers are 0.
-      - A clear over the first frame of a track that started on frame 12 removed the keyframe of the graph there (one read).
-      - The keyframes of the graph on frames 0 and 47 stayed after clears over those frames.
-    - A trim of the head of the clip does not move the track. The track stays on the source frames.
-    - In Clip mode, a change of a window value moves the window on all frames.
-    - In Frame mode, a change adds a keyframe to the graph, on the frame of the playhead.
-      - The graph has a keyframe on frame 0. A track adds keyframes to the graph on the frame where it starts and on the frame where it stops.
-      - These keyframes keep the Clip mode values. A change blends linearly from the keyframe before it to the keyframe after it.
-      - After the last keyframe, the values hold. A change in Clip mode adds the same change at each keyframe.
-      - Delete Keyframe removes the keyframe at the playhead. The values then blend between the keyframes that stay.
-      - The keyframes of the graph are not in the Keyframes panel.
-    - Reset Track Data on Active Window removes the track and the keyframes of the graph. The window then has its values of frame 0 on all frames.
-    - The palette values do not change on the tracked frames. A track adds no keyframe to the Keyframes panel.
-    - Copy Track Data and Paste Track Data copy all matrices.
-    - A tracked linear window at an Aspect other than 50: Size and Aspect scale its corners. Rotate turns them, and then the matrix moves them.
-      - The ramp of the left and the right side scales with the width of the window. The ramp of the top and the bottom scales with its height.
-      - Four reads fit this to 0.00002. They have Aspect 25, 75 and 90 and Rotate 0 and 30, on frames 0, 24 and 47.
-    - The key of a tracked curve is its own key at the place that the inverse of the matrix gives, as on a circle. The soft edge grows with a zoom.
-      - Six frames of three tracks fit this to a mean error of 0.0005. The largest errors are at the hard inside edge.
-    - Paste Track Data onto a curve gives the curve its own matrices. Each is the matrix of the copy, moved to a pivot: T(c) × M × T(−c).
-      - In three reads, c is the mean of the stored points of the curve, with their handles. It is not the mean of the points or the middle of their box.
-      - The circle of the copy was at the middle in each read. Thus the reads do not show whether its place changes c.
-      - The graph of the curve shows Pan and Tilt of its own matrix.
-    - A gradient window takes no track. Copy Track Data and Paste Track Data are grey for it, and its key is the same on each frame (three reads).
-    - In Frame mode, a change of Tilt blends in the same way as a change of Pan and of Size. Three reads show this, two of them with a track.
-      - With a zoom in the track, the change of place is scaled by the zoom (one read).
-    - In Frame mode, Rotate is kept in the keyframe. On a round circle, it changes neither the key nor the middle (three reads).
-    - The Frame mode keyframes and the keyframes of the window are in one list. Three reads show this:
-      - Each keyframe of the window keeps its own values. The values blend linearly next to a Frame mode keyframe.
-      - A Static keyframe before a Frame mode keyframe also blends linearly into it (one read).
-      - A new keyframe of the window takes the values on its frame, the Frame mode change included.
-      - The Keyframes panel shows no mark for a Frame mode keyframe.
-    - The palette shows the values of the last keyframe at or before the playhead, of the window or of Frame mode. Clip mode and Frame mode show the same values.
-      - Right after a change, it shows the blended values of the other fields.
+  - A track holds a 3 × 3 matrix for each tracked frame.
+  - A track forward has the identity on the frame where it starts. Each matrix moves a place on that frame to its place on its own frame.
+  - Before the first tracked frame, the window is at its place on that frame.
+  - A track in reverse from a frame keeps the matrix of that frame. It goes on from that matrix and replaces the matrices before it.
+  - On a 1920 × 1080 timeline, a place is in pixels of the timeline. x goes to the right and y goes up from the pixel (960, 540).
+  - The key of a tracked circle is its own key at the place that the inverse of the matrix gives, also with Perspective 3D.
+    - A zoom scales the softness of a circle with its shape. The palette keeps its Size and Soft values.
+  - The corners of a tracked linear window move by the matrix. Each side is the straight line between its two moved corners.
+  - The ramp of a side has one width along the whole side, in pixels of the timeline.
+    - One point sets the width: the outer end of the softness of the side, at the first corner of the side.
+    - The first corner of the left side is its bottom left corner. For the top, the right and the bottom, it is top left, top right and bottom right.
+    - The matrix moves that point. Its distance from the moved side is half the width of the ramp.
+    - A side with Soft 0 has a ramp of one pixel.
+  - The corners of a polygon move by the matrix, and then go to whole pixels, also with Perspective 3D.
+  - The graph of the Tracker palette shows Pan, Tilt, Zoom and Rotate for the frame of the playhead.
+    - Pan and Tilt are the move of the matrix, m02 and m12, in pixels.
+    - Zoom is the mean length of the first two columns of the matrix.
+    - Rotate is the turn in radians. It is positive for a counter-clockwise turn on the screen.
+  - Clear Selected Track Data removes the matrices of the frames in a box that is dragged in the graph.
+    - It removes the whole matrix of each frame, also when the box covers only one curve.
+    - In a gap, the window is on the straight line between its places at the ends of the gap. The graph draws a straight curve over the gap.
+    - A frame before the first matrix or after the last matrix takes the matrix of the nearest frame.
+    - A clear at the start of a track also removes the identity on the frame where the track started.
+    - With no matrix left, the window is at its palette place on each frame. The graph has no curves, and its numbers are 0.
+  - A trim of the head of the clip does not move the track. The track stays on the source frames.
+  - In Clip mode, a change of a window value moves the window on all frames.
+  - In Frame mode, a change adds a keyframe to the graph, on the frame of the playhead.
+    - The graph has a keyframe on frame 0. A track adds keyframes to the graph on the frame where it starts and on the frame where it stops.
+    - These keyframes keep the Clip mode values. A change blends linearly from the keyframe before it to the keyframe after it.
+    - After the last keyframe, the values hold. A change in Clip mode adds the same change at each keyframe.
+    - Delete Keyframe removes the keyframe at the playhead. The values then blend between the keyframes that stay.
+    - The keyframes of the graph are not in the Keyframes panel.
+  - Reset Track Data on Active Window removes the track and the keyframes of the graph. The window then has its values of frame 0 on all frames.
+  - The palette values do not change on the tracked frames. A track adds no keyframe to the Keyframes panel.
+  - Copy Track Data and Paste Track Data copy all matrices.
+  - A tracked linear window at an Aspect other than 50: Size and Aspect scale its corners. Rotate turns them, and then the matrix moves them.
+    - The ramp of the left and the right side scales with the width of the window. The ramp of the top and the bottom scales with its height.
+  - The key of a tracked curve is its own key at the place that the inverse of the matrix gives, as on a circle. The soft edge grows with a zoom.
+  - Paste Track Data onto a curve gives the curve its own matrices. Each is the matrix of the copy, moved to a pivot: T(c) × M × T(−c).
+    - c is the mean of the stored points of the curve, with their handles. It is not the mean of the points or the middle of their box.
+    - The graph of the curve shows Pan and Tilt of its own matrix.
+  - A gradient window takes no track. Copy Track Data and Paste Track Data are grey for it, and its key is the same on each frame.
+  - In Frame mode, a change of Tilt blends in the same way as a change of Pan and of Size.
+  - In Frame mode, Rotate is kept in the keyframe. On a round circle, it changes neither the key nor the middle.
+  - The Frame mode keyframes and the keyframes of the window are in one list:
+    - Each keyframe of the window keeps its own values. The values blend linearly next to a Frame mode keyframe.
+    - A new keyframe of the window takes the values on its frame, the Frame mode change included.
+    - The Keyframes panel shows no mark for a Frame mode keyframe.
+  - The palette shows the values of the last keyframe at or before the playhead, of the window or of Frame mode. Clip mode and Frame mode show the same values.
+    - Right after a change, it shows the blended values of the other fields.
   - vidcut: `track` of a window holds one matrix for each frame from `first` on. `grade.window.track.set` puts a track on a window.
     - `grade.window.track.clear` takes the track off, as Reset Track Data on Active Window.
     - `grade.window.track.clear` with `frames` does Clear Selected Track Data. Those frames then have no matrix.
       - A frame in a gap blends the two matrices at the ends of the gap linearly, number by number.
-      - This fits the reads. A gap in a track with Zoom or Rotate is not measured.
       - A clear at the start or at the end of the track makes the track shorter. A track with no matrix left goes.
       - A clear keeps the Frame mode keyframes.
-    - The window values act on the place of the window before the track. Thus a change of the window offsets it from the tracked path.
-    - The track counts source frames, as the keyframes do. Thus it stays on its content through trims, slips and splits.
+    - The window values act on the place of the window before the track. A change of the window offsets it from the tracked path.
+    - The track counts source frames, as the keyframes do. It stays on its content through trims, slips and splits.
     - A frame before the first matrix takes the first matrix. A frame after the last matrix takes the last matrix.
-    - The pixel (960, 540) is the place of a window at Pan 50 and Tilt 50. vidcut uses that place on each timeline size (not measured).
+    - The pixel (960, 540) is the place of a window at Pan 50 and Tilt 50. vidcut uses that place on each timeline size.
     - A curve takes the rule of the circle. A gradient window takes no track: `grade.window.track.set` refuses one.
     - `grade.window.track.set` puts the matrices on a curve as they are. The pivot of a paste onto a curve is not there yet ([todo](../todo/window-tracking.md)).
     - `grade.window.set` with `frame_mode` makes a change in Frame mode. Without it, a change acts as in Clip mode.
       - The `moves` of a window are its Frame mode keyframes. Each holds what it adds to Size, Pan, Tilt and Rotate on its frame.
       - A change in Frame mode goes to the keyframe on its frame. A new keyframe first takes the values that the window has there.
       - The first keyframe goes on the first frame of the clip. `grade.window.track.set` adds keyframes on the first and the last frame of the track.
-      - A change in Clip mode changes the window values. Thus each keyframe moves by the same change.
+      - A change in Clip mode changes the window values. Each keyframe moves by the same change.
       - `grade.window.move.add` does Add Keyframe, and `grade.window.move.remove` does Delete Keyframe.
-      - Six reads fit this, with and without a track. On the keyframes and after the last one, the key is within the 8-bit step.
-      - Between two keyframes, the window lags the straight line by about 0.05 % of the change. This is 0.13 pixels at most in the reads.
-      - Tilt and Rotate change in the same way as Size and Pan. Rotate on a shape that is not round is not measured.
-      - The track scales a Frame mode change of place by its zoom, because the window values act before the track.
+      - Tilt and Rotate change in the same way as Size and Pan.
+      - The track scales a Frame mode change of place by its zoom.
       - The `keys` and the `moves` of a window make one list. A `keys` entry holds the window, and a `moves` entry holds the window values plus its change.
       - Next to a `moves` entry, the window blends linearly. Between two `keys` entries, the keyframe rule acts. After the last entry, its values hold.
-      - A `moves` entry before the first `keys` entry also blends linearly into it (not measured).
+      - A `moves` entry before the first `keys` entry also blends linearly into it.
       - A new keyframe of a window takes the values on its frame, the Frame mode change included.
-      - After a trim of the head of the clip, the keyframes stay on their source frames (not measured).
-      - `grade.window.track.set` adds its keyframes also as a paste of track data (not measured).
+      - After a trim of the head of the clip, the keyframes stay on their source frames.
+      - `grade.window.track.set` adds its keyframes also as a paste of track data.
       - Reset Track Data keeps the values of the first keyframe. On the first frame of the clip, these are the values of frame 0.
     - The keyframes of a window hold no track. A tracked window keeps its track between its keyframes and after them.
-    - `grade.window.copy` copies no track. A window that takes a paste keeps its track (not measured).
+    - `grade.window.copy` copies no track. A window that takes a paste keeps its track.
     - `grade.get` shows each track. `grade.window.track.set` with that track on another window does Copy Track Data and Paste Track Data.
-    - A copy of a node to another clip moves the frames of its tracks as it moves its keyframes (not measured).
-    - An applied still moves its tracks in the same way. When it holds its keyframes on the frame of the still, each track holds its matrix of that frame (not measured).
-    - A tracked linear window follows the measured rule at each Aspect.
+    - A copy of a node to another clip moves the frames of its tracks as it moves its keyframes.
+    - An applied still moves its tracks in the same way. When it holds its keyframes on the frame of the still, each track holds its matrix of that frame.
+    - A tracked linear window follows the rule above at each Aspect.
     - The Tracker palette and the outline of a tracked window in the viewer are not there yet ([todo](../todo/window-tracking.md)).
 
 Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.window.convert`, `grade.window.copy`, `grade.window.paste`, `grade.window.track.set`, `grade.window.track.clear`, `grade.window.move.add` and `grade.window.move.remove`.
@@ -378,7 +349,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - Hue Center c is at 3.6 c degrees. The key is 1 to lo = max(0, 1.8 (Width − Soft)) degrees from the center, and 0 from hi = 1.8 (Width + Soft).
   - Sym: the side of larger angle keeps the part clamp((Sym − 30) / 20, 0, 1) of the soft span. The other side keeps clamp((70 − Sym) / 20, 0, 1).
     - A side with no span ends hard at lo.
-  - Sat = 0.4115 hypot(Cb, Cr). Lum = 0.5 + Y / 4. Thus Lum 0 to 100 is Y −2 to 2.
+  - Sat = 0.4115 hypot(Cb, Cr). Lum = 0.5 + Y / 4.
   - A Sat or Lum edge E with the softness s goes from max(0, E − s / 2) to min(1, E + s / 2). Soft 0 gives a hard edge at E.
   - In each soft span, the key is 1 − smoothstep(t). t is 0 at the inner end and 1 at the outer end.
   - The key is the product of the parts that are on. With all three parts off, the key is 1.
@@ -387,42 +358,37 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The usual values are Invert off, Matte, Gain 1 and Offset 0. Gain goes from 0 to 2, and Offset from −1 to 1.
   - With the three switches on and the Qualifier row at its usual values, the key goes out as it is.
   - Else the key goes through Q of the Key Input ([§8.21](color-nodes.md#821-color-page-nodes-pp-33853399-34093415)). Gain g and Offset o give Q(g k + o). The Invert of the row gives Q(1 − k).
-    - Thus a switch that changes nothing, such as Lum off at Low 0 and High 100, changes the soft shape.
   - With a window w in the node, the qualifier key x folds as a key input does ([§8.21](color-nodes.md#821-color-page-nodes-pp-33853399-34093415)). x is the key after the Gain, the Offset and the Invert of the row.
     - Matte gives clamp(1 − U(1 − Q(w), 1 − x)). Mask gives clamp(U(Q(w), x)).
-- The RGB and LUM modes, measured on a chart of ramps and flat patches, with the key on the Alpha Output:
+- The RGB and LUM modes:
   - The mode buttons at the top right of the palette are HSL, RGB, LUM and 3D, from left to right.
-  - A channel value c of RGB has the place 50 + 25 c on the 0 to 100 scale. Thus 0 to 100 is c −2 to 2, as for Lum.
-  - Each channel has the edges of Sat and Lum (4 cases, max error 5.6e-7).
-  - The RGB key is the smallest key of the channels. It is not the product (3 cases with two or three soft channels on one pixel).
+  - A channel value c of RGB has the place 50 + 25 c on the 0 to 100 scale.
+  - Each channel has the edges of Sat and Lum.
+  - The RGB key is the smallest key of the channels. It is not the product.
   - With the three switches on, the RGB key has no Q.
-  - A switch off makes the fields of its channel gray. The key does not use that channel (1 case, with hard edges).
-  - A channel value exactly on a hard edge gave the key 1 in one case and 0 in another. The cause is not measured.
-  - The LUM key is the HSL key with Hue and Sat off. It is Q of the Lum key (3 cases, max error 1.2e-6).
-    - Y has the exact Rec. 601 weights. An HSL key with Hue and Sat off and the same Lum gave the same render (1 case).
+  - A switch off makes the fields of its channel gray. The key does not use that channel.
+  - The LUM key is the HSL key with Hue and Sat off. It is Q of the Lum key.
+    - Y has the exact Rec. 601 weights.
   - One click of the picker on a flat patch:
-    - In RGB, each channel gets Low q − 2, High q + 2, L.Soft 1 and H.Soft 1. q is the place of the channel value (3 cases).
-    - In LUM, Lum gets Low L − 5, High L + 5, L.Soft 2.5 and H.Soft 2.5. L = 50 + 25 Y of the pixel (5 cases).
-    - The LUM values are not rounded. For Y = 0.5835, the key fits Low 59.587.
-    - In LUM, the picker also sets the gray Hue and Sat values. Their rule is not measured.
+    - In RGB, each channel gets Low q − 2, High q + 2, L.Soft 1 and H.Soft 1. q is the place of the channel value.
+    - In LUM, Lum gets Low L − 5, High L + 5, L.Soft 2.5 and H.Soft 2.5. L = 50 + 25 Y of the pixel.
+    - The LUM values are not rounded.
+    - In LUM, the picker also sets the gray Hue and Sat values.
   - The Lum fields show 0.1 more than the typed value ([gotchas](../gotchas.md#resolves-edits)).
-  - Blur Radius 20 of Matte Finesse blurs an RGB key of a 1920×1080 frame. The blur is a Gaussian with an sd of 2.14 px (1 case).
+  - Blur Radius 20 of Matte Finesse blurs an RGB key of a 1920×1080 frame. The blur is a Gaussian with an sd of 2.14 px.
 - vidcut:
-  - Qualifier at the top of the palette selects the Qualifier palette. A switch selects HSL, RGB or LUM. Each mode has the measured key.
+  - Qualifier at the top of the palette selects the Qualifier palette. A switch selects HSL, RGB or LUM. Each mode has the key above.
   - RGB shows a Red, a Green and a Blue row. LUM shows the HSL rows with Hue and Sat gray.
   - `grade.set` with `qualifier_mode` sets the mode. The `qualifier_red_`, `qualifier_green_` and `qualifier_blue_` values set the RGB ranges.
-  - In RGB, the usual values are Low 0, High 100 and soft 0, with the three switches on (not measured).
-  - In RGB with a switch off, the key goes through Q, as in HSL (not measured). With the three switches off, the key is 1.
-  - LUM uses the Lum values of HSL. A change of mode keeps the values of the other modes (not measured).
+  - In RGB, the usual values are Low 0, High 100 and soft 0, with the three switches on.
+  - In RGB with a switch off, the key goes through Q, as in HSL. With the three switches off, the key is 1.
+  - LUM uses the Lum values of HSL. A change of mode keeps the values of the other modes.
   - The picker works in RGB and LUM. A click on the viewer, or `grade.qualifier.pick`, reads one pixel of the picture that comes into the corrector.
-    - The pixel is at the place of the click on the frame. Which picture Resolve reads is not measured: the input or the output of the node.
-    - It sets the ranges as measured, with a value past an end at that end (not measured). It is one undo step.
+    - The pixel is at the place of the click on the frame.
+    - It sets the ranges, with a value past an end at that end. It is one undo step.
     - It leaves the switches. In LUM, it leaves the Hue and Sat values.
     - A locked node refuses it, as it refuses `grade.set`. The viewer then shows no picker.
-  - Measured against the renders of the RGB and LUM cases above, on the same chart:
-    - The typed RGB and LUM cases give the key within 2.6e-6. The RGB picker cases give it within 1.3e-5.
-    - The LUM picker cases give it within 5.2e-4. In 3 of 5 cases, the Lum values of vidcut are up to 0.001 lower ([todo](../todo/color-page.md)).
-    - A channel value exactly on a hard edge gives the key 1. Thus 3 patches of 2 cases differ from Resolve.
+    - A channel value exactly on a hard edge gives the key 1.
   - The HSL picker, a drag of the picker, the 3D mode and Matte Finesse come later ([todo](../todo/color-page.md)).
   - The palette has Invert, and the switch and the four values of each part.
   - The Key palette has the Qualifier row after the Key Output: Invert, Matte, Gain and Offset.

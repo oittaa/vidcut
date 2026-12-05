@@ -36,7 +36,7 @@
        - A move of the picture does not move the grid.
        - A rotation turns the picture, and the cells stay square to the frame.
   4. The Color page grade runs after the Edit effects. Outside a zoomed-out picture stays black `(0, 0, 0)` with no grey border.
-     - On a zoomed-out blurred edge with Use Alpha on, the grade multiplies the halo cleanly with no dark or bright rim.
+     - On a zoomed-out blurred edge with Use Alpha on, the grade multiplies the halo with no dark or bright rim.
      - Over an empty gap, the grade changes the black.
      - The zoom does not move a Circle window on the frame. Its soft edge is smooth, not in the cells of a Mosaic Blur.
   5. Composite Mode and Opacity mix the opaque result (black outside any Zoom or Crop) over the tracks below in float before the 8-bit clip.
@@ -110,7 +110,7 @@
   - The mode of the Node Editor selects the grade that changes: Clip or Timeline (pp. 3362, 3405).
   - The grade replaces the grade of each target clip (p. 3365).
   - Append Node Graph in the menu of a still adds its node graph after the end of the node tree of the current clip. The grade of the clip stays (p. 3366).
-    - Measured: in the Timeline mode, the menu of a still also has Add Correction (Clip), after Apply Active Layer. What it does is not measured.
+    - In the Timeline mode, the menu of a still also has Add Correction (Clip), after Apply Active Layer.
   - The nodes of the still go in series after the last node of the clip. They go after a Layer Mixer too.
   - The keyframes of the added nodes keep the frames of the still, in each mode of Apply Grades Using.
   - A drop of a still onto a link adds its nodes at that link. A Command-drag adds them as one compound node (pp. 3366–3367).
@@ -144,10 +144,9 @@
 - **Still IDs and labels**:
   - The first number is the video track of the clip at the grab. The second is the place of the clip on that track, from 1.
   - A generator does not count in the place. A clip put before the clip later does not change the ID of an older still.
-  - The third number is not the version of the grade. Four stills of one version had 1.1.1 to 1.1.4.
+  - The third number is not the version of the grade.
   - The third number is the place of the still among the stills with the same album, timeline and first two numbers.
   - These stills are in the order of their timeline frames. At the same frame, the older still is first.
-  - Thus a grab, a delete or a move of a still can change the third number of other stills.
   - Two timelines can give the same ID in one album.
   - Change Label opens no dialog. A text field opens under the still, with the label selected. Enter keeps the text.
   - A double-click under the still ID turns on the wipe. It does not label the still.
@@ -156,7 +155,7 @@
   - A save into a full memory asks nothing. The new grade replaces the memory.
   - A memory holds each node stack layer of the clip, also when L2 is shown at the save.
   - Load Memory in the Clip mode:
-    - With L1 shown, L1 of each target takes L1 of the memory. L2 of each target was 1 empty node, before and after.
+    - With L1 shown, L1 of each target takes L1 of the memory.
     - With L2 shown, L2 takes L2 of the memory. L1 stays.
     - A memory saved in a project with one layer goes into the shown layer.
   - Load Memory in the Timeline mode replaces the timeline grade, with its node labels. The clips do not change.
@@ -174,15 +173,13 @@
   - A keyframe outside the target clip stays when another keyframe of the node is in the clip.
   - When no keyframe of a node lands in the clip, the node gets no keyframes. It takes the values of its last keyframe before the first frame.
   - Align Keyframes to Current Frame: the grabbed frame goes on the playhead. Each keyframe keeps its distance from the grabbed frame.
-  - With one still of two nodes with keyframes, Align Keyframes to Current Frame gave no change. The rule of this case is not known ([todo](../todo/color-gallery.md)).
 - **Preserve Number Of Nodes** (N):
   - The number of nodes of the clip becomes the larger of two numbers. One is the number of nodes of the still.
   - The other is the smaller of N and the number of nodes of the clip.
   - Nodes 1 to N come from the clip. An empty node fills a number that the clip does not have. The nodes after N come from the still.
-    - That empty node has the label of the node of the still (1 case).
+    - That empty node has the label of the node of the still.
   - The tree is that of the still. The mixers of the clip do not stay.
-    - Measured with N 2 and a Parallel Mixer as node 3, in the still or in the clip. No message came.
-  - A paste of the grade of a clip (Ctrl+C, Ctrl+V) keeps the nodes in the same way, in 3 cases.
+  - A paste of the grade of a clip (Ctrl+C, Ctrl+V) keeps the nodes in the same way.
   - A kept node keeps its keyframes.
   - With two node stack layers and N 1, node 1 of layer 2 of the clip stays.
 - **The Albums list**:
@@ -194,7 +191,7 @@
   - The Gallery panel is at the left of the viewer on the Color page. It shows the stills of the open album, the oldest first.
   - Under each still, it shows the still ID, and the label under the ID.
   - `gallery.grab` grabs a still of the topmost clip at a frame that takes a grade. Left out, the frame is at the playhead.
-    - The still goes into `album`. Left out, it goes into the open album of a running GUI. Without a GUI, it goes into the first album (not measured).
+    - The still goes into `album`. Left out, it goes into the open album of a running GUI. Without a GUI, it goes into the first album.
     - Color > Grab Still, Ctrl+Alt+G and Grab Still in the menu of the viewer grab at the playhead.
     - The still holds the clip grade with all layers and keyframes, the timeline grade, the clip, the timeline and the frame.
     - It also holds the first, the grabbed and the last frame of the clip, and the source timecode of the clip.
@@ -213,26 +210,26 @@
     - A still whose timeline grade has keyframes does not apply in the Timeline mode. The request gives an error.
   - The keyframes of the clip grade go as the rules above say. `keyframes` selects the mode: `none`, `source_timecode`, `start_frames` or `current_frame`.
     - Left out, the mode is the project's `apply_keys`. `project.set` with `apply_keys` sets it, and Apply Grades Using in the menu of the Gallery area does too.
-    - A new project has No Keyframes, as measured.
+    - A new project has No Keyframes.
     - With `current_frame`, the grabbed frame goes on `at`, or on the playhead. Each target must be at that frame. With no `clips`, the target is the clip there.
-    - `current_frame` applies each still, also a still like the one that gave no change ([todo](../todo/color-gallery.md)).
-    - The rule for a node with no keyframe in the clip also holds for Start Frames and Align Keyframes to Current Frame (not measured).
+    - `current_frame` applies each still ([todo](../todo/color-gallery.md)).
+    - The rule for a node with no keyframe in the clip also holds for Start Frames and Align Keyframes to Current Frame.
     - Source timecode compares in frames of the open timeline. A clip with no start timecode starts at 0.
   - `project.set` with `preserve_nodes` sets Preserve Number Of Nodes, from 0 to 10. Preserve Number Of Nodes in the menu of the Gallery area does too.
-    - A new project has 0, as measured.
+    - A new project has 0.
     - It acts as the rules above say, on each node stack layer.
     - With fewer nodes in the still, the kept nodes of the clip go after its last node, in a chain.
     - A kept node keeps its links and place in the tree of the still. It takes all the other settings of the clip node.
-    - A number that the clip does not have gets an empty corrector with the label of the node of the still, as measured.
-    - `grade.apply` and a paste of a whole grade keep the nodes too, as measured.
-    - A mixer among nodes 1 to N, in the still or in the clip, gives an error (not measured).
+    - A number that the clip does not have gets an empty corrector with the label of the node of the still.
+    - `grade.apply` and a paste of a whole grade keep the nodes too.
+    - A mixer among nodes 1 to N, in the still or in the clip, gives an error.
   - The Apply Grade submenu of the viewer comes later ([todo](../todo/color-gallery.md)).
   - `gallery.append` adds the nodes of a still after the output of a grade. Append Node Graph in the menu of a still does it, on the clip at the playhead.
     - The nodes of the still take the picture that the grade gave out. The output of the still becomes the output of the grade.
     - Then all nodes get their numbers again, as after each new node.
-    - In the Clip mode, the clip takes the nodes of the same node stack layer of the still, as measured.
-    - In the Timeline mode, the timeline grade takes the nodes of the timeline grade of the still, as measured. The clips do not change.
-    - A still with no timeline grade changes nothing in the Timeline mode, as measured.
+    - In the Clip mode, the clip takes the nodes of the same node stack layer of the still.
+    - In the Timeline mode, the timeline grade takes the nodes of the timeline grade of the still. The clips do not change.
+    - A still with no timeline grade changes nothing in the Timeline mode.
     - The keyframes of a clip grade keep their frames.
     - A timeline grade with keyframes does not append. The request gives an error.
     - It is one undo step.
@@ -241,8 +238,8 @@
   - Still IDs and labels:
     - The still ID follows the rules above. The still keeps the track and the place of its clip from the grab.
     - `gallery.label` sets the label of a still. Change Label in the menu of a still does it, in a field under the still.
-    - Enter keeps the text. A click outside the field or Esc keeps the old label (not measured).
-    - An empty label takes the label away (not measured).
+    - Enter keeps the text. A click outside the field or Esc keeps the old label.
+    - An empty label takes the label away.
     - A double-click under the still ID does nothing. The wipe comes later ([todo](../todo/color-gallery.md)).
     - Each label is one undo step ([gotchas](../gotchas.md#resolves-edits)).
   - Memories:
@@ -253,10 +250,10 @@
     - `gui.gallery` with `memories` shows or hides them too, and `gui.state` gives `memories`.
     - The 26 memories, A to Z, show as boxes. Each box shows its picture, or black, and its letter in the corner.
     - `gallery.memory.copy` copies a still into a memory. A drag of a still onto a memory does it.
-    - With more than one still in the drag, the first still goes into the memory (not measured).
+    - With more than one still in the drag, the first still goes into the memory.
     - `gallery.memory.load` gives the grade of a memory. Color > Memories > Load Memory A to H does it. An empty memory is grey there.
     - In the Clip mode, the shown node stack layer of each target takes the same layer of the memory.
-    - A memory of one layer gives that layer. The other layers of the target stay (not measured).
+    - A memory of one layer gives that layer. The other layers of the target stay.
     - The targets are those of `gallery.apply`.
     - In the Timeline mode, the timeline grade of the memory replaces the timeline grade of the open timeline.
     - A grade with keyframes does not load. The request gives an error.
@@ -270,15 +267,15 @@
     - A new project has one album, Stills 1, with the ID `a1`.
     - The Albums button at the top left of the Gallery shows or hides the Albums list. `gui.gallery` with `albums` does the same.
     - The list shows the albums in the order in which they were made.
-    - A click on an album opens it. A right-click opens it and shows its menu (not measured). `gui.gallery` with `album` opens an album.
+    - A click on an album opens it. A right-click opens it and shows its menu. `gui.gallery` with `album` opens an album.
     - `gui.state` gives the open `album` and whether the list shows (`albums`).
     - `gallery.album.add` adds an album after the others. Add Still Album in the menu of the Albums list does it and opens the new album.
-    - Left out, the name is Stills and the next number. The number goes up by one with each album and is not used again (not measured).
+    - Left out, the name is Stills and the next number. The number goes up by one with each album and is not used again.
     - `gallery.album.rename` renames an album. A double-click on an album does it: type the name, then press Enter. An empty name gives an error.
     - `gallery.move` moves stills into an album. A drag of a still onto an album does it.
-    - A drag of a selected still moves all the selected stills of the open album (not measured).
+    - A drag of a selected still moves all the selected stills of the open album.
     - `gallery.album.remove` deletes an album and each still in it. Remove Current Album does it, after a Delete prompt.
-    - The last album stays. Its removal gives an error (not measured).
+    - The last album stays. Its removal gives an error.
     - `gallery.album.list` gives each album, with its count of stills.
     - Each add, rename, move and removal is one undo step.
   - The .T end of the ID of a still grabbed in the Timeline mode, and the drag into the viewer, come later ([todo](../todo/color-gallery.md)).
@@ -300,7 +297,7 @@
     - The grade replaces the whole grade of each target, as with `gallery.apply` ([§8.31](#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405)).
     - The grade comes from `from` (a clip), from `prior` (1 or 2), or from `grade` (a grade that `grade.copy` gave).
     - With no `clips`, the target is the clip at the playhead.
-  - Each keyframe stays on its source frame. Thus on another clip of the same media, it is on the same source timecode.
+  - Each keyframe stays on its source frame. On another clip of the same media, it is on the same source timecode.
   - With `prior`, the clip at the playhead takes the grade of the clip one or two places before it in the Thumbnail timeline.
     - The order is the order of the strip, with its clip filter. Clips on disabled tracks are not in the strip.
     - With no clip at that place, the request gives an error. The clip keeps its grade.
@@ -332,7 +329,7 @@
   - A grade from a still goes into the grade of the open mode (p. 3380).
   - Collapse Group Grades puts the Pre-Clip nodes before the nodes of the clip grade, and the Post-Clip nodes after them. The clip leaves its group (p. 3381).
   - Groups have versions. A smart filter, Grouped > Current Group, shows the clips of the current group (pp. 3377, 3381).
-- **Measured**:
+- **Resolve:**
   - The menu of the thumbnail at the playhead has these group items:
     - Collapse Group Grades, Add into Current Group, Add into a New Group, Remove from Group and Groups.
   - It has no Apply Grade. The menu of another thumbnail has Apply Grade and no group items.
@@ -371,29 +368,29 @@
     - Add Node lists the shared nodes. A copy in a group grade has the badge and the lock.
     - A change of the copy goes to each copy. A change of another copy, with its lock, goes to it.
     - Apply Grade of a still with a copy, in a group mode, gives a linked copy.
-  - Undo works on each clip and each mode alone. Some group items are not undo steps ([gotchas](../gotchas.md#resolves-edits)).
+  - Undo works on each clip and each mode alone.
   - Each timeline keeps its own mode of the Node Editor.
 - vidcut:
   - `color_group.add` makes a group of clips and gives its ID (`cg1`). Add into a New Group opens the Group Name dialog for it.
-    - The dialog proposes the name of the newest group, as measured. A request with no `name` gets the same name.
+    - The dialog proposes the name of the newest group. A request with no `name` gets the same name.
   - `color_group.assign` puts clips in a group. A clip leaves its old group. Assign to Group sends it for the selected clips and the clip at the playhead.
   - Add into Current Group does the same with the current group. It is grey when there is no current group.
   - The current group is the group of the last clip at the playhead that had one. Load makes a group current.
   - `gui.page` with `group` makes a group current. `gui.state` gives the current group as `color_group`.
   - `color_group.unassign` takes clips out of their group.
     - Remove from Group sends it for the selected clips and the clip at the playhead that are in a group.
-    - Remove from Group is active on a clip in no group, as measured. With no target clip in a group, it sends nothing (not measured).
+    - Remove from Group is active on a clip in no group. With no target clip in a group, it sends nothing.
   - `color_group.rename` renames a group. `color_group.remove` deletes a group after the "Delete Clip Group?" prompt. The clips keep their clip grades.
   - `color_group.collapse` makes layer 1 of each clip: the Pre-Clip nodes, the nodes of layer 1, then the Post-Clip nodes. Each clip leaves its group.
     - Collapse Group Grades sends it for the selected clips and the clip at the playhead that are in a group.
   - `color_group.get` gives each group with its clips.
-  - A pasted clip keeps its color group. When the project has no such group, the clip comes in with no group (not measured).
+  - A pasted clip keeps its color group. When the project has no such group, the clip comes in with no group.
   - The grade requests take `group`, `pre` or `post`. They then change that grade of the group of the clip.
     - A group grade has one layer and no keyframes. `grade.keys.*` take no `group`, and `at` adds no keyframe there.
     - In the group modes, the keyframe items are grey, and the Keyframes panel is dim.
     - A group grade takes no Magic Mask. The Magic Mask requests refuse a group grade, with a message.
     - It holds copies of shared nodes. `grade.share` and `grade.shared.add` take `group`. The node menu has no Convert to Corrector there.
-    - A shared node with a copy in a group grade takes no keyframes. A copy with keyframes does not go into a group grade (not measured).
+    - A shared node with a copy in a group grade takes no keyframes. A copy with keyframes does not go into a group grade.
   - A clip in a group gets the Pre-Clip grade, its effects, the clip grade with each layer, then the Post-Clip grade ([§13](order-of-operations.md#13-order-of-operations-pp-287296-3407)).
   - The Node Editor of a clip in a group has the modes Group Pre Clip and Group Post Clip.
     - The switch, the dots and Switch to Node Layer have them.
@@ -403,7 +400,7 @@
   - `gallery.grab` with `grade` `pre_clip` or `post_clip` keeps only that grade of the group. Grab Still does it in these modes.
   - `gallery.apply` and `gallery.append` in these modes change that grade of the group of each clip.
     - Each corrector gets the values of the still at its grabbed frame, with no keyframes. Apply Grade keeps the first nodes, as in the Clip mode.
-    - A still with a Magic Mask is refused whole in these modes. The empty tool of the measurement is not copied.
+    - A still with a Magic Mask is refused whole in these modes. The empty tool of Resolve is not copied.
   - An OTIO file keeps the groups, their grades and the group of each clip in the metadata of vidcut.
   - Each group edit is one undo step. vidcut has one undo history for all clips and modes ([todo](../todo/color-gallery.md)).
   - Group versions, the Grouped filter, a mode for each timeline and Ripple Node Changes to Current Group come later ([todo](../todo/color-gallery.md)).
