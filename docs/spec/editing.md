@@ -94,7 +94,8 @@
 
 ### 8.4 Delete (pp. 721, 724–725)
 - Delete removes the selected clips.
-- On Track 1 with Ripple On, it ripples, and the attached clips follow (p. 725).
+- The manual says that a delete on Track 1 closes the gap. Its caption says that the clips over the later clips move with them (p. 725).
+  - The measurement below shows that a clip over the gap keeps its place. Track 1 closes only up to the end of that clip.
 - On the Edit page, the Delete key of a Mac lifts the clips and leaves a gap. Forward Delete ripples (p. 909).
 - **Measured in Resolve Studio 21.2.1, with one clip selected:**
   - On the Cut page, Delete, Backspace and Shift+Backspace do the same thing (3 cases each).
