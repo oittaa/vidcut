@@ -129,14 +129,13 @@ pub fn load(p: &mut Project, clips: &[String], n: usize) -> Result<()> {
 pub fn step(p: &mut Project, clips: &[String], forward: bool) -> Result<()> {
     for id in unique(clips)? {
         let mut v = listed(p, id)?;
+        let len = v.local.len();
         let to = match forward {
-            true => (v.current < v.local.len()).then_some(v.current),
-            false => (v.current > 1).then(|| v.current - 2),
+            true => v.current % len,
+            false => (v.current + len - 2) % len,
         };
-        if let Some(i) = to {
-            switched(p, id, &mut v, i)?;
-            put(p, id, v)?;
-        }
+        switched(p, id, &mut v, to)?;
+        put(p, id, v)?;
     }
     Ok(())
 }

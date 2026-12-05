@@ -61,20 +61,19 @@ pub(super) fn version_items(
     let more = local.len() > 1;
     ui.menu_button("Local Versions", |ui| {
         item(ui, true, "Create New Version", VersionAct::Create, act);
-        ui.separator();
-        for (i, v) in local.iter().enumerate() {
-            let n = i + 1;
-            let mark = if n == current { CHECK } else { "   " };
-            ui.menu_button(format!("{mark}  {}", v.shown(n)), |ui| {
-                item(ui, true, "Load", VersionAct::Load(n), act);
-                item(ui, true, "Rename", VersionAct::Rename(n), act);
-                item(ui, n != current, "Delete", VersionAct::Delete(n), act);
-            });
-        }
-        ui.separator();
         item(ui, more, "Delete All Versions", VersionAct::DeleteAll, act);
     });
+    for (i, v) in local.iter().enumerate() {
+        let n = i + 1;
+        let mark = if n == current { CHECK } else { "   " };
+        ui.menu_button(format!("{mark}  {}", v.shown(n)), |ui| {
+            item(ui, true, "Load", VersionAct::Load(n), act);
+            item(ui, true, "Rename", VersionAct::Rename(n), act);
+            item(ui, n != current, "Delete", VersionAct::Delete(n), act);
+        });
+    }
     ui.separator();
+    item(ui, more, "Delete All Versions", VersionAct::DeleteAll, act);
     item(
         ui,
         more,
@@ -215,10 +214,10 @@ impl Workspace {
     pub(super) fn grade_version_menu(&mut self, ui: &mut egui::Ui) {
         use vidcut_core::shortcuts::Action;
         for (action, text) in [
-            (Action::GradeVersionPrevious, "Previous"),
-            (Action::GradeVersionNext, "Next"),
-            (Action::GradeVersionAdd, "Add"),
-            (Action::GradeVersionDefault, "Default"),
+            (Action::GradeVersionPrevious, "Previous Version"),
+            (Action::GradeVersionNext, "Next Version"),
+            (Action::GradeVersionAdd, "Add Version"),
+            (Action::GradeVersionDefault, "Default Version"),
         ] {
             let key = self.snap.bindings.first(action).unwrap_or_default();
             let button = egui::Button::new(text).shortcut_text(key);

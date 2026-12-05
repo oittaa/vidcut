@@ -201,14 +201,16 @@ impl Workspace {
                             apply = Some(t.clip.clone());
                         }
                         picture.context_menu(|ui| {
+                            if grading {
+                                let mut act = None;
+                                version_items(ui, p, &t.clip, &mut act);
+                                versioning = act.map(|a| (a, t.clip.clone()));
+                                ui.separator();
+                            }
                             if grading && current == Some(i) {
                                 let mut act = None;
                                 group_items(ui, p, (&t.clip, group.as_deref()), &mut act);
                                 grouping = act.map(|a| (a, t.clip.clone()));
-                                ui.separator();
-                                let mut act = None;
-                                version_items(ui, p, &t.clip, &mut act);
-                                versioning = act.map(|a| (a, t.clip.clone()));
                                 ui.separator();
                             } else if grading {
                                 let can = !takers(&t.clip).is_empty();
@@ -248,7 +250,14 @@ impl Workspace {
             json!({ "from": from, "clips": clips })
         });
         let grouping = grouping.map(|(act, _)| (act, takers("")));
-        let versioning = versioning.map(|(act, clip)| (act, (clip, takers(""))));
+        let versioning = versioning.map(|(act, clip)| {
+            let all = takers("");
+            let clips = match all.contains(&clip) {
+                true => all,
+                false => vec![clip.clone()],
+            };
+            (act, (clip, clips))
+        });
         self.export.strip = Some(strip);
         if let Some(params) = apply {
             self.send("grade.apply", params);

@@ -413,7 +413,7 @@
   - A clip has local versions and remote versions (pp. 3351, 3356).
     - A local version is of the clip in its timeline. A change of it does not change another clip (p. 3351).
     - Clips that use remote versions and have the same source clip in the Media Pool share their remote versions, in all timelines (pp. 3351, 3353).
-  - The first version of a clip is a local version, Version 1. It is the default version, the first version in the list (pp. 3351, 3359).
+  - By default, the first version of a clip is a local version, Version 1. It is the default version, the first version in the list (pp. 3351, 3359).
   - In the Color section of the General Options of the Project Settings, "Use local version for new clips in timeline" is on by default (pp. 157, 3352).
     - Off, the clips that are added to a timeline after the change use remote versions.
   - Color > Grade Version > Add (Ctrl+Y) adds a version to each selected clip (p. 3357):
@@ -438,13 +438,16 @@
     - Local versions and remote versions count apart.
   - A version keeps its name when a version before it goes.
   - The new version is the version in use.
-  - The dialog of Create New Version is New Version. It has the name, with the names of the project settings, and the Options.
-    - The Options are "Copy all marks", the default, and "Copy the first mark only".
-    - "Copy the first mark only" also copies each keyframe ([gotcha](../gotchas.md#resolves-edits)).
+  - "Copy the first mark only" also copies each keyframe ([gotcha](../gotchas.md#resolves-edits)).
   - The text under a thumbnail shows the name of a local version with no (L), against p. 3111. It shows (R) after the name of a remote version.
   - The submenu of a local version has Load, Rename, Delete, Render Disabled and Enable Flat Pass.
-  - Local Versions has Create New Version and Delete All Versions. The version in use has a tick.
-  - Color > Grade Version has Previous (Ctrl+B), Next (Ctrl+N), Add (Ctrl+Y) and Default (Ctrl+U).
+  - In the menu of a thumbnail, Local Versions has Create New Version and Delete All Versions. Each version follows it, with its submenu.
+    - The version in use has a tick.
+    - The menu also has Delete All Versions and Delete Unused Versions.
+    - The menu of each thumbnail has these items, also when its clip is not at the playhead.
+  - Color > Grade Version has Previous Version (Ctrl+B), Next Version (Ctrl+N), Add Version (Ctrl+Y) and Default Version (Ctrl+U).
+  - Previous Version on the first version goes to the last version. Next Version on the last version goes to the first version.
+    - The order is the order of the list in the Local Versions or the Remote Versions submenu.
   - Delete Unused Versions on a clip with a local version in use keeps that version, with its name.
     - It deletes the other local versions of the clip. The remote versions stay, and the other clips do not change.
     - No dialog opens.
@@ -455,11 +458,12 @@
   - `grade.version.add` adds a version to each clip, and the clip then uses it. Its name is `name`, or "Version" and a number as above.
     - `first_mark_only` keeps the first keyframe of each node and each window, as p. 3357 says.
   - `grade.version.load` loads a version, and `grade.version.rename` renames one.
-  - `grade.version.next` and `grade.version.previous` load the next or the previous version.
+  - `grade.version.next` and `grade.version.previous` are Next Version and Previous Version.
   - `grade.version.remove` deletes a version. With no `version`, it deletes each version but the version in use.
   - `grade.version.remove_unused` is Delete Unused Versions.
-  - Color > Grade Version and the menu of the thumbnail at the playhead have the items above, but Render Disabled and Enable Flat Pass ([todo](../todo/versions.md)).
+  - Color > Grade Version and the menu of each thumbnail have the items above, but Render Disabled and Enable Flat Pass ([todo](../todo/versions.md)).
     - Each key acts on the selected thumbnails and the clip at the playhead.
+    - An item in the menu of one of these thumbnails acts on all of them. In the menu of another thumbnail, it acts on that clip.
   - The New Version dialog has Name, Preset with the names of the project settings, and Options. Rename opens the Version Name dialog.
   - Project Settings > Versions has the ten names. `project.set` sets them as `version_names`.
   - The text under a thumbnail goes from the codec to the clip name, and then to the version. `clip_label` `version` sets it.

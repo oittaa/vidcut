@@ -5386,12 +5386,12 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         version: Option<usize>,
     },
-    /// Next: each clip loads the version after the version in use. A clip
-    /// on its last version stays on it.
+    /// Next Version: each clip loads the version after the version in use.
+    /// A clip on its last version loads its first version.
     #[serde(rename = "grade.version.next")]
     GradeVersionNext { clips: OneOrMany<ClipRef> },
-    /// Previous: each clip loads the version before the version in use. A
-    /// clip on its first version stays on it.
+    /// Previous Version: each clip loads the version before the version in
+    /// use. A clip on its first version loads its last version.
     #[serde(rename = "grade.version.previous")]
     GradeVersionPrevious { clips: OneOrMany<ClipRef> },
     /// Delete Unused Versions: delete each version of each clip but the

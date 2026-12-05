@@ -21,7 +21,7 @@
 - On the Export page: Estimated File Size, the Data burn-in of an additional output, and render preset import and export.
 - The timeline filters for flags, node colors, keywords, people, stereo clips and groups.
 - The timeline filters for HDR grades, Magic Mask, noise reduction, bins, mattes and Smart Filters.
-- In the Thumbnail timeline: a frame picked by a drag, Update All Thumbnails, and the versions.
+- In the Thumbnail timeline: a frame picked by a drag and Update All Thumbnails.
 - Codec names with the profile and the level, like "H.264 High L4.0".
 - In the render queue: Show All Projects, Review Before Upload, Reveal in Media Storage and Refresh.
 - Don't show until next copy in Paste Attributes.

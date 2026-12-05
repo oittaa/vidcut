@@ -1570,13 +1570,14 @@ The versions of the grade of a clip ([spec §8.36](../spec/color-grades.md#836-g
   - The render, the stills, the copies and each grade request read and write `Picture::grade`. A version adds no case to them.
   - `Clip::grades` and `Clip::grades_mut` give the grade of the clip and the grades of its other versions.
   - `ops::grade::count_layers` and `ops::shared::each_node` walk them. A stored version then keeps its layers and its shared nodes current.
+  - A speed change, a new frame rate and a source move map the keyframes of the stored versions as those of `Picture::grade` (`Clip::kept_grades_mut`).
 - `ops::grade_versions` holds the edits: `add`, `load`, `step`, `rename`, `remove` and `remove_unused`.
   - `load` and `step` put the grade of the clip into the version that it leaves. They then move the grade of the new version into `Picture::grade` (`ops::grade::put_whole`).
   - `fresh_name` gives the name of a new version. A delete first gives each version with no name its shown name (`fix_names`).
   - `validate` refuses a version list with no version, a wrong `current`, or a grade in the version in use (`ops::grade_versions::problem`).
 - OTIO keeps `Clip::versions` in the metadata of vidcut. The import unlinks the shared nodes in each version (`Grade::unshared`).
 - The GUI:
-  - `version_items` draws Local Versions in the menu of the thumbnail at the playhead. `Workspace::version_act` sends their requests.
+  - `version_items` draws the version items in the menu of each thumbnail. `Workspace::version_act` sends their requests.
   - `Versions` holds the New Version and the Version Name dialogs (`version_name_window`).
   - `Workspace::grade_version_menu` is Color > Grade Version. `strip_targets` gives the selected thumbnails and the clip at the playhead.
 
