@@ -76,7 +76,6 @@
     - Each drag is one undo step. One Ctrl+Z gives back the value from before the drag.
     - Mosaic Blur Position does not stop at 0 or 1 in a drag.
     - Vignette Center stops at 0 and at 1, in X and in Y. Center X typed as 1.5 in the Inspector becomes 1.000.
-    - With Shift, Alt or Ctrl, a drag gives the same values as with no key.
     - A press 4.3 or 6.0 screen pixels right of the middle of the control grabs it. A press 6.0 right and 5.9 down also grabs it.
       - A press 7.8, 13.1 or 21.9 pixels right of the middle does not grab it. Then the drag changes nothing.
     - On a clip, a drag away from the control changes nothing. The effect and the Transform of the clip stay.
@@ -584,7 +583,7 @@
       - The forward OOTF encodes the light in nits / 1200 with the HLG camera curve. Then the HLG curve of the output decodes it.
       - The inverse OOTF is its reverse. The HLG curve of the input encodes the light, and the HLG camera curve decodes it.
       - It comes out 1.1308 times larger.
-    - With both OOTF boxes on, Apply Inverse OOTF does nothing.
+    - vidcut: with both OOTF boxes on, Apply Inverse OOTF does nothing.
 - **How the color space transform works in vidcut:**
   - It decodes the Input Gamma to linear light, and the inverse OOTF can follow. A 3 × 3 matrix changes the primaries.
   - Gamut Mapping Clip and the forward OOTF can follow. Then it encodes the Output Gamma.
