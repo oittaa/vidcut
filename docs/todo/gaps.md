@@ -32,4 +32,4 @@
 - The information overlay of a thumbnail in the Media Pool.
 - Analyze Clips for People, and the Face Refinement effect with Detect Faces in Frame.
 - The timeline badge of a clip with a composition.
-- Shift+click on a clip of another track: the range covers the tracks between the two clips (spec §8.1, 1 timeline).
+- Shift+click on a clip of another track: the range covers the tracks between the two clips (spec §8.1).

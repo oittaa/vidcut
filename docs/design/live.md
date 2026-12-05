@@ -525,7 +525,7 @@ The bar and the Jobs button:
   - `edit.audio_roll` on a picture clip rolls each of its linked sound clips. Thus the band acts on the whole item.
   - `audio_edge`, `audio_edit_at` and `audio_points` find the sound edge of a picture clip. Thus the selected audio edit and the comma and period keys work on the band.
 - `Assets::sync` holds `linked::offsets` for each frame that is drawn. A clip that is out of sync shows its offset in a red badge before its name, as a sign and seconds:frames (`sync_text`).
-  - On the Cut page, `Assets::sync` is empty. Thus no badge shows.
+  - On the Cut page, `Assets::sync` is empty, and no badge shows.
 - The clip menu gives Link Clips (`link_action`) for two or more clips. With Linked Selection on, it takes the linked clips of the selection too.
   - On one whole group, the item has a check mark and sends `clip.unlink`. Else it sends `clip.link`.
   - It gives the four fixes when the clip has an offset. `linked::fixes` turns off the fixes that the clip does not take.
@@ -549,7 +549,7 @@ The bar and the Jobs button:
 
 - `paint::volume_line` draws the volume line of each clip with sound. With volume keyframes, the line is the curve (`geometry::curve_y`), with a mark on each keyframe.
 - `Look::volume` and `Workspace::volume_shown` are off on the Cut page. There, no line shows, and no click, drag or menu finds it.
-  - `step_keys` and `chosen_keys` then take no volume keyframes. Thus [ and ] and Delete do not act on them.
+  - On the Cut page, `step_keys` and `chosen_keys` take no volume keyframes. [ and ] and Delete do not act on them.
 - `geometry::volume_target` finds the handle, keyframe or line under the pointer (`OnVolume`).
 - The drags are `Gesture::Volume`, `Gesture::Key` and `Gesture::KeyHandle`. They send `keyframes.set` and `keyframes.move`, in one `apply`.
 - `Preview::gains` draws the dragged gains. On release, `Workspace::trim_sent` shows them until the project has them.

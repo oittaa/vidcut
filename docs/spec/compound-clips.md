@@ -2,17 +2,16 @@
 
 ### 8.18 Compound clips (pp. 1052–1054, 1126)
 
-The Cut page chapters do not tell about compound clips. The Edit page has them (p. 1052).
+The Edit page has them (p. 1052).
 
-- **Measured on the Cut page of Resolve Studio 21.2.1:**
-  - New Compound Clip works (2 cases). The selection is the picture alone, but the compound clip takes the sound too. It goes on V1 and A1, linked.
-  - After it, nothing is selected, and the playhead stays (3 cases, 1 of them on the Edit page).
-  - Open in Timeline, Decompose in Place and Split Layers in Place are gray in the Clip menu, also for a compound clip (3 cases).
+- **On the Cut page:**
+  - New Compound Clip works. The selection is the picture alone, but the compound clip takes the sound too. It goes on V1 and A1, linked.
+  - After it, nothing is selected, and the playhead stays.
+  - Open in Timeline, Decompose in Place and Split Layers in Place are gray in the Clip menu, also for a compound clip.
   - The right-click menu has no New Compound Clip and no Open in Timeline. Its Decompose and Split Layers are gray.
-  - A double-click on a compound clip does nothing (3 cases).
-- **Measured on the Edit page:** Decompose in Place puts the clips back on their tracks and frames, linked (3 cases). A clip keeps its source offset (1 case).
+  - A double-click on a compound clip does nothing.
+- **On the Edit page:** Decompose in Place puts the clips back on their tracks and frames, linked. A clip keeps its source offset.
   - The playhead stays, and nothing is selected. The compound clip stays in the Media Pool.
-  - Open in Timeline is 1 case only. It is not measured enough.
 - vidcut on the Cut page:
   - The clip menu has a gray Decompose in Place and no Open in Timeline, as the right-click menu of Resolve.
   - The clip menu also has New Compound Clip. Resolve has it in the Clip menu, not in the right-click menu. The Clip menu of vidcut has no compound items.
@@ -30,10 +29,10 @@ The Cut page chapters do not tell about compound clips. The Edit page has them (
   - Gaps stay. A clip that is not selected leaves a gap inside.
 - **Inner tracks:**
   - They count from the lowest selected track, and empty tracks between them stay.
-  - Thus V2 and V3 become V1 and V2. V1 and V3 become V1, an empty V2 and V3.
+  - V1 and V3 become V1, an empty V2 and V3.
   - They have default names.
   - They are enabled, also when the outer track is disabled.
-  - An inner audio track has the type of the track that its clips come from. Measured with 5.1, Mono, Adaptive 2, Adaptive 4, LRCS and 7.1 Film.
+  - An inner audio track has the type of the track that its clips come from.
 - **Where it goes:**
   - The picture goes on the lowest selected video track.
   - A clip on that track in the span that is not selected puts the picture on a new track directly above. Higher tracks move up.
@@ -51,7 +50,7 @@ The Cut page chapters do not tell about compound clips. The Edit page has them (
   - A dissolve to a clip that is not selected is removed.
   - Subtitle items stay out. Passing a subtitle item with other items leaves it on its subtitle track, and a subtitle alone makes no compound clip.
     - vidcut: `edit.compound` takes clip ids only, so a subtitle cue id is refused.
-- **Locked tracks** (measured in Resolve Studio 21.2):
+- **Locked tracks**:
   - A selected item on a locked track stays outside the compound clip, whole. The other selected items go in.
   - This is so on a locked video, audio and subtitle track, by the menu and by the scripting call.
   - Select All (Ctrl+A) also selects the items on a locked track.
@@ -145,7 +144,7 @@ The Cut page chapters do not tell about compound clips. The Edit page has them (
     - Shrinking inner tracks keeps existing placed lengths and edge dissolves intact. Past the new end, playback gives black and silence.
     - Placing, pasting or importing a compound clip inside itself or an open parent is refused. Reopening an already open copy is refused too.
     - Switching, making or duplicating a timeline closes open compound clips first. Removing an open compound from the Media tab closes it too.
-    - A `.vidcut` file saves `compound_path`. Thus reopening resumes inside the open compound clip at its `start_tc`.
+    - A `.vidcut` file saves `compound_path`. Reopening resumes inside the open compound clip at its `start_tc`.
     - Exporting while a compound clip is open writes that compound clip with its name and no project data.
     - While a compound clip is open, a request that changes subtitles is refused. A timeline grade is refused there too.
   - **Subtitles and the timeline grade inside:**
@@ -164,7 +163,7 @@ The Cut page chapters do not tell about compound clips. The Edit page has them (
     - `edit.compound`, `edit.compound_range` and `media.compound` accept `start_tc`, and New Compound Clip shows Start Timecode.
     - `compound.set` and Starting Timecode in the Media tab update the canonical compound definition, so every placement reflects it.
     - Opening a compound clip uses its own frame rate, drop-frame flag and `start_tc`, regardless of the host timeline.
-    - OTIO keeps `source_range` zero-based for interchange and stores non-zero `start_tc` in `metadata.vidcut.start_tc`.
+    - OTIO keeps `source_range` zero-based and stores non-zero `start_tc` in `metadata.vidcut.start_tc`.
 - **Name** (pp. 424, 1025):
   - In the Media Pool, a click on the name, a pause and a second click open the name for editing.
   - Return or a click elsewhere keeps the new name. Escape drops it.
@@ -183,12 +182,11 @@ The Cut page chapters do not tell about compound clips. The Edit page has them (
   - For a compound clip, Preserving Audio Data… is dimmed.
   - vidcut: `edit.decompose` acts as Using Clips Only.
   - Inner track n goes on the track of the compound clip plus n, for picture and for sound.
-  - Thus a compound clip on V2 puts inner V1 on V2 and inner V2 on V3.
   - Cuts stay. A clip that was cut at In comes back as two pieces.
   - A free track is used as it is, and no track is added.
   - Where a clip is in the way, a new track goes in at the target. The clip in the way and all higher tracks move up.
   - This is the same on video tracks and on audio tracks.
-  - A new audio track has the type of its inner track. Measured with LRCS, 7.1 Film and Adaptive 2, with a clip in the way and with no track there.
+  - A new audio track has the type of its inner track.
   - The settings of the compound clip itself are dropped:
     - Transform, Crop, Opacity, Composite, Dynamic Zoom and their keyframes.
     - Its effects, its grade and its volume.
