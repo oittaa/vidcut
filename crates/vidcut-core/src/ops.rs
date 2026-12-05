@@ -3503,16 +3503,14 @@ pub fn paste_insert(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec
     if at < 0 {
         return Err(Error::invalid("paste position before 0"));
     }
-    unlocked(p, main_index(p))?;
+    let main = main_index(p);
+    unlocked(p, main)?;
     let len = end - first;
-    for ti in 0..p.tracks.len() {
-        if p.tracks[ti].locked {
-            continue;
-        }
-        split_at(p, ti, at);
-        shift_from(p, ti, at, len);
-    }
-    subtitles::remap(p, |x| Some(if x >= at { x + len } else { x }));
+    linked::split_main(p, at, &[]);
+    let before = Before::of(p);
+    split_at(p, main, at);
+    shift_from(p, main, at, len);
+    follow::follow(p, &before, &Edit::default());
     paste(p, clips, at)
 }
 

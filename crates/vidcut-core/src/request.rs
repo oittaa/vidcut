@@ -1811,10 +1811,10 @@ pub enum Request {
         cues: Option<OneOrMany<String>>,
     },
     /// Paste clips (Ctrl+V) at `at`, each over its own track, keeping their
-    /// spacing. Defaults: the GUI's clipboard and playhead. With `insert`,
-    /// the clips at and after `at` on every unlocked track move later to
-    /// make room, so nothing is covered (Paste on the Cut page and in the
-    /// Transcription window).
+    /// spacing. Defaults: the GUI's clipboard and playhead. With `insert`
+    /// and a clip from V1, V1 opens at `at` and the other tracks follow it,
+    /// so nothing is covered (Paste on the Cut page and in the
+    /// Transcription window). Clips from other tracks overwrite.
     /// With `cues` instead of `clips`: each cue goes on its own subtitle
     /// track when its destination is on, else on the first subtitle track
     /// whose destination is on, else on a new subtitle track. A pasted cue

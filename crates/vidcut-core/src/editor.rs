@@ -5387,7 +5387,7 @@ fn mutate(
                 Some(d) => ops::cut_to(&clips, length(p, d)?),
                 None => clips,
             };
-            let ids = match *insert {
+            let ids = match *insert && clips.iter().any(|c| c.track == ops::MAIN) {
                 true => ops::paste_insert(p, &clips, at)?,
                 false => ops::paste(p, &clips, at)?,
             };

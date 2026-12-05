@@ -199,12 +199,17 @@
     - In the Keyboard Customization window of Resolve, only Ctrl with the arrows, Delete, Backspace and Shift+Backspace have a command of the Cut Timeline level.
     - Delete, Backspace and Shift+Backspace do the same thing (3 cases each, [§8.4](editing.md#84-delete-pp-721-724725)).
     - Alt+Delete has no command at any level, and it does nothing on both pages (3 cases each). vidcut gives it its own Lift (D9).
+    - Q switches the viewer between the timeline and the source clip that opened last (5 presses). Source Tape is not in the toggle.
+    - T and A do nothing on the Cut page. They do not change the tool of the Edit page (1 case each).
+      - vidcut: A has no key. T shows the Transform handles ([todo](../todo/edit-page.md)).
+    - In the Trim menu, Normal Edit Mode, Trim Mode, Range Selection Mode, Focus Mode and Blade Edit Mode are gray (1 look).
+      - Dynamic Trim Mode, Toggle Slip/Slide Mode and Trim Editor are on.
     - Not measured: [ and ] with keyframes; Alt+F, Shift+F and Esc; a tap of J or L.
   - **Edit page:** the keys of the Edit chapters (pp. 795, 889–890, 967–968, 1069–1070). Some keys of §11 do another thing there:
     - F9 is Insert at the playhead, not Smart Insert (pp. 889, 982).
     - A, T and B choose the Selection, Trim and Blade tools (pp. 950, 1069). In vidcut, T shows the Transform handles.
     - Q goes between the Source Viewer and the Timeline Viewer (p. 795).
-    - V selects the nearest edit on the lowest track with its Source Track Selector on (p. 902). In vidcut, V uses the edits of Track 1 (D36).
+    - The manual says that V selects the nearest edit on the lowest track with its Source Track Selector on (p. 902). Measured: V takes the edits of all tracks (D36).
     - The Delete key of a Mac lifts, and Forward Delete ripples (p. 909). On Windows, Backspace lifts, and Delete and Shift+Backspace ripple all tracks (§8.4).
     - Shift with `,` or `.` moves by a fast nudge, 5 frames at first (pp. 945, 1069–1070). The Cut page does the same (D20).
 - **D85. Keyframe keys** (§11; pp. 1113, 1251).

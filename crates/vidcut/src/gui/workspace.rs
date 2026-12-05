@@ -2039,16 +2039,27 @@ impl Workspace {
                     };
                     self.timeline
                         .set_edit(Some(crate::gui::timeline::EditSel { at, side, track }));
+                } else if !markers
+                    && id == PlayerId::Timeline
+                    && self.effects_page.page == Page::Edit
+                    && self.timeline.lead_edit().is_some()
+                    && let Some(e) = self
+                        .shown_project()
+                        .and_then(|p| crate::gui::timeline::edit_at(&p, f))
+                {
+                    self.timeline.set_edit(Some(e));
                 }
             }
         }
         if fired.pressed(Action::TimelineOrSource)
             && !matches!(self.effects_page.page, Page::Export | Page::Audio)
         {
-            let mode = if viewer == ViewerMode::Timeline {
-                self.snap.last_source
-            } else {
+            let mode = if viewer != ViewerMode::Timeline {
                 ViewerMode::Timeline
+            } else if self.effects_page.page == Page::Cut {
+                ViewerMode::SourceClip
+            } else {
+                self.snap.last_source
             };
             self.send("viewer.set", json!({ "mode": mode }));
         }
@@ -2299,7 +2310,10 @@ impl Workspace {
 
     fn edit_points(&mut self, id: PlayerId) -> Vec<i64> {
         match id {
-            PlayerId::Timeline => self.track_edit_points("V1"),
+            PlayerId::Timeline => self
+                .shown_project()
+                .map(|p| crate::gui::timeline::all_edit_points(&p))
+                .unwrap_or_default(),
             PlayerId::Source => match self.snap.viewer {
                 ViewerMode::SourceTape => {
                     let mut v: Vec<i64> = self.snap.tape.iter().map(|e| e.start).collect();
