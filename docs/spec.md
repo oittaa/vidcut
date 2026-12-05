@@ -582,6 +582,34 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
     - While the GUI runs, `multicam.clip` by sound is a job.
     - An OTIO export writes a multicam clip as a `Stack` with the `Sequence Type` "Multicam Clip", and the angle of each clip. An import reads such a `Stack` back as a multicam clip.
     - A multicam `Stack` from Resolve has no angle of vidcut. It stays a clip with no media ([D40](#12-decisions-on-gaps-and-contradictions)).
+- **Cut and switch angles** (pp. 1041–1044):
+  - Measured in Resolve Studio 21.2.1, on a timeline with a multicam clip of 3 angles on V1 and A1:
+    - Multicam mode is a "Multicam" button on the timeline viewer. With it on, the source viewer shows the angles. The manual puts the choice on the source viewer (p. 1041).
+    - Clip > Multicam Cut > Cut to Angle n, and a click on an angle, cut at the playhead (7 cases).
+      - The part from the playhead to the next cut shows the angle. The later parts keep their angles (4 cases).
+      - The cut is at the same frame on V1 and A1. The source time does not move, and neither does the playhead (7 cases).
+      - A playhead on a cut makes no new cut. The part that starts there shows the angle (1 case).
+      - The angle of the part itself also gives a cut, with that angle on both sides (1 case).
+    - Alt+click on an angle also cuts (2 cases). The manual says that it switches with no cut (p. 1042).
+    - The items of Clip > Multicam Cut have no keys, and the key 3 does nothing (1 case). The manual gives the keys 1 to 9 (p. 1043).
+    - Clip > Multicam Switch > Switch to Angle n (Alt+n) shows the angle in one part, with no cut (3 cases).
+      - It acts on the selected part (1 case). With no part selected, it acts on the part at the playhead (2 cases).
+    - Edit > Multicam > Next Angle (Ctrl+Shift+Right) shows the next angle in the part at the playhead, with no cut. After the last angle comes Angle 1 (2 cases).
+    - Edit > Multicam > Video Only cuts V1 only (1 case). Audio Only cuts A1 only (1 case).
+  - Previous Angle (Ctrl+Shift+Left) goes the other way, and comes back to the last angle (p. 1044).
+  - Video and Audio (`Alt+Shift+[`), Video Only (`Alt+Shift+]`) and Audio Only (`Alt+Shift+\`) set what a cut or a switch changes (p. 1042).
+  - Right-click a clip and choose an angle from Switch Multicam Clip Angle (p. 1044).
+  - **vidcut:**
+    - vidcut has one viewer. Multicam in its top row shows the angles of the multicam clip at the timeline's playhead, in place of the timeline picture.
+    - `viewer.set` with `multicam` does the same. `tracks` sets Video and Audio, Video Only or Audio Only.
+    - `multicam.cut` cuts, and `multicam.switch` switches. A switch takes a number, `next` or `previous`.
+    - The grid shows the multicam clip on the highest video track at the playhead, else one on an audio track.
+    - The grid shows each angle, also an angle with no file at the playhead. A click on any of them cuts.
+    - A cut acts on each part of a multicam clip at the playhead, on each unlocked track that the cut mode takes.
+    - Cut to Angle 1 to 9 has no keys, as in Resolve. The keyboard settings can give them keys.
+  - Not measured ([todo](todo/sync-bin.md)):
+    - two multicam clips at the playhead, a switch of a selected part by Next Angle, and Previous Angle;
+    - Alt+click on macOS, the keys of the default keyboard layout, and cuts during play.
 - **Input Color Space** (pp. 228, 230):
   - The color tags of a file tell how to read the colors of its pictures.
   - For a file with wrong tags, right-click the media in the pool. Select BT.709, BT.601, BT.2100 PQ or BT.2100 HLG to read it that way.

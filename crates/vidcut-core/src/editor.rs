@@ -3980,6 +3980,25 @@ fn mutate(
             let id = crate::multicam::new_clip(p, env, &media.to_vec(), new)?;
             json!({ "compound": id })
         }
+        Request::MulticamCut { angle, at, tracks } => {
+            let at = speed_at(p, at.as_ref(), playhead, "multicam.cut")?;
+            json!({ "clips": crate::multicam::cut(p, *angle, at, *tracks)? })
+        }
+        Request::MulticamSwitch {
+            angle,
+            clips,
+            at,
+            tracks,
+        } => {
+            let ids = match clips.is_empty() {
+                false => ops::linked::with_ties(p, &resolve_clips(p, clips, playhead)?),
+                true => {
+                    let at = speed_at(p, at.as_ref(), playhead, "multicam.switch")?;
+                    crate::multicam::parts_at(p, at, *tracks)
+                }
+            };
+            json!({ "clips": crate::multicam::switch(p, *angle, ids, *tracks)? })
+        }
         Request::MulticamSet { group, rows } => {
             crate::multicam::set_rows(p, group, rows)?;
             let g = p.group(group).expect("just set");

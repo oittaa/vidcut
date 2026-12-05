@@ -1385,6 +1385,7 @@ impl Workspace {
                 {
                     self.open_remove_attributes(clips);
                 }
+                self.edit_multicam_menu(ui);
                 ui.menu_button("Edit Options", |ui| {
                     let mut on = self.snap.decompose_on_edit;
                     if ui
@@ -1427,6 +1428,7 @@ impl Workspace {
                     ui.menu_button("Roll", |ui| self.roll_menu(ui));
                 });
             });
+            ui.menu_button("Clip", |ui| self.multicam_clip_menu(ui));
             ui.menu_button("Mark", |ui| {
                 let shared = self.key_menu_why();
                 for cmd in super::keyframe_editor::KeyCmd::ALL {
@@ -1872,6 +1874,7 @@ impl Workspace {
         if fired.pressed(Action::Paste) && !self.paste_editor_keys() {
             self.send("edit.paste", json!({}));
         }
+        self.multicam_keys(&fired);
         if fired.pressed(Action::PasteAttributes)
             && self.effects_page.page != Page::Export
             && !self.snap.selection.clips.is_empty()

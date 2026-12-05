@@ -268,6 +268,8 @@ pub struct Snapshot {
     pub source_grid: Arc<vidcut_core::multicam::SourceGrid>,
     pub multi_marks: Marks,
     pub multi_alone: bool,
+    pub multicam: bool,
+    pub angle_tracks: vidcut_core::model::AngleTracks,
     pub tape: Arc<Vec<TapeEntry>>,
     pub selection: Selection,
     pub pool: PoolView,
