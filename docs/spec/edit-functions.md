@@ -37,7 +37,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - vidcut: a part of the Multi Source viewer with empty frames before it (`lead`) starts that many frames after the In. Its end can then pass the Out.
   - On Track 1, everything after it moves right by the incoming duration.
 - **Insert** (F9 on the Edit page; p. 982):
-  - It cuts the clips at the playhead or at the timeline In. The later clips move right by the length of the new clip.
+  - It cuts the clips at the playhead. The later clips move right by the length of the new clip.
+  - A timeline In takes the place of the playhead (p. 976).
   - A clip of another track that overlaps to the left of the insert point is cut. Its second part moves right, and a gap stays.
     - The manual says that such a clip stays in place (p. 982).
   - The Insert item of the Timeline Viewer overlay does the same.
