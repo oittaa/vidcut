@@ -223,7 +223,7 @@ pub struct Gains {
 impl Preview {
     pub fn moved(&self, p: &Project) -> Option<Project> {
         if !self.trims.is_empty() {
-            return applied(p, &self.trims, self.alone).ok();
+            return applied(p, &self.trims, self.alone, None).ok();
         }
         if self.marks.is_none()
             && self.marker.is_none()
@@ -1494,7 +1494,7 @@ fn edits_preview(ctx: &Ctx, target: i64, edits: &[EditSel], lead: EditSel) -> Pr
     let want = target - lead.at;
     let fits = |by: i64| {
         by.abs() <= want.abs()
-            && applied(ctx.project, &plan.shared(ctx.project, by), ctx.alone).is_ok()
+            && applied(ctx.project, &plan.shared(ctx.project, by), ctx.alone, None).is_ok()
     };
     let by = match want {
         0 => 0,
@@ -1506,7 +1506,7 @@ fn edits_preview(ctx: &Ctx, target: i64, edits: &[EditSel], lead: EditSel) -> Pr
         _ => plan.shared(ctx.project, by),
     };
     Preview {
-        request: super::edits::request(&trims),
+        request: super::edits::request(&trims, None),
         snapped,
         delta: Some((by, None)),
         row: Some(lead.track.id()),

@@ -4,6 +4,10 @@
 
 The Cut page chapters do not tell about compound clips. The Edit page has them (p. 1052).
 
+- Measured on the Cut page of Resolve Studio 21.2.1: the Clip menu has New Compound Clip, and it is on (2 cases).
+  - Open in Timeline, Decompose in Place and Split Layers in Place are gray for a clip that is not compound.
+  - The clip menu has Decompose and Split Layers, gray for such a clip.
+
 - **Shape in the file:**
   - A selection with picture and sound gives two clips: a `Stack` on a video track and a `Stack` on an audio track.
   - The two have the same `Link Group ID` and the same `Sequence ID`.

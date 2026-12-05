@@ -74,7 +74,8 @@
     - Resolve writes CR CR LF line ends ([gotchas](../gotchas.md#resolves-key-files)). vidcut writes LF line ends. It reads LF, CR LF and CR CR LF.
   - vidcut writes a line for each command whose keys differ from the base. Keys in another order are not a difference.
     - A built-in set gives only the import line. In Resolve, that file gives the keys of that preset.
-    - Split has two commands: Ctrl+B is `editBladeRazor` and Ctrl+\ is `editM2SplitClip`. Delete has `editDelete` (Shift+Backspace and Delete) and `editBackspace` (Backspace). Another key goes to the first command.
+    - Split has two commands: Ctrl+B is `editBladeRazor` and Ctrl+\ is `editM2SplitClip`. Another key goes to the first command.
+    - `editDelete` (Shift+Backspace and Delete) is Delete. `editBackspace` (Backspace) is Delete Selected.
     - vidcut writes Esc for Escape and Ins for Insert. Resolve reads these names.
   - vidcut: an action that has no command of Resolve gets a comment line, like `#vidcut ducking := Alt+D`. Thus vidcut reads its own files back with all their keys.
     - Resolve reads this line as a comment, with no error.
@@ -137,7 +138,8 @@
 | Shift+F12† | Append |
 | Ctrl+\ or Ctrl+B | Split at playhead: the selected clips and subtitles there, or with nothing selected, every clip there |
 | Ctrl+T | Dissolve (§8.11) |
-| Delete / Backspace / Shift+Backspace | Delete (ripples on Track 1, p. 725); a selected dissolve; selected subtitles; selected volume keyframes (D85) |
+| Delete / Shift+Backspace | Delete (ripples, §8.4); a selected dissolve; selected subtitles; selected volume keyframes (D85) |
+| Backspace | Delete Selected: as Delete; on the Edit page, it leaves the gap (§8.4) |
 | [ / ] | Previous / next volume keyframe of the selected clips (D85) |
 | Alt+click on the volume line | Add a volume keyframe (§9) |
 | Alt+Delete | Lift the selection (D9) |
@@ -156,7 +158,7 @@
 | Shift+V† | Select one clip under the playhead (§8.1) |
 | Ctrl+Left / Ctrl+Right / Ctrl+Up / Ctrl+Down | Select the previous / next clip, or a clip above / below (§8.1) |
 | V / U | Select nearest edit / cycle edit side |
-| , / . (Shift: 1 s)† | Trim the selected edits a frame |
+| , / . (Shift: 5 frames)† | Trim the selected edits a frame; on the Cut page, else move the selected clips (D20) |
 | D | Disable / enable clip video |
 | Alt+D | Ducking of the selected clip's track on or off (X11) |
 | Ctrl+D | Change clip or dissolve duration |
@@ -183,14 +185,28 @@
 
 - **D13. Keys.**
   - **Cut page:** keys that the Cut chapters do not give come from the Edit page. §11 marks them with †.
-    - Not measured: which of these keys the Cut page of Resolve takes ([todo](../todo/edit-page.md)).
+    - Measured on the Cut page of Resolve Studio 21.2.1: these keys do their command of the application level.
+      - End, Shift+I, Shift+O, Left, Right, Shift+Left and Shift+Right (3 cases each).
+      - F9, Shift+F10, F12 and Shift+F12 (3 cases each). F9 is Smart Insert there, not the Insert of the Edit page.
+      - Shift+V (5 cases) and Ctrl with the arrows ([§8.1](editing.md#81-selection-pp-719720)).
+    - Home on the Cut page is not Timeline Start (4 cases). The viewer shows an earlier frame and plays to the frame where Home was pressed.
+      - Its rule is not measured ([todo](../todo/edit-page.md)). vidcut: Home goes to the timeline start.
+      - Playback > Go To > Timeline Start goes to the start on the Cut page (1 case). On the Edit page, Home goes to the start (3 cases).
+    - R with a clip selected opens the Speed tool under the viewer, not a window (3 cases). With nothing selected, R does nothing (1 case).
+      - On the Edit page, R opened the Change Clip Speed window (1 case).
+      - vidcut has no Speed tool yet. R opens the Change Clip Speed window on each page ([todo](../todo/edit-page.md)).
+    - With nothing selected, `,` and `.` change nothing, also with Shift (2 cases). [ and ] with no keyframes do not move the playhead (1 case).
+    - In the Keyboard Customization window of Resolve, only Ctrl with the arrows, Delete, Backspace and Shift+Backspace have a command of the Cut Timeline level.
+    - Delete, Backspace and Shift+Backspace do the same thing (3 cases each, [§8.4](editing.md#84-delete-pp-721-724725)).
+    - Alt+Delete has no command at any level, and it does nothing on both pages (3 cases each). vidcut gives it its own Lift (D9).
+    - Not measured: [ and ] with keyframes; Alt+F, Shift+F and Esc; a tap of J or L.
   - **Edit page:** the keys of the Edit chapters (pp. 795, 889–890, 967–968, 1069–1070). Some keys of §11 do another thing there:
     - F9 is Insert at the playhead, not Smart Insert (pp. 889, 982).
     - A, T and B choose the Selection, Trim and Blade tools (pp. 950, 1069). In vidcut, T shows the Transform handles.
     - Q goes between the Source Viewer and the Timeline Viewer (p. 795).
     - V selects the nearest edit on the lowest track with its Source Track Selector on (p. 902). In vidcut, V uses the edits of Track 1 (D36).
-    - The Delete key of a Mac lifts, and Forward Delete ripples (p. 909).
-    - Shift with `,` or `.` moves by a fast nudge, 5 frames at first (pp. 945, 1069–1070). In vidcut, Shift moves 1 second.
+    - The Delete key of a Mac lifts, and Forward Delete ripples (p. 909). On Windows, Backspace lifts, and Delete and Shift+Backspace ripple all tracks (§8.4).
+    - Shift with `,` or `.` moves by a fast nudge, 5 frames at first (pp. 945, 1069–1070). The Cut page does the same (D20).
 - **D85. Keyframe keys** (§11; pp. 1113, 1251).
   - In the manual, [ and ] go from keyframe to keyframe (p. 1251). Backspace deletes the selected keyframes (p. 1113).
   - vidcut: [ and ] go to the previous and the next volume keyframe of the selected clips. Only keyframes inside the clips count.

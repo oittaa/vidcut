@@ -362,6 +362,9 @@ The bar and the Jobs button:
   - A cover over the idle viewer is its last widget. Thus it takes each click and drag, and the controls under it do not act.
   - A press on the cover sends `viewer.set`. Why: the requests of the controls act on the viewer with the focus.
 - The timeline is the lower timeline of the Cut page, with no upper timeline (`timeline_panel`, `upper_height`).
+- The Cut page and the Edit page each keep their own clip selection (`PageClips`).
+  - `set_page` calls `Workspace::keep_page_clips`. It keeps the clips of the page that closes, and sends `selection.set` with the clips of the page that opens.
+  - A clip that is gone is left out. Another project clears both lists.
 
 **The Effects page** ([spec §8.19](../spec/compositions.md#819-compositions-pp-1332-1385-1403-1420-21082111-2472-2480-2483-24902492-2500)).
 
@@ -485,7 +488,10 @@ The bar and the Jobs button:
 
 - `edits::Cut` is the trim of one edit: a roll, an audio roll, or a trim of one side. `edits::Plan` holds the cuts of the selected edits, and refuses a mix of rolls and trims.
 - A side that faces the side of the edit clicked last gets the opposite amount.
-- `Plan::each` gives each edit the same amount, for the comma and period keys (`Workspace::nudge_edits`) and Dynamic Trim (`DynamicTarget::Edits`).
+- `Plan::each` gives each edit the same amount, for the comma and period keys and Dynamic Trim (`DynamicTarget::Edits`).
+  - Shift with the comma and period keys trims `FAST_NUDGE` frames. The Sync Clips window uses the same length.
+- `edits::request` and `edits::applied` take a `ripple` for the trims of one side.
+  - On the Edit page, the comma and period keys set it off, as the Selection mode of the page does. The other trims leave it out, and Ripple On decides.
 - `Plan::shared` is for a drag (`Gesture::Edits`). The ripple trims on one track share the amount, and the other trims get all of it.
 - Several trims go as one `apply`. Thus one undo step takes them back.
 
@@ -1170,6 +1176,7 @@ From an event to an action (`crates/vidcut/src/gui/shortcuts.rs`):
 
 - `owner` gives the action of one event. `Fired` holds the actions of the events of one frame, and `Workspace::keys` reads it.
 - For Ctrl+Left, Ctrl+Right, Ctrl+Up and Ctrl+Down, `ops::beside::clip_beside` finds the clip. `Workspace::keys` sends it in a `selection.set`.
+  - On the Cut page, `Workspace::keys` calls `clip_beside` with `across` off. Thus Ctrl+Left and Ctrl+Right stay on the track.
 - The modifiers must be equal to the modifiers of the `Combo`.
 - A modifier that a sign needs on the layout does not count. Why: Shift+0 makes the equals sign on a Nordic layout, and the binding is that sign.
 - The two brackets, the comma, the period, the backslash, the semicolon and the quote also match by the place of the key. Why: on a Nordic layout these places make other signs, and the keys stay at the same place.
@@ -1181,7 +1188,8 @@ Order:
 - The windows and panels take their keys first: `TranscriptionUi::take_keys`, `Workspace::sync_clips_keys`, `Workspace::history_keys`, `Workspace::sync_numbers` and `Workspace::multi_numbers`.
 - `TranscriptionUi::take_keys` also reads `Panel::Transcription`. Thus a key can have one action in that window and another action in the main window.
 - Then `Workspace::color_keys` takes the keys of `Panel::Color` on the Color page. Thus a key can act on the nodes there and do another action on the other pages.
-- Delete, Lift, Select all and Select nothing act on the Media Pool when `Workspace::pool_takes_keys` is true. A press in the Media tab sets `Workspace::pool_focus`, and the page must show the Media tab.
+- Delete, Delete Selected, Lift, Select all and Select nothing act on the Media Pool when `Workspace::pool_takes_keys` is true. A press in the Media tab sets `Workspace::pool_focus`, and the page must show the Media tab.
+- On the Edit page, `Workspace::delete_key` sends `edit.delete` with `across`. Delete Selected (`Action::DeleteSelected`) sends `lift` there. On the other pages, it acts as Delete.
 - `Workspace::viewer_keys` takes the viewer frame keys with `take`, after the windows that ask for an answer. Why: Esc closes the question first.
 - `Shuttle` and the skim use `held`, because they need a key that stays down.
 - `Workspace::ui` keeps `Workspace::asking` in `Workspace::asked` before `Workspace::keys`. Normalize Audio Levels, Set Speed Change and Change Clip Speed apply at Enter only while `Workspace::asked` is false.

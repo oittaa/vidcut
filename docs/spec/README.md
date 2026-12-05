@@ -115,11 +115,11 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Safe areas, Fast Review, full screen | yes (pp. 640, 682–688) | yes (pp. 817–819) | §4.5 | both pages |
 | Timelines | an upper and a lower timeline (pp. 643–644) | one timeline (pp. 822–828) | §5 | both pages |
 | Fixed playhead | yes, on at first (pp. 689, 716) | an option of the view (pp. 824, 846–848) | D1 | Cut page |
-| Track headers | Enlarge, Lock, Mute, Video Enable (pp. 647, 678–679, 717) | color, Source Track Selector, Lock, Sync Lock, Solo, Enable or Mute, type, name (pp. 823–824, 849) | §5 | Cut page |
-| Solo in a track header | not named; the Mixer has Solo (p. 650) | yes (p. 824; measured) | §5 | Cut page; [moves](../todo/edit-page.md) |
+| Track headers | one header for each video and sound pair: Enlarge, Lock, Solo, Mute, Disable (pp. 647, 678–679, 717; measured) | color, Source Track Selector, Lock, Sync Lock, Solo, Enable or Mute, type, name (pp. 823–824, 849) | §5 | Cut page |
+| Solo in a track header | the Solo of the sound track of the pair (measured) | yes (p. 824; measured) | §5 | both pages |
 | Track 1 as the main story | yes (pp. 647, 649, 716, 721, 727) | no; the Trim tool and Sync Lock ripple (pp. 1061, 1074–1076) | §6, D21–D25 | Cut page |
-| Track types | not named | yes (pp. 808, 848, 850, 954, 1099–1100) | §6 | Change Track Type on the Cut page; [moves](../todo/edit-page.md) |
-| Links, Link Clips, Linked Selection | not named | yes (pp. 913–917) | §6 | Cut page, with the out-of-sync box; [moves](../todo/edit-page.md) |
+| Track types | no; the header menu has only Add Video Track and Delete Track (measured) | yes (pp. 808, 848, 850, 954, 1099–1100) | §6 | Change Track Type on the Cut page; [owner decides](../todo/edit-page.md) |
+| Links, Link Clips, Linked Selection | no control; Linked Selection is on, and no out-of-sync box shows (measured) | yes (pp. 913–917) | §6 | Cut page, with the out-of-sync box; [owner decides](../todo/edit-page.md) |
 | Resync Clip | yes (pp. 646, 711) | not named | §6 | Cut page; [open cases](../todo/gaps.md) |
 | Smart Indicator, Smart Insert | yes (pp. 696–697) | no; Insert edits at the playhead (pp. 889, 982) | §7.1, §7.2 | Cut page |
 | Append | a button (pp. 696–697) | Append at End, Shift+F12 (pp. 820, 890) | §7.2 | Cut page |
@@ -139,7 +139,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Several selected edits | Ctrl+click selects them (p. 720); a trim of several is not named | yes (pp. 1078–1082) | §8.1 | Cut page; the trim of several: [moves](../todo/edit-page.md) |
 | Move clips | the rules of Track 1 (pp. 720–723) | the Selection tool overwrites (pp. 943–945) | §8.2 | Cut page |
 | Copy, cut, paste | yes (p. 723) | yes, with other rules for the track (pp. 953–954) | §8.3 | Cut page |
-| Delete | ripples on Track 1 (p. 725) | Delete lifts, Forward Delete ripples (p. 909) | §8.4, D9 | Cut page |
+| Delete | ripples on Track 1, up to the clips over the gap (p. 725; measured) | on a Mac, Delete lifts and Forward Delete ripples (p. 909); measured on Windows, Backspace lifts, and Delete and Shift+Backspace ripple | §8.4, D9 | both pages |
 | Split | the Split button, Ctrl+\ (pp. 646, 723) | the Blade tool, Ctrl+\ (p. 950) | §8.5, D2 | Cut page |
 | Join Match Edit Clips | yes (p. 646) | Delete on a through edit (p. 951) | D49 | Cut page |
 | Resize, roll, slip with the pointer | yes (pp. 726–727) | yes (pp. 943–944, 1063–1066) | §8.6 | Cut page |
@@ -147,11 +147,11 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Trim Editor | in the viewer (pp. 729–730) | in the place of the Source Viewer (pp. 1067–1068) | §8.6, D52 | Cut page |
 | Safe Edit, Trim to Audio | yes (pp. 718, 732) | not named | §8.6 | Cut page |
 | Trim Start and End to Playhead | Edit Actions (p. 729) | the Trim menu (pp. 1086–1088) | §8.6, D4 | Cut page |
-| Roll Start and End to Playhead | not named | the Trim menu (p. 1088) | §8.6 | Cut page; [moves](../todo/edit-page.md) |
+| Roll Start and End to Playhead | the Trim menu (measured) | the Trim menu (p. 1088) | §8.6 | both pages |
 | Change Clip Duration | yes, with Extend Beyond Clip Length (p. 693) | yes (p. 946) | §8.6 | Cut page |
 | Change Clip Speed | the Inspector and the Speed tool (pp. 737, 769) | the Inspector and the speed controls (pp. 922, 1216–1218) | §8.6, D48 | Cut page |
 | Dynamic Trim | yes (pp. 730–732) | yes (pp. 1085–1086) | §8.6, D32 | Cut page |
-| Trim with `,` and `.` | not named | yes (pp. 945, 1069–1070) | D20 | Cut page; [moves](../todo/edit-page.md) |
+| Trim with `,` and `.` | not named; the keys act (measured) | yes (pp. 945, 1069–1070) | D20 | both pages |
 | J/L cuts | in the band of a main track (p. 728) | Alt-click selects one part of a linked edit (p. 914) | §8.7 | Cut page |
 | Snapping | yes (pp. 716–717) | yes (p. 852) | §8.8 | Cut page |
 | Markers | yes (p. 718) | yes, and flags (pp. 1012–1025) | §8.9 | Cut page, with no flags |
@@ -160,7 +160,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Subtitles | yes (p. 702) | yes (pp. 1227–1248) | §8.12 | Cut page |
 | Text-based editing | yes (p. 714) | yes (pp. 994–1009) | §8.13 | Cut page |
 | Titles, generators, effects | yes (pp. 762–766) | yes (pp. 1143–1156, 1175–1197) | §8.14, §8.16, §8.17 | Cut page |
-| Compound clips | not named | yes (pp. 1051–1055) | §8.18 | Cut page; [moves](../todo/edit-page.md) |
+| Compound clips | the Clip menu: New Compound Clip, Open in Timeline, Decompose in Place (measured) | yes (pp. 1051–1055) | §8.18 | both pages |
 | The Inspector | yes (pp. 733–755) | yes (pp. 918–940) | §8.15 | both pages |
 | The Tools of the viewer | yes (pp. 766–771) | the overlay menu of the Timeline Viewer (p. 815) | §8.15, §8.16 | both pages |
 | The Keyframes tab | yes (pp. 636, 1255) | yes, also in a window of its own (pp. 795, 1255, 1260) | §2 | Cut page |
