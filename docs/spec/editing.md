@@ -421,7 +421,9 @@
   - They act on the clips under the playhead on the tracks with Auto Select on (pp. 1070, 1087–1088).
   - Of all clips under the playhead, Auto Select decides which clips they trim. A selection does not limit them (p. 1088).
   - Ripple Start to Playhead (Ctrl+Shift+[) and Ripple End to Playhead (Ctrl+Shift+]) are Trim Start and Trim End with Trim mode (Command on a Mac, pp. 1070, 1088).
-  - vidcut: with the Trim tool, the lowest video track with Auto Select sets the ripple. The clips on the other tracks first resize to the playhead.
+  - In Trim mode, the lowest video track with Auto Select sets the ripple. The clips on the other tracks are cut to the playhead first, and then move with that ripple.
+  - After a Trim Start in Trim mode, the playhead moves left by the ripple, to the new start of that clip. It stays on the same frame of the picture.
+  - After a Trim End, and in Selection mode, the playhead stays. Undo puts the playhead back.
   - vidcut: the ripple moves the tracks with Sync Lock on, as a drag of the Trim tool does. Blade does not ripple.
 - **Extend Edit** (E, on the Edit page, pp. 1088–1090): moves the selected edit points to the playhead.
   - The playhead does not have to be over a clip (p. 1088).

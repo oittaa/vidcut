@@ -2639,7 +2639,7 @@ pub fn trim_to_across(
     at: i64,
     ids: &[String],
     ripple: bool,
-) -> Result<()> {
+) -> Result<Option<i64>> {
     let found: Vec<String> = match ids.is_empty() {
         false => ids.to_vec(),
         true => (p.tracks.iter())
@@ -2665,11 +2665,11 @@ pub fn trim_to_across(
         for (.., id, delta) in moves {
             trim(p, &id, edge, delta, Some(false))?;
         }
-        return Ok(());
+        return Ok(None);
     }
     moves.sort_by_key(|m| m.0);
     let Some(&(_, frame, _, delta)) = moves.first() else {
-        return Ok(());
+        return Ok(None);
     };
     let (group, rest): (Vec<_>, Vec<_>) = moves.into_iter().partition(|m| m.1 == frame);
     for (.., id, delta) in rest {
@@ -2677,7 +2677,8 @@ pub fn trim_to_across(
     }
     let edges: Vec<(String, Edge)> = group.into_iter().map(|(.., id, _)| (id, edge)).collect();
     let by = if edge == Edge::Head { -delta } else { delta };
-    trim_across(p, &edges, by)
+    trim_across(p, &edges, by)?;
+    Ok((edge == Edge::Head).then_some(frame))
 }
 
 pub fn ripple_gap(p: &mut Project, track: &str, at: i64, edge: Edge, by: i64) -> Result<()> {

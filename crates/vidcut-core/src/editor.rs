@@ -1415,7 +1415,8 @@ pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
         | Request::EditDeleteRange { .. }
         | Request::EditCut { .. }
         | Request::EditCloseGap { .. }
-        | Request::EditDeleteGaps {} => result.get("playhead").is_some(),
+        | Request::EditDeleteGaps {}
+        | Request::EditTrimToPlayhead { .. } => result.get("playhead").is_some(),
         Request::EditAppend { .. }
         | Request::EditPlaceOnTop { .. }
         | Request::EditSmartInsert { .. }
@@ -5145,10 +5146,15 @@ fn edited(
             let at = resolve(p, at, playhead)?;
             let ids = resolve_clips(p, clips, playhead)?;
             match across {
-                true => ops::trim_to_across(p, *edge, at, &ids, *ripple == Some(true))?,
-                false => ops::trim_to(p, *edge, at, &ids, *ripple)?,
+                true => match ops::trim_to_across(p, *edge, at, &ids, *ripple == Some(true))? {
+                    Some(to) => json!({ "playhead": to }),
+                    None => Value::Null,
+                },
+                false => {
+                    ops::trim_to(p, *edge, at, &ids, *ripple)?;
+                    Value::Null
+                }
             }
-            Value::Null
         }
         Request::EditRollToPlayhead {
             edge,
