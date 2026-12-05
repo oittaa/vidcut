@@ -229,6 +229,9 @@
     - For a selected clip on another track, nothing moves.
   - On the Edit page, a click selects a gap on any track. Delete takes the frames of the gap out of all tracks.
     - A clip of another track over the gap loses those frames.
+    - Backspace and Shift+Backspace on a selected gap close it, as Delete does (p. 912). A playhead after the gap moves left by the length of the gap.
+    - A track with Sync Lock on loses the frames of the gap and ripples. A track with Sync Lock off keeps its clips and does not ripple (p. 912).
+    - vidcut: each unlocked track acts as a track with Sync Lock on. vidcut has no Sync Lock yet ([todo](../todo/edit-page.md)).
   - On the Cut page, a click selects only a gap on Track 1. Delete closes all of the gap, also under a clip of another track.
     - The clips of other tracks over the gap keep their place and their frames. The clips after the gap move back with Track 1.
     - This is not the rule for a deleted clip, which closes only the part that is empty on all tracks.
@@ -240,7 +243,7 @@
   - One undo gives back each delete of clips or of a gap.
 - vidcut: Delete with both sides of an edit selected sends `edit.join` with the two clips of the edit. The error tells why they do not join.
   - With a gap selected, Delete on the Edit page sends `edit.delete_range` with the gap. The other pages send `edit.close_gap`.
-  - Backspace on the Edit page lifts. It does nothing on an edit or a gap. Alt+Delete does the same on each page.
+  - Backspace on the Edit page lifts the selected clips. It does nothing on an edit. Alt+Delete lifts on each page, and it does nothing on an edit or a gap.
   - With Ripple On off, Delete does nothing on a gap.
 - vidcut: `edit.delete` does the rule of the Cut page. With `across`, it does the rule of the Edit page.
   - The Edit page sends `across` for Delete and Shift+Backspace. Its Backspace sends `lift`.
