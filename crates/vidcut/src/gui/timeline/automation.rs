@@ -425,7 +425,10 @@ impl Workspace {
         ) {
             let up = f64::from((origin.y - now.y) / band.height().max(1.0));
             for (to, from) in m.to.iter_mut().zip(&m.from) {
-                to.value = value(m.param, level(m.param, from.value) + up);
+                to.value = match up == 0.0 {
+                    true => from.value,
+                    false => value(m.param, level(m.param, from.value) + up),
+                };
             }
             let frame = scale.frame(origin.x);
             let old = shown_at(t, m.param, t.automation.points(m.param), frame);
@@ -547,7 +550,7 @@ impl Workspace {
         let mut by: BTreeMap<(String, &'static str), (Param, Vec<String>)> = BTreeMap::new();
         let found = |(track, param, frame): &(String, Param, i64)| {
             p.track(track).is_some_and(|t| {
-                t.automation
+                p.followed(t)
                     .points(*param)
                     .iter()
                     .any(|k| k.frame == *frame)

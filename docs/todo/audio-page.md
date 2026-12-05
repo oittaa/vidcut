@@ -54,6 +54,11 @@
 - Automation: points between two frames.
 - Automation: the ducking by level of a source hears the fader and mute automation of the source.
 - Automation: the tracks of a compound clip.
+- Automation: measure the value of a keyframe from Alt+click near -20 dB. It rendered 0.6 to 0.8 dB under the line.
+- Automation: find the scale of the row for a drag of the line, and follow it. A drag of 40 px takes -20.1 to -33.1 dB. The vidcut fader scale gives -31.4.
+- Automation: check the fader ramps on the scale of the row.
+- Automation: find which value the tooltip shows during a drag of the line, and follow it. It showed the new value of an end keyframe, not of the line under the pointer.
+- Automation: measure the button of a new timeline, whether the button is an undo step, and F4.
 - Measure the clip pan into a 7.1 bus, and a clip pan plus a track pan past 100.
 - Measure a side of a 7.1 track into a 5.1 bus at more pans. Resolve gives 0.1 dB more on the near side.
 - Front/Back, Rotate, Spread, Divergence and Boom of the Pan window.

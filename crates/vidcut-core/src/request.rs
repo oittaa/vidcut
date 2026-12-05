@@ -1050,9 +1050,11 @@ pub enum Request {
     },
     /// The timelines of the project, in the order they were made: each
     /// one's `id`, `name`, `bin`, `start` timecode, frame rate, size and
-    /// length, `own` when it has its own settings, and `render` when the
-    /// Export page renders its In/Out range. `open` is the id of the open
-    /// one, and `recent` lists the ids, the last opened first.
+    /// length, `own` when it has its own settings, `render` when the
+    /// Export page renders its In/Out range, `monitor` when playback plays
+    /// a bus other than `B1`, and `automation` when its Automation button
+    /// is on. `open` is the id of the open one, and `recent` lists the
+    /// ids, the last opened first.
     #[serde(rename = "timeline.list")]
     TimelineList {},
     /// Make an empty timeline and open it. Returns its `id`.
@@ -2310,8 +2312,9 @@ pub enum Request {
         track: String,
         /// What the controls with points get.
         mode: AutomationClear,
-        /// With `hold`, the time of the values that the controls keep.
-        /// Left out, the playhead.
+        /// With `hold` and the Automation button on, the time of the
+        /// values that the controls keep. Left out, the playhead. With the
+        /// button off, `at` has no effect.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
     },
@@ -7548,7 +7551,8 @@ pub enum AutomationClear {
     /// Their defaults: the fader at 0 dB, the pan at the middle, the mute
     /// off.
     Reset,
-    /// Their values at the time `at`.
+    /// Their values at the time `at` while the Automation button is on.
+    /// While it is off, the values that they have.
     Hold,
 }
 

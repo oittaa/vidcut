@@ -229,7 +229,7 @@ Timelines (spec §3):
   - `Timeline::automation` is the Automation button of the timeline. `Project::followed` gives the points of a track while the button is on, and no points while it is off.
   - The render, the mix and the meters read the points through `Project::followed`.
   - `ops::automation::button` sets the button. Off, each control with points keeps its value at a frame, as Hold of Clear Track Automation does. The points stay.
-  - While the button is off, the edits of points refuse.
+  - While the button is off, `automation.add`, `automation.set` and `automation.remove` refuse. `automation.clear` works, and Hold keeps the values that the controls have.
   - With mute points, `Project::in_mix` leaves out `Track::muted` (`Project::held_muted`). The tracks of a compound clip take the mute of their host by the same rule.
   - With fader points, `Project::fader_silent` takes only the VCA. `Project::fader_db_at` and `Project::audible_at` give the fader and the mute at a frame, for the meters.
   - `Automation::problem` refuses points out of order and values out of range. `validate::violations` uses it.

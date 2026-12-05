@@ -581,7 +581,7 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - The fader of a track with a heard send with `pre` does not make its pieces `silent`. The fader still acts on the outputs and the sends after it.
   - A send of a Mono track has its own pan (`StripSend`). `feed_into` takes it in place of the pans of the strip and of the clips (`Sent::aim`).
   - The strip of a timeline track carries the automation of its track as a `Curve` for each control, on the samples of the plan (`render::automated`). Each `Curve` has the `Ramp` of its `Param`.
-  - `render::automated` reads the points through `Project::followed`. While the Automation button is off, the strip has no curves.
+    - `render::automated` reads the points through `Project::followed`. While the Automation button is off, the strip has no curves.
     - With fader points, `gain_db` holds only the VCA. `Mixed::automate` multiplies each sample by the fader of the `Curve` there.
     - `Mixed::automate` gives each sample where the mute `Curve` is at 1 no sound. A send with `pre` gets the sound before it.
     - The pan `Curve` takes the place of the pan of the track. `Mixed::pans` reads it once in each block of `PAN_STEP` samples for `feed_into`.
