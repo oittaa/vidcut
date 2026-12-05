@@ -1,0 +1,809 @@
+# Color page nodes and keyframes
+
+### 8.21 Color page nodes (pp. 3385–3399, 3409–3415)
+
+- **The node tree** (pp. 3385–3390):
+  - Each clip has one node by default. Each node holds corrections (p. 3385).
+  - The Node Editor is at the right of the viewer. A drag on the border between them changes its width (p. 3387).
+  - The picture flows from the Source input at the left of the Node Editor, through the nodes, to the Node Tree output (p. 3389).
+  - The Node Tree output is at the right of the Node Editor (p. 3389).
+  - A Corrector node has an RGB input and an RGB output. Inputs are triangles, and outputs are squares (p. 3388).
+  - A corrector has an effect only when its RGB input and its RGB output have connections (p. 3389).
+  - A node with no connection turns the grade off. With no connection to the Node Tree output, the grade is off too (p. 3389).
+  - A node whose RGB output has no link does not turn the grade off. A corrector with no link into its RGB input does.
+  - vidcut: the same. A Splitter needs its input link, and a mixer or a Combiner needs one input link at least.
+  - Only one RGB output connects to the Node Tree output (p. 3389).
+  - Nodes are numbered in the order in which they were added (pp. 3390, 3395).
+  - The still file of a grade holds the number of each node in the Node Editor.
+  - A mixer has a number too. The Node Editor shows no number on a mixer.
+  - vidcut: a grade is a list of nodes. The number of a node is its place in the list, from 1. The number 0 is the Source input.
+  - vidcut: the Node Editor shows the number of each corrector. A mixer shows its kind and no number.
+- **The current node** (p. 3391):
+  - The current node has an orange outline. The palettes change the current node.
+  - A Command-click or a drag box selects more nodes. They have a white outline. The current node stays orange.
+  - Previous Node (Option-Shift-Semicolon) and Next Node (Option-Shift-Apostrophe) select another node. The last node loops around to the first one, and the first to the last.
+  - Previous Node and Next Node go in number order and skip the mixers. From a mixer, Next Node goes to the next corrector.
+  - vidcut: Alt+Shift+; and Alt+Shift+' do the same. They match by the place of the key.
+  - The setting "Switching clips" sets the node that another clip selects. The option menu of the Node Editor and the Color panel of the User Preferences have it.
+    - Selects last adjusted node, the default: each clip keeps its own current node (p. 118).
+    - Selects first node and Selects last node: the first or the last node (p. 118).
+    - Selects same node: the node with the same number. In a clip with fewer nodes, the next highest node (p. 118).
+  - Last Adjusted Node gives back the node that was current when the clip was left. That node need not be the node with the last change.
+  - With Same Node, a clip with fewer nodes selects its own last current node, not its highest node.
+  - vidcut: the preference `color.switching_clips`, with `last_adjusted`, `first`, `last` and `same`, works the same. Preferences > Color and the option menu of the Node Editor have it.
+  - vidcut: First and Last give the corrector with the lowest or the highest number. A grade that this run of the GUI did not show selects node 1. The timeline grade counts as a clip.
+  - With the Node Editor on Timeline, another clip keeps the timeline grade in the Node Editor.
+  - First Node and Last Node then select the first or the last node of the timeline grade. Last Adjusted Node keeps the current node.
+  - vidcut: the same.
+  - vidcut: Same Node also keeps the current node, because the timeline grade has that number (not measured).
+  - A drag box from the empty Node Editor selects the nodes in the box.
+  - A click on the empty Node Editor clears the other selected nodes. The current node stays.
+  - vidcut: the same.
+  - vidcut: `gui.grade_nodes` selects nodes. The last one is the current node. With `current`, the current node need not be selected.
+  - vidcut: a Ctrl-click adds a node to the selection. A drag box selects the nodes in the box in place of the selection. The current node stays.
+  - A Ctrl-click on a selected node takes it out of the selection.
+  - vidcut: the same.
+  - vidcut: a Ctrl-click on the current node does nothing (not measured).
+  - vidcut: after a drag box that leaves out the current node, that node stays current but is not selected. Thus Delete keeps it.
+  - vidcut: `gui.state` gives the selected nodes in `grade_nodes` and the current node in `grade_node`.
+- **Labels and badges** (pp. 3390–3391):
+  - A label appears above the node. Change Label in the menu of a node sets it (p. 3390).
+  - A double-click on the label changes it (p. 3391).
+  - At the usual size of a node, a label shows up to 12 characters. A larger node shows more.
+  - Badges under the thumbnail show the palettes that changed the node. A node with animated parameters shows a keyframe badge.
+  - The menu item is Node Label. The label sits above the node, at its left. A long label ends in "...", and the full text stays.
+  - Primaries changes give one bars badge: balance, offset, saturation, hue and lum mix. Contrast and the Log wheels give a circle badge.
+  - The pivot and the Log ranges alone give no badge.
+  - One keyframe, or two keyframes with equal values, give no keyframe badge. A change at a keyframe gives it.
+  - The keyframe badge stays when the value goes back, so that the keyframes are equal again.
+  - A Key Output Gain other than 1.000 gives a key badge. At 1.000 the badge goes.
+  - vidcut: `grade.set` with `label`. Node Label in the menu of a corrector and a double-click on the label edit the label in place. Enter keeps the text, and Esc drops it.
+  - vidcut: in List View, Node Label edits the label in the row of the node.
+  - vidcut: a long label ends in "…". A pointer on it shows the full text.
+  - vidcut: the Primaries, Log and Keyframes badges are at the right of the node. The first two count the values of the node and of each keyframe.
+  - vidcut: the Keyframes badge shows when the keyframes do not all have the values of the node. It stays until the last keyframe goes (`animated` of the node).
+  - vidcut: the Key badge shows when the Key Output is not at its usual values.
+  - vidcut: each palette has its own badge (p. 3390). The Qualifier badge shows when the HSL values are not at their usual values.
+- **Thumbnails** (pp. 3385, 3390):
+  - Each corrector node has a thumbnail. The badges are under the thumbnail (p. 3390).
+  - Show Thumbnails in the option menu of the Node Editor turns the thumbnails off or on. Without thumbnails, the nodes are shorter (p. 3385).
+  - The thumbnail of a corrector shows the picture at the output of its node. Thus a later thumbnail shows the earlier nodes.
+  - The thumbnail is clamp(k·o + (1 − k)·0.5). k is the Key Output of the node at a key of 1.
+  - o is the output of the node: x + k (n − x), with its input x and its full change n.
+  - The mix uses the values before the clamp to 0..1.
+  - The thumbnail shows the source picture of the clip, before Sizing and before its place in the timeline frame.
+  - The thumbnail box has an aspect of about 2.07:1. It is 91 × 44 pixels at a UI scale of 175 %.
+  - The picture fits inside the box, at the middle. A 16:9 picture has bars at its sides, and a 2.4:1 picture above and below.
+  - The bars hold black, and the mix to grey acts on them.
+  - A value v shows as v × 255, with no curve. No output LUT and no display transform apply.
+  - A mixer shows its icon and no thumbnail.
+  - An off corrector shows at 40 % of its brightness: the border, the number and the thumbnail.
+  - The thumbnail of an off corrector shows its input with no mix to grey. The later thumbnails do not show its change.
+  - The thumbnails of the timeline grade show the picture after the clip grades.
+  - The option menu also has Disable Thumbnail Refresh during Playback. It is grey while Show Thumbnails is off.
+  - Show Thumbnails is on by default, and Disable Thumbnail Refresh during Playback is off.
+  - Without thumbnails, a node is a short bar with its number and its badges.
+  - With Disable Thumbnail Refresh during Playback, the thumbnails keep their picture during playback. They show the frame again when playback stops.
+  - vidcut: the preferences `color.show_thumbnails` (on) and `color.disable_thumbnail_refresh` (off). The option menu of the Node Editor has both.
+  - vidcut: the thumbnail is clamp(k·o + (1 − k)·0.5) in a 91:44 box. The picture fits inside the box.
+  - vidcut: the bars go through the grade as black pixels (not measured).
+  - vidcut: the thumbnails show the frame at the playhead. A clip grade has thumbnails only while the viewer shows that clip.
+  - vidcut: a clip picture that comes to the viewer already placed in the frame gives no thumbnails.
+  - vidcut: an off corrector shows at 40 %, with its input in the thumbnail. A mixer shows its name and no thumbnail.
+- **Add nodes** (pp. 3394–3395, 3410–3413):
+  - The menu of a node has an Add Node submenu. The menu of the empty Node Editor has Add Node > Corrector. That corrector has no connection.
+  - Alt+S adds a serial node after the current node. Alt+K appends a serial node at the end of the tree.
+  - Shift+S adds a serial node before the current node.
+  - Alt+P adds a node in parallel, and Alt+L adds a node in a layer.
+  - A Parallel node is a corrector below the current node, with a Parallel Mixer at its output (p. 3410).
+  - Another parallel node adds another input to the mixer (p. 3411).
+  - The new corrector takes the input of the current node. The current node goes to mixer input 0, and the new corrector to input 1.
+  - A Layer node does the same with a Layer Mixer.
+  - Alt+P and Alt+L at a corrector that feeds a Layer Mixer each add a new last input to that mixer. The new corrector takes the source.
+  - Alt+P and Alt+L at a corrector on a Parallel Mixer add a new last input to that mixer. The new corrector takes the input of the current node, also when that input is not the source.
+  - vidcut: Alt+P and Alt+L at a corrector that feeds only a mixer, of either kind, add a new last input to that mixer.
+  - vidcut: the new corrector takes the input of the current node.
+  - Add Serial Before on a Parallel Mixer puts the new corrector on input 0 of the mixer. The node on that input feeds the new corrector.
+  - vidcut: `before` on a mixer does the same, also with Shift+S.
+  - vidcut: with input 0 empty, the new corrector takes nothing (not measured).
+  - A new node gets the next number, wherever it goes in the tree (p. 3395).
+  - The numbers do not follow p. 3395. After each new node, all the nodes get new numbers.
+    - The numbers come from a walk from the source, one step of links at a time. The links of each node go in the order in which they were made.
+    - A node that the walk does not reach comes last.
+    - A new link alone does not change the numbers.
+    - A serial node goes on the oldest link out of the current node.
+    - Alt+P gives the same numbers as Alt+L.
+    - Alt+K adds the new node between the last node and the Node Tree output. It does not use the selected node.
+  - vidcut: the same numbering. Each link holds the order in which it was made (`made`).
+  - vidcut: the nodes that the walk does not reach come last, in their earlier order (not measured).
+  - vidcut: a serial node and an outside node move only the oldest link that took the picture of the current node.
+  - Alt+K draws the new node one column right of the last node, on the same row. The selected node does not change the place.
+    - The last node is the node before the output. It can be a Parallel Mixer or a Layer Mixer.
+    - A dragged last node moves the place with it.
+    - When a node is in that place, the new node goes one row down, until the place is free.
+    - A column is about 1.5 node widths, and a row is about 1.25 node heights.
+    - The new node becomes the selected node.
+  - vidcut: Alt+P and Alt+K give the same numbers and links.
+  - vidcut: Alt+K draws the new node one grid column right of the last node. While a node has that grid place, the new node goes one row down.
+  - vidcut: on the Color page, a grid column is 1.5 node widths and a grid row is 1.25 node heights. This is the same with and without thumbnails.
+  - vidcut: the Effects page keeps its own grid.
+  - vidcut: `grade.add` with `serial`, `before`, `parallel`, `layer`, `append`, `outside`, `splitter_combiner`, `corrector`, `key_mixer`, `splitter` or `combiner`. The menus of the Node Editor have each one.
+  - vidcut: the keys are Alt+S, Shift+S, Alt+P, Alt+L, Alt+K and Alt+Y. On the Color page, Shift+S adds a node and does not change Audio Scrubbing ([§11](keys.md#11-keyboard-shortcuts)).
+- **Delete and extract** (pp. 3395–3396):
+  - Delete Node removes a node. The nodes at its left and its right then connect.
+  - The Forward-Delete key deletes the selected node (p. 3395).
+  - After a delete, each node after it gets one number less.
+  - The Delete key deletes the current node. With nodes selected by a drag box, it deletes all of them.
+  - After a drag box that leaves out the current node, Delete deletes only the nodes in the box.
+  - A mixer input that took a deleted corrector stays, with no connection. The node before the deleted corrector does not connect to it.
+  - A delete that leaves a mixer with one linked input removes the mixer too. The node on that input takes the place of the mixer at its output.
+  - This holds for a Parallel Mixer and a Layer Mixer, also when the mixer has an empty input.
+  - After the delete of a mixer, its input nodes keep their inputs. Nothing takes their pictures.
+  - What took the picture of the deleted mixer then has no input link. When that is the Node Tree output, the result is the source picture.
+  - After a delete, the last corrector is the current node. When the current node is not deleted, it stays current.
+  - The menu of a mixer shows Shift+Backspace at Delete Node.
+  - Extract Current Node (E) removes a node from the tree. The nodes at its two sides connect. The node stays, with no connection.
+  - vidcut: `grade.remove`, and with `extract` for Extract. E extracts the current node.
+  - vidcut: on the Color page, Shift+Backspace and Delete delete the selected nodes. A current node that is not selected stays. The last corrector then becomes the current node.
+  - vidcut: with selected points of a curve window, these keys delete the points and no node ([§8.23](color-windows.md#823-windows-pp-32653279)).
+  - vidcut: a corrector or the output that took a deleted corrector takes the picture that came into it. A mixer input takes nothing.
+  - vidcut: a mixer that a deleted corrector leaves with one linked input goes too.
+  - vidcut: what took the picture of a deleted mixer then takes nothing.
+  - vidcut: a delete gives the same numbers, links and current node.
+- **The Nodes submenu** (pp. 3392, 3395):
+  - The Color menu has a Nodes submenu. Its items add, select, turn off and remove nodes.
+  - The submenu has six groups of items:
+    - Switch to Node Layer, Previous Node and Next Node.
+    - Add Serial Node, Add Serial Before Current, Add Parallel Node, Add Layer Node, Append a Node, Add Outside Node and Add Splitter Combiner Node.
+    - Add Serial Node + CPW, + LPW, + PPW and + PCW.
+    - Enable/Disable Selected Nodes and Enable/Disable All Nodes.
+    - Extract Current Node and Delete Current Node.
+    - Label Selected Node.
+  - Add Outside Node, Delete Current Node and Label Selected Node show no key. The other items show their keys.
+  - The manual has other names for three items: Add Serial, Add Before Current and Append Node (p. 3395).
+  - vidcut: the submenu has the items of the commands that vidcut has, in the same groups and order. The items show their keys in the same way.
+  - vidcut: Delete Current Node deletes the current node. Label Selected Node edits the label of the current corrector in place.
+  - vidcut: the submenu comes after the printer submenus (not measured).
+  - Alt+C, Alt+Q, Alt+G and Alt+B add a serial node with its circle, linear, polygon or curve window on (p. 3395).
+  - vidcut: `grade.add` with `window` turns that first window of the new corrector on. The four items and their keys do the same.
+  - vidcut: the curve of Alt+B has no points ([§8.23](color-windows.md#823-windows-pp-32653279)).
+  - vidcut: on the Color page, Alt+B adds a node and does not make a subclip ([§11](keys.md#11-keyboard-shortcuts)).
+- **Connections** (p. 3396):
+  - A drag from an output to an input connects them. A drag of the second half of a connection moves it.
+  - A click on the right-hand half of a connection removes it.
+  - An input takes one connection. A new connection replaces the old one. An output connects to many inputs.
+  - The Parallel Mixer, the Layer Mixer and the Key Mixer take many inputs.
+  - A drag from an output to a Parallel Mixer or a Layer Mixer adds an input (pp. 3410, 3413).
+  - Add One Input in the menu of a mixer adds an input with no connection (p. 3411).
+  - vidcut: `grade.connect`. The Color page and the Effects page share one Node Editor, with the same drags and clicks. The drops of the next group are on the Color page only.
+- **Insert, swap and copy** (pp. 3396–3397):
+  - A drop of a node with no connection onto a connection puts the node into that connection. A plus icon shows first.
+  - A Command-drag of a node onto another node swaps the operations of the two nodes. The nodes do not move.
+  - An Option-drag of a node onto another node gives the second node the settings of the first.
+  - Copy (Command-C) and Paste (Command-V) give a node the settings of a node of this grade or of another clip.
+  - The inserted node stays at the drop point. A drag of a linked node onto a connection only moves the node.
+  - A Ctrl-drag of the only selected node swaps the values, the keyframes, the label and the on/off state. The places, the numbers and the links stay. The current node stays at its place.
+  - Ctrl on a node that is not selected adds it to the selection. The drag then moves the selection.
+  - An Alt-drag gives the target all the values, the keyframes, the label and the on/off state of the dragged node.
+  - Copy and Paste do the same as an Alt-drag, also into the grade of another clip. The keyframes keep their distance from the start of the clip.
+  - vidcut: `grade.swap`, `grade.copy` and `grade.paste`. The drops act on correctors. A drop of a mixer only moves it.
+  - vidcut: a drop onto a connection is one undo step. A "+" shows above the node while it is over a connection.
+  - vidcut: Ctrl+C and Ctrl+V on the Color page copy and paste the settings of the current node.
+- **View and layout** (pp. 3386–3388, 3398):
+  - The icon at the upper right of the Node Editor opens the Layer List view. Node 1 is the bottom layer, and the other nodes stack above it.
+  - Each layer can turn its node off or on and lock it. It also shows a thumbnail and the icons of the tools of its node.
+  - Toggle Display Mode in the menu of the empty Node Editor hides the viewer. The Node Editor then gets more room.
+  - Cleanup Node Graph moves all nodes into an evenly spaced grid that fits the Node Editor.
+  - Zoom In, Zoom Out, Zoom to Window and Original Size in the same menu change the size of the nodes.
+  - The menu of the empty Node Editor starts with Reset All Grades and Nodes. Reset All Node Stack Layers and Add Node follow.
+  - Add Source and Add Alpha Output come next. Then come the four zoom items, Toggle Display Mode and Cleanup Node Graph.
+  - Toggle Display Mode puts the Node Editor in the place of the viewer. The transport controls stay.
+  - Cleanup Node Graph puts the nodes in columns by their depth, at even distances. A chain stays on one row. The inputs of a mixer go evenly above and below its row.
+  - Cleanup Node Graph does not change the zoom. The nodes keep their size on the screen.
+  - The columns spread evenly over the visible width of the Node Editor, with a small margin. The rows spread evenly over the visible height.
+  - Source and Output stay at the edges. At a larger zoom, the columns are fewer grid steps apart. At a smaller zoom, they are more.
+  - A second Cleanup Node Graph after a zoom change spreads the nodes again over the new visible area.
+  - The view menu at the upper right has Graph View and List View.
+  - List View has one row for each node, with 01 at the bottom. A row has the number, an eye, a lock, the thumbnail, the label and the badges at the right.
+  - A mixer row has a mixer icon and no number. The eye turns the node off or on. The current row has the red outline.
+  - vidcut: `grade.cleanup` and `gui.node_view` with `zoom`, `list` and `wide`.
+  - vidcut: Cleanup Node Graph sends `grade.cleanup` with `area`, the visible part of the Node Editor. One column or one row goes to the middle.
+  - vidcut: without `area`, the columns are one grid step apart. With `area`, the nodes never come closer than without it.
+  - vidcut: a mixer row shows the kind of the mixer, then its label. With Show Thumbnails on, a corrector row has its thumbnail after the lock.
+  - vidcut: the lock of a row locks or unlocks its node. A row of a mixer has a lock too.
+- **Turn off and reset** (pp. 3392–3393):
+  - A click on the number of a node, or Command-D, turns it off or on. Option-D does this for all nodes.
+  - A click on the number turns that node off or on. The current node stays.
+  - vidcut: a click on the number of a corrector does the same. The selection stays.
+  - With more than one selected node, Command-D turns the selected nodes off or on. The current node is always one of them (p. 3392).
+  - Option-D turns all nodes off, and then all on. After that, each node is on, also a node that was off before (p. 3392).
+  - Command-D gives each selected node the opposite of the state of the current node.
+  - When the current node is not selected, Command-D also acts on the current node. Each of these nodes gets the opposite of the state of the current node.
+  - Option-D turns all nodes off when one or more is on, mixers too. Else it turns all of them on.
+  - vidcut: Ctrl+D and Alt+D do the same, mixers too.
+  - Reset Node Grade in the menu of a node resets that node (Shift-Home).
+  - Reset Grades and Keep Nodes resets each node and keeps the tree (Shift-Command-Home).
+  - Reset All Grades and Nodes leaves one node at its defaults (Command-Home). The menu of the empty Node Editor has it.
+  - vidcut: `grade.set` with `on`, and `grade.clear` with `node`, with `keep_nodes`, or alone.
+  - vidcut: Disable Node in the menu turns a corrector off. Shift+Home, Ctrl+Shift+Home and Ctrl+Home reset.
+  - Command-D turns a mixer off too.
+  - A Layer Mixer that is off mixes in Normal. The Key Output Gain of its inputs still applies.
+  - A Parallel Mixer that is off gives the same result as when it is on.
+  - vidcut: a corrector that is off passes on its input. A mixer that is off mixes in the same way.
+  - The menu of a Layer Mixer has seven items. In order: Add Node, Lock Node, Delete Node, Add One Input, Remove One Input, Morph into Parallel Node, Composite Mode.
+  - The menu of a Parallel Mixer has no Reset Node Grade either.
+  - vidcut: the menu of a mixer has these items in this order.
+  - Remove One Input removes the last input with no link. The inputs after it move up one.
+  - Thus with an empty last input, that input goes. Else an empty input in the middle goes.
+  - Remove One Input does nothing when each input has a link. A mixer with a linked input and an empty input keeps one input.
+  - A Key Mixer and a Parallel Mixer act the same.
+  - vidcut: `grade.input.remove` does the same, on each kind of mixer. Remove One Input in the menu of a mixer sends it.
+  - vidcut: a Layer Mixer acts the same, and a mixer with one empty input keeps that input (not measured).
+  - The Add Node submenu of a mixer has Add Serial (Alt+S) and Add Serial Before (Shift+S).
+  - vidcut: the Add Node submenu of a mixer has these two items, with their keys.
+- **Lock Node** (pp. 3374, 3454):
+  - A lock prevents any change to its node. A locked node shows a lock icon. Lock Node in the menu of a node locks or unlocks it (p. 3454).
+  - A new Shared node is locked (p. 3374).
+  - Lock Node has a check mark on a locked node. The lock icon is at the bottom right of the node.
+  - A locked corrector refuses a typed Contrast, a typed Key Output Gain and Reset Node Grade. The field shows the typed value, then the stored value again.
+  - A locked node can still be deleted, moved and turned off or on. Alt+S adds a node after it.
+  - vidcut: `grade.set` with `locked`. Lock Node in the menu of each node has a check mark. A locked node shows a lock badge at its right. In List View, the lock of its row shows it.
+  - vidcut: a locked node refuses `grade.set` of its values, its Key Output, and its mixer kind or mode. It also refuses `grade.clear` with `node`, `grade.printer`, `grade.paste`, `grade.swap` and the keyframe requests.
+  - vidcut: the palette of a locked node drops each change. Thus its controls show the stored values again.
+  - vidcut: Reset Grades and Keep Nodes and the keyframe requests for all nodes skip a locked node (not measured).
+  - vidcut: a lock on a mixer works as the manual says. A locked node takes a new label (not measured).
+- **Ripple Node Changes** (pp. 3372–3373):
+  - Color > Ripple Node Changes to Selected Clips gives the changes of a node of the current clip to the selected clips (p. 3372).
+  - The changes go to the node of the same number. A clip with no node of that number takes no change (p. 3372).
+  - Camera Raw, Sizing and Data Burn are not settings of a node. They do not ripple (p. 3373).
+  - Ripple Node Changes to Current Group gives the changes to the other clips of the group of the current clip (p. 3373).
+  - Only the changed settings go. Each target takes the new value of a changed setting, not the difference. The other settings of the target node stay.
+  - A setting changed and then changed back to its first value gives no change.
+  - A clip with no node of that number gets no new node.
+  - A target node with keyframes keeps them. Its values before the first keyframe and the values on each keyframe take the new value.
+  - A change made before the other clips are selected goes too. A second Ripple Node Changes gives the same result.
+  - With two node stack layers, a change on layer 2 goes to layer 2 of the targets. An empty layer 2 takes it on its node 1. Layer 1 stays.
+  - A new curve point and a new window go to the targets. A later move of the window goes too.
+  - vidcut: `grade.ripple` gives the changes of a corrector to the corrector of the same number in the grades of other clips. It is one undo step.
+    - A change is a setting that differs from `before`, the settings that `grade.copy` gave before the change.
+    - A part at its usual value before or after the change goes whole, as a new window does.
+    - A changed Custom curve of one channel goes whole (not measured).
+    - The qualifier, the key output and the key input go the same way (not measured).
+    - The values on each keyframe of a target take the changes too.
+    - The key output, the key input and the qualifier on each keyframe do the same (not measured).
+    - So do the values on each keyframe of a window, unless the keyframes of that window changed (not measured).
+    - With no change, no clip takes anything.
+    - Changed keyframes go whole, each on its frame from the start of the clip (not measured).
+    - The label and the on state of the node do not go (not measured).
+    - A clip whose corrector of that number is locked takes no change (not measured).
+  - vidcut: Color > Ripple Node Changes to Selected Clips sends `grade.ripple`. The clip at the playhead gives the changes to the selected clips of the Thumbnail timeline.
+    - The changes are those since the corrector became the current node, or since the last ripple (not measured).
+    - The item is greyed when no other clip is selected.
+- **Append Node to Selected Clips** (p. 3373):
+  - Color > Append Node to Selected Clips adds the selected node of the current clip to each selected clip. It goes at the end of the node tree (p. 3373).
+  - The node becomes the last serial node of each clip. It goes after a Parallel Mixer too.
+  - The other nodes of the clips stay, with their keyframes. The current clip keeps its nodes.
+  - vidcut: `grade.append_node` adds a copy of a corrector to the grades of other clips. The copy takes the picture that each grade gave out. It is one undo step.
+    - The copy has the settings of the corrector. Its keyframes keep their frames, as in Append Node Graph (not measured).
+    - Color > Append Node to Selected Clips sends it, with the current node of the clip at the playhead. The targets are the selected clips of the Thumbnail timeline.
+    - The item is greyed when no other clip is selected, or when the current node is a mixer.
+- **Mixers**:
+  - Serial: node 2 works on the output of node 1.
+  - Parallel Mixer: out = x + Σ (nᵢ − x).
+  - x is the nearest node that each path to each input goes through. An input node counts for its own path.
+  - An input of a mixer with no connection does not change the result.
+  - The manual: the Parallel Mixer combines all its inputs equally (p. 3412).
+  - Layer Mixer in Normal: out = the input with the highest number.
+  - The manual: the lowest input in the Node Editor has the priority (p. 3413).
+  - Layer Mixer with a composite mode F: the mix starts with input 0. Each next input i gives mix = F(mix, nᵢ), in input order.
+  - In F, the mix is the backdrop and nᵢ is on top.
+  - The composite modes are the modes of the timeline (p. 3414). Their formulas are those of the timeline composite.
+  - Composite Mode is a submenu of the menu of the Layer Mixer.
+  - Morph Into Layer Mixer Node and Morph Into Parallel Node change the kind of a mixer (pp. 3412, 3415).
+  - The manual: the RGB input of each corrector on a Parallel Mixer is usually the same picture (p. 3411).
+  - vidcut: `grade.set` with `mixer` and `mode`. A new Layer Mixer is in Normal.
+  - vidcut: x and the empty inputs work the same.
+  - In Lighter Color and Darker Color, a tie of R + G + B goes to the later input.
+  - vidcut: the same. The composite of the timeline uses the same formulas.
+- **Key Output** (pp. 3415, 3435–3436, 3438):
+  - The Key palette of a corrector has Key Input, Key Output and Qualifier controls (p. 3436).
+  - Key Output has Invert, Gain and Offset. Gain sets the strength of the node in the grade. Gain 0 gives no change, and 1 gives the full change.
+  - Offset sets the contrast of the key out. It has no effect on a key that is all white (p. 3436).
+  - Gain fades a serial node, or a node in a Parallel Mixer or a Layer Mixer (p. 3438).
+  - The palette has a preview of the node key at its left. It is white at the usual values.
+  - Gain goes from 0 to 2, and Offset from −1 to 1. A typed value outside the range goes to the nearest end.
+  - A node with no window and no qualifier has the key E = 1. The key out is kg E + ko, clamped to 0..1.
+  - Invert acts after Gain and Offset: 1 − (kg E + ko).
+  - A serial corrector with the key k gives x + k (n − x).
+  - Layer Mixer with Key Output Gain k: input 0 gives x + k (n₀ − x). Each next input gives mix + k (F(mix, nᵢ) − mix).
+  - Parallel Mixer: out = x + Σ kᵢ (nᵢ − x).
+  - A Layer Mixer that is off mixes in Normal, with the Key Output Gain of each input.
+  - A corrector that is off adds nothing to a Layer Mixer. The mix of the inputs before it stays.
+  - Keyframes of Gain fade the change of the node in or out (p. 3436).
+  - A Key Output change gets a keyframe on the Defocus track of the node, not on the Color Corrector track.
+  - Add Keyframe in All or Color mode puts a keyframe on each track of the node. The track of the Key Output gets one too.
+  - A Key Output change goes to a keyframe by the same rule as a change of the values, with the same pairs.
+  - From a usual Dynamic keyframe to the next, Gain blends linearly.
+  - Reset in the Primaries palette keeps the Key Output. Reset Node Grade and Reset Grades and Keep Nodes reset it.
+  - vidcut: Primaries and Key at the top of the palette select the palette. The Key palette has the Key Input, and the preview, Invert, Gain and Offset of Key Output.
+  - vidcut: the Key palette keeps the height of the Primaries palette.
+  - vidcut: a typed value outside the range goes to the nearest end.
+  - vidcut: the resets work the same. Reset in the Key palette resets the Key Input and the Key Output, and keeps the Key Input Invert.
+  - vidcut: `grade.clear` with `node` and `palette` resets one palette of the node: `primaries`, `curves`, `qualifier`, `window`, `magic_mask` or `key`.
+  - vidcut: `grade.set` with `key_gain`, `key_offset` and `key_invert`. It refuses a value outside the range.
+  - vidcut: the key out acts in serial nodes and in the mixers in the same way.
+  - vidcut: each keyframe of a corrector holds its Key Output. A change goes to a keyframe as the values do.
+  - vidcut: Gain and Offset blend as the values do. Invert changes on the frame of the next keyframe.
+  - vidcut: a corrector has one keyframe track, so the Key Output has no track of its own ([todo](../todo/gaps.md)).
+  - vidcut: the Key palette shows the Key Output of the keyframe that a change goes to.
+  - vidcut: the Key palette has the Qualifier row after the Key Output ([§8.28](color-windows.md#828-qualifier-pp-32383256-3263-3436)).
+- **Key Input, Key Mixer and Outside node** (pp. 3388–3389, 3417–3420, 3431–3437):
+  - Each corrector has a key input and a key output. They are blue, below the RGB input and the RGB output (p. 3388).
+  - A link from a key output to a key input gives the key of one node to another node.
+  - The Key Input of a corrector has Invert, Matte, Gain, Offset, Blur Radius and Blur H/V Ratio (p. 3436). Matte is on by default.
+  - A Key Mixer combines the keys on its inputs. It has no RGB input and no RGB output. A new Key Mixer has two inputs (p. 3435).
+  - Add One Input in the menu of a Key Mixer adds an input. A drag of a key output onto a Key Mixer also adds one (p. 3435).
+  - Each input of a Key Mixer has Invert, Matte, Gain and Offset. Matte is off by default (p. 3437).
+  - The output of a Key Mixer has Invert, Gain and Offset (p. 3437).
+  - An Outside node is a serial corrector after the current node. Its key input takes the key output of that node, with Invert on (p. 3417).
+  - The key functions are:
+    - smax(a, b) = max(a, b) + 0.5 max(0, 0.5 − |a − b|)².
+    - L(x) = (8x − 1) / 7, U(a, b) = L(smax(a, b)) and Q(x) = U(0, x).
+  - A key on a link is clamped to 0..1 first.
+  - Key Mixer input i with key kᵢ gives xᵢ = gᵢ kᵢ + oᵢ, with the Gain and Offset of the input. Invert gives 1 − xᵢ.
+  - The Mask inputs go first, in input order: acc = U(acc, xᵢ), from acc = 0. Then each Matte input gives acc = 1 − U(1 − acc, 1 − xᵢ).
+  - The output of a Key Mixer is og acc + oo. Output Invert gives 1 − (og acc + oo). There is no clamp between the steps.
+  - The key input of a corrector gives x = ig k + io. With no window in the node, its key is clamp(Q(x)). Matte and Mask give the same key.
+  - With a window w in the node, a = Q(w). Matte gives clamp(1 − U(1 − a, 1 − x)), and Mask gives clamp(U(a, x)).
+  - The Key Output then acts on that key E: clamp(kg E + ko).
+  - A node with windows and no link on its key input has the key of its windows, with no Q.
+  - Blur Radius goes from −1 to 1. It is a near-Gaussian blur. Its sigma is in proportion to the value and to the frame height.
+  - Blur H/V h multiplies the sigma across by min(1, 1 + h), and the sigma down by min(1, 1 − h).
+  - A Blur Radius of −r gives clamp(2k − b, 0, 1), where b is the blur of radius r. Thus a hard edge does not change.
+  - A key link from a corrector that is off gives the linked corrector no correction. The Invert and the Offset of its Key Input do not change that.
+  - A Key Mixer that is off mixes the keys as when it is on.
+  - A Key Mixer skips an input with no link. A Key Mixer with no linked input gives a key of 1.
+  - A Key Mixer also skips an input from a corrector that is off.
+  - Extract of a node removes its key links.
+  - In the Key Input, the Key Output and each Key Mixer input, Gain goes from 0 to 2 and Offset from −1 to 1.
+  - Reset in the Key palette resets the values of the Key Input and of the Key Output. The Key Input Invert stays on.
+  - A change of the Key Input gets a keyframe on the Defocus track of the node. A change of a Key Mixer gets a keyframe on its Color Corrector track.
+  - The Add Node submenu of a corrector has Add Outside as its last item. Color > Nodes > Add Outside Node shows no shortcut, and Alt+O adds no node.
+  - The menu of a Key Mixer has Reset Node Grade, Add Node, Lock Node, Delete Node, Add One Input and Remove One Input. Its Add Node submenu has Add Serial and Add Serial Before.
+  - vidcut: the keys combine in the same way. Blur Radius is a Gaussian blur with the same sigma. A Blur Radius below 0 sharpens in the same way.
+  - vidcut: a node whose only key is its Magic Mask has that key, with no Q ([§8.29](magic-mask.md#829-magic-mask-pp-32813289-3292-32963297)).
+  - vidcut: a key link from a corrector that is off, an off Key Mixer and the inputs with no link act the same.
+  - vidcut: a Key Mixer with no linked input gives its Key Output of a key of 1 (not measured).
+  - vidcut: `grade.connect` with `key` links the key output of a node. Input 1 of a corrector is its key input. `grade.add` with `key_mixer` and `outside` adds the nodes.
+  - vidcut: `grade.set` with `key_input_invert`, `key_input_mask`, `key_input_gain`, `key_input_offset`, `key_input_blur` and `key_input_blur_ratio` changes the Key Input.
+  - vidcut: `grade.set` with `input` and `mix_invert`, `mix_matte`, `mix_gain` or `mix_offset` changes an input of a Key Mixer. `key_gain`, `key_offset` and `key_invert` change its output.
+  - vidcut: the Key palette of a corrector has the Key Input above the Key Output. The Key palette of a Key Mixer lists its linked inputs, then its output.
+  - vidcut: the empty Node Editor has Add Node > Key Mixer. The Add Node submenu of a corrector ends with Add Outside.
+  - vidcut: Add Outside has no key. The manual gives Alt+O (p. 3417).
+  - vidcut: the menu of a Key Mixer and its Add Node submenu are the same.
+  - vidcut: Alt+S and Shift+S do nothing on a Key Mixer. Thus its Add Node submenu shows no shortcuts (not measured).
+  - vidcut: a link from a key output is blue. A node can drop only into a link from an RGB output to an RGB input.
+  - vidcut: a corrector that only gives its key to another node counts as connected (p. 3419).
+  - A link from a key output to an RGB input gives the key as a gray picture. R, G and B are the key.
+  - A link from an RGB output to a key input gives the Rec. 709 luma, 0.2126 R + 0.7152 G + 0.0722 B. The key input then acts on it as on a key.
+    - With Invert on, a luma outside 0..1 gives the same key as the luma clamped to 0..1.
+  - The corrector grades the gray picture as any picture.
+  - The grade file holds the kind of port at each end of a link, RGB or key.
+  - vidcut: a link holds its node and the output that it leaves (`key` of the link). Thus any output can go to any input (p. 3420).
+  - vidcut: a key on an RGB input is a gray picture, and a picture on a key input gives its luma. The luma has no clamp.
+  - vidcut: a drag links any output to any input. A drop on a node links its input of the same kind as the output.
+  - vidcut: the gray picture has the alpha of the clip, as each picture of the grade has (not measured).
+  - vidcut: a key on the Output, on a Parallel Mixer or on a Layer Mixer is a gray picture there too (not measured).
+    - A Parallel Mixer takes the source as the base of a gray picture (not measured).
+  - vidcut: the RGB output of an off corrector gives a key input the luma of the picture that it passes on (not measured).
+  - vidcut: the key output of an off corrector gives an RGB input the same gray picture as when it is on (not measured).
+  - vidcut: a delete or an extract of a node removes the links from its key output and its links into key inputs (not measured).
+  - vidcut: Add Serial, Add Parallel, Add Layer and Add Outside can meet a link from an RGB output into a key input. They move it as a link into an RGB input (not measured).
+  - vidcut: each link has the color of the output that it leaves (not measured).
+  - vidcut: each keyframe of a corrector holds its Key Input. Thus the Key Input has no track of its own ([todo](../todo/gaps.md)).
+  - vidcut: each keyframe of a Key Mixer holds the values of its inputs and its Key Output. The Keyframes panel has a track for each Key Mixer.
+  - The Key Input Gain of a corrector and the Output Gain of a Key Mixer blend as the values do.
+  - The Key Input Invert changes on the frame of its keyframe.
+  - The Gain of a Key Mixer input does not blend. It keeps the value of the keyframe before the frame.
+    - vidcut blends it, as the other Gains. This is a fault of Resolve ([gotchas](../gotchas.md#resolves-renders)).
+  - vidcut: Gain blends as the values do. Invert changes on the frame of the next keyframe.
+  - vidcut: Offset, Blur Radius and Blur H/V blend as the values do. Matte and Mask change on the frame of the next keyframe (not measured).
+  - vidcut: a change goes to a keyframe by the rule of the values. The Key palette shows the values of that keyframe.
+  - vidcut: a new input of a Key Mixer gets the usual values in each keyframe. Remove One Input removes the input from each keyframe.
+  - A delete of the node on an input of a Key Mixer keeps the mixer. That input stays, with no link.
+  - vidcut: the same.
+  - vidcut: Reset in the Key palette also resets Matte and the Key Output Invert (not measured).
+  - Add Serial on a Key Mixer puts a corrector between the mixer and the node that it feeds.
+    - The key of the mixer goes to the RGB input of the corrector. The RGB output of the corrector goes to the key input of that node.
+  - Add Serial Before on a Key Mixer puts a corrector on input 0 of the mixer.
+    - The key of the node on that input goes to the RGB input of the corrector. The RGB output of the corrector goes to the mixer.
+  - vidcut: the same. `grade.add` with `serial` or `before` on a Key Mixer adds the corrector.
+  - vidcut: Add Serial on a Key Mixer moves each link from its key to the RGB output of the corrector. This holds also for two or more links and for a link into an RGB input (not measured).
+  - vidcut: Add Serial Before on a Key Mixer with no link on input 0 gives the corrector no input link (not measured).
+- **Splitter and Combiner** (p. 3441):
+  - A Splitter has one RGB input and three RGB outputs: red at the top, green in the middle and blue at the bottom.
+  - Each output of a Splitter gives its channel to all three channels of the next node.
+  - A Combiner takes red from its first input, green from its second input and blue from its third input. It makes one RGB picture again.
+  - Add Splitter Combiner Node (Option-Y) adds a Splitter, three correctors and a Combiner, already linked.
+  - The Add Node submenu of the empty Node Editor also has Splitter and Combiner. These nodes have no links.
+  - Alt+Y adds a Splitter after the current node. Each Splitter output goes to its own corrector. The three correctors go to the Combiner.
+  - Splitter output i gives channel i in R, G and B. The Combiner takes channel i from input i.
+  - The Add Node submenu of the empty Node Editor has Corrector, Parallel Mixer, Layer Mixer, Key Mixer, Splitter and Combiner.
+  - vidcut: the same. `grade.add` with `splitter_combiner` adds the five nodes as `serial` adds one node. `splitter` and `combiner` add one node at `place`.
+  - vidcut: `grade.connect` with `output` links an output of a Splitter: 0 red, 1 green and 2 blue.
+  - After Alt+Y, the current node stays first. The corrector of red is in its row, and the correctors of green and blue are under it.
+    - The Combiner is to the right of the corrector of red. It takes the old links of the current node.
+    - The corrector of blue becomes the current node.
+  - vidcut: Alt+Y and Color > Nodes > Add Splitter Combiner Node add the five nodes in these places.
+    - The Splitter goes one column to the right of the current node, and the correctors go one column further.
+    - The corrector of blue becomes the current node.
+  - The numbers of the five nodes follow the walk of Add nodes. The Splitter and the Combiner show no number.
+  - vidcut: the same walk gives the numbers.
+  - vidcut: the Combiner takes only the oldest link out of the current node, as a serial node does (not measured).
+  - vidcut: the alpha of the Combiner comes from its first input that has a link.
+  - vidcut: each picture between the Splitter and the Combiner keeps the alpha of the clip (not measured).
+  - A Combiner input with no link gives 0 in its channel. The other channels do not change.
+  - vidcut: the same.
+  - vidcut: a Combiner with no link on its three inputs turns the grade off (not measured).
+  - A Splitter output does not link to a key input. It links to the Node Tree output, and the viewer then shows that channel in gray.
+  - vidcut: the same. `grade.connect` refuses a link from a Splitter into a key input.
+  - A click on the Splitter selects it, and the current node does not change. Alt+S and Alt+P then act on the current node.
+  - vidcut: a click on a Splitter selects it, and the current node does not change. `gui.grade_nodes` refuses a Splitter or a Combiner as `current`.
+  - vidcut: a click on a Combiner does the same (not measured).
+  - A delete of a Splitter or a Combiner removes only that node. The nodes that took its outputs then have no input, and the viewer shows the source.
+  - vidcut: the same.
+  - The menus of the Splitter and of the Combiner are the same: Add Node, Lock Node and Delete Node (Shift+Backspace).
+    - Their Add Node submenu has Add Serial (Alt+S) and Add Serial Before (Shift+S).
+  - vidcut: the Add Node submenu of a Splitter has only Add Serial Before ([todo](../todo/color-page.md)).
+
+- **Matte nodes** (pp. 3421–3424):
+  - A clip matte or a timeline matte acts in a grade through a matte node (p. 3422).
+  - A drag of a clip from the Media Pool of the Color page into the Node Editor makes a matte node of it (p. 3421).
+  - A matte node has four key outputs and one RGB output (p. 3422).
+    - For a file with RGBA, the key outputs give Alpha, Red, Green and Blue. For a file with RGB, the first gives the luma (p. 3422).
+    - Use Lum for Alpha Output in the menu of the node gives the luma on the first output (p. 3422).
+    - The RGB output gives the colors of the file to an RGB input, for example of a Layer Mixer (p. 3422).
+  - Add Matte in the menu of a node adds a matte node. Its first output goes to the key input of that node (p. 3423).
+  - The Key palette of a matte node has its own controls: transform, flip, loop and freeze (pp. 3423–3424).
+  - Measured:
+    - The outputs, from the top: Alpha, Red, Green and Blue (key outputs), then RGB.
+    - The menu of a corrector has Add Matte after Channels. The menu of a group node has no Add Matte.
+    - Add Matte and Select Matte open the same submenu: the clip, a line, its clip mattes, a line, then Timeline Mattes (4 clips).
+      - With no clip matte, the submenu has only one line (1 clip).
+      - The clip mattes and the timeline mattes are in name order, not in the order of their adding (4 menus).
+      - `mk_[0000-0029].png` came before `mk10_[0000-0009].png` (1 menu).
+      - 9 clip mattes came in this order: `a 1`, `a_1`, `A1`, `a-1`, `a1x`, `a2`, `a10`, `b` and `B2` (1 menu).
+        - The digits sort by their value. Case does not count. A space and `_` come before a digit.
+        - `a-1` comes after `A1`. Thus `-` does not count in the first compare. The full rule is not measured.
+      - With a timeline matte on the node, Timeline Mattes and that matte have a check mark (1 case).
+      - Select Matte shows a check mark on the matte of the node. Add Matte shows none.
+    - Add Matte puts the matte node below and to the left of the node. Its Alpha goes to the key input of the node.
+    - A new matte node has Use Lum for Alpha Output on.
+    - The menu of a matte node: Reset Node Grade, Node Label, Node Color, Lock Node, Add Node and Delete Node.
+      - Then it has Use Lum for Alpha Output and Select Matte.
+    - The Add Node submenu of a matte node has one item: Add Serial, with Alt+S (3 nodes).
+    - Select Matte changes the file of the node. The label changes to the new name, and the links stay (5 changes).
+      - It turns Use Lum on for a file with no alpha, and off for a file with alpha (3 changes).
+    - The node shows the name of its file. A long name is cut at the width of the node, with "..." (3 nodes).
+      - The Node Label field has the full name (2 nodes).
+    - A drag of a pool clip into the Node Editor gives a matte node at the drop point, with no links (3 cases).
+      - The file becomes a clip matte of the clip, the last in the order of their adding (3 cases).
+      - A drag of a clip matte gives no node (3 cases).
+      - A drag of a timeline matte gives a matte node. The file also becomes a clip matte, and stays a timeline matte (1 case).
+    - The matte frame is the source frame of the clip, from the first frame of the file (5 cases).
+      - The numbers in the file names of the matte and the source timecode do not count.
+      - A matte with fewer frames loops: the matte frame is the source frame modulo its number of frames (5 cases).
+      - A still matte is on each frame (1 case).
+      - The numbers of an image sequence do not count. Sequences from 0, 1, 10 and 100 gave the same frames (12 cases).
+      - A clip that a script made with a source range outside its file stayed on matte frame 0. Its frames are not measured.
+    - The matte fits into the frame, in the middle (3 cases). Each output is 0 outside the picture of the matte.
+      - The edges of a scaled matte ring. The values go below 0 and above 1, with no clip (2 cases).
+    - Red, Green and Blue give the channels of the file. Use Lum does not change them, and the alpha does not multiply them.
+    - With Use Lum on, Alpha gives the Rec. 709 luma of the RGB. The alpha of the file does not count (4 mattes).
+    - With Use Lum off, Alpha gives the alpha of the file, or 1 for a file with no alpha (4 mattes).
+    - The RGB output gives the colors of the file as they are (2 color sciences, 1 matte).
+    - A video matte with Data Level Auto or Video gives the luma (Y − 64)/876. With Full, it gives Y/1023.
+    - The key input of a node applies Q to a matte, as to each key (Key Input, above). This is the External Key (6 values).
+    - Delete Node on a matte node removes its link. The key input of the node then gives 1, and Undo gives back both (1 case).
+    - The remove of a clip matte keeps the matte nodes that use it, with their labels and links (3 cases).
+      - Each output then gives 0, and Select Matte shows no check mark. Undo gives back the matte (1 case).
+    - The remove of a timeline matte that matte nodes use opens no dialog (3 cases).
+      - Each output then gives 0. The nodes keep their labels and links. Select Matte shows no check mark (3 cases).
+      - Undo gives back the matte, the last in the pool, and the same values (3 cases).
+    - A copy of a grade to another clip by `CopyGrades` of the script API gives each matte node a matte of that clip:
+      - A clip with a clip matte of the same file gets that clip matte (4 targets).
+      - Else, a clip with clip mattes gets the first of them in the order of their adding, not of their names (4 targets).
+      - Else, the clip gets the first timeline matte (3 targets). It is not the first by name. The order of adding is 1 case.
+      - The label of the node becomes the name of that matte. A node on a timeline matte keeps it on each clip (4 targets).
+      - Not measured: timeline mattes in other bins, and a copy in the Node Editor.
+    - The Key palette of a matte node, on 1920 x 1080:
+      - With Lock Matte on, the matte follows the Zoom, Pan and Rotation of the Edit page (3 cases).
+      - With Lock Matte off, it does not follow them (3 cases). Then the transform of the Key palette acts (7 renders).
+      - With Lock Matte on, that transform does not act. Its fields are grey and keep their values (3 cases).
+      - A unit of Pan or Tilt is 1/4096 of the frame on its axis: Pan 300 moves 140.6 pixels (3 cases, 2 axes).
+        - The Pan of the Edit page is in pixels. Not measured: another frame size.
+      - A positive Pan moves the matte right, and a positive Tilt moves it up. Zoom acts about the middle of the frame (2 cases).
+      - Rotate 90 turns the matte the other way from Rotation 90 of the Edit page (1 case each).
+      - A Pan of a part of a pixel resamples the matte, and its edges ring (2 cases).
+      - The matte frame is (s + Offset) modulo its number of frames N. s is the source frame from the first file (12 cases).
+      - With Freeze on and Loop off, the matte frame is Offset on each frame. With Offset outside 0 to N − 1, each output is 0 (5 cases).
+      - Lock Matte does not change the matte frame (5 cases).
+      - The settings stay after Select Matte, also to a timeline matte (4 cases). A copy of the grade takes them along (4 targets).
+    - The picture in a matte node and in the Key palette is its Alpha output in gray (3 mattes).
+      - Thus it is the luma with Use Lum on, and the alpha of the file with it off. The colors do not show.
+      - The node makes its picture at Select Matte, on the frame of the playhead. It does not follow the playhead (2 moves).
+      - The picture in the Key palette follows the playhead (2 frames).
+      - After the remove of a timeline matte, the node picture is black. After the remove of a clip matte, it stays.
+  - vidcut:
+    - `grade.add` with `matte` adds a matte node of the pool item `matte`. With `node`, it acts as Add Matte on that corrector.
+    - `grade.connect` with `key` and `output` 1, 2 or 3 links Red, Green or Blue. These go only to a key input or the Alpha Output.
+    - `grade.set` with `matte` is Select Matte, and `lum` is Use Lum for Alpha Output.
+    - A matte node takes the item of its clip, the clip mattes of that item and the timeline mattes.
+    - Only the clip grade of a clip of a file has matte nodes. Group grades, the timeline grade, compound clips and generators have none.
+    - The menu of a corrector ends with Add Matte. The menu of a matte node has no Reset Node Grade, and vidcut has no Node Color.
+    - The Add Node submenu of a matte node has Add Serial with Alt+S, as measured.
+    - The name order:
+      - Case does not count. A run of digits counts as its value. A mark comes before a digit, and a digit before a letter.
+      - `-` does not count at first. Of two names that are then the same, the one with fewer `-` comes first.
+      - These rules give the measured orders. Other names are not measured.
+    - With a timeline matte on the node, Timeline Mattes and that matte have a check mark, as measured.
+    - The matte goes through the input stage of a clip: decode, input colors and the fit. Thus its edges ring as the edges of a clip ring.
+    - vidcut has no Data Level. A video matte gives the luma of Auto.
+    - The matte frame counts from the first file, as measured.
+    - The matte follows the Edit Sizing of the clip, as with Lock Matte on.
+    - The remove of a clip matte or of a timeline matte acts as measured.
+    - A grade that comes from another clip gets the mattes of its new clip, by the measured rule of `CopyGrades`.
+      - This holds for `grade.apply`, a still and Append Node Graph. `grade.paste` gives no matte node.
+      - A node on the item of the other clip follows the same rule (not measured).
+      - With no matte for it, the node keeps its item. Use Lum stays as it was (not measured).
+    - The Key palette of a matte node and a drag of a pool clip into the Node Editor are not in vidcut ([todo](../todo/color-page.md)).
+    - A matte node shows no picture of its matte ([todo](../todo/color-page.md)).
+
+- **Alpha Output** (pp. 3390, 3422, 3446–3449):
+  - A link from a key output to the optional Alpha Output makes parts of the clip transparent (p. 3390).
+  - The clips on the lower tracks then show through (p. 3446).
+  - Add Alpha Output in the menu of the Node Editor adds it under the output of the node tree (p. 3447).
+  - A matte node of an RGB matte has the setting Use Lum for Alpha Output. It gives the luma of the matte as the matte (p. 3422).
+  - Measured, with a flat clip on V2 over a flat clip on V1, in EXR renders of 32-bit float RGBA:
+    - The composite is fg × a + bg × (1 − a), with a the alpha. The largest error is 6e-7, in 6 cases.
+    - The key output of a corrector with Key Output Gain 1, 0.5, 0.25 and 0 gives that alpha.
+    - The RGB output of a corrector gives the Rec. 709 luma of its RGB as the alpha (2 cases).
+    - The clip alone renders fg × a in RGB and a in A. Thus the render is premultiplied. Where a is 0, the RGB is 0.
+    - The viewer and the thumbnails of the Color page show fg × a over black.
+    - An Alpha Output with no link does not change the picture. The RGB is fg, and A is 1.
+    - With an Alpha Output, the menu of the empty Node Editor has Remove Alpha Output after Add Alpha Output.
+    - A right-click on the Alpha Output gives the same menu. Remove Alpha Output removes it (1 case, with no link).
+    - The menu of a corrector has no Use Lum for Alpha Output. A new matte node has it on.
+    - The matte output Alpha of an RGB matte gives the Rec. 709 luma of the matte with Use Lum on, and 1 with it off.
+  - Measured with a gray ramp, a clip with alpha and two node stack layers, in the same renders:
+    - With a linked Alpha Output, A is the key output of the node with its Key Output Gain.
+    - The alpha of the media is not in A. A is not the key × the alpha of the media (3 cases).
+    - With no Alpha Output, A is the alpha of the media. With an Alpha Output and no link, A is 1.
+    - RGB is the picture × A (9 cases). Over V1, RGB is that RGB + bg × (1 − A), and A is 1 (10 cases).
+    - With 2 node stack layers, the alpha comes from the Alpha Output of layer 2 (3 cases).
+      - With no link there, A is 1. The linked Alpha Output of layer 1 does not pass through (1 case).
+      - A layer 2 with no Alpha Output keeps the alpha of layer 1 (6 frames).
+    - Add Alpha Output is only in the menu of the clip node graph. The timeline graph and the two group graphs have none.
+    - Each of these is 1 case, and its cause is not measured:
+      - An HSL qualifier with Lum 25 to 75 gave a key of 1 on a ramp up to 254/255, not the band.
+      - A node with no tools on a clip with alpha gave A = 1, but RGB = fg × the alpha of the media.
+      - With 2 layers and no link in layer 1, A was 0.25 over V1, and the bg was not under it.
+      - A layer 2 with no Alpha Output after a Key Output Gain of 0.5 gave A = 1.
+  - Measured with an Edit page crop and Softness on the clip, in the same renders (13 frames):
+    - With no Alpha Output, the crop gives A: 0 outside the crop, and the fade of the soft edge. RGB is fg × A (4 cases).
+    - With an Alpha Output, A outside the crop is its value. The crop does not cut it (3 cases: 0.5, 0.25 and 1).
+      - The picture is black outside the crop. Thus the RGB is 0 there, and the composite is bg × (1 − A).
+      - With A = 1, the cropped part is opaque black over the tracks below.
+    - The node graph gets the cropped picture. The luma of the RGB of a node is 0 outside the crop (1 case).
+    - With an Alpha Output and a Softness, the RGB is fg × A to the outer end of the fade, and 0 past it (2 cases).
+      - Neither the RGB nor A has the fade there.
+      - Thus the crop gives the colors with no fade, and the fade only in the alpha. The Alpha Output takes the place of that alpha.
+    - The fade has the length and the shape of the soft edges of D75 ([§12](README.md#12-decisions-on-gaps-and-contradictions)) in 3 cases.
+      - At a corner, A is not the product of the two fades (1 case).
+    - Not measured: a qualifier key with a crop, and the fade on another clip size or timeline size.
+  - vidcut:
+    - `grade.alpha.add` adds an Alpha Output to the clip grade of a clip. `grade.alpha.remove` removes it with its link.
+    - The menu of the empty Node Editor has Add Alpha Output after Add Node. Remove Alpha Output follows while the grade has one.
+      - Add Alpha Output is grey while the grade has one (not measured).
+    - The Alpha Output is a point under the output. A drag puts a link on it, as on the output.
+    - `grade.connect` with `node` 0 and `input` 1 links it. A key goes in as it is, clamped to 0 to 1. A picture gives its Rec. 709 luma.
+      - A splitter output does not link to it, as it does not link to a key input (not measured).
+      - A deleted node whose input comes from a splitter leaves the Alpha Output with no link (not measured).
+    - The value takes the place of the alpha of the clip, as measured. The alpha of the media is not in it.
+      - The crop and the soft edge of the clip are not in it either, as measured. Outside the crop, the RGB is 0.
+      - Where the alpha of the media is 0, the picture has no colors. There, the RGB is 0, not fg × A ([todo](../todo/color-page.md)).
+    - An Alpha Output with no link gives A = 1, as measured.
+    - The 1-case results above follow the rules (not measured).
+    - The colors stay as the output gives them. Thus the composite, the viewer and an export with alpha give the measured values.
+    - Only a clip grade has an Alpha Output. The timeline grade and the grades of a color group have none, as measured.
+    - Each node stack layer can have an Alpha Output. The last layer with an Alpha Output gives the alpha, as measured.
+      - A layer with no Alpha Output keeps the alpha of the layer before it.
+    - A deleted node gives its picture link to the Alpha Output as it gives it to the output. A link from its key goes (not measured).
+    - Reset All Grades and Nodes removes the Alpha Output (not measured).
+    - The matte node has Use Lum for Alpha Output, as measured (Matte nodes, above).
+
+- **Node Stack Layers** (pp. 3400–3401):
+  - Node Stack Layers split the grade of a clip into node graphs that act one after the other (p. 3400).
+  - Project Settings > General Options > Color sets the number of layers and their names (p. 3400).
+  - The layers act in this order: pre-clip, L1, L2, L3, L4, post-clip, Timeline (p. 3400).
+  - A lower number removes the grades of the removed layers in the whole project. A higher number gives them back (p. 3400).
+  - Node Stack Layers is a dropdown from 1 to 8. At 2 or more, each layer has a name field.
+  - The default names are L1, L2 and so on.
+  - With one layer, the switch of the Node Editor reads Clip. Its items are Clip and Timeline.
+  - With more layers, it reads Clip - L1. Its items are Clip - L1, Clip - L2 and so on for each layer, and Timeline.
+  - Dots at the bottom center of the Node Editor match these items. The dot of the shown grade is white. A click on a dot shows that grade.
+  - Color > Nodes > Switch to Node Layer has Group Pre Clip, Clip - L1 to Clip - L8, Group Post Clip and Timeline.
+  - The items of the groups and of the layers that the project does not have are grey.
+  - Each layer has its own graph. A new layer has one corrector, 01. The first node that L2 gets has the number 02.
+  - A switch to the Deliver page and back keeps the shown layer.
+  - Each layer takes the output of the layer before it.
+  - The Keyframes panel shows only the nodes of the shown layer.
+  - The thumbnail of a node shows its output in the whole stack. A node of L2 shows the result of L1 under it.
+  - Reset All Node Stack Layers, in the menu of the empty Node Editor, resets each layer of the clip. Each layer keeps one node with no grade.
+  - The number of layers stays. One undo does not give the grades back.
+  - vidcut: `project.set` with `node_stack_layers` sets the names. Their number is the number of layers. Project Settings has the same dropdown and fields.
+  - vidcut: a lower number keeps the grades of the removed layers in `kept_layers`. They do not act. A higher number gives them back.
+  - vidcut: each grade request takes `layer`, from 1. A clip grade keeps layer 1 in its nodes and the layers after it in `layers`.
+  - vidcut: the viewer, the export and the thumbnails join the layers in order. The picture that comes into a layer is the output of the layer under it.
+  - vidcut: at one layer, the switch has Clip and Timeline. At more, it is a menu with the same items.
+  - vidcut: the dots, Switch to Node Layer and the Keyframes panel are the same. `gui.page` with `layer` shows a layer, and `gui.state` gives it.
+  - vidcut: `grade.clear` with `all_layers` resets each layer. Undo gives the grades back ([gotchas](../gotchas.md#resolves-edits)).
+  - vidcut: the group items are grey on a clip in no color group ([§8.33](color-grades.md#833-color-groups-pp-33763381-3400)).
+  - vidcut: Post Group Node Stack Layer, Copy Active Layer and the layers of a still are not built yet ([todo](../todo/color-gallery.md)).
+- **Shared nodes** (pp. 3373–3375):
+  - A shared node is a corrector with copies in the grades of clips. A change of one copy goes to each copy (p. 3373).
+  - A grade can hold many shared nodes, in any order, with usual correctors between them (p. 3374).
+  - A copy of a shared node has a badge, and it is locked (pp. 3373–3374).
+  - Save as Shared Node, in the menu of a corrector, makes the corrector a shared node. Lock Node then unlocks it (p. 3374).
+  - The Add Node submenu has each shared node at its bottom. A shared node with a label shows its label there (p. 3374).
+  - A copy of a grade or of a still also copies its shared nodes (p. 3375).
+  - Convert to Corrector, in the menu of a copy, makes that copy a usual corrector (p. 3375).
+  - The Delete Shared Node submenu of a copy lists the shared nodes. Each copy of the deleted node stays in its grade, with no effect (p. 3375).
+  - A deleted shared node leaves the Add Node submenu (p. 3375).
+  - Measured: Delete Shared Node leaves each copy a plain node, with no label, badge, lock or tools. The grade of the copy is lost.
+  - Measured in Resolve 21.2 on one timeline of 4 clips, with 2 shared nodes:
+    - Save as Shared Node locks the node. A node with no label gets the label Shared Node 1. The next one gets Shared Node 2.
+    - After that, the menu of each corrector has the Delete Shared Node submenu.
+    - The menu of a corrector has Reset Node Grade, Node Label, Node Color, Lock Node, Add Node, then the shared node items, then Delete Node.
+    - Its Add Node submenu has Add Serial, Add Serial Before, Add Parallel, Add Layer and Add Outside, then each shared node by its label.
+    - A copy from the Add Node submenu goes after the selected node, as Add Serial does. The nodes after it go up one number. The copy is locked.
+    - A window, the label and the on state of one copy go to each copy.
+    - A paste of the copied grade of a clip keeps the links of its copies.
+    - A paste of a copied copy on a node of the timeline grade makes that node a copy. Changes go from it to the clips and back.
+    - An empty label is refused. The label of another shared node is refused. The label then does not change.
+    - Convert to Corrector keeps the place, the lock, the on state and the window. The label is then empty.
+  - vidcut: `grade.share` makes a corrector of a grade a shared node, and locks it. `shared_nodes` in the project keeps its settings, with a number from 1.
+  - vidcut: a node with no label gets the label Shared Node and that number, as measured.
+    - A node with a label keeps it. When another shared node has that label, the request is refused (not measured).
+  - vidcut: each copy holds that number in `shared`. The settings of a copy are all but its links, its place and its Magic Mask.
+  - vidcut: thus its windows, label and on state go to each copy, as measured. Its keyframes and its lock go to each copy too (not measured).
+  - vidcut: a change of a copy changes the shared node. After each request, each copy takes the settings of its shared node. One undo step undoes the change in each copy.
+  - vidcut: an empty label and the label of another shared node are refused, as measured.
+  - vidcut: a copied grade keeps the links of its copies, as measured. Each copy then takes the settings of its shared node.
+    - A copied clip and a still do the same (not measured).
+  - vidcut: a node copied with `grade.copy` keeps its link. `grade.paste` makes the target node a copy of the same shared node, as measured.
+  - vidcut: `grade.shared.add` adds a copy after a node, as Add Serial does, as measured. The Add Node submenu sends it.
+  - vidcut: the menu of a corrector and its Add Node submenu have these items in this order, as measured.
+    - The menu has no Node Color. It also has Disable Node and Extract Node before Delete Node.
+  - vidcut: `grade.unshare` makes a copy a usual corrector. It keeps its settings and its lock, and its label goes, as measured.
+  - vidcut: `grade.shared.delete` deletes a shared node. Each copy becomes a corrector with no change and no label, as measured. It keeps its links and its place.
+  - vidcut: a copy of no shared node becomes a usual corrector that keeps its settings (not measured).
+  - vidcut: the timeline grade holds copies, as measured. Its node menu has Delete Shared Node and Convert to Corrector, as measured.
+    - Save as Shared Node and the shared nodes of Add Node in the timeline grade are not measured.
+    - A copy in an imported timeline becomes a usual corrector (not measured).
+  - vidcut: a group grade holds copies, as measured ([§8.33](color-grades.md#833-color-groups-pp-33763381-3400)).
+
+Requests: `grade.add`, `grade.remove`, `grade.connect`, `grade.input.remove`, `grade.swap`, `grade.copy`, `grade.paste`, `grade.cleanup`, `gui.grade_nodes` and `gui.node_view`.
+`grade.share`, `grade.unshare`, `grade.shared.add` and `grade.shared.delete` work on shared nodes. `grade.set` with `on`, `place`, `mixer`, `mode`, `label`, `key_gain`, `key_offset` and `key_invert` changes a node.
+The `key_input_` and `mix_` fields of `grade.set` change the Key Input and a Key Mixer input.
+`grade.get` gives the nodes and the `output`.
+
+### 8.22 Color page keyframes (pp. 3453–3465)
+
+- **The Keyframe Editor** (pp. 3453–3455):
+  - Each node of the grade has a keyframe track. A master keyframe track at the top shows every keyframe (p. 3454).
+  - A drag in the timeline ruler moves the playhead. A timecode at its left shows the current frame (p. 3454).
+  - A Dynamic keyframe is a diamond, and a Static keyframe is a circle (p. 3454).
+  - The grade links to the keyframe before the playhead. That can be a default keyframe on the first frame of the clip (p. 3454).
+  - The Keyframe Timeline mode sets the tracks that get a new keyframe: All, Color or Sizing (p. 3455).
+  - All is the default. It adds a keyframe to every track. An orange bar marks the master track.
+  - Color adds a keyframe to the current node only. A green bar marks its track.
+  - vidcut: the Keyframes panel is at the right of the palette. It has a ruler, a Master track and a track for each corrector and each Key Mixer.
+  - vidcut: a Parallel Mixer and a Layer Mixer have no track, and they take no keyframes.
+  - vidcut: an All, Color and Sizing switch at the top of the panel sets the mode. All is the default.
+  - vidcut: the Sizing track holds the Input Sizing keyframes of the clip ([§8.35](framing.md#835-input-sizing-pp-295-3455-3460-34983500)).
+  - The header of a node track has an Enable/Disable button, a Lock button and an Auto-Keyframe button (p. 3454).
+  - Enable/Disable turns the node off or on. A locked node takes no changes, and the Node Editor shows a lock on it (p. 3454).
+  - With Auto-Keyframe on, each change to a value of the node adds a Dynamic keyframe (pp. 3454, 3461).
+  - Without Auto-Keyframe, a change goes to a keyframe that is there, by the playhead rule below (p. 3461).
+  - vidcut: the three buttons are at the right of the name of each node track. They send `grade.set` with `on`, `locked` and `auto_key`.
+  - vidcut: with `auto_key`, a change on a frame where the node has no keyframe first adds a Dynamic keyframe there. The new keyframe takes the values that the picture has on its frame, and the change then goes to it.
+  - vidcut: the changes of `grade.set`, `grade.printer`, `grade.clear` with `node` or `keep_nodes`, `grade.auto_color`, `grade.window.set` and a `grade.window.paste` onto a window of the same shape do so. A change of the window list does not.
+  - vidcut: the node keeps the Auto-Keyframe state, and a reset adds a keyframe (not measured).
+- **Dynamic and Static keyframes** (pp. 3456–3459):
+  - Mark > Add Keyframe (Command-[) adds a Dynamic keyframe at the playhead (p. 3456).
+  - Mark > Make Static Keyframe (Command-]) adds a Static keyframe (p. 3457).
+  - A right-click in a track gives Add Static Keyframe and Add Dynamic Keyframe (p. 3459).
+  - A Dynamic keyframe blends into the next keyframe. A Static keyframe makes a change on one frame (pp. 3456–3457).
+  - After a Static keyframe, the values do not blend into a Dynamic keyframe. After a Dynamic keyframe, they blend into a Static keyframe (p. 3457).
+  - A right-click on a selected keyframe gives Change to Dynamic Keyframe and Change to Static Keyframe (p. 3458).
+  - The grade file of a still keeps the keyframes of each corrector. Each keyframe holds every value of the corrector.
+  - The first keyframe has no frame. It is at the start of the clip, and it is Static.
+  - A Static keyframe holds its values up to the frame of the next keyframe.
+  - The values blend in the units that the grade stores. A blended frame equals a grade with no keyframes at the blended values.
+  - The menu items are "Add Static Keyframe" and "Add Dynamic Keyframe".
+  - vidcut: `grade.keys.add` with `kind`. Without `node`, each corrector gets a keyframe, as in All mode.
+  - vidcut: Ctrl+[ adds a Dynamic keyframe, and Ctrl+] adds a Static keyframe, in the mode of the panel. Mark > Make Static Keyframe is on the Color page only.
+  - vidcut: the values of the corrector itself are the first keyframe. They hold up to the first keyframe in the list.
+  - A new keyframe takes the blended values on its frame.
+  - Add Static Keyframe on a keyframe changes only its kind. Its values stay.
+  - vidcut: the same. A new keyframe holds the values that the picture has on its frame, as a keyframe of an effect does (§2).
+  - When a grade with keyframes goes to another clip, its keyframes go on the same source timecode (p. 3464).
+  - vidcut: a keyframe of a clip grade is on a source frame, as a keyframe of an effect is (§8.16).
+- **Dynamic Attributes** (pp. 3462–3463):
+  - By default, the blend from one Dynamic keyframe to the next is linear (p. 3462).
+  - Change Dynamic Attributes in the menu of a keyframe opens a window. It has a Start slider, an End slider and the curve (pp. 3462–3463).
+  - The manual: Start sets the blend at the right of the keyframe, and End sets the blend at its left (p. 3462).
+  - The Dynamics Profile in the General Options of the Project Settings gives the Start and End of each new keyframe (p. 3463).
+  - The Start and the End of the keyframe at the start of a segment shape that segment.
+  - The End of the keyframe at the end of a segment does not change that segment. Thus the manual is wrong about End.
+  - Start and End go from 0 to 11. The default is 1. 0, in Start or in End, holds the values up to the next keyframe.
+  - 1 gives no ease. u goes from 0 to 1 over the segment.
+  - Start n gives the start curve s(u). 2: 4u³, 3: 6u³, 4: 2u², 5: 3u², 6: 5u², 7: (u/5)^½, 8: (u/3)^½, 9: (u/2)^½, 10: (u/6)^⅓.
+  - End n gives the same curve, turned: 1 − s(1 − u).
+  - Between the two curves, a straight line touches both. With 1 at one side, the line goes through 0 or 1 at that side.
+  - Resolve reads the curve from a table. vidcut uses the curve itself ([gotchas](../gotchas.md#resolves-renders)).
+  - The window offers 11, but a keyframe does not keep it. vidcut offers 0 to 10 ([gotchas](../gotchas.md#resolves-renders)).
+  - For some pairs, no straight line touches both curves, for example (2, 4), (4, 2) and (9, 9).
+  - There, u* is the u where both curves have the same slope. For (2, 4), u* = (√13 − 1) / 6 = 0.4343.
+  - The line touches the curve that is farther from w = u at u*. It goes from u* to where it meets the other curve, at an angle.
+  - (4, 2) is the mirror of (2, 4). (9, 9) is the start curve to 0.5, and then the end curve.
+  - vidcut: the same curves.
+  - vidcut: `grade.keys.set` with `start` and `end`. The Dynamic Attributes window has the two sliders and the curve.
+  - vidcut: `project.set` with `dynamics_profile`, and the Dynamics Profile row of the Project Settings window.
+- **Change, move and delete** (pp. 3456–3457, 3462–3463):
+  - The controls do not show the blend. They show the values of a keyframe until the playhead reaches the next keyframe (p. 3456).
+  - A change goes to a keyframe that depends on the playhead (p. 3462):
+    - On or before the first Dynamic keyframe: that Dynamic keyframe changes. It is the Dynamic keyframe at or after the playhead.
+    - On or after the last Dynamic keyframe: the keyframe at or before the playhead changes.
+    - Between two Dynamic keyframes: the keyframe before the playhead changes.
+    - Between two Static keyframes: the keyframe before the playhead changes. Its whole segment changes equally.
+  - With the playhead on a Static keyframe, a change goes to the part after it (p. 3457).
+  - A change goes to the keyframe at or before the playhead.
+  - Before the first keyframe, a change goes to the values of the corrector itself. They act as a Static keyframe at the start of the clip.
+  - A Static keyframe and the Dynamic keyframe right after it take the same change. Only the changed values go to the other one.
+  - Thus, when the first keyframe is Dynamic, a change before it shows on the frames before it.
+  - Each channel of a wheel is one value.
+  - vidcut: the same.
+  - The palette shows the values of the keyframe that a change goes to, not the blend.
+  - vidcut: the same. `grade.set` and `grade.printer` take `at`. Without `at`, the playhead gives it.
+  - vidcut: `grade.get` with `at` gives the blended values at that time.
+  - A drag moves a keyframe with its values. A drag in a top-level track moves the keyframes of the corrector on that frame (p. 3462).
+  - vidcut: a drag in the Master track moves the keyframe of each corrector on that frame. A drag in a node track moves the keyframe of that node.
+  - vidcut: a drag sends `grade.keys.move`. A corrector has one keyframe on a frame at most. Thus a move onto another keyframe of that corrector fails.
+  - A drag of a box around keyframes selects them, in red. A drag of one of them moves them all (p. 3462).
+  - vidcut: a box selects the keyframes of the track where it starts. A drag of a selected keyframe moves the selection of its track. The menu of a selected keyframe changes or deletes the whole selection of its track.
+  - Playback > Next > Keyframe (]) and Playback > Previous > Keyframe ([) move the playhead to the next or the previous keyframe (p. 3462).
+  - vidcut: on the Color page, ] and [ go to the next and the previous keyframe of the grade, in all nodes.
+  - Mark > Delete Keyframe (Option-]) deletes every keyframe at the playhead (p. 3463).
+  - Delete Selected Keyframe in the menu of a keyframe deletes only that keyframe (p. 3463).
+  - Mark > Delete All Keyframes deletes every keyframe of the clip (p. 3463).
+  - vidcut: the same, with `grade.keys.remove`. Alt+] deletes the keyframes at the playhead. Delete All Keyframes does not ask first on the Color page.
+  - A reset keeps the keyframes. It resets the keyframe that a change goes to, with the same pairs.
+  - Reset in the Primaries palette, Reset Node Grade and Reset Grades and Keep Nodes work so.
+  - Reset All Grades and Nodes leaves no keyframes.
+  - vidcut: the same. `grade.clear` with `node` or `keep_nodes` takes `at`. Without `at`, the playhead gives it.
+- **The timeline grade** (p. 3465):
+  - The keyframes of the timeline grade work as the keyframes of a clip grade (p. 3465).
+  - vidcut: `timeline` in each `grade.keys` request. The keyframes are on timeline frames.
+  - Add EDL Marks on Tracks is in the menu of a Corrector track of the timeline grade. It adds a Static keyframe at each edit point of the timeline (p. 3465).
+  - Delete EDL Marks on Tracks removes only those marks. The other keyframes stay (p. 3465).
+  - vidcut: `grade.keys.add` and `grade.keys.remove` with `edl`. The menu of each track of the timeline grade has the two items. The Master track acts on each node.
+  - vidcut: the marks go where a clip starts or ends on a video track, after the first frame and before the end (not measured).
+  - vidcut: a node that has a keyframe on that frame keeps it.
+  - vidcut: the marks go only on the track of the menu (not measured).
+  - An edit of the timeline does not move the marks. After a ripple delete, they stay on their timeline frames.
+  - vidcut: the same.
+- vidcut: the viewer, the export, `frame.render` and the storyboard give each frame the grade of its own frame.
+
+Requests: `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.remove`. `grade.set`, `grade.printer` and `grade.get` take `at`. `project.set` takes `dynamics_profile`.
