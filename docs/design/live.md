@@ -496,7 +496,6 @@ The bar and the Jobs button:
 - `Workspace::row_height` gives the height of a track. It is the height in `TimelineView::heights`, else `Options::video_height` or `Options::audio_height`.
   - With Display Audio Waveforms off, an audio track has `LEAST_ROW`.
 - `Rows::layout` takes the heights as `Heights`. On the Edit page, `fit` is off: the tracks keep their heights, and the rows scroll.
-  - Why: on the Cut page, all the tracks show at once. On the Edit page, the height of a track is the choice of the user.
 - `TimelineView::heights` is not kept between runs. `Workspace::track_dividers` drops the heights of removed tracks.
 - `Workspace::track_dividers` adds a strip on the top edge of each track header, after the headers. A drag of the strip sets the height of that track.
 - `Workspace::height_wheel` takes Shift and the wheel before `Workspace::wheel` scrolls.
