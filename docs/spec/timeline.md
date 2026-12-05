@@ -252,15 +252,17 @@
     - 5 cases on one more timeline agree: cameras of a Sync Bin, with offsets of 5, 7, 10 and 12 frames.
     - It also acts on a clip that shows no sync warning (2 cases).
     - Resolve does nothing on a timeline until the Sync Bin was shown while that timeline existed (18 cases, [gotchas](../gotchas.md#resolves-edits)).
-      - In 4 cases of 4 timelines `x-ap-p35*`, Resync Clip changed nothing. Whether the Sync Bin was shown for these timelines is not known.
+    - In 4 cases of 4 timelines `x-ap-p35*`, Resync Clip changed nothing.
       - On these timelines, the sound of clip 1 is 10 frames off. It is late, slipped or dragged later.
+      - Whether the Sync Bin was shown for these timelines is not known. Thus the cause is [not measured](../todo/gaps.md).
     - The sync warning is a red icon at the lower left of a clip, before its duration (p. 711). It has no tooltip.
       - It showed on 4 clips that Source Overwrite put down and a slip then moved. Resync Clip removed it.
       - It did not show on 5 clips that a script put down off their timecode. Thus what sets it is [not measured](../todo/gaps.md).
     - vidcut: Resync Clip in Edit Actions picks the clip as Resolve does, and acts whenever a clip is off its source timecode.
       - It is off when the selected clips, or with nothing selected the clips under the playhead, have no clip that is off.
+      - With nothing selected, it skips the clips on locked tracks. Resolve is not measured there.
       - It is also off when the clips that are off belong to two groups. Resolve is not measured there.
-      - `edit.resync` with `how` `timecode` does the same. Without `clip`, it takes the clip at `at`.
+      - `edit.resync` with `how` `timecode` does the same. Without `clip`, it takes the clip at `at`. It refuses `clip` together with `at`.
       - A clip with a speed change, or with no source timecode, does not take it (not measured).
       - vidcut shows no sync warning.
 

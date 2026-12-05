@@ -2145,7 +2145,7 @@ impl Workspace {
             }
         }
         let target = (self.project())
-            .and_then(|p| ops::linked::timecode_target(p, &self.snap.selection.clips, at));
+            .and_then(|p| ops::linked::timecode_target(p, &self.snap.selection.clips, at).ok());
         if ui
             .add_enabled(target.is_some(), egui::Button::new("Resync Clip"))
             .on_disabled_hover_text("Select or put the playhead on a clip off its timecode")

@@ -1661,11 +1661,11 @@ pub enum Request {
     #[serde(rename = "edit.resync")]
     EditResync {
         /// Only `timecode` can leave it out: then the clip at `at` that is off
-        /// its source timecode moves.
+        /// its source timecode moves. Clips on locked tracks do not count.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         clip: Option<ClipRef>,
         how: Resync,
-        /// Without `clip`. Default: the playhead.
+        /// Only without `clip`. Default: the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
     },

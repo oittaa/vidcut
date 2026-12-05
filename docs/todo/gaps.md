@@ -28,6 +28,7 @@
 - Paste Attributes of a copied speed that has keyframes.
 - The Stabilization tool of the viewer, and the Stabilizer mode and the graph of the Tracker palette.
 - The red sync warning of a clip on the Cut page. Measure first what sets it.
+- Resync Clip changed nothing on the 4 timelines `x-ap-p35*`. Show the Sync Bin for them, then measure them again.
 - The information overlay of a thumbnail in the Media Pool.
 - Analyze Clips for People, and the Face Refinement effect with Detect Faces in Frame.
 - The timeline badge of a clip with a composition.
