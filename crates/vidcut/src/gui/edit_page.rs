@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
-use eframe::egui::{self, Rect, Sense, pos2, vec2};
-use serde_json::json;
+use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, pos2, vec2};
+use serde_json::{Value, json};
 use vidcut_core::request::{GuiPanel, Page, ViewerFrame, ViewerMode};
 
 use super::theme::{self, Deco};
+use super::timeline::gesture::Gesture;
 use super::title_browser::LeftTab;
 use super::workspace::{BOTTOM_SHARE, Workspace};
 
@@ -13,6 +14,44 @@ const SIDE_LEAST: f32 = 260.0;
 const MIXER_WIDTH: f32 = 320.0;
 const VIEWERS_LEAST: f32 = 220.0;
 const VIEWER_GAP: f32 = 6.0;
+const OVERLAY_WIDTH: f32 = 150.0;
+const OVERLAY_ROW: f32 = 34.0;
+const OVERLAY_GAP: f32 = 4.0;
+const OVERWRITE: usize = 1;
+const OVERLAY: [(&str, Option<&str>); 7] = [
+    ("Insert", Some("edit.insert")),
+    ("Overwrite", Some("edit.overwrite")),
+    ("Replace", None),
+    ("Fit to Fill", None),
+    ("Place On Top", Some("edit.place_on_top")),
+    ("Append at End", Some("edit.append")),
+    ("Ripple Overwrite", Some("edit.ripple_overwrite")),
+];
+
+fn overlay_rows(area: Rect) -> impl Iterator<Item = Rect> {
+    let n = OVERLAY.len() as f32;
+    let width = OVERLAY_WIDTH.min(area.width() * 0.4);
+    let row = OVERLAY_ROW
+        .min((area.height() - OVERLAY_GAP * (n + 1.0)) / n)
+        .max(0.0);
+    let top = area.center().y - (row * n + OVERLAY_GAP * (n - 1.0)) / 2.0;
+    let left = area.right() - OVERLAY_GAP - width;
+    (0..OVERLAY.len()).map(move |i| {
+        let y = top + i as f32 * (row + OVERLAY_GAP);
+        Rect::from_min_size(pos2(left, y), vec2(width, row))
+    })
+}
+
+fn overlay_source(g: &Gesture) -> Option<Value> {
+    match g {
+        Gesture::Media { media, range, .. } => Some(json!({
+            "media": media,
+            "range": format!("{}f..{}f", range.0, range.1),
+        })),
+        Gesture::Compound { compound, .. } => Some(json!({ "compound": compound })),
+        _ => None,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EditPage {
@@ -171,11 +210,64 @@ impl Workspace {
             .response
             .rect;
         self.settle_picture_wheel(&ctx);
+        self.edit_overlay(&ctx);
         self.media_drag_overlay(&ctx);
         self.drop_hint(&ctx, media.unwrap_or(viewers));
     }
 
+    pub(super) fn overlay_item(&self, pos: Pos2, g: &Gesture) -> Option<usize> {
+        let area = self
+            .overlay_area
+            .filter(|_| self.effects_page.page == Page::Edit)?;
+        if !area.contains(pos) || overlay_source(g).is_none() {
+            return None;
+        }
+        Some(
+            overlay_rows(area)
+                .position(|r| r.contains(pos))
+                .unwrap_or(OVERWRITE),
+        )
+    }
+
+    pub(super) fn overlay_drop(&mut self, item: usize, g: &Gesture) {
+        if let (Some(method), Some(source)) = (OVERLAY[item].1, overlay_source(g)) {
+            self.edit_from(method, vec![source]);
+        }
+    }
+
+    fn edit_overlay(&self, ctx: &egui::Context) {
+        let (Some(d), Some(area)) = (&self.timeline.drag, self.overlay_area) else {
+            return;
+        };
+        let Some(lit) = ctx
+            .input(|i| i.pointer.latest_pos())
+            .and_then(|pos| self.overlay_item(pos, &d.drag.gesture))
+        else {
+            return;
+        };
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("edit-overlay"),
+        ));
+        let c = theme::colors();
+        for (i, (rect, (label, method))) in overlay_rows(area).zip(OVERLAY).enumerate() {
+            let fill = match (i == lit, method) {
+                (true, Some(_)) => c.accent,
+                _ => c.panel,
+            };
+            painter.rect_filled(rect, 4.0, fill);
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(13.0),
+                if method.is_some() { c.text } else { c.text_dim },
+            );
+        }
+    }
+
     fn edit_viewers(&mut self, ui: &mut egui::Ui) {
+        self.overlay_area = None;
         if !self.two_viewers() {
             self.viewer_panel(ui);
             return;

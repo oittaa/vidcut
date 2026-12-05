@@ -3030,6 +3030,17 @@ impl Workspace {
             self.timeline.snap_flipped = false;
             return;
         }
+        if let Some(item) = self.overlay_item(pos, &d.drag.gesture) {
+            if released {
+                self.overlay_drop(item, &d.drag.gesture);
+                self.timeline.snap_flipped = false;
+                return;
+            }
+            d.preview = Preview::default();
+            self.timeline.drag = Some(d);
+            repaint_in(ui.ctx(), HELD_FRAME);
+            return;
+        }
         if matches!(
             d.drag.gesture,
             Gesture::Media { .. }
@@ -4290,7 +4301,7 @@ impl Workspace {
             theme::colors().clip,
         );
         painter.galley(at, galley, Color32::WHITE);
-        if d.preview.request.is_none() {
+        if d.preview.request.is_none() && self.overlay_item(pos, &d.drag.gesture).is_none() {
             painter.text(
                 at + vec2(0.0, 20.0),
                 Align2::LEFT_TOP,

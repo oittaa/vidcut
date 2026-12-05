@@ -361,6 +361,11 @@ The bar and the Jobs button:
   - With `idle`, `viewer_body` sends no request and changes no state of the viewer with the focus. The picture is `Workspace::other_picture`.
   - A cover over the idle viewer is its last widget. Thus it takes each click and drag, and the controls under it do not act.
   - A press on the cover sends `viewer.set`. Why: the requests of the controls act on the viewer with the focus.
+- `viewer_body` keeps the picture area of the Timeline Viewer in `Workspace::overlay_area`. `edit_viewers` clears it on each frame.
+- During a drag of a media item or a compound clip over that area, `edit_overlay` draws the edit items at its right side.
+  - `overlay_item` gives the item under the pointer. On the rest of the picture, it gives Overwrite.
+  - On release, `run_drag` calls `overlay_drop`. It sends the request of the item with `Workspace::edit_from`, as the edit buttons do.
+  - Why: the edit then goes at the playhead with the source controls. The playhead moves to the end of the new clip, and a script sends the same request.
 - The timeline is the lower timeline of the Cut page, with no upper timeline (`timeline_panel`, `upper_height`).
 - The Cut page and the Edit page each keep their own clip selection (`PageClips`).
   - `set_page` calls `Workspace::keep_page_clips`. It keeps the clips of the page that closes, and sends `selection.set` with the clips of the page that opens.
