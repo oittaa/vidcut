@@ -770,6 +770,7 @@ Cancel:
 - `subtitles::shown` gives what each cue draws at the frame ([spec D69](../spec.md#12-decisions-on-gaps-and-contradictions)). It gives the pieces, the spoken word in its color, the words not yet spoken, and the size of a pop.
 - `burn::draw` lays out the cues with cosmic-text: shaping, right-to-left text, and fallback fonts for the letters that the first font does not have.
   - `Linked` puts the fonts that Windows links to Tahoma before the fonts of cosmic-text for each script. `emoji_split` gives a letter with an emoji look its own span in Segoe UI Emoji ([spec D65](../spec.md#12-decisions-on-gaps-and-contradictions)).
+  - `add_instance_faces` gives a face to each named instance of a variable font, by the family name that Windows gives it ([spec D65](../spec.md#12-decisions-on-gaps-and-contradictions)).
   - Titles and Text+ share these fonts.
 - `burn::paint` draws one picture for each run of cues that share a place and a style. A popping word is a picture of its own over it.
 - `SubtitleStyle::block_box` places the block. The point of the longest line that `anchor` names goes to the `position`, else to the middle of the picture. Without an anchor, it is the middle. The width comes from the `widest` field of `Laid`. The alignment moves only the shorter lines.

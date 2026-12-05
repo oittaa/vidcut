@@ -10697,6 +10697,16 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
     - vidcut takes such a letter from the same fonts in the same order, where they are installed. Then it uses the fonts of the system for the script of the letter.
       - Thus vidcut gives the font of Resolve in 39 of the 45 cases. The 6 others are letters in none of the listed fonts ([todo](todo/titles.md)).
       - Subtitles and Text+ take their missing letters from the same fonts (not measured).
+    - A family name can name one face of a variable font (measured in Resolve Studio 21.2.1, 15 Text titles at 96):
+      - The name of a face draws that face (9 cases in 3 fonts). Examples are "Cascadia Code Light", "Sitka Text Semibold" and "Segoe UI Variable Display Light".
+      - A name has 31 letters at most. "Segoe UI Variable Small Semibol" draws its face, and the full name of 32 letters draws Tahoma (1 case).
+      - The family of the font draws its Regular face at weight 400 (3 cases). At 700, it draws its Bold face, with no false bold (3 cases).
+      - Bahnschrift draws a narrow face for its family name. vidcut does not copy this fault ([gotchas](gotchas.md#resolves-renders)).
+    - vidcut gives such a name to each face whose axes other than weight are at the font's defaults:
+      - The name is the family, then the names of the face's axis values in the order of the font's `STAT` table, cut to 31 letters.
+      - It leaves out Regular, Bold and Italic, and each name that the table marks as elidable.
+      - The face draws at its own weight. Thus vidcut draws the face of Resolve in the 10 cases with such a face.
+      - It does not find a face with another optical size or width, such as Sitka Small ([todo](todo/titles.md)).
     - Curves are straight lines within 1/6 of a pixel.
     - Zoom draws the letters as the bigger font. The height of a line is its height at zoom 1, in whole pixels, times the zoom.
     - A scroll keeps hinted letters. Subtitles keep them too.

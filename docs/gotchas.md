@@ -369,6 +369,13 @@ This file lists the FFmpeg, driver, OS, library and Resolve behavior that vidcut
   - The face must have the weight of the text, or a `wght` axis that includes that weight.
   - Else cosmic-text uses its fallback fonts. For example, the only face of `Marlett` has weight 500, and text at weight 400 does not use it.
   - `with_face_weight` in `burn.rs` gives the text the weight of the face that fontdb selects, or the nearest weight on its axis.
+  - A face that `add_instance_faces` adds keeps its own weight.
+- **fontdb keeps one face for a variable font** (0.23).
+  - Windows gives a family name to each named instance of the font, such as "Cascadia Code Light".
+  - fontdb does not read the named instances. Thus it finds no face for these names.
+  - `add_instance_faces` in `burn.rs` adds a face with that name and weight for each named instance whose other axes are at their defaults.
+- **cosmic-text varies only the `wght` axis of a font** (0.19).
+  - Thus it cannot draw a named instance with another optical size or width, such as Sitka Small.
 - **cpal's `device_by_id` misses ALSA's devices** (0.18).
   - It adds a device number to the id that it looks for (`sysdefault:CARD=PCH,DEV=0`). The listed ids do not have this number.
   - Thus a device chosen from the list would play on the default, with no message.

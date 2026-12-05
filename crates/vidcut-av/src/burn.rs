@@ -46,6 +46,8 @@ const LINKED: &[&str] = &[
     "Segoe UI Symbol",
 ];
 const EMOJI: &str = "Segoe UI Emoji";
+const FAMILY_NAME_MOST: usize = 31;
+const STYLE_WORDS: [&str; 3] = ["Regular", "Bold", "Italic"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sprite {
@@ -129,6 +131,115 @@ fn family_names(data: &[u8], index: u32) -> Vec<String> {
     })
 }
 
+fn instance_names(data: &[u8], index: u32) -> Vec<(String, u16)> {
+    use skrifa::MetadataProvider;
+    use skrifa::raw::TableProvider;
+    use skrifa::raw::tables::stat::{AxisValue, AxisValueTableFlags};
+    use skrifa::string::StringId;
+    let Ok(font) = skrifa::FontRef::from_index(data, index) else {
+        return Vec::new();
+    };
+    let named = |id: StringId| {
+        font.localized_strings(id)
+            .english_or_first()
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty())
+    };
+    let base = named(StringId::TYPOGRAPHIC_FAMILY_NAME).or_else(|| named(StringId::FAMILY_NAME));
+    let (Some(base), Ok(stat)) = (base, font.stat()) else {
+        return Vec::new();
+    };
+    let mut design: Vec<(u16, u16, skrifa::Tag)> = stat
+        .design_axes()
+        .unwrap_or_default()
+        .iter()
+        .zip(0..)
+        .map(|(axis, at)| (axis.axis_ordering(), at, axis.axis_tag()))
+        .collect();
+    design.sort_unstable();
+    let values: Vec<AxisValue<'_>> = stat
+        .offset_to_axis_values()
+        .and_then(Result::ok)
+        .map(|array| array.axis_values().iter().filter_map(Result::ok).collect())
+        .unwrap_or_default();
+    let holds = |value: &AxisValue<'_>, at: f32| match value {
+        AxisValue::Format2(range) => {
+            (range.range_min_value().to_f32()..=range.range_max_value().to_f32()).contains(&at)
+        }
+        _ => value.value().is_some_and(|v| v.to_f32() == at),
+    };
+    let axes = font.axes();
+    let wght = skrifa::Tag::new(b"wght");
+    font.named_instances()
+        .iter()
+        .filter_map(|instance| {
+            let coords: Vec<(skrifa::Tag, f32)> = axes
+                .iter()
+                .map(|axis| axis.tag())
+                .zip(instance.user_coords())
+                .collect();
+            let moved = axes
+                .iter()
+                .zip(&coords)
+                .any(|(axis, &(tag, at))| tag != wght && at != axis.default_value());
+            if moved {
+                return None;
+            }
+            let weight = coords
+                .iter()
+                .find(|(tag, _)| *tag == wght)
+                .map_or(f32::from(Weight::NORMAL.0), |(_, at)| *at);
+            let own: Vec<String> = design
+                .iter()
+                .filter_map(|&(_, axis, tag)| {
+                    let at = coords.iter().find(|(t, _)| *t == tag)?.1;
+                    let value = values
+                        .iter()
+                        .find(|v| v.axis_index() == Some(axis) && holds(v, at))?;
+                    if value
+                        .flags()
+                        .contains(AxisValueTableFlags::ELIDABLE_AXIS_VALUE_NAME)
+                    {
+                        return None;
+                    }
+                    named(value.value_name_id())
+                })
+                .filter(|name| !STYLE_WORDS.contains(&name.as_str()))
+                .collect();
+            if own.is_empty() {
+                return None;
+            }
+            let family = format!("{base} {}", own.join(" "));
+            Some((
+                family.chars().take(FAMILY_NAME_MOST).collect(),
+                weight.round() as u16,
+            ))
+        })
+        .collect()
+}
+
+fn add_instance_faces(db: &mut fontdb::Database) {
+    let added: Vec<fontdb::FaceInfo> = db
+        .faces()
+        .flat_map(|face| {
+            let names = db
+                .with_face_data(face.id, instance_names)
+                .unwrap_or_default();
+            names.into_iter().filter_map(move |(name, weight)| {
+                let known = face.families.iter().any(|(n, _)| *n == name);
+                (!known).then(|| fontdb::FaceInfo {
+                    families: vec![(name, fontdb::Language::Unknown)],
+                    weight: Weight(weight),
+                    ..face.clone()
+                })
+            })
+        })
+        .collect();
+    for face in added {
+        db.push_face_info(face);
+    }
+}
+
 fn add_family_names(db: &mut fontdb::Database) {
     let named: Vec<fontdb::FaceInfo> = db
         .faces()
@@ -197,6 +308,7 @@ fn fonts() -> &'static Mutex<Fonts> {
     FONTS.get_or_init(|| {
         let (locale, mut db) = FontSystem::new().into_locale_and_db();
         add_family_names(&mut db);
+        add_instance_faces(&mut db);
         let fallback = Linked::new(&locale);
         let mut system = FontSystem::new_with_locale_and_db_and_fallback(locale, db, fallback);
         if let Some(name) = installed_usual(&system) {
@@ -1341,6 +1453,10 @@ fn with_face_weight<'a>(system: &FontSystem, attrs: Attrs<'a>) -> Attrs<'a> {
         return attrs;
     }
     let axis = system.db().with_face_data(face.id, |data, index| {
+        let own = family_names(data, index);
+        if !face.families.iter().any(|(n, _)| own.contains(n)) {
+            return None;
+        }
         let font = skrifa::FontRef::from_index(data, index).ok()?;
         let axis = font.axes().get_by_tag(skrifa::Tag::new(b"wght"))?;
         Some((axis.min_value(), axis.max_value()))
