@@ -482,7 +482,8 @@
   - The timecode is the start timecode of the media plus the source In. Without a start timecode, and for a compound clip, it starts at 00:00:00:00.
   - The picture is the first frame of the clip, with the grade of the clip. The clip's transform and the timeline grade are not in it.
   - A change of the grade makes the picture again. A compound clip has no picture.
-  - Under each picture is the codec of the clip, or its name. A double-click on that text changes it for all clips. `clip_label` of `gui.page` sets it.
+  - Under each picture is the codec of the clip, its name, or the version of its grade ([§8.36](color-grades.md#836-grade-versions-pp-157158-3054-31103111-33513360)).
+    - A double-click on that text changes it for all clips. `clip_label` of `gui.page` sets it.
   - The codec is the one that the media pool shows. A compound clip shows "Compound Clip".
   - The clip at the playhead has an orange outline. Of two clips there, the clip of the top track has it.
   - The text under the clip at the playhead is white. The text under the other clips is grey.

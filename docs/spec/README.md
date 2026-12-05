@@ -41,7 +41,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - [Color page nodes and keyframes](color-nodes.md): §8.21, §8.22
 - [Windows and Qualifier](color-windows.md): §8.23, §8.28
 - [Magic Mask](magic-mask.md): §8.29
-- [Adjustment clips and grades](color-grades.md): §8.24, §8.26, §8.31, §8.32, §8.33
+- [Adjustment clips and grades](color-grades.md): §8.24, §8.26, §8.31, §8.32, §8.33, §8.36
 - [Stabilization, Smart Reframe and Input Sizing](framing.md): §8.27, §8.30, §8.35
 - [Audio](audio.md): §9
 - [Audio page, buses and VCAs](audio-page.md): §9.1–9.3
@@ -97,7 +97,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - The Cut page is for fast edits (Ch. 33–39, pp. 635–790). It has one viewer, an upper and a lower timeline, and the smart edit buttons.
   - The Edit page has the precise tools (Ch. 40–53, pp. 792–1141). It has a source viewer, a timeline viewer and one timeline with full track headers.
   - The chapters on effects, transitions, titles, speed, subtitles and keyframes are for both pages (Ch. 54–60, pp. 1143–1269).
-- vidcut has both pages ([§2.1](layout.md#21-the-edit-page-pp-794795-810815-822823)). The [todo](../todo/edit-page.md) lists the parts of the Edit page that are still to do.
+- vidcut has both pages ([§2.1](layout.md#21-the-edit-page-pp-794795-810815-822823-1258-1260)). The [todo](../todo/edit-page.md) lists the parts of the Edit page that are still to do.
 - A rule with its pages in pp. 635–790 is for the Cut page. A rule from other pages names its page where the two pages differ.
 - The table sorts the editing features of vidcut by page. "Not named" means that the chapters of that page do not name the feature.
 - The vidcut column tells where vidcut has the feature now.
@@ -143,7 +143,8 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Join Match Edit Clips | yes (p. 646); Delete on a through edit | Delete on a through edit (p. 951) | D49 | both pages |
 | Resize, roll, slip with the pointer | yes (pp. 726–727) | yes (pp. 943–944, 1063–1066) | §8.6 | both pages |
 | Slide with the pointer | no; slide only in Dynamic Trim (p. 731) | the Trim tool (p. 1064) | §8.6 | the Trim tool on the Edit page; on the Cut page in Dynamic Trim only |
-| Trim Editor | in the viewer (pp. 729–730) | in the place of the Source Viewer (pp. 1067–1068) | §8.6, D52 | Cut page |
+| Trim Editor | in the viewer (pp. 729–730) | in the place of the Source Viewer (pp. 1067–1068) | §8.6, D52 | both pages |
+| Two or four frames during a trim drag | not named | Multiview Edit Preview (pp. 1063–1067) | §8.6 | Edit page |
 | Safe Edit, Trim to Audio | yes (pp. 718, 732) | not named | §8.6 | Cut page |
 | Trim Start and End to Playhead | Edit Actions (p. 729) | the Trim menu (pp. 1086–1088) | §8.6, D4 | Cut page |
 | Roll Start and End to Playhead | the Trim menu | the Trim menu (p. 1088) | §8.6 | both pages |
@@ -162,11 +163,11 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Compound clips | New Compound Clip only; Open in Timeline and Decompose in Place are gray | yes (pp. 1051–1055) | §8.18 | New Compound Clip: both pages; Open in Timeline and Decompose in Place: Edit page and Audio page |
 | The Inspector | yes (pp. 733–755) | yes (pp. 918–940) | §8.15 | both pages |
 | The Tools of the viewer | yes (pp. 766–771) | the overlay menu of the Timeline Viewer (p. 815) | §8.15, §8.16 | both pages |
-| The Keyframes tab | yes (pp. 636, 1255) | yes, also in a window of its own (pp. 795, 1255, 1260) | §2 | Cut page |
+| The Keyframes tab | yes (pp. 636, 1255) | yes, also in a window of its own (pp. 795, 1255, 1260) | §2, §2.1 | both pages; the window on the Edit page |
 | The keyframe tray | yes (p. 1259) | yes (pp. 827, 1259) | §2 | both pages |
 | Mark > Add Audio Keyframe | off | yes | §2 | both pages; [moves](../todo/edit-page.md) |
 | The volume line on clips, its keyframes | no | yes (pp. 1109, 1112–1113) | §9, D77, D81 | Edit page and Audio page |
-| Fade handles on clips | no | yes (pp. 1113–1114) | §9 | the Audio page |
+| Fade handles on clips | no | yes (pp. 1113–1114) | §9 | the Edit page and the Audio page |
 | The Mixer | yes (pp. 649–650) | yes (pp. 1125–1126) | §9 | both pages |
 | Ripple Delete Silence, Detect Scene Cuts | yes (pp. 690, 773) | yes (pp. 963, 1124) | §5, D29 | Cut page |
 | Boring Detector | yes (p. 690) | not named | §5 | Cut page |

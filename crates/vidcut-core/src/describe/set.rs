@@ -219,6 +219,16 @@ fn cleared(v: &Value) -> bool {
     }
 }
 
+fn effect_names(v: &Value) -> String {
+    let names: Vec<&str> = (v.as_array().into_iter().flatten())
+        .map(|i| super::effect_title(&i["effect"]))
+        .collect();
+    match names.is_empty() {
+        true => "none".into(),
+        false => names.join(", "),
+    }
+}
+
 fn trim(n: f64) -> String {
     let s = format!("{n:.2}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
@@ -776,6 +786,8 @@ impl Words<'_> {
                     "auto_select": t.auto_select,
                     "color": crate::ops::track_color(t),
                     "position_lock": t.position_lock,
+                    "effects_in": t.effects_in,
+                    "inserts": t.inserts,
                 })),
                 (None, Some(t)) => Some(json!({
                     "locked": t.locked,
@@ -822,6 +834,12 @@ impl Words<'_> {
         s.put("pan_on", "Pan On", &raw, |t| t["pan_on"].clone());
         s.put("format", "Track Type", &raw, |t| t["format"].clone());
         s.put("outputs", "Bus Outputs", &raw, |t| t["outputs"].clone());
+        s.put("effects_in", "Effects In", &raw, |t| {
+            t["effects_in"].clone()
+        });
+        s.put("inserts", "Effects", &effect_names, |t| {
+            t["inserts"].clone()
+        });
         s.put("shown", "Show", &raw, |t| t["shown"].clone());
         s.put("destination", "Destination", &raw, |t| {
             t["destination"].clone()
@@ -897,6 +915,9 @@ impl Words<'_> {
             (Some(a), Some(t)) if a.is_keyed() => json!(c.gain_at(t as f64)),
             _ => audio(c, |a| json!(a.gain_db)),
         });
+        if let Some(by) = self.params.get("gain_by").filter(|v| !v.is_null()) {
+            s.f.shown("Volume Change", Vec::new(), Shown::of(decibels(by)));
+        }
         s.put("pan", "Pan", &number, |c| match (&c.audio, at) {
             (Some(a), Some(t)) if a.is_pan_keyed() => json!(c.pan_at(t as f64)),
             _ => audio(c, |a| json!(a.pan)),
@@ -1070,6 +1091,12 @@ impl Words<'_> {
         s.put("position_lock", "Position Lock", &raw, |x| {
             json!(x.position_lock)
         });
+        s.put(
+            "automation_follows_edit",
+            "Automation Follows Edit",
+            &raw,
+            |x| json!(x.automation_follows_edit),
+        );
         s.put("drop_frame", "Drop Frame", &raw, |x| json!(x.drop_frame));
         s.put("use_proxies", "Proxies", &raw, |x| json!(x.use_proxies));
         let colors = |v: &Value| match v.as_str() {

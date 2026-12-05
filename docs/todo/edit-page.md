@@ -1,6 +1,15 @@
 # Edit page
 
-- The Effects Library and the Edit Index at the left of the Edit page (pp. 794, 802–810).
+- The Audio Transitions bin and the Audio FX bin of the Effects Library: the crossfades and the audio plugins (p. 803).
+- The sort menu of the bin list of the Effects Library (p. 802). Measure its categories.
+- Column layouts of the Edit Index: Create, call up and Delete Column Layout (p. 806).
+- Show Flags in the Edit Index, with the flags.
+- The Tracks tab of the Index: the Color column, Change Track Color, the drag of # and the Monitor and ADC columns (p. 808).
+- The Markers tab of the Index: the clip markers, the Thumbnail view and Export as PDF (pp. 809–810).
+- Measure the # of the audio clips, titles, generators and transitions in the Edit Index, and the order of the rows (p. 805).
+- Measure the source and record columns of a transition in the Edit Index (p. 805).
+- Measure which clip the Edit Index follows with several video clips at the playhead, and with Show Audio Track Items (p. 805).
+- Measure a click and a double-click on a row of the Edit Index.
 - Subtitles in the Timeline Viewer while the Source Viewer has the focus.
 - The Offline and Audio Track modes of the Source Viewer (p. 815).
 - The Multicam grid in the Source Viewer, while the Timeline Viewer shows the timeline (p. 1041).
@@ -17,7 +26,6 @@
 - The gap delete of the Edit page ripples only the tracks with Sync Lock on (p. 912).
 - Insert of the Edit page: with both controls off on the destination tracks, V2 and A2 stay, also with their own controls on.
 - Drag and drop of the Edit page: overwrite, Alt or Shift for picture or sound only, new tracks (pp. 890–896).
-- The 2-up and 4-up display of a ripple, a roll, a slip and a slide (pp. 1063–1066).
 - A slide of several selected clips with the Trim tool: contiguous clips slide as one (p. 1083).
 - A ripple of a gap with the Trim tool (p. 1062).
 - A marquee of the Trim tool selects edit points (p. 1061).
@@ -27,11 +35,16 @@
 - Measure the first state of Ripple Timeline in the Inspector of the Edit page.
 - Measure Move Into Place and Resync Clip of a Track 1 clip on the Edit page: whether Track 1 closes where the clip was.
 - A held A or T changes the tool until the key comes up (p. 1063).
-- The Trim Editor in the place of the Source Viewer (pp. 1067–1068).
+- The preference "Automatically switch to single viewer mode when opening trim editor" (p. 1067).
+- The scrub sound of the right clip during a roll with the Multiview Edit Preview (p. 1065).
 - Keyboard trims: the length of the fast nudge in the preferences, Shift+[ and Shift+], and E to extend (pp. 945, 1069–1070, 1088–1090).
 - Clip moves with the Selection tool: Shift for a track change only, Alt+Up and Alt+Down, and nudge (pp. 943–945).
-- The volume line, the fade handles and the audio keyframes on the clips of the timeline (pp. 1109–1114).
-- The curve view of the keyframe tray, and the Keyframe Editor in a window of its own (pp. 827, 1255–1264).
+- Timeline > Selection Follows Playhead (p. 1110).
+- Measure Increase and Decrease Audio Level on a clip with volume keyframes, and on the Cut page (p. 1110).
+- Measure a Shift-click on a volume keyframe of another clip, and if the other selected keyframes stay (p. 1112).
+- Measure an Alt-drag on the volume overlay: whether it changes the level of the new keyframe, or only its time (p. 1113).
+- Measure which clip takes the volume keyframes that are copied on the timeline and pasted (p. 1113).
+- The Curve Editor button of an audio clip opens an audio Curve Editor (pp. 1109, 1112).
 - Flags, Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1012, 1031–1033).
 - Option and a double-click on a clip open a match frame of the clip (p. 947).
 - Take selectors and nested timelines (pp. 1050–1058).
@@ -54,7 +67,6 @@
 - Measure a lift and a delete with Ripple On off of a clip with a part on a locked track.
 - Select several tracks on the Audio page with Ctrl+click, and remove them with Delete Tracks.
 - Measure Delete Track on a locked track and on a pair with a locked track, on each page.
-- The Trim Editor of the Edit page over both viewers, with a close button at the top left and trim buttons under it.
 - Measure a double-click on a clip on the Edit page, with the lined-up source frame after the end of the media.
 - Shift-V and then Return or Enter opens the selected clip in the Source Viewer (p. 947). Enter now edits a selected subtitle.
 - The Trim tool of the Edit page sends the ripple of a new In or Out in the Source Viewer (p. 948).

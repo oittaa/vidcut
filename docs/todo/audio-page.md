@@ -4,7 +4,11 @@
 - Convert to Linked Group for a stereo track.
 - Audio track layers, Range mode and sample editing.
 - Elastic Wave.
-- The Mixer strip of a track: arm and inserts.
+- The arm button of the Mixer strip of a track.
+- Effect inserts: the Effects Order menu of a strip. Its orders: FX DY EQ (the default), FX EQ DY, DY EQ FX, DY FX EQ, EQ DY FX, EQ FX DY.
+- Effect inserts: Paste to Selected in the right-click menu of the name of a Mixer strip.
+- Effect inserts: the other effects of the "+" menu, the inserts of a bus and the Path Settings window.
+- Effect inserts: Copy and Paste in the Options menu of an effect window.
 - The Inspector of an audio track, with the Dialogue Leveler of the track.
 - The Bus Assign window, and the Bus Outputs of a track header on the Audio page.
 - The Normalize switch of each Output Track on the Export page.
@@ -47,8 +51,11 @@
 - The Sidechain meter of the Dynamics window.
 - User presets of the Dynamics window: save, load and delete.
 - Automation: recording with Write, Trim, the Touch modes, On Stop, the Enables and the arm buttons.
-- Automation: the Pencil tool, a range selection with bounding keyframes, Ctrl+A on the line, and cut, copy, paste and nudge.
-- Automation: Automation Follows Edit, Preview, Active Range, the Mix List and the Automation menu.
+- Automation: Ctrl+A on the line, a move of the keyframes of a range, and cut, copy, paste and nudge.
+- Focus mode and Range mode on the Audio page. A range selection sets the In and Out marks.
+- Measure the range trim and the Pencil: where the bounding keyframes go, and which keyframes a drawn line makes and removes.
+- Automation: Preview, Active Range, the Mix List and the Automation menu.
+- Measure whether Resolve keeps the Automation Follows Edit setting for each project or for each user.
 - Automation: the sends, the Dynamics, the EQ, the effects, the buses and the VCAs.
 - Automation: a right-click on a control of the Mixer picks the control of the row.
 - Automation: points between two frames.

@@ -12,6 +12,7 @@ use vidcut_core::model::{Project, Title, TitleAlign, TitleKind};
 use vidcut_core::request::Page;
 
 use super::export::Ask;
+use super::library::cards_area;
 use super::look_tiles::{Tiles, Took};
 use super::theme;
 use super::workspace::{Workspace, dim};
@@ -335,6 +336,10 @@ impl Workspace {
     }
 
     pub(super) fn titles_panel(&mut self, ui: &mut egui::Ui) {
+        self.titles_cards(ui, false);
+    }
+
+    pub(super) fn titles_cards(&mut self, ui: &mut egui::Ui, flat: bool) {
         let Some(p) = self.project_shared() else {
             ui.label(dim("Open a project to add titles"));
             return;
@@ -371,60 +376,55 @@ impl Workspace {
             .cloned()
             .collect();
         let mut look_grab = None;
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for t in &templates {
-                        ui.allocate_ui_with_layout(cell, Layout::top_down(Align::Min), |ui| {
-                            let (rect, resp) = ui.allocate_exact_size(
-                                vec2(CARD_WIDTH, card_h),
-                                Sense::click_and_drag(),
-                            );
-                            let across = resp.hover_pos().map(|pos| {
-                                f64::from(((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0))
-                            });
-                            let fraction = across
-                                .filter(|_| t.title.moves())
-                                .map_or(0.5, |f| (f * STEPS).round() / STEPS);
-                            let tex = self.titles.card(ui.ctx(), t, size, fraction);
-                            ui.painter().image(
-                                tex,
-                                rect,
-                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                Color32::WHITE,
-                            );
-                            if resp.hovered() {
-                                ui.painter().rect_stroke(
-                                    rect,
-                                    2.0,
-                                    Stroke::new(1.5, theme::colors().accent),
-                                    StrokeKind::Inside,
-                                );
-                                hovered = Some((t, (fraction * STEPS).round() as i64));
-                            }
-                            ui.label(&t.label);
-                            if resp.drag_started()
-                                && let Some(press) = ui.input(|i| i.pointer.press_origin())
-                            {
-                                grabbed = Some((t, press));
-                            }
-                            if resp.double_clicked() {
-                                added = Some(t);
-                            }
+        cards_area(ui, flat, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for t in &templates {
+                    ui.allocate_ui_with_layout(cell, Layout::top_down(Align::Min), |ui| {
+                        let (rect, resp) = ui
+                            .allocate_exact_size(vec2(CARD_WIDTH, card_h), Sense::click_and_drag());
+                        let across = resp.hover_pos().map(|pos| {
+                            f64::from(((pos.x - rect.left()) / rect.width()).clamp(0.0, 1.0))
                         });
-                    }
-                });
-                if !animated.is_empty() {
-                    ui.add_space(10.0);
-                    ui.label(RichText::new("Animated Subtitles").strong());
-                    ui.add_space(4.0);
-                    if let Some(Took::Drag(l, press)) = self.titles.animated.show(ui, &animated, "")
-                    {
-                        look_grab = Some((l.name.clone(), press));
-                    }
+                        let fraction = across
+                            .filter(|_| t.title.moves())
+                            .map_or(0.5, |f| (f * STEPS).round() / STEPS);
+                        let tex = self.titles.card(ui.ctx(), t, size, fraction);
+                        ui.painter().image(
+                            tex,
+                            rect,
+                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                        if resp.hovered() {
+                            ui.painter().rect_stroke(
+                                rect,
+                                2.0,
+                                Stroke::new(1.5, theme::colors().accent),
+                                StrokeKind::Inside,
+                            );
+                            hovered = Some((t, (fraction * STEPS).round() as i64));
+                        }
+                        ui.label(&t.label);
+                        if resp.drag_started()
+                            && let Some(press) = ui.input(|i| i.pointer.press_origin())
+                        {
+                            grabbed = Some((t, press));
+                        }
+                        if resp.double_clicked() {
+                            added = Some(t);
+                        }
+                    });
                 }
             });
+            if !animated.is_empty() {
+                ui.add_space(10.0);
+                ui.label(RichText::new("Animated Subtitles").strong());
+                ui.add_space(4.0);
+                if let Some(Took::Drag(l, press)) = self.titles.animated.show(ui, &animated, "") {
+                    look_grab = Some((l.name.clone(), press));
+                }
+            }
+        });
         if let Some((name, press)) = look_grab {
             self.start_look_drag(name, press);
         }

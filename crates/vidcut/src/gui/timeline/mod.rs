@@ -297,6 +297,7 @@ pub struct Options {
     pub minimize_subtitles: bool,
     pub extend_beyond: bool,
     pub exclusive_solo: bool,
+    pub multiview: bool,
 }
 
 impl Default for Options {
@@ -320,6 +321,7 @@ impl Default for Options {
             minimize_subtitles: false,
             extend_beyond: false,
             exclusive_solo: false,
+            multiview: true,
         }
     }
 }
@@ -354,6 +356,7 @@ pub struct TimelineView {
     pub transition_values: Option<(TrackRef, i64, PictureTransition)>,
     pub clip_menu: Option<(bool, String)>,
     pub keys: Vec<(String, i64)>,
+    pub keys_copied: Option<String>,
     pub key_menu: Option<(bool, String, i64)>,
     pub scrub_sent: Option<i64>,
     pub swipe: Option<(f64, Instant)>,
@@ -431,6 +434,7 @@ impl Default for TimelineView {
             transition_values: None,
             clip_menu: None,
             keys: Vec::new(),
+            keys_copied: None,
             key_menu: None,
             scrub_sent: None,
             swipe: None,
@@ -881,6 +885,10 @@ impl Workspace {
         self.effects_page.page != Page::Cut
     }
 
+    fn fades_shown(&self) -> bool {
+        matches!(self.effects_page.page, Page::Audio | Page::Edit)
+    }
+
     fn look(&self) -> Look {
         let o = &self.timeline.options;
         Look {
@@ -890,7 +898,7 @@ impl Workspace {
             filmstrips: o.filmstrips,
             waveforms: o.waveforms,
             target: false,
-            fades: self.effects_page.page == Page::Audio,
+            fades: self.fades_shown(),
             lanes: self.effects_page.page == Page::Audio,
             volume: self.volume_shown(),
         }
@@ -1204,6 +1212,13 @@ impl Workspace {
             Page::Cut => HashMap::new(),
             _ => ops::linked::offsets(drawn),
         };
+        let pointer = ui.input(|i| i.pointer.hover_pos());
+        let fading = match self.timeline.drag.as_ref().map(|d| &d.drag.gesture) {
+            Some(Gesture::FadeLength { clip, .. } | Gesture::FadeCurve { clip, .. }) => {
+                Some(clip.clone())
+            }
+            _ => None,
+        };
         let assets = Assets {
             waveforms: &waveforms,
             tiles: tiles.as_ref(),
@@ -1214,9 +1229,13 @@ impl Workspace {
             keys: &chosen_keys,
             audio_trim: &audio_trim,
             sync: &sync,
+            pointer,
+            fading: fading.as_deref(),
         };
         let overview = Assets {
             audio_trim: &[],
+            pointer: None,
+            fading: None,
             ..assets
         };
         let look = self.look();
@@ -1496,7 +1515,10 @@ impl Workspace {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
                     None
                 }
-                Gesture::Key { .. } | Gesture::KeyHandle { .. } | Gesture::FadeCurve { .. } => {
+                Gesture::Key { .. }
+                | Gesture::NewKey { .. }
+                | Gesture::KeyHandle { .. }
+                | Gesture::FadeCurve { .. } => {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                     None
                 }
@@ -1547,6 +1569,9 @@ impl Workspace {
                 }
                 if let Some(row) = rows.at(pos.y).filter(|r| geometry::is_subtitle(&r.track)) {
                     self.cue_hover(ui, &p, row, scale, pos);
+                    continue;
+                }
+                if self.automation_hover(ui, &p, rows, scale, pos) {
                     continue;
                 }
                 if let Some((_, on)) = self.fade_on(&p, rows, scale, pos, false) {
@@ -1827,6 +1852,13 @@ impl Workspace {
             left: match page {
                 vidcut_core::request::Page::Export => &[T::Title, T::Render, T::Clips],
                 vidcut_core::request::Page::Color => &[T::Title, T::Clips, T::Filter],
+                vidcut_core::request::Page::Audio if p.automation_on() => &[
+                    T::Title,
+                    T::Monitor,
+                    T::Automation,
+                    T::FollowsEdit,
+                    T::Pencil,
+                ],
                 vidcut_core::request::Page::Audio => &[T::Title, T::Monitor, T::Automation],
                 vidcut_core::request::Page::Edit => &[
                     T::Title,
@@ -1854,7 +1886,14 @@ impl Workspace {
                 T::Insert,
             ],
             group: |t| match t {
-                T::Title | T::Render | T::Clips | T::Filter | T::Monitor | T::Automation => 0,
+                T::Title
+                | T::Render
+                | T::Clips
+                | T::Filter
+                | T::Monitor
+                | T::Automation
+                | T::FollowsEdit
+                | T::Pencil => 0,
                 T::Marks | T::ZoomOut | T::ZoomIn => 1,
                 T::Summary => 2,
                 T::Insert | T::Overwrite | T::Replace => 3,
@@ -1893,6 +1932,22 @@ impl Workspace {
                     let r = ui.selectable_label(p.automation_on(), "Automation");
                     if r.clicked() {
                         ws.toggle_automation();
+                    }
+                    r
+                }
+                T::FollowsEdit => {
+                    let on = p.settings.automation_follows_edit;
+                    let r = ui.selectable_label(on, "Follows Edit");
+                    if r.clicked() {
+                        ws.send("project.set", json!({ "automation_follows_edit": !on }));
+                    }
+                    r
+                }
+                T::Pencil => {
+                    let on = ws.automation.pencil;
+                    let r = ui.selectable_label(on, "Pencil");
+                    if r.clicked() {
+                        ws.automation.pencil = !on;
                     }
                     r
                 }
@@ -3429,6 +3484,7 @@ impl Workspace {
             })
         {
             match on {
+                geometry::OnVolume::Line if mods.alt => Gesture::NewKey { clip, across: None },
                 geometry::OnVolume::Line => {
                     self.volume_gesture(p, clip, band, press, scale.frame(press.x))
                 }
@@ -3586,7 +3642,7 @@ impl Workspace {
         pos: Pos2,
         upper: bool,
     ) -> Option<(String, geometry::OnFade)> {
-        if upper || !rows.audio_page {
+        if upper || !self.fades_shown() {
             return None;
         }
         let r = rows.at(pos.y)?;
@@ -4073,7 +4129,7 @@ impl Workspace {
                     return;
                 }
                 Some((clip, geometry::OnVolume::Key(f))) => {
-                    self.click_key(clip, f, mods);
+                    self.click_key(p, clip, f, mods);
                     return;
                 }
                 Some((_, geometry::OnVolume::Handle(..))) => return,
@@ -4126,8 +4182,28 @@ impl Workspace {
         self.timeline.keys = vec![(clip.to_string(), c.content_at(at))];
     }
 
-    fn click_key(&mut self, clip: String, frame: i64, mods: egui::Modifiers) {
+    fn click_key(&mut self, p: &Project, clip: String, frame: i64, mods: egui::Modifiers) {
         let key = (clip, frame);
+        if mods.shift
+            && !mods.command
+            && let Some(from) = self.timeline.keys.last().filter(|a| a.0 == key.0).cloned()
+        {
+            let (lo, hi) = (from.1.min(frame), from.1.max(frame));
+            let frames: Vec<i64> = p
+                .clip(&key.0)
+                .and_then(|c| c.audio.as_ref())
+                .map(|a| a.gain_keys.iter().map(|k| k.frame).collect())
+                .unwrap_or_default();
+            for f in frames.into_iter().filter(|f| (lo..=hi).contains(f)) {
+                let k = (key.0.clone(), f);
+                if !self.timeline.keys.contains(&k) {
+                    self.timeline.keys.push(k);
+                }
+            }
+            self.timeline.keys.retain(|k| *k != from);
+            self.timeline.keys.push(from);
+            return;
+        }
         let at = self.timeline.keys.iter().position(|k| *k == key);
         match at {
             Some(i) if mods.command => {
@@ -4137,6 +4213,51 @@ impl Workspace {
             None if mods.command || mods.shift => self.timeline.keys.push(key),
             _ => self.timeline.keys = vec![key],
         }
+    }
+
+    fn line_keys(&self, p: &Project) -> Option<(String, Vec<i64>)> {
+        let (last, _) = self.timeline.keys.last()?;
+        self.chosen_keys(p).into_iter().find(|(id, _)| id == last)
+    }
+
+    pub(crate) fn copy_line_keys(&mut self, cut: bool) -> bool {
+        let Some(p) = self.project_shared() else {
+            return false;
+        };
+        let Some((clip, frames)) = self.line_keys(&p) else {
+            return false;
+        };
+        let method = if cut {
+            "keyframes.cut"
+        } else {
+            "keyframes.copy"
+        };
+        let keys = json!([{ "param": "volume", "frames": frames }]);
+        self.send(method, json!({ "clip": clip, "keys": keys }));
+        if cut {
+            self.timeline.keys.retain(|(id, _)| *id != clip);
+        }
+        self.timeline.keys_copied = Some(clip);
+        true
+    }
+
+    pub(crate) fn paste_line_keys(&mut self) -> bool {
+        let Some(from) = self.timeline.keys_copied.clone() else {
+            return false;
+        };
+        if self.snap.key_clipboard == 0 || !self.volume_shown() {
+            return false;
+        }
+        let Some(p) = self.project_shared() else {
+            return false;
+        };
+        let clip = match self.line_keys(&p) {
+            Some((clip, _)) => clip,
+            None if p.clip(&from).is_some() => from,
+            None => return false,
+        };
+        self.send("keyframes.paste", json!({ "clips": [clip] }));
+        true
     }
 
     fn chosen_keys(&self, p: &Project) -> Vec<(String, Vec<i64>)> {
@@ -5953,6 +6074,7 @@ impl Workspace {
         o.jump_frames = set.jump_frames.unwrap_or(o.jump_frames);
         o.minimize_subtitles = set.minimize_subtitles.unwrap_or(o.minimize_subtitles);
         o.exclusive_solo = set.exclusive_solo.unwrap_or(o.exclusive_solo);
+        o.multiview = set.multiview.unwrap_or(o.multiview);
         if *o != before {
             o.save();
         }
@@ -5978,6 +6100,7 @@ impl Workspace {
             jump_frames: o.jump_frames,
             minimize_subtitles: o.minimize_subtitles,
             exclusive_solo: o.exclusive_solo,
+            multiview: o.multiview,
         }
     }
 
@@ -6064,6 +6187,8 @@ enum Toolbar {
     Filter,
     Monitor,
     Automation,
+    FollowsEdit,
+    Pencil,
     Marks,
     ZoomOut,
     ZoomIn,
@@ -6152,6 +6277,7 @@ mod tests {
             linked_at: None,
             color_group: None,
             angle: None,
+            versions: None,
         }
     }
 

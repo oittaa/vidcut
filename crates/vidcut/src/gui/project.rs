@@ -52,6 +52,8 @@ pub(super) struct Format {
     layers: Vec<String>,
     target_loudness: f64,
     loudness_scale: LoudnessScale,
+    version_names: Vec<String>,
+    remote_versions: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +101,8 @@ impl Default for Format {
             layers: vidcut_core::model::Settings::one_layer(),
             target_loudness: vidcut_core::loudness::TARGET,
             loudness_scale: LoudnessScale::Ebu9,
+            version_names: version_fields(&[]),
+            remote_versions: false,
         }
     }
 }
@@ -141,6 +145,8 @@ impl Format {
             layers: p.settings.node_stack_layers.clone(),
             target_loudness: p.settings.target_loudness,
             loudness_scale: p.settings.loudness_scale,
+            version_names: version_fields(&p.settings.version_names),
+            remote_versions: p.settings.remote_versions,
         }
     }
 
@@ -307,6 +313,30 @@ impl Format {
                 });
                 ui.end_row();
             });
+    }
+
+    fn edit_versions(&mut self, ui: &mut egui::Ui) {
+        egui::CollapsingHeader::new("Versions").show(ui, |ui| {
+            egui::Grid::new(ui.scope_id().with("version-names"))
+                .num_columns(2)
+                .spacing([12.0, 8.0])
+                .show(ui, |ui| {
+                    let label = ui.label("New Clips");
+                    super::dialog::switch(ui, |ui| {
+                        let on = &mut self.remote_versions;
+                        let local = ui.selectable_value(on, false, "Local Versions");
+                        local | ui.selectable_value(on, true, "Remote Versions")
+                    })
+                    .labelled_by(label.id);
+                    ui.end_row();
+                    for (i, name) in self.version_names.iter_mut().enumerate() {
+                        let label = ui.label(format!("Name {}", i + 1));
+                        let edit = egui::TextEdit::singleline(name).desired_width(160.0);
+                        ui.add(edit).labelled_by(label.id);
+                        ui.end_row();
+                    }
+                });
+        });
     }
 
     fn edit_layers(&mut self, ui: &mut egui::Ui) {
@@ -907,6 +937,7 @@ impl Workspace {
                 format.edit_dynamics(ui);
                 format.edit_layers(ui);
                 format.edit_loudness(ui);
+                format.edit_versions(ui);
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     let changes = changes(&format, &was);
@@ -932,6 +963,15 @@ impl Workspace {
             self.project_ui.settings = Some((format, was));
         }
     }
+}
+
+fn version_fields(names: &[String]) -> Vec<String> {
+    let mut out = names.to_vec();
+    out.resize(
+        vidcut_core::ops::grade_versions::VERSION_NAMES,
+        String::new(),
+    );
+    out
 }
 
 fn changes(now: &Format, was: &Format) -> Value {
@@ -1001,6 +1041,12 @@ fn changes(now: &Format, was: &Format) -> Value {
     }
     if now.loudness_scale != was.loudness_scale {
         set.insert("loudness_scale".into(), json!(now.loudness_scale));
+    }
+    if now.version_names != was.version_names {
+        set.insert("version_names".into(), json!(now.version_names));
+    }
+    if now.remote_versions != was.remote_versions {
+        set.insert("remote_versions".into(), json!(now.remote_versions));
     }
     Value::Object(set)
 }

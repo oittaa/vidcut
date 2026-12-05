@@ -21,6 +21,8 @@ pub struct Mixer {
     dragging: HashMap<String, f64>,
     rows: f32,
     pub(super) bus_format: Option<super::bus_format::BusFormat>,
+    pub(super) copied: Option<super::inserts::Copied>,
+    pub(super) menu: Option<(String, usize)>,
 }
 
 const HOLD_SECS: f32 = 1.5;
@@ -574,7 +576,8 @@ impl Workspace {
         ui.vertical(|ui| {
             ui.set_width(meter_column_width(n) + STRIP_SPARE_W);
             let name = t.name.clone().unwrap_or_else(|| t.id.clone());
-            ui.label(RichText::new(name).strong());
+            let header = egui::Label::new(RichText::new(name).strong()).sense(egui::Sense::click());
+            ui.add(header).context_menu(|ui| self.strip_menu(ui, t));
             let held = self.hold_channels(&t.id, level);
             let (number, _) = ui.allocate_exact_size(
                 vec2(
@@ -619,6 +622,7 @@ impl Workspace {
             self.isolation_controls(ui, on, amount, "Voice Isolation");
             self.leveler_controls(ui, t);
             self.ducking_controls(ui, p, t);
+            self.inserts_row(ui, t);
             self.dynamics_controls(ui, t);
             self.equalizer_controls(ui, p, t);
             self.pan_controls(ui, super::track_pan::PanOf::track(t).at(pan_auto));

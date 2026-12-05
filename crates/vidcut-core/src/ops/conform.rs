@@ -26,6 +26,7 @@ impl Rates {
 pub fn clips(p: &Project, list: &mut [TrackClip], r: Rates) {
     for c in list {
         clip(p, &mut c.clip, r);
+        c.automation.retimed(|f| r.frame(f));
     }
 }
 
@@ -112,8 +113,12 @@ pub fn clip(p: &Project, c: &mut Clip, r: Rates) {
     if let Some(e) = c.effects.as_mut() {
         effects(e, r);
     }
+    let shared = c.shares_grade();
     if let Some(picture) = c.picture.as_mut() {
-        picture.scale_times(&conv, &|_| ratio);
+        picture.keeping_grade(shared, |pic| pic.scale_times(&conv, &|_| ratio));
+    }
+    for g in c.kept_grades_mut() {
+        g.map_key_frames(conv);
     }
     if let Some(title) = c.title.as_mut().filter(|t| t.is_keyed()) {
         title.each_line(|line| {

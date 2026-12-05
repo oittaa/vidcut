@@ -348,6 +348,24 @@ pub fn tilt(keys: &mut [Keyframe], i: usize) {
     }
 }
 
+pub fn smooth(keys: &mut [Keyframe], i: usize) {
+    let k = keys[i];
+    let before = i.checked_sub(1).map(|j| keys[j]);
+    let after = keys.get(i + 1).copied();
+    let gap = |o: Option<Keyframe>| o.map_or(f64::INFINITY, |o| (k.frame - o.frame).abs() as f64);
+    let reach = gap(before).min(gap(after)) / 4.0;
+    let handle = |frames: f64, value: f64| Some(Handle { frames, value });
+    (keys[i].in_handle, keys[i].out_handle) = match (before, after) {
+        (Some(a), Some(b)) => {
+            let change = (b.value - a.value) / 8.0;
+            (handle(-reach, -change), handle(reach, change))
+        }
+        (None, Some(b)) => (None, handle(reach, (b.value - k.value) / 4.0)),
+        (Some(a), None) => (handle(-reach, -(k.value - a.value) / 4.0), None),
+        (None, None) => (None, None),
+    };
+}
+
 pub fn ease_of(keys: &[Keyframe], i: usize) -> Option<Ease> {
     let near = |a: Option<Handle>, b: Option<Handle>| match (a, b) {
         (None, None) => true,
@@ -1170,6 +1188,14 @@ impl Picture {
         }
     }
 
+    pub fn keeping_grade(&mut self, keep: bool, f: impl FnOnce(&mut Picture)) {
+        let held = keep.then(|| self.grade.take());
+        f(self);
+        if let Some(g) = held {
+            self.grade = g;
+        }
+    }
+
     pub fn retarget(&mut self, map: impl Fn(i64) -> i64) {
         for v in PictureValue::ALL {
             for keys in lists_mut(self, v) {
@@ -1228,6 +1254,20 @@ impl Picture {
         for keys in lists_mut(self, v) {
             ease_mark(keys, frame, ease);
         }
+    }
+
+    pub fn smooth_mark(&mut self, v: PictureValue, frame: i64) {
+        for keys in lists_mut(self, v) {
+            if let Some(i) = keys.iter().position(|k| k.frame == frame) {
+                smooth(keys, i);
+            }
+        }
+    }
+
+    pub fn smoothed(&self, v: PictureValue, frame: i64) -> bool {
+        let (x, y) = parts(self)[v as usize];
+        (x.iter().chain(y.into_iter().flatten()))
+            .any(|k| k.frame == frame && (k.in_handle.is_some() || k.out_handle.is_some()))
     }
 
     pub fn tilt_ease(&mut self, v: PictureValue, frame: i64) {
@@ -1712,25 +1752,30 @@ fn channel_problem(v: PictureValue, keys: &[Keyframe], ranged: bool) -> Option<S
     })
 }
 
-pub fn value_problem(v: PictureValue, value: [f64; 2]) -> Option<&'static str> {
-    let reach = |n: &f64| (n - 0.5).abs() <= Picture::REACH;
-    let ok = match v {
-        PictureValue::Position | PictureValue::Anchor => value.iter().all(reach),
-        PictureValue::PositionX | PictureValue::PositionY => reach(&value[0]),
-        PictureValue::Zoom => value
-            .iter()
-            .all(|n| (Picture::ZOOM.0..=Picture::ZOOM.1).contains(n)),
-        PictureValue::ZoomX | PictureValue::ZoomY => {
-            (Picture::ZOOM.0..=Picture::ZOOM.1).contains(&value[0])
-        }
-        PictureValue::Rotation => value[0].abs() <= Picture::TURNS,
-        PictureValue::Pitch | PictureValue::Yaw => value[0].abs() <= Picture::LEAN,
-        PictureValue::CropSoftness => value[0].abs() <= Picture::SOFT,
+pub fn value_limits(v: PictureValue) -> (f64, f64) {
+    match v {
+        PictureValue::Position
+        | PictureValue::Anchor
+        | PictureValue::PositionX
+        | PictureValue::PositionY => (0.5 - Picture::REACH, 0.5 + Picture::REACH),
+        PictureValue::Zoom | PictureValue::ZoomX | PictureValue::ZoomY => Picture::ZOOM,
+        PictureValue::Rotation => (-Picture::TURNS, Picture::TURNS),
+        PictureValue::Pitch | PictureValue::Yaw => (-Picture::LEAN, Picture::LEAN),
+        PictureValue::CropSoftness => (-Picture::SOFT, Picture::SOFT),
         PictureValue::CropLeft
         | PictureValue::CropRight
         | PictureValue::CropTop
         | PictureValue::CropBottom
-        | PictureValue::Opacity => (0.0..=1.0).contains(&value[0]),
+        | PictureValue::Opacity => (0.0, 1.0),
+    }
+}
+
+pub fn value_problem(v: PictureValue, value: [f64; 2]) -> Option<&'static str> {
+    let (low, high) = value_limits(v);
+    let within = |n: &f64| (low..=high).contains(n);
+    let ok = match v.pair() {
+        true => value.iter().all(within),
+        false => within(&value[0]),
     };
     (!ok).then_some(match v {
         PictureValue::Position => {

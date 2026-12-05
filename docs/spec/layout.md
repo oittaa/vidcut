@@ -22,7 +22,7 @@
   - A Keyframes tab sits beside the Inspector. Both pages have it (pp. 636, 795, 1255).
   - The Timeline menu opens that tab.
   - `gui.show keyframes` opens that tab.
-  - Resolve opens the editor in a window of its own only on the Edit page (p. 1260).
+  - Resolve opens the editor in a window of its own only on the Edit page (p. 1260, [§2.1](#21-the-edit-page-pp-794795-810815-822823-1258-1260)).
   - The tab shows the item selected first, a clip or a subtitle.
   - When that item leaves the selection, the tab shows the next item selected, not the earliest on the timeline. Clips and subtitles share this order.
   - **Tracks** (pp. 1255–1256):
@@ -61,6 +61,33 @@
     - Normalized gives each curve the full height with its own range. The labels show the range of the active curve.
     - On gives all the curves one range, from the values of their keyframes.
     - Off also gives all the curves one range. A slider in the header zooms the height. A slider at the right of the graph moves the view up and down (p. 1264).
+    - With the graph, the header has the tools Pointer Mode, Shape Box, Hand Mode and Add Keyframes, in this order (pp. 1262–1263).
+      - Pointer Mode: a click selects.
+      - Shape Box: a drag draws a box (p. 1265). The keyframes in the box are selected. The box keeps the size of the drag.
+        - The box has handles on its four corners and in the middle of its four edges.
+        - A drag on the left or the right edge scales the times of the keyframes in the box about the opposite edge. Each time goes to a whole frame. The values do not change.
+        - A drag on the top or the bottom edge scales their values about the opposite edge. The values are not rounded. The times do not change.
+        - A drag on a corner does both, about the opposite corner.
+        - The keyframes outside the box do not change.
+        - After an undo of a drag, the box keeps its dragged size.
+        - The manual says that Alt (Option on the Mac) on a corner skews the keyframes (p. 1265).
+        - vidcut: Alt does not skew ([todo](../todo/keyframes.md)).
+        - vidcut: the box takes the keyframes of the active curve. A box with no keyframe goes away.
+        - vidcut: a click in the graph removes the box and clears the selection. Another tool, curve or clip also removes the box.
+        - vidcut: when its keyframes change in another way, the box keeps its size and takes the keyframes inside it.
+        - vidcut: after an undo, the next drag scales only the keyframes inside the box ([gotchas](../gotchas.md#resolves-edits)).
+        - vidcut: the handles of the keyframes stretch with them. A scaled keyframe loses its step, and a repeat that starts or ends on one goes.
+        - vidcut: an edge stops before two keyframes share a frame. A keyframe takes the place of a keyframe on its new frame.
+        - vidcut: on a value with X and Y, the box scales only the times.
+        - `keyframes.scale` does this.
+      - Hand Mode: a drag moves the view of the graph.
+      - Add Keyframes: a click on a curve adds a keyframe there (p. 1261). A click inside the clip or before its start adds one.
+      - vidcut: Hand Mode moves the time. With Auto Zoom Graph Height Off, it also moves the values.
+      - vidcut: Add Keyframes on a dimmed curve makes that curve active. The new keyframe is selected. A click on a keyframe selects it.
+    - The ⋯ menu has Show Curve Tooltips (p. 1264). With it on, the pointer over a curve shows the name of its value and the value at that point (p. 1261).
+      - vidcut: it is on at first. A value with X and Y shows both.
+    - The ⋯ menu has Show Handles (p. 1264). With it on, each keyframe of a curve shows its handles, and the handles take drags.
+      - vidcut: with it off, only the selected keyframes show their handles. It is off at first.
     - The Keyframe button adds a keyframe at the playhead, also outside the clip. On a keyframe, it removes that keyframe, as the Inspector's button does.
     - The Keyframe button is orange on a keyframe (p. 1250), in the Inspector too.
     - The arrows beside it go to the previous and the next keyframe of the value, also outside the clip.
@@ -99,6 +126,8 @@
     - One click selects one keyframe. A click on an empty part clears the selection.
     - Ctrl-click (Cmd-click on the Mac) adds a keyframe to the selection (p. 1257). Ctrl-click on a selected keyframe removes it from the selection.
     - Shift-click selects that keyframe alone, as a plain click does.
+      - In the graph and in the row under it, a Shift-click selects a range (p. 1262). The range is the keyframes of the curve from the keyframe clicked before to this one.
+      - vidcut: a curve under a track does the same. With no keyframe clicked before on that curve, the Shift-click selects that keyframe alone.
     - A drag from an empty part of the tracks draws a box (p. 1257). On release, the keyframes in the box are the selection.
       - The box replaces the selection, also with Shift or Ctrl.
       - One box takes the keyframes of all the values in it.
@@ -165,7 +194,7 @@
       - Step Out: from the frame after the earlier keyframe, the value is the later keyframe's value, up to and including the later keyframe.
       - A selection with an unselected keyframe between two selected ones changes nothing. One selected keyframe changes nothing.
       - `keyframes.step` does this. `none` gives the curve back.
-      - vidcut: the Keyframes tab has the two buttons after the four eases. The tray has none yet ([todo](../todo/keyframes.md)).
+      - vidcut: the Keyframes tab and the curve view of the tray have the two buttons after the four eases.
       - vidcut: a button is on when two selected keyframes of a value are next to each other.
       - vidcut: a button is lit when each segment between such keyframes has its step. A click on a lit button sends `none`.
       - vidcut: an ease does not take a step off.
@@ -183,7 +212,7 @@
       - A keyframe after l stops the repeat. That keyframe has its own value, and the curve from it on does not change.
       - The curve view draws the repeats with a broken line.
       - `keyframes.loop` does this, and `none` is No Loop.
-      - vidcut: Loop Type is in the ⋯ menu of the Keyframes tab, with No Loop, Loop, Ping Pong and Relative. The tray has none yet ([todo](../todo/keyframes.md)).
+      - vidcut: Loop Type is in the ⋯ menu of the Keyframes tab and of the tray's curve view.
       - vidcut: the curve view draws the repeats with a solid line ([todo](../todo/keyframes.md)).
       - vidcut: with a Relative repeat, the curve view fits the values up to the end of the clip.
       - vidcut: Loop Type is off when no selected keyframe takes a loop.
@@ -215,13 +244,14 @@
     - vidcut: with two or more keyframes selected, the bar under the tracks has an ease list. It shows `Mixed` when their eases are not the same.
       - In a selection, Ease In removes the Out handle of a first keyframe, and it gets no In handle. Ease Out on a last keyframe does the opposite.
     - In Resolve, a double-click on a row adds nothing, inside or outside the clip.
-    - The Add Keyframes tool of Resolve's Curve Editor adds a keyframe with a click, inside the clip or before its start.
     - vidcut: a double-click on an empty part of a track or its curve adds a keyframe at the frame under the pointer, inside the clip.
       - A double-click outside the clip adds nothing.
       - The playhead moves to the new keyframe.
     - The curve of a value shows under its track.
     - vidcut: the bar under the tracks shows the selected keyframe: the name of the value, the time, the value, the ease and Delete.
       - The value is in the units of the Inspector.
+      - In and Out give the length of each handle, in percent of the gap to the keyframe on that side. 0 takes the handle off.
+      - A change of In or Out keeps the slope of that handle. A keyframe with no handle on that side gets a flat handle.
       - With two or more keyframes selected, the bar shows their number, their ease and Delete.
     - A keyframe that the Keyframe button or a double-click adds is selected.
   - **Keyframe tray** (p. 1259):
@@ -232,21 +262,30 @@
       - Each block draws its keyframes at the clip's time in the timeline. The time of the tray is the time of the lower timeline.
     - The tracks of the item selected first work as the tracks of the Keyframes tab, with Reset Keyframes and without the curve. They share the selection of the tab.
       - vidcut: the blocks of the other clips show their keyframes. A click on a keyframe there changes nothing ([todo](../todo/keyframes.md)).
-    - The ⋯ menu of the tray has Display Parameters with Keyframes, Display All Parameters, Expand All Parameters and Collapse All Parameters.
+    - The ⋯ menu of the tracks has Display Parameters with Keyframes, Display All Parameters, Expand All Parameters and Collapse All Parameters.
       - Display Parameters with Keyframes shows only the tracks that have keyframes. vidcut starts with it.
       - Display All Parameters shows all the tracks, also the groups of the effects.
       - The tray and the tab share the open and closed groups.
+    - The header of the tray has two mode buttons: the tracks and the curve view.
+    - The curve view shows the curves in a graph, with the controls of the graph of the Keyframes tab (p. 1260).
+      - Its tools are, from the left: pointer, Shape Box, hand, Add Keyframe, Flat Handle Mode, the four eases, Step In, Step Out and zoom.
+      - Its ⋯ menu has Show Curve Tooltips, Show Handles, Enable Snapping, Auto Zoom Graph Height, Reverse Keyframes, Loop Type and Legacy Speed Mode.
+      - Reverse Keyframes and the Loop Type items are off when no keyframe is selected.
+      - Each track has a curve button. A click on the name of a track makes its curve the active one, and the tools act on it.
+      - A keyframe selection made in the tracks stays in the curve view.
+      - vidcut: the curve view shows the curves of the item selected first. It does not show the blocks of the other clips.
+      - vidcut: the time of the curve view is the time of the lower timeline.
+      - vidcut: the zoom is the Graph Height Zoom slider. It shows with Auto Zoom Graph Height Off.
+      - vidcut: Hand Mode moves only the values, with Auto Zoom Graph Height Off.
+      - vidcut: the ⋯ menu has no Legacy Speed Mode ([todo](../todo/keyframes.md)).
+      - vidcut: the curve view has the greatest height of the tray.
+      - vidcut: the tray and the tab share the tool, the active curve and the curves that show.
+        - They also share Flat Handle Mode and the items of the ⋯ menu of the curve view.
     - `gui.show keyframe_tray` opens the tray. `gui.close keyframe_tray` closes it.
     - Resolve's tray has more. vidcut does not have these parts ([todo](../todo/keyframes.md)):
       - A divider that changes the height of the tray.
       - In the ⋯ menu: Display Selected Parameters and Reset Keyframe UI.
         - Display Selected Parameters has a Video submenu and a submenu for each effect. Each has a check item for each value.
-      - In the header: two mode buttons, the curve view and the tracks.
-      - The curve view. Its tools are, from the left: pointer, box select, hand, Add Keyframe, Flat Handle Mode, the four eases, Step In, Step Out and zoom.
-        - Its ⋯ menu has Show Curve Tooltips, Show Handles, Enable Snapping, Auto Zoom Graph Height, Reverse Keyframes, Loop Type and Legacy Speed Mode.
-        - Reverse Keyframes and the Loop Type items are off when no keyframe is selected.
-        - Each track has a curve button. A click on the name of a track makes its curve the active one, and the tools act on it.
-        - A keyframe selection made in the tracks stays in the curve view.
   - The Sync Bin tab ([§7.4](edit-functions.md#74-sync-bin-pp-708710)).
   - vidcut's bar also has Jobs and Help. Jobs shows the progress of each job, and can cancel it (§10).
   - vidcut: F1, or Help in the top bar, opens the Help window.
@@ -297,22 +336,100 @@
   - The two cannot both be on.
   - `gui.only` sets them. The choice lasts for this session.
 
-### 2.1 The Edit page (pp. 794–795, 810–815, 822–823)
+### 2.1 The Edit page (pp. 794–795, 810–815, 822–823, 1258, 1260)
 
 - `gui.page edit` shows the Edit page. Its button is between Cut and Effects in the page bar.
 - **Main areas** (p. 794):
   - The Edit page has three regions: the browsers at the left, the viewers at the top and the timeline at the bottom.
-  - With the browsers at half height, the Media Pool is at the top left, and the timeline has the full width.
-  - vidcut: the Media Pool is at half height.
+  - With the browsers at half height, one of the Media Pool, the Effects Library and the Index shows at the top left. The timeline has the full width (p. 794).
+  - vidcut: the browsers are at half height.
   - When the Inspector is open, the viewers move to the left of it (p. 822).
-  - Media, Inspector and Mixer in the top bar show or hide their panels (pp. 794–795). `gui.show` and `gui.close` with `media`, `inspector` and `mixer` do the same.
+  - Media, Effects, Index, Inspector and Mixer in the top bar show or hide their panels (pp. 794–795).
+  - vidcut: `gui.show` and `gui.close` with `media`, `effects_library`, `edit_index`, `inspector` and `mixer` do the same.
   - vidcut: the Mixer shows at the right, above the timeline.
+  - Keyframes in the top bar opens the Keyframes and Curves Editor (p. 795).
+    - From left to right, the top bar has Media Pool, Effects Library, Index, Sound Library, Keyframes and Quick Export (pp. 794–795).
+    - vidcut: the buttons are Media, Effects, Index, Keyframes and Quick Export, in this order.
+    - vidcut: the editor shows at the left of the viewers. When Media, Effects or Index shows its browser, the editor is at the right of it.
+    - On the Edit page, `gui.show keyframes` opens the editor. `gui.close keyframes` closes it, also when it is in its own window.
+    - Timeline > Keyframes opens the editor too.
+  - Expand in the header of the editor opens it in a window of its own (pp. 1258, 1260). The Cut page has no Expand.
+    - Expand is between the zoom slider and the ⋯ menu (p. 1258).
+    - vidcut: Expand in the window, or the close button of the window, puts the editor back in its panel.
+    - vidcut: the window keeps its size and place.
+    - `gui.show keyframe_window` opens the window. `gui.close keyframe_window` puts the editor back. On other pages, both give an error.
   - vidcut: at first, the Media Pool shows and the Inspector is hidden.
   - The timeline toolbar of the Edit page has Insert Clip, Overwrite Clip and Replace Clip (p. 828).
     - vidcut: they are in the row over the timeline, with Snap, Linked Selection and Position Lock. Replace Clip is gray ([todo](../todo/edit-page.md)).
   - vidcut: the edit buttons of the Cut page also stay under the Media Pool ([todo](../todo/edit-page.md)).
   - A double-click on a transition opens the Inspector when it is closed (p. 822).
   - vidcut: a double-click on a title or a subtitle opens the Inspector too.
+- **Effects Library** (pp. 794, 802–804):
+  - The Effects Library has the transitions, the generators, the OpenFX and the audio filters of the Edit page (p. 794).
+  - A bin list is at its left. The contents of the selected bins are at its right (p. 802).
+  - A button at the top left opens or closes the bin list. A menu to the right of it sorts the list into categories (p. 802).
+  - The Toolbox shows all its transitions, titles, generators and effects at once (p. 803).
+  - The bins of the Toolbox are Video Transitions, Audio Transitions, Titles, Generators and Effects (p. 803).
+  - The Effects bin has the Adjustment Clip (p. 803).
+  - OpenFX shows all its filters, transitions and generators at once. Its Filters bin has the filters (p. 803).
+  - Audio FX has the audio plugins (p. 803).
+  - A click at the right of an effect marks it as a favorite. The favorites show in a Favorites area at the bottom of the bin list (p. 804).
+  - vidcut: the bin list has Toolbox, Video Transitions, Titles, Generators, Effects, OpenFX and Filters.
+  - vidcut: each bin shows the cards of the Cut page tab, with their drags, double-clicks and menus.
+  - vidcut: on the Edit page, `gui.show` with `transitions`, `titles`, `generators` or `effects` opens the library at the bin. `effects` opens Filters.
+  - vidcut: Audio Transitions, Audio FX, the sort menu and the favorites are still to do ([todo](../todo/edit-page.md), [favorites](../todo/effects-library.md)).
+- **Index** (pp. 794, 804–810):
+  - The Index has three tabs: Edit Index, Tracks and Markers (p. 804).
+  - vidcut: `gui.show` with `edit_index`, `track_index` or `marker_index` opens the Index at the tab.
+- **Edit Index** (pp. 804–807):
+  - The Edit Index lists the events of the timeline as an EDL. Each clip and each transition is one event (pp. 804–805).
+  - When the playhead is on a clip, the list shows only the clips of the video track of that clip. The event of the clip is highlighted (p. 805).
+  - vidcut: the clip is the topmost enabled video clip at the playhead. With Show Audio Track Items, the list does not follow the playhead.
+  - vidcut: with each other filter, the list then shows only the rows of the filter on the track of that clip. The list can be empty.
+  - vidcut: a click on a row moves the playhead to the Record In of the row.
+  - The columns are #, Reel, Match, V, C, Dur, Source In, Source Out, Record Duration, Record In, Record Out and Name (pp. 805–806).
+  - The other columns are Comments, Source Start, Source End, Source Duration, Codec, Source FPS, Resolution, Color, Notes, EDL Clip Name and Marker Keywords (p. 806).
+  - vidcut: the Edit Index has no Reel, Match, Comments, EDL Clip Name and Marker Keywords. vidcut has no reel names, clip conflicts, EDL comments or marker keywords.
+  - The # of an event is the number of the clip on the Thumbnail timeline of the Color page (p. 805).
+  - vidcut: the other rows count on from the last of those numbers, in the order of their Record In. The rows are in the order of their numbers.
+  - C is C for a cut and D for a transition. Dur is the length of a transition in frames (p. 805).
+  - vidcut: a row of a transition has its Record In, Record Out, Record Duration and name. It has no source timecodes.
+  - Color has the colors of the flags and the markers of the clip (p. 806).
+  - vidcut: Color has the colors of the markers in the clip. vidcut has no flags.
+  - vidcut: Notes has the notes of the markers in the clip: those of its media, then those of the timeline.
+  - vidcut: a clip on an audio track shows the codec of its sound, and no resolution.
+  - A right-click on a column header shows or hides a column. A drag of a header moves the column. A drag of the border between two columns changes their widths (p. 806).
+  - A layout of the columns can be saved, called up and deleted (p. 806). vidcut: still to do ([todo](../todo/edit-page.md)).
+  - The option menu has these filters (pp. 806–807): Show All, Show Active Track Items, Show Video Track Items and Show Audio Track Items.
+  - The other filters are Show Flags, Show Markers, Show Clip Colors, Show Through Edits, Show Offline Clips and Show Clip Conflicts (pp. 806–807).
+  - The last filters are the clips with speed, composite or transform effects, with filters, stills and freeze frames, compound clips and VFX Connect clips (p. 807).
+  - Show Markers, Show Flags and Show Clip Colors have a submenu with each color (p. 807).
+  - vidcut: the menu has these filters, except Show Flags, Show Clip Conflicts and Show VFX Connect Clips. Show Compound Clips shows the compound clips.
+  - vidcut: Show Active Track Items shows the target track and the audio tracks of the source controls. With the playhead on a clip, only the rows on the track of that clip stay.
+  - vidcut: Show Offline Clips shows the clips with no media, and the clips whose media file is missing or removed from the Media Pool.
+  - Export Edit Index in the option menu writes the list to a .csv file or to a tab-delimited .txt file (p. 807).
+  - vidcut: the file has the shown columns, in their order. It has the rows of the filter, also when the playhead limits the list.
+  - vidcut: `timeline.index` gives the rows, and with `out` it writes the file.
+- **Tracks** (pp. 808–809):
+  - The Tracks tab lists the tracks of the timeline. A click on a row selects the track (p. 808).
+  - The columns are Color, #, Name, the track controls, Format, Monitor and ADC (p. 808).
+  - The track controls are Lock, Enable, Solo and Mute (p. 808).
+  - A drag of the number in # moves the track. A click in Name renames the track (p. 808).
+  - A right-click on a row gives Change Track Color, Change Track Type to and Delete Tracks (pp. 808–809).
+  - The option menu includes or excludes the video, audio and subtitle tracks (p. 809).
+  - vidcut: the tab has #, Name, Lock, Enable, Solo, Mute and Format. Ctrl or Shift with a click adds a track to the selection.
+  - vidcut: Delete Tracks removes the selected tracks, with their clips, in one undo step.
+  - vidcut: the Color column, Change Track Color, the drag of #, Monitor and ADC are still to do ([todo](../todo/edit-page.md)).
+- **Markers** (pp. 809–810):
+  - The Markers tab lists the markers of the timeline and of the clips (p. 809).
+  - The option menu shows all the markers, or only the markers of one color (p. 809).
+  - A click on a column header sorts the list. A right-click on a header shows or hides a column (p. 809).
+  - A double-click on a marker moves the playhead to it (p. 809).
+  - A click in the Name, Notes or Keyword field changes its text (p. 809).
+  - The search finds markers by their name (p. 809).
+  - The tab has a Thumbnail view and a List view. Export as PDF writes a report of the markers (pp. 809–810).
+  - vidcut: the tab lists the markers of the timeline, with Color, Name, Record In, Duration and Notes. A change of the text sends `markers.set`.
+  - vidcut: the clip markers, the Thumbnail view and the PDF are still to do ([todo](../todo/edit-page.md)).
 - **Viewers** (pp. 810–815):
   - The Source Viewer shows the clips of the Media Pool. The Timeline Viewer shows the frame at the playhead of the timeline (p. 810).
   - vidcut: the Source Viewer is at the left, and the Timeline Viewer is at the right.

@@ -782,6 +782,7 @@ mod tests {
             buses: Vec::new(),
             bus: 0,
             range: (0, frames),
+            lead: 0,
             name: "plan".into(),
             colors: None,
         }

@@ -7,11 +7,11 @@ use vidcut_core::model::{Clip, Media, Project, RenderRange};
 use vidcut_core::ops::clip_filter;
 use vidcut_core::render::VideoPiece;
 use vidcut_core::request::{ClipLabel, Page};
-use vidcut_core::time::format_timecode;
 
 use super::color_groups::group_items;
 use super::theme;
 use super::tiles;
+use super::versions::{remote_in_use, version_items, version_label};
 use super::workspace::{Workspace, dim};
 use crate::live::PlayerId;
 
@@ -39,6 +39,8 @@ struct Thumb {
     name: String,
     codec: Option<String>,
     group: Option<String>,
+    version: String,
+    remote: Option<usize>,
 }
 
 fn look(p: &Project, settings: &[u8], c: &Clip, m: Option<&Media>) -> String {
@@ -53,16 +55,7 @@ fn look(p: &Project, settings: &[u8], c: &Clip, m: Option<&Media>) -> String {
 }
 
 pub(super) fn source_timecode(p: &Project, c: &Clip, frame: i64) -> String {
-    let Some(m) = p.media(&c.media) else {
-        return format_timecode(frame, p.fps(), 0, false);
-    };
-    let source_rate = p.settings.fps;
-    let rate = m.rate(source_rate);
-    let per = vidcut_core::render::per_frame(m, source_rate, p.fps());
-    let start = m.timecode_at(rate).round() as i64;
-    let first = vidcut_core::render::shown_frame(per, frame as f64 + c.phase);
-    let drop = m.info.timecode.as_ref().is_some_and(|tc| tc.drop_frame);
-    format_timecode(first, rate, start, drop)
+    vidcut_core::ops::index::source_timecode(p, c, frame)
 }
 
 fn thumbs(p: &Project, filtered: bool) -> Vec<Thumb> {
@@ -90,6 +83,8 @@ fn thumbs(p: &Project, filtered: bool) -> Vec<Thumb> {
                 name: p.clip_name(c).unwrap_or_default(),
                 codec,
                 group: c.color_group.clone(),
+                version: version_label(p, c),
+                remote: remote_in_use(c),
             }
         })
         .collect()
@@ -124,6 +119,10 @@ impl Workspace {
         let mut apply = None;
         let group = self.current_color_group();
         let mut grouping = None;
+        let mut versioning = None;
+        let tied = (current.map(|i| &list[i])).and_then(|t| Some((t.media.as_str(), t.remote?)));
+        let sharing = |t: &Thumb| tied == Some((t.media.as_str(), t.remote.unwrap_or(0)));
+        let shared = list.iter().filter(|t| sharing(t)).count() > 1;
         let shown = egui::ScrollArea::horizontal()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -167,6 +166,7 @@ impl Workspace {
                             }
                             let text = match (label, &t.codec) {
                                 (ClipLabel::Codec, Some(codec)) => codec.as_str(),
+                                (ClipLabel::Version, _) => t.version.as_str(),
                                 _ => t.name.as_str(),
                             };
                             let shade = match current == Some(i) {
@@ -178,11 +178,32 @@ impl Workspace {
                                 true => format!("{}  {text}", egui_phosphor::regular::LINK),
                                 false => text.to_string(),
                             };
-                            let under = ui.add(
-                                egui::Label::new(RichText::new(text).small().color(shade))
-                                    .truncate()
-                                    .sense(Sense::click()),
-                            );
+                            let badge = grading && shared && sharing(t);
+                            let label = |ui: &mut egui::Ui| {
+                                ui.add(
+                                    egui::Label::new(RichText::new(&text).small().color(shade))
+                                        .truncate()
+                                        .sense(Sense::click()),
+                                )
+                            };
+                            let under = match badge {
+                                false => label(ui),
+                                true => {
+                                    let link = RichText::new(egui_phosphor::regular::LINK)
+                                        .small()
+                                        .color(theme::REMOTE_LINK);
+                                    let right = egui::Layout::right_to_left(egui::Align::Center);
+                                    let left = egui::Layout::left_to_right(egui::Align::Center);
+                                    ui.horizontal(|ui| {
+                                        ui.with_layout(right, |ui| {
+                                            ui.label(link);
+                                            ui.with_layout(left, label).inner
+                                        })
+                                        .inner
+                                    })
+                                    .inner
+                                }
+                            };
                             if under.double_clicked() {
                                 cycle = true;
                             }
@@ -196,6 +217,12 @@ impl Workspace {
                             apply = Some(t.clip.clone());
                         }
                         picture.context_menu(|ui| {
+                            if grading {
+                                let mut act = None;
+                                version_items(ui, p, &t.clip, &mut act);
+                                versioning = act.map(|a| (a, t.clip.clone()));
+                                ui.separator();
+                            }
                             if grading && current == Some(i) {
                                 let mut act = None;
                                 group_items(ui, p, (&t.clip, group.as_deref()), &mut act);
@@ -239,6 +266,14 @@ impl Workspace {
             json!({ "from": from, "clips": clips })
         });
         let grouping = grouping.map(|(act, _)| (act, takers("")));
+        let versioning = versioning.map(|(act, clip)| {
+            let all = takers("");
+            let clips = match all.contains(&clip) {
+                true => all,
+                false => vec![clip.clone()],
+            };
+            (act, (clip, clips))
+        });
         self.export.strip = Some(strip);
         if let Some(params) = apply {
             self.send("grade.apply", params);
@@ -246,10 +281,14 @@ impl Workspace {
         if let Some((act, clips)) = grouping {
             self.group_act(act, clips);
         }
+        if let Some((act, clips)) = versioning {
+            self.version_act(act, clips);
+        }
         if cycle {
             self.export.clip_label = match label {
                 ClipLabel::Codec => ClipLabel::Name,
-                ClipLabel::Name => ClipLabel::Codec,
+                ClipLabel::Name => ClipLabel::Version,
+                ClipLabel::Version => ClipLabel::Codec,
             };
         }
         if let Some(p) = pick {
@@ -301,6 +340,14 @@ impl Workspace {
             { "method": "timeline.set", "params": { "render": RenderRange::InOut } },
         ]);
         self.send("apply", json!({ "commands": commands }));
+    }
+
+    pub(super) fn strip_targets(&self) -> Vec<String> {
+        let Some(s) = self.export.strip.as_ref() else {
+            return self.color_clip().into_iter().collect();
+        };
+        let current = top_at(&s.thumbs, self.snap.timeline.position);
+        targets(&s.thumbs, &self.snap.selection.thumbnails, current, "")
     }
 
     pub(super) fn strip_grades(&self) -> Option<(String, Vec<String>)> {

@@ -285,6 +285,8 @@
     - Pan and Tilt are the move of the matrix, m02 and m12, in pixels.
     - Zoom is the mean length of the first two columns of the matrix.
     - Rotate is the turn in radians. It is positive for a counter-clockwise turn on the screen.
+    - The graph has no number for Perspective 3D.
+    - A box that is turned off after a track does not hide its curve or its number.
   - Clear Selected Track Data removes the matrices of the frames in a box that is dragged in the graph.
     - It removes the whole matrix of each frame, also when the box covers only one curve.
     - In a gap, the window is on the straight line between its places at the ends of the gap. The graph draws a straight curve over the gap.
@@ -294,9 +296,12 @@
   - A trim of the head of the clip does not move the track. The track stays on the source frames.
   - In Clip mode, a change of a window value moves the window on all frames.
   - In Frame mode, a change adds a keyframe to the graph, on the frame of the playhead.
+    - A change of Aspect, Soft 1, Opacity, Inside, Outside or a point of a polygon also adds a keyframe.
+    - Each of these values blends linearly between the keyframes, as Size does.
     - The graph has a keyframe on frame 0. A track adds keyframes to the graph on the frame where it starts and on the frame where it stops.
     - These keyframes keep the Clip mode values. A change blends linearly from the keyframe before it to the keyframe after it.
-    - After the last keyframe, the values hold. A change in Clip mode adds the same change at each keyframe.
+    - After the last keyframe, the values hold. A change of Size or Pan in Clip mode adds the same change at each keyframe.
+      - vidcut: a change of another number in Clip mode also adds the same change at each keyframe ([todo](../todo/window-tracking.md)).
     - Delete Keyframe removes the keyframe at the playhead. The values then blend between the keyframes that stay.
     - The keyframes of the graph are not in the Keyframes panel.
   - Reset Track Data on Active Window removes the track and the keyframes of the graph. The window then has its values of frame 0 on all frames.
@@ -330,7 +335,9 @@
     - A curve takes the rule of the circle. A gradient window takes no track: `grade.window.track.set` refuses one.
     - `grade.window.track.set` puts the matrices on a curve as they are. The pivot of a paste onto a curve is not there yet ([todo](../todo/window-tracking.md)).
     - `grade.window.set` with `frame_mode` makes a change in Frame mode. Without it, a change acts as in Clip mode.
-      - The `moves` of a window are its Frame mode keyframes. Each holds what it adds to Size, Pan, Tilt and Rotate on its frame.
+      - The `moves` of a window are its Frame mode keyframes. Each holds what it adds to the numbers of the window on its frame.
+      - These numbers are Size, Aspect, Pan, Tilt, Rotate, Opacity, the softness values and the points of the shape.
+      - A change of the number of points of a shape acts as in Clip mode.
       - A change in Frame mode goes to the keyframe on its frame. A new keyframe first takes the values that the window has there.
       - The first keyframe goes on the first frame of the clip. `grade.window.track.set` adds keyframes on the first and the last frame of the track.
       - A change in Clip mode changes the window values. Each keyframe moves by the same change.
@@ -367,8 +374,10 @@
       - The job takes the clip and the start frame when it starts. A move of the playhead during the job does not change them.
       - A change of the window or of the clip during the job refuses the track.
       - The palette tracks the windows of a clip grade only.
-    - In Frame mode, a change of Size, Pan, Tilt or Rotate in the viewer or in the Window palette goes to a Frame mode keyframe.
-      - vidcut: in Frame mode, a change of the shape acts as in Clip mode ([todo](../todo/window-tracking.md)).
+    - In Frame mode, a change of a number of the window in the viewer or in the Window palette goes to a Frame mode keyframe.
+      - vidcut: in Frame mode, On, Invert, Mask, the name and the softness points of a curve change as in Clip mode.
+      - vidcut: in Frame mode, Inside and Outside of a curve with softness points also change as in Clip mode.
+      - vidcut: in Frame mode, a new point or a removed point acts as in Clip mode.
       - On a group grade, a change acts as in Clip mode.
     - The viewer shows each window at its place on the frame, with its track and its Frame mode keyframes. A drag of a tracked window acts through its track.
     - vidcut: the Tracker graph draws Pan, Tilt, Zoom and Rotate of each matrix of the track as curves. Its numbers are those of the playhead frame.
@@ -380,7 +389,6 @@
       - The Options menu has Reset Track Data on Active Window, Clear Selected Track Data and Delete Keyframe.
       - Show Track, Copy Track Data and Paste Track Data are not in the menu yet ([todo](../todo/window-tracking.md)).
       - `gui.page` sets the height of the curves (`tracker_height`) and the zoom in time (`tracker_zoom`). `gui.state` shows them.
-      - The graph has no curve for Perspective 3D ([todo](../todo/window-tracking.md)).
     - vidcut: a track stops at the first and the last frame of the clip, also under a transition ([todo](../todo/window-tracking.md)).
 
 Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.window.convert`, `grade.window.copy`, `grade.window.paste`, `grade.window.track.set`, `grade.window.track.clear`, `grade.window.track.run`, `grade.window.move.add` and `grade.window.move.remove`.

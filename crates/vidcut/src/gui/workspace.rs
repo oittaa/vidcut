@@ -134,6 +134,7 @@ pub struct Workspace {
     pub(super) audio_page: super::audio_page::AudioPage,
     pub(super) automation: super::timeline::automation::AutomationView,
     pub(super) edit_page: super::edit_page::EditPage,
+    pub(super) index_view: super::edit_index::IndexView,
     pub(super) overlay_area: Option<egui::Rect>,
     pub(super) page_clips: super::edit_page::PageClips,
     pub(super) key_tray: bool,
@@ -173,6 +174,7 @@ pub struct Workspace {
     pub(super) sync_clips: super::sync_clips::SyncClips,
     pub(super) gallery: super::gallery::Gallery,
     pub(super) color_groups: super::color_groups::ColorGroups,
+    pub(super) versions: super::versions::Versions,
 }
 
 const ALONE: [&str; 10] = [
@@ -186,6 +188,13 @@ const ALONE: [&str; 10] = [
     "edit.slide",
     "edit.delete",
     "edit.split",
+];
+
+const LEVELS: [(&str, Action, f64); 4] = [
+    ("Increase Audio Level 1dB", Action::LouderBy1, 1.0),
+    ("Decrease Audio Level 1dB", Action::QuieterBy1, -1.0),
+    ("Increase Audio Level 3dB", Action::LouderBy3, 3.0),
+    ("Decrease Audio Level 3dB", Action::QuieterBy3, -3.0),
 ];
 
 fn alone(method: &str, params: &mut Value) {
@@ -287,6 +296,7 @@ impl Workspace {
             audio_page: Default::default(),
             automation: Default::default(),
             edit_page: Default::default(),
+            index_view: Default::default(),
             overlay_area: None,
             page_clips: Default::default(),
             key_tray: false,
@@ -324,6 +334,7 @@ impl Workspace {
             sync_clips: Default::default(),
             gallery: Default::default(),
             color_groups: Default::default(),
+            versions: Default::default(),
         }
     }
 
@@ -354,10 +365,7 @@ impl Workspace {
             *on = true;
             return;
         }
-        if self.effects_page.page == Page::Edit
-            && let Some(on) = self.edit_page.panel(panel)
-        {
-            *on = true;
+        if self.effects_page.page == Page::Edit && self.edit_page.show(panel) {
             return;
         }
         match panel {
@@ -389,6 +397,10 @@ impl Workspace {
             }
             GuiPanel::Inspector => self.left = LeftTab::Inspector,
             GuiPanel::Keyframes => self.left = LeftTab::Keyframes,
+            GuiPanel::KeyframeWindow => {
+                self.edit_page.keyframes = true;
+                self.edit_page.key_window = true;
+            }
             GuiPanel::Metadata => self.show_metadata_strip(true),
             GuiPanel::ClipInfo => self.open_clip_info(None),
             GuiPanel::ManageRenderCache => self.open_cache_manager(ctx),
@@ -415,8 +427,13 @@ impl Workspace {
             | GuiPanel::Dynamics
             | GuiPanel::Pan
             | GuiPanel::DialogueLeveler
+            | GuiPanel::Insert
             | GuiPanel::Meters
-            | GuiPanel::SourceViewer => {}
+            | GuiPanel::SourceViewer
+            | GuiPanel::EffectsLibrary
+            | GuiPanel::EditIndex
+            | GuiPanel::TrackIndex
+            | GuiPanel::MarkerIndex => {}
         }
     }
 
@@ -457,6 +474,26 @@ impl Workspace {
                 {
                     return Err("The Source Viewer is on the Edit page".into());
                 }
+                live::GuiChange::Show(GuiPanel::KeyframeWindow)
+                | live::GuiChange::Close(GuiPanel::KeyframeWindow)
+                    if self.effects_page.page != Page::Edit =>
+                {
+                    return Err("The Keyframe Editor window is on the Edit page".into());
+                }
+                live::GuiChange::Show(
+                    GuiPanel::EffectsLibrary
+                    | GuiPanel::EditIndex
+                    | GuiPanel::TrackIndex
+                    | GuiPanel::MarkerIndex,
+                )
+                | live::GuiChange::Close(
+                    GuiPanel::EffectsLibrary
+                    | GuiPanel::EditIndex
+                    | GuiPanel::TrackIndex
+                    | GuiPanel::MarkerIndex,
+                ) if self.effects_page.page != Page::Edit => {
+                    return Err("The Effects Library and the Index are on the Edit page".into());
+                }
                 live::GuiChange::Show(GuiPanel::TitleText) => self.type_title_text()?,
                 live::GuiChange::Show(GuiPanel::TextPlusText) => self.type_text_plus_text()?,
                 live::GuiChange::Show(panel) => self.show_panel(panel, ctx),
@@ -464,9 +501,12 @@ impl Workspace {
                 live::GuiChange::Dynamics(track) => self.open_track_dynamics(&track)?,
                 live::GuiChange::Pan(track) => self.open_track_pan(&track)?,
                 live::GuiChange::Leveler(track) => self.open_track_leveler(&track)?,
+                live::GuiChange::Insert(track, n) => self.open_insert(&track, n)?,
                 live::GuiChange::Close(panel) => self.close_panel(panel),
                 live::GuiChange::ViewerOverlay(on) => self.viewer_overlay(on),
-                live::GuiChange::Automation(tracks) => self.set_automation(tracks)?,
+                live::GuiChange::Automation(tracks, pencil) => {
+                    self.set_automation(tracks, pencil)?
+                }
                 live::GuiChange::Page(
                     Page::Edit | Page::Effects | Page::Color | Page::Export | Page::Audio,
                 ) if self.project().is_none() => {
@@ -532,10 +572,7 @@ impl Workspace {
             *on = false;
             return;
         }
-        if self.effects_page.page == Page::Edit
-            && let Some(on) = self.edit_page.panel(panel)
-        {
-            *on = false;
+        if self.effects_page.page == Page::Edit && self.edit_page.close(panel) {
             return;
         }
         match panel {
@@ -604,7 +641,14 @@ impl Workspace {
             GuiPanel::Dynamics => self.close_track_dynamics(),
             GuiPanel::Pan => self.close_track_pan(),
             GuiPanel::DialogueLeveler => self.close_track_leveler(),
-            GuiPanel::Meters | GuiPanel::SourceViewer => {}
+            GuiPanel::Insert => self.close_insert(),
+            GuiPanel::KeyframeWindow => self.edit_page.key_window = false,
+            GuiPanel::Meters
+            | GuiPanel::SourceViewer
+            | GuiPanel::EffectsLibrary
+            | GuiPanel::EditIndex
+            | GuiPanel::TrackIndex
+            | GuiPanel::MarkerIndex => {}
         }
     }
 
@@ -616,8 +660,12 @@ impl Workspace {
         let edit = (self.effects_page.page == Page::Edit).then_some(self.edit_page);
         let media = match (audio, edit) {
             (Some(a), _) => a.media,
-            (_, Some(e)) => e.media,
+            (_, Some(e)) => e.shows(super::edit_page::EditLeft::Media),
             (None, None) => self.left == LeftTab::Pool,
+        };
+        let edit_open = |panel: GuiPanel, other: bool| match edit {
+            Some(e) => e.open(panel).unwrap_or(false),
+            None => other,
         };
         let inspector = match (audio, edit) {
             (Some(a), _) => a.inspector,
@@ -638,18 +686,37 @@ impl Workspace {
             (GuiPanel::Media, media),
             (GuiPanel::SyncBin, self.left == LeftTab::SyncBin),
             (GuiPanel::SyncClips, self.sync_clips.open),
-            (GuiPanel::Transitions, self.left == LeftTab::Transitions),
-            (GuiPanel::Titles, self.left == LeftTab::Titles),
+            (
+                GuiPanel::Transitions,
+                edit_open(GuiPanel::Transitions, self.left == LeftTab::Transitions),
+            ),
+            (
+                GuiPanel::Titles,
+                edit_open(GuiPanel::Titles, self.left == LeftTab::Titles),
+            ),
             (
                 GuiPanel::Effects,
-                self.left == LeftTab::Effects && self.effects_tab == EffectsTab::Video,
+                edit_open(
+                    GuiPanel::Effects,
+                    self.left == LeftTab::Effects && self.effects_tab == EffectsTab::Video,
+                ),
             ),
             (
                 GuiPanel::Generators,
-                self.left == LeftTab::Effects && self.effects_tab == EffectsTab::Generators,
+                edit_open(
+                    GuiPanel::Generators,
+                    self.left == LeftTab::Effects && self.effects_tab == EffectsTab::Generators,
+                ),
             ),
             (GuiPanel::Inspector, inspector),
-            (GuiPanel::Keyframes, self.left == LeftTab::Keyframes),
+            (
+                GuiPanel::Keyframes,
+                edit.map_or(self.left == LeftTab::Keyframes, |e| e.keyframes),
+            ),
+            (
+                GuiPanel::KeyframeWindow,
+                edit.is_some_and(|e| e.keyframes && e.key_window),
+            ),
             (GuiPanel::Metadata, self.metadata_strip),
             (GuiPanel::ClipInfo, self.clip_info.open),
             (GuiPanel::ManageRenderCache, self.cache_manager.open),
@@ -674,8 +741,19 @@ impl Workspace {
             (GuiPanel::Dynamics, self.track_dynamics_open()),
             (GuiPanel::Pan, self.track_pan_open()),
             (GuiPanel::DialogueLeveler, self.track_leveler_open()),
+            (GuiPanel::Insert, self.insert_open()),
             (GuiPanel::Meters, audio.is_some_and(|a| a.meters)),
             (GuiPanel::SourceViewer, edit.is_some_and(|e| e.source)),
+            (
+                GuiPanel::EffectsLibrary,
+                edit_open(GuiPanel::EffectsLibrary, false),
+            ),
+            (GuiPanel::EditIndex, edit_open(GuiPanel::EditIndex, false)),
+            (GuiPanel::TrackIndex, edit_open(GuiPanel::TrackIndex, false)),
+            (
+                GuiPanel::MarkerIndex,
+                edit_open(GuiPanel::MarkerIndex, false),
+            ),
         ];
         let (edit, edits) = self.selected_edit_points();
         let page = self.effects_page.page;
@@ -742,6 +820,7 @@ impl Workspace {
             clip_label: self.export.clip_label,
             edit_job: self.export.editing.clone(),
             automation_rows: self.automation_rows_state(),
+            automation_pencil: self.automation.pencil,
         }
     }
 
@@ -844,6 +923,23 @@ impl Workspace {
 
     pub(super) fn project(&self) -> Option<&Project> {
         self.snap.project()
+    }
+
+    fn audio_level_menu(&mut self, ui: &mut egui::Ui) {
+        let bindings = self.snap.bindings.clone();
+        let clips = self.snap.selection.clips.clone();
+        ui.add_enabled_ui(!clips.is_empty(), |ui| {
+            ui.menu_button("Audio", |ui| {
+                for (label, action, by) in LEVELS {
+                    let item = egui::Button::new(label)
+                        .shortcut_text(bindings.first(action).unwrap_or_default());
+                    if ui.add(item).clicked() {
+                        self.send("clip.set", json!({ "clips": clips, "gain_by": by }));
+                        ui.close();
+                    }
+                }
+            });
+        });
     }
 
     pub(super) fn project_shared(&self) -> Option<Arc<Project>> {
@@ -1494,7 +1590,7 @@ impl Workspace {
             });
             ui.menu_button("Timeline", |ui| {
                 if ui.button("Keyframes").clicked() {
-                    self.left = LeftTab::Keyframes;
+                    self.open_keyframes();
                     ui.close();
                 }
                 let mut on = self.snap.audio_scrubbing;
@@ -1515,7 +1611,11 @@ impl Workspace {
                     ui.menu_button("Roll", |ui| self.roll_menu(ui));
                 });
             });
-            ui.menu_button("Clip", |ui| self.multicam_clip_menu(ui));
+            ui.menu_button("Clip", |ui| {
+                self.audio_level_menu(ui);
+                ui.separator();
+                self.multicam_clip_menu(ui);
+            });
             ui.menu_button("Mark", |ui| {
                 let shared = self.key_menu_why();
                 for cmd in super::keyframe_editor::KeyCmd::ALL {
@@ -1560,6 +1660,14 @@ impl Workspace {
                 let mut on = self.snap.show_upscale;
                 if ui.checkbox(&mut on, "Show Upscale").clicked() {
                     self.send("preferences.set", json!({ "viewer": { "upscale": on } }));
+                    ui.close();
+                }
+                let o = &mut self.timeline.options;
+                if ui
+                    .checkbox(&mut o.multiview, "Enable Multiview Edit Preview")
+                    .changed()
+                {
+                    o.save();
                     ui.close();
                 }
             });
@@ -1950,7 +2058,7 @@ impl Workspace {
             (Action::Copy, false, "edit.copy"),
             (Action::Cut, true, "edit.cut"),
         ] {
-            if !fired.pressed(action) || self.copy_editor_keys(cut) {
+            if !fired.pressed(action) || self.copy_editor_keys(cut) || self.copy_line_keys(cut) {
                 continue;
             }
             if !self.snap.selection.clips.is_empty() {
@@ -2265,6 +2373,14 @@ impl Workspace {
                 self.send(
                     "clip.fade_to_playhead",
                     json!({ "clips": self.snap.selection.clips, "fade": fade }),
+                );
+            }
+        }
+        for (_, action, by) in LEVELS {
+            if fired.pressed(action) && !self.snap.selection.clips.is_empty() {
+                self.send(
+                    "clip.set",
+                    json!({ "clips": self.snap.selection.clips, "gain_by": by }),
                 );
             }
         }
@@ -2742,6 +2858,30 @@ impl Workspace {
         } else {
             self.history.window.close();
         }
+        let edit = self.edit_page;
+        if edit.keyframes
+            && edit.key_window
+            && self.effects_page.page == Page::Edit
+            && self.snap.project.is_some()
+        {
+            let owner = self.main_window;
+            let mut window = std::mem::take(&mut self.key_editor.window);
+            let mut open = true;
+            super::dialog::separate_window(
+                &ctx,
+                &mut window,
+                owner,
+                &super::keyframe_editor::WINDOW,
+                &mut open,
+                |ui| self.keyframe_window(ui),
+            );
+            self.key_editor.window = window;
+            if !open {
+                self.edit_page.key_window = false;
+            }
+        } else {
+            self.key_editor.window.close();
+        }
         if self.snap.project.is_none() {
             self.set_page(Page::Cut);
             egui::CentralPanel::default().show(ui, |ui| self.start_screen(ui));
@@ -2785,6 +2925,7 @@ impl Workspace {
         if color {
             self.keep_color_group();
             self.color_group_windows(&ctx);
+            self.version_name_window(&ctx);
         }
         let pool = match self.left {
             LeftTab::Hidden => 0.0,
