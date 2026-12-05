@@ -131,11 +131,17 @@ fn kind_items(ui: &mut egui::Ui, l: &Listed, kind: VersionKind, act: &mut Option
             item(ui, true, "Load", VersionAct::Load(kind, n), act);
             item(ui, true, "Rename", VersionAct::Rename(kind, n), act);
             item(ui, !used, "Delete", VersionAct::Delete(kind, n), act);
-            for (key, text, on) in [
-                ("render_disabled", "Render Disabled", v.render_disabled),
-                ("flat_pass", "Enable Flat Pass", v.flat_pass),
+            let shown = v.render_disabled && !v.flat_pass;
+            for (key, text, on, ticked) in [
+                (
+                    "render_disabled",
+                    "Render Disabled",
+                    v.render_disabled,
+                    shown,
+                ),
+                ("flat_pass", "Enable Flat Pass", v.flat_pass, v.flat_pass),
             ] {
-                let mark = if on { CHECK } else { "   " };
+                let mark = if ticked { CHECK } else { "   " };
                 let flag = VersionAct::Flag(kind, n, key, !on);
                 item(ui, true, &format!("{mark}  {text}"), flag, act);
             }
