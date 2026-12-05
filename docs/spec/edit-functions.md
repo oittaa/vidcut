@@ -41,7 +41,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - A clip of another track across the insert frame is cut. Its second part moves right, and a gap stays.
     - The manual says that such a clip stays in place (p. 982).
   - The Insert item of the Timeline Viewer overlay does the same.
-  - Sync Lock is on for all tracks at first (p. 1075), and Auto Select too. A track stays as it is only when both are off.
+  - Sync Lock is on for all tracks at first (p. 1075). A track stays as it is only when its Sync Lock and its Auto Select are both off.
   - vidcut: every unlocked track opens at the frame (`edit.insert` with `across`). The tracks have no Sync Lock or Auto Select yet ([todo](../todo/edit-page.md)).
 - **Fit to Fill** (Shift+F11; pp. 986–988):
   - The source In–Out fills the timeline In–Out. The speed of the clip changes to fit.
