@@ -82,6 +82,7 @@ pub struct Source {
     pub sound_rows: BTreeMap<usize, Option<String>>,
     pub lead_sound: usize,
     pub fixed_tracks: bool,
+    pub backtime: bool,
 }
 
 #[derive(
@@ -637,7 +638,7 @@ fn is_main(p: &Project, ti: usize) -> bool {
 }
 
 pub fn append(p: &mut Project, src: &Source) -> Result<String> {
-    append_block(p, std::slice::from_ref(src), 0).map(only)
+    append_block(p, std::slice::from_ref(src), 0, false).map(only)
 }
 
 fn above_main_row(p: &mut Project) -> usize {
@@ -655,7 +656,12 @@ fn above_main_row(p: &mut Project) -> usize {
     tracks::nth(p, TrackKind::Audio, row.map_or(1, |k| k + 1))
 }
 
-pub fn append_block(p: &mut Project, srcs: &[Source], lead: i64) -> Result<Vec<String>> {
+pub fn append_block(
+    p: &mut Project,
+    srcs: &[Source],
+    lead: i64,
+    across: bool,
+) -> Result<Vec<String>> {
     let mut clips = make_clips(p, srcs)?;
     let (ti, end) = if srcs[0].track.is_none() && !clips.iter().any(|c| c.video) {
         let had = p.tracks_of(TrackKind::Audio).len();
@@ -666,7 +672,11 @@ pub fn append_block(p: &mut Project, srcs: &[Source], lead: i64) -> Result<Vec<S
         (ti, p.end())
     } else {
         let ti = home(p, &mut clips, &srcs[0])?;
-        (ti, p.tracks[ti].end())
+        let end = match across {
+            true => p.end(),
+            false => p.tracks[ti].end(),
+        };
+        (ti, end)
     };
     let start = end + lead.max(0);
     if srcs[0].decompose {
@@ -757,6 +767,27 @@ pub fn insert_at_block(
     compound::landed(p, ids, &srcs[0])
 }
 
+pub fn insert_across(p: &mut Project, srcs: &[Source], at: i64) -> Result<Vec<String>> {
+    if at < 0 {
+        return Err(Error::invalid("insert position before 0"));
+    }
+    let mut clips = make_clips(p, srcs)?;
+    let ti = home(p, &mut clips, &srcs[0])?;
+    open_all(p, at, block_len(&clips));
+    put(p, ti, clips, at, &srcs[0])
+}
+
+fn open_all(p: &mut Project, at: i64, len: i64) {
+    for ti in 0..p.tracks.len() {
+        if p.tracks[ti].locked {
+            continue;
+        }
+        split_at(p, ti, at);
+        shift_from(p, ti, at, len);
+    }
+    subtitles::remap(p, |x| Some(if x >= at { x + len } else { x }));
+}
+
 pub fn marked_start(
     p: &Project,
     srcs: &[Source],
@@ -765,7 +796,15 @@ pub fn marked_start(
 ) -> (i64, Vec<Source>) {
     let len: i64 = srcs.iter().map(|s| s.range.1 - s.range.0).sum();
     let gap = lead.unwrap_or(0).max(0);
+    let backtime = srcs.first().is_some_and(|s| s.backtime);
     match (p.marks.mark_in, p.marks.mark_out) {
+        (Some(i), Some(o)) if lead.is_none() && backtime => {
+            let srcs = fit_back(srcs, o - i);
+            (
+                o - srcs.iter().map(|s| s.range.1 - s.range.0).sum::<i64>(),
+                srcs,
+            )
+        }
         (Some(i), Some(o)) if lead.is_none() => (i, fit_to(srcs, o - i)),
         (Some(i), _) => (i + gap, srcs.to_vec()),
         (None, Some(o)) => (o - len, srcs.to_vec()),
@@ -786,6 +825,81 @@ fn fit_to(srcs: &[Source], len: i64) -> Vec<Source> {
         out.push(s);
     }
     out
+}
+
+fn fit_back(srcs: &[Source], len: i64) -> Vec<Source> {
+    let mut out: Vec<Source> = Vec::new();
+    let mut left = len;
+    for s in srcs.iter().rev() {
+        if left <= 0 {
+            break;
+        }
+        let mut s = s.clone();
+        s.range.0 = s.range.0.max(s.range.1 - left);
+        left -= s.range.1 - s.range.0;
+        out.insert(0, s);
+    }
+    out
+}
+
+pub fn fit_to_fill_block(p: &mut Project, srcs: &[Source], at: i64) -> Result<Vec<String>> {
+    let srcs: Vec<Source> = srcs
+        .iter()
+        .map(|s| Source {
+            decompose: false,
+            ..s.clone()
+        })
+        .collect();
+    let mut clips = make_clips(p, &srcs)?;
+    let ti = home(p, &mut clips, &srcs[0])?;
+    let (a, b) = match (p.marks.mark_in, p.marks.mark_out) {
+        (Some(i), Some(o)) if i < o => (i, o),
+        _ => fill_range(&p.tracks[ti], at)?,
+    };
+    let total = block_len(&clips);
+    let speed = total as f64 / (b - a) as f64;
+    if !Speed::RANGE.contains(&speed) {
+        return Err(Error::invalid(format!(
+            "the fill needs {}%, out of 0.01% to 100000%",
+            Speed::percent(speed)
+        )));
+    }
+    let mut done = 0;
+    let mut start = 0;
+    for c in &mut clips {
+        done += c.duration;
+        let end = (done as f64 / speed).round() as i64;
+        if c.takes_speed() && speed != 1.0 {
+            c.speed = Some(Speed::constant(speed));
+        }
+        c.duration = end - start;
+        start = end;
+    }
+    clips.retain(|c| c.duration > 0);
+    put_over(p, ti, clips, a, &srcs[0])
+}
+
+fn fill_range(t: &Track, at: i64) -> Result<(i64, i64)> {
+    if at < 0 {
+        return Err(Error::invalid("the playhead is before 0"));
+    }
+    if let Some(ci) = t.clip_at(at) {
+        return Ok((t.clips[ci].start, t.clips[ci].end()));
+    }
+    let a = t
+        .clips
+        .iter()
+        .map(Clip::end)
+        .filter(|&e| e <= at)
+        .max()
+        .unwrap_or(0);
+    let b = t.clips.iter().map(|c| c.start).filter(|&s| s > at).min();
+    b.map(|b| (a, b)).ok_or_else(|| {
+        Error::invalid(format!(
+            "no clip or gap on {} under the playhead to fill",
+            t.id
+        ))
+    })
 }
 
 pub fn overwrite(p: &mut Project, src: &Source, at: i64) -> Result<String> {
@@ -3951,14 +4065,7 @@ fn paste_room(p: &Project, clips: &[TrackClip], at: i64) -> Result<i64> {
 
 pub fn paste_open_all(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String>> {
     let len = paste_room(p, clips, at)?;
-    for ti in 0..p.tracks.len() {
-        if p.tracks[ti].locked {
-            continue;
-        }
-        split_at(p, ti, at);
-        shift_from(p, ti, at, len);
-    }
-    subtitles::remap(p, |x| Some(if x >= at { x + len } else { x }));
+    open_all(p, at, len);
     paste(p, clips, at)
 }
 

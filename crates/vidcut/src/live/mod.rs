@@ -4947,6 +4947,7 @@ impl Live {
                     | Request::EditInsert { .. }
                     | Request::EditOverwrite { .. }
                     | Request::EditRippleOverwrite { .. }
+                    | Request::EditFitToFill { .. }
                     | Request::EditPlaceOnTop { .. }
                     | Request::EditSourceOverwrite { .. }
             )
