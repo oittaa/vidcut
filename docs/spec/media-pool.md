@@ -264,6 +264,8 @@
   - A clip of it on a timeline has a multicam badge left of its name (p. 1039).
     - A clip on a video track shows the picture of its angle. A clip on an audio track plays the sound of its angle.
   - **Open in Timeline** in the menu of the pool item or of a clip opens the multicam clip in the timeline (p. 1040).
+    - vidcut: a multicam clip is a compound clip. Thus on the Cut page, its clip menu has no Open in Timeline, and its Decompose in Place is gray ([§8.18](compound-clips.md#818-compound-clips-pp-10521054-1126)).
+    - vidcut: on the Cut page, Open in Timeline of a multicam clip is only in the menu of the pool item.
     - Each angle has one video track and one audio track. V1 and A1 hold Angle 1, V2 and A2 hold Angle 2, and so on (1 case).
     - The tracks have the angle names (1 case). A track with a new name gives the angle that name (p. 1040).
     - The clips lie at the places of the layout, and the ruler starts at its start timecode (1 case).

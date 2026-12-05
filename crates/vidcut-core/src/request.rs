@@ -8473,7 +8473,8 @@ pub struct TimelineOptions {
     pub trim_to_audio: Option<bool>,
     /// Linked Selection: a click selects a clip and the clips linked to it,
     /// and an edit acts on them all. Off, the linked parts show apart, and
-    /// each acts alone.
+    /// each acts alone. The Cut page acts as if it is on; `gui.state` gives
+    /// the stored value.
     #[serde(default)]
     pub linked_selection: Option<bool>,
     /// Trim with Safe Edit: a trim stops at the neighboring clip.

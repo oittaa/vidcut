@@ -163,6 +163,7 @@
 | Alt+D | Ducking of the selected clip's track on or off (X11) |
 | Ctrl+D | Change clip or dissolve duration |
 | R† | Change clip speed (D48) |
+| T (Edit page) | Transform handles on the selected clip, on or off (§8.15) |
 | Shift+T | Crop handles on the selected clip, on or off (§8.15) |
 | Shift+` | The handles of the viewer's tool, off or on (§8.16) |
 | Wheel / Alt+wheel over the picture, with the Transform handles | Zoom / turn it (§8.15) |
