@@ -36,7 +36,7 @@
        - A move of the picture does not move the grid.
        - A rotation turns the picture, and the cells stay square to the frame.
   4. The Color page grade runs after the Edit effects. Outside a zoomed-out picture stays black `(0, 0, 0)` with no grey border.
-     - On a zoomed-out blurred edge with Use Alpha on, the grade multiplies the halo cleanly with no dark or bright rim.
+     - On a zoomed-out blurred edge with Use Alpha on, the grade multiplies the halo with no dark or bright rim.
      - Over an empty gap, the grade changes the black.
      - The zoom does not move a Circle window on the frame. Its soft edge is smooth, not in the cells of a Mosaic Blur.
   5. Composite Mode and Opacity mix the opaque result (black outside any Zoom or Crop) over the tracks below in float before the 8-bit clip.
@@ -329,7 +329,7 @@
   - A grade from a still goes into the grade of the open mode (p. 3380).
   - Collapse Group Grades puts the Pre-Clip nodes before the nodes of the clip grade, and the Post-Clip nodes after them. The clip leaves its group (p. 3381).
   - Groups have versions. A smart filter, Grouped > Current Group, shows the clips of the current group (pp. 3377, 3381).
-- **Measured**:
+- **Resolve:**
   - The menu of the thumbnail at the playhead has these group items:
     - Collapse Group Grades, Add into Current Group, Add into a New Group, Remove from Group and Groups.
   - It has no Apply Grade. The menu of another thumbnail has Apply Grade and no group items.
@@ -368,7 +368,7 @@
     - Add Node lists the shared nodes. A copy in a group grade has the badge and the lock.
     - A change of the copy goes to each copy. A change of another copy, with its lock, goes to it.
     - Apply Grade of a still with a copy, in a group mode, gives a linked copy.
-  - Undo works on each clip and each mode alone. Some group items are not undo steps ([gotchas](../gotchas.md#resolves-edits)).
+  - Undo works on each clip and each mode alone.
   - Each timeline keeps its own mode of the Node Editor.
 - vidcut:
   - `color_group.add` makes a group of clips and gives its ID (`cg1`). Add into a New Group opens the Group Name dialog for it.

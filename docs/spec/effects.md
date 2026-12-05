@@ -30,7 +30,7 @@
     - The clip under the playhead is the clip on the highest video track.
     - With no clip that can take an effect, the list shows No Results Found.
     - The list has only the video effects ([todo](../todo/effects-library.md)).
-  - vidcut: on the Color page, the effect goes only to the current clip. It goes into the effects of the clip, because a node takes no effect yet ([todo](../todo/color-page.md)).
+  - vidcut: on the Color page, the effect goes only to the current clip. It goes into the effects of the clip ([todo](../todo/color-page.md)).
   - vidcut: on the Effects page, Shift+Space opens the Select Tool window, and Effects Search does not open.
   - A generator takes no effect. A drag on the Cut page, a drag on the Edit page and the scripting API add none.
   - vidcut: `effects.add` refuses a generator. A drag of a card onto a generator does nothing, and the double-click and Add to Selected Clips skip it.
@@ -49,16 +49,13 @@
   - On an effect that is off, Reset does nothing.
   - The effects of a clip work in their order, from the top.
 - **Onscreen controls** (pp. 622, 766, 771, 815, 1212, 3074–3075, 3492):
-  - Some effects have controls in the viewer. The Effects Overlay mode of the viewer shows them.
   - The Tools row of the Cut page has Effects Overlay, with Open FX Overlay and Fusion Overlay (pp. 766, 771).
   - The Transform Mode menu of the Edit page has OpenFX Overlay and Fusion Overlay (p. 815).
-  - On the Edit and Color pages, a pick of an effect with controls in the Inspector puts the viewer in Open FX Overlay (p. 3492).
-  - Usually an effect sets this mode when it opens (p. 622).
   - Shift+` turns the current viewer overlay off and on (pp. 622, 1212, 3074–3075).
   - In the Edit page viewer:
     - The Transform Mode menu has Transform, Crop, Dynamic Zoom, Open FX Overlay, Fusion Overlay, Annotations, Immersive and Smart Reframe, in this order.
     - View > Viewer Overlay has Toggle On/Off (Shift+`) and the same modes. A check mark shows the current mode.
-    - A new effect does not change the mode. A pick of an effect in the Inspector does not change it either. The manual text is not correct here.
+    - A new effect does not change the mode. A pick of an effect in the Inspector does not change it either.
     - A new effect becomes the selected effect of the Inspector, with a red title. A click on the title of an effect selects it.
     - Open FX Overlay shows the controls of the selected effect only. The controls of two effects never show at once.
     - The selected effect shows its control also while it is collapsed, and while the Video tab is open.
@@ -84,7 +81,7 @@
       - A press 7.8, 13.1 or 21.9 pixels right of the middle does not grab it. Then the drag changes nothing.
     - On a clip, a drag away from the control changes nothing. The effect and the Transform of the clip stay.
     - On a value with keyframes, a drag puts a keyframe at the playhead. One Ctrl+Z removes the change and the keyframe.
-  - Measured in the Cut page viewer:
+  - In the Cut page viewer:
     - The Tools row has Transform, Crop, Dynamic Zoom, Composite, Speed, Stabilization, Lens Correction, Color, Audio and Effects Overlay.
     - A click on Effects Overlay lights it. A row comes under it: a switch, and Open FX Overlay and Fusion Overlay as two parts of one switch.
     - A second click on Effects Overlay leaves it lit. The switch off hides the controls.
@@ -111,7 +108,7 @@
   - vidcut has no Fusion Overlay. The handles of a title show without it ([§8.14](titles.md#814-titles-pp-762764-11761178)).
 - **Blend** (p. 3526):
   - Each effect has a Blend value under Global Blend, at the bottom of its values. It mixes the effect with the picture that comes in.
-  - Blend goes from 0 to 1 and is 1.000 by default. The picture on p. 3526 shows 0.000.
+  - Blend goes from 0 to 1 and is 1.000 by default.
   - The output is (1 − Blend) × the picture that comes in + Blend × the effect.
   - Use Alpha is under Global Blend and is on by default.
   - With Use Alpha off, the clip keeps its own shape. Inside it, the effect counts the clear area around the picture as black.
@@ -125,8 +122,6 @@
 - **How the blur works:**
   - It is a Gaussian curve, sampled at each pixel, across the frame and then down it. A Strength of 0 gives the picture as it comes in.
   - Its sigma is 0.075 × Strength² × √(width × height). The width and the height are those of the picture on the frame, after its fit and its Zoom.
-    - A 1920×1080 picture that fills its frame thus has a sigma of 0.05625 × Strength² × 1920.
-    - A picture that does not fill the frame follows the picture on the frame, not the frame.
     - Rule sigmas from about 9.0 to 10.6 px give less blur than the rule.
       - The sigma depends only on the rule sigma.
       - vidcut does not copy this fault ([gotchas](../gotchas.md#resolves-renders)). It uses the rule at each sigma.
@@ -136,7 +131,7 @@
   - It works on the code values of the timeline, with no conversion to linear light.
   - It comes after Transform and Crop. A Zoom of 2 doubles the sigma.
   - Zoom X and Zoom Y multiply the sigma by √(Zoom X × Zoom Y), in both directions.
-  - Across and down are the directions of the frame. A rotated clip thus blurs across the frame, not across the clip.
+  - Across and down are the directions of the frame.
   - It also blurs the alpha. Over a lower track, the edge of a smaller picture fades into that track.
   - Reflect and Wrap-Around match a blur of one pass. Black and Replicate do not ([X18](../deviations.md#x18-some-effects-use-a-known-method-and-come-close-to-resolve)).
 - **Mosaic Blur** (p. 3538). Its values and their defaults:
@@ -155,7 +150,6 @@
   - The mosaic works after Zoom and Position, on the pixels of the frame. A cell keeps sharp edges at each Zoom.
   - A cell is S high and S × Aspect wide, with S = 2 × √(width × height) / Pixel Frequency.
     - The width and the height are those of the picture on the frame, after its fit and its Zoom.
-    - A 1920×1080 picture that fills its frame thus has S = 1.5 × 1920 / Pixel Frequency.
     - The size of the source does not change S.
     - Zoom X 2 alone gives square cells, √2 times as large.
   - The grid lines up on the middle of the picture on the frame.
@@ -168,12 +162,11 @@
   - The color of a cell is the mean of a box around the middle of the cell, with equal weights.
     - The box has the same form for each Cell Shape.
     - Aliasing sets its size. At 0 it is one pixel, at 1 it is one cell, and at 2 it is two cells.
-    - Beyond the frame, the box takes the pixels of the edge. At the edge, the edge pixel thus weighs more.
+    - Beyond the frame, the box takes the pixels of the edge.
     - The clear area around a smaller picture counts as clear pixels in the box.
   - The box takes the mean of the premultiplied colors and of the alpha.
   - Blur Alpha off keeps these colors, but the output has the alpha that came in.
-    - Color can thus be more than alpha. Over a lower track it adds to that track and stops at 1.
-    - A clear part of the picture thus adds the color of its cell to the lower track.
+    - Over a lower track it adds to that track and stops at 1.
   - Whole Cells Only, with Blur Alpha on:
     - A cell with no clear part in its box stays, with an alpha of 1.
     - The other cells have an alpha of 0. There the premultiplied colors that came in add to the lower track.
@@ -182,14 +175,13 @@
   - On a rotated clip, the Position point turns with the picture. The cells keep the directions of the frame.
   - A crop does not change the size or the place of the cells.
   - On a compound clip, the effect gives the same picture as on a plain clip with the same values.
-  - Border Type and Smooth Strength do not change the picture. The manual does not name Smooth Strength for this effect.
+  - Border Type and Smooth Strength do not change the picture.
 - **Mosaic in vidcut:**
   - vidcut keeps Smooth Strength and Border Type on the effect. They do not change its picture.
   - A cell is whole when the alpha of its box is at least 0.999.
   - Where a cell edge falls exactly on a pixel, Resolve gives that line of pixels to either cell. vidcut gives it to the cell on the right or below.
   - A Triangle has corners at the sides of the frame, from triangles with a middle off the frame. The distance of that middle from the frame counts in column steps.
     - At 0.585 of a step or less, each corner has the box at its own middle, clamped into the frame. At 0.691 or more, Resolve changes the corners.
-    - Most of a corner of a triangle that points up then has the color of the next triangle in its row.
     - vidcut takes the box at the middle of the pixel's own triangle, clamped into the frame, at each distance.
 - **Glow** (p. 3590). Its values and their defaults:
   - Select Output is Shiny Regions, Glow Alone or Glowing Image. Glowing Image is the default.
@@ -248,7 +240,7 @@
   - Source Recovery multiplies the glow by `max(0, 1 − (12/7) × Recovery × the largest M)`, with `M` not blurred.
   - Atmosphere multiplies the glow by `max(0, 1 + Strength × N)`. `N` is one noise for all three colors, in the directions of the frame.
     - The size of `N` follows the height of the frame. Its middle is the middle of the frame.
-  - Source Recovery and Atmosphere work before Gamma. Each multiplies the three colors alike, so Saturation does not change them.
+  - Source Recovery and Atmosphere work before Gamma. Each multiplies the three colors alike.
   - The glow does not stop at 1. Composite Type mixes it with the picture, and Opacity and Blend follow.
   - With Add, the result does not stop at 1. The picture under the glow keeps its values above 1.
   - Two modes have their own rules at the ends of the range of the glow:
@@ -269,22 +261,21 @@
     - Usual Behavior gives the same picture as Alpha Masks Sources.
     - Alpha Is Source: the mask is `max(0, a − th + 0.001) / (1 − th + 0.001)`, with `th` the Alpha Level Threshold, for all three colors.
     - The glow works on `c` as on an opaque picture. The output of each Select Output has an alpha of 1, also outside a smaller picture. vidcut does not copy this black ([gotchas](../gotchas.md#resolves-renders)).
-    - Opacity and Blend mix `c` and that output. Opacity 0.5 and Blend 0.5 give the same picture.
+    - Opacity and Blend mix `c` and that output.
     - With Use Alpha off, the mask is the same. The output is `a` × the result on `c`, and `a` stays.
     - Invert Effect takes the negative of the input and of the output, with an alpha of 1.
 - **Glow in vidcut:**
   - With Use Alpha on, the alpha of the output is the larger of `a` and the brightest color of the output.
-    - The colors are those of Resolve.
   - Up to a Spread of 0.1, Resolve's blur has steps of 8 pixels. vidcut uses the plain curve, with the coarse grid only at a large sigma ([X18](../deviations.md#x18-some-effects-use-a-known-method-and-come-close-to-resolve)).
   - vidcut makes the Atmosphere noise itself. It has the statistics of Resolve's noise at the defaults, not its pattern ([X18](../deviations.md#x18-some-effects-use-a-known-method-and-come-close-to-resolve)).
     - The noise has one layer of Perlin noise for each octave, with 7 octaves. Detail is the gain from one octave to the next.
     - Its size is proportional to Scale × the height of the picture on the frame. Its middle is the middle of the frame.
     - Follow FX Tracker changes nothing.
     - Evolution and Seethe move the noise along a third direction. Seethe moves it at each frame from the start of the clip.
-    - Each octave has its own scale in that direction, so Detail also changes the speed.
-  - The grid `g` doubles at each doubling of 596.25 pixels of sigma. This is the middle of Resolve's first step.
+    - Each octave has its own scale in that direction.
+  - The grid `g` doubles at each doubling of 596.25 pixels of sigma.
   - With a Zoom, the sigma of Secondary Glow takes the same size of the picture as the first sigma.
-  - vidcut takes a Spread up to 10. Its Inspector goes to 3, as Resolve's does.
+  - vidcut takes a Spread up to 10. Its Inspector goes to 3.
 - **Film Grain** (p. 3559). Its values and their defaults:
   - Film Grain Presets has 17 film stocks and Custom. 16mm is the default.
     - The menu shows 16mm 250D, 16mm 500T, 16mm Archival, 16mm Archival Print, 16mm Reversal, 35mm, 35mm 200T, 35mm 400T and 35mm Reversal BW.
@@ -319,7 +310,7 @@
   - `c` is the picture's color without its alpha, after Detail Loss. `o` is Opacity. For each channel:
     - `L = 0.5 + o × F(c) × clip((256/255) × n, −O, 1 − O)`.
     - The result is `(1 − o) × c + o × f(c, L)`, with `f` the Composite Type. It does not stop at 0 or 1.
-    - Opacity acts twice. So the grain goes with the square of Opacity.
+    - Opacity acts twice.
     - Offset changes the picture only through the clip of `n`.
     - The clip comes after Softness and after the factor 256/255.
   - `F` is the tones, on the channel's own value: `F(v) = 2 × (s × Ws + m × Wm + h × Wh)`.
@@ -347,7 +338,7 @@
   - Each frame of a clip has its own pattern, from the clip's first frame. A trim does not change it. Freeze keeps the first frame's pattern.
   - A change of Texture, Grain Size, Grain Aspect Ratio or Animate On Every Refresh gives a new pattern.
 - **Film Grain in vidcut:**
-  - vidcut has no Optimized Mode, as the Inspector of Resolve has none.
+  - vidcut has no Optimized Mode.
   - vidcut makes the noise itself. It has the spectrum and the statistics of Resolve's noise, not its pattern ([X18](../deviations.md#x18-some-effects-use-a-known-method-and-come-close-to-resolve)).
     - One picture of noise comes from an inverse Fourier transform at the size of the canvas. Each frame reads it at another random shift.
     - A cubic curve on `n0` gives its kurtosis.
@@ -355,12 +346,10 @@
     - Resolve gives spikes in the standard deviation at exactly 0.4 and 0.6. vidcut does not copy them ([gotchas](../gotchas.md#resolves-renders)).
     - Below Symmetry 0.3, the straight lines are the mirror of those at 1 − Symmetry. Under 0.1 and over 0.9, they stay as at 0.1 and 0.9.
   - vidcut adds the folds of `R` at each frequency of the canvas. The noise keeps its standard deviation before Softness on each frame height.
-    - The table of `K` for Grain Size 0 to 0.4 comes from fits to Resolve's renders.
-    - The rows of `C` and `W` for Texture 0 to 0.5 come from fits to the spectrum of Resolve's noise.
   - A picture with fewer pixels than the frame shows the full-size export, scaled down. The viewer, `frame render --width` and a smaller export draw such pictures.
     - Each of its pixels is the mean of the pixels of the frame that it covers. vidcut puts that mean and Softness into the spectrum of the noise.
     - `T` then works on that mean.
-  - A film stock does the same. Undo gives back the name of the stock with its values.
+  - Undo gives back the name of the stock with its values.
     - Each film stock sets Saturation to 0.
     - The 8mm stocks show the names 8mm S1, 8mm 50D, 8mm 100D, 8mm 250D, 8mm 200T and 8mm 500T.
 - **Vignette.** Its values and their defaults:
@@ -370,7 +359,6 @@
   - Rotation goes from −360 to 360 and is 0.
   - Anamorphism goes from 0.2 to 5 and is 1.78.
   - Center goes from 0 to 1 in X and in Y. It is the middle of the picture.
-    - A drag and a typed value stop at 0 and 1 ([§8.16](#816-effects-pp-765-3526-3536), Onscreen controls).
   - Softness goes from 0 to 1 and is 0.5.
   - Transparency goes from 0 to 1 and is 0.
   - Color is black.
@@ -382,17 +370,17 @@
   - The radius of the shape is 0.7 × (Size + 0.01) × the height of the picture.
   - The mask has one cell for each 2 pixels, around the middle of the shape. Each cell is 1 inside the shape and 0 outside it.
   - The cells go from −W to W − 2 across and from −H to H − 2 down, in pixels from the middle of the shape.
-  - Measured with a flat picture and the default values:
+  - With a flat picture and the default values:
     - Pixel k has its center at k. The shape is the same as its mirror image about x = W / 2 and about y = H / 2.
     - This is so for an even and an odd width and height.
     - The value is 1 only on the 1, 2 or 4 pixels next to those two lines.
-  - Rotation turns the shape. Then Anamorphism stretches it across the frame. A rotated rectangle is thus a parallelogram.
+  - Rotation turns the shape. Then Anamorphism stretches it across the frame.
   - Three box blurs go across and then three go down, the widest first. Beyond the cells they take 0.
   - The sigma of the blurs is (966 / 1080) × the height × √Size × (0.05 + Softness²), in pixels.
   - Then v = min(1, B / (B0 − L) − L). Here B is the blurred cell, B0 is the cell at the middle of the shape, and L is the cell at the top left.
   - The value of a pixel is the linear mix of the four cells around it.
   - The Center can put the shape outside the frame. The same rule applies there.
-  - The rule works on the premultiplied colors, and the alpha does not change. A clear part of the picture thus adds the Color to the lower track.
+  - The rule works on the premultiplied colors, and the alpha does not change.
   - Composite Type uses the formulas of the Composite section (D75).
     - Lighter Color and Darker Color take the Color on a tie.
     - Hue with a black or a white Color takes the hue of red. The grays 0.2, 0.4, 0.6 and 0.8 give one other fixed hue.
@@ -568,7 +556,7 @@
       - The limit of Rec.2100 HLG and Rec.2100 HLG (Scene) is 1000 nits. The limit of ARIB STD-B67 HLG is 1200 nits.
       - With Max. Output on, the limit of an HDR output is Max. Output, also above 1000 nits. An HLG code still stops at 0.999694.
       - ARIB STD-B67 HLG and Rec.2100 HLG then give the same values.
-      - The limit shows only in an HLG output, because the HLG curve uses the luminance of the three values.
+      - The limit shows only in an HLG output.
     - When the peak of the input is not below the peak of the output, the display light does not stop.
     - Last, each code stops at the codes of the low end and of the top. For an HLG output, the top is 0.999694.
     - As an input, ARIB STD-B67 HLG gives the same values as Rec.2100 HLG (Scene).
@@ -605,7 +593,7 @@
     - XYZ (CIE) has the three axes of CIE XYZ as its primaries.
   - The whites of the color spaces are those above. The other color spaces have a D65 white.
   - DCDM has the white E in its matrix, and Use White Point Adaptation takes the DCI white.
-  - vidcut converts Adobe RGB. Resolve does not.
+  - vidcut converts Adobe RGB.
   - With the same input and output, the picture does not change.
   - Tone Mapping Clip does the steps above (`place::Toning`). The shader finds the peaks and the low ends from the curves.
     - The peak of ACEScct is the top of its curve, 65504.
@@ -622,7 +610,6 @@
     - Rec.2100 HLG: Rec.2020 and Rec.2100 HLG.
     - As the output, Use timeline is the timeline color space too.
     - Use timeline as the input and as the output gives the input, bit-equal.
-    - p. 3543 does not tell what Use timeline is.
   - An OTIO export of Resolve does not hold the effect. A clip with the effect has only a Dynamic Zoom effect, off.
 - **Color Space Transform in vidcut:**
   - The menus have the color spaces of `TransformSpace` and the gammas of `TransformGamma`, with the names and the order of the menus above.

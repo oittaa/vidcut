@@ -35,7 +35,7 @@
   - With the Node Editor on Timeline, another clip keeps the timeline grade in the Node Editor.
   - First Node and Last Node then select the first or the last node of the timeline grade. Last Adjusted Node keeps the current node.
   - vidcut: the same.
-  - vidcut: Same Node also keeps the current node, because the timeline grade has that number.
+  - vidcut: Same Node also keeps the current node.
   - A drag box from the empty Node Editor selects the nodes in the box.
   - A click on the empty Node Editor clears the other selected nodes. The current node stays.
   - vidcut: the same.
@@ -160,7 +160,6 @@
     - Extract Current Node and Delete Current Node.
     - Label Selected Node.
   - Add Outside Node, Delete Current Node and Label Selected Node show no key. The other items show their keys.
-  - The manual has other names for three items: Add Serial, Add Before Current and Append Node (p. 3395).
   - vidcut: the submenu has the items of the commands that vidcut has, in the same groups and order. The items show their keys in the same way.
   - vidcut: Delete Current Node deletes the current node. Label Selected Node edits the label of the current corrector in place.
   - vidcut: the submenu comes after the printer submenus.
@@ -200,7 +199,7 @@
   - Toggle Display Mode puts the Node Editor in the place of the viewer. The transport controls stay.
   - Cleanup Node Graph puts the nodes in columns by their depth, at even distances. A chain stays on one row. The inputs of a mixer go evenly above and below its row.
   - Cleanup Node Graph does not change the zoom. The nodes keep their size on the screen.
-  - The columns spread evenly over the visible width of the Node Editor, with a small margin. The rows spread evenly over the visible height.
+  - The columns spread evenly over the visible width of the Node Editor. The rows spread evenly over the visible height.
   - Source and Output stay at the edges. At a larger zoom, the columns are fewer grid steps apart. At a smaller zoom, they are more.
   - A second Cleanup Node Graph after a zoom change spreads the nodes again over the new visible area.
   - The view menu at the upper right has Graph View and List View.
@@ -300,7 +299,6 @@
   - The composite modes are the modes of the timeline (p. 3414). Their formulas are those of the timeline composite.
   - Composite Mode is a submenu of the menu of the Layer Mixer.
   - Morph Into Layer Mixer Node and Morph Into Parallel Node change the kind of a mixer (pp. 3412, 3415).
-  - The manual: the RGB input of each corrector on a Parallel Mixer is usually the same picture (p. 3411).
   - vidcut: `grade.set` with `mixer` and `mode`. A new Layer Mixer is in Normal.
   - vidcut: x and the empty inputs work the same.
   - In Lighter Color and Darker Color, a tie of R + G + B goes to the later input.
@@ -405,7 +403,7 @@
   - The Key Input Gain of a corrector and the Output Gain of a Key Mixer blend as the values do.
   - The Key Input Invert changes on the frame of its keyframe.
   - The Gain of a Key Mixer input does not blend. It keeps the value of the keyframe before the frame.
-    - vidcut blends it, as the other Gains. This is a fault of Resolve ([gotchas](../gotchas.md#resolves-renders)).
+    - vidcut blends it, as the other Gains ([gotchas](../gotchas.md#resolves-renders)).
   - vidcut: Gain blends as the values do. Invert changes on the frame of the next keyframe.
   - vidcut: Offset, Blur Radius and Blur H/V blend as the values do. Matte and Mask change on the frame of the next keyframe.
   - vidcut: a change goes to a keyframe by the rule of the values. The Key palette shows the values of that keyframe.
@@ -561,7 +559,7 @@
   - The clips on the lower tracks then show through (p. 3446).
   - Add Alpha Output in the menu of the Node Editor adds it under the output of the node tree (p. 3447).
   - A matte node of an RGB matte has the setting Use Lum for Alpha Output. It gives the luma of the matte as the matte (p. 3422).
-  - Measured, with a clip on V2 over a clip on V1:
+  - With a clip on V2 over a clip on V1:
     - The composite is fg × a + bg × (1 − a), with a the alpha.
     - The key output of a corrector with Key Output Gain 1, 0.5, 0.25 and 0 gives that alpha.
     - The RGB output of a corrector gives the Rec. 709 luma of its RGB as the alpha.
@@ -580,7 +578,7 @@
       - With no link there, A is 1. The linked Alpha Output of layer 1 does not pass through.
       - A layer 2 with no Alpha Output keeps the alpha of layer 1.
     - Add Alpha Output is only in the menu of the clip node graph. The timeline graph and the two group graphs have none.
-  - Measured with an Edit page crop and Softness on the clip:
+  - With an Edit page crop and Softness on the clip:
     - With no Alpha Output, the crop gives A: 0 outside the crop, and the fade of the soft edge. RGB is fg × A.
     - With an Alpha Output, A outside the crop is its value. The crop does not cut it.
       - The picture is black outside the crop.

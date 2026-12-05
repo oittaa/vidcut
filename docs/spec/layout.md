@@ -2,8 +2,6 @@
 
 ## 2. Layout (pp. 636–637)
 
-This is the layout of the Cut page. §1.1 tells where the Edit page is different.
-
 - **Main areas:**
   - The Media Pool is on the left. A single Viewer is on the right.
   - The timeline area is across the bottom.
@@ -85,7 +83,7 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
       - vidcut: the other handle stops at the next keyframe on its side.
       - The value scale of the curve stays during the drag.
       - vidcut: with Alt, the handle moves alone. The other handle stays.
-      - vidcut: the handle of a first or a last keyframe moves alone. Its keyframe has no other handle to line up.
+      - vidcut: the handle of a first or a last keyframe moves alone.
     - A drag on the line between two keyframes moves the two keyframes together.
       - It changes only their values, and the two become the selection.
     - A click on the line clears the selection. A double-click on it adds a keyframe.
@@ -114,7 +112,7 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
       - Position, the anchor point and each crop side: 0.001 of the picture. On a 1920 px wide picture, this is 1.92 px.
         - Position X counts in the timeline frame. The anchor point X and the crop count in the fitted picture.
       - Zoom: 0.2, that is 20%. Rotation: 0.02°. Pitch and Yaw: 0.001. Crop softness: 0.2. Opacity: 0.2%. Volume: 0.2 dB.
-      - The Inspector shows Pitch and Yaw with three decimals, so one step shows.
+      - The Inspector shows Pitch and Yaw with three decimals.
       - On the anchor point, the step goes to X and to Y.
       - A value stops at its limit. The rest of that step is lost.
     - A click on the name of a value selects its row alone. Ctrl-click and Shift-click do the same.
@@ -128,7 +126,7 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
       - The manual says that Add Keyframe works also during playback, and that the context picks the value (pp. 1254–1255). Its order is the retime controls, the open curve of the editor, the Inspector control changed last, and the audio gain.
       - The selected row picks it instead.
       - The value changed last in the Inspector and the curve in view do not pick it.
-    - Mark > Add Audio Keyframe adds one volume keyframe at the playhead. It sends `keyframes.add_audio`. Resolve 21.2.1 adds the item.
+    - Mark > Add Audio Keyframe adds one volume keyframe at the playhead. It sends `keyframes.add_audio`.
       - No other value takes a keyframe. The value is that of the volume curve at the playhead.
         - After the last keyframe, the curve keeps the value of the last.
         - Between two keyframes, the curve is a straight line in dB.
@@ -200,7 +198,6 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
     - vidcut: a double-click on an empty part of a track or its curve adds a keyframe at the frame under the pointer, inside the clip.
       - A double-click outside the clip adds nothing.
       - The playhead moves to the new keyframe.
-    - The curve of a value shows under its track.
     - vidcut: the bar under the tracks shows the selected keyframe: the name of the value, the time, the value, the ease and Delete.
       - The value is in the units of the Inspector.
       - With two or more keyframes selected, the bar shows their number, their ease and Delete.
@@ -232,8 +229,7 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
   - vidcut's bar also has Jobs and Help. Jobs shows the progress of each job, and can cancel it (§10).
   - vidcut: F1, or Help in the top bar, opens the Help window.
     - It lists every shortcut, with one action in each row.
-    - A ? beside a less obvious action explains it in a few plain words.
-    - Under the shortcuts, it tells in a few words what each upscaler and each Retime Process does.
+    - Under the shortcuts, it tells what each upscaler and each Retime Process does.
     - It lists only the choices that this computer has. It does not list Auto and Project Settings.
   - Items that do not fit a narrow window go into a ⋯ menu at the right end of the bar (D72).
 - **Themes:**
@@ -263,13 +259,13 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
     - After them, vidcut has Add Title (D66), Add Subtitle, Re-time Subtitles to Speech (§8.12) and Ripple Delete Silence (§9).
   - **Timeline** in the menu bar: Create Subtitles from Audio is under AI Tools (p. 1234).
     - vidcut: the menu also has Keyframes and Audio Scrubbing. The other items of Timeline Actions follow.
-  - **Edit Actions:** Trim Start to Playhead, Trim End to Playhead, Resync Clip (Resolve 21.2.1).
+  - **Edit Actions:** Trim Start to Playhead, Trim End to Playhead, Resync Clip.
 - **Timeline buttons** (p. 649): Ripple On, Dynamic Trim, Split, Marker. After them is the Keyframes button, which shows the keyframe tray (p. 1259).
   - vidcut also has a Snap button among them.
   - The buttons are spread evenly across their row.
 - **Upper timeline:**
   - A column at its left has a label beside each track: V1, A1, ST1 and so on (p. 643).
-    - The labels are plain text, with no box. Each track row is about 18 px tall, V1 too, so each label fits.
+    - The labels are plain text, with no box.
     - A click on the label of a video or audio track makes it the target track (p. 643).
     - A click on the label of a subtitle track opens the track in the Inspector.
   - The Timeline Options, Timeline Actions and Edit Actions icons are to the left of the labels. They are spread evenly across the box.
@@ -316,7 +312,6 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
 ## Decisions
 
 - **D72. Narrow windows** (§2; p. 636).
-  - The manual does not say what the bars do in a window or panel that is too narrow for them.
   - Nothing overlaps. Items that do not fit go into a ⋯ menu.
   - The ⋯ menu takes the place of the first item to go. It lists the items in the order of the bar.
   - The items come back when there is room.

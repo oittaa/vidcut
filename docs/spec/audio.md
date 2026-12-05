@@ -46,7 +46,7 @@
   - The Ducker Track FX lowers a target track, such as music, where one or more source tracks, such as dialogue, are active.
   - It changes the level only. It compresses nothing.
   - Its controls and their defaults:
-    - Duck Amount: 2.7 dB. The Inspector calls it Duck Level. The manual says that 2 to 5 dB works best most of the time.
+    - Duck Amount: 2.7 dB. The Inspector calls it Duck Level.
     - Lookahead: 15 ms.
     - Rise Time: 10 ms.
     - Hold: 150 ms.
@@ -101,8 +101,6 @@
     - A Gate lowers the gain by 4 dB for each dB of the level below the threshold, down to the Range.
     - The order is the Expander or Gate, the Compressor, the Limiter and Make Up.
     - With each module off, a Make Up of 20 dB does not change the sound.
-    - Some tracks keep a fixed loss of 0.1 dB, also with the Dynamics off. It is a fault ([gotchas](../gotchas.md#resolves-renders)).
-      - vidcut does not copy it. A Gate and a Limiter have no fixed loss.
     - The window shows rounded times and ratios. The processor uses values near them. For example, a shown Attack of 17 ms is 16.818 ms.
   - The Sidechain has these rules:
     - On is gray and cannot be clicked until a Source is set. A Source with On off changes nothing.
@@ -156,7 +154,7 @@
     - Reset and Close are at the bottom of the window.
   - vidcut uses the processor above with the typed values. The ranges are those of the window, and the defaults are the shown values.
   - vidcut: Make Up applies also with each module off ([todo](../todo/audio-page.md)).
-  - vidcut: Mix goes in a straight line from the compressed sound at 0 to the input at 100, as the manual says.
+  - vidcut: Mix goes in a straight line from the compressed sound at 0 to the input at 100.
   - vidcut: other sample rates also run the detector once in each 3 samples.
   - vidcut: `dynamics.sidechain` holds `on` and the `source` track. `on` needs a source, and a track cannot be its own source.
   - vidcut: the Compressor column of the window has Source and Sidechain. Source lists `--` and the other audio tracks.
@@ -222,7 +220,7 @@
     - A new Bell has the step 26, and a new shelf has the step 45.
   - A typed Q q goes to the step floor((q − 0.3) × 15 + 15):
     - Each operation of the rule is in 32-bit floating point.
-    - The rounding error moves some values one step down. 7.7 gives 125 and 9.9 gives 158, not 126 and 159.
+    - 7.7 gives 125 and 9.9 gives 158, not 126 and 159.
     - A value below 0.3 gives step 15, and 10.3 gives step 165.
     - Typed text that is the same as the shown text keeps the step. Other text sets the step, also "0.70" on a step that shows 0.7.
     - The Type and the filter of the band do not change the rule.
@@ -294,7 +292,6 @@
     - A clip at −50 on a track at 50R plays as at C.
     - A clip at −100 on a track at 50R plays as at 50L.
     - The same is true on a 5.1 and an Adaptive 4 track. A clip at −50 on a 5.1 track at 25R plays as at 25L.
-    - A product of the two gains does not give these values.
   - A 5.1, a 7.1 and an Adaptive 4 track pan with the law of a stereo track. This is true in a Stereo, a 5.1 and a 7.1 bus.
     - Left/Right acts on each channel of a side, as the clip Pan does. The C and the LFE do not change.
     - In a 5.1 or a 7.1 bus, each channel of the track keeps the gain of its side. The C and the LFE stay at 0 dB.
@@ -634,16 +631,8 @@
   - vidcut: the playback starts the track Dialogue Leveler again at each seek and at each change of the project.
   - vidcut: an OTIO file keeps the track Dialogue Leveler in the metadata of vidcut. Its export tells that other editors do not hear it.
 - **Compressor** (pp. 3946–3947):
-  - The Dynamics of a track have a Compressor module, with a switch (p. 3946).
   - Its values (pp. 3946–3947):
-    - Threshold goes from −50 to 0 dB. Its default is −15 dB.
-    - Ratio goes from 1:1 to 10:1. Its default is 2:1.
     - Knee rounds the curve around the threshold.
-    - Mix goes from all compressed at 0 to no compression at 100. Its default is 0.
-    - Attack goes from 0 to 100 ms. Its default is 1.4 ms.
-    - Hold goes from 0 to 4000 ms. Its default is 0.
-    - Release goes from 50 to 4000 ms. Its default is 93 ms.
-  - The Track Dynamics item gives the ranges of the window and the processor.
   - vidcut: the Compressor row of the Audio section and `clip.set` set `compressor`.
   - vidcut: the compressor of a clip has the processor, the ranges and the Mix of the Compressor of the Track Dynamics.
   - vidcut: the Makeup Gain of a clip compressor goes from 0 to 24 dB. It raises the compressed sound before the Mix.
@@ -689,7 +678,7 @@
   - vidcut adds Detect: Sound level or Speech.
     - Speech cuts all that Silero VAD does not hear as speech, also applause and room noise.
     - Its Threshold is the speech probability (0.5).
-    - Shortest Speech leaves out shorter speech (0.25 s, the default of Silero).
+    - Shortest Speech leaves out shorter speech (0.25 s).
     - Pre Head and Post Tail keep 0.15 s around each spoken part. Non-speech shorter than Minimum (0.5 s) stays.
     - The request is `detect` on `edit.ripple_delete_silence` and `analyze.silence`.
   - It shows the parts to remove as red stripes.
@@ -709,7 +698,7 @@
   - Remove cuts them and closes the gaps, as one undo step (D29).
   - Cross Fade Audio puts a short cross fade where two parts meet (D29).
 - **Normalize Audio Levels** (pp. 1110–1111):
-  - The Edit page and the Fairlight page have it. The Cut chapters do not name it.
+  - The Edit page and the Fairlight page have it.
   - It sets the volume of the selected clips so that their level reaches a target. It applies no dynamics.
   - Normalization Mode: several loudness standards, Sample Peak or True Peak.
   - Set Level: Relative treats the clips as one clip. Independent gives each clip its own change.
@@ -723,7 +712,6 @@
 
 - **D12. Clip gain range.**
   - The range is −100 dB to +30 dB, plus mute.
-  - The manual gives no range.
   - The volume line of a clip shows this range on its own scale (D77).
 - **D28. Meters.**
   - There is a bar for each channel of the project's channel count (p. 649).
@@ -733,7 +721,6 @@
   - Channels mix, and mute and solo apply, as in the export (p. 650).
   - The monitoring mute silences only the viewer meter.
 - **D29. Ripple Delete Silence** (p. 773).
-  - The manual gives no defaults and no rule.
   - Silence is where the peak of every channel, after clip gain, stays below the threshold.
   - The check uses 10 ms steps.
   - Silence includes a clip past the end of its audio.
@@ -760,7 +747,6 @@
     - The cross fade is 2 frames long, centered on the cut, whatever the pre head and post tail. A side with no frames past the cut gets less.
     - Without it, the cuts get the 3 ms de-click fades that every cut gets.
 - **D76. Ducking** (§9; pp. 744, 778–779; deviation X11; [gotchas](../gotchas.md#resolves-renders)).
-  - The manual gives the controls and their defaults. It does not give the gain curve, the threshold or the limits.
   - **Resolve's gain:**
     - The dip is the Duck Amount exactly.
     - The level of the source does not change the dip.
@@ -837,12 +823,11 @@
     - Hold: 0 to 1000 ms.
     - Recovery Time: 0 to 1000 ms.
     - Threshold: −96 to 0 dBFS.
-    - A value past an end of its range goes to that end, as in Resolve. The GUI, `track.set` and an OTIO import do this.
+    - A value past an end of its range goes to that end. The GUI, `track.set` and an OTIO import do this.
     - `track.set` refuses a value that is not a finite number, and changes no value.
     - The project file keeps only the values that are not the usual ones.
   - **Sources:**
     - A new ducking has the other audio track as its source when the timeline has two audio tracks. With more, it has no source.
-    - Resolve does the same with two, three and four audio tracks.
     - All Other Tracks, at the top of the sources menu, makes every other audio track a source (`all_other_tracks`).
     - A source is an audio track. A track cannot duck under itself.
     - When a track is removed, it leaves the sources. The other sources follow their new numbers.
@@ -856,10 +841,8 @@
     - The ducking goes in the `vidcut` metadata of the track.
     - The notes of an OTIO export say that other editors will not hear it.
 - **D77. The volume line** (§9; pp. 1109, 1112).
-  - The manual does not give the scale of the volume overlay. It does not tell how much finer Shift makes a drag.
   - On the Edit page, a drag up or down on the volume overlay sets the level of the clip (p. 1109).
   - The volume commands of the Edit page change several selected clips together, and keep the differences between their levels (p. 1110).
-  - The manual does not tell whether a drag on the overlay changes the other selected clips.
   - A drag on a clip that is not selected changes only that clip. It does not select the clip.
   - A drag on a selected clip changes all the selected clips with sound by the same number of dB. They keep the differences between their gains.
   - A line on a locked track does not take a drag. A selected clip on a locked track does not change.
@@ -872,7 +855,6 @@
     - A gain g is a part x of its side of 0 dB, from 0 to 1. Above 0 dB, x = g / 30. Below 0 dB, x = −g / 100.
     - The line goes the part x × (2 − x) of the way from 0 dB to the end of its side.
     - Near 0 dB, a change of 1 dB moves the line farthest.
-    - Near −100 dB and +30 dB, a change of 1 dB moves the line almost not at all.
     - The two sides have the same slope at 0 dB. A drag across 0 dB keeps its speed.
   - **Drag:**
     - Within 4 px of the line, the pointer becomes an up-down arrow.
@@ -882,9 +864,8 @@
     - Shift can go on or off during the drag. The line does not jump.
     - The gain of the dragged clip goes in steps of 0.1 dB. During the drag, a label beside the line shows it with one decimal.
     - A drag that ends at the gain of the clip, to one decimal, changes nothing.
-  - Reason: the usual gains are near 0 dB, as on a fader. `clip.set` sets an exact value anywhere in the range.
+  - `clip.set` sets an exact value anywhere in the range.
 - **D80. Normalize Audio Levels** (§9; pp. 1110–1111).
-  - The manual does not give the defaults, the range of the target, or the part of a clip that is measured.
   - **Resolve** (its Edit page):
     - The window keeps the last choice that was applied, in all projects.
     - Set Level shows only when two or more clips are selected.
@@ -906,8 +887,6 @@
     | Tencent Video | −16, can change | −2, can change |
   - **Defaults:**
     - The mode is YouTube: −14 LUFS with a −1 dBTP peak limit.
-    - It is the value for YouTube that the export's loudness setting names. The limit keeps loud peaks under full scale.
-    - Sample Peak starts at −9 dBFS, and True Peak at −2 dBTP. These are the defaults of Resolve's Deliver page.
     - Set Level is Independent.
   - **Range:**
     - A loudness target is from −30 to 0 LUFS. The export's loudness setting takes the same range.
@@ -927,9 +906,7 @@
     - A peak limit lowers the change to the limit less the true peak. In Relative, it uses the highest true peak plus volume.
   - Each volume stops at −100 dB and +30 dB (D12). The result marks each clip that stopped (`held`).
   - The result also marks each clip that the peak limit stopped (`limited`).
-  - Reason: the export already measures EBU R128 loudness and true peak. The two features agree.
 - **D81. Volume keyframes** (§9; pp. 1109, 1112–1113, 1258; [gotchas](../gotchas.md#resolves-renders)).
-  - The manual does not give the curve between audio keyframes, or what edits do with them.
   - **Resolve**, in its renders and its OTIO files:
     - A volume keyframe is on a whole frame. Its value is in dB.
     - An ease is a Bezier handle on the keyframe: a time and a value from it (`InBez` and `OutBez`).
@@ -939,7 +916,7 @@
     - The speed tool of the Cut page keeps each keyframe at its frame of the clip.
   - **Model:**
     - A keyframe has a source frame, a value, an In handle and an Out handle (`Keyframe`).
-    - The source frame is a whole frame, as in Resolve's files. vidcut has no keyframes between frames.
+    - The source frame is a whole frame. vidcut has no keyframes between frames.
     - Before the first keyframe, the volume is the value of the first. After the last keyframe, it is the value of the last.
     - Between two keyframes, the volume follows the Bezier curve. A handle reaches no farther than the next keyframe.
     - With keyframes, the curve is the volume of the clip. `gain_db` is not heard.
@@ -964,7 +941,6 @@
     - An import reads the `vidcut` metadata first, else the `Key Frames` of the clip volume effect. Then they play (D40).
     - A time in `Key Frames` counts from the first source frame of the item. On a clip at a speed s other than 1, Resolve adds f × (1 − 1/s) and divides the frames from f by s. f is the first source frame.
   - **Requests:** each request that changes keyframes is one undo step. `keyframes.set`, `keyframes.move` and `keyframes.remove` take keyframes by their source frames (`frames`) or their timeline frames (`at`).
-  - Reason: the curve is the curve that Resolve plays and writes. Whole frames keep the files that Resolve reads.
 - **D82. A volume change on a clip with volume keyframes** (§9; p. 1251).
   - After the first keyframe of a value, Resolve's Inspector adds a keyframe at the playhead for each change of the value (p. 1251).
   - vidcut does the same. `clip.set` with `gain_db`, and the Inspector's Volume, set a keyframe at `at`, or at the playhead.
@@ -975,21 +951,16 @@
   - Without `at` and a playhead, a clip with keyframes keeps its volume. If no clip takes the value, the request fails.
   - The Inspector shows the volume of the curve at the playhead. The Reset of Volume removes the keyframes and sets 0 dB.
   - A drag on the flat volume line of a selected clip also moves all the keyframes of the other selected clips by the same dB.
-  - Reason: a change at one point keeps the rest of the curve, as in Resolve. A drag of several lines keeps the differences between the clips (D77).
 - **D83. Normalize Audio Levels on a clip with volume keyframes** (§9).
-  - The manual does not tell what Normalize does with keyframes.
   - Resolve moves each volume keyframe of a clip by the same dB. The curve keeps its shape.
   - vidcut measures the clip without its volume and without its keyframes, as for every clip (D80).
   - The volume of a clip with keyframes is the value of its highest keyframe. Normalize sets that volume as it sets the volume of other clips.
   - Every keyframe of the clip then moves by the same dB. Each stops at −100 and +30 dB.
   - `from_db` and `gain_db` of the result give the highest keyframe before and after.
-  - Reason: Normalize changes the volume of a clip. The curve keeps its shape, and its loudest part gets the volume that a flat clip would get.
 - **D84. The volume curve in the measurements** (§9; deviation X11).
-  - The manual does not tell what these measurements do with keyframes.
   - These take the volume of the curve at each frame, as the mix plays it:
     - ducking by sound level (D76)
     - Ripple Delete Silence by sound level
     - the quiet edges of `edit.ripple_delete_words`
     - the meters of the Mixer
   - Resolve does the same in Ripple Delete Silence. It cuts exactly the part that keyframes turn down.
-  - Reason: they measure what the user hears. A part that a keyframe makes quiet is quiet for them too.

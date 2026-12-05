@@ -85,8 +85,8 @@
   - **In vidcut:**
     - `video.alpha` is Export Alpha. `video.alpha_mode` is `premultiplied` or `straight`. The Export page shows both only for ProRes 4444, 4444 XQ, TIFF and OpenEXR.
     - Straight writes straight colors in a TIFF and in ProRes 4444 and 4444 XQ ([gotchas](../gotchas.md#resolves-renders)).
-    - OpenEXR takes only Premultiplied. An export refuses Straight with it, and the Export page lists only Premultiplied. Why: the OpenEXR format takes premultiplied colors, so another program reads a straight file wrongly.
-    - An export refuses `video.alpha` in another format. It does not change a setting without a word.
+    - OpenEXR takes only Premultiplied. An export refuses Straight with it, and the Export page lists only Premultiplied.
+    - An export refuses `video.alpha` in another format.
     - DNxHR 444 has no alpha ([X23](../deviations.md#x23-dnxhr-444-exports-without-alpha)).
     - With it off, the export composites over black, and the file has no alpha channel.
     - With it on, what shows nothing is transparent: a gap, a bar beside a picture, and a dip to black.
@@ -156,9 +156,8 @@
   - The Compression Level of a ZIP TIFF is from 0 to 9. The default is 5.
   - OpenEXR has RGB half and RGB float, each with no compression, RLE, ZIP, ZIP1, PIZ, DWAA, DWAB, HTJ2K 32 lines or HTJ2K 256 lines.
   - An OpenEXR shows a Compression Level row for ZIP, ZIP1, DWAA and DWAB, in half and in float. The other compressions have no row.
-  - With ZIP and ZIP1, the level is the zlib level, from 0 to 9. The default is 4. At 0 the file has nearly the size of no compression.
+  - With ZIP and ZIP1, the level is the zlib level, from 0 to 9. The default is 4.
   - With DWAA and DWAB, the level is the DWA level of OpenEXR, from 0 to 300. The default is 45. A higher level gives a smaller file with more loss.
-  - A DWA file nearly matches the file of an OpenEXR DWA encoder at the same level.
   - The ZIP level and the DWA level are two different values. The file does not hold the level.
   - The field takes whole numbers. A number outside the range becomes the nearest limit. The field drops a dot: 12.5 becomes 125.
   - DWAA and DWAB also lose detail in a float file. Such a file has the size of the half file.
@@ -172,7 +171,7 @@
     - `video.profile` of an OpenEXR is `half` (the default) or `float`, each also with `_rle`, `_zip1`, `_zip16`, `_piz`, `_dwaa` or `_dwab`. `_zip16` is ZIP.
     - With no suffix, the file has no compression.
     - `video.compression_level` is the Compression Level of DWAA and DWAB, from 0 to 300. Unset, it is 45. The Export page shows it only for these two.
-    - An export refuses `video.compression_level` with another profile. It does not drop a setting without a word.
+    - An export refuses `video.compression_level` with another profile.
     - A half OpenEXR holds each value rounded to the nearest half float, as Resolve's files do.
     - The ZIP level of an OpenEXR is always 4, the default. A `_deflate` TIFF has zlib level 6.
     - vidcut has no Compression Level for ZIP, and no HTJ2K ([todo](../todo/image-compression.md)).
@@ -333,7 +332,6 @@
   - Tracked counts a window track, the Stabilizer of the Tracker palette and Stabilize of the Inspector. A Tracker node of a composition does not count.
   - A pick of a filter is not an undo step ([gotchas](../gotchas.md#resolves-edits)).
   - With one video track, Individual clips renders each clip with a frame in the In/Out range. Each file holds the whole clip.
-  - With two video tracks, some ranges give no file, or the clip of one track only ([gotchas](../gotchas.md#resolves-renders)).
 - **Undo and save**:
   - On the page, Undo, Redo and History are greyed. Ctrl+Z does nothing.
   - Add, the X, a drag, Clear Rendered and Clear All are not undo steps. Changes of the queue and of the Render Settings do not mark the project as edited.
@@ -421,7 +419,7 @@
   - The status that a render records is not an undo step.
   - On the page, Undo, Redo, History and Ctrl+Z work.
   - `render.add` refuses a file that is there, unless `overwrite`. A dry run returns the files that are there. With Replace Files on, Add asks nothing.
-  - With Individual clips, the prompt at Add has no Rename, because the output is a folder.
+  - With Individual clips, the prompt at Add has no Rename.
   - `render.start` takes `again` for completed jobs and `replace` for files that are there. A dry run tells which jobs render and which files are there.
   - Each render is a job, and Jobs shows it too (§10).
   - A job that failed shows "Failed:" and the error, in red.
@@ -438,7 +436,7 @@
   - Update Job changes the edited job, then edits the other job. Discard Changes edits the other job. Cancel keeps the edit.
   - While jobs render, the pencils are greyed, and `edit_job` refuses a job. A job that is removed, or that starts to render, is not edited.
   - Before the Render Settings are ready, `edit_job` waits for them. A switch to another page ends the wait.
-  - The right-click menu has no Reveal in Media Storage, because vidcut has no Media Storage.
+  - The right-click menu has no Reveal in Media Storage.
   - With Individual clips, the File tab has Filename Uses, Custom Name, File Suffix, Unique Names, Source Frame Count and File Subfolder.
   - Then Filename Digits, First Frame for image sequences, Replace Files, Separate Folders, Source Folder Levels, Count Levels and Render Speed.
   - The requests have the same fields: `name`, `source_names`, `suffix`, `unique`, `no_frame_count`, `subfolder`, `separate_folders`, `source_levels` and `levels_from`.
@@ -446,7 +444,7 @@
   - The frame count is the source timecode of the clip's first frame, as a frame count at the rate of the source. Filename Digits sets its digits, also for a movie. It is 8 by default.
   - A name that ends in a digit gets `_` before the frame count of a movie. An image sequence gets it before the frame number.
   - A source at a rate that is not the rate of the timeline gets the count of its first frame too.
-  - An export of one movie file refuses `video.filename_digits`, because its name has no frame number.
+  - An export of one movie file refuses `video.filename_digits`.
   - An image sequence numbers its frames from the source frame. First Frame is 1 when it is turned on.
   - Each clip renders at the frame rate of its media (p. 4114). Its file has that frame rate.
     - A still, a title, a generator and a compound clip render at the frame rate of the timeline.
@@ -464,14 +462,14 @@
   - vidcut does not have the other rows of the File tab ([todo](../todo/export-file-tab.md)).
   - `more_outputs` of `render.add`, `render.update`, `export.start` and `export.plan` holds the additional outputs. Each has `container`, `codec`, `encoder`, `profile` and `folder`.
   - The Render Settings have the menu item, the tabs and the rows of the Deliver page. The pencil of a job loads its additional outputs.
-  - An additional output has no Data burn-in row, because vidcut has no data burn-in ([gaps](../todo/gaps.md)).
+  - An additional output has no Data burn-in row ([gaps](../todo/gaps.md)).
   - Type shows for ProRes.
   - With additional outputs, the Format menu of tab 1 has only the formats that hold video. The Preset menu greys the presets with no video.
   - An additional output gets the audio of output 1 when its format takes that codec, else no audio.
   - An additional output gets the `quality` of output 1. With a `bitrate` on output 1, it gets no bit rate.
   - An additional output gets the subtitle streams of output 1. Burned-in subtitles are in the picture of each output.
   - `render.add`, `render.update` and `export.start` refuse two outputs with the same path. `export.plan` gives the note `written_twice`.
-  - The text of the prompt has no "Please", because GUI text has 12 words at most.
+  - The text of the prompt has no "Please".
   - Additional outputs refuse Individual clips, two runs of the encoder and `video.bypass_reencode`.
     - The CPU encoders of H.264, H.265 and VP9 make two passes in two runs. SVT-AV1 does too, from FFmpeg 8.1.
     - NVENC makes two passes in one run, and it works with additional outputs.
@@ -522,16 +520,15 @@
   - An HDR export uses the transfer of the timeline: PQ or HLG.
   - Otherwise the export is SDR, and HDR is tone-mapped (D35).
   - An unset depth is 10 for HDR.
-  - It is also 10 for SDR when both of these are true:
-    - Most of the picture has 10 bits or more.
-    - The 10 bits of the codec play widely (not H.264).
+  - For SDR, an unset depth is 10 when all of these are true:
+    - The codec is not H.264.
+    - More than half of the frames have 10 bits or more.
+    - The encoder can write 10 bits.
+  - Otherwise an unset depth is 8.
   - The plan tells why.
   - When an HDR timeline is tone-mapped and the user did not ask for it, the Export page tells so, with an Export HDR button.
   - An HDR export of an SDR timeline has only SDR pictures. Its HDR metadata is the metadata of SDR pictures (D46).
 - **D45. Passes** (§10; Resolve's multi-pass option is on the Deliver page).
-  - Two passes bring an export closer to a target bitrate, and spread its bits better.
-  - At constant quality, they gain nothing worth the time.
-  - An unset `video.passes` is two with a bitrate, where the encoder makes two.
   - An unset `video.passes` is two with a bitrate, where the encoder makes two. Otherwise it is one.
   - A request for two passes from an encoder that makes one is an error.
   - x264, x265, VP9 and SVT-AV1 encode the range twice. SVT-AV1 does this from FFmpeg 8.1 (libavcodec 62.24.100). NVENC makes two passes in one encode.
@@ -547,7 +544,6 @@
     - Each frame keeps its HDR10+ and Dolby Vision where its transfer stays:
       - HDR10+ (PQ only) when any picture has it. For the other pictures, it is made from measured light.
       - Dolby Vision when every picture has it, in one profile.
-    - A grade or a LUT changes the light of the picture. The metadata of the sources is wrong for the frames of the export.
     - With a clip grade, a timeline grade, an input LUT or an output LUT in the export, the export takes nothing from the sources:
       - A mastering display and light levels that the user gives stay as given.
       - Without given light levels, PQ output gets the MaxCLL and MaxFALL of its own frames.
@@ -568,7 +564,7 @@
     - A grade or a LUT does not change the values.
     - HLG and SDR output get none.
     - Manual writes no HDR10+ and no Dolby Vision.
-  - **Resolve's export** (renders of Resolve Studio 21.2 and 21.2.1):
+  - **Resolve's export**:
     - Static metadata comes only with the Embed HDR10 Metadata box on (p. 4117). With the box off, the file has none.
     - Export HDR10 Metadata alone writes nothing into the file, and no file next to it.
     - The primaries follow the output color space. Rec.2100 ST2084 gives BT.2020, and P3-D65 ST2084 gives P3.

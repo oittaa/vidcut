@@ -38,7 +38,7 @@ The Audio page follows the Fairlight page of the manual.
   - Each timeline has its own buses. A new timeline has one bus, Bus 1. Each audio track outputs to Bus 1 (p. 3802).
   - Bus 1 of a new timeline is Stereo. This is also true in a timeline that has only 5.1 tracks.
   - A bus has a name and a format. The formats are the types of an audio track (§6), but not Adaptive.
-  - The Bus Format window shows the buses and their channels as "Used: 1/256 (2/2048)" (Resolve Studio 21.2.1).
+  - The Bus Format window shows the buses and their channels as "Used: 1/256 (2/2048)".
   - The Used text gives 256 buses and 2048 channels as the limits.
     - The largest format has 8 channels.
   - vidcut uses the limits of the text: 256 buses and 2048 channels.
@@ -65,7 +65,7 @@ The Audio page follows the Fairlight page of the manual.
   - Each change applies at once, also with the window open. OK closes the window.
   - Add Bus in the window follows the rule of `bus.add`, also after a Remove in the same window.
   - Add Bus, Remove, Duplicate and a change of the format are one undo step each. A Remove of several rows is one step.
-  - A rename is not an undo step ([gotchas](../gotchas.md#resolves-edits)). vidcut: a rename is one undo step.
+  - A rename is not an undo step ([gotchas](../gotchas.md#resolves-edits)).
   - Duplicate adds a bus at the end of the list, with the format of the selected row. The new bus has the name of a bus that Add Bus makes.
   - After Add Bus and Duplicate, no row is selected. Duplicate and Remove are grey while no row is selected.
   - Remove stays grey while Bus 1 is selected.
@@ -174,7 +174,6 @@ The Audio page follows the Fairlight page of the manual.
     - A 5.1 bus gets the surrounds of a 7.1 track on Ls and Rs at 0 dB. It gets each side at −3 dB on the front and on the surround of that side.
     - A 7.1 bus gets the surrounds of a 5.1 track on channels 7 and 8. Channels 5 and 6 get nothing.
     - An Adaptive track gives its channel k to channel k of a bus, at 0 dB, as far as the bus has channels. Its other channels are not on the bus. There is no downmix.
-      - It is not a sum of the channels.
       - A Stereo bus gets channels 1 and 2 on L and R. A 5.1 bus gets channels 1 to 6 on L, R, C, LFE, Ls and Rs.
       - A 7.1 bus gets channels 1 to 8 on L, R, C, LFE, the sides and the surrounds.
       - A channel of the bus past the last channel of the track gets nothing.

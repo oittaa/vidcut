@@ -153,9 +153,9 @@
     - By `timecode`, files with no name go in timecode order.
     - By `timecode`, each of these files goes on the first row with no name where it does not overlap. Touching is no overlap.
     - Example: tags 01:00:00:00, 01:00:05:00, 01:00:10:00 and 01:01:00:00 give three rows. Row 1 holds the first and the last file.
-    - By `in`, `out`, `sound` or `marker`, each file with no name has its own row, although two of them may not overlap.
+    - By `in`, `out`, `sound` or `marker`, each file with no name has its own row.
     - A file with no name and no picture has its own row, after the other rows. It has sound only.
-  - vidcut keeps the order of the request. This is vidcut's rule.
+  - vidcut keeps the order of the request.
   - `sync` is `timecode`, `in`, `out`, `sound` or `marker`.
   - By `timecode`, each file starts at its start timecode. A file with no timecode starts at 00:00:00:00.
     - The length is the union of the files, with any gaps. A gap of hours is not an error.
@@ -262,7 +262,7 @@
     - An OTIO export writes a multicam clip as a `Stack` with the `Sequence Type` "Multicam Clip", and the angle of each clip. An import reads such a `Stack` back as a multicam clip.
     - A multicam `Stack` from Resolve has no angle of vidcut. It stays a clip with no media ([D40](interchange.md#decisions)).
 - **Cut and switch angles** (pp. 1041–1044):
-  - 1 on Windows:
+  - On Windows:
     - Multicam mode is a "Multicam" button on the timeline viewer. With it on, the source viewer shows the angles. The manual puts the choice on the source viewer (p. 1041).
     - Clip > Multicam Cut > Cut to Angle n, and a click on an angle, cut at the playhead.
       - The part from the playhead to the next cut shows the angle. The later parts keep their angles.
@@ -324,7 +324,7 @@
     - On macOS, the upscalers are AI and Classic. AI Fast and AI Slow are off there: exports and the viewer refuse them.
     - AI on macOS is the super-resolution scaler of macOS 26 and later. It takes SDR and HDR pictures up to 1920×1080, the limit of macOS for video.
     - macOS downloads its models only when the user agrees. macOS does not give their size.
-    - AI Slow is the one-step diffusion model FlashVSR+ Turbo, on the GPU. It is slow, and it adds more detail. It has no setting.
+    - AI Slow is the one-step diffusion model FlashVSR+ Turbo, on the GPU. It has no setting.
     - AI Fast is the video model NanoVSR 5.4M, on the GPU. It has no Noise Reduction and no other setting. It takes SDR and HDR pictures of any size.
     - The weights of AI Slow (7.0 GB) and AI Fast (25 MB) download at their first use. vidcut does not ship them.
     - Classic has a Sharpness of Low, Medium or High, which selects the upscaler.
@@ -338,8 +338,8 @@
   - A placed picture is made at most 4 times as large as its source, before it is placed.
   - A picture that fills the frame takes the better upscaler for all of its enlargement.
   - Upscale works only where a picture is enlarged. A picture that is made smaller is scaled as before.
-  - View > Show Upscale shows it in the viewer (`viewer.upscale`). It is off by default, as it costs playback speed.
-  - With an AI upscaler, the viewer then runs the upscaler of the export on each picture that the export enlarges. With AI Slow, a picture can take seconds.
+  - View > Show Upscale shows it in the viewer (`viewer.upscale`). It is off by default.
+  - With an AI upscaler, the viewer then runs the upscaler of the export on each picture that the export enlarges.
   - `media.set` sets `upscale`, `upscaler` and `sharpness`. With `download`, it downloads the weights first.
 - **Relinking media** (pp. 668–669):
   - An item whose file is missing has the mark MISSING.
@@ -407,8 +407,7 @@
 ## Decisions
 
 - **D33. Rotation metadata.**
-  - The manual does not say.
-  - A display-matrix rotation is applied everywhere, as in players. Phones store portrait video sideways with one.
+  - A display-matrix rotation is applied everywhere.
   - A portrait clip that sets the format makes a portrait project.
   - Mirrored matrices count only as rotations.
 - **D37. The format: chosen at the start, or set by the first video without asking** (§3; Resolve asks, p. 654).
@@ -423,9 +422,9 @@
   - Else a side over 32768 sets both sides to 32768.
   - Resolve's Project Settings dialog applies this rule. `project.set` and `project.create` do the same.
   - A `project.set` of one side checks the pair as it stands then, as a script in Resolve does.
-  - Without them, the first media with video sets both, with no prompt. A prompt would stop scripts and agents.
+  - Without them, the first media with video sets both, with no prompt.
   - The size can change at any time.
-  - The rate can change only with no clips on the timeline and no compound clips in the pool, because positions are whole frames.
+  - The rate can change only with no clips on the timeline and no compound clips in the pool.
 - **D38. Stills** (§3; pp. 114, 1194).
   - The manual gives two standard still durations: 5 s (p. 114) and 10 s (p. 1194).
   - vidcut takes 5 s by default. Preferences > Editing > Standard Still Duration sets it, in seconds or frames (p. 114).
@@ -462,7 +461,7 @@
   - A project names a proxy by its file. Each computer keeps the file in its own proxy folder.
   - The proxy folder is `proxies` in the folder of playback files (deviation X5).
   - That folder is the project's folder, unless `playback_files.folder` sets another. A relative folder is in the project's folder. An absolute folder is shared by every project.
-  - With `use_proxies` on, the preview plays fresh proxies, frame for frame as the originals. Heavy media play in real time.
+  - With `use_proxies` on, the preview plays fresh proxies, frame for frame as the originals.
   - Sound and analyses use the originals. Exports use the originals unless `video.use_proxy_media` is on.
 - **D53. Import Media Folder** (§3; pp. 654, 658).
   - The manual says that each imported folder is a bin.
@@ -486,7 +485,6 @@
   - In Resolve, an import into the bin that holds a file adds nothing.
   - Numbered images follow D39: `sequence`, or a question in the GUI.
 - **D59. Sorting by timecode** (§3; pp. 666–667).
-  - The manual names the order, not how it sorts.
   - Timecode sorts by the label of the start timecode of each file.
   - The start timecode is the recorded timecode of a video, or the time reference of a broadcast WAV.
   - It sorts by hours, minutes, seconds, and then frames as a part of a second.

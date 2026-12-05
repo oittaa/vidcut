@@ -88,7 +88,7 @@
   - A request makes one: `{"type": "push", "preset": "up", "border": 0.02}`, or `{"type": "slide", "preset": "top_left", "out": true}`.
   - An OTIO file holds them as Resolve's Push and Slide, with their values.
 - **A Smooth Cut** (pp. 759, 1166):
-  - It morphs the outgoing picture into the incoming picture. It hides a jump cut, for example in an interview.
+  - It morphs the outgoing picture into the incoming picture.
   - It uses the same length rules as a dissolve.
   - With the Mode Better, both clips play on, as in a dissolve. Each frame morphs the frame of one clip into the frame of the other.
   - With the Mode Faster, it morphs two still frames. They are the outgoing clip at the first frame of the transition and the incoming clip at its last frame.
@@ -169,8 +169,8 @@
 ## Decisions
 
 - **D50. Dissolves** (§8.11; D40; [gotchas](../gotchas.md#resolves-renders); [gotchas](../gotchas.md#resolves-edits)).
-  - The manual says only that one picture fades as the next comes in.
-  - These rules match Resolve's renders without color management. Deviation X2 tells how they differ with it.
+  - The manual says that one picture fades as the next comes in.
+  - These rules hold without color management. Deviation X2 tells how they differ with it.
   - Frame i of an n-frame dissolve shows the incoming picture at (i + ½)/n, and the outgoing picture at the rest.
   - The mix is in the code values of the timeline color space, not in linear light.
   - The timeline color space is a setting of the project: Auto, SDR (BT.709), HDR PQ or HDR HLG.
@@ -184,7 +184,7 @@
   - A Cross Fade gives the incoming sound √x (+3 dB), x (0 dB) or x^1.5 (−3 dB) at x of the way.
   - The outgoing sound gets the same of 1 − x.
   - The Cross Fade has no de-click at its edges.
-  - The manual names no track for the edit nearest the playhead. It is the edit of Track 1 (D36).
+  - The edit nearest the playhead is the edit of Track 1 (D36).
   - Ctrl+T on selected clips puts a dissolve on both edges of each clip, on its track.
   - An edit between two selected clips gets one dissolve.
   - A new dissolve is one second long.

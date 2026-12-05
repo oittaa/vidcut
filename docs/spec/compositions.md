@@ -2,8 +2,6 @@
 
 ### 8.19 Compositions (pp. 1332, 1385, 1403, 1420, 2108–2111, 2472, 2480, 2483, 2490–2492, 2500)
 
-This section follows the Fusion page.
-
 - A clip of footage, a still, an image sequence or a compound clip can have a composition: a set of nodes. A generator has none.
 - The composition works on the clip's own picture, in its own pixels. It works before the crop, the transform and the effects of the clip.
 - A clip without a composition shows its picture as it is. The Effects page shows it as `MediaIn1` joined to `MediaOut1` (p. 1332).
@@ -87,7 +85,6 @@ A mask with a mask on its effect mask input (p. 2474):
   - Replace: n, the same as Copy. The manual says that the areas where n is 0 keep i (p. 2465) ([gotchas](../gotchas.md#resolves-fusion-page)).
     - vidcut follows the manual: n where n is above 0, else i.
 - A delete of the input mask stops the render of the mask and of the tool after it ([gotchas](../gotchas.md#resolves-fusion-page)).
-- The manual says that Level and Invert act on the whole mask (p. 2491). The render shows otherwise. vidcut follows the render.
 - vidcut: the Paint Mode row shows only when a mask is on the effect mask input. A mask with nothing on that input is its own shape n.
 
 The Image tab of a mask (pp. 2500–2501):
@@ -167,7 +164,6 @@ The transform of the foreground (pp. 2213, 2218):
   - q, c and the result are in pixels from the middle of the frame, with y up. The foreground has the size of the frame.
   - c is the Center, s is the Size, R turns by the Angle and F is the flip.
 - Flatten Transform: off. On, the node does not concatenate its transformation with the node at its output (p. 2218).
-  - The node may still concatenate the transforms from its input (p. 2218).
   - Merge A with Size 0.1 on the foreground of Merge B with Size 10 gives a hard edge.
   - With Flatten Transform on in A, the edge is soft: A reads its foreground, and B reads that picture. On in B only, the edge stays hard.
   - A Blur with Blur Size 0 between A and B ends the chain. A Merge at its defaults between them keeps it.
@@ -279,7 +275,7 @@ The sums use these names:
 
 The controls of the sums (pp. 2213–2217):
 
-- Apply Mode: Normal. It is one of 27 modes. The manual lists 26 of them. It does not list Hard Mix, which is in the menu (pp. 2213–2215).
+- Apply Mode: Normal. It is one of 27 modes.
   - The menu has 7 groups, with a line between two groups:
     - Normal, Screen and Dissolve.
     - Darken, Multiply, Color Burn, Linear Burn and Darker Color.
@@ -292,7 +288,7 @@ The controls of the sums (pp. 2213–2217):
 - Operator: Over. Only Normal and Screen have an Operator (p. 2215).
 - Subtractive/Additive: 1. Alpha Gain: 1. Burn In: 0. Blend: 1. Each goes from 0 to 1.
 - Blend mixes the background with the result (p. 2217): BG × (1 − Blend) + result × Blend.
-- Clamp Coverage: on. The manual does not describe it. Only Normal and Screen use it.
+- Clamp Coverage: on. Only Normal and Screen use it.
   - On, fa counts as 0 where it is below 0, and as 1 where it is above 1.
   - Off, the sums use fa as it is. Then 1 − fa is below 0.
   - With fa from 0 to 1, Normal gives the same result on and off. This is also true with a color above 1.

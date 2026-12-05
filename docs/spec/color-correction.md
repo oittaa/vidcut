@@ -33,7 +33,7 @@
   - Contrast continues on straight lines below 0 and above 1.
   - Without color management, the grade is the same in Rec.709, Rec.2020, DaVinci Wide Gamut, Rec.2100 ST2084 and Rec.2100 HLG timelines.
   - The grade of a clip comes after its effects and before its speed change, composite mode and opacity ([§13](order-of-operations.md#13-order-of-operations-pp-287296-3407)).
-  - vidcut matches the renders, apart from a fault of Resolve that [gotchas](../gotchas.md#resolves-renders) names. [design](../design/export.md#the-grade) gives the math and the order of the parts.
+  - [design](../design/export.md#the-grade) gives the math and the order of the parts.
 - **Printer points** (pp. 3157–3159):
   - In Bars mode, each Offset bar has a Plus button at the top and a Minus button at the bottom.
   - One point moves its channel by the Step Size times the Density Increment of that channel. With the defaults, this is 1 on the Offset number.
@@ -67,7 +67,7 @@
   - vidcut: the Plus and Minus buttons, and the Color page of the preferences with Step Size and Density Increment.
   - vidcut: the Color menu has the three submenus, with the 14 items each. Each item sends `grade.printer` for the current node of the grade that the palette shows.
   - vidcut: on the other pages, the three submenus are grey.
-  - vidcut: the Color menu has no Printer Light Hotkeys item, and the printer items have no keys. The keys of the numeric keypad wait for egui ([todo](../todo/egui-keypad-keys.md)).
+  - vidcut: the Color menu has no Printer Light Hotkeys item, and the printer items have no keys ([todo](../todo/egui-keypad-keys.md)).
 - **Grades in timeline files**, with a CDL on a clip:
   - The OTIO export has no grade. The `Resolve_OTIO` metadata of the clip is empty.
   - The EDL export with CDL gives each event an `*ASC_SOP` line and an `*ASC_SAT` line, with six decimals.
@@ -131,7 +131,6 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
 - **The analysis** that makes E and W:
   - E0, E1 and E3 are multiples of 1/1024 or of 1/4096.
   - No stretch of the levels gives these values. For example, a ramp from 0 to 1 gets values that compress it.
-  - At a small size, a few black and white pixels change W. At larger sizes, they do not.
 - **Use Legacy Auto Color**:
   - With the preference on, the A button and Color > Auto Color (Alt+Shift+C) give the legacy method.
   - The Auto Color button of the Cut page viewer Tools and the script command stay on the neural method with the preference on.
@@ -206,7 +205,6 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - The curves are ganged by default. A change then acts on Y, R, G and B together (p. 3196).
   - A click on the edit button of a channel turns the gang off. The Gang button turns it on again (pp. 3196–3197).
   - With the gang off, the Y curve changes the luma alone (p. 3197).
-  - The text puts the Gang button at the left of the edit buttons (p. 3197). The caption of the picture puts it at the right (p. 3196).
   - Each channel has an Intensity slider. 100, the default, gives the whole curve. 0 gives no change (p. 3197).
   - Lum Mix sets the share of the Y-only changes of the unganged Y curve. At 0, they have no effect (p. 3147).
   - At a Lum Mix of 100, a change of an unganged R, G or B curve moves the other two channels.
@@ -225,7 +223,7 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - The Input field and the second field give the values of the selected point. The label of the second field depends on the curve (p. 3203).
   - Hue vs. Hue changes a hue into another hue (p. 3204). Hue vs. Sat changes the saturation of a hue (p. 3204). Hue vs. Lum changes the lightness of a hue (p. 3205).
   - Lum vs. Sat changes the saturation by the luma (p. 3205). Sat vs. Sat changes the saturation by the saturation (p. 3206). Sat vs. Lum changes the luma by the saturation (p. 3207).
-- **The window** (Resolve 21.2):
+- **The window**:
   - The buttons at the top right are the seven modes, Expand, Reset All and an option menu.
   - Expand opens the palette in its own window, with the same controls.
   - The Edit section has a link button, then Y, R, G and B, and Reset. The link is on by default, and then Y, R, G and B are all lit.
@@ -331,7 +329,7 @@ Requests: `grade.get`, `grade.set`, `grade.clear` and `grade.printer`.
   - Curves after Primaries at the top of the palette selects the Curves palette. It has the Custom mode.
   - The Edit row, the Intensity rows, the resets and the Copy items work as in the window.
   - The Reset of an Intensity row resets the curve of that row too, as the manual says. With the link on, it resets all four curves.
-  - A curve has 1024 points at most (`MOST_CURVE_POINTS`). The editor keeps the points 1/1023 apart, so it cannot make more.
+  - A curve has 1024 points at most (`MOST_CURVE_POINTS`). The editor keeps the points 1/1023 apart.
   - With the link on, the editor draws all four curves, and the Y curve on top.
   - A curve keeps only its anchors. vidcut makes the handles with the rule above, with the exact slope from the anchor before to the anchor after.
   - The render is the table above, with 33 entries, read at 32 × input. The white point is met ([gotchas](../gotchas.md)).

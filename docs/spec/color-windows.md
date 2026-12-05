@@ -8,7 +8,6 @@
   - Each row of the window list has an On/Off button with the shape, a name field, Invert and Mask (p. 3269).
   - A button of each shape above the list adds a window. Delete removes the selected window (p. 3270).
   - Mask off adds the window to the other windows. Mask on takes it away from them (p. 3269).
-  - p. 3276 names the two states of Mask the other way round. Resolve works as p. 3269 says.
   - Transform: Size, Aspect, Pan, Tilt, Rotate and Opacity. Size, Aspect, Pan and Tilt are 50 at first. Rotate is 0 (p. 3271).
   - A larger Aspect makes the window wider. A larger Tilt moves it up. A larger Rotate turns it clockwise (p. 3271).
   - Opacity sets the share of the window in the key of the node (p. 3271).
@@ -50,7 +49,7 @@
   - Curve: on a 16:9 frame, Inside gives 0.001414 of the frame width a step. Outside gives three times that.
   - Curve: between the two moved paths, key = S(dₒ / (dₒ + dᵢ)). dₒ and dᵢ are the distances to the outer and the inner path.
   - Curve: a pixel reads this ramp at about (x − 0.5, y − 0.5) ([gotchas](../gotchas.md#resolves-renders)).
-  - Curve: Soft 1 is a blur of the key, close to a Gaussian. Sigma is Soft 1 × 0.005 of the frame height.
+  - Curve: Soft 1 is a blur of the key. Sigma is Soft 1 × 0.005 of the frame height.
   - Curve: Size does not change the sigma of Soft 1.
   - Curve: Size and Rotate act about a pivot that the grade keeps. The pivot of a drawn curve is not the mean of its points.
   - Gradient: Soft 1 gives s = 100 pixels a step. key = S((s + v) / s), with v the distance above the line.
@@ -96,7 +95,6 @@
   - A window is in pixels of the timeline frame, on the clip as fitted to the frame.
   - The zoom, the rotation and the flips act on the window about the pixel at W/2, H/2. The picture turns about the middle of the frame, half a pixel away.
   - vidcut: the same. The grade itself works after Edit Sizing ([§13](order-of-operations.md#13-order-of-operations-pp-287296-3407)).
-  - vidcut: the edge pixels of a picture with a pitch or a yaw differ, also without a window ([§8.17](generators.md#817-generators-p-766)).
 - **The Window palette**:
   - The shape button of a row turns the window on or off. It also makes its row current. A click on the name makes the row current.
   - A double-click on the name edits it. Enter sets the name.
@@ -304,7 +302,7 @@
       - A change in Clip mode changes the window values. Each keyframe moves by the same change.
       - `grade.window.move.add` does Add Keyframe, and `grade.window.move.remove` does Delete Keyframe.
       - Tilt and Rotate change in the same way as Size and Pan.
-      - The track scales a Frame mode change of place by its zoom, because the window values act before the track.
+      - The track scales a Frame mode change of place by its zoom.
       - The `keys` and the `moves` of a window make one list. A `keys` entry holds the window, and a `moves` entry holds the window values plus its change.
       - Next to a `moves` entry, the window blends linearly. Between two `keys` entries, the keyframe rule acts. After the last entry, its values hold.
       - A `moves` entry before the first `keys` entry also blends linearly into it.

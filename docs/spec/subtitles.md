@@ -153,7 +153,6 @@
   - A key is never in a file that vidcut writes.
   - Local models stay the default.
 - **Speakers of cues:**
-  - The subtitle pages of the manual (pp. 1227–1248) name no speaker of a cue.
   - Create Subtitles from Audio knows when several people speak (p. 1234). Speakers show in the Transcription window (pp. 1000–1002).
   - vidcut: each cue keeps the person who says it. Create Subtitles from Audio with speakers sets it. Splits, joins and edits keep it.
   - A person can have a color. A cue can have its own color, which overrides the color of the person.
@@ -165,7 +164,7 @@
   - Apply to All of the person's gives the color of the person to the cue. It also gives the position of the cue to all their cues on the track.
   - The block of a cue on the timeline has a stripe in its color.
   - WebVTT files carry the speaker as a voice (`<v Nikki>`). vidcut reads it back.
-- **Re-timing to speech:** the manual does not have it. vidcut moves the cues of a subtitle track to the speech of the timeline.
+- **Re-timing to speech:** vidcut moves the cues of a subtitle track to the speech of the timeline.
   - Re-time to Speech is in the right-click menu of a subtitle track.
   - Re-time Subtitles to Speech in Timeline Actions does the same for the shown track. The request is `subtitles.retime`.
   - It hears the tracks ticked in its dialog. By default, these are the tracks that playback hears.
@@ -248,7 +247,7 @@
   - It loads a preset onto a track as one change that you can undo.
   - It replaces a preset and deletes a preset, each after a confirmation.
   - It exports or imports a preset as a `.preset` file.
-  - vidcut: looks, for titles too. Some looks are built in. Details: D71.
+  - vidcut: looks, for titles too. Details: D71.
 - **Later:**
   - the faces of a track style other than regular and bold, line spacing, kerning, zoom, opacity (p. 1237)
   - caption presets (p. 1235)
@@ -264,7 +263,6 @@
 ## Decisions
 
 - **D56. Subtitle tracks and cues** (§8.12).
-  - The manual does not say which track shows after a new track is added, or how long a new cue lasts.
   - Add Subtitle Track shows the new track only when it is the first subtitle track.
     - A later new track is hidden, also when no other track shows. The other tracks keep their state.
   - Subtitle tracks are `S1`, `S2`, … from the video up.
@@ -287,7 +285,7 @@
   - The viewer draws the cues of the shown track as a burn-in draws them (D61), in the style of the track, its font too.
   - While the Subtitle Track section is open for the shown track, the viewer draws the style of its fields, where they are valid.
 - **D57. Cues follow Track 1** (§6, §8.12; p. 1242).
-  - The manual says only that subtitles linked to clips move with them.
+  - The manual says that subtitles linked to clips move with them.
   - A cue keeps the frames of Track 1 under it:
     - A ripple delete or trim takes out the part of a cue over the frames taken out.
     - A ripple delete inside a cue leaves two cues. Both keep the text.
@@ -316,7 +314,6 @@
     - From an SRT timed from zero, it inserts nothing on a timeline at 01:00:00:00. On a timeline at 00:00:00:00, each cue goes at its time.
   - An SRT beside a timeline file has no `{\an8}` position tags. Resolve shows these tags as text.
 - **D61. Burned-in subtitles** (§8.12; p. 1247).
-  - The manual does not say how a track looks burned in before it has a style.
   - The usual look is Resolve's default:
     - White Open Sans Regular at Size 58: 58/1080 of the picture height.
     - Lines 1.362 times the text height apart. This scales with the picture height.
@@ -325,7 +322,7 @@
     - One black box, 50% opaque, behind the whole block, with no box for each line.
     - The box is 5 pixels of the timeline taller than the lines, above and below, at any text size and timeline height.
     - The box is 0.3 times the Size number wider than the widest line, each side. These are pixels of the timeline.
-    - The Corner Radius of the box is 0.010 of the picture height, about 10 pixels at 1080p. It does not grow with the text.
+    - The Corner Radius of the box is 0.010 of the picture height. It does not grow with the text.
     - Centered, and wrapped at 90% of the width.
     - The middle of the block is at 80% of the height.
     - For a cue placed in the middle, the middle of the block is at 50%. For a cue at the top, it is at 20%.
@@ -376,9 +373,8 @@
   - A project file with a style that `track.set` would refuse is refused.
   - The viewer draws the style as a burn-in does (D56).
   - An IMSC1 file has the same look (D64), with the bold face and the capitals.
-  - An IMSC1 file has no shadow, because the IMSC1 text profile does not have one.
+  - An IMSC1 file has no shadow.
 - **D62. Cues from speech** (§8.12; p. 1235).
-  - The manual names the options, not how speech becomes cues.
   - A cue holds one sentence, or a part of one.
   - A cue ends at the end of a sentence, and where the speech pauses for a second or more.
   - A sentence too long for one cue is split into cues of about equal length, at a comma if one is near.
@@ -388,27 +384,25 @@
   - The frames between subtitles shorten a cue that would end closer to the next cue.
   - Parakeet Ultra, the default, times each word.
   - A model that gives no times has its text spread over the speech that the voice-activity model found.
-  - Qwen3-ASR gives no times: transcribe.cpp does not run its aligner.
+  - Qwen3-ASR gives no times.
   - The text is spread by its characters, in pieces of 10 s at the most. The times of its cues are estimates.
   - Where the GPU in use has less memory than the model wants, the answer warns, and the model runs anyway.
   - Parakeet Ultra wants 2 GB, Whisper large-v3 4 GB and Qwen3-ASR 8 GB.
   - A model file that the user names gets no warning.
   - With Find Speech By Sound Level (`find: sound`, the default), the model hears all sound louder than −40 dBFS (`sound_db`).
   - Quiet of half a second or more is left out.
-  - This keeps singing and speech over music. The voice-activity model drops these.
   - With Voice (`find: voice`), the model hears what the voice-activity model finds.
-  - If that keeps less than a quarter of a range that is mostly louder than −40 dBFS, the answer says so.
+  - The answer warns when the voice-activity model keeps less than a quarter of the loud sound.
+    - Loud sound is sound louder than `sound_db`. The warning needs loud sound in half of the range or more.
   - Words kept for a file are used again only when they were found the same way, at the same level, as asked.
 - **D64. Subtitle file layout** (§8.12; p. 1247).
-  - The manual does not say how the look of a track is written to an IMSC1 file.
   - vidcut writes the look of D61, styled or not.
-  - Sizes are percentages, because IMSC1 allows `c` units in a text document only in `ebutts:linePadding`.
+  - Sizes are percentages.
   - `ttp:cellResolution` makes the picture 100 rows of cells.
   - The text height is a percentage of one cell: 5.5% of the picture is `550%`.
   - Lines are `136.2%` of it apart.
   - `proportionalSansSerif` follows the font family.
   - A name with whitespace in it is in single quotes (`'Open Sans',proportionalSansSerif`).
-  - Reason: TTML1 §8.3.5 takes a name bare or quoted, and IMSC1 §7.4 asks for no whitespace between the parts of the value.
   - A font name with a quote or a comma in it is refused.
   - The outline is the part of the stroke outside the letters, as a percentage of the text height. The file does not have the part over the letters.
   - IMSC1 allows at most a tenth of the text height. A wider outline is written as a tenth.
@@ -434,11 +428,9 @@
   - Where cues at two places show at once, their two regions share the room between them.
   - Each region keeps the lines its cues need, where both fit.
   - A cue that still has more lines than its region holds is named in the notes of the export, and in the warnings of `subtitles.export`.
-  - Reason: players can cut it off.
 - **D69. Animated subtitles** (§8.12; p. 1240).
   - The manual shows Word Highlight coloring each word as it is spoken.
   - It says that the Inspector sets the parameters of the templates.
-  - It does not say when a word counts as spoken.
   - The `words` of a track style shows the words of a cue by their word times (D70):
     - `highlight` draws every word, and the spoken word in its `color`, #ffd400 unless set.
     - `reveal` draws each word from its start. The words not yet spoken keep their room, unseen.
@@ -465,7 +457,7 @@
   - Export and Quick Export burn in the shown track by default when it animates its words, and say so.
   - The default of the request stays files.
 - **D70. Word times on cues** (§8.12; p. 1241).
-  - In the manual, a button updates the word timings. It does not say what edits do to them.
+  - In the manual, a button updates the word timings.
   - In Resolve, no edit changes the word times of a cue.
   - A cue keeps the frame on which each word starts, counted from the start of the cue.
   - A word is what spaces and line breaks separate in its text, without the markup.
@@ -489,8 +481,6 @@
   - A matched word starts where it was heard, kept inside its cue.
   - The other words are spread between their matched neighbors by their characters.
 - **D71. Looks** (§8.12, §8.14; pp. 1239–1240).
-  - The manual saves the style of a subtitle track as a named preset, and loads it onto a track.
-  - It does not say where presets are kept, or tell of any built-in presets.
   - A look is a named style for a subtitle track or a title.
   - A subtitle look holds the style of a track, and the characters per line and lines that Create Subtitles from Audio uses with it.
   - When a subtitle look gives no characters and lines, they are 42 and one.
@@ -526,7 +516,6 @@
     - Delete deletes the look shown, when it is yours.
   - The Titles tab shows a card for each title look after Scroll, except Plain. Plain is the card of Text.
 - **D78. Characters per second** (§8.12; pp. 1231, 1233).
-  - The manual shows the CPS column of the Captions list. It does not tell how CPS is counted.
   - On the Cut page of Resolve:
     - The count of characters includes the spaces.
     - CPS is the count of characters divided by the duration in seconds, rounded up.
@@ -535,7 +524,7 @@
   - A line break counts as one character, as the space between two words on one line does. A text has the same CPS on one line and on two lines.
 - **D79. The In and Out fields against other cues** (§8.12).
   - In Resolve, an In typed inside the cue before, or an Out typed inside the cue after, changes nothing. Both cues stay.
-  - vidcut does the same. Its field shows the stored time at once, and Resolve's field shows it when the cue is selected again. The result is the same.
+  - vidcut does the same. Its field shows the stored time at once, and Resolve's field shows it when the cue is selected again.
   - `subtitles.set` does not refuse such a value.
   - Resolve's scripting API cannot set the In or the Out of a cue. A script move of a cue overwrites the other cues.
   - A new In or Out overwrites only the part that it newly covers. A cue of the track that lies fully inside that part is removed.
@@ -543,4 +532,3 @@
   - In Resolve, a track has no overlaps. A field cannot put a cue inside a longer cue.
   - In vidcut, only a cue that already overlaps the edited cue can do that (D56).
   - Such a cue stays as it is. Both cues show in that part, as they show together in the overlap.
-  - Reason: a split would show its text twice. A trim would take frames outside the newly covered part.

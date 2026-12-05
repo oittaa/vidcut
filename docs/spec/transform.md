@@ -19,13 +19,12 @@
 - **Transform** (p. 767):
   - A drag inside the box of the clip moves it.
   - A drag on a corner resizes it in proportion. A drag on a side stretches or squeezes it in one direction.
-  - The center handle turns it.
   - Shift keeps a move on one axis.
   - Its values are Zoom (width and height, linked or not), Position X and Y, and Rotation Angle about the anchor point.
   - Its other values are Pitch, Yaw, and Flip Horizontal and Vertical.
-  - Measured, in the Edit page viewer and the Cut page viewer:
+  - In the Edit page viewer and the Cut page viewer:
     - The box has 4 corner handles, 4 side handles, a center handle and a handle above the center.
-    - The center handle moves the anchor point, and the picture does not move. The manual text is not correct here.
+    - The center handle moves the anchor point, and the picture does not move.
     - The handle above the center turns the picture. A clockwise drag gives a negative angle.
     - A corner keeps the ratio of Zoom X to Zoom Y. A side changes one of them, and the opposite side moves in by the same distance.
     - A corner with no key multiplies Zoom X and Zoom Y by one factor.
@@ -96,8 +95,7 @@
   - A Keyframe button sits between Previous and Next arrows on each keyed value.
   - Resolve's Inspector also has a Keyframe button between Previous and Next arrows on each group.
     - The groups with buttons are Transform, Cropping, Composite, Speed Change, Lens Correction, Retime and Scaling, and Volume and Pan.
-    - The text of the Video panel names no Keyframe buttons for Transform, Cropping or Dynamic Zoom (pp. 734–737).
-    - The button of a group adds or removes a keyframe at the playhead on each value of the group. The manual tells this for the groups of the Effects panel (p. 747).
+    - The button of a group adds or removes a keyframe at the playhead on each value of the group.
     - vidcut has no group button for Volume and Pan ([todo](../todo/keyframes.md)).
   - The Transform, Crop and Composite sections have the group button, with one clip selected:
     - On a frame with a keyframe of the section, it removes each keyframe of the section on that frame.
@@ -172,9 +170,6 @@
 ## Decisions
 
 - **D75. Transform and Crop** (§8.15; pp. 766–768).
-  - The manual gives the controls.
-  - It does not give the units, the order in which they work, or how a placed clip plays over the tracks below.
-  - The order, and how a placed clip plays, match Resolve's renders.
   - **Order:**
     - The picture of a clip goes into the frame by its scaling ([input scaling](order-of-operations.md#input-scaling-pp-292293)).
     - Then it is cropped, flipped, leaned by pitch and yaw, zoomed, turned and moved, in that order (D93).
@@ -215,7 +210,6 @@
       - Pixels that are not square and a rotation in the file:
         - The cut is floor(crop / f) source pixels, as for square pixels. f is the factor of the fit, with no pixel aspect ratio in it.
         - A source pixel of a 2:1 file is 2 timeline pixels wide. At f = 1, Crop Left 3.0 moves the edge by 6 timeline pixels.
-        - On a file with a rotation, some crops cut another side of the upright picture ([gotchas](../gotchas.md#resolves-renders)).
       - vidcut uses the rule in the pixels of the upright file. It cuts the side that each crop names, on the upright picture.
         - The Inspector and the keyframe editor count a crop in source pixels × f, with no pixel aspect ratio.
       - A crop with keyframes:
@@ -271,8 +265,6 @@
       - Hue: the luma of b, plus a minus the luma of a. That difference is scaled by the spread of b over the spread of a.
       - Saturation: the luma of b, plus b minus its luma. That difference is scaled by the spread of a over the spread of b.
       - Color: the BT.601 Y of b with the Cb and Cr of a. Luminosity: the Y of a with the Cb and Cr of b.
-      - Resolve goes back from Y, Cb and Cr by a matrix a little off BT.601. vidcut uses the matrix fitted to the renders.
-    - The manual's words do not match the renders for some modes, for example Subtract and Hard Mix (pp. 1200–1202). vidcut follows the renders.
     - vidcut also keeps these values between the layers, in 32-bit floats.
     - Mask modes:
       - Foreground, Alpha, Inverted Alpha, Lum and Inverted Lum pair across tracks.
@@ -396,7 +388,7 @@
     - The handle above the box, or a drag just outside a corner, turns the picture about the anchor point. The pointer shows the angle.
     - With Alt, that drag does not turn the picture. It puts the anchor point at the pointer.
     - A cross marks the anchor point. A drag of the cross moves the anchor point, and Shift keeps it on the axis of the larger move.
-      - With a zoom or a turn, the picture then zooms and turns about the new point, as the Inspector values do. Resolve does the same ([§8.15](#815-transform-and-crop-pp-766768)).
+      - With a zoom or a turn, the picture then zooms and turns about the new point, as the Inspector values do.
     - Ctrl does not change a drag.
     - The Crop handles move one side each. The uncropped picture shows dashed.
     - A Crop handle crosses the picture until the crop of its side is 1, the whole picture. The handle stays.
@@ -412,7 +404,7 @@
     - Alt+wheel turns it, 1° for each notch, counterclockwise for wheel up.
     - With Shift too, Alt+wheel turns it to the next multiple of 15°.
     - The picture follows the drag or the wheel.
-    - One `picture.set` follows on release, or when the wheel has been still for a moment.
+    - One `picture.set` follows on release, or when the wheel has been still for 400 ms.
     - It also follows when the handles hide, the clip changes or a drag starts.
   - **Tools row:**
     - Each flip is one `picture.set`.
@@ -442,8 +434,7 @@
     - Pitch and yaw are played, with or without keyframes (D93).
     - This is also true when they make a picture that vidcut refuses, such as a crop that leaves nothing.
     - The export names the clips moved further than Resolve's Pan and Tilt go, 4 pictures, and writes them at 4.
-  - **Dynamic Zoom.** The manual gives the boxes and the eases, not the units or the timing.
-    - The units, the order and the timing match Resolve ([gotchas](../gotchas.md#resolves-otio-files)). The eases are vidcut's own ([gotchas](../gotchas.md#resolves-otio-files)).
+  - **Dynamic Zoom.**
     - **The boxes.** `dynamic_zoom` has a `start` box, an `end` box and an `ease`. A box has the shape of the picture.
     - The `center` of a box is `[x, y]` in fractions of the picture from its top left, each from −100 to 100.
     - The `size` of a box is its width and height as a fraction of those of the picture, from 1/100 to 100.
@@ -461,7 +452,6 @@
     - The green box shows where the picture is at the start of the clip. The red box shows where it is at the end.
     - A Start Zoom of 71% in the Inspector is a `size` of 1/0.71. Then the green box is 71% of the width and of the height of the clip.
     - The boxes stay in place while the clip plays. The picture moves from the green box to the red box.
-    - The manual says that the green box shows the starting size and position of the transform, and the red box the ending ones (p. 768).
     - A line joins the centers of the two boxes.
     - A drag inside a box moves it, and Shift keeps the move on one axis.
     - A drag at a corner resizes the box about its center. One `picture.set` follows on release.
@@ -474,9 +464,8 @@
 - **D92. The anchor point** (§8.15; pp. 735, 767).
   - The manual gives Anchor Point X and Y in the Inspector (p. 735).
   - It says that all transforms are centered on the anchor point, and that the rotation turns about it (pp. 735, 767).
-  - Resolve's files show that Resolve flips about the middle ([gotchas](../gotchas.md#resolves-otio-files)). vidcut does the same.
+  - Resolve flips about the middle ([gotchas](../gotchas.md#resolves-otio-files)). vidcut does the same.
   - The zoom and the turn work about the anchor point. The flips and the Dynamic Zoom work about the middle.
-  - **Order:** fit, crop, flip, Dynamic Zoom, pitch and yaw about the middle (D93), zoom and turn about the anchor point, move.
   - `position` is the move. The anchor point stays where `position` puts it, whatever the zoom and the turn.
   - The zoom and turn handles of the viewer keep the anchor point still.
   - The zoom and turn handles of the viewer do not change `position`.
@@ -485,7 +474,6 @@
   - `[0.5, 0.5]` is the middle. This is the usual value, and the project file leaves it out.
   - **Dynamic Zoom:** the anchor point is a point of the place of the picture, not of its content. A Dynamic Zoom does not move it.
   - The picture zooms and turns about one point of the screen for the whole clip.
-  - An anchor point on the content would move across the screen while the box moves.
   - **OTIO:** an import reads the anchor point of Resolve's Transform as `anchor`. An export writes it back.
   - **Keyframes:** the anchor point is one keyframe for X and Y, as Position is (D75).
     - Each key in the `Key Frames` of `transformationAnchorPoint` is a `POINTF`, as the keys of `dynamicZoomCenter` are.
@@ -494,25 +482,15 @@
     - The tray draws no curve for the anchor point. Resolve writes no Bezier handles on these keys.
     - vidcut's anchor point keyframes are linear.
     - `keyframes.add` and `keyframes.set` refuse an ease or handles on them.
-    - Resolve imports its own file with anchor point keys and gives the same keys.
     - An import reads these keys only without Bezier handles.
   - `picture.set` takes `anchor`. `picture.clear` with `transform` puts it back in the middle.
 - **D93. Pitch and yaw** (§8.15; pp. 735, 767).
-  - The manual lists Pitch and Yaw with the other Transform values (pp. 735, 767).
-  - It does not give their units or the order in which they work.
-  - The range, the order and the lean come from Resolve's stills and OTIO files ([gotchas](../gotchas.md#resolves-otio-files)).
-  - Each is a number from −1.5 to 1.5. Usual: 0. The project file leaves 0 out.
-  - They lean the picture about its middle, in its own axes.
-  - The lean comes before the zoom and the turn about the anchor, and before the move.
   - The lean is a projective divide about the middle. There is no cosine foreshortening.
-  - The flips and the crop come before the lean ([gotchas](../gotchas.md#resolves-otio-files)).
-  - vidcut also leans the picture after the Dynamic Zoom.
   - Positive pitch puts the top farther away, and the bottom closer.
   - Positive yaw puts the left closer, and the right farther.
   - With no rotation, yaw keeps vertical edges vertical.
   - With no rotation, pitch keeps horizontal edges horizontal.
   - The viewer and the export use the same map.
-  - The Inspector sets them. The viewer handles do not set them (§8.15).
   - `picture.set` takes `pitch` and `yaw`. `picture.clear` with `transform` puts both back to 0.
   - An import reads `transformationPitch` and `transformationYaw`. An export writes them back.
-  - Each can have keyframes (D75). Their keys have the form of the keys of the rotation, in the units of the plain value.
+  - Their keys have the form of the keys of the rotation, in the units of the plain value.

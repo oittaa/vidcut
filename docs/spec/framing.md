@@ -9,7 +9,7 @@
   - The method comes first. Then Stabilize analyzes the clip. Another method needs Stabilize again (pp. 737, 769).
   - A change of any value needs Stabilize again (p. 769).
   - Perspective takes out perspective, pan, tilt, zoom and rotation. Similarity takes out pan, tilt, zoom and rotation. Translation takes out pan and tilt (p. 737).
-  - The Color page also has Camera Gyro, for clips of some cameras with a gyroscope (p. 3502).
+  - The Color page also has Camera Gyro (p. 3502).
   - The switch turns the stabilization off and on, to compare the two pictures (p. 737).
   - Camera Lock takes out all camera motion. It turns off Cropping Ratio and Smooth (p. 737).
   - Zoom enlarges the picture until no black edge shows. Off, the black edges show (p. 737).
@@ -54,9 +54,8 @@
     - A trim, a split, a slip or a speed change keeps the correction of each frame of the source.
   - With Zoom on, one zoom for the whole clip keeps the black edges out of each frame.
   - Camera Lock holds the view of the first frame of the clip.
-  - Measured with `Stabilize()` of the scripting API:
+  - With `Stabilize()` of the scripting API:
     - A clip of a video file, a compound clip, a Fusion clip and a clip of an image sequence take a stabilization.
-    - In some frames, the correction of the compound clip and of the Fusion clip is not the same as on the file.
     - A still and a Text+ title take it too. With no motion, their picture does not change.
     - A Solid Color generator, a Text title, an Adjustment Clip and a sound clip refuse it.
   - vidcut: a clip of a file and a compound clip take a stabilization. The file can be a video, an image sequence or a still.
@@ -81,7 +80,7 @@
   - Mode has Auto, Pan Only and Tilt Only (p. 735).
     - Auto moves the picture across and up and down, as necessary.
     - Pan Only moves it across only. Tilt Only moves it up and down only.
-  - Reframe starts the analysis. It can take some time (p. 735).
+  - Reframe starts the analysis (p. 735).
   - The analysis locks onto the reference and tracks it where necessary. The picture pans to keep the reference in the new aspect ratio (pp. 772, 957).
 - The section:
   - The Edit page Inspector shows the section as "AI Smart Reframe", in the Video tab. Both menus are at Auto first.
@@ -105,7 +104,7 @@
     - At Crop, the room changes with the size of the timeline.
   - Reframe replaces the Position keyframes that were on the clip. These keyframes and the start Pan and Tilt do not change the move.
   - The move scales with the zoom. With a zoom of 2, the move across is 2 times as large.
-  - With a zoom that gives room up and down, Tilt follows the subject too. Tilt can stay at the top limit for some frames.
+  - With a zoom that gives room up and down, Tilt follows the subject too.
   - With a small rotation θ, the move is that of the clip with no rotation, turned by θ. Pan is that move × cos θ, and Tilt gets the part × sin θ.
   - With a rotation of 90°, a 16:9 clip in a 9:16 timeline moves across and up and down.
   - The four eases of Dynamic Zoom give the same keyframes. Resolve plays each ease as a straight line ([gotchas](../gotchas.md#resolves-edits)).
@@ -120,15 +119,12 @@
     - After the subject leaves the frame, the move holds its last place.
   - A tight box and a loose box on the same person give different moves.
   - The move does not jump at a shot change. It can pan across the cut over 22 to 45 frames ([gotchas](../gotchas.md#resolves-edits)).
-  - Reframe can set no keyframes on a clip.
 - vidcut:
   - `picture.reframe` moves the picture of one or more clips of video files, and stores the move as Position keyframes.
     - Without `reference` and `subject`, it follows the point of each frame that stands out most. A saliency model (UNISAL, with its weights for the DHF1K videos) makes a map of each frame.
       - The point is the mean place of the map, weighted by the share of the looks at each place to the power 8.
-      - Why a power: a map can have two peaks, for example a face and the hands. The plain mean falls between them.
-      - Why 8: it brings the move much nearer to that of Resolve than the plain mean.
     - With `subject`, it follows the main thing of that subject in each shot. That is the thing that shows largest for the longest time. The finders of `motion.find` find the things, with the same rules for their paths.
-      - Resolve has no `subject`. This rule is the rule of vidcut.
+      - Resolve has no `subject`.
       - On a frame where the main thing has no box, it follows the next thing in that order. A gap of up to a second stays on the path of the thing.
     - With `reference`, the tracker of `motion.track` follows the thing in a box through the clip. The box is on one frame of one clip.
   - `mode` selects the axes:
@@ -137,22 +133,17 @@
     - With `pan` or `tilt`, the axis that does not move keeps its value at each frame.
     - These are the axes of the frame, also with a rotation. `pan` changes only Position X, and `tilt` only Position Y.
   - The middle of the thing goes to the middle of the frame. When the thing is taller than the part of the picture that the frame shows, the top of the thing stays in the frame.
-    - Why: the head of a person is at the top of the box.
-    - The point that stands out goes to the middle of the frame too. Why: with room up and down, a higher view does not come nearer to the Tilt of Resolve.
+    - The point that stands out goes to the middle of the frame too.
   - A frame with no thing takes the point of the nearest frame with one, in the same shot. A shot with no thing keeps the framing of the clip.
   - The move uses the source frames from the first frame of the clip to its last frame, spread evenly over the clip, as in Resolve.
     - With a constant speed, the move follows the frames that show. A Freeze Frame or a speed ramp does not change the move.
   - `smooth` evens out the move. At each frame, a straight line goes through the near frames, with Gaussian weights of `smooth` seconds of the source. The usual value is 0.5 s.
-    - Why the source: at 200 % speed, Resolve gives about twice as many keyframes as at 100 %. At 50 %, it gives fewer.
   - Then the picture covers the frame on each axis where it is larger than the frame.
   - A shot change inside the clip moves the picture at once. The move of a shot does not use frames of the next shot.
-    - Why: a pan across the cut shows the wrong part of each shot ([gotchas](../gotchas.md#resolves-edits)).
     - Where the move does not jump at a shot change, the keyframes go on across it. A jump is a step of more than `tolerance`.
-    - Why: else a picture with no room gets two keyframes at the same place at each shot change.
   - The keyframes are at the frames where the move bends. `tolerance` is how far the move may be from the line between two keyframes. The usual value is 7 pixels.
     - The pixels are those of a frame 1920 pixels on its long side. A frame of another size and the same shape gets the same keyframes, as in Resolve.
-    - Why 7 and the long side: they give as many keyframes as Resolve.
-    - A picture with no room gets keyframes at the first and the last frame. Resolve also sets one near the middle. It does not change the picture.
+    - A picture with no room gets keyframes at the first and the last frame.
   - The new keyframes replace all Position keyframes of the clip. The move uses the zoom, the anchor point, the rotation, the flips and the Dynamic Zoom of each frame, and they stay.
     - With a rotation and `auto`, the picture moves on its own axes, and the move turns with it. On each axis of the picture, the room is what the turned frame leaves.
     - With a rotation of 90°, a 16:9 clip in a 9:16 timeline moves across too. With a small rotation, the move is that of the picture with no rotation, turned by the angle.

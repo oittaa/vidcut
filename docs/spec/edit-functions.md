@@ -14,7 +14,6 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 
 ### 7.1 Smart Indicator (p. 696)
 - A marker on the ruler shows the edit point nearest the playhead.
-- Some functions use this edit point instead of the exact playhead frame.
 - After a time without input, the marker bobs.
 - Then the edit that it selected flashes green. It flashes red if the clip there has no media past its edge.
 - Timeline marks do not move or hide the marker. It stays at the edit nearest the playhead, and that edit strobes green.
@@ -24,10 +23,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 
 ### 7.2 Edit functions
 - **Smart Insert** (p. 697):
-  - The Cut chapters give it no key. On the Edit page, F9 is Insert at the playhead (pp. 889, 982). vidcut gives F9 to Smart Insert (D13).
+  - On the Edit page, F9 is Insert at the playhead (pp. 889, 982). vidcut gives F9 to Smart Insert (D13).
   - With no timeline marks, it inserts at the edit point of the Smart Indicator on the target track, never at any other frame.
-    - The manual describes only this case, with no timeline marks (p. 697).
-    - Measured on the Cut page: it inserts at the edit nearest the playhead.
     - At an equal distance from two edits, it takes the later edit.
     - At an equal distance from an edit and the end of the timeline, it takes the edit.
     - The end of the timeline is a place for Smart Insert when it is nearer. The clip then goes after the last clip.
@@ -67,7 +64,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     2. a lone timeline Out with the source Out (backtimed);
     3. with no marks, within 5 frames of an edit, with that edit;
     4. otherwise with the playhead.
-  - Measured on both pages with no marks: 15 frames or more from an edit, the source In goes at the playhead.
+  - On both pages with no marks: 15 frames or more from an edit, the source In goes at the playhead.
     - The clip goes on a new track above. The playhead goes to the frame after the clip. One undo removes the clip and the new tracks.
 - **Source Overwrite** (pp. 700–701):
   - It puts a file in sync by timecode with a reference clip on the timeline.
@@ -118,13 +115,13 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The rules above do not change. The place in the group takes the place of the timecode.
     - Only clips of that group count as the reference.
     - A file in no group is refused.
-  - `track` is refused, because Source Overwrite picks its own track.
+  - `track` is refused.
   - vidcut lets these cases through:
     - **A reference clip with a changed speed:** its first frame lines up, and the file goes in at normal speed.
     - **A range with left-out frames:** each kept part goes in at its own place.
     - **`tape` across files:** each file lines up by itself, and the edit is one step.
     - **Several selected pool items:** each file lines up by itself, and the timeline marks hold for all of them (`keep_marks`). The edit is one step.
-    - **A generator as the source:** it has timecode 00:00:00:00 and 5 s of frames, as a still has one timecode. A timeline Out can make it longer. `group` refuses it.
+    - **A generator as the source:** it has timecode 00:00:00:00 and 5 s of frames. A timeline Out can make it longer. `group` refuses it.
 - **Close Up** (pp. 698–699):
   - It puts a copy of a timeline clip on a track above that clip, in sync, as a closer shot.
   - The manual says that the incoming clip goes in. The edit uses the timeline clip instead. The marks of a source play no part.
@@ -157,7 +154,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - **After the edit,** the timeline marks clear, and the playhead goes to the end of the copy.
     - One undo takes back the copy, the new tracks and the move of the playhead.
   - With no clip at the frame, nothing changes, and no message shows.
-  - **Measured with the Close Up button of the Cut page, on media with no face:**
+  - **With the Close Up button of the Cut page, on media with no face:**
     - The copy takes no Zoom, Position, Crop, Opacity, Rotation, flip or Fusion composition of the clip.
     - The copy takes the grade of the clip, as its own copy. A later change of the grade of the clip does not change it.
     - A generator, a title or an adjustment clip on top is not the clip. The clip under it is.
@@ -169,15 +166,14 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - A clip on a hidden track is the clip. The copy goes onto a new track above it, which shows.
     - The copy has the Mismatched Resolution of the timeline, not the Scaling of the clip.
     - The copy has no effects of the Effects library.
-  - It has no default key. The manual names no key for it.
+  - It has no default key.
   - vidcut: the Out frame is in the copy, as in the other edits (D16). Resolve leaves it out ([gotchas](../gotchas.md#resolves-edits)).
   - vidcut: the `fast` face model of `motion.find` ([§8.19](compositions-page.md#the-tracker)) looks at the first frame of the copy.
     - With no face, the copy has Zoom 2.0 at the middle.
-    - With faces, the zoom is at most the `zoom` of the request, usual 1.5. Why: the manual says about 150%.
-    - The zoom is the largest up to that value at which the box around the faces, 1.1 times as large, fits in the frame. It is never under 1.0. Why: faces spread across the frame give 1.0.
+    - With faces, the zoom is at most the `zoom` of the request, usual 1.5.
+    - The zoom is the largest up to that value at which the box around the faces, 1.1 times as large, fits in the frame. It is never under 1.0.
     - The middle of the box around the faces goes to the middle of the frame, up to the limits of Pan and Tilt. The limits are in the size of the picture. A letterboxed picture never shows the track below.
-    - A face with a score under 0.7 does not count. A face that the edge of the picture or of the frame cuts does not count. Why: a face cut by the edge does not move the framing.
-  - vidcut: the same.
+    - A face with a score under 0.7 does not count. A face that the edge of the picture or of the frame cuts does not count.
 
 ### 7.3 Drag and drop from the pool or Viewer (pp. 648, 679, 694–695)
 - **Onto an empty timeline, or left of the first clip:** the clip becomes the first clip.
@@ -223,7 +219,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 - **Past the timeline's end:** a drag can pass the end, up to the end of the last file.
   - In is the file's frame at the timeline's end. Out is its frame at the playhead (p. 710).
   - The edit fills the timeline from its end to the playhead, and the playhead stays.
-  - The reference is then the first clip that overlaps the whole file, as the marked range overlaps no clip.
+  - The reference is then the first clip that overlaps the whole file.
 - **Another frame rate:** the Sync Bin counts on the frame grid of the project.
   - This applies when a file or the timeline has another frame rate than the project. It applies by timecode and with a saved group.
   - The playhead goes to the first project frame that is not before it. Its time is the exact source timecode of the reference clip.
@@ -288,7 +284,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - A stretch of up to 10:00 minutes stays. A longer stretch becomes 1 second: 25 frames at 25 fps, 30 frames at 30 fps.
   - The length of the clips plays no part.
   - The rule acts at open, at Auto Sync and during a drag.
-  - A shift of more than 10:00 by Sound or In stays, because the rows overlap and no stretch is empty.
+  - A shift of more than 10:00 by Sound or In stays.
   - The saved group has the short places. The ruler shows a dark bar at each short gap, and it jumps to the real timecode after the bar.
 - **Earliest row:** when no row stays at the start after a drag or a nudge, the earliest row goes to the start.
   - The empty front goes away. The frames of the group fall, and its start stays.
@@ -326,8 +322,6 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 
 ### 7.6 Source controls (pp. 896–897, 968–970)
 
-1 with Overwrite.
-
 - The header of each track has the source control at the left and the destination control at the right.
   - Both have the label of the track: V1, A1, A2.
   - A source track with no timeline track has a row under the last audio track. The row shows the format of the source track, for example 1.0.
@@ -351,7 +345,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - With V1 off, Audio Only or an audio track as the target, the first sound track that is on goes first. Each sound track goes on its row.
   - Two source tracks on one track are refused.
   - `preferences.set` with `editing.create_tracks_on_edit` sets the option. The Edit menu has Edit Options > Automatically Create Tracks on Edit.
-  - A timeline that an edit makes has no audio track. With the option off, an edit still makes A1 there, because a new timeline in Resolve has A1.
+  - A timeline that an edit makes has no audio track. With the option off, an edit still makes A1 there.
   - A row after the next new track makes the tracks before it too.
   - vidcut does not have Switch to Timeline After Edit.
 
@@ -360,7 +354,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 - **D3. Target track.**
   - Smart Insert, Ripple Overwrite and Overwrite use the target track.
   - The target track is V1 by default, and A1 for sound alone (D26).
-  - The manual does not say which track Append uses. Append uses Track 1, and its own audio track for sound alone ([§7.2](#72-edit-functions)).
+  - Append uses Track 1, and its own audio track for sound alone ([§7.2](#72-edit-functions)).
   - Place On Top selects its own track (D24).
   - Source Overwrite selects its own track ([§7.2](#72-edit-functions)).
   - These are rules of the Cut page. There, a click on the label of a track makes it the target (pp. 643, 696).
@@ -407,21 +401,18 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Place On Top on the Cut page leaves out the Out frame. The clip is one frame shorter than the range.
     - This is a fault ([gotchas](../gotchas.md#resolves-edits)). vidcut includes the Out frame, as on the Edit page.
 - **D8. Ripple Overwrite with timeline In and Out set.**
-  - The source duration wins.
-  - The program ripples by the difference (p. 698).
-  - Measured on the Cut page: the source In goes on the In, and the range includes the Out frame.
+  - On the Cut page: the source In goes on the In, and the range includes the Out frame.
 - **D10. Overwrite past the end of Track 1.**
   - With Ripple On, it starts at the end of Track 1 instead.
   - Track 1 stays without gaps.
 - **D11. Hover time.**
   - After 0.8 s of hover, a drop or move onto a clip changes from replace to overwrite.
-  - The manual gives no value.
-  - Measured on the Edit page of Resolve Studio 21.2.1: a drop from the Media Pool onto a clip is an overwrite.
+  - On the Edit page: a drop from the Media Pool onto a clip is an overwrite.
     - The clip starts at the frame under the pointer. A hover of 3 s or 6 s changes nothing.
     - The video goes on the track under the pointer. During the hover, the timeline shows the overwrite.
     - The sound goes on the audio track of the same number: A1 for V1, A2 for V2.
     - The drop does not move the playhead, and it selects nothing. One undo takes it away.
-  - A drag over the Timeline Viewer shows an edit overlay at its right side (pp. 819–820). Measured on the Edit page:
+  - A drag over the Timeline Viewer shows an edit overlay at its right side (pp. 819–820). On the Edit page:
     - The items are Insert, Overwrite, Replace, Fit to Fill, Place On Top, Append at End and Ripple Overwrite.
     - A drop on the picture is an Overwrite. The overlay then marks Overwrite, also right after a Place On Top.
     - A drop on an item makes that edit: Insert and Place On Top.
@@ -432,23 +423,19 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - vidcut: on the Edit page, a drop from the Media Pool onto a clip overwrites at once. A move of a clip keeps the rule above.
   - vidcut: the Timeline Viewer of the Edit page shows the overlay during a drag of a pool item or a source clip.
     - An item makes the edit of its button, at the playhead. A script sends the same request.
-    - Replace and Fit to Fill are gray, because vidcut does not have them ([todo](../todo/edit-page.md)).
+    - Replace and Fit to Fill are gray ([todo](../todo/edit-page.md)).
     - Insert moves only Track 1 (§6). vidcut does not have the preference for the last edit.
 - **D15. Playhead after an edit function.**
   - After Smart Insert, Append, Overwrite, Ripple Overwrite, Place On Top, Close Up or Paste, the playhead moves to the frame after the new clips.
   - The Viewer keeps its mode, so Q reviews the result (p. 696).
   - A drop on the timeline does not move the playhead. A drop on the Timeline Viewer moves it (D11).
   - On the Edit page, an overwrite edit moves the playhead to the end of the new clip (p. 898).
-  - The Cut chapters do not say where the playhead goes. They name only Source Overwrite from the Sync Bin (p. 710).
-    - Measured on the Cut page: Smart Insert, Append, Overwrite, Ripple Overwrite, Place On Top and Paste.
-    - On the Cut page too: Place On Top of sound alone, Close Up and Source Overwrite.
 - **D18. Drop and move targets.**
   - Within 6 px of an edit point, a drop inserts there.
   - Several clips always overwrite.
   - Up to 24 px below the bottom row, a drop makes an audio track.
   - Further away from the tracks, or with Esc, the drop or move is cancelled.
 - **D23. Edit functions on other tracks.**
-  - Only Track 1 pushes clips (p. 697).
   - On other tracks, Smart Insert and insert overwrite.
   - On other tracks, Ripple Overwrite replaces, and does not move other clips.
   - Paste puts each clip back on its own track (p. 723). It makes the missing tracks.

@@ -4,7 +4,6 @@
 
 The manual gives the order in which each picture is processed, on each page, as a chart (Ch. 144, p. 3407). vidcut keeps this order for the stages that it has.
 
-- A different order is a deviation, as for any other behavior.
 - [design](../design/README.md#picture-order) gives the order of the code. [Deviation X16](../deviations.md#x16-in-an-hdr-timeline-ai-slow-works-before-the-conversion) tells where it is different.
 
 Resolve converts each clip into full-range, uncompressed 32-bit float data when it reads it (p. 222). All stages then work on that data.
@@ -58,8 +57,6 @@ vidcut runs the timeline grade, then the burned-in subtitles, then the output LU
 - Resolve combines the fit to the timeline, Edit Sizing and Input Sizing into one transform of the source (p. 287).
 - Output Sizing does not go back to the source. It enlarges the picture that the earlier stages give (p. 296).
 
-The chart does not show titles, generators or transitions.
-
 ### The LUT tables
 
 These rules are for a project with no color management. The LUT is on the node of a clip, or it is the `Input LUT` property of a Media Pool clip.
@@ -88,13 +85,13 @@ These rules are for a project with no color management. The LUT is on the node o
   - `.cube`, with a 1D table, a 3D table, or a shaper LUT. A shaper LUT is a 1D table before a 3D table.
   - the Panasonic VLUT format. Resolve reads it, and Generate 3D LUT makes it (p. 3484).
   - LUTs with metadata that marks their data as video range.
-  - CLF, the Common LUT Format. It is XML, with some math operations and tables.
+  - CLF, the Common LUT Format. It is XML, with math operations and tables.
   - DCTL. A DCTL file is a program that changes the picture.
 - Resolve also reads LUTs in the Shaperlut format (p. 153).
 - The right-click menu of a node has the LUT submenus 1D Input LUT, 1D Output LUT, 3D LUT, DCTL and CLF (p. 3483).
 - An exported LUT, also a VLUT, can go on a clip, on a node, or in the LUT settings of the project (p. 3484).
 - The developer docs of Resolve (`LUT/README.txt`) give the video range metadata as two `.cube` keywords: `LUT_IN_VIDEO_RANGE` and `LUT_OUT_VIDEO_RANGE`.
-- The LUT folder that Resolve installs also has `.ilut`, `.olut` and `.dat` files. The manual does not describe these formats.
+- The LUT folder that Resolve installs also has `.ilut`, `.olut` and `.dat` files.
   - The CLF files in that folder have the extension `.xml`.
 
 The Panasonic spec of the `.vlt` format (VARICAM 3DLUT Reference Manual, Rev. 1.0, pp. 2–3):
@@ -108,7 +105,7 @@ The Panasonic spec of the `.vlt` format (VARICAM 3DLUT Reference Manual, Rev. 1.
 - The 17 grid points of each input are 0, 256, 512, …, 3584, 3840 and 4095.
 - Red changes fastest, then green, then blue. The file has 4913 rows.
 
-Resolve with a `.vlt` file, on a ramp from 0 to 1:
+Resolve with a `.vlt` file:
 
 - A value `v` of the file is `v / 4095`.
 - Grid point `n`, from 0 to 16, is at the input `n / 16`. The codes 0, 256, …, 3840 and 4095 do not set the places.
@@ -167,7 +164,7 @@ In vidcut:
 - The Input LUT of a clip replaces it on that clip.
 - vidcut does the same. Each clip of a media item with no `input_lut` gets the `input_lut` of the project in the render plan.
   - `project.set` with `input_lut` sets it, and an empty path clears it.
-  - The Input LUT row of the Project Settings window sends that request. It lists the LUTs of the LUT folders, as the menus below tell.
+  - The Input LUT row of the Project Settings window sends that request. It lists the LUTs of the LUT folders.
 
 **The Output LUT of the project:**
 
@@ -361,5 +358,5 @@ These rules are for a project that scales a picture to fit.
   - The tone-map keeps up to 80% of the 203-nit reference white, and rolls highlights off up to 1000 nits.
   - HDR output (D44) is BT.2100 in 10 bits, with SDR white at 203 nits (BT.2408).
   - This is the same as Resolve's "203 nits" option (p. 238).
-  - Untagged media are BT.709 when they are 1280 wide or have more than 576 lines. Else they are BT.601, as players guess.
+  - Untagged media are BT.709 when they are 1280 wide or have more than 576 lines. Else they are BT.601.
   - The Input Color Space of a media (§3) stands in for its tags, and drops its HDR metadata.

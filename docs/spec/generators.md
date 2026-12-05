@@ -23,8 +23,8 @@ A generator is a clip that makes its own picture. It has no media and no sound.
   - vidcut: a double-click on a card opens the generator in the Source Clip viewer (`viewer.load` with `generator`). The source is 5 s long, and the timeline does not change.
   - vidcut: In and Out work on this source (`viewer.marks.set`). They last until another source opens, and they are not in the project.
   - vidcut: Append, Smart Insert, Overwrite, Ripple Overwrite, Place On Top and Source Overwrite take `generator` as a source, with the settings of `generators.add`.
-    - The clip is the same as a clip of `generators.add`. Its source start is 0, because a generator keeps its source start at 0.
-    - Timeline marks can make it longer than 5 s, because a generator can have any length.
+    - The clip is the same as a clip of `generators.add`. Its source start is 0.
+    - Timeline marks can make it longer than 5 s.
     - It has no sound. Audio Only and an audio track refuse it.
     - The edits follow [§7.2](edit-functions.md#72-edit-functions), with the rules of a media source.
   - vidcut: a drag from the viewer drops as `generators.add`, with the length between the marks.
@@ -48,7 +48,7 @@ A generator is a clip that makes its own picture. It has no media and no sound.
   - The generators are drawn in 32-bit floats.
   - 10 Step holds 0.1, 0.2 and on as 32-bit floats. Grey Scale holds x/W in each column.
   - vidcut: the generators are drawn in 32-bit floats, and the screen reads them as 32-bit floats.
-  - A Solid Color in an SDR timeline is 8-bit. Its color is a value out of 255, so 8 bits hold it exactly.
+  - A Solid Color in an SDR timeline is 8-bit. Its color is a value out of 255.
 - **Speed:**
   - Speed Change on a generator has a dim dot and does not open. A still acts the same.
   - The right-click menu has Change Speed and Add Speed Point grey, and Change Clip Duration on.

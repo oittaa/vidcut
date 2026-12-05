@@ -98,8 +98,6 @@
 ## Decisions
 
 - **D63. Word times and cutting them** (§8.13; pp. 1004–1008).
-  - The manual does not say how the time of a word becomes frames.
-  - It does not say what a delete of words that touch cuts.
   - `analyze.words` answers with each word, its frames, and whether it joins the word before it without a space (`joined`).
   - The words come from one of these:
     - the words that the project takes from the transcripts of a media (§8.13), in source frames
@@ -130,7 +128,6 @@
   - X takes the sentence around a word: from after the last word that ends with . ! ? or … up to the next such word.
 - **D73. Speakers** (§8.13; pp. 997–1001; deviation X9).
   - The manual's Speaker Detection numbers speakers, and remembers their voices across the clips of a project.
-  - It does not say how a word gets its speaker, or how many speakers there can be.
   - vidcut numbers the speakers for each run. It uses one of these:
     - On this computer: MOSS-Transcribe-Diarize for English and Chinese, else NVIDIA's Sortformer.
     - xAI's diarization, over every file of one request.

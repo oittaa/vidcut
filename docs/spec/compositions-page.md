@@ -12,10 +12,10 @@
 - Lock (Ctrl+L): no changes can be made to the node (pp. 1313, 1424). The node shows a lock badge at the right of its name (p. 1424).
   - A locked node refuses a typed value, a drag of a value and Reset.
   - A locked node can still be renamed, moved, joined, deleted and passed through.
-  - vidcut: as the node takes no change (p. 1313), a drag of its handles in the viewer changes nothing.
+  - vidcut: a drag of its handles in the viewer changes nothing.
   - The Keyframe button of a locked node adds a key with the value 0 in Resolve ([gotchas](../gotchas.md#resolves-edits)). vidcut refuses it.
 - Ctrl+1 sets the Node Editor back to its usual scale (p. 1310).
-  - In Resolve, Ctrl+1 in a viewer sets the viewer to 100 percent (p. 1290). vidcut has no zoom of the viewer yet. Ctrl+1 acts on the Node Editor from all of the page.
+  - In Resolve, Ctrl+1 in a viewer sets the viewer to 100 percent (p. 1290). vidcut has no zoom of the viewer. Ctrl+1 acts on the Node Editor from all of the page.
 - Rename (F2): a name keeps letters, digits and `_`. Digits at the start go. A name that another node has is refused, and the old name stays.
   - With several nodes selected, a Rename window opens for each node in turn (p. 1416).
 - Copy (Ctrl+C) and Cut (Ctrl+X) take the selected tools and masks, with their values at that moment.
@@ -110,7 +110,7 @@
   - A change to the Edit page and back keeps a set range. The manual says that it gives back the In and the Out (p. 1294) ([gotchas](../gotchas.md#resolves-fusion-page)).
   - vidcut: the render range is always the In and the Out of the clip ([todo](../todo/effects-page.md)).
 - The transport has six buttons: First Frame, Play Reverse, Stop, Play Forward, Last Frame and Loop (p. 1295).
-  - The first and the last frame are the ends of the source, because the composition covers the whole source (p. 1294).
+  - The first and the last frame are the ends of the source (p. 1294).
   - The Current Time field at the right shows the frame of the playhead. A drag on it or a number typed in it moves the playhead (p. 1297).
   - A right-click on Play Forward opens a menu with the frame increment (p. 1296):
     - Playback Update is a submenu: Auto, Fast or Full. Usual: Auto.
@@ -257,7 +257,7 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
     - The luminance is 0.2126 red, 0.7152 green and 0.0722 blue.
   - Adaptive Mode has three choices (pp. 1787, 2845). It acts on each Point pattern of a track. A new Tracker has None.
     - None: the track looks for the pattern of the first frame on each frame.
-    - Every Frame: the track takes the pattern again on each frame, where it found it. This follows slow changes of the pattern, and it can drift.
+    - Every Frame: the track takes the pattern again on each frame, where it found it. This follows slow changes of the pattern.
     - Best Match: as Every Frame. But when the new pattern differs from the first one by more than Match Tolerance, the track keeps the last pattern.
     - Match Tolerance shows only with Best Match. Its default is 0.1. Its slider goes from 0 to 0.25, and a typed value is held from 0 to 1.
   - vidcut: the track compares the pattern with each place of the search area by normalized cross-correlation, in the channel.
@@ -358,9 +358,9 @@ The Tracker node follows patterns in the picture on its input (pp. 1783–1789).
   - The Tracker gets a pattern for each thing, with its motion path.
   - A found path holds its first box for 0.2 seconds before the first frame where the model finds its thing. It holds its last box for 0.2 seconds after the last such frame.
     - It holds no box over a shot change or outside the clip.
-    - Before and after that, it has no box. A mask that follows it ends soon after its thing is gone.
-  - A shot change inside a clip ends each path. For a file with another frame rate than the project, `motion.find` and Detect Scene Cuts can find different shot changes.
-  - The text model sees the picture with a longer side of 960 pixels. It does not find very small text.
+    - Before and after that, it has no box.
+  - A shot change inside a clip ends each path.
+  - The text model sees the picture with a longer side of 960 pixels.
   - A face has two models. `fast`, the default, is a small network on the CPU. `slow` is a larger network on the GPU.
   - After a Find, the status line tells how many things it found.
   - Blur there adds a Mosaic Blur before Media Out. For each pattern that has a path, it adds a mask on the blur. The mask follows that pattern with Follow Size.
@@ -399,7 +399,7 @@ The Operation of the Tracker (pp. 2848–2854):
 - Edges sets what lies around the moved picture (p. 2852). The menu has Black, Wrap, Duplicate and Mirror. The default is Black.
   - Black leaves it clear. Wrap fills it from the other side, and Duplicate repeats the edge pixel. Mirror fills it with the mirrored picture.
   - The Edges act on the moved picture of each Merge choice. With Wrap or Mirror, the foreground of FG Over BG covers the whole frame.
-- Filter Method: Linear (p. 2852). The menu has the 11 filters of the Filter Method of a [Merge](compositions.md#the-merge), in the same order. The manual does not list Nearest Neighbor.
+- Filter Method: Linear (p. 2852). The menu has the 11 filters of the Filter Method of a [Merge](compositions.md#the-merge), in the same order.
   - Window Method shows under Filter Method with Sinc and Bessel. It has the 4 windows of a Merge, and its default is Hanning.
   - The Tracker reads the moved picture as a Merge does, with the same kernels. Its output equals a Merge with the Unsteady Position, Unsteady Size and Unsteady Angle of the Tracker.
     - vidcut: it reads the moved picture in one step, also with a turn.
@@ -440,7 +440,6 @@ The Operation of the Tracker (pp. 2848–2854):
   - vidcut: with two corners on one pattern, the red lines join the three places.
     - With Perspective, the map of Corner Positioning then has no inverse. The Tracker gives the background as it is.
 - The manual says that Perspective Positioning is the inverse of Corner Positioning (p. 2849). It maps the four patterns to the four corners of the frame.
-  - The manual says that it is mostly for taking the perspective out of a picture (p. 2849).
   - It adds patterns as Corner Positioning does (p. 2849). It shows the rows of Corner Positioning.
   - The manual says that Mapping Type shows only with Corner Positioning (p. 2852). It shows and acts also with Perspective Positioning.
   - With Mapping Type Perspective, it uses the pixel rule of Corner Positioning.

@@ -10,7 +10,6 @@
   - After a track of the clicks, each frame of the shot gets its mask. A change of a click changes the mask at once (p. 3283).
   - Invert Mask inverts the mask (p. 3286).
   - Quality: Faster gives a looser mask quickly, for garbage mattes. Better gives more detail and takes more work (p. 3286).
-  - Pages 3288–3304 tell of version 1. The next three rules are from these pages.
   - The mask of a node is the union of its subjects (p. 3296).
   - In one node, the Magic Mask and a qualifier key give their intersection. The Magic Mask and a window also do (p. 3289).
   - The mask has hard edges. It does not make the soft edges of hair (pp. 3292, 3297).
@@ -110,7 +109,7 @@
 - The trash button of a row moves the playhead to the frame of its click.
 - The bar of a click is a grey line with a dot at its frame. Only the Overall Track bar shows the tracked frames.
 - Mask Settings hides the right half, and the Click list takes the full width. A second press shows it again.
-- 1, in a 1920×1080 frame:
+- In a 1920×1080 frame:
   - Mask Overlay shows the picture inside the key of the selected node as 0.8 × the picture + 0.2 × (255, 0, 0).
     - The values are 8-bit codes of the viewer.
     - Outside the key, the picture does not change.
@@ -125,7 +124,7 @@
     - With a window on the same node, the tint is on the mask times the weight of the window.
       - Where the window is soft, the tint is graded. An inverted window gives 1 minus its weight.
   - A render of a one-frame clip whose bar has no check gives a key of 1 on the whole frame.
-    - The clip has one click, from a copied grade. With Invert Mask, the key is 0.
+    - With Invert Mask, the key is 0.
     - One Track Forward press gives the check. The next render gives the key of the subject.
   - The Mask Settings have these rows, left and right:
     - Quality and Smart Refine. Mode and Shape. Radius and Iterations. Smoothing and Denoise.
@@ -176,7 +175,6 @@
       - Smoothing 1 and 2 also do not change the key of a disk that moves, flickers, pulses or grows.
     - Blur Radius 10 and 100 give edges of 3.54 px and 27.77 px, from 10 % to 90 %. The 0.5 edge stays in place.
     - Clean Black, Clean White, Denoise, Post Filter and Smart Refine change the soft parts of the edge.
-      - On a straight edge with Blur Radius 100, the key is near a function of the key with no value.
       - With no blur, Clean Black 100 sets 0 from the edge out. Clean White 100 sets 1 up to the edge.
       - Clean Black 50 and Clean White 50 together move the 0.5 point by 0.21 px. Alone, they move it by −0.56 px and 0.56 px.
       - Smart Refine 100 adds a wide, low halo on a straight edge. On two disks that touch, it does not.
@@ -209,7 +207,7 @@
 - A render of a mask with no track gives a key of 1 on all frames but one.
   - The frame of the click has the key of the click.
 - On a clip with red frames, a click on another frame is refused with the message "Adding Point Failed".
-- 1, in a 1920x1080 frame:
+- In a 1920x1080 frame:
   - Brush Size is a button with a down arrow after Subtract Paint Stroke. It opens only with a paint tool selected.
     - It opens a slider with no number. The brush in the viewer is a green ring.
     - The knob at 0 gives a stroke of 1 px. At 0.30 of its travel, where it first is, 53.3 px. At 0.51, 259.2 px.
@@ -272,7 +270,7 @@
     - On a frame with no click, it starts a new subject. It makes Click 1 with no error.
   - For each subject on each frame, the model gives 256 by 256 values over the frame. The values scale to the frame size, bilinear.
   - The mask is 1 where the value of a subject is above 0, and 0 elsewhere.
-    - Faster gives such a mask. Better gives a soft edge in the measurement ([todo](../todo/subject-masks.md)).
+    - Faster gives such a mask. Better gives a soft edge ([todo](../todo/subject-masks.md)).
     - The cut of the map is not always on the edge of the picture. On a straight edge at x 959.5, it is at x 956.7.
   - The mask of a frame is the union of the maps of its subjects.
   - Then the strokes of the frame act, in their order, before the Matte Finesse and Invert Mask.
@@ -299,7 +297,7 @@
       - Before the reference frame, the track does the same toward the clip start.
     - Undo gives back the tracked maps of the step ([gotchas](../gotchas.md#resolves-edits)).
   - The mask folds into the key of the corrector after the windows and the qualifier, with Matte when a window or a qualifier is on.
-    - With a window and a qualifier, the key is the intersection of all three. The manual names two at a time ([todo](../todo/subject-masks.md)).
+    - With a window and a qualifier, the key is the intersection of all three ([todo](../todo/subject-masks.md)).
   - Invert Mask inverts the mask before the fold.
   - A node whose only key is its Magic Mask has that key, with no Q.
   - `grade.mask.set` with `mode`, `shape`, `radius`, `iterations`, `blur_radius`, `in_out_ratio`, `black_clip` and `white_clip` sets the Matte Finesse.
@@ -318,7 +316,7 @@
   - A click on a frame outside the clip, for example after a split, makes no mask. An export skips it.
   - The Magic Mask palette of the Color page is between Window and Key. `gui.page` with `palette` `magic_mask` selects it.
     - Its tab is "AI Magic Mask 2", as in Resolve.
-    - The toolbar, the two halves under it and the empty list are. The toolbar has the controls that vidcut has.
+    - The toolbar has the controls that vidcut has.
     - The right half has Quality and the Matte Finesse controls of vidcut, each in its row and column of Resolve.
   - A click in the viewer sends `grade.mask.click`. Add Click makes a positive click, and Subtract Click a negative click.
   - With Add Paint Stroke or Subtract Paint Stroke, a drag in the viewer sends `grade.mask.paint` when the button comes up.
@@ -327,7 +325,6 @@
     - Brush Size opens a slider with no number. The width is the cube of the knob place, times the frame width.
     - The slider starts at 0.0278 of the frame width, as in Resolve.
     - After a change of page, the tool is Add Click.
-    - The click tool, the selection of a new click and a drag away from a dot are.
   - The viewer shows the clicks of the frame at the playhead, in the colors and sizes of Resolve.
     - A click that `grade.mask.set` turned off is gray.
     - A click on a dot selects it. A drag of a dot sends `grade.mask.set` with its new place. Delete deletes the selected click.
@@ -371,7 +368,7 @@
       - It acts only with both In and Out. With no click from In up to Out, it sends nothing.
       - The Out of vidcut is the end of the range, so a click on the frame at the Out stays.
       - When it deletes the click of the reference frame, the tracked frames turn red, as for its delete button.
-      - In Resolve, the rows then start at "Click 0", and the track goes. vidcut keeps its numbers, and does not copy this yet.
+      - In Resolve, the rows then start at "Click 0", and the track goes. vidcut keeps its numbers.
     - Clear Selected Stroke from In to Out acts with a selected click, an In and an Out.
       - It sends `grade.mask.clear` with the click when the frame of the click is from In up to Out.
       - While other clicks stay, it also sends `player.seek` to the frame of the click. It seeks also for a click outside.

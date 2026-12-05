@@ -29,7 +29,7 @@ The controls:
 - The size is relative to the width of the picture (p. 2383).
 - The Text tab has Tracking, Line Spacing, V Anchor, V Justify, H Anchor and H Justify (pp. 2383–2384).
 - The Layout tab has Type, Center, Center Z, Size, Perspective, Rotation and Angle X, Y and Z (p. 2387). A Text Box also has Wrap to Text Box, Clip to Text Box, Width and Height.
-- A Circle also has Width and Fit Characters. The manual shows Height only for a Text Box (p. 2387).
+- A Circle also has Width and Fit Characters.
 - A Path also has Position on Path (p. 2387).
 - A typed value can go past the end of a slider. The program takes:
   - Size, the Width and Height of a Text Box, Thickness, Round and Softness: 0 to 1000000.
@@ -181,7 +181,7 @@ The text in the viewer:
 
 - With a Text+ selected, a double-click anywhere in the viewer starts an edit of its text in place (p. 2381).
 - A click on the text moves the caret. Left and Right move it by one character, Up and Down to the next line (p. 2394).
-- Measured in the Point layout:
+- In the Point layout:
   - A double-click on a letter puts the caret before it. The caret is a white line with a small square on top. It does not blink.
   - Home and End go to the start and the end of the line. Up and Down go to the nearest letter boundary. On one line, they do nothing.
   - Shift+Right selects letters, and Ctrl+A selects all the text. Green brackets show above and below the selected letters. The letters get no fill.
@@ -199,7 +199,7 @@ The text in the viewer:
   - When the edit ends, each step goes in as its own `comp.set` with `text`.
   - `gui.show` with `text_plus_text` starts the edit, and `gui.close` ends it.
   - During an edit, `gui.show` with `text_plus_text` keeps the typed text and puts the caret at the end.
-- The Text+ toolbar of the viewer has eight buttons. The manual tells what the first five do (pp. 2393–2394). vidcut has no toolbar ([todo](../todo/title-nodes.md)).
+- The Text+ toolbar of the viewer has eight buttons. vidcut has no toolbar ([todo](../todo/title-nodes.md)).
   - Allow Typing in Viewer and Allow Manual Kerning come first.
   - No Text Outline, Text Outline Outside Frame Only and Show Always Text Outline come next. The second of them is on by default.
   - The Character, Word and Line pivot positions come last.
@@ -210,7 +210,7 @@ The text in the viewer:
 
 The handles in the viewer:
 
-- Measured at a layout Size of 1 and an Angle of 0:
+- At a layout Size of 1 and an Angle of 0:
   - A selected Text+ shows a square at its Center, an arrow to the right and an arrow up. A line goes from the square to a dashed ring.
   - These are the shapes of the handles of a Merge ([§8.19](compositions-page.md#the-effects-page)). A red wavy line also shows on the baseline of the text.
   - A drag of the square moves the Center with the pointer. At 100 %, one pixel of the screen is one pixel of the picture.
@@ -504,7 +504,7 @@ The Color tab (p. 2366):
   - Gradient Type: Uni, Linear, Reflect, Square, Cross, Radial or Angle. Usual: Uni.
   - With the usual bar, a level above 1 shows the color of the end stop.
 
-vidcut makes the noise with a widely used method, fractal Perlin noise:
+vidcut makes the noise with fractal Perlin noise:
 
 - The noise is improved Perlin noise in three axes. Seethe is the third axis.
 - The grid, Scale, Center, Angle, Lock X/Y, Contrast, Brightness and Inverted are as above. The values of the noise between the grid points differ.
@@ -549,7 +549,7 @@ The values:
   - Maximum: the larger of v and the fractional part of c.
   - Divide: 1 ÷ (nⁿ × the product of the values), where n is the number of these circles.
     - At the middle of a Type 1 circle, its value is 0. Resolve still gives a finite color there.
-    - vidcut: where nⁿ × the product is below 1e-37 in size, v is 0. The pixel stays finite. Its color differs from Resolve.
+    - vidcut: where nⁿ × the product is below 1e-37 in size, v is 0. The pixel stays finite.
 - Each channel is 0.5 + 0.5 × cos(2π × (v + Phase + the phase of the channel)).
 
 #### The Mandelbrot tool
@@ -585,7 +585,7 @@ The values:
   - t = (v − the lowest v) ÷ (the highest v − the lowest v), over all the points of the picture that leave the set.
   - vidcut: when all these points have the same v, t is 0.
 - Iterations gives t = floor((Iterations − 1) × x^p) ÷ (Iterations − 1), with x = (k + 1) ÷ (Iterations − 1).
-  - p is 1 − Gradient Curve. At Gradient Curve 1, p is a little more than 0.
+  - p is 1 − Gradient Curve.
   - vidcut: p is 0.000001 or more.
   - At Iterations 10000, Gradient Curve 1 gives 0.99989 to each point that leaves.
 - Each channel is the fractional part of Repetitions × t + Phase. A whole number above 0 gives 1.
@@ -620,9 +620,8 @@ The values:
   - The declination δ is 0.4093 sin(2π(J − 81) ÷ 368). The latitude l is Latitude.
   - The sun is at 90° − asin(sin l sin δ − cos l cos δ cos(πt ÷ 12)) from the zenith.
   - Its azimuth from the south is atan2(−cos δ sin(πt ÷ 12), −cos l sin δ − sin l cos δ cos(πt ÷ 12)).
-  - The paper has + cos l sin δ in the azimuth. The renders follow the true place of the sun.
 - T = 2 + 4 × Turbidity.
-  - Above 1, Resolve gives a sky with no sun ([gotchas](../gotchas.md#resolves-fusion-page)). Turbidity 1.001 is above 1. vidcut keeps T = 2 + 4 × Turbidity.
+  - Above 1, Resolve gives a sky with no sun ([gotchas](../gotchas.md#resolves-fusion-page)). vidcut keeps T = 2 + 4 × Turbidity.
 - The luminance Y and the chromaticities x and y each are the zenith value × F(θ, γ) ÷ F(0, θs).
   - F(θ, γ) = (1 + A e^(B ÷ cos θ)) × (1 + C e^(Dγ) + E cos² γ). γ is the angle to the sun, and θs is the angle of the sun from the zenith.
   - A to E and the three zenith values come from T and θs, as in the paper.

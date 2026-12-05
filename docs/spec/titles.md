@@ -158,7 +158,7 @@
   - Play and export draw the position along the path of its handles.
   - `keyframes.set` and `keyframes.add` with `ease` write the handles of the ease menu on the chosen position keys. `keyframes.list` shows the handles as `in` and `out`, with Y from the top.
   - An ease that the place of the key does not offer follows the rule of the other values. The side with no neighbor gets no handle, and the old handles of the key go.
-  - `keyframes.set` refuses `in` and `out` on the position keys of a title. Their handles are points in the picture, not frames and a value.
+  - `keyframes.set` refuses `in` and `out` on the position keys of a title.
   - `edit.copy`, `edit.cut` and `edit.paste` carry the keys and the handles with the title.
   - `keyframes.copy` and `keyframes.cut` return the handles of a position key as `in_point` and `out_point`. `keyframes.paste` puts them on the position key of a title, as they are.
   - `titles.set` and the handles of the viewer put a new number on a keyframe at `at`, or at the playhead, when the value has keyframes.
@@ -192,7 +192,6 @@
 ## Decisions
 
 - **D65. Titles** (§8.14; pp. 763, 1178).
-  - The manual does not give the look of a title, how its text sits, or how it plays over other tracks.
   - The usual look of a title:
     - The font of the burn-in (D61).
     - White, with no outline and no background.
@@ -225,7 +224,7 @@
     - A letter that the font does not have comes from another font:
       - Resolve takes it from the first of these fonts that has it:
         - Segoe UI Emoji, for a letter with an emoji look (Unicode `Emoji_Presentation`), such as ⚡, 😀 and ☕.
-        - Tahoma. Resolve's title text has the body font `MS Shell Dlg 2`, and Windows gives Tahoma for it.
+        - Tahoma.
         - The fonts that Windows links to Tahoma (`SystemLink`), in their order:
           - MS UI Gothic, PMingLiU, SimSun, Gulim, Yu Gothic UI, Microsoft JhengHei UI, Microsoft YaHei UI, Malgun Gothic, Segoe UI Symbol
       - The font of the title does not change this list.
@@ -312,7 +311,7 @@
     - `anchor` names the point of the block that goes to `position`: a corner, the middle of a side, or the middle.
     - By default, `anchor` is the middle, and `position` is the middle of the picture.
     - A change of `align` or `anchor` keeps `position`. A change of `kind` drops `anchor`.
-    - A file's `justify` reads as left. Resolve draws it as left, because its lines do not wrap.
+    - A file's `justify` reads as left. Resolve draws it as left.
   - The lines of a lower third align left, center or right.
   - The lower line of a lower third hangs from a point that is 10%, 50% or 90% across and 78% down, by its alignment.
   - The upper line stands on a point 80% down, at the same place across.
@@ -367,7 +366,7 @@
   - The blur:
     - It is a Gaussian. Its sigma is the blur times the picture height, divided by 3370.
     - The shadow is the blurred letters times its opacity. No other gain applies.
-    - It reaches about 3.5 sigma past the letters. vidcut's blur stops at 3.5 sigma.
+    - vidcut's blur stops at 3.5 sigma.
   - The precision:
     - Plain letters are on the steps of 8-bit numbers.
     - A soft shadow is between those steps. The shadow is in floats.
@@ -384,12 +383,11 @@
   - For a lower third, they work on each line about its own point (D67).
   - Each line of a lower third has its own `position`, `zoom`, `rotation` and keyframes (p. 1178):
     - `line` in `titles.set` names the line.
-    - In the `keyframes` requests, `text_position`, `text_zoom` and `text_rotation` name the values of the text.
     - These values name the line: `upper_position`, `upper_zoom`, `upper_rotation`, `lower_position`, `lower_zoom` and `lower_rotation`.
     - The Title section has Across, Down, Zoom and Rotation under Upper Line and under Lower Line.
     - The two lines go together until a request names a line. Each line then keeps its values and goes apart.
     - A request that names no line then changes the lower line.
-    - The `position` of a line is its own point. The Title section shows each line's point.
+    - The `position` of a line is its own point.
     - The background box follows the place, zoom and rotation of the lower line. The upper line does not move it.
     - Each line has its own shadow, which turns with the line.
     - From the bottom, the order is the box, the lower line and the upper line. Each line is over its own shadow.
@@ -410,7 +408,6 @@
   - A dissolve at the edge of a title fades it in or out, as Resolve does.
   - The title is drawn through all of the frames of the dissolve, at the level of the dissolve, on both sides of its edge.
   - The opacity of the clip's Composite fades the whole title (§8.14).
-  - A title has no speed.
   - It draws the same in every export, in `frame.render` and in the viewer, whatever the subtitle settings.
   - HDR white is graphics white, as for burned-in subtitles.
 - **D66. Where Add Title goes** (§8.14; p. 763).
@@ -426,7 +423,6 @@
     - `Scroll Title`, for a scroll
   - A drop puts the title where the pointer is, on the video track under it, as `titles.add` with that track and frame does.
 - **D67. Titles in OTIO files** (§8.14; D40).
-  - The manual does not say how a title goes into an OTIO file.
   - vidcut writes a title in the shape of Resolve's own file of its titles.
   - **The clip:**
     - It is a `Clip.2`. Its media is a `GeneratorReference`.
@@ -464,7 +460,6 @@
     - The file holds the points of `position`, with y counted from the bottom.
     - Resolve's own lower thirds put their upper line first. They keep that order at any anchor.
     - The default value of `anchor` is the usual anchor of the group.
-      - The upper line has 0, 1 or 2, and the lower line has 6, 7 or 8.
       - A Text title and a Scroll have 4.
   - **Stroke:**
     - `strokeSize` is the width of the outline in pixels of the timeline, as a whole number. 16 is the maximum of both.
@@ -478,7 +473,7 @@
     - No background is a height of 0. A box with keys on its width or height is there at a side of 0 too.
   - **Drop shadow:**
     - `shadow offset` is in fractions of the picture, right and up.
-    - `shadow` is its blur: a Gaussian whose sigma is that many 3370ths of the picture height. It is an `Int`.
+    - `shadow` is its blur. It is an `Int`.
     - `shadow opacity` is in whole percents, as an `Int`, and `shadow color` is its color.
     - No shadow is an offset of 0, which Resolve does not draw. A shadow with keys on its offset is there at an offset of 0 too.
   - **The picture of the clip:**
@@ -514,12 +509,12 @@
   - Resolve's own lower thirds are different: the upper line stands at 20% from the bottom, and the lower line hangs from 22%.
   - The first group of a lower third is its upper line, and the second group is its lower line. A lone group is the lower line.
   - Each line of a lower third takes the `anchor` of its group.
-  - A Text title takes the alignment of its first line and the `anchor` of its group. The manual gives one alignment and one anchor for the entire title (p. 1178).
+  - A Text title takes the alignment of its first line and the `anchor` of its group.
   - **A Scroll** has these parts:
     - a `Text` group, with its plain `text` and its `position`. The x of the position is the anchor's column in a text box as wide as the picture, the middle by default.
     - a `Formatting` group, with its `font` as Qt writes one, its `size`, its `alignment`, `anchor` and `color`. The `alignment` is 0 left, 1 middle or 2 right in that box.
     - then `Drop Shadow` and `Background`, with no `Stroke`
-  - vidcut writes the left edge, middle or right edge of its lines there, in plain text, because Resolve's Scroll has no rich text.
+  - vidcut writes the left edge, middle or right edge of its lines there, in plain text.
   - vidcut reads a Scroll back with no outline.
   - The `font` of a Scroll gives the unit of its `size`:
     - A size in pixels, as in `Arial,-1,58,…`: the em is `size` pixels.
@@ -532,5 +527,3 @@
   - vidcut reads the generators that it draws (§8.17). It carries the other generators.
   - Resolve writes Text+ as a `MissingReference`, and loses it itself.
   - vidcut reads Text+ as a clip with no media (D40).
-  - Resolve draws a file that vidcut writes as vidcut does, within a few pixels, except for the outline.
-  - vidcut reads Resolve's export of that file back to the same titles.

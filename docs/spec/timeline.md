@@ -5,7 +5,6 @@
 **Upper timeline:**
 - It shows the whole program at full width, with no zoom.
 - Its playhead moves freely. A drag on its ruler, or a sideways two-finger swipe, scrubs the program.
-- Most edits work there.
 - You can drag clips between the two timelines.
 - It shows the timeline In/Out and the markers.
 
@@ -56,9 +55,9 @@
 - The labels of the tracks (V1, A1, ST1) are plain text in a column at the right end of the headers. A line separates the column from the icons.
 - On the Edit page, the Solo icon (S) is between Lock and Mute (p. 824).
 - On the Edit page, the S of an audio track header is the S of its Mixer strip. The Mixer shows each change at once.
-- On the Edit page, a video track header has no Solo (Resolve Studio 21.2.1, p. 824).
-- The Cut chapters name no Solo in a track header. The Mixer has Solo (p. 650).
-- **Measured on the Cut page of Resolve Studio 21.2.1:**
+- On the Edit page, a video track header has no Solo (p. 824).
+- The Mixer has Solo (p. 650).
+- **On the Cut page:**
   - The lower timeline has one header for each video and sound pair: V1 with A1, V2 with A2.
   - The tooltips of its buttons, from the left: Enlarge Track, Lock Track, Solo Track On, Mute Track and Disable Track.
   - After a click, the Solo tooltip is Solo Track Off, and the icon is green.
@@ -72,7 +71,7 @@
     - It has 4 buttons, with no Disable Track. Its right-click menu has Add Audio Track and Delete Track.
 - vidcut: the S of an audio row acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9).
   - A video row with the label of a sound track has the Solo of that track. Another video row leaves its column empty.
-  - Its menu also has Add Audio Track, Add Subtitle Track and Change Track Type. The owner decides if they stay ([todo](../todo/edit-page.md)).
+  - Its menu also has Add Audio Track, Add Subtitle Track and Change Track Type ([todo](../todo/edit-page.md)).
   - Delete Track on a video row also removes the audio track of the same number that its label shows. One undo step gives both back.
 - vidcut: the name of a track shows between the icons and the label, when the track has a name. A subtitle track always shows its name.
 
@@ -102,7 +101,7 @@
   - The sound of a picture on Vn goes on An. Each next sound track of the file goes on the next audio track (D24).
   - Media without video go there by default (D26).
 - **Track types** (pp. 1099–1100, 3804–3805, 3807):
-  - The Edit page and the Fairlight page have them (pp. 808, 848, 850, 3752, 3807). The Cut chapters do not name them.
+  - The Edit page and the Fairlight page have them (pp. 808, 848, 850, 3752, 3807).
   - An audio track has a type:
     - Mono, Stereo, LRC, LCR, LRCS, LCRS and Quad.
     - 5.0, 5.0 Film, 5.1, 5.1 Film, 7.0, 7.0 Film, 7.1 and 7.1 Film.
@@ -150,7 +149,7 @@
     - A `chan` atom with a channel bitmap gives a Mono track for each channel, also for 3.0, quad and 4.0.
     - A `chan` atom with channel descriptions gives a Mono track for each channel. The labels play no part: L R C, L R Ls Rs, L R C LFE and Discrete.
     - A MOV stream with no `chan` atom has a Mono track for each channel.
-    - An ambisonic layout tag gives one track of the type Ambisonics 1st Order. This type is new in Resolve 21.2.1.
+    - An ambisonic layout tag gives one track of the type Ambisonics 1st Order.
     - A stream in an MP4, MXF or MKV file has a Mono track for each channel. The codec (AAC, AC-3, PCM and FLAC) and the layout (3.0, 4.0 and quad) play no part.
     - vidcut does the same. It gives an ambisonic stream one Adaptive 4 track ([todo](../todo/audio-page.md)).
     - vidcut: a stream in a file of another kind, such as FLAC, AIFF or CAF, has a Mono track for each channel.
@@ -187,15 +186,15 @@
   - The highest enabled track is visible (p. 647).
   - A disabled clip, or a track with its video off, shows what is under it.
 - **Linking** (pp. 913–916):
-  - Links, Link Clips and Linked Selection are tools of the Edit page (pp. 913–917). The Cut chapters do not name them.
-  - **Measured on the Cut page of Resolve Studio 21.2.1:**
+  - Links, Link Clips and Linked Selection are tools of the Edit page (pp. 913–917).
+  - **On the Cut page:**
     - It has no Linked Selection button. In the Timeline menu, Linked Selection is checked and gray. Ctrl+Shift+L does not change it.
     - Source Track Selector, Auto Select, Track Lock, Sync Lock and Video Track Enable are gray in that menu. On the Edit page they are on.
     - In the Clip menu, Link Clips is gray. Ctrl+Alt+L does not unlink a clip. The clip menu has no Link Clips.
     - It shows no out-of-sync box. The Edit page shows the offset on both parts.
     - A selected clip that moves with `.` moves its linked sound with it, and the offset stays.
     - Clips that a script linked with an offset show no box on either page.
-  - vidcut: the Cut page keeps its Linked Selection switch, Link Clips and the out-of-sync box. The owner decides if they stay ([todo](../todo/edit-page.md)).
+  - vidcut: the Cut page keeps its Linked Selection switch, Link Clips and the out-of-sync box ([todo](../todo/edit-page.md)).
   - A picture clip and its sound clips are linked. They are one link group.
   - An edit of one clip of a group acts on each clip of the group (p. 3875): move, trim, roll, slip, slide, split, join, delete, speed and paste.
   - Each clip of a group moves and trims by the same amount.
@@ -236,7 +235,7 @@
     - With a clip selected that is off its source timecode, that clip moves. The playhead can be inside it or outside it.
     - With nothing selected, the clip under the playhead that is off its source timecode moves.
     - With nothing selected and the playhead not over such a clip, nothing changes.
-    - With a clip in sync selected and the playhead over a clip that is off, nothing changes. In these cases the selection, not the playhead, picks the clip.
+    - With a clip in sync selected and the playhead over a clip that is off, nothing changes.
     - The clip moves on its track until its source timecode is the timeline timecode. The source start and the length do not change.
     - The linked sound clip moves with the picture.
     - The moved clip writes over the clips at its new place, on its video track and on its audio track:
@@ -261,7 +260,6 @@
 - **D1. Fixed playhead.**
   - The playhead of the lower timeline is fixed by default.
   - A Timeline Options toggle changes it.
-  - Reason: the manual calls it fixed (p. 689), but it also describes a toggle (pp. 645, 716).
 - **D21. Following Track 1** (pp. 649, 727).
   - A clip on another track is attached to the Track 1 picture under its first frame.
   - A clip that is linked to a Track 1 clip is attached to that clip instead. The sound of a J/L cut moves with its picture.
@@ -305,7 +303,6 @@
   - Track 1 can go when another track of its kind exists. Then V2 becomes V1.
   - vidcut: on the Audio page, Delete Track on the last audio track does nothing, and no window shows ([gotchas](../gotchas.md#resolves-edits)).
   - vidcut: the destination track and the enlarged track keep their track after the numbers change.
-  - vidcut refuses, and the tracks stay ([todo](../todo/edit-page.md)).
   - **The track fader** has 66 px of travel:
     - The top is +10 dB. The bottom is minus infinity.
     - The table gives the place in px from the top, and the dB there.
@@ -321,22 +318,19 @@
       | 21 | −2.1 | 45 | −24 | | |
     - The ticks have no numbers. They are at these places in px from the top: 0, 17 (white, 0 dB), 35, 42.7, 47.7 and 51.7.
     - Three or more ticks are close together from 57 to 63 px.
-    - By the table, the ticks at 35, 42.7, 47.7 and 51.7 px are about −10, −20, −30 and −40 dB.
   - **The track fader in vidcut:**
     - It uses straight lines between the rows of the table, from a place to dB and from dB to a place.
     - The ticks are in the same share of the travel. The close ticks are at 57, 60 and 63 px.
-    - `volume_db` goes from −100 to +10 dB, because JSON has no infinity. −100 stands for the bottom.
+    - `volume_db` goes from −100 to +10 dB. −100 stands for the bottom.
     - At −100, the number above the fader reads −∞, and the track is silent in playback and export.
     - A track at −100 counts as not heard, as a muted track does. This applies to the meters, ducking sources and transcription.
 - **D30. Finding shots and black.**
-  - Detect Scene Cuts (p. 690) gives no algorithm.
   - A frame starts a shot when the FFmpeg scdet score on its luma is 10 or more.
   - The score is from 0 to 100. It is the mean difference from the frame before, or its change if that is smaller.
   - Steady motion is not a cut.
   - A frame is black when 98% of its pixels are within 10% of black.
   - Black of 0.5 s or more is reported.
 - **D31. Boring Detector defaults** (p. 690).
-  - The manual gives none.
   - Clips longer than 30 s are boring. Clips shorter than 10 frames are jump cuts.
   - It looks at video tracks.
   - Its settings are view options, kept between runs. They are not part of the project.

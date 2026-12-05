@@ -28,7 +28,6 @@
   - This occurs only while the Media tab is on the screen. The Effects page and the Export page do not show it.
   - The Transcription window has its own level. There, X selects the sentence, and a key of that level can also have an action in the main window.
   - The Color page has its own level too. There, its keys go first.
-  - On the other pages, these five keys keep the actions of the table.
   - On the Color page, Ctrl+[, Alt+] and the Mark menu act on the keyframes of the grade ([§8.22](color-nodes.md#822-color-page-keyframes-pp-34533465)).
   - The manual: on the Edit page, a key of a node action and of another action does the other action. The node actions do not apply there (p. 125).
 - The on-screen keyboard is under the dropdown of the key sets (p. 122):
@@ -93,7 +92,7 @@
     - Meta outside macOS, where vidcut has no such modifier.
   - A delete of the set in force puts vidcut's own set in force, with its keys.
   - Reset puts back the keys of the set in force.
-  - The built-in sets are vidcut's own set and the sets of other editors (p. 122): Adobe Premiere Pro, Apple Final Cut Pro X, Avid Media Composer and Pro Tools. These are the names of the manual.
+  - The built-in sets are vidcut's own set and the sets of other editors (p. 122): Adobe Premiere Pro, Apple Final Cut Pro X, Avid Media Composer and Pro Tools.
   - A set of another editor gives the keys of the Resolve preset of the same name. This applies to the actions that have a command of Resolve.
   - The presets of Adobe Premiere Pro, Apple Final Cut Pro X and Avid Media Composer leave out 20 of these commands. The Pro Tools preset leaves out 3.
   - A command that a preset leaves out has no key in that preset.
@@ -103,7 +102,7 @@
   - The Avid Media Composer preset gives V to Insert and to Select Nearest Edit Point, with a warning mark on both.
     - Its file writes `v` for the second. Resolve shows it as V.
     - The set gives V to Smart Insert and to Nearest Cut.
-  - The actions that have no command of Resolve keep their keys from the table, as the next rule tells.
+  - The actions that have no command of Resolve keep their keys from the table.
   - A set lists only the actions whose keys are different from the table. The other actions have their keys from the table, less the keys that a listed action has.
     - A set also lists each action that has a key of another listed action of its level.
 - These keys and gestures do not change:
@@ -183,7 +182,7 @@
 
 - **D13. Keys.**
   - **Cut page:** keys that the Cut chapters do not give come from the Edit page. §11 marks them with †.
-    - Measured on the Cut page of Resolve Studio 21.2.1: these keys do their command of the application level.
+    - These keys do their command of the application level:
       - End, Shift+I, Shift+O, Left, Right, Shift+Left and Shift+Right.
       - F9, Shift+F10, F12 and Shift+F12. F9 is Smart Insert there, not the Insert of the Edit page.
       - Shift+V and Ctrl with the arrows ([§8.1](editing.md#81-selection-pp-719720)).
@@ -216,4 +215,3 @@
   - vidcut: [ and ] go to the previous and the next volume keyframe of the selected clips. Only keyframes inside the clips count.
   - While Ripple Delete Silence is open, [ and ] go to its stripes (§9).
   - Delete and Backspace remove the selected keyframes, and nothing else.
-  - Reason: these are the keys of the manual. The window of Ripple Delete Silence needs [ and ] for its stripes while it is open.

@@ -1,20 +1,14 @@
 # Behavior spec
 
-vidcut copies the behavior of DaVinci Resolve by default. This document describes that behavior in our own words.
+vidcut copies the behavior of DaVinci Resolve by default. This document describes that behavior.
 
 It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The printed page numbers are equal to the PDF page numbers.
 
 [deviations.md](../deviations.md) lists where vidcut is different. §12 decides the points that the manual leaves open. §13 gives the order in which a picture is processed.
 
-**Reading the manual:**
-- Extract the text of pages with `pdftotext -f <first page> -l <last page> <manual>.pdf -`.
-- The developer's copy is in `$VIDCUT_TEST_DATA` (default `~/Downloads/vidcut-tmp`).
-- Do not copy its text into the repository.
-
 **Legend:**
 - **(later)** is not built yet, and comes after the work in progress.
 - A page number, for example (p. 774), tells where the manual gives the rule.
-- A rule with no page number and no mark comes from a measurement in Resolve Studio.
 - A line that starts with "vidcut:" tells what vidcut does.
 - [todo/gaps.md](../todo/gaps.md) lists the Resolve behavior that vidcut does not have.
 
@@ -97,14 +91,13 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - The Cut page is for fast edits (Ch. 33–39, pp. 635–790). It has one viewer, an upper and a lower timeline, and the smart edit buttons.
   - The Edit page has the precise tools (Ch. 40–53, pp. 792–1141). It has a source viewer, a timeline viewer and one timeline with full track headers.
   - The chapters on effects, transitions, titles, speed, subtitles and keyframes are for both pages (Ch. 54–60, pp. 1143–1269).
-- vidcut has both pages ([§2.1](layout.md#21-the-edit-page-pp-794795-810815-822823)). The Cut page also has some tools of the Edit page. The [todo](../todo/edit-page.md) lists the parts of the Edit page that are still to do.
+- vidcut has both pages ([§2.1](layout.md#21-the-edit-page-pp-794795-810815-822823)). The [todo](../todo/edit-page.md) lists the parts of the Edit page that are still to do.
 - A rule with its pages in pp. 635–790 is for the Cut page. A rule from other pages names its page where the two pages differ.
 - The table sorts the editing features of vidcut by page. "Not named" means that the chapters of that page do not name the feature.
 - The vidcut column tells where vidcut has the feature now.
   - The Edit page of vidcut shows the lower timeline of the Cut page.
-  - "Moves" marks a feature of the Edit page only. It leaves the Cut page when vidcut has an Edit page.
+  - "Moves" marks a feature of the Edit page only.
   - "Keep asked" marks a feature of the Edit page that can stay on the Cut page too, if the owner agrees.
-  - Where the Cut chapters only do not name a feature, its move waits for a measurement of the Cut page.
 
 | Feature | Cut page | Edit page | Spec | vidcut |
 |---|---|---|---|---|
@@ -174,8 +167,6 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Keys with † in §11 | not measured | yes (pp. 864, 870–871, 889–890, 1069–1070) | §11, D13 | Cut page; F9 to F12 and the transport keys: [keep asked](../todo/edit-page.md); the others: [moves](../todo/edit-page.md) |
 
 ## 12. Decisions on gaps and contradictions
-
-Each decision applies until the manual or a test shows that Resolve behaves differently. Then the decision and the code change.
 
 Each decision is in the file of its area, under Decisions:
 
