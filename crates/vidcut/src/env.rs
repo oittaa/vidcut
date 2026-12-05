@@ -143,6 +143,9 @@ const LOUD_KEPT: usize = 4096;
 static LOUD: Mutex<Lru<String, Loudness, LOUD_KEPT>> = Mutex::new(Lru::new());
 const BALANCES_KEPT: usize = 16;
 static BALANCES: Mutex<Lru<(bool, String), AutoResult, BALANCES_KEPT>> = Mutex::new(Lru::new());
+const PICKS_KEPT: usize = 64;
+type PickKey = (String, [u64; 2]);
+static PICKS: Mutex<Lru<PickKey, [f64; 3], PICKS_KEPT>> = Mutex::new(Lru::new());
 
 fn loud_key(plan: &RenderPlan) -> String {
     let bytes = serde_json::to_vec(&serde_json::json!({
@@ -505,6 +508,42 @@ impl Env for AvEnv {
         };
         lock().insert(key, result);
         Ok(result)
+    }
+
+    fn picked_color(&self, plan: &RenderPlan, place: [f64; 2]) -> Result<[f64; 3]> {
+        let lock = || PICKS.lock().unwrap_or_else(PoisonError::into_inner);
+        let key = (
+            vidcut_core::fingerprint::digest(&serde_json::to_vec(plan).unwrap_or_default()),
+            place.map(f64::to_bits),
+        );
+        if let Some(v) = lock().get(&key) {
+            return Ok(*v);
+        }
+        if self.heard_only {
+            return Err(Error::conflict(
+                "the picture changed while the picker read it; pick again",
+            ));
+        }
+        let piece = plan
+            .video
+            .first()
+            .ok_or_else(|| Error::invalid("there is no picture at the playhead"))?;
+        let decoder = crate::preferences::gpu_decoding().own_decoder();
+        let size = (plan.width, plan.height);
+        let colors = (plan.colors, None, None);
+        let (w, h, pixels) =
+            vidcut_av::export::still::floats_sized(piece, plan.fps, size, colors, decoder.as_ref())
+                .map_err(av_error)?;
+        if w == 0 || h == 0 {
+            return Err(Error::invalid("the picture has no pixels"));
+        }
+        let at = |v: f64, n: u32| ((v * f64::from(n)) as usize).min(n as usize - 1);
+        let (x, y) = (at(place[0], w), at(place[1], h));
+        let color = (pixels.get(y * w as usize + x))
+            .map(|c| c.map(f64::from))
+            .ok_or_else(|| Error::invalid("the picture has no pixels"))?;
+        lock().insert(key, color);
+        Ok(color)
     }
 
     fn still(&self, plan: &RenderPlan, dry_run: bool) -> Result<String> {

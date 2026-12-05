@@ -1,6 +1,12 @@
 # Color page
 
-- The 3D, RGB and Luma modes of the Qualifier, its pickers, and Matte Finesse.
+- The 3D mode of the Qualifier, a drag of a picker, and Add and Subtract Color Range.
+- The HSL picker. Its rule also gives the Hue and Sat values that the LUM picker sets.
+- Matte Finesse of the Qualifier: measure Blur Radius at other radii and frame sizes, and the rules of Clean Black and Morph.
+- The RGB qualifier with a switch off and soft edges: measure if the key gets Q.
+- The qualifier picker: measure if it reads the input or the output of the node.
+- Find why the LUM picker of Resolve sets Lum up to 0.001 higher than vidcut in 3 of 5 cases.
+- Find why a channel value exactly on a hard RGB edge gives the key 1 in one case and 0 in another.
 - Input Sizing, with its mode and track in the Keyframe Editor.
 - The picker of the Hue and Sat curves: a click or a drag in the viewer adds three points.
 - Find why Resolve reads the hue curves 0.0017 lower and turns Hue vs Hue 0.27° more.

@@ -123,6 +123,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("grade.clear", &["clips"]),
     ("grade.printer", &["color", "clips"]),
     ("grade.auto_color", &["clip"]),
+    ("grade.qualifier.pick", &["clip"]),
     ("grade.add", &["add", "clip"]),
     ("grade.remove", &["node", "clip"]),
     ("grade.connect", &["node", "clip"]),
@@ -325,6 +326,10 @@ const GROUPS: &[(&str, &str)] = &[
         "The Alpha Output of a clip grade: the alpha of the clip",
     ),
     ("grade.input", "Inputs of the mixers of a grade"),
+    (
+        "grade.qualifier",
+        "The qualifier of a corrector: its picker",
+    ),
     (
         "grade.keys",
         "Keyframes of the correctors and key mixers of a grade",
