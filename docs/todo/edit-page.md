@@ -4,7 +4,13 @@
 - Subtitles in the Timeline Viewer while the Source Viewer has the focus.
 - The Offline and Audio Track modes of the Source Viewer (p. 815).
 - The Multicam grid in the Source Viewer, while the Timeline Viewer shows the timeline (p. 1041).
-- Track heights and the timeline view options of the Edit page (pp. 824–827, 846–849, 853).
+- Display Stacked Timelines: the open timelines as tabs, one over the other (pp. 826, 847).
+- Viewer Background in Timeline View Options: Checkerboard, Black, Grey and Alert Red (p. 847).
+- Measure Display Scaled Waveforms (p. 847). The page does not say what it scales, or by how much.
+- Measure the first state of the four Audio View Options (p. 847).
+- A horizontal scroll bar under the timeline, with a mark for the playhead out of view (pp. 824, 853).
+- Show Playhead Shadow, with its two lengths in the preferences (p. 825).
+- Timeline > Playback post-roll (p. 826).
 - Full track headers: color, Source Track Selector, Lock, Sync Lock, Auto Select, Solo, Enable or Mute, type, name and clip count (pp. 823–824, 849–850, 903–908).
 - The edit buttons of the toolbar (p. 828).
 - The preference "Timeline overlay retains the last performed action" (p. 820).

@@ -490,6 +490,20 @@ The bar and the Jobs button:
 - The Trim Editor shows the selected edit while the player is stopped (`Workspace::trim_editor_edit`). A drag of its handles holds the trim (`TimelineView::strip_drag`), shows it (`Workspace::strip_drawn`), and sends it on release.
   - On the Edit page, it shows only after a double-click on an edit or a `gui.trim_editor` request (`TimelineView::trim_open`).
 
+**Timeline view of the Edit page** ([spec](../spec/layout.md#21-the-edit-page-pp-794795-810815-822823)).
+
+- `crates/vidcut/src/gui/timeline/view.rs` holds the Timeline View Options of the Edit page. `Options` keeps them in `timeline.json`.
+- `Workspace::row_height` gives the height of a track. It is the height in `TimelineView::heights`, else `Options::video_height` or `Options::audio_height`.
+  - With Display Audio Waveforms off, an audio track has `LEAST_ROW`.
+- `Rows::layout` takes the heights as `Heights`. On the Edit page, `fit` is off: the tracks keep their heights, and the rows scroll.
+  - Why: on the Cut page, all the tracks show at once. On the Edit page, the height of a track is the choice of the user.
+- `TimelineView::heights` is not kept between runs. `Workspace::track_dividers` drops the heights of removed tracks.
+- `Workspace::track_dividers` adds a strip on the top edge of each track header, after the headers. A drag of the strip sets the height of that track.
+- `Workspace::height_wheel` takes Shift and the wheel before `Workspace::wheel` scrolls.
+- `Workspace::view_drag` runs before `Workspace::start_drag`. A middle drag pans. A drag of the head of the fixed playhead sets `Options::fixed_at`, which `Workspace::fixed_x` reads.
+- `Workspace::pointer_playhead` moves the playhead to the pointer while the Skim key is held.
+- `paint::Wave` carries the Audio View Options. `paint::Strip` gets the tiles for `ClipView::Filmstrip` and `ClipView::Thumbnail`.
+
 **Edit page tools** ([spec §8.6](../spec/editing.md#86-trimming-pp-693-716-718-726732)).
 
 - `TimelineView::tool` holds the tool of the Edit page (`EditTool`). The toolbar, the A, T and B keys and `gui.edit_tool` set it. It is not kept between runs.

@@ -1573,6 +1573,9 @@ impl Workspace {
                 self.create_subclip_button(ui);
             });
             ui.menu_button("View", |ui| {
+                if self.effects_page.page == Page::Edit {
+                    ui.menu_button("Zoom Audio Waveform", |ui| self.zoom_waveform_menu(ui));
+                }
                 ui.menu_button("Viewer Overlay", |ui| self.viewer_overlay_menu(ui));
                 ui.menu_button("Safe Area", |ui| self.safe_area_menu(ui));
                 ui.menu_button("Scopes", |ui| self.scopes_menu(ui));
@@ -1619,6 +1622,17 @@ impl Workspace {
     }
 
     fn playback_menu(&mut self, ui: &mut egui::Ui) {
+        if self.effects_page.page == Page::Edit {
+            for (name, forward) in [("Next", true), ("Previous", false)] {
+                ui.menu_button(name, |ui| {
+                    if ui.button("Timeline Page").clicked() {
+                        self.page_step(forward);
+                        ui.close();
+                    }
+                });
+            }
+            ui.separator();
+        }
         let mode = self.project().map(|p| p.settings.render_cache);
         ui.add_enabled_ui(mode.is_some(), |ui| self.render_cache_menus(ui, mode));
         if ui.button("Manage Render Cache…").clicked() {

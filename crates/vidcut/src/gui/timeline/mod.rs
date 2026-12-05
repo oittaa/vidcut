@@ -7,6 +7,7 @@ pub mod gesture;
 pub mod paint;
 pub mod smart;
 pub mod tools;
+mod view;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -22,7 +23,7 @@ use vidcut_core::model::{
 };
 use vidcut_core::ops::{self, Edge, MAIN};
 use vidcut_core::render_cache::Part;
-use vidcut_core::request::{EditTool, Page, ViewerMode};
+use vidcut_core::request::{ClipView, EditTool, Page, ViewerMode};
 use vidcut_core::shortcuts::Action;
 
 use crate::gui::compound::NewCompound;
@@ -31,7 +32,7 @@ use crate::gui::subclip::NewSubclip;
 use crate::gui::theme;
 use crate::gui::workspace::{Workspace, dim};
 use crate::live::PlayerId;
-use geometry::{Hit, MARK_BAND, NEW_TRACK_STRIP, Rows, Scale, Snap, hit_rows};
+use geometry::{Heights, Hit, MARK_BAND, NEW_TRACK_STRIP, Rows, Scale, Snap, hit_rows};
 use gesture::{Ctx, Drag, Gesture, HELD_FRAME, Preview, swipe};
 use paint::{Assets, Look};
 
@@ -287,8 +288,16 @@ pub struct Options {
     pub names: bool,
     pub durations: bool,
     pub status: bool,
-    pub filmstrips: bool,
+    pub clip_view: ClipView,
     pub waveforms: bool,
+    pub subtitle_tracks: bool,
+    pub video_height: f32,
+    pub audio_height: f32,
+    pub fixed_at: f32,
+    pub non_rectified: bool,
+    pub full_waveforms: bool,
+    pub waveform_borders: bool,
+    pub waveform_zoom: f32,
     pub ppf: f64,
     pub boring: bool,
     pub boring_secs: f64,
@@ -310,8 +319,16 @@ impl Default for Options {
             names: true,
             durations: true,
             status: true,
-            filmstrips: true,
+            clip_view: ClipView::Filmstrip,
             waveforms: true,
+            subtitle_tracks: true,
+            video_height: LOWER_ROWS[1],
+            audio_height: LOWER_ROWS[2],
+            fixed_at: 0.5,
+            non_rectified: true,
+            full_waveforms: true,
+            waveform_borders: false,
+            waveform_zoom: 1.0,
             ppf: 4.0,
             boring: false,
             boring_secs: 30.0,
@@ -338,6 +355,9 @@ pub struct TimelineView {
     pub snap_flipped: bool,
     pub scroll: f64,
     pub rows_lift: f32,
+    pub heights: HashMap<String, f32>,
+    pub resizing: Option<(String, f32)>,
+    pub placing_playhead: bool,
     pub drag: Option<ActiveDrag>,
     pub edit: Option<EditSel>,
     pub edits: Vec<EditSel>,
@@ -416,6 +436,9 @@ impl Default for TimelineView {
             snap_flipped: false,
             scroll: 0.0,
             rows_lift: 0.0,
+            heights: HashMap::new(),
+            resizing: None,
+            placing_playhead: false,
             drag: None,
             edit: None,
             trim_open: false,
@@ -627,6 +650,8 @@ const UPPER_OTHER: f32 = 18.0;
 const LOWER_ROWS: [f32; 3] = [130.0, 80.0, 60.0];
 const LOWER_SUBTITLE: f32 = 40.0;
 const LOWER_SUBTITLE_MINIMIZED: f32 = 22.0;
+const LEAST_ROW: f32 = 22.0;
+const PICTURES_LEAST: f32 = 40.0;
 const LOWER_RULER: f32 = 30.0;
 const AUDIO_PAGE_ROW: f32 = 96.0;
 const TRAY_GAP: f32 = 4.0;
@@ -645,10 +670,10 @@ mod icon {
         BOOKMARK_SIMPLE as MARKER, BRACKETS_SQUARE as TRIM_TOOL, CARET_DOWN as CLIP_FILTER,
         CURSOR as SELECTION_TOOL, DIAMONDS_FOUR as KEYFRAMES, EYE as VIDEO_ON,
         EYE_SLASH as VIDEO_OFF, FILM_STRIP as VIDEO_ONLY, KNIFE as BLADE_TOOL,
-        LIST_PLUS as TIMELINE_ACTIONS, LOCK_SIMPLE as LOCKED, LOCK_SIMPLE_OPEN as UNLOCKED,
-        MAGNET as SNAP, MUSIC_NOTES as AUDIO_ONLY, PENCIL_SIMPLE as EDIT_ACTIONS,
-        SCISSORS as SPLIT, SLIDERS_HORIZONTAL as TIMELINE_OPTIONS, SPEAKER_HIGH as AUDIO_ON,
-        SPEAKER_SLASH as AUDIO_OFF,
+        LAYOUT as VIEW_OPTIONS, LIST_PLUS as TIMELINE_ACTIONS, LOCK_SIMPLE as LOCKED,
+        LOCK_SIMPLE_OPEN as UNLOCKED, MAGNET as SNAP, MUSIC_NOTES as AUDIO_ONLY,
+        PENCIL_SIMPLE as EDIT_ACTIONS, SCISSORS as SPLIT, SLIDERS_HORIZONTAL as TIMELINE_OPTIONS,
+        SPEAKER_HIGH as AUDIO_ON, SPEAKER_SLASH as AUDIO_OFF,
     };
 }
 
@@ -818,8 +843,10 @@ impl Workspace {
             names: o.names,
             durations: o.durations,
             status: o.status,
-            filmstrips: o.filmstrips,
+            clip_view: o.clip_view,
             waveforms: o.waveforms,
+            wave: self.wave_look(),
+            below: self.effects_page.page == Page::Edit,
             target: false,
             fades: self.fades_shown(),
             lanes: self.effects_page.page == Page::Audio,
@@ -904,6 +931,13 @@ impl Workspace {
         }
     }
 
+    fn menu_count(&self) -> usize {
+        match self.effects_page.page {
+            Page::Edit => 4,
+            _ => 3,
+        }
+    }
+
     fn tool_count(&self) -> usize {
         match self.edit_tool() {
             Some(_) => 7,
@@ -926,22 +960,18 @@ impl Workspace {
     pub(crate) fn timeline_wanted(&mut self) -> Option<f32> {
         let p = self.shown_project()?;
         let upper = upper_height(&p, self.one_timeline());
-        let [v1, video, audio] = LOWER_ROWS;
-        let subtitle = if self.timeline.options.minimize_subtitles {
-            LOWER_SUBTITLE_MINIMIZED
-        } else {
-            LOWER_SUBTITLE
-        };
+        let edit_rows = self.effects_page.page == Page::Edit;
         let rows: f32 = p
             .tracks
             .iter()
             .map(|t| match t.kind {
-                TrackKind::Audio => audio,
-                _ if t.id == MAIN => v1,
-                _ => video,
+                _ if edit_rows => self.row_height(t),
+                TrackKind::Audio => LOWER_ROWS[2],
+                _ if t.id == MAIN => LOWER_ROWS[0],
+                _ => LOWER_ROWS[1],
             })
             .sum::<f32>()
-            + subtitle * p.subtitles.len() as f32;
+            + self.subtitle_row().unwrap_or(0.0) * p.subtitles.len() as f32;
         let bar = if p.compound_path.is_empty() {
             0.0
         } else {
@@ -1045,7 +1075,14 @@ impl Workspace {
                     pos2(upper_rect.left(), upper_ruler.bottom() + 1.0),
                     upper_rect.max,
                 ),
-                [UPPER_TRACK, UPPER_OTHER, UPPER_OTHER, UPPER_OTHER],
+                Heights {
+                    of: &|t| match t.id == MAIN {
+                        true => UPPER_TRACK,
+                        false => UPPER_OTHER,
+                    },
+                    subtitle: Some(UPPER_OTHER),
+                    fit: true,
+                },
                 4.0,
                 0.0,
                 None,
@@ -1054,12 +1091,13 @@ impl Workspace {
             ),
         };
         let lower_ruler = Rect::from_min_size(content.min, vec2(content.width(), LOWER_RULER));
-        let [v1_h, video_h, audio_h] = LOWER_ROWS;
-        let subtitle_h = if self.timeline.options.minimize_subtitles {
-            LOWER_SUBTITLE_MINIMIZED
-        } else {
-            LOWER_SUBTITLE
+        let edit_rows = self.effects_page.page == Page::Edit;
+        let cut_rows = |t: &Track| match t.kind {
+            TrackKind::Audio => LOWER_ROWS[2],
+            _ if t.id == MAIN => LOWER_ROWS[0],
+            _ => LOWER_ROWS[1],
         };
+        let edit_height = |t: &Track| self.row_height(t);
         let rows_area = Rect::from_min_max(
             pos2(content.left(), lower_ruler.bottom() + 2.0),
             content.max,
@@ -1075,8 +1113,12 @@ impl Workspace {
             false => Rows::layout(
                 shape,
                 rows_area,
-                [v1_h, video_h, audio_h, subtitle_h],
-                22.0,
+                Heights {
+                    of: if edit_rows { &edit_height } else { &cut_rows },
+                    subtitle: self.subtitle_row(),
+                    fit: !edit_rows,
+                },
+                LEAST_ROW,
                 NEW_TRACK_STRIP,
                 self.timeline.enlarged.as_deref(),
                 self.timeline.rows_lift,
@@ -1218,7 +1260,7 @@ impl Workspace {
                     continue;
                 };
                 let compact = Look {
-                    filmstrips: false,
+                    clip_view: ClipView::None,
                     waveforms: false,
                     durations: false,
                     fades: false,
@@ -1320,7 +1362,10 @@ impl Workspace {
                     continue;
                 };
                 let look = Look {
-                    filmstrips: look.filmstrips && row.rect.rect.height() >= 40.0,
+                    clip_view: match row.rect.rect.height() >= PICTURES_LEAST {
+                        true => look.clip_view,
+                        false => ClipView::None,
+                    },
                     durations: look.durations && row.rect.rect.height() >= 40.0,
                     target: self.is_target(&row.track),
                     ..look
@@ -1386,7 +1431,14 @@ impl Workspace {
         headers.set_clip_rect(rows_clip.intersect(ui.clip_rect()));
         match audio_page {
             true => self.audio_headers(&mut headers, lower_rect, &layout.lower, &p),
-            false => self.track_headers(&mut headers, lower_rect, &layout.lower, &p),
+            false => {
+                self.track_headers(&mut headers, lower_rect, &layout.lower, &p);
+                let header = Rect::from_min_max(
+                    lower_rect.min,
+                    pos2(content.left() - 1.0, lower_rect.bottom()),
+                );
+                self.track_dividers(&headers, header, &layout.lower, &p);
+            }
         }
         self.row_scrollbar(ui, &layout.lower);
         let upper_box =
@@ -1650,14 +1702,16 @@ impl Workspace {
                 !is_upper && self.stripe_press(ui, resp, &p, &layout.lower, &layout.lower_scale);
             let automated =
                 !is_upper && audio_page && self.automation_pointer(ui, resp, &p, &layout);
-            if resp.drag_started() && !striped && !automated {
+            let viewed = !is_upper && self.view_drag(ui, resp, &p, &layout, now);
+            if resp.drag_started() && !striped && !automated && !viewed {
                 self.start_drag(ui, &p, is_upper, &layout);
             }
             self.wheel(ui, resp, &p, is_upper, &layout, now);
-            if !striped && !automated {
+            if !striped && !automated && !viewed {
                 self.clicks(ui, resp, &p, is_upper, &layout);
             }
         }
+        self.pointer_playhead(ui, &p, &layout);
         self.scroll_rows(ui, rows_clip, &layout.lower);
         self.end_swipe(ui.ctx(), now);
         self.run_drag(ui, &p, &layout, now);
@@ -1752,7 +1806,7 @@ impl Workspace {
     fn lower_scale(&mut self, content: Rect, playhead: f64) -> Scale {
         let ppf = self.timeline.options.ppf;
         if self.timeline.options.fixed_playhead {
-            return Scale::anchored(content.center().x, playhead, ppf);
+            return Scale::anchored(self.fixed_x(content), playhead, ppf);
         }
         let visible = f64::from(content.width()) / ppf;
         let first = self.timeline.scroll;
@@ -1896,7 +1950,8 @@ impl Workspace {
     ) {
         if self.one_timeline() {
             let area = lower.shrink2(vec2(3.0, 0.0));
-            let split = area.left() + area.width() * 3.0 / (3 + self.tool_count()) as f32;
+            let n = self.menu_count();
+            let split = area.left() + area.width() * n as f32 / (n + self.tool_count()) as f32;
             let menus = Rect::from_min_max(area.min, pos2(split, area.bottom()));
             self.timeline_menus(ui, menus, p);
             let tools = Rect::from_min_max(pos2(split, area.top()), area.max);
@@ -1916,7 +1971,7 @@ impl Workspace {
     }
 
     fn timeline_menus(&mut self, ui: &mut egui::Ui, menus: Rect, p: &Project) {
-        let mut slots = spread(menus, 3).into_iter();
+        let mut slots = spread(menus, self.menu_count()).into_iter();
         let named = |r: egui::Response, name: &str| {
             r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
             r.on_hover_text(name);
@@ -1929,6 +1984,11 @@ impl Workspace {
         };
         let r = menu(ui).menu_button(glyph(icon::TIMELINE_OPTIONS), |ui| self.options_menu(ui, p));
         named(r.response, "Timeline Options");
+        if self.effects_page.page == Page::Edit {
+            let r =
+                menu(ui).menu_button(glyph(icon::VIEW_OPTIONS), |ui| self.view_options_menu(ui));
+            named(r.response, "Timeline View Options");
+        }
         let r = menu(ui).menu_button(glyph(icon::TIMELINE_ACTIONS), |ui| {
             self.timeline_actions_menu(ui, p, true)
         });
@@ -2227,21 +2287,28 @@ impl Workspace {
             .bindings
             .named("Linked Selection", Action::LinkedSelection);
         let cut = self.effects_page.page == Page::Cut;
+        let edit = self.effects_page.page == Page::Edit;
         let o = &mut self.timeline.options;
         let before = *o;
         ui.checkbox(&mut o.snapping, snap);
-        ui.checkbox(&mut o.fixed_playhead, "Fixed Playhead");
+        if !edit {
+            ui.checkbox(&mut o.fixed_playhead, "Fixed Playhead");
+        }
         ui.checkbox(&mut o.trim_to_audio, "Trim to Audio");
         if !cut {
             ui.checkbox(&mut o.linked_selection, linked);
         }
         ui.checkbox(&mut o.safe_edit, "Trim with Safe Edit");
         ui.separator();
-        ui.checkbox(&mut o.names, "Display Clip Names");
-        ui.checkbox(&mut o.durations, "Display Clip Durations");
+        if !edit {
+            ui.checkbox(&mut o.names, "Display Clip Names");
+            ui.checkbox(&mut o.durations, "Display Clip Durations");
+        }
         ui.checkbox(&mut o.status, "Display Clip Status");
-        ui.checkbox(&mut o.filmstrips, "Filmstrips");
-        ui.checkbox(&mut o.waveforms, "Waveforms");
+        if !edit {
+            view::clip_view_items(ui, &mut o.clip_view);
+            ui.checkbox(&mut o.waveforms, "Waveforms");
+        }
         ui.checkbox(&mut o.minimize_subtitles, "Minimize Subtitle Track");
         ui.separator();
         ui.checkbox(&mut o.boring, "Boring Detector");
@@ -2442,10 +2509,12 @@ impl Workspace {
         if over <= 0.0 || self.timeline.drag.is_some() || !ui.rect_contains_pointer(band) {
             return;
         }
-        let dy = ui.input(|i| match i.modifiers.command || i.modifiers.alt {
-            true => 0.0,
-            false => i.smooth_scroll_delta.y,
-        });
+        let dy = ui.input(
+            |i| match i.modifiers.command || i.modifiers.alt || i.modifiers.shift {
+                true => 0.0,
+                false => i.smooth_scroll_delta.y,
+            },
+        );
         if dy != 0.0 {
             self.timeline.rows_lift = (self.timeline.rows_lift + dy).clamp(0.0, over);
             ui.ctx().request_repaint();
@@ -3489,6 +3558,9 @@ impl Workspace {
         now: Instant,
     ) {
         if !resp.hovered() || self.timeline.drag.is_some() {
+            return;
+        }
+        if !upper && self.height_wheel(ui, p, layout) {
             return;
         }
         let speed = ui.ctx().options(|o| o.input_options.scroll_zoom_speed);
@@ -5704,6 +5776,7 @@ impl Workspace {
         if set.jump_frames.is_some_and(|f| !JUMP_FRAMES.contains(&f)) {
             return Err("Jump Cuts goes from 1 to 120 frames".into());
         }
+        self.check_view(set)?;
         let o = &mut self.timeline.options;
         let before = *o;
         o.ppf = set.zoom.unwrap_or(o.ppf);
@@ -5715,7 +5788,7 @@ impl Workspace {
         o.names = set.names.unwrap_or(o.names);
         o.durations = set.durations.unwrap_or(o.durations);
         o.status = set.status.unwrap_or(o.status);
-        o.filmstrips = set.filmstrips.unwrap_or(o.filmstrips);
+        o.clip_view = set.clip_view.unwrap_or(o.clip_view);
         o.waveforms = set.waveforms.unwrap_or(o.waveforms);
         o.boring = set.boring.unwrap_or(o.boring);
         o.boring_secs = set.boring_secs.unwrap_or(o.boring_secs);
@@ -5725,6 +5798,7 @@ impl Workspace {
         if *o != before {
             o.save();
         }
+        self.set_view_options(set);
         Ok(())
     }
 
@@ -5740,8 +5814,17 @@ impl Workspace {
             names: o.names,
             durations: o.durations,
             status: o.status,
-            filmstrips: o.filmstrips,
+            clip_view: o.clip_view,
             waveforms: o.waveforms,
+            subtitle_tracks: o.subtitle_tracks,
+            video_height: o.video_height,
+            audio_height: o.audio_height,
+            track_heights: self.timeline.heights.clone().into_iter().collect(),
+            fixed_at: o.fixed_at,
+            non_rectified: o.non_rectified,
+            full_waveforms: o.full_waveforms,
+            waveform_borders: o.waveform_borders,
+            waveform_zoom: o.waveform_zoom,
             boring: o.boring,
             boring_secs: o.boring_secs,
             jump_frames: o.jump_frames,
