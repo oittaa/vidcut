@@ -319,13 +319,13 @@ The bar and the Jobs button:
 
 **Separate windows.**
 
-- The Transcription, Jobs, History, Keyboard Customization and Sync Clips windows are system windows of their own (`dialog::separate_window`). Thus they can go to another screen.
+- The Transcription, Jobs, History, Keyboard Customization, Sync Clips and Keyframe Editor windows are system windows of their own (`dialog::separate_window`). They can go to another screen.
 - They are immediate viewports of egui. Thus eframe draws them each time that it draws the main window.
   - Why: they use the state of the `Workspace`, which a deferred viewport cannot borrow.
 - A window opens without the keyboard focus. With no kept place, it opens at the center of the main window.
 - On Windows, `Tool::watch` finds the window by its title among the windows of the UI thread ([gotchas](../gotchas.md#wgpu-and-egui)).
 - The main window then owns it. Thus it stays above the main window and has no taskbar button.
-- `window-transcription.json`, `window-jobs.json`, `window-history.json`, `window-keys.json` and `window-sync-clips.json` keep the windows as `window.json` keeps the main window.
+- `window-transcription.json`, `window-jobs.json`, `window-history.json`, `window-keys.json`, `window-sync-clips.json` and `window-keyframes.json` keep the windows as `window.json` keeps the main window.
   - Windows keeps the placement.
   - macOS and Linux keep the size, the maximized state, and the position that egui reports. Wayland reports no position.
 - The keys that a separate window does not use go to the main window in the next frame (`dialog::take_forwarded_keys`). Thus the shortcuts work there too.
@@ -1037,6 +1037,10 @@ The bar and the Jobs button:
   - `curve_buttons`, `tool_buttons`, `height_zoom` and `curve_menu` draw the curve controls of the tab and of the tray. `Workspace::curve_acts` sends their requests.
   - The tray and the tab share one `Editor`. A selection in one shows in the other.
   - `Editor::tray` tells which of the two draws. A box, a new Shape Box (`Editor::shaping`) and the ease menu stay in the one where they started.
+- On the Edit page, `EditPage::keyframes` shows the Keyframes tab in a panel at the left of the viewers.
+  - `EditPage::key_window` moves the tab into the Keyframe Editor window (`Workspace::keyframe_window`).
+  - `Workspace::tab_shown` tells whether the tab shows. `Workspace::tab_docked` tells whether it is in its panel.
+  - A press in the window gives the keys to the tab. The `Tool` of the window is in the `Editor`.
 
 **Silence stripes** ([spec §9](../spec/audio.md#9-audio-pp-642-649650-743744-771-773-778779)).
 

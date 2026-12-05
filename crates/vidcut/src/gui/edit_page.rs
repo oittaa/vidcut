@@ -11,6 +11,7 @@ use super::workspace::{BOTTOM_SHARE, Workspace};
 
 const SIDE_WIDTH: f32 = 380.0;
 const SIDE_LEAST: f32 = 260.0;
+const KEYS_WIDTH: f32 = 560.0;
 const MIXER_WIDTH: f32 = 320.0;
 const VIEWERS_LEAST: f32 = 220.0;
 const VIEWER_GAP: f32 = 6.0;
@@ -58,6 +59,8 @@ pub struct EditPage {
     pub media: bool,
     pub inspector: bool,
     pub source: bool,
+    pub keyframes: bool,
+    pub key_window: bool,
 }
 
 impl Default for EditPage {
@@ -66,6 +69,8 @@ impl Default for EditPage {
             media: true,
             inspector: false,
             source: true,
+            keyframes: false,
+            key_window: false,
         }
     }
 }
@@ -76,6 +81,7 @@ impl EditPage {
             GuiPanel::Media => Some(&mut self.media),
             GuiPanel::Inspector => Some(&mut self.inspector),
             GuiPanel::SourceViewer => Some(&mut self.source),
+            GuiPanel::Keyframes => Some(&mut self.keyframes),
             _ => None,
         }
     }
@@ -139,6 +145,13 @@ impl Workspace {
         }
     }
 
+    pub(super) fn open_keyframes(&mut self) {
+        match self.effects_page.page {
+            Page::Edit => self.edit_page.keyframes = true,
+            _ => self.left = LeftTab::Keyframes,
+        }
+    }
+
     pub(super) fn edit_page_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let panel = theme::colors().panel;
@@ -197,8 +210,19 @@ impl Workspace {
         if media.is_none() {
             self.pool_gone();
         }
+        let docked = page.keyframes && !page.key_window;
+        if docked {
+            egui::Panel::left("edit-keyframes")
+                .resizable(true)
+                .default_size(KEYS_WIDTH)
+                .min_size(SIDE_LEAST)
+                .frame(theme::card(panel))
+                .show(ui, |ui| {
+                    theme::decorated(ui, Deco::Card, |ui| self.keyframe_panel(ui))
+                });
+        }
         self.end_title_hover();
-        if !self.key_tray {
+        if !self.key_tray && !page.keyframes {
             self.key_editor.leave();
         }
         self.sync_tick();

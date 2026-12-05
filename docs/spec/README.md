@@ -161,7 +161,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Compound clips | New Compound Clip only; Open in Timeline and Decompose in Place are gray | yes (pp. 1051–1055) | §8.18 | New Compound Clip: both pages; Open in Timeline and Decompose in Place: Edit page and Audio page |
 | The Inspector | yes (pp. 733–755) | yes (pp. 918–940) | §8.15 | both pages |
 | The Tools of the viewer | yes (pp. 766–771) | the overlay menu of the Timeline Viewer (p. 815) | §8.15, §8.16 | both pages |
-| The Keyframes tab | yes (pp. 636, 1255) | yes, also in a window of its own (pp. 795, 1255, 1260) | §2 | Cut page |
+| The Keyframes tab | yes (pp. 636, 1255) | yes, also in a window of its own (pp. 795, 1255, 1260) | §2, §2.1 | both pages; the window on the Edit page |
 | The keyframe tray | yes (p. 1259) | yes (pp. 827, 1259) | §2 | both pages |
 | Mark > Add Audio Keyframe | off | yes | §2 | both pages; [moves](../todo/edit-page.md) |
 | The volume line on clips, its keyframes | no | yes (pp. 1109, 1112–1113) | §9, D77, D81 | Edit page and Audio page |

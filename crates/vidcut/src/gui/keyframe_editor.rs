@@ -5,9 +5,9 @@ use eframe::egui::{
     Vec2, pos2, vec2,
 };
 use egui_phosphor::regular::{
-    ARROW_COUNTER_CLOCKWISE, ARROWS_OUT_LINE_HORIZONTAL, BOUNDING_BOX, CARET_DOWN, CARET_LEFT,
-    CARET_RIGHT, CHART_LINE, CURSOR, DOTS_THREE, HAND, MAGNIFYING_GLASS_PLUS, PLUS, ROWS,
-    SIDEBAR_SIMPLE, WAVE_SINE,
+    ARROW_COUNTER_CLOCKWISE, ARROW_SQUARE_OUT, ARROWS_OUT_LINE_HORIZONTAL, BOUNDING_BOX,
+    CARET_DOWN, CARET_LEFT, CARET_RIGHT, CHART_LINE, CURSOR, DOTS_THREE, HAND,
+    MAGNIFYING_GLASS_PLUS, PLUS, ROWS, SIDEBAR_SIMPLE, WAVE_SINE,
 };
 use serde_json::{Value, json};
 use vidcut_core::effect_keys::Keyed;
@@ -21,7 +21,7 @@ use vidcut_core::model::{
 };
 use vidcut_core::ops::keyframes::takes_shape;
 use vidcut_core::ops::picture::has_picture;
-use vidcut_core::request::{EffectParam, KeyParam, LoopType, StepType};
+use vidcut_core::request::{EffectParam, KeyParam, LoopType, Page, StepType};
 use vidcut_core::validate::{GAIN, PAN};
 
 use super::inspector::{Shape as Frame, key_diamond, shape};
@@ -60,6 +60,11 @@ const LEAST_SCALE: f64 = 0.01;
 const TICK_GAP: f32 = 96.0;
 const FIELD_W: f32 = 72.0;
 const TRAY_ROWS: usize = 7;
+pub(super) const WINDOW: super::window::Separate = super::window::Separate {
+    title: "Keyframe Editor",
+    file: "window-keyframes.json",
+    size: [900.0, 420.0],
+};
 const SELECT_ONE: &str = "Select a clip or a subtitle.";
 const GROUPS: [Group; 6] = [
     Group::Generator,
@@ -496,6 +501,7 @@ pub struct Editor {
     tray_area: Option<Rect>,
     panel_area: Option<Rect>,
     focused: bool,
+    pub(super) window: super::window::Tool,
 }
 
 impl Editor {
@@ -2194,7 +2200,25 @@ impl Workspace {
     }
 
     fn keys_in_view(&self) -> bool {
-        self.left == LeftTab::Keyframes || self.key_tray
+        self.tab_shown() || self.key_tray
+    }
+
+    fn tab_shown(&self) -> bool {
+        match self.effects_page.page {
+            Page::Edit => self.edit_page.keyframes,
+            _ => self.left == LeftTab::Keyframes,
+        }
+    }
+
+    fn tab_docked(&self) -> bool {
+        self.tab_shown() && !(self.effects_page.page == Page::Edit && self.edit_page.key_window)
+    }
+
+    pub(super) fn keyframe_window(&mut self, ui: &mut egui::Ui) {
+        if ui.input(|i| i.pointer.any_pressed()) {
+            self.key_editor.focused = true;
+        }
+        self.keyframe_panel(ui);
     }
 
     fn graphing(&self, plot: Plot) -> bool {
@@ -2211,10 +2235,7 @@ impl Workspace {
             return;
         };
         let tray = self.key_editor.tray_area.filter(|_| self.key_tray);
-        let panel = self
-            .key_editor
-            .panel_area
-            .filter(|_| self.left == LeftTab::Keyframes);
+        let panel = self.key_editor.panel_area.filter(|_| self.tab_docked());
         self.key_editor.focused =
             at.is_some_and(|at| tray.into_iter().chain(panel).any(|r| r.contains(at)));
     }
@@ -2441,7 +2462,7 @@ impl Workspace {
         if self.key_tray {
             shown.extend(lanes_of(&clip, true).into_iter().map(|l| l.param));
         }
-        if self.left == LeftTab::Keyframes {
+        if self.tab_shown() {
             shown.extend(lanes_of(&clip, e.keyed_only).into_iter().map(|l| l.param));
         }
         let rows = e
@@ -2464,7 +2485,7 @@ impl Workspace {
         cmd == KeyCmd::Add
             && t.rows.is_empty()
             && t.marks.is_empty()
-            && self.left != LeftTab::Keyframes
+            && !self.tab_shown()
             && self.speed_clips().is_ok()
     }
 
@@ -2612,9 +2633,7 @@ impl Workspace {
         }
         if t.rows.is_empty() {
             return Some(match cmd {
-                KeyCmd::Add if self.left == LeftTab::Keyframes => {
-                    "Click a parameter name, such as Opacity"
-                }
+                KeyCmd::Add if self.tab_shown() => "Click a parameter name, such as Opacity",
                 KeyCmd::Add if lanes_of(&t.clip, true).is_empty() => {
                     "Click a parameter name in Timeline > Keyframes"
                 }
@@ -2767,6 +2786,9 @@ impl Workspace {
         let marks = self.key_editor.selected.clone();
         let state = curve_state(clip, lanes, &marks);
         let mut acts = CurveActs::default();
+        let edit = self.effects_page.page == Page::Edit;
+        let windowed = self.edit_page.key_window;
+        let mut expand = false;
         let editor = &mut self.key_editor;
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -2789,6 +2811,14 @@ impl Workspace {
                     ui.separator();
                     curve_menu(ui, editor, &state, &mut acts);
                 });
+                if edit
+                    && ui
+                        .add(egui::Button::selectable(windowed, ARROW_SQUARE_OUT))
+                        .on_hover_text("Expand")
+                        .clicked()
+                {
+                    expand = true;
+                }
                 if most > 1.0 {
                     ui.spacing_mut().slider_width = ZOOM_W;
                     let r = ui
@@ -2861,6 +2891,9 @@ impl Workspace {
             None => {}
         }
         self.curve_acts(clip, lanes, &marks, acts);
+        if expand {
+            self.edit_page.key_window = !windowed;
+        }
     }
 
     fn curve_acts(&mut self, clip: &Clip, lanes: &[Lane], marks: &[Mark], acts: CurveActs) {

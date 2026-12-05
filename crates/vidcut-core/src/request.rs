@@ -9321,6 +9321,9 @@ pub enum GuiPanel {
     /// The keyframe tray under the timeline's tracks: the keyed values of
     /// the first selected clip, on the timeline's time.
     KeyframeTray,
+    /// The Keyframes tab in a window of its own, on the Edit page. Closing
+    /// it puts the tab back in its panel.
+    KeyframeWindow,
     /// The viewer's Transform handles on the selected clip: move, zoom,
     /// stretch and turn its picture.
     Transform,

@@ -22,7 +22,7 @@
   - A Keyframes tab sits beside the Inspector. Both pages have it (pp. 636, 795, 1255).
   - The Timeline menu opens that tab.
   - `gui.show keyframes` opens that tab.
-  - Resolve opens the editor in a window of its own only on the Edit page (p. 1260).
+  - Resolve opens the editor in a window of its own only on the Edit page (p. 1260, [§2.1](#21-the-edit-page-pp-794795-810815-822823)).
   - The tab shows the item selected first, a clip or a subtitle.
   - When that item leaves the selection, the tab shows the next item selected, not the earliest on the timeline. Clips and subtitles share this order.
   - **Tracks** (pp. 1255–1256):
@@ -346,6 +346,14 @@
   - When the Inspector is open, the viewers move to the left of it (p. 822).
   - Media, Inspector and Mixer in the top bar show or hide their panels (pp. 794–795). `gui.show` and `gui.close` with `media`, `inspector` and `mixer` do the same.
   - vidcut: the Mixer shows at the right, above the timeline.
+  - Keyframes in the top bar opens the Keyframes and Curves Editor (p. 795).
+    - vidcut: the button is after Media. The editor shows at the left of the viewers, after the Media Pool.
+    - `gui.show keyframes` and `gui.close keyframes` on the Edit page do the same. So does Timeline > Keyframes.
+  - Expand in the header of the editor opens it in a window of its own (pp. 1258, 1260). The Cut page has no Expand.
+    - Expand is between the zoom slider and the ⋯ menu (p. 1258).
+    - vidcut: Expand in the window, or the close button of the window, puts the editor back in its panel.
+    - vidcut: the window keeps its size and place.
+    - `gui.show keyframe_window` opens the window. `gui.close keyframe_window` puts the editor back.
   - vidcut: at first, the Media Pool shows and the Inspector is hidden.
   - vidcut: the edit buttons of the Cut page are under the Media Pool. They stay there until the Edit page has its own ([todo](../todo/edit-page.md)).
   - A double-click on a transition opens the Inspector when it is closed (p. 822).

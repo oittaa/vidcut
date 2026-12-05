@@ -398,6 +398,12 @@ impl Workspace {
             }
             GuiPanel::Inspector => self.left = LeftTab::Inspector,
             GuiPanel::Keyframes => self.left = LeftTab::Keyframes,
+            GuiPanel::KeyframeWindow => {
+                if self.effects_page.page == Page::Edit {
+                    self.edit_page.keyframes = true;
+                    self.edit_page.key_window = true;
+                }
+            }
             GuiPanel::Metadata => self.show_metadata_strip(true),
             GuiPanel::ClipInfo => self.open_clip_info(None),
             GuiPanel::ManageRenderCache => self.open_cache_manager(ctx),
@@ -618,6 +624,7 @@ impl Workspace {
             GuiPanel::Pan => self.close_track_pan(),
             GuiPanel::DialogueLeveler => self.close_track_leveler(),
             GuiPanel::Insert => self.close_insert(),
+            GuiPanel::KeyframeWindow => self.edit_page.key_window = false,
             GuiPanel::Meters | GuiPanel::SourceViewer => {}
         }
     }
@@ -663,7 +670,14 @@ impl Workspace {
                 self.left == LeftTab::Effects && self.effects_tab == EffectsTab::Generators,
             ),
             (GuiPanel::Inspector, inspector),
-            (GuiPanel::Keyframes, self.left == LeftTab::Keyframes),
+            (
+                GuiPanel::Keyframes,
+                edit.map_or(self.left == LeftTab::Keyframes, |e| e.keyframes),
+            ),
+            (
+                GuiPanel::KeyframeWindow,
+                edit.is_some_and(|e| e.keyframes && e.key_window),
+            ),
             (GuiPanel::Metadata, self.metadata_strip),
             (GuiPanel::ClipInfo, self.clip_info.open),
             (GuiPanel::ManageRenderCache, self.cache_manager.open),
@@ -1509,7 +1523,7 @@ impl Workspace {
             });
             ui.menu_button("Timeline", |ui| {
                 if ui.button("Keyframes").clicked() {
-                    self.left = LeftTab::Keyframes;
+                    self.open_keyframes();
                     ui.close();
                 }
                 let mut on = self.snap.audio_scrubbing;
@@ -2758,6 +2772,30 @@ impl Workspace {
             }
         } else {
             self.history.window.close();
+        }
+        let edit = self.edit_page;
+        if edit.keyframes
+            && edit.key_window
+            && self.effects_page.page == Page::Edit
+            && self.snap.project.is_some()
+        {
+            let owner = self.main_window;
+            let mut window = std::mem::take(&mut self.key_editor.window);
+            let mut open = true;
+            super::dialog::separate_window(
+                &ctx,
+                &mut window,
+                owner,
+                &super::keyframe_editor::WINDOW,
+                &mut open,
+                |ui| self.keyframe_window(ui),
+            );
+            self.key_editor.window = window;
+            if !open {
+                self.edit_page.key_window = false;
+            }
+        } else {
+            self.key_editor.window.close();
         }
         if self.snap.project.is_none() {
             self.set_page(Page::Cut);
