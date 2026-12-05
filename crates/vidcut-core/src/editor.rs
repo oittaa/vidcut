@@ -5689,6 +5689,8 @@ fn mutate(
             pan_on: None,
             format: None,
             outputs: None,
+            effects_in: None,
+            inserts: None,
             video_enabled: None,
             render_cache: None,
             ..
@@ -5751,6 +5753,8 @@ fn mutate(
             pan_on,
             format,
             outputs,
+            effects_in,
+            inserts,
             download,
             video_enabled,
             render_cache,
@@ -5788,6 +5792,8 @@ fn mutate(
                 pan: *pan,
                 pan_on: *pan_on,
                 format: *format,
+                effects_in: *effects_in,
+                inserts: inserts.clone(),
                 video_enabled: *video_enabled,
                 render_cache: *render_cache,
                 name: name.as_ref().map(|n| (!n.is_empty()).then(|| n.clone())),
@@ -5860,6 +5866,41 @@ fn mutate(
         }
         Request::SendRemove { track, bus } => {
             ops::buses::remove_send(p, track, bus)?;
+            Value::Null
+        }
+        Request::InsertAdd { track, effect, at } => {
+            ops::inserts::add(p, track, *effect, *at)?;
+            Value::Null
+        }
+        Request::InsertSet {
+            track,
+            insert,
+            on,
+            effect,
+            noise_reduction,
+            reverb,
+        } => {
+            let change = ops::inserts::InsertChange {
+                on: *on,
+                effect: *effect,
+                noise_reduction: noise_reduction.clone(),
+                reverb: reverb.clone(),
+            };
+            ops::inserts::set(p, track, *insert, &change)?;
+            Value::Null
+        }
+        Request::InsertRemove { track, insert } => {
+            ops::inserts::remove(p, track, *insert)?;
+            Value::Null
+        }
+        Request::InsertMove {
+            track,
+            insert,
+            to_track,
+            to,
+            copy,
+        } => {
+            ops::inserts::moved(p, track, *insert, (to_track.as_deref(), *to), *copy)?;
             Value::Null
         }
         Request::AutomationButton { on, at } => {
@@ -9923,6 +9964,8 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
                 track.name = s.name.clone();
                 track.dialogue_leveler = s.dialogue_leveler;
                 track.duck = s.duck.clone();
+                track.inserts.clone_from(&s.inserts);
+                track.effects_in = s.effects_in;
                 track.dynamics = s.dynamics.clone();
                 track.equalizer = s.equalizer.clone();
                 track.pan = s.pan;
@@ -12749,6 +12792,8 @@ pub fn query(
                         v["format"] = json!(t.format);
                         v["pan"] = json!(t.pan);
                         v["pan_on"] = json!(t.pan_on);
+                        v["inserts"] = json!(t.inserts);
+                        v["effects_in"] = json!(t.effects_in);
                         if p.compound_path.is_empty() {
                             v["outputs"] = json!(t.outputs);
                             v["sends"] = json!(t.sends);
@@ -14523,6 +14568,12 @@ fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
             }
             if !t.pan_on {
                 v["pan_on"] = json!(false);
+            }
+            if !t.inserts.is_empty() {
+                v["inserts"] = json!(t.inserts);
+            }
+            if !t.effects_in {
+                v["effects_in"] = json!(false);
             }
             if t.kind == crate::model::TrackKind::Video && !t.video_enabled {
                 v["video_enabled"] = json!(false);

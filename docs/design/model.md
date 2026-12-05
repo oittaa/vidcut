@@ -53,6 +53,7 @@ classDiagram
     kind: Video or Audio
     locked, muted, solo, volume_db
     video_enabled, voice_isolation, dialogue_leveler, duck
+    inserts, effects_in
     equalizer, pan, pan_on, render_cache
     format, outputs, vca
   }
@@ -220,6 +221,11 @@ Timelines (spec §3):
   - `Track::in_mix` takes the `VcaLevel` of the track. Thus the mute and the solo of a VCA act as the mute and the solo of each member.
   - While a compound clip is open, `Project::vcas` is empty, and `Project::vcas_mut` refuses. A track inside a compound clip has no VCA.
   - An OTIO file carries the VCAs in the `vidcut` metadata of its timeline, and `Track::vca` in the metadata of each track.
+- `Track::inserts` holds the effects on the Mixer strip of an audio track (`Insert`), in the order that they run.
+  - An `Insert` is Noise Reduction or the Reverb, with the settings of the clip effect. Its own `on` is its switch.
+  - `ops::inserts` adds, changes, removes and moves them. It refuses more than `INSERTS_MOST` and a Reverb that is on, on a track of more than `MOST_CHANNELS` channels.
+  - `Track::effects_in` off keeps the inserts, and the plan leaves them out.
+  - An OTIO file carries both in the metadata of the track.
 - `Track::automation` holds the automation of an audio track (`Automation`): a list of points (`Point`) for each `Param`.
   - A point has a timeline frame and a value. Each list is in the order of the frames, with one point on a frame at most.
   - `Automation::at` gives the value at a frame, by the `Ramp` of its `Param`. The mute steps, and the pan goes in a straight line.

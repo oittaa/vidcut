@@ -21,6 +21,7 @@ pub struct Mixer {
     dragging: HashMap<String, f64>,
     rows: f32,
     pub(super) bus_format: Option<super::bus_format::BusFormat>,
+    pub(super) copied: Option<Vec<vidcut_core::model::Insert>>,
 }
 
 const HOLD_SECS: f32 = 1.5;
@@ -619,6 +620,7 @@ impl Workspace {
             self.isolation_controls(ui, on, amount, "Voice Isolation");
             self.leveler_controls(ui, t);
             self.ducking_controls(ui, p, t);
+            self.inserts_row(ui, t);
             self.dynamics_controls(ui, t);
             self.equalizer_controls(ui, p, t);
             self.pan_controls(ui, super::track_pan::PanOf::track(t).at(pan_auto));

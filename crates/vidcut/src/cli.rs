@@ -76,6 +76,10 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("send.add", &["track", "bus"]),
     ("send.set", &["track", "bus"]),
     ("send.remove", &["track", "bus"]),
+    ("insert.add", &["track", "effect"]),
+    ("insert.set", &["track", "insert"]),
+    ("insert.remove", &["track", "insert"]),
+    ("insert.move", &["track", "insert"]),
     ("automation.list", &["track"]),
     ("automation.button", &["on"]),
     ("automation.add", &["track", "param"]),
@@ -470,6 +474,10 @@ const GROUPS: &[(&str, &str)] = &[
         "Bus Sends: the sound of an audio track to more buses, each at its own level and pan",
     ),
     (
+        "insert",
+        "Effect inserts: Noise Reduction and Reverb on the Mixer strip of an audio track",
+    ),
+    (
         "vca",
         "VCAs: one fader, mute and solo for many tracks, buses and VCAs",
     ),
@@ -624,6 +632,16 @@ const EXAMPLES: &[(&str, &str)] = &[
         "send.set",
         "vidcut send add A1 B2 --level-db -6\n  vidcut send set A1 B2 --pre true --pan -50\n  \
          vidcut send set A1 B2 --mute true\n  vidcut send remove A1 B2",
+    ),
+    (
+        "insert.add",
+        "vidcut insert add A1 reverb
+  vidcut insert add A1 noise_reduction --at 1
+           vidcut insert set A1 2 --reverb '{\"dry_wet\":40}'
+  vidcut insert set A1 1 --on false
+           vidcut insert move A1 2 --to-track A2 --copy
+  vidcut insert remove A1 1
+           vidcut track set A1 --effects-in false",
     ),
     (
         "automation.add",

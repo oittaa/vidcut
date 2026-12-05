@@ -1,7 +1,7 @@
 use std::ops::RangeInclusive;
 
 use eframe::egui::{self, RichText};
-use serde_json::{Value, json};
+use serde_json::json;
 use vidcut_core::model::Reverb;
 use vidcut_core::reverb::{
     self, BRIGHTNESS, DISTANCE_M, DRY_WET, HIGH_FREQ_HZ, LEVEL_DB, LEVEL_OFF, LOW_FREQ_HZ,
@@ -9,17 +9,18 @@ use vidcut_core::reverb::{
 };
 
 use super::dialog;
+use super::inserts::Applies;
 use super::workspace::Workspace;
 
 #[derive(Debug, Clone)]
 pub struct ReverbDialog {
-    clips: Vec<String>,
+    applies: Applies,
     settings: Reverb,
 }
 
 impl ReverbDialog {
-    fn params(&self) -> Value {
-        json!({ "clips": self.clips, "reverb": self.settings })
+    pub(super) fn on_insert(&self) -> bool {
+        matches!(self.applies, Applies::Insert(..))
     }
 }
 
@@ -81,7 +82,11 @@ impl Workspace {
             clip.audio.as_ref()?.reverb
         });
         let settings = stored.unwrap_or_else(reverb::first);
-        self.timeline.reverb = Some(ReverbDialog { clips, settings });
+        self.open_reverb_with(Applies::Clips(clips), settings);
+    }
+
+    pub(super) fn open_reverb_with(&mut self, applies: Applies, settings: Reverb) {
+        self.timeline.reverb = Some(ReverbDialog { applies, settings });
     }
 
     pub(super) fn reverb_window(&mut self, ctx: &egui::Context) {
@@ -179,7 +184,8 @@ impl Workspace {
             });
         });
         if apply {
-            self.send("clip.set", d.params());
+            let (method, params) = d.applies.request("reverb", json!(d.settings));
+            self.send(method, params);
         }
         if open && !done && !apply {
             self.timeline.reverb = Some(d);

@@ -2108,6 +2108,14 @@ pub enum Request {
         /// and the track is heard only through its sends.
         #[serde(default)]
         outputs: Option<Vec<String>>,
+        /// Effects In: the inserts of an audio track are heard. Off, each
+        /// one keeps its settings, and the sound passes as it is.
+        #[serde(default)]
+        effects_in: Option<bool>,
+        /// The effects on the inserts of an audio track, in place of the
+        /// ones it has: at most 6, in the order that they run.
+        #[serde(default)]
+        inserts: Option<Vec<crate::model::Insert>>,
         /// Download what this computer doesn't have yet: Voice Isolation's
         /// model, or the speech detector of ducking by speech, each checked
         /// against its SHA-256. Without it, a missing file is an error that
@@ -2273,6 +2281,74 @@ pub enum Request {
         track: String,
         /// The bus of the send (`B2`).
         bus: String,
+    },
+    /// Add an effect to the inserts of the Mixer strip of an audio track,
+    /// with its usual values and its switch on. A track has 6 inserts at
+    /// most. They run in their order, after the Dialogue Leveler of the
+    /// track and before its Dynamics.
+    #[serde(rename = "insert.add")]
+    InsertAdd {
+        /// The audio track (`A1`).
+        track: String,
+        /// The effect.
+        effect: crate::model::InsertEffect,
+        /// The number of the new insert, from 1. The inserts from there on
+        /// move down by one. Left out, after the last.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<usize>,
+    },
+    /// Change an insert of an audio track: its switch, its settings, or
+    /// its effect.
+    #[serde(rename = "insert.set")]
+    InsertSet {
+        /// The audio track (`A1`).
+        track: String,
+        /// The number of the insert, from 1.
+        insert: usize,
+        /// The switch. Off keeps the settings, and the sound passes as it
+        /// is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<bool>,
+        /// Replace the effect with this one, with its usual values.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effect: Option<crate::model::InsertEffect>,
+        /// The settings of a Noise Reduction insert: each field given
+        /// replaces its own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        noise_reduction: Option<NoiseReductionSet>,
+        /// The settings of a Reverb insert: each field given replaces its
+        /// own. A track of more than 2 channels takes no Reverb.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reverb: Option<ReverbSet>,
+    },
+    /// Remove an insert of an audio track. The inserts after it move up by
+    /// one.
+    #[serde(rename = "insert.remove")]
+    InsertRemove {
+        /// The audio track (`A1`).
+        track: String,
+        /// The number of the insert, from 1.
+        insert: usize,
+    },
+    /// Move an insert to another place on its track, or to another audio
+    /// track, with its settings. The inserts after each place move up or
+    /// down by one.
+    #[serde(rename = "insert.move")]
+    InsertMove {
+        /// The audio track (`A1`).
+        track: String,
+        /// The number of the insert, from 1.
+        insert: usize,
+        /// The track that it goes to (`A2`). Left out, its own track.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_track: Option<String>,
+        /// The number that it takes there, from 1. Left out, after the
+        /// last.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<usize>,
+        /// Keep the insert where it is, and put a copy at the new place.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        copy: bool,
     },
     /// The automation of the audio tracks of the open timeline: the points
     /// of the fader, the pan and the mute of each track, with their frames
@@ -6833,10 +6909,14 @@ pub enum Request {
     #[serde(rename = "gui.show")]
     GuiShow {
         panel: GuiPanel,
-        /// The track of the `equalizer`, `dynamics`, `pan` or
-        /// `dialogue_leveler` window. The `pan` window also takes a bus.
+        /// The track of the `equalizer`, `dynamics`, `pan`,
+        /// `dialogue_leveler` or `insert` window. The `pan` window also
+        /// takes a bus.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         track: Option<String>,
+        /// The number of the insert of the `insert` window, from 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        insert: Option<usize>,
     },
     /// Close a window `gui.show` opens. Answers what `gui.state` does.
     #[serde(rename = "gui.close")]
@@ -9148,6 +9228,9 @@ pub enum GuiPanel {
     /// The Dialogue Leveler window of a track with sound: the switch,
     /// Mode, the three processes and Output Gain.
     DialogueLeveler,
+    /// The window of an insert of a track with sound: the controls of its
+    /// effect.
+    Insert,
     /// The meter panel at the top of the Audio page: a meter for each audio
     /// track and for the mix, and the viewer.
     Meters,
@@ -12355,6 +12438,7 @@ mod tests {
             Request::GuiShow {
                 panel: GuiPanel::Keyframes,
                 track: None,
+                insert: None,
             }
         );
     }

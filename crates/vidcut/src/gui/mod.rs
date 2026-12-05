@@ -35,6 +35,7 @@ mod help;
 mod history;
 mod import;
 mod input_sizing;
+mod inserts;
 mod inspector;
 mod isolation;
 mod key_sets;

@@ -4,7 +4,12 @@
 - Convert to Linked Group for a stereo track.
 - Audio track layers, Range mode and sample editing.
 - Elastic Wave.
-- The Mixer strip of a track: arm and inserts.
+- The arm button of the Mixer strip of a track.
+- Effect inserts: the Effects Order menu of a strip. Find the orders that it lists.
+- Effect inserts: find if a drop on an insert with an effect swaps the two effects.
+- Effect inserts: find what Copy and Paste of a track header copy, other than the effects.
+- Effect inserts: the other effects of the "+" menu, the inserts of a bus and the Path Settings window.
+- Effect inserts: Copy and Paste in the Options menu of an effect window.
 - The Inspector of an audio track, with the Dialogue Leveler of the track.
 - The Bus Assign window, and the Bus Outputs of a track header on the Audio page.
 - The Normalize switch of each Output Track on the Export page.

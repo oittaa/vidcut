@@ -415,6 +415,7 @@ impl Workspace {
             | GuiPanel::Dynamics
             | GuiPanel::Pan
             | GuiPanel::DialogueLeveler
+            | GuiPanel::Insert
             | GuiPanel::Meters
             | GuiPanel::SourceViewer => {}
         }
@@ -464,6 +465,7 @@ impl Workspace {
                 live::GuiChange::Dynamics(track) => self.open_track_dynamics(&track)?,
                 live::GuiChange::Pan(track) => self.open_track_pan(&track)?,
                 live::GuiChange::Leveler(track) => self.open_track_leveler(&track)?,
+                live::GuiChange::Insert(track, n) => self.open_insert(&track, n)?,
                 live::GuiChange::Close(panel) => self.close_panel(panel),
                 live::GuiChange::ViewerOverlay(on) => self.viewer_overlay(on),
                 live::GuiChange::Automation(tracks) => self.set_automation(tracks)?,
@@ -604,6 +606,7 @@ impl Workspace {
             GuiPanel::Dynamics => self.close_track_dynamics(),
             GuiPanel::Pan => self.close_track_pan(),
             GuiPanel::DialogueLeveler => self.close_track_leveler(),
+            GuiPanel::Insert => self.close_insert(),
             GuiPanel::Meters | GuiPanel::SourceViewer => {}
         }
     }
@@ -674,6 +677,7 @@ impl Workspace {
             (GuiPanel::Dynamics, self.track_dynamics_open()),
             (GuiPanel::Pan, self.track_pan_open()),
             (GuiPanel::DialogueLeveler, self.track_leveler_open()),
+            (GuiPanel::Insert, self.insert_open()),
             (GuiPanel::Meters, audio.is_some_and(|a| a.meters)),
             (GuiPanel::SourceViewer, edit.is_some_and(|e| e.source)),
         ];

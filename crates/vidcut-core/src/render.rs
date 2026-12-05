@@ -106,7 +106,8 @@ fn colors_in(p: &Project, plan: &RenderPlan) -> Option<Hdr> {
 
 /// The mix of a track: its own lanes and the strips of the tracks inside its
 /// compound clips. The mix goes through the track's Dialogue Leveler, its
-/// Dynamics, its equalizer, its pan and its fader, in that order.
+/// inserts, its Dynamics, its equalizer, its pan and its fader, in that
+/// order.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Strip {
     /// The lanes of the plan's `audio` that it mixes: its track's own.
@@ -121,6 +122,11 @@ pub struct Strip {
     /// on a track of more than two channels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub leveler: Option<crate::model::DialogueLeveler>,
+    /// The effects on the inserts of its track that are heard, in their
+    /// order. They run on the whole mix, across the edges and gaps of the
+    /// clips. Left out when there are none, and while Effects In is off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inserts: Vec<crate::model::Insert>,
     /// The Dynamics of its track. Left out when they are not heard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dynamics: Option<crate::model::TrackDynamics>,
@@ -271,6 +277,7 @@ impl SidechainMix {
                 lanes,
                 into: None,
                 leveler: None,
+                inserts: Vec::new(),
                 dynamics: None,
                 key: None,
                 equalizer: None,
@@ -4821,6 +4828,10 @@ fn strip_for(
             .dialogue_leveler
             .filter(crate::model::DialogueLeveler::heard)
             .filter(|_| crate::leveler::fits(t.format)),
+        inserts: (t.inserts.iter())
+            .filter(|i| t.effects_in && i.heard())
+            .copied()
+            .collect(),
         dynamics: t
             .dynamics
             .clone()
@@ -5189,6 +5200,8 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
         t.voice_isolation = None;
         t.dialogue_leveler = None;
         t.duck = None;
+        t.inserts.clear();
+        t.effects_in = true;
         t.dynamics = None;
         t.equalizer = None;
         t.pan = 0.0;
