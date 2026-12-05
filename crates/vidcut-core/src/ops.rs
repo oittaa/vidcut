@@ -1113,9 +1113,12 @@ pub fn back_by(at: i64, spans: &[(i64, i64)], floor: i64) -> i64 {
     }
 }
 
-pub fn first_start(p: &Project, ids: &[String]) -> i64 {
-    linked::with_ties(p, ids)
-        .iter()
+pub fn first_start(p: &Project, ids: &[String], alone: bool) -> i64 {
+    let gone = match alone {
+        true => ids.to_vec(),
+        false => linked::with_ties(p, ids),
+    };
+    gone.iter()
         .filter_map(|id| p.find_clip(id))
         .map(|(ti, ci)| p.tracks[ti].clips[ci].start)
         .min()

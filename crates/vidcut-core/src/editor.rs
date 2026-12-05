@@ -4764,7 +4764,7 @@ fn mutate(
             across,
         } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-            let first = ops::first_start(p, &ids);
+            let first = ops::first_start(p, &ids, *alone);
             let taken =
                 ops::linked::apart(p, *alone, &ids, |p| ops::delete(p, &ids, *lift, *across))?;
             match across {
