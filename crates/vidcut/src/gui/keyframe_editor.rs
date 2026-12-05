@@ -6,7 +6,7 @@ use eframe::egui::{
 };
 use egui_phosphor::regular::{
     ARROW_COUNTER_CLOCKWISE, ARROWS_OUT_LINE_HORIZONTAL, CARET_DOWN, CARET_LEFT, CARET_RIGHT,
-    CHART_LINE, DOTS_THREE, MAGNIFYING_GLASS_PLUS, SIDEBAR_SIMPLE, WAVE_SINE,
+    CHART_LINE, CURSOR, DOTS_THREE, HAND, MAGNIFYING_GLASS_PLUS, PLUS, SIDEBAR_SIMPLE, WAVE_SINE,
 };
 use serde_json::{Value, json};
 use vidcut_core::effect_keys::Keyed;
@@ -410,10 +410,23 @@ enum GraphScale {
     Normalized,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Tool {
+    #[default]
+    Pointer,
+    Hand,
+    Add,
+}
+
 #[derive(Default)]
 pub struct Editor {
     clip: Option<String>,
     selected: Vec<Mark>,
+    anchor: Option<Mark>,
+    tool: Tool,
+    handles_all: bool,
+    tips_off: bool,
+    strength: Option<(Mark, bool, f64)>,
     rows: Vec<KeyParam>,
     deleting: Option<Deleting>,
     boxing: Option<Boxing>,
@@ -2640,6 +2653,11 @@ impl Workspace {
                         ui.close();
                     }
                     ui.separator();
+                    let mut tips = !editor.tips_off;
+                    if ui.checkbox(&mut tips, "Show Curve Tooltips").changed() {
+                        editor.tips_off = !tips;
+                    }
+                    ui.checkbox(&mut editor.handles_all, "Show Handles");
                     let mut snapping = !editor.snap_off;
                     if ui.checkbox(&mut snapping, "Enable Snapping").changed() {
                         editor.snap_off = !snapping;
@@ -2710,6 +2728,21 @@ impl Workspace {
                 for e in [Ease::EaseOut, Ease::EaseInOut, Ease::EaseIn, Ease::Linear] {
                     if ease_button(ui, e, takes.contains(&e)).clicked() {
                         eased = Some(e);
+                    }
+                }
+                if editor.graph {
+                    for (tool, glyph, label) in [
+                        (Tool::Add, PLUS, "Add Keyframes"),
+                        (Tool::Hand, HAND, "Hand Mode"),
+                        (Tool::Pointer, CURSOR, "Pointer Mode"),
+                    ] {
+                        if ui
+                            .add(egui::Button::selectable(editor.tool == tool, glyph))
+                            .on_hover_text(label)
+                            .clicked()
+                        {
+                            editor.tool = tool;
+                        }
                     }
                 }
                 if ui
@@ -3332,6 +3365,7 @@ impl Workspace {
             )
         }));
         self.open_menu(resp, lane.param, &spots, false);
+        let range = self.key_editor.graph && !plot.tray;
         self.poke_keys(
             Press {
                 ui,
@@ -3339,6 +3373,7 @@ impl Workspace {
                 clip,
                 lane,
                 map,
+                range,
             },
             &spots,
             None,
@@ -3369,7 +3404,7 @@ impl Workspace {
             }
         } else if resp.double_clicked() {
             let t = map.time(pos.x).round() as i64;
-            if self.add_key_at(clip, param, t) {
+            if self.add_key_at(clip, param, t, false) {
                 self.seek(PlayerId::Timeline, t, false);
             }
         } else if resp.clicked()
@@ -3379,8 +3414,8 @@ impl Workspace {
         }
     }
 
-    fn add_key_at(&mut self, clip: &Clip, param: KeyParam, t: i64) -> bool {
-        if t < clip.start || t >= clip.end() {
+    fn add_key_at(&mut self, clip: &Clip, param: KeyParam, t: i64, before: bool) -> bool {
+        if t >= clip.end() || (t < clip.start && !before) {
             return false;
         }
         self.send(
@@ -3400,7 +3435,7 @@ impl Workspace {
             .map(|pos| pressed_at(ui, resp, pos))
             && at.part_at(clip, lane, pos).is_some()
         {
-            self.add_key_at(clip, lane.param, at.map.time(pos.x).round() as i64);
+            self.add_key_at(clip, lane.param, at.map.time(pos.x).round() as i64, false);
         }
     }
 
@@ -3431,7 +3466,42 @@ impl Workspace {
             shared: None,
         };
         let spots = self.paint_curve(ui, &area, lane, rows, [colors.text, colors.text_dim]);
+        if let Some(pos) = resp.hover_pos().filter(|p| spots.on_line(*p)) {
+            self.curve_tip(&area, lane.param, rows, pos);
+        }
         self.use_curve(ui, &area, lane, &spots);
+    }
+
+    fn curve_tip(&self, area: &CurveArea<'_>, param: KeyParam, rows: &[Shown], pos: Pos2) {
+        if self.key_editor.tips_off || area.resp.dragged() {
+            return;
+        }
+        let map = TimeMap::of(area.plot.lo, area.plot.hi, area.rect);
+        if let Some(text) = tip_text(area.clip, param, rows, map.time(pos.x), area.frame) {
+            area.resp.clone().on_hover_text_at_pointer(text);
+        }
+    }
+
+    fn hand_drag(&mut self, ui: &egui::Ui, resp: &egui::Response, plot: Plot, rect: Rect) {
+        let grabbing = resp.dragged();
+        if resp.hovered() || grabbing {
+            ui.ctx().set_cursor_icon(if grabbing {
+                egui::CursorIcon::Grabbing
+            } else {
+                egui::CursorIcon::Grab
+            });
+        }
+        if !grabbing {
+            return;
+        }
+        let d = resp.drag_delta();
+        let by = -f64::from(d.x / plot.width.max(1.0)) * (plot.hi - plot.lo);
+        let editor = &mut self.key_editor;
+        editor.view = Some((plot.lo + by, plot.hi + by));
+        if editor.graph_scale == GraphScale::Off && editor.graph_zoom > 1.0 {
+            let up = f64::from(d.y / rect.height().max(1.0)) / (editor.graph_zoom - 1.0);
+            editor.graph_pan = Some((editor.graph_pan.unwrap_or(0.5) + up).clamp(0.0, 1.0));
+        }
     }
 
     fn curve_graph(
@@ -3475,22 +3545,54 @@ impl Workspace {
             let lines = [color, color.gamma_multiply(DIMMED)];
             (lane, self.paint_curve(ui, &area, lane, &rows, lines))
         });
+        let map = TimeMap::of(plot.lo, plot.hi, rect);
         if spots.is_none() {
-            playhead(&painter, TimeMap::of(plot.lo, plot.hi, rect), rect, plot);
+            playhead(&painter, map, rect, plot);
+        }
+        let tool = self.key_editor.tool;
+        let visible = |active: Option<KeyParam>| {
+            active.filter(|p| shown.iter().any(|(lane, _)| lane.param == *p))
+        };
+        if tool == Tool::Hand {
+            self.hand_drag(ui, &resp, plot, rect);
+            self.graph_pan(ui, rect);
+            return visible(self.key_editor.graph_active);
         }
         let hit = |at: &Pos2| spots.as_ref().is_some_and(|(_, s)| s.hit(*at));
-        if resp
-            .hover_pos()
-            .filter(|at| !hit(at))
-            .and_then(|at| dim_at(&dims, at))
-            .is_some()
+        let on_active = |at: Pos2| {
+            spots
+                .as_ref()
+                .filter(|(_, s)| s.on_line(at))
+                .map(|(lane, _)| lane.param)
+        };
+        let hover = resp.hover_pos();
+        if let Some(at) = hover
+            && let Some(param) = on_active(at).or_else(|| dim_at(&dims, at))
+            && let Some((lane, _)) = shown.iter().find(|(lane, _)| lane.param == param)
         {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            self.curve_tip(&area, param, &shown_lane(lane, shift), at);
+        }
+        let on_dim = hover.filter(|at| !hit(at)).and_then(|at| dim_at(&dims, at));
+        if tool == Tool::Add && hover.is_some_and(|at| on_active(at).is_some()) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        } else if on_dim.is_some() {
+            ui.ctx().set_cursor_icon(if tool == Tool::Add {
+                egui::CursorIcon::Crosshair
+            } else {
+                egui::CursorIcon::PointingHand
+            });
         }
         let click = resp
             .interact_pointer_pos()
             .filter(|at| resp.clicked() && !hit(at));
-        if let Some(param) = click.and_then(|at| dim_at(&dims, at)) {
+        let adding = click
+            .filter(|_| tool == Tool::Add)
+            .and_then(|at| Some((at, on_active(at).or_else(|| dim_at(&dims, at))?)));
+        if let Some((at, param)) = adding {
+            if self.add_key_at(clip, param, map.time(at.x).round() as i64, true) {
+                self.activate(param);
+            }
+        } else if let Some(param) = click.and_then(|at| dim_at(&dims, at)) {
             self.activate(param);
             self.key_editor.selected.clear();
         } else {
@@ -3510,9 +3612,7 @@ impl Workspace {
             }
         }
         self.graph_pan(ui, rect);
-        self.key_editor
-            .graph_active
-            .filter(|p| shown.iter().any(|(lane, _)| lane.param == *p))
+        visible(self.key_editor.graph_active)
     }
 
     fn shared_scale(
@@ -3627,9 +3727,10 @@ impl Workspace {
         let line = sample_curve(&paint, 1.5, lines[0], |source| {
             value_mapped(&keys, source, |i| keys[i].value)
         });
+        let mut y_line = Vec::new();
         if rows.first().is_some_and(|r| r.paired) {
             let ys: Vec<f64> = rows.iter().map(|r| r.y).collect();
-            sample_curve(&paint, 1.0, lines[1], |source| {
+            y_line = sample_curve(&paint, 1.0, lines[1], |source| {
                 value_paired(&keys, source, |i| ys[i])
             });
         }
@@ -3644,8 +3745,11 @@ impl Workspace {
                 .selected
                 .iter()
                 .any(|m| m.param == lane.param && m.frame == row.from);
+            let handled = on || self.key_editor.handles_all;
             for (out, handle) in [(false, row.key.in_handle), (true, row.key.out_handle)] {
-                let Some(handle) = handle else { continue };
+                let Some(handle) = handle.filter(|_| handled) else {
+                    continue;
+                };
                 let Some(other) = (if out {
                     keys.get(i + 1)
                 } else {
@@ -3693,6 +3797,7 @@ impl Workspace {
             keys: spots,
             handles,
             line,
+            y_line,
         }
     }
 
@@ -3735,6 +3840,7 @@ impl Workspace {
                 clip,
                 lane,
                 map: at.map,
+                range: true,
             },
             at,
         );
@@ -3816,6 +3922,7 @@ impl Workspace {
         });
         let mut value = None;
         let mut ease = None;
+        let mut strength = None;
         ui.horizontal(|ui| {
             let axes: &[bool] = if paired { &[false, true] } else { &[false] };
             for &on_y in axes {
@@ -3844,6 +3951,25 @@ impl Workspace {
             let (current, options) = key_eases(clip, lane, i);
             let salt = ("key-ease", lane_name(mark.param), mark.frame);
             ease = ease_combo(ui, salt, current, "Custom", options);
+            if fixed(mark.param) {
+                return;
+            }
+            let sides = [
+                (
+                    false,
+                    i.checked_sub(1).map(|j| lane.keys[j].frame),
+                    key.in_handle,
+                ),
+                (true, lane.keys.get(i + 1).map(|k| k.frame), key.out_handle),
+            ];
+            for (out, neighbor, handle) in sides {
+                let Some(neighbor) = neighbor else { continue };
+                let gap = (neighbor - key.frame).abs() as f64;
+                let now = handle.map_or(0.0, |h| h.frames.abs() / gap * 100.0);
+                if let Some(pct) = self.strength_field(ui, mark, out, now) {
+                    strength = Some((out, gap, handle, pct));
+                }
+            }
         });
         if let Some(value) = value {
             if fixed(mark.param) {
@@ -3865,7 +3991,68 @@ impl Workspace {
                 ease_body(&clip.id, mark.param, &[mark.frame], e),
             );
         }
+        if let Some((out, gap, handle, pct)) = strength {
+            let frames =
+                ((pct / 100.0 * gap * 100.0).round() / 100.0) * if out { 1.0 } else { -1.0 };
+            let slope = handle
+                .filter(|h| h.frames != 0.0)
+                .map_or(0.0, |h| h.value / h.frames);
+            let mut body =
+                json!({ "clips": [clip.id], "param": mark.param, "frames": [mark.frame] });
+            body[if out { "out" } else { "in" }] = if frames == 0.0 {
+                Value::Null
+            } else {
+                json!(Handle {
+                    frames,
+                    value: (slope * frames * 1e6).round() / 1e6,
+                })
+            };
+            self.send("keyframes.set", body);
+        }
         gone
+    }
+
+    fn strength_field(
+        &mut self,
+        ui: &mut egui::Ui,
+        mark: Mark,
+        out: bool,
+        now: f64,
+    ) -> Option<f64> {
+        let held = (self.key_editor.strength).filter(|(m, o, _)| *m == mark && *o == out);
+        let mut v = held.map_or(now, |(.., v)| v);
+        let r = ui
+            .push_id(("key-strength", out), |ui| {
+                ui.add(
+                    egui::DragValue::new(&mut v)
+                        .update_while_editing(false)
+                        .speed(0.5)
+                        .max_decimals(1)
+                        .range(0.0..=100.0)
+                        .prefix(if out { "Out " } else { "In " })
+                        .suffix("%"),
+                )
+            })
+            .inner;
+        if r.drag_started() {
+            self.key_editor.strength = Some((mark, out, now));
+        }
+        if r.dragged()
+            && r.changed()
+            && let Some(h) = self.key_editor.strength.as_mut()
+        {
+            h.2 = v;
+        }
+        if r.drag_stopped() {
+            return (self.key_editor.strength.take())
+                .map(|(.., v)| v)
+                .filter(|v| (v - now).abs() > 1e-9);
+        }
+        if r.changed() && !r.dragged() {
+            self.key_editor.strength = None;
+            return Some(v);
+        }
+        None
     }
 
     fn value_field(
@@ -3967,8 +4154,9 @@ impl Workspace {
             clip,
             lane,
             map,
+            range,
         } = press;
-        let toggle = ui.input(|i| i.modifiers.command);
+        let (toggle, shift) = ui.input(|i| (i.modifiers.command, i.modifiers.shift));
         let Some(pos) = resp.interact_pointer_pos() else {
             return;
         };
@@ -3986,11 +4174,10 @@ impl Workspace {
             && !fixed(lane.param)
             && let Some(hit) = hit
         {
-            self.key_editor.selected = if self.key_editor.selected.contains(&hit) {
-                self.key_editor.selected.clone()
-            } else {
-                choose(&self.key_editor.selected, hit, toggle)
-            };
+            if !self.key_editor.selected.contains(&hit) {
+                self.key_editor.selected = choose(&self.key_editor.selected, hit, toggle);
+                self.key_editor.anchor = Some(hit);
+            }
             let marks = dragged(&self.key_editor.selected, hit);
             let (v_span, v_height) = values.map_or((0.0, 1.0), |v| (v.span(), v.height));
             self.key_editor.drag = Some(Drag {
@@ -4003,7 +4190,16 @@ impl Workspace {
         } else if resp.clicked()
             && let Some(hit) = hit
         {
-            self.key_editor.selected = choose(&self.key_editor.selected, hit, toggle);
+            let from = (self.key_editor.anchor)
+                .filter(|a| range && shift && !toggle && a.param == hit.param)
+                .filter(|a| lane.keys.iter().any(|k| k.frame == a.frame));
+            self.key_editor.selected = match from {
+                Some(from) => ranged(lane, from, hit),
+                None => {
+                    self.key_editor.anchor = Some(hit);
+                    choose(&self.key_editor.selected, hit, toggle)
+                }
+            };
         }
     }
 
@@ -4024,6 +4220,7 @@ impl Workspace {
             clip,
             lane,
             map,
+            range,
         } = press;
         let from = pressed_at(ui, resp, pos);
         let frozen = Some((lane.param, values.lo, values.hi));
@@ -4102,6 +4299,7 @@ impl Workspace {
                 clip,
                 lane,
                 map,
+                range,
             },
             &key_spots,
             Some(values),
@@ -4326,6 +4524,7 @@ struct CurveSpots {
     keys: Vec<(Pos2, i64, Axis)>,
     handles: Vec<(Pos2, i64, bool, Handle, i64)>,
     line: Vec<Pos2>,
+    y_line: Vec<Pos2>,
 }
 
 impl CurveSpots {
@@ -4340,6 +4539,10 @@ impl CurveSpots {
         self.keys.iter().any(|(at, ..)| near(*at, pos))
             || self.handles.iter().any(|(at, ..)| near(*at, pos))
     }
+
+    fn on_line(&self, pos: Pos2) -> bool {
+        line_distance(&self.line, pos) <= LINE_HIT || line_distance(&self.y_line, pos) <= LINE_HIT
+    }
 }
 
 struct Press<'a> {
@@ -4348,6 +4551,7 @@ struct Press<'a> {
     clip: &'a Clip,
     lane: &'a Lane,
     map: TimeMap,
+    range: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -4426,6 +4630,37 @@ fn lane_back(painter: &egui::Painter, clip: &Clip, rect: Rect, plot: Plot, picke
     painter.rect_filled(rect, 2.0, back);
     painter.rect_filled(clip_band(map, clip, rect), 0.0, band);
     playhead(painter, map, rect, plot);
+}
+
+fn tip_text(clip: &Clip, param: KeyParam, rows: &[Shown], t: f64, f: &Frame) -> Option<String> {
+    let keys: Vec<Keyframe> = rows.iter().map(|r| r.key).collect();
+    let source = clip.key_at(t);
+    let x = value_text(param, value_mapped(&keys, source, |i| keys[i].value)?, f);
+    let name = lane_name(param);
+    let ys: Vec<f64> = rows.iter().filter(|r| r.paired).map(|r| r.y).collect();
+    let y = (ys.len() == keys.len())
+        .then(|| value_paired(&keys, source, |i| ys[i]))
+        .flatten();
+    Some(match y {
+        Some(y) => {
+            let n = places(param);
+            let y = format!("{:.n$}{}", shown_value(param, y, true, f), unit(param));
+            format!("{name}: {x}, {y}")
+        }
+        None => format!("{name}: {x}"),
+    })
+}
+
+fn ranged(lane: &Lane, from: Mark, to: Mark) -> Vec<Mark> {
+    let (lo, hi) = (from.frame.min(to.frame), from.frame.max(to.frame));
+    lane.keys
+        .iter()
+        .filter(|k| (lo..=hi).contains(&k.frame))
+        .map(|k| Mark {
+            param: lane.param,
+            frame: k.frame,
+        })
+        .collect()
 }
 
 fn dim_curve(

@@ -61,6 +61,17 @@
     - Normalized gives each curve the full height with its own range. The labels show the range of the active curve.
     - On gives all the curves one range, from the values of their keyframes.
     - Off also gives all the curves one range. A slider in the header zooms the height. A slider at the right of the graph moves the view up and down (p. 1264).
+    - With the graph, the header has the tools Pointer Mode, Shape Box, Hand Mode and Add Keyframes, in this order (pp. 1262–1263).
+      - Pointer Mode: a click selects.
+      - Hand Mode: a drag moves the view of the graph.
+      - Add Keyframes: a click on a curve adds a keyframe there (p. 1261). A click inside the clip or before its start adds one.
+      - vidcut: the tools are before the eases. vidcut has no Shape Box ([todo](../todo/keyframes.md)).
+      - vidcut: Hand Mode moves the time. With Auto Zoom Graph Height Off, it also moves the values.
+      - vidcut: Add Keyframes on a dimmed curve makes that curve active. The new keyframe is selected. A click on a keyframe selects it.
+    - The ⋯ menu has Show Curve Tooltips (p. 1264). With it on, the pointer over a curve shows the name of its value and the value at that point (p. 1261).
+      - vidcut: it is on at first. A value with X and Y shows both.
+    - The ⋯ menu has Show Handles (p. 1264). With it on, each keyframe of a curve shows its handles, and the handles take drags.
+      - vidcut: with it off, only the selected keyframes show their handles. It is off at first.
     - The Keyframe button adds a keyframe at the playhead, also outside the clip. On a keyframe, it removes that keyframe, as the Inspector's button does.
     - The Keyframe button is orange on a keyframe (p. 1250), in the Inspector too.
     - The arrows beside it go to the previous and the next keyframe of the value, also outside the clip.
@@ -99,6 +110,8 @@
     - One click selects one keyframe. A click on an empty part clears the selection.
     - Ctrl-click (Cmd-click on the Mac) adds a keyframe to the selection (p. 1257). Ctrl-click on a selected keyframe removes it from the selection.
     - Shift-click selects that keyframe alone, as a plain click does.
+      - In the graph and in the row under it, a Shift-click selects a range (p. 1262). The range is the keyframes of the curve from the keyframe clicked before to this one.
+      - vidcut: a curve under a track does the same. With no keyframe clicked before on that curve, the Shift-click selects that keyframe alone.
     - A drag from an empty part of the tracks draws a box (p. 1257). On release, the keyframes in the box are the selection.
       - The box replaces the selection, also with Shift or Ctrl.
       - One box takes the keyframes of all the values in it.
@@ -198,13 +211,14 @@
     - vidcut: with two or more keyframes selected, the bar under the tracks has an ease list. It shows `Mixed` when their eases are not the same.
       - In a selection, Ease In removes the Out handle of a first keyframe, and it gets no In handle. Ease Out on a last keyframe does the opposite.
     - In Resolve, a double-click on a row adds nothing, inside or outside the clip.
-    - The Add Keyframes tool of Resolve's Curve Editor adds a keyframe with a click, inside the clip or before its start.
     - vidcut: a double-click on an empty part of a track or its curve adds a keyframe at the frame under the pointer, inside the clip.
       - A double-click outside the clip adds nothing.
       - The playhead moves to the new keyframe.
     - The curve of a value shows under its track.
     - vidcut: the bar under the tracks shows the selected keyframe: the name of the value, the time, the value, the ease and Delete.
       - The value is in the units of the Inspector.
+      - In and Out give the length of each handle, in percent of the gap to the keyframe on that side. 0 takes the handle off.
+      - A change of In or Out keeps the slope of that handle. A keyframe with no handle on that side gets a flat handle.
       - With two or more keyframes selected, the bar shows their number, their ease and Delete.
     - A keyframe that the Keyframe button or a double-click adds is selected.
   - **Keyframe tray** (p. 1259):
