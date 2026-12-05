@@ -90,10 +90,11 @@
   - The GUI sends the first copied clip. A script gives `from` or `copied`.
   - The window has the same groups. vidcut has no clip Flags, clip Markers, Retain Image Position, Motion Estimation or Music Remixer.
   - Plugins is Effects, and Fusion Effects is Effects Page. Retime Effects is Speed, with Ripple Timeline.
-  - Effects of the audio are the compressor and Noise Reduction.
+  - Effects of the audio are the compressor, Noise Reduction and the Reverb.
   - Each keyframe goes to the same distance, not one frame early.
   - A composition keeps its keyframes at their distance from the start with both Keyframes choices.
   - A clip takes only what it can have. A clip with no sound takes no volume, and a clip with no source takes no speed.
+  - A clip on a track of more than 2 channels takes no Reverb.
   - A generator takes no effects, grade or composition.
   - A copied speed with keyframes does not paste. The request gives an error.
   - Clip Color gives the color that the copied clip shows.

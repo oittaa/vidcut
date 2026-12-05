@@ -648,6 +648,86 @@
   - At its default values, the effect lowers dialogue by 0.3 to 6.0 dB. Quiet dialogue loses the most.
   - At its default values, it lowers the noise between lines by about 0.4 dB.
   - vidcut: the Noise Reduction row of the Audio section and `clip.set` set `noise_reduction` ([X18](../deviations.md#x18-some-effects-use-a-known-method-and-come-close-to-resolve)).
+- **Reverb** (pp. 4043–4045):
+  - Reverb is a Fairlight FX. It makes a dry recording sound as if it is in a room, for example a cathedral or a bathroom (p. 4043).
+  - The sound follows three paths: a direct path, an early reflection path (ER) and a late reverberation path (Reverb) (p. 4044).
+  - The ER path simulates the first reflections on the walls, from the source to the listener (p. 4044).
+  - The controls (pp. 4043–4045):
+    - Room: Height, Length and Width, in meters. Room Size is Width × Length.
+    - Reverb: Pre-Delay, Reverb Time, Distance, Brightness and Modulation.
+    - Distance is the distance from the source to the listener (p. 4044). It sets the ER taps and the gain of the direct path.
+    - Early Reflection Tone and Reverb Tone: Low Gain, Low Freq from 150 to 500 Hz, High Gain and High Freq from 1k to 16k Hz.
+    - Output: Dry/Wet, Direct, ER and Reverb. Dry/Wet 0 is all dry, and 100 is all wet (p. 4045).
+  - The ranges and the defaults:
+    - Height: 2 to 10 m, default 4 m.
+    - Length: 3 to 30 m, default 20.11 m.
+    - Width: 4 to 40 m, default 12.43 m.
+    - Pre-Delay: −200 to 200 ms, default 0 ms.
+    - Reverb Time: 100 to 4000 ms, default 950 ms.
+    - Distance: 0.01 to 30 m, default 4 m.
+    - Brightness: 6 to 100, default 50.
+    - Modulation: 0 to 100, default 2.
+    - Low Freq: 150 to 500 Hz, default 300 Hz. High Freq: 1 to 16 kHz, default 10 kHz.
+    - Low Gain and High Gain: −18 to 6 dB, default 0 dB.
+    - Dry/Wet: 0 to 100, default 100.
+    - Direct, ER and Reverb: −inf to 6 dB, default 0 dB.
+  - Room Ratio is Length / Width. At the defaults, Room Size is 250 m² and Room Ratio is 1.62.
+  - Room Size and Room Ratio follow Length and Width. A value set on them alone changes nothing.
+  - The Inspector cannot change Room Size or Room Ratio.
+    - A typed value goes back to the shown value after Return.
+    - A drag moves the dot of the slider. The shown value, Length and Width do not change.
+  - The output is the sum of the three paths.
+  - The direct path is the input with the gain (G / (1 + d))^m, with no delay.
+    - G is the Direct level. d is the distance from the source to the listener. m is Dry/Wet / 100.
+  - The listener is at the center of the room.
+  - The source is at Distance from the listener, at the azimuth 54° and the elevation −18°.
+    - Each coordinate of the source stays 2.5% of the room size away from the walls.
+  - The ER path has 16 taps. Each tap comes from an image of the source in the walls.
+    - x is the Length, y the Width and z the Height. The images: x+, x−, y+, z+, z−, x+y−, x−y+, x−y−, x+z+, x+z−, x−z+, x−z−, y+z+, y+z−, y−z+ and y−z−.
+    - An image coordinate is −s for a − wall and 2D − s for a + wall. s is the source coordinate, and D is the room size.
+    - At 48 kHz, the delay of a tap is (r − d) × 48000 / 340 samples, to the nearest sample. r is the distance from the image to the listener.
+    - At 48 kHz, the delay of a tap is 14 samples at least.
+    - The gain of a tap is 1 / (1 + r). The sum of the taps gets the ER level × m.
+    - Pre-Delay moves all taps. At 48 kHz, the first tap comes 4 samples after the input at the earliest.
+    - On a stereo track, each channel gets the taps of its own channel and of the other channel. The other channel has a sign.
+    - The stereo signs, in the order of the delays: + + + − + + − − + − + − − − − +.
+    - On a mono track, each tap has a sign. The mono signs, in the order of the delays: + + + + − − − + − − + + − + − +.
+    - A tap is on two samples, n − 1 and n.
+    - The part on n − 1 changes with the time of the input. The sum of the two samples stays the same.
+  - Early Reflection Tone is a low shelf and a high shelf with Q 1/3 on the ER path. A gain of 0 dB gives no shelf.
+  - A 5.1 track with the same input on all 6 channels:
+    - Each channel gets the direct path at 1 / (1 + d). The LFE gets it too.
+    - The ER taps have the delays of the stereo ER.
+    - 10 taps have the gain ±2 / (1 + r) on each channel. The taps 2, 5, 7, 10, 12 and 15 in the order of the delays are 0.
+    - The signs of the taps are different on each channel.
+  - The late path starts Δ after the first tap. Δ changes with the room. It is 19.75 ms in the default room.
+  - Reverb Time is the decay time of the late path to −60 dB.
+    - At the highest Brightness, the decay time is the same at all frequencies (p. 4044).
+    - A lower Brightness makes the decay shorter, more in the higher bands (p. 4044).
+  - The room and Distance do not set the decay.
+  - Each channel of the track has its own late output.
+  - The late path of a mono track has the energy of the left output for a left-only input.
+  - Reverb Tone is the same pair of shelves on the late path.
+  - The window shows −18.1 dB for a level that gives −18.20 dB. At its top, a level shows 6.0 dB and gives 6.02 dB.
+  - Modulation does not change the sound.
+  - The sound stops at the last sample of the clip. The tail does not continue after the clip.
+  - The OTIO export and the FCPXML export do not write the Reverb. An OTIO import gives the clips with no effect.
+  - The clip FX run in the order of their list.
+  - The Dialogue Leveler of the clip comes before the Reverb.
+  - The clip Volume comes after the Dialogue Leveler.
+  - On a 48 kHz timeline, a clip at 44.1 or 96 kHz goes to 48 kHz before the Reverb.
+  - vidcut: the Reverb row of the Audio section and `clip.set` set `reverb`. The button of the row opens the Reverb window.
+  - vidcut: a level is the gain that it shows. Its top is 6.02 dB.
+  - vidcut: the late path, its start, the ER taps and the shelves come close to Resolve ([X25](../deviations.md#x25-the-late-path-the-taps-and-the-shelves-of-the-reverb-come-close-to-resolve)).
+  - vidcut: the frequency of a shelf is f0, with tan(π f0 / r) = tan(π f / r) × 10^(∓|g| / 80) ([X25](../deviations.md#x25-the-late-path-the-taps-and-the-shelves-of-the-reverb-come-close-to-resolve)).
+    - f is the shown frequency, g the gain and r the sample rate. The sign is minus for the low shelf and plus for the high shelf.
+  - vidcut: a clip goes to the sample rate of the export before the Reverb.
+    - At an export rate other than 48 kHz, the delays in samples are scaled from 48 kHz.
+  - vidcut: the order is Voice Isolation, Noise Reduction, the Dialogue Leveler, the Reverb, the equalizer, the Compressor and the clip gain.
+    - Noise Reduction always comes before the Reverb. Their order cannot be changed ([todo](../todo/effects-library.md)).
+  - vidcut: on a track of more than 2 channels, a clip takes no change that leaves its Reverb on. A Reverb that it keeps there is not heard, and its switch can go off ([todo](../todo/effects-library.md)).
+  - vidcut: Room Size and Room Ratio show the values that Length and Width give. They cannot be set.
+  - vidcut: an OTIO file keeps the Reverb in the metadata of vidcut. Its export tells that other editors do not hear it.
 - **Volume keyframes** (pp. 1109, 1111–1113, 1251, 1255):
   - An Alt-click on the overlay makes a keyframe (pp. 1109, 1112). Two keyframes or more change the level over time (p. 1112).
   - Keyframes of the Inspector's Volume also show on the overlay (p. 1111).

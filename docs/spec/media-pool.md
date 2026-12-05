@@ -277,7 +277,7 @@
       - The cut is at the same frame on V1 and A1. The source time does not move, and neither does the playhead.
       - A playhead on a cut makes no new cut. The part that starts there shows the angle.
       - The angle of the part itself also gives a cut, with that angle on both sides.
-    - Alt+click on an angle also cuts. The manual says that Option-click switches with no cut (p. 1042).
+    - Alt+click on an angle switches the part at the playhead to that angle, with no cut (p. 1042).
     - The items of Clip > Multicam Cut have no keys, and the key 3 does nothing. The manual gives the keys 1 to 9 (p. 1043).
     - Clip > Multicam Switch > Switch to Angle n shows the angle in one part, with no cut.
       - The menu shows the key Alt+n, and Alt+1 works.
@@ -299,6 +299,7 @@
     - `multicam.cut` cuts, and `multicam.switch` switches. A switch takes a number, `next` or `previous`.
     - The grid shows the multicam clip on the highest video track at the playhead, else one on an audio track.
     - The grid shows each angle, also an angle with no file at the playhead. A click on any of them cuts.
+    - Alt+click on an angle switches the part at the playhead to that angle, with no cut. On macOS, it is Option+click.
     - A cut or a switch acts on the parts of multicam clips on unlocked tracks that the cut mode takes.
     - Cut to Angle 1 to 9 has no keys, as in Resolve. The keyboard settings can give them keys.
     - On Windows and Linux, the keys are Alt+1 to Alt+9, Ctrl+Shift+Left, Ctrl+Shift+Right, `Alt+Shift+[`, `Alt+Shift+]` and `Alt+Shift+\`.
@@ -370,7 +371,7 @@
     - Thumbnail view shows its picture and a matte badge.
   - Append with a clip matte or a timeline matte selected adds no clip.
   - The menu of a timeline matte has Clip Attributes. The menu of a clip matte has none, and fewer items. No menu has Rename.
-  - A clip and one of its clip mattes cannot be selected together.
+  - In List view, Ctrl+click selects a clip and its clip mattes together. Shift+click selects the rows between them.
   - Remove Selected Clip on a clip matte opens no dialog. The file stays on the disk.
   - Remove Selected Clip on a clip asks first. Its clip mattes then go with it, and Undo gives back both.
   - A move of a clip to another bin takes its clip mattes along.
@@ -389,11 +390,12 @@
     - Append with a matte makes no clip. The request is an error. A matte has no Append to Timeline item.
     - The menu of a clip matte has Clip Info…, Clip Color, the input LUT, Relink… and Remove from Pool.
       - It has no clip attributes.
-    - A selection does not hold a clip and one of its clip mattes.
-      - A click that would make such a selection selects the clicked item alone. A box keeps the clip.
     - Remove from Pool removes a matte as it removes other items. Its matte nodes stay and give 0 ([§8.21](color-nodes.md#821-color-page-nodes-pp-33853399-34093415)).
     - Remove from Pool on a clip also removes its clip mattes, and Undo gives back both.
+      - A selection of a clip and its clip matte removes the clip matte once, with its clip.
     - A clip matte takes no bin. A move of its clip to another bin takes it along.
+      - `media.move` with a clip matte and its clip moves the clip. `media.move` with a clip matte alone is an error.
+    - Create Multicam Clip Using Selected Clips leaves out the mattes of the selection.
     - One file can be a pool clip, a clip matte of each clip and a timeline matte. Each is an item of its own.
 - **Interaction:**
   - A click selects a clip.

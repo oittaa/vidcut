@@ -1302,7 +1302,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
         Action::DeleteSelected,
         &["Backspace"],
         "Delete Selected",
-        Some("Acts as Delete. On the Edit page, it leaves the gap."),
+        Some("Acts as Delete. On the Edit page, it lifts the selected clips and leaves their gap."),
     ),
     own(
         Clips,

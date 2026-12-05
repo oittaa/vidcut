@@ -15,3 +15,4 @@
 - Film Grain Freeze: the Keyframe button on the Cut page.
 - Film Grain Freeze: the grain before the first Freeze keyframe.
 - Measure Mark > Add Audio Keyframe during playback, on a locked track and with auto select off.
+- The OTIO export of the title text style keys in the `Key Frames` of Resolve's Text title, if that title keys them.

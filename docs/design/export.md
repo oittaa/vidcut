@@ -527,13 +527,30 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - It gets the sound after Voice Isolation and before the Dialogue Leveler.
   - Each channel has its own noise profile, which starts at the first frame of the piece.
   - The profile of a bin follows the lowest level of that bin, and it rises slowly.
+- A piece has the `reverb` of its clip when `Reverb::heard` is true.
+  - `Reverberator` gets the sound after the Dialogue Leveler and before the equalizer.
+  - `reverb::echoes` gives the echoes of the early reflections: a delay, a gain and the signs of each echo.
+  - On two channels, an echo adds the other channel with its sign (`cross`). On one channel, it has its own sign (`mono`).
+  - `Tone` is the shelves of the early reflections. A `Filter` runs it on the sum of the echoes.
+  - `reverb::tail` gives the late path as a `Tail`: the delay lines (`Line`), the `Graphic` of the output and the delay of the input.
+  - Each `Line` has a length, a gain, the filters of its decay, and the signs of its input and output.
+  - Above the top band, `graphic::graphic` holds the level of the top band.
+  - `Graphic::loudest` gives the highest gain of the filters of a line, up to half the sample rate. At 1 or more, `reverb::tail` lowers the gain of the line to the level of its loudest band.
+  - The decay of each band comes from Reverb Time and Brightness. `graphic::graphic` makes the filters for the levels of the bands.
+  - `Late` runs the lines. A Hadamard mix sends the output of each line into all the lines.
+  - `Late` sends its sum through the `Graphic` of the output, which sets the energy of the bands, and then through `Tone::late`.
+  - The output adds three parts: the sound with `reverb::direct_gain`, the echoes with `reverb::early_gain`, and the late sum with `reverb::late_gain`.
+  - A piece that continues the one before keeps the echoes and the late sound that it holds. They stop at the end of the piece.
+  - The first piece of a clip is `opens`. It gets a new `Reverberator`, also where it continues the piece before.
+  - `push_audio` does not join a piece that `opens` a clip with a Reverb to the piece before.
+  - A lane of more than `MOST_CHANNELS` channels gets no `Reverberator`.
 - A piece has the `compressor` of its clip when it changes the sound.
   - `Dynamics::clip` runs after the equalizer and before the gain and the Pan. It adds no delay.
   - Each channel gets the same gain, from the highest peak of the channels.
 - A piece has the `leveler` of its clip when the switch and a process of its Dialogue Leveler are on.
   - `Leveler::clip` makes it with the rule of a clip. That rule follows the level of the speech before.
   - `Leveler` reads ahead of the piece, as `Isolator` does, so the look ahead adds no delay.
-  - It gets the sound after Voice Isolation, and the equalizer gets the sound after it.
+  - It gets the sound after `Denoiser`. `Reverberator` gets the sound after it.
   - At the start of a piece that does not continue the one before, a new `Leveler` starts with no history.
 - A piece has the `equalizer` of its clip when it changes the sound.
   - `Filter` runs the bands one after the other on each channel, before the gain and the Pan.

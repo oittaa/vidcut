@@ -5,6 +5,7 @@ use crate::error::{Error, Result};
 use crate::model::{EqBand, EqKind, Equalizer};
 use crate::request::{EqBandSet, EqualizerSet};
 
+pub mod graphic;
 pub mod track;
 
 pub const FREQUENCY: RangeInclusive<f64> = 20.0..=22000.0;
@@ -176,7 +177,7 @@ pub trait Curve: Clone {
     fn stages(&self, rate: f64) -> Vec<Biquad>;
 }
 
-fn warped(freq: f64, rate: f64) -> f64 {
+pub fn warped(freq: f64, rate: f64) -> f64 {
     (PI * freq.min(rate * 0.49) / rate).tan()
 }
 
@@ -204,6 +205,42 @@ impl Biquad {
         Self::normalized(z(top), z(bottom))
     }
 
+    fn shelf_terms(high: bool, boost: f64, cos: f64, shelf: f64) -> ([f64; 3], [f64; 3]) {
+        let (up, down) = (boost + 1.0, boost - 1.0);
+        let side = if high { -1.0 } else { 1.0 };
+        (
+            [
+                boost * (up - side * down * cos + shelf),
+                2.0 * side * boost * (down - side * up * cos),
+                boost * (up - side * down * cos - shelf),
+            ],
+            [
+                up + side * down * cos + shelf,
+                -2.0 * side * (down + side * up * cos),
+                up + side * down * cos - shelf,
+            ],
+        )
+    }
+
+    pub fn shelf(high: bool, gain_db: f64, freq: f64, q: f64, rate: f64) -> Self {
+        let boost = 10f64.powf(gain_db / 40.0);
+        let w = 2.0 * PI * freq.min(rate * 0.49) / rate;
+        let (sin, cos) = w.sin_cos();
+        let (b, a) = Self::shelf_terms(high, boost, cos, sin * boost.sqrt() / q);
+        Self::normalized(b, a)
+    }
+
+    pub fn peak(gain_db: f64, freq: f64, q: f64, rate: f64) -> Self {
+        let boost = 10f64.powf(gain_db / 40.0);
+        let w = 2.0 * PI * freq.min(rate * 0.49) / rate;
+        let (sin, cos) = w.sin_cos();
+        let alpha = sin / (2.0 * q);
+        Self::normalized(
+            [1.0 + alpha * boost, -2.0 * cos, 1.0 - alpha * boost],
+            [1.0 + alpha / boost, -2.0 * cos, 1.0 - alpha / boost],
+        )
+    }
+
     fn of(band: &EqBand, rate: f64) -> Self {
         let boost = 10f64.powf(band.gain / 40.0);
         let corner = 10f64.powf(band.gain.abs() / 80.0);
@@ -225,36 +262,8 @@ impl Biquad {
                     [1.0 + alpha / boost, -2.0 * cos, 1.0 - alpha / boost],
                 )
             }
-            EqKind::LoShelf => {
-                let (up, down) = (boost + 1.0, boost - 1.0);
-                (
-                    [
-                        boost * (up - down * cos + shelf),
-                        2.0 * boost * (down - up * cos),
-                        boost * (up - down * cos - shelf),
-                    ],
-                    [
-                        up + down * cos + shelf,
-                        -2.0 * (down + up * cos),
-                        up + down * cos - shelf,
-                    ],
-                )
-            }
-            EqKind::HiShelf => {
-                let (up, down) = (boost + 1.0, boost - 1.0);
-                (
-                    [
-                        boost * (up + down * cos + shelf),
-                        -2.0 * boost * (down + up * cos),
-                        boost * (up + down * cos - shelf),
-                    ],
-                    [
-                        up - down * cos + shelf,
-                        2.0 * (down - up * cos),
-                        up - down * cos - shelf,
-                    ],
-                )
-            }
+            EqKind::LoShelf => Self::shelf_terms(false, boost, cos, shelf),
+            EqKind::HiShelf => Self::shelf_terms(true, boost, cos, shelf),
             EqKind::Notch => {
                 let alpha = sin / (2.0 * NOTCH_Q);
                 (
@@ -290,7 +299,7 @@ impl Biquad {
         top / bottom
     }
 
-    fn step(&self, x: f64, memory: &mut [f64; 2]) -> f64 {
+    pub fn step(&self, x: f64, memory: &mut [f64; 2]) -> f64 {
         let y = self.b[0] * x + memory[0];
         memory[0] = self.b[1] * x - self.a[0] * y + memory[1];
         memory[1] = self.b[2] * x - self.a[1] * y;

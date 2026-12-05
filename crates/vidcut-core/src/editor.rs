@@ -5092,6 +5092,7 @@ fn mutate(
             dialogue_leveler,
             compressor,
             noise_reduction,
+            reverb,
             fade_in,
             fade_out,
             at,
@@ -5125,6 +5126,7 @@ fn mutate(
                 dialogue_leveler: dialogue_leveler.clone(),
                 compressor: compressor.clone(),
                 noise_reduction: noise_reduction.clone(),
+                reverb: reverb.clone(),
                 fade_in: *fade_in,
                 fade_out: *fade_out,
                 at,
@@ -8887,6 +8889,7 @@ fn place_imported(
             noise_reduction: c
                 .noise_reduction
                 .filter(|n| crate::noise_reduction::problem(n).is_none()),
+            reverb: c.reverb.filter(|r| crate::reverb::problem(r).is_none()),
             effects: carry(&c.audio_effects, c.source_in),
             voice_isolation: c
                 .voice_isolation

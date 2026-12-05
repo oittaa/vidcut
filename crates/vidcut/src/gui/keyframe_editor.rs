@@ -16,7 +16,7 @@ use vidcut_core::keyframes::{
 };
 use vidcut_core::model::{
     Clip, Ease, EffectValue, Generator, Handle, KeyRepeat, KeyStep, Keyframe, LowerThirdLine,
-    Picture, Project, Speed, Title, TitleShadow,
+    Picture, Project, Speed, TextStroke, Title, TitleShadow,
 };
 use vidcut_core::ops::keyframes::takes_shape;
 use vidcut_core::ops::picture::has_picture;
@@ -499,7 +499,11 @@ fn group_of(param: KeyParam) -> Group {
         | KeyParam::BackgroundHeight
         | KeyParam::BackgroundCornerRadius
         | KeyParam::BackgroundCenter
-        | KeyParam::BackgroundOpacity => Group::Generator,
+        | KeyParam::BackgroundOpacity
+        | KeyParam::TextSize
+        | KeyParam::TextTracking
+        | KeyParam::TextLineSpacing
+        | KeyParam::TextOutlineSize => Group::Generator,
         KeyParam::Effect(q) => Group::Effect(q.effect),
     }
 }
@@ -606,6 +610,10 @@ fn plain_lane_name(param: KeyParam) -> &'static str {
         KeyParam::BackgroundCornerRadius => "Background Corner Radius",
         KeyParam::BackgroundCenter => "Background Center",
         KeyParam::BackgroundOpacity => "Background Opacity",
+        KeyParam::TextSize => "Text Size",
+        KeyParam::TextTracking => "Tracking",
+        KeyParam::TextLineSpacing => "Line Spacing",
+        KeyParam::TextOutlineSize => "Outline Size",
     }
 }
 
@@ -645,6 +653,11 @@ fn limits(param: KeyParam) -> (f64, f64) {
         | KeyParam::BackgroundCornerRadius => (0.0, 1.0),
         KeyParam::BackgroundOutlineWidth => (0.0, f64::from(Title::BOX_MOST_OUTLINE)),
         KeyParam::BackgroundWidth | KeyParam::BackgroundHeight => (0.0, Title::BOX_MOST),
+        KeyParam::TextSize => Title::SIZES,
+        KeyParam::TextTracking | KeyParam::TextLineSpacing => {
+            (-Title::MOST_SPACING, Title::MOST_SPACING)
+        }
+        KeyParam::TextOutlineSize => (0.0, TextStroke::MOST),
         KeyParam::Effect(_) => (f64::MIN, f64::MAX),
     }
 }
@@ -682,6 +695,8 @@ fn least_span(param: KeyParam) -> f64 {
         | KeyParam::LowerRotation
         | KeyParam::CropSoftness => 10.0,
         KeyParam::Pitch | KeyParam::Yaw => 0.1,
+        KeyParam::TextSize => 0.01,
+        KeyParam::TextTracking | KeyParam::TextLineSpacing | KeyParam::TextOutlineSize => 1.0,
         _ => 0.05,
     }
 }
@@ -716,7 +731,8 @@ fn shown_value(param: KeyParam, v: f64, y: bool, f: &Frame) -> f64 {
         | KeyParam::Opacity
         | KeyParam::Speed
         | KeyParam::ShadowOpacity
-        | KeyParam::BackgroundOpacity => v * 100.0,
+        | KeyParam::BackgroundOpacity
+        | KeyParam::TextSize => v * 100.0,
         KeyParam::CropLeft | KeyParam::CropRight => v * cw,
         KeyParam::CropTop | KeyParam::CropBottom => v * ch,
         KeyParam::Volume
@@ -735,6 +751,9 @@ fn shown_value(param: KeyParam, v: f64, y: bool, f: &Frame) -> f64 {
         | KeyParam::BackgroundWidth
         | KeyParam::BackgroundHeight
         | KeyParam::BackgroundCornerRadius
+        | KeyParam::TextTracking
+        | KeyParam::TextLineSpacing
+        | KeyParam::TextOutlineSize
         | KeyParam::Effect(_) => v,
     }
 }
@@ -769,7 +788,8 @@ fn stored_value(param: KeyParam, v: f64, y: bool, f: &Frame) -> f64 {
         | KeyParam::Opacity
         | KeyParam::Speed
         | KeyParam::ShadowOpacity
-        | KeyParam::BackgroundOpacity => v / 100.0,
+        | KeyParam::BackgroundOpacity
+        | KeyParam::TextSize => v / 100.0,
         KeyParam::CropLeft | KeyParam::CropRight => v / cw,
         KeyParam::CropTop | KeyParam::CropBottom => v / ch,
         KeyParam::Volume
@@ -788,6 +808,9 @@ fn stored_value(param: KeyParam, v: f64, y: bool, f: &Frame) -> f64 {
         | KeyParam::BackgroundWidth
         | KeyParam::BackgroundHeight
         | KeyParam::BackgroundCornerRadius
+        | KeyParam::TextTracking
+        | KeyParam::TextLineSpacing
+        | KeyParam::TextOutlineSize
         | KeyParam::Effect(_) => v,
     }
 }
@@ -804,7 +827,8 @@ fn unit(param: KeyParam) -> &'static str {
         | KeyParam::Opacity
         | KeyParam::Speed
         | KeyParam::ShadowOpacity
-        | KeyParam::BackgroundOpacity => "%",
+        | KeyParam::BackgroundOpacity
+        | KeyParam::TextSize => "%",
         KeyParam::Rotation | KeyParam::UpperRotation | KeyParam::LowerRotation => "°",
         _ => "",
     }
@@ -826,7 +850,9 @@ fn places(param: KeyParam) -> usize {
         | KeyParam::UpperRotation
         | KeyParam::LowerRotation
         | KeyParam::CropSoftness
-        | KeyParam::Speed => 2,
+        | KeyParam::Speed
+        | KeyParam::TextSize => 2,
+        KeyParam::TextTracking | KeyParam::TextLineSpacing | KeyParam::TextOutlineSize => 1,
         KeyParam::Pitch
         | KeyParam::Yaw
         | KeyParam::CenterX
@@ -926,7 +952,11 @@ fn nudge_step(param: KeyParam, sign: f64, y: bool) -> f64 {
         | KeyParam::LowerRotation => 0.02,
         KeyParam::Opacity => 0.002,
         KeyParam::Speed | KeyParam::ShadowOpacity | KeyParam::BackgroundOpacity => 0.01,
-        KeyParam::ShadowBlur | KeyParam::BackgroundOutlineWidth => 1.0,
+        KeyParam::ShadowBlur
+        | KeyParam::BackgroundOutlineWidth
+        | KeyParam::TextTracking
+        | KeyParam::TextLineSpacing => 1.0,
+        KeyParam::TextOutlineSize => 0.1,
         KeyParam::Position
         | KeyParam::PositionX
         | KeyParam::PositionY
@@ -947,6 +977,7 @@ fn nudge_step(param: KeyParam, sign: f64, y: bool) -> f64 {
         | KeyParam::BackgroundHeight
         | KeyParam::BackgroundCornerRadius
         | KeyParam::BackgroundCenter
+        | KeyParam::TextSize
         | KeyParam::Effect(_) => 0.001,
     };
     let down = matches!(

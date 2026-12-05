@@ -65,7 +65,7 @@ classDiagram
   }
   class ClipAudio {
     stream, channels
-    gain_db, muted, pan, equalizer, dialogue_leveler, compressor, noise_reduction, voice_isolation
+    gain_db, muted, pan, equalizer, dialogue_leveler, compressor, noise_reduction, reverb, voice_isolation
     fade_in, fade_out
   }
   class Keyframe {
@@ -694,7 +694,7 @@ Writing:
   - an optional `position`: the point that its anchor goes to (`Title::place`, [spec D65](../spec/titles.md#decisions))
   - `position_keys` with `position_y`, `zoom_keys` with `zoom_y`, and `rotation_keys`: `Keyframe`s on source frames, beside the plain values
   - `position_handles`: the `PositionHandles` of the position keys that have any, each with the frame of its key
-  - `keys`: one `EffectKeys` for each value of the shadow and the background with keyframes (`Title::KEYED`)
+  - `keys`: one `EffectKeys` for each value of the text style, the shadow and the background with keyframes (`Title::KEYED`)
 - `Title::takes_keys` tells which values take keyframes. A scroll has no zoom or rotation.
 - The `Picture` of the clip places the picture that the text is drawn on ([pictures](#pictures)). Its opacity is the opacity of the title.
 - `KeyParam::on_text` tells which values of the `keyframes` requests are those of the text: its position, zoom and rotation, and those of each line. The other values are those of the clip's `Picture`, as on every clip.
@@ -1023,6 +1023,16 @@ Writing:
 - An OTIO file carries the `DialogueLeveler` in the `vidcut` metadata of its track. `otio::unheard_track_leveler` gives the note of the export.
 - [export](export.md#sound) tells how it plays.
 
+## Clip Reverb
+
+- The sound of a clip can carry a `Reverb`. A clip with none has no Reverb.
+- `clip.set` takes a `ReverbSet`. Its fields replace their own (`reverb::patched`). With no Reverb before, they replace those of `reverb::first`.
+- `reverb::check` refuses a value outside its range. `reverb::problem` is the check that `validate::violations` and the import of an OTIO file share.
+- On a track of more than `MOST_CHANNELS` channels, `clip.set` refuses a change that leaves the Reverb of a clip on. It takes the switch off. Paste Attributes does not give such a clip a Reverb.
+- `reverb::room_size` and `reverb::room_ratio` give the values that the window shows.
+- An OTIO file carries the `Reverb` in the `vidcut` metadata of its clip. Its export tells that other editors do not hear it (`otio::unheard_reverb`).
+- [export](export.md#sound) tells how it plays.
+
 ## Looks
 
 - Looks are named styles ([spec D71](../spec/subtitles.md#decisions)). They are not in the project.
@@ -1081,7 +1091,7 @@ The metadata:
 
 | Metadata | Holds |
 |---|---|
-| `vidcut` on clips, for the sound | `stream`, `channels`, `gain_db`, `muted`, `pan`, `pan_on`, `equalizer`, `dialogue_leveler`, `compressor`, `noise_reduction`; `gain_keys` and `pan_keys` from the item's first source frame |
+| `vidcut` on clips, for the sound | `stream`, `channels`, `gain_db`, `muted`, `pan`, `pan_on`, `equalizer`, `dialogue_leveler`, `compressor`, `noise_reduction`, `reverb`; `gain_keys` and `pan_keys` from the item's first source frame |
 | `vidcut` on clips | `clip`, `media`, `color`; `source_in`, `phase`, `skip` and `sections` of stills and speeds; a title's `Title`; a placed or compound clip's `Picture`, with the motion paths of its composition, read before Resolve's effects |
 | `vidcut` elsewhere | track settings and `name`; marker id and `color`; the timeline's `fps`, `marks` and, when whole, `project` (`ProjectMeta`, with the subtitle tracks) |
 | `Resolve_OTIO` on clips | `Link Group ID`, `Channels`; volume with `Key Frames` and the fades (`effects::sound`), pan with `Enabled` and `Key Frames`, and equalizer (`effects::sound`); `Media In` on reversed clips |

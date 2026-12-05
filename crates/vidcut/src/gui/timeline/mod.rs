@@ -363,6 +363,7 @@ pub struct TimelineView {
     pub steady: Option<super::stabilize::Drag>,
     pub compressor: Option<super::compressor::CompressorDialog>,
     pub noise: Option<super::noise::NoiseDialog>,
+    pub reverb: Option<super::reverb::ReverbDialog>,
     pub attributes: Option<super::attributes::AttributesDialog>,
     pub paste_last: Option<super::attributes::PasteChoice>,
     pub boring_dialog: Option<(f64, i64)>,
@@ -435,6 +436,7 @@ impl Default for TimelineView {
             steady: None,
             compressor: None,
             noise: None,
+            reverb: None,
             attributes: None,
             paste_last: None,
             normalize_last: None,
@@ -869,7 +871,7 @@ impl Workspace {
             .tracks
             .iter()
             .map(|t| match t.kind {
-                vidcut_core::model::TrackKind::Audio => audio,
+                TrackKind::Audio => audio,
                 _ if t.id == MAIN => v1,
                 _ => video,
             })
@@ -1574,6 +1576,7 @@ impl Workspace {
         self.batch_fades_window(ui.ctx());
         self.compressor_window(ui.ctx());
         self.noise_window(ui.ctx());
+        self.reverb_window(ui.ctx());
         self.boring_window(ui.ctx());
         self.subtitle_windows(ui.ctx());
         self.title_tick();
@@ -2398,7 +2401,7 @@ impl Workspace {
             }
             let pick = self.track_label(&mut child, parts.label, &t.id, p, false);
             let cut = self.effects_page.page == Page::Cut;
-            let sound_row = cut && t.kind == vidcut_core::model::TrackKind::Audio;
+            let sound_row = cut && t.kind == TrackKind::Audio;
             area.union(pick).context_menu(|ui| {
                 if !sound_row && ui.button("Add Video Track").clicked() {
                     self.send("track.add", json!({ "kind": "video" }));
@@ -2447,7 +2450,7 @@ impl Workspace {
                 if !cut && t.has_sound() {
                     self.track_type_menu(ui, t);
                 }
-                if t.kind == vidcut_core::model::TrackKind::Video {
+                if t.kind == TrackKind::Video {
                     ui.separator();
                     let mut excluded = !t.render_cache;
                     if ui
@@ -2522,7 +2525,7 @@ impl Workspace {
                 let tip = if muted { "Unmute Track" } else { "Mute Track" };
                 buttons.push(("Audio", tip, muted, sound, change, parts.icons[3]));
             }
-            if t.kind == vidcut_core::model::TrackKind::Video {
+            if t.kind == TrackKind::Video {
                 let picture = if t.video_enabled {
                     icon::VIDEO_ON
                 } else {
@@ -2556,7 +2559,7 @@ impl Workspace {
             let paired = geometry::over(p, t)
                 .filter(|_| self.linked_selection())
                 .and_then(|id| p.track(&id));
-            let solo = if t.kind == vidcut_core::model::TrackKind::Audio {
+            let solo = if t.kind == TrackKind::Audio {
                 Some(t)
             } else {
                 paired

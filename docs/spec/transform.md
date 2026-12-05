@@ -148,14 +148,14 @@
     - With several clips, the accent color and the Reset show when one of the clips has such a value. A value that is off has no accent color, and its Reset does nothing.
     - The link button of Zoom shows the Zoom link of the clip, `zoom_link` of `picture.set`. The link stays on when Zoom X and Zoom Y differ.
     - A click that turns the link on makes Zoom Y equal to Zoom X. The Reset of Zoom turns the link on.
-  - vidcut: its Audio section has Volume, Pan, Mute, Compressor, Noise Reduction and Voice Isolation for the selected clips with sound.
+  - vidcut: its Audio section has Volume, Pan, Mute, Compressor, Noise Reduction, Reverb and Voice Isolation for the selected clips with sound.
     - Mute does what Mute and Unmute in the right-click menu of the clip do.
     - A drag on Volume sends one change on release. The sound does not change during the drag.
     - The Audio section has no Reset of the whole section.
     - Normalize in the header opens Normalize Audio Levels for the clips of the section ([§9](audio.md#9-audio-pp-642-649650-743744-771-773-778779)).
     - Voice Isolation and its Amount do what Voice Isolation in the right-click menu does, with the same download question (§9).
     - Pan sets the pan of the selected clips (§9).
-    - The Compressor row and the Noise Reduction row each have a switch and a button that opens the window of the effect (§9).
+    - The Compressor, Noise Reduction and Reverb rows each have a switch and a button that opens the window of the effect (§9).
     - The Audio section has no Pitch or Music Remixer ([todo](../todo/audio-page.md)).
   - vidcut: an Equalizer section and then a Dialogue Leveler section follow the Audio section ([§9](audio.md#9-audio-pp-642-649650-743744-771-773-778779)).
   - vidcut: its Crop section has Softness, and its Composite section has Composite Mode and Opacity.

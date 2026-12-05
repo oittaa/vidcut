@@ -138,9 +138,10 @@
 | Ctrl+\ or Ctrl+B | Split at playhead: the selected clips and subtitles there, or with nothing selected, every clip there |
 | Ctrl+T | Dissolve (§8.11) |
 | Delete / Shift+Backspace | Delete (ripples, §8.4); a selected dissolve; selected subtitles; selected volume keyframes (D85) |
-| Backspace | Delete Selected: as Delete; on the Edit page, it leaves the gap (§8.4) |
+| Backspace | Delete Selected: as Delete; on the Edit page, it lifts the selected clips and leaves their gap (§8.4) |
 | [ / ] | Previous / next volume keyframe of the selected clips (D85) |
 | Alt+click on the volume line | Add a volume keyframe (§9) |
+| Alt+click on an angle of the multicam grid | Switch the part at the playhead to that angle, with no cut (§3) |
 | Alt+Delete | Lift the selection (D9) |
 | Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste; after a click in the Keyframes tab or the keyframe tray, the keyframes (§2) |
 | Alt+V | Paste Attributes (§8.26) |
@@ -212,6 +213,7 @@
     - Q goes between the Source Viewer and the Timeline Viewer (p. 795).
     - The manual says that V selects the nearest edit on the lowest track with its Source Track Selector on (p. 902). V takes the edits of all tracks (D36).
     - The Delete key of a Mac lifts, and Forward Delete ripples (p. 909). On Windows, Backspace lifts, and Delete and Shift+Backspace ripple all tracks (§8.4).
+      - On a selected gap, the Delete key of a Mac closes the gap (p. 912). On Windows, Backspace closes it too.
     - Shift with `,` or `.` moves by a fast nudge, 5 frames at first (pp. 945, 1069–1070). The Cut page does the same (D20).
 - **D85. Keyframe keys** (§11; pp. 1113, 1251).
   - In the manual, [ and ] go from keyframe to keyframe (p. 1251). Backspace deletes the selected keyframes (p. 1113).

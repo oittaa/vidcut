@@ -112,9 +112,9 @@ pub fn picked_at_open(from: &[Clip]) -> Vec<ClipAttribute> {
             A::Grade => picture.grade.is_some(),
             A::Composition => picture.composition.is_some(),
             A::Volume => audio.is_some_and(|a| a.gain_db != 0.0 || !a.gain_keys.is_empty()),
-            A::AudioEffects => {
-                audio.is_some_and(|a| a.compressor.is_some() || a.noise_reduction.is_some())
-            }
+            A::AudioEffects => audio.is_some_and(|a| {
+                a.compressor.is_some() || a.noise_reduction.is_some() || a.reverb.is_some()
+            }),
             A::Equalizer => audio.is_some_and(|a| a.equalizer.is_some()),
             a => channel(a).is_some_and(|(v, axis)| differs(v, axis)),
         })
@@ -193,6 +193,9 @@ fn put(p: &Project, ti: usize, from: &[Clip], to: &mut Clip, attributes: &[A], t
                     A::AudioEffects => {
                         sound.compressor.clone_from(&had.compressor);
                         sound.noise_reduction.clone_from(&had.noise_reduction);
+                        if p.tracks[ti].format.channels() <= crate::reverb::MOST_CHANNELS {
+                            sound.reverb = had.reverb;
+                        }
                     }
                     _ => sound.equalizer.clone_from(&had.equalizer),
                 }
@@ -236,6 +239,7 @@ fn cleared(p: &Project, ti: usize, to: &mut Clip, attributes: &[A]) {
                     A::AudioEffects => {
                         sound.compressor = None;
                         sound.noise_reduction = None;
+                        sound.reverb = None;
                     }
                     A::Equalizer => sound.equalizer = None,
                     A::VoiceIsolation => sound.voice_isolation = None,

@@ -10,6 +10,7 @@
 - The Normalize switch of each Output Track on the Export page.
 - The level and the bus color in the button of a Bus Send.
 - The Bus Sends window, and the list of the buses in the menu of a send.
+- One Bus Send to several buses, from Ctrl+Click in the plus menu of the Bus Sends.
 - The Bus Sends of a bus, with -3 dB a channel from a Stereo bus to a Mono bus.
 - Measure the LFE of the sends of a 5.1 and a 7.1 track on two more timelines. Then send it as measured.
 - Measure the clip pan of a Stereo track on a send and an output to a Mono bus, on two more timelines.

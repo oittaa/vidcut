@@ -4262,16 +4262,18 @@ pub struct Title {
     /// out when the two lines go together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upper: Option<TitleLine>,
-    /// Keyframes of the shadow and the background, on the clip's source
-    /// frames, one entry for each value with keyframes, sorted by value:
-    /// `shadow_offset`, `shadow_blur`, `shadow_opacity`,
+    /// Keyframes of the text style, the shadow and the background, on the
+    /// clip's source frames, one entry for each value with keyframes, sorted
+    /// by value: `shadow_offset`, `shadow_blur`, `shadow_opacity`,
     /// `background_outline_width`, `background_width`, `background_height`,
-    /// `background_corner_radius`, `background_center` and
-    /// `background_opacity`. Their numbers are those of `style`. A value takes
-    /// keyframes only while `style` has its part: `shadow`, `background` or
-    /// `shape`. With keyframes, the value at a frame is that curve. A lower
-    /// third keeps them for its whole title. Left out when no value has
-    /// keyframes.
+    /// `background_corner_radius`, `background_center`, `background_opacity`,
+    /// `text_size`, `text_tracking`, `text_line_spacing` and
+    /// `text_outline_size`. Their numbers are those of `style`. A value of
+    /// the shadow or the background takes keyframes only while `style` has
+    /// its part: `shadow`, `background` or `shape`. A scroll takes none on
+    /// its tracking and line spacing. With keyframes, the value at a frame is
+    /// that curve. A lower third keeps them for its whole title. Left out
+    /// when no value has keyframes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<EffectKeys>,
 }
@@ -4582,6 +4584,7 @@ pub fn size_fits(v: f64, most: u32) -> bool {
 
 impl Title {
     pub const MOST_SIZE: u32 = 4096;
+    pub const SIZES: (f64, f64) = (1.0 / 1080.0, Self::MOST_SIZE as f64 / 1080.0);
     pub const MOST_SPACING: f64 = 4096.0;
     pub const ZOOM: (f64, f64) = (0.25, 4.0);
     pub const TRACKING_SHARE: f64 = 100.0;
@@ -9890,6 +9893,10 @@ pub enum EffectValue {
     BackgroundCornerRadius,
     BackgroundCenter,
     BackgroundOpacity,
+    TextSize,
+    TextTracking,
+    TextLineSpacing,
+    TextOutlineSize,
     SearchWidth,
     SearchHeight,
 }
@@ -12466,6 +12473,9 @@ pub struct ClipAudio {
     /// Noise Reduction. Left out when the clip has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub noise_reduction: Option<NoiseReduction>,
+    /// The Reverb. Left out when the clip has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverb: Option<Reverb>,
     /// Effects on its sound, carried from another editor. The clip volume
     /// is `gain_db` and `gain_keys`, and the pan is `pan`, `pan_on` and
     /// `pan_keys`.
@@ -12802,6 +12812,66 @@ pub struct NoiseReduction {
     pub level_db: f64,
 }
 
+/// The Reverb: the sound in a room. Its output is the sum of three paths:
+/// the direct sound, the early reflections from the walls, and the late
+/// reverberation. The room is a box. The listener is at its center.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Reverb {
+    /// The switch. Off keeps the settings.
+    pub on: bool,
+    /// The height of the room in m, from 2 to 10.
+    pub room_height_m: f64,
+    /// The length of the room in m, from 3 to 30.
+    pub room_length_m: f64,
+    /// The width of the room in m, from 4 to 40.
+    pub room_width_m: f64,
+    /// The time added before the reflections and the reverberation, in
+    /// ms, from -200 to 200. The direct sound does not move.
+    pub pre_delay_ms: f64,
+    /// The decay time of the late reverberation, in ms, from 100 to 4000.
+    pub reverb_time_ms: f64,
+    /// The distance from the source to the listener, in m, from 0.01 to
+    /// 30.
+    pub distance_m: f64,
+    /// How the decay time changes with the frequency, from 6 to 100. At
+    /// 100 it is the same at all frequencies.
+    pub brightness: f64,
+    /// From 0 to 100. It does not change the sound.
+    pub modulation: f64,
+    /// The low shelf of the early reflections, in Hz, from 150 to 500.
+    pub early_low_freq_hz: f64,
+    /// The high shelf of the early reflections, in Hz, from 1000 to 16000.
+    pub early_high_freq_hz: f64,
+    /// The gain of the low shelf of the early reflections, in dB, from -18
+    /// to 6.
+    pub early_low_gain_db: f64,
+    /// The gain of the high shelf of the early reflections, in dB, from -18
+    /// to 6.
+    pub early_high_gain_db: f64,
+    /// The low shelf of the late reverberation, in Hz, from 150 to 500.
+    pub late_low_freq_hz: f64,
+    /// The high shelf of the late reverberation, in Hz, from 1000 to 16000.
+    pub late_high_freq_hz: f64,
+    /// The gain of the low shelf of the late reverberation, in dB, from -18
+    /// to 6.
+    pub late_low_gain_db: f64,
+    /// The gain of the high shelf of the late reverberation, in dB, from
+    /// -18 to 6.
+    pub late_high_gain_db: f64,
+    /// The share of the processed sound, in percent, from 0 to 100. At 0
+    /// the sound does not change.
+    pub dry_wet: f64,
+    /// The level of the direct sound, in dB, from -42.4 to 6.02. -42.4 stands
+    /// for minus infinity: the path is off.
+    pub direct_db: f64,
+    /// The level of the early reflections, in dB, from -42.4 to 6.02. -42.4
+    /// stands for minus infinity: the path is off.
+    pub early_db: f64,
+    /// The level of the late reverberation, in dB, from -42.4 to 6.02. -42.4
+    /// stands for minus infinity: the path is off.
+    pub late_db: f64,
+}
+
 /// Voice Isolation: a switch and an Amount.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct VoiceIsolation {
@@ -12842,6 +12912,7 @@ impl ClipAudio {
             dialogue_leveler: None,
             compressor: None,
             noise_reduction: None,
+            reverb: None,
             effects: None,
             voice_isolation: None,
             fade_in: None,
