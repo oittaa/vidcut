@@ -716,7 +716,9 @@ pub enum Request {
         #[serde(default)]
         media: Option<String>,
     },
-    /// Put media or timelines (`t2`) into a bin (`""`: the top level).
+    /// Put media or timelines (`t2`) into a bin (`""`: the top level). A
+    /// clip matte goes with its pool item: named with that item, it adds
+    /// nothing, and named alone, it is an error.
     #[serde(rename = "media.move")]
     MediaMove {
         media: OneOrMany<String>,

@@ -3973,7 +3973,15 @@ pub fn move_media(p: &mut Project, ids: &[String], bin: &str) -> Result<()> {
     }
     for id in ids {
         if let Some(m) = p.media.iter_mut().find(|m| &m.id == id && !m.removed) {
-            m.bin = bin.to_string();
+            match m.matte.as_ref().and_then(|x| x.of.as_ref()) {
+                Some(of) if ids.contains(of) => {}
+                Some(of) => {
+                    return Err(Error::invalid(format!(
+                        "{id} is a clip matte of {of}: it moves with {of}"
+                    )));
+                }
+                None => m.bin = bin.to_string(),
+            }
         } else if let Some(t) = p.timelines.iter_mut().find(|t| &t.id == id) {
             t.bin = bin.to_string();
         } else {

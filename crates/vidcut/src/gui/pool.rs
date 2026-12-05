@@ -298,11 +298,6 @@ fn chosen(clicked: Option<&str>, selected: &[String]) -> Option<String> {
         .or_else(|| selected.last().cloned())
 }
 
-fn paired(p: &vidcut_core::model::Project, selection: &[String]) -> bool {
-    let of = |id: &String| p.media(id).and_then(|m| m.matte.as_ref()?.of.clone());
-    (selection.iter()).any(|id| of(id).is_some_and(|o| selection.contains(&o)))
-}
-
 fn boxed(selected: &[String], inside: Vec<String>, toggle: bool) -> Vec<String> {
     if !toggle {
         return inside;
@@ -964,12 +959,7 @@ impl Workspace {
                 .filter(|(_, place)| place.intersects(rect))
                 .map(|(m, _)| m.id.clone())
                 .collect();
-            let mut selection = boxed(&self.snap.selection.media, inside, toggle);
-            if let Some(p) = self.project() {
-                let of = |id: &String| p.media(id).and_then(|m| m.matte.as_ref()?.of.clone());
-                let all = selection.clone();
-                selection.retain(|id| of(id).is_none_or(|o| !all.contains(&o)));
-            }
+            let selection = boxed(&self.snap.selection.media, inside, toggle);
             self.send("selection.set", json!({ "media": selection }));
         }
     }
@@ -2185,11 +2175,6 @@ impl Workspace {
             } else {
                 selection = vec![m.id.clone()];
             }
-            if let Some(p) = self.project()
-                && paired(p, &selection)
-            {
-                selection = vec![m.id.clone()];
-            }
             self.send("selection.set", json!({ "media": selection }));
             if !mods.command && !mods.shift && m.subtitles.is_none() {
                 match self.snap.viewer {
@@ -2248,7 +2233,14 @@ impl Workspace {
                     .clicked()
             {
                 let ids = match self.snap.selection.media.contains(&m.id) {
-                    true => self.snap.selection.media.clone(),
+                    true => (self.snap.selection.media.iter())
+                        .filter(|id| {
+                            self.project()
+                                .and_then(|p| p.media(id))
+                                .is_some_and(|x| x.matte.is_none())
+                        })
+                        .cloned()
+                        .collect(),
                     false => vec![m.id.clone()],
                 };
                 self.new_multicam = Some(super::compound::NewMulticam::new(ids));
@@ -2576,7 +2568,16 @@ impl Workspace {
     }
 
     pub(super) fn remove_media(&mut self, ids: &[String]) {
-        match ids {
+        let ids: Vec<String> = (ids.iter())
+            .filter(|id| {
+                let of = self
+                    .project()
+                    .and_then(|p| p.media(id)?.matte.as_ref()?.of.clone());
+                of.is_none_or(|of| !ids.contains(&of))
+            })
+            .cloned()
+            .collect();
+        match ids.as_slice() {
             [] => {}
             [id] => self.send("media.remove", json!({ "media": id })),
             _ => self.send(
