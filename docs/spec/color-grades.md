@@ -449,4 +449,4 @@
   - The text under a thumbnail goes from the codec to the clip name, and then to the version with (L). `clip_label` `version` sets it.
   - Each version request is one undo step.
   - An OTIO file keeps the versions of each clip in the metadata of vidcut.
-  - vidcut: the clips have no remote versions yet ([todo](../todo/versions.md)).
+  - The clips have no remote versions yet ([todo](../todo/versions.md)).
