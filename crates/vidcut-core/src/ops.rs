@@ -2636,11 +2636,6 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
     for id in &heard {
         let (ti, ci) = locate(p, id)?;
         let channels = p.tracks[ti].format.channels();
-        if matches!(props.reverb, Some(Some(_))) && channels > crate::reverb::MOST_CHANNELS {
-            return Err(Error::invalid(format!(
-                "{id} is on a track of {channels} channels: a Reverb takes 2 at most"
-            )));
-        }
         let c = &mut p.tracks[ti].clips[ci];
         let at = props.at.map(|t| c.content_at(t));
         let duration = c.duration;
@@ -2688,10 +2683,16 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
                     .transpose()?;
             }
             if let Some(change) = &props.reverb {
-                a.reverb = change
+                let reverb = change
                     .as_ref()
                     .map(|set| crate::reverb::patched(a.reverb, set))
                     .transpose()?;
+                if reverb.is_some_and(|r| r.on) && channels > crate::reverb::MOST_CHANNELS {
+                    return Err(Error::invalid(format!(
+                        "{id} is on a track of {channels} channels: a Reverb takes 2 at most"
+                    )));
+                }
+                a.reverb = reverb;
             }
             match (props.gain_db, at) {
                 (Some(g), Some(frame)) if a.is_keyed() => {

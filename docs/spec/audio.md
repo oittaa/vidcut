@@ -695,8 +695,6 @@
     - A tap is on two samples, n − 1 and n.
     - The part on n − 1 changes with the time of the input. The sum of the two samples stays the same.
   - Early Reflection Tone is a low shelf and a high shelf with Q 1/3 on the ER path. A gain of 0 dB gives no shelf.
-    - The frequency of a shelf is f0: tan(π f0 / 48000) = tan(π f / 48000) × 10^(∓|g| / 80). f is the shown frequency, and g the gain.
-    - The sign is minus for the low shelf and plus for the high shelf.
   - A 5.1 track with the same input on all 6 channels:
     - Each channel gets the direct path at 1 / (1 + d). The LFE gets it too.
     - The ER taps have the delays of the stereo ER.
@@ -720,12 +718,14 @@
   - On a 48 kHz timeline, a clip at 44.1 or 96 kHz goes to 48 kHz before the Reverb.
   - vidcut: the Reverb row of the Audio section and `clip.set` set `reverb`. The button of the row opens the Reverb window.
   - vidcut: a level is the gain that it shows. Its top is 6.02 dB.
-  - vidcut: the late path, its start and the ER taps come close to Resolve ([X25](../deviations.md#x25-the-late-path-and-the-taps-of-the-reverb-come-close-to-resolve)).
+  - vidcut: the late path, its start, the ER taps and the shelves come close to Resolve ([X25](../deviations.md#x25-the-late-path-the-taps-and-the-shelves-of-the-reverb-come-close-to-resolve)).
+  - vidcut: the frequency of a shelf is f0, with tan(π f0 / r) = tan(π f / r) × 10^(∓|g| / 80) ([X25](../deviations.md#x25-the-late-path-the-taps-and-the-shelves-of-the-reverb-come-close-to-resolve)).
+    - f is the shown frequency, g the gain and r the sample rate. The sign is minus for the low shelf and plus for the high shelf.
   - vidcut: a clip goes to the sample rate of the export before the Reverb.
     - At an export rate other than 48 kHz, the delays in samples are scaled from 48 kHz.
   - vidcut: the order is Voice Isolation, Noise Reduction, the Dialogue Leveler, the Reverb, the equalizer, the Compressor and the clip gain.
     - Noise Reduction always comes before the Reverb. Their order cannot be changed ([todo](../todo/effects-library.md)).
-  - vidcut: a clip on a track of more than 2 channels takes no Reverb. A Reverb that a clip keeps on such a track is not heard ([todo](../todo/effects-library.md)).
+  - vidcut: on a track of more than 2 channels, a clip takes no change that leaves its Reverb on. A Reverb that it keeps there is not heard, and its switch can go off ([todo](../todo/effects-library.md)).
   - vidcut: Room Size and Room Ratio show the values that Length and Width give. They cannot be set.
   - vidcut: an OTIO file keeps the Reverb in the metadata of vidcut. Its export tells that other editors do not hear it.
 - **Volume keyframes** (pp. 1109, 1111–1113, 1251, 1255):

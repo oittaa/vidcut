@@ -388,7 +388,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - At 10 bits, the curve of Resolve gives 0..1 only 334 codes, in place of 876. One code near 1.0 is then a step of 0.0063.
   - When these FFmpeg encoders take 12-bit input, the cache keeps the values outside 0..1 with the curve of Resolve ([todo](todo/float-cache-and-ai.md)).
 
-## X25. The late path and the taps of the Reverb come close to Resolve
+## X25. The late path, the taps and the shelves of the Reverb come close to Resolve
 
 - **Resolve:**
   - The Reverb has a direct path, an early reflection path (ER) and a late reverberation path (p. 4044).
@@ -396,6 +396,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
   - The late path starts Δ after the first ER tap. Δ changes with the room. It is 19.75 ms in the default room.
   - Reverb Time and Brightness set the decay time and the energy of each octave band.
   - Each ER tap is on two samples, n − 1 and n. The part on n − 1 is 5 to 21%, and it changes with the time of the input.
+  - Early Reflection Tone and Reverb Tone are shelves with Q 1/3. The frequency of a shelf moves away from the shown frequency with the gain.
 - **vidcut:**
   - The late path is a feedback delay network of 16 lines.
     - A graphic equalizer in each line sets the decay time of each octave band from 125 Hz to 16 kHz.
@@ -403,6 +404,7 @@ A feature that vidcut adds, and that Resolve does not have, is not a deviation. 
     - The decay times and the energies come from a table of Resolve's values, interpolated over Reverb Time and Brightness.
   - Δ comes from a table of rooms. The changes that each dimension gives from the default room add up. Δ is 9.75 ms at least.
   - Each ER tap is on the sample n alone.
+  - The frequency of a shelf follows tan(π f0 / r) = tan(π f / r) × 10^(∓|g| / 80). It is within 0.7% of the 8 fitted shelves.
   - The total energy of the late path is within 1.01 dB of Resolve. The energy of an octave band is within 3.13 dB.
   - The decay time is within 10% from 500 Hz to 16 kHz, and within 23% at 125 and 250 Hz.
   - The late path starts on the same sample as in Resolve when one dimension of the room changes. It starts up to 34 samples late when three change.

@@ -1028,7 +1028,7 @@ Writing:
 - The sound of a clip can carry a `Reverb`. A clip with none has no Reverb.
 - `clip.set` takes a `ReverbSet`. Its fields replace their own (`reverb::patched`). With no Reverb before, they replace those of `reverb::first`.
 - `reverb::check` refuses a value outside its range. `reverb::problem` is the check that `validate::violations` and the import of an OTIO file share.
-- `clip.set` refuses a Reverb for a clip on a track of more than `MOST_CHANNELS` channels. Paste Attributes does not give it one.
+- On a track of more than `MOST_CHANNELS` channels, `clip.set` refuses a change that leaves the Reverb of a clip on. It takes the switch off. Paste Attributes does not give such a clip a Reverb.
 - `reverb::room_size` and `reverb::room_ratio` give the values that the window shows.
 - An OTIO file carries the `Reverb` in the `vidcut` metadata of its clip. Its export tells that other editors do not hear it (`otio::unheard_reverb`).
 - [export](export.md#sound) tells how it plays.
