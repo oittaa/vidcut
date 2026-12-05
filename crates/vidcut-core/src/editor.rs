@@ -971,6 +971,7 @@ impl Editor {
         warnings: Vec<String>,
         dry_run: bool,
     ) -> Result<Response> {
+        ops::position_lock::check(&self.project, &working)?;
         let changes = diff(&self.project, &working);
         if dry_run {
             return Ok(Response {
@@ -5725,6 +5726,7 @@ fn mutate(
             sync_lock: None,
             auto_select: None,
             color: None,
+            position_lock: None,
             ..
         } if track.starts_with('S') => {
             let style = match (style, look) {
@@ -5792,6 +5794,7 @@ fn mutate(
             sync_lock,
             auto_select,
             color,
+            position_lock,
             ..
         } => {
             let voice_isolation = voice_isolation.map(ops::checked_isolation).transpose()?;
@@ -5831,6 +5834,7 @@ fn mutate(
                 sync_lock: *sync_lock,
                 auto_select: *auto_select,
                 color: color.as_ref().map(|c| (!c.is_empty()).then(|| c.clone())),
+                position_lock: *position_lock,
             };
             if let Some(o) = outputs {
                 ops::buses::set_outputs(p, track, o)?;
@@ -12336,6 +12340,9 @@ fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> Result<()> {
         }
         p.settings.channels = ch;
     }
+    if let Some(l) = set.position_lock {
+        p.settings.position_lock = l;
+    }
     if let Some(r) = set.ripple_on {
         p.settings.ripple_on = r;
     }
@@ -12784,6 +12791,9 @@ pub fn query(
                     });
                     if let Some(c) = &t.color {
                         v["color"] = json!(c);
+                    }
+                    if t.position_lock {
+                        v["position_lock"] = json!(true);
                     }
                     if t.kind == crate::model::TrackKind::Video {
                         v["video_enabled"] = json!(t.video_enabled);

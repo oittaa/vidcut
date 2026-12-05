@@ -309,7 +309,8 @@
   - vidcut: the Mixer shows at the right, above the timeline.
   - vidcut: at first, the Media Pool shows and the Inspector is hidden.
   - The timeline toolbar of the Edit page has Insert Clip, Overwrite Clip and Replace Clip (p. 828).
-    - vidcut: Insert Clip and Overwrite Clip are under the Media Pool, in the place of Smart Insert. The other edit buttons of the Cut page stay there ([todo](../todo/edit-page.md)).
+    - vidcut: they are in the row over the timeline, with Snap, Linked Selection and Position Lock. Replace Clip is gray ([todo](../todo/edit-page.md)).
+  - vidcut: the edit buttons of the Cut page also stay under the Media Pool ([todo](../todo/edit-page.md)).
   - A double-click on a transition opens the Inspector when it is closed (p. 822).
   - vidcut: a double-click on a title or a subtitle opens the Inspector too.
 - **Viewers** (pp. 810–815):

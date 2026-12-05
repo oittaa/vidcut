@@ -416,6 +416,7 @@ struct TrackRow<'a> {
     sync_lock: bool,
     auto_select: bool,
     color: Cow<'a, Option<String>>,
+    position_lock: bool,
     transitions: Cow<'a, [Transition]>,
     render_cache: bool,
 }
@@ -448,6 +449,7 @@ impl<'a> TrackRow<'a> {
             sync_lock,
             auto_select,
             color,
+            position_lock,
             transitions,
             render_cache,
         } = t;
@@ -476,6 +478,7 @@ impl<'a> TrackRow<'a> {
             sync_lock: *sync_lock,
             auto_select: *auto_select,
             color: Cow::Borrowed(color),
+            position_lock: *position_lock,
             transitions: Cow::Borrowed(transitions.as_slice()),
             render_cache: *render_cache,
         }
@@ -1173,6 +1176,7 @@ fn load_project_from_conn(
                 sync_lock: tr.sync_lock,
                 auto_select: tr.auto_select,
                 color: tr.color.into_owned(),
+                position_lock: tr.position_lock,
                 transitions: tr.transitions.into_owned(),
                 render_cache: tr.render_cache,
             });

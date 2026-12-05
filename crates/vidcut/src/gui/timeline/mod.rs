@@ -638,16 +638,17 @@ const EDGE_GLOW: f32 = 0.68;
 
 mod icon {
     pub use egui_phosphor::regular::{
-        ARROWS_IN_LINE_HORIZONTAL as DYNAMIC_TRIM, ARROWS_IN_LINE_VERTICAL as SHRINK,
-        ARROWS_LEFT_RIGHT as RIPPLE, ARROWS_OUT_LINE_HORIZONTAL as SYNC_LOCK,
-        ARROWS_OUT_LINE_VERTICAL as ENLARGE, BOOKMARK_SIMPLE as MARKER,
-        BRACKETS_SQUARE as TRIM_TOOL, CARET_DOWN as CLIP_FILTER, CURSOR as SELECTION_TOOL,
-        DIAMONDS_FOUR as KEYFRAMES, EYE as VIDEO_ON, EYE_SLASH as VIDEO_OFF,
-        FILM_STRIP as VIDEO_ONLY, KNIFE as BLADE_TOOL, LINK as LINKED, LINK_BREAK as UNLINKED,
-        LIST_PLUS as TIMELINE_ACTIONS, LOCK_SIMPLE as LOCKED, LOCK_SIMPLE_OPEN as UNLOCKED,
-        MAGNET as SNAP, MUSIC_NOTES as AUDIO_ONLY, PENCIL_SIMPLE as EDIT_ACTIONS,
-        SCISSORS as SPLIT, SLIDERS_HORIZONTAL as TIMELINE_OPTIONS, SPEAKER_HIGH as AUDIO_ON,
-        SPEAKER_SLASH as AUDIO_OFF,
+        ARROW_SQUARE_IN as INSERT_CLIP, ARROWS_IN_LINE_HORIZONTAL as DYNAMIC_TRIM,
+        ARROWS_IN_LINE_VERTICAL as SHRINK, ARROWS_LEFT_RIGHT as RIPPLE,
+        ARROWS_OUT_LINE_HORIZONTAL as SYNC_LOCK, ARROWS_OUT_LINE_VERTICAL as ENLARGE,
+        BOOKMARK_SIMPLE as MARKER, BRACKETS_SQUARE as TRIM_TOOL, CARET_DOWN as CLIP_FILTER,
+        CURSOR as SELECTION_TOOL, DIAMONDS_FOUR as KEYFRAMES, EYE as VIDEO_ON,
+        EYE_SLASH as VIDEO_OFF, FILM_STRIP as VIDEO_ONLY, KNIFE as BLADE_TOOL, LINK as LINKED,
+        LINK_BREAK as UNLINKED, LIST_PLUS as TIMELINE_ACTIONS, LOCK_KEY as POSITION_LOCK,
+        LOCK_SIMPLE as LOCKED, LOCK_SIMPLE_OPEN as UNLOCKED, MAGNET as SNAP,
+        MUSIC_NOTES as AUDIO_ONLY, PENCIL_SIMPLE as EDIT_ACTIONS, SCISSORS as SPLIT,
+        SLIDERS_HORIZONTAL as TIMELINE_OPTIONS, SPEAKER_HIGH as AUDIO_ON,
+        SPEAKER_SLASH as AUDIO_OFF, SWAP as REPLACE_CLIP, TRAY_ARROW_DOWN as OVERWRITE_CLIP,
     };
 }
 
@@ -744,6 +745,22 @@ fn header_button(ui: &mut egui::Ui, at: Rect, icon: &str, name: &str, lit: bool)
         at,
         egui::Button::selectable(lit, RichText::new(icon).size(13.0)),
     );
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, lit, name));
+    r
+}
+
+fn colored_header_button(
+    ui: &mut egui::Ui,
+    at: Rect,
+    icon: &str,
+    name: &str,
+    (lit, red): (bool, bool),
+) -> egui::Response {
+    if !red {
+        return header_button(ui, at, icon, name, lit);
+    }
+    let text = RichText::new(icon).size(13.0).color(theme::colors().error);
+    let r = ui.put(at, egui::Button::selectable(lit, text));
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, lit, name));
     r
 }
@@ -928,7 +945,7 @@ impl Workspace {
 
     fn tool_count(&self) -> usize {
         match self.edit_tool() {
-            Some(_) => 8,
+            Some(_) => 6,
             None => 6,
         }
     }
@@ -1781,20 +1798,45 @@ impl Workspace {
                 vidcut_core::request::Page::Export => &[T::Title, T::Render, T::Clips],
                 vidcut_core::request::Page::Color => &[T::Title, T::Clips, T::Filter],
                 vidcut_core::request::Page::Audio => &[T::Title, T::Monitor, T::Automation],
+                vidcut_core::request::Page::Edit => &[
+                    T::Title,
+                    T::Insert,
+                    T::Overwrite,
+                    T::Replace,
+                    T::Snap,
+                    T::Linked,
+                    T::PositionLock,
+                ],
                 _ => &[T::Title],
             },
             fill: None,
             right: &[T::Marks, T::ZoomOut, T::ZoomIn, T::Summary],
-            leaving: &[T::Marks, T::Summary, T::ZoomOut, T::ZoomIn],
+            leaving: &[
+                T::Marks,
+                T::Summary,
+                T::ZoomOut,
+                T::ZoomIn,
+                T::PositionLock,
+                T::Linked,
+                T::Snap,
+                T::Replace,
+                T::Overwrite,
+                T::Insert,
+            ],
             group: |t| match t {
                 T::Title | T::Render | T::Clips | T::Filter | T::Monitor | T::Automation => 0,
                 T::Marks | T::ZoomOut | T::ZoomIn => 1,
                 T::Summary => 2,
+                T::Insert | T::Overwrite | T::Replace => 3,
+                T::Snap | T::Linked | T::PositionLock => 4,
             },
         };
         ui.horizontal(|ui| {
             self.fit_row(ui, row, |ws, ui, t| match t {
                 T::Title => ui.label(RichText::new("Timeline").strong()),
+                T::Insert | T::Overwrite | T::Replace | T::Snap | T::Linked | T::PositionLock => {
+                    ws.edit_tools(ui, p, t)
+                }
                 T::Render => ws.render_range_menu(ui),
                 T::Clips => {
                     let r = ui.selectable_label(!ws.export.hide_clips, "Clips");
@@ -2207,33 +2249,82 @@ impl Workspace {
         {
             self.send("markers.add", json!({ "at": self.snap.timeline.position }));
         }
-        if icon_toggle(&mut tool(ui), icon::SNAP, "Snap", self.snapping())
-            .on_hover_text("Snap")
-            .clicked()
-        {
-            self.timeline.options.snapping = !self.timeline.options.snapping;
-            self.timeline.options.save();
-        }
-        if self.edit_tool().is_some() {
-            let linked = self.timeline.options.linked_selection;
-            let glyph = if linked { icon::LINKED } else { icon::UNLINKED };
-            let tip = self
-                .snap
-                .bindings
-                .named("Linked Selection", Action::LinkedSelection);
-            if icon_toggle(&mut tool(ui), glyph, "Linked Selection", linked)
-                .on_hover_text(tip)
+        if self.edit_tool().is_none()
+            && icon_toggle(&mut tool(ui), icon::SNAP, "Snap", self.snapping())
+                .on_hover_text("Snap")
                 .clicked()
-            {
-                self.timeline.options.linked_selection = !linked;
-                self.timeline.options.save();
-            }
+        {
+            self.toggle_snap();
         }
         if icon_toggle(&mut tool(ui), icon::KEYFRAMES, "Keyframes", self.key_tray)
             .on_hover_text("Keyframes")
             .clicked()
         {
             self.key_tray = !self.key_tray;
+        }
+    }
+
+    fn toggle_snap(&mut self) {
+        self.timeline.options.snapping = !self.timeline.options.snapping;
+        self.timeline.options.save();
+    }
+
+    fn edit_tools(&mut self, ui: &mut egui::Ui, p: &Project, which: Toolbar) -> egui::Response {
+        let named = |ws: &Self, name: &str, action: Action| ws.snap.bindings.named(name, action);
+        match which {
+            Toolbar::Insert => {
+                let tip = named(self, "Insert Clip", Action::SmartInsert);
+                let r = icon_toggle(ui, icon::INSERT_CLIP, "Insert Clip", false).on_hover_text(tip);
+                if r.clicked() {
+                    self.edit_function("edit.insert");
+                }
+                r
+            }
+            Toolbar::Overwrite => {
+                let tip = named(self, "Overwrite Clip", Action::Overwrite);
+                let r = icon_toggle(ui, icon::OVERWRITE_CLIP, "Overwrite Clip", false)
+                    .on_hover_text(tip);
+                if r.clicked() {
+                    self.edit_function("edit.overwrite");
+                }
+                r
+            }
+            Toolbar::Replace => {
+                let text = RichText::new(icon::REPLACE_CLIP).size(15.0);
+                let r = ui.add_enabled(false, egui::Button::selectable(false, text));
+                r.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::Button, false, false, "Replace Clip")
+                });
+                r.on_disabled_hover_text("Replace Clip")
+            }
+            Toolbar::Snap => {
+                let tip = named(self, "Snap", Action::Snapping);
+                let r = icon_toggle(ui, icon::SNAP, "Snap", self.snapping()).on_hover_text(tip);
+                if r.clicked() {
+                    self.toggle_snap();
+                }
+                r
+            }
+            Toolbar::Linked => {
+                let linked = self.timeline.options.linked_selection;
+                let glyph = if linked { icon::LINKED } else { icon::UNLINKED };
+                let tip = named(self, "Linked Selection", Action::LinkedSelection);
+                let r = icon_toggle(ui, glyph, "Linked Selection", linked).on_hover_text(tip);
+                if r.clicked() {
+                    self.timeline.options.linked_selection = !linked;
+                    self.timeline.options.save();
+                }
+                r
+            }
+            _ => {
+                let on = p.settings.position_lock;
+                let r = icon_toggle(ui, icon::POSITION_LOCK, "Position Lock", on)
+                    .on_hover_text("Position Lock");
+                if r.clicked() {
+                    self.send("project.set", json!({ "position_lock": !on }));
+                }
+                r
+            }
         }
     }
 
@@ -2846,12 +2937,17 @@ impl Workspace {
             } else {
                 icon::UNLOCKED
             };
+            let command = edit && child.input(|i| i.modifiers.command);
+            let held = edit && (p.settings.position_lock || t.position_lock);
             let locks = match (shift, t.locked) {
+                _ if command => json!({ "track": t.id, "position_lock": true }),
+                _ if edit && t.position_lock => json!({ "track": t.id, "position_lock": false }),
                 (true, false) => every_track(p, None, "locked", true, "Lock All Tracks"),
                 (true, true) => every_track(p, None, "locked", false, "Unlock All Tracks"),
                 (false, _) => json!({ "track": t.id, "locked": !t.locked }),
             };
-            let mut buttons = vec![("Lock", "Lock Track", t.locked, lock, locks, lock_at)];
+            let tip = if held { "Position Lock" } else { "Lock Track" };
+            let mut buttons = vec![("Lock", tip, t.locked, lock, locks, lock_at)];
             if edit {
                 let syncs = match shift {
                     true => {
@@ -2922,7 +3018,8 @@ impl Workspace {
             }
             for (what, tip, lit, glyph, change, at) in buttons {
                 let name = format!("{what} {}", t.id);
-                if header_button(&mut child, at, glyph, &name, lit)
+                let red = held && what == "Lock";
+                if colored_header_button(&mut child, at, glyph, &name, (lit, red))
                     .on_hover_text(tip)
                     .clicked()
                     && !change.is_null()
@@ -5926,6 +6023,12 @@ fn focus(m: &crate::gui::history::Marks) -> Option<(i64, i64)> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Toolbar {
     Title,
+    Insert,
+    Overwrite,
+    Replace,
+    Snap,
+    Linked,
+    PositionLock,
     Render,
     Clips,
     Filter,

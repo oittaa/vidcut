@@ -687,6 +687,10 @@ pub struct Settings {
     pub channels: u16,
     /// Track 1 ripples on insert, delete, move and trim (Ripple On).
     pub ripple_on: bool,
+    /// Position Lock of all tracks: no edit moves a clip left or right, and
+    /// nothing ripples. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub position_lock: bool,
     /// Record timecode counts drop-frame (decision D47): at 29.97, 59.94 and
     /// 119.88, and nothing at other rates.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -812,6 +816,7 @@ impl Default for Settings {
             sample_rate: 48_000,
             channels: 2,
             ripple_on: true,
+            position_lock: false,
             drop_frame: false,
             auto_format: true,
             use_proxies: false,
@@ -2834,6 +2839,10 @@ pub struct Track {
     /// when the track has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Position Lock of this track: no edit moves its clips left or right,
+    /// and nothing ripples it. Left out when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub position_lock: bool,
     /// Transitions on its edit points, carried from another editor: picture
     /// transitions on a video track, sound transitions on an audio track.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -14997,6 +15006,7 @@ impl Track {
             sync_lock: true,
             auto_select: true,
             color: None,
+            position_lock: false,
             transitions: Vec::new(),
             render_cache: true,
         }

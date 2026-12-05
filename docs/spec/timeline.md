@@ -67,7 +67,10 @@
   - A click on the number of a track turns its Auto Select on or off (pp. 823, 905).
     - A Shift-click turns all Auto Select controls of that type on or off. An Option-click leaves that control on and turns off the others of that type (p. 906).
     - vidcut: Alt is the Option key. All controls take the other state of the clicked control. `track.set` with `auto_select` sets it.
+    - vidcut: Auto Select is on at first ([todo](../todo/edit-page.md)).
   - A Shift-click on a Lock locks or unlocks all tracks (p. 907).
+  - A Command-click on a Lock gives that track Position Lock. A click on that Lock ends it (p. 908).
+    - vidcut: Ctrl is the Command key on Windows and Linux. The Lock of a track with Position Lock is red.
   - Sync Lock is on at first (p. 824). A Shift-click on one Sync Lock turns all Sync Locks of that type on or off (p. 913).
     - vidcut: `track.set` with `sync_lock` sets it. Each Shift-click is one undo step.
   - The name is "Video 1" or "Audio 1" at first. A click on it edits it, and Return keeps the new name (pp. 824, 849).
@@ -235,6 +238,10 @@
     - A split with the switch off cuts the clip alone. The part before the cut stays in the group. The part after the cut has no link.
     - vidcut: the switch is in the timeline options of the Edit page and the Audio page. The toolbar of the Edit page has it after Snap (p. 828). Off, the picture and the sound of an item show apart, each on its own track, as on the Edit page.
     - vidcut: each edit request that acts on clips by id takes `alone`, the same switch for one request.
+  - **Position Lock** (pp. 828, 907–908): a button on the timeline toolbar of the Edit page. With it on, the Lock of each track is red.
+    - No edit moves a clip left or right, and nothing ripples. Replace, slip, roll and effects still work (p. 907).
+    - vidcut: such an edit is refused, and the message names the track. `project.set` with `position_lock` sets the button.
+    - vidcut: a trim of one side, Overwrite, a lift and a move to another track at the same frames still work ([todo](../todo/edit-page.md)).
     - vidcut: the selection holds the clicked clip. With the switch on, the timeline draws its linked clips as selected too.
     - vidcut: off, the linked clips of an edited clip stay where they are. They do not follow Track 1 (D21).
   - **Out of sync** (p. 915): a linked clip that is out of sync shows a red box at the left of its name bar.

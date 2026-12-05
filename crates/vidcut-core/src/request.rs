@@ -2029,7 +2029,7 @@ pub enum Request {
         #[serde(default)]
         force: bool,
     },
-    /// Track header toggles (lock, mute, video on or off, render cache, Sync Lock, Auto Select),
+    /// Track header toggles (lock, mute, video on or off, render cache, Sync Lock, Auto Select, Position Lock),
     /// the color, the track type and the mixer (solo, volume in dB, Voice Isolation, Dialogue Leveler, ducking, Dynamics, equalizer, pan).
     /// Only an audio track takes the sound settings and a type. A subtitle track (`S1`) takes
     /// `locked`, `name`, `shown`, `destination`, `language`, and `style` or a `look`.
@@ -2161,6 +2161,10 @@ pub enum Request {
         /// brown or chocolate. Empty string clears it.
         #[serde(default)]
         color: Option<String>,
+        /// Position Lock of this track: an edit that moves its clips left or
+        /// right, or that ripples it, is refused.
+        #[serde(default)]
+        position_lock: Option<bool>,
         /// A subtitle track's cues show in the viewer. Showing one hides the
         /// others.
         #[serde(default)]
@@ -9671,6 +9675,10 @@ pub struct ProjectSet {
     pub channels: Option<u16>,
     #[serde(default)]
     pub ripple_on: Option<bool>,
+    /// Position Lock of all tracks: an edit that moves a clip left or right,
+    /// or that ripples, is refused. Replace, slip and roll still work.
+    #[serde(default)]
+    pub position_lock: Option<bool>,
     /// Count record timecode drop-frame: at 29.97, 59.94 and 119.88 (decision D47).
     /// It changes only while the project has no timelines.
     #[serde(default)]

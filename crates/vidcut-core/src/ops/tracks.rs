@@ -146,6 +146,7 @@ pub struct TrackProps {
     pub sync_lock: Option<bool>,
     pub auto_select: Option<bool>,
     pub color: Option<Option<String>>,
+    pub position_lock: Option<bool>,
 }
 
 pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
@@ -270,6 +271,9 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
     }
     if let Some(c) = &props.color {
         t.color = c.clone();
+    }
+    if let Some(l) = props.position_lock {
+        t.position_lock = l;
     }
     if let Some(n) = &props.name {
         t.name = n.clone();

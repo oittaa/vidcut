@@ -9,7 +9,9 @@
 - The keys of Auto Select and Lock: Option-F1 to F9, Option-Shift-1 to 9 and Option-Shift-F1 to F9 (pp. 905–907).
 - Auto Select in Delete, the gap delete, Mark Clip, Match Frame, Paste, the gap keys and the selection of edits (p. 906).
 - The track color in the Mixer and the audio meters (p. 823).
-- Insert Clip, Overwrite Clip and Replace Clip on the timeline toolbar (p. 828). The header column has no room for them.
+- Replace Clip on the toolbar, with the Replace edit (p. 828).
+- Decide on the edit buttons of the Cut page under the Media Pool of the Edit page.
+- Measure the first state of Auto Select on a new track.
 - The preference "Timeline overlay retains the last performed action" (p. 820).
 - Measure a drop from the Media Pool with Ctrl or Shift held.
 - Split marks and preview marks (pp. 973–974, 977).
@@ -29,7 +31,7 @@
 - The Trim Editor in the place of the Source Viewer (pp. 1067–1068).
 - Keyboard trims: the length of the fast nudge in the preferences, Shift+[ and Shift+], and E to extend (pp. 945, 1069–1070, 1088–1090).
 - Clip moves with the Selection tool: Shift for a track change only, Alt+Up and Alt+Down, and nudge (pp. 943–945).
-- Position Lock on the toolbar, and on one track with a Command-click on its Lock (pp. 828, 907–908).
+- Measure Position Lock with a trim of one side, Overwrite, a lift and a move up or down (p. 907).
 - The volume line, the fade handles and the audio keyframes on the clips of the timeline (pp. 1109–1114).
 - The curve view of the keyframe tray, and the Keyframe Editor in a window of its own (pp. 827, 1255–1264).
 - Flags, Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1012, 1031–1033).
