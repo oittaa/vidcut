@@ -654,7 +654,8 @@
   - The ER path simulates the first reflections on the walls, from the source to the listener (p. 4044).
   - The controls (pp. 4043–4045):
     - Room: Height, Length and Width, in meters. Room Size is Width × Length.
-    - Reverb: Pre-Delay, Reverb Time, Distance, Brightness and Modulation. Distance changes only the ER path.
+    - Reverb: Pre-Delay, Reverb Time, Distance, Brightness and Modulation.
+    - Distance is the distance from the source to the listener (p. 4044). It sets the ER taps and the gain of the direct path.
     - Early Reflection Tone and Reverb Tone: Low Gain, Low Freq from 150 to 500 Hz, High Gain and High Freq from 1k to 16k Hz.
     - Output: Dry/Wet, Direct, ER and Reverb. Dry/Wet 0 is all dry, and 100 is all wet (p. 4045).
   - The ranges and the defaults:
@@ -691,7 +692,7 @@
     - On a stereo track, each channel gets the taps of its own channel and of the other channel. The other channel has a sign.
     - The stereo signs, in the order of the delays: + + + − + + − − + − + − − − − +.
     - On a mono track, each tap has a sign. The mono signs, in the order of the delays: + + + + − − − + − − + + − + − +.
-    - A tap is on two samples, n − 1 and n. The part on n − 1 is 5 to 21% of the tap.
+    - A tap is on two samples, n − 1 and n.
     - The part on n − 1 changes with the time of the input. The sum of the two samples stays the same.
   - Early Reflection Tone is a low shelf and a high shelf with Q 1/3 on the ER path. A gain of 0 dB gives no shelf.
     - The frequency of a shelf is f0: tan(π f0 / 48000) = tan(π f / 48000) × 10^(∓|g| / 80). f is the shown frequency, and g the gain.
@@ -701,18 +702,12 @@
     - The ER taps have the delays of the stereo ER.
     - 10 taps have the gain ±2 / (1 + r) on each channel. The taps 2, 5, 7, 10, 12 and 15 in the order of the delays are 0.
     - The signs of the taps are different on each channel.
-    - Each channel has its own late output. Their energies are within 0.33 dB of each other.
-  - The late path starts Δ after the first tap. Δ changes with the room.
-    - Δ is 19.75 ms in the default room, 9.75 ms in a room 3 m long and 28.79 ms in a room 8 m high.
+  - The late path starts Δ after the first tap. Δ changes with the room. It is 19.75 ms in the default room.
   - Reverb Time is the decay time of the late path to −60 dB.
-    - From 302 to 4000 ms at Brightness 50, the decay from 500 Hz to 2 kHz is within 8% of Reverb Time.
-    - At Brightness 100, the decay from 250 Hz to 8 kHz is within 4% of Reverb Time at 500, 1500 and 2500 ms.
-    - A lower Brightness makes the decay shorter. The higher the band, the larger the change.
-    - At 8 kHz and 950 ms, the decay is 0.32 of Reverb Time at Brightness 20, and 0.76 at Brightness 50.
-  - The late energy changes by 2.1 dB or less from 500 to 2500 ms, at Brightness 50 and 100.
-    - At Brightness 10 and 2500 ms, the late energy is 5.19 dB above that of the defaults.
-  - The room and Distance do not set the decay. They change the late energy by 0.83 dB or less.
-  - The two late outputs of a stereo track have a correlation of 0.02 to 0.15.
+    - At the highest Brightness, the decay time is the same at all frequencies (p. 4044).
+    - A lower Brightness makes the decay shorter, more in the higher bands (p. 4044).
+  - The room and Distance do not set the decay.
+  - Each channel of the track has its own late output.
   - The late path of a mono track has the energy of the left output for a left-only input.
   - Reverb Tone is the same pair of shelves on the late path.
   - The window shows −18.1 dB for a level that gives −18.20 dB. At its top, a level shows 6.0 dB and gives 6.02 dB.

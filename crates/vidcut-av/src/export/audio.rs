@@ -1193,6 +1193,7 @@ impl Lane {
                 compressor,
                 noise_reduction,
                 reverb,
+                opens: first,
                 ..
             } = &piece
             {
@@ -1224,6 +1225,11 @@ impl Lane {
                 if take > 0 && self.pos == 0 && continues {
                     if let Some(paced) = self.paced.as_mut().filter(|_| !ramps) {
                         paced.bound = *source_sample + (len as f64 * speed).round() as i64;
+                    }
+                    if *first {
+                        self.reverb = reverb
+                            .as_deref()
+                            .and_then(|r| Reverberator::new(*r, rate, channels));
                     }
                 } else if take > 0 && (self.pos == 0 || !self.started) {
                     self.paced = None;

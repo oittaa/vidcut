@@ -2,7 +2,7 @@ use std::f64::consts::PI;
 use std::ops::RangeInclusive;
 
 use crate::equalizer::graphic::{Graphic, graphic};
-use crate::equalizer::{Biquad, Curve};
+use crate::equalizer::{Biquad, Curve, warped};
 use crate::error::{Error, Result};
 use crate::model::Reverb;
 use crate::request::ReverbSet;
@@ -595,7 +595,7 @@ impl Tone {
 fn shelf_freq(shown: f64, gain_db: f64, high: bool, rate: f64) -> f64 {
     let spread = 10f64.powf(gain_db.abs() / SHELF_SPREAD);
     let k = if high { spread } else { spread.recip() };
-    rate / PI * ((PI * shown / rate).tan() * k).atan()
+    rate / PI * (warped(shown, rate) * k).atan()
 }
 
 impl Curve for Tone {
@@ -719,10 +719,17 @@ pub fn tail(r: &Reverb, rate: u32) -> Tail {
         .iter()
         .enumerate()
         .map(|(i, &n)| {
-            let loss = graphic(&held(decay.map(|t| -60.0 * n as f64 / (at * t))), at);
+            let wanted = held(decay.map(|t| -60.0 * n as f64 / (at * t)));
+            let loss = graphic(&wanted, at);
+            let loudest = loss.loudest(at);
+            let most = wanted.iter().copied().fold(f64::MIN, f64::max);
             Line {
                 length: n,
-                gain: loss.gain,
+                gain: if loudest < 1.0 {
+                    loss.gain
+                } else {
+                    loss.gain * 10f64.powf(most / 20.0) / loudest
+                },
                 stages: loss.stages,
                 feed: [FEED[0][i] * LINE_SCALE, FEED[1][i] * LINE_SCALE],
                 take: [TAKE[0][i] * LINE_SCALE, TAKE[1][i] * LINE_SCALE],

@@ -7,11 +7,28 @@ const TOP: f64 = 0.45;
 const BELL_Q: f64 = 0.7;
 const TRIAL_DB: f64 = 17.0;
 const LEAST_DB: f64 = 1e-3;
+const LOWEST_SEEN_HZ: f64 = 10.0;
+const SEEN_STEPS: f64 = 48.0;
 
 #[derive(Debug, Clone)]
 pub struct Graphic {
     pub gain: f64,
     pub stages: Vec<Biquad>,
+}
+
+impl Graphic {
+    pub fn loudest(&self, rate: f64) -> f64 {
+        let top = rate / 2.0;
+        let steps = (SEEN_STEPS * (top / LOWEST_SEEN_HZ).log2()).ceil() as i32;
+        (0..=steps)
+            .map(|k| (LOWEST_SEEN_HZ * 2f64.powf(f64::from(k) / SEEN_STEPS)).min(top))
+            .map(|f| {
+                let w = 2.0 * PI * f / rate;
+                self.stages.iter().map(|s| s.magnitude(w)).product::<f64>()
+            })
+            .fold(0.0, f64::max)
+            * self.gain
+    }
 }
 
 impl Curve for Graphic {
@@ -105,6 +122,11 @@ pub fn graphic(levels_db: &[f64], rate: f64) -> Graphic {
             let between = (levels_db[k] + levels_db[k + 1]) / 2.0 - mean;
             points.push((centers[k] * SQRT_2, between));
         }
+    }
+    let mut above = centers[n - 1] * SQRT_2;
+    while above < TOP * rate {
+        points.push((above, levels_db[n - 1] - mean));
+        above *= SQRT_2;
     }
     let first = fit(&points, &centers, &vec![TRIAL_DB; n], rate);
     let trial: Vec<f64> = first

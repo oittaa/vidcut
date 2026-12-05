@@ -676,6 +676,7 @@ pub fn voice_activity(
         silent: false,
         speed: 1.0,
         joined: false,
+        opens: true,
         fade: None,
         edges: Box::default(),
         isolation: None,

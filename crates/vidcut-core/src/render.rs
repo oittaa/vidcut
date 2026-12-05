@@ -1533,6 +1533,10 @@ pub enum AudioPiece {
         /// clip's speed: the sound plays on through the change.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         joined: bool,
+        /// The first piece of its clip: its clip's Reverb starts here, with
+        /// nothing from the clip before.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        opens: bool,
         /// A cross fade over it (decision D50): its gain on top of
         /// `gain_db`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2566,6 +2570,7 @@ fn push_audio(out: &mut Vec<AudioPiece>, piece: AudioPiece) {
                 compressor: c2,
                 noise_reduction: nr2,
                 reverb: rv2,
+                opens: o2,
                 ..
             },
         ) if media == m2
@@ -2579,6 +2584,7 @@ fn push_audio(out: &mut Vec<AudioPiece>, piece: AudioPiece) {
             && compressor == c2
             && noise_reduction == nr2
             && reverb == rv2
+            && !(*o2 && rv2.is_some())
             && keyed
                 .as_ref()
                 .map(|k| (&k.keys, k.per_frame, k.at + *samples as f64))
@@ -4517,6 +4523,7 @@ fn track_lanes(
             })
         };
         let own = clip_fades(c, s.fps, s.sample_rate);
+        let mut opening = true;
         let (lane, t) = &mut two[on];
         for (x, y, f, falling) in [
             (start, head, into, false),
@@ -4548,6 +4555,7 @@ fn track_lanes(
                     if let AudioPiece::Source {
                         silent,
                         joined,
+                        opens,
                         fade: f2,
                         edges,
                         isolation,
@@ -4556,6 +4564,7 @@ fn track_lanes(
                     {
                         *silent = silent_fader;
                         *joined = x > start.max(a) && c.pace().steady(x - 1 - c.start) == Some(1);
+                        *opens = opening;
                         *f2 = fade(f, x, falling).map(Box::new);
                         *edges = around
                             .iter()
@@ -4578,6 +4587,7 @@ fn track_lanes(
                             .or(track.voice_isolation)
                             .and_then(|v| v.heard());
                     }
+                    opening &= piece.samples() <= 0;
                     push_audio(lane, piece);
                 }
             }
@@ -4858,6 +4868,7 @@ fn source_audio(
         silent: false,
         speed: c.pace().rate(x - c.start),
         joined: false,
+        opens: false,
         fade: None,
         edges: Box::default(),
         isolation: None,
@@ -5430,6 +5441,7 @@ fn sound_of(p: &Project, m: &Media, head: i64, fps: Rational, samples: i64) -> A
     AudioPiece::Source {
         speed: 1.0,
         joined: false,
+        opens: true,
         media: m.id.as_str().into(),
         path,
         stream: 0,

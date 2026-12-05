@@ -177,7 +177,7 @@ pub trait Curve: Clone {
     fn stages(&self, rate: f64) -> Vec<Biquad>;
 }
 
-fn warped(freq: f64, rate: f64) -> f64 {
+pub fn warped(freq: f64, rate: f64) -> f64 {
     (PI * freq.min(rate * 0.49) / rate).tan()
 }
 
