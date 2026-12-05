@@ -10202,7 +10202,7 @@ pub struct KindChange {
     /// to shine, from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alpha_threshold: Option<f64>,
-    /// How wide a Glow is, from 0 to 3.
+    /// How wide a Glow is, from 0 to 10. The Inspector goes to 3.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spread: Option<f64>,
     /// Multiplies a Glow's spread across by 1 + this and down by 1 − this,

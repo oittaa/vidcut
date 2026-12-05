@@ -4678,13 +4678,25 @@ const GRAIN_DETAIL: i32 = 2;
 const GRAIN_LOW_END: f32 = 0.4005;
 const GRAIN_HIGH_START: f32 = 0.5995;
 const GRAIN_TONE_WIDTH: f32 = 0.299;
+const GRAIN_KNEE: f32 = 0.2902;
+const GRAIN_BEND_END: f32 = 0.4809;
+const GRAIN_FAR_SLOPE: f32 = 0.5263;
+
+fn grain_bent(a: vec3<f32>) -> vec3<f32> {
+    let d = abs(a);
+    let span = GRAIN_BEND_END - GRAIN_KNEE;
+    let t = clamp(d - GRAIN_KNEE, vec3<f32>(0.0), vec3<f32>(span));
+    let far = max(d - GRAIN_BEND_END, vec3<f32>(0.0));
+    let fall = (1.0 - GRAIN_FAR_SLOPE) * t * t / (2.0 * span);
+    return sign(a) * (min(d, vec3<f32>(GRAIN_KNEE)) + t - fall + GRAIN_FAR_SLOPE * far);
+}
 
 @fragment
 fn fs_grain_noise(in: Out) -> @location(0) vec4<f32> {
     let size = vec2<i32>(textureDimensions(blur_source));
     let at = (vec2<i32>(in.position.xy) + graining.shift.xy) % size;
     let u = textureLoad(blur_source, at, 0).rgb;
-    let x = graining.noise.x * mix(vec3<f32>(dot(u, BT709)), u, graining.noise.y);
+    let x = grain_bent(graining.noise.x * mix(vec3<f32>(dot(u, BT709)), u, graining.noise.y));
     let near = clamp(x, vec3<f32>(-graining.tails.z), vec3<f32>(graining.tails.z));
     let c = graining.curve;
     let y = c.x + near * (c.y + near * (c.z + near * c.w));
@@ -4706,14 +4718,13 @@ fn fs_grain(in: Out) -> @location(0) vec4<f32> {
     let o = graining.noise.w;
     let flags = graining.shift.w;
     let n = textureLoad(blur_source, px, 0).rgb;
-    let only = clamp(offset + n, vec3<f32>(0.0), vec3<f32>(1.0));
-    var made = only;
+    var made = offset + n;
     if (flags & GRAIN_ONLY) == 0 {
         let taken = textureLoad(grain_input, px, 0);
         let c = select(effect_taken(taken, 0.0).rgb, taken.rgb, (flags & GRAIN_DETAIL) != 0);
-        let l = 0.5 + o * GRAIN_LIFT * grain_tones(c) * (only - offset);
+        let lift = clamp(GRAIN_LIFT * n, vec3<f32>(-offset), vec3<f32>(1.0 - offset));
+        let l = 0.5 + o * grain_tones(c) * lift;
         made = mix(c, mixed(u32(graining.shift.z), l, c), o);
     }
-    let shown = vec4<f32>(clamp(made, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
-    return clamp(effect_mixed(px, shown, graining.gains.w, 0.0), vec4<f32>(0.0), vec4<f32>(1.0));
+    return effect_mixed(px, vec4<f32>(made, 1.0), graining.gains.w, 0.0);
 }

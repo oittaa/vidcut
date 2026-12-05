@@ -177,7 +177,11 @@ fn glow_checked(g: &Glow) -> Result<Glow> {
             Glow::UNIT,
             "a Glow's alpha_threshold is from 0 to 1",
         ),
-        (g.spread, Glow::SPREADS, "a Glow's spread is from 0 to 3"),
+        (
+            g.spread,
+            Glow::MOST_SPREADS,
+            "a Glow's spread is from 0 to 10",
+        ),
         (
             g.hv_ratio,
             Glow::RATIOS,

@@ -2873,6 +2873,7 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
   - Shine Threshold goes from 0 to 1 and is 0.75. Alpha Level Threshold goes from 0 to 1 and is 0.5.
   - Shape And Spread:
     - Spread goes from 0 to 3 and is 0.5.
+    - A timeline file can give a Spread above 3. The glow uses it as it is, with no clamp.
     - H vs V Ratio goes from −1 to 1 and is 0.
     - Relative Spread has Red, Green and Blue. Each goes from 0 to 2 and is 1.
   - Color and Composite:
@@ -2903,6 +2904,7 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
     - Source Recovery goes from 0 to 5 and is 0.
 - **How the glow works:**
   - It works after Zoom and Position, on the pixels of the frame. The mask takes the colors clipped to 0..1.
+  - The picture beyond the frame does not enter the glow.
   - The mask of each color is `m = max(0, c − t) / (1 − t + 0.001)`, with `t` the Shine Threshold.
   - The mask is `M = (1 − t) × m + t × (the mean of the three m)`. Shiny Regions shows `M`.
   - The blur is a Gaussian curve across the frame and then down it, for each color.
@@ -2935,6 +2937,7 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
     - The mirror points are `−g / 2` and the last grid point, from the grid `g × i + g / 2`.
     - The grid across and the grid down are separate. Each follows the largest sigma of the three colors in its direction.
     - `g` becomes 16 at a sigma between 595 and 597.5 pixels. It becomes 32 at a sigma between 1190 and 1200.
+    - It becomes 64 at a sigma between 2350 and 2400.
     - The size of the frame does not change these steps.
     - Only As Seen has no mirror. It multiplies the glow near each frame edge by a soft window.
   - Input Alpha, with the values of a Glow added in the GUI:
@@ -2958,7 +2961,9 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
     - Each octave has its own scale in that direction, so Detail also changes the speed.
   - The grid `g` doubles at each doubling of 596.25 pixels of sigma. This is the middle of Resolve's first step.
   - With a Zoom, the sigma of Secondary Glow takes the same size of the picture as the first sigma.
-  - Resolve's glow differs from vidcut's near the left edge of the frame at Zoom 2, and just past the second step of `g`.
+  - Past the second step of `g`, Resolve's glow is about 0.001 smaller than vidcut's. The cause is not measured.
+  - At Spread 3 and Zoom 2, one render of Resolve has a glow 1.26 times as bright as vidcut's. The cause is not measured.
+  - vidcut takes a Spread up to 10. Its Inspector goes to 3, as Resolve's does. Resolve's largest Spread is not measured.
   - Source Recovery works on the sum of the glows (not measured).
   - Invert Effect on a picture with alpha takes the negative of `c`, as the mask does (not measured).
   - Color Filter values go from 0 to 1000000 (not measured).
@@ -2991,12 +2996,15 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
     - Animate On Every Refresh is off.
     - The Inspector has no Optimized Mode row. The manual (p. 3559) names an Optimized Mode checkbox, on by default.
 - **How the film grain works:**
-  - `n` is the noise of a channel. `O` is Offset. Grain Only shows `G = clip(O + n)`, which does not depend on the picture.
+  - `n` is the noise of a channel. `O` is Offset. Grain Only shows `G = O + n`, which does not depend on the picture.
+    - `G` does not stop at 0 or 1. At Grain Strength 1 and Softness 0, it goes from about −0.36 to 1.27.
   - `c` is the picture's color without its alpha, after Detail Loss. `o` is Opacity. For each channel:
-    - `L = 0.5 + o × (256/255) × F(c) × (G − O)`.
-    - The result is `clip((1 − o) × c + o × f(c, L))`, with `f` the Composite Type.
+    - `L = 0.5 + o × F(c) × clip((256/255) × n, −O, 1 − O)`.
+    - The result is `(1 − o) × c + o × f(c, L)`, with `f` the Composite Type. It does not stop at 0 or 1.
     - Opacity acts twice. So the grain goes with the square of Opacity.
-    - Offset changes the picture only where `G` stops at 0 or 1.
+    - Offset changes the picture only through the clip of `n`.
+    - The clip comes after Softness and after the factor 256/255. Thus Overlay on gray 0.5 at Opacity 1 gives 0.5 − O to 1.5 − O.
+    - This is measured with Overlay on gray 0.5, where `F(c)` is 1. The place of `F(c)` with respect to the clip is not measured.
   - `F` is the tones, on the channel's own value: `F(v) = 2 × (s × Ws + m × Wm + h × Wh)`.
     - `s`, `m` and `h` are Shadows, Midtones and Highlights.
     - `Ws = clamp((0.4005 − v) / 0.299, 0, 1)`, `Wh = clamp((v − 0.5995) / 0.299, 0, 1)` and `Wm = 1 − Ws − Wh`.
@@ -3009,11 +3017,16 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
     - `C` and `W` come from Texture, and `K` comes from Grain Size, by tables. `K` also goes with the height of the fitted picture over 1080.
     - The noise is one continuous field, and each pixel is a sample of it. Thus the parts of `R` above 0.5 cycles for each pixel fold back.
     - With Softness 0, the size of the frame does not change the standard deviation.
-    - Before Softness, its standard deviation is 0.1986 × Grain Strength. Its kurtosis is about 3.25.
+  - The noise is `T(GS × n0)`, pixel by pixel. `GS` is Grain Strength, and `n0` is the noise of the spectrum `R`.
+    - `n0` has a standard deviation of 0.1986 and a kurtosis of about 3.25. Texture does not change its standard deviation.
+    - `T` is odd. Its slope is 1 up to 0.2902. The slope then falls linearly to 0.5263 at 0.4809, and stays 0.5263 above that.
+    - Thus `T` changes only a strong noise. At Grain Strength 1 and Softness 0, the standard deviation is 0.1919 and the kurtosis is 2.78.
+    - `T` is measured at Symmetry 0.5 and Saturation 0. Its place with respect to Symmetry and Saturation is not measured.
   - At Saturation 0 the channels are the same. At 1, they are three separate noises, 1.334 times as strong, and their BT.709 luma is the gray noise.
-  - Red, Green and Blue multiply the noise, after Saturation. They also multiply the shift that Symmetry makes.
+  - Red, Green and Blue multiply the noise, after Saturation and after `T`. They also multiply the shift that Symmetry makes.
   - Symmetry works on the noise of each channel, before Softness. It moves the noise down under 0.5 and up over 0.5, and changes its shape.
   - Softness is a Gaussian curve with a sigma of 5 × Softness^1.5 × the height of the frame / 1080. The edge is a half-sample mirror.
+    - It works after `T`, and before the sum with Offset.
   - The grain stays in the pixels of the frame. Zoom and Position do not move it.
   - Each frame of a clip has its own pattern, from the clip's first frame. A trim does not change it. Freeze keeps the first frame's pattern.
   - A change of Texture, Grain Size, Grain Aspect Ratio or Animate On Every Refresh gives a new pattern.
@@ -3021,20 +3034,22 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
   - vidcut has no Optimized Mode, as the Inspector of Resolve has none.
   - vidcut makes the noise itself. It has the spectrum and the statistics of Resolve's noise, not its pattern ([X18](deviations.md#x18-some-effects-use-a-known-method-and-come-close-to-resolve)).
     - One picture of noise comes from an inverse Fourier transform at the size of the canvas. Each frame reads it at another random shift.
-    - A cubic curve on the noise gives the kurtosis.
+    - A cubic curve on `n0` gives its kurtosis.
   - Symmetry is a table of measured curves, with a step of 0.02 to 0.06. Each curve is a cubic near the middle and a straight line on each side.
     - Resolve gives spikes in the standard deviation at exactly 0.4 and 0.6. vidcut does not copy them ([gotchas](gotchas.md#resolves-renders)).
     - Below Symmetry 0.3, the straight lines are the mirror of those at 1 − Symmetry. Under 0.1 and over 0.9, they stay as at 0.1 and 0.9.
   - vidcut adds the folds of `R` at each frequency of the canvas. Thus the noise keeps its standard deviation before Softness on each frame height.
     - The table of `K` for Grain Size 0 to 0.4 comes from fits to Resolve's renders.
     - The value at Grain Size 0.2156 comes from the 8mm 100D film stock with Softness 0.
+    - The rows of `C` and `W` for Texture 0 to 0.5 come from fits to the spectrum of Resolve's noise.
+    - At Texture 0.1, 0.2 and 0.704, the standard deviation after the default Softness is within 1.2% of Resolve's.
   - A picture with fewer pixels than the frame shows the full-size export, scaled down. The viewer, `frame render --width` and a smaller export draw such pictures.
     - Each of its pixels is the mean of the pixels of the frame that it covers. vidcut puts that mean and Softness into the spectrum of the noise.
+    - `T` then works on that mean. Thus at a Grain Strength above about 0.4, such a picture is not exactly the export, scaled down.
   - A film stock does the same. Undo gives back the name of the stock with its values.
     - A change of Grain Size, Grain Strength, Offset, Symmetry or Softness also shows Custom (not measured).
     - Each film stock sets Saturation to 0. The other 14 stocks are not measured.
     - The 8mm stocks show the names 8mm S1, 8mm 50D, 8mm 100D, 8mm 250D, 8mm 200T and 8mm 500T. 16mm 50D is in the menu too (not measured).
-  - At Grain Strength 1, vidcut's grain has a standard deviation up to 9% larger than Resolve's. At Texture 0.1 and 0.2, it is up to 5% larger.
 - **Vignette.** Its values and their defaults:
   - Operating Mode is Basic or Advanced. Basic is the default.
   - Border Shape is Oval, Triangle, Diamond, Rectangle, Hexagon or Octagon. Oval is the default.
