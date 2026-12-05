@@ -277,7 +277,7 @@
       - The cut is at the same frame on V1 and A1. The source time does not move, and neither does the playhead.
       - A playhead on a cut makes no new cut. The part that starts there shows the angle.
       - The angle of the part itself also gives a cut, with that angle on both sides.
-    - Alt+click on an angle also cuts. The manual says that Option-click switches with no cut (p. 1042).
+    - Alt+click on an angle switches the part at the playhead to that angle, with no cut (p. 1042).
     - The items of Clip > Multicam Cut have no keys, and the key 3 does nothing. The manual gives the keys 1 to 9 (p. 1043).
     - Clip > Multicam Switch > Switch to Angle n shows the angle in one part, with no cut.
       - The menu shows the key Alt+n, and Alt+1 works.
@@ -299,6 +299,7 @@
     - `multicam.cut` cuts, and `multicam.switch` switches. A switch takes a number, `next` or `previous`.
     - The grid shows the multicam clip on the highest video track at the playhead, else one on an audio track.
     - The grid shows each angle, also an angle with no file at the playhead. A click on any of them cuts.
+    - Alt+click on an angle switches the part at the playhead to that angle, with no cut. On macOS, it is Option+click.
     - A cut or a switch acts on the parts of multicam clips on unlocked tracks that the cut mode takes.
     - Cut to Angle 1 to 9 has no keys, as in Resolve. The keyboard settings can give them keys.
     - On Windows and Linux, the keys are Alt+1 to Alt+9, Ctrl+Shift+Left, Ctrl+Shift+Right, `Alt+Shift+[`, `Alt+Shift+]` and `Alt+Shift+\`.
