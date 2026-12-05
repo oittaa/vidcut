@@ -5457,6 +5457,17 @@ fn edited(
             let picks = ops::keyframes::chosen(p, &id, keys.as_deref())?;
             json!({ "clip": id, "keyframes": ops::keyframes::reverse(p, &id, &picks)? })
         }
+        Request::KeyframesScale {
+            clip,
+            keys,
+            time,
+            value,
+        } => {
+            let id = resolve_holder(p, clip, playhead)?;
+            let picks = ops::keyframes::chosen(p, &id, keys.as_deref())?;
+            let scaled = ops::keyframes::scale(p, &id, &picks, *time, *value)?;
+            json!({ "clip": id, "keyframes": scaled })
+        }
         Request::KeyframesStep { clip, keys, step } => {
             let shape = ops::keyframes::Shape::Step(step.step());
             shaped_keys(

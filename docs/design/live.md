@@ -1014,6 +1014,14 @@ The bar and the Jobs button:
   - `picked_loop` gives the repeat of the first selected keyframe of each value. It sets the check mark.
 - The Flat Handle button sets `Editor::flat_off`. Each ease of the editor goes through `send_eases`, which adds `"flat": false` while it is off.
   - The core turns the handles with `keyframes::tilt` after the ease (`Picture::tilt_ease` on a picture value). A turned key has no ease mark. `keyframes::reshape` keeps the handles of a key with no ease mark.
+- The tools of the graph are a `Tool` in `Editor::tool`. `hand_drag` moves the view. A click with Add Keyframes sends `keyframes.add`.
+- The Shape Box is a `ShapeBox`: its times, its values and its keyframes.
+  - A drag on a handle is a `Drag` of `Kind::Shape`. `scaled_of` gives the new keyframes, and `shown_lane` shows them (`Shift::scaled`).
+  - On release, `commit_shape` sends `keyframes.scale`. `ops::keyframes::scale` copies the keyframes, removes them and pastes them back at their new times and values.
+  - `keep_shape` keeps the size of the box when its keyframes change in another way. The box takes the keyframes inside it.
+- `paint_curve` draws the handles of the selected keyframes, or of all with Show Handles (`Editor::handles_all`). `tip_text` gives the curve tooltip.
+- A Shift-click on a curve selects from `Editor::anchor` to the clicked keyframe (`ranged`).
+- The In and Out fields of the bar (`strength_field`) send `keyframes.set` with one handle.
 - With the keys, Ctrl+V sends `keyframes.paste` with the selected clips while the clipboard holds keyframes (`Snapshot::key_clipboard`). It never pastes clips there.
 - Without the keys, Ctrl+V pastes no keyframes.
 - With the keys, Select All and Select Nothing change the selected marks, not the clips (`Workspace::select_editor_keys`).

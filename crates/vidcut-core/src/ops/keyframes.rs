@@ -8,13 +8,14 @@ use crate::effect_keys::Keyed;
 use crate::error::{Error, Result};
 use crate::generators::{Axis, CENTER, checked_center};
 use crate::keyframes::{
-    PictureValue, checked, checked_handle, clamped_pan, ease_mark, ease_of, put_pair, reshape, tilt,
+    PictureValue, checked, checked_handle, clamped_pan, ease_mark, ease_of, put_pair, reshape,
+    tilt, value_limits,
 };
 use crate::model::{
     Clip, ClipAudio, Ease, Effect, EffectValue, Generator, Gradient, Handle, KeyRepeat, KeyStep,
     Keyframe, LowerThirdLine, Picture, Project, Title, TitleKind,
 };
-use crate::request::{CopiedKey, EffectParam, KeyParam, KeyPicks, KeyValue};
+use crate::request::{CopiedKey, EffectParam, KeyParam, KeyPicks, KeyScale, KeyValue};
 use crate::validate::{GAIN, PAN};
 
 const ANCHOR_LINEAR: &str = "the anchor point's keyframes are linear: they take no ease or handles";
@@ -1123,17 +1124,7 @@ pub fn copy(p: &Project, id: &str, picks: &[ChosenKeys]) -> Result<Vec<CopiedKey
 
 pub fn reverse(p: &mut Project, id: &str, picks: &[ChosenKeys]) -> Result<Vec<Value>> {
     let whole = holder(p, id)?;
-    let times: Vec<i64> = picks
-        .iter()
-        .flat_map(|(param, frames)| {
-            let c = of_line(&whole, param.on_line().1);
-            frames
-                .iter()
-                .map(|f| c.key_time(*f).round() as i64)
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    let Some(at) = times.iter().copied().min() else {
+    let Some(at) = first_time(&whole, picks) else {
         return Err(Error::invalid(format!("{id} has no keyframes")));
     };
     let copied = copy(p, id, picks)?;
@@ -1165,6 +1156,118 @@ pub fn reverse(p: &mut Project, id: &str, picks: &[ChosenKeys]) -> Result<Vec<Va
         })
         .collect();
     paste(p, &ids, at, &reversed)
+}
+
+fn first_time(whole: &Clip, picks: &[ChosenKeys]) -> Option<i64> {
+    picks
+        .iter()
+        .flat_map(|(param, frames)| {
+            let c = of_line(whole, param.on_line().1);
+            frames
+                .iter()
+                .map(|f| c.key_time(*f).round() as i64)
+                .collect::<Vec<_>>()
+        })
+        .min()
+}
+
+pub fn scale(
+    p: &mut Project,
+    id: &str,
+    picks: &[ChosenKeys],
+    time: Option<KeyScale>,
+    value: Option<KeyScale>,
+) -> Result<Vec<Value>> {
+    if [time, value]
+        .into_iter()
+        .flatten()
+        .any(|s| !s.about.is_finite() || !s.by.is_finite() || s.by <= 0.0)
+    {
+        return Err(Error::invalid(
+            "a scale needs a number `about` and a `by` more than 0",
+        ));
+    }
+    if [time, value].into_iter().flatten().all(|s| s.by == 1.0) {
+        return Err(Error::usage(
+            "give `time` or `value` with a `by` other than 1",
+        ));
+    }
+    let whole = holder(p, id)?;
+    let Some(first) = first_time(&whole, picks) else {
+        return Err(Error::invalid(format!("{id} has no keyframes")));
+    };
+    let copied = copy(p, id, picks)?;
+    let far = (i64::MAX / 4) as f64;
+    let moved = copied
+        .iter()
+        .map(|k| {
+            let t = (first + k.offset) as f64;
+            let t = time.map_or(t, |s| s.about + (t - s.about) * s.by).round();
+            match t.abs() <= far {
+                true => Ok(t as i64),
+                false => Err(Error::invalid("the scale moves a keyframe too far")),
+            }
+        })
+        .collect::<Result<Vec<i64>>>()?;
+    for (i, k) in copied.iter().enumerate() {
+        if copied[..i]
+            .iter()
+            .zip(&moved)
+            .any(|(o, t)| o.param == k.param && *t == moved[i])
+        {
+            return Err(Error::invalid(
+                "two keyframes of a value would land on one frame",
+            ));
+        }
+    }
+    let Some(low) = moved.iter().copied().min() else {
+        return Err(Error::invalid(format!("{id} has no keyframes")));
+    };
+    let (tx, vx) = (time.map_or(1.0, |s| s.by), value.map_or(1.0, |s| s.by));
+    let stretch = |h: Option<Handle>| {
+        h.map(|h| Handle {
+            frames: h.frames * tx,
+            value: h.value * vx,
+        })
+    };
+    let mut scaled = Vec::new();
+    for (k, t) in copied.iter().zip(&moved) {
+        let plain = k.param.on_line().0;
+        let v = match (value, k.value) {
+            (None, v) => v,
+            (Some(s), KeyValue::Scalar(n)) => {
+                let n = s.about + (n - s.about) * s.by;
+                KeyValue::Scalar(match picture_param(plain) {
+                    Some(pv) => {
+                        let (low, high) = value_limits(pv);
+                        n.clamp(low, high)
+                    }
+                    None => Number::of(plain).limited(&of_line(&whole, k.param.on_line().1), n),
+                })
+            }
+            (Some(_), KeyValue::Pair(_)) => {
+                return Err(Error::invalid(
+                    "a value with two numbers takes no `value` scale",
+                ));
+            }
+        };
+        scaled.push(CopiedKey {
+            offset: t - low,
+            value: v,
+            in_handle: stretch(k.in_handle),
+            out_handle: stretch(k.out_handle),
+            ..*k
+        });
+    }
+    let ids = [id.to_string()];
+    for (param, frames) in picks {
+        let pick = Pick {
+            frames: Some(frames.clone()),
+            at: None,
+        };
+        on_line(p, &ids, *param, |p, param| remove(p, &ids, param, &pick))?;
+    }
+    paste(p, &ids, low, &scaled)
 }
 
 fn pastes_on_its_kind(c: &Clip, id: &str, k: &CopiedKey) -> Result<()> {
