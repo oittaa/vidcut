@@ -95,7 +95,13 @@ The Audio page follows the Fairlight page of the manual.
   - A track has one send to a bus at most. It has no send to a bus that it outputs to.
   - The plus button in the Bus Sends area of a strip lists the buses (pp. 3812, 3952).
     - A bus that the track outputs to or sends to is grey.
-    - A click adds a send to that bus and closes the menu. Ctrl+Click also adds one send only.
+    - A click adds a send to that bus and closes the menu.
+    - Ctrl+Click ticks a bus and keeps the menu open. It makes no send yet.
+    - A click after it closes the menu. It makes one send to the ticked buses and the clicked bus.
+    - Escape after it closes the menu, with no send.
+    - The window "Bus Sends - Audio 1" shows that send as one block, with the names of its buses, for example "Bus 3 + Bus 4".
+    - One Ctrl+Z removes that send from all its buses.
+    - vidcut: Ctrl+Click acts as a click. A send goes to one bus only ([todo](../todo/audio-page.md)).
   - vidcut: `track.set` refuses an output to a bus that the track sends to.
   - The Mixer shows each send as a rectangle with the name of its bus. The sends are in the order made.
   - The "v" menu of a send has Remove Bus Send, then the buses. The bus of the send has a tick. The other buses are grey.
