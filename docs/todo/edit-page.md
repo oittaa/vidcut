@@ -26,7 +26,8 @@
 - Insert of the Edit page: with both controls off on the destination tracks, V2 and A2 stay, also with their own controls on.
 - Measure a drop on the Edit page of a clip with picture and sound: on an audio track, and above the top video track.
 - Measure a Ctrl+Shift drop: which tracks open. Measure Alt or Shift with the Video/Audio switch on the other kind.
-- Measure Replace with source marks, with too few source frames, before frame 0, and the playhead after it.
+- Measure Replace with source marks, with too few source frames, on a gap between clips, and the playhead after it.
+- A Ctrl-drag of a timeline clip onto a clip stacked under or over it replaces that clip and copies its grade (pp. 985–986).
 - The Video Only and Audio Only overlays at the bottom of the Source Viewer picture, to drag from (p. 893).
 - Measure a slide past the room of a clip beside a block. A clip can go to no frames and leave the timeline.
 - In Trim mode, a click on the gap side of an edit selects the gap edge for `,` and `.`.
