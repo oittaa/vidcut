@@ -146,6 +146,7 @@ actions! {
     SmartInsert "smart_insert",
     Overwrite "overwrite",
     RippleOverwrite "ripple_overwrite",
+    FitToFill "fit_to_fill",
     CloseUp "close_up",
     PlaceOnTop "place_on_top",
     Append "append",
@@ -1223,7 +1224,9 @@ pub const SHORTCUTS: &[Shortcut] = &[
         "Smart Insert",
         Some(
             "Puts the source in at the cut nearest the playhead, so you never split a shot by \
-             accident. On Track 1 everything after it moves right to make room.",
+             accident. On Track 1 everything after it moves right to make room. On the Edit \
+             page, it is Insert: the source goes in at the playhead, and every track moves \
+             right.",
         ),
     ),
     own(
@@ -1245,6 +1248,16 @@ pub const SHORTCUTS: &[Shortcut] = &[
             "Swaps the clip under the playhead for the source, even when they're different \
              lengths. Everything after it moves, so nothing is cut short or left over. Use it \
              to try a better take.",
+        ),
+    ),
+    own(
+        Edit,
+        Action::FitToFill,
+        &["Shift+F11"],
+        "Fit to Fill",
+        Some(
+            "On the Edit page, changes the speed of the source so it fills the timeline In and \
+             Out, or the clip or gap under the playhead. Nothing else moves.",
         ),
     ),
     own(

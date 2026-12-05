@@ -11,6 +11,7 @@ enum Item {
     Media,
     Library,
     Index,
+    Keyframes,
     QuickExport,
     NoPreview,
     Jobs,
@@ -22,7 +23,13 @@ enum Item {
     FullScreen,
 }
 
-const LEFT: [Item; 4] = [Item::Media, Item::Library, Item::Index, Item::QuickExport];
+const LEFT: [Item; 5] = [
+    Item::Media,
+    Item::Library,
+    Item::Index,
+    Item::Keyframes,
+    Item::QuickExport,
+];
 
 const RIGHT: [Item; 8] = [
     Item::NoPreview,
@@ -35,12 +42,13 @@ const RIGHT: [Item; 8] = [
     Item::FullScreen,
 ];
 
-const LEAVING: [Item; 12] = [
+const LEAVING: [Item; 13] = [
     Item::FullScreen,
     Item::Help,
     Item::Inspector,
     Item::Meters,
     Item::Mixer,
+    Item::Keyframes,
     Item::Index,
     Item::Library,
     Item::Media,
@@ -74,7 +82,7 @@ impl Workspace {
                     && matches!(self.effects_page.page, Page::Audio | Page::Edit)
             }
             Item::Meters => self.project().is_some() && self.effects_page.page == Page::Audio,
-            Item::Library | Item::Index => {
+            Item::Library | Item::Index | Item::Keyframes => {
                 self.project().is_some() && self.effects_page.page == Page::Edit
             }
             _ => self.project().is_some(),
@@ -99,6 +107,14 @@ impl Workspace {
             Item::Library => self.left_button(ui, EditLeft::Effects, "Effects"),
             Item::Index => self.left_button(ui, EditLeft::Index, "Index"),
             Item::Media => ui.toggle_value(&mut self.audio_page.media, "Media"),
+            Item::Keyframes => {
+                let page = &mut self.edit_page;
+                let r = ui.toggle_value(&mut page.keyframes, "Keyframes");
+                if !page.keyframes {
+                    page.key_window = false;
+                }
+                r
+            }
             Item::Mixer if self.effects_page.page == Page::Audio => {
                 ui.toggle_value(&mut self.audio_page.mixer, "Mixer")
             }

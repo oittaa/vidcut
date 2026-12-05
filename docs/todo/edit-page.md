@@ -14,13 +14,17 @@
 - The Offline and Audio Track modes of the Source Viewer (p. 815).
 - The Multicam grid in the Source Viewer, while the Timeline Viewer shows the timeline (p. 1041).
 - Track heights and the timeline view options of the Edit page (pp. 824–827, 846–849, 853).
-- Full track headers: color, Source Track Selector, Lock, Sync Lock, Auto Select, Solo, Enable or Mute, type, name and clip count (pp. 823–824, 849–850, 903–908).
-- The edit buttons of the toolbar (p. 828).
+- A drag of the source destination controls, and their keys (pp. 896–897).
+- The keys of Auto Select and Lock: Option-F1 to F9, Option-Shift-1 to 9 and Option-Shift-F1 to F9 (pp. 905–907).
+- Auto Select in the gap delete, Mark Clip, Match Frame, Paste, the gap keys and the selection of edits (p. 906).
+- The track color in the Mixer and the audio meters (p. 823).
+- Replace Clip on the toolbar, with the Replace edit (p. 828).
+- Decide on the edit buttons of the Cut page under the Media Pool of the Edit page.
 - The preference "Timeline overlay retains the last performed action" (p. 820).
-- Insert on the Edit page cuts and moves the clips of all tracks (1 case). vidcut moves only Track 1.
 - Measure a drop from the Media Pool with Ctrl or Shift held.
-- Insert, Overwrite, Replace, Fit to Fill, Place On Top, Ripple Overwrite and Append at End, with F9 to F12 (pp. 889–890, 981–992).
-- Three- and four-point edits, split marks and preview marks (pp. 973–977).
+- Split marks and preview marks (pp. 973–974, 977).
+- The gap delete of the Edit page ripples only the tracks with Sync Lock on (p. 912).
+- Insert of the Edit page: with both controls off on the destination tracks, V2 and A2 stay, also with their own controls on.
 - Drag and drop of the Edit page: overwrite, Alt or Shift for picture or sound only, new tracks (pp. 890–896).
 - A slide of several selected clips with the Trim tool: contiguous clips slide as one (p. 1083).
 - A ripple of a gap with the Trim tool (p. 1062).
@@ -35,13 +39,11 @@
 - The scrub sound of the right clip during a roll with the Multiview Edit Preview (p. 1065).
 - Keyboard trims: the length of the fast nudge in the preferences, Shift+[ and Shift+], and E to extend (pp. 945, 1069–1070, 1088–1090).
 - Clip moves with the Selection tool: Shift for a track change only, Alt+Up and Alt+Down, and nudge (pp. 943–945).
-- Linked Selection on the toolbar, Position Lock and Sync Lock (pp. 828, 907–908, 913–917, 1074–1076).
 - Timeline > Selection Follows Playhead (p. 1110).
 - Measure Increase and Decrease Audio Level on a clip with volume keyframes, and on the Cut page (p. 1110).
 - Measure a Shift-click on a volume keyframe of another clip, and if the other selected keyframes stay (p. 1112).
 - Measure an Alt-drag on the volume overlay: whether it changes the level of the new keyframe, or only its time (p. 1113).
 - Measure which clip takes the volume keyframes that are copied on the timeline and pasted (p. 1113).
-- The Keyframe Editor in a window of its own (pp. 1258, 1260).
 - The Curve Editor button of an audio clip opens an audio Curve Editor (pp. 1109, 1112).
 - Flags, Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1012, 1031–1033).
 - Option and a double-click on a clip open a match frame of the clip (p. 947).

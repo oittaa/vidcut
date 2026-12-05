@@ -22,7 +22,7 @@
   - A Keyframes tab sits beside the Inspector. Both pages have it (pp. 636, 795, 1255).
   - The Timeline menu opens that tab.
   - `gui.show keyframes` opens that tab.
-  - Resolve opens the editor in a window of its own only on the Edit page (p. 1260).
+  - Resolve opens the editor in a window of its own only on the Edit page (p. 1260, [§2.1](#21-the-edit-page-pp-794795-810815-822823-1258-1260)).
   - The tab shows the item selected first, a clip or a subtitle.
   - When that item leaves the selection, the tab shows the next item selected, not the earliest on the timeline. Clips and subtitles share this order.
   - **Tracks** (pp. 1255–1256):
@@ -336,7 +336,7 @@
   - The two cannot both be on.
   - `gui.only` sets them. The choice lasts for this session.
 
-### 2.1 The Edit page (pp. 794–795, 810–815, 822–823)
+### 2.1 The Edit page (pp. 794–795, 810–815, 822–823, 1258, 1260)
 
 - `gui.page edit` shows the Edit page. Its button is between Cut and Effects in the page bar.
 - **Main areas** (p. 794):
@@ -347,8 +347,21 @@
   - Media, Effects, Index, Inspector and Mixer in the top bar show or hide their panels (pp. 794–795).
   - vidcut: `gui.show` and `gui.close` with `media`, `effects_library`, `edit_index`, `inspector` and `mixer` do the same.
   - vidcut: the Mixer shows at the right, above the timeline.
+  - Keyframes in the top bar opens the Keyframes and Curves Editor (p. 795).
+    - From left to right, the top bar has Media Pool, Effects Library, Index, Sound Library, Keyframes and Quick Export (pp. 794–795).
+    - vidcut: the buttons are Media, Effects, Index, Keyframes and Quick Export, in this order.
+    - vidcut: the editor shows at the left of the viewers. When Media, Effects or Index shows its browser, the editor is at the right of it.
+    - On the Edit page, `gui.show keyframes` opens the editor. `gui.close keyframes` closes it, also when it is in its own window.
+    - Timeline > Keyframes opens the editor too.
+  - Expand in the header of the editor opens it in a window of its own (pp. 1258, 1260). The Cut page has no Expand.
+    - Expand is between the zoom slider and the ⋯ menu (p. 1258).
+    - vidcut: Expand in the window, or the close button of the window, puts the editor back in its panel.
+    - vidcut: the window keeps its size and place.
+    - `gui.show keyframe_window` opens the window. `gui.close keyframe_window` puts the editor back. On other pages, both give an error.
   - vidcut: at first, the Media Pool shows and the Inspector is hidden.
-  - vidcut: the edit buttons of the Cut page are under the Media Pool. They stay there until the Edit page has its own ([todo](../todo/edit-page.md)).
+  - The timeline toolbar of the Edit page has Insert Clip, Overwrite Clip and Replace Clip (p. 828).
+    - vidcut: they are in the row over the timeline, with Snap, Linked Selection and Position Lock. Replace Clip is gray ([todo](../todo/edit-page.md)).
+  - vidcut: the edit buttons of the Cut page also stay under the Media Pool ([todo](../todo/edit-page.md)).
   - A double-click on a transition opens the Inspector when it is closed (p. 822).
   - vidcut: a double-click on a title or a subtitle opens the Inspector too.
 - **Effects Library** (pp. 794, 802–804):

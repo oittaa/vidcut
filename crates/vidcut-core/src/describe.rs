@@ -140,6 +140,7 @@ pub fn describe_at(
         "edit.insert" => format!("Insert {} at {}", d.source(), d.time("at")),
         "edit.overwrite" => format!("Overwrite {} at {}", d.source(), d.time("at")),
         "edit.ripple_overwrite" => format!("Ripple Overwrite {}", d.source()),
+        "edit.fit_to_fill" => format!("Fit to Fill {}", d.source()),
         "edit.place_on_top" => format!("Place On Top {} at {}", d.source(), d.time("at")),
         "edit.close_up" => format!("Close Up at {}", d.time("at")),
         "edit.source_overwrite" => format!("Source Overwrite {}", d.source()),
@@ -171,6 +172,7 @@ pub fn describe_at(
         "edit.delete" => format!("Delete {}{}", d.clips("clips"), d.place("clips", None)),
         "edit.delete_range" => format!("Delete {}", d.range("range")),
         "edit.close_gap" => format!("Close the gap at {}", d.time("at")),
+        "edit.delete_gaps" => "Delete Gaps".into(),
         "edit.move" => format!(
             "Move {} to {}{}",
             d.clips("clips"),

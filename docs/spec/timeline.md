@@ -56,6 +56,34 @@
 - On the Edit page, the Solo icon (S) is between Lock and Mute (p. 824).
 - On the Edit page, the S of an audio track header is the S of its Mixer strip. The Mixer shows each change at once.
 - On the Edit page, a video track header has no Solo (p. 824).
+- **On the Edit page** (pp. 823–824):
+  - The controls, from the left: Track Color, Source Track Selector, Lock, Sync Lock, Solo, and Enable Track or Mute.
+  - After them come the audio channel type, the name and the number of clips.
+  - The right-click menu has Change Track Color (p. 823). The current color has a tick.
+    - Its submenu has Default Color and 14 colors: Orange, Apricot, Yellow, Lime, Olive, Green, Teal, Navy, Blue, Purple, Violet, Pink, Tan and Beige.
+    - The manual says 16 colors (p. 823).
+    - Default Color is Blue on a video track and Green on an audio track.
+    - The header shows the color as a narrow bar at its left edge.
+    - vidcut: `track.set` with `color` sets it. An empty string gives Default Color.
+  - The source column of the Source Track Selector shows the tracks of the source. The destination column shows the tracks of the timeline (p. 823).
+    - A right-click in an empty source destination control opens a menu of the source destinations (p. 897).
+    - vidcut: the menu has V1 on a video track and A1 on an audio track. The choice makes the track the target.
+  - A click on the number of a track turns its Auto Select on or off (pp. 823, 905).
+    - A Shift-click turns all Auto Select controls of that type on or off. An Option-click leaves that control on and turns off the others of that type (p. 906).
+    - vidcut: Alt is the Option key. `track.set` with `auto_select` sets it.
+    - Auto Select is on at first, on a new timeline and on a new track.
+  - A Shift-click on a Lock locks or unlocks all tracks (p. 907).
+  - A Command-click on a Lock gives that track Position Lock. A click on that Lock ends it (p. 908).
+    - vidcut: Ctrl is the Command key on Windows and Linux. The Lock of a track with Position Lock is red.
+  - Sync Lock is on at first (p. 824). A Shift-click on one Sync Lock turns all Sync Locks of that type on or off (p. 913).
+    - Sync Lock is on at first also on a new track.
+    - vidcut: `track.set` with `sync_lock` sets it. Each Shift-click is one undo step.
+  - A Shift-click on Auto Select or Sync Lock gives all tracks of that type the opposite state of the clicked control. The tracks of the other type do not change.
+  - The name is "Video 1" or "Audio 1" at first. A click on it edits it, and Return keeps the new name (pp. 824, 849).
+    - vidcut: Esc keeps the old name. An empty name gives the first name back.
+  - The number of clips shows only when the track is tall enough (p. 824).
+    - vidcut: it shows under the name when the row has room for two lines.
+  - vidcut: the Edit page has no Enlarge. A track that the Cut page enlarges has its usual height on the Edit page.
 - The Mixer has Solo (p. 650).
 - **On the Cut page:**
   - The lower timeline has one header for each video and sound pair: V1 with A1, V2 with A2.
@@ -214,8 +242,15 @@
     - Off, a clip is selected and edited alone. The clips stay in their group.
     - The switch is the same for each timeline. It is not an undo step.
     - A split with the switch off cuts the clip alone. The part before the cut stays in the group. The part after the cut has no link.
-    - vidcut: the switch is in the timeline options of the Edit page and the Audio page. Off, the picture and the sound of an item show apart, each on its own track, as on the Edit page.
+    - vidcut: the switch is in the timeline options of the Edit page and the Audio page. The toolbar of the Edit page has it after Snap (p. 828).
+    - On the Edit page, each video track and each audio track has its own row and header, with the switch on or off (pp. 823–824).
+    - vidcut: on the Effects, Color and Export pages, the switch off shows the picture and the sound of an item apart, on their own tracks.
     - vidcut: each edit request that acts on clips by id takes `alone`, the same switch for one request.
+  - **Position Lock** (pp. 828, 907–908): a button on the timeline toolbar of the Edit page. With it on, the Lock of each track is red.
+    - No edit moves a clip left or right, and nothing ripples. Replace, slip, roll and effects still work (p. 907).
+    - vidcut: such an edit is refused, and the message names the track. `project.set` with `position_lock` sets the button.
+    - vidcut: a roll, a trim of one side that leaves a gap, Overwrite and a lift still work. Insert and a move to another track are refused ([todo](../todo/edit-page.md)).
+    - vidcut: Delete lifts the selected clips, and nothing ripples. A playhead inside a deleted clip goes to the start of the clip.
     - vidcut: the selection holds the clicked clip. With the switch on, the timeline draws its linked clips as selected too.
     - vidcut: off, the linked clips of an edited clip stay where they are. They do not follow Track 1 (D21).
   - **Out of sync** (p. 915): a linked clip that is out of sync shows a red box at the left of its name bar.

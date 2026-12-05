@@ -146,6 +146,10 @@ pub struct TrackProps {
     pub video_enabled: Option<bool>,
     pub render_cache: Option<bool>,
     pub name: Option<Option<String>>,
+    pub sync_lock: Option<bool>,
+    pub auto_select: Option<bool>,
+    pub color: Option<Option<String>>,
+    pub position_lock: Option<bool>,
 }
 
 pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
@@ -155,6 +159,9 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
         return Err(Error::invalid(format!("volume {v} dB outside -100..10 dB")));
     }
     let pan = props.pan.map(crate::keyframes::clamped_pan).transpose()?;
+    if let Some(Some(c)) = &props.color {
+        super::check_track_color(c)?;
+    }
     if let Some(Some(d)) = &props.duck {
         crate::duck::checked(p, id, d)?;
     }
@@ -281,6 +288,18 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
     }
     if let Some(v) = props.render_cache {
         t.render_cache = v;
+    }
+    if let Some(s) = props.sync_lock {
+        t.sync_lock = s;
+    }
+    if let Some(s) = props.auto_select {
+        t.auto_select = s;
+    }
+    if let Some(c) = &props.color {
+        t.color = c.clone();
+    }
+    if let Some(l) = props.position_lock {
+        t.position_lock = l;
     }
     if let Some(n) = &props.name {
         t.name = n.clone();
