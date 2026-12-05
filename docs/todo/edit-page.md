@@ -7,7 +7,10 @@
 - Track heights and the timeline view options of the Edit page (pp. 824–827, 846–849, 853).
 - Full track headers: color, Source Track Selector, Lock, Sync Lock, Auto Select, Solo, Enable or Mute, type, name and clip count (pp. 823–824, 849–850, 903–908).
 - The tools Selection (A), Trim (T), Dynamic Trim (W) and Blade (B) (pp. 827–828, 950, 1061–1063, 1085–1086).
-- The edit overlay of the Timeline Viewer, and the edit buttons of the toolbar (pp. 819–820, 828).
+- The edit buttons of the toolbar (p. 828).
+- The preference "Timeline overlay retains the last performed action" (p. 820).
+- Insert on the Edit page cuts and moves the clips of all tracks (1 case). vidcut moves only Track 1.
+- Measure a drop from the Media Pool with Ctrl or Shift held.
 - Insert, Overwrite, Replace, Fit to Fill, Place On Top, Ripple Overwrite and Append at End, with F9 to F12 (pp. 889–890, 981–992).
 - Three- and four-point edits, split marks and preview marks (pp. 973–977).
 - Drag and drop of the Edit page: overwrite, Alt or Shift for picture or sound only, new tracks (pp. 890–896).
