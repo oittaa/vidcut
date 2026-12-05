@@ -9463,6 +9463,7 @@ fn unpack_compound(
     at_project_rate(&inner, &mut t, &ids);
     for s in &mut t.tracks {
         s.automation = Default::default();
+        s.automation_armed = false;
     }
     let empty_tracks = HashMap::new();
     let ready = add_tracks(&mut inner, &t, true).and_then(|()| {
@@ -10103,6 +10104,7 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
                 track.pan = s.pan;
                 track.pan_on = s.pan_on;
                 track.automation = s.automation.clone();
+                track.automation_armed = s.automation_armed;
             }
         }
         let buses = p.buses().into_owned();

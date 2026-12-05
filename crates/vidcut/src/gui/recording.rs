@@ -1,11 +1,13 @@
 use eframe::egui::{self, Color32};
 use serde_json::json;
 use vidcut_core::automation::{Move, OnStop, Param, Point, RecordMode, Touch, line_at};
-use vidcut_core::model::{Project, Track};
+use vidcut_core::model::{OpenCompound, Project, Track};
 use vidcut_core::ops::recording::{self, Pass};
 
 use super::theme;
 use super::workspace::Workspace;
+
+type Owner = (std::path::PathBuf, Option<String>, Vec<OpenCompound>);
 
 #[derive(Debug, Default)]
 pub struct Recorder {
@@ -13,6 +15,7 @@ pub struct Recorder {
     holding: Vec<(String, Param)>,
     last: Option<i64>,
     heard: Vec<(String, f64)>,
+    owner: Option<Owner>,
 }
 
 pub(super) struct Recorded {
@@ -93,7 +96,23 @@ impl Workspace {
         Pass::of(p, self.snap.automation_glide_ms)
     }
 
+    fn pass_owner(&self) -> Option<Owner> {
+        let s = self.snap.project.as_ref()?;
+        let p = &s.project;
+        let timeline = p.timeline().map(|t| t.id.clone());
+        Some((s.path.clone(), timeline, p.compound_path.clone()))
+    }
+
     pub(super) fn follow_pass(&mut self) {
+        let owner = self.pass_owner();
+        if self.recording.moves.is_empty() {
+            self.recording.owner = owner;
+        } else if self.recording.owner != owner {
+            self.recording = super::recording::Recorder {
+                owner,
+                ..Default::default()
+            };
+        }
         let now = self.pass_frame();
         match (now, self.recording.last) {
             (Some(now), Some(last)) if now < last => self.end_pass(last),

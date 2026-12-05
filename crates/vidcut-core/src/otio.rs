@@ -1114,6 +1114,9 @@ fn export_with(
         if !t.effects_in {
             meta["effects_in"] = json!(false);
         }
+        if t.kind == TrackKind::Audio && t.automation_armed {
+            meta["automation_armed"] = json!(true);
+        }
         if let Some(d) = &t.dynamics {
             meta["dynamics"] = json!(d);
         }
@@ -1840,6 +1843,7 @@ pub struct ImportedTrack {
     pub sends: Vec<crate::model::BusSend>,
     pub vca: Option<String>,
     pub automation: crate::automation::Automation,
+    pub automation_armed: bool,
     pub name: Option<String>,
 }
 
@@ -1917,6 +1921,7 @@ impl ImportedTrack {
                 .ok()
                 .filter(|a: &crate::automation::Automation| audio && a.problem().is_none())
                 .unwrap_or_default(),
+            automation_armed: audio && meta["automation_armed"] == json!(true),
             name: match meta.get("name") {
                 Some(name) => name.as_str().map(String::from),
                 None => otio["name"]

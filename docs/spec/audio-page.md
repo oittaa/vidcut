@@ -489,8 +489,10 @@ The Audio page follows the Fairlight page of the manual.
   - vidcut: the Enables are Fader, Pan and Mute. A new project has Write, Touch Off, On Stop Hold and the three Enables on.
   - vidcut: `project.set` sets `automation_mode`, `automation_touch`, `automation_on_stop` and `automation_enables`. The project keeps them.
   - vidcut: the Arm button is at the right of the name of each Mixer strip. `track.set` with `automation_armed` sets it.
+  - vidcut: the project file keeps the arm of each track. An OTIO file keeps it in the `vidcut` metadata of the track.
   - vidcut: the Glide Time is Automation Glide Time on the Editing page of the preferences (`editing.automation_glide_ms`). A glide takes one frame at least.
   - vidcut: a pass records while the timeline plays forward. A jump back ends the pass, and a new pass starts.
+  - vidcut: a switch to another project, timeline or compound clip drops the moves of the pass. It writes nothing.
   - vidcut: at the stop, the GUI sends `automation.record` with the moves of the pass. It is one undo step.
   - vidcut: a pass writes a point on each frame of a move. Of a run of equal values, only its ends stay.
   - vidcut: a point one frame before the pass keeps the line before it.
