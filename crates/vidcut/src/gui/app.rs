@@ -306,6 +306,7 @@ impl eframe::App for App {
             self.viewer
                 .sync(&self.render, self.ws.want, self.ws.snap.show_upscale);
         self.ws.picture = Picture { texture, has_frame };
+        self.ws.other_picture = self.viewer.sync_other(&self.render, self.ws.other_want);
         self.ws.scope_pictures =
             self.viewer
                 .sync_scopes(&self.render, &self.ws.scope_want, self.ws.snap.scopes);

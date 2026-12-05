@@ -64,9 +64,11 @@ impl Workspace {
         match item {
             Item::NoPreview => self.snap.preview_error.is_some(),
             Item::Jobs | Item::Help => true,
-            Item::Media | Item::Meters | Item::Inspector => {
-                self.project().is_some() && self.effects_page.page == Page::Audio
+            Item::Media | Item::Inspector => {
+                self.project().is_some()
+                    && matches!(self.effects_page.page, Page::Audio | Page::Edit)
             }
+            Item::Meters => self.project().is_some() && self.effects_page.page == Page::Audio,
             _ => self.project().is_some(),
         }
     }
@@ -83,12 +85,18 @@ impl Workspace {
             Item::NoPreview => ui.label(RichText::new("no preview").color(theme::colors().error)),
             Item::Jobs => self.jobs_button(ui),
             Item::Transcription => ui.toggle_value(&mut self.transcription.open, "Transcription"),
+            Item::Media if self.effects_page.page == Page::Edit => {
+                ui.toggle_value(&mut self.edit_page.media, "Media")
+            }
             Item::Media => ui.toggle_value(&mut self.audio_page.media, "Media"),
             Item::Mixer if self.effects_page.page == Page::Audio => {
                 ui.toggle_value(&mut self.audio_page.mixer, "Mixer")
             }
             Item::Mixer => ui.toggle_value(&mut self.show_mixer, "Mixer"),
             Item::Meters => ui.toggle_value(&mut self.audio_page.meters, "Meters"),
+            Item::Inspector if self.effects_page.page == Page::Edit => {
+                ui.toggle_value(&mut self.edit_page.inspector, "Inspector")
+            }
             Item::Inspector => ui.toggle_value(&mut self.audio_page.inspector, "Inspector"),
             Item::Help => ui.toggle_value(&mut self.help.open, "Help"),
             Item::FullScreen => {

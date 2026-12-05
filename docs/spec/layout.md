@@ -140,7 +140,7 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
       - Undo removes the keyframe in one step. The item has no shortcut.
       - In an OTIO file, the keyframe is in the effect "Fairlight Clip Volume and Fades", in the value `volume`. Its time counts from the first frame of the clip.
       - In Resolve, the item is off on the Cut page. On the Fairlight page with no clip selected, it is off too.
-      - vidcut: the item works on the Cut page. On the other pages, it is off ([todo](../todo/edit-page.md)).
+      - vidcut: the item works on the Cut page and on the Edit page. On the other pages, it is off ([todo](../todo/edit-page.md)).
       - Not measured: the item during playback, on a locked track and with auto select off ([todo](../todo/keyframes.md)).
     - Mark > Delete Keyframe (Alt+]) removes the selected keyframes. With none selected, it removes the keyframes of the selected rows at the playhead.
     - Mark > Delete All Keyframes removes the selected keyframes. With none selected, it asks first. Then it removes all the keyframes of the selected rows.
@@ -280,6 +280,41 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
   - They are two icons at the left end of the row of edit buttons, above the upper timeline. Video Only is first.
   - The two cannot both be on.
   - `gui.only` sets them. The choice lasts for this session.
+
+### 2.1 The Edit page (pp. 794–795, 810–815, 822–823)
+
+- `gui.page edit` shows the Edit page. Its button is between Cut and Effects in the page bar.
+- **Main areas** (p. 794):
+  - The Edit page has three regions: the browsers at the left, the viewers at the top and the timeline at the bottom.
+  - With the browsers at half height, the Media Pool is at the top left, and the timeline has the full width.
+  - vidcut: the Media Pool is at half height.
+  - When the Inspector is open, the viewers move to the left of it (p. 822).
+  - Media, Inspector and Mixer in the top bar show or hide their panels (pp. 794–795). `gui.show` and `gui.close` with `media`, `inspector` and `mixer` do the same.
+  - vidcut: the Mixer shows at the right, above the timeline (not measured).
+  - vidcut: at first, the Media Pool shows and the Inspector is hidden (not measured).
+  - vidcut: the edit buttons of the Cut page are under the Media Pool. They stay there until the Edit page has its own ([todo](../todo/edit-page.md)).
+  - A double-click on a transition opens the Inspector when it is closed (p. 822).
+  - vidcut: a double-click on a title or a subtitle opens the Inspector too.
+- **Viewers** (pp. 810–815):
+  - The Source Viewer shows the clips of the Media Pool. The Timeline Viewer shows the frame at the playhead of the timeline (p. 810).
+  - vidcut: the Source Viewer is at the left, and the Timeline Viewer is at the right (not measured).
+  - A click in a viewer gives it the focus. Q moves the focus to the other viewer (pp. 795, 810).
+  - The name of the viewer with the focus shows in orange (p. 810).
+  - vidcut: the name shows in the accent color. `viewer.set` with `mode` gives the focus too.
+  - The title bar of the Timeline Viewer shows the name of the timeline (p. 813).
+  - The Source Viewer Mode menu has Source, Offline, Audio Track and Multicam (p. 815).
+  - vidcut: the Source Viewer has the modes of the Cut page viewer: Source Clip, Source Tape and Multi Source. The other modes are still to do ([todo](../todo/edit-page.md)).
+  - vidcut: the viewer without the focus shows the frame at its own playhead.
+  - vidcut: a click on that viewer only gives it the focus. The next click acts on its controls.
+  - vidcut: the Timeline Viewer shows no subtitles while the Source Viewer has the focus ([todo](../todo/edit-page.md)).
+  - Workspace > Single Viewer Mode hides the Source Viewer (p. 812). The one viewer shows the selected source clip or the frame of the timeline.
+  - vidcut: the one viewer shows the source or the timeline, as the focus picks.
+  - vidcut: `gui.close source_viewer` turns Single Viewer Mode on. `gui.show source_viewer` turns it off.
+  - vidcut: Full Screen shows the viewer with the focus.
+- **Timeline** (pp. 822–823):
+  - The timeline shows the timeline that is open (p. 822). Each track has a header at its left (p. 823).
+  - vidcut: the timeline is the lower timeline of the Cut page, with its track headers. The keyframe tray is under the tracks.
+  - vidcut: the Timeline Options, Timeline Actions and Edit Actions menus and the tools of the Cut page are at the top left of the timeline.
 
 ## Decisions
 

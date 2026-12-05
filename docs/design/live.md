@@ -351,6 +351,18 @@ The bar and the Jobs button:
   - `viewer_meter` puts its mute button past the right edge of the meter. The button takes no space in the panel.
 - The Export page and the Audio page hold the viewer on the timeline (`hold_timeline_viewer`). A switch to another page sets the earlier mode again (`free_viewer`).
 
+**The Edit page** ([spec §2.1](../spec/layout.md#21-the-edit-page-pp-794795-810815-822823)).
+
+- `edit_page_ui` draws the panels of the page. `EditPage` holds the switches of its Media tab, Inspector and Source Viewer.
+  - While the page shows, `gui.show` and `gui.close` set these switches (`EditPage::panel`).
+  - `Workspace::open_inspector` opens the Inspector of the page that shows.
+- `edit_viewers` draws the viewer with the focus as the Cut page draws its viewer (`viewer_panel`).
+  - `idle_viewer` draws the other viewer from a copy of the `Snapshot` with the mode of that viewer. Thus its controls show its own position and marks.
+  - With `idle`, `viewer_body` sends no request and changes no state of the viewer with the focus. The picture is `Workspace::other_picture`.
+  - A cover over the idle viewer is its last widget. Thus it takes each click and drag, and the controls under it do not act.
+  - A press on the cover sends `viewer.set`. Why: the requests of the controls act on the viewer with the focus.
+- The timeline is the lower timeline of the Cut page, with no upper timeline (`timeline_panel`, `upper_height`).
+
 **The Effects page** ([spec §8.19](../spec/compositions.md#819-compositions-pp-1332-1385-1403-1420-21082111-2472-2480-2483-24902492-2500)).
 
 - `EffectsPage` holds the page that shows, the selected nodes and the nodes of the two viewers of each clip (`viewed`). It also holds the state of the Node Editor and of a mask drag.

@@ -2293,8 +2293,9 @@ impl Workspace {
     }
 
     pub(super) fn audio_key_item(&mut self, ui: &mut egui::Ui) {
-        let on = self.snap.project.is_some()
-            && self.effects_page.page == vidcut_core::request::Page::Cut;
+        use vidcut_core::request::Page;
+        let on =
+            self.snap.project.is_some() && matches!(self.effects_page.page, Page::Cut | Page::Edit);
         if ui
             .add_enabled(on, egui::Button::new("Add Audio Keyframe"))
             .clicked()

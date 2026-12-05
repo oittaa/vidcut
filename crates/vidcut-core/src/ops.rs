@@ -293,6 +293,7 @@ pub(crate) fn block_clip(
         link: None,
         linked_at: None,
         color_group: None,
+        angle: None,
     }
 }
 
@@ -395,6 +396,7 @@ fn make_clip(p: &mut Project, src: &Source) -> Result<Clip> {
         link: None,
         linked_at: None,
         color_group: None,
+        angle: None,
     })
 }
 
@@ -418,6 +420,7 @@ fn compound_clip(p: &mut Project, src: &Source, cid: &str) -> Result<Clip> {
         )));
     }
     let frames = p.compound_frames(k);
+    let multicam = k.multicam;
     let (a, b) = src.range;
     if a < 0 || b > frames || a >= b {
         return Err(Error::invalid(format!(
@@ -429,6 +432,7 @@ fn compound_clip(p: &mut Project, src: &Source, cid: &str) -> Result<Clip> {
     c.source_in = a;
     c.video = video;
     c.compound = Some(cid.to_string());
+    c.angle = multicam.then_some(1);
     Ok(c)
 }
 

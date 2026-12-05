@@ -98,21 +98,22 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - The Cut page is for fast edits (Ch. 33–39, pp. 635–790). It has one viewer, an upper and a lower timeline, and the smart edit buttons.
   - The Edit page has the precise tools (Ch. 40–53, pp. 792–1141). It has a source viewer, a timeline viewer and one timeline with full track headers.
   - The chapters on effects, transitions, titles, speed, subtitles and keyframes are for both pages (Ch. 54–60, pp. 1143–1269).
-- vidcut has one editing page, the Cut page. It also has some tools of the Edit page. The Edit page is still to do ([todo](../todo/edit-page.md)).
+- vidcut has both pages ([§2.1](layout.md#21-the-edit-page-pp-794795-810815-822823)). The Cut page also has some tools of the Edit page. The [todo](../todo/edit-page.md) lists the parts of the Edit page that are still to do.
 - A rule with its pages in pp. 635–790 is for the Cut page. A rule from other pages names its page where the two pages differ.
 - The table sorts the editing features of vidcut by page. "Not named" means that the chapters of that page do not name the feature.
 - The vidcut column tells where vidcut has the feature now.
+  - The Edit page of vidcut shows the lower timeline of the Cut page. Thus each feature of that timeline is on both pages, also where the column says "Cut page".
   - "Moves" marks a feature of the Edit page only. It leaves the Cut page when vidcut has an Edit page.
   - "Keep asked" marks a feature of the Edit page that can stay on the Cut page too, if the owner agrees.
   - Where the Cut chapters only do not name a feature, its move waits for a measurement of the Cut page.
 
 | Feature | Cut page | Edit page | Spec | vidcut |
 |---|---|---|---|---|
-| Viewer | one viewer: Source Clip, Source Tape, Timeline (pp. 679–681) | a Source Viewer and a Timeline Viewer (pp. 810–820); Source Tape in the Source Viewer (p. 876) | §4.1 | Cut page |
-| Multi Source | yes (pp. 679, 682) | the Multicam mode of the Source Viewer (pp. 815, 1035–1048) | §4.1 | Cut page |
-| Transport, J/K/L, marks, timecode | yes (pp. 640, 687–693, 696, 716) | yes (pp. 816, 864, 869–872) | §4.2–§4.4 | Cut page |
-| Safe areas, Fast Review, full screen | yes (pp. 640, 682–688) | yes (pp. 817–819) | §4.5 | Cut page |
-| Timelines | an upper and a lower timeline (pp. 643–644) | one timeline (pp. 822–828) | §5 | Cut page |
+| Viewer | one viewer: Source Clip, Source Tape, Timeline (pp. 679–681) | a Source Viewer and a Timeline Viewer (pp. 810–820); Source Tape in the Source Viewer (p. 876) | §4.1 | both pages |
+| Multi Source | yes (pp. 679, 682) | the Multicam mode of the Source Viewer (pp. 815, 1035–1048) | §4.1 | both pages |
+| Transport, J/K/L, marks, timecode | yes (pp. 640, 687–693, 696, 716) | yes (pp. 816, 864, 869–872) | §4.2–§4.4 | both pages |
+| Safe areas, Fast Review, full screen | yes (pp. 640, 682–688) | yes (pp. 817–819) | §4.5 | both pages |
+| Timelines | an upper and a lower timeline (pp. 643–644) | one timeline (pp. 822–828) | §5 | both pages |
 | Fixed playhead | yes, on at first (pp. 689, 716) | an option of the view (pp. 824, 846–848) | D1 | Cut page |
 | Track headers | Enlarge, Lock, Mute, Video Enable (pp. 647, 678–679, 717) | color, Source Track Selector, Lock, Sync Lock, Solo, Enable or Mute, type, name (pp. 823–824, 849) | §5 | Cut page |
 | Solo in a track header | not named; the Mixer has Solo (p. 650) | yes (p. 824; measured) | §5 | Cut page; [moves](../todo/edit-page.md) |
@@ -160,14 +161,14 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Text-based editing | yes (p. 714) | yes (pp. 994–1009) | §8.13 | Cut page |
 | Titles, generators, effects | yes (pp. 762–766) | yes (pp. 1143–1156, 1175–1197) | §8.14, §8.16, §8.17 | Cut page |
 | Compound clips | not named | yes (pp. 1051–1055) | §8.18 | Cut page; [moves](../todo/edit-page.md) |
-| The Inspector | yes (pp. 733–755) | yes (pp. 918–940) | §8.15 | Cut page |
-| The Tools of the viewer | yes (pp. 766–771) | the overlay menu of the Timeline Viewer (p. 815) | §8.15, §8.16 | Cut page |
+| The Inspector | yes (pp. 733–755) | yes (pp. 918–940) | §8.15 | both pages |
+| The Tools of the viewer | yes (pp. 766–771) | the overlay menu of the Timeline Viewer (p. 815) | §8.15, §8.16 | both pages |
 | The Keyframes tab | yes (pp. 636, 1255) | yes, also in a window of its own (pp. 795, 1255, 1260) | §2 | Cut page |
-| The keyframe tray | yes (p. 1259) | yes (pp. 827, 1259) | §2 | Cut page |
-| Mark > Add Audio Keyframe | off (measured) | yes (measured) | §2 | Cut page; [moves](../todo/edit-page.md) |
+| The keyframe tray | yes (p. 1259) | yes (pp. 827, 1259) | §2 | both pages |
+| Mark > Add Audio Keyframe | off (measured) | yes (measured) | §2 | both pages; [moves](../todo/edit-page.md) |
 | The volume line on clips, its keyframes | no; measured | yes (pp. 1109, 1112–1113) | §9, D77, D81 | Cut page; the line: [keep asked](../todo/edit-page.md); the keyframes: [moves](../todo/edit-page.md) |
 | Fade handles on clips | no; measured | yes (pp. 1113–1114) | §9 | the Audio page |
-| The Mixer | yes (pp. 649–650) | yes (pp. 1125–1126) | §9 | Cut page |
+| The Mixer | yes (pp. 649–650) | yes (pp. 1125–1126) | §9 | both pages |
 | Ripple Delete Silence, Detect Scene Cuts | yes (pp. 690, 773) | yes (pp. 963, 1124) | §5, D29 | Cut page |
 | Boring Detector | yes (p. 690) | not named | §5 | Cut page |
 | Paste Attributes | yes (p. 702) | yes (pp. 1155–1156) | §8.26 | Cut page |
