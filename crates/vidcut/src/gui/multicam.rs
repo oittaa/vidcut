@@ -161,7 +161,11 @@ impl Workspace {
                 theme::colors().text_dim,
             );
         } else if let Some(i) = self.camera_grid(ui, area, &p, &cells, speed) {
-            self.cut_to_angle(i as u32 + 1);
+            let angle = i as u32 + 1;
+            match ui.input(|x| x.modifiers.alt) {
+                true => self.switch_angle(json!(angle), false),
+                false => self.cut_to_angle(angle),
+            }
         }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
