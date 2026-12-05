@@ -372,7 +372,7 @@
   - vidcut: the Timeline Options, Timeline Actions and Edit Actions menus and the tools of the Cut page are at the top left of the timeline.
 - **Timeline View Options** (pp. 824–827, 846–848):
   - The Timeline View Options menu is at the left end of the toolbar of the Edit page (pp. 827, 846).
-  - vidcut: it is the fourth menu at the top left of the timeline. On the Edit page, Timeline Options does not repeat its items.
+  - vidcut: it is the second menu at the top left of the timeline, after Timeline Options. On the Edit page, Timeline Options does not repeat its items.
   - Display Stacked Timelines shows the open timelines one over the other (p. 847). vidcut: still to do ([todo](../todo/edit-page.md)).
   - Display Subtitle Tracks shows or hides the subtitle tracks. A hidden subtitle track still shows its subtitles (p. 847).
   - Display Audio Waveforms shows or hides the waveforms. With the waveforms off, the audio tracks are minimized (p. 847).
@@ -395,11 +395,13 @@
     - vidcut: at first, Non-Rectified and Full Waveforms are on, and Waveform Borders is off.
   - The video track height slider sets the height of all video tracks. The audio track height slider sets all audio tracks (p. 847).
   - A drag of the top edge of a track header sets the height of that track (pp. 824, 848).
-  - The track heights do not depend on the view options. A track below the least height for its pictures shows as None (p. 848).
+  - The track heights do not depend on the view options. A track below the least height for filmstrips or thumbnails collapses into Simple view (p. 848).
+  - Each timeline keeps its own track heights (measured, 3 timelines).
   - View > Zoom Audio Waveform makes the waveforms larger or smaller, or resets them (p. 848).
   - vidcut: a track height goes from 22 to 300 points. At first, a video track is 80 points high and an audio track 60.
-  - vidcut: a slider sets each track of its kind, also the tracks with a height of their own. The heights of single tracks are not kept between runs.
-  - vidcut: a track lower than 40 points shows as None.
+  - vidcut: a slider sets each track of its kind, also the tracks with a height of their own.
+  - vidcut: each timeline and each open compound clip has its own heights. The heights are not kept between runs ([todo](../todo/edit-page.md)).
+  - vidcut: a track of 40 points or less shows as None.
   - vidcut: the tracks keep their heights. The rows scroll when they do not fit.
   - vidcut: each step of Zoom Audio Waveform is 1.25 times. The zoom goes from 0.25 to 8.
   - vidcut: `gui.timeline` sets each option and the height of each track. `gui.state` gives them.

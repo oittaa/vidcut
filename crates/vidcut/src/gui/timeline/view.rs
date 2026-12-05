@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::ops::RangeInclusive;
 use std::time::Instant;
 
@@ -7,7 +8,7 @@ use vidcut_core::request::{ClipView, Page, TimelineOptions};
 use vidcut_core::shortcuts::Action;
 
 use super::paint::Wave;
-use super::{LEAST_ROW, LOWER_SUBTITLE, LOWER_SUBTITLE_MINIMIZED, Layout, Rows};
+use super::{LEAST_ROW, LOWER_ROWS, LOWER_SUBTITLE, LOWER_SUBTITLE_MINIMIZED, Layout, Rows};
 use crate::gui::workspace::Workspace;
 use crate::live::PlayerId;
 
@@ -20,21 +21,69 @@ const WHEEL_HEIGHT: f32 = 0.25;
 const DIVIDER: f32 = 3.0;
 const PLAYHEAD_GRAB: f32 = 6.0;
 
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct TrackHeights {
+    video: f32,
+    audio: f32,
+    tracks: HashMap<String, f32>,
+}
+
+impl Default for TrackHeights {
+    fn default() -> Self {
+        Self {
+            video: LOWER_ROWS[1],
+            audio: LOWER_ROWS[2],
+            tracks: HashMap::new(),
+        }
+    }
+}
+
+impl TrackHeights {
+    fn of(&self, kind: TrackKind) -> f32 {
+        match kind {
+            TrackKind::Video => self.video,
+            TrackKind::Audio => self.audio,
+        }
+    }
+
+    pub(crate) fn tracks(&self) -> &HashMap<String, f32> {
+        &self.tracks
+    }
+}
+
+fn shown_key(p: &Project) -> Option<&str> {
+    p.checked_out_compound().or_else(|| p.open_id())
+}
+
 impl Workspace {
+    pub(super) fn shown_heights(&self) -> Option<&TrackHeights> {
+        let key = shown_key(self.project()?)?;
+        self.timeline.heights.get(key)
+    }
+
+    fn heights_mut(&mut self) -> Option<&mut TrackHeights> {
+        let key = shown_key(self.project()?)?.to_string();
+        Some(self.timeline.heights.entry(key).or_default())
+    }
+
+    pub(super) fn kind_row(&self, kind: TrackKind) -> f32 {
+        match self.shown_heights() {
+            Some(h) => h.of(kind),
+            None => TrackHeights::default().of(kind),
+        }
+    }
+
     fn edit_rows(&self) -> bool {
         self.effects_page.page == Page::Edit
     }
 
     pub(super) fn row_height(&self, t: &Track) -> f32 {
-        let o = &self.timeline.options;
-        if t.kind == TrackKind::Audio && !o.waveforms {
+        if t.kind == TrackKind::Audio && !self.timeline.options.waveforms {
             return LEAST_ROW;
         }
-        let usual = match t.kind {
-            TrackKind::Audio => o.audio_height,
-            TrackKind::Video => o.video_height,
-        };
-        self.timeline.heights.get(&t.id).copied().unwrap_or(usual)
+        self.shown_heights()
+            .and_then(|h| h.tracks.get(&t.id).copied())
+            .unwrap_or_else(|| self.kind_row(t.kind))
     }
 
     pub(super) fn subtitle_row(&self) -> Option<f32> {
@@ -105,8 +154,9 @@ impl Workspace {
         if let Some(h) = set.audio_height {
             self.kind_height(TrackKind::Audio, h);
         }
-        for (id, h) in &set.track_heights {
-            self.timeline.heights.insert(id.clone(), *h);
+        if let Some(heights) = self.heights_mut() {
+            let set = set.track_heights.iter().map(|(id, h)| (id.clone(), *h));
+            heights.tracks.extend(set);
         }
         if self.timeline.options != before {
             self.timeline.options.save();
@@ -114,18 +164,20 @@ impl Workspace {
     }
 
     fn kind_height(&mut self, kind: TrackKind, h: f32) {
-        let o = &mut self.timeline.options;
-        match kind {
-            TrackKind::Video => o.video_height = h,
-            TrackKind::Audio => o.audio_height = h,
-        }
         let p = self.shown_project();
+        let Some(heights) = self.heights_mut() else {
+            return;
+        };
+        match kind {
+            TrackKind::Video => heights.video = h,
+            TrackKind::Audio => heights.audio = h,
+        }
         let other = |id: &String| {
             p.as_ref()
                 .and_then(|p| p.track(id))
                 .is_some_and(|t| t.kind != kind)
         };
-        self.timeline.heights.retain(|id, _| other(id));
+        heights.tracks.retain(|id, _| other(id));
     }
 
     pub(super) fn view_options_menu(&mut self, ui: &mut egui::Ui) {
@@ -143,34 +195,19 @@ impl Workspace {
         ui.checkbox(&mut o.non_rectified, "Non-Rectified Waveforms");
         ui.checkbox(&mut o.full_waveforms, "Full Waveforms");
         ui.checkbox(&mut o.waveform_borders, "Waveform Borders");
+        if *o != before {
+            o.save();
+        }
         ui.separator();
-        let mut sizes = [
-            (TrackKind::Video, o.video_height),
-            (TrackKind::Audio, o.audio_height),
-        ];
-        let mut done = false;
-        for (kind, h) in &mut sizes {
+        for kind in [TrackKind::Video, TrackKind::Audio] {
             let name = match kind {
                 TrackKind::Video => "Video Tracks",
                 TrackKind::Audio => "Audio Tracks",
             };
-            let r = ui.add(egui::Slider::new(h, ROWS).text(name));
-            done |= r.drag_stopped() || (r.changed() && !r.dragged());
-        }
-        if *o != before {
-            o.save();
-        }
-        for (kind, h) in sizes {
-            let now = match kind {
-                TrackKind::Video => self.timeline.options.video_height,
-                TrackKind::Audio => self.timeline.options.audio_height,
-            };
-            if h != now {
+            let mut h = self.kind_row(kind);
+            if ui.add(egui::Slider::new(&mut h, ROWS).text(name)).changed() {
                 self.kind_height(kind, h);
             }
-        }
-        if done {
-            self.timeline.options.save();
         }
     }
 
@@ -210,7 +247,14 @@ impl Workspace {
         if !self.edit_rows() {
             return;
         }
-        self.timeline.heights.retain(|id, _| p.track(id).is_some());
+        let Some(all) = self.project_shared() else {
+            return;
+        };
+        let kept = |k: &String| all.find_timeline(k).is_some() || all.compound(k).is_some();
+        self.timeline.heights.retain(|k, _| kept(k));
+        if let Some(heights) = self.heights_mut() {
+            heights.tracks.retain(|id, _| p.track(id).is_some());
+        }
         let press = ui.input(|i| i.pointer.press_origin());
         for row in &rows.rows {
             let Some(t) = p.track(&row.track) else {
@@ -242,7 +286,9 @@ impl Workspace {
                 (resp.dragged(), held, press, resp.interact_pointer_pos())
             {
                 let h = (from + press.y - at.y).clamp(LEAST_ROW, TALLEST_ROW);
-                self.timeline.heights.insert(row.track.clone(), h);
+                if let Some(heights) = self.heights_mut() {
+                    heights.tracks.insert(row.track.clone(), h);
+                }
             }
             if resp.drag_stopped() {
                 self.timeline.resizing = None;
@@ -273,15 +319,10 @@ impl Workspace {
         let Some(kind) = kind.filter(|_| dy != 0.0) else {
             return true;
         };
-        let o = &self.timeline.options;
-        let now = match kind {
-            TrackKind::Video => o.video_height,
-            TrackKind::Audio => o.audio_height,
-        };
+        let now = self.kind_row(kind);
         let h = (now + dy * WHEEL_HEIGHT).clamp(LEAST_ROW, TALLEST_ROW);
         if h != now {
             self.kind_height(kind, h);
-            self.timeline.options.save();
         }
         true
     }

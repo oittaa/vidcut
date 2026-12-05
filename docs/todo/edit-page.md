@@ -7,6 +7,7 @@
 - Display Stacked Timelines: the open timelines as tabs, one over the other (pp. 826, 847).
 - Viewer Background in Timeline View Options: Checkerboard, Black, Grey and Alert Red (p. 847).
 - Measure Display Scaled Waveforms (p. 847).
+- Measure whether a project keeps the track heights of each timeline after it opens again.
 - Measure the first state of the four Audio View Options (p. 847).
 - A horizontal scroll bar under the timeline, with a mark for the playhead out of view (pp. 824, 853).
 - Show Playhead Shadow, with its two lengths in the preferences (p. 825).

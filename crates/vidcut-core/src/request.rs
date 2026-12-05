@@ -9114,16 +9114,18 @@ pub struct TimelineOptions {
     /// Display Subtitle Tracks: the Edit page shows the subtitle tracks.
     #[serde(default)]
     pub subtitle_tracks: Option<bool>,
-    /// The height of each video track of the Edit page, 22 to 300 points.
-    /// It also sets the tracks with a height of their own.
+    /// The height of each video track of the open timeline on the Edit
+    /// page, 22 to 300 points. It also sets the tracks with a height of
+    /// their own. Each timeline keeps its own heights.
     #[serde(default)]
     pub video_height: Option<f32>,
-    /// The height of each audio track of the Edit page, 22 to 300 points.
-    /// It also sets the tracks with a height of their own.
+    /// The height of each audio track of the open timeline on the Edit
+    /// page, 22 to 300 points. It also sets the tracks with a height of
+    /// their own.
     #[serde(default)]
     pub audio_height: Option<f32>,
-    /// Heights of single tracks of the Edit page, 22 to 300 points, by
-    /// track id.
+    /// Heights of single tracks of the open timeline on the Edit page, 22
+    /// to 300 points, by track id.
     #[serde(default)]
     pub track_heights: BTreeMap<String, f32>,
     /// Where the fixed playhead of the Edit page stands: 0.1 (left) to 0.9

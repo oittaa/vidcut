@@ -493,10 +493,11 @@ The bar and the Jobs button:
 **Timeline view of the Edit page** ([spec](../spec/layout.md#21-the-edit-page-pp-794795-810815-822823)).
 
 - `crates/vidcut/src/gui/timeline/view.rs` holds the Timeline View Options of the Edit page. `Options` keeps them in `timeline.json`.
-- `Workspace::row_height` gives the height of a track. It is the height in `TimelineView::heights`, else `Options::video_height` or `Options::audio_height`.
+- `TimelineView::heights` holds a `TrackHeights` for each timeline and compound clip, by its id: the height of each kind and of single tracks.
+- `Workspace::row_height` gives the height of a track. It is the height of that track, else the height of its kind (`Workspace::kind_row`).
   - With Display Audio Waveforms off, an audio track has `LEAST_ROW`.
 - `Rows::layout` takes the heights as `Heights`. On the Edit page, `fit` is off: the tracks keep their heights, and the rows scroll.
-- `TimelineView::heights` is not kept between runs. `Workspace::track_dividers` drops the heights of removed tracks.
+- `TimelineView::heights` is not kept between runs. `Workspace::track_dividers` drops the heights of removed timelines, compound clips and tracks.
 - `Workspace::track_dividers` adds a strip on the top edge of each track header, after the headers. A drag of the strip sets the height of that track.
 - `Workspace::height_wheel` takes Shift and the wheel before `Workspace::wheel` scrolls.
 - `Workspace::view_drag` runs before `Workspace::start_drag`. A middle drag pans. A drag of the head of the fixed playhead sets `Options::fixed_at`, which `Workspace::fixed_x` reads.
