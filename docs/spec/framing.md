@@ -119,6 +119,7 @@
     - After the subject leaves the frame, the move holds its last place.
   - A tight box and a loose box on the same person give different moves.
   - The move does not jump at a shot change. It can pan across the cut over 22 to 45 frames ([gotchas](../gotchas.md#resolves-edits)).
+  - Reframe can set no keyframes on a clip.
 - vidcut:
   - `picture.reframe` moves the picture of one or more clips of video files, and stores the move as Position keyframes.
     - Without `reference` and `subject`, it follows the point of each frame that stands out most. A saliency model (UNISAL, with its weights for the DHF1K videos) makes a map of each frame.

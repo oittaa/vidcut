@@ -303,6 +303,7 @@
   - Track 1 can go when another track of its kind exists. Then V2 becomes V1.
   - vidcut: on the Audio page, Delete Track on the last audio track does nothing, and no window shows ([gotchas](../gotchas.md#resolves-edits)).
   - vidcut: the destination track and the enlarged track keep their track after the numbers change.
+  - vidcut: Delete Track on a locked track, or on a pair with a locked track, is refused, and the tracks stay ([todo](../todo/edit-page.md)).
   - **The track fader** has 66 px of travel:
     - The top is +10 dB. The bottom is minus infinity.
     - The table gives the place in px from the top, and the dB there.

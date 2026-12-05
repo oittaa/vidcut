@@ -17,10 +17,11 @@
   - An OTIO export writes `SoloOn` in the `Resolve_OTIO` metadata of each audio track. A video track has only `Locked`.
   - An OTIO export writes Mute as `"enabled": false` on the track. An OTIO import restores Solo and Mute.
   - **Solo Safe** (p. 3965):
-    - Ctrl+Shift+click (Cmd+Shift+click on a Mac) on a Solo button turns Solo Safe on or off.
-    - A Solo Safe track is heard also while other tracks are soloed.
+    - vidcut: Ctrl+Shift+click (Cmd+Shift+click on a Mac) on a Solo button turns Solo Safe on or off. The button is blue while it is on.
+    - vidcut: a Solo Safe track is heard also while other tracks are soloed. This applies to the export too.
   - **Exclusive Solo** (p. 3965):
-    - It is a switch, off at first.
+    - vidcut: it is a switch, off at first. On, a click that solos a track takes the solo off each other track.
+    - vidcut: it does not take the solo off a Solo Safe track.
   - vidcut: the menu of the Mixer has the Exclusive Solo switch. The switch stays between runs, and `gui.timeline` sets it.
   - vidcut: `track.set` takes `solo_safe`, and `exclusive` with `solo`.
   - vidcut: an OTIO export keeps Solo Safe in vidcut's own track metadata. While a track is soloed, the export gives the note `solo_safe_kept`.
@@ -631,8 +632,7 @@
   - vidcut: the playback starts the track Dialogue Leveler again at each seek and at each change of the project.
   - vidcut: an OTIO file keeps the track Dialogue Leveler in the metadata of vidcut. Its export tells that other editors do not hear it.
 - **Compressor** (pp. 3946–3947):
-  - Its values (pp. 3946–3947):
-    - Knee rounds the curve around the threshold.
+  - Knee rounds the curve around the threshold.
   - vidcut: the Compressor row of the Audio section and `clip.set` set `compressor`.
   - vidcut: the compressor of a clip has the processor, the ranges and the Mix of the Compressor of the Track Dynamics.
   - vidcut: the Makeup Gain of a clip compressor goes from 0 to 24 dB. It raises the compressed sound before the Mix.

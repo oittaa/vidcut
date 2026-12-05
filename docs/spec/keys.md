@@ -19,6 +19,7 @@
     - A press of such a key does none of these actions.
     - The manual tells of a warning dialog on such a press (p. 126). Resolve opens no dialog.
     - At the application level, vidcut names the key and its actions in the status line.
+    - vidcut: at a panel level, such a key does its application action, as a key with no action there does.
     - For one pair, Resolve does Add Marker and not Mark In. vidcut does neither ([todo](../todo/shortcuts.md)).
   - A key works at one level: the application, or a panel (pp. 123–124). The keys of the panel that has the focus go first. A key with no action there does its application action.
   - The Media Pool has no level of its own. Its Remove Clips command is the Delete command of the application, with the same keys.
@@ -33,7 +34,7 @@
 - The on-screen keyboard is under the dropdown of the key sets (p. 122):
   - A click on a modifier key turns it on or off. A click on another key selects it.
   - The Active Key list under the keyboard shows the actions of that key with these modifiers, at each level (p. 122). `keys.list` with `key` gives the same list.
-  - The picture on p. 122 shows a diagonal and a number on a key that has an action with the modifiers that are on.
+  - The picture on p. 122 shows a diagonal and a number on a key that has an action with the modifiers that are on. vidcut gives such a key a lighter color.
 - Key sets (pp. 122, 124):
   - A key set gives keys to actions. vidcut's own set is the table.
   - The table gives the keys of the built-in DaVinci Resolve preset. This applies to the actions that have a command of Resolve. The keypad keys are not in it ([todo](../todo/egui-keypad-keys.md)).
@@ -42,7 +43,7 @@
   - The dropdown shows "*" after the name of the set when the keys of the window differ from that set.
   - A changed key has a button that puts back the key of the set.
   - With changes, a pick of another set asks "Discard Changes?", with Cancel and Discard. Cancel has the focus.
-  - With a draft, the bottom of the window has Cancel and Save.
+  - vidcut: with a draft, the bottom of the window has Cancel and Save. Without a draft, it has Close.
   - With a draft, Cancel and a close of the window ask "Discard Changes?", with Cancel and Discard. Cancel has the focus. Discard closes the window.
   - When the window opens again, it shows the keys in force.
   - vidcut: in the window, Undo and Redo go back and forward through the changes of the draft.
@@ -55,7 +56,7 @@
   - It saves the keys of the window under that name. That set is then in force.
   - A user's set keeps the built-in set that it changes, its base. A new set gets the base of the set in the window.
   - Save puts the keys of the window in force. With changed keys of a user's set, it writes them into that set first.
-  - Save without changed keys puts the picked set in force.
+  - vidcut: Save without changed keys puts the picked set in force. After Save, the window stays open.
   - On a changed built-in set, Save asks for a name, as Save As New Set… does. A built-in set does not change.
   - Export Set (`keys.export`) writes a set to a key file. The file name that it offers is the name of the set and " Keys.txt".
   - Import Set… (`keys.import`) adds the set of a key file, with the name of the file. The imported set is then in force.
@@ -90,6 +91,7 @@
     - The commands that vidcut does not have.
     - The keypad keys, which vidcut can't tell apart ([todo](../todo/egui-keypad-keys.md)).
     - Meta outside macOS, where vidcut has no such modifier.
+  - vidcut: an import drops the draft without a question.
   - A delete of the set in force puts vidcut's own set in force, with its keys.
   - Reset puts back the keys of the set in force.
   - The built-in sets are vidcut's own set and the sets of other editors (p. 122): Adobe Premiere Pro, Apple Final Cut Pro X, Avid Media Composer and Pro Tools.

@@ -372,7 +372,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - Smart Insert, Place On Top, Ripple Overwrite and Append: with In and Out.
     - Append clears them, though it does not use them.
     - One undo gives back the edit, the marks and the playhead together.
-    - vidcut clears the marks there too.
+    - vidcut: the other edit functions with a lone In or Out also clear the marks ([todo](../todo/edit-page.md)).
   - Ripple Overwrite (Shift+F10) with marks past the end of Track 1 clears them on both pages.
     - The page changes nothing.
     - One undo gives the marks back.

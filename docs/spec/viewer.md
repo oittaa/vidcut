@@ -62,13 +62,14 @@
       - Ripple Overwrite: from the start of the clip at the playhead, or from the timeline In. Later clips move.
       - Place On Top: from the playhead, or from the timeline In.
     - Place On Top and Ripple Overwrite keep the clip's length between timeline marks.
-    - Source Overwrite has no empty part, because it lines up by file timecode (`grid`):
+    - Source Overwrite has no empty part. It lines up by file timecode (`grid`):
       - The reference is the clip under the playhead if it shows part of the marks, or of the file with no marks. Else it is the first clip that does.
       - The playhead goes to the clip's end, also on a new track.
   - An edit in the view of one camera uses the marks of the file. With no marks, it takes the whole file. Then the grid comes back.
   - Escape leaves the view of one camera, as the close button does.
   - Multi Source keeps its own active camera and position. A clip open in Source Clip does not change them.
-  - F10 Overwrite in the grid places the marks' part at the playhead, with no empty part.
+  - vidcut: F10 Overwrite in the grid places the marks' part at the playhead, with no empty part. With no marks, it places the whole file.
+  - vidcut: a bin with no video files opens an empty grid.
 - **Timeline** (p. 681):
   - The Viewer shows the timeline at its playhead, with no scroll area.
   - Icons mark the first and the last frame of a clip.

@@ -485,6 +485,7 @@
     - An import reads these keys only without Bezier handles.
   - `picture.set` takes `anchor`. `picture.clear` with `transform` puts it back in the middle.
 - **D93. Pitch and yaw** (§8.15; pp. 735, 767).
+  - The project file leaves a pitch or a yaw of 0 out.
   - The lean is a projective divide about the middle. There is no cosine foreshortening.
   - Positive pitch puts the top farther away, and the bottom closer.
   - Positive yaw puts the left closer, and the right farther.

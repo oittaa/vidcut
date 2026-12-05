@@ -6,30 +6,34 @@ The Audio page follows the Fairlight page of the manual.
 
 - **The page:**
   - The status bar has an Audio button between Color and Export. `gui.page` with `audio` shows the page.
-  - The viewer of the page shows the timeline.
+  - vidcut: the viewer of the page shows the timeline. Q does not switch it to a source.
 - **Layout** (pp. 3748–3749, 3767, 3771):
-  - The meter panel is at the top. It has a meter for each audio track, the meter of the mix and the loudness meter (§9).
-  - The rows of the audio tracks are in the middle.
-  - The Media tab is at the left.
-  - At the start, the meters and the Mixer show.
+  - vidcut: the meter panel is at the top. It has a meter for each audio track, the meter of the mix and the loudness meter (§9). The viewer is at its right.
+  - vidcut: the rows of the audio tracks are in the middle. The Mixer is at the right of the rows.
+  - vidcut: the Media tab is at the left. The Inspector is at the right of the Mixer.
+  - vidcut: at the start, the meters and the Mixer show. The Media tab and the Inspector do not show.
   - The status bar has a switch for each panel: Media, Mixer, Meters and Inspector. The page keeps these switches apart from the other pages.
   - `gui.show` and `gui.close` with `media`, `mixer`, `meters` and `inspector` show and hide the panels of the page. `gui.state` gives them.
   - While the meter panel shows, the Mixer of the page has no loudness meter.
 - **Rows** (pp. 3749–3751):
-  - Each audio track has a row. A1 is at the top.
+  - vidcut: each audio track has a row. A1 is at the top. Video tracks have no row.
+  - vidcut: a clip shows its waveform, its name, and its volume line with its keyframes (§9).
   - A clip shows a lane for each channel of its track, not of the clip. The lanes divide the height of the row. They have no label.
     - Each lane shows the waveform of its channel. A silent channel shows a flat line.
     - vidcut: a clip of one channel shows its waveform in each lane. A lane past the channels of the clip is empty.
   - A click in one lane selects the clip. A trim in one lane trims all its lanes.
-  - The rows keep their height.
+  - vidcut: a sound clip that is linked to a picture shows on its own row.
+  - vidcut: the rows keep their height. With more rows than room, the rows scroll.
   - The edits of the Cut page act on the rows: select, move, trim, split, delete and the volume line.
-  - A drag on the edge of a sound clip is a trim, not an audio-only roll.
+  - vidcut: a drag on the edge of a sound clip is a trim, not an audio-only roll. Linked Selection acts on it as on the Cut page (§6).
   - A drag below the last row puts the clip on a new audio track.
   - The Timeline Options, Timeline Actions and Edit Actions menus and the tools of the Cut page are at the left of the ruler.
 - **Track header** (pp. 3752–3753):
+  - vidcut: it has the track number, the name, Lock, Solo, Mute, the fader value and a meter.
   - It shows the type of the track, as on the Edit page (§6).
   - Its Solo button acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9).
-  - The fader value is the fader of the Mixer, in dB. A drag up or right raises it.
+  - vidcut: the fader value is the fader of the Mixer, in dB. A drag up or right raises it. A typed value sets it.
+  - vidcut: a click on the header makes the track the target of the edit functions.
   - Its right-click menu has Add Audio Track, Delete Track and Change Track Type to (§6).
 
 ### 9.2 Buses (pp. 3802, 3810, 3812, 3813, 3930, 3938, 3952, 3953, 3960, 4124)

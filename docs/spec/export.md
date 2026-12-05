@@ -463,10 +463,11 @@
   - `more_outputs` of `render.add`, `render.update`, `export.start` and `export.plan` holds the additional outputs. Each has `container`, `codec`, `encoder`, `profile` and `folder`.
   - The Render Settings have the menu item, the tabs and the rows of the Deliver page. The pencil of a job loads its additional outputs.
   - An additional output has no Data burn-in row ([gaps](../todo/gaps.md)).
-  - Type shows for ProRes.
+  - Type shows for ProRes. It also shows for DNxHR, TIFF and OpenEXR, the other formats with fixed profiles.
   - With additional outputs, the Format menu of tab 1 has only the formats that hold video. The Preset menu greys the presets with no video.
   - An additional output gets the audio of output 1 when its format takes that codec, else no audio.
   - An additional output gets the `quality` of output 1. With a `bitrate` on output 1, it gets no bit rate.
+  - Its codec then gives its default quality.
   - An additional output gets the subtitle streams of output 1. Burned-in subtitles are in the picture of each output.
   - `render.add`, `render.update` and `export.start` refuse two outputs with the same path. `export.plan` gives the note `written_twice`.
   - The text of the prompt has no "Please".

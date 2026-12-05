@@ -198,6 +198,7 @@
     - vidcut: a double-click on an empty part of a track or its curve adds a keyframe at the frame under the pointer, inside the clip.
       - A double-click outside the clip adds nothing.
       - The playhead moves to the new keyframe.
+    - The curve of a value shows under its track.
     - vidcut: the bar under the tracks shows the selected keyframe: the name of the value, the time, the value, the ease and Delete.
       - The value is in the units of the Inspector.
       - With two or more keyframes selected, the bar shows their number, their ease and Delete.

@@ -183,6 +183,11 @@
   - A Triangle has corners at the sides of the frame, from triangles with a middle off the frame. The distance of that middle from the frame counts in column steps.
     - At 0.585 of a step or less, each corner has the box at its own middle, clamped into the frame. At 0.691 or more, Resolve changes the corners.
     - vidcut takes the box at the middle of the pixel's own triangle, clamped into the frame, at each distance.
+  - A Dynamic Zoom box does not change the size or the place of the cells.
+  - The Zoom of each compound clip around the picture multiplies the size on the frame.
+  - With Use Alpha off, Blur Alpha and Whole Cells Only change nothing.
+  - Whole Cells Only tests each sample's cell, with each Cell Shape and each Aliasing.
+  - A made frame of a speed change, and a frame from the render cache, keep no color at an alpha of 0.
 - **Glow** (p. 3590). Its values and their defaults:
   - Select Output is Shiny Regions, Glow Alone or Glowing Image. Glowing Image is the default.
   - Input Alpha is Alpha Masks Sources, Usual Behavior or Alpha Is Source. Alpha Masks Sources is the default.
@@ -276,6 +281,9 @@
   - The grid `g` doubles at each doubling of 596.25 pixels of sigma.
   - With a Zoom, the sigma of Secondary Glow takes the same size of the picture as the first sigma.
   - vidcut takes a Spread up to 10. Its Inspector goes to 3.
+  - Source Recovery works on the sum of the glows.
+  - Invert Effect on a picture with alpha takes the negative of `c`, as the mask does.
+  - Color Filter values go from 0 to 1000000.
 - **Film Grain** (p. 3559). Its values and their defaults:
   - Film Grain Presets has 17 film stocks and Custom. 16mm is the default.
     - The menu shows 16mm 250D, 16mm 500T, 16mm Archival, 16mm Archival Print, 16mm Reversal, 35mm, 35mm 200T, 35mm 400T and 35mm Reversal BW.
@@ -350,8 +358,9 @@
     - Each of its pixels is the mean of the pixels of the frame that it covers. vidcut puts that mean and Softness into the spectrum of the noise.
     - `T` then works on that mean.
   - Undo gives back the name of the stock with its values.
+    - A change of Grain Size, Grain Strength, Offset, Symmetry or Softness also shows Custom.
     - Each film stock sets Saturation to 0.
-    - The 8mm stocks show the names 8mm S1, 8mm 50D, 8mm 100D, 8mm 250D, 8mm 200T and 8mm 500T.
+    - The 8mm stocks show the names 8mm S1, 8mm 50D, 8mm 100D, 8mm 250D, 8mm 200T and 8mm 500T. 16mm 50D is in the menu too.
 - **Vignette.** Its values and their defaults:
   - Operating Mode is Basic or Advanced. Basic is the default.
   - Border Shape is Oval, Triangle, Diamond, Rectangle, Hexagon or Octagon. Oval is the default.
@@ -387,10 +396,12 @@
 - **Vignette in vidcut:**
   - A source that fits with a half pixel takes the next whole pixel as its size.
   - The GUI shows only the values that work in the Operating Mode.
+  - Beyond the cells, a pixel takes the value of the nearest cell.
   - With an odd width or height, no cell is at the middle of the shape. B0 is the cell one pixel to the left of or above the middle.
     - The cell on the other side of the middle has the same value.
-  - Hue gives the fixed hue at each gray between 0 and 1.
-  - Color takes any number. The GUI gives 0 to 1.
+  - Hue gives the fixed hue at each gray between 0 and 1. A gray of 0 or less, or of 1 or more, takes the hue of red.
+  - Color takes any number. The GUI gives 0 to 1. Divide takes a Color below 0 as 0.
+  - On a compound clip, the size of the picture is the size of the frame.
 - **Sharpen.** Its values and their defaults:
   - Sharpen Amount goes from 1 to 5 and is 1.8.
   - The Detail Levels group has Fine Detail Size, Fine Details, Medium Details and Large Details.
@@ -528,7 +539,7 @@
       - Display: Gamma 2.2, Gamma 2.4, Gamma 2.5, Gamma 2.6, sRGB and Adobe RGB. Linear is a kind of its own.
       - HDR: each ST2084 item and each HLG item.
       - Scene: ACEScct, the camera curves, Rec.709 and DaVinci Intermediate.
-      - With Apply Inverse OOTF on, the input is scene light.
+      - vidcut: with Apply Inverse OOTF on, the input is scene light. With Apply Forward OOTF on, the output is scene light.
     - An HDR side always takes its step.
     - A display or Linear side takes its step when the other side is not scene light. Linear to Linear takes no step.
     - For a display or Linear side, the step to scene light is the inverse OOTF of Gamma 2.4. The step to display light is the forward OOTF.
@@ -650,6 +661,7 @@
   - Position and Center are each one point. One keyframe holds X and Y (`EffectKeys`).
   - Film Grain Freeze takes keyframes from 0 to 1. Freeze is on where its curve is 0.5 or more.
     - A frozen frame has the grain of the latest Freeze keyframe at or before it.
+    - Before the first Freeze keyframe, a frozen frame has the grain of the first frame of the clip.
     - With Freeze keyframes, the switch puts a keyframe of 0 or 1.
     - The Keyframe button of the effect also keys Freeze.
     - A Film Grain node of a composition does the same.

@@ -16,7 +16,7 @@
     - Other transitions play as cuts, and other generators play as gaps. Other effects do not play.
   - The Text and lower-third titles of Resolve come in as titles of vidcut. The titles of vidcut go out in the shape that Resolve uses (D67).
   - The Transform, Cropping, Dynamic Zoom, Composite and Retime and Scaling of Resolve come in as the picture of a clip. The picture of a clip goes out as these effects (D75).
-  - Resolve Studio 21.1.1 imports `.otio` and `.otioz` files. It imports an `.otiod` folder by its `content.otio`.
+  - Resolve imports `.otio` and `.otioz` files. It imports an `.otiod` folder by its `content.otio`.
     - It keeps tracks and their names, link groups, J/L cuts, clip gain, markers, stills, image sequences and the timecode of sources.
     - It also keeps clip effects and their keyframes, transitions, generators, speeds, and compound clips with their picture and sound linked.
   - vidcut's OTIO uses the shapes that Resolve writes and needs: source ranges in media timecode, plain paths, link groups, marker notes.

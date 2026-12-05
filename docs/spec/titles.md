@@ -408,6 +408,7 @@
   - A dissolve at the edge of a title fades it in or out, as Resolve does.
   - The title is drawn through all of the frames of the dissolve, at the level of the dissolve, on both sides of its edge.
   - The opacity of the clip's Composite fades the whole title (§8.14).
+  - A title has no speed.
   - It draws the same in every export, in `frame.render` and in the viewer, whatever the subtitle settings.
   - HDR white is graphics white, as for burned-in subtitles.
 - **D66. Where Add Title goes** (§8.14; p. 763).
@@ -460,6 +461,7 @@
     - The file holds the points of `position`, with y counted from the bottom.
     - Resolve's own lower thirds put their upper line first. They keep that order at any anchor.
     - The default value of `anchor` is the usual anchor of the group.
+      - The upper line has 0, 1 or 2, and the lower line has 6, 7 or 8.
       - A Text title and a Scroll have 4.
   - **Stroke:**
     - `strokeSize` is the width of the outline in pixels of the timeline, as a whole number. 16 is the maximum of both.
