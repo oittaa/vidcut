@@ -1,8 +1,11 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+
 use serde_json::{Value, json};
 
-use crate::automation::{Param, Point};
+use crate::automation::{Automation, Param, Point};
 use crate::error::{Error, Result};
-use crate::model::{Project, Track, TrackKind};
+use crate::model::{Clip, Project, Track, TrackClip, TrackKind};
+use crate::shared::SharedVec;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Clear {
@@ -169,6 +172,439 @@ pub fn clear(p: &mut Project, track: &str, how: Clear) -> Result<()> {
     }
     t.automation = crate::automation::Automation::default();
     Ok(())
+}
+
+pub struct Before {
+    timeline: Option<String>,
+    tracks: SharedVec<Track>,
+}
+
+impl Before {
+    pub fn of(p: &Project) -> Option<Self> {
+        following(p).then(|| Self {
+            timeline: p.timeline().map(|t| t.id.clone()),
+            tracks: p.tracks.clone(),
+        })
+    }
+}
+
+fn following(p: &Project) -> bool {
+    p.settings.automation_follows_edit && p.compound_path.is_empty() && p.automation_on()
+}
+
+#[derive(Clone, Copy)]
+struct Piece<'a> {
+    clip: &'a Clip,
+    track: &'a str,
+    origin: &'a str,
+    from: &'a str,
+    was: (i64, i64),
+}
+
+impl Piece<'_> {
+    fn moved(&self) -> bool {
+        self.was.0 != self.clip.start || self.from != self.track
+    }
+}
+
+struct Run {
+    from: String,
+    to: String,
+    was: (i64, i64),
+    now: (i64, i64),
+    closes: Option<i64>,
+}
+
+impl Run {
+    fn by(&self) -> i64 {
+        self.now.0 - self.was.0
+    }
+
+    fn vacated(&self) -> (i64, i64) {
+        match (self.from == self.to, self.by() > 0) {
+            (false, _) => self.was,
+            (true, true) => (self.was.0, self.now.0.min(self.was.1)),
+            (true, false) => (self.now.1.max(self.was.0), self.was.1),
+        }
+    }
+}
+
+type Span<'a> = (&'a str, (i64, i64));
+
+fn sound(tracks: &[Track]) -> Vec<&Track> {
+    (tracks.iter())
+        .filter(|t| t.kind == TrackKind::Audio)
+        .collect()
+}
+
+fn renamed(old: &[&Track], new: &[&Track]) -> Vec<Option<usize>> {
+    if old.len() == new.len() {
+        return (0..old.len()).map(Some).collect();
+    }
+    let score = |i: usize, j: usize| {
+        2 * u32::from(old[i].automation == new[j].automation)
+            + u32::from(old[i].clips == new[j].clips)
+    };
+    let (n, m) = (old.len(), new.len());
+    let mut best = vec![vec![0; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            let pair = match score(i, j) {
+                0 => 0,
+                s => s + best[i + 1][j + 1],
+            };
+            best[i][j] = pair.max(best[i + 1][j]).max(best[i][j + 1]);
+        }
+    }
+    let mut out = vec![None; n];
+    let (mut i, mut j) = (0, 0);
+    while i < n && j < m {
+        let s = score(i, j);
+        if s > 0 && best[i][j] == s + best[i + 1][j + 1] {
+            out[i] = Some(j);
+            (i, j) = (i + 1, j + 1);
+        } else if best[i][j] == best[i + 1][j] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    out
+}
+
+fn span(c: &Clip) -> (i64, i64) {
+    (c.start, c.end())
+}
+
+fn content(c: &Clip) -> (i64, i64) {
+    (c.content_at(c.start), c.content_at(c.end()))
+}
+
+fn inside((a, b): (i64, i64), f: i64) -> bool {
+    a <= f && f < b
+}
+
+fn overlaps((a, b): (i64, i64), (c, d): (i64, i64)) -> bool {
+    a < d && c < b
+}
+
+fn part(o: &Clip, n: &Clip) -> Option<i64> {
+    let k = n.content_at(n.start) - o.content_at(o.start);
+    let same = o.media == n.media
+        && o.generator == n.generator
+        && o.compound == n.compound
+        && o.adjustment == n.adjustment
+        && o.in_step(n);
+    (same && k >= 0 && k + n.duration <= o.duration).then_some(k)
+}
+
+fn pieces<'a>(old: &[(&'a str, &'a Clip)], new: &[(&'a str, &'a Clip)]) -> Vec<Piece<'a>> {
+    let was: HashMap<&str, (&str, &Clip)> = (old.iter())
+        .map(|(t, c)| (c.id.as_str(), (*t, *c)))
+        .collect();
+    let now: HashMap<&str, &Clip> = (new.iter()).map(|(_, c)| (c.id.as_str(), *c)).collect();
+    let piece = |track: &'a str, n: &'a Clip, (from, o): (&'a str, &'a Clip)| {
+        part(o, n).map(|k| Piece {
+            clip: n,
+            track,
+            origin: o.id.as_str(),
+            from,
+            was: (o.start + k, o.start + k + n.duration),
+        })
+    };
+    let split_from = |o: &Clip, n: &Clip| {
+        now.get(o.id.as_str())
+            .is_some_and(|kept| part(o, kept).is_some() && !overlaps(content(kept), content(n)))
+    };
+    let mut out = Vec::new();
+    let mut split = Vec::new();
+    for &(track, n) in new {
+        match was.get(n.id.as_str()) {
+            Some(&o) => out.extend(piece(track, n, o)),
+            None => split.extend(
+                (old.iter())
+                    .filter(|(_, o)| split_from(o, n))
+                    .find_map(|&o| piece(track, n, o)),
+            ),
+        }
+    }
+    let alone = |q: &Piece| {
+        !(split.iter()).any(|x| {
+            !std::ptr::eq(x.clip, q.clip)
+                && x.origin == q.origin
+                && overlaps(content(x.clip), content(q.clip))
+        })
+    };
+    out.extend(split.iter().filter(|q| alone(q)).copied());
+    out
+}
+
+fn removed<'a>(
+    old: &[(&'a str, &'a Clip)],
+    new: &[(&str, &Clip)],
+    pieces: &[Piece<'a>],
+) -> Vec<Span<'a>> {
+    let kept: HashSet<&str> = (new.iter()).map(|(_, c)| c.id.as_str()).collect();
+    let mut out: Vec<Span> = (old.iter())
+        .filter(|(_, c)| !kept.contains(c.id.as_str()))
+        .map(|(t, c)| (*t, span(c)))
+        .collect();
+    let mut parts: BTreeMap<&str, Vec<&Piece>> = BTreeMap::new();
+    for q in pieces {
+        parts.entry(q.origin).or_default().push(q);
+    }
+    for list in parts.values_mut() {
+        list.sort_by_key(|q| q.was.0);
+        for w in list.windows(2) {
+            if w[0].was.1 < w[1].was.0 {
+                out.push((w[0].from, (w[0].was.1, w[1].was.0)));
+            }
+        }
+    }
+    out
+}
+
+fn runs(pieces: &[Piece], old: &[(&str, &Clip)], removed: &[Span]) -> Vec<Run> {
+    let mut moved: Vec<&Piece> = pieces.iter().filter(|q| q.moved()).collect();
+    moved.sort_by_key(|q| (q.from, q.track, q.clip.start - q.was.0, q.was.0));
+    let mut out: Vec<Run> = Vec::new();
+    for q in moved {
+        if let Some(r) = out.last_mut()
+            && r.from == q.from
+            && r.to == q.track
+            && r.by() == q.clip.start - q.was.0
+            && !(old.iter()).any(|(t, c)| *t == q.from && overlaps(span(c), (r.was.1, q.was.0)))
+        {
+            r.was.1 = q.was.1;
+            r.now.1 = q.clip.end();
+            continue;
+        }
+        out.push(Run {
+            from: q.from.to_string(),
+            to: q.track.to_string(),
+            was: q.was,
+            now: span(q.clip),
+            closes: None,
+        });
+    }
+    for r in &mut out {
+        if r.by() >= 0 || r.from != r.to {
+            continue;
+        }
+        let earlier: Vec<(i64, i64)> = (removed.iter())
+            .filter(|(t, s)| *t == r.from && s.1 <= r.was.0)
+            .map(|(_, s)| *s)
+            .collect();
+        let Some(b) = earlier.iter().map(|s| s.1).max() else {
+            continue;
+        };
+        let length: i64 = earlier.iter().map(|(a, b)| b - a).sum();
+        let between = (pieces.iter()).any(|q| q.from == r.from && overlaps(q.was, (b, r.was.0)));
+        if length == -r.by() && !between {
+            r.closes = Some(b);
+        }
+    }
+    out
+}
+
+pub fn of_clip(t: &Track, c: &Clip) -> Automation {
+    t.automation.cut((c.start, c.end() - 1))
+}
+
+fn line(t: &Track, param: Param, frame: i64) -> Point {
+    Point {
+        frame,
+        value: value_at(t, param, frame as f64),
+    }
+}
+
+fn keep_point(points: &mut Vec<Point>, k: Point) {
+    let i = points.partition_point(|x| x.frame < k.frame);
+    if points.get(i).is_none_or(|x| x.frame != k.frame) {
+        points.insert(i, k);
+    }
+}
+
+fn carried(t: &Track, (a, b): (i64, i64), to: i64, edges: bool) -> Automation {
+    let mut out = Automation::default();
+    for param in Param::ALL {
+        let points = t.automation.points(param);
+        if points.is_empty() {
+            continue;
+        }
+        let kept = out.points_mut(param);
+        kept.extend(points.iter().filter(|k| inside((a, b), k.frame)));
+        if edges {
+            keep_point(kept, line(t, param, a));
+            keep_point(kept, line(t, param, b - 1));
+        }
+    }
+    out.moved(to - a)
+}
+
+fn left(t: &Track, param: Param, (x, y): (i64, i64), (start, end): (bool, bool)) -> Vec<Point> {
+    let at = |f: i64| line(t, param, f);
+    let flat = |value: f64, frames: [i64; 2]| frames.map(|frame| Point { frame, value });
+    let mut out = match (start, end) {
+        (_, true) => flat(at(y).value, [x, y]).to_vec(),
+        (true, false) => flat(at(x - 1).value, [x, y - 1]).to_vec(),
+        (false, false) => return Vec::new(),
+    };
+    if x > 0 {
+        out.push(at(x - 1));
+    }
+    out
+}
+
+pub fn follow(before: &Before, p: &mut Project) {
+    let open = p.timeline().map(|t| t.id.as_str());
+    if !following(p)
+        || open != before.timeline.as_deref()
+        || before.tracks.iter().all(|t| t.automation.is_empty())
+    {
+        return;
+    }
+    let olds = sound(&before.tracks);
+    let news = sound(&p.tracks);
+    let mut base: HashMap<&str, &Track> = (news.iter()).map(|t| (t.id.as_str(), *t)).collect();
+    let mut old: Vec<(&str, &Clip)> = Vec::new();
+    for (t, j) in olds.iter().zip(renamed(&olds, &news)) {
+        let Some(j) = j else {
+            continue;
+        };
+        let id = news[j].id.as_str();
+        base.insert(id, *t);
+        old.extend(t.clips.iter().map(|c| (id, c)));
+    }
+    let new: Vec<(&str, &Clip)> = (news.iter())
+        .flat_map(|t| t.clips.iter().map(move |c| (t.id.as_str(), c)))
+        .collect();
+    let pieces = pieces(&old, &new);
+    let gone = removed(&old, &new, &pieces);
+    let runs = runs(&pieces, &old, &gone);
+    if runs.is_empty() && gone.is_empty() {
+        return;
+    }
+    let moved: HashSet<&str> = (pieces.iter())
+        .filter(|q| q.moved())
+        .map(|q| q.clip.id.as_str())
+        .collect();
+    let held: Vec<(String, (i64, i64))> = (new.iter())
+        .filter(|(_, c)| !moved.contains(c.id.as_str()))
+        .map(|(t, c)| (t.to_string(), span(c)))
+        .collect();
+    let lost: Vec<(String, (i64, i64))> = (gone.iter()).map(|(t, s)| (t.to_string(), *s)).collect();
+    let busy = |track: &str, f: i64, own: Option<usize>| {
+        (runs.iter().enumerate()).any(|(i, r)| {
+            (r.to == track && inside(r.now, f))
+                || (Some(i) != own && r.from == track && inside(r.was, f))
+        })
+    };
+    let free = |track: &str, f: i64| {
+        f < 0 || !(new.iter()).any(|(t, c)| *t == track && inside(span(c), f))
+    };
+    let mut put: Vec<(String, Automation)> = Vec::new();
+    let mut kept: Vec<(String, Param, Point)> = Vec::new();
+    let mut holds: Vec<(String, Param, Point)> = Vec::new();
+    for (i, r) in runs.iter().enumerate() {
+        let (Some(from), Some(to)) = (base.get(r.from.as_str()), base.get(r.to.as_str())) else {
+            continue;
+        };
+        put.push((
+            r.to.clone(),
+            carried(from, r.was, r.now.0, r.closes.is_none()),
+        ));
+        let (x, y) = r.vacated();
+        let sides = (free(&r.from, x - 1), r.from != r.to || free(&r.from, y));
+        for param in Param::ALL {
+            if from.automation.points(param).is_empty() {
+                continue;
+            }
+            if let Some(b) = r.closes {
+                let k = Point {
+                    frame: b + r.by(),
+                    value: line(from, param, b).value,
+                };
+                holds.push((r.to.clone(), param, k));
+                continue;
+            }
+            for f in [r.now.0 - 1, r.now.1] {
+                if f >= 0 && !busy(&r.to, f, None) {
+                    kept.push((r.to.clone(), param, line(to, param, f)));
+                }
+            }
+            for k in left(from, param, (x, y), sides) {
+                if !busy(&r.from, k.frame, Some(i)) {
+                    kept.push((r.from.clone(), param, k));
+                }
+            }
+        }
+    }
+    let cleared = |track: &str, f: i64| {
+        let moving = (runs.iter())
+            .any(|r| (r.from == track && inside(r.was, f)) || (r.to == track && inside(r.now, f)));
+        let dropped = (lost.iter()).any(|(t, s)| {
+            t == track && inside(*s, f) && !held.iter().any(|(h, x)| h == track && inside(*x, f))
+        });
+        moving || dropped
+    };
+    for t in p.tracks.iter_mut().filter(|t| t.kind == TrackKind::Audio) {
+        for param in Param::ALL {
+            t.automation
+                .points_mut(param)
+                .retain(|k| !cleared(&t.id, k.frame));
+        }
+        for (_, a) in put.iter().filter(|(to, _)| *to == t.id) {
+            t.automation.put(a);
+        }
+        for (_, param, k) in kept.iter().filter(|(to, _, _)| *to == t.id) {
+            keep_point(t.automation.points_mut(*param), *k);
+        }
+        for (_, param, k) in holds.iter().filter(|(to, _, _)| *to == t.id) {
+            let points = t.automation.points_mut(*param);
+            if points.iter().any(|x| x.frame == k.frame) {
+                continue;
+            }
+            let next = points.iter().find(|x| x.frame > k.frame).map(|x| x.frame);
+            keep_point(points, *k);
+            if let Some(next) = next.filter(|n| n - 1 > k.frame) {
+                keep_point(
+                    points,
+                    Point {
+                        frame: next - 1,
+                        value: k.value,
+                    },
+                );
+            }
+        }
+    }
+}
+
+pub fn pasted(p: &mut Project, clips: &[TrackClip], ids: &[String]) {
+    if !following(p) {
+        return;
+    }
+    let mut clips = clips.to_vec();
+    clips.sort_by_key(|c| c.clip.start);
+    for (tc, id) in clips.iter().zip(ids) {
+        if tc.automation.is_empty() {
+            continue;
+        }
+        let Some((ti, ci)) = p.find_clip(id) else {
+            continue;
+        };
+        let t = &mut p.tracks[ti];
+        if t.kind != TrackKind::Audio {
+            continue;
+        }
+        let at = span(&t.clips[ci]);
+        for param in Param::ALL {
+            t.automation
+                .points_mut(param)
+                .retain(|k| !inside(at, k.frame));
+        }
+        t.automation.put(&tc.automation.moved(at.0));
+    }
 }
 
 fn found(points: &[Point], param: Param, track: &str, frame: i64) -> Result<usize> {

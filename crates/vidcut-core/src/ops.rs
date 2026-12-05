@@ -3828,6 +3828,7 @@ pub fn copy_clips(p: &Project, ids: &[String]) -> Result<Vec<TrackClip>> {
                 .map(|(ti, ci)| TrackClip {
                     track: p.tracks[ti].id.clone(),
                     clip: p.tracks[ti].clips[ci].clone(),
+                    automation: automation::of_clip(&p.tracks[ti], &p.tracks[ti].clips[ci]),
                 })
                 .ok_or_else(|| Error::not_found(format!("no clip {id}")))
         })
@@ -3857,6 +3858,7 @@ pub fn copy_range(p: &Project, a: i64, b: i64) -> Result<Vec<TrackClip>> {
                 .map(|c| TrackClip {
                     track: t.id.clone(),
                     clip: c.clone(),
+                    automation: automation::of_clip(t, c),
                 }),
         );
     }
@@ -3879,6 +3881,7 @@ pub fn cut_to(clips: &[TrackClip], len: i64) -> Vec<TrackClip> {
         .map(|mut c| {
             if c.clip.end() > end {
                 c.clip.duration = end - c.clip.start;
+                c.automation = c.automation.cut((0, c.clip.duration - 1));
                 if let Some(a) = c.clip.audio.as_mut() {
                     a.cut(false, true);
                 }
@@ -3953,7 +3956,7 @@ pub fn paste(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String
     let first = clips[0].clip.start;
     let mut ids = Vec::new();
     let mut links = linked::Relink::new(p);
-    for TrackClip { track, clip: c } in clips {
+    for TrackClip { track, clip: c, .. } in clips {
         let has_video = if c.is_block() {
             let (lo, hi) = c.shown();
             let outside = c.compound.as_deref().is_some_and(|cid| {

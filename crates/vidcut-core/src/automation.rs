@@ -179,6 +179,45 @@ impl Automation {
         None
     }
 
+    pub fn moved(&self, by: i64) -> Self {
+        let mut out = self.clone();
+        for param in Param::ALL {
+            for k in out.points_mut(param) {
+                k.frame += by;
+            }
+        }
+        out
+    }
+
+    pub fn retimed(&mut self, frame: impl Fn(i64) -> i64) {
+        for param in Param::ALL {
+            let points = self.points_mut(param);
+            for k in points.iter_mut() {
+                k.frame = frame(k.frame);
+            }
+            points.dedup_by(|b, a| {
+                let same = a.frame == b.frame;
+                if same {
+                    a.value = b.value;
+                }
+                same
+            });
+        }
+    }
+
+    pub fn put(&mut self, other: &Self) {
+        for param in Param::ALL {
+            let points = self.points_mut(param);
+            for k in other.points(param) {
+                let i = points.partition_point(|x| x.frame < k.frame);
+                match points.get_mut(i).filter(|x| x.frame == k.frame) {
+                    Some(x) => *x = *k,
+                    None => points.insert(i, *k),
+                }
+            }
+        }
+    }
+
     pub fn cut(&self, (a, b): (i64, i64)) -> Self {
         let mut out = Self::default();
         for param in Param::ALL {

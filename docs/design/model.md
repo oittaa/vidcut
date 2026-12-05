@@ -238,6 +238,32 @@ Timelines (spec §3):
   - An OTIO export of a range writes `Automation::cut`. It keeps the points in the range and moves them by its start.
     - An edge with points past it gets a point with the value there.
   - `render::sound_alone` clears the automation, as it clears the other controls of the track.
+  - `Settings::automation_follows_edit` is Automation Follows Edit, a setting of the project. While it is on, the points go with the clips of their track.
+    - `mutate` takes a `Before` of the tracks, and `ops::automation::follow` compares the audio clips after the edit.
+    - It acts for each edit on each page while the Automation button is on.
+    - A track that is added or removed changes the numbers of the tracks after it. `follow` pairs the old and the new audio tracks in their order, by their points and their clips.
+    - A new clip comes from the old clip with the same id. A clip with a new id comes from an old clip whose frames of the source hold it. Each part of a split clip does.
+      - A clip with frames that the part with the old id still has is no part. A second clip of the same media is an example.
+    - A clip or a part moves when its place or its track changes, and its source frames and its speed stay. A trim, a slip and a change of speed move no points.
+    - Parts that move by the same count of frames to the same track, with no other clip between them, move as one. The points over the gaps between them go along.
+    - A moved clip takes the points of its range to its new place, also on another track. Points at its first and its last frame keep the values of the line there.
+    - The points under the old and the new place of a moved clip go.
+    - Points one frame before and one frame after the new place keep the old line of the track that the clip goes to.
+      - A frame in the old place of a moved clip gets no such point. A point already on the frame stays.
+    - A clip that goes to another track leaves a step on its old track.
+      - A point one frame before its old place keeps the old line. Points at the start and the end of the old place get the old value at its end.
+    - On its own track, a clip leaves the part of its old place that its new place does not cover.
+      - With a gap after that part, the part acts as the old place of a clip that goes to another track.
+      - With a clip after the part and a gap or the timeline start before it, the part is flat at the old value before it.
+      - Between two clips, the part gets no point.
+    - A ripple: clips that move back on their track by the length of the clips and parts removed before them.
+      - They take only their points, with no points at their edges and no points one frame outside them.
+      - A point at the start of the removed part gets the old value at its end, unless a moved point is there. A point one frame before the next point keeps that value.
+    - A point is on a frame. So a step at an edge is a ramp over one frame.
+    - The points over a deleted clip go, also when a gap stays. So do the points over a removed part between two parts of a clip.
+      - A clip that holds the same place, as a compound clip, keeps them.
+    - A point on the cut between two clips goes with the clip that starts there. The points over other gaps stay.
+    - `edit.copy` puts `ops::automation::of_clip` in each `TrackClip`. After `edit.paste` and its ripple, `ops::automation::pasted` puts it under each new clip, while the Automation button is on.
   - `Project::fps`, `width`, `height`, `start_tc` and `counts_drop_frame` give the values of the open timeline. `Settings` holds the project's own values.
   - `Project::flat_settings` gives `Settings` with the format of the open timeline. The export, the render cache and ducking use it.
 - A timeline in the project locks the project's frame rate and drop-frame (`project_set`). A timeline with its own settings changes them only while it has no clips (`ops::timelines::set`).

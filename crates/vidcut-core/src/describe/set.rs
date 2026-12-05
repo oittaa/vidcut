@@ -1052,6 +1052,12 @@ impl Words<'_> {
         s.put("sample_rate", "Sample Rate", &hz, |x| json!(x.sample_rate));
         s.put("channels", "Channels", &raw, |x| json!(x.channels));
         s.put("ripple_on", "Ripple", &raw, |x| json!(x.ripple_on));
+        s.put(
+            "automation_follows_edit",
+            "Automation Follows Edit",
+            &raw,
+            |x| json!(x.automation_follows_edit),
+        );
         s.put("drop_frame", "Drop Frame", &raw, |x| json!(x.drop_frame));
         s.put("use_proxies", "Proxies", &raw, |x| json!(x.use_proxies));
         let colors = |v: &Value| match v.as_str() {
