@@ -591,15 +591,19 @@ pub fn dynamic_preview(
                 .unwrap_or(lead.at))
         }
         DynamicTarget::Clips(ids) => {
-            for id in ids {
-                let near = match mode {
-                    DynamicMode::Slip => vec![id.clone()],
-                    DynamicMode::Slide => ops::linked::touching(p, id),
-                };
-                ops::linked::apart(p, alone, &near, |p| match mode {
-                    DynamicMode::Slip => ops::slip(p, id, -by),
-                    DynamicMode::Slide => ops::slide(p, id, by),
-                })?;
+            match mode {
+                DynamicMode::Slip => {
+                    for id in ids {
+                        let one = [id.clone()];
+                        ops::linked::apart(p, alone, &one, |p| ops::slip(p, id, -by))?;
+                    }
+                }
+                DynamicMode::Slide => {
+                    let near: Vec<String> = (ids.iter())
+                        .flat_map(|id| ops::linked::touching(p, id))
+                        .collect();
+                    ops::linked::apart(p, alone, &near, |p| ops::slide(p, ids, by))?;
+                }
             }
             first_clip(p, ids)
                 .map(|c| c.start)
@@ -1351,7 +1355,10 @@ impl Workspace {
             Some(DynamicTarget::Clips(ids)) => {
                 let (method, by) = match self.timeline.options.dynamic_mode {
                     DynamicMode::Slip => ("edit.slip", -by),
-                    DynamicMode::Slide => ("edit.slide", by),
+                    DynamicMode::Slide => {
+                        self.send("edit.slide", json!({ "clips": ids, "by": by }));
+                        return;
+                    }
                 };
                 match ids.as_slice() {
                     [one] => self.send(method, json!({ "clip": one, "by": by })),

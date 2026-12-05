@@ -19,17 +19,18 @@
 - Measure an Insert of the Edit page with both controls off on V1 and A1, on more timelines: whether V2 and A2 stay.
 - Drag and drop of the Edit page: overwrite, Alt or Shift for picture or sound only, new tracks (pp. 890–896).
 - The 2-up and 4-up display of a ripple, a roll, a slip and a slide (pp. 1063–1066).
-- A slide of several selected clips with the Trim tool: contiguous clips slide as one (p. 1083).
-- A ripple of a gap with the Trim tool (p. 1062).
-- A marquee of the Trim tool selects edit points (p. 1061).
-- Extend ripples with the Trim tool (p. 1062).
-- With the Trim tool, Change Clip Duration, Trim Start/End and the Retime controls ripple each unlocked track, as a Trim tool drag does (pp. 910, 946, 1062, 1219).
+- Measure the slide of several selected clips: a block and a clip apart on one track, and clips on two tracks.
+- Measure the gap ripple with a clip across the gap on a track with Sync Lock off, and a gap at the timeline start.
+- Measure the Trim tool marquee: the sides of each edit, edits next to a gap, and Shift or Ctrl.
+- Measure Trim Start and Trim End in Trim mode with clips at different frames, and with one clip selected.
+- Measure Extend in Trim mode with edits at different frames, and E with the playhead outside the selected clip.
+- With the Trim tool, Change Clip Duration and the Retime controls ripple each unlocked track, as a Trim tool drag does (pp. 910, 946, 1062, 1219).
 - Measure a title, a generator and an adjustment clip dropped past the end of Track 1 on the Edit page.
 - Measure the first state of Ripple Timeline in the Inspector of the Edit page.
 - Measure Move Into Place and Resync Clip of a Track 1 clip on the Edit page: whether Track 1 closes where the clip was.
-- A held A or T changes the tool until the key comes up (p. 1063).
+- Measure a held A or T: how a hold differs from a tap.
 - The Trim Editor in the place of the Source Viewer (pp. 1067–1068).
-- Keyboard trims: the length of the fast nudge in the preferences, Shift+[ and Shift+], and E to extend (pp. 945, 1069–1070, 1088–1090).
+- The length of the fast nudge in the preferences (pp. 945, 1083).
 - Clip moves with the Selection tool: Shift for a track change only, Alt+Up and Alt+Down, and nudge (pp. 943–945).
 - Measure Position Lock with a roll, a trim of one side, Overwrite, a lift, Insert, Alt+Up and Delete on more timelines (p. 907).
 - The volume line, the fade handles and the audio keyframes on the clips of the timeline (pp. 1109–1114).

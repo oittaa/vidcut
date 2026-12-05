@@ -2167,8 +2167,26 @@ impl Workspace {
                 (Action::TrimTool, EditTool::Trim),
                 (Action::BladeTool, EditTool::Blade),
             ] {
-                if fired.pressed(action) {
+                if fired.struck(action) {
+                    let held = action != Action::BladeTool;
+                    self.timeline.tool_hold = held.then_some((action, self.timeline.tool, false));
                     self.timeline.tool = tool;
+                } else if fired.pressed(action)
+                    && let Some(h) = self.timeline.tool_hold.as_mut().filter(|h| h.0 == action)
+                {
+                    h.2 = true;
+                }
+            }
+        }
+        if let Some((action, was, held)) = self.timeline.tool_hold {
+            let held = held || self.timeline.drag.is_some();
+            match super::shortcuts::held(&bindings, &input, action) {
+                true => self.timeline.tool_hold = Some((action, was, held)),
+                false => {
+                    if held {
+                        self.timeline.tool = was;
+                    }
+                    self.timeline.tool_hold = None;
                 }
             }
         }

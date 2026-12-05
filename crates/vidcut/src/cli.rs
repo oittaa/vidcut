@@ -225,7 +225,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("edit.trim", &["clip"]),
     ("edit.roll", &["clip"]),
     ("edit.slip", &["clip"]),
-    ("edit.slide", &["clip"]),
+    ("edit.slide", &["clips"]),
     ("edit.audio_roll", &["clip"]),
     ("edit.resync", &["clip"]),
     ("clip.link", &["clips"]),

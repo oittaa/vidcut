@@ -99,6 +99,25 @@ pub(crate) fn gap_at(t: &Track, f: i64) -> Option<(i64, i64)> {
     Some((prev.unwrap_or(0), next))
 }
 
+const GAP_EDGE: f32 = 10.0;
+
+fn gap_grab(p: &Project, rows: &Rows, scale: &Scale, pos: Pos2) -> Option<Gesture> {
+    let row = rows.at(pos.y)?;
+    let t = p.track(&row.track)?;
+    let (a, b) = gap_at(t, scale.frame(pos.x).floor() as i64)?;
+    let near = |x: i64| (pos.x - scale.xf(x)).abs() <= GAP_EDGE;
+    let edge = match (near(a), near(b)) {
+        (_, true) => Edge::Tail,
+        (true, false) => Edge::Head,
+        (false, false) => return None,
+    };
+    Some(Gesture::GapTrim {
+        track: t.id.clone(),
+        gap: (a, b),
+        edge,
+    })
+}
+
 pub(crate) fn ripples(p: &Project, clip: &str) -> bool {
     p.find_clip(clip).is_some_and(|(ti, ci)| {
         let start = p.tracks[ti].clips[ci].start;
@@ -382,6 +401,7 @@ pub struct TimelineView {
     pub boring_dialog: Option<(f64, i64)>,
     pub dynamic: Option<tools::Dynamic>,
     pub tool: EditTool,
+    pub tool_hold: Option<(Action, EditTool, bool)>,
     pub strip_drag: Option<(EditSel, i64)>,
     pub landing: Option<(i64, Instant, i64)>,
     pub heard: bool,
@@ -460,6 +480,7 @@ impl Default for TimelineView {
             boring_dialog: None,
             dynamic: None,
             tool: EditTool::Selection,
+            tool_hold: None,
             strip_drag: None,
             landing: None,
             heard: false,
@@ -1471,6 +1492,10 @@ impl Workspace {
                 Gesture::Roll { .. } | Gesture::AudioRoll { .. } | Gesture::Fade { .. } => {
                     Some(paint::TrimPointer::Roll)
                 }
+                Gesture::GapTrim { edge, .. } => Some(match edge {
+                    Edge::Head => paint::TrimPointer::Start,
+                    Edge::Tail => paint::TrimPointer::End,
+                }),
                 Gesture::Edits { lead, .. } => Some(match lead.side {
                     Side::In => paint::TrimPointer::Start,
                     Side::Out => paint::TrimPointer::End,
@@ -2533,12 +2558,13 @@ impl Workspace {
             ("Trim End to Playhead", "tail"),
         ] {
             if ui.button(label).clicked() {
-                let mut params =
-                    json!({ "edge": edge, "at": at, "clips": self.snap.selection.clips });
-                if let Some(tool) = self.edit_tool() {
-                    params["ripple"] = json!(tool == EditTool::Trim);
+                if self.effects_page.page == Page::Edit {
+                    self.trim_start_end(edge, None);
+                } else {
+                    let params =
+                        json!({ "edge": edge, "at": at, "clips": self.snap.selection.clips });
+                    self.send("edit.trim_to_playhead", params);
                 }
-                self.send("edit.trim_to_playhead", params);
                 ui.close();
             }
         }
@@ -3440,7 +3466,15 @@ impl Workspace {
                 edits::Ripple::Setting if mods.alt && p.settings.ripple_on => edits::Ripple::Off,
                 r => r,
             };
-            match self.tool_hit(rows, press, what) {
+            let hit = self.tool_hit(rows, press, what);
+            let gap = (tool == Some(EditTool::Trim) && !upper && hit == Hit::Empty)
+                .then(|| gap_grab(p, rows, &scale, press))
+                .flatten();
+            if let Some(g) = gap {
+                self.start_gesture(g, press, upper);
+                return;
+            }
+            match hit {
                 Hit::Edge(clip, edge) => Gesture::Trim {
                     from: p
                         .clip(&clip)
@@ -3466,7 +3500,14 @@ impl Workspace {
                     edge,
                 },
                 Hit::Clip(_) if tool == Some(EditTool::Blade) => return,
-                Hit::Clip(clip) if tool == Some(EditTool::Trim) => Gesture::Slide { clip },
+                Hit::Clip(clip) if tool == Some(EditTool::Trim) => Gesture::Slide {
+                    clips: if self.snap.selection.clips.contains(&clip) {
+                        self.snap.selection.clips.clone()
+                    } else {
+                        vec![clip.clone()]
+                    },
+                    clip,
+                },
                 Hit::Clip(id) => {
                     let mut clips = if self.snap.selection.clips.contains(&id) {
                         self.snap.selection.clips.clone()
@@ -3495,9 +3536,14 @@ impl Workspace {
                 },
                 Hit::Empty => Gesture::Marquee {
                     additive: mods.command,
+                    edits: tool == Some(EditTool::Trim),
                 },
             }
         };
+        self.start_gesture(gesture, press, upper);
+    }
+
+    fn start_gesture(&mut self, gesture: Gesture, press: Pos2, upper: bool) {
         if vidcut_av::debug() {
             eprintln!("[gesture] {gesture:?}");
         }
@@ -3763,6 +3809,11 @@ impl Workspace {
             }
             if matches!(d.drag.gesture, Gesture::Edits { .. }) {
                 self.timeline.set_edit(None);
+            }
+            if let (Some(found), Gesture::Marquee { additive, .. }) =
+                (d.preview.edits.clone(), &d.drag.gesture)
+            {
+                self.marquee_edits(found, *additive);
             }
             self.timeline.snap_flipped = false;
             return;
@@ -5154,6 +5205,21 @@ impl Workspace {
         } else if nudge != 0 && matches!(self.effects_page.page, Page::Cut | Page::Edit) {
             self.nudge_clips(nudge);
         }
+        if self.effects_page.page == Page::Edit {
+            if fired.pressed(Action::ExtendEdit) {
+                self.extend_edit();
+            }
+            for (action, edge, ripple) in [
+                (Action::TrimStart, "head", None),
+                (Action::TrimEnd, "tail", None),
+                (Action::RippleStart, "head", Some(true)),
+                (Action::RippleEnd, "tail", Some(true)),
+            ] {
+                if fired.pressed(action) {
+                    self.trim_start_end(edge, ripple);
+                }
+            }
+        }
         if fired.pressed(Action::ChangeDuration) {
             if !self.snap.selection.clips.is_empty() {
                 self.timeline.duration_dialog = Some(String::new());
@@ -5176,6 +5242,104 @@ impl Workspace {
             }
         }
         self.silence_keys(fired);
+    }
+
+    fn trim_start_end(&self, edge: &str, ripple: Option<bool>) {
+        let ripple = ripple.unwrap_or(self.edit_tool() == Some(EditTool::Trim));
+        let at = self.snap.timeline.position;
+        let params = json!({ "edge": edge, "at": at, "ripple": ripple, "across": true });
+        self.send("edit.trim_to_playhead", params);
+    }
+
+    fn marquee_edits(&mut self, found: Vec<EditSel>, additive: bool) {
+        if !additive {
+            self.timeline.set_edit(None);
+            self.send("selection.set", json!({ "clips": [], "cues": [] }));
+        }
+        for e in found {
+            if !self.timeline.selected_edits().iter().any(|x| x.same(&e)) {
+                self.timeline.toggle_edit(e);
+            }
+        }
+        self.timeline.transition = None;
+    }
+
+    fn extend_edit(&mut self) {
+        let Some(p) = self.shown_project() else {
+            return;
+        };
+        let at = self.snap.timeline.position;
+        let all = self.timeline.selected_edits();
+        let Some(&lead) = all.last() else {
+            if let [id] = self.snap.selection.clips.as_slice()
+                && let Some(c) = p.clip(id)
+                && c.start < at
+                && at < c.end()
+            {
+                self.send("edit.slip", json!({ "clip": id, "by": at - c.start }));
+            }
+            return;
+        };
+        let ripple = self.trim_ripple();
+        let alone = !self.linked_selection();
+        let Ok(plan) = edits::Plan::new(&p, &all, lead, alone) else {
+            return;
+        };
+        let trims: Vec<edits::Trim> = (plan.each(1).into_iter())
+            .map(|(e, c, _)| (e, c, at - e.at))
+            .collect();
+        let Some(r) = self.extend_request(&p, &trims, ripple) else {
+            return;
+        };
+        self.send(
+            r["method"].as_str().unwrap_or_default(),
+            r["params"].clone(),
+        );
+        let tv = &mut self.timeline;
+        let place = |x: EditSel| EditSel { at, ..x };
+        tv.edit = tv.edit.map(place);
+        tv.edits = tv.edits.iter().copied().map(place).collect();
+    }
+
+    fn extend_request(
+        &self,
+        p: &Project,
+        trims: &[edits::Trim],
+        ripple: edits::Ripple,
+    ) -> Option<Value> {
+        let moving: Vec<&edits::Trim> = trims.iter().filter(|(.., by)| *by != 0).collect();
+        let mut frames: Vec<i64> = moving.iter().map(|(e, ..)| e.at).collect();
+        frames.sort_unstable();
+        frames.dedup();
+        if ripple != edits::Ripple::Across || frames.len() < 2 || moving.iter().any(|t| t.1.rolls())
+        {
+            return edits::request(trims, ripple);
+        }
+        let picks = |e: &EditSel| p.track(&e.track.id()).is_some_and(|t| t.auto_select);
+        let lead = moving
+            .iter()
+            .min_by_key(|(e, ..)| (e.track.audio, !picks(e), e.track.n))?
+            .0
+            .at;
+        let (group, rest): (Vec<edits::Trim>, Vec<edits::Trim>) =
+            (moving.into_iter().cloned()).partition(|(e, ..)| e.at == lead);
+        let to = self.snap.timeline.position;
+        let commands: Vec<Value> = edits::request(&group, ripple)
+            .into_iter()
+            .chain(rest.iter().map(|(_, c, _)| {
+                let edge = if matches!(c, edits::Cut::Head(_)) {
+                    "head"
+                } else {
+                    "tail"
+                };
+                let params = json!({ "clip": c.clip(), "edge": edge, "to": to, "ripple": false });
+                json!({ "method": "edit.trim", "params": params })
+            }))
+            .collect();
+        Some(json!({
+            "method": "apply",
+            "params": { "commands": commands, "label": "Extend Edit" },
+        }))
     }
 
     fn nudge_clips(&self, by: i64) {

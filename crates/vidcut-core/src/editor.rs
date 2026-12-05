@@ -4848,6 +4848,17 @@ fn mutate(
             let gap = ops::close_gap(p, at)?;
             past_cuts(playhead, &[gap])
         }
+        Request::EditRippleGap {
+            track,
+            at,
+            edge,
+            by,
+        } => {
+            let at = resolve(p, at, playhead)?;
+            let by = length(p, by)?;
+            ops::ripple_gap(p, track, at, *edge, by)?;
+            Value::Null
+        }
         Request::EditDeleteGaps {} => {
             let gaps = ops::delete_gaps(p)?;
             past_cuts(playhead, &gaps)
@@ -4952,11 +4963,13 @@ fn mutate(
             ops::linked::apart(p, *alone, &one, |p| ops::slip(p, &id, delta))?;
             Value::Null
         }
-        Request::EditSlide { clip, by, alone } => {
-            let id = resolve_clip(p, clip, playhead)?;
+        Request::EditSlide { clips, by, alone } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
             let delta = length(p, by)?;
-            let near = ops::linked::touching(p, &id);
-            ops::linked::apart(p, *alone, &near, |p| ops::slide(p, &id, delta))?;
+            let near: Vec<String> = (ids.iter())
+                .flat_map(|id| ops::linked::touching(p, id))
+                .collect();
+            ops::linked::apart(p, *alone, &near, |p| ops::slide(p, &ids, delta))?;
             Value::Null
         }
         Request::EditRippleDeleteSilence {
@@ -5086,10 +5099,14 @@ fn mutate(
             at,
             clips,
             ripple,
+            across,
         } => {
             let at = resolve(p, at, playhead)?;
             let ids = resolve_clips(p, clips, playhead)?;
-            ops::trim_to(p, *edge, at, &ids, *ripple)?;
+            match across {
+                true => ops::trim_to_across(p, *edge, at, &ids, *ripple == Some(true))?,
+                false => ops::trim_to(p, *edge, at, &ids, *ripple)?,
+            }
             Value::Null
         }
         Request::EditRollToPlayhead {
