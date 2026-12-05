@@ -107,9 +107,18 @@
       - A clip on V2 after the playhead moves with V1. A clip on V2 over the playhead keeps its place, and it is not cut (2 cases).
     - On the Cut page, a clip from V2 is pasted on V2 as an overwrite. V1 does not move (2 cases).
     - Auto Select on or off does not change the paste on either page (3 cases).
-    - After each paste, the playhead is at the end of the pasted clip, and the pasted clip is selected.
-    - Not measured: several clips copied together, a paste into another timeline, and a paste with a clip selected ([todo](../todo/edit-page.md)).
+    - After each paste, the playhead is at the end of the pasted clips. The pasted clips are selected, and the clips selected before are not.
+    - With a clip selected, Paste does what it does with nothing selected (3 cases on each page).
+    - Several copied clips paste as one group (3 cases on each page):
+      - The start of the first clip goes to the playhead. Each clip keeps its track and its distance from that start.
+      - On the Edit page, each clip overwrites its own frames. The frames between the copied clips do not change.
+      - On the Cut page, a group with a clip from V1 inserts the length of the group. That is from the start of its first clip to the end of its last clip.
+      - The frames between the copied clips become a gap on Track 1. A V2 clip of the group goes into the inserted frames.
+    - A paste into another timeline does what a paste in the same timeline does (3 cases on each page).
+      - A clip from V2 into a timeline with no V2 makes V2 and A2 (1 case on each page). Undo removes them.
   - vidcut: Ctrl+V on the Cut page sends `edit.paste` with `insert`. With a clip from V1, it inserts as an edit on Track 1 does (D21). Else it overwrites.
+  - With Ripple On, a paste past the end of Track 1 moves back as one group. Its first Track 1 clip starts at the end of Track 1 (D10).
+  - The clipboard stays when another timeline opens.
   - On the other pages, the paste overwrites.
 
 ### 8.4 Delete (pp. 721, 724–725)

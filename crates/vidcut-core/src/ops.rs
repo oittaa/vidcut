@@ -3535,6 +3535,13 @@ pub fn paste(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String
     let mut clips = clips.to_vec();
     clips.sort_by_key(|c| c.clip.start);
     let first = clips[0].clip.start;
+    let at = match clips.iter().find(|c| c.track == MAIN) {
+        Some(c) if p.settings.ripple_on => {
+            let end = p.tracks[main_index(p)].end();
+            at.min((end - (c.clip.start - first)).max(0))
+        }
+        _ => at,
+    };
     let mut ids = Vec::new();
     let mut links = linked::Relink::new(p);
     for TrackClip { track, clip: c } in clips {
@@ -3582,10 +3589,7 @@ pub fn paste(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String
         };
         let ti = ensure_track(p, &track)?;
         unlocked(p, ti)?;
-        let mut start = at + (c.start - first);
-        if is_main(p, ti) && p.settings.ripple_on {
-            start = start.min(p.tracks[ti].end());
-        }
+        let start = at + (c.start - first);
         let mut clip = c;
         clip.id = p.alloc_clip_id();
         clip.start = start;
