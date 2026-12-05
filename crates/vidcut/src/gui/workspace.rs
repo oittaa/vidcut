@@ -487,6 +487,8 @@ impl Workspace {
                     self.effects_page.tracker.finds = WindowFind::ALL.map(|f| finds.contains(&f));
                 }
                 live::GuiChange::TrackerFrame(on) => self.effects_page.tracker.frame_mode = on,
+                live::GuiChange::TrackerHeight(v) => self.effects_page.tracker.tall = v as f32,
+                live::GuiChange::TrackerZoom(v) => self.effects_page.tracker.wide = v as f32,
                 live::GuiChange::MaskSettings(on) => self.effects_page.mask.hide_settings = !on,
                 live::GuiChange::MaskOverlay(on) => self.effects_page.mask.overlay = on,
                 live::GuiChange::ShowStrokes(on) => self.effects_page.mask.hide_strokes = !on,
@@ -688,6 +690,8 @@ impl Workspace {
             window: self.effects_page.window,
             tracker_finds: self.effects_page.tracker.chosen(),
             tracker_frame: self.effects_page.tracker.frame_mode,
+            tracker_height: f64::from(self.effects_page.tracker.tall),
+            tracker_zoom: f64::from(self.effects_page.tracker.wide),
             mask_settings: !self.effects_page.mask.hide_settings,
             mask_overlay: self.effects_page.mask.overlay,
             show_strokes: !self.effects_page.mask.hide_strokes,

@@ -1,9 +1,10 @@
-use eframe::egui::{self, Ui};
+use eframe::egui::{self, RichText, Ui};
 use egui_phosphor::regular as icon;
 use serde_json::{Value, json};
 use vidcut_core::model::{Grade, WindowFind, WindowShape};
 use vidcut_core::ops::grade::GradeOf;
 
+use super::tracker_graph::{Boxed, COLORS};
 use super::workspace::Workspace;
 use vidcut_core::shortcuts::Action;
 
@@ -13,6 +14,10 @@ const FINDS: [&str; 5] = ["Pan", "Tilt", "Zoom", "Rotate", "Perspective 3D"];
 pub(super) struct TrackerPalette {
     pub(super) finds: [bool; 5],
     pub(super) frame_mode: bool,
+    pub(super) tall: f32,
+    pub(super) wide: f32,
+    pub(super) boxed: Option<Boxed>,
+    pub(super) from: Option<[f64; 2]>,
 }
 
 impl Default for TrackerPalette {
@@ -20,6 +25,10 @@ impl Default for TrackerPalette {
         Self {
             finds: [true; 5],
             frame_mode: false,
+            tall: 1.0,
+            wide: 1.0,
+            boxed: None,
+            from: None,
         }
     }
 }
@@ -73,7 +82,12 @@ impl Workspace {
         tracks.map(|j| j.id.clone()).collect()
     }
 
-    pub(super) fn tracker_body(&mut self, ui: &mut Ui, grade: &Grade, (of, n): (&GradeOf, u32)) {
+    pub(super) fn tracker_body(
+        &mut self,
+        ui: &mut Ui,
+        grade: &Grade,
+        (of, n, frame): (&GradeOf, u32, i64),
+    ) {
         if !matches!(of, GradeOf::Clip(..)) {
             ui.label("Clip Grades Only");
             return;
@@ -124,8 +138,8 @@ impl Workspace {
                 }
             }
             ui.separator();
-            for (on, name) in tracker.finds.iter_mut().zip(FINDS) {
-                ui.checkbox(on, name);
+            for ((on, name), color) in tracker.finds.iter_mut().zip(FINDS).zip(COLORS) {
+                ui.checkbox(on, RichText::new(name).color(color));
             }
             ui.separator();
             super::dialog::switch(ui, |ui| {
@@ -137,6 +151,7 @@ impl Workspace {
                 }
             });
         });
+        self.tracker_graph(ui, grade, (of, n, frame));
         if let Some(g) = go {
             self.window_track_go(g);
         }

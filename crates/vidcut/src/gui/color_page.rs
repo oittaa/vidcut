@@ -2498,6 +2498,14 @@ impl Workspace {
         {
             self.effects_page.graded = None;
         }
+        if self
+            .effects_page
+            .graded
+            .as_ref()
+            .is_some_and(|h| h.sent.is_some())
+        {
+            ui.ctx().request_repaint_after(LANDING);
+        }
         let (grade, frame, at) = match &self.effects_page.graded {
             Some(h) => (h.grade.clone(), h.frame, h.at),
             None => (stored.clone(), frame, self.snap.timeline.position),
@@ -2529,6 +2537,8 @@ impl Workspace {
         let mut reset = false;
         let mut auto = false;
         let mut mask_menu = None;
+        let mut tracker_option = None;
+        let tracker_state = self.tracker_state(&grade, (&of, n, frame));
         let marked =
             (self.project()).is_some_and(|p| p.marks.mark_in.zip(p.marks.mark_out).is_some());
         let strokes = !self.effects_page.mask.hide_strokes;
@@ -2546,6 +2556,9 @@ impl Workspace {
                 if palette == GradePalette::MagicMask && of.clip().is_some() {
                     let state = (marked, chosen, strokes);
                     mask_menu = super::magic_mask::mask_menu(ui, (&grade, n), state);
+                }
+                if palette == GradePalette::Tracker && matches!(of, GradeOf::Clip(..)) {
+                    tracker_option = super::tracker_graph::tracker_options(ui, tracker_state);
                 }
                 picked = grade_switch(ui, &choice);
                 return;
@@ -2610,6 +2623,9 @@ impl Workspace {
         if let Some(act) = mask_menu {
             self.mask_menu_act((&of, &grade), n, act);
         }
+        if let Some(act) = tracker_option {
+            self.tracker_option_act((&of, &grade), n, act);
+        }
         let mut view = Map::new();
         if let Some(p) = palette_picked {
             view.insert("palette".into(), json!(p));
@@ -2653,7 +2669,7 @@ impl Workspace {
                 None
             }
             GradePalette::Tracker => {
-                self.tracker_body(ui, &grade, (&of, n));
+                self.tracker_body(ui, &grade, (&of, n, frame));
                 None
             }
             GradePalette::Curves => {
@@ -2760,6 +2776,7 @@ impl Workspace {
         let ready = match &mut self.effects_page.graded {
             Some(h) if h.sent.is_none() && !down => {
                 h.sent = Some(Instant::now());
+                ui.ctx().request_repaint_after(LANDING);
                 let mut params = match (held(&stored, n, frame), held(&h.grade, n, frame)) {
                     (Some(a), Some(b)) => differences(a, b),
                     _ => Map::new(),
@@ -2900,6 +2917,7 @@ impl Workspace {
         let ready = match &mut self.effects_page.graded {
             Some(h) if h.sent.is_none() && !down => {
                 h.sent = Some(Instant::now());
+                ui.ctx().request_repaint_after(LANDING);
                 Some(mixer_sets((stored, &h.grade), n, frame))
             }
             _ => None,

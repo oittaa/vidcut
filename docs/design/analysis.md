@@ -401,6 +401,14 @@ flowchart TD
 - `TrackerPalette` keeps the five boxes and the Clip and Frame switch. One palette serves all clips, nodes and windows.
   - `GuiState` shows them, and `gui.page` sets them (`GuiChange::TrackerFinds`, `GuiChange::TrackerFrame`).
   - A run with no `finds` from a script takes the boxes: `Live::tracker_bound` fills them in from `GuiState` before the job measures.
+- `Workspace::tracker_graph` draws the Tracker graph under the buttons:
+  - The numbers of the playhead frame come from `readings` of its matrix.
+  - The ruler is `magic_mask::ruler`, with the Frame mode keyframes on it.
+    - The playhead, the keyframes and the points of the curves are on the tick of their frame, as in the Keyframes panel.
+    - The Magic Mask palette puts its playhead in the middle of the cell of the frame.
+  - A drag in the graph makes a `Boxed`. `Workspace::tracker_option_act` clears the frames of the points in it.
+  - A command of the Options menu drops the grade that the palette holds. The viewer then draws the stored grade.
+  - `tracker_options` is the Options menu in the header of the palette.
 - `Workspace::window_track_go` sends the run for the current window. Then it sends a `player.seek` to the last frame that the run can reach.
   - Track Stop and Pause cancel the jobs of kind `window_track`.
 - In Frame mode, `frame_split` sends the Size, Pan, Tilt and Rotate of a change with `frame_mode`. The other fields go as in Clip mode.

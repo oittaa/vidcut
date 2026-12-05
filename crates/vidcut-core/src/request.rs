@@ -6895,6 +6895,14 @@ pub enum Request {
         /// Clip mode. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tracker_frame: Option<bool>,
+        /// The height of the curves of the Tracker graph, from 1 to 50. At
+        /// 1 the largest curve fills the graph. Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tracker_height: Option<f64>,
+        /// The zoom in time of the Tracker graph, from 1 to 50. At 1 the
+        /// graph shows the whole clip. Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tracker_zoom: Option<f64>,
         /// Show the Mask Settings of the Magic Mask palette: Quality and
         /// Matte Finesse. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
