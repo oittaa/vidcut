@@ -247,9 +247,16 @@
       - In Clip mode, a change of the place of the window moves it along the whole track.
       - In Frame mode, a change of the place or the shape of the window makes a keyframe on the frame of the playhead.
   - A track holds a 3 × 3 matrix for each tracked frame.
-  - A track forward has the identity on the frame where it starts. Each matrix moves a place on that frame to its place on its own frame.
+  - On a window with no track, a track forward has the identity on the frame where it starts. Each matrix moves a place on that frame to its place on its own frame.
   - Before the first tracked frame, the window is at its place on that frame.
-  - A track in reverse from a frame keeps the matrix of that frame. It goes on from that matrix and replaces the matrices before it.
+  - A track from a frame inside a track does not overwrite all of its data (pp. 3309–3310):
+    - A track forward from a frame keeps the matrices up to that frame. It goes on from the matrix of that frame and replaces the matrices after it.
+    - A track in reverse from a frame keeps the matrices from that frame to the end. It goes on from the matrix of that frame and replaces the matrices before it.
+    - After a track in reverse, frame 0 does not have the identity.
+  - The five boxes are settings of the palette, not of a node or a window (pp. 3312–3313).
+    - After a start of Resolve, all five boxes are on, Perspective 3D too.
+    - The palette keeps the last state of the boxes from clip to clip, from node to node and from window to window.
+  - The tracker ignores the earlier nodes. A blur or a Node Sizing flip on node 1 does not change the track of node 2 (p. 3309).
   - On a 1920 × 1080 timeline, a place is in pixels of the timeline. x goes to the right and y goes up from the pixel (960, 540).
   - The key of a tracked circle is its own key at the place that the inverse of the matrix gives, also with Perspective 3D.
     - A zoom scales the softness of a circle with its shape. The palette keeps its Size and Soft values.
@@ -331,11 +338,14 @@
     - A tracked linear window follows the rule above at each Aspect.
     - `grade.window.track.run` tracks a window from `at`, by default the playhead. `way` is `forward`, `backward` or `both`.
       - `length` gives the number of frames. Left out, the track goes to the end of the clip.
-      - `finds` gives what the track finds: `pan`, `tilt`, `zoom`, `rotate` and `perspective`.
+      - `finds` gives what the track finds: `pan`, `tilt`, `zoom`, `rotate` and `perspective`. Left out, it takes the five boxes of the Tracker palette.
+      - Headless, with no palette, `finds` left out takes all five.
       - It replaces the matrices of the frames that it reaches. It adds Frame mode keyframes on the frame where it starts and where it stops.
       - It is one undo step. It returns the first and the last frame that it reached, and `whole`, which is false after a stop.
+    - vidcut: the tracker reads the picture of the clip before its grade ([todo](../todo/window-tracking.md)).
     - The Tracker palette has the six buttons, the five boxes and the Clip and Frame switch. Color > Tracker has the five commands with their keys.
       - The buttons and the commands track the current window.
+      - `gui.page` sets the boxes (`tracker_finds`) and the switch (`tracker_frame`). `gui.state` shows them.
       - In the GUI, a track is a job. Track Stop and Pause stop it. The track keeps the frames that it reached.
     - In Frame mode, a change of Size, Pan, Tilt or Rotate in the viewer or in the Window palette goes to a Frame mode keyframe.
     - The viewer shows each window at its place on the frame, with its track and its Frame mode keyframes. A drag of a tracked window acts through its track.

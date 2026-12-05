@@ -107,6 +107,8 @@ pub enum GuiChange {
     Curve(vidcut_core::request::CurveEdit),
     CurveMode(vidcut_core::request::CurveMode),
     Window(usize),
+    TrackerFinds(Vec<vidcut_core::model::WindowFind>),
+    TrackerFrame(bool),
     MaskSettings(bool),
     MaskOverlay(bool),
     ShowStrokes(bool),
@@ -204,6 +206,8 @@ pub struct GuiState {
     pub curve: vidcut_core::request::CurveEdit,
     pub curve_mode: vidcut_core::request::CurveMode,
     pub window: usize,
+    pub tracker_finds: Vec<vidcut_core::model::WindowFind>,
+    pub tracker_frame: bool,
     pub mask_settings: bool,
     pub mask_overlay: bool,
     pub show_strokes: bool,
@@ -4079,6 +4083,8 @@ impl Live {
                 curve,
                 curve_mode,
                 window,
+                tracker_finds,
+                tracker_frame,
                 mask_settings,
                 mask_overlay,
                 show_strokes,
@@ -4096,6 +4102,8 @@ impl Live {
                     .chain(curve.map(GuiChange::Curve))
                     .chain(curve_mode.map(GuiChange::CurveMode))
                     .chain(window.map(GuiChange::Window))
+                    .chain(tracker_finds.map(GuiChange::TrackerFinds))
+                    .chain(tracker_frame.map(GuiChange::TrackerFrame))
                     .chain(mask_settings.map(GuiChange::MaskSettings))
                     .chain(mask_overlay.map(GuiChange::MaskOverlay))
                     .chain(show_strokes.map(GuiChange::ShowStrokes))
@@ -4439,6 +4447,7 @@ impl Live {
                 }
             }
             Request::GradeWindowTrackRun { .. } if !envelope.dry_run => {
+                let envelope = self.tracker_finds(envelope);
                 match self.measuring(&envelope) {
                     Some(measure) => {
                         let title = "Track Window".into();
@@ -4699,6 +4708,15 @@ impl Live {
             picked: vidcut_core::ops::attributes::picked_at_open(&source),
             copy: self.copies,
         }))
+    }
+
+    fn tracker_finds(&self, mut envelope: Envelope) -> Envelope {
+        if let Request::GradeWindowTrackRun { finds, .. } = &mut envelope.request
+            && finds.is_none()
+        {
+            *finds = self.renderer.gui_state().map(|s| s.tracker_finds);
+        }
+        envelope
     }
 
     fn edit_at(

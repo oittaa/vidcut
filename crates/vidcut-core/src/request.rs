@@ -4716,7 +4716,7 @@ pub enum Request {
         frames: Option<[i64; 2]>,
     },
     /// Track a window of a corrector of the grade of a clip onto the
-    /// picture that comes into the corrector. Points inside the window
+    /// picture of the clip before its grade. Points inside the window
     /// follow the picture from frame to frame, and each frame gets a
     /// matrix. The run starts from the matrix of its first frame, or from
     /// no move on a window with no track. It replaces the matrices of the
@@ -4750,7 +4750,10 @@ pub enum Request {
         length: Option<u32>,
         /// The moves that the run finds, at least one. A move that is not
         /// in the list stays as it is on the frame where the run starts.
-        finds: Vec<WindowFind>,
+        /// Left out: the boxes of the Tracker palette of the vidcut window,
+        /// or all five with no window.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        finds: Option<Vec<WindowFind>>,
     },
     /// Magic Mask: click on a person or a thing in the frame, to add it to
     /// the mask of a corrector of the grade of a clip. A negative click
@@ -6711,6 +6714,16 @@ pub enum Request {
         /// stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<usize>,
+        /// The boxes of the Tracker palette: the moves that a window track
+        /// finds. They stay from clip to clip, node to node and window to
+        /// window. Left out, they stay.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tracker_finds: Option<Vec<WindowFind>>,
+        /// Frame mode of the Tracker palette: a change of the size, the
+        /// place or the turn of a window goes to a Frame mode keyframe. Off:
+        /// Clip mode. Left out, it stays.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tracker_frame: Option<bool>,
         /// Show the Mask Settings of the Magic Mask palette: Quality and
         /// Matte Finesse. Left out, it stays.
         #[serde(default, skip_serializing_if = "Option::is_none")]

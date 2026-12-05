@@ -366,7 +366,8 @@ flowchart TD
 
 - `grade.window.track.run` tracks one window of a corrector ([spec](../spec/color-windows.md#823-windows-pp-32653279)). It goes through `editor::window_tracked`.
 - `editor::window_run` checks the request and gives the plan to measure (`WindowLook`).
-  - `input_frames_plan` gives the picture that comes into the corrector, as for a Magic Mask track. Frame k of the plan is frame k after the first frame of the run.
+  - `ungraded_plan` gives the picture of the clip before its grade (`solo_render`). Frame k of the plan is frame k after the first frame of the run.
+  - With no `finds`, the run takes all five moves.
   - `window_key::region` gives the outline of the window on the start frame, in pixels. It has the track and the Frame mode keyframes of that frame.
 - `stabilize::window::measure` in vidcut-av measures. It uses the parts of the stabilizer: the `Reader`, the pyramid, the corners and `fitted`.
   - With GPU acceleration on, the GPU finds and follows the corners (`gpu::Measuring::seen_in`). With it off, the CPU does.
@@ -395,7 +396,9 @@ flowchart TD
 
 **The palette.** `Workspace::tracker_body` draws the Tracker palette of the Color page (`GradePalette::Tracker`):
 
-- `TrackerPalette` keeps the five boxes and the Clip and Frame switch.
+- `TrackerPalette` keeps the five boxes and the Clip and Frame switch. One palette serves all clips, nodes and windows.
+  - `GuiState` shows them, and `gui.page` sets them (`GuiChange::TrackerFinds`, `GuiChange::TrackerFrame`).
+  - A run with no `finds` from a script takes the boxes: `Live::tracker_finds` fills them in from `GuiState` before the job measures.
 - `Workspace::window_track_go` sends the run for the current window. Then it sends a `player.seek` to the frame where the run stops.
   - Track Stop and Pause cancel the jobs of kind `window_track`.
 - In Frame mode, `frame_split` sends the Size, Pan, Tilt and Rotate of a change with `frame_mode`. The other fields go as in Clip mode.

@@ -10263,6 +10263,23 @@ fn solo_plan(
         ),
     };
     let first = matches!(of, GradeOf::Group(_, GroupGrade::Pre));
+    solo_render(p, id, (pre, g, first), (t0, t1))
+}
+
+fn ungraded_plan(p: &Project, id: &str, frames: (i64, i64)) -> Result<RenderPlan> {
+    solo_render(p, id, (None, None, true), frames)
+}
+
+fn solo_render(
+    p: &Project,
+    id: &str,
+    (pre, g, first): (
+        Option<crate::model::Grade>,
+        Option<crate::model::Grade>,
+        bool,
+    ),
+    (t0, t1): (i64, i64),
+) -> Result<RenderPlan> {
     let mut solo = p.clone();
     solo.subtitles.clear();
     for track in &mut solo.tracks {
@@ -10610,15 +10627,6 @@ fn mask_track_plan(
             "the Magic Mask works on the grade of a clip",
         ));
     };
-    input_frames_plan(p, of, n, frames)
-}
-
-fn input_frames_plan(
-    p: &Project,
-    of: &ops::grade::GradeOf,
-    n: u32,
-    frames: (i64, i64),
-) -> Result<RenderPlan> {
     let mut g = ops::grade::stored(p, of)?;
     let d = g.node_mut(n).ok_or_else(|| ops::grade::no_node(n))?;
     d.magic_mask = None;
@@ -11567,6 +11575,7 @@ fn window_run(p: &Project, request: &Request, playhead: Option<i64>) -> Result<W
     else {
         return Err(Error::invalid("not a grade.window.track.run request"));
     };
+    let finds = (finds.clone()).unwrap_or_else(|| crate::model::WindowFind::ALL.to_vec());
     if finds.is_empty() {
         return Err(Error::usage(
             "give at least one move in `finds`: pan, tilt, zoom, rotate or perspective",
@@ -11617,13 +11626,13 @@ fn window_run(p: &Project, request: &Request, playhead: Option<i64>) -> Result<W
             "window {window} of node {node} has no area to track"
         )));
     }
-    let plan = input_frames_plan(p, &of, *node, (t0, t1))?;
+    let plan = ungraded_plan(p, id, (t0, t1))?;
     let media = p.media(&c.media).cloned().into_iter().collect();
     let look = crate::analysis::WindowLook {
         at: t - t0,
         frames: (0, t1 - t0),
         way: *way,
-        finds: finds.clone(),
+        finds,
         region,
     };
     Ok(WindowRun {

@@ -18,9 +18,18 @@ pub(super) struct TrackerPalette {
 impl Default for TrackerPalette {
     fn default() -> Self {
         Self {
-            finds: [true, true, true, true, false],
+            finds: [true; 5],
             frame_mode: false,
         }
+    }
+}
+
+impl TrackerPalette {
+    pub(super) fn chosen(&self) -> Vec<WindowFind> {
+        (WindowFind::ALL.iter().zip(self.finds))
+            .filter(|(_, on)| *on)
+            .map(|(f, _)| *f)
+            .collect()
     }
 }
 
@@ -167,11 +176,7 @@ impl Workspace {
             self.say("Turn On a Window of the Current Node First");
             return;
         }
-        let finds: Vec<WindowFind> = (WindowFind::ALL.iter())
-            .zip(self.effects_page.tracker.finds)
-            .filter(|(_, on)| *on)
-            .map(|(f, _)| *f)
-            .collect();
+        let finds = self.effects_page.tracker.chosen();
         if finds.is_empty() {
             self.say("Choose What the Track Finds");
             return;
