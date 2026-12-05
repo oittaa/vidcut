@@ -142,8 +142,8 @@ pub enum Request {
     /// row do not overlap: a file keeps only the part after the files before
     /// it. `dropped` lists the files with nothing left. Rows
     /// with no name follow. By timecode, a file with no name goes on the first
-    /// such row where it does not overlap. By sound, In or Out, it has its own
-    /// row. A file with no picture and no name has its own row, after the
+    /// such row where it does not overlap. By sound, In, Out or marker, it has
+    /// its own row. A file with no picture and no name has its own row, after the
     /// others. An item with marks uses only the frames between them, and one
     /// mark uses the frames to that end of the file. A file with no timecode
     /// starts at 00:00:00:00. A still takes the length of a new still. A file
@@ -151,16 +151,21 @@ pub enum Request {
     #[serde(rename = "multicam.layout")]
     MulticamLayout {
         media: OneOrMany<String>,
-        /// `timecode`, `in`, `out` or `sound`. By In, a file with no In lines
-        /// up at its first frame. By Out, a file with no Out lines up at its
-        /// end. By timecode, In and Out, files of a row go in timecode
-        /// order; with one timecode, they go in the given order. By In, the
-        /// mark of a row's earliest file lines up the row. By Out, the mark of
-        /// its latest file does. By sound, files of a row go in the order of
-        /// their places; with one place, they go in the given order. By sound
-        /// the answer also has `unmatched`, the media that
-        /// match no other file, and `pairs`, how well each two files match.
-        /// The whole files line up by sound, and an empty front stays.
+        /// `timecode`, `in`, `out`, `sound` or `marker`. By In, Out and marker,
+        /// one file lines up each row, and the other files of the row keep
+        /// their distance by timecode. By In, it is the earliest file, and its
+        /// In lines up; a file with no In lines up at its first frame. By Out,
+        /// it is the latest file, and its Out lines up; a file with no Out
+        /// lines up at its end. By marker, it is the earliest file, and the
+        /// earliest marker between its marks lines up; a file with none lines
+        /// up at its first used frame. By marker, files with no name go in
+        /// timecode order. By timecode, In, Out and marker, files of a row go
+        /// in timecode order; with one timecode, they go in the given order.
+        /// By sound, files of a row go in the order of their places; with one
+        /// place, they go in the given order. By sound the answer also has
+        /// `unmatched`, the media that match no other file, and `pairs`, how
+        /// well each two files match. The whole files line up by sound, and an
+        /// empty front stays.
         #[serde(default)]
         sync: crate::model::AngleSync,
         /// Use each whole file. Its marks only line it up.
@@ -177,7 +182,8 @@ pub enum Request {
     #[serde(rename = "multicam.create")]
     MulticamCreate {
         media: OneOrMany<String>,
-        /// `timecode`, `in`, `out` or `sound`, as in `multicam.layout`.
+        /// `timecode`, `in`, `out`, `sound` or `marker`, as in
+        /// `multicam.layout`.
         #[serde(default)]
         sync: crate::model::AngleSync,
         /// Default: `Media Sync` with the date and the time.
