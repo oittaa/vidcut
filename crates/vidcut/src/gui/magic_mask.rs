@@ -274,7 +274,7 @@ pub(super) fn ruler(
     width: f32,
     (p, clip): (&Project, &Clip),
     (lo, hi): (i64, i64),
-    (frame, parts): (i64, i64),
+    (frame, parts, inset): (i64, i64, f32),
 ) -> (Rect, Option<i64>) {
     let size = Vec2::new(width, RULER);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
@@ -300,12 +300,13 @@ pub(super) fn ruler(
         }
     }
     if (lo..=hi).contains(&frame) {
-        let at = x(frame as f32 + 0.5);
+        let at = x(frame as f32 + inset);
         let color = theme::colors().playhead;
         super::timeline::paint::playhead(&painter, at, rect, rect.bottom(), color);
     }
     let pointer = (resp.interact_pointer_pos()).filter(|_| resp.clicked() || resp.dragged());
-    let to = pointer.map(|at| lo + ((at.x - rect.left()) / rect.width() * span).floor() as i64);
+    let to =
+        pointer.map(|at| lo + ((at.x - rect.left()) / rect.width() * span - inset).round() as i64);
     (rect, to.map(|f| f.clamp(lo, hi)).filter(|f| *f != frame))
 }
 
@@ -332,7 +333,7 @@ fn click_list(ui: &mut Ui, mask: &MagicMask, rows: &Rows, sends: &mut Vec<Asks>)
                 width,
                 (rows.p, rows.clip),
                 rows.frames,
-                (rows.frame, parts),
+                (rows.frame, parts, 0.5),
             );
             if let Some(t) = to.and_then(|f| time_of(rows.p, rows.of, f)) {
                 sends.push(vec![("player.seek", json!({ "at": t }))]);

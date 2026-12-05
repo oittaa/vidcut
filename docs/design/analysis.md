@@ -404,7 +404,10 @@ flowchart TD
 - `Workspace::tracker_graph` draws the Tracker graph under the buttons:
   - The numbers of the playhead frame come from `readings` of its matrix.
   - The ruler is `magic_mask::ruler`, with the Frame mode keyframes on it.
+    - The playhead, the keyframes and the points of the curves are on the tick of their frame, as in the Keyframes panel.
+    - The Magic Mask palette puts its playhead in the middle of the cell of the frame.
   - A drag in the graph makes a `Boxed`. `Workspace::tracker_option_act` clears the frames of the points in it.
+  - A command of the Options menu drops the grade that the palette holds. The viewer then draws the stored grade.
   - `tracker_options` is the Options menu in the header of the palette.
 - `Workspace::window_track_go` sends the run for the current window. Then it sends a `player.seek` to the last frame that the run can reach.
   - Track Stop and Pause cancel the jobs of kind `window_track`.

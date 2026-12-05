@@ -2498,6 +2498,14 @@ impl Workspace {
         {
             self.effects_page.graded = None;
         }
+        if self
+            .effects_page
+            .graded
+            .as_ref()
+            .is_some_and(|h| h.sent.is_some())
+        {
+            ui.ctx().request_repaint_after(LANDING);
+        }
         let (grade, frame, at) = match &self.effects_page.graded {
             Some(h) => (h.grade.clone(), h.frame, h.at),
             None => (stored.clone(), frame, self.snap.timeline.position),
@@ -2768,6 +2776,7 @@ impl Workspace {
         let ready = match &mut self.effects_page.graded {
             Some(h) if h.sent.is_none() && !down => {
                 h.sent = Some(Instant::now());
+                ui.ctx().request_repaint_after(LANDING);
                 let mut params = match (held(&stored, n, frame), held(&h.grade, n, frame)) {
                     (Some(a), Some(b)) => differences(a, b),
                     _ => Map::new(),
@@ -2908,6 +2917,7 @@ impl Workspace {
         let ready = match &mut self.effects_page.graded {
             Some(h) if h.sent.is_none() && !down => {
                 h.sent = Some(Instant::now());
+                ui.ctx().request_repaint_after(LANDING);
                 Some(mixer_sets((stored, &h.grade), n, frame))
             }
             _ => None,

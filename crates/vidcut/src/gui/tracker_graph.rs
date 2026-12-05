@@ -101,7 +101,7 @@ struct View {
 
 impl View {
     fn x(&self, f: f64) -> f32 {
-        let part = (f - self.lo as f64 + 0.5) / self.count;
+        let part = (f - self.lo as f64) / self.count;
         self.rect.left() + part as f32 * self.rect.width()
     }
 
@@ -112,7 +112,7 @@ impl View {
     fn at(&self, p: Pos2) -> [f64; 2] {
         let part = f64::from((p.x - self.rect.left()) / self.rect.width());
         let up = f64::from((self.rect.center().y - p.y) / (self.rect.height() / 2.0));
-        [self.lo as f64 + part * self.count - 0.5, up / self.scale]
+        [self.lo as f64 + part * self.count, up / self.scale]
     }
 }
 
@@ -169,6 +169,7 @@ impl Workspace {
         n: u32,
         act: TrackerOption,
     ) {
+        self.effects_page.graded = None;
         let mut params: Map<String, Value> = of.fields("clip");
         params.insert("node".into(), json!(n));
         params.insert("window".into(), json!(self.effects_page.window));
@@ -234,7 +235,7 @@ impl Workspace {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 let span = (first, first + shown - 1);
-                let (rule, to) = ruler(ui, width, (&p, c), span, (frame, PARTS));
+                let (rule, to) = ruler(ui, width, (&p, c), span, (frame, PARTS, 0.0));
                 seek = to;
                 let (rect, resp) =
                     ui.allocate_exact_size(Vec2::new(width, GRAPH), Sense::click_and_drag());
