@@ -14,6 +14,7 @@
 - Measure Frame mode Rotate on a shape that is not round.
 - Measure a Static keyframe before a Frame mode keyframe on two more clips.
 - Measure Frame mode on a window whose first keyframe is after frame 0.
+- Measure if a change in Clip mode of a number other than Size and Pan adds the same change at each Frame mode keyframe.
 - Measure the zoom scale of a Frame mode change of place on two more tracks with a zoom.
 - Measure Rotate in the graph with Perspective 3D and a larger turn, to choose between its two rules.
 - Measure the edge of a circle with and without a second circle on, at three Sizes.

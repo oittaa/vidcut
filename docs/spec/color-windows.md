@@ -300,7 +300,8 @@
     - Each of these values blends linearly between the keyframes, as Size does.
     - The graph has a keyframe on frame 0. A track adds keyframes to the graph on the frame where it starts and on the frame where it stops.
     - These keyframes keep the Clip mode values. A change blends linearly from the keyframe before it to the keyframe after it.
-    - After the last keyframe, the values hold. A change in Clip mode adds the same change at each keyframe.
+    - After the last keyframe, the values hold. A change of Size or Pan in Clip mode adds the same change at each keyframe.
+      - vidcut: a change of another number in Clip mode also adds the same change at each keyframe ([todo](../todo/window-tracking.md)).
     - Delete Keyframe removes the keyframe at the playhead. The values then blend between the keyframes that stay.
     - The keyframes of the graph are not in the Keyframes panel.
   - Reset Track Data on Active Window removes the track and the keyframes of the graph. The window then has its values of frame 0 on all frames.
