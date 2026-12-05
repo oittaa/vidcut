@@ -386,7 +386,10 @@
     - `,` and `.` trim 1 frame. Shift+`.` and Trim > Nudge > Multiframe trim 5 frames (4 cases on each page).
     - The playhead does not move.
     - A roll moves the edit and nothing else (3 timelines on each page).
-    - Two rolls selected with Ctrl+click trim together (1 timeline on each page).
+    - On the Edit page, two rolls selected with Ctrl+click trim together (1 timeline).
+    - On the Cut page, a Ctrl+click or a Shift+click on a second edit replaced the selection (8 tries on 2 timelines). `.` then rolled only that edit (5 cases).
+      - 1 other case trimmed both rolls. Thus a trim of two edits on the Cut page is not measured ([todo](../todo/edit-page.md)).
+      - vidcut: on each page, Ctrl+click adds an edit to the selection, and `,` and `.` trim all the selected edits.
     - On the Cut page, one side of an edit ripples: the later clips move (3 cases).
     - On the Edit page in Selection mode, one side does not ripple. It cuts into the next clip, or it leaves a gap (3 cases). The manual says the same (p. 945).
     - vidcut: on the Edit page, `,` and `.` send `edit.trim` with `ripple` off. vidcut has no Trim mode yet ([todo](../todo/edit-page.md)).
