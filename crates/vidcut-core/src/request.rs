@@ -1135,6 +1135,10 @@ pub enum Request {
         /// `true` keeps the timeline In and Out.
         #[serde(default)]
         keep_marks: bool,
+        /// A picture goes after the last clip of the timeline, on any
+        /// track, as Append at End on the Edit page.
+        #[serde(default)]
+        across: bool,
     },
     /// Smart Insert (F9): at the edit point nearest `playhead`. With timeline
     /// marks, at the timeline In, or backtimed to a lone Out; In and Out cut
@@ -1165,6 +1169,23 @@ pub enum Request {
         /// clip at the end of V1.
         #[serde(default)]
         gap: bool,
+        /// Open every unlocked track, as Insert on the Edit page: a clip
+        /// across the frame is cut, and the clips after it move right by
+        /// the length of the new clip. It goes in at its frame, also past
+        /// the end of V1. Not with `gap`.
+        #[serde(default)]
+        across: bool,
+    },
+    /// Fit to Fill (Shift+F11): the source fills the timeline In–Out, or
+    /// without marks the clip or gap at `at` on the target track. Its speed
+    /// changes to fit. It writes over the range, and nothing moves. The
+    /// marks clear after the edit.
+    #[serde(rename = "edit.fit_to_fill")]
+    EditFitToFill {
+        #[serde(flatten)]
+        source: SourceParams,
+        #[serde(default)]
+        at: Option<TimeSpec>,
     },
     /// Overwrite (F10): at the timeline In, backtimed to a lone Out, or at
     /// `at`. In and Out cut the clip to their length. Past the end of V1, it
@@ -9401,6 +9422,11 @@ pub struct SourceParams {
     /// Tracks on Edit off, that sound track is left out.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub source_tracks: BTreeMap<String, Option<String>>,
+    /// The source has an Out and no In. With a timeline In and Out, the
+    /// source Out goes on the timeline Out, and the timeline marks give the
+    /// length.
+    #[serde(default)]
+    pub backtime: bool,
     /// A part of the Multi Source viewer: the frames left empty before the
     /// clip. `edit.append`, `edit.smart_insert`, `edit.ripple_overwrite` and
     /// `edit.place_on_top` read it. With it, `edit.place_on_top` keeps the

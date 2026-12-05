@@ -8,10 +8,11 @@
 - Full track headers: color, Source Track Selector, Lock, Sync Lock, Auto Select, Solo, Enable or Mute, type, name and clip count (pp. 823–824, 849–850, 903–908).
 - The edit buttons of the toolbar (p. 828).
 - The preference "Timeline overlay retains the last performed action" (p. 820).
-- Insert on the Edit page cuts and moves the clips of all tracks (1 case). vidcut moves only Track 1.
 - Measure a drop from the Media Pool with Ctrl or Shift held.
-- Insert, Overwrite, Replace, Fit to Fill, Place On Top, Ripple Overwrite and Append at End, with F9 to F12 (pp. 889–890, 981–992).
-- Three- and four-point edits, split marks and preview marks (pp. 973–977).
+- Split marks and preview marks (pp. 973–974, 977).
+- Measure Insert on the Edit page with a clip of another track across the insert frame. p. 982 says that the clip stays.
+- Measure Ripple Overwrite on the Edit page: whether the clips of the other tracks move (p. 989).
+- Measure Fit to Fill with only a timeline In or only an Out (pp. 986–987).
 - Drag and drop of the Edit page: overwrite, Alt or Shift for picture or sound only, new tracks (pp. 890–896).
 - The 2-up and 4-up display of a ripple, a roll, a slip and a slide (pp. 1063–1066).
 - A slide of several selected clips with the Trim tool: contiguous clips slide as one (p. 1083).

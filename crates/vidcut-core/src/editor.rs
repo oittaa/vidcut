@@ -1412,6 +1412,7 @@ pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
         | Request::EditPlaceOnTop { .. }
         | Request::EditSmartInsert { .. }
         | Request::EditInsert { .. }
+        | Request::EditFitToFill { .. }
         | Request::EditOverwrite { .. }
         | Request::EditRippleOverwrite { .. }
         | Request::EditCloseUp { .. }
@@ -3235,6 +3236,7 @@ fn audio_number(track: &str) -> Option<usize> {
 fn source_rows(p: &Project, params: &SourceParams, fixed: bool, s: Source) -> Result<Source> {
     let mut s = Source {
         fixed_tracks: fixed,
+        backtime: params.backtime,
         ..s
     };
     if params.source_tracks.is_empty() {
@@ -3370,6 +3372,7 @@ fn tape_sources(p: &Project, params: &SourceParams) -> Result<Vec<Source>> {
             sound_rows: BTreeMap::new(),
             lead_sound: 0,
             fixed_tracks: false,
+            backtime: false,
         })
         .collect())
 }
@@ -3558,6 +3561,7 @@ fn generator_source(p: &Project, params: &SourceParams, generator: Generator) ->
         sound_rows: BTreeMap::new(),
         lead_sound: 0,
         fixed_tracks: false,
+        backtime: false,
     })
 }
 
@@ -3586,6 +3590,7 @@ fn adjustment_source(p: &Project, params: &SourceParams) -> Result<Source> {
         sound_rows: BTreeMap::new(),
         lead_sound: 0,
         fixed_tracks: false,
+        backtime: false,
     })
 }
 
@@ -3649,6 +3654,7 @@ fn compound_source(p: &Project, params: &SourceParams, query: &str) -> Result<So
         sound_rows: BTreeMap::new(),
         lead_sound: 0,
         fixed_tracks: false,
+        backtime: false,
     })
 }
 
@@ -3711,6 +3717,7 @@ fn source(p: &Project, params: &SourceParams) -> Result<Source> {
         sound_rows: BTreeMap::new(),
         lead_sound: 0,
         fixed_tracks: false,
+        backtime: false,
     })
 }
 
@@ -4439,9 +4446,10 @@ fn mutate(
         Request::EditAppend {
             source: src,
             keep_marks,
+            across,
         } => {
             let sources = resolve_sources(p, src, env)?;
-            let ids = ops::append_block(p, &sources, src.lead.unwrap_or(0))?;
+            let ids = ops::append_block(p, &sources, src.lead.unwrap_or(0), *across)?;
             if !keep_marks {
                 p.marks = Default::default();
             }
@@ -4484,17 +4492,40 @@ fn mutate(
             at,
             use_marks,
             gap,
+            across,
         } => {
+            if *gap && *across {
+                return Err(Error::usage("give `gap` or `across`, not both"));
+            }
             let at = resolve(p, at, playhead)?;
             let sources = resolve_sources(p, src, env)?;
             let (at, sources) = match use_marks {
                 true => ops::marked_start(p, &sources, at, None),
                 false => (at, sources),
             };
-            let ids = ops::insert_at_block(p, &sources, at, 0, *gap)?;
+            let ids = match across {
+                true => ops::insert_across(p, &sources, at)?,
+                false => ops::insert_at_block(p, &sources, at, 0, *gap)?,
+            };
             if *use_marks {
                 p.marks = Default::default();
             }
+            clip_ids(&ids)
+        }
+        Request::EditFitToFill { source: src, at } => {
+            let at = match at {
+                Some(t) => Some(resolve(p, t, playhead)?),
+                None => playhead,
+            };
+            let marked = p.marks.mark_in.is_some() || p.marks.mark_out.is_some();
+            let at = if marked {
+                at.unwrap_or(0)
+            } else {
+                need(at, "at")?
+            };
+            let sources = resolve_sources(p, src, env)?;
+            let ids = ops::fit_to_fill_block(p, &sources, at)?;
+            p.marks = Default::default();
             clip_ids(&ids)
         }
         Request::EditOverwrite {

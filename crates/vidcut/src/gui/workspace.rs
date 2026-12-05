@@ -948,10 +948,15 @@ impl Workspace {
         let Some(p) = self.project() else {
             return Vec::new();
         };
+        let edit = self.effects_page.page == Page::Edit;
         let range = |media: &str| -> Option<Value> {
             p.media(media)?;
             let (a, b) = self.marked_range(media);
-            (b > a).then(|| json!({ "media": media, "range": format!("{a}f..{b}f") }))
+            let mut s = json!({ "media": media, "range": format!("{a}f..{b}f") });
+            if edit && self.backtimed(media) {
+                s["backtime"] = json!(true);
+            }
+            (b > a).then_some(s)
         };
         if self.multi_on() {
             return self
@@ -1108,10 +1113,13 @@ impl Workspace {
                     s["at"] = json!(playhead);
                     s["use_marks"] = json!(true);
                     if edit {
-                        s["gap"] = json!(true);
+                        s["across"] = json!(true);
                     }
                 }
-                "edit.overwrite" | "edit.ripple_overwrite" => s["at"] = json!(playhead),
+                "edit.append" if edit => s["across"] = json!(true),
+                "edit.overwrite" | "edit.ripple_overwrite" | "edit.fit_to_fill" => {
+                    s["at"] = json!(playhead)
+                }
                 "edit.place_on_top" => {
                     s["at"] = json!(playhead);
                     s["to_edit"] = json!(cut);
@@ -2116,8 +2124,18 @@ impl Workspace {
             self.clear_marks();
         }
 
+        let edit_page = self.effects_page.page == Page::Edit;
+        if edit_page && fired.pressed(Action::FitToFill) {
+            self.edit_function("edit.fit_to_fill");
+        }
         for (action, method) in [
-            (Action::SmartInsert, "edit.smart_insert"),
+            (
+                Action::SmartInsert,
+                match edit_page {
+                    true => "edit.insert",
+                    false => "edit.smart_insert",
+                },
+            ),
             (Action::Overwrite, "edit.overwrite"),
             (Action::RippleOverwrite, "edit.ripple_overwrite"),
             (Action::PlaceOnTop, "edit.place_on_top"),

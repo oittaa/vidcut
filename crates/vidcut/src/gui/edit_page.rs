@@ -22,7 +22,7 @@ const OVERLAY: [(&str, Option<&str>); 7] = [
     ("Insert", Some("edit.insert")),
     ("Overwrite", Some("edit.overwrite")),
     ("Replace", None),
-    ("Fit to Fill", None),
+    ("Fit to Fill", Some("edit.fit_to_fill")),
     ("Place On Top", Some("edit.place_on_top")),
     ("Append at End", Some("edit.append")),
     ("Ripple Overwrite", Some("edit.ripple_overwrite")),
@@ -233,6 +233,11 @@ impl Workspace {
         if let (Some(method), Some(mut source)) = (OVERLAY[item].1, overlay_source(g)) {
             if method == "edit.ripple_overwrite" {
                 source["keep_marks"] = json!(true);
+            }
+            if let Gesture::Media { media, .. } = g
+                && self.backtimed(media)
+            {
+                source["backtime"] = json!(true);
             }
             self.edit_from(method, vec![source]);
         }
