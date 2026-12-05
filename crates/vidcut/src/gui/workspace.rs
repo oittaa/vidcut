@@ -2554,6 +2554,7 @@ impl Workspace {
         let rev = self.project().map_or(0, |p| p.rev);
         if rev != self.timeline.rev {
             self.timeline.rev = rev;
+            self.timeline.delete_track = None;
             if let Some(p) = self.shown_project() {
                 let exists =
                     |e: &crate::gui::timeline::EditSel| crate::gui::timeline::edit_exists(&p, e);

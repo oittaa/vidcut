@@ -721,6 +721,10 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
 - **The field "HDR mastering is for" drops a decimal point.**
   - 123.4, then Tab, shows 1234.
   - vidcut does not copy this fault. A typed 123.4 gives 123 cd/m².
+- **Delete Track on the last audio track of the Fairlight page asks, and then does nothing.**
+  - With a clip on the track, the window "Delete Track?" shows. After Yes, the track and its clip stay (1 case).
+  - An empty last track stays, with no window (2 cases).
+  - vidcut does not copy this fault. Delete Track there does nothing, and no window shows ([spec D27](spec/timeline.md#decisions)).
 - **Reset of the track equalizer puts band 2 at 119 Hz.**
   - A new track has band 2 at 118 Hz. Reset gives the other values of a new track.
   - vidcut does not copy this fault. Reset gives the values of a new track.
