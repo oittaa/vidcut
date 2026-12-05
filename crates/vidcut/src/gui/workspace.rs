@@ -131,6 +131,7 @@ pub struct Workspace {
     pub(super) show_mixer: bool,
     pub(super) audio_page: super::audio_page::AudioPage,
     pub(super) edit_page: super::edit_page::EditPage,
+    pub(super) page_clips: super::edit_page::PageClips,
     pub(super) key_tray: bool,
     pub(super) asked: bool,
     pub(super) effects_page: super::effects_page::EffectsPage,
@@ -170,11 +171,12 @@ pub struct Workspace {
     pub(super) color_groups: super::color_groups::ColorGroups,
 }
 
-const ALONE: [&str; 8] = [
+const ALONE: [&str; 9] = [
     "edit.compound",
     "edit.move",
     "edit.trim",
     "edit.roll",
+    "edit.roll_to_playhead",
     "edit.slip",
     "edit.slide",
     "edit.delete",
@@ -279,6 +281,7 @@ impl Workspace {
             show_mixer: false,
             audio_page: Default::default(),
             edit_page: Default::default(),
+            page_clips: Default::default(),
             key_tray: false,
             asked: false,
             effects_page: Default::default(),
@@ -1530,6 +1533,8 @@ impl Workspace {
     }
 
     fn roll_menu(&mut self, ui: &mut egui::Ui) {
+        let clips = &self.snap.selection.clips;
+        let alone = self.effects_page.page == Page::Cut && !clips.is_empty();
         for (label, edge) in [("Start to Playhead", "head"), ("End to Playhead", "tail")] {
             if ui.button(label).clicked() {
                 self.send(
@@ -1537,7 +1542,8 @@ impl Workspace {
                     json!({
                         "edge": edge,
                         "at": self.snap.timeline.position,
-                        "clips": self.snap.selection.clips,
+                        "clips": clips,
+                        "alone": alone,
                     }),
                 );
                 ui.close();
@@ -2109,12 +2115,13 @@ impl Workspace {
             self.open_cue(&cue);
         }
         let lift = fired.pressed(Action::Lift);
-        if fired.pressed(Action::Delete) || lift {
+        let gap = fired.pressed(Action::DeleteSelected);
+        if fired.pressed(Action::Delete) || gap || lift {
             if self.pool_takes_keys() {
                 let selected = self.snap.selection.media.clone();
                 self.removing = (!selected.is_empty()).then_some(selected);
             } else if !self.delete_editor_keys() && !self.delete_keys() {
-                self.delete_key(lift);
+                self.delete_key(lift, gap);
             }
         }
         self.undo_keys(&fired);
@@ -2253,12 +2260,13 @@ impl Workspace {
             let at = self.snap.timeline.position;
             let picked = &self.snap.selection.clips;
             let linked = self.timeline.options.linked_selection;
+            let across = self.effects_page.page != Page::Cut;
             let clip = self.project().and_then(|p| {
                 let chosen = match linked {
                     true => vidcut_core::ops::linked::with_ties(p, picked),
                     false => picked.clone(),
                 };
-                clip_beside(p, &chosen, at, toward)
+                clip_beside(p, &chosen, at, toward, across)
             });
             if let Some(clip) = clip {
                 self.send("selection.set", json!({ "clips": [clip], "cues": [] }));
@@ -2483,11 +2491,13 @@ impl Workspace {
         }
     }
 
-    pub(super) fn delete_key(&self, lift: bool) {
+    pub(super) fn delete_key(&self, lift: bool, gap: bool) {
         if self.delete_transition() {
             return;
         }
         let Some(p) = self.project() else { return };
+        let edit = self.effects_page.page == Page::Edit;
+        let lift = lift || (gap && edit);
         if let (Some(a), Some(b)) = (p.marks.mark_in, p.marks.mark_out)
             && a < p.end()
         {
@@ -2496,7 +2506,7 @@ impl Workspace {
                 json!({ "range": format!("{a}f..{b}f"), "lift": lift }),
             );
         } else {
-            self.delete_selected(lift);
+            self.delete_selected(lift, edit);
         }
     }
 

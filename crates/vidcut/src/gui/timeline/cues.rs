@@ -509,7 +509,7 @@ impl Workspace {
                 .button(bindings.named("Delete", Action::Delete))
                 .clicked()
             {
-                self.delete_key(false);
+                self.delete_key(false, false);
                 ui.close();
             }
             ui.separator();
@@ -590,7 +590,7 @@ impl Workspace {
         self.send_all(commands, &label);
     }
 
-    pub(crate) fn delete_selected(&self, lift: bool) {
+    pub(crate) fn delete_selected(&self, lift: bool, across: bool) {
         let Some(p) = self.project() else {
             return;
         };
@@ -610,7 +610,7 @@ impl Workspace {
         if !clips.is_empty() {
             commands.push(command(
                 "edit.delete",
-                json!({ "clips": clips, "lift": lift }),
+                json!({ "clips": clips, "lift": lift, "across": across }),
             ));
         }
         self.send_batch(p, commands);

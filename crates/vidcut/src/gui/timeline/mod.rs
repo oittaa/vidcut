@@ -188,6 +188,7 @@ fn closest_cut(points: Vec<(i64, i64)>, near: i64) -> Option<i64> {
 
 pub const ZOOM: std::ops::RangeInclusive<f64> = 0.01..=40.0;
 const WHEEL_ZOOM_POINTS: f32 = 200.0;
+pub(crate) const FAST_NUDGE: i64 = 5;
 pub const BORING_SECS: std::ops::RangeInclusive<f64> = 1.0..=300.0;
 pub const JUMP_FRAMES: std::ops::RangeInclusive<i64> = 1..=120;
 
@@ -2340,9 +2341,9 @@ impl Workspace {
                 if t.id != MAIN {
                     let n = t.clips.len();
                     let text = if n == 0 {
-                        "Remove Track".to_string()
+                        "Delete Track".to_string()
                     } else {
-                        format!("Remove Track and Its {n} Clip(s)")
+                        format!("Delete Track and Its {n} Clip(s)")
                     };
                     if ui.button(text).clicked() {
                         self.send("track.remove", json!({ "track": t.id, "force": true }));
@@ -2439,7 +2440,7 @@ impl Workspace {
                 let change = json!({ "track": t.id, "video_enabled": !t.video_enabled });
                 buttons.push((
                     "Video",
-                    "Disable Video",
+                    "Disable Track",
                     !t.video_enabled,
                     picture,
                     change,
@@ -2461,14 +2462,27 @@ impl Workspace {
                     self.send(method, change);
                 }
             }
-            if t.kind == vidcut_core::model::TrackKind::Audio {
-                self.solo_button(&mut child, parts.icons[2], t, p);
+            let paired = geometry::over(p, t)
+                .filter(|_| self.timeline.options.linked_selection)
+                .and_then(|id| p.track(&id));
+            let solo = if t.kind == vidcut_core::model::TrackKind::Audio {
+                Some(t)
+            } else {
+                paired
+            };
+            if let Some(a) = solo {
+                let tip = if a.solo {
+                    "Solo Track Off"
+                } else {
+                    "Solo Track On"
+                };
+                self.solo_button(&mut child, parts.icons[2], a, p, tip);
             }
         }
         self.source_only_rows(ui, lower_rect, rows, p, &source);
     }
 
-    fn solo_button(&mut self, ui: &mut egui::Ui, at: Rect, t: &Track, p: &Project) {
+    fn solo_button(&mut self, ui: &mut egui::Ui, at: Rect, t: &Track, p: &Project, tip: &str) {
         let vca = p.vca_level(t.vca.as_deref());
         let solo = ui.put(
             at,
@@ -2476,7 +2490,7 @@ impl Workspace {
         );
         let name = format!("Solo {}", t.id);
         solo.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, t.solo, &name));
-        let solo = solo.on_hover_text("Solo");
+        let solo = solo.on_hover_text(tip);
         self.solo_clicked(&solo, t);
     }
 
@@ -2561,7 +2575,7 @@ impl Workspace {
                     self.send("track.set", json!({ "track": t.id, key: !own }));
                 }
             }
-            self.solo_button(&mut child, solo_at, t, p);
+            self.solo_button(&mut child, solo_at, t, p, "Solo");
             self.fader_field(&mut child, parts.fader, t, vca.volume_db);
             self.track_meter(child.painter(), parts.meter, &t.id, &meters.of(&t.id));
         }
@@ -3695,7 +3709,7 @@ impl Workspace {
             ui,
             &bindings.named("Delete", Action::Delete),
             "edit.delete",
-            json!({ "clips": clips }),
+            json!({ "clips": clips, "across": self.effects_page.page == Page::Edit }),
         );
         item(
             ui,
@@ -4298,12 +4312,11 @@ impl Workspace {
         if fired.pressed(Action::SelectNothing) {
             self.timeline.set_edit(None);
         }
-        let second = p.fps().as_f64().round() as i64;
         let nudge = [
             (Action::TrimLeft, -1),
             (Action::TrimRight, 1),
-            (Action::TrimSecondLeft, -second),
-            (Action::TrimSecondRight, second),
+            (Action::TrimMultiLeft, -FAST_NUDGE),
+            (Action::TrimMultiRight, FAST_NUDGE),
         ]
         .into_iter()
         .find_map(|(action, by)| fired.pressed(action).then_some(by))
@@ -4317,7 +4330,11 @@ impl Workspace {
             {
                 self.dynamic_stop();
             }
-            self.nudge_edits(nudge);
+            let ripple = (self.effects_page.page == Page::Edit).then_some(false);
+            let all = self.timeline.selected_edits();
+            self.trim_edits(&all, nudge, ripple);
+        } else if nudge != 0 && self.effects_page.page == Page::Cut {
+            self.nudge_clips(nudge);
         }
         if fired.pressed(Action::ChangeDuration) {
             if !self.snap.selection.clips.is_empty() {
@@ -4343,18 +4360,39 @@ impl Workspace {
         self.silence_keys(fired);
     }
 
+    fn nudge_clips(&self, by: i64) {
+        let Some(p) = self.project() else { return };
+        let clips = &self.snap.selection.clips;
+        let leads = match self.timeline.options.linked_selection {
+            true => ops::linked::leads(p, clips),
+            false => clips.clone(),
+        };
+        let Some(start) = leads
+            .iter()
+            .filter_map(|id| p.clip(id))
+            .map(|c| c.start)
+            .min()
+        else {
+            return;
+        };
+        self.send(
+            "edit.move",
+            json!({ "clips": clips, "to": (start + by).max(0), "mode": "overwrite" }),
+        );
+    }
+
     pub(crate) fn nudge_edit(&mut self, side: Side, by: i64) {
         if let Some(e) = self.timeline.edit {
-            self.trim_edits(&[EditSel { side, ..e }], by);
+            self.trim_edits(&[EditSel { side, ..e }], by, None);
         }
     }
 
     pub(crate) fn nudge_edits(&mut self, by: i64) {
         let all = self.timeline.selected_edits();
-        self.trim_edits(&all, by);
+        self.trim_edits(&all, by, None);
     }
 
-    fn trim_edits(&mut self, all: &[EditSel], by: i64) {
+    fn trim_edits(&mut self, all: &[EditSel], by: i64, ripple: Option<bool>) {
         let (Some(&lead), Some(p)) = (all.last(), self.shown_project()) else {
             return;
         };
@@ -4363,10 +4401,10 @@ impl Workspace {
             return;
         };
         let trims = plan.each(by);
-        let Some(r) = edits::request(&trims) else {
+        let Some(r) = edits::request(&trims, ripple) else {
             return;
         };
-        let tried = edits::applied(&p, &trims, alone);
+        let tried = edits::applied(&p, &trims, alone, ripple);
         self.send(
             r["method"].as_str().unwrap_or_default(),
             r["params"].clone(),

@@ -1392,7 +1392,9 @@ impl Editor {
 
 pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
     let moves = match request {
-        Request::SubtitlesImport { .. } => result.get("playhead").is_some(),
+        Request::SubtitlesImport { .. } | Request::EditDelete { .. } => {
+            result.get("playhead").is_some()
+        }
         Request::EditAppend(_)
         | Request::EditPlaceOnTop { .. }
         | Request::EditSmartInsert { .. }
@@ -4714,10 +4716,29 @@ fn mutate(
             let track = track.as_deref().unwrap_or(ops::MAIN);
             json!({ "removed": ops::to_cut(p, track, at, *picture, *sound, *all)? })
         }
-        Request::EditDelete { clips, lift, alone } => {
+        Request::EditDelete {
+            clips,
+            lift,
+            alone,
+            across,
+        } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-            ops::linked::apart(p, *alone, &ids, |p| ops::delete(p, &ids, *lift))?;
-            Value::Null
+            let under = playhead.and_then(|t| {
+                let c = p
+                    .track(ops::MAIN)?
+                    .clips
+                    .iter()
+                    .find(|c| c.start <= t && t < c.end())?;
+                Some((c.id.clone(), c.start))
+            });
+            let ripple = !*lift && p.settings.ripple_on;
+            ops::linked::apart(p, *alone, &ids, |p| ops::delete(p, &ids, *lift, *across))?;
+            match under {
+                Some((id, start)) if ripple && p.clip(&id).is_none() => {
+                    json!({ "playhead": start })
+                }
+                _ => Value::Null,
+            }
         }
         Request::EditDeleteRange { range, lift } => {
             let (a, b) = ctx(p, playhead).range(range)?;
@@ -4923,10 +4944,15 @@ fn mutate(
             ops::trim_to(p, *edge, at, &ids, *ripple)?;
             Value::Null
         }
-        Request::EditRollToPlayhead { edge, at, clips } => {
+        Request::EditRollToPlayhead {
+            edge,
+            at,
+            clips,
+            alone,
+        } => {
             let at = resolve(p, at, playhead)?;
             let ids = resolve_clips(p, clips, playhead)?;
-            ops::roll_to(p, *edge, at, &ids)?;
+            ops::linked::apart(p, *alone, &ids, |p| ops::roll_to(p, *edge, at, &ids))?;
             Value::Null
         }
         Request::EditChangeDuration {
@@ -5323,7 +5349,7 @@ fn mutate(
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let copied = ops::copy_clips(p, &ids)?;
                 let compounds = ops::compound::copied_compounds(p, &copied);
-                ops::delete(p, &ids, false)?;
+                ops::delete(p, &ids, false, false)?;
                 copied_json(p, copied, compounds)
             }
             (None, Some(range), None) => {
@@ -12206,7 +12232,7 @@ pub fn query(
                 *sync,
                 *full_extents,
                 match group {
-                    true => crate::analysis::Listen::EveryStream,
+                    true => crate::analysis::Listen::EveryChannel,
                     false => crate::analysis::Listen::FirstChannel,
                 }
             )?)

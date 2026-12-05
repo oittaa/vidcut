@@ -342,12 +342,16 @@ Multicam layout:
 - `by_sound` joins the files by the best `SoundMatch` first, while the score reaches `SOUND_MATCH_SCORE`.
   - `Env::sound_match` compares two files by a `Listen` rule.
     - `Listen::FirstChannel` compares the first channel of the first sound stream of each file. `multicam::new_clip` uses it.
-    - `Listen::EveryStream` compares each sound stream of one file with each sound stream of the other. The best score counts. `multicam::create` uses it.
-    - `vidcut_av::analysis::sound_envelope` gives a `SoundEnvelope`: the RMS level of a stream or of one channel, 100 times a second.
+    - `Listen::EveryChannel` compares each channel of each sound stream of one file with each channel of the other. `multicam::create` uses it.
+      - `multicam::loudest_match` takes the matches that reach `SOUND_MATCH_SCORE`. Of these, it takes the loudest, and of those near its level (`SAME_LEVEL_DB`), the largest shift.
+      - With no such match, the best score counts. Thus `pairs` shows how close the files came.
+    - `vidcut_av::analysis::sound_envelopes` gives a `SoundEnvelope` for each channel of a stream: the RMS level, `LEVELS_PER_SECOND`.
     - The envelopes are kept on disk. Thus a sync decodes each stream once.
   - `vidcut_av::analysis::sound_match` correlates the log of the RMS level, with its mean removed.
     - Why the log: a gain changes the log level only by a constant. The mean removal takes that constant out. Thus the microphone's level plays no part.
-    - Why the RMS: under steady noise the peak of 10 ms is mostly noise. The RMS still shows the sound that both files share.
+    - Why the RMS: under steady noise the peak of a short part is mostly noise. The RMS still shows the sound that both files share.
+    - `SoundMatch.level` is the covariance of the power of the two envelopes over the overlap, in dB.
+      - Why the covariance: steady noise adds power, but it adds no covariance. Thus the level follows only the sound that both files share.
     - The score is the correlation of the overlap times the square root of the overlap's length. Thus a short overlap needs a closer match.
     - The overlap must be at least `MIN_COMMON_SECONDS`.
     - `SOUND_MATCH_SCORE` lies between the measured non-matches and a full match over that shortest overlap.
@@ -628,6 +632,10 @@ Relinking:
 **Cues follow Track 1** ([spec D57](../spec/subtitles.md#decisions)).
 
 - `follow::follow` moves the clips of the other tracks after an edit on Track 1. It also calls `ops::subtitles::remap` with its frame mapping. `ops::delete_range` calls `remap` with the mapping of its range.
+- `ops::delete` of a Track 1 clip moves the clips after it back only to the end of the clips over the gap (`covered_until`) ([spec §8.4](../spec/editing.md#84-delete-pp-721-724725)).
+  - `follow::Edit::kept` holds the spans of the deleted clips. Thus the clips of other tracks that start there stay where they are.
+  - With `across`, `ops::delete` takes each span of the clips out of every unlocked track (`take_out`).
+  - `edit.delete` returns the new `playhead` when the ripple removed the Track 1 clip under it. `editor::moved_to` gives it to the GUI.
 - `remap` maps each frame of a cue. A frame survives when it has a place, and the next frame does not land on the same place.
 - The surviving frames, in runs, are the new spans of the cue. The first span keeps the id of the cue, and the other spans get new ids.
 - The frame of each word goes through the same mapping. A word on a removed frame starts on the next kept frame. Each span counts its words from its own start.

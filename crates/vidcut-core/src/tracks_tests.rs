@@ -52,11 +52,14 @@ fn deleting_a_range_takes_it_out_of_every_track() {
 }
 
 #[test]
-fn following_clips_that_collide_move_up_a_track() {
+fn deleting_a_v1_clip_keeps_the_clips_over_its_gap() {
     let mut f = three_clips();
     put(&mut f, "m3", 0, 20, 110, "V2");
     put(&mut f, "m3", 30, 50, 150, "V2");
     f.ok(req("edit.delete", json!({"clips": "c3"})));
-    assert_eq!(f.track("V2"), vec![row("c7", 100, 20, 0)]);
-    assert_eq!(f.track("V3"), vec![row("c8", 100, 20, 30)]);
+    assert_eq!(f.v1(), vec![row("c1", 0, 100, 0), row("c5", 130, 50, 100)]);
+    assert_eq!(
+        f.track("V2"),
+        vec![row("c7", 110, 20, 0), row("c8", 130, 20, 30)]
+    );
 }

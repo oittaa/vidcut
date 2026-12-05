@@ -1213,6 +1213,7 @@ impl Workspace {
         if self.effects_page.page != page {
             self.effects_page.mask.page_changed();
         }
+        self.keep_page_clips(self.effects_page.page, page);
         self.effects_page.page = page;
         self.sync_grade_preview();
         self.sync_bounds();
@@ -3437,7 +3438,9 @@ impl Workspace {
         if mine.struck(Action::RenameNode) {
             self.start_rename();
         }
-        if fired.struck(Action::Delete) && !self.delete_path_points() {
+        if (fired.struck(Action::Delete) || fired.struck(Action::DeleteSelected))
+            && !self.delete_path_points()
+        {
             self.delete_nodes(self.effects_page.nodes.clone());
         }
         if fired.struck(Action::Copy) {

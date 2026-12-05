@@ -49,7 +49,7 @@ const COMMANDS: &[(&str, Action)] = &[
     ("editM2SplitClip", Action::Split),
     ("editAddTransition", Action::Dissolve),
     ("editDelete", Action::Delete),
-    ("editBackspace", Action::Delete),
+    ("editBackspace", Action::DeleteSelected),
     ("editCopy", Action::Copy),
     ("editCut", Action::Cut),
     ("editPaste", Action::Paste),
@@ -73,13 +73,10 @@ const COMMANDS: &[(&str, Action)] = &[
     ("editToggleEditPointType", Action::CutSide),
     ("editNudgeTrimStepNudgeReverse", Action::TrimLeft),
     ("editNudgeTrimStepNudgeForward", Action::TrimRight),
-    (
-        "editNudgeTrimStepTrimMultiFrameLeft",
-        Action::TrimSecondLeft,
-    ),
+    ("editNudgeTrimStepTrimMultiFrameLeft", Action::TrimMultiLeft),
     (
         "editNudgeTrimStepTrimMultiFrameRight",
-        Action::TrimSecondRight,
+        Action::TrimMultiRight,
     ),
     ("editToggleDynamicTrimMode", Action::DynamicTrim),
     ("trimFadeInToPlayhead", Action::FadeInToPlayhead),
@@ -117,8 +114,6 @@ const COMMANDS: &[(&str, Action)] = &[
 const SHARED: &[(&str, &[&str])] = &[
     ("editBladeRazor", &["Ctrl+B"]),
     ("editM2SplitClip", &["Ctrl+\\"]),
-    ("editDelete", &["Shift+Backspace", "Delete"]),
-    ("editBackspace", &["Backspace"]),
 ];
 
 const NAMES: &[(&str, &str)] = &[
