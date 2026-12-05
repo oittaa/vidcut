@@ -365,9 +365,17 @@
   - On the Edit page, each clip with sound has a volume overlay. A drag up or down on it sets the level of the clip (p. 1109).
   - Shift gives finer steps (p. 1109). The overlay is flat at first (p. 1112).
   - The volume commands of the Edit page change several selected clips together. The clips keep the differences between their levels (p. 1110).
+  - Clip > Audio has Increase Audio Level 1dB and Decrease Audio Level 1dB, with Alt+Ctrl+= and Alt+Ctrl+− (p. 1110).
+  - It has Increase Audio Level 3dB and Decrease Audio Level 3dB, with Alt+Shift+= and Alt+Shift+− (p. 1110).
+  - The commands act on the selected clips, also during playback (p. 1110).
+  - With Timeline > Selection Follows Playhead, the clip at the playhead on the highest track is selected (p. 1110).
   - vidcut: Volume and Mute in the Audio section of the Inspector. `clip.set` sets `gain_db` and `muted`. D12 gives the range.
   - vidcut: a line on each clip with sound that is tall enough. A drag on it sets `gain_db` with `clip.set` (D77).
   - The scale of the line and the step of Shift are in D77.
+  - vidcut: Clip > Audio has the four commands, with the same keys. Each sends `clip.set` with `gain_by` for the selected clips.
+    - `gain_by` adds its dB to each clip, up to the ends of the range (D12). On a clip with volume keyframes, it raises or lowers each keyframe.
+    - A selected clip with no sound does not change. When no selected clip has sound, the request fails.
+    - vidcut has no Selection Follows Playhead ([todo](../todo/edit-page.md)).
 - **Clip fades** (pp. 3875–3876, 3892–3894):
   - Each clip with sound has a fade in and a fade out. A fade has a length in frames and a curve point [X-Point, X-Level].
   - The default curve is linear. The gain is t / T. It goes from 0 at the clip edge to 1 after T frames.
@@ -379,7 +387,10 @@
   - At X-Point 50, the gain is t to the power of −X-Level/60.
   - At another X-Point, the curve goes near the point (X-Point/100, 0.5^(−X-Level/60)).
   - The fade out uses the mirror point.
-  - The Edit page shows the fade ramps and the handles. The Cut page shows no fades and no handles.
+  - The Edit page shows the fade ramps. The Cut page shows no fades and no handles.
+  - On the Edit page, a clip under the pointer shows a fade handle at its In and at its Out (p. 1113).
+  - A drag of a handle toward the center of the clip makes a fade in or a fade out (p. 1113).
+  - A drag of the curve handle up and down changes the angle of the curve. A drag left and right changes its shape (p. 1114).
   - The Fairlight page shows the handles under the pointer. The length handle is at the top of the fade end. The round curve handle is on the fade line.
   - A drag on one lane of a clip changes all its lanes.
   - **Fade In to Playhead** (Alt+Shift+D) makes a linear fade in from the clip start to the playhead.
@@ -406,7 +417,9 @@
   - vidcut: a split keeps the fade in on the left part and the fade out on the right part.
   - vidcut: a join of two parts needs no fade where they meet.
   - vidcut: the player and the export play the same curve.
-  - vidcut: the Audio page (§9.1) shows the fade ramps and the handles. The Cut page shows no fades and no handles.
+  - vidcut: the Edit page and the Audio page (§9.1) show the fade ramps. The Cut page shows no fades and no handles.
+    - The handles show on the clip under the pointer, and on the clip of a fade drag.
+    - The ramps and the handles are on the clips of a sound row. The band of a main track has none, as it has no volume line (D77).
     - A drag on a length handle sets the length in whole frames. A drag on the curve handle sets X-Point and X-Level.
     - A double-click on a length handle removes the fade. A double-click on the curve handle makes the curve linear.
 - **Clip pan** (pp. 743, 3909):
@@ -735,13 +748,18 @@
   - A drag on the line between two keyframes raises or lowers that part (p. 1112).
   - A drag on a keyframe changes its level and its time. Shift keeps one direction (p. 1113).
   - A right-click on keyframes sets Linear, Ease In, Ease Out or Ease In and Out (p. 1113).
-  - Cut, copy and paste work on keyframes. Backspace deletes them (p. 1113).
+  - A click selects a keyframe. Command-click (Ctrl+click on Windows and Linux) selects several (p. 1112).
+  - A click on a keyframe and a Shift-click on another select the two and all the keyframes between them (p. 1112).
+  - Alt, a press on the overlay and a drag add a keyframe and move it. The release ends the action (p. 1113).
+  - Cut and copy take the selected keyframes. Paste puts the first at the playhead. Backspace deletes them (p. 1113).
   - Audio keyframes can be between frames (p. 1113).
   - The Cut page has a Keyframe Editor (p. 1255). Its timeline has no volume overlay.
   - vidcut does the same. On the Cut page, the Inspector's Volume and the Keyframe Editor set the volume and its keyframes.
   - vidcut: the volume line is on the clips of the Edit page and the Audio page. It takes the keyframe controls of the Edit page. Its eases are Bezier handles that drag ([gotchas](../gotchas.md#resolves-renders)).
     - A new keyframe from an Alt-click on the volume line is selected.
-    - A click on a keyframe selects only that keyframe. Shift adds it to the selection. Ctrl adds it or takes it out.
+    - A click on a keyframe selects only that keyframe. Ctrl adds it or takes it out.
+    - Shift+click selects the keyframes of the clip from the keyframe clicked last to this one. On another clip, Shift+click adds the keyframe.
+    - An Alt+drag on the line adds a keyframe at the press, and moves it in time and level. Shift keeps one direction. It is one undo step.
     - A click on another part of a clip takes the keyframes out of the selection.
     - A dragged keyframe does not pass its neighbors.
     - Before the first or after the last keyframe, a drag on the line moves that keyframe.
@@ -749,7 +767,11 @@
     - During a drag, the timeline shows the new curve and the volume beside the pointer.
     - A selected keyframe with an ease shows its handles.
   - vidcut: `keyframes.list`, `keyframes.add`, `keyframes.set`, `keyframes.move`, `keyframes.remove`, `keyframes.copy`, `keyframes.cut` and `keyframes.paste` (D81).
-  - A keyframe is on a whole source frame (D81). The Keyframes tab copies and pastes keyframes alone (§2). On the volume line, Ctrl+C copies the clips.
+  - A keyframe is on a whole source frame (D81). The Keyframes tab copies and pastes keyframes alone (§2).
+  - vidcut: with volume keyframes selected on the line, Ctrl+C and Ctrl+X copy and cut those of the clip of the keyframe clicked last.
+    - After that, Ctrl+V pastes them at the playhead, on the clip of the keyframe clicked last.
+    - With no keyframe of the line selected, Ctrl+V pastes them on the clip that they came from.
+    - The requests are `keyframes.copy`, `keyframes.cut` and `keyframes.paste`.
   - A volume change on a clip with keyframes is in D82. Normalize Audio Levels with keyframes is in D83.
   - Ducking, Ripple Delete Silence and the meters follow the keyframes (D84). The keys are in D85.
 - **Ripple Delete Silence** (p. 773):

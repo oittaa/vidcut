@@ -882,6 +882,9 @@ impl Words<'_> {
             (Some(a), Some(t)) if a.is_keyed() => json!(c.gain_at(t as f64)),
             _ => audio(c, |a| json!(a.gain_db)),
         });
+        if let Some(by) = self.params.get("gain_by").filter(|v| !v.is_null()) {
+            s.f.shown("Volume Change", Vec::new(), Shown::of(decibels(by)));
+        }
         s.put("pan", "Pan", &number, |c| match (&c.audio, at) {
             (Some(a), Some(t)) if a.is_pan_keyed() => json!(c.pan_at(t as f64)),
             _ => audio(c, |a| json!(a.pan)),

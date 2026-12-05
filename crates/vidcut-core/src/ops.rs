@@ -2706,6 +2706,7 @@ pub struct ClipProps {
     pub enabled: Option<bool>,
     pub muted: Option<bool>,
     pub gain_db: Option<f64>,
+    pub gain_by: Option<f64>,
     pub pan: Option<f64>,
     pub pan_on: Option<bool>,
     pub equalizer: Option<Option<crate::request::EqualizerSet>>,
@@ -2816,6 +2817,9 @@ pub fn isolation_runs(on: Option<bool>, amount: Option<f64>) -> bool {
 pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<()> {
     if let Some(g) = props.gain_db {
         crate::keyframes::checked(g)?;
+    }
+    if props.gain_by.is_some() && props.gain_db.is_some() {
+        return Err(Error::usage("give `gain_db` or `gain_by`, not both"));
     }
     let pan = props.pan.map(crate::keyframes::clamped_pan).transpose()?;
     if let Some(Some(set)) = &props.equalizer {
@@ -2976,6 +2980,19 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
             if props.fade_in.is_some() || props.fade_out.is_some() {
                 crate::fades::fitted(id, a, duration)?;
             }
+        }
+    }
+    if let Some(by) = props.gain_by {
+        let mut raised = false;
+        for id in linked::sounds(p, ids) {
+            let (ti, ci) = locate(p, &id)?;
+            if let Some(a) = p.tracks[ti].clips[ci].audio.as_mut() {
+                a.raise(by);
+                raised = true;
+            }
+        }
+        if !raised {
+            return Err(Error::invalid("none of these clips has sound"));
         }
     }
     Ok(())

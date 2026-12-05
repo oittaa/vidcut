@@ -12,9 +12,9 @@ use vidcut_core::render_cache::Part;
 use vidcut_core::time::Rational;
 
 use super::geometry::{
-    Banded, Bands, FADE_HANDLE, Rows, Scale, TrackRect, VOLUME_BAND, band, chosen_on, clips_in,
-    covered, curve_y, fade_handle, fade_point, fade_span, fade_y, handle_point, key_point, over,
-    sound_band, speed_keyframes, speed_labels, speed_strip, volume_y,
+    Banded, Bands, FADE_HANDLE, KEY_GRAB, Rows, Scale, TrackRect, VOLUME_BAND, band, chosen_on,
+    clips_in, covered, curve_y, fade_handle, fade_point, fade_span, fade_y, handle_point,
+    key_point, over, sound_band, speed_keyframes, speed_labels, speed_strip, volume_y,
 };
 use super::gesture::{Preview, Target};
 use crate::gui::pool::elide;
@@ -44,6 +44,8 @@ pub struct Assets<'a> {
     pub keys: &'a [(String, i64)],
     pub audio_trim: &'a [String],
     pub sync: &'a HashMap<String, i64>,
+    pub pointer: Option<Pos2>,
+    pub fading: Option<&'a str>,
 }
 
 pub type Placed = HashMap<String, Vec<(i64, usize)>>;
@@ -472,13 +474,18 @@ fn sound(
             false => waveform(&ap, audio, scale, (p, c), assets, fps, &held),
         }
     }
-    if look.fades {
+    let fades = look.fades && line;
+    if fades {
         fade_ramps(&ap, audio, scale, c);
     }
     if line && look.volume {
         volume_line(&ap, audio, scale, c, assets.keys);
     }
-    if look.fades && !t.locked && audio.height() >= VOLUME_BAND {
+    let near = assets.fading == Some(c.id.as_str())
+        || assets
+            .pointer
+            .is_some_and(|q| audio.expand(KEY_GRAB).contains(q));
+    if fades && near && !t.locked && audio.height() >= VOLUME_BAND {
         fade_handles(&ap, audio, scale, c);
     }
     if muted && look.status {

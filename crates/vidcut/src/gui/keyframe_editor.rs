@@ -2150,12 +2150,13 @@ impl Workspace {
             "keyframes.copy"
         };
         self.send(method, json!({ "clip": id, "keys": keys }));
+        self.timeline.keys_copied = None;
         true
     }
 
     pub(super) fn paste_editor_keys(&mut self) -> bool {
         if !self.key_editor.focused {
-            return self.snap.key_clipboard > 0;
+            return self.paste_line_keys() || self.snap.key_clipboard > 0;
         }
         if self.snap.key_clipboard == 0 {
             return true;
