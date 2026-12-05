@@ -38,7 +38,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - On Track 1, everything after it moves right by the incoming duration.
 - **Insert** (F9 on the Edit page; p. 982):
   - It cuts the clips at the playhead or at the timeline In. The later clips move right by the length of the new clip.
-  - A clip of another track across the insert frame is cut. Its second part moves right, and a gap stays.
+  - A clip of another track that overlaps to the left of the insert point is cut. Its second part moves right, and a gap stays.
     - The manual says that such a clip stays in place (p. 982).
   - The Insert item of the Timeline Viewer overlay does the same.
   - Sync Lock is on for all tracks at first (p. 1075). A track stays as it is only when its Sync Lock and its Auto Select are both off.
