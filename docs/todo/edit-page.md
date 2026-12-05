@@ -32,6 +32,8 @@
 - Measure what Home does on the Cut page. It is not Timeline Start: the viewer plays from an earlier frame to the frame where Home was pressed (4 cases).
 - Measure [ and ] with keyframes, Alt+F, Shift+F, Esc and a tap of J or L on the Cut page.
 - Measure Shift+`,` as a key and one side with a Ctrl+clicked edit on each page. Measure `,` and Shift+`.` with a clip selected on the Cut page, and `.` on the Edit page.
+- Select several tracks on the Audio page with Ctrl+click, and remove them with Delete Tracks.
+- Measure Delete Track on a locked track and on a pair with a locked track, on each page.
 - Measure Delete on each page with a locked track, with clips selected on two tracks, and with an edit or a gap selected.
 - Measure Trim > Roll > Start to Playhead with a clip selected and the playhead outside it. 1 case changed nothing.
 - Measure Paste with a clip selected, with several clips copied together, and into another timeline.

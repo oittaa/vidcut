@@ -65,11 +65,19 @@
   - After a click, the Solo tooltip is Solo Track Off, and the icon is green.
   - The Solo of a pair is the Solo of its sound track. The Edit page shows the same state (3 cases).
   - The right-click menu has only Add Video Track and Delete Track (3 places). It has no Change Track Type.
-  - Not measured: what Delete Track removes from a pair.
+  - Delete Track on the header of a pair removes its video track and its audio track, with their clips (3 cases).
+    - On a header with only a video track or only an audio track, it removes that track (3 cases each).
+    - The tracks after a removed track move down one number. This also occurs for pair 1 (1 case).
+    - Undo gives back the tracks and their clips in one step (9 cases). No window asks for a confirmation.
+  - The header of a pair with only an audio track shows under the header of pair 1. A pair with only a video track shows over it.
+    - It has 4 buttons, with no Disable Track. Its right-click menu has Add Audio Track and Delete Track (3 cases).
+  - Not measured: Add Audio Track on that header, a pair with a locked track, and tracks with names.
 - vidcut: the S of an audio row acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9).
   - A video row with the label of a sound track has the Solo of that track. Another video row leaves its column empty.
   - On the Cut page, its menu has Add Video Track and Delete Track, as in Resolve. On the Edit page, it also has Add Audio Track, Add Subtitle Track and Change Track Type.
+  - On the Cut page, a pair with only an audio track has Add Audio Track, not Add Video Track, as in Resolve.
   - On each page, the menu of a video track also has Exclude Track from Caching.
+  - Delete Track on a video row also removes the audio track of the same number that its label shows. One undo step gives both back.
 - vidcut: the name of a track shows between the icons and the label, when the track has a name. A subtitle track always shows its name.
 
 **Automatic tools** (p. 690):
@@ -185,7 +193,7 @@
 - **Track header** (p. 647):
   - A click makes the track the target (D3).
   - In the manual, a right-click in the timeline chooses Add Track. A right-click in a track header chooses Delete Track or Delete Empty Tracks (p. 679, D27).
-  - Measured: the right-click menu of a track header has Add Video Track and Delete Track (§5).
+  - Measured: the right-click menu of a track header has Add Video Track and Delete Track. On a pair with only an audio track, it has Add Audio Track and Delete Track (§5).
   - On the Edit page, the menu of an audio track also has Change Track Type to (pp. 808, 954, 1100). The Cut page menu has none (3 cases, §5).
 - **Overlapping video:**
   - The highest enabled track is visible (p. 647).
@@ -300,9 +308,26 @@
 - **D27. Track numbers are positions.**
   - V1, V2, … count from the bottom. A1, A2, … count from the top.
   - When a track is removed, the tracks after it get new numbers.
-  - The removal of a track with clips needs a confirmation.
+  - No window asks for a confirmation on the Edit page (1 case) or on the Cut page (9 cases).
+  - On the Audio page, Delete Track on a track with a clip opens the window "Delete Track?" (3 cases).
+    - Its text is "The selection has active data.", with the buttons No and Yes.
+    - No changes nothing. Yes removes the track and its clips. The linked pictures stay.
+    - An empty track goes with no window (3 cases).
+    - With two tracks selected, the item is Delete Tracks. The window "Delete Tracks?" shows when a selected track has a clip (4 cases, 1 with none).
+    - One undo gives back the tracks, their clips and their links (10 cases).
+    - Not measured: a track with clips that are not selected.
+  - vidcut: the window has the buttons Cancel and Delete, as each window of vidcut has. One track goes at a time ([todo](../todo/edit-page.md)).
   - An edit or a move can name the next track number. This makes that track.
-  - Track 1 cannot be removed.
+  - The last video track and the last audio track stay, on each page (21 cases):
+    - On the Edit page, Delete Track is grey on the only video track and on the only audio track (4 cases each). Some had clips.
+    - On the Cut page, Delete Track is grey on a pair with the last video track or the last audio track (10 cases).
+    - On the Audio page, Delete Track is on for the only audio track. The track stays, and no message shows (3 cases).
+    - With a clip on that track, the Audio page first asks "Delete Track?" (1 case).
+    - On the Edit page, Delete Empty Tracks keeps the last empty track of each kind (3 cases).
+  - Track 1 can go when another track of its kind exists. Then V2 becomes V1 (1 case on the Edit page, 1 on the Cut page).
+  - vidcut: on the Audio page, Delete Track on the last audio track does nothing, and no window shows ([gotchas](../gotchas.md#resolves-edits)).
+  - vidcut: the destination track and the enlarged track keep their track after the numbers change.
+  - Not measured: Delete Track on a locked track, or on a pair with a locked track. vidcut refuses, and the tracks stay ([todo](../todo/edit-page.md)).
   - **The track fader** has 66 px of travel:
     - The top is +10 dB. The bottom is minus infinity.
     - The table gives the place in px from the top, and the dB there.
