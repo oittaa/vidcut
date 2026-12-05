@@ -137,6 +137,8 @@ impl Number {
             Self::Title(v) => match Title::part_of(v) {
                 "shadow" => "is not a title with a shadow",
                 "background" => "is not a title with a background",
+                "text" => "is not a title",
+                "spaced text" => "is not a title other than a scroll",
                 _ => "is not a title with a background shape",
             },
         }
@@ -372,10 +374,20 @@ fn add_number(
                 Number::Title(v) => match Title::part_of(v) {
                     "shadow" => "is a title with a shadow",
                     "background" => "is a title with a background",
+                    "text" => "is a title",
+                    "spaced text" => "is a title other than a scroll",
                     _ => "is a title with a background shape",
                 },
             }
         )));
+    }
+    if number == Number::Title(EffectValue::TextSize) {
+        let height = p.height();
+        for id in &targets {
+            if let Some(t) = title_mut(p, id) {
+                t.style.size = Some(t.text_fraction(height));
+            }
+        }
     }
     let mut added = Vec::new();
     for id in &targets {
@@ -1257,7 +1269,11 @@ fn picture_param(param: KeyParam) -> Option<PictureValue> {
         | KeyParam::BackgroundHeight
         | KeyParam::BackgroundCornerRadius
         | KeyParam::BackgroundCenter
-        | KeyParam::BackgroundOpacity => None,
+        | KeyParam::BackgroundOpacity
+        | KeyParam::TextSize
+        | KeyParam::TextTracking
+        | KeyParam::TextLineSpacing
+        | KeyParam::TextOutlineSize => None,
     }
 }
 

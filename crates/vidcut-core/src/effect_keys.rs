@@ -9,7 +9,7 @@ use crate::model::{
     Background, Blur, Clip, ColorSpaceTransform, DaySky, Ease, Effect, EffectKeys, EffectKind,
     EffectValue, FastNoise, FilmGrain, GaussianBlur, Glow, Keyframe, Mandelbrot, Mask, Merge,
     MosaicBlur, Node, Pattern, PatternKind, Picture, Plasma, ShadingElement, Sharpen, TextPlus,
-    Title, TitleShadow, Tool, Vignette,
+    TextStroke, Title, TitleKind, TitleShadow, Tool, Vignette,
 };
 
 type Range = (f64, f64);
@@ -274,7 +274,7 @@ fn point_slot(kind: &mut EffectKind, value: EffectValue) -> Point<'_> {
 }
 
 impl EffectValue {
-    pub const ALL: [EffectValue; 230] = [
+    pub const ALL: [EffectValue; 234] = [
         EffectValue::Blend,
         EffectValue::Strength,
         EffectValue::VerticalStrength,
@@ -503,6 +503,10 @@ impl EffectValue {
         EffectValue::BackgroundCornerRadius,
         EffectValue::BackgroundCenter,
         EffectValue::BackgroundOpacity,
+        EffectValue::TextSize,
+        EffectValue::TextTracking,
+        EffectValue::TextLineSpacing,
+        EffectValue::TextOutlineSize,
         EffectValue::SearchWidth,
         EffectValue::SearchHeight,
     ];
@@ -1441,7 +1445,7 @@ impl Keyed for Node {
 }
 
 impl Title {
-    pub const KEYED: [EffectValue; 9] = [
+    pub const KEYED: [EffectValue; 13] = [
         EffectValue::ShadowOffset,
         EffectValue::ShadowBlur,
         EffectValue::ShadowOpacity,
@@ -1451,6 +1455,10 @@ impl Title {
         EffectValue::BackgroundCornerRadius,
         EffectValue::BackgroundCenter,
         EffectValue::BackgroundOpacity,
+        EffectValue::TextSize,
+        EffectValue::TextTracking,
+        EffectValue::TextLineSpacing,
+        EffectValue::TextOutlineSize,
     ];
 
     pub fn steps_of(value: EffectValue) -> Option<f64> {
@@ -1473,6 +1481,8 @@ impl Title {
                 "shadow"
             }
             EffectValue::BackgroundOpacity => "background",
+            EffectValue::TextSize | EffectValue::TextOutlineSize => "text",
+            EffectValue::TextTracking | EffectValue::TextLineSpacing => "spaced text",
             _ => "background shape",
         }
     }
@@ -1484,6 +1494,7 @@ fn title_read(t: &Title, value: EffectValue) -> Option<([f64; 2], Range)> {
     let reach = (-Picture::REACH, Picture::REACH);
     let shadow = || s.shadow.as_ref();
     let shape = || s.shape.as_ref();
+    let spaced = || (t.kind != TitleKind::Scroll).then_some(s);
     Some(match value {
         V::ShadowOffset => (shadow()?.shift(), reach),
         V::ShadowBlur => ([shadow()?.softness(), 0.0], TitleShadow::BLURS),
@@ -1500,6 +1511,22 @@ fn title_read(t: &Title, value: EffectValue) -> Option<([f64; 2], Range)> {
         V::BackgroundHeight => ([shape()?.size[1], 0.0], (0.0, Title::BOX_MOST)),
         V::BackgroundCornerRadius => ([shape()?.corner.unwrap_or(Title::BOX_CORNER), 0.0], BLEND),
         V::BackgroundCenter => (shape()?.center.unwrap_or([0.0, 0.0]), reach),
+        V::TextSize => (
+            [s.size.unwrap_or(Title::usual_size(t.kind, 1080)), 0.0],
+            Title::SIZES,
+        ),
+        V::TextTracking => (
+            [spaced()?.tracking.unwrap_or(0.0), 0.0],
+            (-Title::MOST_SPACING, Title::MOST_SPACING),
+        ),
+        V::TextLineSpacing => (
+            [spaced()?.line_spacing.unwrap_or(0.0), 0.0],
+            (-Title::MOST_SPACING, Title::MOST_SPACING),
+        ),
+        V::TextOutlineSize => (
+            [s.outline.as_ref().and_then(|o| o.size).unwrap_or(0.0), 0.0],
+            (0.0, TextStroke::MOST),
+        ),
         _ => return None,
     })
 }
@@ -1546,6 +1573,10 @@ impl Keyed for Title {
                     b.opacity = Some(to);
                 }
             }
+            V::TextSize => s.size = Some(to),
+            V::TextTracking => s.tracking = Some(to),
+            V::TextLineSpacing => s.line_spacing = Some(to),
+            V::TextOutlineSize => s.outline.get_or_insert_with(Default::default).size = Some(to),
             _ => {
                 if let Some(b) = s.shape.as_mut() {
                     match value {

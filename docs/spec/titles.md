@@ -181,6 +181,16 @@
     - Box Center X holds the keyframes of the center, and Shadow across those of the offset.
     - The Keyframes tab lists them in the Generator group, as Shadow Offset, Background Center and the like.
     - A `style` in `titles.set` puts a new number on a keyframe at `at`, or at the playhead, as the position does.
+  - **The text style:**
+    - vidcut: the size, the tracking, the line spacing and the outline size of the text take keyframes too.
+    - The `keyframes` requests name these values `text_size`, `text_tracking`, `text_line_spacing` and `text_outline_size`.
+    - Their numbers are those of `style`. The size is a fraction of the picture height.
+    - The tracking and the line spacing go from −4096 to 4096. The outline size goes from 0 to 16 pixels.
+    - A scroll takes no keyframes on the tracking and the line spacing.
+    - The keys are on the whole title. A key on the size or the tracking of a lower third sets both lines, as the Size and Tracking rows do.
+    - These rows of the Title section have the Keyframe button: Size, Tracking, Line Spacing and Outline size.
+    - The Keyframes tab lists them in the Generator group, as Text Size, Tracking, Line Spacing and Outline Size. It shows the size in percent, as the Title section does.
+    - A `style` in `titles.set` puts a new number on a keyframe at `at`, or at the playhead, as for the shadow.
   - A switch to Scroll drops the zoom and rotation keyframes and the position handles.
   - A `look` in `titles.set` keeps the keyframes and the position handles. A look that makes a scroll drops what a switch to Scroll drops.
   - A `look` adds no keyframe. Its number for a value with keyframes shows when the last of them goes.
@@ -496,6 +506,7 @@
       - vidcut writes no handles on `shadow offset` and `backgroundCenter` (§8.14).
       - vidcut writes the shadow keys only when the shadow shows, and the background keys only when the background shows.
     - The `vidcut` metadata holds the keyframes on source frames, as for a picture.
+    - vidcut writes the keyframes of the text style only in the `vidcut` metadata.
   - The `Title` itself also goes in the `vidcut` metadata of the clip. vidcut reads its own titles back exactly.
   - Resolve drops this metadata.
   - **Import:** a Resolve title of those kinds comes in as a title, with these parts:

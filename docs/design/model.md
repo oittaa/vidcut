@@ -694,7 +694,7 @@ Writing:
   - an optional `position`: the point that its anchor goes to (`Title::place`, [spec D65](../spec/titles.md#decisions))
   - `position_keys` with `position_y`, `zoom_keys` with `zoom_y`, and `rotation_keys`: `Keyframe`s on source frames, beside the plain values
   - `position_handles`: the `PositionHandles` of the position keys that have any, each with the frame of its key
-  - `keys`: one `EffectKeys` for each value of the shadow and the background with keyframes (`Title::KEYED`)
+  - `keys`: one `EffectKeys` for each value of the text style, the shadow and the background with keyframes (`Title::KEYED`)
 - `Title::takes_keys` tells which values take keyframes. A scroll has no zoom or rotation.
 - The `Picture` of the clip places the picture that the text is drawn on ([pictures](#pictures)). Its opacity is the opacity of the title.
 - `KeyParam::on_text` tells which values of the `keyframes` requests are those of the text: its position, zoom and rotation, and those of each line. The other values are those of the clip's `Picture`, as on every clip.

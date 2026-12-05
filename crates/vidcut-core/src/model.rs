@@ -4262,16 +4262,18 @@ pub struct Title {
     /// out when the two lines go together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upper: Option<TitleLine>,
-    /// Keyframes of the shadow and the background, on the clip's source
-    /// frames, one entry for each value with keyframes, sorted by value:
-    /// `shadow_offset`, `shadow_blur`, `shadow_opacity`,
+    /// Keyframes of the text style, the shadow and the background, on the
+    /// clip's source frames, one entry for each value with keyframes, sorted
+    /// by value: `shadow_offset`, `shadow_blur`, `shadow_opacity`,
     /// `background_outline_width`, `background_width`, `background_height`,
-    /// `background_corner_radius`, `background_center` and
-    /// `background_opacity`. Their numbers are those of `style`. A value takes
-    /// keyframes only while `style` has its part: `shadow`, `background` or
-    /// `shape`. With keyframes, the value at a frame is that curve. A lower
-    /// third keeps them for its whole title. Left out when no value has
-    /// keyframes.
+    /// `background_corner_radius`, `background_center`, `background_opacity`,
+    /// `text_size`, `text_tracking`, `text_line_spacing` and
+    /// `text_outline_size`. Their numbers are those of `style`. A value of
+    /// the shadow or the background takes keyframes only while `style` has
+    /// its part: `shadow`, `background` or `shape`. A scroll takes none on
+    /// its tracking and line spacing. With keyframes, the value at a frame is
+    /// that curve. A lower third keeps them for its whole title. Left out
+    /// when no value has keyframes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<EffectKeys>,
 }
@@ -4582,6 +4584,7 @@ pub fn size_fits(v: f64, most: u32) -> bool {
 
 impl Title {
     pub const MOST_SIZE: u32 = 4096;
+    pub const SIZES: (f64, f64) = (1.0 / 1080.0, Self::MOST_SIZE as f64 / 1080.0);
     pub const MOST_SPACING: f64 = 4096.0;
     pub const ZOOM: (f64, f64) = (0.25, 4.0);
     pub const TRACKING_SHARE: f64 = 100.0;
@@ -9890,6 +9893,10 @@ pub enum EffectValue {
     BackgroundCornerRadius,
     BackgroundCenter,
     BackgroundOpacity,
+    TextSize,
+    TextTracking,
+    TextLineSpacing,
+    TextOutlineSize,
     SearchWidth,
     SearchHeight,
 }
