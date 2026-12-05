@@ -1657,9 +1657,18 @@ pub enum Request {
     /// A picture with one sound clip takes no fix that moves a clip later.
     /// `timecode` (Resync Clip) lines the clip up with the timeline
     /// timecode instead, whether it is out of sync with its links or not.
-    /// One undo step.
+    /// One undo step. Returns the `clip`.
     #[serde(rename = "edit.resync")]
-    EditResync { clip: ClipRef, how: Resync },
+    EditResync {
+        /// Only `timecode` can leave it out: then the clip at `at` that is off
+        /// its source timecode moves. Clips on locked tracks do not count.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        how: Resync,
+        /// Only without `clip`. Default: the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+    },
     /// Move clips' head or tail to `at` (Trim Start/End to Playhead).
     #[serde(rename = "edit.trim_to_playhead")]
     EditTrimToPlayhead {
