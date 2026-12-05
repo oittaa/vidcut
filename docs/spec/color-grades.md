@@ -490,6 +490,7 @@
     - On a clip with a remote version in use, it deletes the remote versions that no clip uses, as p. 3360 says ([gotcha](../gotchas.md#resolves-edits)).
   - `grade.version.to_local` is Copy to Local.
   - `grade.version.set` sets Render Disabled and Enable Flat Pass of a version (`render_disabled`, `flat_pass`).
+    - An export with `commercial` leaves out the versions with Render Disabled ([export](export.md#101-export-page-pp-41034132)).
     - The submenu of a version shows the ticks as above.
     - Each change of a flag is one undo step.
   - `grade.version.use` is Use Local Grades and Use Remote Grades. `grade.version.copy` is Copy Remote Grades to Local and Copy Local Grades to Remote.

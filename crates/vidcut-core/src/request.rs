@@ -8114,9 +8114,31 @@ pub struct ExportParams {
     pub subfolder: Option<String>,
     /// Put each per-clip file in a folder of its own: `Event__`, the number
     /// of its track and its place on the track, 4 digits each
-    /// (`Event__0001_0002`). It goes in the `source_levels` folders.
+    /// (`Event__0001_0002`). It goes in the `source_levels` folders. Not
+    /// with `commercial`.
     #[serde(default)]
     pub separate_folders: bool,
+    /// Use commercial workflow: with `per_clip`, each clip renders each
+    /// version of the kind that it uses, but the versions with Render
+    /// Disabled. The first of them goes where `per_clip` puts it. The next
+    /// go into the folders `Ev0000.Alt01.FIRST_LAST`, `Ev0000.Alt02.FIRST_LAST`
+    /// and so on, after `subfolder`. FIRST and LAST are the first and the
+    /// last source frame count of the clip, 8 digits each.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub commercial: bool,
+    /// Alternative pass offset, with `commercial`: the files of `Alt01` move
+    /// their frame count and their start timecode by this length, the files
+    /// of `Alt02` by two times this length, and so on. Left out: no offset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alt_offset: Option<DurationSpec>,
+    /// With `commercial`: put the files of each clip in a folder
+    /// `FIRST_LAST`, in the `source_levels` folders.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clip_folders: bool,
+    /// With `commercial`: each folder of a version has the name of the
+    /// version.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub version_folders: bool,
     /// The number of folders of each clip's source path to make again in
     /// `output`. 0 makes none.
     #[serde(default)]

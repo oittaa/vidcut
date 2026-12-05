@@ -1605,8 +1605,14 @@ The versions of the grade of a clip ([spec §8.36](../spec/color-grades.md#836-g
   - `stores_filled` gives a first remote version to each media item that a remote clip uses and that has none. `linked` runs it, and a batch runs it before each command.
   - `validate` refuses a wrong `current` and a grade in the local version in use (`ops::grade_versions::problem`). It also refuses a remote clip with a grade that is not its remote grade.
 - `GradeVersion::render_disabled` and `GradeVersion::flat_pass` are the render flags of a version. `ops::grade_versions::flag` sets them.
-- An export takes the clip grade off in its copy of the project, as `VideoSettings::flat_pass` says (`ops::grade_versions::flat_passed`).
-  - `ops::grade_versions::in_use` gives the version in use of a clip, local or remote, with its flags.
+- An export takes the grades of each flat clip off in its copy of the project, as `VideoSettings::flat_pass` says (`ops::grade_versions::flat_passed`).
+  - A flat clip loses its clip grade and its group. With `FlatPass::Always`, the timelines lose their grades too.
+  - `ops::grade_versions::is_flat` tells if a clip is flat. `ops::grade_versions::in_use` gives the version in use, local or remote, with its flags.
+  - `prepare` takes `RenderPlan::timeline_grade` off the plan of a flat clip of `per_clip`.
+- `ExportParams::commercial` makes an `Output` for each version of a clip (`ops::grade_versions::passes`).
+  - Each version renders from a copy of the project in which the clip uses that version (`ops::grade_versions::rendered_with`).
+  - The project of the editor does not change, and each clip keeps its version in use.
+  - `ClipName` holds the folder of the clip and the Alt folder. `clip_path` puts them in the path.
 - OTIO keeps `Clip::versions`, and the remote versions of the media of the clip, in the metadata of vidcut. The import unlinks the shared nodes in each version (`Grade::unshared`).
 - The GUI:
   - `version_items` draws the version items in the menu of each thumbnail. `Workspace::version_act` sends their requests.

@@ -139,9 +139,15 @@
   - Off renders each clip with its grade.
   - With clip settings turns the color correction off for a version of a clip that has Enable Flat Pass.
   - Always On turns the grade off for each clip.
+  - Always On turns off the clip grade, the Pre-Clip and Post-Clip grades of the group, and the timeline grade.
+    - Input Sizing and the transform of the Edit page stay.
+  - In an Individual clips render, With clip settings renders a clip as Always On does while its version in use has Enable Flat Pass.
+    - Another clip renders as with Off.
   - **In vidcut:**
-    - `video.flat_pass` is the setting: `off`, `clip` or `always`. It is `off` by default. The Export page shows it under Advanced.
-    - The export renders the clip with no clip grade. The group grades, the timeline grade and the sizing stay ([todo](../todo/versions.md)).
+    - `video.flat_pass` is the setting: `off`, `clip` or `always`. The Export page shows it under Advanced.
+    - A flat clip renders with no clip grade and no group grades. Its sizing and its transform stay.
+    - Always On also takes off the timeline grade. With Clip Settings takes it off in the file of a flat clip of `per_clip`.
+    - In one file of the timeline, With Clip Settings keeps the timeline grade ([todo](../todo/versions.md)).
 - **TIFF and OpenEXR** (Deliver page):
   - Both are image sequence formats (pp. 4115-4116).
   - OpenEXR has RGB Half and RGB Float settings, and RGB Half with DWAA or DWAB and a Compression level (p. 4115).
@@ -243,6 +249,28 @@
   - Each number is a limit in frames a second.
   - The manual says that Render speed limits the speed to 1 to 50 percent of full speed (p. 4127). Resolve does not do this.
   - Individual clips adds Render timeline effects and Render at source resolution to the Video tab.
+- **Use commercial workflow** (Individual clips, pp. 4126–4127):
+  - It renders each version of each clip, but the versions with Render Disabled (p. 4126).
+  - Alternative pass offset moves the timecode of each next version by the offset (p. 4126).
+    - With 10 minutes, the second version of a clip at 01:00:20:00 starts at 01:10:20:00, and the third at 01:20:20:00.
+  - Place reels in separate folders puts the files of each reel name in a folder of its own (p. 4127).
+  - Place clips in separate folders puts the other grades of each clip in folders (p. 4127).
+  - Use version name for folders gives each folder the name of its version (p. 4127).
+  - It renders only the versions of the kind that the clip uses: its local versions, or the remote versions of its source.
+  - The first version in the list goes where the file usually goes, also when another version is in use.
+  - Each next version goes into a folder `Ev0000.Alt01.FIRST_LAST`, then `Ev0000.Alt02.FIRST_LAST` and so on. The file keeps its name.
+    - FIRST and LAST are the first and the last source frame count of the clip, 8 digits each.
+    - `Ev0000` is the same for each clip. Nothing is written over.
+  - A version with Render Disabled does not render. It takes no Alt number, and the next version takes its place.
+  - Alternative pass offset shows only while Use commercial workflow is on. It is 00:00:00:00 by default.
+    - The files of Alt01 move by one offset, and the files of Alt02 by two.
+    - The offset is in the frame count of the file name, and in the start timecode of a movie.
+    - The folder name keeps the frame counts with no offset.
+  - Place clips in separate folders puts the files of each clip in a folder `FIRST_LAST`. Its Alt folders are in it.
+  - Use version name for folders names each Alt folder after its version, as `Version 2`.
+  - Place reels in separate folders puts all of it in a folder `DefaultReelNum` for clips with no reel name.
+  - While Use commercial workflow is on, the upper Place clips in separate folders is grey.
+  - After the render, each clip uses the last version that rendered ([gotcha](../gotchas.md#resolves-renders)).
 - **Range** (pp. 4128–4129):
   - The Render menu has Entire Timeline and In/Out Range.
   - I and O set the In and the Out. IN and OUT show the first and the last frame. DURATION counts the frames (p. 4129).
@@ -447,6 +475,13 @@
   - With Individual clips, the File tab has Filename Uses, Custom Name, File Suffix, Unique Names, Source Frame Count and File Subfolder.
   - Then Filename Digits, First Frame for image sequences, Replace Files, Separate Folders, Source Folder Levels, Count Levels and Render Speed.
   - The requests have the same fields: `name`, `source_names`, `suffix`, `unique`, `no_frame_count`, `subfolder`, `separate_folders`, `source_levels` and `levels_from`.
+  - Use Commercial Workflow follows Separate Folders. It is `commercial`, with `per_clip`. It works as in Resolve.
+    - Its rows are Alternative Pass Offset, Place Clips in Separate Folders and Use Version Name for Folders.
+    - The requests take them as `alt_offset`, `clip_folders` and `version_folders`.
+    - Separate Folders is grey while it is on. `separate_folders` and `commercial` refuse each other.
+    - The Alt folders go after the subfolder. The folder of a clip goes where Separate Folders puts its folder.
+    - Each clip keeps its version in use.
+    - vidcut has no reel names, and no Place reels in separate folders ([todo](../todo/versions.md)).
   - The Custom Name takes `{source}` and the other parts of `name`. It is `{source}` by default.
   - The frame count is the source timecode of the clip's first frame, as a frame count at the rate of the source. Filename Digits sets its digits, also for a movie. It is 8 by default.
   - A name that ends in a digit gets `_` before the frame count of a movie. An image sequence gets it before the frame number.

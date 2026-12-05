@@ -1,6 +1,6 @@
 # Grade versions
 
 - The double outline around the number of a clip with more than one version.
-- Commercial Workflow: a file for each version of each clip, but the versions with Render Disabled.
-- Measure what Enable flat pass turns off besides the clip grade: the group grades, the timeline grade and the sizing.
+- Measure the timeline grade in one file of the timeline with With clip settings, when one clip of two has Enable Flat Pass.
+- Place reels in separate folders of Commercial Workflow, when vidcut has reel names.
 - Versions of group grades, and the Versions split screens.

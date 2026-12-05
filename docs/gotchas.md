@@ -1097,6 +1097,9 @@ These facts come from measurements in Resolve Studio 21.2, on the floating Scope
 
 These facts come from renders in Resolve Studio 21.2. The picture renders are float, without color management.
 
+- **A render with Use commercial workflow changes the version in use of each clip.**
+  - After the render, each clip uses the last version that rendered. The Color page and the scripting API show it.
+  - vidcut: an export leaves each clip on its version in use ([spec §10.1](spec/export.md#101-export-page-pp-41034132)).
 - **Resolve reads some curve tables of the Color page half a step off.**
   - Shadows, Highlights and Midtone Detail share one table. In 0..1, it moves a value by up to 1/1023 where the curve makes no change.
   - With Shadows 100, the ratio of the curve to the smoothed luma enlarges this move near black. Dark colored pixels then move by up to 0.061.
