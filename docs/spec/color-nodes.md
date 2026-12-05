@@ -710,8 +710,8 @@ The `key_input_` and `mix_` fields of `grade.set` change the Key Input and a Key
   - Color adds a keyframe to the current node only. A green bar marks its track.
   - vidcut: the Keyframes panel is at the right of the palette. It has a ruler, a Master track and a track for each corrector and each Key Mixer.
   - vidcut: a Parallel Mixer and a Layer Mixer have no track, and they take no keyframes.
-  - vidcut: an All and Color switch at the top of the panel sets the mode. All is the default.
-  - vidcut: the panel has no Sizing mode and no Sizing track. vidcut has no Sizing palette ([todo](../todo/color-page.md)).
+  - vidcut: an All, Color and Sizing switch at the top of the panel sets the mode. All is the default.
+  - vidcut: the Sizing track holds the Input Sizing keyframes of the clip ([§8.35](framing.md#835-input-sizing-pp-295-3455-3460-34983500)).
   - The header of a node track has an Enable/Disable button, a Lock button and an Auto-Keyframe button (p. 3454).
   - Enable/Disable turns the node off or on. A locked node takes no changes, and the Node Editor shows a lock on it (p. 3454).
   - With Auto-Keyframe on, each change to a value of the node adds a Dynamic keyframe (pp. 3454, 3461).

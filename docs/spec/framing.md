@@ -1,4 +1,4 @@
-# Stabilization and Smart Reframe
+# Stabilization, Smart Reframe and Input Sizing
 
 ### 8.27 Stabilization (pp. 295, 737–738, 769, 923–924, 1209–1210, 3502–3503)
 
@@ -176,3 +176,50 @@
     - The first box is at the middle of the frame. It has 0.3 of the width of the frame and 0.75 of its height. It stays where the user left it, also on other clips.
   - An OpenTimelineIO export writes the keyframes as the Pan and Tilt keyframes of the Transform, as for other Position keyframes.
   - [design](../design/analysis.md#smart-reframe) gives the method.
+
+### 8.35 Input Sizing (pp. 295, 3455, 3460, 3498–3500)
+
+- The Sizing palette of the Color page has five modes: Edit, Input, Output, Node and Reference Sizing (p. 3498).
+- Input Sizing transforms each clip on its own, for pan and scan (p. 3498).
+  - It is apart from the transform of the Inspector (p. 295).
+  - It comes before the node graph (p. 3498).
+- **The palette** (measured in Resolve Studio 21.2.1):
+  - The header shows "Sizing - Input Sizing". The second of the five mode buttons is on.
+  - The fields and their usual values: Pan 0.000, Tilt 0.000, Zoom 1.000, Rotate 0.000, Width 1.000, Height 1.000, Pitch 0.000, Yaw 0.000.
+  - Two buttons flip the picture: Flip Horizontal and Flip Vertical (p. 3499).
+  - The Blanking group is gray in this mode.
+  - Zoom, Width and Height go from 0.250 to 4.000 (p. 3499).
+  - The reset button at the top right resets every control of the palette (p. 3500).
+- **The transform** (measured, 1920x1080 timeline, 16 renders):
+  - Pan and Tilt are in pixels of the timeline. Plus Pan moves the picture to the right, and plus Tilt moves it up (p. 3498).
+  - Plus Rotate turns the picture clockwise on the screen (p. 3499). Plus Rotation Angle of Edit Sizing turns it counterclockwise.
+  - Zoom, Rotate and the flips act about the middle of the frame.
+  - Pan and Tilt come after them. Zoom, Rotate and the flips do not scale, turn or flip the move.
+  - Width and Height scale the picture across and down, each on its own.
+- **With Edit Sizing:**
+  - Input Sizing acts on the result of Edit Sizing (4 cases).
+  - The two make one transform of the source (p. 295). The picture that Edit Sizing puts outside the frame is not lost.
+  - Thus an Input Sizing that undoes the Edit Sizing gives the source back on each pixel (3 cases: Pan, Rotate and Zoom).
+- **Keyframes:**
+  - The Sizing track of the Keyframe Editor animates pan and scan apart from the color controls (pp. 3455, 3460).
+  - Its Input Sizing track holds the Input Sizing values (p. 3460).
+  - In Sizing mode, a new keyframe goes on the Sizing track only. A blue bar marks the track (p. 3455).
+  - All mode adds a keyframe to every track, also the Sizing track (p. 3455).
+  - The Keyframes panel shows the tracks Master, Corrector 1 and Sizing. Sizing has Edge Blend, Input Sizing, Convergence, Float Window and Auto Align.
+  - The Input Sizing track has no expand arrow. Thus one keyframe holds all the Input Sizing values, and Pan has no track of its own.
+- **vidcut:**
+  - The Sizing palette shows Input Sizing only. It has no mode buttons and no Pitch or Yaw ([todo](../todo/color-page.md)).
+  - The palette shows Pan and Tilt in pixels of the timeline. A request gives them in widths and heights of the frame, as Edit Sizing does.
+  - Flip Horizontal and Flip Vertical are the two buttons of the Flip row.
+  - The order is the flips, then Width and Height, then Zoom, then Rotate, then Pan and Tilt (not measured).
+  - The transform goes into the map from the frame to the source, after the Edit Sizing. Thus the picture is sampled once.
+  - A window of the grade moves with the Input Sizing, as it moves with the Edit Sizing (not measured).
+  - The Keyframes panel has a Sizing track under the node tracks, on the grade of a clip. A group grade has no Sizing track.
+  - The switch at the top of the Keyframes panel has All, Color and Sizing.
+  - A keyframe of the Sizing track holds every Input Sizing value. Between two keyframes, the numbers blend as the values of a corrector do (not measured). The flips change on the frame of the next keyframe.
+  - In All mode, the panel adds, moves and deletes the keyframes of the nodes and of the Sizing track in one undo step.
+  - A request with `sizing` acts on the Sizing track only. A request without it acts on the nodes only.
+  - The timeline filter Input Sizing shows the clips with a changed Input Sizing.
+  - The resets of the Inspector (`picture.clear`) keep the Input Sizing and its keyframes.
+
+Requests: `grade.sizing.set`, `grade.clear` with `palette` `sizing`, and `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.remove` with `sizing`. `picture.get` gives `input_sizing`.

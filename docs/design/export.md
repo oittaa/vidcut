@@ -846,6 +846,10 @@ The pictures:
 
 - `VideoFrames` decodes a placed layer as the player does. The shader places it at the size that it shows.
 - `place::Placing` maps each pixel of its frame back to the picture (`Placing::level`).
+  - `place::sized_back` maps a pixel back through the Input Sizing of the picture (`InputSizing`). `place::chain` puts it in front of the map of the Edit Sizing.
+  - Why one map: the two make one transform of the source ([spec §8.35](../spec/framing.md#835-input-sizing-pp-295-3455-3460-34983500)). A crop between them would lose the picture outside the frame.
+  - `Picture::sampled` gives the Input Sizing of the frame (`InputSizing::at`). Its keyframes (`SizingKey`) blend as the keyframes of a corrector do, with `Dissolve::at`.
+  - `Sizing` holds Pan and Tilt in widths and heights of the frame. Why: a placement does not know the size of the timeline, and the draw can be smaller.
 - The coverage of a pixel is the product of the smoothed edges, the soft crop edges and the opacity (`place::Placing::at`).
   - The shader finds the distance of each edge in pixels (`cut`). A coverage that is not more than the rounding error of these numbers is 0.
   - Why: with Use Alpha off, an effect divides the colors by the alpha (`effect_taken`). A rounding error then gives the full color to a pixel outside the picture.
@@ -902,7 +906,7 @@ Dynamic Zoom and keyframes (D75):
 - `Placed` also holds the keyframe frame of the piece (`source`). On a clip with a speed, it is a frame of the retimed source.
 - `Picture::sampled` reads each keyed value of the picture at that frame.
 - `Effect::sampled` reads each keyed value of an effect at that frame. `Working::of` then builds the work of the effect from plain values.
-- `layer_size` fits the layer for the closer Dynamic Zoom box (`DynamicZoom::closest`), the largest zoom key and the map (`place::detail`).
+- `layer_size` fits the layer for the closer Dynamic Zoom box (`DynamicZoom::closest`), the largest zoom key, the largest Input Sizing scale (`InputSizing::largest_scale`) and the map (`place::detail`).
 - The viewer and the export both take this `Placing`. Thus there is one draw path.
 - The composition of a `Placed` picture holds the motion paths of its patterns ([model](model.md#motion-paths)).
   - `place::Placing` takes the keyframe frame to the frame of the file with the clock of the piece (`Placed.clock`, `FileClock::frame`). `Pattern::area_at` then gives the box of the pattern there.
@@ -1377,6 +1381,9 @@ The keyframes of a grade (`GradeKey`, the `grade.keys` requests, the Keyframes p
   - A new keyframe of a window takes the window on its frame with its Frame mode keyframes (`GradeWindow::placed_at`).
   - `window` limits a request to the keyframes of one window. Without it, a request acts on the node and on each window (`ops::grade_keys`).
   - The Keyframes panel shows one row for each node, with the keyframes of the node and of its windows (`GradeNode::marks`).
+  - `ops::input_sizing` changes the Input Sizing keyframes for a request with `sizing`. They are on the picture of the clip, not in the grade (`InputSizing::keys`).
+  - Why not in the grade: a color group makes a new grade from the clip grade (`ops::color_groups::graded`). The Input Sizing stays with the clip.
+  - The Sizing track of the panel has the number `SIZING`. In All mode, `key_commands` sends a request for the nodes and one for the Sizing track, in one `apply`.
 - `grade.set` and `grade.printer` change the values with `GradeNode::change_at`:
   - The keyframe on or before `at` changes (`GradeNode::changed_key`). Before the first keyframe, the corrector itself changes.
   - A Static keyframe, or the corrector itself, and the Dynamic keyframe right after it are a pair.

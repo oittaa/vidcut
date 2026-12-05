@@ -43,7 +43,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - [Windows and Qualifier](color-windows.md): §8.23, §8.28
 - [Magic Mask](magic-mask.md): §8.29
 - [Adjustment clips and grades](color-grades.md): §8.24, §8.26, §8.31, §8.32, §8.33
-- [Stabilization and Smart Reframe](stabilization.md): §8.27, §8.30
+- [Stabilization, Smart Reframe and Input Sizing](framing.md): §8.27, §8.30, §8.35
 - [Audio](audio.md): §9
 - [Audio page, buses and VCAs](audio-page.md): §9.1–9.3
 - [Export](export.md): §10
