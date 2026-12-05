@@ -3543,7 +3543,7 @@ pub fn cut_to(clips: &[TrackClip], len: i64) -> Vec<TrackClip> {
         .collect()
 }
 
-pub fn paste_insert(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String>> {
+fn paste_room(p: &Project, clips: &[TrackClip], at: i64) -> Result<i64> {
     compound::check_no_cycle(p, clips)?;
     let first = clips.iter().map(|c| c.clip.start).min();
     let end = clips.iter().map(|c| c.clip.end()).max();
@@ -3554,7 +3554,11 @@ pub fn paste_insert(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec
         return Err(Error::invalid("paste position before 0"));
     }
     unlocked(p, main_index(p))?;
-    let len = end - first;
+    Ok(end - first)
+}
+
+pub fn paste_open_all(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String>> {
+    let len = paste_room(p, clips, at)?;
     for ti in 0..p.tracks.len() {
         if p.tracks[ti].locked {
             continue;
@@ -3563,6 +3567,17 @@ pub fn paste_insert(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec
         shift_from(p, ti, at, len);
     }
     subtitles::remap(p, |x| Some(if x >= at { x + len } else { x }));
+    paste(p, clips, at)
+}
+
+pub fn paste_insert(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String>> {
+    let len = paste_room(p, clips, at)?;
+    let main = main_index(p);
+    linked::split_main(p, at, &[]);
+    let before = Before::of(p);
+    split_at(p, main, at);
+    shift_from(p, main, at, len);
+    follow::follow(p, &before, &Edit::default());
     paste(p, clips, at)
 }
 

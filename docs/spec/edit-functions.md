@@ -29,7 +29,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - One frame nearer to the earlier edit gave the earlier edit (1 case).
     - The Smart Indicator showed the edit that Smart Insert then took (4 cases).
     - The rule that gives both tie results is not measured. vidcut does as measured.
-    - vidcut: V and the alignment of Place On Top take the edit of the Smart Indicator. Their ties are not measured.
+    - The manual says that Place On Top aligns with the edit of the Smart Indicator (p. 699). V has another rule for a tie (D36).
   - On Track 1, everything after it moves right by the incoming duration.
 - **Append** (Shift+F12; p. 697): it ignores the playhead, and puts the clip after the last clip.
   - Sound alone goes to the audio track after the tracks with the sound of V1. When V1 has no sound, A1 is the track of V1. Thus on an empty timeline, the clip goes to A2.
@@ -59,6 +59,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     2. a lone timeline Out with the source Out (backtimed);
     3. with no marks, within 5 frames of an edit, with that edit;
     4. otherwise with the playhead.
+  - Measured on both pages with no marks: 15 frames or more from an edit, the source In goes at the playhead (3 cases each).
+    - The clip goes on a new track above. The playhead goes to the frame after the clip. One undo removes the clip and the new tracks.
 - **Source Overwrite** (pp. 700–701):
   - It puts a file in sync by timecode with a reference clip on the timeline.
     - The clip's position is the reference's start, plus the file's timecode, minus the timecode of the reference at its start.
@@ -385,6 +387,12 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
 - **D11. Hover time.**
   - After 0.8 s of hover, a drop or move onto a clip changes from replace to overwrite.
   - The manual gives no value.
+  - Measured on the Edit page of Resolve Studio 21.2.1: a drop from the Media Pool onto a clip is an overwrite (3 cases).
+    - The clip starts at the frame under the pointer. A hover of 3 s or 6 s changes nothing.
+    - The video goes on the track under the pointer, and the sound on A1. During the hover, the timeline shows the overwrite.
+    - The drop does not move the playhead, and it selects nothing. One undo takes it away.
+    - Not measured: Ctrl or Shift held, a drop on V2, and a drop on the Timeline Viewer.
+  - vidcut: on the Edit page, a drop from the Media Pool onto a clip overwrites at once. A move of a clip keeps the rule above (not measured).
 - **D15. Playhead after an edit function.**
   - After Smart Insert, Append, Overwrite, Ripple Overwrite, Place On Top, Close Up or Paste, the playhead moves to the frame after the new clips.
   - The Viewer keeps its mode, so Q reviews the result (p. 696).

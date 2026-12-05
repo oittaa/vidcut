@@ -39,14 +39,14 @@
 - Measure Delete with edits selected on two tracks, and with a gap next to a locked track.
 - Measure Delete on a through edit whose parts have another speed, other settings or a dissolve.
 - Measure Trim > Roll > Start to Playhead with a clip selected and the playhead outside it. 1 case changed nothing.
-- Measure Paste on each page: which track takes the clips, with Auto Select on and off.
-- Measure Split on the Edit page with Auto Select on and off, against D2.
-- Measure V and Up and Down on each page: the track of the edit, and whether the playhead moves.
-- Measure V and the alignment of Place On Top at an equal distance from two edits.
-- Measure when the Trim Editor shows on the Edit page: after a click on an edit, after V and after a double-click.
-- Measure Q, T and A on the Cut page.
+- Measure Paste with a clip selected, with several clips copied together, and into another timeline.
+- The Trim Editor of the Edit page over both viewers, with a close button at the top left and trim buttons under it.
+- A double-click on a clip on the Edit page opens the clip in the Source Viewer (1 case).
+- Owner to decide: keep T for the Transform handles on the Cut page. T does nothing on the Cut page of Resolve.
+- Owner to decide: keep Open in Timeline, Decompose in Place and the double-click on a compound clip on the Cut page. Resolve has them only on the Edit page.
+- Owner to decide: keep Ctrl+click and Shift+click for several clips on the Cut page. There, Resolve selects only the clicked clip.
+- Measure which clip Source Clip shows after Source Tape on the Cut page. 1 case showed the first clip of the tape.
 - Measure a Ctrl+click on a second edit on the Cut page again. 8 tries replaced the selection, and 1 case trimmed both edits.
-- Measure the compound clip commands on the Cut page: New Compound Clip, Open in Timeline and Decompose in Place.
-- Measure a drop from the Media Pool onto a clip on the Edit page, at once and after a hover.
+- Measure Open in Timeline on the Edit page, and what the Cut page then shows. 1 case is not sufficient.
 - Measure the timeline marks after Insert, Overwrite and Place On Top on the Cut page.
 - Measure Insert and Place On Top with a lone timeline Out and more picture-only files.

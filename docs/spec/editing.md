@@ -9,6 +9,8 @@
   - A click on empty space, or Ctrl+Shift+A, deselects.
   - Each page keeps its own clip selection. A clip selected on the Cut page was not selected on the Edit page, and the reverse (2 cases).
     - vidcut: the Cut page and the Edit page each keep their own clip selection. The other pages show the selection of the page before them (not measured).
+  - On the Cut page, Ctrl+click and Shift+click on a second clip select only that clip. A box drag from an empty area selects both.
+    - vidcut: on each page, Ctrl+click adds the clip to the selection, and Shift+click selects a range on its track. The owner decides ([todo](../todo/edit-page.md)).
   - Alt+Shift+V selects all clips under the playhead.
   - Shift+V selects one clip under the playhead (Edit page, pp. 889, 900, 942).
     - It takes the lowest track that has a clip there.
@@ -97,12 +99,18 @@
 ### 8.3 Copy, cut, paste (p. 723)
 - Ctrl+C copies.
 - Ctrl+X cuts, and closes the gap with a ripple.
-- Ctrl+V pastes at the playhead on the original track.
+- Ctrl+V pastes at the playhead on the tracks that the clips came from.
   - The manual says that the paste overwrites (p. 723).
-  - On the Cut page, Resolve inserts. It cuts the clip at the playhead, and the later clips move by the length of the paste (3 cases, nothing selected).
-  - The cases had clips on V1 and A1 only. Clips on other tracks are not measured.
-  - With a clip selected, the paste is not measured ([todo](../todo/edit-page.md)).
-  - vidcut: Ctrl+V on the Cut page sends `edit.paste` with `insert`. On the other pages, the paste overwrites, as on the Edit page (p. 953).
+  - **Measured in Resolve Studio 21.2.1:**
+    - On the Edit page, the paste overwrites (4 cases). It does not follow the destination controls.
+    - On the Cut page, a clip from V1 is pasted as an insert on V1 and A1 (3 cases). The later clips move by the length of the paste.
+      - A clip on V2 after the playhead moves with V1. A clip on V2 over the playhead keeps its place, and it is not cut (2 cases).
+    - On the Cut page, a clip from V2 is pasted on V2 as an overwrite. V1 does not move (2 cases).
+    - Auto Select on or off does not change the paste on either page (3 cases).
+    - After each paste, the playhead is at the end of the pasted clip, and the pasted clip is selected.
+    - Not measured: several clips copied together, a paste into another timeline, and a paste with a clip selected ([todo](../todo/edit-page.md)).
+  - vidcut: Ctrl+V on the Cut page sends `edit.paste` with `insert`. With a clip from V1, it inserts as an edit on Track 1 does (D21). Else it overwrites.
+  - On the other pages, the paste overwrites.
 
 ### 8.4 Delete (pp. 721, 724–725)
 - Delete removes the selected clips.
@@ -199,6 +207,11 @@
   - The audio-only roll (§8.7) and Dynamic Trim do not change the view.
 - **Trim Editor** (pp. 729–730; D52):
   - On the Edit page, a double-click on an edit opens it in the place of the Source Viewer (pp. 1067–1068).
+  - Measured on the Edit page of Resolve Studio 21.2.1: only a double-click on an edit opens it (2 cases).
+    - A click on an edit, V and a click in Trim mode do not open it (4 cases).
+    - It takes the place of both viewers: one wide viewer with the outgoing and the incoming frame. A close button is at the top left, and trim buttons are under it.
+    - A double-click on a clip opens the clip in the Source Viewer (1 case).
+  - vidcut: on the Edit page, the Trim Editor shows only after a double-click on an edit. It shows in the Timeline Viewer ([todo](../todo/edit-page.md)).
   - It shows while an edit is selected and the player is stopped.
   - The Viewer shows the last frame of the outgoing clip beside the first frame of the incoming clip.
   - Under these two frames are two filmstrips: the outgoing filmstrip on top, and the incoming filmstrip below it.
@@ -389,8 +402,10 @@
   - Split cuts the selected clips under the playhead, if there are any.
   - Else it cuts every clip under the playhead on every unlocked track.
   - This is the rule of the Cut page. The Cut chapters say only that Split cuts at the playhead (p. 723).
-  - On the Edit page, Split cuts the clips of each track with Auto Select on (p. 950). The rule above is a simple form of it.
-  - The left halves stay selected.
+  - On the Edit page, the manual says that Split cuts the clips of each track with Auto Select on (p. 950).
+  - Measured on the Edit page of Resolve Studio 21.2.1: the rule above holds (7 cases). Auto Select does not change it (3 cases).
+  - After a cut of selected clips, the left halves are selected (2 cases). After a cut with nothing selected, nothing is selected (4 cases).
+  - A selected clip that the playhead is not in stays selected (1 case).
 - **D4. Trim Start/End to Playhead.**
   - It applies to the selected clips.
   - With no clip selected, it applies to the Track 1 clip under the playhead.
@@ -467,7 +482,17 @@
   - `,`/`.` trim as usual (D20).
   - While no run occurs, Space plays from 2 s before the playhead to 2 s after it. Then it puts the playhead back.
 - **D36. Which track an edit point is on** (pp. 696, 720, 729–732).
-  - The Smart Indicator, V, Smart Insert, the alignment of Place On Top, and Up/Down use the edits of Track 1, the main story.
+  - The Smart Indicator, Smart Insert and the alignment of Place On Top use the edits of Track 1, the main story.
+  - V, Up and Down use the edits of all tracks. Measured in Resolve Studio 21.2.1 on both pages:
+    - V selects the edit nearest the playhead, and moves the playhead to it (3 cases on each page).
+    - Up and Down move the playhead to the previous or the next edit (9 presses).
+    - On the Edit page, a selected edit moves with the playhead, also to another track (3 presses). On the Cut page, it stays (4 presses).
+    - With nothing selected, Down selects nothing (1 case).
+    - vidcut: of the tracks with an edit there, V takes the lowest video track.
+    - At an equal distance from two edits, V selects the earlier edit (6 cases on each page).
+      - The timeline start counts as an edit, and it wins a tie (1 case on each page). The end does not win a tie (3 cases on each page).
+      - This is not the rule of Smart Insert, which takes the later edit (§7.2).
+    - Not measured: Up and Down with a clip selected.
   - An edit selected by a click stays on its track for `,`/`.`, U, the Trim Editor and Dynamic Trim.
 - **D48. Clips at another speed** (§1, §8.6; D40; [gotchas](../gotchas.md#resolves-edits)).
   - A clip's speed comes from Change Clip Speed, the Speed section of the Inspector, speed keyframes, or an OTIO file.

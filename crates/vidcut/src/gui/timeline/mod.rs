@@ -41,6 +41,38 @@ pub enum Side {
     Audio,
 }
 
+pub(crate) fn all_edit_points(p: &Project) -> Vec<i64> {
+    let mut v: Vec<i64> = p.tracks.iter().flat_map(Track::edit_points).collect();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+pub(crate) fn edit_at(p: &Project, at: i64) -> Option<EditSel> {
+    [TrackKind::Video, TrackKind::Audio]
+        .into_iter()
+        .find_map(|kind| {
+            let mut rows = p.tracks_of(kind);
+            rows.sort_by_key(|&i| p.tracks[i].number());
+            rows.into_iter().find_map(|i| {
+                let t = &p.tracks[i];
+                let ends = t.clips.iter().any(|c| c.end() == at);
+                let starts = t.clips.iter().any(|c| c.start == at);
+                let side = match (ends, starts) {
+                    (true, true) => Side::Both,
+                    (false, true) => Side::In,
+                    (true, false) => Side::Out,
+                    (false, false) => return None,
+                };
+                Some(EditSel {
+                    at,
+                    side,
+                    track: TrackRef::of(&t.id)?,
+                })
+            })
+        })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EditSel {
     pub at: i64,
@@ -298,6 +330,7 @@ pub struct TimelineView {
     pub edit: Option<EditSel>,
     pub edits: Vec<EditSel>,
     pub gap: Option<(TrackRef, i64, i64)>,
+    pub trim_open: bool,
     pub transition: Option<(TrackRef, i64)>,
     pub transition_menu: Option<bool>,
     pub ruler_menu: Option<bool>,
@@ -367,6 +400,7 @@ impl Default for TimelineView {
             rows_lift: 0.0,
             drag: None,
             edit: None,
+            trim_open: false,
             edits: Vec::new(),
             gap: None,
             transition: None,
@@ -446,6 +480,7 @@ impl TimelineView {
 
     pub fn set_edit(&mut self, e: Option<EditSel>) {
         self.gap = None;
+        self.trim_open &= e.is_some();
         self.edit = e;
         self.edits.clear();
     }
@@ -2714,6 +2749,7 @@ impl Workspace {
             snap: snap.filter(|_| self.snapping()),
             safe_edit: self.timeline.options.safe_edit,
             alone: !self.timeline.options.linked_selection,
+            replace: self.effects_page.page != Page::Edit,
             selected,
         }
     }
@@ -4385,13 +4421,19 @@ impl Workspace {
             self.send(method, json!({ "clips": ids }));
         }
         if fired.pressed(Action::NearestCut) {
-            let at = ops::nearest_edit(&p, self.snap.timeline.position);
-            self.timeline.set_edit(Some(EditSel {
-                at,
-                side: Side::Both,
-                track: TrackRef::MAIN,
-            }));
+            let now = self.snap.timeline.position;
+            let at = all_edit_points(&p)
+                .into_iter()
+                .min_by_key(|&e| ((e - now).abs(), e))
+                .unwrap_or(0);
+            self.timeline
+                .set_edit(Some(edit_at(&p, at).unwrap_or(EditSel {
+                    at,
+                    side: Side::Both,
+                    track: TrackRef::MAIN,
+                })));
             self.timeline.transition = None;
+            self.send("player.seek", json!({ "at": at }));
         }
         if fired.pressed(Action::CutSide) {
             for e in self
@@ -4854,6 +4896,7 @@ impl Workspace {
             side: Side::Both,
             track,
         }));
+        self.timeline.trim_open = true;
         self.timeline.transition = None;
         self.show_timeline();
     }
@@ -5057,7 +5100,8 @@ impl Workspace {
             .as_ref()
             .is_some_and(tools::Dynamic::running);
         let stopped = !self.snap.timeline.playing && !running;
-        (stopped && self.snap.viewer == ViewerMode::Timeline).then_some(e)
+        let shown = self.effects_page.page != Page::Edit || self.timeline.trim_open;
+        (stopped && shown && self.snap.viewer == ViewerMode::Timeline).then_some(e)
     }
 
     pub fn trim_editor_request(&mut self, r: crate::live::TrimEditor) {
@@ -5093,7 +5137,10 @@ impl Workspace {
             (None, None) => nearest(self.snap.timeline.position),
         };
         let Some(edit) = edit else { return };
-        if shown.map(|e| e.at) != Some(edit) {
+        if shown.map(|e| e.at) == Some(edit) {
+            self.timeline.trim_open = true;
+            self.show_timeline();
+        } else {
             self.open_trim_editor(edit, t);
         }
         self.timeline.transition = transition.then_some((t, edit));
