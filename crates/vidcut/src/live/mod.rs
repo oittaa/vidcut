@@ -4447,7 +4447,7 @@ impl Live {
                 }
             }
             Request::GradeWindowTrackRun { .. } if !envelope.dry_run => {
-                let envelope = self.tracker_finds(envelope);
+                let envelope = self.tracker_bound(envelope);
                 match self.measuring(&envelope) {
                     Some(measure) => {
                         let title = "Track Window".into();
@@ -4710,11 +4710,31 @@ impl Live {
         }))
     }
 
-    fn tracker_finds(&self, mut envelope: Envelope) -> Envelope {
-        if let Request::GradeWindowTrackRun { finds, .. } = &mut envelope.request
-            && finds.is_none()
-        {
+    fn tracker_bound(&self, mut envelope: Envelope) -> Envelope {
+        let Request::GradeWindowTrackRun {
+            clip, at, finds, ..
+        } = &mut envelope.request
+        else {
+            return envelope;
+        };
+        if finds.is_none() {
             *finds = self.renderer.gui_state().map(|s| s.tracker_finds);
+        }
+        let Some(p) = self.project.as_ref().map(|o| o.project()) else {
+            return envelope;
+        };
+        let playhead = Some(self.player.position(TIMELINE));
+        if let Some(r) = clip
+            && let Ok(id) = vidcut_core::editor::resolve_clip(p, r, playhead)
+        {
+            *r = id;
+        }
+        let frame = match at {
+            Some(spec) => p.time_context(playhead).resolve(spec).ok(),
+            None => playhead,
+        };
+        if let Some(f) = frame {
+            *at = Some(TimeSpec::Frames(f));
         }
         envelope
     }

@@ -74,7 +74,7 @@ impl Workspace {
     }
 
     pub(super) fn tracker_body(&mut self, ui: &mut Ui, grade: &Grade, (of, n): (&GradeOf, u32)) {
-        if of.clip().is_none() {
+        if !matches!(of, GradeOf::Clip(..)) {
             ui.label("Clip Grades Only");
             return;
         }
@@ -168,7 +168,7 @@ impl Workspace {
         let Some(n) = self.current_grade_node(&stored) else {
             return;
         };
-        let Some(id) = of.clip() else {
+        let GradeOf::Clip(id, _) = &of else {
             return;
         };
         let i = self.effects_page.window;

@@ -393,15 +393,18 @@ flowchart TD
   - It adds Frame mode keyframes on the start frame and on the first and the last frame that the run reached.
   - The request is one edit and one undo step.
 - In a GUI, `Live::measuring` measures first, as a job of kind `window_track` with progress and a cancel. Headless, the edit measures.
+  - Before the job, `Live::tracker_bound` sets the clip and the start frame from the playhead. A move of the playhead during the job does not change the run.
+  - The edit takes the flow from `Handed`. `AvEnv::window_flow` refuses the edit when the key of the run is not the key of the job, as after a drag of the window.
 
 **The palette.** `Workspace::tracker_body` draws the Tracker palette of the Color page (`GradePalette::Tracker`):
 
 - `TrackerPalette` keeps the five boxes and the Clip and Frame switch. One palette serves all clips, nodes and windows.
   - `GuiState` shows them, and `gui.page` sets them (`GuiChange::TrackerFinds`, `GuiChange::TrackerFrame`).
-  - A run with no `finds` from a script takes the boxes: `Live::tracker_finds` fills them in from `GuiState` before the job measures.
-- `Workspace::window_track_go` sends the run for the current window. Then it sends a `player.seek` to the frame where the run stops.
+  - A run with no `finds` from a script takes the boxes: `Live::tracker_bound` fills them in from `GuiState` before the job measures.
+- `Workspace::window_track_go` sends the run for the current window. Then it sends a `player.seek` to the last frame that the run can reach.
   - Track Stop and Pause cancel the jobs of kind `window_track`.
 - In Frame mode, `frame_split` sends the Size, Pan, Tilt and Rotate of a change with `frame_mode`. The other fields go as in Clip mode.
+  - A group grade has no frame. Its changes go as in Clip mode.
 - `Workspace::window_controls` draws each window at its place on the frame, with the Window palette and with the Tracker palette.
   - `placed_windows` adds the Frame mode keyframes. `Framing::tracked` adds the matrix of the track.
   - A drag edits through the inverse of that matrix. `unplaced` then takes off the Frame mode change.

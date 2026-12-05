@@ -2795,7 +2795,8 @@ impl Workspace {
             }
             Some((mut params, sets)) => {
                 let clip = window_target(&of);
-                let frame_mode = self.effects_page.tracker.frame_mode;
+                let frame_mode =
+                    self.effects_page.tracker.frame_mode && !matches!(of, GradeOf::Group(..));
                 for (i, set) in sets {
                     let split = match frame_mode {
                         true => frame_split(set, (&stored, n, i, frame)),

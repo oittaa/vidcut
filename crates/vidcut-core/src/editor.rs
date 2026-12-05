@@ -11597,6 +11597,9 @@ fn window_run(p: &Project, request: &Request, playhead: Option<i64>) -> Result<W
     }
     let g = ops::grade::stored(p, &of)?;
     let d = g.node(*node).ok_or_else(|| ops::grade::no_node(*node))?;
+    if d.locked {
+        return Err(ops::grade::locked(*node));
+    }
     let w = d.windows.get(*window).ok_or_else(|| {
         Error::not_found(format!(
             "node {node} has {} windows: there is no window {window}",
@@ -11615,6 +11618,11 @@ fn window_run(p: &Project, request: &Request, playhead: Option<i64>) -> Result<W
         true => t.saturating_add(reach).min(c.end() - 1) + 1,
         false => t + 1,
     };
+    if t1 - t0 < 2 {
+        return Err(Error::invalid(format!(
+            "the run from frame {t} reaches no other frame of {id}"
+        )));
+    }
     let start = ops::grade::frame_of(p, &of, t)?;
     let shown = crate::model::GradeWindow {
         track: w.track.as_ref().and_then(|k| k.held(start)),

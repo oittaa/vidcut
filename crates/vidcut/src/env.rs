@@ -106,12 +106,17 @@ impl AvEnv {
             vidcut_core::fingerprint::digest(region.as_bytes()),
         );
         let key = analysis_of(media, &key);
-        let handed = self.handed.iter().find_map(|(k, h)| match h {
-            Hand::Flow(v) if *k == key => Some(v.clone()),
-            _ => None,
+        let mut flows = (self.handed.iter()).filter_map(|(k, h)| match h {
+            Hand::Flow(v) => Some((k, v)),
+            Hand::Track(_) => None,
         });
-        if let Some(v) = handed {
-            return Ok((key, v));
+        if let Some((k, v)) = flows.next() {
+            return match *k == key {
+                true => Ok((key, v.clone())),
+                false => Err(Error::invalid(
+                    "the window or the clip changed while it was tracked: track it again",
+                )),
+            };
         }
         let memo = || {
             self.memos
