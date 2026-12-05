@@ -1724,7 +1724,8 @@ impl Workspace {
                 }
                 let ripple = self.project().is_some_and(|p| p.settings.ripple_on);
                 let at = selected.map_or(self.snap.timeline.position, |(_, _, a, _)| a);
-                let mut params = json!({ "at": format!("{at}f"), "insert": ripple });
+                let mut params =
+                    json!({ "at": format!("{at}f"), "insert": ripple, "all_tracks": ripple });
                 if let Some((_, _, a, b)) = selected {
                     params["duration"] = json!(format!("{}f", b - a));
                 }

@@ -5354,6 +5354,7 @@ fn mutate(
             cues,
             at,
             insert,
+            all_tracks,
             duration,
             fps,
         } => {
@@ -5387,9 +5388,11 @@ fn mutate(
                 Some(d) => ops::cut_to(&clips, length(p, d)?),
                 None => clips,
             };
-            let ids = match *insert && clips.iter().any(|c| c.track == ops::MAIN) {
-                true => ops::paste_insert(p, &clips, at)?,
-                false => ops::paste(p, &clips, at)?,
+            let from_main = clips.iter().any(|c| c.track == ops::MAIN);
+            let ids = match (*insert, from_main, *all_tracks) {
+                (true, true, _) => ops::paste_insert(p, &clips, at)?,
+                (true, false, true) => ops::paste_open_all(p, &clips, at)?,
+                _ => ops::paste(p, &clips, at)?,
             };
             json!({ "clips": ids })
         }

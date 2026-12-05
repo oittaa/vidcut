@@ -2054,12 +2054,10 @@ impl Workspace {
         if fired.pressed(Action::TimelineOrSource)
             && !matches!(self.effects_page.page, Page::Export | Page::Audio)
         {
-            let mode = if viewer != ViewerMode::Timeline {
-                ViewerMode::Timeline
-            } else if self.effects_page.page == Page::Cut {
-                ViewerMode::SourceClip
-            } else {
+            let mode = if viewer == ViewerMode::Timeline {
                 self.snap.last_source
+            } else {
+                ViewerMode::Timeline
             };
             self.send("viewer.set", json!({ "mode": mode }));
         }
