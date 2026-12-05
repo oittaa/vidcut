@@ -6124,14 +6124,30 @@ pub struct WindowKey {
 }
 
 /// A keyframe of Frame mode: what it adds to the window values on its frame.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct WindowMove {
     /// The source frame, counted as the `frame` of a `GradeKey` is.
     pub frame: i64,
     pub size: f64,
+    pub aspect: f64,
     pub pan: f64,
     pub tilt: f64,
     pub rotate: f64,
+    pub opacity: f64,
+    /// What it adds to the `soft` values of the shape, in their order. Left
+    /// out when it adds to none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub soft: Vec<f64>,
+    /// What it adds to the `inside` softness of a polygon or a curve.
+    pub inside: f64,
+    /// What it adds to the `outside` softness of a polygon or a curve.
+    pub outside: f64,
+    /// What it adds to each point of the shape, in the order of `points`. A
+    /// point of a curve counts as three: its in handle, the point and its
+    /// out handle. A shape with another number of points takes none of
+    /// them. Left out when it moves none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<[f64; 2]>,
 }
 
 /// The track of a window: one matrix for each frame.

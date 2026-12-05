@@ -4661,9 +4661,11 @@ pub enum Request {
         /// The time whose keyframe changes. Left out: the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
-        /// Frame mode: change the window on `at` only. It takes `size`,
-        /// `pan`, `tilt` and `rotate`. Off: the change acts on all frames, as
-        /// in Clip mode.
+        /// Frame mode: change the window on `at` only. It takes the numbers
+        /// of a window: `size`, `aspect`, `pan`, `tilt`, `rotate`,
+        /// `opacity`, `soft`, `inside`, `outside` and `points`. A new number
+        /// of `points` acts as with Frame mode off. Off: the change acts on
+        /// all frames, as in Clip mode.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         frame_mode: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
