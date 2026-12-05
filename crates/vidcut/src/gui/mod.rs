@@ -90,6 +90,7 @@ mod tracker_paths;
 mod transcription;
 mod transition_browser;
 mod trim_strips;
+mod trim_views;
 mod upscale;
 mod versions;
 mod video;

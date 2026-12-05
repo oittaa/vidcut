@@ -1581,6 +1581,14 @@ impl Workspace {
                     self.send("preferences.set", json!({ "viewer": { "upscale": on } }));
                     ui.close();
                 }
+                let o = &mut self.timeline.options;
+                if ui
+                    .checkbox(&mut o.multiview, "Enable Multiview Edit Preview")
+                    .changed()
+                {
+                    o.save();
+                    ui.close();
+                }
             });
             ui.menu_button("Playback", |ui| self.playback_menu(ui));
             ui.menu_button("Color", |ui| self.color_menu(ui));
