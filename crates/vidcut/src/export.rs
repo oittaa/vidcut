@@ -723,6 +723,7 @@ pub struct Prepared {
     pub encoder_changed: Option<String>,
     pub offline: Vec<String>,
     pub proxies_used: Vec<String>,
+    pub unheard_reverb: Vec<String>,
 }
 
 fn sanitize(name: &str) -> String {
@@ -1206,6 +1207,7 @@ pub fn prepare(
             }
         }
     }
+    let mut unheard_reverb: Vec<String> = Vec::new();
     for o in &outputs {
         if let Some(clip) = o.plan.broken_composition() {
             return Err(Error::invalid(format!(
@@ -1213,6 +1215,14 @@ pub fn prepare(
             )));
         }
         o.named()?;
+        if settings.audio.is_some() {
+            for id in vidcut_av::export::audio::unheard_reverbs(&o.plan) {
+                let name = p.media(id).map_or(id, |m| m.name.as_str());
+                if !unheard_reverb.iter().any(|n| n == name) {
+                    unheard_reverb.push(name.to_string());
+                }
+            }
+        }
         if !params.overwrite
             && let Some(taken) = o.taken().first()
         {
@@ -1229,6 +1239,7 @@ pub fn prepare(
         encoder_changed: None,
         offline: offline.iter().map(|m| m.name.clone()).collect(),
         proxies_used,
+        unheard_reverb,
     })
 }
 
@@ -1643,6 +1654,15 @@ pub fn notes(prepared: &Prepared, available: &Availability) -> Vec<Value> {
         notes.push(json!({
             "code": "media_offline",
             "message": format!("Media Offline in the export: {}", prepared.offline.join(", ")),
+        }));
+    }
+    if !prepared.unheard_reverb.is_empty() {
+        notes.push(json!({
+            "code": "reverb_not_heard",
+            "message": format!(
+                "A Reverb isn't heard on sound of more than 2 channels: {}",
+                prepared.unheard_reverb.join(", ")
+            ),
         }));
     }
     notes

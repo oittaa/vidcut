@@ -726,6 +726,7 @@
   - vidcut: the order is Voice Isolation, Noise Reduction, the Dialogue Leveler, the Reverb, the equalizer, the Compressor and the clip gain.
     - Noise Reduction always comes before the Reverb. Their order cannot be changed ([todo](../todo/effects-library.md)).
   - vidcut: on a track of more than 2 channels, a clip takes no change that leaves its Reverb on. A Reverb that it keeps there is not heard, and its switch can go off ([todo](../todo/effects-library.md)).
+    - vidcut: an export with such a Reverb tells that it is not heard. It names the media of these clips.
   - vidcut: Room Size and Room Ratio show the values that Length and Width give. They cannot be set.
   - vidcut: an OTIO file keeps the Reverb in the metadata of vidcut. Its export tells that other editors do not hear it.
 - **Volume keyframes** (pp. 1109, 1111–1113, 1251, 1255):

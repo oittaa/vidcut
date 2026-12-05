@@ -178,6 +178,37 @@ fn mask_of(format: TrackFormat) -> u64 {
     speakers(format).iter().fold(0, |m, s| m | s)
 }
 
+fn strip_mask(strip: &Strip, routed: bool, mix: u64) -> u64 {
+    match strip.format {
+        Some(f) if routed => mask_of(f),
+        _ => mix,
+    }
+}
+
+pub fn unheard_reverbs(plan: &RenderPlan) -> Vec<&str> {
+    let mix = channel_layout(plan.channels).bits();
+    let mut masks = vec![mix; plan.audio.len()];
+    for s in &plan.strips {
+        for &lane in &s.lanes {
+            if let Some(m) = masks.get_mut(lane) {
+                *m = strip_mask(s, !plan.buses.is_empty(), mix);
+            }
+        }
+    }
+    (plan.audio.iter().zip(masks))
+        .filter(|(_, m)| m.count_ones() as usize > vidcut_core::reverb::MOST_CHANNELS)
+        .flat_map(|(lane, _)| lane)
+        .filter_map(|piece| match piece {
+            AudioPiece::Source {
+                media,
+                reverb: Some(_),
+                ..
+            } => Some(&**media),
+            _ => None,
+        })
+        .collect()
+}
+
 fn bits(mask: u64) -> Vec<u64> {
     (0..64)
         .map(|b| 1u64 << b)
@@ -2036,10 +2067,7 @@ impl AudioMix {
         self.route(buses, out);
         let mix = channel_layout(self.channels).bits();
         let masks: Vec<u64> = (strips.iter())
-            .map(|s| match s.format {
-                Some(f) if !self.buses.is_empty() => mask_of(f),
-                _ => mix,
-            })
+            .map(|s| strip_mask(s, !self.buses.is_empty(), mix))
             .collect();
         let mut old = std::mem::take(&mut self.strips);
         self.strips = (strips.iter().zip(&masks))

@@ -544,6 +544,9 @@ The size of the file ([spec §10](../spec/export.md#10-quick-export-ch-39-pp-788
   - The first piece of a clip is `opens`. It gets a new `Reverberator`, also where it continues the piece before.
   - `push_audio` does not join a piece that `opens` a clip with a Reverb to the piece before.
   - A lane of more than `MOST_CHANNELS` channels gets no `Reverberator`.
+    - `unheard_reverbs` finds the pieces with a Reverb on these lanes. It takes the channels of each lane from `strip_mask`, as the mix does.
+    - Their media go in the note `reverb_not_heard` of the export.
+  - The `Reverberator` sets a subnormal number to zero in its lines, in its filters (`Filter::flush_subnormals`) and in its output.
 - A piece has the `compressor` of its clip when it changes the sound.
   - `Dynamics::clip` runs after the equalizer and before the gain and the Pan. It adds no delay.
   - Each channel gets the same gain, from the highest peak of the channels.
