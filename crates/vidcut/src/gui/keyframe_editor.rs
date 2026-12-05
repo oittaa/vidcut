@@ -1723,6 +1723,8 @@ impl Workspace {
         if self.key_editor.clip.as_deref() != Some(clip.id.as_str()) {
             self.key_editor.clip = Some(clip.id.clone());
             self.key_editor.selected.clear();
+            self.key_editor.anchor = None;
+            self.key_editor.strength = None;
             self.key_editor.rows.clear();
             self.key_editor.boxing = None;
             self.key_editor.drag = None;
@@ -4029,6 +4031,7 @@ impl Workspace {
                         .speed(0.5)
                         .max_decimals(1)
                         .range(0.0..=100.0)
+                        .clamp_existing_to_range(false)
                         .prefix(if out { "Out " } else { "In " })
                         .suffix("%"),
                 )
