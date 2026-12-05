@@ -766,13 +766,21 @@ pub fn insert_across(p: &mut Project, srcs: &[Source], at: i64) -> Result<Vec<St
     }
     let mut clips = make_clips(p, srcs)?;
     let ti = home(p, &mut clips, &srcs[0])?;
-    open_all(p, at, block_len(&clips));
+    let mut probe = p.clone();
+    let takes: Vec<String> = put(&mut probe, ti, clips.clone(), at, &srcs[0])?
+        .iter()
+        .filter_map(|id| probe.find_clip(id))
+        .map(|(t, _)| probe.tracks[t].id.clone())
+        .collect();
+    open_all(p, at, block_len(&clips), |t| {
+        takes.contains(&t.id) || t.sync_lock || t.auto_select
+    });
     put(p, ti, clips, at, &srcs[0])
 }
 
-fn open_all(p: &mut Project, at: i64, len: i64) {
+fn open_all(p: &mut Project, at: i64, len: i64, joins: impl Fn(&Track) -> bool) {
     for ti in 0..p.tracks.len() {
-        if p.tracks[ti].locked {
+        if p.tracks[ti].locked || !joins(&p.tracks[ti]) {
             continue;
         }
         split_at(p, ti, at);
@@ -4019,7 +4027,7 @@ fn paste_room(p: &Project, clips: &[TrackClip], at: i64) -> Result<i64> {
 
 pub fn paste_open_all(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String>> {
     let len = paste_room(p, clips, at)?;
-    open_all(p, at, len);
+    open_all(p, at, len, |_| true);
     paste(p, clips, at)
 }
 

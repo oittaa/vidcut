@@ -2823,6 +2823,17 @@ pub struct Track {
     /// A name shown in the track header and the mixer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Sync Lock: the track moves with the ripple of an edit on another
+    /// track. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub sync_lock: bool,
+    /// Auto Select: the edits of the timeline take the track in. Usual: on.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub auto_select: bool,
+    /// The color of the track header, one of the 16 clip colors. Left out
+    /// when the track has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     /// Transitions on its edit points, carried from another editor: picture
     /// transitions on a video track, sound transitions on an audio track.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -14983,6 +14994,9 @@ impl Track {
             vca: None,
             automation: crate::automation::Automation::default(),
             name: None,
+            sync_lock: true,
+            auto_select: true,
+            color: None,
             transitions: Vec::new(),
             render_cache: true,
         }

@@ -1169,10 +1169,12 @@ pub enum Request {
         /// clip at the end of V1.
         #[serde(default)]
         gap: bool,
-        /// Open every unlocked track, as Insert on the Edit page: a clip
+        /// Open the unlocked tracks, as Insert on the Edit page: a clip
         /// across the frame is cut, and the clips after it move right by
-        /// the length of the new clip. It goes in at its frame, also past
-        /// the end of V1. Not with `gap`.
+        /// the length of the new clip. A track with Sync Lock and Auto
+        /// Select both off stays as it is, unless it takes a part of the
+        /// new clip. The clip goes in at its frame, also past the end of V1.
+        /// Not with `gap`.
         #[serde(default)]
         across: bool,
     },
@@ -2027,8 +2029,8 @@ pub enum Request {
         #[serde(default)]
         force: bool,
     },
-    /// Track header toggles (lock, mute, video on or off, render cache), the track type and the mixer
-    /// (solo, volume in dB, Voice Isolation, Dialogue Leveler, ducking, Dynamics, equalizer, pan).
+    /// Track header toggles (lock, mute, video on or off, render cache, Sync Lock, Auto Select),
+    /// the color, the track type and the mixer (solo, volume in dB, Voice Isolation, Dialogue Leveler, ducking, Dynamics, equalizer, pan).
     /// Only an audio track takes the sound settings and a type. A subtitle track (`S1`) takes
     /// `locked`, `name`, `shown`, `destination`, `language`, and `style` or a `look`.
     #[serde(rename = "track.set")]
@@ -2145,6 +2147,20 @@ pub enum Request {
         /// Empty string clears the name.
         #[serde(default)]
         name: Option<String>,
+        /// Sync Lock: the track moves with the ripple of an edit on another
+        /// track.
+        #[serde(default)]
+        sync_lock: Option<bool>,
+        /// Auto Select: the edits of the timeline take the track in. An
+        /// insert with `across` leaves a track as it is when its Sync Lock
+        /// and its Auto Select are both off and it takes no part of the clip.
+        #[serde(default)]
+        auto_select: Option<bool>,
+        /// The color of the track header: orange, apricot, yellow, lime,
+        /// olive, green, teal, navy, blue, purple, violet, pink, tan, beige,
+        /// brown or chocolate. Empty string clears it.
+        #[serde(default)]
+        color: Option<String>,
         /// A subtitle track's cues show in the viewer. Showing one hides the
         /// others.
         #[serde(default)]

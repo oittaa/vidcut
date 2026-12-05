@@ -2594,17 +2594,25 @@ impl Workspace {
     }
 
     pub(super) fn edit_buttons(&mut self, ui: &mut egui::Ui) {
+        let edit = self.effects_page.page == Page::Edit;
         ui.horizontal(|ui| {
-            let spare = ui.available_width() - EDIT_ICONS * (EDIT_ICON + EDIT_ICON_GAP);
+            let icons = EDIT_ICONS + f32::from(u8::from(edit));
+            let spare = ui.available_width() - icons * (EDIT_ICON + EDIT_ICON_GAP);
             let spacing = ui.spacing_mut();
             spacing.item_spacing.x = EDIT_ICON_GAP;
             spacing.button_padding.x = spacing
                 .button_padding
                 .x
-                .min((spare / (2.0 * EDIT_ICONS)).max(0.0));
+                .min((spare / (2.0 * icons)).max(0.0));
             self.edit_only_toggles(ui, EDIT_ICON);
-            let buttons = [
-                (icon::SMART_INSERT, "Smart Insert", "edit.smart_insert"),
+            let first = match edit {
+                true => vec![
+                    (icon::INSERT, "Insert Clip", "edit.insert"),
+                    (icon::OVERWRITE, "Overwrite Clip", "edit.overwrite"),
+                ],
+                false => vec![(icon::SMART_INSERT, "Smart Insert", "edit.smart_insert")],
+            };
+            let rest = [
                 (icon::APPEND, "Append", "edit.append"),
                 (
                     icon::RIPPLE_OVERWRITE,
@@ -2612,7 +2620,7 @@ impl Workspace {
                     "edit.ripple_overwrite",
                 ),
             ];
-            for (glyph, name, method) in buttons {
+            for (glyph, name, method) in first.into_iter().chain(rest) {
                 if edit_icon(ui, glyph, name) {
                     self.edit_function(method);
                 }
@@ -2679,10 +2687,10 @@ impl Workspace {
 
 mod icon {
     pub use egui_phosphor::regular::{
-        ARROW_LINE_DOWN as SMART_INSERT, ARROW_LINE_RIGHT as APPEND,
+        ARROW_LINE_DOWN as SMART_INSERT, ARROW_LINE_RIGHT as APPEND, ARROW_SQUARE_IN as INSERT,
         ARROWS_LEFT_RIGHT as RIPPLE_OVERWRITE, CLOCK as SOURCE_OVERWRITE, INTERSECT as DISSOLVE,
         LINE_VERTICAL as CUT, MAGNIFYING_GLASS_PLUS as CLOSE_UP, STACK as PLACE_ON_TOP,
-        WAVE_SINE as SMOOTH_CUT,
+        TRAY_ARROW_DOWN as OVERWRITE, WAVE_SINE as SMOOTH_CUT,
     };
 }
 

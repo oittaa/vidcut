@@ -113,7 +113,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Safe areas, Fast Review, full screen | yes (pp. 640, 682–688) | yes (pp. 817–819) | §4.5 | both pages |
 | Timelines | an upper and a lower timeline (pp. 643–644) | one timeline (pp. 822–828) | §5 | both pages |
 | Fixed playhead | yes, on at first (pp. 689, 716) | an option of the view (pp. 824, 846–848) | D1 | Cut page |
-| Track headers | one header for each video and sound pair: Enlarge, Lock, Solo, Mute, Disable (pp. 647, 678–679, 717) | color, Source Track Selector, Lock, Sync Lock, Solo, Enable or Mute, type, name (pp. 823–824, 849) | §5 | Cut page |
+| Track headers | one header for each video and sound pair: Enlarge, Lock, Solo, Mute, Disable (pp. 647, 678–679, 717) | color, Source Track Selector, Lock, Sync Lock, Solo, Enable or Mute, type, name, number of clips (pp. 823–824, 849) | §5 | both pages |
 | Solo in a track header | the Solo of the sound track of the pair | yes (p. 824) | §5 | both pages |
 | Track 1 as the main story | yes (pp. 647, 649, 716, 721, 727) | no; the Trim tool and Sync Lock ripple (pp. 1061, 1074–1076) | §6, D21–D25 | Cut page |
 | Track types | no; the header menu has only Add Video Track, or Add Audio Track on a sound-only pair, and Delete Track | yes (pp. 808, 848, 850, 954, 1099–1100) | §6 | Edit page and Audio page |

@@ -5,12 +5,16 @@
 - The Offline and Audio Track modes of the Source Viewer (p. 815).
 - The Multicam grid in the Source Viewer, while the Timeline Viewer shows the timeline (p. 1041).
 - Track heights and the timeline view options of the Edit page (pp. 824–827, 846–849, 853).
-- Full track headers: color, Source Track Selector, Lock, Sync Lock, Auto Select, Solo, Enable or Mute, type, name and clip count (pp. 823–824, 849–850, 903–908).
-- The edit buttons of the toolbar (p. 828).
+- A drag of the source destination controls, and their keys (pp. 896–897).
+- The keys of Auto Select and Lock: Option-F1 to F9, Option-Shift-1 to 9 and Option-Shift-F1 to F9 (pp. 905–907).
+- Auto Select in Delete, the gap delete, Mark Clip, Match Frame, Paste, the gap keys and the selection of edits (p. 906).
+- The track color in the Mixer and the audio meters (p. 823).
+- Insert Clip, Overwrite Clip and Replace Clip on the timeline toolbar (p. 828). The header column has no room for them.
 - The preference "Timeline overlay retains the last performed action" (p. 820).
 - Measure a drop from the Media Pool with Ctrl or Shift held.
 - Split marks and preview marks (pp. 973–974, 977).
-- Sync Lock and Auto Select for each track (p. 1075). An Insert of the Edit page leaves a track whole only when both are off.
+- Measure Delete, a ripple trim and Remove Gaps with a track that has Sync Lock off and Auto Select on (pp. 910, 913, 1075). Today each unlocked track ripples.
+- Measure an Insert of the Edit page with Sync Lock and Auto Select both off on the destination track.
 - Drag and drop of the Edit page: overwrite, Alt or Shift for picture or sound only, new tracks (pp. 890–896).
 - The 2-up and 4-up display of a ripple, a roll, a slip and a slide (pp. 1063–1066).
 - A slide of several selected clips with the Trim tool: contiguous clips slide as one (p. 1083).
@@ -25,7 +29,7 @@
 - The Trim Editor in the place of the Source Viewer (pp. 1067–1068).
 - Keyboard trims: the length of the fast nudge in the preferences, Shift+[ and Shift+], and E to extend (pp. 945, 1069–1070, 1088–1090).
 - Clip moves with the Selection tool: Shift for a track change only, Alt+Up and Alt+Down, and nudge (pp. 943–945).
-- Linked Selection on the toolbar, Position Lock and Sync Lock (pp. 828, 907–908, 913–917, 1074–1076).
+- Position Lock on the toolbar, and on one track with a Command-click on its Lock (pp. 828, 907–908).
 - The volume line, the fade handles and the audio keyframes on the clips of the timeline (pp. 1109–1114).
 - The curve view of the keyframe tray, and the Keyframe Editor in a window of its own (pp. 827, 1255–1264).
 - Flags, Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1012, 1031–1033).

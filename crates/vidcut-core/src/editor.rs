@@ -5722,6 +5722,9 @@ fn mutate(
             outputs: None,
             video_enabled: None,
             render_cache: None,
+            sync_lock: None,
+            auto_select: None,
+            color: None,
             ..
         } if track.starts_with('S') => {
             let style = match (style, look) {
@@ -5786,6 +5789,9 @@ fn mutate(
             video_enabled,
             render_cache,
             name,
+            sync_lock,
+            auto_select,
+            color,
             ..
         } => {
             let voice_isolation = voice_isolation.map(ops::checked_isolation).transpose()?;
@@ -5822,6 +5828,9 @@ fn mutate(
                 video_enabled: *video_enabled,
                 render_cache: *render_cache,
                 name: name.as_ref().map(|n| (!n.is_empty()).then(|| n.clone())),
+                sync_lock: *sync_lock,
+                auto_select: *auto_select,
+                color: color.as_ref().map(|c| (!c.is_empty()).then(|| c.clone())),
             };
             if let Some(o) = outputs {
                 ops::buses::set_outputs(p, track, o)?;
@@ -12770,8 +12779,12 @@ pub fn query(
                     let mut v = json!({
                         "id": t.id, "kind": t.kind, "clips": t.clips.len(),
                         "locked": t.locked, "muted": t.muted, "solo": t.solo,
-                        "volume_db": t.volume_db,
+                        "volume_db": t.volume_db, "sync_lock": t.sync_lock,
+                        "auto_select": t.auto_select,
                     });
+                    if let Some(c) = &t.color {
+                        v["color"] = json!(c);
+                    }
                     if t.kind == crate::model::TrackKind::Video {
                         v["video_enabled"] = json!(t.video_enabled);
                         v["render_cache"] = json!(t.render_cache);

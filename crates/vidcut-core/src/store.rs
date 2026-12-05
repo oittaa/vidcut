@@ -413,6 +413,9 @@ struct TrackRow<'a> {
     vca: Cow<'a, Option<String>>,
     automation: Cow<'a, crate::automation::Automation>,
     name: Cow<'a, Option<String>>,
+    sync_lock: bool,
+    auto_select: bool,
+    color: Cow<'a, Option<String>>,
     transitions: Cow<'a, [Transition]>,
     render_cache: bool,
 }
@@ -442,6 +445,9 @@ impl<'a> TrackRow<'a> {
             vca,
             automation,
             name,
+            sync_lock,
+            auto_select,
+            color,
             transitions,
             render_cache,
         } = t;
@@ -467,6 +473,9 @@ impl<'a> TrackRow<'a> {
             vca: Cow::Borrowed(vca),
             automation: Cow::Borrowed(automation),
             name: Cow::Borrowed(name),
+            sync_lock: *sync_lock,
+            auto_select: *auto_select,
+            color: Cow::Borrowed(color),
             transitions: Cow::Borrowed(transitions.as_slice()),
             render_cache: *render_cache,
         }
@@ -1161,6 +1170,9 @@ fn load_project_from_conn(
                 vca: tr.vca.into_owned(),
                 automation: tr.automation.into_owned(),
                 name: tr.name.into_owned(),
+                sync_lock: tr.sync_lock,
+                auto_select: tr.auto_select,
+                color: tr.color.into_owned(),
                 transitions: tr.transitions.into_owned(),
                 render_cache: tr.render_cache,
             });
