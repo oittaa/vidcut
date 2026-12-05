@@ -37,6 +37,8 @@
 - Measure what Home does on the Cut page. It is not Timeline Start: the viewer plays from an earlier frame to the frame where Home was pressed (4 cases).
 - Measure [ and ] with keyframes, Alt+F, Shift+F, Esc and a tap of J or L on the Cut page.
 - Measure Shift+`,` as a key and one side with a Ctrl+clicked edit on each page. Measure `,` and Shift+`.` with a clip selected on the Cut page, and `.` on the Edit page.
+- Select several tracks on the Audio page with Ctrl+click, and remove them with Delete Tracks.
+- Measure Delete Track on a locked track and on a pair with a locked track, on each page.
 - Measure Delete on each page with a locked track, with clips selected on two tracks, and with an edit or a gap selected.
 - The Trim Editor of the Edit page over both viewers, with a close button at the top left and trim buttons under it.
 - Measure a double-click on a clip on the Edit page, with the lined-up source frame after the end of the media.
@@ -48,6 +50,9 @@
 - Measure which clip Source Clip shows after Source Tape on the Cut page. 1 case showed the first clip of the tape.
 - Measure a Ctrl+click on a second edit on the Cut page again. 8 tries replaced the selection, and 1 case trimmed both edits.
 - Measure Open in Timeline on the Edit page, and what the Cut page then shows. 1 case is not sufficient.
+- Measure Smart Insert, Place On Top, Ripple Overwrite and Append with a lone timeline In or Out on the Cut page.
+- Measure the timeline marks after Ripple Overwrite of the Timeline Viewer overlay. vidcut keeps them.
+- Cut page ruler: an orange chevron at the timeline In, no mark at the Out, and the range bar at the top (spec §7.1).
 - Measure Insert and Place On Top with a lone timeline Out and more picture-only files.
 - Measure Place On Top on the Cut page with another timeline zoom, and with two edits within 5 frames of the playhead.
 - Measure Ctrl+Up and Ctrl+Down with two video clips and one audio clip selected, with linked clips, and on the Cut page.

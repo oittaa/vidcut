@@ -1816,7 +1816,10 @@ impl Workspace {
                 let (Some(m), Some((_, _, a, b))) = (media, selected) else {
                     return;
                 };
-                let source = json!({ "media": m, "range": format!("{a}f..{b}f") });
+                let mut source = json!({ "media": m, "range": format!("{a}f..{b}f") });
+                if method == "edit.append" {
+                    source["keep_marks"] = json!(true);
+                }
                 self.edit_from(method, vec![source]);
             }
         }

@@ -845,7 +845,8 @@ impl Workspace {
                     }
                     ui.separator();
                     if ui.button("Append to Timeline").clicked() {
-                        self.send("edit.append", json!({ "compound": k.id }));
+                        let append = json!({ "compound": k.id, "keep_marks": true });
+                        self.send("edit.append", append);
                         ui.close();
                     }
                     if ui.button("Place at Playhead").clicked() {
@@ -2261,7 +2262,7 @@ impl Workspace {
                 );
                 self.send(
                     "edit.append",
-                    json!({ "media": m.id, "range": format!("{a}f..{b}f") }),
+                    json!({ "media": m.id, "range": format!("{a}f..{b}f"), "keep_marks": true }),
                 );
                 ui.close();
             }
