@@ -263,6 +263,11 @@
   - With the Trim tool, a drag of the middle top region of a clip slips it (p. 1063). A drag of the bottom-middle name bar slides it (p. 1064).
   - A drag of an edit point between two clips rolls it, also with Selection (p. 1065).
   - In Blade mode, a click on a clip splits it (p. 950).
+    - The cut is at the frame under the pointer. With Snap on, it snaps to the playhead from 1 frame away, and not from 2 frames.
+    - A line and its timecode show the frame of the cut before the click.
+    - With Linked Selection on, the click also cuts the clips linked to the clicked clip. With it off, only that clip is cut.
+    - The click cuts no other clip at that frame.
+    - The playhead stays, and the click does not select the clip. One undo takes the cut back.
   - After a Blade cut of a selected clip, the first half stays selected (p. 950).
   - A ripple moves the clips on all tracks with Sync Lock on (p. 910).
   - With Sync Lock on, a ripple trim cuts a clip on another track at the edit point, and trims it by the same amount (pp. 1075–1076).
@@ -270,7 +275,6 @@
   - vidcut: the toolbar of the Edit page has Selection, Trim, Dynamic Trim and Blade in the place of Ripple On and Split. `gui.edit_tool` sets the tool.
   - vidcut: each unlocked track acts as a track with Sync Lock on. The Trim tool takes the trimmed frames out of each track, or opens the same room at the edit.
   - vidcut: with the Trim tool, the upper half of a clip slips it, and the lower half slides it.
-  - vidcut: Blade splits the clip at the frame under the pointer. Linked Selection decides whether the linked clips split too.
 - **The pointer position selects the operation:**
   - **Clip edge: resize.**
     - A tooltip shows the frame delta and the new duration.

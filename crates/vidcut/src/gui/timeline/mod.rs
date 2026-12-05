@@ -106,8 +106,12 @@ pub(crate) fn ripples(p: &Project, clip: &str) -> bool {
     })
 }
 
-fn blade_at(p: &Project, id: &str, scale: &Scale, x: f32) -> Option<i64> {
-    let at = scale.under(x);
+fn blade_at(p: &Project, id: &str, scale: &Scale, x: f32, playhead: Option<i64>) -> Option<i64> {
+    let under = scale.under(x);
+    let at = match playhead {
+        Some(h) if (under - h).abs() <= BLADE_SNAP => h,
+        _ => under,
+    };
     p.clip(id)
         .filter(|c| c.start < at && at < c.end())
         .map(|_| at)
@@ -237,6 +241,7 @@ fn closest_cut(points: Vec<(i64, i64)>, near: i64) -> Option<i64> {
 pub const ZOOM: std::ops::RangeInclusive<f64> = 0.01..=40.0;
 const WHEEL_ZOOM_POINTS: f32 = 200.0;
 pub(crate) const FAST_NUDGE: i64 = 5;
+const BLADE_SNAP: i64 = 1;
 pub const BORING_SECS: std::ops::RangeInclusive<f64> = 1.0..=300.0;
 pub const JUMP_FRAMES: std::ops::RangeInclusive<i64> = 1..=120;
 
@@ -776,6 +781,10 @@ impl Options {
 impl Workspace {
     fn snapping(&self) -> bool {
         self.timeline.options.snapping != self.timeline.snap_flipped
+    }
+
+    fn blade_snap(&self) -> Option<i64> {
+        self.snapping().then_some(self.snap.timeline.position)
     }
 
     pub(crate) fn linked_selection(&self) -> bool {
@@ -1489,13 +1498,25 @@ impl Workspace {
                     && let Hit::Clip(id) = &what
                     && let Some(row) = track.as_deref().and_then(|t| rows.get(t))
                 {
-                    let Some(at) = blade_at(&p, id, scale, pos.x) else {
+                    let Some(at) = blade_at(&p, id, scale, pos.x, self.blade_snap()) else {
                         continue;
                     };
                     let x = scale.xf(at);
                     let red = Color32::from_rgb(235, 70, 70);
-                    ui.painter()
-                        .vline(x, row.rect.rect.y_range(), egui::Stroke::new(1.5, red));
+                    let painter = ui.painter();
+                    painter.vline(x, row.rect.rect.y_range(), egui::Stroke::new(1.5, red));
+                    let galley = painter.layout_no_wrap(
+                        p.timecode(at),
+                        FontId::monospace(11.0),
+                        Color32::WHITE,
+                    );
+                    let tip = pos2(x + 6.0, row.rect.rect.top() + 2.0);
+                    painter.rect_filled(
+                        Rect::from_min_size(tip - vec2(3.0, 1.0), galley.size() + vec2(6.0, 2.0)),
+                        3.0,
+                        Color32::from_black_alpha(200),
+                    );
+                    painter.galley(tip, galley, Color32::WHITE);
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
                     continue;
                 }
@@ -3648,7 +3669,7 @@ impl Workspace {
             if self.edit_tool() == Some(EditTool::Blade)
                 && let Hit::Clip(id) | Hit::Slip(id) | Hit::Edge(id, _) = &what
             {
-                if let Some(at) = blade_at(p, id, &scale, pos.x) {
+                if let Some(at) = blade_at(p, id, &scale, pos.x, self.blade_snap()) {
                     self.send("edit.split", json!({ "at": at, "clips": [id] }));
                 }
                 return;
