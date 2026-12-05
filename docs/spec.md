@@ -8816,6 +8816,9 @@ Requests: `grade.sizing.set`, `grade.clear` with `palette` `sizing`, and `grade.
     - Low Freq is 300 Hz and High Freq is 10 kHz by default. The tone gains go from −18 to 6 dB, default 0.
     - Dry/Wet goes from 0 to 100, default 100. Direct, ER and Reverb go from −inf to 6 dB, default 0.
   - Room Size and Room Ratio follow Length and Width. A value set on them alone changes nothing.
+  - The Inspector cannot change Room Size or Room Ratio (6 cases).
+    - A typed value goes back to the shown value after Return.
+    - A drag moves the dot of the slider. The shown value, Length and Width do not change.
   - The output is the sum of the three paths.
   - The direct path is the input with the gain (G / (1 + d))^m, with no delay.
     - G is the Direct level. d is the distance from the source to the listener. m is Dry/Wet / 100.
@@ -8836,6 +8839,13 @@ Requests: `grade.sizing.set`, `grade.clear` with `palette` `sizing`, and `grade.
   - Early Reflection Tone is a low shelf and a high shelf with Q 1/3 on the ER path. A gain of 0 dB gives no shelf.
     - The frequency of a shelf is f0: tan(π f0 / 48000) = tan(π f / 48000) × 10^(∓|g| / 80). f is the shown frequency, and g the gain.
     - The sign is minus for the low shelf and plus for the high shelf.
+  - A 5.1 track was measured with the same impulse on all 6 channels (1 case).
+    - Each channel gets the direct path at 1 / (1 + d). The LFE gets it too.
+    - The ER taps have the delays of the stereo ER.
+    - 10 taps have the gain ±2 / (1 + r) on each channel. The taps 2, 5, 7, 10, 12 and 15 in the order of the delays are 0.
+    - The signs of the taps are different on each channel.
+    - Each channel has its own late output. Their energies are within 0.33 dB of each other.
+    - The path from each input channel to each output channel is not measured.
   - The late path starts Δ after the first tap. Δ changes with the room, from 9.75 to 28.79 ms in the cases measured. Its rule is not found.
   - The window shows −18.1 dB for a level that gives −18.20 dB. At its top, a level shows 6.0 dB and gives 6.02 dB.
   - Modulation does not change the render (4 values).
@@ -8849,7 +8859,7 @@ Requests: `grade.sizing.set`, `grade.clear` with `palette` `sizing`, and `grade.
   - vidcut: at another sample rate, the delays are the delays at 48 kHz, scaled to that rate. Other rates are not measured.
   - vidcut: the Reverb comes after Noise Reduction and before the Dialogue Leveler, the equalizer and the clip gain. This order is not measured.
   - vidcut: a clip on a track of more than 2 channels takes no Reverb. A Reverb that a clip keeps on such a track is not heard ([todo](todo/effects-library.md)).
-  - vidcut: Room Size and Room Ratio show the values that Length and Width give. They cannot be set ([todo](todo/effects-library.md)).
+  - vidcut: Room Size and Room Ratio show the values that Length and Width give. They cannot be set.
   - vidcut: an OTIO file keeps the Reverb in the metadata of vidcut. Its export tells that other editors do not hear it.
 - **Volume keyframes** (pp. 1109, 1111–1113, 1251, 1255):
   - An Alt-click on the overlay makes a keyframe (pp. 1109, 1112). Two keyframes or more change the level over time (p. 1112).
