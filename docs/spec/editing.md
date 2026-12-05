@@ -19,7 +19,7 @@
       - Before the first clip of a track, Ctrl+Left selects the clip with the previous start on another track.
         - Of three clips with the same start, it took the clip on A2, then A1, then V1.
       - Ctrl+Up and Ctrl+Down stay among the video tracks, or among the audio tracks. They also select a clip on a locked track.
-      - On the next track, they select the clip that holds the start of the selected clip. With no such clip, they select the nearest clip.
+      - On the next track, they select a clip that overlaps the selected clip in time. Of these clips, they take the clip with the earliest start.
       - With no track in that direction, or no clip after or before, the selection does not change.
       - With two clips selected, Ctrl+Right starts from the later clip, and Ctrl+Left from the earlier clip. The order of the clicks has no effect.
       - With no clip selected, each key selects the clip under the playhead on the highest track that has one. Shift+V takes the lowest track.
@@ -27,6 +27,16 @@
         - From a linked pair, Ctrl+Down went on from the audio clip. Ctrl+Up and Ctrl+Left went on from the video clip.
       - The keys do not move the playhead or a clip.
     - Ctrl+Up and Ctrl+Down go past a track with no clips. Measured past one and two empty tracks, on video and on audio tracks.
+    - Measured in Resolve Studio 21.2.1 on 15 more timelines on the Edit page, for Ctrl+Up and Ctrl+Down:
+      - A clip that holds the start of the selected clip is taken (9 cases). Without one, they take the first overlapping clip after that start (11 cases).
+      - The amount of the overlap has no effect. A nearer clip that does not overlap is not taken.
+      - A clip that only touches the selected clip does not overlap it (4 cases).
+      - A track with no overlapping clip is skipped, as an empty track is (4 cases).
+      - With no overlapping clip on any track in that direction, the selection does not change (4 cases).
+      - The playhead has no effect, and the keys do not move it.
+      - With two clips selected, Ctrl+Up starts from the upper clip on the screen, and Ctrl+Down from the lower clip (3 timelines).
+        - On the audio tracks, the lower clip is on the track with the higher number.
+        - Not measured: a selection of a video clip and an audio clip.
     - Clips of the same start go in the order V1, A1, V2, A2, V3. Ctrl+Left goes in the reverse order (5 timelines).
       - The track number comes first. For one number, the video track comes before the audio track. Thus A1 comes before V2.
       - The order in which the tracks were made has no effect.
@@ -37,7 +47,7 @@
       - Of clips at the same distance, it took the earlier clip (7 cases), then the track of that order (1 case: A1 before V2).
     - vidcut does the same. After the key, only the new clip is selected.
       - Among the selected clips, Ctrl+Right starts from the latest start, and Ctrl+Left from the earliest. For the same start, the order of the tracks above decides.
-      - Ctrl+Up starts from the highest selected clip, and Ctrl+Down from the lowest.
+      - With a video clip and an audio clip selected, Ctrl+Up starts from the video clip, and Ctrl+Down from the audio clip (not measured).
       - With Linked Selection on, the linked clips of the selection count as selected.
 - **Edit points:**
   - The pointer at the center of an edit selects both sides (a roll).

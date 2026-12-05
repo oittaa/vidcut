@@ -33,16 +33,6 @@ fn numbered(p: &Project) -> Vec<usize> {
         .collect()
 }
 
-fn distance(c: &Clip, at: i64) -> i64 {
-    if at < c.start {
-        c.start - at
-    } else if at >= c.end() {
-        at - c.end() + 1
-    } else {
-        0
-    }
-}
-
 fn gap(c: &Clip, at: i64) -> i64 {
     (c.start - at).max(at - c.end()).max(0)
 }
@@ -102,9 +92,14 @@ pub fn clip_beside(p: &Project, chosen: &[String], at: i64, toward: Toward) -> O
                 Toward::Above => kin[..at_row].iter().rev().copied().collect(),
                 _ => kin[at_row + 1..].to_vec(),
             };
-            order
-                .into_iter()
-                .find_map(|r| p.tracks[r].clips.iter().min_by_key(|c| distance(c, start)))
+            let end = from.end();
+            order.into_iter().find_map(|r| {
+                p.tracks[r]
+                    .clips
+                    .iter()
+                    .filter(|c| c.start < end && c.end() > start)
+                    .min_by_key(|c| c.start)
+            })
         }
     };
     found.map(|c| c.id.clone())
