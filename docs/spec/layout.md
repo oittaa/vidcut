@@ -353,7 +353,7 @@
     - Expand is between the zoom slider and the ⋯ menu (p. 1258).
     - vidcut: Expand in the window, or the close button of the window, puts the editor back in its panel.
     - vidcut: the window keeps its size and place.
-    - `gui.show keyframe_window` opens the window. `gui.close keyframe_window` puts the editor back.
+    - `gui.show keyframe_window` opens the window. `gui.close keyframe_window` puts the editor back. On other pages, both give an error.
   - vidcut: at first, the Media Pool shows and the Inspector is hidden.
   - vidcut: the edit buttons of the Cut page are under the Media Pool. They stay there until the Edit page has its own ([todo](../todo/edit-page.md)).
   - A double-click on a transition opens the Inspector when it is closed (p. 822).

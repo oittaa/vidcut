@@ -399,10 +399,8 @@ impl Workspace {
             GuiPanel::Inspector => self.left = LeftTab::Inspector,
             GuiPanel::Keyframes => self.left = LeftTab::Keyframes,
             GuiPanel::KeyframeWindow => {
-                if self.effects_page.page == Page::Edit {
-                    self.edit_page.keyframes = true;
-                    self.edit_page.key_window = true;
-                }
+                self.edit_page.keyframes = true;
+                self.edit_page.key_window = true;
             }
             GuiPanel::Metadata => self.show_metadata_strip(true),
             GuiPanel::ClipInfo => self.open_clip_info(None),
@@ -472,6 +470,12 @@ impl Workspace {
                     if self.effects_page.page != Page::Edit =>
                 {
                     return Err("The Source Viewer is on the Edit page".into());
+                }
+                live::GuiChange::Show(GuiPanel::KeyframeWindow)
+                | live::GuiChange::Close(GuiPanel::KeyframeWindow)
+                    if self.effects_page.page != Page::Edit =>
+                {
+                    return Err("The Keyframe Editor window is on the Edit page".into());
                 }
                 live::GuiChange::Show(GuiPanel::TitleText) => self.type_title_text()?,
                 live::GuiChange::Show(GuiPanel::TextPlusText) => self.type_text_plus_text()?,
