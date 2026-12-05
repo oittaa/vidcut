@@ -136,7 +136,9 @@
     - After each paste, the playhead is at the latest end of the pasted clips, also when that clip is on V2 (6 cases). The pasted clips are selected, and the clips selected before are not.
     - With a clip selected, Paste does what it does with nothing selected (6 cases on each page).
     - On the Edit page, a paste past the end of the timeline leaves a gap before the pasted clips (4 cases).
-    - On the Cut page, a paste past the end of Track 1 goes to its end, with Ripple On and off (4 cases).
+    - On the Cut page, a paste past the end of Track 1 goes to its end, with Ripple On and off (10 cases, D10).
+      - Its first V1 clip starts at the end of Track 1. The other clips keep their distance to it (6 cases).
+      - When that puts a clip before frame 0, the paste starts at frame 0 (3 cases).
     - Several copied clips paste as one group (6 cases on each page):
       - The start of the first clip goes to the playhead. Each clip keeps its track and its distance from that start.
       - On the Edit page, each clip overwrites its own frames. The frames between the copied clips do not change.
@@ -149,8 +151,8 @@
       - The new A2 is stereo, also when the copied clip came from a mono A2 (1 case on each page).
   - vidcut: Ctrl+V on the Cut page sends `edit.paste` with `insert`. With a clip from V1, it inserts as an edit on Track 1 does (D21). Else it overwrites.
   - With `insert`, a paste at the end of Track 1 or past it opens nothing on Track 1.
-    - The paste then moves back as one group. Its first Track 1 clip starts at the end of Track 1, with Ripple On and off (4 cases, D10).
-    - This is not measured for a group whose first clip is not on Track 1.
+    - The paste then moves back as one group. Its first Track 1 clip starts at the end of Track 1, with Ripple On and off (10 cases, D10).
+    - When a clip of the group would start before frame 0, the group starts at frame 0 (3 cases).
   - A new audio track is stereo.
   - The clipboard stays when another timeline opens.
   - On the other pages, the paste overwrites.

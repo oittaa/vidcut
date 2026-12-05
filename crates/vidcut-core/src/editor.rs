@@ -4608,6 +4608,9 @@ fn mutate(
             let ids = without_marks(p, !use_marks, |p| {
                 ops::ripple_overwrite_block(p, &sources, at, lead)
             })?;
+            if marked {
+                p.marks = Default::default();
+            }
             clip_ids(&ids)
         }
         Request::EditSplit { at, clips, alone } => {

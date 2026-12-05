@@ -804,12 +804,6 @@ pub fn ripple_overwrite_block(
         clear_range(p, ti, a, reach);
         return put(p, ti, clips, a + lead, &srcs[0]);
     }
-    let end = p.tracks[ti].end();
-    let (a, b) = if p.settings.ripple_on && a > end {
-        (end, end)
-    } else {
-        (a, b)
-    };
     let before = Before::of(p);
     clear_tied(p, ti, a, b)?;
     clear_range(p, ti, a, b);

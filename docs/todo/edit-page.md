@@ -48,7 +48,6 @@
 - Measure which clip Source Clip shows after Source Tape on the Cut page. 1 case showed the first clip of the tape.
 - Measure a Ctrl+click on a second edit on the Cut page again. 8 tries replaced the selection, and 1 case trimmed both edits.
 - Measure Open in Timeline on the Edit page, and what the Cut page then shows. 1 case is not sufficient.
-- Measure the timeline marks after Insert, Overwrite and Place On Top on the Cut page.
 - Measure Insert and Place On Top with a lone timeline Out and more picture-only files.
 - Measure Place On Top on the Cut page with another timeline zoom, and with two edits within 5 frames of the playhead.
 - Measure Ctrl+Up and Ctrl+Down with two video clips and one audio clip selected, with linked clips, and on the Cut page.

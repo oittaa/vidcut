@@ -371,7 +371,8 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
   - Insert, Overwrite and Place On Top clear the timeline In and Out (measured on the Edit page, 29 cases).
     - This is so with In and Out (12 cases), with a lone Out (14 cases) and with a lone In (3 cases).
     - One undo gives back the edit, the marks and the playhead together.
-    - Not measured: the Cut page ([todo](../todo/edit-page.md)). vidcut clears them on both pages.
+    - On the Cut page, Overwrite (7 cases), Smart Insert (3 cases) and Place On Top (4 cases) clear them too.
+  - Ripple Overwrite with In and Out clears them on both pages (Cut page 7 cases, Edit page 4 cases). One undo gives them back.
   - vidcut: the other edits keep the timeline marks until you clear them (Alt+X).
 - **D7. Insert, Overwrite and Place On Top with timeline marks** (measured on the Edit page).
   - With In and Out, the clip starts at the In with the source In.
@@ -386,15 +387,33 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
 - **D8. Ripple Overwrite with timeline In and Out set.**
   - The source duration wins.
   - The program ripples by the difference (p. 698).
-- **D10. Overwrite past the end of Track 1.**
-  - **Measured in Resolve Studio 21.2.1:** F10 past the end of Track 1 puts the clip at the playhead and leaves a gap.
-    - Ripple On and Ripple Off give the same result (Cut page 6 cases, Edit page 4 cases). Clips of other tracks do not change.
-    - On the Edit page, Ctrl+V past the end pastes at the playhead and leaves a gap (4 cases, [§8.3](editing.md#83-copy-cut-paste-p-723)).
-    - On the Cut page, Ctrl+V past the end of Track 1 pastes at the end of Track 1, with Ripple On and off (4 cases).
-    - On the Cut page, the playhead does not go past the end of the timeline (2 tries).
-  - vidcut: `edit.overwrite` and the paste of each page do the same.
-  - vidcut: with Ripple On, Place On Top, a move and a title past the end of Track 1 start at its end (not measured).
-  - vidcut: with Ripple On, Ripple Overwrite with In and Out past the end of Track 1 goes to its end (not measured).
+- **D10. Edits past the end of Track 1.**
+  - **Measured in Resolve Studio 21.2.1.** Where a case names no Ripple setting, Ripple On and Ripple Off give the same result.
+  - F10 puts the clip at the playhead and leaves a gap (Cut page 6 cases, Edit page 4 cases). Clips of other tracks do not change.
+  - Ctrl+V:
+    - On the Edit page, the paste goes to the playhead and leaves a gap (5 cases, [§8.3](editing.md#83-copy-cut-paste-p-723)).
+    - On the Cut page, the first V1 clip of the paste starts at the end of Track 1 (10 cases). The other clips keep their distance to it.
+    - When that puts a clip before frame 0, the paste starts at frame 0 (3 cases).
+    - A pasted V2 clip writes over the V2 clip under it, or splits it (6 cases). The playhead does not change the result.
+  - F12 puts the clip on a new track at the playhead, on both pages (7 cases). A title from F12 does the same (3 cases).
+  - Shift+F10 with In and Out puts the whole source range at the In, also past the end. The gap before it stays (8 cases, both pages).
+    - The other tracks are cut at the In, and the frames after the In move by the change in length.
+    - This is the fault of the key in [gotchas](../gotchas.md#resolves-edits). vidcut follows D21 there.
+    - The marks clear (D6).
+  - A drag of a Track 1 clip on the Cut page (11 cases):
+    - With Ripple Off, the clip goes to the drop point. The gaps stay (3 cases).
+    - With Ripple On, the ghost clip shows at the end of Track 1 (8 cases).
+    - With Ripple On, the clip goes to the end of Track 1, and Track 1 closes the gap (2 cases).
+    - A V2 clip moves with the Track 1 clip under its first frame (2 cases, p. 649).
+    - With Ripple On, the last clip of Track 1 does not move (2 cases).
+    - A V2 clip that starts over an earlier clip and runs over the moved clip stops the ripple (4 cases). This is a fault ([gotchas](../gotchas.md#resolves-edits)).
+  - A title dropped on V1 of the Cut page (5 cases):
+    - With Ripple On, it goes to the end of Track 1, with no gap (3 cases).
+    - With Ripple Off, it goes to the drop point and leaves a gap (2 cases).
+  - On the Cut page, the playhead does not go past the end of the timeline (2 tries).
+  - vidcut: the edits, the drags and the title drops do the same. A drag with Ripple On also closes the gap under that V2 clip.
+  - vidcut: with Ripple On, Place On Top on Track 1 starts no later than the end of Track 1 (not measured).
+    - Place On Top goes on Track 1 when no track has clips in its frames.
 - **D11. Hover time.**
   - After 0.8 s of hover, a drop or move onto a clip changes from replace to overwrite.
   - The manual gives no value.

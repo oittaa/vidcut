@@ -1155,7 +1155,9 @@ pub enum Request {
         #[serde(default = "yes")]
         use_marks: bool,
     },
-    /// Ripple Overwrite (Shift+F10): replace the In–Out range or the clip at `at`.
+    /// Ripple Overwrite (Shift+F10): replace the In–Out range or the clip at
+    /// `at`. With In and Out, the clip starts at the In, also past the end of
+    /// V1, and the marks clear after the edit.
     #[serde(rename = "edit.ripple_overwrite")]
     EditRippleOverwrite {
         #[serde(flatten)]
