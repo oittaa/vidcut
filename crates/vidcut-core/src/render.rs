@@ -3284,8 +3284,9 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
                     if let Some(d) = v.dynamics.as_mut() {
                         d.sidechain.on = false;
                     }
-                    v.muted |=
-                        t.held_muted() || host.muted || !n.in_mix(VcaLevel::default(), inner_solo);
+                    v.muted |= out.held_muted(t)
+                        || host.muted
+                        || !n.in_mix(n.muted, VcaLevel::default(), inner_solo);
                     v.solo = t.solo || host.solo;
                     v.solo_safe = t.solo_safe;
                     v.video_enabled &= t.video_enabled;
@@ -3325,7 +3326,7 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
                             shown,
                             fades,
                             host: Some(at),
-                            quiet: !n.in_mix(VcaLevel::default(), inner_solo),
+                            quiet: !n.in_mix(n.muted, VcaLevel::default(), inner_solo),
                         },
                     ));
                 }
@@ -4698,7 +4699,7 @@ fn automated(p: &Project, t: &Track, strip: &mut Strip, from: i64) {
     let s = p.flat_settings();
     let sample = |f: i64| s.fps.frame_to_sample(f - from, s.sample_rate);
     use crate::automation::{Curve, Param};
-    let auto = &t.automation;
+    let auto = p.followed(t);
     let curve = |param: Param| Curve::of(auto.points(param), param.ramp(), sample);
     if !auto.fader.is_empty() {
         strip.gain_db = p.vca_level(t.vca.as_deref()).volume_db;

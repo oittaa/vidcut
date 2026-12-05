@@ -464,7 +464,7 @@ impl Workspace {
                 live::GuiChange::Leveler(track) => self.open_track_leveler(&track)?,
                 live::GuiChange::Close(panel) => self.close_panel(panel),
                 live::GuiChange::ViewerOverlay(on) => self.viewer_overlay(on),
-                live::GuiChange::Automation { on, tracks } => self.set_automation(on, tracks)?,
+                live::GuiChange::Automation(tracks) => self.set_automation(tracks)?,
                 live::GuiChange::Page(
                     Page::Edit | Page::Effects | Page::Color | Page::Export | Page::Audio,
                 ) if self.project().is_none() => {
@@ -727,7 +727,6 @@ impl Workspace {
             clips: !self.export.hide_clips,
             clip_label: self.export.clip_label,
             edit_job: self.export.editing.clone(),
-            automation: self.automation.on,
             automation_rows: self.automation_rows_state(),
         }
     }

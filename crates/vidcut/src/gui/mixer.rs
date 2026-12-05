@@ -565,7 +565,7 @@ impl Workspace {
         let vca = p.vca_level(t.vca.as_deref());
         let now = self.snap.player(crate::live::PlayerId::Timeline).position as f64;
         let auto = |param: vidcut_core::automation::Param| {
-            (!t.automation.points(param).is_empty())
+            (!p.followed(t).points(param).is_empty())
                 .then(|| vidcut_core::ops::automation::value_at(t, param, now))
         };
         let fader_auto = auto(vidcut_core::automation::Param::Fader);
@@ -586,13 +586,10 @@ impl Workspace {
             let bars = (line - ui.cursor().top()).max(BARS_LEAST);
             let row = ui.horizontal_top(|ui| {
                 self.channel_bars(ui, level, &held, bars, "track meter");
+                let f = Fader::Track(&t.id);
                 match fader_auto {
-                    Some(db) => {
-                        let f = Fader::Track(&t.id);
-                        (ui.add_enabled_ui(false, |ui| self.fader(ui, f, db, vca.volume_db, bars)))
-                            .inner
-                    }
-                    None => self.fader(ui, Fader::Track(&t.id), t.volume_db, vca.volume_db, bars),
+                    Some(db) => self.fader(ui, f, db, vca.volume_db, bars, true),
+                    None => self.fader(ui, f, t.volume_db, vca.volume_db, bars, false),
                 }
             });
             let (value, fader) = row.inner;
@@ -640,10 +637,15 @@ impl Workspace {
         own: f64,
         above: f64,
         bars: f32,
+        held: bool,
     ) -> (f64, Rect) {
         let key = f.id().to_string();
         let current = shown_fader(own, above);
-        let mut value = self.mixer.dragging.get(&key).copied().unwrap_or(current);
+        let grab = ui.make_persistent_id(("held-fader", &key));
+        let mut value = match held {
+            true => ui.data(|d| d.get_temp::<f64>(grab)).unwrap_or(current),
+            false => self.mixer.dragging.get(&key).copied().unwrap_or(current),
+        };
         ui.spacing_mut().slider_width = bars;
         let under = ui.painter().add(egui::Shape::Noop);
         let mut up = FADER_TRAVEL - fader_px(value);
@@ -680,6 +682,15 @@ impl Workspace {
             value = (fader_db(px) * 10.0).round() / 10.0;
         }
         let m = r.union(knob.clone());
+        if held {
+            match m.dragged() {
+                true => {
+                    ui.data_mut(|d| d.insert_temp(grab, value));
+                }
+                false => ui.data_mut(|d| d.remove::<f64>(grab)),
+            }
+            return (current, r.rect);
+        }
         if knob.double_clicked() {
             self.mixer.dragging.remove(&key);
             if current != 0.0 {
@@ -725,7 +736,7 @@ impl Workspace {
             );
             let bars = (line - ui.cursor().top()).max(BARS_LEAST);
             let row = ui.horizontal_top(|ui| {
-                self.fader(ui, Fader::Bus(&id), b.volume_db, vca.volume_db, bars)
+                self.fader(ui, Fader::Bus(&id), b.volume_db, vca.volume_db, bars, false)
             });
             let (value, fader) = row.inner;
             fader_number(ui, number, fader, value, None);
@@ -758,7 +769,14 @@ impl Workspace {
             );
             let bars = (line - ui.cursor().top()).max(BARS_LEAST);
             let row = ui.horizontal_top(|ui| {
-                self.fader(ui, Fader::Vca(&id), v.volume_db, above.volume_db, bars)
+                self.fader(
+                    ui,
+                    Fader::Vca(&id),
+                    v.volume_db,
+                    above.volume_db,
+                    bars,
+                    false,
+                )
             });
             let (value, fader) = row.inner;
             fader_number(ui, number, fader, value, None);

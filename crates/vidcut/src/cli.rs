@@ -77,6 +77,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("send.set", &["track", "bus"]),
     ("send.remove", &["track", "bus"]),
     ("automation.list", &["track"]),
+    ("automation.button", &["on"]),
     ("automation.add", &["track", "param"]),
     ("automation.set", &["track", "param"]),
     ("automation.remove", &["track", "param"]),
@@ -276,7 +277,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("gui.show", &["panel"]),
     ("gui.close", &["panel"]),
     ("gui.viewer_overlay", &["on"]),
-    ("gui.automation", &["on"]),
+    ("gui.automation", &[]),
     ("gui.page", &["page"]),
     ("gui.nodes", &["nodes"]),
     ("gui.grade_nodes", &["nodes"]),
@@ -625,12 +626,14 @@ const EXAMPLES: &[(&str, &str)] = &[
     ),
     (
         "automation.add",
-        "vidcut automation add A1 fader --at 2s --value -12\n  \
+        "vidcut automation button true\n  \
+         vidcut automation add A1 fader --at 2s --value -12\n  \
          vidcut automation add A1 pan --at 4s --value -100\n  \
          vidcut automation add A2 mute --at 6s --value 1\n  \
          vidcut automation set A1 fader --at 2s --to 3s\n  \
          vidcut automation remove A1 fader --at 3s\n  \
-         vidcut automation clear A1 hold --at 5s",
+         vidcut automation clear A1 hold --at 5s\n  \
+         vidcut automation button false --at 5s",
     ),
     (
         "vca.set",

@@ -226,10 +226,15 @@ Timelines (spec §3):
   - The fader goes in a straight line on the scale of the Mixer fader (`fader_px`), and then back to dB (`fader_db`).
   - Before the first point, a control has the value of the first point. After the last point, it has the value of the last.
   - `ops::automation` adds, changes, moves and removes points. A point moves only between its neighbors.
-  - With mute points, `Track::in_mix` leaves out `Track::muted` (`Track::held_muted`). The tracks of a compound clip take the mute of their host by the same rule.
+  - `Timeline::automation` is the Automation button of the timeline. `Project::followed` gives the points of a track while the button is on, and no points while it is off.
+  - The render, the mix and the meters read the points through `Project::followed`.
+  - `ops::automation::button` sets the button. Off, each control with points keeps its value at a frame, as Hold of Clear Track Automation does. The points stay.
+  - While the button is off, the edits of points refuse.
+  - With mute points, `Project::in_mix` leaves out `Track::muted` (`Project::held_muted`). The tracks of a compound clip take the mute of their host by the same rule.
   - With fader points, `Project::fader_silent` takes only the VCA. `Project::fader_db_at` and `Project::audible_at` give the fader and the mute at a frame, for the meters.
   - `Automation::problem` refuses points out of order and values out of range. `validate::violations` uses it.
-  - While a compound clip is open, the edits of `ops::automation` refuse. An OTIO file carries `Track::automation` in the metadata of the track.
+  - While a compound clip is open, the edits of `ops::automation` refuse.
+  - An OTIO file carries `Track::automation` in the metadata of the track, and `Timeline::automation` in the metadata of the timeline.
   - An OTIO export of a range writes `Automation::cut`. It keeps the points in the range and moves them by its start.
     - An edge with points past it gets a point with the value there.
   - `render::sound_alone` clears the automation, as it clears the other controls of the track.

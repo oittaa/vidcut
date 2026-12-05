@@ -290,6 +290,7 @@ struct TimelineRow<'a> {
     buses: Cow<'a, Option<Vec<crate::model::Bus>>>,
     monitor: Cow<'a, Option<String>>,
     vcas: Cow<'a, [crate::model::Vca]>,
+    automation: bool,
     marks: Cow<'a, Marks>,
     markers: Cow<'a, [Marker]>,
 }
@@ -308,6 +309,7 @@ impl<'a> TimelineRow<'a> {
             buses,
             monitor,
             vcas,
+            automation,
             tracks: _,
             marks: _,
             markers: _,
@@ -326,6 +328,7 @@ impl<'a> TimelineRow<'a> {
             buses: Cow::Borrowed(buses),
             monitor: Cow::Borrowed(monitor),
             vcas: Cow::Borrowed(vcas.as_slice()),
+            automation: *automation,
             marks: Cow::Borrowed(marks),
             markers: Cow::Borrowed(markers.as_slice()),
         }
@@ -1237,6 +1240,7 @@ fn load_project_from_conn(
                 buses: tr.buses.into_owned(),
                 monitor: tr.monitor.into_owned(),
                 vcas: tr.vcas.into_owned(),
+                automation: tr.automation,
                 tracks: tracks.into(),
                 marks: tr.marks.into_owned(),
                 markers: tr.markers.into_owned(),

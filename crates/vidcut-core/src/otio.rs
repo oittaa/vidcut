@@ -1207,6 +1207,9 @@ fn export_with(
     if !p.vcas().is_empty() {
         ours["vcas"] = json!(p.vcas());
     }
+    if p.automation_on() && p.compound_path.is_empty() {
+        ours["automation"] = json!(true);
+    }
     if span.is_none() && p.compound_path.is_empty() {
         ours["project"] = json!(ProjectMeta {
             settings: p.settings.clone(),
@@ -1947,6 +1950,7 @@ pub struct Imported {
     pub buses: Option<Vec<Bus>>,
     pub monitor: Option<String>,
     pub vcas: Vec<crate::model::Vca>,
+    pub automation: bool,
     pub has_audio_tracks: bool,
     pub project: Option<ProjectMeta>,
     pub warnings: Vec<String>,
@@ -2916,6 +2920,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
         buses,
         monitor,
         vcas,
+        automation: tl["metadata"][VIDCUT]["automation"] == json!(true),
         has_audio_tracks: !audio_tracks.is_empty(),
         project,
         warnings,
@@ -2996,7 +3001,7 @@ pub fn unheard_track_pan(p: &Project, span: Option<(i64, i64)>) -> Option<String
 
 pub fn unheard_track_automation(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
     track_kept(p, span, "The track automation", |t| {
-        !t.automation.is_empty()
+        !p.followed(t).is_empty()
     })
 }
 

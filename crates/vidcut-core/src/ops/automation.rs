@@ -54,6 +54,42 @@ fn own_value(t: &Track, param: Param) -> f64 {
     }
 }
 
+pub fn button(p: &mut Project, on: bool, at: i64) -> Result<()> {
+    let was = p.automation_on();
+    if !p.compound_path.is_empty() {
+        return Err(Error::invalid(
+            "close the open compound clip first: the Automation button is the timeline's",
+        ));
+    }
+    let open = p
+        .timeline_mut()
+        .ok_or_else(|| Error::invalid("the project has no timeline: make one with timeline.new"))?;
+    open.automation = on;
+    if was && !on {
+        for t in p.tracks.iter_mut().filter(|t| t.kind == TrackKind::Audio) {
+            keep(t, Clear::Hold(at));
+        }
+    }
+    Ok(())
+}
+
+fn keep(t: &mut Track, how: Clear) {
+    for param in Param::ALL {
+        if t.automation.points(param).is_empty() {
+            continue;
+        }
+        let kept = match how {
+            Clear::Reset => 0.0,
+            Clear::Hold(at) => value_at(t, param, at as f64),
+        };
+        match param {
+            Param::Fader => t.volume_db = kept,
+            Param::Pan => t.pan = kept,
+            Param::Mute => t.muted = kept == 1.0,
+        }
+    }
+}
+
 pub fn add(
     p: &mut Project,
     track: &str,
@@ -61,7 +97,7 @@ pub fn add(
     at: i64,
     value: Option<f64>,
 ) -> Result<Point> {
-    let t = audio_mut(p, track)?;
+    let t = shown_mut(p, track)?;
     let value = match value {
         Some(v) => param.checked(v)?,
         None => value_at(t, param, at as f64),
@@ -83,7 +119,7 @@ pub struct Change {
 }
 
 pub fn set(p: &mut Project, track: &str, param: Param, at: &[i64], change: &Change) -> Result<()> {
-    let t = audio_mut(p, track)?;
+    let t = shown_mut(p, track)?;
     if change.to.is_some() && at.len() != 1 {
         return Err(Error::usage("`to` moves one point: give one `at`"));
     }
@@ -111,7 +147,7 @@ pub fn set(p: &mut Project, track: &str, param: Param, at: &[i64], change: &Chan
 }
 
 pub fn remove(p: &mut Project, track: &str, param: Param, at: Option<&[i64]>) -> Result<()> {
-    let t = audio_mut(p, track)?;
+    let t = shown_mut(p, track)?;
     let points = t.automation.points_mut(param);
     match at {
         None => points.clear(),
@@ -126,20 +162,10 @@ pub fn remove(p: &mut Project, track: &str, param: Param, at: Option<&[i64]>) ->
 }
 
 pub fn clear(p: &mut Project, track: &str, how: Clear) -> Result<()> {
+    let on = p.automation_on();
     let t = audio_mut(p, track)?;
-    for param in Param::ALL {
-        if t.automation.points(param).is_empty() {
-            continue;
-        }
-        let kept = match how {
-            Clear::Reset => 0.0,
-            Clear::Hold(at) => value_at(t, param, at as f64),
-        };
-        match param {
-            Param::Fader => t.volume_db = kept,
-            Param::Pan => t.pan = kept,
-            Param::Mute => t.muted = kept == 1.0,
-        }
+    if on || how == Clear::Reset {
+        keep(t, how);
     }
     t.automation = crate::automation::Automation::default();
     Ok(())
@@ -164,6 +190,15 @@ fn audio<'a>(p: &'a Project, track: &str) -> Result<&'a Track> {
             "{track} is a video track: it has no sound"
         ))),
     }
+}
+
+fn shown_mut<'a>(p: &'a mut Project, track: &str) -> Result<&'a mut Track> {
+    if p.compound_path.is_empty() && !p.automation_on() {
+        return Err(Error::invalid(
+            "the Automation button is off: turn it on with automation.button",
+        ));
+    }
+    audio_mut(p, track)
 }
 
 fn audio_mut<'a>(p: &'a mut Project, track: &str) -> Result<&'a mut Track> {

@@ -312,6 +312,11 @@ pub fn describe_at(
         "send.add" => format!("Add Bus Send {} to {}", d.text("track"), d.text("bus")),
         "send.set" => format!("Bus Send {} to {}", d.text("track"), d.text("bus")),
         "send.remove" => format!("Delete Bus Send {} to {}", d.text("track"), d.text("bus")),
+        "automation.button" => match params["on"].as_bool() {
+            Some(true) => "Automation On".into(),
+            Some(false) => "Automation Off".into(),
+            None => "Toggle Automation".into(),
+        },
         "automation.add" => format!("Add {} Point on {}", param_title(params), d.text("track")),
         "automation.set" => match params.get("to").is_some_and(|t| !t.is_null()) {
             true => format!("Move {} Point on {}", param_title(params), d.text("track")),

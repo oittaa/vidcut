@@ -2234,6 +2234,20 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         track: Option<String>,
     },
+    /// The Automation button of the open timeline (F4). On, playback and
+    /// the export follow the points of the automation, and the points
+    /// take changes. Off, the points stay and have no effect, and each
+    /// control with points keeps its value at `at`.
+    #[serde(rename = "automation.button")]
+    AutomationButton {
+        /// Left out, the button changes to the other state.
+        #[serde(default)]
+        on: Option<bool>,
+        /// When the button goes off, the time of the values that the controls keep.
+        /// Left out, the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+    },
     /// Add a point to the automation of an audio track, as Alt+click on
     /// its line does. A point already on that frame takes the value. With
     /// its first point, the control follows its points: in playback, in
@@ -6932,20 +6946,15 @@ pub enum Request {
         #[serde(default)]
         rows: Option<BTreeMap<String, String>>,
     },
-    /// The automation of the timeline of the `audio` page: the Automation
-    /// button, and the control that the row of each audio track shows. A
-    /// field left out stays as it is. Answers what `gui.state` does.
+    /// The automation rows of the timeline of the `audio` page: the
+    /// control that the row of each audio track shows while the Automation
+    /// button is on. Answers what `gui.state` does.
     #[serde(rename = "gui.automation")]
     GuiAutomation {
-        /// The Automation button (F4). On, the rows of the audio tracks
-        /// show the lines of their controls, and a menu in each track
-        /// header picks the control.
-        #[serde(default)]
-        on: Option<bool>,
         /// The control that the row of each audio track shows, as
-        /// `{"A1": "fader"}`. `none` shows the clips only.
-        #[serde(default)]
-        tracks: Option<BTreeMap<String, AutomationRow>>,
+        /// `{"A1": "fader"}`. `none` shows the clips only. A track left
+        /// out keeps its control.
+        tracks: BTreeMap<String, AutomationRow>,
     },
     /// The target track, as a click on a track header's name picks it:
     /// edit functions put clips there (spec D3). Answers what `gui.state`

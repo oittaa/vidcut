@@ -1702,7 +1702,7 @@ impl Workspace {
                 }
                 T::Monitor => ws.monitor_menu(ui, p),
                 T::Automation => {
-                    let r = ui.selectable_label(ws.automation.on, "Automation");
+                    let r = ui.selectable_label(p.automation_on(), "Automation");
                     if r.clicked() {
                         ws.toggle_automation();
                     }
@@ -2661,7 +2661,7 @@ impl Workspace {
             let vca = p.vca_level(t.vca.as_deref());
             let now = self.snap.player(PlayerId::Timeline).position as f64;
             let auto = |param: Param| {
-                (!t.automation.points(param).is_empty())
+                (!p.followed(t).points(param).is_empty())
                     .then(|| ops::automation::value_at(t, param, now))
             };
             let muted = auto(Param::Mute).map_or(t.muted, |v| v == 1.0);
@@ -2705,7 +2705,7 @@ impl Workspace {
                     self.fader_field(&mut child, parts.fader, t, vca.volume_db);
                 }
             }
-            if self.automation.on {
+            if p.automation_on() {
                 let h = parts.fader.height();
                 let line = Rect::from_min_max(
                     pos2(rect.left(), parts.fader.bottom() + 4.0),

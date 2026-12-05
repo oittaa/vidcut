@@ -99,6 +99,8 @@ pub struct Point {
 /// on the scale of the fader, the pan changes in a straight line, and the
 /// mute switches at each point. Before the first point, a control has the
 /// value of the first point. After the last, it has the value of the last.
+/// The points have an effect only while the Automation button of the
+/// timeline is on.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Automation {
     /// The fader. Its points take the place of `volume_db`. The fader of
@@ -116,6 +118,12 @@ pub struct Automation {
 }
 
 impl Automation {
+    pub const NONE: Self = Self {
+        fader: Vec::new(),
+        pan: Vec::new(),
+        mute: Vec::new(),
+    };
+
     pub fn is_empty(&self) -> bool {
         self.fader.is_empty() && self.pan.is_empty() && self.mute.is_empty()
     }

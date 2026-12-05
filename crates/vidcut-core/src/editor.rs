@@ -5782,6 +5782,17 @@ fn mutate(
             ops::buses::remove_send(p, track, bus)?;
             Value::Null
         }
+        Request::AutomationButton { on, at } => {
+            let on = on.unwrap_or(!p.automation_on());
+            let held =
+                !on && p.automation_on() && p.tracks.iter().any(|t| !t.automation.is_empty());
+            let at = match held {
+                true => speed_at(p, at.as_ref(), playhead, "automation.button")?,
+                false => 0,
+            };
+            ops::automation::button(p, on, at)?;
+            Value::Null
+        }
         Request::AutomationAdd {
             track,
             param,
@@ -9585,6 +9596,11 @@ fn import_timeline(p: &mut Project, import: &Import, env: &dyn Env) -> Result<Va
                 for x in p.tracks.iter_mut().filter(|x| gone(&x.vca)) {
                     x.vca = None;
                 }
+            }
+            if t.automation
+                && let Some(open) = p.timeline_mut()
+            {
+                open.automation = true;
             }
             p.settings.auto_format = false;
         }
