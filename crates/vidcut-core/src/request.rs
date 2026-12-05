@@ -142,8 +142,8 @@ pub enum Request {
     /// row do not overlap: a file keeps only the part after the files before
     /// it. `dropped` lists the files with nothing left. Rows
     /// with no name follow. By timecode, a file with no name goes on the first
-    /// such row where it does not overlap. By sound, In or Out, it has its own
-    /// row. A file with no picture and no name has its own row, after the
+    /// such row where it does not overlap. By sound, In, Out or marker, it has
+    /// its own row. A file with no picture and no name has its own row, after the
     /// others. An item with marks uses only the frames between them, and one
     /// mark uses the frames to that end of the file. A file with no timecode
     /// starts at 00:00:00:00. A still takes the length of a new still. A file
@@ -151,33 +151,46 @@ pub enum Request {
     #[serde(rename = "multicam.layout")]
     MulticamLayout {
         media: OneOrMany<String>,
-        /// `timecode`, `in`, `out` or `sound`. By In, a file with no In lines
-        /// up at its first frame. By Out, a file with no Out lines up at its
-        /// end. By timecode, In and Out, files of a row go in timecode
-        /// order; with one timecode, they go in the given order. By In, the
-        /// mark of a row's earliest file lines up the row. By Out, the mark of
-        /// its latest file does. By sound, files of a row go in the order of
-        /// their places; with one place, they go in the given order. By sound
-        /// the answer also has `unmatched`, the media that
-        /// match no other file, and `pairs`, how well each two files match.
-        /// The whole files line up by sound, and an empty front stays.
+        /// `timecode`, `in`, `out`, `sound` or `marker`. By In, Out and marker,
+        /// one file lines up each row, and the other files of the row keep
+        /// their distance by timecode. By In, it is the earliest file, and its
+        /// In lines up; a file with no In lines up at its first frame. By Out,
+        /// it is the latest file, and its Out lines up; a file with no Out
+        /// lines up at its end. By marker, it is the earliest file, and the
+        /// earliest marker between its marks lines up; a file with none lines
+        /// up at its first used frame. By marker, files with no name go in
+        /// timecode order. By timecode, In, Out and marker, files of a row go
+        /// in timecode order; with one timecode, they go in the given order.
+        /// By sound, files of a row go in the order of their places; with one
+        /// place, they go in the given order. By sound the answer also has
+        /// `unmatched`, the media that match no other file, and `pairs`, how
+        /// well each two files match. The whole files line up by sound, and an
+        /// empty front stays. By sound, only the first channel of the first
+        /// sound stream of each file counts.
         #[serde(default)]
         sync: crate::model::AngleSync,
         /// Use each whole file. Its marks only line it up.
         #[serde(default)]
         full_extents: bool,
+        /// Line up as `multicam.create` does: by sound, each channel of each
+        /// sound stream of a file with each channel of the other file. The
+        /// loudest match counts; at about the same level, the larger shift.
+        /// Without it, as `multicam.clip` does.
+        #[serde(default)]
+        group: bool,
     },
     /// Store files as a synced group, a pool item that lines them up in rows,
-    /// as `multicam.layout` gives them. The rows stay in the group when a
-    /// camera name changes later. A file with nothing left is not in the
-    /// group, and the group's `dropped` lists it. A file's marks stay. A file
-    /// can be in more than one group, and the newest group counts. Returns the
-    /// group. By sound, `unmatched` lists the files that match no other file.
-    /// Such a file stays in the group, at the group's start.
+    /// as `multicam.layout` with `group` gives them. The rows stay in the
+    /// group when a camera name changes later. A file with nothing left is not
+    /// in the group, and the group's `dropped` lists it. A file's marks stay.
+    /// A file can be in more than one group, and the newest group counts.
+    /// Returns the group. By sound, `unmatched` lists the files that match no
+    /// other file. Such a file stays in the group, at the group's start.
     #[serde(rename = "multicam.create")]
     MulticamCreate {
         media: OneOrMany<String>,
-        /// `timecode`, `in`, `out` or `sound`, as in `multicam.layout`.
+        /// `timecode`, `in`, `out`, `sound` or `marker`, as in
+        /// `multicam.layout`.
         #[serde(default)]
         sync: crate::model::AngleSync,
         /// Default: `Media Sync` with the date and the time.
@@ -193,6 +206,64 @@ pub enum Request {
         /// up is `locked`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rows: Option<Vec<crate::model::GroupRow>>,
+    },
+    /// Make a multicam clip in the pool from files. Each row of
+    /// `multicam.layout` is one angle: the video track `Vn` and the audio
+    /// track `An` of the clip, both with the name `Angle n`. The clip starts
+    /// at the layout's start timecode. A clip of it on a timeline shows one
+    /// angle, first Angle 1, and has the name `<name> - Angle n`.
+    /// `compound.open` opens it, and a change there changes each clip of it.
+    /// Returns its `compound` id. By sound, `unmatched` lists the files that
+    /// match no other file, if any. Such a file stays at the clip's start.
+    #[serde(rename = "multicam.clip")]
+    MulticamClip {
+        media: OneOrMany<String>,
+        /// `timecode`, `in`, `out`, `sound` or `marker`, as in
+        /// `multicam.layout`.
+        #[serde(default)]
+        sync: crate::model::AngleSync,
+        /// Use each whole file. Its marks only line it up.
+        #[serde(default)]
+        full_extents: bool,
+        /// Default: `Multicam Clip` and a number.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// Into this bin (default: the top level).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bin: Option<String>,
+    },
+    /// Cut to an angle at a frame, as a click on an angle in the Multicam
+    /// viewer does. Each part of a multicam clip at `at` on an unlocked track
+    /// is cut there. The part from `at` to the next cut shows `angle`, and
+    /// the parts after it keep their angles. A part that starts at `at` gets
+    /// no new cut. The source time does not move. Returns the `clips` that
+    /// now show the angle.
+    #[serde(rename = "multicam.cut")]
+    MulticamCut {
+        /// The angle, from 1.
+        angle: u32,
+        /// Default: the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+        /// `both` cuts the picture and the sound, `video` the parts on video
+        /// tracks only, and `audio` the parts on audio tracks only.
+        #[serde(default)]
+        tracks: crate::model::AngleTracks,
+    },
+    /// Show another angle in parts of multicam clips, with no cut: the parts
+    /// in `clips` and the parts linked to them, else the parts at `at`. Parts
+    /// on locked tracks do not change. Returns the `clips` that changed.
+    #[serde(rename = "multicam.switch")]
+    MulticamSwitch {
+        angle: crate::model::AngleChoice,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        clips: Vec<ClipRef>,
+        /// Without `clips`. Default: the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+        /// `both`, `video` or `audio`, as in `multicam.cut`.
+        #[serde(default)]
+        tracks: crate::model::AngleTracks,
     },
     /// Set the rows of a synced group. A row has its `camera`, `locked`, the
     /// sync lock, and its `clips`. A clip has its `media`, the frame `at` of
@@ -732,7 +803,8 @@ pub enum Request {
     Probe { path: PathBuf },
 
     /// Tracks with their clips and gaps (frames plus timecodes). A clip of a
-    /// link group gives its `link` number.
+    /// link group gives its `link` number, and a clip of a multicam clip its
+    /// `angle`.
     #[serde(rename = "timeline.get")]
     TimelineGet {
         #[serde(default)]
@@ -1057,14 +1129,21 @@ pub enum Request {
         source: SourceParams,
         playhead: TimeSpec,
     },
-    /// Insert at an exact frame, splitting a clip there (API-only).
+    /// Insert at an exact frame, splitting a clip there.
     #[serde(rename = "edit.insert")]
     EditInsert {
         #[serde(flatten)]
         source: SourceParams,
         at: TimeSpec,
+        /// Insert (F9): at the timeline In, or backtimed to a lone Out,
+        /// instead of at `at`. In and Out cut the clip to their length. The
+        /// marks clear after the edit.
+        #[serde(default)]
+        use_marks: bool,
     },
-    /// Overwrite (F10): at the timeline In, backtimed to a lone Out, or at `at`.
+    /// Overwrite (F10): at the timeline In, backtimed to a lone Out, or at
+    /// `at`. In and Out cut the clip to their length. The marks clear after
+    /// the edit.
     #[serde(rename = "edit.overwrite")]
     EditOverwrite {
         #[serde(flatten)]
@@ -1091,9 +1170,8 @@ pub enum Request {
     /// Place On Top (F12): on the first track above every clip in its span
     /// (made if needed), never rippling. Sound alone goes on a new audio
     /// track after the last one. Lines up with the timeline In, a lone Out,
-    /// the edit nearest `at` (within 5 frames), or `at`. Returns the clip
-    /// and its track. For sound alone, it also returns the `playhead` after
-    /// the edit, at the end of the new clips.
+    /// the edit nearest `at` (within 5 frames), or `at`. The marks clear
+    /// after the edit. Returns the clip and its track.
     #[serde(rename = "edit.place_on_top")]
     EditPlaceOnTop {
         #[serde(flatten)]
@@ -1285,8 +1363,11 @@ pub enum Request {
         #[serde(default)]
         all: bool,
     },
-    /// Delete clips. On V1 it ripples unless `lift`, and the other tracks
-    /// follow; elsewhere gaps close only where V1 has nothing.
+    /// Delete clips. On V1 it ripples unless `lift`: V1 closes the part
+    /// of the gap that is empty on every track, and the clips after it
+    /// follow. Elsewhere gaps close only where V1 has nothing. After a
+    /// ripple that removed the V1 clip under the playhead, returns the
+    /// new `playhead`: the start of that clip.
     #[serde(rename = "edit.delete")]
     EditDelete {
         clips: OneOrMany<ClipRef>,
@@ -1296,6 +1377,10 @@ pub enum Request {
         /// (Linked Selection off). The clips stay in their link groups.
         #[serde(default)]
         alone: bool,
+        /// Ripple every unlocked track: take the frames of the clips out
+        /// of all tracks, as Delete on the Edit page does.
+        #[serde(default)]
+        across: bool,
     },
     /// Delete a range on every unlocked track; ripples unless `lift`.
     #[serde(rename = "edit.delete_range")]
@@ -1587,13 +1672,16 @@ pub enum Request {
     },
     /// Roll clips' head or tail to `at` (Trim > Roll > Start or End to
     /// Playhead), as `edit.roll` does. Without `clips`, the clip of Track 1
-    /// under `at`.
+    /// under `at`. With `clips`, only those that `at` is in.
     #[serde(rename = "edit.roll_to_playhead")]
     EditRollToPlayhead {
         edge: Edge,
         at: TimeSpec,
         #[serde(default)]
         clips: Vec<ClipRef>,
+        /// Act on these clips alone, not on the clips linked to them.
+        #[serde(default)]
+        alone: bool,
     },
     /// Change Clip Duration (Ctrl+D). `end` runs each clip to the end of its
     /// media, and a longer duration stops there. It ripples as a trim with
@@ -1731,9 +1819,11 @@ pub enum Request {
         cues: Option<OneOrMany<String>>,
     },
     /// Paste clips (Ctrl+V) at `at`, each over its own track, keeping their
-    /// spacing. Defaults: the GUI's clipboard and playhead. With `insert`,
-    /// the clips at and after `at` on every unlocked track move later to
-    /// make room, so nothing is covered (Paste in the Transcription window).
+    /// spacing. Defaults: the GUI's clipboard and playhead. With `insert`
+    /// and a clip from V1, V1 opens at `at` and the other tracks follow it,
+    /// so nothing is covered (Paste on the Cut page and in the
+    /// Transcription window). Clips from other tracks overwrite, unless
+    /// `all_tracks` is set.
     /// With `cues` instead of `clips`: each cue goes on its own subtitle
     /// track when its destination is on, else on the first subtitle track
     /// whose destination is on, else on a new subtitle track. A pasted cue
@@ -1752,6 +1842,11 @@ pub enum Request {
         at: Option<TimeSpec>,
         #[serde(default)]
         insert: bool,
+        /// With `insert` and no clip from V1: every unlocked track opens at
+        /// `at` to make room, instead of an overwrite (Paste in the
+        /// Transcription window).
+        #[serde(default)]
+        all_tracks: bool,
         /// Paste only this much of the clips, from their start (Paste over
         /// selected words in the Transcription window).
         #[serde(default)]
@@ -2759,8 +2854,9 @@ pub enum Request {
         /// A subtitle item in the pool, instead of `path`.
         #[serde(default)]
         media: Option<String>,
-        /// The subtitle track to add them to. They overwrite the cues there.
-        /// Default: a new one, in the file's language when it names one, and
+        /// The subtitle track to add them to, or the next new one. They
+        /// overwrite the cues there. Default: the shown track, else a new one.
+        /// A new track takes the file's language when it names one, and is
         /// shown. With no cue to put, no track is made.
         #[serde(default)]
         track: Option<String>,
@@ -6001,8 +6097,8 @@ pub enum Request {
     /// `reset_timer1` stores the playhead on screen as Timer 1's zero for that player.
     /// The zero lasts for this session.
     /// `paste` seeks that playhead to a copied count, read in the display this call leaves.
-    /// Give one of `mode`, `display`, `reset_timer1`, `paste`, `angle`, or
-    /// `alone`.
+    /// Give one of `mode`, `display`, `reset_timer1`, `paste`, `angle`,
+    /// `alone`, `multicam` or `tracks`.
     #[serde(rename = "viewer.set")]
     ViewerSet {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6021,6 +6117,15 @@ pub enum Request {
         /// the grid. Opening a camera gives its file the viewer's marks.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         alone: Option<bool>,
+        /// `true` shows the angles of the multicam clip at the playhead in
+        /// the Timeline viewer, and a click on one cuts to it. `false` shows
+        /// the timeline again.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        multicam: Option<bool>,
+        /// What the cuts and switches of angle in the GUI change: `both`,
+        /// `video` or `audio`, as in `multicam.cut`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tracks: Option<crate::model::AngleTracks>,
     },
     /// Set the In and/or Out of the Multi Source viewer, of a generator open
     /// as the source, or of a compound clip open in the Source viewer. `out`
@@ -6668,9 +6773,11 @@ pub enum Request {
     /// between runs. Answers what `gui.state` does.
     #[serde(rename = "gui.timeline")]
     GuiTimeline(TimelineOptions),
-    /// The Trim Editor (spec §8.6): while an edit is selected and the
-    /// player is stopped, the viewer shows the outgoing clip's last frame
-    /// beside the incoming clip's first, over their filmstrips. This
+    /// The Trim Editor (spec §8.6): the viewer shows the outgoing clip's
+    /// last frame beside the incoming clip's first, over their filmstrips,
+    /// while the player is stopped. On the Cut page it shows while an edit
+    /// is selected. On the Edit page it shows after this request or a
+    /// double-click on an edit, until no edit is selected. This
     /// selects the edit of `track` (default V1) nearest `at`, as a click on
     /// it does, or, without `at`, keeps the selected edit (else the one
     /// nearest the playhead). `transition` shows that edit's dissolve
@@ -8410,6 +8517,10 @@ pub enum Page {
     /// The timeline, the viewer and the Media tab.
     #[default]
     Cut,
+    /// The Media tab, a Source Viewer and a Timeline Viewer, the
+    /// Inspector, and one tall timeline with full track headers and the
+    /// keyframe tray.
+    Edit,
     /// The node editor of a clip's composition, its viewer and its
     /// Inspector.
     Effects,
@@ -8615,6 +8726,10 @@ pub enum GuiPanel {
     /// The meter panel at the top of the Audio page: a meter for each audio
     /// track and for the mix, and the viewer.
     Meters,
+    /// The Source Viewer of the Edit page, beside the Timeline Viewer.
+    /// `gui.close` gives Single Viewer Mode: one viewer, which shows the
+    /// source or the timeline, as Q or `viewer.set` picks.
+    SourceViewer,
 }
 
 /// Media tab sort orders.
@@ -11933,6 +12048,8 @@ mod tests {
                 paste: None,
                 angle: None,
                 alone: None,
+                multicam: None,
+                tracks: None,
             }
         );
     }

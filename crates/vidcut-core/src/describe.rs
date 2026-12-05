@@ -64,6 +64,13 @@ pub fn describe_at(
         "tape.marks.clear" => "Clear the Source Tape marks".into(),
         "media.move" => format!("Move {} to bin {}", d.media("media"), d.bin("bin")),
         "multicam.create" => format!("Sync {}", d.media("media")),
+        "multicam.clip" => format!("New multicam clip of {}", d.media("media")),
+        "multicam.cut" => format!("Cut to Angle {}", d.text("angle")),
+        "multicam.switch" => match d.text("angle").as_str() {
+            "next" => "Next Angle".to_string(),
+            "previous" => "Previous Angle".to_string(),
+            n => format!("Switch to Angle {n}"),
+        },
         "multicam.remove" => format!("Remove synced group {}", d.text("group")),
         "multicam.rename" => format!(
             "Rename synced group {} to {}",

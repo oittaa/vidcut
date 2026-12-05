@@ -1586,7 +1586,8 @@ pub enum Sharpness {
 }
 
 /// How the angles of a multicam clip line up: by their start timecodes, so
-/// that the In or the Out marks of the items meet, or by their sound.
+/// that the In or the Out marks of the items meet, by their sound, or so
+/// that the first marker of each item meets.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AngleSync {
@@ -1595,6 +1596,59 @@ pub enum AngleSync {
     In,
     Out,
     Sound,
+    Marker,
+}
+
+/// Which parts of a multicam clip a cut or a switch of angle changes: the
+/// picture and the sound, the picture only, or the sound only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AngleTracks {
+    #[default]
+    Both,
+    Video,
+    Audio,
+}
+
+/// The angle to show: its number from 1, or `next` or `previous`. After the
+/// last angle, `next` gives Angle 1, and before Angle 1, `previous` gives
+/// the last angle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum AngleChoice {
+    Number(u32),
+    Step(AngleStep),
+}
+
+impl<'de> Deserialize<'de> for AngleChoice {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Given {
+            Number(u32),
+            Text(String),
+        }
+        match Given::deserialize(d)? {
+            Given::Number(n) => Ok(Self::Number(n)),
+            Given::Text(t) => match t.trim() {
+                "next" => Ok(Self::Step(AngleStep::Next)),
+                "previous" => Ok(Self::Step(AngleStep::Previous)),
+                n => n.parse().map(Self::Number).map_err(|_| {
+                    serde::de::Error::custom(format!(
+                        "angle {t:?}: give a number from 1, next or previous"
+                    ))
+                }),
+            },
+        }
+    }
+}
+
+/// The next or the previous angle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AngleStep {
+    Next,
+    Previous,
 }
 
 /// How a media item's pictures' colors are read.
@@ -2107,11 +2161,10 @@ pub struct AudioInfo {
     pub codec: String,
     pub sample_rate: u32,
     pub channels: u16,
-    /// Each channel of this stream of 3 or 4 channels is a Mono sound track
-    /// of its own, as its header asks. Left out when the channels make one
-    /// sound track.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub split: bool,
+    /// The sound tracks that this stream gives. Left out when it gives one
+    /// Mono, Stereo or Adaptive track.
+    #[serde(default, skip_serializing_if = "StreamTracks::is_one")]
+    pub tracks: StreamTracks,
     /// Raw timestamp of the first sample in seconds.
     pub first_pts: f64,
     pub duration: f64,
@@ -2544,6 +2597,31 @@ impl JsonSchema for TrackFormat {
     }
 }
 
+/// How the channels of an audio stream make the sound tracks of its file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum StreamTracks {
+    /// One track: Mono for one channel, Stereo for two, else Adaptive.
+    #[default]
+    #[serde(rename = "one")]
+    One,
+    /// A Mono track for each channel.
+    #[serde(rename = "each")]
+    Each,
+    /// One 5.1 track, with the channels in the order of the stream.
+    #[serde(rename = "5.1")]
+    FiveOne,
+    /// One 5.1 Film track. The channels of the stream are L, R, C, LFE, Ls
+    /// and Rs, and the track takes them as L, C, R, Ls, Rs and LFE.
+    #[serde(rename = "5.1_film")]
+    FiveOneFilm,
+}
+
+impl StreamTracks {
+    fn is_one(&self) -> bool {
+        *self == Self::One
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SoundTrack {
     pub stream: u32,
@@ -2551,25 +2629,24 @@ pub struct SoundTrack {
     pub format: TrackFormat,
 }
 
-pub const SPLIT_FROM: u16 = 5;
-
 impl MediaInfo {
     pub fn sound_tracks(&self) -> Vec<SoundTrack> {
         let mut out = Vec::new();
         for (k, a) in self.audio.iter().enumerate() {
             let stream = k as u32;
-            if a.channels >= SPLIT_FROM || a.split {
-                out.extend((0..u32::from(a.channels)).map(|ch| SoundTrack {
-                    stream,
-                    channels: vec![ch],
-                    format: TrackFormat::Mono,
-                }));
-            } else {
-                out.push(SoundTrack {
-                    stream,
-                    channels: Vec::new(),
-                    format: TrackFormat::of_stream(a.channels),
-                });
+            let one = |format, channels| SoundTrack {
+                stream,
+                channels,
+                format,
+            };
+            match a.tracks {
+                StreamTracks::Each => out
+                    .extend((0..u32::from(a.channels)).map(|ch| one(TrackFormat::Mono, vec![ch]))),
+                StreamTracks::One => out.push(one(TrackFormat::of_stream(a.channels), Vec::new())),
+                StreamTracks::FiveOne => out.push(one(TrackFormat::FiveOne, Vec::new())),
+                StreamTracks::FiveOneFilm => {
+                    out.push(one(TrackFormat::FiveOneFilm, vec![0, 2, 1, 4, 5, 3]))
+                }
             }
         }
         out
@@ -3284,6 +3361,12 @@ pub struct Clip {
     /// The id of its color group (`cg1`). Left out when it is in none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_group: Option<String>,
+    /// The angle of its multicam clip that it shows, from 1: the video
+    /// track `V<angle>` of the multicam clip for a clip on a video track,
+    /// else its audio track `A<angle>`. Left out on a clip that is not of a
+    /// multicam clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<u32>,
 }
 
 /// The motion path of a pattern of a tracker: where its thing is on the
@@ -12126,6 +12209,11 @@ pub struct Compound {
     /// full contents while media are offline).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_otio: Option<Kept>,
+    /// A multicam clip: angle n is its video track `Vn` and its audio track
+    /// `An`, and each of its clips on a timeline shows one angle
+    /// (`Clip::angle`). Left out on a compound clip.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multicam: bool,
 }
 
 #[derive(Serialize)]
@@ -12151,6 +12239,8 @@ struct CompoundOut<'a> {
     markers: &'a [Marker],
     #[serde(skip_serializing_if = "Option::is_none")]
     kept_otio: Option<&'a Kept>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    multicam: bool,
 }
 
 impl<'a> CompoundOut<'a> {
@@ -12169,6 +12259,7 @@ impl<'a> CompoundOut<'a> {
             marks: s.marks,
             markers: s.markers,
             kept_otio: k.kept_otio.as_ref(),
+            multicam: k.multicam,
         }
     }
 }
@@ -13692,6 +13783,7 @@ impl Cue {
             link: None,
             linked_at: None,
             color_group: None,
+            angle: None,
         }
     }
 
@@ -13846,8 +13938,20 @@ impl Project {
             .clone()
             .filter(|n| !n.is_empty())
             .or_else(|| c.adjustment.then(|| Clip::ADJUSTMENT_CLIP.to_string()))
-            .or_else(|| self.clip_compound(c).map(|k| k.name.clone()))
+            .or_else(|| self.clip_compound(c).map(|k| self.compound_clip_name(k, c)))
             .or_else(|| self.media(&c.media).map(|m| m.name.clone()))
+    }
+
+    fn compound_clip_name(&self, k: &Compound, c: &Clip) -> String {
+        let angle = self
+            .compound_tracks(k)
+            .iter()
+            .find(|t| crate::ops::compound::plays_track(k, c, t) && c.angle.is_some())
+            .map(|t| t.name.clone().unwrap_or_else(|| t.id.clone()));
+        match angle.filter(|_| k.multicam) {
+            Some(angle) => format!("{} - {angle}", k.name),
+            None => k.name.clone(),
+        }
     }
 
     pub fn compound_frames(&self, k: &Compound) -> i64 {

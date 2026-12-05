@@ -311,7 +311,9 @@ impl TranscriptionUi {
                     } if !modifiers.any() => Some(Pressed::Clear),
                     _ => match (owner(b, Panel::Transcription, e), owner(b, Panel::App, e)) {
                         (Some((Action::SelectSentence, false)), _) => Some(Pressed::Sentence),
-                        (_, Some((Action::Delete, false))) => Some(Pressed::Delete),
+                        (_, Some((Action::Delete | Action::DeleteSelected, false))) => {
+                            Some(Pressed::Delete)
+                        }
                         (_, Some((Action::SelectAll, _))) => Some(Pressed::All),
                         (_, Some((Action::Copy, _))) => Some(Pressed::Copy),
                         (_, Some((Action::Cut, _))) if timeline => Some(Pressed::Cut),
@@ -1722,7 +1724,8 @@ impl Workspace {
                 }
                 let ripple = self.project().is_some_and(|p| p.settings.ripple_on);
                 let at = selected.map_or(self.snap.timeline.position, |(_, _, a, _)| a);
-                let mut params = json!({ "at": format!("{at}f"), "insert": ripple });
+                let mut params =
+                    json!({ "at": format!("{at}f"), "insert": ripple, "all_tracks": ripple });
                 if let Some((_, _, a, b)) = selected {
                     params["duration"] = json!(format!("{}f", b - a));
                 }

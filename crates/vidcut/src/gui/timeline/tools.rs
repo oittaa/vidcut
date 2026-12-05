@@ -584,7 +584,7 @@ pub fn dynamic_preview(
                 .ok_or_else(|| vidcut_core::Error::not_found("no edit"))?;
             let trims = super::edits::Plan::new(p, all, lead, alone)?.each(by);
             for (_, c, b) in &trims {
-                c.apply(p, *b, alone)?;
+                c.apply(p, *b, alone, None)?;
             }
             Ok(trims
                 .iter()

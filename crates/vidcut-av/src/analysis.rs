@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex32;
-use vidcut_core::analysis::{AudioLevels, Loudness, PictureStats, SoundMatch};
+use vidcut_core::analysis::{AudioLevels, Loudness, PictureStats, SoundEnvelope, SoundMatch};
 use vidcut_core::loudness::Meter;
 use vidcut_core::render::RenderPlan;
 
@@ -12,7 +12,63 @@ use crate::error::{Context, Error, Result};
 use crate::export::audio::{AudioMix, Resampler, discard_others, loudness_weights};
 use crate::ffmpeg::{self, codec, format, frame, media, software::scaling};
 
+#[derive(Clone, Copy)]
+enum Level {
+    Peak,
+    Rms,
+}
+
+#[derive(Default)]
+struct Bucket {
+    peak: f32,
+    squares: f64,
+    count: u32,
+}
+
+impl Bucket {
+    fn add(&mut self, s: f32) {
+        self.peak = self.peak.max(s.abs());
+        self.squares += f64::from(s) * f64::from(s);
+        self.count += 1;
+    }
+
+    fn value(&self, level: Level) -> f32 {
+        match level {
+            Level::Peak => self.peak,
+            Level::Rms if self.count == 0 => 0.0,
+            Level::Rms => (self.squares / f64::from(self.count)).sqrt() as f32,
+        }
+    }
+}
+
 pub fn audio_levels(path: &Path, ordinal: u32, per_second: u32) -> Result<AudioLevels> {
+    let (per_second, start, series) = levels(path, ordinal, per_second, Level::Peak, false)?;
+    Ok(AudioLevels {
+        per_second,
+        start,
+        peaks: series.into_iter().next().unwrap_or_default(),
+    })
+}
+
+pub fn sound_envelopes(path: &Path, ordinal: u32, per_second: u32) -> Result<Vec<SoundEnvelope>> {
+    let (per_second, start, series) = levels(path, ordinal, per_second, Level::Rms, true)?;
+    Ok(series
+        .into_iter()
+        .map(|rms| SoundEnvelope {
+            per_second,
+            start,
+            rms,
+        })
+        .collect())
+}
+
+fn levels(
+    path: &Path,
+    ordinal: u32,
+    per_second: u32,
+    level: Level,
+    split: bool,
+) -> Result<(u32, f64, Vec<Vec<f32>>)> {
     crate::cancel::stop()?;
     crate::init();
     let mut input = crate::decode::open_file(path)?;
@@ -38,8 +94,9 @@ pub fn audio_levels(path: &Path, ordinal: u32, per_second: u32) -> Result<AudioL
     let per_second = per_second.max(1);
     let mut resampler: Option<(Resampler, u32, usize)> = None;
     let mut samples = Vec::new();
-    let mut peaks: Vec<f32> = Vec::new();
-    let (mut n, mut current) = (0u64, 0f32);
+    let mut values: Vec<Vec<f32>> = Vec::new();
+    let mut current: Vec<Bucket> = Vec::new();
+    let (mut n, mut filled) = (0u64, 0usize);
     let mut start: Option<f64> = None;
     let mut next_in: Option<f64> = None;
     let handle = |f: &frame::Audio| -> Result<()> {
@@ -67,11 +124,21 @@ pub fn audio_levels(path: &Path, ordinal: u32, per_second: u32) -> Result<AudioL
         r.convert(Some(f), &mut samples)?;
         for frame in samples.chunks_exact(*channels) {
             let bucket = (n * u64::from(per_second) / u64::from(*rate)) as usize;
-            while peaks.len() < bucket {
-                peaks.push(current);
-                current = 0.0;
+            let width = if split { frame.len() } else { 1 };
+            if current.len() < width {
+                current.resize_with(width, Bucket::default);
+                values.resize_with(width, || vec![0.0; filled]);
             }
-            current = frame.iter().fold(current, |m, s| m.max(s.abs()));
+            while filled < bucket {
+                for (v, c) in values.iter_mut().zip(current.iter_mut()) {
+                    v.push(c.value(level));
+                    *c = Bucket::default();
+                }
+                filled += 1;
+            }
+            for (k, s) in frame.iter().enumerate() {
+                current[if split { k } else { 0 }].add(*s);
+            }
             n += 1;
         }
         Ok(())
@@ -84,25 +151,22 @@ pub fn audio_levels(path: &Path, ordinal: u32, per_second: u32) -> Result<AudioL
         handle,
     )?;
     if n > 0 {
-        peaks.push(current);
+        for (v, c) in values.iter_mut().zip(&current) {
+            v.push(c.value(level));
+        }
     }
-    Ok(AudioLevels {
-        per_second,
-        start: start.unwrap_or(0.0),
-        peaks,
-    })
+    Ok((per_second, start.unwrap_or(0.0), values))
 }
 
 const MIN_COMMON_SECONDS: u32 = 5;
 const SMEAR: usize = 4;
 
-fn rises(levels: &AudioLevels) -> Vec<f32> {
-    let loud: Vec<f32> = levels
-        .peaks
+fn shape(envelope: &SoundEnvelope) -> Vec<f32> {
+    let mut out: Vec<f32> = envelope
+        .rms
         .iter()
         .map(|p| (1.0 + 1000.0 * p).ln())
         .collect();
-    let mut out: Vec<f32> = loud.windows(2).map(|w| (w[1] - w[0]).max(0.0)).collect();
     let mean = out.iter().sum::<f32>() / out.len().max(1) as f32;
     out.iter_mut().for_each(|v| *v -= mean);
     out
@@ -139,11 +203,11 @@ fn together(x: &[f32], y: &[f32]) -> Vec<Complex32> {
     a
 }
 
-pub fn sound_match(a: &AudioLevels, b: &AudioLevels) -> Option<SoundMatch> {
+pub fn sound_match(a: &SoundEnvelope, b: &SoundEnvelope) -> Option<SoundMatch> {
     if a.per_second != b.per_second || a.per_second == 0 {
         return None;
     }
-    let (x, y) = (rises(a), rises(b));
+    let (x, y) = (shape(a), shape(b));
     if x.is_empty() || y.is_empty() {
         return None;
     }
@@ -174,17 +238,42 @@ pub fn sound_match(a: &AudioLevels, b: &AudioLevels) -> Option<SoundMatch> {
             .map(|k| scores[k] * (SMEAR + 1 - k.abs_diff(i)) as f32)
             .sum()
     };
-    let at = (0..scores.len()).max_by(|p, q| lean(*p).total_cmp(&lean(*q)))?;
-    let near = at.saturating_sub(SMEAR)..=(at + SMEAR).min(scores.len() - 1);
-    let score = scores[near].iter().copied().fold(0.0, f32::max);
+    let around = (0..scores.len()).max_by(|p, q| lean(*p).total_cmp(&lean(*q)))?;
+    let near = around.saturating_sub(SMEAR)..=(around + SMEAR).min(scores.len() - 1);
+    let at = near.max_by(|p, q| scores[*p].total_cmp(&scores[*q]))?;
+    let score = scores[at];
     if score <= 0.0 {
         return None;
     }
     let lag = at as i64 - (yl - 1);
+    let (x_from, y_from) = (lag.max(0) as usize, (-lag).max(0) as usize);
+    let common = (x.len() - x_from).min(y.len() - y_from);
     Some(SoundMatch {
         shift: lag as f64 / f64::from(a.per_second) + a.start - b.start,
         score,
+        level: shared_level(
+            &a.rms[x_from..x_from + common],
+            &b.rms[y_from..y_from + common],
+        ),
     })
+}
+
+fn shared_level(x: &[f32], y: &[f32]) -> f32 {
+    let n = x.len().max(1) as f64;
+    let power = |v: &f32| f64::from(*v) * f64::from(*v);
+    let mean_x = x.iter().map(power).sum::<f64>() / n;
+    let mean_y = y.iter().map(power).sum::<f64>() / n;
+    let together = x
+        .iter()
+        .zip(y)
+        .map(|(p, q)| (power(p) - mean_x) * (power(q) - mean_y))
+        .sum::<f64>()
+        / n;
+    if together > 0.0 {
+        (10.0 * together.log10()) as f32
+    } else {
+        f32::NEG_INFINITY
+    }
 }
 
 pub(crate) const MEASURE: (u32, u32) = (96, 54);

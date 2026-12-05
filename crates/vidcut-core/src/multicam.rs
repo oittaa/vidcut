@@ -4,9 +4,13 @@ use std::ops::Range;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::analysis::{Listen, SoundMatch};
 use crate::editor::Env;
 use crate::error::{Error, Result};
-use crate::model::{AngleSync, GroupClip, GroupRow, Marks, Media, Project, SyncGroup};
+use crate::model::{
+    AngleChoice, AngleStep, AngleSync, AngleTracks, Clip, ClipAudio, Compound, GroupClip, GroupRow,
+    Marks, Media, Project, SyncGroup, Track, TrackKind,
+};
 use crate::ops::{self, has_bin};
 use crate::time::{Rational, format_timecode, rescale, timecode_frames};
 
@@ -33,7 +37,27 @@ pub struct Layout {
     pub pairs: Vec<SoundPair>,
 }
 
-pub const SOUND_MATCH_SCORE: f32 = 25.0;
+pub const SOUND_MATCH_SCORE: f32 = 12.0;
+
+const SAME_LEVEL_DB: f32 = 3.0;
+
+pub fn loudest_match(found: &[SoundMatch]) -> Option<SoundMatch> {
+    let heard: Vec<&SoundMatch> = found
+        .iter()
+        .filter(|m| m.score >= SOUND_MATCH_SCORE)
+        .collect();
+    let Some(loudest) = heard.iter().map(|m| m.level).max_by(f32::total_cmp) else {
+        return found
+            .iter()
+            .copied()
+            .max_by(|p, q| p.score.total_cmp(&q.score));
+    };
+    heard
+        .into_iter()
+        .filter(|m| m.level >= loudest - SAME_LEVEL_DB)
+        .max_by(|p, q| p.shift.abs().total_cmp(&q.shift.abs()))
+        .copied()
+}
 
 const PICK_SECONDS: f64 = 5.0;
 
@@ -88,12 +112,22 @@ fn used(p: &Project, m: &Media, whole: bool) -> Range<i64> {
     a..b
 }
 
+fn first_marker(p: &Project, m: &Media, part: &Range<i64>) -> i64 {
+    m.markers
+        .iter()
+        .map(|k| p.on_rate(m, (k.at, k.at), p.settings.fps).0.0)
+        .filter(|at| part.contains(at))
+        .min()
+        .unwrap_or(part.start)
+}
+
 fn record_start(p: &Project, m: &Media, sync: AngleSync, part: &Range<i64>) -> i64 {
     let marks = p.marks_at(m, p.settings.fps);
     let mark = match sync {
         AngleSync::Timecode | AngleSync::Sound => return origin(p, m) + part.start,
         AngleSync::In => marks.0,
         AngleSync::Out => marks.1,
+        AngleSync::Marker => first_marker(p, m, part),
     };
     part.start - mark
 }
@@ -179,8 +213,10 @@ fn rows_with_no_name(
     mut members: Vec<usize>,
     sync: AngleSync,
 ) -> Vec<GroupRow> {
-    if sync == AngleSync::Timecode {
-        members.sort_by_key(|i| (placed[*i].1, *i));
+    match sync {
+        AngleSync::Timecode => members.sort_by_key(|i| (placed[*i].1, *i)),
+        AngleSync::Marker => members.sort_by_key(|i| (origin(p, placed[*i].0), *i)),
+        AngleSync::In | AngleSync::Out | AngleSync::Sound => {}
     }
     let alone = |clip: GroupClip| GroupRow {
         camera: None,
@@ -245,6 +281,7 @@ pub fn layout(
     ids: &[String],
     sync: AngleSync,
     full_extents: bool,
+    listen: Listen,
 ) -> Result<Layout> {
     if ids.is_empty() {
         return Err(Error::usage("name the media of the angles"));
@@ -261,7 +298,7 @@ pub fn layout(
         placed.push((m, record_start(p, m, sync, &part), part));
     }
     let (unmatched, pairs) = match sync {
-        AngleSync::Sound => by_sound(p, env, &mut placed)?,
+        AngleSync::Sound => by_sound(p, env, &mut placed, listen)?,
         _ => Default::default(),
     };
     let (mut rows, dropped) = ruled_rows(p, &placed, sync);
@@ -294,7 +331,7 @@ fn one_hour(p: &Project) -> i64 {
 fn group_start(p: &Project, sync: AngleSync, first: i64) -> i64 {
     match sync {
         AngleSync::Timecode => first,
-        AngleSync::In | AngleSync::Out | AngleSync::Sound => one_hour(p),
+        AngleSync::In | AngleSync::Out | AngleSync::Sound | AngleSync::Marker => one_hour(p),
     }
 }
 
@@ -398,12 +435,13 @@ fn by_sound(
     p: &Project,
     env: &dyn Env,
     placed: &mut [Placed<'_>],
+    listen: Listen,
 ) -> Result<(Vec<String>, Vec<SoundPair>)> {
     let n = placed.len();
     let mut found = Vec::new();
     for i in 0..n {
         for j in i + 1..n {
-            if let Some(s) = env.sound_match(placed[i].0, placed[j].0)? {
+            if let Some(s) = env.sound_match(placed[i].0, placed[j].0, listen)? {
                 found.push((i, j, s));
             }
         }
@@ -551,11 +589,11 @@ pub fn create(
     }
     let (start, rows, unmatched) = match rows {
         Some(rows) => {
-            layout(p, env, ids, AngleSync::Timecode, true)?;
+            layout(p, env, ids, AngleSync::Timecode, true, Listen::EveryChannel)?;
             (one_hour(p), by_hand(p, ids, rows)?, Vec::new())
         }
         None => {
-            let lined_up = layout(p, env, ids, sync, true)?;
+            let lined_up = layout(p, env, ids, sync, true, Listen::EveryChannel)?;
             let mut rows = lined_up.rows;
             lock_lined_up(&mut rows, &lined_up.unmatched);
             (lined_up.start, rows, lined_up.unmatched)
@@ -572,6 +610,255 @@ pub fn create(
         dropped,
     });
     Ok(Created { id, unmatched })
+}
+
+pub struct NewClip<'a> {
+    pub sync: AngleSync,
+    pub full_extents: bool,
+    pub name: Option<&'a str>,
+    pub bin: &'a str,
+}
+
+pub fn angle_name(n: usize) -> String {
+    format!("Angle {n}")
+}
+
+fn clip_name(p: &Project, name: Option<&str>) -> String {
+    match name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => n.to_string(),
+        None => {
+            let made = p.compounds.iter().filter(|k| k.multicam).count();
+            format!("Multicam Clip {}", made + 1)
+        }
+    }
+}
+
+fn angle_tracks(p: &mut Project, n: usize, row: &GroupRow, link: &mut u32) -> [Track; 2] {
+    let mut picture = Track::new(format!("V{n}"), TrackKind::Video);
+    let mut sound = Track::new(format!("A{n}"), TrackKind::Audio);
+    picture.name = Some(angle_name(n));
+    sound.name = Some(angle_name(n));
+    let mut formats = Vec::new();
+    for c in &row.clips {
+        let Some(m) = p.media(&c.media) else {
+            continue;
+        };
+        let heard = m.info.sound_tracks().into_iter().next();
+        let seen = m.info.video.is_some();
+        let shared = (seen && heard.is_some()).then(|| {
+            *link += 1;
+            *link
+        });
+        let span = (c.at, visible(p, c));
+        if seen {
+            let mut clip = ops::block_clip(p.alloc_clip_id(), span, None, None, false);
+            clip.media = c.media.clone();
+            clip.source_in = c.head;
+            clip.link = shared;
+            picture.clips.push(clip);
+        }
+        if let Some(t) = heard {
+            formats.push(t.format);
+            let mut clip = ops::block_clip(p.alloc_clip_id(), span, None, None, false);
+            clip.media = c.media.clone();
+            clip.source_in = c.head;
+            clip.video = false;
+            clip.audio = Some(ClipAudio::of_track(&t));
+            clip.link = shared;
+            sound.clips.push(clip);
+        }
+    }
+    if let Some(format) = formats.first() {
+        sound.format = *format;
+    }
+    picture.sort();
+    sound.sort();
+    [picture, sound]
+}
+
+pub fn new_clip(
+    p: &mut Project,
+    env: &dyn Env,
+    ids: &[String],
+    new: NewClip<'_>,
+) -> Result<Created> {
+    if !has_bin(p, new.bin) {
+        return Err(Error::not_found(format!(
+            "no bin {:?}; add it with bins.add",
+            new.bin
+        )));
+    }
+    let lined_up = layout(
+        p,
+        env,
+        ids,
+        new.sync,
+        new.full_extents,
+        Listen::FirstChannel,
+    )?;
+    if lined_up.frames < 1 {
+        return Err(Error::invalid("the angles have no frames"));
+    }
+    let name = clip_name(p, new.name);
+    let mut link = 0;
+    let (mut pictures, mut sounds) = (Vec::new(), Vec::new());
+    for (i, row) in lined_up.rows.iter().enumerate() {
+        let [picture, sound] = angle_tracks(p, i + 1, row, &mut link);
+        pictures.push(picture);
+        sounds.push(sound);
+    }
+    pictures.extend(sounds);
+    let id = p.alloc_compound_id();
+    let sequence_id = crate::otio::stack_id(&json!({
+        "id": id,
+        "name": name,
+        "frames": lined_up.frames,
+        "tracks": pictures,
+    }));
+    p.compounds.push(Compound {
+        id: id.clone(),
+        name,
+        bin: new.bin.to_string(),
+        removed: false,
+        sequence_id,
+        fps: p.settings.fps,
+        drop_frame: p.settings.drop_frame,
+        start_tc: lined_up.start,
+        frames: lined_up.frames,
+        tracks: pictures.into(),
+        marks: Marks::default(),
+        markers: Vec::new(),
+        kept_otio: None,
+        multicam: true,
+    });
+    Ok(Created {
+        id,
+        unmatched: lined_up.unmatched,
+    })
+}
+
+pub fn angle_count(p: &Project, c: &Clip) -> Option<u32> {
+    let k = p
+        .clip_compound(c)
+        .filter(|k| k.multicam && c.angle.is_some())?;
+    let tracks = p.compound_tracks(k);
+    let count = |kind| tracks.iter().filter(|t| t.kind == kind).count();
+    let most = count(TrackKind::Video).max(count(TrackKind::Audio));
+    u32::try_from(most).ok().filter(|n| *n > 0)
+}
+
+pub fn angle_names(p: &Project, c: &Clip) -> Vec<String> {
+    let Some(k) = p.clip_compound(c).filter(|k| k.multicam) else {
+        return Vec::new();
+    };
+    let count = angle_count(p, c).unwrap_or(0) as usize;
+    let tracks = p.compound_tracks(k);
+    (1..=count)
+        .map(|n| {
+            tracks
+                .iter()
+                .find(|t| t.number() == n && t.kind == TrackKind::Video)
+                .or_else(|| tracks.iter().find(|t| t.number() == n))
+                .and_then(|t| t.name.clone())
+                .unwrap_or_else(|| angle_name(n))
+        })
+        .collect()
+}
+
+fn takes(tracks: AngleTracks, kind: TrackKind) -> bool {
+    match tracks {
+        AngleTracks::Both => true,
+        AngleTracks::Video => kind == TrackKind::Video,
+        AngleTracks::Audio => kind == TrackKind::Audio,
+    }
+}
+
+pub fn parts_at(p: &Project, at: i64, tracks: AngleTracks) -> Vec<String> {
+    p.tracks
+        .iter()
+        .filter(|t| !t.locked && takes(tracks, t.kind))
+        .filter_map(|t| t.clips.iter().find(|c| c.start <= at && at < c.end()))
+        .filter(|c| angle_count(p, c).is_some())
+        .map(|c| c.id.clone())
+        .collect()
+}
+
+fn checked(p: &Project, id: &str, angle: u32) -> Result<()> {
+    let count = p.clip(id).and_then(|c| angle_count(p, c)).unwrap_or(0);
+    match (1..=count).contains(&angle) {
+        true => Ok(()),
+        false => Err(Error::invalid(format!(
+            "{id} has {count} angles, not angle {angle}"
+        ))),
+    }
+}
+
+fn set_angle(p: &mut Project, id: &str, angle: u32) {
+    let found = p
+        .tracks
+        .iter_mut()
+        .flat_map(|t| t.clips.iter_mut())
+        .find(|c| c.id == id);
+    if let Some(c) = found {
+        c.angle = Some(angle);
+    }
+}
+
+pub fn cut(p: &mut Project, angle: u32, at: i64, tracks: AngleTracks) -> Result<Vec<String>> {
+    let ids = parts_at(p, at, tracks);
+    if ids.is_empty() {
+        return Err(Error::invalid(format!("no multicam clip at frame {at}")));
+    }
+    for id in &ids {
+        checked(p, id, angle)?;
+    }
+    let mut shown = Vec::new();
+    for id in ids {
+        let piece = ops::split_clip(p, &id, &[at])?.pop().unwrap_or(id);
+        set_angle(p, &piece, angle);
+        shown.push(piece);
+    }
+    Ok(shown)
+}
+
+pub fn switch(
+    p: &mut Project,
+    choice: AngleChoice,
+    ids: Vec<String>,
+    tracks: AngleTracks,
+) -> Result<Vec<String>> {
+    let open = |p: &Project, id: &str| {
+        p.tracks
+            .iter()
+            .find(|t| t.clips.iter().any(|c| c.id == id))
+            .is_some_and(|t| !t.locked && takes(tracks, t.kind))
+    };
+    let mut to = Vec::new();
+    for id in ids {
+        let Some(c) = p.clip(&id) else {
+            continue;
+        };
+        let (Some(count), Some(now)) = (angle_count(p, c), c.angle) else {
+            continue;
+        };
+        if !open(p, &id) {
+            continue;
+        }
+        let angle = match choice {
+            AngleChoice::Number(n) => n,
+            AngleChoice::Step(AngleStep::Next) => now % count + 1,
+            AngleChoice::Step(AngleStep::Previous) => (now + count - 2) % count + 1,
+        };
+        checked(p, &id, angle)?;
+        to.push((id, angle));
+    }
+    if to.is_empty() {
+        return Err(Error::invalid("no part of a multicam clip to switch"));
+    }
+    for (id, angle) in &to {
+        set_angle(p, id, *angle);
+    }
+    Ok(to.into_iter().map(|(id, _)| id).collect())
 }
 
 fn holds(rows: &[GroupRow], media: &str) -> bool {

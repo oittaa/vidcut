@@ -170,10 +170,13 @@ classDiagram
 - An audio track has a `TrackFormat`: its channels and their order. It plays the first channels of each clip, as many as it has (spec §6).
 - `ClipAudio::channels` holds the channels of the stream that the clip holds. Empty means all of them.
   - `MediaInfo::sound_tracks` gives the sound tracks of a file. An edit puts one sound clip for each of them (`linked::with_sound`).
-    - A stream of 3 or 4 channels with `AudioInfo::split` gives a Mono sound track for each channel. Without it, the stream is one Adaptive track.
-    - The probe reads `split` from the header (`sound_header::Splits`): the format tag of a WAV, and the `chan` atom of each sound track of a MOV.
-    - Why not the channel layout of FFmpeg: it is the same for a WAVE_FORMAT_PCM header and for an EXTENSIBLE one with no mask.
+    - `AudioInfo::tracks` (`StreamTracks`) tells the sound tracks of a stream: one track, a Mono track for each channel, one 5.1 track or one 5.1 Film track.
+    - The probe sets it (`sound_header::Header`). The codec, the channel layout and the header of the file decide.
+      - A stream of 3 or 4 channels is one Adaptive track only when its header names a layout. This is a WAV EXTENSIBLE header, or a layout tag in the `chan` atom of a MOV.
+      - Why not the channel layout of FFmpeg: it is the same for a WAVE_FORMAT_PCM header and for an EXTENSIBLE one with no mask.
       - It is also the same for a `chan` atom with a layout tag and one with a bitmap.
+      - The major brand of the file tells a MOV file from an MP4 file. FFmpeg reads both with one demuxer.
+    - A 5.1 Film track holds the channels of the stream in the order L, C, R, Ls, Rs and LFE (`ClipAudio::channels`). Why: the decoder gives AC-3 in the order L, R, C, LFE, Ls and Rs.
   - `ops::ensure_sound_track` gives a new audio track the type of its sound track. A new A1 is Stereo.
   - Why: a new timeline has only V1, and the first sound makes A1. A new timeline in Resolve starts with a Stereo A1 (spec §6).
   - `MediaInfo::embedded` and `MediaInfo::of_embedded` count the channels of a file from 1, over all its streams (Audio Channel).
@@ -188,7 +191,7 @@ Timelines (spec §3):
   - Why: the code that edits, plays and exports a timeline reads these fields. It does not change for many timelines.
   - `Project::check_in` puts them back into the entry, and `Project::check_out` takes them out. `Project::open_timeline` does both.
   - `Project::compounds` holds canonical compound clip definitions (`Compound`). `Compound::removed` keeps a removed item while clips still use it (`drop_unused_removed`).
-  - `Project::clip_name` gives the name that a clip shows: its own `name`, else the name of its `Compound`, else the name of its media.
+  - `Project::clip_name` gives the name that a clip shows: its own `name`, else the name of its `Compound`, else the name of its media. A multicam clip adds the name of the angle.
     - Why: a rename of the compound clip then shows on each clip that has no name of its own.
   - `Project::compound_path` holds open compound clips (`OpenCompound`, outermost first) with their `CompoundTarget`.
     - Each `OpenCompound` refers by id to a `Compound` in `Project::compounds`.
@@ -234,7 +237,7 @@ Timelines (spec §3):
   - `multicam::timeline_frames` converts a frame of a group to the open timeline's rate by time, for the strips of the rows.
 - Source Tape (`render::tape`) and Multi Source (`multicam::source_grid`, `render::camera_tape`) count frames at the open timeline's rate. The source viewer of one clip (`render::clip_tape`) counts frames at the clip's own rate.
 
-Volume and Pan keyframes ([spec D81](../spec.md#12-decisions-on-gaps-and-contradictions)):
+Volume and Pan keyframes ([spec D81](../spec/audio.md#decisions)):
 
 - `ClipAudio::gain_keys` holds the volume keyframes, and `ClipAudio::pan_keys` holds the pan keyframes, in order on whole source frames.
 - On a clip with a speed, they are on its retimed source.
@@ -251,7 +254,7 @@ Volume and Pan keyframes ([spec D81](../spec.md#12-decisions-on-gaps-and-contrad
   - `keyframes::hold` gives the held keyframe no repeat mark. Thus a freeze keeps the span of a repeat.
 - `ops::keyframes` holds the requests. `ops::change_speed` moves the keyframes with `keyframes::retimed`.
 
-Clip fades ([spec §9](../spec.md#9-audio-pp-642-649650-743744-771-773-778779)):
+Clip fades ([spec §9](../spec/audio.md#9-audio-pp-642-649650-743744-771-773-778779)):
 
 - `ClipAudio::fade_in` and `ClipAudio::fade_out` hold a `SoundFade`: `frames`, `x_level` and `x_point`. A clip with no fade leaves them out.
 - The module `fades` holds the ranges (`X_LEVEL`, `X_POINT`), the Batch Fades shapes (`SHAPES`) and the curve (`SoundFade::along`).
@@ -260,7 +263,7 @@ Clip fades ([spec §9](../spec.md#9-audio-pp-642-649650-743744-771-773-778779)):
 - `ClipAudio::cut` clears the fade at each cut end. `split_at` and `cut_to` use it. `joined` refuses a fade at the meeting point.
 - `ops::fades::batch` puts the cross fades of Batch Fades with `transition::batch_cross_fade`. It returns `Batched`, with the ends that it kept (`Skipped`).
 
-Speeds ([spec D48](../spec.md#12-decisions-on-gaps-and-contradictions)):
+Speeds ([spec D48](../spec/editing.md#decisions)):
 
 - `Speed` holds the `sections` of a clip's speed, and `skip`.
 - A `Section` starts at a frame of the clip's retimed source (`at`), at a source position (`from`). It has one `speed`.
@@ -288,7 +291,7 @@ Speeds ([spec D48](../spec.md#12-decisions-on-gaps-and-contradictions)):
   - A freeze section gets a keyframe at each end with the same value (`Picture::hold_keys`).
   - A stretch with no motion keeps the value of its frame.
 
-Stills ([D38](../spec.md#12-decisions-on-gaps-and-contradictions)):
+Stills ([D38](../spec/media-pool.md#decisions)):
 
 - A file is a still when an image demuxer reads it (`image2`, the `_pipe` demuxers).
 - A GIF or animated WebP (`gif`, `webp_anim`) of one frame is also a still.
@@ -337,10 +340,23 @@ Multicam layout:
 - It works in frames at the project's rate. A start timecode at another rate rounds down (`StartTimecode::frames_at`).
 - `Layout` is the answer to `multicam.layout`. `ruled_rows` makes its rows: `camera_row` for each camera name by the row rule, then `rows_with_no_name`.
 - `by_sound` joins the files by the best `SoundMatch` first, while the score reaches `SOUND_MATCH_SCORE`.
-  - `Env::sound_match` compares each sound stream of one file with each sound stream of the other, by the levels that `Env::audio_levels` keeps. The best score counts. Thus a sync decodes each stream once.
-  - `vidcut_av::analysis::sound_match` correlates the rises of the level, because a rise does not depend on the microphone's level.
-  - The score grows with the length that the two files have in common, so a short overlap does not match by chance.
-  - A triangle over the lags (`SMEAR`) finds the middle of a broad peak, which is what drift gives.
+  - `Env::sound_match` compares two files by a `Listen` rule.
+    - `Listen::FirstChannel` compares the first channel of the first sound stream of each file. `multicam::new_clip` uses it.
+    - `Listen::EveryChannel` compares each channel of each sound stream of one file with each channel of the other. `multicam::create` uses it.
+      - `multicam::loudest_match` takes the matches that reach `SOUND_MATCH_SCORE`. Of these, it takes the loudest, and of those near its level (`SAME_LEVEL_DB`), the largest shift.
+      - With no such match, the best score counts. Thus `pairs` shows how close the files came.
+    - `vidcut_av::analysis::sound_envelopes` gives a `SoundEnvelope` for each channel of a stream: the RMS level, `LEVELS_PER_SECOND`.
+    - The envelopes are kept on disk. Thus a sync decodes each stream once.
+  - `vidcut_av::analysis::sound_match` correlates the log of the RMS level, with its mean removed.
+    - Why the log: a gain changes the log level only by a constant. The mean removal takes that constant out. Thus the microphone's level plays no part.
+    - Why the RMS: under steady noise the peak of a short part is mostly noise. The RMS still shows the sound that both files share.
+    - `SoundMatch.level` is the covariance of the power of the two envelopes over the overlap, in dB.
+      - Why the covariance: steady noise adds power, but it adds no covariance. Thus the level follows only the sound that both files share.
+    - The score is the correlation of the overlap times the square root of the overlap's length. Thus a short overlap needs a closer match.
+    - The overlap must be at least `MIN_COMMON_SECONDS`.
+    - `SOUND_MATCH_SCORE` lies between the measured non-matches and a full match over that shortest overlap.
+  - A triangle over the lags (`SMEAR`) finds the region of a broad peak, which is what drift gives. The best score in that region gives the shift.
+    - Why not the middle of the triangle: at the shortest overlap, the lags past the peak have no score. The middle then falls one value early.
 - `Project.groups` stores `SyncGroup`, the result of `multicam.create`. It is a list beside `Project.media`, because a group has no file.
 - A `SyncGroup` stores `GroupRow` values. The row is stored because a camera name that changes later must not move a file until Auto Sync.
 - `Project::group_of` takes the newest group that holds a file, the last in `Project.groups`. A file can be in more than one group, because the Sync Clips window makes a new group from files of two groups.
@@ -354,6 +370,23 @@ Multicam layout:
 - `GroupClip::start` is the place of the file's own first frame. `SyncGroup::at_of` gives it. It can be below 0 when the earliest clip has a head.
 - `multicam::row_file_at` gives the file of a row at a frame of the group.
 - `start`, `at`, `hidden`, `head` and `tail` are in frames at the project's rate. `groups_to_rate` converts them when the rate changes.
+
+Multicam clips:
+
+- `multicam::new_clip` makes a multicam clip for `multicam.clip`. It is a `Compound` with `Compound::multicam` on.
+  - Each row of `multicam::layout` becomes one angle: the video track `Vn` and the audio track `An`, both with the name `multicam::angle_name`.
+  - Why a `Compound`: Open in Timeline, the edits inside, undo and the OTIO `Stack` then come from the code of compound clips.
+- `Clip::angle` is the angle that a clip of a multicam clip shows. `ops::compound_clip` gives a new clip angle 1.
+- `ops::compound::plays_track` tells whether a track inside plays for a clip. For a multicam clip, only the track of the clip's kind and angle plays.
+  - `played_tracks`, `render::expanded`, the pictures and dissolves inside, and `spread` use it.
+  - `render::compound_tape` plays V1 and A1 of a multicam clip in the Source viewer.
+- `Project::clip_name` adds the name of the angle's track to the name of the multicam clip.
+- `multicam::cut` cuts each part at a frame with `ops::split_clip`, and gives the new part the angle. `multicam::switch` changes only `Clip::angle`.
+  - `multicam::parts_at` gives the parts of multicam clips at a frame, on the unlocked tracks that `AngleTracks` takes.
+  - `multicam::switch` skips a given part on a locked track, or on a track that `AngleTracks` does not take.
+  - `angle_count` gives the number of angles: the most video or audio tracks of the multicam clip.
+- The OTIO export writes the `Sequence Type` "Multicam Clip" and the angle of each clip (`compound_item`).
+  - The import reads such a `Stack` with an angle as a multicam clip (`angle_of`). `multicam_name` takes the angle's name off the name of the clip.
 
 Media fields:
 
@@ -450,17 +483,17 @@ Ranges and resolution:
 - A `RangeSpec` is half-open: "A..B" or "A..+D".
 - The editor resolves times with a `TimeContext` from the project:
   - "15s" is the nearest frame (`Rational::secs_to_frames`).
-  - Timecode counts from the `start_tc` of the open timeline ([spec §4.3](../spec.md#43-timecode-pp-640-688-713714)).
+  - Timecode counts from the `start_tc` of the open timeline ([spec §4.3](../spec/viewer.md#43-timecode-pp-640-688-713714)).
   - The playhead keyword resolves only when the caller gives a frame. The live core gives the frame of the timeline. Thus a command that the GUI runs can use the playhead, and a headless command cannot.
 - A clip reference is an id, or "V1@15s": the clip under that frame on V1 (`resolve_clip`).
 
 ## Source Overwrite
 
-`ops::source_overwrite` holds `edit.source_overwrite`. The behavior is in [spec §7.2](../spec.md#72-edit-functions).
+`ops::source_overwrite` holds `edit.source_overwrite`. The behavior is in [spec §7.2](../spec/edit-functions.md#72-edit-functions).
 
 - `origin` turns `MediaInfo.timecode` into frames of the open timeline with `StartTimecode::frames_at`. A file with no tag counts as 0.
   - `origin` and `shown` choose the reference clip.
-- `Grid` and `Spot` line up the files on the frame grid of the project ([spec §7.4](../spec.md#74-sync-bin-pp-708710)).
+- `Grid` and `Spot` line up the files on the frame grid of the project ([spec §7.4](../spec/edit-functions.md#74-sync-bin-pp-708710)).
   - `Grid::place` gives the project frame of a timeline frame: the first project frame that is not before it.
     - Its time is the exact source time of the reference clip.
   - `Spot` holds the start of a file as a whole project frame, rounded down. With a group, it is the place of the file in the group.
@@ -486,7 +519,7 @@ Ranges and resolution:
 
 ## Close Up
 
-`ops::close_up` holds `edit.close_up`. The behavior is in [spec §7.2](../spec.md#72-edit-functions).
+`ops::close_up` holds `edit.close_up`. The behavior is in [spec §7.2](../spec/edit-functions.md#72-edit-functions).
 
 - `ops::close_up::target` gives the copy: a clone of the clip. `Clip::move_head` moves its start, so it stays in sync.
   - With an In and an Out, the end can pass the end of the clip. The tail handle of the media limits it (`Project::handles`).
@@ -578,27 +611,31 @@ Relinking:
 - `Project::subtitles` holds the subtitle tracks. S1 is nearest the video. One track is `shown` at a time.
 - A `Cue` spans whole frames, as a clip does. The cues of a track are sorted by start, and can overlap.
 - Its `text` is lines, with `<i>`, `<b>`, `<u>` and `<font color>` around words. `Place` tells where on the picture it goes.
-- `speaker` is the person who says it. `color` is its own color, over the color of the person (`Speakers::color_of`, [spec §8.12](../spec.md#812-subtitles-pp-645646-702-12271248)).
+- `speaker` is the person who says it. `color` is its own color, over the color of the person (`Speakers::color_of`, [spec §8.12](../spec/subtitles.md#812-subtitles-pp-645646-702-12271248)).
 - `picture` is a `Picture` for a picture as large as the frame.
   - Its keyframes count frames from the start of the cue. Thus `Cue::as_clip` makes a `Clip` with `source_in` 0, and the keyframe code uses that clip for the time.
   - `Project::key_holder` finds a clip or a cue by id for the `keyframes.*` requests.
   - `Cue::move_keys` keeps keyframes on their timeline frames when the start of the cue changes. A timeline edit moves them with the frames of each part (`remap`).
 - `words` holds a `CueWord` for each word of the text, in order. The cue leaves `words` out when no word has a start frame or a style.
-  - The `at` of a word is its start frame, from the start of the cue ([spec D70](../spec.md#12-decisions-on-gaps-and-contradictions)).
+  - The `at` of a word is its start frame, from the start of the cue ([spec D70](../spec/subtitles.md#decisions)).
 - Styles nest: the track style, then the `style` of a cue, then the `style` of a word. `SubtitleStyle::for_cue` merges each over the one under it. A field left out keeps the style under it.
 - The `SubtitleStyle` of a track holds:
-  - its font, size, color, outline, background and margin ([spec D61](../spec.md#12-decisions-on-gaps-and-contradictions))
+  - its font, size, color, outline, background and margin ([spec D61](../spec/subtitles.md#decisions))
   - its bold face, letter case and shadow
-  - `SubtitleWords`: how its words show as they are spoken ([spec D69](../spec.md#12-decisions-on-gaps-and-contradictions))
+  - `SubtitleWords`: how its words show as they are spoken ([spec D69](../spec/subtitles.md#decisions))
   - `SpeakerPaint`: what the color of a cue paints (`SubtitleStyle::paints`)
   - `SubtitleAlign`: `left`, `center` or `right`. It lines up the lines with the longest line. Left out, the lines are centered.
   - `position`: `[x, y]` as fractions of the picture from the top left. It is the point that `anchor` names, else the middle of the longest line. Left out, the block stays in the place of the cue.
   - `anchor`: a `TitleAnchor`, the point of the block that goes to the position. `SubtitleStyle::anchor` gives the point down, and `SubtitleStyle::anchor_across` the point across.
 - `ops::subtitles` holds the edits. `editor::resolve_cue` reads a cue reference: its id, or a track and a time (S1@15s).
 
-**Cues follow Track 1** ([spec D57](../spec.md#12-decisions-on-gaps-and-contradictions)).
+**Cues follow Track 1** ([spec D57](../spec/subtitles.md#decisions)).
 
 - `follow::follow` moves the clips of the other tracks after an edit on Track 1. It also calls `ops::subtitles::remap` with its frame mapping. `ops::delete_range` calls `remap` with the mapping of its range.
+- `ops::delete` of a Track 1 clip moves the clips after it back only to the end of the clips over the gap (`covered_until`) ([spec §8.4](../spec/editing.md#84-delete-pp-721-724725)).
+  - `follow::Edit::kept` holds the spans of the deleted clips. Thus the clips of other tracks that start there stay where they are.
+  - With `across`, `ops::delete` takes each span of the clips out of every unlocked track (`take_out`).
+  - `ops::delete` and `ops::close_gap` return the spans that they take out. `ops::past_cuts` moves the playhead by them, and `edit.delete` and `edit.close_gap` return the new `playhead`. `editor::moved_to` gives it to the GUI.
 - `remap` maps each frame of a cue. A frame survives when it has a place, and the next frame does not land on the same place.
 - The surviving frames, in runs, are the new spans of the cue. The first span keeps the id of the cue, and the other spans get new ids.
 - The frame of each word goes through the same mapping. A word on a removed frame starts on the next kept frame. Each span counts its words from its own start.
@@ -627,22 +664,24 @@ Placing:
 
 - `ops::subtitles::import` turns each time into the nearest frame in the time base of the file (`SubtitleTimeBase`). The time base is real time, or timecode labels when the times sit on their grid.
 - A file in timecode then loses the start timecode of the timeline. A cue that starts before the timeline starts is left out.
-- On a track that has cues, the new cues overwrite them (`overwrite`). The timeline drops a subtitle item on a video or audio track onto the first subtitle track (`subtitle_target`).
+- Without a track, the cues go on the shown track, else on a new track.
+- On a track that has cues, the new cues overwrite them (`overwrite`).
+- `subtitle_target` gives the track of a drop from the pool. A video or audio track gives the first subtitle track. The space above the top track gives a new track.
 - It keeps the position, the anchor and the alignment of a cue only where they differ from the style of the track.
 - A new track takes the alignment that all the cues of the file share.
 
 Writing:
 
-- `ops::subtitles::collect` gives the cues of a track in a range, in seconds: from zero, or in timecode. `subtitles::origin` gives the frames of the start timecode ([spec D58](../spec.md#12-decisions-on-gaps-and-contradictions)).
+- `ops::subtitles::collect` gives the cues of a track in a range, in seconds: from zero, or in timecode. `subtitles::origin` gives the frames of the start timecode ([spec D58](../spec/subtitles.md#decisions)).
 - `subtitles::write` writes the cues as SRT, WebVTT or IMSC1.
   - WebVTT writes colors other than its eight named colors as STYLE classes.
-  - The IMSC1 file carries the `SubtitleStyle` of the track, and regions sized from its cues ([spec D64](../spec.md#12-decisions-on-gaps-and-contradictions)). What does not fit goes in `Written::warnings`.
+  - The IMSC1 file carries the `SubtitleStyle` of the track, and regions sized from its cues ([spec D64](../spec/subtitles.md#decisions)). What does not fit goes in `Written::warnings`.
 - `subtitles.export` writes the file through a partial file beside it (`Env::write_file`).
 - `subtitles::beside` makes the files that an export writes beside its output ([export](export.md#subtitles)).
 
 ## Titles
 
-- A clip with a `title` is a title ([spec §8.14](../spec.md#814-titles-pp-762764-11761178)): no media, no audio, no speed, any length, on a video track.
+- A clip with a `title` is a title ([spec §8.14](../spec/titles.md#814-titles-pp-762764-11761178)): no media, no audio, no speed, any length, on a video track.
 - `Clip::is_generator` and `Clip::is_block` count it. Thus edits treat it as a generator.
 - Its `Title` holds:
   - a `TitleKind`: `text`, `lower_third` or `scroll`
@@ -650,7 +689,7 @@ Writing:
   - an optional `TitleAnchor`. Without one, the block takes the usual anchor of its kind, alignment and part (`Title::usual_anchor`). `Title::anchor_of` gives the anchor in force.
   - its lines, with markup that `rich::spans` reads into `Span`s
   - a `TitleStyle`
-  - an optional `position`: the point that its anchor goes to (`Title::place`, [spec D65](../spec.md#12-decisions-on-gaps-and-contradictions))
+  - an optional `position`: the point that its anchor goes to (`Title::place`, [spec D65](../spec/titles.md#decisions))
   - `position_keys` with `position_y`, `zoom_keys` with `zoom_y`, and `rotation_keys`: `Keyframe`s on source frames, beside the plain values
   - `position_handles`: the `PositionHandles` of the position keys that have any, each with the frame of its key
   - `keys`: one `EffectKeys` for each value of the shadow and the background with keyframes (`Title::KEYED`)
@@ -686,7 +725,7 @@ Writing:
 
 ## Generators
 
-- A clip with a `generator` makes its own picture ([spec §8.17](../spec.md#817-generators-p-766)): no media, no audio, no speed, no effects, any length, on a video track.
+- A clip with a `generator` makes its own picture ([spec §8.17](../spec/generators.md#817-generators-p-766)): no media, no audio, no speed, no effects, any length, on a video track.
 - `Clip::is_generator` and `Clip::is_block` count it.
 - `Clip::takes_speed` is false for a generator, a title and an adjustment clip. The speed requests, the OTIO import, the Inspector and the menus use it.
   - An offline clip takes a speed. It stands for a media clip.
@@ -717,14 +756,14 @@ Writing:
 
 ## Adjustment clips
 
-- `Clip::adjustment` marks an adjustment clip ([spec §8.24](../spec.md#824-adjustment-clips-pp-1145-1154-33753376)): no media, no audio, no speed, no motion paths, on a video track.
+- `Clip::adjustment` marks an adjustment clip ([spec §8.24](../spec/color-grades.md#824-adjustment-clips-pp-1145-1154-33753376)): no media, no audio, no speed, no motion paths, on a video track.
 - `Clip::ADJUSTMENT_CLIP` is its display name and OTIO generator kind (`otio::generators::adjustment_reference`). `Project::clip_name` returns it when `Clip::name` is absent.
 - `ops::titles::add_adjustment` shares `ops::titles::add_block` and `ops::block_clip` with titles and generators, backing `adjustment.add` and `edit.*` adjustment sources.
 - `ops::picture::has_picture` and `ops::picture::takes_effects` accept it, while `ops::speed` and `ops::motion::takes` refuse it.
 
 ## Pictures
 
-- Footage, a still, an image sequence, a compound clip, a drawing generator, a title or an adjustment clip can carry a `Picture`. A `Picture` holds ([spec D75](../spec.md#12-decisions-on-gaps-and-contradictions)):
+- Footage, a still, an image sequence, a compound clip, a drawing generator, a title or an adjustment clip can carry a `Picture`. A `Picture` holds ([spec D75](../spec/transform.md#decisions)):
   - `position`: where the middle of the whole picture goes, before the zoom and the rotation
   - its `zoom` across and down, its Zoom link (`zoom_link`), and its `rotation`
   - its `anchor`: the point that the zoom and the turn work about (`Picture::pivot`)
@@ -755,7 +794,7 @@ Writing:
 - `ops::picture` holds the edits:
   - `ops::picture::checked` is the check that `picture.set`, `validate::violations` and the metadata of an OTIO file share. It checks each keyframe as it checks the plain value.
   - `ops::picture::has_picture` tells which clips take a picture: not sound or generators that do not draw.
-  - `ops::picture::takes_effects` tells which of them take effects: not generators and not titles ([spec §8.16](../spec.md#816-effects-pp-765-3526-3536)).
+  - `ops::picture::takes_effects` tells which of them take effects: not generators and not titles ([spec §8.16](../spec/effects.md#816-effects-pp-765-3526-3536)).
   - `ops::picture::clear` puts back one `PictureTool`, or all of them. `ops::picture::cleared` is the reset of one `PictureTool`, which the Inspector also uses.
   - `picture.set` takes a `DynamicZoomSet`. Its fields replace their own (`DynamicZoomSet::on`).
   - `picture.set` takes a `StabilizationSet` in the same way (`StabilizationSet::on`). A changed value keeps the old correction until `picture.stabilize` runs again (`Stabilization::ready`).
@@ -772,10 +811,10 @@ Writing:
 - `place::Placing` turns the picture of a clip, with the pictures of the compound clips around it, into maps.
   - Each `place::Level` maps a pixel of the frame back to a picture, with the part shown, its soft edges and its opacity.
   - Each map zooms and turns the picture about its anchor point. `place::anchored` gives the pixel where the anchor point lands.
-  - Pitch and yaw lean the picture about its middle, in its own axes, before the zoom and the turn ([spec D93](../spec.md#12-decisions-on-gaps-and-contradictions)). Thus `Level.back` is a projective map. Without a lean, it is affine.
+  - Pitch and yaw lean the picture about its middle, in its own axes, before the zoom and the turn ([spec D93](../spec/transform.md#decisions)). Thus `Level.back` is a projective map. Without a lean, it is affine.
   - An export and the viewer both draw by these maps ([export](export.md#placed-pictures), [playback](playback.md#the-engine)).
 - The shader of the viewer and the export holds the sums of the composite modes (D75, `mixed` in `picture.wgsl`).
-- `ops::attributes` holds Paste Attributes and Remove Attributes ([spec §8.26](../spec.md#826-paste-attributes-pp-11551156)).
+- `ops::attributes` holds Paste Attributes and Remove Attributes ([spec §8.26](../spec/color-grades.md#826-paste-attributes-pp-11551156)).
   - `paste` moves the keyframes of the copied picture to the clip with `Picture::scale_times`. Then it takes each chosen value with `Picture::take_channel`.
   - `Picture::take_axis` takes one axis of the zoom. It keeps the keyframes of the other axis.
     - It keeps only the keyframes that change an axis. When no axis changes, the zoom has no keyframes.
@@ -786,7 +825,7 @@ Writing:
 
 ## Compositions
 
-- A `Picture` can hold a `Composition`: the nodes that work on the clip's own picture, before its crop and its transform ([spec §8.19](../spec.md#819-compositions-pp-1332-1385-1403-1420-21082111-2472-2480-2483-24902492-2500)).
+- A `Picture` can hold a `Composition`: the nodes that work on the clip's own picture, before its crop and its transform ([spec §8.19](../spec/compositions.md#819-compositions-pp-1332-1385-1403-1420-21082111-2472-2480-2483-24902492-2500)).
 - Each `Node` has a `name`, a `Tool`, its joins, a `place` in the node editor and its `keys`.
   - `Tool::MediaIn` is the clip's own picture. `Tool::MediaOut` is the picture that the clip shows.
   - `Tool::is_media` tells these two apart from the tools. A composition has one of each, and Copy and Pass Through leave them out.
@@ -880,7 +919,7 @@ Writing:
 ## Motion paths
 
 - Each `Pattern` of a Tracker holds its motion path in `Pattern.path`, a `MotionPath`. Without a path, the pattern is at its own box.
-  - Why: the Tracker node holds its tracking data ([spec](../spec.md#the-tracker)). Thus the paths go with the node: in a copy, at a removal and in an OTIO file.
+  - Why: the Tracker node holds its tracking data ([spec](../spec/compositions-page.md#the-tracker)). Thus the paths go with the node: in a copy, at a removal and in an OTIO file.
   - Only a clip of footage, a still or an image sequence takes paths (`ops::motion::takes`): not titles, generators, compound clips or sound. `ops::motion::violation` refuses a path on another clip.
 - A `MotionPath` tells where one thing of the source picture is on the frames of the file of the clip: its box. It holds its samples.
   - A path that `motion.find` made also has its `Subject`, for example `Face` ([analysis](analysis.md#subjects)). Without `replace`, `motion.find` refuses a Tracker with patterns of that subject.
@@ -929,7 +968,7 @@ Writing:
 
 ## Ducking
 
-- A track can carry a `Duck` ([spec D76](../spec.md#12-decisions-on-gaps-and-contradictions)). It holds `on`, its `sources` by track id, the Duck Amount, the four times, `detect` (`DuckDetect`) and `threshold_db`.
+- A track can carry a `Duck` ([spec D76](../spec/audio.md#decisions)). It holds `on`, its `sources` by track id, the Duck Amount, the four times, `detect` (`DuckDetect`) and `threshold_db`.
 - Each value is left out at its usual value. `on` is written only when it is off.
 - `track.set` takes a `DuckSet`. Its fields replace their own (`duck::patched`). A new `Duck` takes `duck::default_sources`. `all_other_tracks` sets `duck::other_tracks`.
 - `duck::checked` is the check that `track.set`, `validate::violations` and the import of an OTIO file share.
@@ -994,7 +1033,7 @@ Writing:
 
 ## Looks
 
-- Looks are named styles ([spec D71](../spec.md#12-decisions-on-gaps-and-contradictions)). They are not in the project.
+- Looks are named styles ([spec D71](../spec/subtitles.md#decisions)). They are not in the project.
 - `looks::Styled` is a `SubtitleLook` (a `SubtitleStyle` with `chars` and `lines`) or a `TitleLook` (a `Title` without its text: `TitleLook::of`, `TitleLook::on`).
 - `looks::checked` runs each look through the check of its kind (`checked_style`, `ops::titles::checked`).
 - `looks::built_in` holds the built-in looks. The user's looks are TOML files under `looks::dir`, one folder for each `LookKind`.
@@ -1019,7 +1058,7 @@ flowchart LR
 - `export.start` to an `.otio`, `.otioz` or `.otiod` path writes the timeline, or the range given. `otio::export` builds the document, and `export::timeline` writes it.
 - A file that vidcut wrote of a whole timeline holds the rest of the project too (`otio::holds_project`). `editor::open_otio` gives it back.
 - The file of another editor goes into the project (`timeline.import`), or into a new project (`editor::project_from_otio`).
-- [spec D40](../spec.md#12-decisions-on-gaps-and-contradictions) tells why, and has the conventions.
+- [spec D40](../spec/interchange.md#decisions) tells why, and has the conventions.
 
 **Bundles** (`bundle::plan`):
 
@@ -1041,8 +1080,8 @@ flowchart LR
 | clip | `Clip.2`, its source range from the media's start timecode; the start has the clip's `phase` as a fraction of a frame |
 | media | `ExternalReference` by plain path, relative in a bundle; a still one frame long, its clips from source 0; an image sequence an `ImageSequenceReference` at its rate |
 | Clip Color | the item's `color` |
-| title | a `Clip.2` of a `GeneratorReference` in Resolve's shape (`otio::titles::reference`, [spec D67](../spec.md#12-decisions-on-gaps-and-contradictions)) |
-| generator | a `Clip.2` of a `GeneratorReference` in Resolve's shape (`otio::generators::reference`, [spec §8.17](../spec.md#817-generators-p-766)) |
+| title | a `Clip.2` of a `GeneratorReference` in Resolve's shape (`otio::titles::reference`, [spec D67](../spec/titles.md#decisions)) |
+| generator | a `Clip.2` of a `GeneratorReference` in Resolve's shape (`otio::generators::reference`, [spec §8.17](../spec/generators.md#817-generators-p-766)) |
 | clip with no media | a `Clip.2` of a `MissingReference` on its track, with the kept `Channels`. A sound transition is written as on other audio clips (`transitions::head`, `transitions::tail`) |
 | markers | the top-level stack's, with their lengths |
 
@@ -1085,7 +1124,9 @@ Import:
 - A file with no audio tracks gives each picture clip its linked sound clips (`linked::with_sound`).
 - Names other than the defaults (`default_track_name`) name tracks. Markers on clips, tracks and the stack become timeline markers.
 - Nested tracks, unknown items, clips with no reference and clips that overlap are left out, with a warning.
-- A multicam `Stack`, and a `MissingReference` with no `Media Url`, become a clip with no media on their track (`plain_reference`, [spec D40](../spec.md#12-decisions-on-gaps-and-contradictions)).
+- A clip with no media on its track comes from two items (`plain_reference`, [spec D40](../spec/interchange.md#decisions)):
+  - a multicam `Stack` with no angle of vidcut;
+  - a `MissingReference` with no `Media Url`.
 - A clip keeps only the frames inside its media, at its speed and direction. A warning tells how many frames went.
 - `Project::tied` finds the other clips of a link group (`Clip::tied_with`): the clips with the same `Clip::link`.
   - A link group joins a picture clip and its sound clips. It also joins the picture and the sound of a compound clip, and the parts of a clip with no media.
@@ -1094,7 +1135,7 @@ Import:
   - `linked::Relink` gives new numbers to the links of pasted, spread and imported clips. It keeps a number that no clip of the timeline has. Thus they do not join a group of the timeline, and a round trip keeps the numbers.
   - An import keeps the link groups of the file. In a file with no link groups, a sound clip links to the picture clip of the same media, start and length.
   - `linked::link_blocks` links the picture and the sound of a compound clip from a file with no link groups. They need the same sequence, start, length, source start and speed.
-- `ops::linked` makes an edit act on each part ([spec D40](../spec.md#12-decisions-on-gaps-and-contradictions)):
+- `ops::linked` makes an edit act on each part ([spec D40](../spec/interchange.md#decisions)):
   - `linked::parts` selects one part as the lead: the part on V1, else the part that the request names.
   - `linked::take` removes the other parts before the edit, so `follow::follow` does not move them.
   - `linked::put` writes them back. Each part moves and changes by the same amount as the lead.
@@ -1109,10 +1150,10 @@ Import:
     - Why one place: each edit puts its sound with `with_sound`. Thus the source controls act on each edit in the same way.
     - `SourceControls` holds the source controls of the GUI. `edit_tracks` gives the `source_tracks` of an edit, and `rows_of` gives the row of each control.
       - `SourceControls::rows` holds the places among the sound tracks of the source, not tracks of the timeline. Why: a new target track then moves the rows together, and no two meet.
-    - `ops::append_block` calls `linked::with_sound_around`. It does not write over a clip ([spec §7.2](../spec.md#72-edit-functions)).
+    - `ops::append_block` calls `linked::with_sound_around`. It does not write over a clip ([spec §7.2](../spec/edit-functions.md#72-edit-functions)).
     - `fit_around` starts the sound after a clip at its first frame, and stops it at the next clip. `Clip::move_head` keeps it in sync. When no part fits, the edit fails.
     - `above_main_row` gives the track of sound alone in an append: the audio track after the last one with sound linked to V1.
-  - Place On Top of sound alone gives the `playhead` at the end of the new clips. `editor::moved_to` gives it, and the GUI seeks there. Place On Top of a picture gives none, so the playhead stays.
+  - After an edit function, `editor::moved_to` gives the end of the new clips, and the GUI seeks there.
   - `linked::sounds` gives the linked sound clips of a picture clip. The sound requests, the Inspector and the clip menu use it. Why: a picture clip has no sound of its own.
   - `follow::follow` moves a clip that is linked to a V1 clip by the change of the start of that clip. Thus a J/L cut keeps its offset.
   - `linked::link` gives the clips one new link number. It writes `linked_at` on each clip: `start` less `source_in`. `linked::unlink` takes the link and `linked_at` of each clip away.
@@ -1120,7 +1161,7 @@ Import:
   - `linked::alone` takes the named clips out of their groups for one edit, then gives the links back.
     - The requests with `alone` use it (`linked::apart`). Thus each edit acts on the named clips only, and no edit function needs a second form.
     - The other clips of those groups off Track 1 leave the timeline for the edit. Then they go back to their places.
-    - Why: they must not follow Track 1 ([spec D21](../spec.md#12-decisions-on-gaps-and-contradictions)). Thus a picture on Track 1 moves or slides apart from its sound.
+    - Why: they must not follow Track 1 ([spec D21](../spec/timeline.md#decisions)). Thus a picture on Track 1 moves or slides apart from its sound.
     - A clip that goes back onto another clip goes to the next free track of its kind (`follow::settle`).
     - `edit.roll` and `edit.slide` also name the clips beside the clip (`linked::touching`). Thus their sound does not change either.
   - `linked::offset` gives the sync offset of a clip. It compares the clip with a linked clip of the other kind.
@@ -1198,12 +1239,12 @@ Modes:
 - An empty timeline takes the start timecode and track settings of the file.
   - It takes the file's rate when it has its own settings, or when the project had no timeline before the import.
   - A timeline that the import makes from the open tracks (`Project::keep_sheet`) counts as no timeline.
-  - Else the timeline keeps the frame numbers of the file (`frames_kept`, [spec §3](../spec.md#3-media-pool-ch-34-pp-653675)).
+  - Else the timeline keeps the frame numbers of the file (`frames_kept`, [spec §3](../spec/media-pool.md#3-media-pool-ch-34-pp-653675)).
     - The start timecode, the clips, the transitions, the markers and the keyframes keep their frames.
     - A clip of a video or sound file, and a compound clip, starts at the same time of its source. Its speed changes by the ratio of the two rates, so each frame shows the picture that the file gives for that frame.
     - A title, a generator and a still get no speed.
   - `at_project_rate` converts by time. The contents of a compound clip use it.
-- `new`, `replace` and `project_from_otio` take a file with tracks and no clips, and make its tracks ([spec D40](../spec.md#12-decisions-on-gaps-and-contradictions)). The other modes refuse it.
+- `new`, `replace` and `project_from_otio` take a file with tracks and no clips, and make its tracks ([spec D40](../spec/interchange.md#decisions)). The other modes refuse it.
 - Each audio track of the file stays, also with no clips. Thus an empty A1 stays in a round trip.
 - A file that vidcut wrote brings its pool items (`join_pool`) into a bin named after it, with new ids, without proxies.
 
@@ -1217,11 +1258,11 @@ Kept data:
 | the `Key Frames` of the clip volume (`effects::gain_keys`) | `ClipAudio::gain_keys`, taken out of the kept effect (`effects::drop_gain_keys`) |
 | the sound fades (`effects::sound_fade`) | `ClipAudio::fade_in` and `ClipAudio::fade_out`, taken out of the kept effect (`effects::drop_fades`) |
 | the clip pan (`effects::pan`, `effects::pan_on`, `effects::pan_keys`) | `pan`, `pan_on` and `ClipAudio::pan_keys`, taken out of carried effects (`effects::drop_pan`) |
-| `Transition` (`in_offset`, `out_offset`) | `Transition` (`before`, `after`), dropped by `transitions::prune` when it does not fit; dissolves, wipes and cross fades play ([spec D50](../spec.md#12-decisions-on-gaps-and-contradictions)) |
+| `Transition` (`in_offset`, `out_offset`) | `Transition` (`before`, `after`), dropped by `transitions::prune` when it does not fit; dissolves, wipes and cross fades play ([spec D50](../spec/dissolves.md#decisions)) |
 | `GeneratorReference` | a title when it is vidcut's or Resolve's Text, lower third or Scroll (`otio::titles::read`). A `Generator` when it is a kind that vidcut draws (`otio::generators::read`). Else `Generator::Carried`, a block that plays as a gap |
 | nested `Stack` | `Compound` in `Project::compounds`, referenced by `Clip::compound` id; `edit.decompose` breaks it up |
 | multicam `Stack`, or a `MissingReference` with no `Media Url` | `Generator::Carried` with a `MissingReference`: a block with no media that plays as a gap (`Clip::is_offline`). It keeps its `channels` (`keep_channels`) and its `Clip::link`. On an audio track, `Clip::is_sound_block` is true |
-| `LinearTimeWarp`, `FreezeFrame` | `Speed`, written first among the clip's effects ([spec D48](../spec.md#12-decisions-on-gaps-and-contradictions)) |
+| `LinearTimeWarp`, `FreezeFrame` | `Speed`, written first among the clip's effects ([spec D48](../spec/editing.md#decisions)) |
 | `TimeEffect` with `Key Frames` | `Speed`, a section for each key (`ramp`). It is written back while the sections stay, else made again (`ramp_effect`) |
 
 Which kept transitions play (`otio::transitions`):

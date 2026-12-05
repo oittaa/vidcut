@@ -367,7 +367,7 @@ Each kept picture tells its own process, source frames and position (`Origin`, [
 
 ## Deinterlacing and HDR
 
-The viewer, the exports and the AI stages deinterlace in the draw, after the conversion ([spec §13](../spec.md#13-order-of-operations-pp-287296-3407)):
+The viewer, the exports and the AI stages deinterlace in the draw, after the conversion ([spec §13](../spec/order-of-operations.md#13-order-of-operations-pp-287296-3407)):
 
 - Their readers keep the fields (`VideoReader::keep_fields`). An interlaced frame goes to the draw with the frames before and after it (`Woven`).
 - `fs_convert` converts each of the three frames. It reads the chroma of 4:2:0 in the rows of the same field.
@@ -428,7 +428,7 @@ The other readers (thumbnails, measurements and proxies) deinterlace before the 
 
 ## The scopes
 
-The Waveform, the Parade, the Vectorscope, the Histogram and the CIE Chromaticity scope show the picture that the viewer draws ([spec §4.5](../spec.md#45-other-viewer-features)).
+The Waveform, the Parade, the Vectorscope, the Histogram and the CIE Chromaticity scope show the picture that the viewer draws ([spec §4.5](../spec/viewer.md#45-other-viewer-features)).
 
 What they read:
 
@@ -485,7 +485,7 @@ A scope that is off:
 
 ## The node thumbnails
 
-Each corrector in the Node Editor shows the picture at its output ([spec §8.21](../spec.md#821-color-page-nodes-pp-33853399-34093415)). The viewer thread draws these thumbnails with the frame in the viewer.
+Each corrector in the Node Editor shows the picture at its output ([spec §8.21](../spec/color-nodes.md#821-color-page-nodes-pp-33853399-34093415)). The viewer thread draws these thumbnails with the frame in the viewer.
 
 What they read:
 

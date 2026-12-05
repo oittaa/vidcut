@@ -471,12 +471,17 @@ impl Rows {
         }
     }
 
-    pub fn subtitle_target(&self, p: &Project, y: f32) -> String {
-        match self.at(y) {
-            Some(r) if is_subtitle(&r.track) => r.track.clone(),
-            Some(_) if !p.subtitles.is_empty() => p.subtitles[0].id.clone(),
-            _ => format!("S{}", p.subtitles.len() + 1),
+    pub fn subtitle_target(&self, p: &Project, y: f32) -> Option<String> {
+        let next = format!("S{}", p.subtitles.len() + 1);
+        if let Some(r) = self.at(y) {
+            return Some(if is_subtitle(&r.track) {
+                r.track.clone()
+            } else {
+                p.subtitles.first().map_or(next, |t| t.id.clone())
+            });
         }
+        let (top, _) = self.span();
+        (y < top && y >= self.area.top() - 4.0 && !self.audio_page).then_some(next)
     }
 
     pub fn phantom(&self, track: &str) -> TrackRect {
@@ -1160,6 +1165,7 @@ mod tests {
             link: None,
             linked_at: None,
             color_group: None,
+            angle: None,
         }
     }
 

@@ -1,0 +1,606 @@
+# Timeline editing
+
+## 8. Timeline editing (Ch. 36, pp. 715–732)
+
+### 8.1 Selection (pp. 719–720)
+- **Clips:**
+  - A click selects. Ctrl+click toggles. Shift+click selects a range.
+  - A marquee from empty space selects what it touches.
+  - A click on empty space, or Ctrl+Shift+A, deselects.
+  - Each page keeps its own clip selection. A clip selected on the Cut page was not selected on the Edit page, and the reverse (2 cases).
+    - vidcut: the Cut page and the Edit page each keep their own clip selection. The other pages show the selection of the page before them (not measured).
+  - On the Cut page, Ctrl+click and Shift+click on a second clip select only that clip. A box drag from an empty area selects both.
+    - vidcut: on each page, Ctrl+click adds the clip to the selection, and Shift+click selects a range on its track. The owner decides ([todo](../todo/edit-page.md)).
+  - Alt+Shift+V selects all clips under the playhead.
+  - Shift+V selects one clip under the playhead (Edit page, pp. 889, 900, 942).
+    - It takes the lowest track that has a clip there.
+    - Measured on the Cut page: it selected the V1 clip under the playhead, also with a V2 clip there (5 cases).
+    - The manual ties this key to the Source Track Selector of the Edit page. vidcut does not tie it to the source controls ([§7.6](edit-functions.md#76-source-controls-pp-896897-968970)).
+  - Ctrl+Left and Ctrl+Right select the previous or the next clip. Ctrl+Up and Ctrl+Down select a clip on another track (Edit page, pp. 825, 900).
+    - Measured in Resolve 21.2 on one timeline of 3 video and 2 audio tracks, with gaps, a locked track and linked pairs:
+      - Ctrl+Right selects the next clip on the same track, also across a gap. Ctrl+Left selects the previous clip.
+      - After the last clip of a track, Ctrl+Right selects the clip with the next start on another track.
+        - From V1, it took the A1 clip with the same start. From that A1 clip, it took the next start on V2.
+      - Before the first clip of a track, Ctrl+Left selects the clip with the previous start on another track.
+        - Of three clips with the same start, it took the clip on A2, then A1, then V1.
+      - Ctrl+Up and Ctrl+Down stay among the video tracks, or among the audio tracks. They also select a clip on a locked track.
+      - On the next track, they select a clip that overlaps the selected clip in time. Of these clips, they take the clip with the earliest start.
+      - With no track in that direction, or no clip after or before, the selection does not change.
+      - With two clips selected, Ctrl+Right starts from the later clip, and Ctrl+Left from the earlier clip. The order of the clicks has no effect.
+      - With no clip selected, each key selects the clip under the playhead on the highest track that has one. Shift+V takes the lowest track.
+      - With Linked Selection on, the new clip comes with its linked clips.
+        - From a linked pair, Ctrl+Down went on from the audio clip. Ctrl+Up and Ctrl+Left went on from the video clip.
+      - The keys do not move the playhead or a clip.
+    - On the Cut page, Ctrl+Left and Ctrl+Right stay on the track of the selected clip.
+      - From the only clip of V2, the selection did not change (3 cases). On the Edit page, the same keys selected the clip with the previous or the next start on V1 (3 cases).
+      - Ctrl+Up went from a V1 clip to the V2 clip over it, and Ctrl+Down went back (3 cases and 1 case).
+      - Ctrl+Up from a V1 clip with no V2 clip over it, and one earlier on V2, kept the selection (1 case). The Edit page does the same (below).
+      - vidcut: on the Cut page, Ctrl+Left and Ctrl+Right stay on the track. With no clip in that direction, the selection does not change.
+    - Ctrl+Up and Ctrl+Down go past a track with no clips. Measured past one and two empty tracks, on video and on audio tracks.
+    - Measured in Resolve Studio 21.2.1 on 15 more timelines on the Edit page, for Ctrl+Up and Ctrl+Down:
+      - A clip that holds the start of the selected clip is taken (9 cases). Without one, they take the first overlapping clip after that start (11 cases).
+      - The amount of the overlap has no effect. A nearer clip that does not overlap is not taken.
+      - A clip that only touches the selected clip does not overlap it (4 cases).
+      - A track with no overlapping clip is skipped, as an empty track is (4 cases).
+      - With no overlapping clip on any track in that direction, the selection does not change (4 cases).
+      - The playhead has no effect, and the keys do not move it.
+      - With two clips selected, Ctrl+Up starts from the upper clip on the screen, and Ctrl+Down from the lower clip (3 timelines).
+        - On the audio tracks, the lower clip is on the track with the higher number.
+        - Not measured: a selection of a video clip and an audio clip.
+    - Clips of the same start go in the order V1, A1, V2, A2, V3. Ctrl+Left goes in the reverse order (5 timelines).
+      - The track number comes first. For one number, the video track comes before the audio track. Thus A1 comes before V2.
+      - The order in which the tracks were made has no effect.
+    - At the last clip, Ctrl+Right does not change the selection.
+    - With no clip selected and no clip under the playhead, each key selects the clip nearest to the playhead. Thus Ctrl+Left can select a clip after the playhead (3 timelines).
+      - A sound clip can be the nearest clip (4 cases).
+      - The distance to a clip before the playhead counts from the end of the clip, the first frame after it (6 cases).
+      - Of clips at the same distance, it took the earlier clip (7 cases), then the track of that order (1 case: A1 before V2).
+    - vidcut does the same. After the key, only the new clip is selected.
+      - Among the selected clips, Ctrl+Right starts from the latest start, and Ctrl+Left from the earliest. For the same start, the order of the tracks above decides.
+      - With a video clip and an audio clip selected, Ctrl+Up starts from the video clip, and Ctrl+Down from the audio clip (not measured).
+      - With Linked Selection on, the linked clips of the selection count as selected.
+- **Edit points:**
+  - The pointer at the center of an edit selects both sides (a roll).
+  - The pointer just left or right of the edit selects one side (a resize).
+  - Ctrl+click on an edit adds it to the selection. Ctrl+click on a selected edit takes it out.
+  - V selects the edit nearest the playhead. U cycles through both, incoming and outgoing.
+  - In both timelines, each selected side of an edit has a bracket on the cut: ] on the outgoing side, [ on the incoming side.
+  - A glow is behind each bracket. The glow pulses about once a second.
+  - The bracket and its glow are green where that side has media to trim into, and red where it has none.
+- **Several selected edits** (Edit page, pp. 1079–1080):
+  - The Trim Editor shows the edit clicked last.
+  - When Ctrl+click takes that edit out, the Trim Editor closes. The other edits stay selected.
+  - `,` and `.` trim every selected edit in one step. Each roll and each side moves by the full amount.
+  - Two Out sides on Track 1 each get the full amount. The later clips move by the sum.
+  - A drag on a selected edit trims every selected edit. Each roll moves by the full drag.
+  - Ripple trims on one track share the drag. The frames go to the edits one at a time, from left to right (p. 1079).
+  - After the drag, no edit is selected.
+  - A drag on an edit that is not selected trims only that edit. After it, no edit is selected.
+  - A roll and a side cannot move together (p. 1079). With both kinds selected, a trim does nothing.
+  - U changes the side of every selected edit (p. 1080).
+  - Dynamic Trim (J, K, L) trims every selected edit by the same amount (p. 1080).
+  - Out sides and In sides move in opposite directions (p. 1080).
+  - vidcut: the side of the edit clicked last, or of the edit dragged, follows the key or the pointer. (not measured)
+  - vidcut: the handles and buttons of the Trim Editor trim only the edit that it shows. (not measured)
+
+### 8.2 Moving clips (pp. 720–723)
+- **Onto another Track 1 clip, released quickly:** the clip replaces that clip and ripples.
+- **After a hover:** it overwrites the middle of the target and splits it. On Track 1, the gap that it leaves closes.
+- **Over the edge of a neighbor, with the pointer not on the neighbor** (p. 722):
+  - The overlapped part of the neighbor is overwritten.
+  - The gap left behind closes.
+- **Onto an edit point** (it highlights): insert-at-edit.
+  - The gap left behind closes.
+  - Later clips move with their attached clips.
+- **A Track 1 clip dropped onto another track:** it can only overwrite (p. 721). Track 1 closes up behind it.
+- **Higher-track clips:** they move freely, and leave gaps.
+- Moves between tracks: D25.
+
+### 8.3 Copy, cut, paste (p. 723)
+- Ctrl+C copies.
+- Ctrl+X cuts, and closes the gap with a ripple.
+- Ctrl+V pastes at the playhead on the tracks that the clips came from.
+  - The manual says that the paste overwrites (p. 723).
+  - **Measured in Resolve Studio 21.2.1:**
+    - On the Edit page, the paste overwrites (4 cases). It does not follow the destination controls.
+    - On the Cut page, a clip from V1 is pasted as an insert on V1 and A1 (3 cases). The later clips move by the length of the paste.
+      - A clip on V2 after the playhead moves with V1. A clip on V2 over the playhead keeps its place, and it is not cut (2 cases).
+    - On the Cut page, a clip from V2 is pasted on V2 as an overwrite. V1 does not move (2 cases).
+    - Auto Select on or off does not change the paste on either page (3 cases).
+    - After each paste, the playhead is at the end of the pasted clip, and the pasted clip is selected.
+    - Not measured: several clips copied together, a paste into another timeline, and a paste with a clip selected ([todo](../todo/edit-page.md)).
+  - vidcut: Ctrl+V on the Cut page sends `edit.paste` with `insert`. With a clip from V1, it inserts as an edit on Track 1 does (D21). Else it overwrites.
+  - On the other pages, the paste overwrites.
+
+### 8.4 Delete (pp. 721, 724–725)
+- Delete removes the selected clips.
+- The manual says that a delete on Track 1 closes the gap. Its caption says that the clips over the later clips move with them (p. 725).
+  - The measurement below shows that a clip over the gap keeps its place. Track 1 closes only up to the end of that clip.
+- On the Edit page, the Delete key of a Mac lifts the clips and leaves a gap. Forward Delete ripples (p. 909).
+- **Measured in Resolve Studio 21.2.1, with one clip selected:**
+  - On the Cut page, Delete, Backspace and Shift+Backspace do the same thing (3 cases each).
+  - On the Cut page, a delete on Track 1 closes only the part of the gap that is empty on all tracks. It closed 41, 81, 96 and 0 frames (4 cases).
+    - The clips on other tracks over the gap keep their place and their frames.
+    - The clips after the gap move back with Track 1.
+  - On the Cut page, a clip on another track over Track 1 goes, and nothing moves (1 case, D22).
+  - On the Edit page, Delete and Shift+Backspace ripple. They take the frames of the clip out of all tracks (3 cases).
+    - A clip of another track inside these frames goes. A clip over their start or their end is cut short. A clip over all of them is cut in two.
+  - On the Edit page, Backspace removes the clip and leaves a gap (3 cases).
+  - Alt+Delete does nothing on both pages (3 cases each). vidcut: it lifts (D9).
+  - After a ripple, the playhead moves by one rule on both pages (21 more cases). Let the delete take out the frames from a to b − 1:
+    - A playhead at b or after moves left by b − a. It stays on the same frame of the clip or the gap after the cut (8 cases).
+    - A playhead from a to b − 1 goes to a, the first frame after the cut (13 cases).
+    - A playhead before a stays (3 cases). It can stay past the new end of the timeline.
+    - Where no frames go out, the playhead stays. An example is a clip over Track 1 on the Cut page (2 cases).
+    - The delete of a gap follows the same rule (2 cases).
+  - vidcut: `edit.delete` and `edit.close_gap` move the playhead by this rule. With several cuts, each cut moves it in turn (not measured).
+  - Not measured: a locked track, clips selected on two tracks, and Delete with an edit or a gap selected ([todo](../todo/edit-page.md)).
+  - The Sync Lock of the tracks in these cases is not recorded.
+- vidcut: `edit.delete` does the rule of the Cut page. With `across`, it does the rule of the Edit page.
+  - The Edit page sends `across` for Delete and Shift+Backspace. Its Backspace sends `lift`.
+  - Ctrl+X and the other pages use the rule of the Cut page (not measured).
+- With a timeline In/Out set, it removes that range (D68).
+- D disables or enables the video of a clip.
+- Right-click > Mute silences the audio of a clip.
+
+### 8.5 Split (pp. 646, 723, 950)
+- The Split button, Split Clips, or Ctrl+\ splits at the playhead.
+- Join Match Edit Clips (Timeline Actions) joins the parts of a split clip back into one clip (D49).
+
+### 8.6 Trimming (pp. 693, 716, 718, 726–732)
+- These rules are for the Cut page.
+  - On the Edit page, the tool decides the trim: Selection (A), Trim (T), Dynamic Trim (W) or Blade (B) (pp. 827–828, 950, 1061–1063, 1085).
+  - The Trim tool also slides a clip, and Selection resizes with no ripple (p. 1061).
+- **The pointer position selects the operation:**
+  - **Clip edge: resize.**
+    - A tooltip shows the frame delta and the new duration.
+    - On Track 1 with Ripple On, it ripples. On other tracks, only that clip changes.
+  - **Edit center: roll.**
+    - Trim > Roll > Start to Playhead next to a gap moves only the picture edge. The sound stays.
+    - `edit.roll` and `edit.roll_to_playhead` do this.
+    - The Trim menu has Roll > Start to Playhead and End to Playhead (Edit page, p. 1088).
+    - **Measured on the Cut page of Resolve Studio 21.2.1:**
+      - With nothing selected, Start to Playhead rolls the start of the Track 1 clip under the playhead to the playhead. End to Playhead rolls its end (5 cases).
+      - The picture and the sound roll together, and the playhead stays.
+      - With a clip selected, only that clip rolls, without its linked sound. The sound goes out of sync, and the link stays (3 cases).
+      - Thus the roll acts on the selection: a click on the Cut page selects the picture alone.
+      - With a clip selected and the playhead outside it, nothing changes (1 case).
+      - Not measured: a roll past the end of the source, and these items on the Edit page.
+    - vidcut: `edit.roll_to_playhead` rolls only the given clips that the playhead is in. On the Cut page, the menu sends the selected clips with `alone`.
+    - The total duration stays the same.
+    - A white overlay shows the available handle media.
+  - **Slip handle at the clip center: slip.** Several selected clips slip together.
+  - **The edge of a linked sound clip on an audio track: audio-only roll**, a J/L cut (§8.7).
+- **Safe Edit** (option, p. 732):
+  - A trim stops at the neighbor clip, with a small timer on the cursor.
+  - Continue the drag to overwrite the neighbor.
+- **Trim to Audio** (option, p. 718):
+  - It is off at first.
+  - During an edge trim, a roll or a slip, the clips that change show only their sound.
+  - The sound is a waveform the full height of the track, about the middle of the track.
+  - A roll changes both clips. A slip changes each slipped clip.
+  - The track height does not change. The view goes back at the end of the drag.
+  - The audio-only roll (§8.7) and Dynamic Trim do not change the view.
+- **Trim Editor** (pp. 729–730; D52):
+  - On the Edit page, a double-click on an edit opens it in the place of the Source Viewer (pp. 1067–1068).
+  - Measured on the Edit page of Resolve Studio 21.2.1: only a double-click on an edit opens it (2 cases).
+    - A click on an edit, V and a click in Trim mode do not open it (4 cases).
+    - It takes the place of both viewers: one wide viewer with the outgoing and the incoming frame. A close button is at the top left, and trim buttons are under it.
+    - A double-click on a clip opens the clip in the Source Viewer (1 case).
+  - vidcut: on the Edit page, the Trim Editor shows only after a double-click on an edit. It shows in the Timeline Viewer ([todo](../todo/edit-page.md)).
+  - It shows while an edit is selected and the player is stopped.
+  - The Viewer shows the last frame of the outgoing clip beside the first frame of the incoming clip.
+  - Under these two frames are two filmstrips: the outgoing filmstrip on top, and the incoming filmstrip below it.
+  - Each frame has a number, counted from the position of the edit when the editor opened.
+  - A bar in the color of the clip is under the frames of the clip. A grey bar is under the frames past its edge.
+  - The handles stay at the centre, and the filmstrips slide under them, as far as the media allow.
+  - The top handle trims the outgoing Out. The bottom handle trims the incoming In. The white handle between them rolls.
+  - While you drag a handle, the timeline shows the trim as it will be.
+  - The release of the handle applies the trim.
+  - A handle turns red where its side has no more media.
+  - A pair of ±1-frame buttons is on each side of the transport.
+  - The left pair nudges the Out, and the right pair nudges the In. With both sides selected, they roll.
+  - An edit with a dissolve shows the dissolve between the filmstrips, several frames to a cell.
+  - A drag on either end of the dissolve makes it longer or shorter about the edit.
+  - Esc or Close deselects the edit.
+- **Trim Start/End to Playhead** (Edit Actions, p. 729): moves the head or the tail of a clip to the playhead.
+- **Change Clip Speed** (R†): a speed, reversed or not, or a freeze frame, for each selected clip (D48).
+  - The Speed Change controls of the Inspector set the same (pp. 736–737).
+  - vidcut: the Speed section of the Inspector tab.
+    - It has no Pitch Correction. Sound always keeps its pitch (D48).
+    - Ripple Timeline starts as Ripple On. A change of it applies to the Inspector only.
+  - vidcut: the window also sets Retime Process ([§8.15](transform.md#815-transform-and-crop-pp-766768)), for the selected clips with a picture.
+  - Keyframes: Maintain Timing or Stretch to Fit (p. 1217).
+    - Maintain Timing keeps each keyframe at its frame of the clip.
+    - Stretch to Fit keeps each Transform, Crop and Composite keyframe on its source frame. The volume, the pan and the effects keep their timing.
+    - Thus at twice the speed, the keyframes are half as far apart. Their handles change in the same ratio.
+    - A change of direction puts the keyframes in the opposite order. Their In and Out handles change places.
+    - A freeze frame keeps the timing. A clip that was a freeze frame keeps it too.
+    - `edit.change_speed` takes `keyframes`: `maintain` or `stretch`.
+- **Change Clip Duration** (Ctrl+D, p. 693):
+  - It takes frames or a timecode, or 1, 5 or 15 seconds, for each selected clip.
+  - End runs to the end of the media.
+  - A duration longer than the media stops at the end of the media. No error shows.
+  - On Track 1 it ripples, also with Ripple On off.
+  - **Extend Beyond Clip Length** (checkbox):
+    - It is off at first. The dialog keeps its state, also after Cancel.
+    - On Track 1, the rest of the duration becomes a gap after the clip. The later clips move by the full amount.
+    - On other tracks, the clip runs to the end of its media and overwrites the start of the next clip. No gap is added.
+- **Dynamic Trim** (W, pp. 730–732):
+  - The Edit page has it too (pp. 1085–1086). There, S switches between slip and slide.
+  - W toggles the mode, and shows the timeline.
+  - The playhead turns yellow.
+  - It goes to the selected edit (Out, In or both by U), else to the edit nearest the playhead. The Trim Editor shows that edit.
+  - Or it goes to the edge of the selected clip that is nearer the playhead.
+  - Then J/K/L trim the edit, or slip or slide the selected clips, instead of playing.
+  - Right-click the button to select slip or slide.
+  - With nothing selected, J/K/L play.
+  - A slide keeps the media of a clip. It makes the clip before it longer as it makes the clip after it shorter (p. 731).
+    - On a side with a gap, the gap changes in place of a clip.
+    - The slide stops one frame short of an earlier clip that does not touch it. It stops at the timeline's start.
+    - A slide right stops in the same way at a later clip.
+    - A clip with a gap on both sides also slides. Each gap changes by the amount of the slide, and the other clips do not change. Measured in 3 timelines, both ways.
+  - In Slide, L slides the clip right and J slides it left. The clip keeps its source frames. Its left offset did not change in 6 slides.
+  - In Slip, L slips the content right, to earlier frames, as a drag does.
+  - Space plays around the playhead, and Up/Down go to another edit (D32, [gotchas](../gotchas.md#resolves-edits)).
+  - W again deselects the edit.
+
+### 8.7 J/L cuts (p. 728)
+- A J or L cut is a linked sound clip that starts or ends at a different time than its picture clip.
+- Hover over an edit in the band of a main track until the cursor shows a note. Then drag (p. 728).
+  - Enlarge Track makes the band larger. It is not necessary.
+- Only the sound edits move. Each linked sound clip of the picture rolls on its audio track. The picture clips do not change.
+- A click selects that audio edit, and `,` / `.` move it (D20).
+- The edit needs sound on one side only.
+  - With sound on the outgoing side only, the sound goes on past the picture, into a gap of the audio track.
+  - With sound on the incoming side only, the sound starts before the picture.
+  - vidcut stops the edit at the nearest sound on the track, at the timeline's start and where the media runs out.
+
+### 8.8 Snapping (pp. 716–717)
+- N toggles snapping.
+- Clip edges, markers, the playhead and the timeline In/Out snap to each other.
+- A white line shows the snap.
+- N pressed during a drag applies to that drag only. N pressed between drags stays.
+
+### 8.9 Markers (pp. 718–719)
+- M adds a marker at the playhead, or edits the marker there.
+- A double-click on a marker opens the marker dialog. The dialog has a button for each marker color (p. 1016).
+- Shift+Up/Down jumps between markers.
+- You can drag markers.
+- Alt+M deletes the marker at the playhead. Delete removes the selected markers.
+- In the Source Clip viewer, M, Alt+M and Shift+Up/Down act on the markers of the clip in the viewer (p. 1013).
+  - A second M on the same frame opens the marker dialog.
+  - `markers.add`, `markers.list` and `markers.remove` with `media` do this. `player.seek` moves the playhead.
+
+### 8.10 Undo (pp. 651–652)
+- Ctrl+Z undoes, and Ctrl+Shift+Z redoes. The number of steps has no limit.
+- Edit > History lists the last twenty steps:
+  - The newest step is on top.
+  - The current step has a check mark.
+  - The steps that can be redone are also in the list.
+  - Select a step to undo or redo to it.
+- Open History Window, at the bottom of that menu, lists all the steps:
+  - The oldest step is on top, from Original. Original is the project before all the steps.
+  - The current step has a dot.
+  - The steps that can be redone are grey.
+  - A click on a step goes to it immediately.
+- Resolve clears the undo history when the project closes (p. 651).
+- In Resolve, only Append names the media in a step. Edit > Undo and Redo do not tell what they would undo or redo. Ctrl+Z shows nothing.
+- The History window of Resolve lists only labels.
+- Resolve has named timeline backups, as copies beside the project.
+- A new change discards the steps that could be redone. vidcut keeps them as a version (vidcut's versions, below).
+- Details: D55.
+- **The playhead after an edit, an undo and a redo** (measured in Resolve Studio 21.2.1, on the Edit page):
+  - Insert, Overwrite, Place on Top, Ripple Overwrite and Append at End put the playhead at the end of the new clip.
+    - This is 3 or 4 cases for each edit.
+  - With a timeline In and no Out, Insert, Overwrite and Place on Top go at the In (3 cases).
+    - The playhead goes to the end of the new clip, also when it was after the In.
+    - The edit clears the In. One undo puts the In and the playhead back.
+  - Replace, Split and Delete do not move the playhead (4 cases).
+  - Ripple Delete moves the playhead by the rule of §8.4 (22 cases).
+  - After an edit that moved the playhead, one undo puts the playhead where it was before the edit (43 cases).
+    - This is so also when the user moved the playhead after the edit (3 cases).
+    - Thus the undo sets the old frame. It does not move the playhead back by the distance of the edit.
+  - Several undos in a row put the playhead at the frame before the oldest undone edit that moved it (5 cases). An undone split does not move it.
+  - A redo puts the playhead where the edit put it (5 cases). This is so also when the user moved the playhead before the redo (3 cases).
+  - Several redos in a row put the playhead at the frame after the newest redone edit that moved it (3 cases). A redone split does not move it.
+  - The undo and the redo of an edit that did not move the playhead do not move it (3 cases: Replace, Split and Delete).
+  - The edit, its new tracks and its move of the playhead are one undo step.
+  - A jump to a step in Edit > History acts as the same undos or redos in a row (4 cases).
+  - The I key makes an undo step, "Mark In at" a frame. Thus the timeline marks are undo steps.
+  - vidcut: a step keeps the frames of the playhead before and after an edit that moved it. Undo, redo and a jump in the history put the playhead by the rules above.
+    - A drag onto the timeline does not move the playhead. Thus its undo does not move it either.
+    - An edit without a GUI has no playhead. Its undo in a GUI does not move the playhead.
+    - `marks.set` makes an undo step.
+- **vidcut's undo history:**
+  - The history lives inside the `.vidcut` file. Thus it stays after a restart, between CLI runs, and when the file moves.
+  - It keeps up to 131,072 steps ([design/requests.md](../design/requests.md#undo-history)).
+- **vidcut's step labels:**
+  - A step tells what it did and by how much. It gives the place as a timecode and a track.
+  - It names the clip by its name, else by the name of its media. An example: "Trim the end of Interview.mp4 by -12 frames at 00:01:02:10 on V1".
+  - A request that sets values names each field that changed, with its old and new value. An example: "Title “Intro”: Size 10% → 14%, Color usual → #ffd700".
+    - "usual" is the value of a field that has no value of its own. "none" is a mark that is not set.
+    - A `style` replaces the whole style. Thus the step also names a style field that the request leaves out, which goes back to "usual".
+    - Word Times and a `look` show only their name. A list of filler words shows its number of words.
+    - With three changed fields or more, the step names only the fields. A field that shows only its name does not count.
+    - When the old values of the clips or media are not all the same, the field shows only its new value.
+    - The boxes of a Dynamic Zoom show their old values only when the clip had a Dynamic Zoom. Else the step says "Dynamic Zoom off → on".
+    - `tape.marks.set` shows only the new marks. The label of `preferences.set` lists the new values.
+  - An `apply` batch lists its commands under it. Each command is named against the project after the commands before it.
+  - Edit > Undo and Redo name the step.
+  - Ctrl+Z and Ctrl+Shift+Z tell what they undid or redid. For a short time, they also outline where it was in the timeline (D55).
+- **vidcut: who made a step, and when:**
+  - Each step keeps who made it, and when.
+  - The maker can be the GUI, the CLI, or an MCP client by its own name.
+  - The maker can also be another program over IPC, or a program that wrote the project file.
+  - A script or an agent on the CLI names itself with `--client` (`VIDCUT_CLIENT`).
+  - The History window puts a badge on the steps that the GUI did not make. It tells how long ago each step was made.
+  - The window marks where each GUI session started ("Opened Tue 14:02").
+  - Steps that one client made in a sequence fold into one row, for example the forty edits of an agent.
+  - The row opens to show the steps. Its Undo all button goes back to before the first step.
+  - `history.get` gives all of this. `history.go` goes to any step.
+- **vidcut's History window:**
+  - It is a window of its own. Edit > History > Open History Window opens it.
+  - When the pointer is on a step, the timeline shows the state after that step. This works in the panel and in Edit > History.
+    - The project does not change.
+    - The timeline also outlines what the step changed. If that part is off screen, the lower timeline scrolls to it.
+    - A jump to a step puts the playhead as the same undos or redos in a row do.
+  - In the panel, Up and Down step through the history in the same way. Enter goes to the step. Esc comes back to the current state of the project.
+  - Copy as Command in the right-click menu of a step copies its request as a `vidcut rpc` command.
+  - A step that another program made by writing the project file has no request, and no Copy as Command.
+  - When the current step is older than the newest twenty, Edit > History lists the twenty steps around the current step.
+- **vidcut's versions:**
+  - The steps that a new change discards stay in the history as a version.
+  - The version shows under the step that it branched from ("2 undone steps, replaced 5 min ago"), with Restore this version.
+  - Restore brings the steps back. It keeps the steps that replaced them as a version of their own.
+  - A version replaced inside another version comes back with it in one step.
+  - When the pointer is on a step of a version, the timeline shows the state at that step.
+  - `history.get` lists the versions. `history.restore` restores one.
+- **vidcut's names:**
+  - Mark This Version… gives a name to a step of the history ("Before the silence cut").
+  - It is in Edit > History, on the Mark… button of the History window, and in the right-click menu of a step.
+  - The name shows on its step as a flag. Find finds it, and a click goes to it.
+  - Names stay with the history across runs. They do not change the project.
+  - `history.mark` and `history.unmark` do the same.
+- **vidcut's find, filter and revert:**
+  - The History window finds steps by their words or names.
+  - It filters steps by kind (trims, deletes, dissolves…) and by who made them, also in the versions.
+  - The right-click menu of a step has Revert This Step (`history.revert`).
+  - Revert This Step undoes only the change of that step, as a new step. It keeps the steps after it.
+  - It refuses when a later step changed what the step changed. The refusal names the later step.
+  - When the pointer is on a step, the window tells what changed since that step. An example: "Since this step: 5 clips moved, 2 deleted, 3 dissolves added".
+  - For a step still to redo, it tells what a redo to that step brings ("Redoing to here: 1 clip added").
+  - For a step of a version, it tells what a move there brings ("Restoring to here: …").
+
+## Decisions
+
+- **D2. What Split cuts.**
+  - Split cuts the selected clips under the playhead, if there are any.
+  - Else it cuts every clip under the playhead on every unlocked track.
+  - This is the rule of the Cut page. The Cut chapters say only that Split cuts at the playhead (p. 723).
+  - On the Edit page, the manual says that Split cuts the clips of each track with Auto Select on (p. 950).
+  - Measured on the Edit page of Resolve Studio 21.2.1: the rule above holds (7 cases). Auto Select does not change it (3 cases).
+  - After a cut of selected clips, the left halves are selected (2 cases). After a cut with nothing selected, nothing is selected (4 cases).
+  - A selected clip that the playhead is not in stays selected (1 case).
+- **D4. Trim Start/End to Playhead.**
+  - It applies to the selected clips.
+  - With no clip selected, it applies to the Track 1 clip under the playhead.
+- **D9. Lift on Track 1.**
+  - Alt+Delete lifts, and leaves the gap, as Alt stops the ripple during a trim.
+  - In Resolve, Alt+Delete does nothing on the Cut page and on the Edit page (3 cases each). Thus this lift is an extra.
+  - With Ripple On off, Delete also lifts. On the Cut page, the Ripple button is on at first. Off, Delete, Backspace and Shift+Backspace lift (3 cases).
+  - The Cut chapters give no lift. On the Edit page, Backspace lifts (§8.4).
+- **D14. J/L cuts at an edit point.**
+  - A J/L cut (§8.7) is a roll of the edit between two sound clips on an audio track. The picture cut stays.
+  - With a gap on one side, the sound clip on the other side moves its edge alone. It stops at the nearest sound on the track.
+  - Reason: the clips on a track do not overlap.
+- **D19. Trimming with the pointer.**
+  - Edges follow the movement of the pointer from the press, snapped (§8.8).
+  - A trim, roll, slip or J/L cut stops where the media runs out. It does not fail.
+  - Safe Edit (p. 732) holds an edge at the neighbor for 0.6 s. Continue to push to override it.
+  - A drag on empty space scrubs in the upper timeline, and draws a marquee in the lower timeline.
+- **D20. Keyboard trimming.**
+  - With an edit selected (V, U or a click), `,` and `.` trim it by a frame, or with Shift by 5 frames.
+  - They trim the Out, the In or both.
+  - They are the nudge keys of the Edit page (pp. 945, 1069–1070). There, Shift moves 5 frames at first. A preference sets this length.
+  - The Cut chapters give no such keys. The keyboard trimming of the Cut page is Dynamic Trim (D32).
+  - Measured in Resolve Studio 21.2.1 with an edit selected, on the Cut page and on the Edit page:
+    - `,` and `.` trim 1 frame. Shift+`.` and Trim > Nudge > Multiframe trim 5 frames (4 cases on each page).
+    - The playhead does not move.
+    - A roll moves the edit and nothing else (3 timelines on each page).
+    - On the Edit page, two rolls selected with Ctrl+click trim together (1 timeline).
+    - On the Cut page, a Ctrl+click or a Shift+click on a second edit replaced the selection (8 tries on 2 timelines). `.` then rolled only that edit (5 cases).
+      - 1 other case trimmed both rolls. Thus a trim of two edits on the Cut page is not measured ([todo](../todo/edit-page.md)).
+      - vidcut: on each page, Ctrl+click adds an edit to the selection, and `,` and `.` trim all the selected edits.
+    - On the Cut page, one side of an edit ripples: the later clips move (3 cases).
+    - On the Edit page in Selection mode, one side does not ripple. It cuts into the next clip, or it leaves a gap (3 cases). The manual says the same (p. 945).
+    - vidcut: on the Edit page, `,` and `.` send `edit.trim` with `ripple` off. vidcut has no Trim mode yet ([todo](../todo/edit-page.md)).
+    - On the Cut page, `.` with a clip selected moves the clip and its linked sound 1 frame later (2 cases). On Track 1, it writes over the next clip and leaves a 1-frame gap.
+    - vidcut: on the Cut page, `,` and `.` with clips and no edit selected send `edit.move` with `overwrite`. `,` moves 1 frame earlier, and Shift moves 5 frames (not measured).
+    - Not measured: Shift+`,` as a key, one side with a Ctrl+clicked edit, and `,` with a clip selected. On the Edit page, `.` with a clip selected ([todo](../todo/edit-page.md)).
+  - On a J/L handle, they move the audio edit, and leave the picture cut (D36).
+- **D25. Moving clips between tracks.**
+  - A move gives positions as they are before the move.
+  - A Track 1 clip moved to another track lifts out. With Ripple On, Track 1 closes up.
+  - Clips moved onto Track 1 insert or overwrite (§8.2).
+  - Video cannot go onto an audio track.
+  - A selection across tracks moves only along them.
+- **D32. Dynamic Trim** (pp. 730–732).
+  - L or J runs the trim at shuttle speed. Repeat the key for 2× up to 64×.
+  - The run continues until the media or a neighbor runs out.
+  - During the run, it plays with sound, at that speed, what the trim changes under the playhead:
+    - A roll, or the In side, plays the incoming clip on from the cut.
+    - The Out side plays the outgoing clip.
+    - A slide plays the clip beside the edge that the playhead is on.
+    - A slip plays the clip alone, as the timeline plays it. It plays backward when L moves the clip right.
+  - Loop does not wrap the run.
+  - When the mode starts and when a run starts, the playhead goes to the edit. Or it goes to the edge of the first selected clip nearer the playhead.
+  - During the run, the playhead moves with the edit, or with the edge of a sliding clip.
+  - On the In side (Ripple On) and in a slip, the playhead stays.
+  - During the run, the viewer shows the exact frames on both sides of the edit.
+  - For a slip or a slide, it shows four frames: the first and last frames of the clip, over the frames before and after it.
+  - During the run, the timeline shows the clips as the trim leaves them.
+  - While no run occurs, the Trim Editor shows for an edit, and the viewer shows for clips.
+  - K, Space, W, Up/Down and the end of the media stop a run.
+  - They apply the run as one request, and one undo step.
+  - In Resolve, a run that reaches the end of the media or of a neighbor just stops, and nothing tells why.
+  - vidcut: there the cut turns red, and the viewer tells why until the next trim. The message is in the line of the Trim Editor or under the picture.
+  - K held with a tap of J or L trims one frame.
+  - K held with J or L held trims at half speed, until one key is released (D54).
+  - `,`/`.` trim as usual (D20).
+  - While no run occurs, Space plays from 2 s before the playhead to 2 s after it. Then it puts the playhead back.
+- **D36. Which track an edit point is on** (pp. 696, 720, 729–732).
+  - The Smart Indicator, Smart Insert and the alignment of Place On Top use the edits of Track 1, the main story.
+  - V, Up and Down use the edits of all tracks. Measured in Resolve Studio 21.2.1 on both pages:
+    - V selects the edit nearest the playhead, and moves the playhead to it (3 cases on each page).
+    - Up and Down move the playhead to the previous or the next edit (9 presses).
+    - On the Edit page, a selected edit moves with the playhead, also to another track (3 presses). On the Cut page, it stays (4 presses).
+    - With nothing selected, Down selects nothing (1 case).
+    - vidcut: of the tracks with an edit there, V takes the lowest video track.
+    - At an equal distance from two edits, V selects the earlier edit (6 cases on each page).
+      - The timeline start counts as an edit, and it wins a tie (1 case on each page). The end does not win a tie (3 cases on each page).
+      - This is not the rule of Smart Insert, which takes the later edit (§7.2).
+    - Not measured: Up and Down with a clip selected.
+  - An edit selected by a click stays on its track for `,`/`.`, U, the Trim Editor and Dynamic Trim.
+- **D48. Clips at another speed** (§1, §8.6; D40; [gotchas](../gotchas.md#resolves-edits)).
+  - A clip's speed comes from Change Clip Speed, the Speed section of the Inspector, speed keyframes, or an OTIO file.
+  - The speed applies wherever its pictures and sound go.
+  - Change Clip Speed takes 0.01% to 100000%, forward or backward.
+  - It also takes 0, which freezes the frame under the playhead.
+  - It gives the whole clip one speed. The speed keyframes of the clip go.
+  - Without ripple, the clip keeps its length. With ripple, it keeps its source, and later clips follow.
+  - Each frame shows the source frame in which its stretch of the source starts.
+  - Backward, it shows the bottom of the stretch, as Resolve shows it.
+  - This is Retime Process at Nearest. The other processes make the frames between the source frames (deviation X15).
+  - Sound keeps its pitch, and plays reversed when backward. A freeze is silent.
+  - Edits count frames through the speed.
+  - **A speed under 0.01%, or 0.** These rules are for a clip with no speed keyframes. `speed.set` follows them:
+    - The speed gives a freeze frame, the same as 0.
+    - The clip keeps its length, and the next clip does not move. Ripple on or off gives the same result.
+    - With the playhead inside the clip, the clip splits at the playhead.
+      - The left part keeps its speed.
+      - The right part is a freeze frame of the source frame at the playhead, up to the clip's old end.
+      - The linked audio splits at the same frame and takes the same speeds.
+    - With the playhead on the clip's first frame, the whole clip is a freeze frame of its first source frame.
+    - With the playhead on the clip's last frame, the right part is a freeze frame of 1 frame.
+    - With the playhead after the clip, the whole clip is a freeze frame of its last source frame.
+    - vidcut: `speed.set` refuses such a speed on a clip with speed keyframes, or with the playhead before the clip (not measured)
+  - **Speed keyframes:**
+    - A speed keyframe cuts a clip into two sections. Each section has a speed of its own. The sound of the clip gets the same sections.
+    - A new speed keyframe gives both sections the speed of the section that it cuts.
+    - Each timeline frame shows `floor` of its source position plus 0.002 frames. The source position is on the line of its section.
+      - Thus a position that is 0.002 frames or less below a whole number shows that number.
+      - The amount is in frames, whatever the frame rate.
+    - An eased speed keyframe changes the speed on a curve. Let k be its frame and s its source position.
+      - v0 and v1 are the speeds before and after it. a and c are the frames of its handles, a before k and c after k.
+      - From k + a to k + c, the curve is a cubic Bezier curve. Its points are (k + a, s + a × v0), (k, s), (k, s) and (k + c, s + c × v1).
+      - Outside that range, the curve stays on the lines of the sections.
+      - A handle on one side alone gives the straight line again.
+    - Resolve shortens a handle that reaches past the speed keyframe next to it. An OTIO import does this, and the export has the short handles.
+      - The clip's first frame and its end count as speed keyframes.
+      - Where the handles of two eased speed keyframes overlap, the later speed keyframe's handle keeps its length, up to the section. The earlier handle gets the rest of the section.
+      - The value of a handle changes with its length.
+    - A section that plays backward uses the same `floor`. Thus where the clip turns, the speed keyframe's own source frame shows once.
+    - An eased speed keyframe where the clip turns gives a smooth turn, on the same curve. The picture slows down, stops and goes back.
+    - A change of a section's speed moves the later speed keyframes and the clip's end. Their sections keep their speeds.
+    - The freeze button holds the frame under the playhead for 2 seconds of the timeline. It adds a section at 0% and a speed keyframe after it.
+    - Delete Keyframe removes the speed keyframe at the playhead, or else the nearest one before the playhead.
+    - The section that is left goes in a straight line between the speed keyframes on its two sides. The clip keeps its length.
+    - Trims and splits keep all the speed keyframes, also those outside the clip. They stay on the retimed source.
+    - A keyframe of the clip stays on its frame of the clip when a section's speed changes.
+    - The OTIO export writes the speed keyframes as the `Key Frames` of a `TimeEffect`, in seconds from the media's first frame.
+      - An eased key is `[output, source, true, a, a × v0, c, c × v1]`, and `Retime Mode` is `SPEED`. The import uses only a and c.
+  - **Timeline:** a clip with speed keyframes has a strip at its top.
+    - The strip shows the speed of each section, and a line at each speed keyframe.
+    - A click on a speed opens a list: 20%, 30%, 40%, 50%, 60%, 70%, 100% and Set.
+    - Set opens the Set Speed Change window, with a Speed field.
+    - Add Speed Point in the clip's right-click menu adds a speed keyframe.
+    - With the Keyframes tab and the keyframe tray closed, the keyframe items of the Mark menu act on speed keyframes.
+  - **Inspector:**
+    - The header of the Speed Change group has a keyframe diamond between < and > buttons. The diamond is red with the playhead on a speed keyframe.
+    - The speed tool of the viewer has its own Keyframe button.
+    - Change Speed and Frames per Second show and change the speed of the section under the playhead.
+    - The Direction buttons act on that section. Reverse plays it backward to the media's first frame ([gotchas](../gotchas.md#resolves-edits)).
+    - The Duration field shows the length of the section or of the clip.
+    - The Ease list under Direction has Linear, Ease In, Ease Out and Ease In and Out.
+      - Each of the three eases sets only the speed keyframe at the start of the section ([gotchas](../gotchas.md#resolves-edits)).
+      - Its handles are 1/6 s before and after the speed keyframe at 30 fps.
+  - **In vidcut:**
+    - The Inspector's Speed section shows the section under the playhead. With the playhead outside the clip, it shows the nearest section.
+      - Speed and Frames per Second send `speed.set`. They are off when the section is frozen or plays backward.
+      - Freeze sends `speed.freeze`. Forward and Reverse send `speed.reverse`. They are off when the section is frozen.
+      - Reverse turns the section at the speed keyframe where it starts, and the first section at the one where it ends.
+      - The sections after it go on from where it stops, at their own speeds. Thus the picture does not jump.
+      - Ease sends `speed.ease` ([gotchas](../gotchas.md#resolves-edits)). Ease In eases the speed keyframe at the section's start, and Ease Out the one at its end.
+        - The list shows the eases of the section's two speed keyframes. It offers only the eases that they can take.
+      - An ease reaches 1/6 s before and after its speed keyframe, at each frame rate (not measured)
+      - An ease stops at the speed keyframes next to it and at the clip's edges, as in Resolve. Where two eases overlap, the later one keeps its length.
+      - vidcut applies this rule again after each edit that moves a speed keyframe.
+      - Duration is off on a clip with speed keyframes.
+      - Reset gives the whole clip 100%. Its speed keyframes go.
+      - Speed takes a typed value under 0.01%. On clips with no speed keyframes, it sends `speed.set` at the playhead.
+      - On a clip with speed keyframes, that value becomes 0.01%. A drag of Speed stops at 0.01%.
+    - The diamond adds or removes a speed keyframe at the playhead. The arrows move the playhead to the previous or next speed keyframe.
+    - The diamond is red on a speed keyframe. The other Keyframe buttons are orange on a keyframe (p. 1250).
+    - The list opens only on a section that plays forward. `speed.set` changes only such a section.
+    - Add Speed Point in the right-click menu adds a speed keyframe at the playhead.
+    - The Speed row of the Keyframes tab and the keyframe tray shows the speed keyframes ([gotchas](../gotchas.md#resolves-edits)).
+      - A speed keyframe does not move or copy. Its value is the speed of the section after it.
+      - Its ease menu has Linear and Ease In and Out ([gotchas](../gotchas.md#resolves-edits)).
+      - Ctrl+X leaves the selected speed keyframes in place, and they stay selected.
+      - A change of its value in the tab sends `speed.set`. The field takes 0.01% to 100000%.
+      - The field is off when the section is frozen or plays backward.
+    - With the tab and the tray closed, Mark > Add Keyframe (Ctrl+[) adds a speed keyframe at the playhead to each selected clip under it.
+      - With the tray open, the tab closed, and no row or keyframe selected, it does the same.
+    - Then Mark > Delete Keyframe (Alt+]) removes the speed keyframe at the playhead, or else the nearest one before it.
+    - Then Mark > Delete All Keyframes asks first. Then it removes all the speed keyframes of the selected clips.
+  - **Requests:** `keyframes.add` and `keyframes.remove` with the `param` `speed` add and remove speed keyframes.
+    - `speed.set`, `speed.freeze`, `speed.reverse` and `speed.ease` change the sections. All six act at a time, the playhead by default.
+    - `keyframes.add` skips a clip that cannot take a speed keyframe at `at`. It fails only when no clip can.
+    - `speed.reverse` turns a section at its speed keyframe ([gotchas](../gotchas.md#resolves-edits)).
+    - `speed.set` takes 0.01% to 100000% forward, in a section that plays forward.
+    - On a clip with no speed keyframes, `speed.set` also takes the speeds of `edit.change_speed`, and a speed under 0.01%.
+    - `speed.ease` eases the speed keyframes of a section. `keyframes.set` gives one speed keyframe `linear` or `ease_in_out`.
+    - `keyframes.list` gives `ease` `ease_in_out` for an eased speed keyframe.
+    - `keyframes.remove` without `frames` and `at` removes all the speed keyframes of the clips.
+    - `keyframes.list` gives each speed keyframe with the speed of the section after it.
+    - With ripple, the clip's length follows a change. Without ripple, the clip keeps its length.
+  - **Model:** a clip's speed is a list of sections on its retimed source (`Speed`, `Section`).
+    - The retimed source has one frame for each timeline frame. A trim or a split moves only the clip's place on it (`skip`).
+    - The keyframes of a clip with a speed are on its retimed source. Thus they stay on their frames of the clip.
+    - The sound of a clip plays through all its sections in one stretch, with its pitch kept. Thus a speed keyframe makes no click and no dip.
+    - Over an ease, the sound follows the curve one frame at a time.
+    - Where the clip turns, the sound of each side plays in one stretch, also backward.
+- **D49. What Join Match Edit Clips joins** (pp. 646, 950).
+  - The manual says only that it rejoins a split clip.
+  - Two clips join when the second plays on from where the first stops. Thus nothing seen or heard changes.
+  - That is, both clips are adjacent on one track, with the same media, speed and settings.
+  - No frames are missing, and no fade or transition is between them.
+  - With two or more clips selected, the selected clips that meet join.
+  - Otherwise the clips at the playhead join. They are selected as for Split (D2).
+  - The first part keeps its id.
+- **D52. When the Trim Editor shows** (§8.6; pp. 729–731).
+  - These are rules of the Cut page. On the Edit page, the Timeline Viewer shows two or four frames during a trim (pp. 1063–1067).
+  - The manual opens it with a double-click.
+  - Resolve shows it whenever an edit is selected and the player is stopped.
+  - A click on the edit, V or a double-click selects an edit.
+  - A click on a dissolve selects its edit and the dissolve.
+  - In both cases, an edit with a dissolve shows the dissolve (§8.6).
+  - Space plays the timeline as usual, through the edit, with the editor hidden.
+  - When play stops, the editor shows again, with the edit still selected.
+  - A drag on its handles trims at the scale of the lower timeline.
+  - A drag on the ends of a dissolve trims at the scale of the filmstrips.
+- **D55. Undo steps** (§8.10; pp. 651–652).
+  - The manual does not say what a step is, or how a step gets its name.
+  - Every request that changes the project is one step, an `apply` batch too.
+  - Undo and redo are not steps.
+  - Views are not steps: zoom, enlarged tracks, the selection.
+  - Original is the oldest state that the history keeps (§8.10).
+  - Resolve names a step by its kind ("Split Clips", "Remove clips", "Add Transition to Edit Points").
+  - vidcut's names tell more (§8.10).
+  - The steps that a new change replaces stay as a version (§8.10).
+  - A step can have a name (§8.10).
+- **D68. Delete with In and Out past the end** (§8.4; pp. 721, 724–725).
+  - The manual does not say what Delete does when the timeline In and Out are both past the end of the timeline.
+  - This occurs after cuts make the timeline shorter under them.
+  - Nothing is there to remove. Thus Delete takes the selected clips instead.

@@ -1,0 +1,225 @@
+# Stabilization, Smart Reframe and Input Sizing
+
+### 8.27 Stabilization (pp. 295, 737–738, 769, 923–924, 1209–1210, 3502–3503)
+
+- The manual:
+  - The Video Inspector of the Cut page and of the Edit page has a Stabilization section (pp. 737–738, 923–924, 1209–1210).
+  - The Stabilization tool of the Cut page viewer Tools has the same controls (p. 769).
+  - The Tracker palette of the Color page has them too, with a graph of the analysis (pp. 3502–3503). All of them set the same data.
+  - The method comes first. Then Stabilize analyzes the clip. Another method needs Stabilize again (pp. 737, 769).
+  - A change of any value needs Stabilize again (p. 769).
+  - Perspective takes out perspective, pan, tilt, zoom and rotation. Similarity takes out pan, tilt, zoom and rotation. Translation takes out pan and tilt (p. 737).
+  - The Color page also has Camera Gyro, for clips of some cameras with a gyroscope (p. 3502).
+  - The switch turns the stabilization off and on, to compare the two pictures (p. 737).
+  - Camera Lock takes out all camera motion. It turns off Cropping Ratio and Smooth (p. 737).
+  - Zoom enlarges the picture until no black edge shows. Off, the black edges show (p. 737).
+  - Cropping Ratio limits the correction. At 1.0 there is no correction. Lower values correct more and zoom more (p. 737).
+  - Smooth smooths the path of the camera. Higher values smooth more (p. 738).
+  - Strength multiplies the correction. At 0 there is no correction. A negative value inverts it (p. 738).
+  - The transform of the stabilization comes between Edit Sizing and Input Sizing. It refers back to the source, or to the output of the Fusion page (p. 295).
+- The controls and the result:
+  - The Mode menu has Perspective, Similarity and Translation. Perspective is the usual mode.
+  - The usual values are Camera Lock off, Zoom on, Cropping Ratio 0.500, Smooth 0.250 and Strength 1.000.
+  - Cropping Ratio and Smooth go from 0.25 to 1.0. Strength goes from −1 to 1. A typed value past an end takes that end.
+  - Camera Lock greys out Cropping Ratio, Smooth and Strength.
+  - After Stabilize, the button is grey until a value changes.
+  - The scripting API has no property of the stabilization.
+  - An OpenTimelineIO export keeps nothing of the stabilization.
+  - A higher Smooth gives a larger zoom.
+  - Cropping Ratio changes the zoom by 3 % or less on most clips.
+  - The smoothing follows a fast pan. Thus a pan of more than one picture width in 0.5 s does not make the zoom larger.
+  - The smoothing is local in time. A shorter part of the clip gets the same correction, except near its end.
+  - The order is correction, crop, transform.
+    - Zoom, Position and Rotation transform the stabilized picture.
+    - A crop after Stabilize does not change the correction. The crop edges stay at the same place in each frame.
+    - The zoom of the stabilization does not scale the crop. The transform moves the crop with the picture.
+  - With a speed of 50 % after Stabilize, timeline frame 2k shows the stabilized source frame k.
+  - Stabilize after a speed of 50 % moves the picture the same way, with a smaller zoom.
+- vidcut:
+  - `picture.stabilize` analyzes the clip and stores the correction on the clip, with the values that it used.
+    - It reads each frame of the source from the In to the Out of the clip. The source is the file, or the content of a compound clip.
+    - It reads the picture after the composition of the Effects page, before the crop and the transform. Thus it refers back to the source, as on p. 295.
+    - `mode`, `camera_lock`, `zoom`, `cropping_ratio`, `smooth` and `strength` set the values first.
+    - It returns the frames, the zoom, and the motion and the shake before and after the correction.
+  - `picture.set` with `stabilization` sets the values and the switch (`on`).
+    - A changed value changes nothing until `picture.stabilize` runs again. `picture.get` then shows `changed`.
+    - The switch acts at once.
+  - `picture.clear` with `stabilization` removes the values and the correction.
+  - `picture.set` and `picture.stabilize` refuse a value past an end, with the range in the error.
+  - Each run of `picture.stabilize` is one undo step.
+  - The Video tab of the Inspector has the Stabilization section: the switch, Reset, Mode, Camera Lock, Zoom, Cropping Ratio, Smooth, Strength and Stabilize.
+    - Stabilize is grey while the correction has the values that the section shows. It is grey while a stabilization runs too.
+    - Camera Lock greys out Cropping Ratio, Smooth and Strength.
+  - The correction comes first, then the crop, then the transform.
+    - The correction moves the source under the crop. The crop keeps its place, and the zoom of the correction does not scale it.
+    - A trim, a split, a slip or a speed change keeps the correction of each frame of the source.
+  - With Zoom on, one zoom for the whole clip keeps the black edges out of each frame.
+  - Camera Lock holds the view of the first frame of the clip.
+  - Measured by script, with `Stabilize()` of the scripting API and a source that shakes:
+    - A clip of a video file, a compound clip, a Fusion clip and a clip of an image sequence take a stabilization. The shake goes from 6.2 px to 2.0 to 2.7 px.
+    - In some frames, the correction of the compound clip and of the Fusion clip is not the same as on the file.
+    - A still and a Text+ title take it too. With no motion, their picture does not change.
+    - A Solid Color generator, a Text title, an Adjustment Clip and a sound clip refuse it.
+    - Not measured: whether the Inspector shows the Stabilization section for each kind of clip.
+  - vidcut: a clip of a file and a compound clip take a stabilization. The file can be a video, an image sequence or a still.
+    - A generator, a title and an adjustment clip refuse it.
+    - The correction of a compound clip is the same as on its file.
+    - vidcut has no Fusion clip. Text+ titles are open work ([todo](../todo/titles.md)).
+  - The viewer Tools have no Stabilization tool. The Color page has no Tracker palette.
+  - An OpenTimelineIO file of vidcut keeps the stabilization in the vidcut metadata of the picture. Other editors read nothing of it.
+  - [design](../design/analysis.md#stabilization) gives the method.
+
+### 8.30 Smart Reframe (pp. 735, 771–772, 815, 920, 956–957, 1208)
+
+- The manual:
+  - The Video Inspector of the Cut page and of the Edit page has a Smart Reframe section (pp. 735, 920, 1208). Only Resolve Studio has it.
+  - Smart Reframe reframes clips across a large change of the aspect ratio. Examples are a 16:9 shot in a 9:16 timeline, and a 4:3 shot in a 2.39:1 timeline (p. 735).
+  - First, the user makes a timeline of the new size. Its Mismatched Resolution is Scale full frame with crop (pp. 772, 956).
+  - Object of Interest has Auto and Reference Point (pp. 735, 920).
+    - With Auto, the Neural Engine analyzes the clip and chooses its most representative object.
+    - With more than one clip selected, Auto is the only item.
+    - With Reference Point, the user drags a box around the subject. The Target icon sets the viewer mode to Smart Reframe, which shows the box (pp. 772, 815).
+    - The Transform controls can move the picture first, when the subject is outside the frame (p. 772).
+  - Mode has Auto, Pan Only and Tilt Only (p. 735).
+    - Auto moves the picture across and up and down, as necessary.
+    - Pan Only moves it across only. Tilt Only moves it up and down only.
+  - Reframe starts the analysis. It can take some time (p. 735).
+  - The analysis locks onto the reference and tracks it where necessary. The picture pans to keep the reference in the new aspect ratio (pp. 772, 957).
+- The section:
+  - The Edit page Inspector shows the section as "AI Smart Reframe", in the Video tab. Both menus are at Auto first.
+  - The Target icon is grey with Auto. With Reference Point and the viewer control on, the viewer shows a box with four corner handles and a center dot.
+  - The first box is at the middle of the frame. It has 0.3 of the width of the frame and 0.75 of its height. Then the box stays where the user left it, also on other clips and timelines.
+  - A drag of a corner of the box changes its size, and its center stays.
+  - With more than one clip selected, Object of Interest is grey at Auto. Reframe reframes each clip.
+  - Reframe of one clip shows no progress window.
+  - Reframe of many clips shows a window: "Analyzing N of N clips", the speed, the time left and Cancel.
+  - One undo removes all the keyframes of a Reframe. The name of the undo step is "Smart Reframe".
+- The move:
+  - Reframe sets Position keyframes. The zoom stays, with no keyframes.
+  - The picture moves only on an axis where it is larger than the frame. It always covers the frame on that axis.
+    - At Crop, the picture can be larger than the frame on both axes. It then moves on both axes.
+    - On an axis with no room, the keyframes are at 0. This holds for Auto, Pan Only and Tilt Only, also from another start Pan or Tilt.
+    - With no room on either axis, Reframe sets three keyframes at 0: on the first frame, near the middle and on the last frame.
+  - Pan Only and Tilt Only keep the other axis at its start value, also when that axis has room.
+    - With a rotation, Pan Only changes only Position X, and Tilt Only changes only Position Y.
+  - The keyframes are at the frames where the move bends, not on a fixed grid.
+  - The same shot gives the same keyframes, as fractions of the picture, at two sizes of a timeline with the same shape.
+    - At Crop, the room changes with the size of the timeline. Thus a clip at Crop can get other keyframes.
+  - Reframe replaces the Position keyframes that were on the clip. These keyframes and the start Pan and Tilt do not change the move.
+  - The move scales with the zoom. With a zoom of 2, the move across is 2 times as large.
+  - With a zoom that gives room up and down, Tilt follows the subject too. Tilt can stay at the top limit for some frames.
+  - With a small rotation θ, the move is that of the clip with no rotation, turned by θ. Pan is that move × cos θ, and Tilt gets the part × sin θ.
+  - With a rotation of 90°, a 16:9 clip in a 9:16 timeline moves across and up and down.
+  - The four eases of Dynamic Zoom give the same keyframes. Resolve plays each ease as a straight line ([gotchas](../gotchas.md#resolves-edits)).
+  - A Dynamic Zoom changes the move. The move at each frame is that of a zoom of one over the size of the box at that frame.
+  - A clip with a speed change gets the move of its source frames at 100 %, spread evenly over the length of the clip.
+    - With a constant speed, the move thus follows the source frames that show. At 200 % speed, there are about twice as many keyframes as at 100 %.
+    - With a Freeze Frame or a speed ramp, the move does not follow the frames that show. On a frozen frame, the picture moves.
+    - Measured on 5 clips with a Freeze Frame and 6 clips with a speed ramp, from 4 files.
+  - At 50 % speed, the move does not always follow the source frames. There are a quarter to a half as many keyframes as at 100 %.
+  - Shots with no face move too.
+  - With Reference Point, the move follows the subject in the box, also when most of the box is background.
+    - The middle of the box keeps its distance from the subject.
+    - After the subject leaves the frame, the move holds its last place.
+  - A tight box and a loose box on the same person give different moves.
+  - The move does not jump at a shot change. It can pan across the cut over 22 to 45 frames ([gotchas](../gotchas.md#resolves-edits)).
+  - Reframe can set no keyframes on a clip.
+- vidcut:
+  - `picture.reframe` moves the picture of one or more clips of video files, and stores the move as Position keyframes.
+    - Without `reference` and `subject`, it follows the point of each frame that stands out most. A saliency model (UNISAL, with its weights for the DHF1K videos) makes a map of each frame.
+      - The point is the mean place of the map, weighted by the share of the looks at each place to the power 8.
+      - Why a power: a map can have two peaks, for example a face and the hands. The plain mean falls between them.
+      - Why 8: it brings the move much nearer to that of Resolve than the plain mean. Powers from 4 to 32 give almost the same move.
+    - With `subject`, it follows the main thing of that subject in each shot. That is the thing that shows largest for the longest time. The finders of `motion.find` find the things, with the same rules for their paths.
+      - Resolve has no `subject`. This rule is the rule of vidcut.
+      - On a frame where the main thing has no box, it follows the next thing in that order. A gap of up to a second stays on the path of the thing.
+    - With `reference`, the tracker of `motion.track` follows the thing in a box through the clip. The box is on one frame of one clip.
+  - `mode` selects the axes:
+    - `auto` moves each axis on which the picture is larger than the frame, at one or more frames of the clip. On an axis with no room, the picture goes to the middle.
+    - `pan` and `tilt` move only their own axis. On an axis with no room, the picture goes to the middle.
+    - With `pan` or `tilt`, the axis that does not move keeps its value at each frame.
+    - These are the axes of the frame, also with a rotation. `pan` changes only Position X, and `tilt` only Position Y.
+  - The middle of the thing goes to the middle of the frame. When the thing is taller than the part of the picture that the frame shows, the top of the thing stays in the frame.
+    - Why: the head of a person is at the top of the box.
+    - The point that stands out goes to the middle of the frame too. Why: with room up and down, a higher view does not come nearer to the Tilt of Resolve.
+  - A frame with no thing takes the point of the nearest frame with one, in the same shot. A shot with no thing keeps the framing of the clip.
+  - The move uses the source frames from the first frame of the clip to its last frame, spread evenly over the clip, as in Resolve.
+    - Thus with a constant speed, the move follows the frames that show. A Freeze Frame or a speed ramp does not change the move.
+  - `smooth` evens out the move. At each frame, a straight line goes through the near frames, with Gaussian weights of `smooth` seconds of the source. The usual value is 0.5 s.
+    - Why the source: at 200 % speed, Resolve gives about twice as many keyframes as at 100 %. At 50 %, it gives fewer.
+  - Then the picture covers the frame on each axis where it is larger than the frame.
+  - A shot change inside the clip moves the picture at once. The move of a shot does not use frames of the next shot.
+    - Why: a pan across the cut shows the wrong part of each shot ([gotchas](../gotchas.md#resolves-edits)).
+    - Where the move does not jump at a shot change, the keyframes go on across it. A jump is a step of more than `tolerance`.
+    - Why: else a picture with no room gets two keyframes at the same place at each shot change.
+  - The keyframes are at the frames where the move bends. `tolerance` is how far the move may be from the line between two keyframes. The usual value is 7 pixels.
+    - The pixels are those of a frame 1920 pixels on its long side. Thus a frame of another size and the same shape gets the same keyframes, as in Resolve.
+    - Why 7 and the long side: they give as many keyframes as Resolve, in 9:16, 16:9 and 1:1 timelines. A tolerance of 2 pixels gives the same move.
+    - With the short side, a 1:1 timeline gets a fifth fewer keyframes than in Resolve.
+    - A picture with no room gets keyframes at the first and the last frame. Resolve also sets one near the middle. It does not change the picture.
+  - The new keyframes replace all Position keyframes of the clip. The move uses the zoom, the anchor point, the rotation, the flips and the Dynamic Zoom of each frame, and they stay.
+    - With a rotation and `auto`, the picture moves on its own axes, and the move turns with it. On each axis of the picture, the room is what the turned frame leaves.
+    - Thus with a rotation of 90°, a 16:9 clip in a 9:16 timeline moves across too. With a small rotation, the move is that of the picture with no rotation, turned by the angle.
+    - With a Dynamic Zoom, the move at each frame is that of a zoom of one over the size of its box at that frame.
+  - Each `picture.reframe` is one undo step, "Smart Reframe".
+  - The Video tab of the Inspector has the Smart Reframe section, below Transform: Object of Interest, Mode, Subject, Smooth and Reframe.
+    - Object of Interest is Auto or Reference Point. With more than one clip selected, it is grey at Auto.
+    - Subject has Auto first, then Person, Face, Vehicle and Text. Auto follows what stands out most.
+    - With Reference Point, Subject does not show. The Target button sets the viewer to its Smart Reframe box.
+    - Reframe asks to download the saliency model, the model of the subject, or the tracker, when it is not on this computer.
+    - Reframe is grey while a Smart Reframe runs.
+  - The viewer's Smart Reframe box has four corner handles and a center dot.
+    - A drag inside the box moves it. A drag of a corner changes its size, and its center stays.
+    - The box stays inside the frame.
+    - With Reference Point, Reframe sends the box as `reference`, with the frame at the playhead as `at`.
+    - The Tools row of the viewer has Smart Reframe too. `gui.show` with `smart_reframe` shows the box.
+    - The first box is at the middle of the frame. It has 0.3 of the width of the frame and 0.75 of its height. It stays where the user left it, also on other clips.
+  - An OpenTimelineIO export writes the keyframes as the Pan and Tilt keyframes of the Transform, as for other Position keyframes.
+  - [design](../design/analysis.md#smart-reframe) gives the method.
+
+### 8.35 Input Sizing (pp. 295, 3455, 3460, 3498–3500)
+
+- The Sizing palette of the Color page has five modes: Edit, Input, Output, Node and Reference Sizing (p. 3498).
+- Input Sizing transforms each clip on its own, for pan and scan (p. 3498).
+  - It is apart from the transform of the Inspector (p. 295).
+  - It comes before the node graph (p. 3498).
+- **The palette** (measured in Resolve Studio 21.2.1):
+  - The header shows "Sizing - Input Sizing". The second of the five mode buttons is on.
+  - The fields and their usual values: Pan 0.000, Tilt 0.000, Zoom 1.000, Rotate 0.000, Width 1.000, Height 1.000, Pitch 0.000, Yaw 0.000.
+  - Two buttons flip the picture: Flip Horizontal and Flip Vertical (p. 3499).
+  - The Blanking group is gray in this mode.
+  - Zoom, Width and Height go from 0.250 to 4.000 (p. 3499).
+  - The reset button at the top right resets every control of the palette (p. 3500).
+- **The transform** (measured, 1920x1080 timeline, 16 renders):
+  - Pan and Tilt are in pixels of the timeline. Plus Pan moves the picture to the right, and plus Tilt moves it up (p. 3498).
+  - Plus Rotate turns the picture clockwise on the screen (p. 3499). Plus Rotation Angle of Edit Sizing turns it counterclockwise.
+  - Zoom, Rotate and the flips act about the middle of the frame.
+  - Pan and Tilt come after them. Zoom, Rotate and the flips do not scale, turn or flip the move.
+  - Width and Height scale the picture across and down, each on its own.
+- **With Edit Sizing:**
+  - Input Sizing acts on the result of Edit Sizing (4 cases).
+  - The two make one transform of the source (p. 295). The picture that Edit Sizing puts outside the frame is not lost.
+  - Thus an Input Sizing that undoes the Edit Sizing gives the source back on each pixel (3 cases: Pan, Rotate and Zoom).
+- **Keyframes:**
+  - The Sizing track of the Keyframe Editor animates pan and scan apart from the color controls (pp. 3455, 3460).
+  - Its Input Sizing track holds the Input Sizing values (p. 3460).
+  - In Sizing mode, a new keyframe goes on the Sizing track only. A blue bar marks the track (p. 3455).
+  - All mode adds a keyframe to every track, also the Sizing track (p. 3455).
+  - The Keyframes panel shows the tracks Master, Corrector 1 and Sizing. Sizing has Edge Blend, Input Sizing, Convergence, Float Window and Auto Align.
+  - The Input Sizing track has no expand arrow. Thus one keyframe holds all the Input Sizing values, and Pan has no track of its own.
+- **vidcut:**
+  - The Sizing palette shows Input Sizing only. It has no mode buttons and no Pitch or Yaw ([todo](../todo/color-page.md)).
+  - The palette shows Pan and Tilt in pixels of the timeline. A request gives them in widths and heights of the frame, as Edit Sizing does.
+  - Flip Horizontal and Flip Vertical are the two buttons of the Flip row.
+  - The order is the flips, then Width and Height, then Zoom, then Rotate, then Pan and Tilt (not measured).
+  - The transform goes into the map from the frame to the source, after the Edit Sizing. Thus the picture is sampled once.
+  - A window of the grade moves with the Input Sizing, as it moves with the Edit Sizing (not measured).
+  - The Keyframes panel has a Sizing track under the node tracks, on the grade of a clip. A group grade has no Sizing track.
+  - The switch at the top of the Keyframes panel has All, Color and Sizing.
+  - A keyframe of the Sizing track holds every Input Sizing value. Between two keyframes, the numbers blend as the values of a corrector do (not measured). The flips change on the frame of the next keyframe.
+  - In All mode, the panel adds, moves and deletes the keyframes of the nodes and of the Sizing track in one undo step.
+  - A request with `sizing` acts on the Sizing track only. A request without it acts on the nodes only.
+  - The timeline filter Input Sizing shows the clips with a changed Input Sizing.
+  - The resets of the Inspector (`picture.clear`) keep the Input Sizing and its keyframes.
+
+Requests: `grade.sizing.set`, `grade.clear` with `palette` `sizing`, and `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.remove` with `sizing`. `picture.get` gives `input_sizing`.

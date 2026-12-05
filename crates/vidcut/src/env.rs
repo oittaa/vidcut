@@ -4,8 +4,8 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use vidcut_core::analysis::{
-    AudioLevels, Detections, Look, Loudness, PictureStats, Shake, Shaky, SoundMatch, Tracked,
-    VoiceActivity,
+    AudioLevels, Detections, Listen, Look, Loudness, PictureStats, Shake, Shaky, SoundEnvelope,
+    SoundMatch, Tracked, VoiceActivity,
 };
 use vidcut_core::auto_color::AutoResult;
 use vidcut_core::disk_cache::{self, Kind};
@@ -196,6 +196,39 @@ pub type MeasureKey = (PathBuf, Origin);
 fn on_disk<T>((file, origin): &MeasureKey, from_bytes: impl Fn(&[u8]) -> Option<T>) -> Option<T> {
     let read = disk_cache::read(file)?;
     from_bytes(origin.check(&read)?)
+}
+
+fn sound_envelopes(media: &Media, stream: u32) -> Result<Vec<SoundEnvelope>> {
+    let key = analysis_file(media, &format!("envelopes{stream}"));
+    if let Some(e) = on_disk(&key, SoundEnvelope::list_from_bytes) {
+        return Ok(e);
+    }
+    let e = vidcut_av::analysis::sound_envelopes(&media.path, stream, LEVELS_PER_SECOND)
+        .map_err(av_error)?;
+    let (file, origin) = &key;
+    let _ = disk_cache::write(file, &origin.stamp(&SoundEnvelope::list_to_bytes(&e)));
+    Ok(e)
+}
+
+fn every_channel(media: &Media) -> Result<Vec<SoundEnvelope>> {
+    let mut out = Vec::new();
+    for stream in 0..media.info.audio.len() as u32 {
+        out.extend(sound_envelopes(media, stream)?);
+    }
+    Ok(out)
+}
+
+fn every_channel_match(a: &Media, b: &Media) -> Result<Option<SoundMatch>> {
+    let (ours, theirs) = (every_channel(a)?, every_channel(b)?);
+    let found: Vec<SoundMatch> = ours
+        .iter()
+        .flat_map(|x| {
+            theirs
+                .iter()
+                .filter_map(move |y| vidcut_av::analysis::sound_match(x, y))
+        })
+        .collect();
+    Ok(vidcut_core::multicam::loudest_match(&found))
 }
 
 fn measured<T>(
@@ -425,27 +458,29 @@ impl Env for AvEnv {
         )
     }
 
-    fn sound_match(&self, a: &Media, b: &Media) -> Result<Option<SoundMatch>> {
+    fn sound_match(&self, a: &Media, b: &Media, listen: Listen) -> Result<Option<SoundMatch>> {
         if a.info.audio.is_empty() || b.info.audio.is_empty() {
             return Ok(None);
         }
-        let with = format!("matches-{}", paths::media_origin(b).name);
+        let what = match listen {
+            Listen::FirstChannel => "first-matches",
+            Listen::EveryChannel => "matches",
+        };
+        let with = format!("{what}-{}", paths::media_origin(b).name);
         let key = analysis_file(a, &with);
         if let Some(found) = on_disk(&key, SoundMatch::from_bytes) {
             return Ok(found);
         }
-        let mut found: Option<SoundMatch> = None;
-        for i in 0..a.info.audio.len() as u32 {
-            let x = self.audio_levels(a, i)?;
-            for j in 0..b.info.audio.len() as u32 {
-                let y = self.audio_levels(b, j)?;
-                if let Some(m) = vidcut_av::analysis::sound_match(&x, &y)
-                    && found.is_none_or(|f| m.score > f.score)
-                {
-                    found = Some(m);
+        let found = match listen {
+            Listen::FirstChannel => {
+                let first = |m: &Media| sound_envelopes(m, 0).map(|e| e.into_iter().next());
+                match (first(a)?, first(b)?) {
+                    (Some(x), Some(y)) => vidcut_av::analysis::sound_match(&x, &y),
+                    _ => None,
                 }
             }
-        }
+            Listen::EveryChannel => every_channel_match(a, b)?,
+        };
         let (file, origin) = &key;
         let _ = disk_cache::write(file, &origin.stamp(&SoundMatch::to_bytes(found)));
         Ok(found)
@@ -1228,7 +1263,7 @@ fn convert(info: &vidcut_av::probe::MediaInfo) -> Result<MediaInfo> {
             codec: a.codec.clone(),
             sample_rate: a.sample_rate,
             channels: a.channels,
-            split: a.split,
+            tracks: a.tracks,
             first_pts: a.first_secs.or(a.start_secs).unwrap_or(0.0),
             duration: (a.duration_secs.or(info.duration).unwrap_or(0.0)
                 - (a.first_secs.unwrap_or(0.0) - a.start_secs.unwrap_or(0.0)))

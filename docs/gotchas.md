@@ -431,7 +431,7 @@ These facts come from measurements in Resolve Studio 21.1.1 and 21.1.2, through 
     - 2: fit.
     - 3: fill.
     - 4: stretch.
-  - Crop maps a source pixel to a frame pixel. On pixels that are not square, the value is the crop / (the fit factor × the source width) ([spec §8.15](spec.md#815-transform-and-crop-pp-766768)).
+  - Crop maps a source pixel to a frame pixel. On pixels that are not square, the value is the crop / (the fit factor × the source width) ([spec §8.15](spec/transform.md#815-transform-and-crop-pp-766768)).
   - A clip at 0 has no Retime and Scaling. The file does not hold the setting of the timeline.
   - Pan is in picture widths to the right, and Tilt in picture heights up.
   - The zoom is across and down the picture.
@@ -453,12 +453,12 @@ These facts come from measurements in Resolve Studio 21.1.1 and 21.1.2, through 
   - The anchor point is from the middle of the picture, in fractions of the picture, y up.
   - Resolve flips about the middle.
   - The middle lands at A − R·S·A, plus the move of Pan and Tilt. A is the anchor, S the zoom and R the turn.
-  - vidcut reads the anchor point as `anchor`, and writes it back ([D92](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - vidcut reads the anchor point as `anchor`, and writes it back ([D92](spec/transform.md#decisions)).
   - vidcut keeps the same fraction of the picture. Thus the anchor point stays on the same point of the source.
   - Resolve scales its picture to P about the middle. Then it zooms about the anchor point. P is the size of Resolve's picture.
   - vidcut does both in its `zoom`, about the anchor point. Thus it adds the difference, A·(P − F), to `position`. F is the fitted size.
   - With fit, P is F, and `position` is Pan and Tilt alone.
-- **Resolve's Pitch and Yaw are a projective divide about the middle of the picture,** `transformationPitch` and `transformationYaw` ([D93](spec.md#12-decisions-on-gaps-and-contradictions)).
+- **Resolve's Pitch and Yaw are a projective divide about the middle of the picture,** `transformationPitch` and `transformationYaw` ([D93](spec/transform.md#decisions)).
   - The scripting API and OTIO both use −1.5 to 1.5. Usual: 0. The file leaves 0 out.
   - They lean the picture in its own axes, before the zoom and the turn about the anchor, and before Pan and Tilt. Y grows down.
   - Let `(X, Y)` be the offset of a leaned point from the middle of the picture, divided by half the size of the picture.
@@ -504,7 +504,7 @@ These facts come from measurements in Resolve Studio 21.1.1 and 21.1.2, through 
   - A 16-bit render clips the results to 0..1. Thus Color Dodge and Divide seem to stop at 1 there, and Color Burn at 0. A float render shows no cap.
 - **Resolve's Crop Softness is `cropSoftness` (Double) in Cropping,** from −100 to 100.
   - Its keyframes have the form of the keyframes of the crop sides.
-  - The renders that fix the fade are in [spec D75](spec.md#12-decisions-on-gaps-and-contradictions).
+  - The renders that fix the fade are in [spec D75](spec/transform.md#decisions).
   - At some whole products, Resolve's fade is one pixel shorter. Softness 5 on a 1920-pixel picture gives 23 pixels, not 24.
   - vidcut rounds down |Softness| × width / 400. Thus it can be one pixel longer than Resolve's fade.
 - **Resolve's Pan and Tilt go from −4 to 4.**
@@ -691,7 +691,7 @@ These facts come from measurements in Resolve Studio 21.1.1 and 21.1.2, through 
   - The mode of the outgoing clip applies to the two moved pictures. The mode of the incoming clip has no effect during the transition.
   - Measured with a gray clip in Add mode over a picture that codes the position of each pixel, with and without motion blur.
 - **Resolve does not read back its own OTIO file of an adjustment clip** (measured in Resolve Studio 21.2).
-  - Its export has a `MissingReference.1` and an effect of `Type` 74 ([spec §8.24](spec.md#824-adjustment-clips-pp-1145-1154-33753376)).
+  - Its export has a `MissingReference.1` and an effect of `Type` 74 ([spec §8.24](spec/color-grades.md#824-adjustment-clips-pp-1145-1154-33753376)).
   - Its import makes an offline clip of that, with the Inspector title "Adjustment Clip".
   - It reads a `GeneratorReference.1` with `generator_kind` "Adjustment Clip" as an adjustment clip that works.
     - That clip takes no Open FX in Resolve. The form that Resolve writes imports offline, so this form is the better one.
@@ -726,12 +726,12 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - vidcut does not copy this fault. Reset gives the values of a new track.
 - **The Ratio field of the Dynamics refuses a plain number.**
   - It takes "4:1" and shows "4.0:1". It refuses "4" and "4.0", and the ratio stays 2.0:1.
-  - vidcut takes both forms ([spec §9](spec.md#9-audio-pp-642-649650-743744-771-773-778779)).
+  - vidcut takes both forms ([spec §9](spec/audio.md#9-audio-pp-642-649650-743744-771-773-778779)).
 - **The Keyframe button of a locked node on the Fusion page adds a key with the value 0.**
   - A Blur with Blur Size 5 was locked. A click on the Keyframe button of Blur Size added a key, and Blur Size showed 0.
   - One undo took back both. The same click after an unlock added a key at 5.
   - A locked node refuses the other changes of its values: a typed value, a drag and Reset.
-  - vidcut does not copy this fault. `comp.key` refuses a locked node, as `comp.set` and `comp.reset` do ([spec §8.19](spec.md#edits)).
+  - vidcut does not copy this fault. `comp.key` refuses a locked node, as `comp.set` and `comp.reset` do ([spec §8.19](spec/compositions-page.md#edits)).
 - **Convert In and Out to Compound Clip changes locked tracks.**
   - It cuts the clips of a locked track at the marks, and takes the part in the range inside.
   - It cuts a cue of a locked subtitle track at the marks. Both parts stay on that track.
@@ -746,27 +746,27 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - vidcut: each run of Auto Color is one undo step, and Redo gives it back.
 - **An undo of a Magic Mask click turns all the tracked frames red.**
   - Red shows the frames that need a track again. The undo of an add, a delete or a move of a click did this (3 cases).
-  - vidcut: Undo gives back the tracked maps of the step ([spec §8.29](spec.md#829-magic-mask-pp-32813289-3292-32963297)).
+  - vidcut: Undo gives back the tracked maps of the step ([spec §8.29](spec/magic-mask.md#829-magic-mask-pp-32813289-3292-32963297)).
 - **Undo of a Magic Mask reset does not give back the track.**
   - A reset of the Mask Settings turned all the tracked frames red. A render then tracked them again.
   - The first Ctrl+Z after the render showed no change. The second gave back the values from before the reset (3 cases).
   - The bar then was red, with no check. Thus the tracked state did not come back.
-  - vidcut: one Undo gives back the values and the tracked maps ([spec §8.29](spec.md#829-magic-mask-pp-32813289-3292-32963297)).
+  - vidcut: one Undo gives back the values and the tracked maps ([spec §8.29](spec/magic-mask.md#829-magic-mask-pp-32813289-3292-32963297)).
 - **Track Forward after a change of Quality can leave the last frame red.**
   - A change to Faster and back to Better turned all the tracked frames red. Track Forward from frame 0 then made frames 0 to 18 blue.
   - Frame 19, the last frame, stayed red, and Overall Track had no check. A second clip also had no check after the same steps.
   - In 12 other tracks of 9 clips, the same steps gave a blue line and the check.
-  - vidcut: Track Forward reaches the last frame of the clip ([spec §8.29](spec.md#829-magic-mask-pp-32813289-3292-32963297)).
+  - vidcut: Track Forward reaches the last frame of the clip ([spec §8.29](spec/magic-mask.md#829-magic-mask-pp-32813289-3292-32963297)).
 - **Undo does not take back Reset All Node Stack Layers.**
   - L1 had an Offset and L2 had two nodes with a Gain. Reset All Node Stack Layers reset both layers.
   - One Ctrl+Z after it did not give back the Offset, the nodes or the Gain.
-  - vidcut: `grade.clear` with `all_layers` is one undo step, and Undo gives the grades back ([spec §8.21](spec.md#821-color-page-nodes-pp-33853399-34093415)).
+  - vidcut: `grade.clear` with `all_layers` is one undo step, and Undo gives the grades back ([spec §8.21](spec/color-nodes.md#821-color-page-nodes-pp-33853399-34093415)).
 - **Undo does not take back the edits of the Gallery and of the color groups.**
   - Ctrl+Z after each of these items left the item done. Each case ran on two timelines:
     - Grab Still, Delete Selected of a still, Add Still Album, and a drag of a still onto an album;
     - Add into a New Group, Assign to Group, Remove from Group, Delete of a group and Collapse Group Grades.
   - Ctrl+Z took back the grade edit before the item, where there was one.
-  - vidcut: each of these edits is an undo step, and Undo takes it back ([spec §8.31](spec.md#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405), [spec §8.33](spec.md#833-color-groups-pp-33763381-3400)).
+  - vidcut: each of these edits is an undo step, and Undo takes it back ([spec §8.31](spec/color-grades.md#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405), [spec §8.33](spec/color-grades.md#833-color-groups-pp-33763381-3400)).
 - **A copy of a shared node in the timeline grade does not show a change from a clip.**
   - A copy in a clip was turned off. The node of the timeline grade did not turn grey.
   - Ctrl+D on that node then turned the copies in the clips on. Thus the node was off, and only its drawing was old.
@@ -774,75 +774,75 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
 - **Undo does not give back the name of a Film Grain stock.**
   - From 35mm Reversal BW, Texture 0.6 showed Custom in Film Grain Presets.
   - Two Ctrl+Z gave back Texture 0.502. Film Grain Presets still showed Custom.
-  - vidcut: Undo gives back the stock with its values ([spec §8.16](spec.md#816-effects-pp-765-3526-3536)).
+  - vidcut: Undo gives back the stock with its values ([spec §8.16](spec/effects.md#816-effects-pp-765-3526-3536)).
 - **A Magic Mask in a group node is an empty tool.**
   - The Magic Mask palette is open in Group Pre Clip or Group Post Clip. A click on the viewer adds the tool "AI Magic Mask" to the group node.
   - The tool has no point and no mask. Track Forward does nothing, and no message shows.
   - Apply Grade of a still with a tracked Magic Mask, in a group mode, gives the same empty tool.
-  - vidcut: a group grade takes no Magic Mask. The Magic Mask requests and `gallery.apply` refuse it, with a message ([spec §8.33](spec.md#833-color-groups-pp-33763381-3400)).
+  - vidcut: a group grade takes no Magic Mask. The Magic Mask requests and `gallery.apply` refuse it, with a message ([spec §8.33](spec/color-grades.md#833-color-groups-pp-33763381-3400)).
 - **The keyframe items of the Mark menu do nothing in a group mode.**
   - In Group Pre Clip, Add Keyframe, Add Static Keyframe, Delete Keyframe and Delete All Keyframes are active.
   - Add Keyframe at two frames adds no keyframe. The header of the Keyframes panel is dim.
-  - vidcut: a group grade has no keyframes. These items are grey in the group modes ([spec §8.33](spec.md#833-color-groups-pp-33763381-3400)).
+  - vidcut: a group grade has no keyframes. These items are grey in the group modes ([spec §8.33](spec/color-grades.md#833-color-groups-pp-33763381-3400)).
 - **The order of `GetStills` is not fixed.**
   - After a Grab Still, `GetStills` gave the new still last in some reads and before an older still in others.
   - vidcut: `gallery.get` gives the stills in a fixed order, the oldest first.
 - **The scripting API does not apply a grade to node stack layer 2.**
   - `ApplyGradeFromDRX` on the graph of `GetNodeGraph(2)` gave True, and layer 2 stayed one empty node.
   - `ApplyGradeFromDRX` on the graph of `GetPostClipNodeGraph()` of a group gave False.
-  - vidcut: `gallery.apply` and `grade.apply` give each layer of a grade ([spec §8.31](spec.md#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405)).
+  - vidcut: `gallery.apply` and `grade.apply` give each layer of a grade ([spec §8.31](spec/color-grades.md#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405)).
 - **Ctrl+Z does not take back Change Label of a still.**
   - Change Label set the label of a still to "lbl1". Ctrl+Z after it kept "lbl1".
-  - vidcut: `gallery.label` is one undo step, and Undo takes it back ([spec §8.31](spec.md#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405)).
+  - vidcut: `gallery.label` is one undo step, and Undo takes it back ([spec §8.31](spec/color-grades.md#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405)).
 - **A typed Soft of the HSL qualifier shows 0.1 more.**
   - A typed Hue Soft of 10, 20, 30, 40 and 80 shows 10.1, 20.1, 30.1, 40.1 and 80.1 after a clip switch.
   - Grade copies and Gallery stills show the same values. A typed Width shows as typed.
   - The renders use the typed value. A render with a typed Soft 20 at Width 10 matches Soft 20 within 2e-4.
-  - vidcut does not copy this fault. A typed Soft stays as typed ([spec §8.28](spec.md#828-qualifier-pp-32383256-3263-3436)).
+  - vidcut does not copy this fault. A typed Soft stays as typed ([spec §8.28](spec/color-windows.md#828-qualifier-pp-32383256-3263-3436)).
 - **The Lum fields of the qualifier show 0.1 more.**
   - In the HSL and LUM modes, a typed Lum value shows 0.1 more after the clip is selected again. Typed 20, 80, 10 and 20 showed 20.1, 80.1, 10.1 and 20.1.
   - A typed Low 55 showed 55.1 at once. A typed High 70 showed 70.0.
   - The renders use the typed value. With 0.05 or 0.1 more on the four values, the errors are 3.2e-3 or more (3 cases).
   - The RGB fields show the typed value (2 cases).
-  - vidcut does not copy this fault. A typed value stays as typed ([spec §8.28](spec.md#828-qualifier-pp-32383256-3263-3436)).
+  - vidcut does not copy this fault. A typed value stays as typed ([spec §8.28](spec/color-windows.md#828-qualifier-pp-32383256-3263-3436)).
 - **Two eases do not stay on the Center and the Offset of a title.**
   - The Center of the Background and the Offset of the Drop Shadow are `POINTF` values.
   - On them, Ease Out on the first key and Ease In on the last key do not stay set.
   - On the other values of these two groups, the same items write `OutBez` and `InBez`.
-  - vidcut does not copy this fault. Each ease stays on Center and Offset too ([spec §8.14](spec.md#814-titles-pp-762764-11761178)).
+  - vidcut does not copy this fault. Each ease stays on Center and Offset too ([spec §8.14](spec/titles.md#814-titles-pp-762764-11761178)).
 
 - **Close Up leaves the Out frame out.**
   - With a timeline Out at frame 200 alone, the copy ends before frame 200.
   - With an In at 220 and an Out at 260, the copy covers frames 220 to 259.
   - The other edits put the Out frame in the clip (spec D16).
-  - vidcut puts the Out frame in the copy, as in the other edits ([spec §7.2](spec.md#72-edit-functions)).
+  - vidcut puts the Out frame in the copy, as in the other edits ([spec §7.2](spec/edit-functions.md#72-edit-functions)).
 - **The render queue of the Deliver page has no undo.**
   - On the Deliver page, Undo, Redo and History are greyed. Ctrl+Z does nothing.
   - Add to Render Queue, the X of a job, a drag in the queue, Clear Rendered and Clear All are not undo steps.
-  - vidcut: each change of the render queue is an undo step, and Undo works on the Export page ([spec §10.1](spec.md#101-export-page-pp-41034132)).
+  - vidcut: each change of the render queue is an undo step, and Undo works on the Export page ([spec §10.1](spec/export.md#101-export-page-pp-41034132)).
 - **Paste Attributes puts each keyframe one frame early.**
   - The copied clip has Zoom keys on its first and its last frame. Maintain Timing onto the next clip puts the first key one frame before that clip.
   - The first frame of that clip then reads 1.001, not 1.000.
-  - vidcut puts each keyframe at the same distance from the start ([spec §8.26](spec.md#826-paste-attributes-pp-11551156)).
+  - vidcut puts each keyframe at the same distance from the start ([spec §8.26](spec/color-grades.md#826-paste-attributes-pp-11551156)).
 - **Smart Reframe pans across a shot change.**
   - Seven clips of one film have a shot change inside. The move of no clip jumps at the cut.
   - On four clips, the picture pans from the subject of one shot to that of the next, over 22 to 45 frames.
   - Thus the frames near the cut show the wrong part of each shot. On the other three clips, the move near the cut is small.
-  - vidcut moves the picture at the cut. The move of a shot does not use the frames of the next shot ([spec §8.30](spec.md#830-smart-reframe-pp-735-771772-815-920-956957-1208)).
+  - vidcut moves the picture at the cut. The move of a shot does not use the frames of the next shot ([spec §8.30](spec/framing.md#830-smart-reframe-pp-735-771772-815-920-956957-1208)).
   - Seven more clips of three other files show the same. On two clips of the press conference, the picture pans across the cut over about 30 and 45 frames.
 - **While jobs render, the pencils of the other jobs look active.**
   - On the Deliver page, the pencil of the job that renders is dim. The pencils of the other jobs stay white.
   - A click on a white pencil does nothing.
-  - vidcut greys all pencils while jobs render ([spec §10.1](spec.md#101-export-page-pp-41034132)).
+  - vidcut greys all pencils while jobs render ([spec §10.1](spec/export.md#101-export-page-pp-41034132)).
 - **Delete removes only one of the selected points of a curve window.**
   - The manual says that a Shift drag box selects points to delete them all at once (p. 3274).
   - With the two right points of a curve selected, Delete removed only the top right point. A second Delete removed nothing.
   - Two runs gave the same result.
-  - vidcut does not copy this fault. Delete removes each selected point ([spec §8.23](spec.md#823-windows-pp-32653279)).
+  - vidcut does not copy this fault. Delete removes each selected point ([spec §8.23](spec/color-windows.md#823-windows-pp-32653279)).
 - **The outline of a title edit stays after the title leaves the viewer.**
   - A Text title was in the edit state. The playhead then moved to another clip, and the outline stayed in the viewer.
   - A click in the viewer removed it.
-  - vidcut ends the edit when the title leaves the viewer, and puts the change in ([spec §8.14](spec.md#814-titles-pp-762764-11761178)).
+  - vidcut ends the edit when the title leaves the viewer, and puts the change in ([spec §8.14](spec/titles.md#814-titles-pp-762764-11761178)).
 - **The first edit of a title can put the caret at the start of the line.**
   - In 3 of 12 double-clicks, the caret went to the start of the line, not to the pointer.
   - These were the first edit of the first Text title and the first edit of each line of a Left Lower Third. The cause was not found.
@@ -850,23 +850,23 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
 - **Esc does not end the edit of a title.**
   - In the edit of a Text title, Esc kept the change and moved the caret to the start of the text. The edit stayed open.
   - Only a click outside the title ended the edit. Thus no key ends it.
-  - vidcut does not copy this fault. Esc keeps the change and ends the edit, as in most editors ([spec §8.14](spec.md#814-titles-pp-762764-11761178)).
+  - vidcut does not copy this fault. Esc keeps the change and ends the edit, as in most editors ([spec §8.14](spec/titles.md#814-titles-pp-762764-11761178)).
 - **A pick of a clip filter is not an undo step.**
   - After a pick of Ungraded Clips, Edit > Undo shows "Undo" with no name.
   - Ctrl+Z does not take back the pick. It changes nothing else that was seen.
-  - vidcut: a pick is an undo step, "Filter the clips", as each edit is ([spec §10.1](spec.md#101-export-page-pp-41034132)).
+  - vidcut: a pick is an undo step, "Filter the clips", as each edit is ([spec §10.1](spec/export.md#101-export-page-pp-41034132)).
 - **A filtered strip does not update after a script clears a clip color.**
   - Under Clip Color > Teal, the strip showed the one teal clip. `ClearClipColor` then cleared its color, and the clip stayed in the strip.
   - vidcut does not copy this fault. The strip follows each change of the project.
 - **After a pick of All Filtered Clips, the Render menu shows Entire Timeline.**
   - The In and the Out are then at the span of the filtered clips. The job renders only these clips.
-  - vidcut does not copy this fault. The menu shows All Filtered Clips ([spec §10.1](spec.md#101-export-page-pp-41034132)).
+  - vidcut does not copy this fault. The menu shows All Filtered Clips ([spec §10.1](spec/export.md#101-export-page-pp-41034132)).
 - **A dissolve on the Cut page does not shorten to the media of the clips.**
   - In Resolve Studio 21.1.1, the clips sometimes do not have media for the full second at the edit.
   - Then the Cut page adds no dissolve and shows no message.
   - With no media past the cut, Ctrl+T on one selected side adds the full second. The missing frames are black.
   - The manual says that a transition is as long as the media of the clips allow (p. 1159).
-  - vidcut does not copy this fault. It shortens the dissolve to the media that each side has (`room_at`, [D50](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - vidcut does not copy this fault. It shortens the dissolve to the media that each side has (`room_at`, [D50](spec/dissolves.md#decisions)).
   - When neither side has media past the cut, the Dissolve button and Ctrl+T tell this and add nothing.
 - **Up and Down in Dynamic Trim move only the playhead.**
   - On the Cut page of Resolve Studio 21.1.1, the selected edit stays. The next J or L moves the playhead back to it.
@@ -888,7 +888,7 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - With no row and no keyframe selected, Delete All Keyframes asks a question. In one check, the question named no value.
   - After Delete, a Position X with no keyframes also went back to 0.
   - vidcut does not copy these faults. With the Keyframes tab and the tray closed, Delete All Keyframes asks first (`delete_all_window`).
-  - An example is "Delete 3 Speed keyframes of Clip 2?". Then it removes all the speed keyframes ([D48](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - An example is "Delete 3 Speed keyframes of Clip 2?". Then it removes all the speed keyframes ([D48](spec/editing.md#decisions)).
   - With no row and no keyframe selected, Delete All Keyframes is off.
   - Delete All Keyframes removes only the keyframes of the selected rows. A value with no keyframes keeps its value.
 - **A speed slower than 100% at the end of the media loses the last source frame.**
@@ -896,7 +896,7 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - Its source time is the end of the media less the speed of the last section.
   - In Resolve Studio 21.1.2, a 900-frame clip has a speed keyframe at frame 30, and 50% after it. The clip shows source frames 0 to 898.
   - The manual does not tell this.
-  - vidcut does not copy this fault. The last section shows each source frame to the end of the media, the last frame too (`Speed`, [D48](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - vidcut does not copy this fault. The last section shows each source frame to the end of the media, the last frame too (`Speed`, [D48](spec/editing.md#decisions)).
 - **Reverse changes the speed of the next section and the length of the clip.**
   - The Direction buttons of the Inspector act on the section under the playhead.
   - In Resolve Studio 21.1.2, a clip of 884 frames has speed keyframes at frames 30 and 60.
@@ -904,7 +904,7 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - After Reverse, frames 31 to 45 show source frames 28, 26 and so on to 0. The section plays backward to the first frame of the media.
   - Frames 46 to 494 show source frames 2, 4 and so on to 898. The last section changes to 200%, and the clip has 495 frames.
   - The manual does not tell this.
-  - vidcut does not copy this fault (`speed.reverse`, [D48](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - vidcut does not copy this fault (`speed.reverse`, [D48](spec/editing.md#decisions)).
   - The sections after the turned section go on from where it stops, at their own speeds. The speed keyframes and the length of the clip stay.
   - When the turn needs frames that the media does not have, Reverse refuses.
 - **Ease In, Ease Out and Ease In and Out of a speed section give the same result.**
@@ -913,7 +913,7 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - Ease In, Ease Out and Ease In and Out each ease only the speed keyframe at frame 30. They give the same export and the same render.
   - The speed keyframe at frame 60 stays linear. There, the speed changes at once.
   - The manual does not tell this. Its Speed Change controls of the Cut page have no Ease list.
-  - vidcut does not copy this fault (`speed.ease`, [D48](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - vidcut does not copy this fault (`speed.ease`, [D48](spec/editing.md#decisions)).
   - Ease In eases the speed keyframe where the section starts. Ease Out eases the one where it ends.
   - Ease In and Out eases both, and Linear neither.
 - **Source Overwrite holds the first frame of the file before the file starts.**
@@ -932,7 +932,7 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - vidcut does not copy this fault. The marks hold exactly the typed length (`marks.set` with `duration`).
   - `00:00:02:00` gives 50 frames at 25 fps, and 60 frames at 30 fps.
 - **The Ripple Overwrite button cuts the other tracks at the start of the replaced part.**
-  - A drop of a file onto a Track 1 clip follows the rule in [D21](spec.md#12-decisions-on-gaps-and-contradictions).
+  - A drop of a file onto a Track 1 clip follows the rule in [D21](spec/timeline.md#decisions).
   - In Resolve Studio 21.1.2, the button and Shift+F10 act differently, on the Cut page and the Edit page.
   - They cut each other track at the start of the replaced part. Everything from there on moves by the change in length.
   - With a shorter clip, the frames just before that start also go away. The edit does not replace these frames.
@@ -941,7 +941,7 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - In Resolve Studio 21.1.2, a cue over the replaced clip stays where it is, also past the new end of the clip.
   - A later cue that moves back cuts the cue that it lands on. From its landing on, it removes the cues of the replaced clip.
   - The user then has to re-time the cues.
-  - vidcut does not copy this fault. Cues keep the frames of Track 1 under them (`follow`, [D57](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - vidcut does not copy this fault. Cues keep the frames of Track 1 under them (`follow`, [D57](spec/subtitles.md#decisions)).
   - A cue loses its part over the frames that the edit takes out. A cue with no frames left goes away.
   - A longer clip splits a cue across the end of the replaced part. Both parts keep the text.
   - Later cues move with their picture.
@@ -969,12 +969,27 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - vidcut does not copy this fault. Files on a row go by their place from the sound. A tie goes by bin order (`camera_row`).
   - A file keeps only the part after everything before it. A file with no such part is not on the row.
   - Thus c2 and c1 give the same result as c1 and c2: c1 at 0 whole, c2 at 500 with head 125.
+- **A multicam clip by sound puts a file at a wrong place when only its R matches.**
+  - In Resolve Studio 21.2.1, the New Multicam Clip window hears only the first channel of the first sound stream.
+  - A stereo file has noise in L, and in R the sound of the first file 3 s later. Resolve put it at 6.625 s (159 frames).
+  - Its first channel does not match the first file there. Two files whose match was only in stream 2 gave "Auto Sync Failed" at 0.
+  - vidcut does not copy this fault. A file whose first channel does not match stays at the start, and `unmatched` names it (`Listen::FirstChannel`).
 - **Source Overwrite with a timeline Out alone puts the clip out of sync.**
   - In Resolve Studio 21.1.2, the timeline has an Out mark and no In.
   - Then the clip starts at the first frame of the timeline with the first frame of the file.
   - The clip is not in sync, also when a clip with the same timecode is under it.
   - vidcut does not copy this fault. The reference is the first clip before Out with shared timecode (`by_marks`).
   - The new clip goes in sync from where the file starts to Out.
+- **Overwrite with a timeline Out alone and a picture-only source does not end on the Out.**
+  - In Resolve Studio 21.2.1 on the Edit page, the clip starts at the frame after the Out minus the length of the whole file.
+    - 10 cases with 5 files of 24, 30, 40, 96 and 240 frames.
+    - The source range and the start timecode of the file do not change the start.
+    - The clip keeps the length of the source range. Thus it ends before the Out.
+  - When that start is before the timeline start, the clip starts at frame 0 (3 of the 10 cases).
+  - With a source that has sound, the clip ends on the Out (5 cases, 3 files).
+  - In all 11 cases the marks clear, and the playhead goes to the frame after the clip. One undo gives back all of it.
+  - Insert and Place On Top did the same with one file of 24 frames (7 cases). With more files, they are not measured.
+  - vidcut does not copy this fault. The clip ends on the Out also without sound ([D7](spec/edit-functions.md#decisions)).
 - **A file deleted from the Media Pool stays in its group.**
   - In Resolve Studio 21.1.2, the group keeps its 3 angles.
   - vidcut does not copy this fault. `media.remove` also takes the file out of its groups. A group with no file left goes too.
@@ -984,7 +999,7 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - vidcut does not copy this fault. Opening a camera alone gives the file the marks of the grid as they are (`SourceGrid::file_marks`).
   - An edit from the grid and an edit from the camera alone take the same frames.
 - **A new compound clip loses the dissolve between two selected clips, unless the dissolve is selected too.**
-  - The dissolve goes inside only when it is also selected. It then plays inside ([spec §8.18](spec.md#818-compound-clips-pp-10521054-1126)).
+  - The dissolve goes inside only when it is also selected. It then plays inside ([spec §8.18](spec/compound-clips.md#818-compound-clips-pp-10521054-1126)).
   - Else the dissolve goes away. The user did not ask for this loss.
   - vidcut does not copy this fault. A dissolve goes inside when its clips go inside, and it plays there (`edit.compound`).
   - `edit.decompose` brings such a dissolve back.
@@ -992,24 +1007,24 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - In the Bus Format window, Remove of a bus in use takes it from the tracks that output to it.
   - One undo brings back the bus, with its format, its own outputs and its pan. The tracks do not get their output to it back.
   - In two timelines, a track that output only to that bus stayed with no output. A render after the undo did not have its sound.
-  - vidcut does not copy this fault. The undo of `bus.remove` gives back the outputs of the tracks ([spec §9.2](spec.md#92-buses-pp-3802-3810-3812-3813-3930-3938-3952-3953-3960-4124)).
+  - vidcut does not copy this fault. The undo of `bus.remove` gives back the outputs of the tracks ([spec §9.2](spec/audio-page.md#92-buses-pp-3802-3810-3812-3813-3930-3938-3952-3953-3960-4124)).
 - **The rename of a bus is not an undo step.**
   - In the Bus Format window, a new name stayed through five undos.
-  - vidcut: a rename with `bus.set` is an undo step, as each edit is ([spec §9.2](spec.md#92-buses-pp-3802-3810-3812-3813-3930-3938-3952-3953-3960-4124)).
+  - vidcut: a rename with `bus.set` is an undo step, as each edit is ([spec §9.2](spec/audio-page.md#92-buses-pp-3802-3810-3812-3813-3930-3938-3952-3953-3960-4124)).
 - **A change of the level of a Bus Send is not an undo step.**
   - A new send was set to -10 in the Bus Sends window. Ctrl+Z then removed the whole send. Ctrl+Shift+Z gave it back at -10 (1 case).
   - Edit > History has no step for a send level, a send pan or a fader value typed in a track header.
   - Pre and Mute of a send are undo steps.
-  - vidcut: `send.set` is one undo step for each change ([spec §9.2](spec.md#92-buses-pp-3802-3810-3812-3813-3930-3938-3952-3953-3960-4124)).
+  - vidcut: `send.set` is one undo step for each change ([spec §9.2](spec/audio-page.md#92-buses-pp-3802-3810-3812-3813-3930-3938-3952-3953-3960-4124)).
 - **Undo did not take a bus off a VCA.**
   - Bus 1 went on VCA 3, and VCA 3 went to -6. Three Ctrl+Z set VCA 3 to 0.0. Bus 1 stayed on VCA 3 (1 case).
-  - vidcut: the undo of `vca.assign` takes the bus off the VCA ([spec §9.3](spec.md#93-vcas-pp-39633964)).
+  - vidcut: the undo of `vca.assign` takes the bus off the VCA ([spec §9.3](spec/audio-page.md#93-vcas-pp-39633964)).
 - **An assignment that Undo took off a VCA came back after the project opened again.**
   - A3 went on VCA 3. One Ctrl+Z took it off. After save, close and open, A3 was on VCA 3 again (1 case).
-  - vidcut: the project file keeps the state after the undo ([spec §9.3](spec.md#93-vcas-pp-39633964)).
+  - vidcut: the project file keeps the state after the undo ([spec §9.3](spec/audio-page.md#93-vcas-pp-39633964)).
 - **The control of a Mosaic Blur Position does not move with the Zoom and Position of the clip.**
   - Open FX Overlay draws the asterisk where the point is at Zoom 1 and Position 0. The Zoom scales its size only.
-  - The mosaic works after Zoom and Position ([spec §8.16](spec.md#816-effects-pp-765-3526-3536)). Thus on a moved clip, the asterisk is away from the grid.
+  - The mosaic works after Zoom and Position ([spec §8.16](spec/effects.md#816-effects-pp-765-3526-3536)). Thus on a moved clip, the asterisk is away from the grid.
   - Two reads agree: a clip at Zoom 0.5 and Position X 400, and a clip at Zoom 2 and Position X 300.
   - vidcut does not copy this fault. The handle is on the point of the grid on the frame (`OnFrame::point_of`).
   - A Vignette Center does not follow Zoom and Position. Its handle is thus at the same place in the two apps.
@@ -1036,7 +1051,7 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
 - **Resolve reads the table of a Custom curve at 31/32 of its length.**
   - The table has the change of the curve at i/32, for i from 0 to 31. Resolve reads it at 31 × input.
   - Thus the input 1 gets the change at 31/32, and the white point is not met. A curve that goes up from the diagonal gives 1.0195 at the input 1.
-  - vidcut does not copy this fault. `grade_custom` reads a table of 33 entries at 32 × input ([spec §8.34](spec.md#834-curves-palette-pp-31893208)).
+  - vidcut does not copy this fault. `grade_custom` reads a table of 33 entries at 32 × input ([spec §8.34](spec/color-correction.md#834-curves-palette-pp-31893208)).
 - **The Intensity of a Custom curve gives no change at 50, not at 0.**
   - The window stores Intensity / 50 − 1. The render scales the change of the curve by the stored value.
   - Thus Intensity 50 gives no change. The manual (p. 3197) says that 0 gives no change.
@@ -1045,14 +1060,14 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - A linear blend renders w = (floor(1024 t) − 1) / 1023. Thus it is below t by up to 2/1024.
   - One frame before the end of a 100-frame blend, w is 1012.99/1024.
   - The start curves read the curve at u = floor(1024 t) / 1024.
-  - vidcut does not copy this fault. `Dissolve::at` gives the curve itself ([spec §8.22](spec.md#822-color-page-keyframes-pp-34533465)).
+  - vidcut does not copy this fault. `Dissolve::at` gives the curve itself ([spec §8.22](spec/color-nodes.md#822-color-page-keyframes-pp-34533465)).
 - **Resolve rounds the weights of a `.vlt` LUT to 1/256.**
   - Grid point n of a `.vlt` table is at the input n / 16. The weight between two grid points is round(256 (16 x − n)) / 256.
   - Thus the weights have 8 bits. On a ramp, a result can be off by 1/512 of the difference between two grid points.
   - Red and blue follow this rule in each pixel of 3 renders of a ramp. In the same renders, green is one weight step off in 812 of 1920 pixels.
     - These are the same pixels in the 3 renders. The cause is not measured.
   - A `.cube` table is not measured for this rounding.
-  - vidcut does not copy this loss of precision. `through_cube` interpolates with weights in 32-bit floats ([spec](spec.md#the-lut-tables)).
+  - vidcut does not copy this loss of precision. `through_cube` interpolates with weights in 32-bit floats ([spec](spec/order-of-operations.md#the-lut-tables)).
 - **The Dynamic Attributes window of Resolve offers 11, but a keyframe does not keep it.**
   - The window draws Start 11 as a steep start. After OK, the keyframe has Start 1 and End 1. Start 11 also resets End.
   - A grade file with 11 renders as 1.
@@ -1066,51 +1081,51 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - A compound clip holds one picture with a composite mode. The compound clip has its default values, and the picture has an opacity of 100%.
   - Then Resolve mixes the mode with black, not with the tracks below. Multiply gives a black frame. Screen, Add and Difference give the picture with no change.
   - A small change brings back the rule of the spec. Examples are a pan of 1 pixel, or an opacity of 99% on the compound clip.
-  - vidcut does not copy this fault. The mode of one picture always mixes with the tracks below ([spec §12](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - vidcut does not copy this fault. The mode of one picture always mixes with the tracks below ([spec §12](spec/README.md#12-decisions-on-gaps-and-contradictions)).
 - **Step 21 of a track equalizer Q shows 0.8.**
   - The Equalizer window of a track shows the step n of a Q as (n − 10) / 15, with one decimal.
   - Step 21 is 0.733, but the window shows 0.8. Earth, Ice and Fire show the same.
   - Steps 36 and 51 are 1.733 and 2.733, and the window shows 1.7 and 2.7.
   - A typed 0.7 goes to step 21. Thus the window shows 0.8 after a typed 0.7.
   - In renders, the Earth bell of step 21 has the width 21/30 = 0.7.
-  - vidcut does not copy this fault. Step 21 shows 0.7 ([spec §9](spec.md#9-audio-pp-642-649650-743744-771-773-778779)).
+  - vidcut does not copy this fault. Step 21 shows 0.7 ([spec §9](spec/audio.md#9-audio-pp-642-649650-743744-771-773-778779)).
 - **A circle window that Resolve makes with Toggle Display Mode on has no radius.**
   - With the viewer hidden, the grade of a new circle has no base radius.
   - The circle then renders about 30 pixels wide. The viewer draws the usual oval.
-  - vidcut does not copy this fault. At Size 50, the radius of a circle is 0.15 of the frame width (`CIRCLE_RADIUS`, [spec §8.23](spec.md#823-windows-pp-32653279)).
+  - vidcut does not copy this fault. At Size 50, the radius of a circle is 0.15 of the frame width (`CIRCLE_RADIUS`, [spec §8.23](spec/color-windows.md#823-windows-pp-32653279)).
 - **The Equalizer of a clip does not apply a Notch band to the sound.**
   - The graph in the Inspector shows a cut at the frequency of a Notch band.
   - Renders of noise at 48 kHz show no cut. From 30 Hz to 20 kHz, each 2 Hz band stays within 0.12 dB of the source.
   - A gain of 0 dB or −12 dB on the Notch band gives the same render.
   - In the same clip, a Hi-Pass band and a Bell band change the sound.
-  - vidcut does not copy this fault. A Notch band cuts its frequency, with a fixed width (`NOTCH_Q`, [spec §9](spec.md#9-audio-pp-642-649650-743744-771-773-778779)).
+  - vidcut does not copy this fault. A Notch band cuts its frequency, with a fixed width (`NOTCH_Q`, [spec §9](spec/audio.md#9-audio-pp-642-649650-743744-771-773-778779)).
 - **A track can keep a loss of 0.100 dB.**
   - Some tracks give 0.100 dB less than the same clip on a new track. The loss is the same on all samples.
   - An open Gate gave the loss on one track. The reset button of the Dynamics window gave it on another track.
   - On two more tracks, the loss came with no change to their timeline. The cause is not known.
   - The loss stays with the Gate off and with the Dynamics off. No known action removes it.
   - Other tracks of the same project gave no loss at the same time.
-  - vidcut does not copy this fault. A Gate and a Limiter have no fixed loss ([spec §9](spec.md#9-audio-pp-642-649650-743744-771-773-778779)).
+  - vidcut does not copy this fault. A Gate and a Limiter have no fixed loss ([spec §9](spec/audio.md#9-audio-pp-642-649650-743744-771-773-778779)).
 - **The Gain of a Key Mixer input does not blend between keyframes.**
   - With keyframes at frames 20 and 40, frames 25, 30 and 35 render as frame 20. Frame 40 has the new Gain.
   - A grade file with both keyframes written in full gives the same.
   - In the same grade, the Output Gain of the Key Mixer blends. The Key Input Gain of a corrector also blends.
-  - vidcut does not copy this fault. `KeyMix::blended` blends the Gain and the Offset of each input ([spec §8.21](spec.md#821-color-page-nodes-pp-33853399-34093415)).
+  - vidcut does not copy this fault. `KeyMix::blended` blends the Gain and the Offset of each input ([spec §8.21](spec/color-nodes.md#821-color-page-nodes-pp-33853399-34093415)).
 - **The Merge tool of the Fusion page gives wrong values in four cases.**
   - Screen with the Conjoint or the Disjoint operator: two opaque pictures give an alpha of 1.8. The colors follow no rule for each channel.
   - Hue: a background with an HSL lightness of exactly 1, and a maximum above its minimum, gives NaN. This occurs at each alpha of the foreground, also at 0.
   - Saturation: the red and the blue of the result change places. Thus the hue becomes 240 − hue.
   - Saturation: a foreground with a maximum above its minimum, and a maximum plus minimum of exactly 2, gives NaN and infinite values.
-  - vidcut does not copy these faults. `merge_operated` gives Screen the same sums with each operator. `merge_hue` and `merge_saturation` keep the hue. `merge_saturation` gives that foreground a saturation of 0 ([spec §8.19](spec.md#the-merge)).
+  - vidcut does not copy these faults. `merge_operated` gives Screen the same sums with each operator. `merge_hue` and `merge_saturation` keep the hue. `merge_saturation` gives that foreground a saturation of 0 ([spec §8.19](spec/compositions.md#the-merge)).
 - **A Cross Dissolve from a gap into a zoomed adjustment clip jumps at its end** (measured in Resolve Studio 21.2).
   - With Zoom below 1 over a lower video clip, the outer area keeps the unzoomed picture until the last dissolve frame.
   - On the next frame, that outer area snaps from full brightness to black.
-  - vidcut blends smoothly across every frame ([spec §8.24](spec.md#824-adjustment-clips-pp-1145-1154-33753376)).
+  - vidcut blends smoothly across every frame ([spec §8.24](spec/color-grades.md#824-adjustment-clips-pp-1145-1154-33753376)).
 - **Individual clips name a clip at another frame rate by the start of its source.**
   - A 25 fps source with the start timecode 01:00:00:00 is in a 24 fps timeline.
   - A clip from source frame 0 and a clip from frame 10 both give `…00090000.mp4`. The second render writes over the first.
   - A 24 fps source gives `…00086400` and `…00086410`, the timecode of the first frame of each clip.
-  - vidcut does not copy this fault. The count of each clip is the source timecode of its first frame, at the rate of the source ([spec §10.1](spec.md#101-export-page-pp-41034132)).
+  - vidcut does not copy this fault. The count of each clip is the source timecode of its first frame, at the rate of the source ([spec §10.1](spec/export.md#101-export-page-pp-41034132)).
 - **Individual clips adds frames to a clip at another frame rate.**
   - The file of such a clip has source frames from outside the clip. Their number follows no rule.
   - A clip at the rate of the timeline gives its own frames and no more. The render has no frame handles.
@@ -1118,14 +1133,14 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - On a 24 fps timeline, frames 0 to 119 of the 60 fps file give 0 to 122. On a 60 fps timeline, frames 0 to 47 of the 24 fps file give 0 to 50.
   - On a 30 fps timeline, frames 10 to 57 of the 24 fps file give 4 to 59. Frames 10 to 129 of the 60 fps file give 6 to 132.
   - The frame count in the name and the file timecode then give the first frame in the file: `…00086404` and 01:00:00:04.
-  - vidcut does not copy this fault. The file holds the frames that the clip shows, and no others ([spec §10.1](spec.md#101-export-page-pp-41034132)).
+  - vidcut does not copy this fault. The file holds the frames that the clip shows, and no others ([spec §10.1](spec/export.md#101-export-page-pp-41034132)).
 - **Individual clips doubles the rows of each field of an interlaced clip.**
   - The clip is `interlaced-tff.mov`: 1080i 25, top field first, 2 s, with Enable Deinterlacing on, as at import.
   - The project has field processing off and deinterlace quality Normal. The timeline is 24 fps, 1920x1080.
   - The render is Individual clips, EXR RGB float ZIP. It gives 100 files at 50 fps, one for each field.
   - In each file, row 2k and row 2k + 1 are the same. Thus Resolve does not deinterlace the field.
   - Each horizontal edge then moves by one row in every second file.
-  - vidcut does not copy this fault. It makes the missing rows with `bwdif` ([D34](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - vidcut does not copy this fault. It makes the missing rows with `bwdif` ([D34](spec/order-of-operations.md#decisions)).
   - The largest differences between the two renders are in those rows at horizontal edges, up to 153 of 255.
 - **A title with only the family name Bahnschrift draws a narrow face of the font.**
   - Bahnschrift is a variable font. At weight 300, 350 and 400, the title draws Bahnschrift SemiLight SemiCondensed. At weight 200, it draws Bahnschrift Light SemiCondensed.
@@ -1140,8 +1155,8 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - The file writes the font `Arial,8.25,-1,5,127,0,0,0,0,0,Regular`.
   - The letters are those of Arial Black: the stem of the H is 0.305 of its height, as in `ariblk.ttf`. In Arial, it is 0.132.
   - The family of `ariblk.ttf` in its typographic names is Arial, with the face Black.
-  - The letters also get larger. The Size stays, but the file now gives it in points, and the em is 4/3 of it ([spec D67](spec.md#12-decisions-on-gaps-and-contradictions)).
-  - vidcut does not copy these faults. It draws Arial for the family Arial ([spec §8.14](spec.md#814-titles-pp-762764-11761178)). A font picked in the Title section keeps the size of the letters.
+  - The letters also get larger. The Size stays, but the file now gives it in points, and the em is 4/3 of it ([spec D67](spec/titles.md#decisions)).
+  - vidcut does not copy these faults. It draws Arial for the family Arial ([spec §8.14](spec/titles.md#814-titles-pp-762764-11761178)). A font picked in the Title section keeps the size of the letters.
 - **Stretch makes a file with pixels that are not square too wide.**
   - Stretch scales the stored pixels to the frame. Then the pixel aspect ratio makes the picture wider again.
   - Thus the picture is W × PAR wide, and it goes out of the frame at the left and the right.
@@ -1149,27 +1164,27 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
     - The 4:3 file is 1706.67 px wide in 1280 x 720 and in 1280 x 960. This is 1280 × 4/3.
     - The marks of the 2:1 file are 2 times as far apart across as at Fit, in 1280 x 720 and in 1280 x 960.
     - The 10:9 file is 1422.4 px wide in 1280 x 960. Its left edge is at the place that 1280 × 10/9 gives, and its right edge is 0.2 px farther out.
-  - vidcut does not copy this fault. Stretch fills the frame on each axis (`place::mapped`, [spec](spec.md#input-scaling-pp-292293)).
+  - vidcut does not copy this fault. Stretch fills the frame on each axis (`place::mapped`, [spec](spec/order-of-operations.md#input-scaling-pp-292293)).
 - **The crop of a file with a rotation cuts other sides of the picture.**
   - The files have a rotation of 90, 180 or 270 in the `tkhd` matrix. The timeline shows them upright.
   - One 1280 x 720 file was measured at each angle.
   - At 90, Crop Left cuts the right side, and Crop Right cuts the left side. Crop Top and Crop Bottom cut their own sides.
   - At 270, Crop Top cuts the bottom, and Crop Bottom cuts the top. Crop Left and Crop Right cut their own sides.
   - At 180, each crop cuts the opposite side.
-  - vidcut does not copy this fault. Each crop cuts the side that it names, on the upright picture ([spec §8.15](spec.md#815-transform-and-crop-pp-766768)).
+  - vidcut does not copy this fault. Each crop cuts the side that it names, on the upright picture ([spec §8.15](spec/transform.md#815-transform-and-crop-pp-766768)).
 - **Individual clips with two video tracks skips clips in the range.**
   - With one video track, each clip with a frame in the In/Out range renders, whole.
   - With two video tracks, some ranges gave no file, with clips on V1 and V2 under the range. Other ranges gave the clip of one track only.
   - The runs on three such timelines show no rule for these cases.
-  - vidcut does not copy this fault. Individual clips renders each clip with a frame in the range, on each track ([spec §10.1](spec.md#101-export-page-pp-41034132)).
+  - vidcut does not copy this fault. Individual clips renders each clip with a frame in the range, on each track ([spec §10.1](spec/export.md#101-export-page-pp-41034132)).
 - **Resolve renders the curve of a Cross Fade as straight lines between points.**
   - In Resolve Studio 21.1.1, the points are on the curve, at 48 kHz.
   - They are the first sample, every 1000th sample from there and from the edit, and the last sample.
   - Early in a +3 dB fade, the gain is up to 0.06 off.
-  - vidcut does not copy this fault. The gain of each sample is the value of the curve (`Curve::gain`, [D50](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - vidcut does not copy this fault. The gain of each sample is the value of the curve (`Curve::gain`, [D50](spec/dissolves.md#decisions)).
   - The two differ by more than 1% only in the 20 ms where a curve leaves silence or reaches it.
 - **The Ducker times a stereo target track at half its controls.**
-  - The Ducker times a mono target track by its controls (pp. 778–779, [D76](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - The Ducker times a mono target track by its controls (pp. 778–779, [D76](spec/audio.md#decisions)).
   - On a stereo target track, Rise Time, Hold and Recovery Time act at half their values.
   - The fall starts at the same time as on a mono track.
   - The two channels get different gains while the gain changes. This moves the stereo image while the track dips.
@@ -1182,9 +1197,9 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - The manual says that an ease starts or stops a change slowly (p. 1112).
   - A hold and a jump is a step in the sound.
   - vidcut does not copy this fault. The curve between two volume or pan keyframes is always their Bezier curve (`keyframes::value_at`).
-  - Thus Ease Out followed by Ease In gives a smooth S-curve ([D81](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - Thus Ease Out followed by Ease In gives a smooth S-curve ([D81](spec/audio.md#decisions)).
 - **Resolve's scaling filter reads 16 source pixels across and 16 down at each scale.**
-  - The formula is measured down to a shrink of 18.6:1 ([spec §13](spec.md#the-scaling-filter)).
+  - The formula is measured down to a shrink of 18.6:1 ([spec §13](spec/order-of-operations.md#the-scaling-filter)).
   - Above a shrink of 8:1, the filter gives some source pixels more weight than others. Thin lines then make bands.
   - In Resolve Studio 21.1.2, one-pixel lines every 3 source pixels read 64 at a shrink of 24:1. Their mean is 117.3.
   - A 4K picture with one-pixel lines every 25 pixels has a mean of 70.4. At a shrink of 32:1, the filter alone reads 64 to 84.
@@ -1223,7 +1238,7 @@ These facts come from renders in Resolve Studio 21.2. The picture renders are fl
   - At exactly 0.4 and 0.6, the standard deviation of the noise is 0.0109 and 0.0855. At the values on each side, it is about 0.026.
   - vidcut does not copy this fault. Symmetry follows a table of the measured curves and blends between them (`SYMMETRIES`).
   - The table has no curve at 0.4 and 0.6. There, vidcut blends the curves at 0.38 and 0.42, and at 0.58 and 0.62.
-  - Thus a small change of Symmetry does not make a large change of the grain ([spec §8.16](spec.md#816-effects-pp-765-3526-3536)).
+  - Thus a small change of Symmetry does not make a large change of the grain ([spec §8.16](spec/effects.md#816-effects-pp-765-3526-3536)).
 - **Resolve's generators have wrong pixels in an HLG timeline and at an odd size.**
   - These are measurements in Resolve Studio 21.1.2. Both faults repeat.
   - In an HLG timeline, the YCbCr Ramp has green × 1.0634 for x 0 to 204 at 1920 wide. This gives a step at x 205.
@@ -1287,7 +1302,7 @@ These facts come from measurements in Resolve Studio 21.2 on Windows.
 - **An exported key file has CR CR LF line ends.**
   - Export Preset wrote three lines, with CR CR LF after the first two. The last line has no line end.
   - Resolve reads key files with LF line ends.
-  - vidcut writes LF line ends. It reads each line without its CR characters ([spec §11](spec.md#11-keyboard-shortcuts)).
+  - vidcut writes LF line ends. It reads each line without its CR characters ([spec §11](spec/keys.md#11-keyboard-shortcuts)).
 
 ## Resolve's Fusion page
 
@@ -1297,28 +1312,28 @@ These facts come from measurements in Resolve Studio 21.2, by hand.
   - Replace gives the same mask as Copy in each read.
   - Where the new mask is 0 and the input mask is 1, Replace gives 0.
   - The manual says that the areas that are zero in the new mask do not change the input mask (p. 2465).
-  - vidcut follows the manual: Replace gives n where n is above 0, else the input mask ([spec §8.19](spec.md#the-masks)).
+  - vidcut follows the manual: Replace gives n where n is above 0, else the input mask ([spec §8.19](spec/compositions.md#the-masks)).
 - **The Luminance and the Hue channels of an effect mask swap red and blue.**
   - Luminance gives 0.114 × R + 0.587 × G + 0.299 × B. These are the Rec. 601 weights with red and blue swapped.
   - Hue gives the hue of (B, G, R). Thus red gives 240° and blue gives 0°.
   - Red, Green, Blue, Alpha and Saturation give the correct values.
-  - vidcut uses the Rec. 601 luma and the true hue (`fs_picture_mask`, [spec §8.19](spec.md#the-masks)).
+  - vidcut uses the Rec. 601 luma and the true hue (`fs_picture_mask`, [spec §8.19](spec/compositions.md#the-masks)).
 - **A mask whose input mask is deleted stops rendering.**
   - After a delete of the mask on its effect mask input, the mask and the tool after it show red names.
   - The viewer keeps the old picture. A change of the mask does not render.
   - After a delete of the mask too, the tool renders again.
-  - vidcut renders a mask with nothing on its effect mask input as its own shape ([spec §8.19](spec.md#the-masks)).
+  - vidcut renders a mask with nothing on its effect mask input as its own shape ([spec §8.19](spec/compositions.md#the-masks)).
 - **Auto Render Range gives the whole source, and a change of page keeps a set range.**
   - Auto Render Range sets the range from the first to the last frame of the source. For a clip of 238 frames, the read was −4800 to 12819.
   - Play then goes on past the Out into the tail.
   - A change to the Edit page and back keeps a range of 10 to 30.
   - The manual says that both give back the In and the Out of the timeline clip (p. 1294).
-  - vidcut has no render range fields. Its render range is always the In and the Out of the clip ([spec §8.19](spec.md#the-effects-page)). The [todo](todo/effects-page.md) follows the manual.
+  - vidcut has no render range fields. Its render range is always the In and the Out of the clip ([spec §8.19](spec/compositions-page.md#the-effects-page)). The [todo](todo/effects-page.md) follows the manual.
 - **After a failed track, Track Forward fails until a new Tracker is made.**
   - Track Forward from frame 144, after a render range of 10 to 30, renders no frame. A window says "Render did not complete".
   - Then Track Forward from frame 20 fails too. The Console says "MediaOut1 cannot get Parameter for Input at time 20".
   - The names of the Tracker and of MediaOut1 are red. A new Tracker tracks.
-  - vidcut keeps no state of a failed track. A start outside the In and the Out gets an error, and the Tracker stays as it was ([spec §8.19](spec.md#the-tracker)).
+  - vidcut keeps no state of a failed track. A start outside the In and the Out gets an error, and the Tracker stays as it was ([spec §8.19](spec/compositions-page.md#the-tracker)).
 - **The viewer draws a pattern box at its place on the last frame that rendered.**
   - On a frame from the cache, the box stays where it was drawn last. Only a frame that renders again moves it.
   - Example: after the times 41 and 40, the box on 40 was at the place of 41.
@@ -1329,46 +1344,46 @@ These facts come from measurements in Resolve Studio 21.2, by hand.
   - After an undo, the box shows on the path again, and Select Time stays.
   - But the next track starts near the last place of the undone track, with the pattern of the undone track. Four reads show it.
   - A drag of the handle again gives the correct start.
-  - vidcut: Undo gives back the box and the pattern. The next track starts as if the undone track did not occur ([spec §8.19](spec.md#the-tracker)).
+  - vidcut: Undo gives back the box and the pattern. The next track starts as if the undone track did not occur ([spec §8.19](spec/compositions-page.md#the-tracker)).
 - **A Day Sky with a Turbidity above 1 has no sun.**
   - The slider of Turbidity goes from 0 to 1. The field keeps a typed value up to 1000000.
   - Script renders at Turbidity 1.001, 1.5, 2, 3, 4, 6 and 10 give one color in each row. The color goes smoothly from the top to the bottom.
   - The sun, the time and the Advanced values do not change these renders. Some values are negative.
-  - vidcut keeps the sky model with T = 2 + 4 × Turbidity ([spec §8.19](spec.md#the-day-sky-tool)).
+  - vidcut keeps the sky model with T = 2 + 4 × Turbidity ([spec §8.19](spec/compositions-tools.md#the-day-sky-tool)).
 - **Esc in the edit of a Text+ in the viewer puts in a character.**
   - Esc does not end the edit. It adds one character at the caret.
   - The viewer draws the character as a box. The Inspector text field shows it as ←.
-  - In vidcut, Esc does nothing in this edit ([spec §8.19](spec.md#the-text-tool)).
+  - In vidcut, Esc does nothing in this edit ([spec §8.19](spec/compositions-tools.md#the-text-tool)).
 - **A typed Pattern Width of 1000000 crashes Resolve.**
   - The slider of Pattern Width goes from 0.001 to 0.5. The field keeps a typed 1000000.
   - About 5 seconds later, Resolve 21.2.0.0006 crashes. The project has the state of its last automatic save.
-  - vidcut refuses a pattern side outside 0.001 to 0.5, and a side of the search area outside 0.001 to 1 ([spec §8.19](spec.md#the-tracker)).
+  - vidcut refuses a pattern side outside 0.001 to 0.5, and a side of the search area outside 0.001 to 1 ([spec §8.19](spec/compositions-page.md#the-tracker)).
 - **The gradient of a Text+ border at Mapping Level Character does not follow the Size of the text.**
   - A Word, Line or Text border then spans one box of an H at Size 1, about the axis of the border. The axis of a Text border is Center.
   - At W 1920, the box is 993 px wide and 1535 px high, at Size 0.15 and at Size 0.3.
   - Thus only a thin part of the gradient shows. With the usual stops, a Word border at Size 0.15 goes from 0.16 to 0.31.
   - 5 script renders show it. They have a Word border at Size 0.15 and 0.3, a Line border, a Text border, and a Word border at Mapping Angle 90.
   - A Character border, and a border at the Mapping Level of its own Level, take their own box.
-  - vidcut gives each border its own box at Mapping Level Character ([spec §8.19](spec.md#the-text-tool)).
+  - vidcut gives each border its own box at Mapping Level Character ([spec §8.19](spec/compositions-tools.md#the-text-tool)).
 - **The image of a Text+ is stretched by 1919/1918.**
   - The place in the picture moves 1919/1918 times as far as the mapping gives, for each pixel of the frame.
   - At Mapping Level Full Image and W 1920, the pixel at the right edge then reads the picture at 1920. The last pixel of the picture is 1919.
   - 23 script renders show it. They have each Mapping Level, Stretch to Fit, Mapping Size 0.1 to 2, Mapping Angle 45 and 90, and each Image Edges.
   - At Mapping Size 0.1, the stretch moves the place in the picture by up to 15 pixels in the text.
-  - vidcut reads the picture at the place of the pixel ([spec §8.19](spec.md#the-text-tool)).
+  - vidcut reads the picture at the place of the pixel ([spec §8.19](spec/compositions-tools.md#the-text-tool)).
 - **Image Sampling Area of a Text+ gives the pixels of Pixel with a Four Corner Background.**
   - The manual says that Area reduces aliasing, and that it is slower (p. 2392).
   - 2 script renders show it, at Mapping Size 0.1 and Mapping Angle 0 and 30. One pixel of the text then spans about 47 pixels of the picture.
   - At Angle 0, Area and Pixel differ by less than 0.000002, also where Wrap repeats the picture.
   - At Angle 30, 70 pixels are more than 2 pixels of the picture from the place under them. The mean of the box changes 6286 pixels.
   - With a picture of small text, Area takes the mean of a box of the picture (4 cases).
-  - vidcut takes the mean of the box with each picture ([spec §8.19](spec.md#the-text-tool)).
+  - vidcut takes the mean of the box with each picture ([spec §8.19](spec/compositions-tools.md#the-text-tool)).
 - **Image Sampling Area of a Text+ takes each pixel as 1920/1080 times as high as it is wide.**
   - Area takes the mean of the box of the picture under one pixel of the text. The box has the sides of the picture.
   - The box is the box of a pixel 1 wide and 1920/1080 high. Then it gives each pixel within 0.003. A square pixel gives errors up to 0.13.
   - 4 script renders show it, at Mapping Angle 0 and 30, Mapping Size 0.1 and 0.2, and with Stretch to Fit.
   - The frame and the picture are both 1920 x 1080. Not measured: which of the two sets the factor.
-  - vidcut takes the box under a square pixel ([spec §8.19](spec.md#the-text-tool)).
+  - vidcut takes the box under a square pixel ([spec §8.19](spec/compositions-tools.md#the-text-tool)).
 - **A Merge at Angle 0 cuts its read at a band around the area of its foreground.**
   - Outside the band, the output shows only the background. Thus the read drops pixels that have weight in the kernel.
   - The area is the box of the effect mask, of a hard Ellipse or Polygon, or of a Text+ at Size 1. An inverted mask gives the whole frame.
@@ -1378,7 +1393,7 @@ These facts come from measurements in Resolve Studio 21.2, by hand.
   - This rule fits 75 script renders at Sizes 0.1 to 0.7. Box and Nearest Neighbor show no band.
   - The kernel gets 1/Size wider, but g does not. At Sinc Size 0.5, the cut is off by up to 0.02 from the full kernel.
   - With a turn, the read is the full kernel with no band (4 cases, at Angle 30 and 45). At Size 2, the band cuts nothing (3 cases).
-  - vidcut reads the full kernel with no band ([spec §8.19](spec.md#the-merge)).
+  - vidcut reads the full kernel with no band ([spec §8.19](spec/compositions.md#the-merge)).
 
 ## Resolve's imports
 
@@ -1389,7 +1404,7 @@ These facts come from imports in Resolve Studio 21.1.1, by hand and through its 
   - With a delay, it is a video clip as long as the delay. For example, 0.1 s came in as 3 frames at 25 fps.
   - A WebP of one frame is a still, whatever the duration of its frame.
   - A clip of a few frames of one picture is a blink that the user cannot trim longer.
-  - vidcut does not copy this fault. A GIF or WebP of one frame is a still (`VideoStreamInfo`, [D38](spec.md#12-decisions-on-gaps-and-contradictions)).
+  - vidcut does not copy this fault. A GIF or WebP of one frame is a still (`VideoStreamInfo`, [D38](spec/media-pool.md#decisions)).
 - **Resolve's import of subtitle files loses text and styles.**
   - A Windows-1252 file shows U+FFFD for each accented letter.
   - Resolve leaves out a WebVTT cue that has no hours in its times.

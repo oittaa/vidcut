@@ -7,6 +7,7 @@ use vidcut_core::time::format_timecode;
 
 use super::dialog;
 use super::project::Format;
+use super::theme;
 use super::workspace::Workspace;
 
 struct NewTimeline {
@@ -144,9 +145,13 @@ impl Workspace {
         true
     }
 
-    pub(super) fn timeline_selection(&mut self, ui: &mut egui::Ui) -> egui::Response {
+    pub(super) fn timeline_selection(&mut self, ui: &mut egui::Ui, lit: bool) -> egui::Response {
+        let shown = |text: String| match lit {
+            true => RichText::new(text).strong().color(theme::colors().accent),
+            false => RichText::new(text).strong(),
+        };
         let Some(p) = self.project() else {
-            return ui.label(RichText::new("Timeline").strong());
+            return ui.label(shown("Timeline".into()));
         };
         let open = p.open_id().map(str::to_string);
         let recent: Vec<(String, String)> = (p.recent.iter())
@@ -158,7 +163,7 @@ impl Workspace {
             .map(|c| c.name.clone())
             .or_else(|| open.as_deref().and_then(|id| name_of(p, id)))
             .unwrap_or_else(|| "No Timeline".into());
-        ui.menu_button(RichText::new(title).strong(), |ui| {
+        ui.menu_button(shown(title), |ui| {
             for (id, name) in recent {
                 let on = open.as_deref() == Some(id.as_str());
                 if ui.selectable_label(on, name).clicked() {

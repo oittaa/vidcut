@@ -650,6 +650,8 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         source_grid: Default::default(),
         multi_marks: Default::default(),
         multi_alone: false,
+        multicam: false,
+        angle_tracks: Default::default(),
         tape: Arc::new(Vec::new()),
         selection: Selection::default(),
         pool: PoolView::default(),
@@ -750,6 +752,8 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         source_grid: Default::default(),
         multi_marks: Default::default(),
         multi_alone: false,
+        multicam: false,
+        angle_tracks: Default::default(),
         multi_bin: None,
         multi_position: 0,
         multi_media: None,
@@ -1079,6 +1083,8 @@ struct Live {
     source_grid: Arc<vidcut_core::multicam::SourceGrid>,
     multi_marks: vidcut_core::model::Marks,
     multi_alone: bool,
+    multicam: bool,
+    angle_tracks: vidcut_core::model::AngleTracks,
     multi_bin: Option<String>,
     multi_position: i64,
     multi_media: Option<String>,
@@ -1844,6 +1850,8 @@ impl Live {
             source_grid: self.source_grid.clone(),
             multi_marks: self.multi_marks.clone(),
             multi_alone: self.multi_alone,
+            multicam: self.multicam,
+            angle_tracks: self.angle_tracks,
             tape: self.tape.clone(),
             selection: self.selection.clone(),
             pool: self.pool.clone(),
@@ -3522,13 +3530,36 @@ impl Live {
                 )
             }
             Request::ViewerSet {
-                mode,
+                mut mode,
                 display,
                 reset_timer1,
                 paste,
                 angle,
                 alone,
-            } => self.viewer_set(mode, display, reset_timer1, paste, angle, alone),
+                multicam,
+                tracks,
+            } => {
+                if let Some(t) = tracks {
+                    self.angle_tracks = t;
+                }
+                if let Some(on) = multicam {
+                    self.multicam = on;
+                    mode = mode.or(on.then_some(ViewerMode::Timeline));
+                }
+                let rest = mode.is_some()
+                    || display.is_some()
+                    || reset_timer1
+                    || paste.is_some()
+                    || angle.is_some()
+                    || alone.is_some();
+                match rest || (multicam.is_none() && tracks.is_none()) {
+                    true => self.viewer_set(mode, display, reset_timer1, paste, angle, alone),
+                    false => {
+                        self.dirty = true;
+                        Step::Now(Ok(self.state_response()))
+                    }
+                }
+            }
             Request::ViewerMarksSet {
                 mark_in,
                 out,
@@ -4467,6 +4498,10 @@ impl Live {
                 rows: None,
                 ..
             }
+            | Request::MulticamClip {
+                sync: vidcut_core::model::AngleSync::Sound,
+                ..
+            }
             | Request::MulticamLayout {
                 sync: vidcut_core::model::AngleSync::Sound,
                 ..
@@ -4483,7 +4518,7 @@ impl Live {
                         .map(drop)
                 };
                 match envelope.request {
-                    Request::MulticamCreate { .. } => Step::Encode(
+                    Request::MulticamCreate { .. } | Request::MulticamClip { .. } => Step::Encode(
                         plain(hear),
                         Box::new(envelope),
                         "Sync by Sound".into(),
@@ -4817,6 +4852,13 @@ impl Live {
                         self.key_clipboard.clear();
                     }
                 }
+                Request::EditPaste { cues: None, .. } if !r.dry_run => {
+                    if let Ok(clips) =
+                        serde_json::from_value::<Vec<String>>(r.result["clips"].clone())
+                    {
+                        self.selection.clips = clips;
+                    }
+                }
                 Request::GradeCopy { .. } => {
                     if let Ok(node) = serde_json::from_value(r.result["settings"].clone()) {
                         self.node_clipboard = Some(node);
@@ -4842,9 +4884,9 @@ impl Live {
                 _ => {}
             }
             let to = match &request {
-                Request::HistoryUndo { .. } | Request::HistoryRedo { .. } => {
-                    r.result["playhead"].as_i64()
-                }
+                Request::HistoryUndo { .. }
+                | Request::HistoryRedo { .. }
+                | Request::HistoryGo { .. } => r.result["playhead"].as_i64(),
                 _ if origin == (Origin::Gui { drag: true }) => None,
                 _ => self
                     .project
@@ -5795,7 +5837,7 @@ impl Live {
             && alone.is_none()
         {
             return Step::Now(Err(Error::usage(
-                "viewer.set needs mode, display, reset_timer1, paste, angle, or alone",
+                "viewer.set needs mode, display, reset_timer1, paste, angle, alone, multicam or tracks",
             )));
         }
         let viewer = mode.unwrap_or(self.viewer);
@@ -6638,6 +6680,10 @@ fn runs_long(r: &Request) -> bool {
         | Request::MulticamCreate {
             sync: AngleSync::Sound,
             rows: None,
+            ..
+        }
+        | Request::MulticamClip {
+            sync: AngleSync::Sound,
             ..
         }
         | Request::MulticamLayout {

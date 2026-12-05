@@ -26,26 +26,24 @@ fn rows(p: &Project) -> Vec<usize> {
 }
 
 fn numbered(p: &Project) -> Vec<usize> {
-    of(p, TrackKind::Video)
-        .chain(of(p, TrackKind::Audio))
+    let video: Vec<usize> = of(p, TrackKind::Video).collect();
+    let audio: Vec<usize> = of(p, TrackKind::Audio).collect();
+    (0..video.len().max(audio.len()))
+        .flat_map(|k| video.get(k).into_iter().chain(audio.get(k)).copied())
         .collect()
-}
-
-fn distance(c: &Clip, at: i64) -> i64 {
-    if at < c.start {
-        c.start - at
-    } else if at >= c.end() {
-        at - c.end() + 1
-    } else {
-        0
-    }
 }
 
 fn gap(c: &Clip, at: i64) -> i64 {
     (c.start - at).max(at - c.end()).max(0)
 }
 
-pub fn clip_beside(p: &Project, chosen: &[String], at: i64, toward: Toward) -> Option<String> {
+pub fn clip_beside(
+    p: &Project,
+    chosen: &[String],
+    at: i64,
+    toward: Toward,
+    across: bool,
+) -> Option<String> {
     let (rows, numbered) = (rows(p), numbered(p));
     let all: Vec<(i64, usize, &Clip)> = numbered
         .iter()
@@ -78,13 +76,17 @@ pub fn clip_beside(p: &Project, chosen: &[String], at: i64, toward: Toward) -> O
     let ci = track.clips.iter().position(|c| c.id == from.id)?;
     let found = match toward {
         Toward::Previous => ci.checked_sub(1).map(|i| &track.clips[i]).or_else(|| {
-            all.iter()
+            across
+                .then_some(&all)?
+                .iter()
                 .filter(|&&(s, m, _)| (s, m) < (start, n))
                 .max_by_key(|&&(s, m, _)| (s, m))
                 .map(|&(_, _, c)| c)
         }),
         Toward::Next => track.clips.get(ci + 1).or_else(|| {
-            all.iter()
+            across
+                .then_some(&all)?
+                .iter()
                 .filter(|&&(s, m, _)| (s, m) > (start, n))
                 .min_by_key(|&&(s, m, _)| (s, m))
                 .map(|&(_, _, c)| c)
@@ -100,9 +102,14 @@ pub fn clip_beside(p: &Project, chosen: &[String], at: i64, toward: Toward) -> O
                 Toward::Above => kin[..at_row].iter().rev().copied().collect(),
                 _ => kin[at_row + 1..].to_vec(),
             };
-            order
-                .into_iter()
-                .find_map(|r| p.tracks[r].clips.iter().min_by_key(|c| distance(c, start)))
+            let end = from.end();
+            order.into_iter().find_map(|r| {
+                p.tracks[r]
+                    .clips
+                    .iter()
+                    .filter(|c| c.start < end && c.end() > start)
+                    .min_by_key(|c| c.start)
+            })
         }
     };
     found.map(|c| c.id.clone())
@@ -139,7 +146,7 @@ mod tests {
             make("V2", TrackKind::Video, &v, &[(30, 70), (196, 240)]),
             make("A1", TrackKind::Audio, &a, &v1),
         ]);
-        let next = |id: &str| clip_beside(&p, &[id.to_string()], 0, Toward::Next);
+        let next = |id: &str| clip_beside(&p, &[id.to_string()], 0, Toward::Next, true);
         assert_eq!(next("V1@140").as_deref(), Some("V1@190"));
         assert_eq!(next("V1@190").as_deref(), Some("A1@190"));
         assert_eq!(next("A1@190").as_deref(), Some("V2@196"));

@@ -31,6 +31,29 @@ pub(super) struct GridCell {
     pub outlined: bool,
 }
 
+fn cell_piece(
+    painter: &egui::Painter,
+    picture: Rect,
+    p: &Project,
+    m: &vidcut_core::model::Media,
+    frame: Option<f64>,
+) -> Option<vidcut_core::render::VideoPiece> {
+    if m.info.video.is_none() {
+        painter.text(
+            picture.center(),
+            Align2::CENTER_CENTER,
+            egui_phosphor::regular::WAVEFORM,
+            FontId::proportional((picture.height() * 0.4).clamp(12.0, 64.0)),
+            theme::WAVEFORM,
+        );
+        return None;
+    }
+    Some(match frame {
+        Some(frame) => vidcut_core::render::media_frame_at(p, m, frame),
+        None => vidcut_core::render::VideoPiece::black(1),
+    })
+}
+
 pub(super) fn grid_pictures(area: Rect, p: &Project, count: usize) -> Vec<Rect> {
     let aspect = p.width() as f32 / p.height().max(1) as f32;
     let cols = (1..=count).find(|c| c * c >= count).unwrap_or(1);
@@ -179,7 +202,7 @@ impl Workspace {
         let frame = self.snap.viewer_frame;
         super::window::show_fullscreen(ui.ctx(), frame == ViewerFrame::FullScreen);
         if frame == ViewerFrame::Page {
-            self.viewer_body(ui);
+            self.viewer_body(ui, false);
             return;
         }
         let ctx = ui.ctx().clone();
@@ -194,7 +217,7 @@ impl Workspace {
                     .rect_filled(rect, CornerRadius::ZERO, theme::colors().panel_dark);
                 let _cover = ui.interact(rect, ui.scope_id().with("cover"), Sense::click());
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink(8.0)));
-                self.viewer_body(&mut child);
+                self.viewer_body(&mut child, false);
             });
     }
 
@@ -230,7 +253,7 @@ impl Workspace {
         self.send("viewer.frame", json!({ "mode": mode }));
     }
 
-    fn viewer_body(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn viewer_body(&mut self, ui: &mut egui::Ui, idle: bool) {
         let mode = self.snap.viewer;
         let id = PlayerId::of(mode);
         let modes = [
@@ -241,17 +264,29 @@ impl Workspace {
         ];
         let export = matches!(self.effects_page.page, Page::Export | Page::Audio);
         let covering = self.snap.viewer_frame != ViewerFrame::Page;
+        let shown: &[Header] = match (export, self.two_viewers(), mode) {
+            (true, _, _) | (false, true, ViewerMode::Timeline) => &[],
+            (false, true, _) => &SOURCE_MODES,
+            (false, false, _) => &modes,
+        };
+        let lit = self.two_viewers() && !idle;
         let row = Row {
-            left: if export { &[] } else { &modes },
+            left: shown,
             fill: Some((Header::Title, Align::Min)),
             right: match (export, covering) {
                 (true, true) => &[Header::Scopes, Header::FullScreen],
                 (true, false) => &[Header::Scopes],
-                (false, true) => &[Header::Scopes, Header::FullScreen, Header::Duration],
-                (false, false) => &[Header::Scopes, Header::Duration],
+                (false, true) => &[
+                    Header::Multicam,
+                    Header::Scopes,
+                    Header::FullScreen,
+                    Header::Duration,
+                ],
+                (false, false) => &[Header::Multicam, Header::Scopes, Header::Duration],
             },
             leaving: &[
                 Header::Scopes,
+                Header::Multicam,
                 modes[3],
                 modes[1],
                 modes[0],
@@ -259,7 +294,7 @@ impl Workspace {
                 Header::FullScreen,
             ],
             group: |h| match h {
-                Header::Mode(_) => 0,
+                Header::Mode(_) | Header::Multicam => 0,
                 Header::Title => 1,
                 Header::Scopes | Header::FullScreen | Header::Duration => 2,
             },
@@ -279,11 +314,24 @@ impl Workspace {
                     }
                     r
                 }
+                Header::Multicam => {
+                    let on = ws.snap.multicam && mode == ViewerMode::Timeline;
+                    let r = ui.selectable_label(on, "Multicam");
+                    if r.clicked() {
+                        ws.send("viewer.set", json!({ "multicam": !on }));
+                    }
+                    r
+                }
                 Header::Title if mode == ViewerMode::Timeline && !ws.sync_grid_on() => {
-                    ws.timeline_selection(ui)
+                    ws.timeline_selection(ui, lit)
                 }
                 Header::Title => {
-                    ui.add(egui::Label::new(RichText::new(ws.viewer_title()).strong()).truncate())
+                    let title = RichText::new(ws.viewer_title()).strong();
+                    let title = match lit {
+                        true => title.color(theme::colors().accent),
+                        false => title,
+                    };
+                    ui.add(egui::Label::new(title).truncate())
                 }
                 Header::Scopes => ui.menu_button("Scopes", |ui| ws.scopes_menu(ui)).response,
                 Header::FullScreen => {
@@ -304,15 +352,24 @@ impl Workspace {
             self.render_range_row(ui);
         }
 
-        let dynamic = self
-            .timeline
-            .dynamic
-            .as_ref()
-            .is_some_and(crate::gui::timeline::tools::Dynamic::running)
+        let dynamic = !idle
+            && self
+                .timeline
+                .dynamic
+                .as_ref()
+                .is_some_and(crate::gui::timeline::tools::Dynamic::running)
             && self.dynamic_target().is_some();
-        let trim = self.trim_editor_edit();
-        let sync_grid = self.sync_grid_on() && !self.sync_clips.open;
-        let tools = mode == ViewerMode::Timeline
+        let trim = self.trim_editor_edit().filter(|_| !idle);
+        let sync_grid = !idle && self.sync_grid_on() && !self.sync_clips.open;
+        let multicam = !idle
+            && mode == ViewerMode::Timeline
+            && self.snap.multicam
+            && !dynamic
+            && trim.is_none()
+            && !sync_grid;
+        let tools = !idle
+            && !multicam
+            && mode == ViewerMode::Timeline
             && self.timeline.picture_grab.row
             && !dynamic
             && trim.is_none()
@@ -331,7 +388,9 @@ impl Workspace {
             Pos2::new(avail.max.x - meter_w, area.top()),
             Pos2::new(avail.max.x, area.bottom()),
         );
-        self.viewer_meter(ui, meter);
+        if !idle {
+            self.viewer_meter(ui, meter);
+        }
         if self.effects_page.page == Page::Color && self.effects_page.grade_wide {
             let mut nodes = ui.new_child(egui::UiBuilder::new().max_rect(area));
             self.grade_nodes_panel(&mut nodes);
@@ -345,17 +404,39 @@ impl Workspace {
             .project()
             .map_or(16.0 / 9.0, |p| p.width() as f32 / p.height().max(1) as f32);
         let ppp = ui.ctx().pixels_per_point();
-        let one_picture =
-            !dynamic && trim.is_none() && mode != ViewerMode::MultiSource && !sync_grid;
-        let (area, plots) = self.scope_column(area, one_picture, ppp);
+        let one_picture = !dynamic
+            && trim.is_none()
+            && mode != ViewerMode::MultiSource
+            && !sync_grid
+            && !multicam;
+        let (area, plots) = match idle {
+            true => (area, Vec::new()),
+            false => self.scope_column(area, one_picture, ppp),
+        };
+        if one_picture && mode == ViewerMode::Timeline && self.effects_page.page == Page::Edit {
+            self.overlay_area = Some(area);
+        }
         let picture = {
             use eframe::emath::GuiRounding;
             fit(area.shrink(2.0), aspect).round_to_pixels(ppp)
         };
-        self.want = [
+        let want = [
             (picture.width() * ppp).round() as i32,
             (picture.height() * ppp).round() as i32,
         ];
+        if idle {
+            self.other_want = Some(want);
+            ui.allocate_rect(area, Sense::hover());
+            self.paint_picture(ui, area, picture, self.other_picture);
+            ui.add_space(4.0);
+            match mode.is_source() {
+                true => self.source_scroll_row(ui),
+                false => self.clip_edge_hint(ui),
+            }
+            self.transport(ui, id, None);
+            return;
+        }
+        self.want = want;
         self.two_up = None;
         if self.timeline.edit.is_none() {
             self.trim_anchor = None;
@@ -367,12 +448,15 @@ impl Workspace {
             && trim.is_none()
             && (mode != ViewerMode::MultiSource || self.snap.multi_alone)
             && !sync_grid
+            && !multicam
             && !self.sync_clips.open
             && let Some(cells) = &mut self.cells
         {
             cells.close();
         }
-        if self.sync_clips.open && (dynamic || trim.is_some() || mode == ViewerMode::MultiSource) {
+        if self.sync_clips.open
+            && (dynamic || trim.is_some() || multicam || mode == ViewerMode::MultiSource)
+        {
             ui.allocate_rect(area, Sense::hover());
             return;
         }
@@ -390,6 +474,10 @@ impl Workspace {
         }
         if sync_grid {
             self.sync_grid(ui, area);
+            return;
+        }
+        if multicam {
+            self.multicam_view(ui, area);
             return;
         }
         let area_resp = ui.allocate_rect(area, Sense::click_and_drag());
@@ -428,11 +516,90 @@ impl Workspace {
             let (id, name) = (k.id.clone(), k.name.clone());
             self.start_compound_drag(&id, &name, b - a, press);
         }
+        let video = self.picture;
+        let (played, offline) =
+            self.paint_picture(ui, area, picture, video.texture.filter(|_| video.has_frame));
+        self.sync_close_button(ui, picture);
+        if mode == ViewerMode::MultiSource {
+            let at = Rect::from_min_size(picture.left_top() + vec2(8.0, 8.0), vec2(24.0, 24.0));
+            let close = ui
+                .put(at, egui::Button::new(egui_phosphor::regular::X_CIRCLE))
+                .on_hover_text("Close Camera");
+            if close.clicked() {
+                self.send("viewer.set", json!({ "alone": false }));
+            }
+        }
+        if mode == ViewerMode::Timeline {
+            self.sync_subtitles();
+        }
+        if area_resp.secondary_clicked() {
+            self.timeline.picture_grab.path_menu = None;
+        }
+        if mode == ViewerMode::Timeline
+            && !offline
+            && played
+            && !self.window_controls(ui, &area_resp, picture)
+            && !self.mask_controls(ui, &area_resp, picture)
+            && !self.qualifier_controls(ui, &area_resp, picture)
+            && !self.reframe_controls(ui, &area_resp, picture)
+            && !self.picture_controls(ui, &area_resp, picture)
+            && !self.effect_controls(ui, &area_resp, picture)
+        {
+            self.title_controls(ui, &area_resp, picture);
+        }
+        area_resp.context_menu(|ui| {
+            if self.path_menu(ui) {
+                return;
+            }
+            if self.effects_page.page == Page::Color && mode == ViewerMode::Timeline {
+                let key = (self.snap.bindings.first(Action::GrabStill)).unwrap_or_default();
+                if ui
+                    .add(egui::Button::new("Grab Still").shortcut_text(key))
+                    .clicked()
+                {
+                    self.grab_still();
+                    ui.close();
+                }
+                ui.separator();
+            }
+            let mut shown = self.snap.stats;
+            if ui.checkbox(&mut shown, "Stats for Nerds").clicked() {
+                self.send("player.stats", json!({ "show": shown }));
+                ui.close();
+            }
+        });
+        if let Some(stats) = self.stats.as_ref().filter(|_| self.snap.stats) {
+            stats_panel(&ui.painter_at(area), id, picture, stats);
+        }
+        let frames = self.snap.player(id).frames;
+        self.skim(ui, id, picture, frames);
+
+        ui.add_space(4.0);
+        if tools {
+            ui.allocate_ui(vec2(ui.available_width(), TOOLS_ROW), |ui| {
+                ui.horizontal_centered(|ui| self.picture_tools_row(ui));
+            });
+        }
+        if mode.is_source() {
+            self.source_scroll_row(ui);
+        } else {
+            self.clip_edge_hint(ui);
+        }
+        self.transport(ui, id, None);
+    }
+
+    fn paint_picture(
+        &self,
+        ui: &mut egui::Ui,
+        area: Rect,
+        picture: Rect,
+        texture: Option<egui::TextureId>,
+    ) -> (bool, bool) {
+        let mode = self.snap.viewer;
+        let player = self.snap.player(PlayerId::of(mode));
         let painter = ui.painter_at(area);
         painter.rect_filled(area, CornerRadius::ZERO, Color32::from_rgb(12, 12, 13));
-        let player = self.snap.player(id).clone();
-        let video = self.picture;
-        let played = video.texture.filter(|_| player.loaded && video.has_frame);
+        let played = texture.filter(|_| player.loaded);
         match played {
             Some(tex) => {
                 painter.image(
@@ -465,39 +632,11 @@ impl Workspace {
             }
         }
         paint_guides(&painter, picture, &self.snap.guides);
-        self.sync_close_button(ui, picture);
-        if mode == ViewerMode::MultiSource {
-            let at = Rect::from_min_size(picture.left_top() + vec2(8.0, 8.0), vec2(24.0, 24.0));
-            let close = ui
-                .put(at, egui::Button::new(egui_phosphor::regular::X_CIRCLE))
-                .on_hover_text("Close Camera");
-            if close.clicked() {
-                self.send("viewer.set", json!({ "alone": false }));
-            }
-        }
         let offline = self.project().and_then(|p| {
             let source = self.snap.source_at().map(|(m, _)| m);
             offline_name(p, &self.snap.missing, mode, player.position, source)
         });
-        if mode == ViewerMode::Timeline {
-            self.sync_subtitles();
-        }
-        if area_resp.secondary_clicked() {
-            self.timeline.picture_grab.path_menu = None;
-        }
-        if mode == ViewerMode::Timeline
-            && offline.is_none()
-            && played.is_some()
-            && !self.window_controls(ui, &area_resp, picture)
-            && !self.mask_controls(ui, &area_resp, picture)
-            && !self.qualifier_controls(ui, &area_resp, picture)
-            && !self.reframe_controls(ui, &area_resp, picture)
-            && !self.picture_controls(ui, &area_resp, picture)
-            && !self.effect_controls(ui, &area_resp, picture)
-        {
-            self.title_controls(ui, &area_resp, picture);
-        }
-        if let Some((name, false)) = offline {
+        if let Some((name, false)) = &offline {
             painter.rect_filled(picture, CornerRadius::ZERO, theme::colors().offline);
             let text = RichText::new(format!("Media Offline\n{name}"))
                 .size(18.0)
@@ -517,44 +656,7 @@ impl Workspace {
                 theme::colors().error,
             );
         }
-        area_resp.context_menu(|ui| {
-            if self.path_menu(ui) {
-                return;
-            }
-            if self.effects_page.page == Page::Color && mode == ViewerMode::Timeline {
-                let key = (self.snap.bindings.first(Action::GrabStill)).unwrap_or_default();
-                if ui
-                    .add(egui::Button::new("Grab Still").shortcut_text(key))
-                    .clicked()
-                {
-                    self.grab_still();
-                    ui.close();
-                }
-                ui.separator();
-            }
-            let mut shown = self.snap.stats;
-            if ui.checkbox(&mut shown, "Stats for Nerds").clicked() {
-                self.send("player.stats", json!({ "show": shown }));
-                ui.close();
-            }
-        });
-        if let Some(stats) = self.stats.as_ref().filter(|_| self.snap.stats) {
-            stats_panel(&painter, id, picture, stats);
-        }
-        self.skim(ui, id, picture, player.frames);
-
-        ui.add_space(4.0);
-        if tools {
-            ui.allocate_ui(vec2(ui.available_width(), TOOLS_ROW), |ui| {
-                ui.horizontal_centered(|ui| self.picture_tools_row(ui));
-            });
-        }
-        if mode.is_source() {
-            self.source_scroll_row(ui);
-        } else {
-            self.clip_edge_hint(ui);
-        }
-        self.transport(ui, id, None);
+        (played.is_some(), offline.is_some())
     }
 
     fn source_scroll_row(&mut self, ui: &mut egui::Ui) {
@@ -592,8 +694,11 @@ impl Workspace {
                 outlined: false,
             })
             .collect();
-        if let Some(media) = self.camera_grid(ui, area, &p, &cells, speed) {
-            self.send("viewer.set", json!({ "angle": media, "alone": true }));
+        if let Some(i) = self.camera_grid(ui, area, &p, &cells, speed) {
+            self.send(
+                "viewer.set",
+                json!({ "angle": cells[i].media, "alone": true }),
+            );
         }
         ui.add_space(4.0);
         self.source_scroll_row(ui);
@@ -637,7 +742,7 @@ impl Workspace {
         p: &Project,
         cells: &[GridCell],
         speed: f64,
-    ) -> Option<String> {
+    ) -> Option<usize> {
         ui.allocate_rect(area, Sense::hover());
         ui.painter_at(area)
             .rect_filled(area, CornerRadius::ZERO, Color32::from_rgb(12, 12, 13));
@@ -652,7 +757,7 @@ impl Workspace {
         p: &Project,
         cells: &[GridCell],
         speed: f64,
-    ) -> Option<String> {
+    ) -> Option<usize> {
         let ppp = ui.ctx().pixels_per_point();
         let gpu_pictures = self.screens.as_ref().map(|s| s.gpu_pictures());
         let ctx = ui.ctx().clone();
@@ -664,26 +769,14 @@ impl Workspace {
         for (i, (shown, picture)) in cells.iter().zip(pictures.iter().copied()).enumerate() {
             let painter = ui.painter_at(picture);
             painter.rect_filled(picture, CornerRadius::ZERO, Color32::BLACK);
-            let Some(m) = p.media(&shown.media) else {
-                continue;
-            };
-            let piece = if self.snap.missing.contains(&m.id) {
-                painter.rect_filled(picture, CornerRadius::ZERO, theme::colors().offline);
-                None
-            } else if m.info.video.is_none() {
-                painter.text(
-                    picture.center(),
-                    Align2::CENTER_CENTER,
-                    egui_phosphor::regular::WAVEFORM,
-                    FontId::proportional((picture.height() * 0.4).clamp(12.0, 64.0)),
-                    theme::WAVEFORM,
-                );
-                None
-            } else {
-                match shown.frame {
-                    Some(frame) => Some(vidcut_core::render::media_frame_at(p, m, frame)),
-                    None => Some(vidcut_core::render::VideoPiece::black(1)),
+            let m = p.media(&shown.media);
+            let piece = match m {
+                None => None,
+                Some(m) if self.snap.missing.contains(&m.id) => {
+                    painter.rect_filled(picture, CornerRadius::ZERO, theme::colors().offline);
+                    None
                 }
+                Some(m) => cell_piece(&painter, picture, p, m, shown.frame),
             };
             let pixels = [picture.width(), picture.height()].map(|x| (x * ppp).round() as u32);
             let texture = piece
@@ -715,22 +808,26 @@ impl Workspace {
                     Color32::WHITE,
                 );
             }
-            let label = shown.label.clone().unwrap_or_else(|| {
-                m.camera
-                    .as_ref()
-                    .map_or_else(|| m.name.clone(), |c| format!("Camera {c}"))
+            let label = shown.label.clone().or_else(|| {
+                m.map(|m| {
+                    m.camera
+                        .as_ref()
+                        .map_or_else(|| m.name.clone(), |c| format!("Camera {c}"))
+                })
             });
-            let label = painter.layout_no_wrap(
-                elide(&label, 28),
-                FontId::proportional(12.0),
-                Color32::WHITE,
-            );
-            let pill = Rect::from_center_size(
-                picture.center_bottom() - vec2(0.0, 6.0 + label.size().y / 2.0),
-                label.size() + vec2(12.0, 2.0),
-            );
-            painter.rect_filled(pill, CornerRadius::same(4), Color32::from_black_alpha(190));
-            painter.galley(pill.center() - label.size() / 2.0, label, Color32::WHITE);
+            if let Some(label) = label {
+                let label = painter.layout_no_wrap(
+                    elide(&label, 28),
+                    FontId::proportional(12.0),
+                    Color32::WHITE,
+                );
+                let pill = Rect::from_center_size(
+                    picture.center_bottom() - vec2(0.0, 6.0 + label.size().y / 2.0),
+                    label.size() + vec2(12.0, 2.0),
+                );
+                painter.rect_filled(pill, CornerRadius::same(4), Color32::from_black_alpha(190));
+                painter.galley(pill.center() - label.size() / 2.0, label, Color32::WHITE);
+            }
             let outline = match (shown.active, shown.outlined) {
                 (true, _) => Some(ACTIVE_ANGLE),
                 (false, true) => Some(Color32::WHITE),
@@ -752,7 +849,7 @@ impl Workspace {
                 )
                 .clicked()
             {
-                picked = Some(m.id.clone());
+                picked = Some(i);
             }
         }
         picked
@@ -1986,6 +2083,7 @@ impl Workspace {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Header {
     Mode(ViewerMode),
+    Multicam,
     Title,
     Scopes,
     FullScreen,
@@ -1999,6 +2097,12 @@ enum TrimRow {
 }
 
 const TOOLS_ROW: f32 = 28.0;
+
+const SOURCE_MODES: [Header; 3] = [
+    Header::Mode(ViewerMode::SourceClip),
+    Header::Mode(ViewerMode::SourceTape),
+    Header::Mode(ViewerMode::MultiSource),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Transport {

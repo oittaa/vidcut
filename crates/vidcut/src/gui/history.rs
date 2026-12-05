@@ -16,7 +16,7 @@ use vidcut_core::steps::{
 
 use super::theme;
 use super::workspace::Workspace;
-use crate::live::{PlayerId, PreviewAt};
+use crate::live::PreviewAt;
 use crate::when;
 
 const ROW: f32 = 24.0;
@@ -272,21 +272,8 @@ impl Workspace {
 
     pub(super) fn history_go(&mut self, step: usize) {
         self.history.cursor = None;
-        let Some(steps) = self.steps().filter(|s| s.done != step) else {
-            return;
-        };
-        self.send("history.go", json!({ "step": step }));
-        let spans = step
-            .checked_sub(1)
-            .and_then(|i| steps.line.get(i))
-            .map(|s| s.spans.as_slice())
-            .unwrap_or_default();
-        if let (Some(from), Some(to)) = (
-            spans.iter().map(|s| s.from).min(),
-            spans.iter().map(|s| s.to).max(),
-        ) && !self.lower_shows(from, to)
-        {
-            self.seek(PlayerId::Timeline, from, false);
+        if self.steps().is_some_and(|s| s.done != step) {
+            self.send("history.go", json!({ "step": step }));
         }
     }
 

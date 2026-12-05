@@ -46,7 +46,13 @@ impl Cut {
         matches!(self, Self::Roll(_) | Self::Audio(_) | Self::AudioHead(_))
     }
 
-    pub fn apply(&self, p: &mut Project, by: i64, alone: bool) -> vidcut_core::Result<()> {
+    pub fn apply(
+        &self,
+        p: &mut Project,
+        by: i64,
+        alone: bool,
+        ripple: Option<bool>,
+    ) -> vidcut_core::Result<()> {
         let freed = match self {
             Self::Roll(id) => ops::linked::touching(p, id),
             Self::Tail(id) | Self::Head(id) => vec![id.clone()],
@@ -56,12 +62,12 @@ impl Cut {
             Self::Roll(id) => ops::roll(p, id, Edge::Tail, by),
             Self::Audio(id) => ops::audio_roll(p, id, Edge::Tail, by),
             Self::AudioHead(id) => ops::audio_roll(p, id, Edge::Head, by),
-            Self::Tail(id) => ops::trim(p, id, Edge::Tail, by, None),
-            Self::Head(id) => ops::trim(p, id, Edge::Head, by, None),
+            Self::Tail(id) => ops::trim(p, id, Edge::Tail, by, ripple),
+            Self::Head(id) => ops::trim(p, id, Edge::Head, by, ripple),
         })
     }
 
-    pub fn command(&self, by: i64) -> Value {
+    pub fn command(&self, by: i64, ripple: Option<bool>) -> Value {
         let (method, edge) = match self {
             Self::Roll(_) => ("edit.roll", "tail"),
             Self::Audio(_) => ("edit.audio_roll", "tail"),
@@ -69,7 +75,11 @@ impl Cut {
             Self::Tail(_) => ("edit.trim", "tail"),
             Self::Head(_) => ("edit.trim", "head"),
         };
-        json!({ "method": method, "params": { "clip": self.clip(), "edge": edge, "by": by } })
+        let mut params = json!({ "clip": self.clip(), "edge": edge, "by": by });
+        if let (Some(r), false) = (ripple, self.rolls()) {
+            params["ripple"] = json!(r);
+        }
+        json!({ "method": method, "params": params })
     }
 
     pub fn at(&self, p: &Project) -> Option<i64> {
@@ -179,22 +189,28 @@ impl Plan {
     }
 }
 
-pub fn applied(p: &Project, trims: &[Trim], alone: bool) -> vidcut_core::Result<Project> {
+pub fn applied(
+    p: &Project,
+    trims: &[Trim],
+    alone: bool,
+    ripple: Option<bool>,
+) -> vidcut_core::Result<Project> {
     let mut q = p.clone();
     for (_, c, by) in trims {
-        c.apply(&mut q, *by, alone)?;
+        c.apply(&mut q, *by, alone, ripple)?;
     }
     Ok(q)
 }
 
-pub fn request(trims: &[Trim]) -> Option<Value> {
+pub fn request(trims: &[Trim], ripple: Option<bool>) -> Option<Value> {
+    let command = |(_, c, by): &Trim| c.command(*by, ripple);
     match trims {
         [] => None,
-        [(_, c, by)] => Some(c.command(*by)),
+        [one] => Some(command(one)),
         many => Some(json!({
             "method": "apply",
             "params": {
-                "commands": many.iter().map(|(_, c, by)| c.command(*by)).collect::<Vec<_>>(),
+                "commands": many.iter().map(command).collect::<Vec<_>>(),
                 "label": format!("Trim {} edits", many.len()),
             },
         })),

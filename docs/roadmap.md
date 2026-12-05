@@ -24,5 +24,5 @@ The use cases decide what is built and tested.
 - The interchange (use case 1) is in place. The smaller items come next, then macOS.
 - An Edit page comes beside the Cut page, as Resolve has ([todo](todo/edit-page.md)).
   - The Cut page stays the quick page: the dual timeline, the smart edit buttons, the Sync Bin and the source tape.
-  - The Edit page gets the precise tools: one tall timeline with full track headers, two viewers, the trim tools and the edit overlay.
+  - The Edit page gets the precise tools: one tall timeline with full track headers, two viewers and the trim tools.
   - The Edit page tools that the Cut page has now move to it where Resolve's Cut page does not have them.

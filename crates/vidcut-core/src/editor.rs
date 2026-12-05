@@ -139,7 +139,12 @@ pub trait Env {
         self.audio_levels(media, stream)
     }
 
-    fn sound_match(&self, a: &Media, b: &Media) -> Result<Option<crate::analysis::SoundMatch>>;
+    fn sound_match(
+        &self,
+        a: &Media,
+        b: &Media,
+        listen: crate::analysis::Listen,
+    ) -> Result<Option<crate::analysis::SoundMatch>>;
 
     fn picture_stats(&self, media: &Media) -> Result<Arc<PictureStats>>;
 
@@ -1387,10 +1392,11 @@ impl Editor {
 
 pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
     let moves = match request {
-        Request::EditPlaceOnTop { .. } | Request::SubtitlesImport { .. } => {
-            result.get("playhead").is_some()
-        }
+        Request::SubtitlesImport { .. }
+        | Request::EditDelete { .. }
+        | Request::EditCloseGap { .. } => result.get("playhead").is_some(),
         Request::EditAppend(_)
+        | Request::EditPlaceOnTop { .. }
         | Request::EditSmartInsert { .. }
         | Request::EditInsert { .. }
         | Request::EditOverwrite { .. }
@@ -3695,6 +3701,13 @@ fn source(p: &Project, params: &SourceParams) -> Result<Source> {
     })
 }
 
+fn past_cuts(playhead: Option<i64>, taken: &[(i64, i64)]) -> Value {
+    match playhead.map(|t| (t, ops::past_cuts(t, taken))) {
+        Some((t, to)) if to != t => json!({ "playhead": to }),
+        _ => Value::Null,
+    }
+}
+
 fn without_marks<T>(
     p: &mut Project,
     hide: bool,
@@ -3989,6 +4002,45 @@ fn mutate(
                 v["unmatched"] = json!(made.unmatched);
             }
             v
+        }
+        Request::MulticamClip {
+            media,
+            sync,
+            full_extents,
+            name,
+            bin,
+        } => {
+            let new = crate::multicam::NewClip {
+                sync: *sync,
+                full_extents: *full_extents,
+                name: name.as_deref(),
+                bin: bin.as_deref().unwrap_or_default(),
+            };
+            let made = crate::multicam::new_clip(p, env, &media.to_vec(), new)?;
+            let mut v = json!({ "compound": made.id });
+            if !made.unmatched.is_empty() {
+                v["unmatched"] = json!(made.unmatched);
+            }
+            v
+        }
+        Request::MulticamCut { angle, at, tracks } => {
+            let at = speed_at(p, at.as_ref(), playhead, "multicam.cut")?;
+            json!({ "clips": crate::multicam::cut(p, *angle, at, *tracks)? })
+        }
+        Request::MulticamSwitch {
+            angle,
+            clips,
+            at,
+            tracks,
+        } => {
+            let ids = match clips.is_empty() {
+                false => ops::linked::with_ties(p, &resolve_clips(p, clips, playhead)?),
+                true => {
+                    let at = speed_at(p, at.as_ref(), playhead, "multicam.switch")?;
+                    crate::multicam::parts_at(p, at, *tracks)
+                }
+            };
+            json!({ "clips": crate::multicam::switch(p, *angle, ids, *tracks)? })
         }
         Request::MulticamSet { group, rows } => {
             crate::multicam::set_rows(p, group, rows)?;
@@ -4383,10 +4435,22 @@ fn mutate(
             v["at"] = json!(edit);
             v
         }
-        Request::EditInsert { source: src, at } => {
+        Request::EditInsert {
+            source: src,
+            at,
+            use_marks,
+        } => {
             let at = resolve(p, at, playhead)?;
             let sources = resolve_sources(p, src, env)?;
-            clip_ids(&ops::insert_at_block(p, &sources, at, 0)?)
+            let (at, sources) = match use_marks {
+                true => ops::marked_start(p, &sources, at, None),
+                false => (at, sources),
+            };
+            let ids = ops::insert_at_block(p, &sources, at, 0)?;
+            if *use_marks {
+                p.marks = Default::default();
+            }
+            clip_ids(&ids)
         }
         Request::EditOverwrite {
             source: src,
@@ -4405,6 +4469,9 @@ fn mutate(
                 need(at, "at")?
             };
             let ids = without_marks(p, !use_marks, |p| ops::overwrite_block(p, &sources, at))?;
+            if *use_marks {
+                p.marks = Default::default();
+            }
             clip_ids(&ids)
         }
         Request::EditPlaceOnTop {
@@ -4431,12 +4498,10 @@ fn mutate(
             let (ids, track) = without_marks(p, !use_marks, |p| {
                 ops::place_on_top_block(p, &sources, at, src.lead)
             })?;
-            let mut v = clip_ids(&ids);
-            if p.track(&track).is_some_and(|t| t.kind == TrackKind::Audio)
-                && let Some(end) = ids.iter().filter_map(|id| p.clip(id)).map(Clip::end).max()
-            {
-                v["playhead"] = json!(end);
+            if *use_marks {
+                p.marks = Default::default();
             }
+            let mut v = clip_ids(&ids);
             v["track"] = json!(track);
             v
         }
@@ -4657,10 +4722,16 @@ fn mutate(
             let track = track.as_deref().unwrap_or(ops::MAIN);
             json!({ "removed": ops::to_cut(p, track, at, *picture, *sound, *all)? })
         }
-        Request::EditDelete { clips, lift, alone } => {
+        Request::EditDelete {
+            clips,
+            lift,
+            alone,
+            across,
+        } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-            ops::linked::apart(p, *alone, &ids, |p| ops::delete(p, &ids, *lift))?;
-            Value::Null
+            let taken =
+                ops::linked::apart(p, *alone, &ids, |p| ops::delete(p, &ids, *lift, *across))?;
+            past_cuts(playhead, &taken)
         }
         Request::EditDeleteRange { range, lift } => {
             let (a, b) = ctx(p, playhead).range(range)?;
@@ -4669,8 +4740,8 @@ fn mutate(
         }
         Request::EditCloseGap { at } => {
             let at = resolve(p, at, playhead)?;
-            ops::close_gap(p, at)?;
-            Value::Null
+            let gap = ops::close_gap(p, at)?;
+            past_cuts(playhead, &[gap])
         }
         Request::EditMove {
             clips,
@@ -4866,10 +4937,15 @@ fn mutate(
             ops::trim_to(p, *edge, at, &ids, *ripple)?;
             Value::Null
         }
-        Request::EditRollToPlayhead { edge, at, clips } => {
+        Request::EditRollToPlayhead {
+            edge,
+            at,
+            clips,
+            alone,
+        } => {
             let at = resolve(p, at, playhead)?;
             let ids = resolve_clips(p, clips, playhead)?;
-            ops::roll_to(p, *edge, at, &ids)?;
+            ops::linked::apart(p, *alone, &ids, |p| ops::roll_to(p, *edge, at, &ids))?;
             Value::Null
         }
         Request::EditChangeDuration {
@@ -5268,7 +5344,7 @@ fn mutate(
                 let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
                 let copied = ops::copy_clips(p, &ids)?;
                 let compounds = ops::compound::copied_compounds(p, &copied);
-                ops::delete(p, &ids, false)?;
+                ops::delete(p, &ids, false, false)?;
                 copied_json(p, copied, compounds)
             }
             (None, Some(range), None) => {
@@ -5292,6 +5368,7 @@ fn mutate(
             cues,
             at,
             insert,
+            all_tracks,
             duration,
             fps,
         } => {
@@ -5325,9 +5402,11 @@ fn mutate(
                 Some(d) => ops::cut_to(&clips, length(p, d)?),
                 None => clips,
             };
-            let ids = match *insert {
-                true => ops::paste_insert(p, &clips, at)?,
-                false => ops::paste(p, &clips, at)?,
+            let from_main = clips.iter().any(|c| c.track == ops::MAIN);
+            let ids = match (*insert, from_main, *all_tracks) {
+                (true, true, _) => ops::paste_insert(p, &clips, at)?,
+                (true, false, true) => ops::paste_open_all(p, &clips, at)?,
+                _ => ops::paste(p, &clips, at)?,
             };
             json!({ "clips": ids })
         }
@@ -8482,6 +8561,7 @@ fn register_imported_compound(
         marks: Marks::default(),
         markers: ic.markers.clone(),
         kept_otio: Some(ic.stack.clone()),
+        multicam: ic.angle.is_some(),
     });
     seen.insert(key.clone(), id.clone());
     id
@@ -8633,6 +8713,7 @@ fn place_imported(
                     .map(|l| links.of(l)),
                 linked_at: None,
                 color_group: c.color_group.clone().filter(|_| keep_ids),
+                angle: c.compound.as_ref().and_then(|ic| ic.angle),
             };
             clip.linked_at = clip.link.and(c.linked_at);
             if !clip.takes_speed() {
@@ -8789,6 +8870,7 @@ fn place_imported(
             link: c.link.map(|l| links.of(l)),
             linked_at: c.link.and(c.linked_at),
             color_group: c.color_group.clone().filter(|_| keep_ids),
+            angle: None,
         });
         placed.insert(track_of(&c.track));
     }
@@ -12140,13 +12222,18 @@ pub fn query(
             media,
             sync,
             full_extents,
+            group,
         } => {
             json!(crate::multicam::layout(
                 p,
                 env,
                 &media.to_vec(),
                 *sync,
-                *full_extents
+                *full_extents,
+                match group {
+                    true => crate::analysis::Listen::EveryChannel,
+                    false => crate::analysis::Listen::FirstChannel,
+                }
             )?)
         }
         Request::MulticamList {} => {
@@ -13946,6 +14033,9 @@ pub fn clip_json(p: &Project, c: &Clip, media: Option<&Media>, track: &str) -> V
     }
     if let Some(k) = p.clip_compound(c) {
         v["compound"] = json!(otio::compound_kind(k));
+    }
+    if let Some(n) = c.angle {
+        v["angle"] = json!(n);
     }
     if let Some(speed) = &c.speed {
         v["speed"] = speed

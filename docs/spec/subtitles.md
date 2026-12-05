@@ -1,0 +1,555 @@
+# Subtitles
+
+### 8.12 Subtitles (pp. 645–646, 702, 1227–1248)
+- **Subtitle tracks** (pp. 646, 702, 1228, 1232, 1245):
+  - Add Subtitle Track adds a subtitle track above the video tracks. It is in Timeline Actions, and in the right-click menu of a track header.
+  - The names of the tracks are Subtitle 1, Subtitle 2, and so on.
+  - A double-click on the name renames the track. Exports use the name.
+    - vidcut: Enter or a click elsewhere keeps the new name. Escape drops it.
+  - The Track panel of the Inspector sets the style of the track (p. 1237).
+    - vidcut: Name and Style… in the right-click menu of the name opens it as the Subtitle Track section.
+    - The section has the name, the language and the style.
+  - A subtitle track locks like any track.
+  - One subtitle track shows at a time. When one shows, the others are hidden (p. 1228).
+  - Minimize Subtitle Track (Timeline Options, p. 645) makes them shorter.
+  - The header of each subtitle track has a destination control (p. 1228). Its labels are ST1, ST2 and so on (p. 1232).
+    - A new subtitle track has it on. A click turns it on or off. The other tracks keep theirs.
+    - Paste uses it. Create Caption, Add New and Add Subtitle do not.
+    - The Cut page does not show it. vidcut shows it before the name of the track.
+  - Details: D56.
+- **Cues** (pp. 1231–1233, 1236–1237):
+  - Add Subtitle, in the right-click menu of a subtitle track, puts a cue at the playhead.
+    - The cue goes on that track, also when the destination control of the track is off. The track does not become the shown track.
+  - vidcut: Add Subtitle in Timeline Actions puts the cue on the shown track, else on the oldest subtitle track. With no subtitle track, it first makes Subtitle 1.
+  - You type its text in the Inspector. The text shows on the cue as you type it.
+  - vidcut: the Subtitle section of the Inspector tab has the In, the Out, the text and the position of the cue.
+    - A double-click on a cue, Enter with one cue selected, Edit Subtitle… and Add Subtitle open it.
+    - While the Inspector tab shows, a click on a cue also shows its section.
+    - The position shows in the viewer when the user selects it.
+    - The text goes in as one change when the user leaves the text box. The other rows go in at once. Ctrl+Z undoes a change.
+    - A line under the heading has the In and Out fields, the duration and "N Characters", in that order.
+    - Digits fill a timecode from the right, as in the timecode field of the viewer. A `+` or `-` before the value moves the edge by that much.
+  - The Captions list, at the bottom of the Inspector, shows every cue of the track (pp. 1231, 1233).
+  - Each row of the list has its number, its In above its Out, its text and its characters per second (CPS).
+  - A click on a cue in the list loads it into the Inspector to edit (p. 1236).
+  - Add New, above the list, adds a cue at the playhead on the track of the list (p. 1233).
+  - Prev and Next in the Inspector move to the cue before or after on the track (pp. 1231, 1233).
+  - vidcut: the text of a row shows on two lines at most. The list scrolls the row of a newly opened cue to its middle.
+  - vidcut: the line with Add New also has the name of the track. The Delete button of the section deletes the open cue.
+  - vidcut: the row of the open cue is highlighted. While the user types, the row shows the typed text.
+  - vidcut: Prev, Next and a click on a row first put in the changes of the section. Then they select the cue and move the playhead to its start.
+  - The In and Out fields of the Inspector (pp. 1231, 1233) move one edge of the cue. A value inside the cue next to it changes nothing (D79). Else the new range overwrites the other cues of the track.
+  - Cues move, trim, split and delete like clips.
+  - Copy (Ctrl+C), Cut (Ctrl+X) and Paste (Ctrl+V) take cues too:
+    - Cut removes the selected cues and leaves a gap. The cues after them do not move. Paste then puts the cut cues at the playhead.
+    - A pasted cue starts at the playhead.
+    - It goes on its own track when the destination control of that track is on.
+    - Else it goes on the lowest subtitle track whose control is on.
+    - When no control is on, a new subtitle track takes it.
+    - A pasted cue trims a cue that it partly covers. vidcut applies the whole rule of Add New.
+  - Details: D56, D57, D78, D79.
+- **Keyframes:**
+  - A cue acts as a picture as large as the frame. It takes the Transform, Crop and Composite keyframes of a clip (§8.15, D75), without an anchor point, flips, Dynamic Zoom, composite mode or effects.
+  - The Inspector of a cue has no Keyframe buttons. The Keyframes tab and the keyframe tray show the item selected first, a cue or a clip.
+  - Each cue has its own keyframes. They count frames from its start, and can be before or after the cue.
+  - The Keyframe button of a row adds a keyframe at the playhead, also outside the cue. The arrows of a row go to keyframes outside the cue too.
+  - A head trim and a split keep each keyframe on its timeline frame. A split gives both parts every keyframe. A move takes the keyframes along.
+  - A ripple delete inside a cue gives two cues, with or without keyframes. Each cue moves all its keyframes by the same amount as its frames.
+  - A join needs a shared edit point: each cue starts where the cue before it ends. Otherwise the join is refused.
+  - A join keeps only the text, the words and the keyframes of the first cue.
+  - The viewer and a burn-in show the keyframes. A subtitle stream and a subtitle file hold no keyframes.
+  - **In Resolve:**
+    - The Inspector of a subtitle has only the Caption and Track tabs, with no Keyframe buttons.
+    - The Keyframes panel of a subtitle lists these values, and adds keyframes on them:
+      - Transform: Zoom X and Y, Position X and Y, Rotation, Pitch and Yaw. It has no Anchor Point.
+      - Cropping: Left, Right, Top, Bottom and Softness.
+      - Composite: Opacity.
+    - An Opacity keyframe dims the subtitle.
+    - Zoom and Rotation act about the middle of the picture. A small positive Rotation moves bottom text to the right.
+    - Position X is in pixels.
+    - A positive Pitch enlarges bottom text and moves it down. A positive Yaw lowers the left end and raises the right end.
+    - Crop Left is in pixels of the frame width. The text that it does not cut stays in place.
+    - Softness fades the text at the cropped edge.
+    - A typed In on a subtitle leaves each keyframe on its timeline frame.
+    - A double-click in a row of the Keyframes panel adds no keyframe.
+    - An OTIO export leaves the subtitle tracks out. Thus these keyframes reach no file.
+- **Import** (pp. 1230–1231):
+  - `.srt`, `.srtx`, `.vtt`, `.xml` and `.ttml` files come into the Media Pool as subtitle clips, with a badge.
+  - Any media import, or Import Subtitle, brings them in.
+  - They relink as video clips do.
+  - Insert Selected Subtitles to Timeline Using Timecode puts each cue at its timecode. Measured in Resolve Studio 21.2:
+    - A cue that starts before the start of the timeline is left out. The other cues of the file go in.
+    - Thus a file timed from zero puts nothing on a timeline at 01:00:00:00, and no message shows.
+    - A cue after the end of the timeline goes in, and the timeline gets longer.
+    - The new track has the name Subtitle 1, as a new subtitle track has. It does not take the name of the file.
+    - After the insert, the playhead is at the end of the last cue.
+    - One undo takes back the cues, the move of the playhead and the end of the timeline.
+    - With subtitle tracks, the cues go on the enabled subtitle track with the lowest number (4 cases, 2 timelines). They overwrite the cues there.
+    - In one of these cases, Subtitle 1 was disabled and Subtitle 2 was enabled. The cues went on Subtitle 2.
+    - With no subtitle track enabled, the insert made a new track, and that track was enabled (1 case, not a rule).
+    - The playhead does not change where the cues go (2 cases).
+    - An insert of several selected subtitle clips is not measured.
+  - Drag a subtitle clip onto a subtitle track, or above the video tracks for a new track. Its first cue goes where you drop it. Measured in Resolve Studio 21.2:
+    - The time before the first cue of the file is not kept. The gaps between the cues are kept.
+    - A drop on a video or audio track makes a new subtitle track only when the timeline has none.
+    - With subtitle tracks, the cues go on Subtitle 1, and they overwrite the cues there. The video and audio tracks do not change.
+    - This is so also when Subtitle 1 is disabled and Subtitle 2 is enabled. The destination controls were not read.
+    - A drop on a subtitle track puts the cues on that track, also on a disabled track (3 cases).
+    - A drag over the space between the subtitle tracks and V1 shows a new subtitle row above the subtitle tracks.
+    - A drop on that row makes a new subtitle track with the cues (2 cases). In both cases the new track was disabled, and Subtitle 1 was enabled.
+    - A drop in the space itself changes nothing (1 case).
+    - With Snapping on, the first cue can move to the edge of a cue near it.
+    - One undo takes back each insert and each drop.
+    - A drop below the audio tracks is not measured.
+  - vidcut:
+    - Import Media, Import Media Folder and File > Import Subtitle bring in SRT, WebVTT and TTML files. vidcut does not read `.srtx`.
+    - A subtitle item in the pool shows the text of its first cue, and how many cues it holds.
+    - `subtitles.import` with `media` is Insert Selected Subtitles to Timeline Using Timecode. With no cue to put, it makes no track.
+    - Without `track`, it puts the cues on the shown track. With no shown track, it makes a new track, and that track shows (D56).
+    - An insert of several subtitle items puts them on the same track, one file after the other.
+    - With `timecode` false, it counts the times of the file from the start of the timeline.
+    - A drop on a subtitle track puts the cues on that track, and they overwrite the cues there.
+    - A drop above the top track makes a new subtitle track, and that track shows (D56).
+    - A drop on the line between two tracks, or below the audio tracks, changes nothing.
+  - Details: D58; [gotchas](../gotchas.md#resolves-imports).
+- **Export** (pp. 1247–1248):
+  - File > Export Subtitle, or Export Subtitle on a subtitle track header, writes a track as SRT or WebVTT.
+  - On the Deliver page, a render can write each selected track as a file beside it (IMSC1, DFXP, SRT, WebVTT).
+  - A render can also burn in the shown track, or embed it.
+  - Resolve leaves the subtitle tracks out of its OpenTimelineIO, FCPXML, FCP 7 XML, EDL and CSV exports.
+  - A subtitle file in an OpenTimelineIO file makes the import of Resolve fail.
+  - vidcut: an OpenTimelineIO export writes an SRT beside it for each subtitle track with cues.
+  - Details: D58, D61, D64.
+- **Create Subtitles from Audio** (pp. 1234–1235):
+  - Only Resolve Studio has it (p. 1234).
+  - It is in Timeline > AI Tools (p. 1234), and it is the first item of Timeline Actions (p. 646).
+  - A dialog box shows its progress (p. 1235).
+  - vidcut: it is a job, and no progress dialog opens. Jobs shows its progress. It also downloads its models as a job.
+  - More languages come in a package of the Extras Downloads Manager (p. 1235).
+  - It transcribes the speech of the timeline's In–Out range, or of the whole timeline.
+  - The cues go onto the highest subtitle track. If there is no subtitle track, it makes one.
+  - Its options:
+    - the language (Auto finds it)
+    - a caption preset
+    - the characters per line (42), and one or two lines
+    - the frames between subtitles (0)
+  - A muted track is not heard.
+  - Details: D62; deviation X7.
+- **Local speech models** (vidcut):
+  - Every build has Create Subtitles from Audio. `subtitles.transcribe` runs transcribe.cpp on this computer.
+  - It runs on the GPU, unless GPU acceleration is off.
+  - Parakeet Ultra is the default model. It has 25 European languages and times for each word.
+  - Qwen3-ASR 1.7B has 30 languages. Whisper large-v3 has 100 languages and times for each phrase.
+  - The request can also name a GGUF file.
+  - vidcut downloads the library of transcribe.cpp, Silero VAD and the speech models into the cache folder.
+  - In the GUI, a question that gives their size comes before the download.
+  - The dialog also has the model, Speakers, the GPU, the range, the tracks that it hears and the track.
+  - The model list gives the languages of each model, how it times the words, and its size or price.
+  - A box for each audio track is ticked when playback hears that track.
+  - Under Advanced are the lines, the characters per line, the gap, where the words come from, and how the speech is found.
+  - While it runs, Jobs and `jobs.get` name the model, the device, the language and the speaker model, when each is known.
+- **Paid speech models** (vidcut):
+  - Two more models run on the servers of their companies: `grok-voice-transcribe-2.0` of xAI and `gemini-3.5-transcribe` of Google.
+  - Under Advanced, each model has those of its options that keep word times.
+  - Before vidcut sends audio, the GUI asks. It shows the company, the length, the size and the estimated cost at the published rate.
+  - The GUI does not ask when the question for that service is off. Scripts pass `send`.
+  - The request of xAI takes up to 500 MB. The request of Gemini takes up to 30 minutes of speech, and vidcut refuses more.
+  - vidcut keeps each reply. Thus the same run again reads the reply and costs nothing.
+  - A key comes from `XAI_API_KEY` or `GEMINI_API_KEY`, or from the keychain of the system (Preferences > Services).
+  - A key is never in a file that vidcut writes.
+  - Local models stay the default.
+- **Speakers of cues:**
+  - The subtitle pages of the manual (pp. 1227–1248) name no speaker of a cue.
+  - Create Subtitles from Audio knows when several people speak (p. 1234). Speakers show in the Transcription window (pp. 1000–1002).
+  - vidcut: each cue keeps the person who says it. Create Subtitles from Audio with speakers sets it. Splits, joins and edits keep it.
+  - A person can have a color. A cue can have its own color, which overrides the color of the person.
+  - The Speakers setting of the subtitle track tells what the color paints.
+  - It paints the spoken word on a track that shows words as spoken, else all of the text. Or it paints nothing.
+  - In the Subtitle section, every row except the Name of the person changes only that cue. These rows are its Speaker, its Color and its Position.
+  - The Speaker list also has All of the person's. This makes the person into another person everywhere.
+  - This changes their cues, the speakers of the files, and the words that were theirs.
+  - Apply to All of the person's gives the color of the person to the cue. It also gives the position of the cue to all their cues on the track.
+  - The block of a cue on the timeline has a stripe in its color.
+  - WebVTT files carry the speaker as a voice (`<v Nikki>`). vidcut reads it back.
+- **Re-timing to speech:** the manual does not have it. vidcut moves the cues of a subtitle track to the speech of the timeline.
+  - Re-time to Speech is in the right-click menu of a subtitle track.
+  - Re-time Subtitles to Speech in Timeline Actions does the same for the shown track. The request is `subtitles.retime`.
+  - It hears the tracks ticked in its dialog. By default, these are the tracks that playback hears.
+  - It aligns where Silero VAD hears speech with where the cues show.
+  - It finds one offset, up to 60 s in either direction. Where a speed change from 0.95 to 1.05 fits better, it also finds that speed.
+  - Also match words reads the words of the speech with Parakeet Ultra, as Create Subtitles from Audio does (X7).
+  - Find shows a preview: the offset, or one offset for each section, the speed and how many cues move.
+  - Under Details, Find shows how clear the peak was. With words, Details also shows which cues matched.
+  - For the matched cues, it shows their errors after the offset of the speech and after the correction.
+  - Apply is one undo step.
+  - vidcut removes the cues that would end before zero, with a warning.
+- **Style** (p. 1237):
+  - A track has a style: its font, size, color, outline, background and margin.
+  - The style also has the bold face, the letters as capitals or small letters (Font Case), and a drop shadow.
+  - Alignment is `left`, `center` or `right`. The usual alignment is center.
+  - The alignment lines up the lines with the longest line. The block stays where it is.
+  - Position is `[x, y]`, two fractions of the picture from the top left.
+  - The fractions are from −4 to 4 across and from −3 to 5 down. Left out, the block stays in the cue's place.
+  - Without an anchor, Position X is the middle of the longest line. Without a position, that point is at the middle of the picture.
+  - Without an anchor, Position Y is the middle of the block. With a margin, it is the bottom edge of a bottom block, or the top edge of a top block.
+  - The anchor names the point of the block that goes to the position: a corner, the middle of a side, or the middle.
+  - The Subtitle Track section and the style of a cue show the anchor as Left, Middle or Right, and Top, Middle or Bottom.
+  - In the style of a cue, Track drops the cue's own anchor. Then the cue keeps the track's anchor, as Track does for the alignment.
+  - The Subtitle Track section and the style of a cue show Position X and Position Y in pixels of the timeline:
+    - Position X counts from the left edge. Position Y counts up from the bottom edge.
+    - A typed value stops at 4 times the width or the height, to either side.
+    - A change of the timeline size keeps the fractions.
+  - In Resolve:
+    - The Inspector shows Position X in pixels from the left and Position Y in pixels up from the bottom.
+    - Both stop at 4 times the width or the height, to either side.
+    - The usual position is 960, 216 on a 1920×1080 timeline. This is the usual place of vidcut, `[0.5, 0.8]`.
+    - A change of the timeline size keeps the fractions.
+    - The block is as wide as its longest line. The longest line stays in place for each alignment. Only the other lines move.
+    - With one line, Left, Center and Right give the same picture.
+    - The Anchor has six buttons. The first three put the bottom edge, the middle or the top edge of the block at Position Y.
+    - The other three put the left edge, the middle or the right edge of the block at Position X.
+    - The usual anchor is the middle of the block.
+    - An IMSC1 file has a region as large as the block, centered on the position, with `tts:textAlign` start.
+    - An SRT or WebVTT file has no alignment and no position.
+  - Details: D61.
+- **Style of one cue** (p. 1238):
+  - A cue stores its own style when you set one.
+  - A field left out of that style keeps the track's style.
+  - The cue leaves the whole style out when it keeps the track's style.
+  - The viewer and a burn-in draw that one result.
+  - WebVTT writes the cue's position, and SRT writes the cue's place.
+  - Neither writes the alignment. Their settings move the block with its lines.
+  - IMSC1 writes the position as a region of the cue (D64).
+  - WebVTT writes an anchor as `line-left` or `line-right` with `align:left` or `align:right`, and as the alignment of `line`.
+  - Thus in WebVTT, all lines of a block anchored left start at the position.
+  - An IMSC1 paragraph takes a font, size, color, bold face, or alignment that the cue sets.
+  - The alignment is `ebutts:multiRowAlign`, which IMSC1 permits. `tts:textAlign` follows the anchor across: start, center or end. Thus the longest line stays at the anchor's point.
+  - `subtitles.set` takes `style`. An empty style drops the cue's own style.
+  - Other cues on the track stay as they were.
+- **Style of one word** (p. 1238):
+  - A word stores its own style when you set one.
+  - That style is the same style a cue stores.
+  - A field left out of the word style keeps the cue's style.
+  - The cue's style keeps the track's style where the cue leaves a field out.
+  - `SubtitleStyle::for_cue` does both merges.
+  - The word leaves the whole style out when it keeps the cue's style.
+  - A word with no start frame can still store a style.
+  - The viewer, a burn-in and an export draw that word with this merged style.
+  - That drawing uses its font, size, color, bold face and letter case.
+  - Outline, background, shadow, alignment, position and margin stay with the cue.
+  - The other words of the cue stay as they were.
+  - `subtitles.set_word` sets the style. An empty style drops it.
+  - The word counts from 0, in the order of the words of the cue's text.
+- **Animated subtitles** (pp. 1240–1241, Studio only):
+  - Drag Fusion templates from the Animated section of the Titles tab onto the header of a subtitle track.
+  - Then each word shows as it is spoken, from the word times of the transcription.
+  - Word Highlight colors the word.
+  - Update Word Timings times the words of a cue to the speech after a correction.
+  - Synchronize Word Timings does this for a track, also for captions not made from the speech.
+  - vidcut: the animation is part of the style of a track (D69). The Subtitle Track section of the Inspector and `track.set` set it.
+  - vidcut: the looks of Create Subtitles from Audio put the speech on a new track that is already animated.
+  - vidcut: word times follow edits and new text (D70).
+  - Details: D69, D70.
+- **Style presets** (pp. 1239–1240):
+  - The option menu of the Subtitle Inspector saves the style of a track under a name.
+  - It loads a preset onto a track as one change that you can undo.
+  - It replaces a preset and deletes a preset, each after a confirmation.
+  - It exports or imports a preset as a `.preset` file.
+  - vidcut: looks, for titles too. Some looks are built in. Details: D71.
+- **Later:**
+  - the faces of a track style other than regular and bold, line spacing, kerning, zoom, opacity (p. 1237)
+  - caption presets (p. 1235)
+  - fades (p. 1240)
+  - subtitle regions (pp. 1243–1244)
+  - linking subtitles to clips (pp. 1242–1243)
+  - Fusion templates that style a subtitle track (p. 1242)
+  - find and replace (p. 1236)
+  - QC thresholds (pp. 1228–1229)
+  - hiding subtitle tracks from the timeline (p. 1232)
+  - The rest: [todo/subtitles.md](../todo/subtitles.md).
+
+## Decisions
+
+- **D56. Subtitle tracks and cues** (§8.12).
+  - The manual does not say which track shows after a new track is added, or how long a new cue lasts.
+  - Add Subtitle Track shows the new track only when it is the first subtitle track.
+    - A later new track is hidden, also when no other track shows. The other tracks keep their state.
+  - Subtitle tracks are `S1`, `S2`, … from the video up.
+  - `track.add` takes a `count` of at least 1 subtitle track, with no top limit.
+  - vidcut: a new track that an import, a transcription, a paste or `subtitles.add` makes is the shown track.
+    - `subtitles.add` makes a track when its `track` is the next new id, or when the project has no subtitle track.
+  - A new cue lasts 3 s from the playhead. It does not stop at the next cue.
+  - Add New and Add Subtitle overwrite what the new cue covers:
+    - A cue that the new cue fully covers is removed.
+    - A cue that the new cue partly covers is trimmed to the new edge.
+    - A cue that covers all of the 3 s and more becomes two cues with the same text, before and after the new cue.
+  - These two cues keep their words and keyframes as a split does (D70, §8.12).
+  - The new cue has the text "Subtitle", selected in the text box.
+  - `subtitles.add` alone does not overwrite. A script that wants the overwrite sends its own `apply`.
+  - `subtitles.set` and `subtitles.move` alone do not overwrite either. Scripts keep the cues that overlap. `subtitles.import` overwrites them.
+  - Cues of one track can overlap, and show together.
+  - On the timeline, cues that overlap share the height of their track, each in its own lane.
+  - Split leaves its text in both parts.
+  - Join needs a shared edit point (§8.12). It keeps the first cue, to the end of the last cue, with the text of the first cue only.
+  - The viewer draws the cues of the shown track as a burn-in draws them (D61), in the style of the track, its font too.
+  - While the Subtitle Track section is open for the shown track, the viewer draws the style of its fields, where they are valid.
+- **D57. Cues follow Track 1** (§6, §8.12; p. 1242).
+  - The manual says only that subtitles linked to clips move with them.
+  - A cue keeps the frames of Track 1 under it:
+    - A ripple delete or trim takes out the part of a cue over the frames taken out.
+    - A ripple delete inside a cue leaves two cues. Both keep the text.
+    - It drops a cue that has no frames left.
+    - An insert inside a cue splits it. Both parts keep the text.
+    - Overwrite and lift leave cues where they are.
+    - A Ripple Overwrite takes the part of a cue over the frames that it takes out. A longer clip splits a cue across the end of the replaced part.
+    - A timeline In–Out delete takes its range out of cues too.
+  - A locked subtitle track does not move.
+  - Resolve does the same in a ripple delete of a Track 1 clip.
+  - There, the cues inside the clip go, and a cue across its end keeps its part after the clip.
+- **D58. Subtitle file times** (§8.12; pp. 1230, 1247).
+  - Each time goes to the nearest frame.
+  - A file in timecode is timed in seconds from 00:00:00:00.
+  - The start timecode of the timeline counts as frames at the project's rate.
+  - Resolve reads subtitle files in this way, and its renders write them in this way.
+  - vidcut reads a file in real time, as Resolve writes and reads it. There are two exceptions:
+    - `time_base` on `subtitles.import` says labels: timecode read as a clock, 01:00:00:00 as `01:00:00,000`.
+    - The times of the file with fractions of a second fall on timecode frames, and clearly not on the frames of real time.
+  - Round times (whole seconds, tenths) count for neither.
+  - Thus a round `01:00:00,000` is 3600 s: 00:59:56:10 at 23.976, as Resolve reads it.
+  - At whole rates, the two are the same.
+  - A subtitle file beside an export starts at zero at the start of the output.
+  - A subtitle file beside an OpenTimelineIO file is timed in the timecode of that timeline.
+  - Insert Selected Subtitles to Timeline Using Timecode needs this:
+    - From an SRT in timecode, it puts each cue where it was.
+    - From an SRT timed from zero, it inserts nothing on a timeline at 01:00:00:00. On a timeline at 00:00:00:00, each cue goes at its time.
+  - An SRT beside a timeline file has no `{\an8}` position tags. Resolve shows these tags as text.
+- **D61. Burned-in subtitles** (§8.12; p. 1247).
+  - The manual does not say how a track looks burned in before it has a style.
+  - The usual look is Resolve's default:
+    - White Open Sans Regular at Size 58: 58/1080 of the picture height.
+    - Lines 1.362 times the text height apart. This scales with the picture height.
+    - A white stroke of Size 1, centered on the edge of the letters.
+    - A shadow with an offset of 0, which draws nothing.
+    - One black box, 50% opaque, behind the whole block, with no box for each line.
+    - The box is 5 pixels of the timeline taller than the lines, above and below, at any text size and timeline height.
+    - The box is 0.3 times the Size number wider than the widest line, each side. These are pixels of the timeline.
+    - The Corner Radius of the box is 0.010 of the picture height, about 10 pixels at 1080p. It does not grow with the text.
+    - Centered, and wrapped at 90% of the width.
+    - The middle of the block is at 80% of the height.
+    - For a cue placed in the middle, the middle of the block is at 50%. For a cue at the top, it is at 20%.
+  - An export at another size scales the whole picture, thus these pixels too.
+  - The font is Open Sans where it is installed, else the sans-serif font of the system.
+  - A letter that the font does not have comes from the fonts that a title uses for it (D65).
+  - Cues that show together at one place are one block, in the order they start.
+  - HDR white is 203 cd/m², the graphics white of ITU-R BT.2408.
+  - A track's style (`track.set`, the Subtitle Track section of the Inspector) replaces that look where it is set:
+    - `font` is a family name. If it is not installed, the text is drawn in the usual font.
+    - `size` is the text height as a fraction of the picture height, from 1/1080 to 400/1080.
+    - Size 1..400 is the range of a subtitle track. One Size is one pixel of em at 1080p.
+    - `color` is `#rrggbb`, `#rgb` or a name such as yellow. A color with an opacity is refused.
+    - `outline` is a color and a width in pixels of the timeline, from 0 to 16. 0 draws no outline.
+    - A `size` is Stroke Size.
+    - It is centered on the edge of the letters, over them. Thus half of it eats into each letter.
+    - It takes the same pixels at any text size and any timeline height.
+    - With `outside`, the box Outside Only, it goes behind the letters. Its outer edge stays, and the letters stay whole.
+    - In both modes it reaches half its width past the letters.
+    - An export at another size scales the whole picture, thus the stroke too.
+    - `outline` left out is the white stroke. An `outline` with no color is white.
+    - `background` is a color and an opacity from 0 to 1. An opacity of 0 draws no box. A background with no opacity is 50% opaque.
+    - `margin` is the inset of the block from the left and right, as that fraction of the width.
+    - For a cue placed at the top or the bottom, `margin` is also the inset from that edge, as that fraction of the height.
+    - `margin` is from 0 up to, but not including, half. A cue in the middle stays centered.
+    - `bold` uses the bold face of the font.
+    - `case` draws every letter `upper` or `lower`.
+    - `shadow` is the drop shadow of a title (D65), behind the text and its outline.
+    - Its `offset` is two fractions of the picture, from −4 to 4, as on a title.
+    - The Subtitle Track section shows the offset in pixels of the timeline. A typed value stops at 4 times the width or the height.
+    - A change of the timeline size keeps the fraction.
+    - The shadow moves by the shown pixels, but 1 pixel less to the right. vidcut moves it by the shown pixels ([gotchas](../gotchas.md#resolves-renders)).
+    - `off` in `background` or `shadow` draws none and keeps the values.
+  - The Subtitle Track section has these rules for empty boxes and for switches:
+    - A color has no empty state. An outline, background or shadow color box that the user empties keeps its color.
+    - Size 0 draws no stroke, and the color stays.
+    - Show Background and Show Shadow are the switches of Background and Drop Shadow.
+    - The Drop Shadow switch off greys the values and keeps them. On again gives the same values.
+    - Show Background keeps the values in the same way. It also greys them (not measured)
+    - The two shadow offset boxes are separate. One typed box is accepted, and the other keeps its value.
+    - One typed Position X or Position Y box is accepted. The other box takes the position of the track, else the place of the block.
+  - A margin moves a block to the edge:
+    - Without a margin, the middle of a bottom block is at 80% of the height.
+    - With a margin, its bottom edge is at the margin.
+    - Example: a margin of 5% puts the line of a one-line cue at 87.7–95% of the height.
+    - The line is 7.3% of the height (5.37% × 1.362). This is lower than the usual look.
+    - Likewise, with a margin, the top edge of a top block is at the margin. Without a margin, its middle is at 20%.
+  - A project file with a style that `track.set` would refuse is refused.
+  - The viewer draws the style as a burn-in does (D56).
+  - An IMSC1 file has the same look (D64), with the bold face and the capitals.
+  - An IMSC1 file has no shadow, because the IMSC1 text profile does not have one.
+- **D62. Cues from speech** (§8.12; p. 1235).
+  - The manual names the options, not how speech becomes cues.
+  - A cue holds one sentence, or a part of one.
+  - A cue ends at the end of a sentence, and where the speech pauses for a second or more.
+  - A sentence too long for one cue is split into cues of about equal length, at a comma if one is near.
+  - Words wrap onto the lines at the characters per line.
+  - A cue starts at its first word and ends at its last word.
+  - A cue stays at least 5/6 s, where the next cue allows it.
+  - The frames between subtitles shorten a cue that would end closer to the next cue.
+  - Parakeet Ultra, the default, times each word.
+  - A model that gives no times has its text spread over the speech that the voice-activity model found.
+  - Qwen3-ASR gives no times: transcribe.cpp does not run its aligner.
+  - The text is spread by its characters, in pieces of 10 s at the most. Thus the times of its cues are estimates.
+  - Where the GPU in use has less memory than the model wants, the answer warns, and the model runs anyway.
+  - Parakeet Ultra wants 2 GB, Whisper large-v3 4 GB and Qwen3-ASR 8 GB.
+  - A model file that the user names gets no warning.
+  - With Find Speech By Sound Level (`find: sound`, the default), the model hears all sound louder than −40 dBFS (`sound_db`).
+  - Quiet of half a second or more is left out.
+  - This keeps singing and speech over music. The voice-activity model drops these.
+  - With Voice (`find: voice`), the model hears what the voice-activity model finds.
+  - If that keeps less than a quarter of a range that is mostly louder than −40 dBFS, the answer says so.
+  - Words kept for a file are used again only when they were found the same way, at the same level, as asked.
+- **D64. Subtitle file layout** (§8.12; p. 1247).
+  - The manual does not say how the look of a track is written to an IMSC1 file.
+  - vidcut writes the look of D61, styled or not.
+  - Sizes are percentages, because IMSC1 allows `c` units in a text document only in `ebutts:linePadding`.
+  - `ttp:cellResolution` makes the picture 100 rows of cells.
+  - The text height is a percentage of one cell: 5.5% of the picture is `550%`.
+  - Lines are `136.2%` of it apart.
+  - `proportionalSansSerif` follows the font family.
+  - A name with whitespace in it is in single quotes (`'Open Sans',proportionalSansSerif`).
+  - Reason: TTML1 §8.3.5 takes a name bare or quoted, and IMSC1 §7.4 asks for no whitespace between the parts of the value.
+  - A font name with a quote or a comma in it is refused.
+  - The outline is the part of the stroke outside the letters, as a percentage of the text height. The file does not have the part over the letters.
+  - IMSC1 allows at most a tenth of the text height. A wider outline is written as a tenth.
+  - That outline is named in the notes of the export, and in the warnings of `subtitles.export`.
+  - The background is a span around the text of each cue. Thus each line has its own square box in the file, not one round box behind the block.
+  - Each place has a region:
+    - The region is as wide as the text wraps.
+    - It is anchored where the block is: at the margin, or centered at 20%, 50% and 80%.
+    - It is as tall as the picture allows, while the middle of a top region stays above 40% of the height.
+    - The middle of a bottom region stays below 60%.
+    - Thus vidcut reads each cue back at its place.
+    - A region whose cues need more lines than fit in that height takes all the height that the picture allows.
+  - A cue with a position, or with an anchor other than the track's, has a region of its own. Cues with the same point share one region.
+    - The region starts, is centered or ends at Position X, by the anchor. It is as wide as the text wraps, but it stays inside the picture.
+    - Near an edge, it gets narrower. It is never narrower than half the wrap. There, it moves inside the picture instead.
+    - Its middle is at Position Y. With a margin or an anchor, its top or bottom edge is there, as in the picture.
+    - Near the top or the bottom, it moves inside the picture, so that its lines fit.
+    - Thus a cue at the edge, or past it, still shows in the file.
+    - `tts:textAlign` is start, center or end, by the anchor. `ebutts:multiRowAlign` gives the alignment where it is different.
+  - An anchor other than the middle across also changes the regions of the three places. Each starts or ends at the middle of the picture.
+  - IMSC1 lets at most four regions show at once (§6.8.3). More regions at once are named in the notes of the export.
+  - IMSC1 forbids overlap only between regions shown at the same time (§6.8.2).
+  - Thus, where cues at two places show at once, their two regions share the room between them.
+  - Each region keeps the lines its cues need, where both fit.
+  - A cue that still has more lines than its region holds is named in the notes of the export, and in the warnings of `subtitles.export`.
+  - Reason: players can cut it off.
+- **D69. Animated subtitles** (§8.12; p. 1240).
+  - The manual shows Word Highlight coloring each word as it is spoken.
+  - It says that the Inspector sets the parameters of the templates.
+  - It does not say when a word counts as spoken.
+  - The `words` of a track style shows the words of a cue by their word times (D70):
+    - `highlight` draws every word, and the spoken word in its `color`, #ffd400 unless set.
+    - `reveal` draws each word from its start. The words not yet spoken keep their room, unseen.
+    - `word` draws only the spoken word.
+  - A word is spoken from its start until the next word starts.
+  - The last word is spoken until the cue ends. No word is spoken before the first word starts.
+  - `pop`, from 1 to 2, draws the spoken word that many times its size as it starts.
+  - It eases back to its size over 0.2 s, as (1 − t / 0.2 s)².
+  - It grows about the middle of its place in the line, over its neighbors. The neighbors do not move.
+  - A cue without word times shows all its words at once.
+  - The viewer and a burn-in draw it the same way. Subtitle files and streams get the text.
+  - The looks of Create Subtitles from Audio (`look`) put the cues on a new track, with a style and the usual characters and lines:
+    - Pop: bold capitals, 7.5% of the picture height, no box, a shadow and a margin of 15%.
+    - Pop has a black outline of 12.96 pixels outside the letters.
+    - In Pop, the spoken word is #ffd400 and pops at 1.25. Pop has 20 characters on one line.
+    - Highlight and Reveal: bold at 6.5%, with an outline of 11.23 pixels and the same shadow and margin. 32 characters on one line.
+    - Word: bold capitals at 10%, with an outline of 16 pixels, popping at 1.15. 20 characters.
+    - Plain: the usual style, at 42.
+  - Its dialog shows the looks as tiles. Each tile draws a sample in its look.
+  - The Animated Subtitles section of the Titles tab shows the looks that animate their words, as tiles.
+  - A drag of a tile onto the header of a subtitle track sets the style of the track to that look (`track.set` with `look`).
+  - A locked track takes no look.
+  - The looks are those of D71.
+  - Export and Quick Export burn in the shown track by default when it animates its words, and say so.
+  - The default of the request stays files.
+- **D70. Word times on cues** (§8.12; p. 1241).
+  - In the manual, a button updates the word timings. It does not say what edits do to them.
+  - In Resolve, no edit changes the word times of a cue.
+  - A cue keeps the frame on which each word starts, counted from the start of the cue.
+  - A word is what spaces and line breaks separate in its text, without the markup.
+  - Create Subtitles from Audio keeps the word starts of the model.
+  - A model without word times gives the estimates that the times of its cues come from (D62).
+  - `analyze.words` never returns these estimates (D63).
+  - WebVTT inline timestamps import as word times. A word without one is spread between its neighbors.
+  - Edits of cues:
+    - A move of the edge of a cue keeps each word on its frame, clamped into the cue.
+    - A split leaves each part the words of its own frames. The words outside it go to its edge.
+    - A join keeps the words of the first cue only.
+    - Re-time scales the words of a cue with its length.
+    - A timeline edit maps each word through the frames that its cue follows (D57).
+    - A word on a removed frame starts on the next frame that is kept.
+  - New text with the same number of words keeps their times.
+  - With another number of words, the times are read again from the words kept for the files of the clips under the cue.
+  - Else the words are spread over the cue by their characters.
+  - Synchronize Word Timings (`subtitles.time_words`, in the menu of a subtitle track header) hears the speech as Create Subtitles from Audio does.
+  - It matches the words of the cues to the speech in order, across all the cues timed, as Re-time does.
+  - Thus captions that are off from the speech still find their words.
+  - A matched word starts where it was heard, kept inside its cue.
+  - The other words are spread between their matched neighbors by their characters.
+- **D71. Looks** (§8.12, §8.14; pp. 1239–1240).
+  - The manual saves the style of a subtitle track as a named preset, and loads it onto a track.
+  - It does not say where presets are kept, or tell of any built-in presets.
+  - A look is a named style for a subtitle track or a title.
+  - A subtitle look holds the style of a track, and the characters per line and lines that Create Subtitles from Audio uses with it.
+  - When a subtitle look gives no characters and lines, they are 42 and one.
+  - A title look holds all of a title except its text: its kind, alignment, style, place, zoom, rotation and opacity.
+    - The opacity of a look goes to the Composite of the clip.
+  - Built in for subtitles: Plain, Pop, Highlight, Reveal and Word (D69).
+  - Built in for titles:
+    - Plain: the usual title (D65)
+    - Headline: white at 12% of the picture height, with no outline and a deep soft shadow
+    - Callout: yellow at 11%, with an outline of 16 pixels outside the letters and a shadow
+    - Caption: white at 5.5% on a 60% black box, its middle 82% down
+    - News: a lower third at 5% on a blue bar
+    - Soft: a lower third at 5.5%, with a soft shadow and no outline
+  - Your looks are one TOML file each, in `looks/subtitles` and `looks/titles` in the config folder.
+  - The file has the name of the look:
+    - without `/ \ : * ? " < > |`
+    - not starting or ending with a dot
+    - matched whatever its case
+  - A built-in look cannot be replaced or deleted, and its name cannot be taken.
+  - The replacement of one of your looks needs `overwrite`. The Save button of the GUI reads Replace.
+  - The GUI asks before it deletes one of your looks.
+  - A replacement or a delete cannot be undone.
+  - A look file that cannot be read is left out, and listed with the reason.
+  - This is also true for a look file that holds what the checks of its kind refuse.
+  - If you name such a look, you get that reason.
+  - The application of a look is one change that you can undo:
+    - `track.set` with `look` sets the style of a track (Apply Look on a subtitle track header).
+    - `titles.add` and `titles.set` with `look` set all of a title except its text and its keyframes (§8.14). The fields given go on top.
+    - `subtitles.transcribe` takes any subtitle look.
+  - In the Subtitle Track and Title sections of the Inspector:
+    - The Look list fills the fields. It shows the look that they match, or Custom.
+    - Save as Look… saves them. A subtitle look also saves its characters and lines.
+    - Delete deletes the look shown, when it is yours.
+  - The Titles tab shows a card for each title look after Scroll, except Plain. Plain is the card of Text.
+- **D78. Characters per second** (§8.12; pp. 1231, 1233).
+  - The manual shows the CPS column of the Captions list. It does not tell how CPS is counted.
+  - On the Cut page of Resolve:
+    - The count of characters includes the spaces.
+    - CPS is the count of characters divided by the duration in seconds, rounded up.
+    - CPS changes when the duration changes.
+  - vidcut counts the characters of the text that shows, as Resolve does. The style tags (`<i>`, `<b>`, `<u>` and `<font>`) do not count.
+  - A line break counts as one character, as the space between two words on one line does (not measured)
+  - Thus a text has the same CPS on one line and on two lines.
+- **D79. The In and Out fields against other cues** (§8.12).
+  - In Resolve, an In typed inside the cue before, or an Out typed inside the cue after, changes nothing. Both cues stay.
+  - vidcut does the same. Its field shows the stored time at once, and Resolve's field shows it when the cue is selected again. The result is the same.
+  - `subtitles.set` does not refuse such a value.
+  - Resolve's scripting API cannot set the In or the Out of a cue. A script move of a cue overwrites the other cues.
+  - A new In or Out overwrites only the part that it newly covers. A cue of the track that lies fully inside that part is removed.
+  - A cue that already overlaps the edited cue and reaches into the part loses its frames in the part.
+  - In Resolve, a track has no overlaps. Thus a field cannot put a cue inside a longer cue.
+  - In vidcut, only a cue that already overlaps the edited cue can do that (D56).
+  - Such a cue stays as it is. Thus both cues show in that part, as they show together in the overlap.
+  - Reason: a split would show its text twice. A trim would take frames outside the newly covered part.

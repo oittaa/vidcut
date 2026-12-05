@@ -1,0 +1,310 @@
+use std::sync::Arc;
+
+use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, pos2, vec2};
+use serde_json::{Value, json};
+use vidcut_core::request::{GuiPanel, Page, ViewerFrame, ViewerMode};
+
+use super::theme::{self, Deco};
+use super::timeline::gesture::Gesture;
+use super::title_browser::LeftTab;
+use super::workspace::{BOTTOM_SHARE, Workspace};
+
+const SIDE_WIDTH: f32 = 380.0;
+const SIDE_LEAST: f32 = 260.0;
+const MIXER_WIDTH: f32 = 320.0;
+const VIEWERS_LEAST: f32 = 220.0;
+const VIEWER_GAP: f32 = 6.0;
+const OVERLAY_WIDTH: f32 = 150.0;
+const OVERLAY_ROW: f32 = 34.0;
+const OVERLAY_GAP: f32 = 4.0;
+const OVERWRITE: usize = 1;
+const OVERLAY: [(&str, Option<&str>); 7] = [
+    ("Insert", Some("edit.insert")),
+    ("Overwrite", Some("edit.overwrite")),
+    ("Replace", None),
+    ("Fit to Fill", None),
+    ("Place On Top", Some("edit.place_on_top")),
+    ("Append at End", Some("edit.append")),
+    ("Ripple Overwrite", Some("edit.ripple_overwrite")),
+];
+
+fn overlay_rows(area: Rect) -> impl Iterator<Item = Rect> {
+    let n = OVERLAY.len() as f32;
+    let width = OVERLAY_WIDTH.min(area.width() * 0.4);
+    let row = OVERLAY_ROW
+        .min((area.height() - OVERLAY_GAP * (n + 1.0)) / n)
+        .max(0.0);
+    let top = area.center().y - (row * n + OVERLAY_GAP * (n - 1.0)) / 2.0;
+    let left = area.right() - OVERLAY_GAP - width;
+    (0..OVERLAY.len()).map(move |i| {
+        let y = top + i as f32 * (row + OVERLAY_GAP);
+        Rect::from_min_size(pos2(left, y), vec2(width, row))
+    })
+}
+
+fn overlay_source(g: &Gesture) -> Option<Value> {
+    match g {
+        Gesture::Media { media, range, .. } => Some(json!({
+            "media": media,
+            "range": format!("{}f..{}f", range.0, range.1),
+        })),
+        Gesture::Compound { compound, .. } => Some(json!({ "compound": compound })),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EditPage {
+    pub media: bool,
+    pub inspector: bool,
+    pub source: bool,
+}
+
+impl Default for EditPage {
+    fn default() -> Self {
+        Self {
+            media: true,
+            inspector: false,
+            source: true,
+        }
+    }
+}
+
+impl EditPage {
+    pub fn panel(&mut self, panel: GuiPanel) -> Option<&mut bool> {
+        match panel {
+            GuiPanel::Media => Some(&mut self.media),
+            GuiPanel::Inspector => Some(&mut self.inspector),
+            GuiPanel::SourceViewer => Some(&mut self.source),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct PageClips {
+    path: std::path::PathBuf,
+    cut: Vec<String>,
+    edit: Vec<String>,
+}
+
+impl PageClips {
+    fn slot(&mut self, page: Page) -> Option<&mut Vec<String>> {
+        match page {
+            Page::Cut => Some(&mut self.cut),
+            Page::Edit => Some(&mut self.edit),
+            _ => None,
+        }
+    }
+}
+
+impl Workspace {
+    pub(super) fn keep_page_clips(&mut self, from: Page, to: Page) {
+        let Some(open) = &self.snap.project else {
+            return;
+        };
+        let p = open.project.clone();
+        let kept = &mut self.page_clips;
+        if kept.path != open.path {
+            *kept = PageClips {
+                path: open.path.clone(),
+                ..Default::default()
+            };
+        }
+        if let Some(slot) = kept.slot(from) {
+            slot.clone_from(&self.snap.selection.clips);
+        }
+        let Some(slot) = kept.slot(to) else {
+            return;
+        };
+        let clips: Vec<String> = std::mem::take(slot)
+            .into_iter()
+            .filter(|id| p.clip(id).is_some())
+            .collect();
+        if clips != self.snap.selection.clips {
+            self.send("selection.set", json!({ "clips": clips }));
+        }
+    }
+
+    pub(super) fn two_viewers(&self) -> bool {
+        self.effects_page.page == Page::Edit
+            && self.edit_page.source
+            && self.snap.viewer_frame == ViewerFrame::Page
+    }
+
+    pub(super) fn open_inspector(&mut self) {
+        match self.effects_page.page {
+            Page::Edit => self.edit_page.inspector = true,
+            _ => self.left = LeftTab::Inspector,
+        }
+    }
+
+    pub(super) fn edit_page_ui(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let panel = theme::colors().panel;
+        let page = self.edit_page;
+        let frame = theme::card(panel);
+        let spacing = ctx.global_style().spacing.clone();
+        let chrome =
+            frame.total_margin().sum().y + spacing.interact_size.y + spacing.item_spacing.y;
+        let wanted = self.timeline_wanted().unwrap_or(300.0) + chrome;
+        let least = self.timeline_least(&spacing).map_or(140.0, |h| h + chrome);
+        let room = ui.available_rect_before_wrap().height();
+        let bottom = (ctx.content_rect().height() * BOTTOM_SHARE).min(room - VIEWERS_LEAST);
+        egui::Panel::bottom("edit-timeline")
+            .resizable(true)
+            .default_size(wanted.min(bottom).max(least))
+            .min_size(least)
+            .frame(frame)
+            .show(ui, |ui| {
+                theme::decorated(ui, Deco::Card, |ui| self.timeline_panel(ui))
+            });
+        if self.show_mixer {
+            egui::Panel::right("edit-mixer")
+                .resizable(true)
+                .default_size(MIXER_WIDTH)
+                .frame(theme::card(panel))
+                .show(ui, |ui| {
+                    theme::decorated(ui, Deco::Card, |ui| self.mixer_panel(ui))
+                });
+        }
+        if page.inspector {
+            egui::Panel::right("edit-inspector")
+                .resizable(true)
+                .default_size(SIDE_WIDTH)
+                .min_size(SIDE_LEAST)
+                .frame(theme::card(panel))
+                .show(ui, |ui| {
+                    theme::decorated(ui, Deco::Card, |ui| self.inspector_panel(ui))
+                });
+        } else {
+            self.leave_inspector();
+            self.watch_inspector();
+            self.settle_transition_drafts(None, &ctx);
+        }
+        let media = page.media.then(|| {
+            egui::Panel::left("edit-media")
+                .resizable(true)
+                .default_size(SIDE_WIDTH)
+                .min_size(SIDE_LEAST)
+                .frame(theme::card(panel))
+                .show(ui, |ui| {
+                    theme::decorated(ui, Deco::Card, |ui| self.pool_panel(ui))
+                })
+                .response
+                .rect
+        });
+        if media.is_none() {
+            self.pool_gone();
+        }
+        self.end_title_hover();
+        if !self.key_tray {
+            self.key_editor.leave();
+        }
+        self.sync_tick();
+        let viewers = egui::CentralPanel::default()
+            .frame(theme::card(theme::colors().panel_dark))
+            .show(ui, |ui| {
+                theme::decorated(ui, Deco::Viewer, |ui| self.edit_viewers(ui))
+            })
+            .response
+            .rect;
+        self.settle_picture_wheel(&ctx);
+        self.edit_overlay(&ctx);
+        self.media_drag_overlay(&ctx);
+        self.drop_hint(&ctx, media.unwrap_or(viewers));
+    }
+
+    pub(super) fn overlay_item(&self, pos: Pos2, g: &Gesture) -> Option<usize> {
+        let area = self
+            .overlay_area
+            .filter(|_| self.effects_page.page == Page::Edit)?;
+        if !area.contains(pos) || overlay_source(g).is_none() {
+            return None;
+        }
+        Some(
+            overlay_rows(area)
+                .position(|r| r.contains(pos))
+                .unwrap_or(OVERWRITE),
+        )
+    }
+
+    pub(super) fn overlay_drop(&mut self, item: usize, g: &Gesture) {
+        if let (Some(method), Some(source)) = (OVERLAY[item].1, overlay_source(g)) {
+            self.edit_from(method, vec![source]);
+        }
+    }
+
+    fn edit_overlay(&self, ctx: &egui::Context) {
+        let (Some(d), Some(area)) = (&self.timeline.drag, self.overlay_area) else {
+            return;
+        };
+        let Some(lit) = ctx
+            .input(|i| i.pointer.latest_pos())
+            .and_then(|pos| self.overlay_item(pos, &d.drag.gesture))
+        else {
+            return;
+        };
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("edit-overlay"),
+        ));
+        let c = theme::colors();
+        for (i, (rect, (label, method))) in overlay_rows(area).zip(OVERLAY).enumerate() {
+            let fill = match (i == lit, method) {
+                (true, Some(_)) => c.accent,
+                _ => c.panel,
+            };
+            painter.rect_filled(rect, 4.0, fill);
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(13.0),
+                if method.is_some() { c.text } else { c.text_dim },
+            );
+        }
+    }
+
+    fn edit_viewers(&mut self, ui: &mut egui::Ui) {
+        self.overlay_area = None;
+        if !self.two_viewers() {
+            self.viewer_panel(ui);
+            return;
+        }
+        let all = ui.available_rect_before_wrap();
+        let width = (all.width() - VIEWER_GAP) / 2.0;
+        let source = Rect::from_min_size(all.min, vec2(width, all.height()));
+        let timeline = Rect::from_min_max(pos2(source.right() + VIEWER_GAP, all.top()), all.max);
+        let shown = self.snap.viewer;
+        let idle = match shown.is_source() {
+            true => ViewerMode::Timeline,
+            false => self.snap.last_source,
+        };
+        let (active, other) = match shown.is_source() {
+            true => (source, timeline),
+            false => (timeline, source),
+        };
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(active).id_salt("active"));
+        self.viewer_panel(&mut child);
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(other).id_salt("idle"));
+        self.idle_viewer(&mut child, idle, other);
+        ui.allocate_rect(all, Sense::hover());
+    }
+
+    fn idle_viewer(&mut self, ui: &mut egui::Ui, mode: ViewerMode, rect: Rect) {
+        let real = self.snap.clone();
+        let typing = (self.timecode.take(), self.duration_text.take());
+        self.snap = Arc::new(crate::live::Snapshot {
+            viewer: mode,
+            ..(*real).clone()
+        });
+        self.viewer_body(ui, true);
+        self.snap = real;
+        (self.timecode, self.duration_text) = typing;
+        let hit = ui.interact(rect, ui.scope_id().with("wake"), Sense::click_and_drag());
+        if hit.hovered() && ui.input(|i| i.pointer.any_pressed()) {
+            self.send("viewer.set", json!({ "mode": mode }));
+        }
+    }
+}

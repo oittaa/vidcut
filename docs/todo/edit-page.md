@@ -1,52 +1,52 @@
 # Edit page
 
-- The Edit page in the page bar, with the Media Pool, the Effects Library and the Edit Index at the left (pp. 794–810).
-- A Source Viewer and a Timeline Viewer, Single Viewer Mode, and Q to go between them (pp. 795, 810–812).
-- One tall timeline with zoom, scroll, track heights and the timeline view options (pp. 822–828, 846–853).
+- The Effects Library and the Edit Index at the left of the Edit page (pp. 794, 802–810).
+- Subtitles in the Timeline Viewer while the Source Viewer has the focus.
+- The Offline and Audio Track modes of the Source Viewer (p. 815).
+- The Multicam grid in the Source Viewer, while the Timeline Viewer shows the timeline (p. 1041).
+- Track heights and the timeline view options of the Edit page (pp. 824–827, 846–849, 853).
 - Full track headers: color, Source Track Selector, Lock, Sync Lock, Auto Select, Solo, Enable or Mute, type, name and clip count (pp. 823–824, 849–850, 903–908).
 - The tools Selection (A), Trim (T), Dynamic Trim (W) and Blade (B) (pp. 827–828, 950, 1061–1063, 1085–1086).
-- The edit overlay of the Timeline Viewer, and the edit buttons of the toolbar (pp. 819–820, 828).
+- The edit buttons of the toolbar (p. 828).
+- The preference "Timeline overlay retains the last performed action" (p. 820).
+- Insert on the Edit page cuts and moves the clips of all tracks (1 case). vidcut moves only Track 1.
+- Measure a drop from the Media Pool with Ctrl or Shift held.
 - Insert, Overwrite, Replace, Fit to Fill, Place On Top, Ripple Overwrite and Append at End, with F9 to F12 (pp. 889–890, 981–992).
 - Three- and four-point edits, split marks and preview marks (pp. 973–977).
 - Drag and drop of the Edit page: overwrite, Alt or Shift for picture or sound only, new tracks (pp. 890–896).
 - Trims with the Trim tool: ripple, roll, slip and slide, with the 2-up and 4-up display (pp. 1061–1067).
 - The Trim Editor in the place of the Source Viewer (pp. 1067–1068).
-- Keyboard trims: `,` and `.` with a fast nudge of 5 frames, Shift+[ and Shift+], and E to extend (pp. 945, 1069–1070, 1088–1090).
+- Keyboard trims: the length of the fast nudge in the preferences, Shift+[ and Shift+], and E to extend (pp. 945, 1069–1070, 1088–1090).
 - Delete that lifts, Forward Delete that ripples, and gaps that you can select and delete (pp. 909–913).
 - Clip moves with the Selection tool: overwrite, Shift for a track change only, Alt+Up and Alt+Down, and nudge (pp. 943–945).
 - Linked Selection on the toolbar, Position Lock and Sync Lock (pp. 828, 907–908, 913–917, 1074–1076).
 - The volume line, the fade handles and the audio keyframes on the clips of the timeline (pp. 1109–1114).
-- The keyframe tray under the timeline, its curve view, and the Keyframe Editor in a window of its own (pp. 827, 1255–1264).
-- The Inspector beside the viewers (pp. 822, 918–940).
+- The curve view of the keyframe tray, and the Keyframe Editor in a window of its own (pp. 827, 1255–1264).
 - Flags, Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1012, 1031–1033).
 - Take selectors and nested timelines (pp. 1050–1058).
 - Full Screen Timeline and the Dual Screen layout (pp. 831–833).
 - Move Mark > Add Audio Keyframe to the Edit page. The Cut page of Resolve has it off (measured).
 - Move the keyframes of the volume line, with [ and ], to the Edit page. The Cut page timeline of Resolve has no volume overlay (measured).
-- Move the Solo of the track header to the Edit page, if the Cut page of Resolve has none.
-- Move Change Track Type in the track header menu to the Edit page, if the Cut page of Resolve has none.
+- Owner to decide: keep Change Track Type, Add Audio Track and Add Subtitle Track in the Cut page track menu. That menu in Resolve has only Add Video Track and Delete Track.
 - Move the source controls of the track headers to the Edit page, if the Cut page of Resolve has none. Automatically Create Tracks on Edit goes with them (spec §7.6).
-- Move Link Clips, Linked Selection and the out-of-sync box with its four fixes to the Edit page, if the Cut page of Resolve has none.
-- Move Shift+V, Ctrl with the arrows, R and the keys with † that no owner line names to the Edit page. Keep a key that the Cut page of Resolve takes.
+- Owner to decide: keep Link Clips, the Linked Selection switch and the out-of-sync box on the Cut page. The Cut page of Resolve has none of them.
+- Move to the Edit page the keys with † that the Cut page of Resolve does not take.
+- The Speed tool in the Tools row of the viewer: Add Speed Point, Speed and Duration (p. 769). R on the Cut page opens it (3 cases).
 - Move the trim of several selected edits to the Edit page, if the Cut page of Resolve has none.
-- Move Trim > Roll > Start to Playhead and End to Playhead to the Edit page, if the Cut page of Resolve has none.
-- Move the trim with `,` and `.` to the Edit page, if the Cut page of Resolve has none.
-- Move the compound clip commands to the Edit page, if the Cut page of Resolve has none.
-- Owner to decide: keep F9, Shift+F10, F12 and Shift+F12 for the edit buttons of the Cut page. Reason: a key is faster than a click.
-- Owner to decide: keep the transport keys with † on the Cut page: Home, End, the arrows, Shift+I and Shift+O. Reason: fast cuts move by key.
 - Owner to decide: keep the volume line on the Cut page, with a drag that sets the clip gain. Reason: it sets levels faster than the Inspector.
-- Measure the playhead on the Cut page after Smart Insert, Append, Overwrite, Ripple Overwrite, Place On Top of a picture and Paste.
-- Measure which keys with † in spec §11 the Cut page takes: F9 to F12, Shift+V, Ctrl and the arrows, R, Home, End, Shift+I and Shift+O.
-- Measure `,` and `.` with an edit selected on the Cut page, and Shift with them on each page.
-- Measure Delete, Backspace, Shift+Backspace and Alt+Delete on the Cut page and on the Edit page.
-- Measure the track header of the Cut page: a Solo icon, source controls, and the items of its menu, Change Track Type among them.
-- Measure Linked Selection, Link Clips and the out-of-sync box on the Cut page.
-- Measure Trim > Roll > Start to Playhead and End to Playhead on the Cut page.
-- Measure Paste on each page: which track takes the clips, with Auto Select on and off.
-- Measure Split on the Edit page with Auto Select on and off, against D2.
-- Measure V and Up and Down on each page: the track of the edit, and whether the playhead moves.
-- Measure when the Trim Editor shows on the Edit page: after a click on an edit, after V and after a double-click.
-- Measure Q, T and A on the Cut page.
-- Measure a Ctrl+click on a second edit on the Cut page, and a trim of both edits.
-- Measure the compound clip commands on the Cut page: New Compound Clip, Open in Timeline and Decompose in Place.
-- Measure a drop from the Media Pool onto a clip on the Edit page, at once and after a hover.
+- Measure what Home does on the Cut page. It is not Timeline Start: the viewer plays from an earlier frame to the frame where Home was pressed (4 cases).
+- Measure [ and ] with keyframes, Alt+F, Shift+F, Esc and a tap of J or L on the Cut page.
+- Measure Shift+`,` as a key and one side with a Ctrl+clicked edit on each page. Measure `,` and Shift+`.` with a clip selected on the Cut page, and `.` on the Edit page.
+- Measure Delete on each page with a locked track, with clips selected on two tracks, and with an edit or a gap selected.
+- Measure Trim > Roll > Start to Playhead with a clip selected and the playhead outside it. 1 case changed nothing.
+- Measure Paste with a clip selected, with several clips copied together, and into another timeline.
+- The Trim Editor of the Edit page over both viewers, with a close button at the top left and trim buttons under it.
+- A double-click on a clip on the Edit page opens the clip in the Source Viewer (1 case).
+- Owner to decide: keep T for the Transform handles on the Cut page. T does nothing on the Cut page of Resolve.
+- Owner to decide: keep Open in Timeline, Decompose in Place and the double-click on a compound clip on the Cut page. Resolve has them only on the Edit page.
+- Owner to decide: keep Ctrl+click and Shift+click for several clips on the Cut page. There, Resolve selects only the clicked clip.
+- Measure which clip Source Clip shows after Source Tape on the Cut page. 1 case showed the first clip of the tape.
+- Measure a Ctrl+click on a second edit on the Cut page again. 8 tries replaced the selection, and 1 case trimmed both edits.
+- Measure Open in Timeline on the Edit page, and what the Cut page then shows. 1 case is not sufficient.
+- Measure the timeline marks after Insert, Overwrite and Place On Top on the Cut page.
+- Measure Insert and Place On Top with a lone timeline Out and more picture-only files.

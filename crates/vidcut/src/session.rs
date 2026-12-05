@@ -483,6 +483,10 @@ pub fn run_with(
                 Request::MulticamCreate {
                     sync: vidcut_core::model::AngleSync::Sound,
                     ..
+                }
+                | Request::MulticamClip {
+                    sync: vidcut_core::model::AngleSync::Sound,
+                    ..
                 } => {
                     work_first(&store, &envelope, &env, hooks, "vidcut-sound-sync")?;
                 }

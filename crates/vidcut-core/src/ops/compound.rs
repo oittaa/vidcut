@@ -93,6 +93,24 @@ pub(crate) fn sound_tracks(whole: &[Track]) -> Vec<Track> {
     kept(whole, TrackKind::Audio)
 }
 
+pub(crate) fn plays_track(k: &Compound, c: &Clip, t: &Track) -> bool {
+    let Some(n) = c.angle.filter(|_| k.multicam) else {
+        return true;
+    };
+    let kind = match c.video {
+        true => TrackKind::Video,
+        false => TrackKind::Audio,
+    };
+    t.kind == kind && t.number() == n as usize
+}
+
+pub(crate) fn played_tracks(k: &Compound, c: &Clip, kind: TrackKind) -> Vec<Track> {
+    kept(&k.tracks, kind)
+        .into_iter()
+        .filter(|t| plays_track(k, c, t))
+        .collect()
+}
+
 pub(crate) fn end_of(whole: &[Track]) -> i64 {
     let clips = whole.iter().flat_map(|t| &t.clips).map(Clip::end);
     let fades = whole.iter().flat_map(|t| {
@@ -448,6 +466,7 @@ fn build(
         marks: Marks::default(),
         markers: Vec::new(),
         kept_otio: None,
+        multicam: false,
     });
     let mut warnings = Vec::new();
     let dropped = otio::transitions::prune(p);
@@ -614,9 +633,23 @@ fn spread(
         }
     }
     let source = match (picture, sound) {
-        (Some(_), Some(_)) => k.tracks.into_vec(),
+        (Some(_), Some(_)) => k.tracks.to_vec(),
         (Some(_), None) => picture_tracks(&k.tracks),
         _ => sound_tracks(&k.tracks),
+    };
+    let source: Vec<Track> = match k.multicam {
+        false => source,
+        true => source
+            .into_iter()
+            .filter(|t| match t.kind {
+                TrackKind::Video => plays_track(&k, block, t),
+                TrackKind::Audio => plays_track(&k, heard, t),
+            })
+            .map(|mut t| {
+                t.id = format!("{}1", &t.id[..1]);
+                t
+            })
+            .collect(),
     };
     let (shown, played) = (pieces(block), pieces(heard));
     let mut links = linked::Relink::new(p);

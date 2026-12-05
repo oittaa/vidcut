@@ -47,7 +47,7 @@ pub fn media_info(secs: f64, fps: Rational, audio: bool) -> MediaInfo {
                 codec: "aac".into(),
                 sample_rate: 48_000,
                 channels: 2,
-                split: false,
+                tracks: Default::default(),
                 first_pts: 0.0,
                 duration: secs,
             }]
@@ -270,7 +270,12 @@ impl Env for FakeEnv {
         })
     }
 
-    fn sound_match(&self, _a: &Media, _b: &Media) -> Result<Option<crate::analysis::SoundMatch>> {
+    fn sound_match(
+        &self,
+        _a: &Media,
+        _b: &Media,
+        _listen: crate::analysis::Listen,
+    ) -> Result<Option<crate::analysis::SoundMatch>> {
         Ok(None)
     }
 

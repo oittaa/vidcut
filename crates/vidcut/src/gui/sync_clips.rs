@@ -28,7 +28,6 @@ const WINDOW: super::window::Separate = super::window::Separate {
     file: "window-sync-clips.json",
     size: [980.0, 700.0],
 };
-const FAST_NUDGE: i64 = 5;
 const RULER: f32 = 22.0;
 const RULER_LABEL: f32 = 70.0;
 const NUMBER: f32 = 26.0;
@@ -207,8 +206,8 @@ fn nudge_of(b: &Bindings, event: &egui::Event) -> i64 {
     match owner(b, Panel::App, event) {
         Some((Action::TrimLeft, _)) => -1,
         Some((Action::TrimRight, _)) => 1,
-        Some((Action::TrimSecondLeft, _)) => -FAST_NUDGE,
-        Some((Action::TrimSecondRight, _)) => FAST_NUDGE,
+        Some((Action::TrimMultiLeft, _)) => -super::timeline::FAST_NUDGE,
+        Some((Action::TrimMultiRight, _)) => super::timeline::FAST_NUDGE,
         _ => 0,
     }
 }
@@ -465,7 +464,12 @@ impl Workspace {
 
     fn auto_sync(&mut self, ctx: &egui::Context) {
         let s = &self.sync_clips;
-        let params = json!({ "media": s.files, "sync": s.sync, "full_extents": true });
+        let params = json!({
+            "media": s.files,
+            "sync": s.sync,
+            "full_extents": true,
+            "group": true,
+        });
         let ask = Ask::send(&self.live, ctx, "multicam.layout", params);
         self.sync_clips.waiting = Some((Waiting::AutoSync, ask));
     }
@@ -583,6 +587,7 @@ impl Workspace {
         }
         let speed = if s.playing { 1.0 } else { 0.0 };
         let picked = self.camera_cells(ui, &pictures, p, &cells, speed);
+        let picked = picked.map(|i| cells[i].media.clone());
         let s = &mut self.sync_clips;
         if let Some(i) = picked.and_then(|m| {
             s.rows

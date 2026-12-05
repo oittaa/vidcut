@@ -223,7 +223,7 @@ pub struct Gains {
 impl Preview {
     pub fn moved(&self, p: &Project) -> Option<Project> {
         if !self.trims.is_empty() {
-            return applied(p, &self.trims, self.alone).ok();
+            return applied(p, &self.trims, self.alone, None).ok();
         }
         if self.marks.is_none()
             && self.marker.is_none()
@@ -273,6 +273,7 @@ pub struct Ctx<'a> {
     pub snap: Option<&'a Snap>,
     pub safe_edit: bool,
     pub alone: bool,
+    pub replace: bool,
     pub selected: &'a [String],
 }
 
@@ -781,10 +782,13 @@ fn overwrite_move(
 }
 
 fn subtitles_preview(ctx: &Ctx, pos: Pos2, media: &str, cues: &[(i64, i64)]) -> Preview {
-    if !ctx.rows.reaches(pos) {
+    let Some(dest) = ctx
+        .rows
+        .subtitle_target(ctx.project, pos.y)
+        .filter(|_| ctx.rows.reaches(pos))
+    else {
         return Preview::default();
-    }
-    let dest = ctx.rows.subtitle_target(ctx.project, pos.y);
+    };
     let len = cues.iter().map(|c| c.1).max().unwrap_or(1).max(1);
     let raw = ctx.scale.boundary(pos.x).max(0);
     let (at, snapped) = match ctx.snap {
@@ -792,10 +796,7 @@ fn subtitles_preview(ctx: &Ctx, pos: Pos2, media: &str, cues: &[(i64, i64)]) -> 
         None => (raw, None),
     };
     let at = at.max(0);
-    let mut params = json!({ "media": media, "at": format!("{at}f") });
-    if ctx.project.subtitle_index(&dest).is_some() {
-        params["track"] = json!(dest);
-    }
+    let params = json!({ "media": media, "at": format!("{at}f"), "track": dest });
     Preview {
         request: request("subtitles.import", params),
         ghost: Some((at, at + len)),
@@ -1074,7 +1075,7 @@ fn source_preview(
             .clip(id)
             .filter(|_| ctx.track_of(id).is_some_and(|t| t.id == MAIN))
     {
-        if hovered(id) < HOVER {
+        if ctx.replace && hovered(id) < HOVER {
             return Preview {
                 request: request(
                     "edit.ripple_overwrite",
@@ -1494,7 +1495,7 @@ fn edits_preview(ctx: &Ctx, target: i64, edits: &[EditSel], lead: EditSel) -> Pr
     let want = target - lead.at;
     let fits = |by: i64| {
         by.abs() <= want.abs()
-            && applied(ctx.project, &plan.shared(ctx.project, by), ctx.alone).is_ok()
+            && applied(ctx.project, &plan.shared(ctx.project, by), ctx.alone, None).is_ok()
     };
     let by = match want {
         0 => 0,
@@ -1506,7 +1507,7 @@ fn edits_preview(ctx: &Ctx, target: i64, edits: &[EditSel], lead: EditSel) -> Pr
         _ => plan.shared(ctx.project, by),
     };
     Preview {
-        request: super::edits::request(&trims),
+        request: super::edits::request(&trims, None),
         snapped,
         delta: Some((by, None)),
         row: Some(lead.track.id()),
@@ -1722,7 +1723,7 @@ mod tests {
                     codec: "aac".into(),
                     sample_rate: 48_000,
                     channels: 2,
-                    split: false,
+                    tracks: Default::default(),
                     first_pts: 0.0,
                     duration: frames as f64 / 25.0,
                 }],
@@ -1780,6 +1781,7 @@ mod tests {
             link: None,
             linked_at: None,
             color_group: None,
+            angle: None,
         }
     }
 
@@ -1877,6 +1879,7 @@ mod tests {
                 snap: self.snapping.then_some(&self.snap),
                 safe_edit: self.safe_edit,
                 alone: false,
+                replace: true,
                 selected: &[],
             }
         }

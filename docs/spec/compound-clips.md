@@ -1,0 +1,216 @@
+# Compound clips
+
+### 8.18 Compound clips (pp. 1052–1054, 1126)
+
+The Cut page chapters do not tell about compound clips. The Edit page has them (p. 1052).
+
+- **Measured on the Cut page of Resolve Studio 21.2.1:**
+  - New Compound Clip works (2 cases). The selection is the picture alone, but the compound clip takes the sound too. It goes on V1 and A1, linked.
+  - After it, nothing is selected, and the playhead stays (3 cases, 1 of them on the Edit page).
+  - Open in Timeline, Decompose in Place and Split Layers in Place are gray in the Clip menu, also for a compound clip (3 cases).
+  - The right-click menu has no New Compound Clip and no Open in Timeline. Its Decompose and Split Layers are gray.
+  - A double-click on a compound clip does nothing (3 cases).
+- **Measured on the Edit page:** Decompose in Place puts the clips back on their tracks and frames, linked (3 cases). A clip keeps its source offset (1 case).
+  - The playhead stays, and nothing is selected. The compound clip stays in the Media Pool.
+  - Open in Timeline is 1 case only. It is not measured enough.
+- vidcut: the Cut page keeps Open in Timeline, Decompose in Place and the double-click. The owner decides ([todo](../todo/edit-page.md)).
+
+- **Shape in the file:**
+  - A selection with picture and sound gives two clips: a `Stack` on a video track and a `Stack` on an audio track.
+  - The two have the same `Link Group ID` and the same `Sequence ID`.
+  - Each has the `Sequence Type` `Compound Clip` and a `Sequence Fps`.
+  - Each `Stack` holds all the inner tracks: video first, then audio.
+- **Span:**
+  - A compound clip runs from the first start to the last end of the selected items. The sound of an L-cut counts.
+  - The inner times count from the first frame of the span.
+  - Gaps stay. A clip that is not selected leaves a gap inside.
+- **Inner tracks:**
+  - They count from the lowest selected track, and empty tracks between them stay.
+  - Thus V2 and V3 become V1 and V2. V1 and V3 become V1, an empty V2 and V3.
+  - They have default names.
+  - They are enabled, also when the outer track is disabled.
+  - An inner audio track has the type of the track that its clips come from. Measured with 5.1, Mono, Adaptive 2, Adaptive 4, LRCS and 7.1 Film.
+- **Where it goes:**
+  - The picture goes on the lowest selected video track.
+  - A clip on that track in the span that is not selected puts the picture on a new track directly above. Higher tracks move up.
+  - The sound goes on the lowest selected audio track, else on the first free track above it.
+  - A new audio track goes on top when no track is free. Audio tracks do not move up.
+- **Part of a linked clip:**
+  - The picture alone gives only a picture compound clip. The sound stays on the timeline, and the link ends.
+  - The sound alone gives only a sound compound clip. The picture stays on the timeline, and the link ends.
+- **What goes inside:**
+  - Timeline markers stay on the timeline.
+  - Clip markers, a clip's Transform and a disabled clip's state go inside.
+  - A compound clip can hold a compound clip.
+  - A dissolve between two selected clips goes inside only when the dissolve is also selected. Else it is removed.
+  - vidcut: a dissolve goes inside when its clips go inside, and it plays there. `edit.decompose` brings it back.
+  - A dissolve to a clip that is not selected is removed.
+  - Subtitle items stay out. Passing a subtitle item with other items leaves it on its subtitle track, and a subtitle alone makes no compound clip.
+    - vidcut: `edit.compound` takes clip ids only, so a subtitle cue id is refused.
+- **Locked tracks** (measured in Resolve Studio 21.2):
+  - A selected item on a locked track stays outside the compound clip, whole. The other selected items go in.
+  - This is so on a locked video, audio and subtitle track, by the menu and by the scripting call.
+  - Select All (Ctrl+A) also selects the items on a locked track.
+  - With only items on locked tracks selected, New Compound Clip is grey. The scripting call changes nothing.
+  - vidcut: `edit.compound` refuses clips that are all on locked tracks, with a message.
+- **In and Out marks:** the scripting call does not use them. It takes whole items.
+- **The window:**
+  - New Compound Clip opens a window with Start Timecode and Name, and Cancel and Create (p. 1052).
+  - The default name is `Compound Clip 1`, then `Compound Clip 2`.
+  - A copy of the compound clip goes into the selected bin of the Media Pool (p. 1052).
+- **Convert In and Out to Compound Clip** (p. 1053), on the context menu of the timeline ruler:
+  - It opens the same window.
+  - It cuts the clips at In and at the frame after Out, on all tracks. The Out frame is inside.
+  - A subtitle cue across In or across the frame after Out is cut there too. Both parts stay on their subtitle track.
+  - The compound clip goes on the lowest video track and the lowest audio track with clips in the range, linked.
+  - The lowest track with clips in the range is inner V1 or A1. A track below it does not go inside.
+  - The clips of the other tracks go inside. Those tracks stay on the timeline, empty.
+  - The inner tracks start at the In frame.
+  - A locked track does not stop it, and changes: [Resolve's edits](../gotchas.md#resolves-edits).
+  - vidcut: a clip on a locked track stays outside, whole, as with New Compound Clip. The other clips in the range go in.
+  - vidcut: a cue on a locked subtitle track stays whole on its track.
+  - vidcut: with only clips on locked tracks in the range, the request is refused, and nothing changes.
+  - With only In, the range runs to the end of the timeline. With only Out, the range starts at the start of the timeline.
+  - With no marks, the menu does not have this item or Create Compound Clip….
+  - A range with no clips does nothing, and shows no message.
+  - vidcut: a range with no clips is refused, with a message.
+  - Clips outside the range stay on the timeline.
+  - A copy goes into the Media Pool. The marks stay.
+- **Create Compound Clip…**, on the same menu, under Create SubClip:
+  - It opens the same window.
+  - The timeline does not change. The compound clip goes only into the Media Pool.
+  - The Out frame is inside.
+  - One mark gives the same range as in Convert In and Out to Compound Clip.
+- **A compound clip of the Media Pool** on a timeline:
+  - An append gives a linked picture on V1 and sound on A1.
+  - A range of it trims these two, as a clip of a file.
+  - A drag follows [§7.3](edit-functions.md#73-drag-and-drop-from-the-pool-or-viewer-pp-648-679-694695), as a drag of a file does.
+- **A compound clip in the Source viewer:**
+  - A double-click on a compound clip in the Media Pool opens it in the Source viewer.
+  - In and Out in the Source viewer are the In and Out of its own timeline. The pool item and the open timeline show the same marks.
+  - Overwrite, Insert and Place on Top edit in the part from In to Out, with the Out frame, as for a file.
+  - The picture and the sound go in linked. The left offset of each is the In frame.
+  - With clips on V1 and A1, Place on Top makes a new V2 and a new A2.
+  - **vidcut:**
+    - `viewer.load` takes `compound`. The source viewer plays its tracks at its own frame rate.
+    - The edits of [§7.2](edit-functions.md#72-edit-functions) take `compound`. Without `range`, they use its marks, converted to the timeline's frame rate.
+    - The sound goes on the audio track with the number of the picture's track.
+    - `media.marks.set` and `media.marks.clear` take `compound`.
+    - The marks stay when the compound clip closes.
+    - With an In past the end of the compound clip, an edit refuses and tells why.
+    - Source Overwrite lines up a compound clip by its own start timecode ([§7.2](edit-functions.md#72-edit-functions)).
+- **Decompose Compound Clips On Edit** (pp. 1053–1054):
+  - It is in Edit > Edit Options. It is off by default.
+  - It is a preference of the user, not a setting of the project.
+  - With it on, an edit of a compound clip puts the clips inside it on the timeline.
+    - Append, Insert, Smart Insert, Overwrite, Ripple Overwrite, Replace, Place on Top and Source Overwrite do this.
+    - A drag from the Media Pool does this too.
+    - Fit to Fill puts the compound clip itself, with a speed change.
+    - The manual says that Place on Top puts the compound clip itself. Resolve puts the clips inside.
+  - The clips go where the compound clip would go.
+    - The marks of the compound clip cut each clip inside.
+    - Inner track n goes on the track of the compound clip plus n − 1, for picture and for sound. A missing track is made.
+    - A clip inside overwrites what is under it. A gap inside leaves the timeline as it is.
+  - A compound clip inside stays a compound clip. Only one level comes apart.
+  - The destination controls show one control for each track inside (p. 1055).
+    - Each control shows at the timeline track of the same number. With the option off, only V1 and A1 show.
+    - A drag of the control of an inner track to another track puts the clips of that inner track there.
+    - A drop of a control on the track of another control swaps the two controls.
+    - With the control of inner V1 off, V1 of the timeline stays as it is. The sound of the clips on inner V1 still goes on A1.
+    - With the control of A1 off, the pictures go in. A1 of the timeline stays as it is.
+  - **vidcut:**
+    - `preferences.set` with `editing.decompose_on_edit` turns it on. The Edit menu has Edit Options > Decompose Compound Clips On Edit.
+    - The edits of [§7.2](edit-functions.md#72-edit-functions) and a drag from the Media tab do this.
+    - Insert and Smart Insert move other tracks by the rules of D23.
+    - The tracks inside go on the track that the edit picks, and on the tracks above it.
+    - `inner_tracks` of an edit puts a track inside on a track of the timeline. `null` leaves that track out.
+    - A track inside that `inner_tracks` does not name goes on the track of its kind that the edit picks, plus its number minus 1.
+    - Two tracks inside on one track of the timeline are refused.
+- **Open in Timeline** (pp. 1054–1055, 1126):
+  - Right-click any compound clip and choose Open in Timeline to edit its tracks in the timeline (p. 1054).
+  - Double-click the parent name in the bottom-left path bar to close the compound clip (p. 1054).
+  - The Color and Fusion pages edit the individual clips inside while it is open (p. 1055).
+  - Audio compound clips also open in Timeline with breadcrumbs below the timeline (p. 1126).
+  - A new compound clip starts at `00:00:00:00`.
+  - In an OTIO file, the markers of a placed compound clip are on `Stack.markers`. The markers of a compound clip in the Media Pool do not export.
+  - **vidcut:**
+    - A compound clip in the Media tab also opens from its context menu.
+    - A nested compound clip that opens adds one more level to the path bar. A double-click on any parent steps back to that level.
+    - On close, the edits go to the one definition of the compound clip, so every placement shows the change.
+    - Growing inner tracks unlocks tail trims on placed clips.
+    - Shrinking inner tracks keeps existing placed lengths and edge dissolves intact. Past the new end, playback gives black and silence.
+    - Placing, pasting or importing a compound clip inside itself or an open parent is refused. Reopening an already open copy is refused too.
+    - Switching, making or duplicating a timeline closes open compound clips first. Removing an open compound from the Media tab closes it too.
+    - A `.vidcut` file saves `compound_path`. Thus reopening resumes inside the open compound clip at its `start_tc`.
+    - Exporting while a compound clip is open writes that compound clip with its name and no project data.
+    - While a compound clip is open, a request that changes subtitles is refused. A timeline grade is refused there too.
+  - **Subtitles and the timeline grade inside:**
+    - Inside an open compound clip, Add Subtitle Track is dimmed. Add Tracks offers only video and audio tracks.
+    - On the Color page, the Timeline mode of the Node Editor shows an empty graph with no input and no output.
+    - A new node does not go into that graph. A changed value goes to no grade.
+- **Starting Timecode** (pp. 1052–1054):
+  - New Compound Clip, Convert In and Out to Compound Clip, and Create Compound Clip accept a Start Timecode.
+  - A new compound clip defaults to `00:00:00:00` (`00:00:00;00` on a drop-frame timeline), regardless of clip placement.
+  - Right-click a compound clip in the Media Pool and choose Starting Timecode to change it (`Set New Start Timecode`).
+  - Both `;` and `:` work in `start_tc` on drop-frame timelines. Changing the starting timecode keeps clip positions and trims.
+  - A compound clip keeps its own frame rate, drop-frame setting and Start Timecode across timelines of any rate or drop-frame setting.
+  - Placed lengths scale to the host timeline's frame rate, while the compound's inner tracks stay at its own rate.
+  - In OTIO export, `Stack.source_range` and `Stack.markers` stay zero-based and Resolve leaves compound start timecodes out.
+  - **vidcut:**
+    - `edit.compound`, `edit.compound_range` and `media.compound` accept `start_tc`, and New Compound Clip shows Start Timecode.
+    - `compound.set` and Starting Timecode in the Media tab update the canonical compound definition, so every placement reflects it.
+    - Opening a compound clip uses its own frame rate, drop-frame flag and `start_tc`, regardless of the host timeline.
+    - OTIO keeps `source_range` zero-based for interchange and stores non-zero `start_tc` in `metadata.vidcut.start_tc`.
+- **Name** (pp. 424, 1025):
+  - In the Media Pool, a click on the name, a pause and a second click open the name for editing.
+  - Return or a click elsewhere keeps the new name. Escape drops it.
+  - An empty name is refused, and the old name stays.
+  - Two compound clips can have the same name.
+  - A new name shows on each placed copy that has no name of its own.
+  - A placed copy can have a name of its own. Its picture and its sound show that name. The Media Pool name stays.
+  - In OTIO export, each `Stack` has the name that its copy shows.
+  - OTIO import loses the own name of a copy: [Resolve's OTIO files](../gotchas.md#resolves-otio-files).
+  - **vidcut:** `compound.set` with `name` renames a compound clip. `clip.set` with `name` gives a copy its own name.
+- **Decompose in Place** (p. 1054), on the context menu of a clip:
+  - The submenu has Using Clips Only and Preserving Audio Data….
+  - Preserving Audio Data… is for a nested timeline, on the Edit page and on the Fairlight page (pp. 3960–3962).
+    - It keeps the mix automation and the plugin automation of the tracks.
+    - It has three choices for the busses: New Matching Busses, Preserve Existing Paths and Leave Unassigned.
+  - For a compound clip, Preserving Audio Data… is dimmed.
+  - vidcut: `edit.decompose` acts as Using Clips Only.
+  - Inner track n goes on the track of the compound clip plus n, for picture and for sound.
+  - Thus a compound clip on V2 puts inner V1 on V2 and inner V2 on V3.
+  - Cuts stay. A clip that was cut at In comes back as two pieces.
+  - A free track is used as it is, and no track is added.
+  - Where a clip is in the way, a new track goes in at the target. The clip in the way and all higher tracks move up.
+  - This is the same on video tracks and on audio tracks.
+  - A new audio track has the type of its inner track. Measured with LRCS, 7.1 Film and Adaptive 2, with a clip in the way and with no track there.
+  - The settings of the compound clip itself are dropped:
+    - Transform, Crop, Opacity, Composite, Dynamic Zoom and their keyframes.
+    - Its effects, its grade and its volume.
+  - Each clip keeps its time and its source frames.
+  - A compound clip with a speed change has no Decompose in Place item.
+  - vidcut: `edit.decompose` also breaks up a compound clip with a speed change. The clips inside take that speed.
+- **A transition at an edge of a compound clip:**
+  - A Cross Dissolve, a wipe, a Push, a Slide and a sound fade at an edge act as on a plain clip.
+  - The dissolve uses the frames that a trim hides in the compound clip.
+  - The compound clip mixes as one picture with the clip on the other side. A compound clip with clear parts shows the tracks below through them, as a placed clip does.
+  - A side with a composite mode also acts as on a plain clip.
+  - At a compound clip with no hidden frames, the dissolve is shortened to the media ([gotchas](../gotchas.md#resolves-edits)).
+  - One picture inside a compound clip gives its composite mode to the transition, frame by frame:
+    - On a frame with one picture inside, the transition has the mode of that picture.
+    - On a frame with two pictures inside, or inside a transition of the compound clip, the transition has no mode.
+    - A transition with one side, for example a fade out, counts as a transition inside.
+    - A dip to color reads the outgoing side also on the hidden frames after its end.
+  - A transition inside a compound clip, also with one side, does not give its mode to the compound clip.
+  - The sound fade of a picture edit also fades the sound of the compound clip on its audio track.
+  - A Smooth Cut acts as on a plain clip too. The compound clip is one picture of the frame size.
+  - vidcut also takes a dip to color at an edge.
+- **A speed on a compound clip:**
+  - Its tracks play at that speed. At 50%, a dissolve inside it takes twice as many frames, with a new level on each frame.
+  - The Retime Process of the compound clip does nothing. With Frame Blend, a hard cut inside it stays a hard cut.
+  - The Retime Process of a clip inside it acts on that clip.
+- **Speed keyframes on a compound clip:**
+  - Each section plays at its own speed, in its picture and in its sound, as on a plain clip.
+  - vidcut gives an edit to the picture and to the sound of the compound clip.
+  - An OTIO file holds them as a `TimeEffect` on the `Stack`, as on a clip. Its source positions count from the start of the compound clip.

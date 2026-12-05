@@ -13,10 +13,24 @@ pub struct AudioLevels {
     pub peaks: Vec<f32>,
 }
 
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SoundEnvelope {
+    pub per_second: u32,
+    pub start: f64,
+    pub rms: Vec<f32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listen {
+    FirstChannel,
+    EveryChannel,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SoundMatch {
     pub shift: f64,
     pub score: f32,
+    pub level: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -62,13 +76,14 @@ impl Bytes<'_> {
 }
 
 impl SoundMatch {
-    const TAG: &'static [u8; 4] = b"vcm1";
+    const TAG: &'static [u8; 4] = b"vcm3";
 
     pub fn to_bytes(found: Option<Self>) -> Vec<u8> {
         let mut out = Self::TAG.to_vec();
         if let Some(m) = found {
             out.extend_from_slice(&m.shift.to_le_bytes());
             out.extend_from_slice(&m.score.to_le_bytes());
+            out.extend_from_slice(&m.level.to_le_bytes());
         }
         out
     }
@@ -82,6 +97,7 @@ impl SoundMatch {
         Some(Some(Self {
             shift: r.f64()?,
             score: r.f32()?,
+            level: r.f32()?,
         }))
     }
 }
@@ -90,27 +106,69 @@ impl AudioLevels {
     const TAG: &'static [u8; 4] = b"vcl1";
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Self::TAG.to_vec();
-        out.extend_from_slice(&u64::from(self.per_second).to_le_bytes());
-        out.extend_from_slice(&self.start.to_le_bytes());
-        out.extend_from_slice(&(self.peaks.len() as u64).to_le_bytes());
-        for p in &self.peaks {
-            out.extend_from_slice(&p.to_le_bytes());
-        }
-        out
+        series_bytes(Self::TAG, self.per_second, self.start, &self.peaks)
     }
 
     pub fn from_bytes(b: &[u8]) -> Option<Self> {
-        let mut r = Bytes(b.strip_prefix(Self::TAG)?);
-        let per_second = u32::try_from(r.u64()?).ok()?;
-        let start = r.f64()?;
-        let n = usize::try_from(r.u64()?).ok()?;
-        let peaks = (0..n).map(|_| r.f32()).collect::<Option<Vec<_>>>()?;
+        let (per_second, start, peaks) = series_from(Self::TAG, b)?;
         Some(Self {
             per_second,
             start,
             peaks,
         })
+    }
+}
+
+fn series_bytes(tag: &[u8; 4], per_second: u32, start: f64, values: &[f32]) -> Vec<u8> {
+    let mut out = tag.to_vec();
+    out.extend_from_slice(&u64::from(per_second).to_le_bytes());
+    out.extend_from_slice(&start.to_le_bytes());
+    out.extend_from_slice(&(values.len() as u64).to_le_bytes());
+    for p in values {
+        out.extend_from_slice(&p.to_le_bytes());
+    }
+    out
+}
+
+fn series_from(tag: &[u8; 4], b: &[u8]) -> Option<(u32, f64, Vec<f32>)> {
+    let mut r = Bytes(b.strip_prefix(tag)?);
+    let per_second = u32::try_from(r.u64()?).ok()?;
+    let start = r.f64()?;
+    let n = usize::try_from(r.u64()?).ok()?;
+    let values = (0..n).map(|_| r.f32()).collect::<Option<Vec<_>>>()?;
+    Some((per_second, start, values))
+}
+
+impl SoundEnvelope {
+    const TAG: &'static [u8; 4] = b"vce2";
+
+    pub fn list_to_bytes(list: &[Self]) -> Vec<u8> {
+        let mut out = Self::TAG.to_vec();
+        out.extend_from_slice(&(list.len() as u64).to_le_bytes());
+        for e in list {
+            let one = series_bytes(Self::TAG, e.per_second, e.start, &e.rms);
+            out.extend_from_slice(&(one.len() as u64).to_le_bytes());
+            out.extend_from_slice(&one);
+        }
+        out
+    }
+
+    pub fn list_from_bytes(b: &[u8]) -> Option<Vec<Self>> {
+        let mut r = Bytes(b.strip_prefix(Self::TAG)?);
+        let n = usize::try_from(r.u64()?).ok()?;
+        (0..n)
+            .map(|_| {
+                let len = usize::try_from(r.u64()?).ok()?;
+                let (one, rest) = r.0.split_at_checked(len)?;
+                r.0 = rest;
+                let (per_second, start, rms) = series_from(Self::TAG, one)?;
+                Some(Self {
+                    per_second,
+                    start,
+                    rms,
+                })
+            })
+            .collect()
     }
 }
 

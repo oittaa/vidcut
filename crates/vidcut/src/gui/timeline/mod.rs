@@ -41,6 +41,38 @@ pub enum Side {
     Audio,
 }
 
+pub(crate) fn all_edit_points(p: &Project) -> Vec<i64> {
+    let mut v: Vec<i64> = p.tracks.iter().flat_map(Track::edit_points).collect();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+pub(crate) fn edit_at(p: &Project, at: i64) -> Option<EditSel> {
+    [TrackKind::Video, TrackKind::Audio]
+        .into_iter()
+        .find_map(|kind| {
+            let mut rows = p.tracks_of(kind);
+            rows.sort_by_key(|&i| p.tracks[i].number());
+            rows.into_iter().find_map(|i| {
+                let t = &p.tracks[i];
+                let ends = t.clips.iter().any(|c| c.end() == at);
+                let starts = t.clips.iter().any(|c| c.start == at);
+                let side = match (ends, starts) {
+                    (true, true) => Side::Both,
+                    (false, true) => Side::In,
+                    (true, false) => Side::Out,
+                    (false, false) => return None,
+                };
+                Some(EditSel {
+                    at,
+                    side,
+                    track: TrackRef::of(&t.id)?,
+                })
+            })
+        })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EditSel {
     pub at: i64,
@@ -188,6 +220,7 @@ fn closest_cut(points: Vec<(i64, i64)>, near: i64) -> Option<i64> {
 
 pub const ZOOM: std::ops::RangeInclusive<f64> = 0.01..=40.0;
 const WHEEL_ZOOM_POINTS: f32 = 200.0;
+pub(crate) const FAST_NUDGE: i64 = 5;
 pub const BORING_SECS: std::ops::RangeInclusive<f64> = 1.0..=300.0;
 pub const JUMP_FRAMES: std::ops::RangeInclusive<i64> = 1..=120;
 
@@ -287,6 +320,7 @@ pub struct TimelineView {
     pub drag: Option<ActiveDrag>,
     pub edit: Option<EditSel>,
     pub edits: Vec<EditSel>,
+    pub trim_open: bool,
     pub transition: Option<(TrackRef, i64)>,
     pub transition_menu: Option<bool>,
     pub ruler_menu: Option<bool>,
@@ -357,6 +391,7 @@ impl Default for TimelineView {
             rows_lift: 0.0,
             drag: None,
             edit: None,
+            trim_open: false,
             edits: Vec::new(),
             transition: None,
             transition_menu: None,
@@ -435,6 +470,7 @@ impl TimelineView {
     }
 
     pub fn set_edit(&mut self, e: Option<EditSel>) {
+        self.trim_open &= e.is_some();
         self.edit = e;
         self.edits.clear();
     }
@@ -585,14 +621,15 @@ fn upper_others(p: &Project) -> f32 {
     (p.tracks.len().saturating_sub(1) + p.subtitles.len()).min(6) as f32
 }
 
-fn tracks_least(p: &Project) -> f32 {
-    UPPER_RULER
-        + UPPER_TRACK
-        + UPPER_OTHER * upper_others(p)
-        + 6.0
-        + LOWER_RULER
-        + 2.0
-        + LOWER_ROWS[0]
+fn upper_height(p: &Project, one: bool) -> f32 {
+    match one {
+        true => 0.0,
+        false => UPPER_RULER + UPPER_TRACK + UPPER_OTHER * upper_others(p) + 6.0,
+    }
+}
+
+fn tracks_least(p: &Project, one: bool) -> f32 {
+    upper_height(p, one) + LOWER_RULER + 2.0 + LOWER_ROWS[0]
 }
 
 fn icon_toggle(ui: &mut egui::Ui, icon: &str, name: &str, on: bool) -> egui::Response {
@@ -780,20 +817,25 @@ impl Workspace {
         });
     }
 
+    fn one_timeline(&self) -> bool {
+        matches!(self.effects_page.page, Page::Audio | Page::Edit)
+    }
+
     pub(crate) fn timeline_least(&mut self, spacing: &egui::style::Spacing) -> Option<f32> {
         let p = self.shown_project()?;
+        let one = self.one_timeline();
         let tray = self.tray_height(spacing);
         let bar = if p.compound_path.is_empty() {
             0.0
         } else {
             PATH_BAR + 2.0
         };
-        Some(tracks_least(&p) + bar + if tray > 0.0 { tray + TRAY_GAP } else { 0.0 })
+        Some(tracks_least(&p, one) + bar + if tray > 0.0 { tray + TRAY_GAP } else { 0.0 })
     }
 
     pub(crate) fn timeline_wanted(&mut self) -> Option<f32> {
         let p = self.shown_project()?;
-        let others = upper_others(&p);
+        let upper = upper_height(&p, self.one_timeline());
         let [v1, video, audio] = LOWER_ROWS;
         let subtitle = if self.timeline.options.minimize_subtitles {
             LOWER_SUBTITLE_MINIMIZED
@@ -815,17 +857,7 @@ impl Workspace {
         } else {
             PATH_BAR + 2.0
         };
-        Some(
-            UPPER_RULER
-                + UPPER_TRACK
-                + UPPER_OTHER * others
-                + 6.0
-                + LOWER_RULER
-                + 2.0
-                + rows
-                + NEW_TRACK_STRIP
-                + bar,
-        )
+        Some(upper + LOWER_RULER + 2.0 + rows + NEW_TRACK_STRIP + bar)
     }
 
     pub(crate) fn timeline_panel(&mut self, ui: &mut egui::Ui) {
@@ -848,7 +880,8 @@ impl Workspace {
             Some(b) => Rect::from_min_max(full.min, pos2(full.right(), b.top() - 2.0)),
             None => full,
         };
-        let room = full.height() - tracks_least(shape) - TRAY_GAP;
+        let one = self.one_timeline();
+        let room = full.height() - tracks_least(shape, one) - TRAY_GAP;
         let tray_h = self.tray_height(ui.spacing()).min(room);
         let tray = (tray_h > 0.0)
             .then(|| Rect::from_min_max(pos2(full.left(), full.bottom() - tray_h), full.max));
@@ -857,10 +890,9 @@ impl Workspace {
             None => full,
         };
         let audio_page = self.effects_page.page == Page::Audio;
-        let others = upper_others(shape);
-        let (upper_h, gap) = match audio_page {
+        let (upper_h, gap) = match one {
             true => (0.0, 0.0),
-            false => (UPPER_RULER + UPPER_TRACK + UPPER_OTHER * others, 6.0),
+            false => (upper_height(shape, false) - 6.0, 6.0),
         };
         let upper_rect = Rect::from_min_size(
             pos2(full.left() + HEADER, full.top()),
@@ -915,7 +947,7 @@ impl Workspace {
         };
         let upper_ruler =
             Rect::from_min_size(upper_rect.min, vec2(upper_rect.width(), UPPER_RULER));
-        let upper = match audio_page {
+        let upper = match one {
             true => Rows::none(upper_rect),
             false => Rows::layout(
                 shape,
@@ -1053,7 +1085,7 @@ impl Workspace {
                     .map(|d| (d.cue.as_str(), d.text.as_str())),
             )
             .collect();
-        if !audio_page {
+        if !one {
             let painter = ui.painter_at(upper_rect);
             paint::ruler(
                 &painter,
@@ -1498,6 +1530,7 @@ impl Workspace {
         self.marker_window(ui.ctx());
         self.subclip_windows_tick(ui.ctx());
         self.compound_window_tick(ui.ctx());
+        self.multicam_window_tick(ui.ctx());
         self.compound_tc_window_tick(ui.ctx());
         self.duration_window(ui.ctx());
         self.fade_window(ui.ctx());
@@ -1559,20 +1592,6 @@ impl Workspace {
         } else {
             theme::colors().playhead
         }
-    }
-
-    pub(crate) fn lower_shows(&self, from: i64, to: i64) -> bool {
-        let Some(l) = &self.timeline.layout else {
-            return true;
-        };
-        let ppf = self.timeline.options.ppf;
-        let visible = f64::from(l.lower_ruler.width()) / ppf;
-        let first = if self.timeline.options.fixed_playhead {
-            self.drawn_playhead() as f64 - visible / 2.0
-        } else {
-            self.timeline.scroll
-        };
-        (from as f64) < first + visible && (to as f64) > first
     }
 
     fn lower_scale(&mut self, content: Rect, playhead: f64) -> Scale {
@@ -1683,7 +1702,7 @@ impl Workspace {
         rows: &Rows,
         p: &Project,
     ) {
-        if self.effects_page.page == Page::Audio {
+        if self.one_timeline() {
             let area = lower.shrink2(vec2(3.0, 0.0));
             let split = area.left() + area.width() / 3.0;
             let menus = Rect::from_min_max(area.min, pos2(split, area.bottom()));
@@ -2360,9 +2379,9 @@ impl Workspace {
                 if t.id != MAIN {
                     let n = t.clips.len();
                     let text = if n == 0 {
-                        "Remove Track".to_string()
+                        "Delete Track".to_string()
                     } else {
-                        format!("Remove Track and Its {n} Clip(s)")
+                        format!("Delete Track and Its {n} Clip(s)")
                     };
                     if ui.button(text).clicked() {
                         self.send("track.remove", json!({ "track": t.id, "force": true }));
@@ -2459,7 +2478,7 @@ impl Workspace {
                 let change = json!({ "track": t.id, "video_enabled": !t.video_enabled });
                 buttons.push((
                     "Video",
-                    "Disable Video",
+                    "Disable Track",
                     !t.video_enabled,
                     picture,
                     change,
@@ -2481,14 +2500,27 @@ impl Workspace {
                     self.send(method, change);
                 }
             }
-            if t.kind == vidcut_core::model::TrackKind::Audio {
-                self.solo_button(&mut child, parts.icons[2], t, p);
+            let paired = geometry::over(p, t)
+                .filter(|_| self.timeline.options.linked_selection)
+                .and_then(|id| p.track(&id));
+            let solo = if t.kind == vidcut_core::model::TrackKind::Audio {
+                Some(t)
+            } else {
+                paired
+            };
+            if let Some(a) = solo {
+                let tip = if a.solo {
+                    "Solo Track Off"
+                } else {
+                    "Solo Track On"
+                };
+                self.solo_button(&mut child, parts.icons[2], a, p, tip);
             }
         }
         self.source_only_rows(ui, lower_rect, rows, p, &source);
     }
 
-    fn solo_button(&mut self, ui: &mut egui::Ui, at: Rect, t: &Track, p: &Project) {
+    fn solo_button(&mut self, ui: &mut egui::Ui, at: Rect, t: &Track, p: &Project, tip: &str) {
         let vca = p.vca_level(t.vca.as_deref());
         let solo = ui.put(
             at,
@@ -2496,7 +2528,7 @@ impl Workspace {
         );
         let name = format!("Solo {}", t.id);
         solo.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, t.solo, &name));
-        let solo = solo.on_hover_text("Solo");
+        let solo = solo.on_hover_text(tip);
         self.solo_clicked(&solo, t);
     }
 
@@ -2581,7 +2613,7 @@ impl Workspace {
                     self.send("track.set", json!({ "track": t.id, key: !own }));
                 }
             }
-            self.solo_button(&mut child, solo_at, t, p);
+            self.solo_button(&mut child, solo_at, t, p, "Solo");
             self.fader_field(&mut child, parts.fader, t, vca.volume_db);
             self.track_meter(child.painter(), parts.meter, &t.id, &meters.of(&t.id));
         }
@@ -2707,6 +2739,7 @@ impl Workspace {
             snap: snap.filter(|_| self.snapping()),
             safe_edit: self.timeline.options.safe_edit,
             alone: !self.timeline.options.linked_selection,
+            replace: self.effects_page.page != Page::Edit,
             selected,
         }
     }
@@ -2997,6 +3030,17 @@ impl Workspace {
         {
             self.new_subclip = Some(NewSubclip::new(media, *range));
             self.timeline.snap_flipped = false;
+            return;
+        }
+        if let Some(item) = self.overlay_item(pos, &d.drag.gesture) {
+            if released {
+                self.overlay_drop(item, &d.drag.gesture);
+                self.timeline.snap_flipped = false;
+                return;
+            }
+            d.preview = Preview::default();
+            self.timeline.drag = Some(d);
+            repaint_in(ui.ctx(), HELD_FRAME);
             return;
         }
         if matches!(
@@ -3342,7 +3386,7 @@ impl Workspace {
                 }
             } else if let Some((track, at)) = faded {
                 self.select_transition(track, at);
-                self.left = crate::gui::title_browser::LeftTab::Inspector;
+                self.open_inspector();
             } else if let Hit::Clip(id) | Hit::Slip(id) = &what
                 && p.clip(id).is_some_and(|c| c.title.is_some())
             {
@@ -3715,7 +3759,7 @@ impl Workspace {
             ui,
             &bindings.named("Delete", Action::Delete),
             "edit.delete",
-            json!({ "clips": clips }),
+            json!({ "clips": clips, "across": self.effects_page.page == Page::Edit }),
         );
         item(
             ui,
@@ -3763,6 +3807,7 @@ impl Workspace {
                 "edit.decompose",
                 json!({ "clips": [c.id] }),
             );
+            self.clip_angle_menu(ui, c);
         }
         match attributes {
             Some(true) => self.open_paste_attributes(clips.clone()),
@@ -4258,7 +4303,7 @@ impl Workspace {
             theme::colors().clip,
         );
         painter.galley(at, galley, Color32::WHITE);
-        if d.preview.request.is_none() {
+        if d.preview.request.is_none() && self.overlay_item(pos, &d.drag.gesture).is_none() {
             painter.text(
                 at + vec2(0.0, 20.0),
                 Align2::LEFT_TOP,
@@ -4291,13 +4336,19 @@ impl Workspace {
             self.send(method, json!({ "clips": ids }));
         }
         if fired.pressed(Action::NearestCut) {
-            let at = ops::nearest_edit(&p, self.snap.timeline.position);
-            self.timeline.set_edit(Some(EditSel {
-                at,
-                side: Side::Both,
-                track: TrackRef::MAIN,
-            }));
+            let now = self.snap.timeline.position;
+            let at = all_edit_points(&p)
+                .into_iter()
+                .min_by_key(|&e| ((e - now).abs(), e))
+                .unwrap_or(0);
+            self.timeline
+                .set_edit(Some(edit_at(&p, at).unwrap_or(EditSel {
+                    at,
+                    side: Side::Both,
+                    track: TrackRef::MAIN,
+                })));
             self.timeline.transition = None;
+            self.send("player.seek", json!({ "at": at }));
         }
         if fired.pressed(Action::CutSide) {
             for e in self
@@ -4317,12 +4368,11 @@ impl Workspace {
         if fired.pressed(Action::SelectNothing) {
             self.timeline.set_edit(None);
         }
-        let second = p.fps().as_f64().round() as i64;
         let nudge = [
             (Action::TrimLeft, -1),
             (Action::TrimRight, 1),
-            (Action::TrimSecondLeft, -second),
-            (Action::TrimSecondRight, second),
+            (Action::TrimMultiLeft, -FAST_NUDGE),
+            (Action::TrimMultiRight, FAST_NUDGE),
         ]
         .into_iter()
         .find_map(|(action, by)| fired.pressed(action).then_some(by))
@@ -4336,7 +4386,11 @@ impl Workspace {
             {
                 self.dynamic_stop();
             }
-            self.nudge_edits(nudge);
+            let ripple = (self.effects_page.page == Page::Edit).then_some(false);
+            let all = self.timeline.selected_edits();
+            self.trim_edits(&all, nudge, ripple);
+        } else if nudge != 0 && self.effects_page.page == Page::Cut {
+            self.nudge_clips(nudge);
         }
         if fired.pressed(Action::ChangeDuration) {
             if !self.snap.selection.clips.is_empty() {
@@ -4362,18 +4416,39 @@ impl Workspace {
         self.silence_keys(fired);
     }
 
+    fn nudge_clips(&self, by: i64) {
+        let Some(p) = self.project() else { return };
+        let clips = &self.snap.selection.clips;
+        let leads = match self.timeline.options.linked_selection {
+            true => ops::linked::leads(p, clips),
+            false => clips.clone(),
+        };
+        let Some(start) = leads
+            .iter()
+            .filter_map(|id| p.clip(id))
+            .map(|c| c.start)
+            .min()
+        else {
+            return;
+        };
+        self.send(
+            "edit.move",
+            json!({ "clips": clips, "to": (start + by).max(0), "mode": "overwrite" }),
+        );
+    }
+
     pub(crate) fn nudge_edit(&mut self, side: Side, by: i64) {
         if let Some(e) = self.timeline.edit {
-            self.trim_edits(&[EditSel { side, ..e }], by);
+            self.trim_edits(&[EditSel { side, ..e }], by, None);
         }
     }
 
     pub(crate) fn nudge_edits(&mut self, by: i64) {
         let all = self.timeline.selected_edits();
-        self.trim_edits(&all, by);
+        self.trim_edits(&all, by, None);
     }
 
-    fn trim_edits(&mut self, all: &[EditSel], by: i64) {
+    fn trim_edits(&mut self, all: &[EditSel], by: i64, ripple: Option<bool>) {
         let (Some(&lead), Some(p)) = (all.last(), self.shown_project()) else {
             return;
         };
@@ -4382,10 +4457,10 @@ impl Workspace {
             return;
         };
         let trims = plan.each(by);
-        let Some(r) = edits::request(&trims) else {
+        let Some(r) = edits::request(&trims, ripple) else {
             return;
         };
-        let tried = edits::applied(&p, &trims, alone);
+        let tried = edits::applied(&p, &trims, alone, ripple);
         self.send(
             r["method"].as_str().unwrap_or_default(),
             r["params"].clone(),
@@ -4745,6 +4820,7 @@ impl Workspace {
             side: Side::Both,
             track,
         }));
+        self.timeline.trim_open = true;
         self.timeline.transition = None;
         self.show_timeline();
     }
@@ -4948,7 +5024,8 @@ impl Workspace {
             .as_ref()
             .is_some_and(tools::Dynamic::running);
         let stopped = !self.snap.timeline.playing && !running;
-        (stopped && self.snap.viewer == ViewerMode::Timeline).then_some(e)
+        let shown = self.effects_page.page != Page::Edit || self.timeline.trim_open;
+        (stopped && shown && self.snap.viewer == ViewerMode::Timeline).then_some(e)
     }
 
     pub fn trim_editor_request(&mut self, r: crate::live::TrimEditor) {
@@ -4984,7 +5061,10 @@ impl Workspace {
             (None, None) => nearest(self.snap.timeline.position),
         };
         let Some(edit) = edit else { return };
-        if shown.map(|e| e.at) != Some(edit) {
+        if shown.map(|e| e.at) == Some(edit) {
+            self.timeline.trim_open = true;
+            self.show_timeline();
+        } else {
             self.open_trim_editor(edit, t);
         }
         self.timeline.transition = transition.then_some((t, edit));
@@ -5285,6 +5365,7 @@ mod tests {
             link: None,
             linked_at: None,
             color_group: None,
+            angle: None,
         }
     }
 

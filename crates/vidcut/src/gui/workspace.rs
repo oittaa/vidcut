@@ -75,6 +75,8 @@ pub struct Workspace {
     pub(super) snap: Arc<Snapshot>,
     pub picture: Picture,
     pub want: [i32; 2],
+    pub other_picture: Option<egui::TextureId>,
+    pub other_want: Option<[i32; 2]>,
     pub scope_pictures: ScopePictures,
     pub scope_want: Vec<(Scope, [i32; 2])>,
     pub node_shots: NodeShots,
@@ -90,6 +92,7 @@ pub struct Workspace {
     pub(super) duration_text: Option<String>,
     pub(super) new_subclip: Option<super::subclip::NewSubclip>,
     pub(super) new_compound: Option<super::compound::NewCompound>,
+    pub(super) new_multicam: Option<super::compound::NewMulticam>,
     pub(super) compound_tc: Option<super::compound::CompoundStartTc>,
     pub(super) compound_click: Option<super::compound::CompoundClick>,
     pub(super) compound_rename: Option<super::compound::CompoundRename>,
@@ -127,6 +130,9 @@ pub struct Workspace {
     pub(super) export: super::export::ExportUi,
     pub(super) show_mixer: bool,
     pub(super) audio_page: super::audio_page::AudioPage,
+    pub(super) edit_page: super::edit_page::EditPage,
+    pub(super) overlay_area: Option<egui::Rect>,
+    pub(super) page_clips: super::edit_page::PageClips,
     pub(super) key_tray: bool,
     pub(super) asked: bool,
     pub(super) effects_page: super::effects_page::EffectsPage,
@@ -166,11 +172,12 @@ pub struct Workspace {
     pub(super) color_groups: super::color_groups::ColorGroups,
 }
 
-const ALONE: [&str; 8] = [
+const ALONE: [&str; 9] = [
     "edit.compound",
     "edit.move",
     "edit.trim",
     "edit.roll",
+    "edit.roll_to_playhead",
     "edit.slip",
     "edit.slide",
     "edit.delete",
@@ -215,6 +222,8 @@ impl Workspace {
             snap: live.snapshot(),
             live,
             picture: Picture::default(),
+            other_picture: None,
+            other_want: None,
             stats: None,
             want: [640, 360],
             scope_pictures: ScopePictures::default(),
@@ -231,6 +240,7 @@ impl Workspace {
             duration_text: None,
             new_subclip: None,
             new_compound: None,
+            new_multicam: None,
             compound_tc: None,
             compound_click: None,
             compound_rename: None,
@@ -271,6 +281,9 @@ impl Workspace {
             export: Default::default(),
             show_mixer: false,
             audio_page: Default::default(),
+            edit_page: Default::default(),
+            overlay_area: None,
+            page_clips: Default::default(),
             key_tray: false,
             asked: false,
             effects_page: Default::default(),
@@ -336,6 +349,12 @@ impl Workspace {
             *on = true;
             return;
         }
+        if self.effects_page.page == Page::Edit
+            && let Some(on) = self.edit_page.panel(panel)
+        {
+            *on = true;
+            return;
+        }
         match panel {
             GuiPanel::QuickExport => self.open_quick_export(ctx),
             GuiPanel::Jobs => self.export.show_jobs = true,
@@ -391,7 +410,8 @@ impl Workspace {
             | GuiPanel::Dynamics
             | GuiPanel::Pan
             | GuiPanel::DialogueLeveler
-            | GuiPanel::Meters => {}
+            | GuiPanel::Meters
+            | GuiPanel::SourceViewer => {}
         }
     }
 
@@ -426,6 +446,12 @@ impl Workspace {
                 {
                     return Err("The meters are on the Audio page".into());
                 }
+                live::GuiChange::Show(GuiPanel::SourceViewer)
+                | live::GuiChange::Close(GuiPanel::SourceViewer)
+                    if self.effects_page.page != Page::Edit =>
+                {
+                    return Err("The Source Viewer is on the Edit page".into());
+                }
                 live::GuiChange::Show(GuiPanel::TitleText) => self.type_title_text()?,
                 live::GuiChange::Show(GuiPanel::TextPlusText) => self.type_text_plus_text()?,
                 live::GuiChange::Show(panel) => self.show_panel(panel, ctx),
@@ -435,9 +461,9 @@ impl Workspace {
                 live::GuiChange::Leveler(track) => self.open_track_leveler(&track)?,
                 live::GuiChange::Close(panel) => self.close_panel(panel),
                 live::GuiChange::ViewerOverlay(on) => self.viewer_overlay(on),
-                live::GuiChange::Page(Page::Effects | Page::Color | Page::Export | Page::Audio)
-                    if self.project().is_none() =>
-                {
+                live::GuiChange::Page(
+                    Page::Edit | Page::Effects | Page::Color | Page::Export | Page::Audio,
+                ) if self.project().is_none() => {
                     return Err("Open a project first".into());
                 }
                 live::GuiChange::Page(page) => self.set_page(page),
@@ -489,6 +515,12 @@ impl Workspace {
         self.timeline.picture_grab.forget_hidden(panel);
         if self.effects_page.page == Page::Audio
             && let Some(on) = self.audio_page.panel(panel)
+        {
+            *on = false;
+            return;
+        }
+        if self.effects_page.page == Page::Edit
+            && let Some(on) = self.edit_page.panel(panel)
         {
             *on = false;
             return;
@@ -559,7 +591,7 @@ impl Workspace {
             GuiPanel::Dynamics => self.close_track_dynamics(),
             GuiPanel::Pan => self.close_track_pan(),
             GuiPanel::DialogueLeveler => self.close_track_leveler(),
-            GuiPanel::Meters => {}
+            GuiPanel::Meters | GuiPanel::SourceViewer => {}
         }
     }
 
@@ -568,6 +600,17 @@ impl Workspace {
         let quick = self.export.quick_open();
         let tool = self.timeline.picture_grab.tool;
         let audio = (self.effects_page.page == Page::Audio).then_some(self.audio_page);
+        let edit = (self.effects_page.page == Page::Edit).then_some(self.edit_page);
+        let media = match (audio, edit) {
+            (Some(a), _) => a.media,
+            (_, Some(e)) => e.media,
+            (None, None) => self.left == LeftTab::Pool,
+        };
+        let inspector = match (audio, edit) {
+            (Some(a), _) => a.inspector,
+            (_, Some(e)) => e.inspector,
+            (None, None) => self.left == LeftTab::Inspector,
+        };
         let open = [
             (GuiPanel::QuickExport, quick),
             (GuiPanel::Jobs, self.export.show_jobs),
@@ -579,10 +622,7 @@ impl Workspace {
             (GuiPanel::Help, self.help.open),
             (GuiPanel::History, self.history.open),
             (GuiPanel::Transcription, self.transcription.open),
-            (
-                GuiPanel::Media,
-                audio.map_or(self.left == LeftTab::Pool, |a| a.media),
-            ),
+            (GuiPanel::Media, media),
             (GuiPanel::SyncBin, self.left == LeftTab::SyncBin),
             (GuiPanel::SyncClips, self.sync_clips.open),
             (GuiPanel::Transitions, self.left == LeftTab::Transitions),
@@ -595,10 +635,7 @@ impl Workspace {
                 GuiPanel::Generators,
                 self.left == LeftTab::Effects && self.effects_tab == EffectsTab::Generators,
             ),
-            (
-                GuiPanel::Inspector,
-                audio.map_or(self.left == LeftTab::Inspector, |a| a.inspector),
-            ),
+            (GuiPanel::Inspector, inspector),
             (GuiPanel::Keyframes, self.left == LeftTab::Keyframes),
             (GuiPanel::Metadata, self.metadata_strip),
             (GuiPanel::ClipInfo, self.clip_info.open),
@@ -625,6 +662,7 @@ impl Workspace {
             (GuiPanel::Pan, self.track_pan_open()),
             (GuiPanel::DialogueLeveler, self.track_leveler_open()),
             (GuiPanel::Meters, audio.is_some_and(|a| a.meters)),
+            (GuiPanel::SourceViewer, edit.is_some_and(|e| e.source)),
         ];
         let (edit, edits) = self.selected_edit_points();
         let page = self.effects_page.page;
@@ -643,7 +681,7 @@ impl Workspace {
             clip: match (page, self.shown_level()) {
                 (Page::Effects, _) => self.effects_clip(),
                 (Page::Color, GradeLevel::Timeline)
-                | (Page::Cut | Page::Export | Page::Audio, _) => None,
+                | (Page::Cut | Page::Edit | Page::Export | Page::Audio, _) => None,
                 (Page::Color, _) => self.color_clip(),
             },
             nodes: self.effects_page.nodes.clone(),
@@ -653,11 +691,11 @@ impl Workspace {
             path_tool: self.effects_page.path_tool,
             grade_nodes: match page {
                 Page::Color => self.effects_page.picked_grade().to_vec(),
-                Page::Effects | Page::Cut | Page::Export | Page::Audio => Vec::new(),
+                Page::Effects | Page::Cut | Page::Edit | Page::Export | Page::Audio => Vec::new(),
             },
             grade_node: match page {
                 Page::Color => self.effects_page.grade_nodes.last().copied(),
-                Page::Effects | Page::Cut | Page::Export | Page::Audio => None,
+                Page::Effects | Page::Cut | Page::Edit | Page::Export | Page::Audio => None,
             },
             node_zoom: self.node_zoom(),
             node_list: self.effects_page.grade_list,
@@ -1036,12 +1074,14 @@ impl Workspace {
 
     pub(super) fn edit_from(&mut self, method: &str, sources: Vec<Value>) {
         let playhead = self.snap.timeline.position;
-        let mark_in = self.project().and_then(|p| p.marks.mark_in);
         let multi = self.multi_on();
         let with_position = |mut s: Value| {
             match method {
                 "edit.smart_insert" => s["playhead"] = json!(playhead),
-                "edit.insert" => s["at"] = json!(mark_in.unwrap_or(playhead)),
+                "edit.insert" => {
+                    s["at"] = json!(playhead);
+                    s["use_marks"] = json!(true);
+                }
                 "edit.overwrite" | "edit.ripple_overwrite" | "edit.place_on_top" => {
                     s["at"] = json!(playhead)
                 }
@@ -1383,6 +1423,7 @@ impl Workspace {
                 {
                     self.open_remove_attributes(clips);
                 }
+                self.edit_multicam_menu(ui);
                 ui.menu_button("Edit Options", |ui| {
                     let mut on = self.snap.decompose_on_edit;
                     if ui
@@ -1425,6 +1466,7 @@ impl Workspace {
                     ui.menu_button("Roll", |ui| self.roll_menu(ui));
                 });
             });
+            ui.menu_button("Clip", |ui| self.multicam_clip_menu(ui));
             ui.menu_button("Mark", |ui| {
                 let shared = self.key_menu_why();
                 for cmd in super::keyframe_editor::KeyCmd::ALL {
@@ -1475,12 +1517,23 @@ impl Workspace {
             ui.menu_button("Playback", |ui| self.playback_menu(ui));
             ui.menu_button("Color", |ui| self.color_menu(ui));
             ui.menu_button("Audio", |ui| self.audio_menu(ui));
+            ui.menu_button("Workspace", |ui| {
+                let edit = self.effects_page.page == Page::Edit;
+                let mut single = !self.edit_page.source;
+                let item = egui::Checkbox::new(&mut single, "Single Viewer Mode");
+                if ui.add_enabled(edit, item).clicked() {
+                    self.edit_page.source = !single;
+                    ui.close();
+                }
+            });
             ui.separator();
             self.bar_buttons(ui);
         });
     }
 
     fn roll_menu(&mut self, ui: &mut egui::Ui) {
+        let clips = &self.snap.selection.clips;
+        let alone = self.effects_page.page == Page::Cut && !clips.is_empty();
         for (label, edge) in [("Start to Playhead", "head"), ("End to Playhead", "tail")] {
             if ui.button(label).clicked() {
                 self.send(
@@ -1488,7 +1541,8 @@ impl Workspace {
                     json!({
                         "edge": edge,
                         "at": self.snap.timeline.position,
-                        "clips": self.snap.selection.clips,
+                        "clips": clips,
+                        "alone": alone,
                     }),
                 );
                 ui.close();
@@ -1564,6 +1618,7 @@ impl Workspace {
                     ui.horizontal(|ui| {
                         for (page, text) in [
                             (Page::Cut, "Cut"),
+                            (Page::Edit, "Edit"),
                             (Page::Effects, "Effects"),
                             (Page::Color, "Color"),
                             (Page::Audio, "Audio"),
@@ -1868,8 +1923,10 @@ impl Workspace {
             }
         }
         if fired.pressed(Action::Paste) && !self.paste_editor_keys() {
-            self.send("edit.paste", json!({}));
+            let insert = self.effects_page.page == Page::Cut && self.snap.clipboard > 0;
+            self.send("edit.paste", json!({ "insert": insert }));
         }
+        self.multicam_keys(&fired);
         if fired.pressed(Action::PasteAttributes)
             && self.effects_page.page != Page::Export
             && !self.snap.selection.clips.is_empty()
@@ -1986,6 +2043,15 @@ impl Workspace {
                     };
                     self.timeline
                         .set_edit(Some(crate::gui::timeline::EditSel { at, side, track }));
+                } else if !markers
+                    && id == PlayerId::Timeline
+                    && self.effects_page.page == Page::Edit
+                    && self.timeline.lead_edit().is_some()
+                    && let Some(e) = self
+                        .shown_project()
+                        .and_then(|p| crate::gui::timeline::edit_at(&p, f))
+                {
+                    self.timeline.set_edit(Some(e));
                 }
             }
         }
@@ -2057,12 +2123,13 @@ impl Workspace {
             self.open_cue(&cue);
         }
         let lift = fired.pressed(Action::Lift);
-        if fired.pressed(Action::Delete) || lift {
+        let gap = fired.pressed(Action::DeleteSelected);
+        if fired.pressed(Action::Delete) || gap || lift {
             if self.pool_takes_keys() {
                 let selected = self.snap.selection.media.clone();
                 self.removing = (!selected.is_empty()).then_some(selected);
             } else if !self.delete_editor_keys() && !self.delete_keys() {
-                self.delete_key(lift);
+                self.delete_key(lift, gap);
             }
         }
         self.undo_keys(&fired);
@@ -2201,12 +2268,13 @@ impl Workspace {
             let at = self.snap.timeline.position;
             let picked = &self.snap.selection.clips;
             let linked = self.timeline.options.linked_selection;
+            let across = self.effects_page.page != Page::Cut;
             let clip = self.project().and_then(|p| {
                 let chosen = match linked {
                     true => vidcut_core::ops::linked::with_ties(p, picked),
                     false => picked.clone(),
                 };
-                clip_beside(p, &chosen, at, toward)
+                clip_beside(p, &chosen, at, toward, across)
             });
             if let Some(clip) = clip {
                 self.send("selection.set", json!({ "clips": [clip], "cues": [] }));
@@ -2244,7 +2312,10 @@ impl Workspace {
 
     fn edit_points(&mut self, id: PlayerId) -> Vec<i64> {
         match id {
-            PlayerId::Timeline => self.track_edit_points("V1"),
+            PlayerId::Timeline => self
+                .shown_project()
+                .map(|p| crate::gui::timeline::all_edit_points(&p))
+                .unwrap_or_default(),
             PlayerId::Source => match self.snap.viewer {
                 ViewerMode::SourceTape => {
                     let mut v: Vec<i64> = self.snap.tape.iter().map(|e| e.start).collect();
@@ -2341,7 +2412,9 @@ impl Workspace {
                     json!({ "media": m, key: value.clamp(0, frames) }),
                 );
             }
-            None if self.effects_page.page == Page::Cut => self.mark_in_out(key, value),
+            None if matches!(self.effects_page.page, Page::Cut | Page::Edit) => {
+                self.mark_in_out(key, value)
+            }
             None => self.send("marks.set", json!({ key: value })),
         }
     }
@@ -2422,16 +2495,20 @@ impl Workspace {
         }
         match self.snap.source_at() {
             Some((media, _)) => self.send("media.marks.clear", json!({ "media": media })),
-            None if self.effects_page.page == Page::Cut => self.export_clear_marks(),
+            None if matches!(self.effects_page.page, Page::Cut | Page::Edit) => {
+                self.export_clear_marks()
+            }
             None => self.send("marks.clear", json!({})),
         }
     }
 
-    pub(super) fn delete_key(&self, lift: bool) {
+    pub(super) fn delete_key(&self, lift: bool, gap: bool) {
         if self.delete_transition() {
             return;
         }
         let Some(p) = self.project() else { return };
+        let edit = self.effects_page.page == Page::Edit;
+        let lift = lift || (gap && edit);
         if let (Some(a), Some(b)) = (p.marks.mark_in, p.marks.mark_out)
             && a < p.end()
         {
@@ -2440,7 +2517,7 @@ impl Workspace {
                 json!({ "range": format!("{a}f..{b}f"), "lift": lift }),
             );
         } else {
-            self.delete_selected(lift);
+            self.delete_selected(lift, edit);
         }
     }
 
@@ -2453,6 +2530,7 @@ impl Workspace {
         let ctx = ui.ctx().clone();
         self.snap = self.live.snapshot();
         self.shots_want = None;
+        self.other_want = None;
         if let Some(t) = &mut self.tiles {
             t.proxies = self.snap.proxy_dir.clone();
         }
@@ -2586,6 +2664,13 @@ impl Workspace {
         }
         if self.effects_page.page == Page::Audio {
             self.audio_page_ui(ui);
+            if let Some(tiles) = &mut self.tiles {
+                tiles.end_frame();
+            }
+            return;
+        }
+        if self.effects_page.page == Page::Edit {
+            self.edit_page_ui(ui);
             if let Some(tiles) = &mut self.tiles {
                 tiles.end_frame();
             }

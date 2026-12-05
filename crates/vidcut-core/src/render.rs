@@ -2820,7 +2820,11 @@ fn pictures_at<'a>(p: &'a Project, c: &Clip, t: i64, depth: usize) -> Vec<&'a Cl
     }
     p.clip_compound(c)
         .into_iter()
-        .flat_map(|k| p.compound_tracks(k))
+        .flat_map(|k| {
+            p.compound_tracks(k)
+                .iter()
+                .filter(move |n| crate::ops::compound::plays_track(k, c, n))
+        })
         .filter(|n| n.kind == TrackKind::Video)
         .filter_map(|n| {
             let x = &n.clips[n.clip_covering(t)?];
@@ -2838,7 +2842,11 @@ fn shown_inside(p: &Project, n: &Track, x: &Clip, t: i64, depth: usize) -> bool 
 fn crosses_inside(p: &Project, c: &Clip, t: i64) -> bool {
     p.clip_compound(c)
         .into_iter()
-        .flat_map(|k| p.compound_tracks(k))
+        .flat_map(|k| {
+            p.compound_tracks(k)
+                .iter()
+                .filter(move |n| crate::ops::compound::plays_track(k, c, n))
+        })
         .filter(|n| n.kind == TrackKind::Video && !n.transitions.is_empty())
         .any(|n| {
             transitions::playing(p, n, transitions::mixes)
@@ -3165,6 +3173,7 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
             marks: Default::default(),
             markers: Vec::new(),
             kept_otio: None,
+            multicam: false,
         });
         hollows.insert(cid, hid);
     }
@@ -3250,10 +3259,7 @@ fn expanded(p: &Project) -> Option<(Project, Within)> {
                 } else {
                     cut.as_slice()
                 };
-                let derived = match t.kind {
-                    TrackKind::Video => crate::ops::compound::picture_tracks(&k.tracks),
-                    TrackKind::Audio => crate::ops::compound::sound_tracks(&k.tracks),
-                };
+                let derived = crate::ops::compound::played_tracks(k, c, t.kind);
                 let inner_solo = derived.iter().any(|n| n.solo);
                 let host = out.vca_level(t.vca.as_deref());
                 let playing = parts
@@ -5100,6 +5106,9 @@ pub fn compound_tape(p: &Project, id: &str) -> Result<RenderPlan> {
         .pooled_compound(id)
         .ok_or_else(|| Error::not_found(format!("no compound clip {id}")))?;
     let (frames, name) = (crate::ops::compound::length(&alone, k), k.name.clone());
+    if k.multicam {
+        alone.tracks.retain(|t| t.number() == 1);
+    }
     let mut plan = flatten(&alone, 0, frames)?;
     plan.timeline_grade = None;
     plan.name = name;

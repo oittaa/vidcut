@@ -1328,6 +1328,7 @@ fn compound_of(item: &Value, host_fps: Rational) -> ImportedCompound {
     let stack = clean_stack(item);
     let sequence_id = sequence_id.unwrap_or_else(|| stack_id(&stack));
     ImportedCompound {
+        angle: angle_of(item),
         stack: stack.into(),
         fps,
         frames,
@@ -1419,13 +1420,7 @@ fn stack_for(
         .unwrap_or_default();
     meta.remove(VIDCUT);
     stack["metadata"] = Value::Object(meta);
-    let seq_type = k
-        .kept_otio
-        .as_ref()
-        .and_then(|kept| kept["metadata"][EDITOR]["Sequence Type"].as_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Compound Clip");
-    stack["metadata"][EDITOR]["Sequence Type"] = json!(seq_type);
+    stack["metadata"][EDITOR]["Sequence Type"] = json!(compound_kind(k));
     stack["metadata"][EDITOR]["Sequence Fps"] = json!(k.fps.as_f64());
     if let Some(o) = stack.as_object_mut() {
         for key in ["source_range", "effects", "markers"] {
@@ -1473,6 +1468,9 @@ fn compound_item(
     if let Some(g) = &c.color_group {
         v["metadata"][VIDCUT]["color_group"] = json!(g);
     }
+    if let Some(n) = c.angle {
+        v["metadata"][VIDCUT]["angle"] = json!(n);
+    }
     if let Some(x) = c.linked_at {
         v["metadata"][VIDCUT]["linked_at"] = json!(x);
     }
@@ -1489,7 +1487,27 @@ fn compound_item(
 }
 
 fn is_multicam(item: &Value) -> bool {
-    schema(item).starts_with("Stack") && item["metadata"][EDITOR]["Sequence Type"] == MULTICAM
+    schema(item).starts_with("Stack")
+        && item["metadata"][EDITOR]["Sequence Type"] == MULTICAM
+        && angle_of(item).is_none()
+}
+
+fn angle_of(item: &Value) -> Option<u32> {
+    let n = item["metadata"][VIDCUT]["angle"].as_u64()?;
+    let multicam = item["metadata"][EDITOR]["Sequence Type"] == MULTICAM;
+    u32::try_from(n).ok().filter(|n| multicam && *n > 0)
+}
+
+fn multicam_name(item: &Value) -> Option<String> {
+    let at = angle_of(item)? as usize - 1;
+    let name = item["name"].as_str()?;
+    let tracks = item["children"].as_array()?;
+    ["Video", "Audio"].into_iter().find_map(|kind| {
+        let t = tracks.iter().filter(|t| t["kind"] == kind).nth(at)?;
+        let angle = t["name"].as_str()?;
+        let shown = name.strip_suffix(angle)?.strip_suffix(" - ")?;
+        Some(shown.to_string())
+    })
 }
 
 fn plain_reference(item: &Value) -> Option<Value> {
@@ -1570,6 +1588,7 @@ fn tie(it: &mut Value, k: &Compound, group: Option<i64>) {
 
 pub fn compound_kind(k: &Compound) -> String {
     match &k.kept_otio {
+        _ if k.multicam => MULTICAM,
         Some(kept) => kept["metadata"][EDITOR]["Sequence Type"]
             .as_str()
             .filter(|n| !n.is_empty())
@@ -1581,6 +1600,7 @@ pub fn compound_kind(k: &Compound) -> String {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportedCompound {
+    pub angle: Option<u32>,
     pub stack: Kept,
     pub fps: Rational,
     pub frames: i64,
@@ -2506,6 +2526,9 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                 c.speed = speed;
                 if stack {
                     c.compound = Some(compound_of(item, fps));
+                    if let Some(name) = multicam_name(item) {
+                        c.name = name;
+                    }
                     c.picture = our_picture(item);
                 } else if adjustment {
                     c.adjustment = true;
@@ -2598,6 +2621,9 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                 c.speed = speed;
                 if stack {
                     c.compound = Some(compound_of(item, fps));
+                    if let Some(name) = multicam_name(item) {
+                        c.name = name;
+                    }
                 } else {
                     c.generator = plain;
                 }
