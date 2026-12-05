@@ -527,7 +527,7 @@ const FADE_EDGE: f32 = 5.0;
 pub const VOLUME_BAND: f32 = 20.0;
 const VOLUME_INSET: f32 = 2.0;
 const VOLUME_GRAB: f32 = 4.0;
-const KEY_GRAB: f32 = 5.0;
+pub const KEY_GRAB: f32 = 5.0;
 pub const FADE_HANDLE: f32 = 4.0;
 
 pub fn clips_in(track: &Track, a: i64, b: i64) -> std::ops::Range<usize> {

@@ -354,6 +354,7 @@ pub struct TimelineView {
     pub transition_values: Option<(TrackRef, i64, PictureTransition)>,
     pub clip_menu: Option<(bool, String)>,
     pub keys: Vec<(String, i64)>,
+    pub keys_copied: bool,
     pub key_menu: Option<(bool, String, i64)>,
     pub scrub_sent: Option<i64>,
     pub swipe: Option<(f64, Instant)>,
@@ -431,6 +432,7 @@ impl Default for TimelineView {
             transition_values: None,
             clip_menu: None,
             keys: Vec::new(),
+            keys_copied: false,
             key_menu: None,
             scrub_sent: None,
             swipe: None,
@@ -806,6 +808,10 @@ impl Workspace {
         self.effects_page.page != Page::Cut
     }
 
+    fn fades_shown(&self) -> bool {
+        matches!(self.effects_page.page, Page::Audio | Page::Edit)
+    }
+
     fn look(&self) -> Look {
         let o = &self.timeline.options;
         Look {
@@ -815,7 +821,7 @@ impl Workspace {
             filmstrips: o.filmstrips,
             waveforms: o.waveforms,
             target: false,
-            fades: self.effects_page.page == Page::Audio,
+            fades: self.fades_shown(),
             lanes: self.effects_page.page == Page::Audio,
             volume: self.volume_shown(),
         }
@@ -1128,6 +1134,13 @@ impl Workspace {
             Page::Cut => HashMap::new(),
             _ => ops::linked::offsets(drawn),
         };
+        let pointer = ui.input(|i| i.pointer.hover_pos());
+        let fading = match self.timeline.drag.as_ref().map(|d| &d.drag.gesture) {
+            Some(Gesture::FadeLength { clip, .. } | Gesture::FadeCurve { clip, .. }) => {
+                Some(clip.clone())
+            }
+            _ => None,
+        };
         let assets = Assets {
             waveforms: &waveforms,
             tiles: tiles.as_ref(),
@@ -1138,9 +1151,13 @@ impl Workspace {
             keys: &chosen_keys,
             audio_trim: &audio_trim,
             sync: &sync,
+            pointer,
+            fading: fading.as_deref(),
         };
         let overview = Assets {
             audio_trim: &[],
+            pointer: None,
+            fading: None,
             ..assets
         };
         let look = self.look();
@@ -1420,7 +1437,10 @@ impl Workspace {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
                     None
                 }
-                Gesture::Key { .. } | Gesture::KeyHandle { .. } | Gesture::FadeCurve { .. } => {
+                Gesture::Key { .. }
+                | Gesture::NewKey { .. }
+                | Gesture::KeyHandle { .. }
+                | Gesture::FadeCurve { .. } => {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                     None
                 }
@@ -3079,6 +3099,7 @@ impl Workspace {
             })
         {
             match on {
+                geometry::OnVolume::Line if mods.alt => Gesture::NewKey { clip, across: None },
                 geometry::OnVolume::Line => {
                     self.volume_gesture(p, clip, band, press, scale.frame(press.x))
                 }
@@ -3236,7 +3257,7 @@ impl Workspace {
         pos: Pos2,
         upper: bool,
     ) -> Option<(String, geometry::OnFade)> {
-        if upper || !rows.audio_page {
+        if upper || !self.fades_shown() {
             return None;
         }
         let r = rows.at(pos.y)?;
@@ -3723,7 +3744,7 @@ impl Workspace {
                     return;
                 }
                 Some((clip, geometry::OnVolume::Key(f))) => {
-                    self.click_key(clip, f, mods);
+                    self.click_key(p, clip, f, mods);
                     return;
                 }
                 Some((_, geometry::OnVolume::Handle(..))) => return,
@@ -3776,8 +3797,28 @@ impl Workspace {
         self.timeline.keys = vec![(clip.to_string(), c.content_at(at))];
     }
 
-    fn click_key(&mut self, clip: String, frame: i64, mods: egui::Modifiers) {
+    fn click_key(&mut self, p: &Project, clip: String, frame: i64, mods: egui::Modifiers) {
         let key = (clip, frame);
+        if mods.shift
+            && !mods.command
+            && let Some(from) = self.timeline.keys.last().filter(|a| a.0 == key.0).cloned()
+        {
+            let (lo, hi) = (from.1.min(frame), from.1.max(frame));
+            let frames: Vec<i64> = p
+                .clip(&key.0)
+                .and_then(|c| c.audio.as_ref())
+                .map(|a| a.gain_keys.iter().map(|k| k.frame).collect())
+                .unwrap_or_default();
+            for f in frames.into_iter().filter(|f| (lo..=hi).contains(f)) {
+                let k = (key.0.clone(), f);
+                if !self.timeline.keys.contains(&k) {
+                    self.timeline.keys.push(k);
+                }
+            }
+            self.timeline.keys.retain(|k| *k != from);
+            self.timeline.keys.push(from);
+            return;
+        }
         let at = self.timeline.keys.iter().position(|k| *k == key);
         match at {
             Some(i) if mods.command => {
@@ -3787,6 +3828,57 @@ impl Workspace {
             None if mods.command || mods.shift => self.timeline.keys.push(key),
             _ => self.timeline.keys = vec![key],
         }
+    }
+
+    fn line_keys(&self, p: &Project) -> Option<(String, Vec<i64>)> {
+        let (last, _) = self.timeline.keys.last()?;
+        self.chosen_keys(p).into_iter().find(|(id, _)| id == last)
+    }
+
+    pub(crate) fn copy_line_keys(&mut self, cut: bool) -> bool {
+        let Some(p) = self.project_shared() else {
+            return false;
+        };
+        let Some((clip, frames)) = self.line_keys(&p) else {
+            return false;
+        };
+        let method = if cut {
+            "keyframes.cut"
+        } else {
+            "keyframes.copy"
+        };
+        let keys = json!([{ "param": "volume", "frames": frames }]);
+        self.send(method, json!({ "clip": clip, "keys": keys }));
+        if cut {
+            self.timeline.keys.retain(|(id, _)| *id != clip);
+        }
+        self.timeline.keys_copied = true;
+        true
+    }
+
+    pub(crate) fn paste_line_keys(&mut self) -> bool {
+        if !self.timeline.keys_copied || self.snap.key_clipboard == 0 || !self.volume_shown() {
+            return false;
+        }
+        let Some(p) = self.project_shared() else {
+            return false;
+        };
+        let clips: Vec<String> = match self.line_keys(&p) {
+            Some((clip, _)) => vec![clip],
+            None => self
+                .snap
+                .selection
+                .clips
+                .iter()
+                .filter(|id| p.key_holder(id).is_some())
+                .cloned()
+                .collect(),
+        };
+        if clips.is_empty() {
+            return false;
+        }
+        self.send("keyframes.paste", json!({ "clips": clips }));
+        true
     }
 
     fn chosen_keys(&self, p: &Project) -> Vec<(String, Vec<i64>)> {

@@ -2416,6 +2416,12 @@ pub enum Request {
         /// at `at`, also outside the clip (decision D82).
         #[serde(default)]
         gain_db: Option<f64>,
+        /// Added to the volume, in dB (Increase and Decrease Audio Level).
+        /// The volume stops at -100 and +30 dB. On a clip with volume
+        /// keyframes, each keyframe goes up or down by it. Not with
+        /// `gain_db`.
+        #[serde(default)]
+        gain_by: Option<f64>,
         /// The pan, from -100 (all the way left) to 100 (all the way right).
         /// 0 is the middle. A value past an end is set to that end. A clip
         /// with pan keyframes gets it as a keyframe at `at`, also outside

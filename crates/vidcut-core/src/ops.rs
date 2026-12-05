@@ -2706,6 +2706,7 @@ pub struct ClipProps {
     pub enabled: Option<bool>,
     pub muted: Option<bool>,
     pub gain_db: Option<f64>,
+    pub gain_by: Option<f64>,
     pub pan: Option<f64>,
     pub pan_on: Option<bool>,
     pub equalizer: Option<Option<crate::request::EqualizerSet>>,
@@ -2817,6 +2818,9 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
     if let Some(g) = props.gain_db {
         crate::keyframes::checked(g)?;
     }
+    if props.gain_by.is_some() && props.gain_db.is_some() {
+        return Err(Error::usage("give `gain_db` or `gain_by`, not both"));
+    }
     let pan = props.pan.map(crate::keyframes::clamped_pan).transpose()?;
     if let Some(Some(set)) = &props.equalizer {
         crate::equalizer::check(set)?;
@@ -2841,6 +2845,7 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
     }
     let sound = props.muted.is_some()
         || props.gain_db.is_some()
+        || props.gain_by.is_some()
         || props.pan.is_some()
         || props.pan_on.is_some()
         || props.equalizer.is_some()
@@ -2955,6 +2960,9 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
                 (Some(_), None) if a.is_keyed() => {}
                 (Some(g), _) => a.gain_db = g,
                 (None, _) => {}
+            }
+            if let Some(by) = props.gain_by {
+                a.raise(by);
             }
             a.voice_isolation = changed_isolation(
                 a.voice_isolation,
