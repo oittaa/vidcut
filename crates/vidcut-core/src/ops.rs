@@ -1067,7 +1067,12 @@ pub fn join(p: &mut Project, at: Option<i64>, selected: &[String]) -> Result<Vec
     Ok(kept)
 }
 
-pub fn delete(p: &mut Project, ids: &[String], lift: bool, across: bool) -> Result<()> {
+pub fn delete(
+    p: &mut Project,
+    ids: &[String],
+    lift: bool,
+    across: bool,
+) -> Result<Vec<(i64, i64)>> {
     let ripple = !lift && p.settings.ripple_on;
     let ids = linked::with_ties(p, ids);
     if !(ripple && across) {
@@ -1083,10 +1088,22 @@ pub fn delete(p: &mut Project, ids: &[String], lift: bool, across: bool) -> Resu
     if spans.is_empty() {
         return Err(Error::usage("no clips to delete"));
     }
-    for (a, b) in merged(spans).into_iter().rev() {
+    let spans = merged(spans);
+    for &(a, b) in spans.iter().rev() {
         take_out(p, a, b, true);
     }
-    Ok(())
+    Ok(spans)
+}
+
+pub fn past_cuts(at: i64, spans: &[(i64, i64)]) -> i64 {
+    merged(spans.to_vec())
+        .iter()
+        .rev()
+        .fold(at, |x, &(a, b)| match x {
+            x if x >= b => x - (b - a),
+            x if x >= a => a,
+            x => x,
+        })
 }
 
 fn covered_until(p: &Project, main: usize, a: i64, b: i64) -> i64 {
@@ -1100,7 +1117,7 @@ fn covered_until(p: &Project, main: usize, a: i64, b: i64) -> i64 {
         .fold(a, i64::max)
 }
 
-fn delete_clips(p: &mut Project, ids: &[String], ripple: bool) -> Result<()> {
+fn delete_clips(p: &mut Project, ids: &[String], ripple: bool) -> Result<Vec<(i64, i64)>> {
     if ids.is_empty() {
         return Err(Error::usage("no clips to delete"));
     }
@@ -1117,6 +1134,7 @@ fn delete_clips(p: &mut Project, ids: &[String], ripple: bool) -> Result<()> {
             others.entry(ti).or_default().push(span);
         }
     }
+    let mut taken = Vec::new();
     for (ti, mut spans) in others {
         spans.sort();
         spans.dedup();
@@ -1124,11 +1142,12 @@ fn delete_clips(p: &mut Project, ids: &[String], ripple: bool) -> Result<()> {
             p.tracks[ti].clips.retain(|c| c.id != id);
             if ripple && main_empty_from(p, start) {
                 shift_from(p, ti, end, -(end - start));
+                taken.push((start, end));
             }
         }
     }
     if main_spans.is_empty() {
-        return Ok(());
+        return Ok(taken);
     }
     let before = Before::of(p);
     let gone: HashSet<&str> = main_spans.iter().map(|(_, _, id)| id.as_str()).collect();
@@ -1136,12 +1155,15 @@ fn delete_clips(p: &mut Project, ids: &[String], ripple: bool) -> Result<()> {
         .clips
         .retain(|c| !gone.contains(c.id.as_str()));
     if !ripple {
-        return Ok(());
+        return Ok(taken);
     }
     let kept = merged(main_spans.iter().map(|&(a, b, _)| (a, b)).collect());
     for &(start, end) in kept.iter().rev() {
         let from = covered_until(p, main, start, end);
         shift_from(p, main, end, -(end - from));
+        if from < end {
+            taken.push((from, end));
+        }
     }
     follow::follow(
         p,
@@ -1151,7 +1173,7 @@ fn delete_clips(p: &mut Project, ids: &[String], ripple: bool) -> Result<()> {
             ..Edit::default()
         },
     );
-    Ok(())
+    Ok(taken)
 }
 
 pub fn split_clip(p: &mut Project, id: &str, at: &[i64]) -> Result<Vec<String>> {
@@ -1358,7 +1380,7 @@ fn take_out(p: &mut Project, a: i64, b: i64, ripple: bool) {
     });
 }
 
-pub fn close_gap(p: &mut Project, at: i64) -> Result<()> {
+pub fn close_gap(p: &mut Project, at: i64) -> Result<(i64, i64)> {
     let ti = main_index(p);
     unlocked(p, ti)?;
     let t = &p.tracks[ti];
@@ -1375,7 +1397,7 @@ pub fn close_gap(p: &mut Project, at: i64) -> Result<()> {
     let before = Before::of(p);
     shift_from(p, ti, b, -(b - a));
     follow::follow(p, &before, &Edit::default());
-    Ok(())
+    Ok((a, b))
 }
 
 fn extract(p: &mut Project, ti: usize, clips: &[Clip], to: i64) -> Result<i64> {

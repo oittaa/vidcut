@@ -119,7 +119,13 @@
     - A clip of another track inside these frames goes. A clip over their start or their end is cut short. A clip over all of them is cut in two.
   - On the Edit page, Backspace removes the clip and leaves a gap (3 cases).
   - Alt+Delete does nothing on both pages (3 cases each). vidcut: it lifts (D9).
-  - After a ripple that removes the clip under the playhead, the playhead goes to the start of that clip (5 cases). A playhead before the clip stays.
+  - After a ripple, the playhead moves by one rule on both pages (21 more cases). Let the delete take out the frames from a to b − 1:
+    - A playhead at b or after moves left by b − a. It stays on the same frame of the clip or the gap after the cut (8 cases).
+    - A playhead from a to b − 1 goes to a, the first frame after the cut (13 cases).
+    - A playhead before a stays (3 cases). It can stay past the new end of the timeline.
+    - Where no frames go out, the playhead stays. An example is a clip over Track 1 on the Cut page (2 cases).
+    - The delete of a gap follows the same rule (2 cases).
+  - vidcut: `edit.delete` and `edit.close_gap` move the playhead by this rule. With several cuts, each cut moves it in turn (not measured).
   - Not measured: a locked track, clips selected on two tracks, and Delete with an edit or a gap selected ([todo](../todo/edit-page.md)).
   - The Sync Lock of the tracks in these cases is not recorded.
 - vidcut: `edit.delete` does the rule of the Cut page. With `across`, it does the rule of the Edit page.
@@ -278,8 +284,8 @@
     - The playhead goes to the end of the new clip, also when it was after the In.
     - The edit clears the In. One undo puts the In and the playhead back.
   - Replace, Split and Delete do not move the playhead (4 cases).
-  - Ripple Delete moved the playhead with the clips after the cut. It stayed on the same frame of the next clip (1 case).
-  - After an edit that moved the playhead, one undo puts the playhead where it was before the edit (22 cases).
+  - Ripple Delete moves the playhead by the rule of §8.4 (22 cases).
+  - After an edit that moved the playhead, one undo puts the playhead where it was before the edit (43 cases).
     - This is so also when the user moved the playhead after the edit (3 cases).
     - Thus the undo sets the old frame. It does not move the playhead back by the distance of the edit.
   - Several undos in a row put the playhead at the frame before the oldest undone edit that moved it (5 cases). An undone split does not move it.
@@ -293,8 +299,6 @@
     - A drag onto the timeline does not move the playhead. Thus its undo does not move it either.
     - An edit without a GUI has no playhead. Its undo in a GUI does not move the playhead.
     - `marks.set` makes an undo step.
-    - After a delete that ripples away the Track 1 clip under the playhead, the playhead goes to the start of that clip (§8.4).
-    - vidcut: a playhead after the deleted clip stays ([todo](../todo/gaps.md)).
 - **vidcut's undo history:**
   - The history lives inside the `.vidcut` file. Thus it stays after a restart, between CLI runs, and when the file moves.
   - It keeps up to 131,072 steps ([design/requests.md](../design/requests.md#undo-history)).

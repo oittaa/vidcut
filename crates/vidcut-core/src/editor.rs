@@ -1392,9 +1392,9 @@ impl Editor {
 
 pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
     let moves = match request {
-        Request::SubtitlesImport { .. } | Request::EditDelete { .. } => {
-            result.get("playhead").is_some()
-        }
+        Request::SubtitlesImport { .. }
+        | Request::EditDelete { .. }
+        | Request::EditCloseGap { .. } => result.get("playhead").is_some(),
         Request::EditAppend(_)
         | Request::EditPlaceOnTop { .. }
         | Request::EditSmartInsert { .. }
@@ -3701,6 +3701,13 @@ fn source(p: &Project, params: &SourceParams) -> Result<Source> {
     })
 }
 
+fn past_cuts(playhead: Option<i64>, taken: &[(i64, i64)]) -> Value {
+    match playhead.map(|t| (t, ops::past_cuts(t, taken))) {
+        Some((t, to)) if to != t => json!({ "playhead": to }),
+        _ => Value::Null,
+    }
+}
+
 fn clear_lone_in(p: &mut Project) {
     if p.marks.mark_out.is_none() {
         p.marks.mark_in = None;
@@ -4723,22 +4730,9 @@ fn mutate(
             across,
         } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-            let under = playhead.and_then(|t| {
-                let c = p
-                    .track(ops::MAIN)?
-                    .clips
-                    .iter()
-                    .find(|c| c.start <= t && t < c.end())?;
-                Some((c.id.clone(), c.start))
-            });
-            let ripple = !*lift && p.settings.ripple_on;
-            ops::linked::apart(p, *alone, &ids, |p| ops::delete(p, &ids, *lift, *across))?;
-            match under {
-                Some((id, start)) if ripple && p.clip(&id).is_none() => {
-                    json!({ "playhead": start })
-                }
-                _ => Value::Null,
-            }
+            let taken =
+                ops::linked::apart(p, *alone, &ids, |p| ops::delete(p, &ids, *lift, *across))?;
+            past_cuts(playhead, &taken)
         }
         Request::EditDeleteRange { range, lift } => {
             let (a, b) = ctx(p, playhead).range(range)?;
@@ -4747,8 +4741,8 @@ fn mutate(
         }
         Request::EditCloseGap { at } => {
             let at = resolve(p, at, playhead)?;
-            ops::close_gap(p, at)?;
-            Value::Null
+            let gap = ops::close_gap(p, at)?;
+            past_cuts(playhead, &[gap])
         }
         Request::EditMove {
             clips,
