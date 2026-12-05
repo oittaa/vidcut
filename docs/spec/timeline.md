@@ -68,7 +68,7 @@
   - Not measured: what Delete Track removes from a pair.
 - vidcut: the S of an audio row acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9).
   - A video row with the label of a sound track has the Solo of that track. Another video row leaves its column empty.
-  - Its menu also has Add Audio Track, Add Subtitle Track and Change Track Type. The owner decides if they stay ([todo](../todo/edit-page.md)).
+  - On the Cut page, its menu has Add Video Track and Delete Track, as in Resolve. On the Edit page, it also has Add Audio Track, Add Subtitle Track and Change Track Type.
 - vidcut: the name of a track shows between the icons and the label, when the track has a name. A subtitle track always shows its name.
 
 **Automatic tools** (p. 690):
@@ -183,7 +183,7 @@
   - A linked clip of another file keeps its channel. Measured in 4 cases, also when that file has fewer channels than the choice.
 - **Track header** (p. 647):
   - A click makes the track the target (D3).
-  - A right-click adds a video or audio track, or removes one (p. 679, D27).
+  - A right-click adds a video track, or removes one (p. 679, D27, §5).
   - On the Edit page, the menu of an audio track also has Change Track Type to (pp. 808, 954, 1100). The Cut page menu has none (3 cases, §5).
 - **Overlapping video:**
   - The highest enabled track is visible (p. 647).

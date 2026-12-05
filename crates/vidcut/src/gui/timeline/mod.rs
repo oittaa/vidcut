@@ -2360,16 +2360,17 @@ impl Workspace {
                 format_label(&child, parts.name, t);
             }
             let pick = self.track_label(&mut child, parts.label, &t.id, p, false);
+            let cut = self.effects_page.page == Page::Cut;
             area.union(pick).context_menu(|ui| {
                 if ui.button("Add Video Track").clicked() {
                     self.send("track.add", json!({ "kind": "video" }));
                     ui.close();
                 }
-                if ui.button("Add Audio Track").clicked() {
+                if !cut && ui.button("Add Audio Track").clicked() {
                     self.send("track.add", json!({ "kind": "audio" }));
                     ui.close();
                 }
-                if ui.button("Add Subtitle Track").clicked() {
+                if !cut && ui.button("Add Subtitle Track").clicked() {
                     self.send("track.add", json!({ "kind": "subtitle" }));
                     ui.close();
                 }
@@ -2388,7 +2389,7 @@ impl Workspace {
                         ui.close();
                     }
                 }
-                if t.has_sound() {
+                if !cut && t.has_sound() {
                     self.track_type_menu(ui, t);
                 }
                 if t.kind == vidcut_core::model::TrackKind::Video {
