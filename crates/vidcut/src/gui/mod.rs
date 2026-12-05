@@ -14,6 +14,7 @@ mod compound;
 mod compressor;
 mod dialog;
 mod ducking;
+mod edit_page;
 mod effect_browser;
 mod effect_overlay;
 mod effects_page;

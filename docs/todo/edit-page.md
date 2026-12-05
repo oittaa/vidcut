@@ -1,8 +1,9 @@
 # Edit page
 
-- The Edit page in the page bar, with the Media Pool, the Effects Library and the Edit Index at the left (pp. 794–810).
-- A Source Viewer and a Timeline Viewer, Single Viewer Mode, and Q to go between them (pp. 795, 810–812).
-- One tall timeline with zoom, scroll, track heights and the timeline view options (pp. 822–828, 846–853).
+- The Effects Library and the Edit Index at the left of the Edit page (pp. 794, 802–810).
+- Subtitles in the Timeline Viewer while the Source Viewer has the focus.
+- The Offline and Audio Track modes of the Source Viewer (p. 815).
+- Track heights and the timeline view options of the Edit page (pp. 824–827, 846–849, 853).
 - Full track headers: color, Source Track Selector, Lock, Sync Lock, Auto Select, Solo, Enable or Mute, type, name and clip count (pp. 823–824, 849–850, 903–908).
 - The tools Selection (A), Trim (T), Dynamic Trim (W) and Blade (B) (pp. 827–828, 950, 1061–1063, 1085–1086).
 - The edit overlay of the Timeline Viewer, and the edit buttons of the toolbar (pp. 819–820, 828).
@@ -16,8 +17,7 @@
 - Clip moves with the Selection tool: overwrite, Shift for a track change only, Alt+Up and Alt+Down, and nudge (pp. 943–945).
 - Linked Selection on the toolbar, Position Lock and Sync Lock (pp. 828, 907–908, 913–917, 1074–1076).
 - The volume line, the fade handles and the audio keyframes on the clips of the timeline (pp. 1109–1114).
-- The keyframe tray under the timeline, its curve view, and the Keyframe Editor in a window of its own (pp. 827, 1255–1264).
-- The Inspector beside the viewers (pp. 822, 918–940).
+- The curve view of the keyframe tray, and the Keyframe Editor in a window of its own (pp. 827, 1255–1264).
 - Flags, Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1012, 1031–1033).
 - Take selectors and nested timelines (pp. 1050–1058).
 - Full Screen Timeline and the Dual Screen layout (pp. 831–833).

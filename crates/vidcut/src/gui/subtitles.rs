@@ -15,7 +15,6 @@ use super::export::{Ask, Picked};
 use super::folders::Kind;
 use super::looks::{Parts, Picker, TextFields, Usual, kept_plain, plain};
 use super::theme;
-use super::title_browser::LeftTab;
 use super::workspace::{Workspace, dim};
 use crate::live::{Answer, PlayerId};
 
@@ -943,7 +942,7 @@ impl Workspace {
     }
 
     pub(crate) fn open_cue(&mut self, id: &str) {
-        self.left = LeftTab::Inspector;
+        self.open_inspector();
         self.inspect_cue(id, true);
     }
 
@@ -1053,7 +1052,7 @@ impl Workspace {
     }
 
     pub(crate) fn open_track_dialog(&mut self, t: &SubtitleTrack) {
-        self.left = LeftTab::Inspector;
+        self.open_inspector();
         self.close_forms();
         self.inspector_saw_selection();
         self.looks.reread();

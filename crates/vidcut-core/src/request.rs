@@ -8407,6 +8407,10 @@ pub enum Page {
     /// The timeline, the viewer and the Media tab.
     #[default]
     Cut,
+    /// The Media tab, a Source Viewer and a Timeline Viewer, the
+    /// Inspector, and one tall timeline with full track headers and the
+    /// keyframe tray.
+    Edit,
     /// The node editor of a clip's composition, its viewer and its
     /// Inspector.
     Effects,
@@ -8612,6 +8616,10 @@ pub enum GuiPanel {
     /// The meter panel at the top of the Audio page: a meter for each audio
     /// track and for the mix, and the viewer.
     Meters,
+    /// The Source Viewer of the Edit page, beside the Timeline Viewer.
+    /// `gui.close` gives Single Viewer Mode: one viewer, which shows the
+    /// source or the timeline, as Q or `viewer.set` picks.
+    SourceViewer,
 }
 
 /// Media tab sort orders.
