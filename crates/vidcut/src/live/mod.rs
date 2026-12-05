@@ -4852,6 +4852,13 @@ impl Live {
                         self.key_clipboard.clear();
                     }
                 }
+                Request::EditPaste { cues: None, .. } if !r.dry_run => {
+                    if let Ok(clips) =
+                        serde_json::from_value::<Vec<String>>(r.result["clips"].clone())
+                    {
+                        self.selection.clips = clips;
+                    }
+                }
                 Request::GradeCopy { .. } => {
                     if let Ok(node) = serde_json::from_value(r.result["settings"].clone()) {
                         self.node_clipboard = Some(node);

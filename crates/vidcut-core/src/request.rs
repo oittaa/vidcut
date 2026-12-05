@@ -1819,10 +1819,11 @@ pub enum Request {
         cues: Option<OneOrMany<String>>,
     },
     /// Paste clips (Ctrl+V) at `at`, each over its own track, keeping their
-    /// spacing. Defaults: the GUI's clipboard and playhead. With `insert`,
-    /// the clips at and after `at` on every unlocked track move later to
-    /// make room, so nothing is covered (Paste on the Cut page and in the
-    /// Transcription window).
+    /// spacing. Defaults: the GUI's clipboard and playhead. With `insert`
+    /// and a clip from V1, V1 opens at `at` and the other tracks follow it,
+    /// so nothing is covered (Paste on the Cut page and in the
+    /// Transcription window). Clips from other tracks overwrite, unless
+    /// `all_tracks` is set.
     /// With `cues` instead of `clips`: each cue goes on its own subtitle
     /// track when its destination is on, else on the first subtitle track
     /// whose destination is on, else on a new subtitle track. A pasted cue
@@ -1841,6 +1842,11 @@ pub enum Request {
         at: Option<TimeSpec>,
         #[serde(default)]
         insert: bool,
+        /// With `insert` and no clip from V1: every unlocked track opens at
+        /// `at` to make room, instead of an overwrite (Paste in the
+        /// Transcription window).
+        #[serde(default)]
+        all_tracks: bool,
         /// Paste only this much of the clips, from their start (Paste over
         /// selected words in the Transcription window).
         #[serde(default)]
@@ -6758,9 +6764,11 @@ pub enum Request {
     /// between runs. Answers what `gui.state` does.
     #[serde(rename = "gui.timeline")]
     GuiTimeline(TimelineOptions),
-    /// The Trim Editor (spec §8.6): while an edit is selected and the
-    /// player is stopped, the viewer shows the outgoing clip's last frame
-    /// beside the incoming clip's first, over their filmstrips. This
+    /// The Trim Editor (spec §8.6): the viewer shows the outgoing clip's
+    /// last frame beside the incoming clip's first, over their filmstrips,
+    /// while the player is stopped. On the Cut page it shows while an edit
+    /// is selected. On the Edit page it shows after this request or a
+    /// double-click on an edit, until no edit is selected. This
     /// selects the edit of `track` (default V1) nearest `at`, as a click on
     /// it does, or, without `at`, keeps the selected edit (else the one
     /// nearest the playhead). `transition` shows that edit's dissolve
