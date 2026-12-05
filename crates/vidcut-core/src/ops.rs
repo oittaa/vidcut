@@ -2088,11 +2088,10 @@ pub fn audio_roll(p: &mut Project, id: &str, edge: Edge, delta: i64) -> Result<(
 }
 
 fn under_playhead(t: &Track, edge: Edge, at: i64) -> Option<usize> {
-    t.clip_at(at).or_else(|| {
-        (edge == Edge::Tail)
-            .then(|| t.clips.iter().position(|c| c.end() == at))
-            .flatten()
-    })
+    match edge {
+        Edge::Head => t.clip_at(at),
+        Edge::Tail => t.clips.iter().position(|c| c.start < at && at <= c.end()),
+    }
 }
 
 fn playhead_targets(p: &Project, edge: Edge, at: i64, ids: &[String]) -> Result<Vec<String>> {

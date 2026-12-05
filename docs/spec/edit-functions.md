@@ -394,6 +394,7 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
     - On the Cut page, the playhead does not go past the end of the timeline (2 tries).
   - vidcut: `edit.overwrite` and the paste of each page do the same.
   - vidcut: with Ripple On, Place On Top, a move and a title past the end of Track 1 start at its end (not measured).
+  - vidcut: with Ripple On, Ripple Overwrite with In and Out past the end of Track 1 goes to its end (not measured).
 - **D11. Hover time.**
   - After 0.8 s of hover, a drop or move onto a clip changes from replace to overwrite.
   - The manual gives no value.

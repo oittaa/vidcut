@@ -203,6 +203,7 @@
         - 8 cases on the Edit page and 6 on the Cut page.
         - It does not stop at the last source frame. A roll that needs exactly the frames of the clip goes through (2 cases).
     - vidcut: `edit.roll_to_playhead` rolls the given clips, or the clip under the playhead on each unlocked track. On the Cut page, the menu sends the selected clips with `alone`.
+      - With the playhead on an edit, End to Playhead takes the clip that ends there, and that clip does not change (not measured).
       - Another roll that cannot go gives an error, for example a clip that gets shorter than one frame. Whether Resolve shows a message there is not measured.
       - Not measured: the playhead more than 1 frame into the clip beside a gap, or past it. vidcut cuts that clip short or removes it.
       - `edit.roll` next to a gap stops 1 frame short of the next clip (not measured for a drag).

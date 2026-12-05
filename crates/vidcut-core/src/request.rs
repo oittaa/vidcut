@@ -1676,9 +1676,12 @@ pub enum Request {
     },
     /// Roll clips' head or tail to `at` (Trim > Roll > Start or End to
     /// Playhead), as `edit.roll` does. Without `clips`, the clip under `at`
-    /// on each unlocked track. With `clips`, those clips, also when `at` is
-    /// outside them. A roll that needs more source frames than a clip has
-    /// does nothing. Another roll that cannot go gives an error.
+    /// on each unlocked track. For the tail, a clip that ends at `at` counts
+    /// and a clip that starts there does not. With `clips`, those clips, also
+    /// when `at` is outside them. A clip on a locked track does not roll, and
+    /// a linked part on a locked track stays. A roll that needs more source
+    /// frames than a clip has does nothing. Another roll that cannot go gives
+    /// an error.
     #[serde(rename = "edit.roll_to_playhead")]
     EditRollToPlayhead {
         edge: Edge,
