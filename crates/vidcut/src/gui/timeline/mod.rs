@@ -363,6 +363,7 @@ pub struct TimelineView {
     pub steady: Option<super::stabilize::Drag>,
     pub compressor: Option<super::compressor::CompressorDialog>,
     pub noise: Option<super::noise::NoiseDialog>,
+    pub reverb: Option<super::reverb::ReverbDialog>,
     pub attributes: Option<super::attributes::AttributesDialog>,
     pub paste_last: Option<super::attributes::PasteChoice>,
     pub boring_dialog: Option<(f64, i64)>,
@@ -435,6 +436,7 @@ impl Default for TimelineView {
             steady: None,
             compressor: None,
             noise: None,
+            reverb: None,
             attributes: None,
             paste_last: None,
             normalize_last: None,
@@ -1574,6 +1576,7 @@ impl Workspace {
         self.batch_fades_window(ui.ctx());
         self.compressor_window(ui.ctx());
         self.noise_window(ui.ctx());
+        self.reverb_window(ui.ctx());
         self.boring_window(ui.ctx());
         self.subtitle_windows(ui.ctx());
         self.title_tick();

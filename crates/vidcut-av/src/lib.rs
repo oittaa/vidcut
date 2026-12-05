@@ -40,6 +40,7 @@ pub mod probe;
 pub mod progress;
 pub mod proxy;
 pub mod render_cache;
+mod reverb;
 pub mod route;
 pub mod salience;
 pub mod screen;

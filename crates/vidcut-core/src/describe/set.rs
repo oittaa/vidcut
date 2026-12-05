@@ -899,6 +899,7 @@ impl Words<'_> {
         s.put("noise_reduction", "Noise Reduction", &raw, |c| {
             audio(c, |a| json!(a.noise_reduction))
         });
+        s.put("reverb", "Reverb", &raw, |c| audio(c, |a| json!(a.reverb)));
         s.put("fade_in", "Fade In", &raw, |c| {
             audio(c, |a| json!(a.fade_in))
         });

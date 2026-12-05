@@ -1003,6 +1003,9 @@ fn export_with(
                 if let Some(n) = &au.noise_reduction {
                     meta["noise_reduction"] = json!(n);
                 }
+                if let Some(r) = &au.reverb {
+                    meta["reverb"] = json!(r);
+                }
                 if let Some(v) = au.voice_isolation {
                     meta["voice_isolation"] = json!(v);
                 }
@@ -1653,6 +1656,7 @@ pub struct ImportedClip {
     pub dialogue_leveler: Option<crate::model::DialogueLeveler>,
     pub compressor: Option<crate::model::ClipCompressor>,
     pub noise_reduction: Option<crate::model::NoiseReduction>,
+    pub reverb: Option<crate::model::Reverb>,
     pub voice_isolation: Option<crate::model::VoiceIsolation>,
     pub fade_in: Option<crate::model::SoundFade>,
     pub fade_out: Option<crate::model::SoundFade>,
@@ -1755,6 +1759,7 @@ impl ImportedClip {
             dialogue_leveler: None,
             compressor: None,
             noise_reduction: None,
+            reverb: None,
             voice_isolation: None,
             fade_in: None,
             fade_out: None,
@@ -2685,6 +2690,7 @@ pub fn import(doc: &Value, base: Option<&Path>) -> Result<Imported> {
                 dialogue_leveler: serde_json::from_value(meta["dialogue_leveler"].clone()).ok(),
                 compressor: serde_json::from_value(meta["compressor"].clone()).ok(),
                 noise_reduction: serde_json::from_value(meta["noise_reduction"].clone()).ok(),
+                reverb: serde_json::from_value(meta["reverb"].clone()).ok(),
                 voice_isolation: serde_json::from_value(meta["voice_isolation"].clone()).ok(),
                 fade_in: effects::sound_fade(item, true),
                 fade_out: effects::sound_fade(item, false),
@@ -3022,6 +3028,12 @@ pub fn unheard_compressor(p: &Project, span: Option<(i64, i64)>) -> Option<Strin
 pub fn unheard_noise_reduction(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
     kept_in_metadata(p, span, "Noise Reduction", |au| {
         au.noise_reduction.is_some_and(|n| n.heard())
+    })
+}
+
+pub fn unheard_reverb(p: &Project, span: Option<(i64, i64)>) -> Option<String> {
+    kept_in_metadata(p, span, "The Reverb", |au| {
+        au.reverb.is_some_and(|r| r.heard())
     })
 }
 

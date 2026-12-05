@@ -2404,7 +2404,7 @@ mod tests {
         assert_eq!(plan.audio.len(), 1);
         assert!(matches!(
             &plan.audio[0][0],
-            crate::render::AudioPiece::Source { media, silent: false, .. } if media == "m1"
+            crate::render::AudioPiece::Source { media, silent: false, .. } if &**media == "m1"
         ));
     }
 

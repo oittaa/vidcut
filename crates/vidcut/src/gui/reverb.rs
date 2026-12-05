@@ -1,0 +1,188 @@
+use std::ops::RangeInclusive;
+
+use eframe::egui::{self, RichText};
+use serde_json::{Value, json};
+use vidcut_core::model::Reverb;
+use vidcut_core::reverb::{
+    self, BRIGHTNESS, DISTANCE_M, DRY_WET, HIGH_FREQ_HZ, LEVEL_DB, LEVEL_OFF, LOW_FREQ_HZ,
+    MODULATION, PRE_DELAY_MS, REVERB_TIME_MS, ROOM_HEIGHT_M, ROOM_LENGTH_M, ROOM_WIDTH_M, TONE_DB,
+};
+
+use super::dialog;
+use super::workspace::Workspace;
+
+#[derive(Debug, Clone)]
+pub struct ReverbDialog {
+    clips: Vec<String>,
+    settings: Reverb,
+}
+
+impl ReverbDialog {
+    fn params(&self) -> Value {
+        json!({ "clips": self.clips, "reverb": self.settings })
+    }
+}
+
+fn number(
+    ui: &mut egui::Ui,
+    name: &str,
+    value: &mut f64,
+    range: RangeInclusive<f64>,
+    decimals: usize,
+    unit: &str,
+) {
+    let speed = (range.end() - range.start()) / 300.0;
+    dialog::row(ui, name, |ui| {
+        ui.add(
+            egui::DragValue::new(value)
+                .update_while_editing(false)
+                .range(range)
+                .speed(speed)
+                .fixed_decimals(decimals)
+                .suffix(unit),
+        )
+    });
+}
+
+fn level(ui: &mut egui::Ui, name: &str, value: &mut f64) {
+    dialog::row(ui, name, |ui| {
+        ui.add(
+            egui::DragValue::new(value)
+                .update_while_editing(false)
+                .range(LEVEL_DB)
+                .speed(0.1)
+                .custom_formatter(|v, _| match v <= LEVEL_OFF {
+                    true => "-inf dB".to_owned(),
+                    false => format!("{v:.1} dB"),
+                })
+                .custom_parser(|s| {
+                    let s = s.trim().trim_end_matches("dB").trim();
+                    match s {
+                        "-inf" => Some(LEVEL_OFF),
+                        _ => s.parse().ok(),
+                    }
+                }),
+        )
+    });
+}
+
+fn shown(ui: &mut egui::Ui, name: &str, text: String) {
+    dialog::row(ui, name, |ui| ui.label(text));
+}
+
+fn heading(ui: &mut egui::Ui, text: &str) {
+    ui.label(RichText::new(text).strong());
+}
+
+impl Workspace {
+    pub(super) fn open_reverb(&mut self, clips: Vec<String>) {
+        let stored = self.project_shared().and_then(|p| {
+            let clip = p.clip(clips.first()?)?;
+            clip.audio.as_ref()?.reverb
+        });
+        let settings = stored.unwrap_or_else(reverb::first);
+        self.timeline.reverb = Some(ReverbDialog { clips, settings });
+    }
+
+    pub(super) fn reverb_window(&mut self, ctx: &egui::Context) {
+        let Some(mut d) = self.timeline.reverb.take() else {
+            return;
+        };
+        let (mut open, mut done, mut apply) = (true, false, false);
+        dialog::window(ctx, "Reverb", &mut open, |ui| {
+            let r = &mut d.settings;
+            dialog::form(ui, "reverb-on", |ui| {
+                dialog::row(ui, "On", |ui| ui.checkbox(&mut r.on, ""));
+            });
+            heading(ui, "Room");
+            dialog::form(ui, "reverb-room", |ui| {
+                number(ui, "Height", &mut r.room_height_m, ROOM_HEIGHT_M, 2, " m");
+                number(ui, "Length", &mut r.room_length_m, ROOM_LENGTH_M, 2, " m");
+                number(ui, "Width", &mut r.room_width_m, ROOM_WIDTH_M, 2, " m");
+                shown(ui, "Room Size", format!("{:.0} m²", reverb::room_size(r)));
+                shown(ui, "Room Ratio", format!("{:.2}", reverb::room_ratio(r)));
+            });
+            heading(ui, "Reverb");
+            dialog::form(ui, "reverb-reverb", |ui| {
+                number(ui, "Pre-Delay", &mut r.pre_delay_ms, PRE_DELAY_MS, 0, " ms");
+                number(
+                    ui,
+                    "Reverb Time",
+                    &mut r.reverb_time_ms,
+                    REVERB_TIME_MS,
+                    0,
+                    " ms",
+                );
+                number(ui, "Distance", &mut r.distance_m, DISTANCE_M, 2, " m");
+                number(ui, "Brightness", &mut r.brightness, BRIGHTNESS, 2, "");
+                number(ui, "Modulation", &mut r.modulation, MODULATION, 2, "");
+            });
+            heading(ui, "Early Reflection Tone");
+            dialog::form(ui, "reverb-early", |ui| {
+                number(
+                    ui,
+                    "Low Freq",
+                    &mut r.early_low_freq_hz,
+                    LOW_FREQ_HZ,
+                    0,
+                    " Hz",
+                );
+                number(
+                    ui,
+                    "High Freq",
+                    &mut r.early_high_freq_hz,
+                    HIGH_FREQ_HZ,
+                    0,
+                    " Hz",
+                );
+                number(ui, "Low Gain", &mut r.early_low_gain_db, TONE_DB, 1, " dB");
+                number(
+                    ui,
+                    "High Gain",
+                    &mut r.early_high_gain_db,
+                    TONE_DB,
+                    1,
+                    " dB",
+                );
+            });
+            heading(ui, "Reverb Tone");
+            dialog::form(ui, "reverb-late", |ui| {
+                number(
+                    ui,
+                    "Low Freq",
+                    &mut r.late_low_freq_hz,
+                    LOW_FREQ_HZ,
+                    0,
+                    " Hz",
+                );
+                number(
+                    ui,
+                    "High Freq",
+                    &mut r.late_high_freq_hz,
+                    HIGH_FREQ_HZ,
+                    0,
+                    " Hz",
+                );
+                number(ui, "Low Gain", &mut r.late_low_gain_db, TONE_DB, 1, " dB");
+                number(ui, "High Gain", &mut r.late_high_gain_db, TONE_DB, 1, " dB");
+            });
+            heading(ui, "Output");
+            dialog::form(ui, "reverb-output", |ui| {
+                number(ui, "Dry/Wet", &mut r.dry_wet, DRY_WET, 0, " %");
+                level(ui, "Direct", &mut r.direct_db);
+                level(ui, "ER", &mut r.early_db);
+                level(ui, "Reverb", &mut r.late_db);
+            });
+            dialog::footer(ui, |ui| {
+                apply = dialog::main_button(ui, "Apply", true);
+                done = ui.button("Cancel").clicked();
+            });
+        });
+        if apply {
+            self.send("clip.set", d.params());
+        }
+        if open && !done && !apply {
+            self.timeline.reverb = Some(d);
+        }
+    }
+}

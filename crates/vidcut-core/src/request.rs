@@ -2263,8 +2263,8 @@ pub enum Request {
         solo: Option<bool>,
     },
     /// Enable/disable video (D), mute, gain (dB, -100..30), pan, equalizer, Dialogue Leveler, compressor, Noise Reduction,
-    /// fades, name, Clip Color, Voice Isolation, Retime Process and Render Cache. The sound settings of a picture clip go to
-    /// its linked sound clips.
+    /// Reverb, fades, name, Clip Color, Voice Isolation, Retime Process and Render Cache. The sound settings of a picture
+    /// clip go to its linked sound clips.
     #[serde(rename = "clip.set")]
     ClipSet {
         clips: OneOrMany<ClipRef>,
@@ -2320,6 +2320,15 @@ pub enum Request {
             skip_serializing_if = "Option::is_none"
         )]
         noise_reduction: Option<Option<NoiseReductionSet>>,
+        /// The Reverb: each field given replaces its own, and null takes it
+        /// off with its settings. `{}` puts on one with the usual values. A
+        /// clip on a track of more than 2 channels takes no Reverb.
+        #[serde(
+            default,
+            deserialize_with = "given",
+            skip_serializing_if = "Option::is_none"
+        )]
+        reverb: Option<Option<ReverbSet>>,
         /// The fade in at the start of the sound: each field given replaces
         /// its own, and null takes it off. The fade in and the fade out
         /// together are not longer than the clip.
@@ -7631,7 +7640,7 @@ pub enum ClipAttribute {
     Composition,
     /// The volume and its keyframes.
     Volume,
-    /// The compressor and Noise Reduction.
+    /// The compressor, Noise Reduction and the Reverb.
     AudioEffects,
     /// The equalizer.
     Equalizer,
@@ -11102,6 +11111,85 @@ pub struct NoiseReductionSet {
     /// The gain before the mix with the dry sound, in dB, from -6 to 18.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level_db: Option<f64>,
+}
+
+/// A change to a clip's Reverb: each field given replaces its own, and the
+/// rest stay as they are. A new one is on: a room of 4 m by 20.11 m by
+/// 12.43 m, Pre-Delay 0 ms, Reverb Time 950 ms, Distance 4 m, Brightness
+/// 50, Modulation 2, low shelves at 300 Hz and high shelves at 10000 Hz
+/// with 0 dB, Dry/Wet 100, and the three levels at 0 dB.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReverbSet {
+    /// On or off. Off keeps the settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
+    /// The height of the room in m, from 2 to 10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_height_m: Option<f64>,
+    /// The length of the room in m, from 3 to 30.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_length_m: Option<f64>,
+    /// The width of the room in m, from 4 to 40.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room_width_m: Option<f64>,
+    /// The time added before the reflections and the reverberation, in
+    /// ms, from -200 to 200.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_delay_ms: Option<f64>,
+    /// The decay time of the late reverberation, in ms, from 100 to 4000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverb_time_ms: Option<f64>,
+    /// The distance from the source to the listener, in m, from 0.01 to
+    /// 30.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance_m: Option<f64>,
+    /// How the decay time changes with the frequency, from 6 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brightness: Option<f64>,
+    /// From 0 to 100. It does not change the sound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modulation: Option<f64>,
+    /// The low shelf of the early reflections, in Hz, from 150 to 500.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub early_low_freq_hz: Option<f64>,
+    /// The high shelf of the early reflections, in Hz, from 1000 to 16000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub early_high_freq_hz: Option<f64>,
+    /// The gain of the low shelf of the early reflections, in dB, from -18
+    /// to 6.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub early_low_gain_db: Option<f64>,
+    /// The gain of the high shelf of the early reflections, in dB, from -18
+    /// to 6.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub early_high_gain_db: Option<f64>,
+    /// The low shelf of the late reverberation, in Hz, from 150 to 500.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late_low_freq_hz: Option<f64>,
+    /// The high shelf of the late reverberation, in Hz, from 1000 to 16000.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late_high_freq_hz: Option<f64>,
+    /// The gain of the low shelf of the late reverberation, in dB, from -18
+    /// to 6.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late_low_gain_db: Option<f64>,
+    /// The gain of the high shelf of the late reverberation, in dB, from
+    /// -18 to 6.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late_high_gain_db: Option<f64>,
+    /// The share of the processed sound, in percent, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dry_wet: Option<f64>,
+    /// The level of the direct sound, in dB, from -42.4 (off) to 6.02.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub direct_db: Option<f64>,
+    /// The level of the early reflections, in dB, from -42.4 (off) to 6.02.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub early_db: Option<f64>,
+    /// The level of the late reverberation, in dB, from -42.4 (off) to 6.02.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late_db: Option<f64>,
 }
 
 /// A change to a clip's equalizer: each field given replaces its own, and

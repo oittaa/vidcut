@@ -14,6 +14,7 @@ use crate::denoise::Denoiser;
 use crate::error::{Error, Result};
 use crate::ffmpeg::{self, codec, ffi, format, frame, media};
 use crate::isolate::Isolator;
+use crate::reverb::Reverberator;
 use crate::stretch::Stretch;
 
 pub(crate) fn sample_format(n: i32) -> Option<ffi::AVSampleFormat> {
@@ -1041,6 +1042,7 @@ struct Lane {
     leveler: Option<Leveler>,
     dynamics: Option<(ClipCompressor, Dynamics)>,
     denoiser: Option<Denoiser>,
+    reverb: Option<Reverberator>,
     unheard: Option<String>,
     dip: Option<Arc<Dip>>,
     at: i64,
@@ -1067,6 +1069,7 @@ impl Lane {
             leveler: None,
             dynamics: None,
             denoiser: None,
+            reverb: None,
             unheard: None,
             dip: None,
             at: 0,
@@ -1189,6 +1192,8 @@ impl Lane {
                 leveler,
                 compressor,
                 noise_reduction,
+                reverb,
+                opens: first,
                 ..
             } = &piece
             {
@@ -1207,17 +1212,24 @@ impl Lane {
                     || self.started
                         && (self.isolator.is_some()
                             || self.leveler.is_some()
-                            || self.denoiser.is_some())
+                            || self.denoiser.is_some()
+                            || self.reverb.is_some())
                         && *speed > 0.0
                         && before.is_some_and(|b| {
                             plays_on(b, &piece)
                                 && isolation_of(b) == *isolation
                                 && leveler_of(b) == leveler.as_deref().copied()
                                 && noise_of(b) == noise_reduction.as_deref().copied()
+                                && reverb_of(b) == reverb.as_deref().copied()
                         });
                 if take > 0 && self.pos == 0 && continues {
                     if let Some(paced) = self.paced.as_mut().filter(|_| !ramps) {
                         paced.bound = *source_sample + (len as f64 * speed).round() as i64;
+                    }
+                    if *first {
+                        self.reverb = reverb
+                            .as_deref()
+                            .and_then(|r| Reverberator::new(*r, rate, channels));
                     }
                 } else if take > 0 && (self.pos == 0 || !self.started) {
                     self.paced = None;
@@ -1285,6 +1297,9 @@ impl Lane {
                     self.denoiser = noise_reduction
                         .as_deref()
                         .map(|n| Denoiser::new(*n, rate, channels));
+                    self.reverb = reverb
+                        .as_deref()
+                        .and_then(|r| Reverberator::new(*r, rate, channels));
                     self.started = true;
                 }
                 if opens && !keeps_level {
@@ -1318,6 +1333,9 @@ impl Lane {
                 match self.leveler.as_mut() {
                     Some(leveler) => leveler.read(take, &mut self.scratch, clean)?,
                     None => clean(take, &mut self.scratch)?,
+                }
+                if let Some(reverb) = self.reverb.as_mut() {
+                    reverb.run(&mut self.scratch[..take * ch]);
                 }
                 if let Some(filter) = self.filter.as_mut() {
                     filter.run(&mut self.scratch[..take * ch]);
@@ -1426,6 +1444,13 @@ fn noise_of(piece: &AudioPiece) -> Option<vidcut_core::model::NoiseReduction> {
         AudioPiece::Source {
             noise_reduction, ..
         } => noise_reduction.as_deref().copied(),
+        AudioPiece::Silence { .. } => None,
+    }
+}
+
+fn reverb_of(piece: &AudioPiece) -> Option<vidcut_core::model::Reverb> {
+    match piece {
+        AudioPiece::Source { reverb, .. } => reverb.as_deref().copied(),
         AudioPiece::Silence { .. } => None,
     }
 }

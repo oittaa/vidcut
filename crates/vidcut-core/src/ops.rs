@@ -2558,6 +2558,7 @@ pub struct ClipProps {
     pub dialogue_leveler: Option<Option<crate::request::DialogueLevelerSet>>,
     pub compressor: Option<Option<crate::request::CompressorSet>>,
     pub noise_reduction: Option<Option<crate::request::NoiseReductionSet>>,
+    pub reverb: Option<Option<crate::request::ReverbSet>>,
     pub fade_in: Option<Option<crate::request::SoundFadeSet>>,
     pub fade_out: Option<Option<crate::request::SoundFadeSet>>,
     pub at: Option<i64>,
@@ -2675,6 +2676,9 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
     if let Some(Some(set)) = &props.noise_reduction {
         crate::noise_reduction::check(set)?;
     }
+    if let Some(Some(set)) = &props.reverb {
+        crate::reverb::check(set)?;
+    }
     if let Some(Some(c)) = &props.color {
         check_clip_color(c)?;
     }
@@ -2689,6 +2693,7 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
         || props.dialogue_leveler.is_some()
         || props.compressor.is_some()
         || props.noise_reduction.is_some()
+        || props.reverb.is_some()
         || props.fade_in.is_some()
         || props.fade_out.is_some()
         || props.voice_isolation.is_some()
@@ -2730,6 +2735,7 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
     }
     for id in &heard {
         let (ti, ci) = locate(p, id)?;
+        let channels = p.tracks[ti].format.channels();
         let c = &mut p.tracks[ti].clips[ci];
         let at = props.at.map(|t| c.content_at(t));
         let duration = c.duration;
@@ -2775,6 +2781,18 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
                     .as_ref()
                     .map(|set| crate::noise_reduction::patched(a.noise_reduction, set))
                     .transpose()?;
+            }
+            if let Some(change) = &props.reverb {
+                let reverb = change
+                    .as_ref()
+                    .map(|set| crate::reverb::patched(a.reverb, set))
+                    .transpose()?;
+                if reverb.is_some_and(|r| r.on) && channels > crate::reverb::MOST_CHANNELS {
+                    return Err(Error::invalid(format!(
+                        "{id} is on a track of {channels} channels: a Reverb takes 2 at most"
+                    )));
+                }
+                a.reverb = reverb;
             }
             match (props.gain_db, at) {
                 (Some(g), Some(frame)) if a.is_keyed() => {
