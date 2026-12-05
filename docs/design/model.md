@@ -241,6 +241,14 @@ Volume and Pan keyframes ([spec D81](../spec.md#12-decisions-on-gaps-and-contrad
 - With volume keyframes, the volume is their curve (`keyframes::value_at`), and `gain_db` is not heard.
 - With pan keyframes and `pan_on`, the pan is their curve (`ClipAudio::pan_at`), and `pan` is not heard.
 - `keyframes::reshape` makes each change. It keeps the order, one keyframe on a frame, and the ease of each keyframe.
+- A `Keyframe` can hold a `KeyStep` for the segment after it. It can also hold a `KeyRepeat`: `loop` or `ping_pong` on the first keyframe of a repeat, and `end` on its last.
+  - `keyframes::value_at` and `keyframes::value_mapped` play them for each kind of value.
+  - Why marks on the keyframes: they move with their keyframes, and each list of keyframes takes them.
+  - `keyframes::step_keys` and `keyframes::repeat_keys` set them. `ops::keyframes::shape` finds the lists of each kind of value.
+  - `ops::keyframes::takes_shape` names the values that take no step and no repeat.
+  - Each edit that removes or moves keyframes calls `keyframes::keep_repeats`. It keeps each repeat whose two ends are still there, in order, and apart from an earlier repeat.
+    - Why: a mark without its partner, or two repeats that overlap, would play a span that no request set.
+  - `keyframes::hold` gives the held keyframe no repeat mark. Thus a freeze keeps the span of a repeat.
 - `ops::keyframes` holds the requests. `ops::change_speed` moves the keyframes with `keyframes::retimed`.
 
 Clip fades ([spec §9](../spec.md#9-audio-pp-642-649650-743744-771-773-778779)):
@@ -1085,6 +1093,12 @@ Import:
   - The GUI sends one lead for a selection that holds two parts (`linked::leads`, `edits::Plan::new`), because each part acts on the other parts.
     - With Linked Selection off, it sends each selected clip, because each clip acts alone.
   - `linked::with_sound` puts the sound of each placed picture on the audio track of the same number, and each next stream on the next audio track. It writes over what is there, and links the clips.
+    - `Source::sound_rows` gives the track of a sound track of the source, or leaves it out. The editor makes it from `source_tracks` (`source_rows`).
+    - `Source::lead_sound` is the sound track of a clip with no picture. It is the first sound track that is on.
+    - `Source::fixed_tracks` leaves out a sound track whose track is not there, except A1. It comes from `Env::create_tracks_on_edit`.
+    - Why one place: each edit puts its sound with `with_sound`. Thus the source controls act on each edit in the same way.
+    - `SourceControls` holds the source controls of the GUI. `edit_tracks` gives the `source_tracks` of an edit, and `rows_of` gives the row of each control.
+      - `SourceControls::rows` holds the places among the sound tracks of the source, not tracks of the timeline. Why: a new target track then moves the rows together, and no two meet.
     - `ops::append_block` calls `linked::with_sound_around`. It does not write over a clip ([spec §7.2](../spec.md#72-edit-functions)).
     - `fit_around` starts the sound after a clip at its first frame, and stops it at the next clip. `Clip::move_head` keeps it in sync. When no part fits, the edit fails.
     - `above_main_row` gives the track of sound alone in an append: the audio track after the last one with sound linked to V1.

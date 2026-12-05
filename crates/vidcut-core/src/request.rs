@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -2505,6 +2505,34 @@ pub enum Request {
         #[serde(default)]
         keys: Option<Vec<KeyPicks>>,
     },
+    /// Step In or Step Out: each change between two keyframes of `clip`
+    /// that are next to each other and both picked becomes a step. The
+    /// other changes stay as they are. `keys` picks as in `keyframes.copy`.
+    /// Without `keys`, every keyframe of the clip. The anchor point, the
+    /// position of a title's text and speed take no step. Returns the
+    /// keyframes of the clip, as `keyframes.list` does.
+    #[serde(rename = "keyframes.step")]
+    KeyframesStep {
+        clip: ClipRef,
+        #[serde(default)]
+        keys: Option<Vec<KeyPicks>>,
+        step: StepType,
+    },
+    /// Loop Type: from the first picked keyframe of a value of `clip` to its
+    /// last, the curve plays again and again. The repeat goes on up to the
+    /// next keyframe after the last, or to the end of the clip. Before the
+    /// first and from that next keyframe on, the curve stays. One picked
+    /// keyframe takes no repeat, and `none` takes the repeats there off.
+    /// `keys` picks as in `keyframes.copy`. Without `keys`, every keyframe
+    /// of the clip. Returns the keyframes of the clip, as `keyframes.list`
+    /// does.
+    #[serde(rename = "keyframes.loop")]
+    KeyframesLoop {
+        clip: ClipRef,
+        #[serde(default)]
+        keys: Option<Vec<KeyPicks>>,
+        loop_type: LoopType,
+    },
     /// Paste keyframes (Ctrl+V in the Keyframes tab or the keyframe tray)
     /// on each of `clips`: the first at `at` in the earliest of `clips`,
     /// each other one at its offset from it. Each clip takes the keyframes
@@ -3412,9 +3440,9 @@ pub enum Request {
     /// (its sides and softness), the `dynamic_zoom`, the `composite` (the
     /// composite mode and the opacity), the `stabilization` (its values and
     /// its correction), or all of them when no `tool` is given. Their
-    /// effects and compositions stay. `composition` takes off the
-    /// composition with the motion paths of its trackers, and each picture
-    /// comes as it is.
+    /// effects, compositions, grades and Input Sizing stay. `composition`
+    /// takes off the composition with the motion paths of its trackers, and
+    /// each picture comes as it is.
     #[serde(rename = "picture.clear")]
     PictureClear {
         clips: OneOrMany<ClipRef>,
@@ -3519,7 +3547,9 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         all_layers: bool,
         /// With `node`: only the values of this palette go back. Left out:
-        /// all of them.
+        /// all of them. `sizing` takes no `node`: the Input Sizing of the
+        /// clips goes back to its usual values, at the keyframe on or before
+        /// `at` when it has keyframes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         palette: Option<GradePalette>,
         /// With `node`, in place of `palette`: only the Auto Color tool of
@@ -3592,6 +3622,34 @@ pub enum Request {
         /// The result goes to the Auto Color tool of the corrector.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         tool: bool,
+    },
+    /// The picker of the qualifier: set the ranges of the qualifier of a
+    /// corrector from one pixel of the picture that comes into the
+    /// corrector. In `rgb`, each channel gets its place minus 2 to plus 2,
+    /// with a soft edge of 1. In `lum`, the luminance gets its place minus
+    /// 5 to plus 5, with a soft edge of 2.5. The `hsl` mode has no picker.
+    /// Undo takes the change back.
+    #[serde(rename = "grade.qualifier.pick")]
+    GradeQualifierPick {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// The node stack layer of the clip grade, from 1 to the project's
+        /// `node_stack_layers` count. Left out: layer 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        layer: Option<usize>,
+        /// The Pre-Clip or Post-Clip grade of the color group of the clip,
+        /// in place of its clip grade. Not with `layer`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        group: Option<GroupGrade>,
+        /// The number of the corrector, from 1. Left out: node 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<u32>,
+        /// The frame that the picker reads, and whose keyframe changes.
+        /// Left out: the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+        /// The pixel, `[x, y]`, from 0 to 1 across and down the frame.
+        place: [f64; 2],
     },
     /// Add a corrector to the grade of a clip, or with `timeline` to the
     /// timeline grade, as `add` says. Then the nodes get new numbers, as
@@ -3969,6 +4027,43 @@ pub enum Request {
         node: u32,
         with: u32,
     },
+    /// Change the Input Sizing of a clip: a transform of its picture after
+    /// its transform and its stabilization, before its effects and its
+    /// grade. With keyframes, the change goes to the keyframe on or before
+    /// `at`. Before the first keyframe, it goes to the values of the clip.
+    /// Without keyframes, `at` changes nothing.
+    #[serde(rename = "grade.sizing.set")]
+    GradeSizingSet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// Left out: the playhead. Needed with keyframes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+        /// How far the picture moves to the right, in widths of the frame,
+        /// from -4 to 4.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pan: Option<f64>,
+        /// How far the picture moves up, in heights of the frame, from -4 to
+        /// 4.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tilt: Option<f64>,
+        /// From 0.25 to 4, about the middle of the frame.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        zoom: Option<f64>,
+        /// Degrees clockwise about the middle of the frame.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rotate: Option<f64>,
+        /// From 0.25 to 4.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        width: Option<f64>,
+        /// From 0.25 to 4.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        height: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flip_horizontal: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flip_vertical: Option<bool>,
+    },
     /// Add a keyframe at `at` to a corrector or a key mixer of the grade of
     /// a clip, or with `timeline` of the timeline grade. On a clip, it goes
     /// on the source frame of the clip at `at`. Without `node`, each
@@ -3999,6 +4094,11 @@ pub enum Request {
         /// its windows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<usize>,
+        /// The Input Sizing keyframes of the clip, in the Sizing track, in
+        /// place of the keyframes of the nodes. Not with `timeline`, `layer`,
+        /// `node` or `window`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sizing: bool,
         /// Left out: the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
@@ -4035,6 +4135,11 @@ pub enum Request {
         /// its windows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<usize>,
+        /// The Input Sizing keyframes of the clip, in the Sizing track, in
+        /// place of the keyframes of the nodes. Not with `timeline`, `layer`,
+        /// `node` or `window`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sizing: bool,
         /// The frames of the keyframes: source frames on a clip, timeline
         /// frames on the timeline grade.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4074,6 +4179,11 @@ pub enum Request {
         /// its windows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<usize>,
+        /// The Input Sizing keyframes of the clip, in the Sizing track, in
+        /// place of the keyframes of the nodes. Not with `timeline`, `layer`,
+        /// `node` or `window`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sizing: bool,
         /// The frames of the keyframes: source frames on a clip, timeline
         /// frames on the timeline grade.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4109,6 +4219,11 @@ pub enum Request {
         /// its windows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<usize>,
+        /// The Input Sizing keyframes of the clip, in the Sizing track, in
+        /// place of the keyframes of the nodes. Not with `timeline`, `layer`,
+        /// `node` or `window`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sizing: bool,
         /// The frames of the keyframes: source frames on a clip, timeline
         /// frames on the timeline grade.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6519,6 +6634,22 @@ pub enum Request {
         #[serde(default)]
         audio_only: Option<bool>,
     },
+    /// The source controls at the left of the track headers. Each edit
+    /// gives them as its `source_tracks`. A field left out stays as it is.
+    /// The choice lasts for this session. It is not in the project.
+    #[serde(rename = "gui.source_tracks")]
+    GuiSourceTracks {
+        /// The tracks of the source that put nothing on the timeline, as
+        /// `["V1", "A2"]`.
+        #[serde(default)]
+        off: Option<BTreeSet<String>>,
+        /// A sound track of the source on the row of another sound track of
+        /// the source, as `{"A1": "A2", "A2": "A1"}`. The tracks that it
+        /// names change places among their rows. An empty map puts each one
+        /// on its own row.
+        #[serde(default)]
+        rows: Option<BTreeMap<String, String>>,
+    },
     /// The target track, as a click on a track header's name picks it:
     /// edit functions put clips there (spec D3). Answers what `gui.state`
     /// does.
@@ -6786,6 +6917,9 @@ pub struct GradeNodeChange {
     /// -1 to 1. Above 0 the blur is less high, and below 0 less wide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_input_blur_ratio: Option<f64>,
+    /// The mode of the qualifier of a corrector: `hsl`, `rgb` or `lum`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_mode: Option<crate::model::QualifierMode>,
     /// The Hue Center of the HSL qualifier of a corrector, from 0 to 100.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualifier_hue_center: Option<f64>,
@@ -6824,6 +6958,42 @@ pub struct GradeNodeChange {
     /// The Lum High Soft of the HSL qualifier, from 0 to 100.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualifier_lum_high_soft: Option<f64>,
+    /// The Red Low of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_red_low: Option<f64>,
+    /// The Red High of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_red_high: Option<f64>,
+    /// The Red Low Soft of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_red_low_soft: Option<f64>,
+    /// The Red High Soft of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_red_high_soft: Option<f64>,
+    /// The Green Low of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_green_low: Option<f64>,
+    /// The Green High of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_green_high: Option<f64>,
+    /// The Green Low Soft of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_green_low_soft: Option<f64>,
+    /// The Green High Soft of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_green_high_soft: Option<f64>,
+    /// The Blue Low of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_blue_low: Option<f64>,
+    /// The Blue High of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_blue_high: Option<f64>,
+    /// The Blue Low Soft of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_blue_low_soft: Option<f64>,
+    /// The Blue High Soft of the RGB qualifier, from 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_blue_high_soft: Option<f64>,
     /// The hue part of the HSL qualifier is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualifier_hue: Option<bool>,
@@ -6833,7 +7003,16 @@ pub struct GradeNodeChange {
     /// The luminance part of the HSL qualifier is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualifier_lum: Option<bool>,
-    /// The key of the HSL qualifier is turned over: 1 minus it.
+    /// The red part of the RGB qualifier is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_red: Option<bool>,
+    /// The green part of the RGB qualifier is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_green: Option<bool>,
+    /// The blue part of the RGB qualifier is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualifier_blue: Option<bool>,
+    /// The key of the qualifier is turned over: 1 minus it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qualifier_invert: Option<bool>,
     /// The gain of the key of the qualifier in the key of the corrector,
@@ -6901,7 +7080,7 @@ pub enum GradePalette {
     /// The Key Input, the Qualifier controls and the Key Output, or the
     /// values of a key mixer.
     Key,
-    /// The HSL qualifier of the corrector.
+    /// The qualifier of the corrector: its mode and its ranges.
     Qualifier,
     /// The Custom curves of the corrector and their Intensity, and the Hue
     /// and Sat curves.
@@ -6909,6 +7088,8 @@ pub enum GradePalette {
     /// The Magic Mask of the corrector: its clicks, their tracks, Invert
     /// Mask and Quality.
     MagicMask,
+    /// The Input Sizing of the clip.
+    Sizing,
 }
 
 /// The Custom curve that the Curves palette shows, and its link.
@@ -7835,6 +8016,52 @@ impl KeyParam {
     }
 }
 
+/// A step between keyframes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StepType {
+    /// The earlier value holds up to the frame before the later keyframe.
+    In,
+    /// The later value starts on the frame after the earlier keyframe.
+    Out,
+    /// No step: the curve between the keyframes.
+    None,
+}
+
+impl StepType {
+    pub fn step(self) -> Option<crate::model::KeyStep> {
+        match self {
+            Self::In => Some(crate::model::KeyStep::In),
+            Self::Out => Some(crate::model::KeyStep::Out),
+            Self::None => None,
+        }
+    }
+}
+
+/// How picked keyframes repeat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LoopType {
+    /// No repeat.
+    None,
+    /// Each repeat starts again from the first keyframe. The frame of the
+    /// last keyframe shows the value of the first.
+    Loop,
+    /// The curve plays forward to the last keyframe, then back to the
+    /// first.
+    PingPong,
+}
+
+impl LoopType {
+    pub fn repeat(self) -> Option<crate::model::KeyRepeat> {
+        match self {
+            Self::None => None,
+            Self::Loop => Some(crate::model::KeyRepeat::Loop),
+            Self::PingPong => Some(crate::model::KeyRepeat::PingPong),
+        }
+    }
+}
+
 /// The keyframes of one value to copy or cut.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct KeyPicks {
@@ -8624,12 +8851,134 @@ pub struct SourceParams {
     /// track of its kind plus its number minus 1.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub inner_tracks: BTreeMap<String, Option<String>>,
+    /// The source controls of the track headers: the timeline track for a
+    /// track of the source, as `{"A1": "A2", "A2": "A1", "A3": null}`. `null`
+    /// leaves that track of the source out, and `"V1": null` leaves out the
+    /// picture. `V1` goes on `track` when it is not named. Sound track `An`
+    /// goes on the audio track of the picture's number plus n − 1. A track
+    /// that is not there is made at the end. With Automatically Create
+    /// Tracks on Edit off, that sound track is left out.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub source_tracks: BTreeMap<String, Option<String>>,
     /// A part of the Multi Source viewer: the frames left empty before the
     /// clip. `edit.append`, `edit.smart_insert`, `edit.ripple_overwrite` and
     /// `edit.place_on_top` read it. With it, `edit.place_on_top` keeps the
     /// clip's length between timeline marks.
     #[serde(default)]
     pub lead: Option<i64>,
+}
+
+/// The source controls at the left of the track headers.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SourceControls {
+    /// The tracks of the source that put nothing on the timeline.
+    pub off: BTreeSet<String>,
+    /// A sound track of the source on the row of another sound track.
+    pub rows: BTreeMap<String, String>,
+}
+
+fn sound_number(id: &str) -> Option<usize> {
+    id.strip_prefix('A')?
+        .parse()
+        .ok()
+        .filter(|&n| n >= 1 && id == format!("A{n}"))
+}
+
+impl SourceControls {
+    pub fn checked(&self) -> std::result::Result<(), String> {
+        if let Some(bad) = self
+            .off
+            .iter()
+            .find(|id| *id != "V1" && sound_number(id).is_none())
+        {
+            return Err(format!("{bad} is not a track of a source (V1, A1, A2…)"));
+        }
+        for (from, to) in &self.rows {
+            if sound_number(from).is_none() || sound_number(to).is_none() {
+                return Err(format!("{from} cannot go on {to}"));
+            }
+        }
+        let named: BTreeSet<&String> = self.rows.keys().collect();
+        let taken: BTreeSet<&String> = self.rows.values().collect();
+        if named != taken || taken.len() != self.rows.len() {
+            return Err("the rows change places: each row that they name takes one track".into());
+        }
+        Ok(())
+    }
+
+    pub fn picture_leads(&self, picture: bool, audio_only: bool, target: Option<&str>) -> bool {
+        picture
+            && !audio_only
+            && !self.off.contains("V1")
+            && !target.is_some_and(|t| t.starts_with('A'))
+    }
+
+    pub fn rows_of(
+        &self,
+        picture: bool,
+        sounds: usize,
+        audio_only: bool,
+        target: Option<&str>,
+    ) -> Vec<(String, String)> {
+        let video = target.filter(|t| t.starts_with('V')).unwrap_or("V1");
+        let base = match self.picture_leads(picture, audio_only, target) {
+            true => video[1..].parse().unwrap_or(1),
+            false => target.and_then(sound_number).unwrap_or(1),
+        };
+        let own = |n: usize| format!("A{}", base + n - 1);
+        let routed = |n: usize| {
+            self.rows
+                .get(&format!("A{n}"))
+                .and_then(|to| sound_number(to))
+                .filter(|&m| m <= sounds)
+                .map_or_else(|| own(n), own)
+        };
+        let mut sound: Vec<String> = (1..=sounds).map(routed).collect();
+        let unique: BTreeSet<&String> = sound.iter().collect();
+        if unique.len() != sound.len() {
+            sound = (1..=sounds).map(own).collect();
+        }
+        let mut out: Vec<(String, String)> = Vec::new();
+        if picture {
+            out.push(("V1".into(), video.to_string()));
+        }
+        out.extend(
+            sound
+                .into_iter()
+                .enumerate()
+                .map(|(k, row)| (format!("A{}", k + 1), row)),
+        );
+        out
+    }
+
+    pub fn edit_tracks(
+        &self,
+        picture: bool,
+        rows: &[(String, String)],
+    ) -> BTreeMap<String, Option<String>> {
+        let mut out = BTreeMap::new();
+        if picture && self.off.contains("V1") {
+            out.insert("V1".to_string(), None);
+        }
+        for (id, row) in rows.iter().filter(|(id, _)| id.starts_with('A')) {
+            if self.off.contains(id) {
+                out.insert(id.clone(), None);
+            } else if self.rows.contains_key(id) {
+                out.insert(id.clone(), Some(row.clone()));
+            }
+        }
+        out
+    }
+
+    pub fn swapped(&self, a: &str, b: &str) -> Self {
+        let place = |id: &str| self.rows.get(id).cloned().unwrap_or_else(|| id.to_string());
+        let (pa, pb) = (place(a), place(b));
+        let mut out = self.clone();
+        out.rows.insert(a.to_string(), pb);
+        out.rows.insert(b.to_string(), pa);
+        out.rows.retain(|from, to| from != to);
+        out
+    }
 }
 
 /// A new timeline (File > New Timeline).
@@ -9922,7 +10271,7 @@ pub struct KindChange {
     /// to shine, from 0 to 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alpha_threshold: Option<f64>,
-    /// How wide a Glow is, from 0 to 3.
+    /// How wide a Glow is, from 0 to 10. The Inspector goes to 3.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spread: Option<f64>,
     /// Multiplies a Glow's spread across by 1 + this and down by 1 − this,
@@ -10957,6 +11306,7 @@ impl Request {
                 | Self::GuiPageTime { .. }
                 | Self::GuiState {}
                 | Self::GuiOnly { .. }
+                | Self::GuiSourceTracks { .. }
                 | Self::GuiTarget { .. }
                 | Self::GuiTimeline(_)
                 | Self::GuiTrimEditor { .. }

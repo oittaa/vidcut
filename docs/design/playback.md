@@ -162,7 +162,7 @@ flowchart TD
   - A seek with AI Slow starts a new stream at the asked frame. Its first picture comes after the first chunk of the stream.
   - While playing, the player skips the frames that it cannot make in time. A replay makes again the frames that it skipped.
   - The key of the kept frames holds the upscaler, the timeline size and the timeline colors (`source_key`). Why: they decide the enlarged picture.
-  - Of the placement, the key holds only the value that sets the size of the enlarged picture: the largest zoom and the Dynamic Zoom (`detail`).
+  - Of the placement, the key holds only the size of the enlarged picture (`detail`). The largest zoom, the largest Input Sizing scale and the Dynamic Zoom set it.
   - Thus a change of Sharpness, position, crop or opacity keeps the frames. A moved clip and a cut of the piece (`VideoPiece::part`) keep them too.
   - The enlarged picture holds no placement (`Sampling::Own`). The draw places it at each frame with the Sharpness of that frame (`Plan::scales_at`).
 - With `viewer.upscale` off, the live core plans the viewer without Upscale (`preview_plan`).
@@ -192,6 +192,7 @@ flowchart TD
   - Keys of the zoom of the text draw the title again on each frame. So does a title whose blocks move by different amounts.
   - All blocks of a title go into one picture before its opacity. Thus text at half opacity over the box does not show the box.
   - `burn` draws the letters of a Text title or a lower third one at a time on a `Canvas`. The exact place comes from `Title::seated_left` ([spec D65](../spec.md)).
+  - `hinted_left` gives the hinted left edge of the first letter of each line. The block grows by it on each side, and the lines move right by it.
   - A drawing's top is on a whole pixel. A scroll moves by whole pixels.
 - The live core puts a title that the user changes into the plan of the timeline (`Msg::PreviewTitle`). Thus the viewer shows it as an export does.
 - Each engine and export holds the drawings of the subtitles of its frame (`HeldTitles`). The frame at the playhead and the frame of an export keep them over the budget.

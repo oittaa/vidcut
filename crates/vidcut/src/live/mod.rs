@@ -678,6 +678,8 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         video_only: false,
         audio_only: false,
         edit_only_rev: 0,
+        source_controls: vidcut_core::request::SourceControls::default(),
+        source_controls_rev: 0,
         stats: false,
         timecode_display: TimecodeDisplay::Auto,
         timer1_origin: Timer1Origin::default(),
@@ -692,6 +694,10 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         luts_read: 0,
         show_upscale: crate::preferences::load().is_ok_and(|p| p.viewer.upscale),
         decompose_on_edit: crate::preferences::load().is_ok_and(|p| p.editing.decompose_on_edit),
+        create_tracks_on_edit: crate::preferences::load()
+            .map(|p| p.editing)
+            .unwrap_or_default()
+            .create_tracks_on_edit,
         switching_clips: crate::preferences::load()
             .map(|p| p.color.switching_clips)
             .unwrap_or_default(),
@@ -807,6 +813,8 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         video_only: false,
         audio_only: false,
         edit_only_rev: 0,
+        source_controls: vidcut_core::request::SourceControls::default(),
+        source_controls_rev: 0,
         stats: false,
         timecode_display: TimecodeDisplay::Auto,
         timer1_origin: Timer1Origin::default(),
@@ -821,6 +829,10 @@ pub fn start(config: Config) -> (Handle, std::thread::JoinHandle<()>) {
         luts_read: 0,
         show_upscale: crate::preferences::load().is_ok_and(|p| p.viewer.upscale),
         decompose_on_edit: crate::preferences::load().is_ok_and(|p| p.editing.decompose_on_edit),
+        create_tracks_on_edit: crate::preferences::load()
+            .map(|p| p.editing)
+            .unwrap_or_default()
+            .create_tracks_on_edit,
         switching_clips: crate::preferences::load()
             .map(|p| p.color.switching_clips)
             .unwrap_or_default(),
@@ -1124,6 +1136,8 @@ struct Live {
     video_only: bool,
     audio_only: bool,
     edit_only_rev: u64,
+    source_controls: vidcut_core::request::SourceControls,
+    source_controls_rev: u64,
     stats: bool,
     timecode_display: TimecodeDisplay,
     timer1_origin: Timer1Origin,
@@ -1134,6 +1148,7 @@ struct Live {
     luts_read: u64,
     show_upscale: bool,
     decompose_on_edit: bool,
+    create_tracks_on_edit: bool,
     switching_clips: vidcut_core::preferences::SwitchingClips,
     show_thumbnails: bool,
     disable_thumbnail_refresh: bool,
@@ -1460,6 +1475,14 @@ impl Live {
                     crate::preferences::load().is_ok_and(|p| p.editing.decompose_on_edit);
                 if self.decompose_on_edit != decompose_on_edit {
                     self.decompose_on_edit = decompose_on_edit;
+                    changed = true;
+                }
+                let create_tracks_on_edit = crate::preferences::load()
+                    .map(|p| p.editing)
+                    .unwrap_or_default()
+                    .create_tracks_on_edit;
+                if self.create_tracks_on_edit != create_tracks_on_edit {
+                    self.create_tracks_on_edit = create_tracks_on_edit;
                     changed = true;
                 }
                 let switching_clips = crate::preferences::load()
@@ -1849,6 +1872,8 @@ impl Live {
             video_only: self.video_only,
             audio_only: self.audio_only,
             edit_only_rev: self.edit_only_rev,
+            source_controls: self.source_controls.clone(),
+            source_controls_rev: self.source_controls_rev,
             stats: self.stats,
             timecode_display: self.timecode_display,
             timer1_origin: self.timer1_origin,
@@ -1859,6 +1884,7 @@ impl Live {
             luts_read: self.luts_read,
             show_upscale: self.show_upscale,
             decompose_on_edit: self.decompose_on_edit,
+            create_tracks_on_edit: self.create_tracks_on_edit,
             switching_clips: self.switching_clips,
             show_thumbnails: self.show_thumbnails,
             disable_thumbnail_refresh: self.disable_thumbnail_refresh,
@@ -2251,6 +2277,20 @@ impl Live {
                 use vidcut_core::Env;
                 for (plan, legacy) in &looks {
                     AvEnv::new().auto_balance(plan, *legacy)?;
+                }
+                Ok(())
+            }));
+        }
+        if let Request::GradeQualifierPick { place, .. } = &envelope.request {
+            let place = *place;
+            let looks = vidcut_core::editor::qualifier_pick_looks(p, &envelope.request, playhead);
+            if looks.is_empty() {
+                return None;
+            }
+            return Some(plain(move || {
+                use vidcut_core::Env;
+                for plan in &looks {
+                    AvEnv::new().picked_color(plan, place)?;
                 }
                 Ok(())
             }));
@@ -4058,6 +4098,23 @@ impl Live {
                 }
                 Err(message) => Step::Now(Err(Error::usage(message))),
             },
+            Request::GuiSourceTracks { off, rows } => {
+                let mut next = self.source_controls.clone();
+                if let Some(off) = off {
+                    next.off = off;
+                }
+                if let Some(rows) = rows {
+                    next.rows = rows;
+                }
+                match next.checked() {
+                    Ok(()) => {
+                        self.source_controls = next;
+                        self.source_controls_rev = self.source_controls_rev.saturating_add(1);
+                        Step::Now(Ok(answer(json!(self.source_controls))))
+                    }
+                    Err(message) => Step::Now(Err(Error::usage(message))),
+                }
+            }
             Request::GuiTarget { track } => {
                 let known = self
                     .project
@@ -4328,6 +4385,7 @@ impl Live {
             Request::EditRippleDeleteSilence { .. }
             | Request::EditDetectSceneCuts { .. }
             | Request::GradeAutoColor { .. }
+            | Request::GradeQualifierPick { .. }
             | Request::EditCloseUp { .. }
             | Request::GradeMaskClick { .. }
             | Request::GradeMaskSet { .. }
@@ -6398,6 +6456,7 @@ impl Live {
             "fast_review": self.fast_review,
             "video_only": self.video_only,
             "audio_only": self.audio_only,
+            "source_tracks": self.source_controls,
             "timecode_display": self.timecode_display,
             "timer1_origin": self.timer1_origin,
             "timecode": timecode,
@@ -6560,6 +6619,7 @@ fn runs_long(r: &Request) -> bool {
         | Request::ClipNormalize { .. }
         | Request::EditDetectSceneCuts { .. }
         | Request::GradeAutoColor { .. }
+        | Request::GradeQualifierPick { .. }
         | Request::GalleryGrab { .. }
         | Request::MotionFind { .. }
         | Request::GradeMaskClick { .. }

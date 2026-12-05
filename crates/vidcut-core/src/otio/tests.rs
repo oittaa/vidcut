@@ -411,6 +411,8 @@ fn pan_keyframes_and_handles_come_from_the_pan_effect() {
                     frames: 8.0,
                     value: 0.0,
                 }),
+                step: None,
+                repeat: None,
             },
             Keyframe {
                 frame: 24,
@@ -420,6 +422,8 @@ fn pan_keyframes_and_handles_come_from_the_pan_effect() {
                     value: 0.0,
                 }),
                 out_handle: None,
+                step: None,
+                repeat: None,
             },
         ]
     );

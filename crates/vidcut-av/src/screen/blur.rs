@@ -13,7 +13,7 @@ use vidcut_core::model::{
 };
 use vidcut_core::model::{
     BlendMode, GlowOutput, KeyOutput, QUALIFIER_CHROMA, QUALIFIER_LUM_MIDDLE, QUALIFIER_LUM_SCALE,
-    QUALIFIER_LUMA, QUALIFIER_SAT_SCALE,
+    QUALIFIER_LUMA, QUALIFIER_SAT_SCALE, QualifierMode,
 };
 use vidcut_core::place::{
     Blurring, Boxing, Converting, Escaping, Figure, GlowSpread, Glowing, GrainTile, Graining,
@@ -2912,14 +2912,20 @@ fn key_qualify_into(
     let [hue, sat, lum] = [q.hue_edges(), q.sat_edges(), q.lum_edges()];
     let [r, g, b] = QUALIFIER_LUMA;
     let [cr, cb] = QUALIFIER_CHROMA;
-    let mut values = Vec::with_capacity(28);
+    let [one, two, three] = q.parts();
+    let rgb = q.mode == QualifierMode::Rgb;
+    let mut values = Vec::with_capacity(44);
     values.extend_from_slice(&hue);
     values.extend_from_slice(&sat);
     values.extend_from_slice(&lum);
-    values.extend_from_slice(&[flag(q.hue), flag(q.sat), flag(q.lum), flag(q.invert)]);
+    values.extend_from_slice(&[flag(one), flag(two), flag(three), flag(q.invert)]);
     values.extend_from_slice(&[r, g, b, QUALIFIER_LUM_SCALE]);
     values.extend_from_slice(&[cr, cb, QUALIFIER_SAT_SCALE, QUALIFIER_LUM_MIDDLE]);
     values.extend_from_slice(&[flag(direct), out.gain, out.offset, flag(out.invert)]);
+    for edges in q.rgb_edges() {
+        values.extend_from_slice(&edges);
+    }
+    values.extend_from_slice(&[flag(rgb), 0.0, 0.0, 0.0]);
     let bytes = float_bytes(&values);
     draw_step(
         gpu,

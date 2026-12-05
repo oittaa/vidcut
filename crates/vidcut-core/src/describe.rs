@@ -348,6 +348,8 @@ pub fn describe_at(
         "keyframes.remove" => format!("Remove {} of {}", d.keyframes(), d.clips("clips")),
         "keyframes.cut" => format!("Cut keyframes of {}", d.clips("clip")),
         "keyframes.reverse" => format!("Reverse keyframes of {}", d.clips("clip")),
+        "keyframes.step" => format!("Step keyframes of {}", d.clips("clip")),
+        "keyframes.loop" => format!("Loop keyframes of {}", d.clips("clip")),
         "keyframes.paste" => format!(
             "Paste keyframes on {} at {}",
             d.clips("clips"),
@@ -495,6 +497,22 @@ pub fn describe_at(
             group_grade(&d).unwrap_or_default(),
             d.clips("clips")
         ),
+        "grade.sizing.set" => format!("Change the Input Sizing of {}", d.clips("clip")),
+        "grade.keys.add" if d.flag("sizing") => {
+            format!("Add an Input Sizing keyframe to {}", d.clips("clip"))
+        }
+        "grade.keys.set" if d.flag("sizing") => {
+            format!("Change Input Sizing keyframes of {}", d.clips("clip"))
+        }
+        "grade.keys.move" if d.flag("sizing") => {
+            format!("Move Input Sizing keyframes of {}", d.clips("clip"))
+        }
+        "grade.keys.remove" if d.flag("sizing") => {
+            format!("Remove Input Sizing keyframes of {}", d.clips("clip"))
+        }
+        "grade.clear" if d.params["palette"] == "sizing" => {
+            format!("Reset the Input Sizing of {}", d.clips("clips"))
+        }
         "grade.set" => format!("Change the grade of {}", d.clips("clips")),
         "grade.clear" if d.flag("auto_color") => {
             format!("Reset the Auto Color of {}", d.clips("clips"))
@@ -510,6 +528,7 @@ pub fn describe_at(
         ),
         "grade.clear" => format!("Reset the grade of {}", d.clips("clips")),
         "grade.auto_color" => format!("Auto Color on {}", d.clips("clip")),
+        "grade.qualifier.pick" => format!("Pick the qualifier range of {}", d.clips("clip")),
         "gallery.grab" if d.params["memory"].is_string() => {
             format!("Save Memory {} at {}", d.text("memory"), d.time("at"))
         }

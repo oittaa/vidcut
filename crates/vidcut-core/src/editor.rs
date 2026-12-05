@@ -154,6 +154,13 @@ pub trait Env {
         ))
     }
 
+    fn picked_color(&self, plan: &RenderPlan, place: [f64; 2]) -> Result<[f64; 3]> {
+        let _ = (plan, place);
+        Err(Error::usage(
+            "the picker reads the picture in the vidcut program",
+        ))
+    }
+
     fn still(&self, plan: &RenderPlan, dry_run: bool) -> Result<String> {
         let _ = (plan, dry_run);
         Err(Error::usage("stills are drawn by the vidcut program"))
@@ -327,6 +334,10 @@ pub trait Env {
 
     fn decompose_on_edit(&self) -> bool {
         crate::preferences::Editing::default().decompose_on_edit
+    }
+
+    fn create_tracks_on_edit(&self) -> bool {
+        crate::preferences::Editing::default().create_tracks_on_edit
     }
 
     fn follows_edits(&self) -> bool {
@@ -2957,6 +2968,46 @@ fn grade_of(
     }
 }
 
+type SizingTarget = (bool, Option<usize>, Option<u32>, Option<usize>);
+
+fn sizing_clip(
+    p: &Project,
+    clip: &Option<ClipRef>,
+    (timeline, layer, node, window): SizingTarget,
+    playhead: Option<i64>,
+) -> Result<String> {
+    if timeline || layer.is_some() || node.is_some() || window.is_some() {
+        return Err(Error::usage(
+            "the Input Sizing takes no `timeline`, `layer`, `node` or `window`",
+        ));
+    }
+    let Some(r) = clip else {
+        return Err(Error::usage("give the `clip` of the Input Sizing"));
+    };
+    resolve_clip(p, r, playhead)
+}
+
+fn shaped_keys(
+    p: &mut Project,
+    id: String,
+    keys: Option<&[crate::request::KeyPicks]>,
+    shape: ops::keyframes::Shape,
+) -> Result<Value> {
+    if keys
+        .into_iter()
+        .flatten()
+        .any(|k| k.param == crate::request::KeyParam::Speed)
+    {
+        return Err(Error::invalid("speed keyframes take no step or loop"));
+    }
+    let mut picks = ops::keyframes::chosen(p, &id, keys)?;
+    if keys.is_none() {
+        picks.retain(|(param, _)| ops::keyframes::takes_shape(*param));
+    }
+    ops::keyframes::shape(p, &id, &picks, shape)?;
+    ops::keyframes::list(p, Some(std::slice::from_ref(&id)))
+}
+
 fn resolve_holder(p: &Project, r: &ClipRef, playhead: Option<i64>) -> Result<String> {
     let on_subtitles = r
         .split_once('@')
@@ -3133,7 +3184,118 @@ fn resolve_sources(p: &Project, params: &SourceParams, env: &dyn Env) -> Result<
     }
     let kept: Vec<Source> = kept.into_iter().map(|s| decomposing(s, env)).collect();
     routed(params, &kept)?;
-    Ok(kept)
+    let fixed = !env.create_tracks_on_edit();
+    kept.into_iter()
+        .map(|s| source_rows(p, params, fixed, s))
+        .collect()
+}
+
+fn source_parts(p: &Project, s: &Source) -> (bool, usize) {
+    if s.generator.is_some() || s.adjustment {
+        return (true, 0);
+    }
+    if let Some(k) = s.compound.as_deref().and_then(|id| p.pooled_compound(id)) {
+        return (
+            k.has_picture() || !k.has_sound(),
+            usize::from(k.has_sound()),
+        );
+    }
+    p.media(&s.media).map_or((false, 0), |m| {
+        (m.info.video.is_some(), m.info.sound_tracks().len())
+    })
+}
+
+fn audio_number(track: &str) -> Option<usize> {
+    track
+        .strip_prefix('A')?
+        .parse()
+        .ok()
+        .filter(|&n| (1..=ops::AUDIO_TRACKS as usize).contains(&n))
+}
+
+fn source_rows(p: &Project, params: &SourceParams, fixed: bool, s: Source) -> Result<Source> {
+    let mut s = Source {
+        fixed_tracks: fixed,
+        ..s
+    };
+    if params.source_tracks.is_empty() {
+        return Ok(s);
+    }
+    if s.decompose {
+        return Err(Error::usage(
+            "source_tracks does not go with Decompose Compound Clips On Edit: use inner_tracks",
+        ));
+    }
+    let (picture, sounds) = source_parts(p, &s);
+    for (from, to) in &params.source_tracks {
+        if from == "V1" && picture {
+            match to {
+                None => s.audio_only = true,
+                Some(t) if p.track(t).is_some_and(|x| x.kind == TrackKind::Video) => {
+                    if s.track.as_ref().is_some_and(|given| given != t) {
+                        return Err(Error::usage(format!(
+                            "track and source_tracks V1 name two tracks: {} and {t}",
+                            s.track.as_deref().unwrap_or_default()
+                        )));
+                    }
+                    s.track = Some(t.clone());
+                }
+                Some(t) => return Err(Error::usage(format!("V1 cannot go on {t}"))),
+            }
+            continue;
+        }
+        let Some(row) = audio_number(from).map(|n| n - 1).filter(|&n| n < sounds) else {
+            if params.tape {
+                continue;
+            }
+            return Err(Error::not_found(format!("the source has no {from}")));
+        };
+        if let Some(t) = to
+            && audio_number(t).is_none()
+        {
+            return Err(Error::usage(format!("{from} cannot go on {t}")));
+        }
+        s.sound_rows.insert(row, to.clone());
+    }
+    if s.video_only && s.audio_only {
+        return Err(Error::invalid(
+            "no track of the source goes on the timeline",
+        ));
+    }
+    if picture && s.track.as_deref().and_then(audio_number).is_some() {
+        s.audio_only = !s.video_only;
+    }
+    if s.video_only || (picture && !s.audio_only) {
+        return Ok(s);
+    }
+    let base = match &s.track {
+        Some(t) => audio_number(t).unwrap_or(1),
+        None => 1,
+    };
+    let lead = (0..sounds).find_map(|k| {
+        let row = match s.sound_rows.get(&k) {
+            Some(None) => return None,
+            Some(Some(row)) => row.clone(),
+            None => format!("A{}", base + k),
+        };
+        let kept = !fixed || row == "A1" || p.track(&row).is_some();
+        kept.then_some((k, row))
+    });
+    let Some((k, row)) = lead else {
+        return Err(Error::invalid(
+            "no track of the source goes on the timeline",
+        ));
+    };
+    s.lead_sound = k;
+    if k > 0 || s.sound_rows.contains_key(&k) {
+        s.track = Some(row);
+        for j in (0..sounds).filter(|&j| j != k) {
+            s.sound_rows
+                .entry(j)
+                .or_insert_with(|| Some(format!("A{}", base + j)));
+        }
+    }
+    Ok(s)
 }
 
 fn routed<'a>(params: &SourceParams, sources: impl IntoIterator<Item = &'a Source>) -> Result<()> {
@@ -3186,6 +3348,9 @@ fn tape_sources(p: &Project, params: &SourceParams) -> Result<Vec<Source>> {
             decompose: false,
             inner_tracks: BTreeMap::new(),
             adjustment: false,
+            sound_rows: BTreeMap::new(),
+            lead_sound: 0,
+            fixed_tracks: false,
         })
         .collect())
 }
@@ -3371,6 +3536,9 @@ fn generator_source(p: &Project, params: &SourceParams, generator: Generator) ->
         decompose: false,
         inner_tracks: BTreeMap::new(),
         adjustment: false,
+        sound_rows: BTreeMap::new(),
+        lead_sound: 0,
+        fixed_tracks: false,
     })
 }
 
@@ -3396,6 +3564,9 @@ fn adjustment_source(p: &Project, params: &SourceParams) -> Result<Source> {
         decompose: false,
         inner_tracks: BTreeMap::new(),
         adjustment: true,
+        sound_rows: BTreeMap::new(),
+        lead_sound: 0,
+        fixed_tracks: false,
     })
 }
 
@@ -3456,6 +3627,9 @@ fn compound_source(p: &Project, params: &SourceParams, query: &str) -> Result<So
         decompose: false,
         inner_tracks: inner_tracks(p, k, &params.inner_tracks)?,
         adjustment: false,
+        sound_rows: BTreeMap::new(),
+        lead_sound: 0,
+        fixed_tracks: false,
     })
 }
 
@@ -3515,6 +3689,9 @@ fn source(p: &Project, params: &SourceParams) -> Result<Source> {
         decompose: false,
         inner_tracks: BTreeMap::new(),
         adjustment: false,
+        sound_rows: BTreeMap::new(),
+        lead_sound: 0,
+        fixed_tracks: false,
     })
 }
 
@@ -5047,6 +5224,28 @@ fn mutate(
             let picks = ops::keyframes::chosen(p, &id, keys.as_deref())?;
             json!({ "clip": id, "keyframes": ops::keyframes::reverse(p, &id, &picks)? })
         }
+        Request::KeyframesStep { clip, keys, step } => {
+            let shape = ops::keyframes::Shape::Step(step.step());
+            shaped_keys(
+                p,
+                resolve_holder(p, clip, playhead)?,
+                keys.as_deref(),
+                shape,
+            )?
+        }
+        Request::KeyframesLoop {
+            clip,
+            keys,
+            loop_type,
+        } => {
+            let shape = ops::keyframes::Shape::Repeat(loop_type.repeat());
+            shaped_keys(
+                p,
+                resolve_holder(p, clip, playhead)?,
+                keys.as_deref(),
+                shape,
+            )?
+        }
         Request::KeyframesPaste {
             clips,
             at,
@@ -5775,6 +5974,22 @@ fn mutate(
             auto_color,
             at,
         } => {
+            if *palette == Some(crate::request::GradePalette::Sizing) {
+                let others = *timeline || *keep_nodes || *all_layers || *auto_color;
+                if others || layer.is_some() || group.is_some() || node.is_some() {
+                    return Err(Error::usage(
+                        "the `sizing` palette takes only `clips` and `at`",
+                    ));
+                }
+                let of = grades_of(p, clips, (false, None, None), playhead)?;
+                let at = time_or_playhead(p, at.as_ref(), playhead)?;
+                for one in &of {
+                    if let ops::grade::GradeOf::Clip(id, _) = one {
+                        ops::input_sizing::reset(p, id, at)?;
+                    }
+                }
+                return Ok(Value::Null);
+            }
             if *all_layers {
                 let others = *timeline || node.is_some() || *keep_nodes || *auto_color;
                 if others || layer.is_some() || group.is_some() {
@@ -5825,6 +6040,25 @@ fn mutate(
             let legacy = !*tool && env.printer_lights().use_legacy_auto_color;
             let plan = auto_color_plan(p, &of, (n, legacy), at)?;
             ops::grade::auto_color(p, &of, (n, at), env.auto_balance(&plan, legacy)?)?;
+            Value::Null
+        }
+        Request::GradeQualifierPick {
+            clip,
+            layer,
+            group,
+            node,
+            at,
+            place,
+        } => {
+            if !place.iter().all(|v| (0.0..=1.0).contains(v)) {
+                return Err(Error::usage("`place` is from 0 to 1 across and down"));
+            }
+            let of = grade_of(p, clip, (false, *layer, *group), playhead)?;
+            let n = node.unwrap_or(1);
+            let at = time_or_playhead(p, at.as_ref(), playhead)?;
+            let plan = pick_plan(p, &of, n, at)?;
+            let color = env.picked_color(&plan, *place)?;
+            ops::grade::qualifier_pick(p, &of, (n, at), color)?;
             Value::Null
         }
         Request::GradeAdd {
@@ -6189,16 +6423,53 @@ fn mutate(
             ops::grade::swap(p, &of, *node, *with)?;
             Value::Null
         }
+        Request::GradeSizingSet {
+            clip,
+            at,
+            pan,
+            tilt,
+            zoom,
+            rotate,
+            width,
+            height,
+            flip_horizontal,
+            flip_vertical,
+        } => {
+            let id = sizing_clip(p, clip, (false, None, None, None), playhead)?;
+            let at = time_or_playhead(p, at.as_ref(), playhead)?;
+            let change = ops::input_sizing::SizingChange {
+                pan: *pan,
+                tilt: *tilt,
+                zoom: *zoom,
+                rotate: *rotate,
+                width: *width,
+                height: *height,
+                flip_horizontal: *flip_horizontal,
+                flip_vertical: *flip_vertical,
+            };
+            ops::input_sizing::set(p, &id, at, &change)?;
+            Value::Null
+        }
         Request::GradeKeysAdd {
             clip,
             timeline,
             layer,
             node,
             window,
+            sizing,
             at,
             kind,
             edl,
         } => {
+            if *sizing {
+                let id = sizing_clip(p, clip, (*timeline, *layer, *node, *window), playhead)?;
+                if *edl {
+                    return Err(Error::usage("`edl` takes no `sizing`"));
+                }
+                let at = time_or_playhead(p, at.as_ref(), playhead)?
+                    .ok_or_else(|| Error::usage("give `at`: there is no playhead"))?;
+                return ops::input_sizing::add_key(p, &id, at, *kind);
+            }
             let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
             if *edl && window.is_some() {
                 return Err(Error::usage("`edl` takes no `window`"));
@@ -6224,20 +6495,29 @@ fn mutate(
             layer,
             node,
             window,
+            sizing,
             frames,
             at,
             kind,
             start,
             end,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
             let pick = key_pick(p, frames, at, playhead)?;
             let change = ops::grade_keys::KindChange {
                 kind: *kind,
                 start: *start,
                 end: *end,
             };
-            ops::grade_keys::set(p, &of, (*node, *window), &pick, &change)?;
+            match sizing {
+                true => {
+                    let id = sizing_clip(p, clip, (*timeline, *layer, *node, *window), playhead)?;
+                    ops::input_sizing::set_keys(p, &id, &pick, &change)?;
+                }
+                false => {
+                    let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
+                    ops::grade_keys::set(p, &of, (*node, *window), &pick, &change)?;
+                }
+            }
             Value::Null
         }
         Request::GradeKeysMove {
@@ -6246,15 +6526,24 @@ fn mutate(
             layer,
             node,
             window,
+            sizing,
             frames,
             at,
             by,
             to,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
             let pick = key_pick(p, frames, at, playhead)?;
             let to = to.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
-            ops::grade_keys::shift(p, &of, (*node, *window), &pick, (*by, to))?;
+            match sizing {
+                true => {
+                    let id = sizing_clip(p, clip, (*timeline, *layer, *node, *window), playhead)?;
+                    ops::input_sizing::shift_keys(p, &id, &pick, (*by, to))?;
+                }
+                false => {
+                    let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
+                    ops::grade_keys::shift(p, &of, (*node, *window), &pick, (*by, to))?;
+                }
+            }
             Value::Null
         }
         Request::GradeKeysRemove {
@@ -6263,10 +6552,20 @@ fn mutate(
             layer,
             node,
             window,
+            sizing,
             frames,
             at,
             edl,
         } => {
+            if *sizing {
+                let id = sizing_clip(p, clip, (*timeline, *layer, *node, *window), playhead)?;
+                if *edl {
+                    return Err(Error::usage("`edl` takes no `sizing`"));
+                }
+                let pick = key_pick(p, frames, at, playhead)?;
+                ops::input_sizing::remove_keys(p, &id, &pick)?;
+                return Ok(Value::Null);
+            }
             let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
             if *edl {
                 if frames.is_some() || at.is_some() || window.is_some() {
@@ -9668,37 +9967,91 @@ pub fn auto_color_looks(
     plan.into_iter().map(|p| (p, legacy)).collect()
 }
 
+pub fn qualifier_pick_looks(
+    p: &Project,
+    request: &Request,
+    playhead: Option<i64>,
+) -> Vec<RenderPlan> {
+    let Request::GradeQualifierPick {
+        clip,
+        layer,
+        group,
+        node,
+        at,
+        ..
+    } = request
+    else {
+        return Vec::new();
+    };
+    let of = grade_of(p, clip, (false, *layer, *group), playhead);
+    let at = time_or_playhead(p, at.as_ref(), playhead);
+    let plan = of.and_then(|of| pick_plan(p, &of, node.unwrap_or(1), at?));
+    plan.into_iter().collect()
+}
+
+fn pick_plan(p: &Project, of: &ops::grade::GradeOf, n: u32, at: Option<i64>) -> Result<RenderPlan> {
+    let reads = ("the picker", "grade.qualifier.pick");
+    node_input_plan(p, of, (n, at, reads), |c, q| {
+        if q.mode == crate::model::QualifierMode::Hsl {
+            return Err(Error::invalid(format!(
+                "node {n} has the HSL qualifier: the picker works in RGB and LUM"
+            )));
+        }
+        *c = crate::model::Corrector::default();
+        Ok(())
+    })
+}
+
 fn auto_color_plan(
     p: &Project,
     of: &ops::grade::GradeOf,
     (n, legacy): (u32, bool),
     at: Option<i64>,
 ) -> Result<RenderPlan> {
+    let reads = ("Auto Color", "grade.auto_color");
+    node_input_plan(p, of, (n, at, reads), |c, _| {
+        match legacy {
+            false => *c = crate::model::Corrector::default(),
+            true => {
+                let usual = crate::model::Corrector::default();
+                (c.lift, c.gain) = (usual.lift, usual.gain);
+            }
+        }
+        Ok(())
+    })
+}
+
+fn node_input_plan(
+    p: &Project,
+    of: &ops::grade::GradeOf,
+    (n, at, (what, method)): (u32, Option<i64>, (&str, &str)),
+    reset: impl FnOnce(&mut crate::model::Corrector, &crate::model::Qualifier) -> Result<()>,
+) -> Result<RenderPlan> {
     let Some(id) = of.clip() else {
-        return Err(Error::invalid("Auto Color works on the grade of a clip"));
+        return Err(Error::invalid(format!(
+            "{what} works on the grade of a clip"
+        )));
     };
-    let t =
-        at.ok_or_else(|| Error::usage("grade.auto_color needs `at` (--at): there is no playhead"))?;
+    let t = at
+        .ok_or_else(|| Error::usage(format!("{method} needs `at` (--at): there is no playhead")))?;
     let c = p
         .clip(id)
         .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
     if t < c.start || t >= c.end() {
         return Err(Error::invalid(format!(
-            "{id} is not at frame {t}: Auto Color reads a frame of the clip"
+            "{id} is not at frame {t}: {what} reads a frame of the clip"
         )));
     }
     let frame = ops::grade::frame_of(p, of, t)?;
     let mut g = ops::grade::stored(p, of)?.at(frame as f64).into_owned();
-    match g.node_mut(n).map(|d| &mut d.tool) {
-        Some(crate::model::GradeTool::Corrector(c)) if !legacy => {
-            **c = crate::model::Corrector::default();
-        }
-        Some(crate::model::GradeTool::Corrector(c)) => {
-            let usual = crate::model::Corrector::default();
-            (c.lift, c.gain) = (usual.lift, usual.gain);
-        }
-        Some(_) => return Err(Error::invalid(format!("node {n} is a mixer"))),
-        None => return Err(ops::grade::no_node(n)),
+    let d = g.node_mut(n).ok_or_else(|| ops::grade::no_node(n))?;
+    if d.locked {
+        return Err(ops::grade::locked(n));
+    }
+    let q = d.qualifier;
+    match &mut d.tool {
+        crate::model::GradeTool::Corrector(c) => reset(c, &q)?,
+        _ => return Err(Error::invalid(format!("node {n} is a mixer"))),
     }
     g.output = Some(crate::model::GradeLink::picture(n));
     g.alpha = None;

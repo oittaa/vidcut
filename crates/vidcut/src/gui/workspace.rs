@@ -118,6 +118,7 @@ pub struct Workspace {
     pub(super) removing: Option<Vec<String>>,
     pub(super) video_only: bool,
     pub(super) audio_only: bool,
+    pub(super) source_controls: vidcut_core::request::SourceControls,
     pub(super) target: Option<String>,
     pub(super) drag: Option<Drag>,
     pub(super) timeline: TimelineView,
@@ -261,6 +262,7 @@ impl Workspace {
             removing: None,
             video_only: false,
             audio_only: false,
+            source_controls: vidcut_core::request::SourceControls::default(),
             target: None,
             drag: None,
             timeline: TimelineView {
@@ -1020,6 +1022,40 @@ impl Workspace {
         self.edit_from(method, self.edit_sources());
     }
 
+    fn source_tracks_to(&self, source: &mut Value, target: Option<&str>) {
+        let Some(p) = self.project() else {
+            return;
+        };
+        let text = |key: &str| source.get(key).and_then(Value::as_str);
+        let shape = if let Some(m) = text("media").filter(|m| !m.is_empty()) {
+            p.media(m)
+                .map(|m| (m.info.video.is_some(), m.info.sound_tracks().len()))
+        } else if let Some(k) = text("compound") {
+            p.pooled_compound(k)
+                .filter(|_| !self.snap.decompose_on_edit)
+                .map(|k| {
+                    (
+                        k.has_picture() || !k.has_sound(),
+                        usize::from(k.has_sound()),
+                    )
+                })
+        } else if source.get("generator").is_some() || source.get("adjustment").is_some() {
+            Some((true, 0))
+        } else {
+            None
+        };
+        let Some((picture, sounds)) = shape else {
+            return;
+        };
+        let rows = self
+            .source_controls
+            .rows_of(picture, sounds, self.audio_only, target);
+        let tracks = self.source_controls.edit_tracks(picture, &rows);
+        if !tracks.is_empty() {
+            source["source_tracks"] = json!(tracks);
+        }
+    }
+
     pub(super) fn only_toggles(&self, source: &mut Value) {
         if self.video_only {
             source["video_only"] = json!(true);
@@ -1068,6 +1104,7 @@ impl Workspace {
             .into_iter()
             .map(|mut s| {
                 self.only_toggles(&mut s);
+                self.source_tracks_to(&mut s, target.as_deref());
                 if let Some(t) = &target {
                     s["track"] = json!(t);
                 }
@@ -1384,6 +1421,14 @@ impl Workspace {
                         .clicked()
                     {
                         let editing = json!({ "decompose_on_edit": on });
+                        self.send("preferences.set", json!({ "editing": editing }));
+                    }
+                    let mut on = self.snap.create_tracks_on_edit;
+                    if ui
+                        .checkbox(&mut on, "Automatically Create Tracks on Edit")
+                        .clicked()
+                    {
+                        let editing = json!({ "create_tracks_on_edit": on });
                         self.send("preferences.set", json!({ "editing": editing }));
                     }
                 });
