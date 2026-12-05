@@ -6699,6 +6699,18 @@ fn edited(
             ops::grade_versions::remove(p, &ids, *version, *kind)?;
             Value::Null
         }
+        Request::GradeVersionSet {
+            clips,
+            version,
+            kind,
+            render_disabled,
+            flat_pass,
+        } => {
+            let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
+            let flags = (*render_disabled, *flat_pass);
+            ops::grade_versions::flag(p, &ids, (*version, *kind), flags)?;
+            Value::Null
+        }
         Request::GradeVersionRemoveUnused { clips } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
             ops::grade_versions::remove_unused(p, &ids)?;

@@ -432,6 +432,8 @@
     - A local version shows (L). A version with no name shows "Version" and its number (p. 3111).
   - The outline around the number of a graded clip is double when the clip has more versions (p. 3054).
   - The Deliver page renders the version in use of each clip (p. 3360).
+  - Render Disabled leaves a version out of a Commercial Workflow render (p. 3360).
+  - Enable Flat Pass renders a version with the grade off ([export](export.md#101-export-page-pp-41034132), p. 3360).
 - **Resolve:**
   - The name of a new version is "Version" and a number. The number is the count of the versions of its kind and 1.
     - When a version of that kind already has that name, the number goes up until no version has it.
@@ -457,6 +459,14 @@
   - Default Version on a clip with a remote version in use goes to remote Version 1.
   - Previous Version on the first version goes to the last version. Next Version on the last version goes to the first version.
     - The order is the order of the versions of the kind in use in the menu.
+  - Render Disabled and Enable Flat Pass each show a tick when they are on. The version in use can have them.
+    - A remote version has both. A flag of a remote version is the same for each clip of its source.
+    - While Enable Flat Pass is on, Render Disabled shows no tick. It keeps its value, and a click on it changes it.
+    - A change of a flag is not an undo step ([gotcha](../gotchas.md#resolves-edits)).
+    - A new version has both flags off. Copy to Local copies no flag.
+    - A thumbnail shows no mark for a flag. The viewers show the grade of a version with Enable Flat Pass.
+  - p. 3360 describes a Versions submenu in the Thumbnail timeline of the Deliver page. The Deliver page has none.
+    - The text under its thumbnails shows the version in use.
   - Delete Unused Versions on a clip with a local version in use keeps that version, with its name.
     - It deletes the other local versions of the clip. The remote versions stay, and the other clips do not change.
     - No dialog opens.
@@ -464,7 +474,7 @@
   - The `versions` of a clip list its local versions, the default version first. `current` is the number of the version in use, from 1.
     - With `remote`, the version in use is a remote version of the media of the clip.
     - The grade of the version in use is the grade of the clip. The other versions hold their own grades.
-    - A clip leaves `versions` out while it has one local version, named "Version 1" or with no name, and uses it.
+    - A clip leaves `versions` out while it has one local version, named "Version 1" or with no name, and uses it. That version has no flag on.
   - The `remote_versions` of a media item hold its remote versions and their grades.
     - After each request, a change of the grade of a clip goes into the remote version that the clip uses.
     - Each clip in each timeline that uses that remote version then gets the grade.
@@ -479,8 +489,12 @@
   - `grade.version.remove_unused` is Delete Unused Versions.
     - On a clip with a remote version in use, it deletes the remote versions that no clip uses, as p. 3360 says ([gotcha](../gotchas.md#resolves-edits)).
   - `grade.version.to_local` is Copy to Local.
+  - `grade.version.set` sets Render Disabled and Enable Flat Pass of a version (`render_disabled`, `flat_pass`).
+    - An export with `commercial` leaves out the versions with Render Disabled ([export](export.md#101-export-page-pp-41034132)).
+    - The submenu of a version shows the ticks as above.
+    - Each change of a flag is one undo step.
   - `grade.version.use` is Use Local Grades and Use Remote Grades. `grade.version.copy` is Copy Remote Grades to Local and Copy Local Grades to Remote.
-  - Color > Grade Version and the menu of each thumbnail have the items above, but Render Disabled and Enable Flat Pass ([todo](../todo/versions.md)).
+  - Color > Grade Version and the menu of each thumbnail have the items above.
     - Each key acts on the selected thumbnails and the clip at the playhead.
     - An item in the menu of one of these thumbnails acts on all of them. In the menu of another thumbnail, it acts on that clip.
   - The New Version dialog has Name, Preset with the names of the project settings, and Options. Rename opens the Version Name dialog.
