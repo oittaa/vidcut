@@ -7482,6 +7482,11 @@ pub enum Request {
     /// between runs. Answers what `gui.state` does.
     #[serde(rename = "gui.timeline")]
     GuiTimeline(TimelineOptions),
+    /// How many seconds the Audio Track mode of the Source Viewer shows
+    /// around the playhead: 0.5, 1, 2, 5, 10, 30 or 60. Answers what
+    /// `gui.state` does.
+    #[serde(rename = "gui.audio_zoom")]
+    GuiAudioZoom { seconds: f64 },
     /// The Trim Editor (spec §8.6): the viewer shows the outgoing clip's
     /// last frame beside the incoming clip's first, over their filmstrips,
     /// while the player is stopped. On the Cut page it shows while an edit
@@ -9582,6 +9587,10 @@ pub enum GuiPanel {
     /// The Markers tab of the Index of the Edit page: a row for each marker
     /// of the timeline.
     MarkerIndex,
+    /// The Audio Track mode of the Source Viewer of the Edit page: the
+    /// waveform of each sound channel of the open clip, under a line of the
+    /// whole clip. `gui.close` shows the picture again.
+    AudioTrack,
 }
 
 /// The rows that the Edit Index shows.
@@ -12515,6 +12524,7 @@ impl Request {
                 | Self::GuiSourceTracks { .. }
                 | Self::GuiTarget { .. }
                 | Self::GuiTimeline(_)
+                | Self::GuiAudioZoom { .. }
                 | Self::GuiTrimEditor { .. }
                 | Self::GuiDynamicTrim { .. }
                 | Self::GuiEditTool { .. }
