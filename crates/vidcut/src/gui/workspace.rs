@@ -2491,6 +2491,8 @@ impl Workspace {
             return;
         }
         let Some(p) = self.project() else { return };
+        let edit = self.effects_page.page == Page::Edit;
+        let lift = lift || (gap && edit);
         if let (Some(a), Some(b)) = (p.marks.mark_in, p.marks.mark_out)
             && a < p.end()
         {
@@ -2499,8 +2501,7 @@ impl Workspace {
                 json!({ "range": format!("{a}f..{b}f"), "lift": lift }),
             );
         } else {
-            let edit = self.effects_page.page == Page::Edit;
-            self.delete_selected(lift || (gap && edit), edit);
+            self.delete_selected(lift, edit);
         }
     }
 

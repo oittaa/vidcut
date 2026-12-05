@@ -24,7 +24,6 @@
 - Full Screen Timeline and the Dual Screen layout (pp. 831–833).
 - Move Mark > Add Audio Keyframe to the Edit page. The Cut page of Resolve has it off (measured).
 - Move the keyframes of the volume line, with [ and ], to the Edit page. The Cut page timeline of Resolve has no volume overlay (measured).
-- Move the Solo of the track header to the Edit page, if the Cut page of Resolve has none.
 - Owner to decide: keep Change Track Type, Add Audio Track and Add Subtitle Track in the Cut page track menu. That menu in Resolve has only Add Video Track and Delete Track.
 - Move the source controls of the track headers to the Edit page, if the Cut page of Resolve has none. Automatically Create Tracks on Edit goes with them (spec §7.6).
 - Owner to decide: keep Link Clips, the Linked Selection switch and the out-of-sync box on the Cut page. The Cut page of Resolve has none of them.

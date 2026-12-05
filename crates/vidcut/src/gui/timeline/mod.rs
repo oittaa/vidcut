@@ -4377,7 +4377,7 @@ impl Workspace {
     fn nudge_clips(&self, by: i64) {
         let Some(p) = self.project() else { return };
         let clips = &self.snap.selection.clips;
-        let Some(start) = clips
+        let Some(start) = ops::linked::leads(p, clips)
             .iter()
             .filter_map(|id| p.clip(id))
             .map(|c| c.start)
