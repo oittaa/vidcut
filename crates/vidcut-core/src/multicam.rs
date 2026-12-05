@@ -4,7 +4,7 @@ use std::ops::Range;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::analysis::Listen;
+use crate::analysis::{Listen, SoundMatch};
 use crate::editor::Env;
 use crate::error::{Error, Result};
 use crate::model::{
@@ -38,6 +38,26 @@ pub struct Layout {
 }
 
 pub const SOUND_MATCH_SCORE: f32 = 12.0;
+
+const SAME_LEVEL_DB: f32 = 3.0;
+
+pub fn loudest_match(found: &[SoundMatch]) -> Option<SoundMatch> {
+    let heard: Vec<&SoundMatch> = found
+        .iter()
+        .filter(|m| m.score >= SOUND_MATCH_SCORE)
+        .collect();
+    let Some(loudest) = heard.iter().map(|m| m.level).max_by(f32::total_cmp) else {
+        return found
+            .iter()
+            .copied()
+            .max_by(|p, q| p.score.total_cmp(&q.score));
+    };
+    heard
+        .into_iter()
+        .filter(|m| m.level >= loudest - SAME_LEVEL_DB)
+        .max_by(|p, q| p.shift.abs().total_cmp(&q.shift.abs()))
+        .copied()
+}
 
 const PICK_SECONDS: f64 = 5.0;
 
@@ -569,11 +589,11 @@ pub fn create(
     }
     let (start, rows, unmatched) = match rows {
         Some(rows) => {
-            layout(p, env, ids, AngleSync::Timecode, true, Listen::EveryStream)?;
+            layout(p, env, ids, AngleSync::Timecode, true, Listen::EveryChannel)?;
             (one_hour(p), by_hand(p, ids, rows)?, Vec::new())
         }
         None => {
-            let lined_up = layout(p, env, ids, sync, true, Listen::EveryStream)?;
+            let lined_up = layout(p, env, ids, sync, true, Listen::EveryChannel)?;
             let mut rows = lined_up.rows;
             lock_lined_up(&mut rows, &lined_up.unmatched);
             (lined_up.start, rows, lined_up.unmatched)

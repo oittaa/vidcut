@@ -42,35 +42,33 @@ impl Bucket {
 }
 
 pub fn audio_levels(path: &Path, ordinal: u32, per_second: u32) -> Result<AudioLevels> {
-    let (per_second, start, peaks) = levels(path, ordinal, None, per_second, Level::Peak)?;
+    let (per_second, start, series) = levels(path, ordinal, per_second, Level::Peak, false)?;
     Ok(AudioLevels {
         per_second,
         start,
-        peaks,
+        peaks: series.into_iter().next().unwrap_or_default(),
     })
 }
 
-pub fn sound_envelope(
-    path: &Path,
-    ordinal: u32,
-    channel: Option<usize>,
-    per_second: u32,
-) -> Result<SoundEnvelope> {
-    let (per_second, start, rms) = levels(path, ordinal, channel, per_second, Level::Rms)?;
-    Ok(SoundEnvelope {
-        per_second,
-        start,
-        rms,
-    })
+pub fn sound_envelopes(path: &Path, ordinal: u32, per_second: u32) -> Result<Vec<SoundEnvelope>> {
+    let (per_second, start, series) = levels(path, ordinal, per_second, Level::Rms, true)?;
+    Ok(series
+        .into_iter()
+        .map(|rms| SoundEnvelope {
+            per_second,
+            start,
+            rms,
+        })
+        .collect())
 }
 
 fn levels(
     path: &Path,
     ordinal: u32,
-    channel: Option<usize>,
     per_second: u32,
     level: Level,
-) -> Result<(u32, f64, Vec<f32>)> {
+    split: bool,
+) -> Result<(u32, f64, Vec<Vec<f32>>)> {
     crate::cancel::stop()?;
     crate::init();
     let mut input = crate::decode::open_file(path)?;
@@ -96,8 +94,9 @@ fn levels(
     let per_second = per_second.max(1);
     let mut resampler: Option<(Resampler, u32, usize)> = None;
     let mut samples = Vec::new();
-    let mut values: Vec<f32> = Vec::new();
-    let (mut n, mut current) = (0u64, Bucket::default());
+    let mut values: Vec<Vec<f32>> = Vec::new();
+    let mut current: Vec<Bucket> = Vec::new();
+    let (mut n, mut filled) = (0u64, 0usize);
     let mut start: Option<f64> = None;
     let mut next_in: Option<f64> = None;
     let handle = |f: &frame::Audio| -> Result<()> {
@@ -125,13 +124,20 @@ fn levels(
         r.convert(Some(f), &mut samples)?;
         for frame in samples.chunks_exact(*channels) {
             let bucket = (n * u64::from(per_second) / u64::from(*rate)) as usize;
-            while values.len() < bucket {
-                values.push(current.value(level));
-                current = Bucket::default();
+            let width = if split { frame.len() } else { 1 };
+            if current.len() < width {
+                current.resize_with(width, Bucket::default);
+                values.resize_with(width, || vec![0.0; filled]);
             }
-            match channel {
-                Some(c) => frame.get(c).into_iter().for_each(|s| current.add(*s)),
-                None => frame.iter().for_each(|s| current.add(*s)),
+            while filled < bucket {
+                for (v, c) in values.iter_mut().zip(current.iter_mut()) {
+                    v.push(c.value(level));
+                    *c = Bucket::default();
+                }
+                filled += 1;
+            }
+            for (k, s) in frame.iter().enumerate() {
+                current[if split { k } else { 0 }].add(*s);
             }
             n += 1;
         }
@@ -145,7 +151,9 @@ fn levels(
         handle,
     )?;
     if n > 0 {
-        values.push(current.value(level));
+        for (v, c) in values.iter_mut().zip(&current) {
+            v.push(c.value(level));
+        }
     }
     Ok((per_second, start.unwrap_or(0.0), values))
 }
@@ -238,10 +246,34 @@ pub fn sound_match(a: &SoundEnvelope, b: &SoundEnvelope) -> Option<SoundMatch> {
         return None;
     }
     let lag = at as i64 - (yl - 1);
+    let (x_from, y_from) = (lag.max(0) as usize, (-lag).max(0) as usize);
+    let common = (x.len() - x_from).min(y.len() - y_from);
     Some(SoundMatch {
         shift: lag as f64 / f64::from(a.per_second) + a.start - b.start,
         score,
+        level: shared_level(
+            &a.rms[x_from..x_from + common],
+            &b.rms[y_from..y_from + common],
+        ),
     })
+}
+
+fn shared_level(x: &[f32], y: &[f32]) -> f32 {
+    let n = x.len().max(1) as f64;
+    let power = |v: &f32| f64::from(*v) * f64::from(*v);
+    let mean_x = x.iter().map(power).sum::<f64>() / n;
+    let mean_y = y.iter().map(power).sum::<f64>() / n;
+    let together = x
+        .iter()
+        .zip(y)
+        .map(|(p, q)| (power(p) - mean_x) * (power(q) - mean_y))
+        .sum::<f64>()
+        / n;
+    if together > 0.0 {
+        (10.0 * together.log10()) as f32
+    } else {
+        f32::NEG_INFINITY
+    }
 }
 
 pub(crate) const MEASURE: (u32, u32) = (96, 54);
