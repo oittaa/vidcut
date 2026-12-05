@@ -3,7 +3,7 @@
 - The Audio Transitions bin and the Audio FX bin of the Effects Library: the crossfades and the audio plugins (p. 803).
 - The sort menu of the bin list of the Effects Library (p. 802). Measure its categories.
 - Column layouts of the Edit Index: Create, call up and Delete Column Layout (p. 806).
-- Show Flags in the Edit Index, with the flags.
+- The Show Flags filter of the Edit Index (pp. 807, 1012).
 - The Tracks tab of the Index: the Color column, Change Track Color, the drag of # and the Monitor and ADC columns (p. 808).
 - The Markers tab of the Index: the clip markers, the Thumbnail view and Export as PDF (pp. 809–810).
 - Measure the # of the audio clips, titles, generators and transitions in the Edit Index, and the order of the rows (p. 805).
@@ -17,10 +17,9 @@
 - Full track headers: color, Source Track Selector, Lock, Sync Lock, Auto Select, Solo, Enable or Mute, type, name and clip count (pp. 823–824, 849–850, 903–908).
 - The edit buttons of the toolbar (p. 828).
 - The preference "Timeline overlay retains the last performed action" (p. 820).
-- Insert on the Edit page cuts and moves the clips of all tracks (1 case). vidcut moves only Track 1.
 - Measure a drop from the Media Pool with Ctrl or Shift held.
-- Insert, Overwrite, Replace, Fit to Fill, Place On Top, Ripple Overwrite and Append at End, with F9 to F12 (pp. 889–890, 981–992).
-- Three- and four-point edits, split marks and preview marks (pp. 973–977).
+- Split marks and preview marks (pp. 973–974, 977).
+- Sync Lock and Auto Select for each track (p. 1075). An Insert of the Edit page leaves a track whole only when both are off.
 - Drag and drop of the Edit page: overwrite, Alt or Shift for picture or sound only, new tracks (pp. 890–896).
 - A slide of several selected clips with the Trim tool: contiguous clips slide as one (p. 1083).
 - A ripple of a gap with the Trim tool (p. 1062).
@@ -41,12 +40,10 @@
 - Measure a Shift-click on a volume keyframe of another clip, and if the other selected keyframes stay (p. 1112).
 - Measure an Alt-drag on the volume overlay: whether it changes the level of the new keyframe, or only its time (p. 1113).
 - Measure which clip takes the volume keyframes that are copied on the timeline and pasted (p. 1113).
-- The Keyframe Editor in a window of its own (pp. 1258, 1260).
 - The Curve Editor button of an audio clip opens an audio Curve Editor (pp. 1109, 1112).
 - Match Frame, Paste Insert and Ripple Cut (pp. 953–954, 1031–1033).
 - Clear All in the Flag dropdown of the toolbar, to take the flags off the selected clips (p. 1012).
 - Measure the first current color of the Flag button.
-- The Show Flags filter of the Edit Index (p. 1012).
 - Measure whether an OTIO file keeps the flags of a clip.
 - Option and a double-click on a clip open a match frame of the clip (p. 947).
 - Take selectors and nested timelines (pp. 1050–1058).

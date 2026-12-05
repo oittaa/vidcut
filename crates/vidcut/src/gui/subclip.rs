@@ -1,5 +1,6 @@
 use eframe::egui::{self, Key};
 use serde_json::json;
+use vidcut_core::model::Marks;
 use vidcut_core::request::ViewerMode;
 use vidcut_core::shortcuts::Action;
 use vidcut_core::time::{Rational, format_timecode, parse_counter};
@@ -60,14 +61,23 @@ impl Workspace {
         self.snap.source_at().map(|(media, _)| media)
     }
 
-    pub(super) fn marked_range(&self, media: &str) -> (i64, i64) {
-        let marks = match self.snap.open_timeline_clip() {
+    fn source_marks(&self, media: &str) -> Marks {
+        match self.snap.open_timeline_clip() {
             Some(t) if t.media == media => t.marks.clone(),
             _ => self
                 .project()
                 .and_then(|p| p.media(media).map(|m| m.marks.clone()))
                 .unwrap_or_default(),
-        };
+        }
+    }
+
+    pub(super) fn backtimed(&self, media: &str) -> bool {
+        let marks = self.source_marks(media);
+        marks.mark_in.is_none() && marks.mark_out.is_some()
+    }
+
+    pub(super) fn marked_range(&self, media: &str) -> (i64, i64) {
+        let marks = self.source_marks(media);
         (
             marks.mark_in.unwrap_or(0),
             marks.mark_out.unwrap_or(self.clip_frames(media)),

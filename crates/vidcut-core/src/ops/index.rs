@@ -251,10 +251,11 @@ fn clip_markers<'a>(p: &'a Project, c: &Clip) -> impl Iterator<Item = &'a Marker
 }
 
 fn colors(p: &Project, c: &Clip) -> String {
+    let flags = (p.media(&c.media).into_iter()).flat_map(|m| m.flags.iter());
     let mut out: Vec<&str> = Vec::new();
-    for k in clip_markers(p, c) {
-        if !out.contains(&k.color.as_str()) {
-            out.push(&k.color);
+    for color in flags.chain(clip_markers(p, c).map(|k| &k.color)) {
+        if !out.contains(&color.as_str()) {
+            out.push(color);
         }
     }
     out.join(", ")

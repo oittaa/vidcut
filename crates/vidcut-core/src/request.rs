@@ -1162,6 +1162,10 @@ pub enum Request {
         /// `true` keeps the timeline In and Out.
         #[serde(default)]
         keep_marks: bool,
+        /// A picture goes after the last clip of the timeline, on any
+        /// track, as Append at End on the Edit page.
+        #[serde(default)]
+        across: bool,
     },
     /// Smart Insert (F9): at the edit point nearest `playhead`. With timeline
     /// marks, at the timeline In, or backtimed to a lone Out; In and Out cut
@@ -1192,6 +1196,23 @@ pub enum Request {
         /// clip at the end of V1.
         #[serde(default)]
         gap: bool,
+        /// Open every unlocked track, as Insert on the Edit page: a clip
+        /// across the frame is cut, and the clips after it move right by
+        /// the length of the new clip. It goes in at its frame, also past
+        /// the end of V1. Not with `gap`.
+        #[serde(default)]
+        across: bool,
+    },
+    /// Fit to Fill (Shift+F11): the source fills the timeline In–Out, else
+    /// the clip or gap at `at` on the target track. A lone In or Out does
+    /// not count. Its speed changes to fit. It writes over the range, and
+    /// nothing moves. The marks clear after the edit.
+    #[serde(rename = "edit.fit_to_fill")]
+    EditFitToFill {
+        #[serde(flatten)]
+        source: SourceParams,
+        #[serde(default)]
+        at: Option<TimeSpec>,
     },
     /// Overwrite (F10): at the timeline In, backtimed to a lone Out, or at
     /// `at`. In and Out cut the clip to their length. Past the end of V1, it
@@ -9425,12 +9446,16 @@ pub enum GuiPanel {
     /// The Inspector tab, in the Media tab's place: the transform, crop
     /// and Dynamic Zoom of the selected clips, as numbers to type or drag.
     Inspector,
-    /// The Keyframes tab, in the Media tab's place: the keyed values of
-    /// the first selected clip.
+    /// The Keyframes tab: the keyed values of the first selected clip. On
+    /// the Edit page it is a panel of its own at the left of the viewers.
+    /// On the other pages it takes the Media tab's place.
     Keyframes,
     /// The keyframe tray under the timeline's tracks: the keyed values of
     /// the first selected clip, on the timeline's time.
     KeyframeTray,
+    /// The Keyframes tab in a window of its own, on the Edit page. Closing
+    /// it puts the tab back in its panel.
+    KeyframeWindow,
     /// The viewer's Transform handles on the selected clip: move, zoom,
     /// stretch and turn its picture.
     Transform,
@@ -9580,7 +9605,7 @@ pub enum IndexColumn {
     Codec,
     SourceFps,
     Resolution,
-    /// The colors of the markers in the clip.
+    /// The colors of the flags of the clip, then those of the markers in it.
     Color,
     /// The notes of the markers in the clip: those of its media, then
     /// those of the timeline.
@@ -9877,6 +9902,11 @@ pub struct SourceParams {
     /// Tracks on Edit off, that sound track is left out.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub source_tracks: BTreeMap<String, Option<String>>,
+    /// The source has an Out and no In. With a timeline In and Out, the
+    /// source Out goes on the timeline Out, and the timeline marks give the
+    /// length.
+    #[serde(default)]
+    pub backtime: bool,
     /// A part of the Multi Source viewer: the frames left empty before the
     /// clip. `edit.append`, `edit.smart_insert`, `edit.ripple_overwrite` and
     /// `edit.place_on_top` read it. With it, `edit.place_on_top` keeps the
