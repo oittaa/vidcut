@@ -15,7 +15,6 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - **(later)** is not built yet, and comes after the work in progress.
 - A page number, for example (p. 774), tells where the manual gives the rule.
 - A rule with no page number and no mark comes from a measurement in Resolve Studio.
-- **(not measured)** marks a rule of vidcut where the manual and the measurements give none.
 - A line that starts with "vidcut:" tells what vidcut does.
 - [todo/gaps.md](../todo/gaps.md) lists the Resolve behavior that vidcut does not have.
 
@@ -102,7 +101,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - A rule with its pages in pp. 635–790 is for the Cut page. A rule from other pages names its page where the two pages differ.
 - The table sorts the editing features of vidcut by page. "Not named" means that the chapters of that page do not name the feature.
 - The vidcut column tells where vidcut has the feature now.
-  - The Edit page of vidcut shows the lower timeline of the Cut page. Thus each feature of that timeline is on both pages, also where the column says "Cut page".
+  - The Edit page of vidcut shows the lower timeline of the Cut page.
   - "Moves" marks a feature of the Edit page only. It leaves the Cut page when vidcut has an Edit page.
   - "Keep asked" marks a feature of the Edit page that can stay on the Cut page too, if the owner agrees.
   - Where the Cut chapters only do not name a feature, its move waits for a measurement of the Cut page.

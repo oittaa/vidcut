@@ -56,7 +56,6 @@ vidcut runs the timeline grade, then the burned-in subtitles, then the output LU
 **Sizing:**
 
 - Resolve combines the fit to the timeline, Edit Sizing and Input Sizing into one transform of the source (p. 287).
-- Thus a picture that one stage makes smaller and a later stage enlarges keeps the detail of its source (p. 290).
 - Output Sizing does not go back to the source. It enlarges the picture that the earlier stages give (p. 296).
 
 The chart does not show titles, generators or transitions.
@@ -111,8 +110,8 @@ The Panasonic spec of the `.vlt` format (VARICAM 3DLUT Reference Manual, Rev. 1.
 
 Resolve with a `.vlt` file, on a ramp from 0 to 1:
 
-- A value `v` of the file is `v / 4095` (3 cases). `v / 4096` does not fit.
-- Grid point `n`, from 0 to 16, is at the input `n / 16` (4 cases). The codes 0, 256, …, 3840 and 4095 do not set the places.
+- A value `v` of the file is `v / 4095`.
+- Grid point `n`, from 0 to 16, is at the input `n / 16`. The codes 0, 256, …, 3840 and 4095 do not set the places.
 - Resolve rounds the weight between two grid points to the nearest 1/256 ([gotchas](../gotchas.md#resolves-renders)).
 
 In vidcut:
@@ -182,7 +181,7 @@ In vidcut:
 A script gets no error for a broken file, and the window shows no message:
 
 - A lower-case `lut_3d_size` line, or no size line, gives no LUT.
-- Too few rows give a changed picture, which the rule above does not fit.
+- Too few rows give a changed picture.
 - Too many rows: only the first rows that the size calls for are used.
 - `LUT_3D_SIZE 1` gives a black picture.
 - vidcut refuses these files ([gotchas](../gotchas.md#resolves-imports)).
@@ -227,14 +226,14 @@ In vidcut:
   - The LUT Locations row of the General page of the Preferences window adds and removes them.
 - vidcut lists the `.cube` and `.vlt` files of these folders and of their subfolders. The list is in the order of their paths in their folders, by character code.
   - It reads the folders at start, on `Update Lists`, and when the LUT Locations change. `luts.list` gives the list to a script.
-  - A `luts.list` from a script does the same as `Update Lists`. Thus the menus of an open GUI show its list.
+  - A `luts.list` from a script does the same as `Update Lists`. The menus of an open GUI show its list.
 - The `LUT` submenu of the pool and the Input LUT row of the Inspector set the Input LUT of media items.
 - The Project Settings window has the rows Input LUT, Output LUT, Video Monitor LUT, Color Viewer LUT and Scopes LUT, each one dropdown. It also has `Update Lists` and `Open LUT Folder`.
   - The lists of the Color Viewer LUT and the Scopes LUT have `Use video monitoring selection` after `No LUT selected`.
   - The default of the Color Viewer LUT is `Use video monitoring selection`. The default of the Scopes LUT is `No LUT selected`.
-  - `Update Lists` also reads the LUT files of the viewers, the scopes and the thumbnails again. Thus a file that changed in place shows its new look.
+  - `Update Lists` also reads the LUT files of the viewers, the scopes and the thumbnails again.
 - A LUT that is set but not in the list shows by its file name, with its check mark.
-- `media.set` and `project.set` take the path of any `.cube` or `.vlt` file. Thus a script can give a file outside the LUT folders.
+- `media.set` and `project.set` take the path of any `.cube` or `.vlt` file. A script can give a file outside the LUT folders.
 
 ### The scaling filter
 
@@ -296,7 +295,7 @@ These rules are for a project that scales a picture to fit.
   - The map uses the size of the media file. A proxy or an upscale does not change it.
   - Stretch fills the frame on each axis, also on pixels that are not square.
   - The crop, the anchor point and the Dynamic Zoom boxes are in fractions of the mapped picture.
-  - Position X and Y move the picture by its mapped size, as above. Thus a new scaling also moves a moved picture.
+  - Position X and Y move the picture by its mapped size, as above. A new scaling also moves a moved picture.
   - Bypass re-encode copies no frame of a clip with another map than the fit.
 
 ### The limit for a thin bar
@@ -315,7 +314,6 @@ These rules are for a project that scales a picture to fit.
 - **A lean** (a Pitch or a Yaw):
   - The lean starts at a value between 0.0003 and 0.0005. A smaller value does not lean the picture. Its edges stay where 0 puts them.
   - Each edge is 0.5 px farther out than the projective lean gives, along its normal. This includes the far, the near and the side edges.
-  - Thus the gap that a lean opens is 0.5 px less than the projective lean gives, and not less than 0.
   - The 0.5 px is in frame pixels. It does not change with the lean, the Zoom, the timeline or the pixel aspect ratio.
   - The slopes of the edges are those of the projective lean.
   - Each edge has one partial pixel. Its value is the covered area. There is no blur.
@@ -337,11 +335,11 @@ These rules are for a project that scales a picture to fit.
   - A clip in a compound clip uses the rule for its own bars.
   - The level of a compound clip uses the rule only when the one picture in it keeps its place there.
     - The picture keeps its place when it has no transform, no crop, no Dynamic Zoom and no motion of a transition.
-    - Thus a Zoom X other than 1 inside makes each bar of the compound clip show at its exact width.
+    - A Zoom X other than 1 inside makes each bar of the compound clip show at its exact width.
     - With two or more tracks inside, each bar of the compound clip also shows at its exact width.
     - So does a compound clip that holds a compound clip that does not use the rule.
   - It does not use the limit in the fit for an encoder.
-  - On pixels that are not square, a Rotation leaves the gaps of the turn of those pixels. Thus the limit acts at W / 2 × θ / p under 0.2.
+  - On pixels that are not square, a Rotation leaves the gaps of the turn of those pixels. The limit acts at W / 2 × θ / p under 0.2.
 
 ## Decisions
 

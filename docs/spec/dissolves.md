@@ -25,7 +25,7 @@
   - A tooltip shows the move of the edge and the new length. The drag also selects the dissolve.
   - Each of these also acts on the Cross Fade at the edit.
 - **How it plays** (pp. 747, 760, 1159, 1173):
-  - Each clip shows its media past its edge. Thus a dissolve is as long as the clips have frames there.
+  - Each clip shows its media past its edge.
   - Pictures cross in a straight line. At a gap, they cross from or to black.
   - The level of a Cross Fade at its middle is +3, 0 or −3 dB.
 - **A Dip To Color Dissolve** (p. 1165):
@@ -40,14 +40,12 @@
     - With no outgoing clip, it is the mode of the incoming clip.
     - With the mode Normal, a frame is level × the frame without the dip + (1 − level) × the color.
     - The mix keeps values below 0 and above 1. Only the output clips them.
-    - Thus the tracks below fade to the color and back around a clip with a Zoom below 1. They also do so under a clip with an Opacity below 100.
     - With no tracks below, black takes the place of the tracks below.
-    - Thus the area around a clip with a Zoom below 1 fades from black to the color and back.
     - In an export with alpha, the color has an alpha of 1 − level there. This is also true of a dip to black.
     - A dip with a clip on one side only has no picture in its other half. The frame without the dip is then the tracks below.
     - A dip at an edge of a compound clip acts as the same dip at an edge of a plain clip.
     - A compound clip with the dip inside it makes its own picture first, with the dip in it.
-    - Its zoom, its opacity and its composite mode then place that picture. Thus the tracks below do not fade around it or under it.
+    - Its zoom, its opacity and its composite mode then place that picture.
   - A request makes it: `{"type": "dip_to_color", "color": "#rrggbb"}`.
   - An OTIO file holds it as a Dip To Color Dissolve, with the color as its `color` value ([gotchas](../gotchas.md#resolves-otio-files)).
 - **An Edge Wipe** (p. 1170):
@@ -59,7 +57,7 @@
   - The edge moves evenly from the first corner of the frame that it touches to the far corner. It moves by the progress of the transition.
   - Ease and Transition Curve give the progress, as for a Push. With Ease None, frame f of N frames is at f/N of the way.
   - Border puts a band of Color on the edge, centered on it. Its width is a part of the timeline width. Color is white unless set.
-  - The band makes the way of the edge longer by the width of the band. Thus no band shows on the first frame.
+  - The band makes the way of the edge longer by the width of the band.
     - The middle of the band starts half a band before the first corner. It ends half a band past the far corner.
   - Feather fades the incoming picture into the outgoing picture linearly across the band. The band then shows no color.
   - The edge has no smoothing. Each pixel shows one side.
@@ -105,7 +103,7 @@
     - A side with Inspector values morphs as it shows, for example with a Pan, a Zoom or an Opacity. A bar is black in the morph.
     - A side played backward morphs.
     - A clip in a compound clip morphs.
-    - A gap is a black picture. Thus a Smooth Cut at the end of a clip is a morph into black.
+    - A gap is a black picture.
     - Over other tracks a gap is clear. The tracks below show through by the level of the transition.
   - A side that is not opaque over the whole frame, over other tracks:
     - The tracks below show through. The alpha of the morph is the alpha of the two sides, mixed by the level of the transition.
@@ -186,7 +184,7 @@
   - A Cross Fade gives the incoming sound √x (+3 dB), x (0 dB) or x^1.5 (−3 dB) at x of the way.
   - The outgoing sound gets the same of 1 − x.
   - The Cross Fade has no de-click at its edges.
-  - The manual names no track for the edit nearest the playhead. Thus it is the edit of Track 1 (D36).
+  - The manual names no track for the edit nearest the playhead. It is the edit of Track 1 (D36).
   - Ctrl+T on selected clips puts a dissolve on both edges of each clip, on its track.
   - An edit between two selected clips gets one dissolve.
   - A new dissolve is one second long.

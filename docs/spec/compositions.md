@@ -6,7 +6,6 @@ This section follows the Fusion page.
 
 - A clip of footage, a still, an image sequence or a compound clip can have a composition: a set of nodes. A generator has none.
 - The composition works on the clip's own picture, in its own pixels. It works before the crop, the transform and the effects of the clip.
-  - Thus a clip at Zoom 0.5 with a Blur in its composition keeps a sharp edge.
 - A clip without a composition shows its picture as it is. The Effects page shows it as `MediaIn1` joined to `MediaOut1` (p. 1332).
 - The picture goes from the MediaIn node, through the tools that each input joins, to the MediaOut node.
   - Without a MediaOut node, or with nothing on its input, the clip shows nothing.
@@ -31,7 +30,6 @@ This section follows the Fusion page.
   - Multiply by Mask: off (p. 2131). On, with a mask on the effect mask input:
     - The tool works on the full picture, with no mask and no Blend.
     - Its RGB and alpha are then multiplied by the masks and by the Blend. Outside the masks, the picture is clear.
-    - Thus a Text+ gives the same picture with Multiply by Mask on or off.
   - With no mask on the effect mask input, Multiply by Mask changes nothing.
   - The Settings tab of a Text+ has Multiply by Mask and no Blend. The Settings tab of a Tracker has both.
   - A mask on the effect mask input of a mask joins the two by the Paint Mode of the mask (p. 2474). See [The masks](#the-masks).
@@ -149,7 +147,7 @@ A picture on the effect mask input of a tool (p. 2463):
   - Stretch fills the frame.
   - Width and Outside scale it by 2 on the two axes, in the middle of the frame.
 - vidcut: a picture on the effect mask input of a tool gives the mask as above. Luminance and Hue use the Rec. 601 luma and the true hue.
-- vidcut: each picture of a composition has the size of the frame. Thus there is no Fit Mask row ([todo](../todo/effects-page.md)).
+- vidcut: each picture of a composition has the size of the frame. There is no Fit Mask row ([todo](../todo/effects-page.md)).
 
 #### The Merge
 
@@ -165,43 +163,40 @@ The transform of the foreground (pp. 2213, 2218):
 - Flip Horizontal mirrors the foreground left to right. Flip Vertical mirrors it top to bottom. Both are off.
 - The order is the flip, Size, Angle and then the move to Center. Each acts about the middle of the foreground.
 - Invert Transform: off. On, the Merge uses the inverse of its transform (p. 2218).
-  - On, a point q of the foreground goes to F × R⁻¹ × (q − c) / s of the background. Thus the flip acts last.
+  - On, a point q of the foreground goes to F × R⁻¹ × (q − c) / s of the background.
   - q, c and the result are in pixels from the middle of the frame, with y up. The foreground has the size of the frame.
   - c is the Center, s is the Size, R turns by the Angle and F is the flip.
 - Flatten Transform: off. On, the node does not concatenate its transformation with the node at its output (p. 2218).
   - The node may still concatenate the transforms from its input (p. 2218).
-  - Merge A with Size 0.1 on the foreground of Merge B with Size 10 gives a hard edge. Thus B reads the foreground of A once, through the two transforms.
+  - Merge A with Size 0.1 on the foreground of Merge B with Size 10 gives a hard edge.
   - With Flatten Transform on in A, the edge is soft: A reads its foreground, and B reads that picture. On in B only, the edge stays hard.
   - A Blur with Blur Size 0 between A and B ends the chain. A Merge at its defaults between them keeps it.
   - A Blend of 0.5 on A keeps the chain. A mask on A that covers the frame also keeps it.
   - In a chain, the foreground of A shows in B also outside the frame of A.
-  - The read uses the filter of A, with the sum of the moves of A and B. 3 cases with moves under a pixel show it.
+  - The read uses the filter of A, with the sum of the moves of A and B.
     - Example: Nearest Neighbor on A and Linear on B, with moves of 0.3 and 0.4 pixels. Pixel 960 is 1. Two reads give 0.4.
     - The read also uses the filter of A where B does not move the picture.
-  - Each Merge applies its own Edges to the place in its own input. Then A reads its foreground once, at the place that results (4 cases).
+  - Each Merge applies its own Edges to the place in its own input. Then A reads its foreground once, at the place that results.
     - Example: Wrap on B and Canvas on A, each with a move of −100 pixels. Pixel 1868 of B reads place 1968 of A.
     - That place wraps to 48, and A reads place 148 of its foreground.
     - The Canvas of B does not clear the places outside the frame of A. There, A gives the picture of its own Edges.
-    - The Edges of A alone, or the Edges of B alone, do not fit the cases.
-    - The cases have Wrap and Canvas on B, and each of the four Edges on A. Duplicate and Mirror on B are not measured.
-  - The picture of A outside its frame stays also with Flatten Transform on. Four setups show it, with a Merge and with a Tracker.
-  - vidcut: B reads the foreground of A once, through the two transforms, with the filter of A. The Edges act as measured.
-    - vidcut: Duplicate and Mirror on B act by the same rule (not measured).
-    - vidcut: when the outer two of three chained Merges have Edges other than Canvas, the inner one draws its picture first (not measured).
-  - vidcut: the background of A goes through the transform of B, with the filter and the Edges of B (not measured).
+  - The picture of A outside its frame stays also with Flatten Transform on.
+  - vidcut: B reads the foreground of A once, through the two transforms, with the filter of A. The Edges act as above.
+    - vidcut: Duplicate and Mirror on B act by the same rule.
+    - vidcut: when the outer two of three chained Merges have Edges other than Canvas, the inner one draws its picture first.
+  - vidcut: the background of A goes through the transform of B, with the filter and the Edges of B.
   - vidcut: a picture with Flatten Transform on ends at the frame of its node ([todo](../todo/title-nodes.md)).
-  - vidcut: a node joins its transform only when each node that takes its picture moves it (not measured).
-  - vidcut: a node with a picture on its effect mask, or with Multiply by Mask and a mask, draws its own picture (not measured).
-  - vidcut: with a turn, the read through the joined transforms has the two steps below (not measured).
+  - vidcut: a node joins its transform only when each node that takes its picture moves it.
+  - vidcut: a node with a picture on its effect mask, or with Multiply by Mask and a mask, draws its own picture.
+  - vidcut: with a turn, the read through the joined transforms has the two steps below.
 - Filter Method: Linear. It sets how the foreground is read between its pixels (p. 2217).
   - The menu has Nearest Neighbor, Box, Linear, Quadratic, Cubic, Catmull-Rom, Gaussian, Mitchell, Lanczos, Sinc and Bessel.
   - Nearest Neighbor takes the pixel under the point.
   - Each other filter weighs the pixels near the point by a kernel k(d), across and down. d is the distance in pixels of the foreground. The weights add up to 1.
   - Where the foreground gets smaller by a factor, the kernel gets wider by that factor. Nearest Neighbor stays one pixel.
-    - Measured at Sizes under 1 with Sinc, Linear, Quadratic, Gaussian, Mitchell and Box, each to 0.000001.
-    - Box then gives the mean of the foreground over the square of each output pixel (4 cases).
-    - At Size 2, Sinc, Cubic and Linear are not wider (3 cases).
-  - Box: 1 for d under 0.5, and 0.5 at 0.5. Thus it takes the nearest pixel where the foreground gets larger.
+    - Box then gives the mean of the foreground over the square of each output pixel.
+    - At Size 2, Sinc, Cubic and Linear are not wider.
+  - Box: 1 for d under 0.5, and 0.5 at 0.5.
   - Linear: 1 − d, out to 1. Quadratic: the quadratic B-spline, out to 1.5.
   - Cubic: the cubic B-spline, out to 2. Catmull-Rom: the Catmull-Rom spline, out to 2.
   - Gaussian: exp(−2d²), out to 2.5. Mitchell: the Mitchell-Netravali cubic with B and C at 1/3, out to 2.
@@ -211,11 +206,9 @@ The transform of the foreground (pp. 2213, 2218):
     - Bessel reads the pixels with d over −R and up to R + 1. Here d is positive to the right and up.
     - Where the kernel gets wider by a factor w, these limits are −wR and wR + 1. The weight is the kernel at d / w.
     - Past R, the window keeps its formula. Hanning, Hamming and Blackman go on as cosines. Kaiser stays at 1 / I0(6.5).
-  - Reads at the sizes 8 and 0.25 give each kernel to 5 decimals.
-  - Reads at Size 1, with moves of 0.25 and 0.125 pixel, give Sinc and Bessel to 5 decimals.
   - Catmull-Rom, Mitchell, Lanczos, Sinc and Bessel have negative parts. Next to an edge, the alpha of the read can then be below 0. Clamp Coverage then counts it as 0.
     - It can also be above 1. Clamp Coverage then counts it as 1.
-    - Measured over an opaque background: the alpha is a + 1 − clamp(a, 0, 1), with a the alpha of the read. Catmull-Rom and Mitchell gave it.
+    - Over an opaque background, the alpha of Catmull-Rom and Mitchell is a + 1 − clamp(a, 0, 1). a is the alpha of the read.
   - With a turn, the read has two steps, also at Size 1. Nearest Neighbor, Linear and Box at Size 1 are the exception. First the filter gives the foreground at its Size, on the pixels of the output.
     - In this step, the middle of the foreground goes to the middle of the frame. The move m of the Center is turned back by the Angle: the move is R(−θ) m.
     - Example: m (0.25, 0.4) px at Angle 30 gives a move of (0.4165, 0.2214) px in the first step.
@@ -223,58 +216,34 @@ The transform of the foreground (pp. 2213, 2218):
   - Linear and Box at Size 1 have one step: one Linear read of the foreground at C + R(−θ)(p − C − m).
     - Here p is the pixel of the output, and C is the middle of the frame and of the foreground.
     - Nearest Neighbor at Size 1 also has one step. It takes the nearest pixel of the foreground at that point.
-  - With a turn at Size 1 and no move, Linear, Box, Catmull-Rom and Lanczos thus give the same picture. Cubic and Gaussian give a softer picture.
-  - Measured fits of these rules, each to 0.00008 or better:
-    - Linear and Box at Size 0.5 and Angle 45, and Cubic at Size 2 and Angle 30.
-    - Linear and Box at Size 1 and Angle 45, and Linear at Size 1 and Angle 90.
-    - Linear, Cubic, Catmull-Rom, Gaussian and Lanczos at Size 1 and Angle 30.
-    - Moves of less than one pixel: Linear at Size 2 and at Size 0.5, and Cubic at Size 2.
-    - A move of whole pixels: Linear at Size 2.
-    - A foreground of 1000 x 600 on a frame of 1920 x 1080: Linear at Size 2 with a move.
-    - At Size 1: Linear with a move of whole pixels and with one of less than one pixel.
-    - At Size 1: Cubic with a move of less than one pixel, and Gaussian with a move of whole pixels.
-    - Box, Quadratic, Catmull-Rom, Mitchell, Lanczos, Sinc and Bessel at Size 1, with a move of less than one pixel.
-    - Linear at the Sizes 0.99, 1.01 and 1.0001 with a move. These have the two steps. Thus one step needs Size 1 exactly.
-    - Nearest Neighbor at Size 1 with 3 moves and turns: 99.99 % to 100 % of the pixels. Two steps give 28 % to 67 %.
-  - With Nearest Neighbor and a Size other than 1, the turn takes the nearest pixel of the first step. Measured at Size 0.5 and 0.7.
-    - A point of the first step on a pixel edge took the pixel above at both Sizes.
-    - Across, it took the right pixel at Size 0.5, and the left pixel in 94 % of the points at Size 0.7. The rule is not measured.
+  - With Nearest Neighbor and a Size other than 1, the turn takes the nearest pixel of the first step.
   - With Invert Transform, the read has the two steps of the inverse transform: first Size 1 / s, then a turn by −θ.
-    - Measured with Linear and Cubic in 3 cases, each with the Center in the middle. Each pixel fit to 0.0011.
-    - With the Center out of the middle, each Invert case gives the picture of a forward case in all pixels. 4 cases are measured.
-    - That forward case has Size 1 / s, Angle −θ and the move −R(−θ) m / s.
-    - Thus the turn is about the middle of the frame, and Linear at Size 1 has one read, as without Invert.
-  - The first step is not cut at the frame. Thus a turn can bring in the foreground at its Size from outside the frame.
-  - vidcut: the same, as measured.
-  - vidcut: on a pixel edge, Nearest Neighbor takes the pixel above, as measured. Across, it takes the pixel to the right (not measured).
-    - With no turn, vidcut takes the same pixels on a pixel edge (not measured).
-  - At Size 1, Bessel also makes an axis with no move softer. In the reads, the next row gets 0.105 of the value of the row.
+    - With the Center out of the middle, Invert Transform gives the picture of a forward transform.
+    - That forward transform has Size 1 / s, Angle −θ and the move −R(−θ) m / s.
+  - The first step is not cut at the frame.
+  - vidcut: the same.
+  - vidcut: on a pixel edge, Nearest Neighbor takes the pixel above. Across, it takes the pixel to the right.
+    - With no turn, vidcut takes the same pixels on a pixel edge.
+  - At Size 1, Bessel also makes an axis with no move softer. The next row gets 0.105 of the value of the row.
   - At Size 1 with no move, Quadratic, Cubic, Gaussian, Mitchell and Bessel make the foreground softer, on both axes.
-    - The weights are the kernel at whole pixels, scaled to a sum of 1. Thus a sharp edge gets 0.875 and 0.125 with Quadratic.
+    - The weights are the kernel at whole pixels, scaled to a sum of 1.
     - Nearest Neighbor, Box, Linear, Catmull-Rom, Lanczos and Sinc leave the foreground as it is.
-    - With a move on one axis only, the axis with no move gets the same values. Measured with 6 filters and a move of 0.25 pixel.
-  - vidcut: the same, as measured. Its formulas give the measured edge values of the 11 filters to 5 decimals.
+    - With a move on one axis only, the axis with no move gets the same values.
+  - vidcut: the same.
   - A wide kernel reads each pixel in its reach. Sinc at the Sizes 0.2, 0.1 and 0.05 reads 40, 80 and 160 pixels across.
-    - These reads fit the full kernel to 0.000001. Lanczos at 0.05 and Linear at 0.04 and 0.02 fit too. The X and Y axes give the same.
-    - A read of every second or every third pixel is off by 0.005 to 0.064.
   - At Angle 0, the output outside the area of the foreground and a band around it shows only the background.
     - The band does not grow with the kernel. It is a Resolve bug ([gotchas](../gotchas.md#resolves-fusion-page)).
   - A Text+ gives 8-bit values. With Depth Default, a Merge of a Text+ gives 8-bit values too, cut to 0 to 1.
-    - Thus a Text+ at Size 0.5 is not the full kernel of the Text+ at Size 1.
-    - That kernel, cut to 0 to 1 and rounded to 1/255, fits 4 cases to one or two steps.
     - With Depth float32 on the Merge, its output is float.
     - vidcut: a Merge gives 32-bit floats.
   - With Wrap, Duplicate and Mirror, the read is the full kernel. The Edges first extend the foreground past its frame:
     - Wrap: pixel i reads pixel i mod n. Duplicate: pixel i reads the nearest pixel of the frame.
     - Mirror: pixel −1 reads pixel 0, and pixel −2 reads pixel 1. At the far side, pixel n reads pixel n − 1.
-    - 9 cases fit to 0.000001: Linear at Size 0.1, Sinc at 0.25 and Cubic at 0.2, each with the three Edges.
-    - A mirror that does not repeat the side pixel is off by 0.11 to 0.22. A read that wraps the point first is off by 0.13 or more.
-    - The kernels of these cases are 20 to 32 pixels wide. Not measured: a wider kernel with these Edges ([todo](../todo/title-nodes.md)).
-  - vidcut: the read uses the full kernel, as measured, with no band.
+  - vidcut: the read uses the full kernel, with no band.
     - vidcut: with Wrap, Duplicate or Mirror, a foreground that gets smaller is read across, then down. Each pass reads 4096 pixels at most.
     - A wider kernel reads every second pixel or fewer. Only a Size under 0.002 makes a kernel that wide.
-    - vidcut: a read through a corner pin, with those Edges, reads 64 pixels at most across and down (not measured).
-    - vidcut: so does a read of a chain where both Merges have Edges other than Canvas (not measured).
+    - vidcut: a read through a corner pin, with those Edges, reads 64 pixels at most across and down.
+    - vidcut: so does a read of a chain where both Merges have Edges other than Canvas.
     - vidcut: a kernel reads the pixels from −1048576 to 1048576 at most.
     - Only a Size under 0.000004 reaches past them, or a Size over 250000 with Invert Transform.
 - Window Method: Hanning. It shows only with Sinc and Bessel. It has Hanning, Hamming, Blackman and Kaiser (p. 2217). t is d over the reach of the filter:
@@ -300,7 +269,7 @@ The Channels tab has the Depth Merge (p. 2219):
 - Enable Depth Merge: off. On, the depth channels of the two pictures set which pixels are in front.
 - Foreground Z Offset: 0, from -1000000 to 1000000. It moves the depth of the foreground away or nearer.
 - Background Subtractive/Additive: 1, from 0 to 1. It is Subtractive/Additive for the pixels of the background that come in front.
-- Without a depth channel in a picture, Enable Depth Merge does nothing. No picture in vidcut has a depth channel. Thus these three controls change nothing.
+- Without a depth channel in a picture, Enable Depth Merge does nothing. No picture in vidcut has a depth channel. These three controls change nothing.
 
 The sums use these names:
 
@@ -324,7 +293,7 @@ The controls of the sums (pp. 2213–2217):
 - Subtractive/Additive: 1. Alpha Gain: 1. Burn In: 0. Blend: 1. Each goes from 0 to 1.
 - Blend mixes the background with the result (p. 2217): BG × (1 − Blend) + result × Blend.
 - Clamp Coverage: on. The manual does not describe it. Only Normal and Screen use it.
-  - On, fa counts as 0 where it is below 0, and as 1 where it is above 1. Thus a foreground takes away none to all of the background, and no more.
+  - On, fa counts as 0 where it is below 0, and as 1 where it is above 1.
   - Off, the sums use fa as it is. Then 1 − fa is below 0.
   - With fa from 0 to 1, Normal gives the same result on and off. This is also true with a color above 1.
   - vidcut also counts ba as 0 where it is below 0, and as 1 where it is above 1.

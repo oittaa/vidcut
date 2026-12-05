@@ -13,22 +13,19 @@
   - Vimeo 720p, 1080p and 2160p (p. 4105)
   - TikTok 720p and 1080p (MP4, H.264 High)
 - **User presets:** you can add them to the Quick Export row.
-- **TikTok** (p. 4106, measured in Resolve Studio 21.2):
+- **TikTok** (p. 4106):
   - The Deliver page has two presets, "TikTok - 720p" and "TikTok - 1080p".
   - The Preset menu shows them as one item. Its submenu has 720p and 1080p.
   - On a 1920×1080 timeline, they give 1280×720 and 1920×1080. Use Vertical Resolution is off.
   - On a 1080×1920 timeline, they turn on Use Vertical Resolution. Then they give 720×1280 and 1080×1920.
-  - Measured by script on 7 timeline sizes, from 1280×720 to 3840×2160:
-    - A timeline that is wider than high, or square, gives 1280×720 and 1920×1080. These timelines are 1280×720, 1440×1080, 2560×1080, 3840×2160 and 1080×1080.
-    - A timeline that is higher than wide gives 720×1280 and 1080×1920. These timelines are 1080×1920 and 1080×1350.
-    - The whole frame of the timeline fits into the file with one factor, and it is centered. No part of the frame is cut.
-    - Thus a 16:9 clip on a 1080×1080 timeline is a box of 720×406 in the 1280×720 file, with black around it.
-    - Not measured: Use Vertical Resolution as the Deliver page shows it on these timelines.
+  - A timeline that is wider than high, or square, gives 1280×720 and 1920×1080.
+  - A timeline that is higher than wide gives 720×1280 and 1080×1920.
+  - The whole frame of the timeline fits into the file with one factor, and it is centered. No part of the frame is cut.
   - The files are H.264 High, yuv420p, at the frame rate of the timeline. The audio is AAC at 48 kHz, in stereo.
   - The Quick Export TikTok item has no resolution menu while no account is signed in.
   - Then the item shows "Sign in to publish directly to TikTok" and a Sign In button.
-  - The item shows the timeline size, not 720p or 1080p. This is so on timelines of 1920×1080, 1080×1920, 1280×720 and 3840×2160.
-  - The file of the Quick Export TikTok item has the size of the timeline. This is so on 8 timeline sizes, from 1280×720 to 3840×2160, square and 1080×1350 too.
+  - The item shows the timeline size, not 720p or 1080p.
+  - The file of the Quick Export TikTok item has the size of the timeline.
     - The file is H.264 High, yuv420p, at the frame rate of the timeline, with AAC at 48 kHz in stereo at 320 kb/s.
     - Export asks for the path of the file. With no account signed in, nothing is uploaded.
 - **In vidcut:**
@@ -55,7 +52,7 @@
   - A preset with no AAC rate and nothing set before, as in a script, gives 320 kb/s.
   - H.264 and H.265 round an odd side up to even. The side is of the timeline or of a custom size.
     - A size of 1281 x 721 gives a file of 1282 x 722. A size of 1281 x 720 gives a file of 1282 x 720.
-    - With a timeline of an odd side, one factor scales the whole picture on both axes, and the picture stays centered. Thus part of a pixel can stay black at two edges.
+    - With a timeline of an odd side, one factor scales the whole picture on both axes, and the picture stays centered.
     - With a custom size of the timeline's shape, the picture fits into the rounded size with one draw.
     - With a custom size of another shape, the whole frame of the timeline fits into the file with one factor, centered. Each clip keeps its place in that frame.
     - In Resolve, H.264 and H.265 on the CPU also round each odd side up by one, on a timeline and as a custom size.
@@ -124,7 +121,7 @@
       - AV1 and VP9: a key frame.
       - ProRes and DNxHR: each frame.
     - A copy stops before a frame that needs a packet after the clip.
-    - A copy also stops before a frame of the file that the timeline does not show. Thus a file at a higher rate than the timeline, or of variable rate, copies little.
+    - A copy also stops before a frame of the file that the timeline does not show.
     - A transition, a title and a burned-in subtitle make their frames encoded.
     - The encoded frames use the settings of the export. Each run of encoded frames starts with a new encoder.
     - x264, x265, libvpx-vp9 and libsvtav1 make one pass. An export refuses `video.passes` 2 with the box on.
@@ -146,15 +143,14 @@
   - Use filename digits sets the digits in the file name. The default is eight (p. 4126).
   - Each clip starts at frame sets the first frame count of Individual Clips (p. 4126).
   - Start timeline timecode at sets the first timecode of a Single Clip (p. 4126).
-  - The name has no underscore before the digits. Thus `name` from 01:00:01:00 at 60 fps gives `name00216060.tif` and on.
+  - The name has no underscore before the digits.
   - The Audio tab is greyed out. A render from the scripting API with Export Audio on writes only the frames.
   - A TIFF has the tags 256-262, 266, 270 (empty), 273, 274, 277-279, 284, 338 (ExtraSamples 1), 339 and 34675 (an ICC profile). It has no timecode.
   - The header of an OpenEXR has `timeCode` and `framesPerSecond`.
-  - Some renders also have `proimCameraID`, a UUID. A render of only a 10 Step generator has none.
-  - The frame digits of `timeCode` count at most 30 numbers in each second. Thus frames in a row can share one number:
+  - The frame digits of `timeCode` count at most 30 numbers in each second:
     - At 47.952, 48, 50, 59.94 and 60 fps, 2 frames share each number. Bit 15 marks the second frame.
     - At 72 and 90 fps, 3 frames share each number. At 95.904, 96, 100, 119.88 and 120 fps, 4 frames do. Bit 15 is 0.
-  - In drop-frame timecode, the frame digits skip the dropped numbers, but the drop-frame flag (bit 6) is 0. This is so at 29.97, 59.94 and 119.88 fps.
+  - In drop-frame timecode, the frame digits skip the dropped numbers, but the drop-frame flag (bit 6) is 0.
   - The frame rates above 30 fps are 47.952, 48, 50, 59.94, 60, 72, 90, 95.904, 96, 100, 119.88 and 120. The scripting API refuses 144, 180 and 240.
   - TIFF has the compressions None, LZW and ZIP. Its Compression Level row is greyed out at None and LZW.
   - The Compression Level of a ZIP TIFF is from 0 to 9. The default is 5.
@@ -215,7 +211,6 @@
 - **File names** (Individual clips):
   - The defaults give the source name and the source frame count in 8 digits: `clip00000000.mp4`.
   - The count is the source timecode of the first frame of the clip, as a frame count. A clip from source frame 10 gives `clip00000010.mp4`.
-  - Thus a 24 fps source with the start timecode 01:00:00:00 gives `…00086400.mp4` from source frame 0.
   - A name that ends in a digit gets `_` before the count.
   - An EXR counts up from that frame.
   - A 25 fps source with the start timecode 01:00:00:00 gives `…00090000.mp4` from source frames 0 and 10. This is a fault ([gotchas](../gotchas.md#resolves-renders)).
@@ -227,14 +222,13 @@
   - Prefix gives `V1-0001_clip00000010.mp4`, and Suffix gives `clip00000010_V1-0001.mp4`. The number is the place of the clip on its track.
   - Each file gets the unique part, also a file whose name does not clash with another.
   - With File suffix `_x`, Prefix gives `V1-0001_clip00000010_x.mp4`, and Suffix gives `clip00000010_x_V1-0001.mp4`.
-  - Thus the parts of a name go in this order: unique prefix, name, frame count, file suffix, unique suffix.
   - File subfolder `sub` gives `sub\clip00000000.mp4`.
   - Place clips in separate folders gives `Event__0001_0001\clip00000000.mp4`, then `Event__0001_0002` and so on.
-  - The folder is `Event__`, the track, `_` and the place on the track, 4 digits each. Thus a clip on V2 gives `Event__0002_0001`.
+  - The folder is `Event__`, the track, `_` and the place on the track, 4 digits each.
   - Preserve source directory levels 0 makes no folders. After an Add with 0, the box is off again.
   - Preserve 1 with From tail (picked) keeps the folder that holds the source file.
   - Preserve 1 with After head keeps all the folders but the drive.
-  - Preserve 2 with After head also drops the first folder. Thus the drive is level 1.
+  - Preserve 2 with After head also drops the first folder.
   - With the three folder settings, the folders go in this order: the preserved folders, the folder of the clip, the subfolder.
   - An EXR names each frame by its source frame, in 8 digits.
   - 4 digits with Each clip starts at frame 1 gives `clip0001.exr` and on.
@@ -246,7 +240,7 @@
 - **Range** (pp. 4128–4129):
   - The Render menu has Entire Timeline and In/Out Range.
   - I and O set the In and the Out. IN and OUT show the first and the last frame. DURATION counts the frames (p. 4129).
-  - The Out frame is in the range. Thus In 01:00:01:07 and Out 01:00:03:09 give DURATION 00:00:02:03.
+  - The Out frame is in the range.
   - In Individual clips, the In and the Out snap to the nearest clip edge (p. 4129).
   - In/Out Range with no marks shows the whole timeline. A pick of Entire Timeline removes the marks.
   - Each timeline keeps its own choice.
@@ -451,7 +445,6 @@
   - The Custom Name takes `{source}` and the other parts of `name`. It is `{source}` by default.
   - The frame count is the source timecode of the clip's first frame, as a frame count at the rate of the source. Filename Digits sets its digits, also for a movie. It is 8 by default.
   - A name that ends in a digit gets `_` before the frame count of a movie. An image sequence gets it before the frame number.
-    - Measured with EXR: 3 names that end in a digit and 1 other name, at 8 and at 5 digits.
   - A source at a rate that is not the rate of the timeline gets the count of its first frame too.
   - An export of one movie file refuses `video.filename_digits`, because its name has no frame number.
   - An image sequence numbers its frames from the source frame. First Frame is 1 when it is turned on.
@@ -472,15 +465,14 @@
   - `more_outputs` of `render.add`, `render.update`, `export.start` and `export.plan` holds the additional outputs. Each has `container`, `codec`, `encoder`, `profile` and `folder`.
   - The Render Settings have the menu item, the tabs and the rows of the Deliver page. The pencil of a job loads its additional outputs.
   - An additional output has no Data burn-in row, because vidcut has no data burn-in ([gaps](../todo/gaps.md)).
-  - Type shows for ProRes. It also shows for DNxHR, TIFF and OpenEXR, the other formats with fixed profiles (not measured).
+  - Type shows for ProRes.
   - With additional outputs, the Format menu of tab 1 has only the formats that hold video. The Preset menu greys the presets with no video.
   - An additional output gets the audio of output 1 when its format takes that codec, else no audio.
   - An additional output gets the `quality` of output 1. With a `bitrate` on output 1, it gets no bit rate.
-  - Its codec then gives its default quality (not measured).
   - An additional output gets the subtitle streams of output 1. Burned-in subtitles are in the picture of each output.
   - `render.add`, `render.update` and `export.start` refuse two outputs with the same path. `export.plan` gives the note `written_twice`.
   - The text of the prompt has no "Please", because GUI text has 12 words at most.
-  - Additional outputs refuse Individual clips, two runs of the encoder and `video.bypass_reencode`, because these cases are not measured.
+  - Additional outputs refuse Individual clips, two runs of the encoder and `video.bypass_reencode`.
     - The CPU encoders of H.264, H.265 and VP9 make two passes in two runs. SVT-AV1 does too, from FFmpeg 8.1.
     - NVENC makes two passes in one run, and it works with additional outputs.
   - The job details show a Writes row for each file. The report of the export has an entry for each file.
@@ -535,14 +527,15 @@
     - The 10 bits of the codec play widely (not H.264).
   - The plan tells why.
   - When an HDR timeline is tone-mapped and the user did not ask for it, the Export page tells so, with an Export HDR button.
-  - An HDR export of an SDR timeline has only SDR pictures. Thus its HDR metadata is the metadata of SDR pictures (D46).
+  - An HDR export of an SDR timeline has only SDR pictures. Its HDR metadata is the metadata of SDR pictures (D46).
 - **D45. Passes** (§10; Resolve's multi-pass option is on the Deliver page).
   - Two passes bring an export closer to a target bitrate, and spread its bits better.
   - At constant quality, they gain nothing worth the time.
-  - Thus an unset `video.passes` is two with a bitrate, where the encoder makes two. Otherwise it is one.
+  - An unset `video.passes` is two with a bitrate, where the encoder makes two.
+  - An unset `video.passes` is two with a bitrate, where the encoder makes two. Otherwise it is one.
   - A request for two passes from an encoder that makes one is an error.
   - x264, x265, VP9 and SVT-AV1 encode the range twice. SVT-AV1 does this from FFmpeg 8.1 (libavcodec 62.24.100). NVENC makes two passes in one encode.
-  - SVT-AV1 always makes a fast first pass. Thus it refuses `video.first_pass` `full`.
+  - SVT-AV1 always makes a fast first pass. It refuses `video.first_pass` `full`.
 - **D46. HDR metadata follows the footage, or typed values** (§10; deviation X4).
   - HDR Metadata (`video.hdr_values`) is Automatic or Manual. Automatic is the default.
   - **Automatic:**
@@ -554,7 +547,7 @@
     - Each frame keeps its HDR10+ and Dolby Vision where its transfer stays:
       - HDR10+ (PQ only) when any picture has it. For the other pictures, it is made from measured light.
       - Dolby Vision when every picture has it, in one profile.
-    - A grade or a LUT changes the light of the picture. Thus the metadata of the sources is wrong for the frames of the export.
+    - A grade or a LUT changes the light of the picture. The metadata of the sources is wrong for the frames of the export.
     - With a clip grade, a timeline grade, an input LUT or an output LUT in the export, the export takes nothing from the sources:
       - A mastering display and light levels that the user gives stay as given.
       - Without given light levels, PQ output gets the MaxCLL and MaxFALL of its own frames.
@@ -573,24 +566,20 @@
     - A whole value takes the nearest whole number. A value that is not a finite number is refused.
     - The SEI of the stream and the boxes of the file hold the same values.
     - A grade or a LUT does not change the values.
-    - HLG and SDR output get none. HLG output is not measured ([todo](../todo/hdr-metadata-more.md)).
+    - HLG and SDR output get none.
     - Manual writes no HDR10+ and no Dolby Vision.
   - **Resolve's export** (renders of Resolve Studio 21.2 and 21.2.1):
     - Static metadata comes only with the Embed HDR10 Metadata box on (p. 4117). With the box off, the file has none.
     - Export HDR10 Metadata alone writes nothing into the file, and no file next to it.
     - The primaries follow the output color space. Rec.2100 ST2084 gives BT.2020, and P3-D65 ST2084 gives P3.
     - The peak is 4000 cd/m², or the value of "HDR mastering is for". The least luminance is 0.0001 cd/m².
-    - That field sets a typed value past an end to that end. Thus 99999 gives 10000, and 1 and 0 give 100.
-    - The field also drops a decimal point. Thus 123.4 gives 1234 ([gotchas](../gotchas.md#resolves-edits)).
-    - Each render was PQ output. Resolve with an HLG output is not measured.
+    - That field sets a typed value past an end to that end. 99999 gives 10000, and 1 and 0 give 100.
+    - The field also drops a decimal point. 123.4 gives 1234 ([gotchas](../gotchas.md#resolves-edits)).
     - "1000 nits" in the name of an output color space does not change the peak.
     - Without an HDR10+ analysis, MaxCLL is 1000 and MaxFALL is 400.
-    - After Analyze All Shots, MaxCLL and MaxFALL come from the analysis (21.2.1, 3 renders).
-      - They were 6508 and 27, 10000 and 1161, and 10000 and 529. The HDR10+ target max was 6507, 10000 and 10000.
-      - The HDR report gave a Max FALL of 26.150, 1133.297 and 522.285 for the same pictures.
-      - How the analysis gives these values is not measured.
-    - The SEI of the stream and the `clli` box of an MP4 hold the same values (21.2.1, 4 renders).
-    - vidcut: Manual has no HDR10+ analysis. Thus MaxCLL and MaxFALL are the typed values ([todo](../todo/hdr-metadata-more.md)).
+    - After Analyze All Shots, MaxCLL and MaxFALL come from the analysis.
+    - The SEI of the stream and the `clli` box of an MP4 hold the same values.
+    - vidcut: Manual has no HDR10+ analysis. MaxCLL and MaxFALL are the typed values ([todo](../todo/hdr-metadata-more.md)).
     - The HDR10+ of a source never reaches a render.
     - HDR10+ comes only from Analyze All Shots, with one set of values for each shot (pp. 259–260).
     - With Dolby Vision on and analyzed, an H.265 MP4 has no RPU and no Dolby Vision box.

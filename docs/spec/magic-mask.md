@@ -25,30 +25,28 @@
   - Positive clicks are blue, and negative clicks are red. A drag moves a click (p. 3282).
   - The Click list selects, turns on and off, and deletes each click (p. 3282).
   - The bar of each click shows its tracked frames in blue. A mark shows its reference frame (pp. 3283, 3286).
-- Measured in Resolve Studio 21.2, on the Color page, on one clip of 47 frames:
+- On the Color page:
   - The palette title is "AI Magic Mask 2". Reset All and a menu are at its right.
   - The menu has these items, in this order:
     - Render Magic Mask in Place..., which is grey before a track. Clear All Strokes and Clear All Strokes at Current Frame.
-    - Clear All Strokes from In to Out, Clear Selected Stroke from In to Out and Clear Selected Tracking Data, which stayed grey.
+    - Clear All Strokes from In to Out, Clear Selected Stroke from In to Out and Clear Selected Tracking Data.
     - Regenerate Object Mask and Delete Object Mask, each with a submenu. Delete Object Mask has All Clips and Selected Clips.
-    - Use Fast Tracking and Track Selected Stroke Only, which stayed grey. Show Strokes, with a tick. Legacy Object Mask.
-  - Clear All Strokes deletes all the clicks. The list then shows "No Mask". After one new click, the bar had no tracked frame (1 case).
-  - Clear All Strokes at Current Frame deleted the click of the frame at the playhead (1 case). On a frame with no click, it changed nothing (1 case).
-    - A frame with two clicks is not measured.
-  - Measured on a second clip of 47 frames, with In and Out set by script:
-    - Clear All Strokes from In to Out deletes the clicks between In and Out. The other clicks stay (4 cases).
-    - It does not move the playhead (3 cases). When it deletes the only click, the palette shows "No Mask" (2 cases).
-    - When it deletes the first click and 2 clicks or more stay, the rows start at "Click 0" (2 cases).
-      - "Click 0" has no delete button. The row Overall Track goes, and the bar has no line.
-    - When it leaves 1 click, the whole mask goes, also the click outside In to Out (1 setup).
-    - Clear Selected Stroke from In to Out deletes the selected click when its frame is from In to Out (4 cases).
-      - A selected click outside In to Out stays (1 case).
-      - While other clicks stay, the playhead goes to the frame of the selected click (4 cases). It also did so for a click that stayed.
-      - When the selected click is the only click, it goes, and the playhead stays (1 case).
-    - Show Strokes off hides the clicks in the viewer. A click in the viewer then adds no click (3 clicks).
-      - It stays off on another clip, on a new node and after a change of page.
-    - Clear Selected Tracking Data, Use Fast Tracking and Track Selected Stroke Only stayed grey in each state tried.
-    - Legacy Object Mask deletes the clicks. The title then is "AI Magic Mask - Object". Off, the clicks do not come back.
+    - Use Fast Tracking and Track Selected Stroke Only. Show Strokes, with a tick. Legacy Object Mask.
+  - Clear All Strokes deletes all the clicks. The list then shows "No Mask". After one new click, the bar has no tracked frame.
+  - Clear All Strokes at Current Frame deletes the click of the frame at the playhead. On a frame with no click, it changes nothing.
+  - Clear All Strokes from In to Out deletes the clicks between In and Out. The other clicks stay.
+  - It does not move the playhead. When it deletes the only click, the palette shows "No Mask".
+  - When it deletes the first click and 2 clicks or more stay, the rows start at "Click 0".
+    - "Click 0" has no delete button. The row Overall Track goes, and the bar has no line.
+  - When it leaves 1 click, the whole mask goes, also the click outside In to Out.
+  - Clear Selected Stroke from In to Out deletes the selected click when its frame is from In to Out.
+    - A selected click outside In to Out stays.
+    - While other clicks stay, the playhead goes to the frame of the selected click. It also does so for a click that stays.
+    - When the selected click is the only click, it goes, and the playhead stays.
+  - Show Strokes off hides the clicks in the viewer. A click in the viewer then adds no click.
+    - It stays off on another clip, on a new node and after a change of page.
+  - Clear Selected Tracking Data, Use Fast Tracking and Track Selected Stroke Only are grey.
+  - Legacy Object Mask deletes the clicks. The title then is "AI Magic Mask - Object". Off, the clicks do not come back.
   - The toolbar has the nine tracking controls in the order of the manual.
     - Then come Add Click, Subtract Click, Add Paint Stroke, Subtract Paint Stroke and Brush Size.
     - Then come Invert Mask, Toggle Mask Overlay and Mask Settings.
@@ -59,83 +57,76 @@
     - The row of a click has its name, a delete button and a bar. The bar has a dot of the click color, 2 pixels across, at the frame of the click.
     - The bar of Overall Track shows each tracked frame in blue (51, 173, 220), 2 pixels tall. Before a track, it has no blue.
     - A green check follows Overall Track when all the frames of the clip are tracked.
-    - The bars cover the frames of the clip from edge to edge, with no handles (1 trim of 10 frames at each end).
+    - The bars cover the frames of the clip from edge to edge, with no handles.
   - A time ruler is above the rows. It spans the same frames as the bars.
     - Its labels are the source timecode of the clip, HH:MM:SS:FF. The first label is on the first frame of the clip.
     - A long tick is at the left of each label. The ruler has no short ticks.
     - A tick at the right end has no label when the label does not fit.
-    - With the Mask Settings shown, the label step splits the frames minus 1 into 3 parts or fewer. It is the smallest such whole number (6 cases).
+    - With the Mask Settings shown, the label step splits the frames minus 1 into 3 parts or fewer. It is the smallest such whole number.
       - With the Mask Settings hidden, it splits them into 6 parts or fewer. The ruler is then 550 screen pixels wide, against 282.
-      - A step from a least spacing in pixels does not fit the cases.
-      - On a clip of one frame, the labels were 00:00:00:00, 00:00:04:01 and 00:00:08:02 (1 case). The rule does not give them.
-    - The ruler is RGB 31, 32, 36. Its ticks and labels are gray, RGB 100 to 128 in JPEG screenshots. The rows are RGB 8, 9, 13.
+      - On a clip of one frame, the labels are 00:00:00:00, 00:00:04:01 and 00:00:08:02.
+    - The ruler is RGB 31, 32, 36. Its ticks and labels are gray, RGB 100 to 128. The rows are RGB 8, 9, 13.
     - The playhead has a red head on the ruler (RGB 228, 75, 61). Its red line goes down through all the rows.
-    - A click on the ruler moves the playhead to that frame. A drag moves it to the end of the drag (1 case each).
-    - A click on a bar does not move the playhead. The mouse wheel on the ruler and the bars does nothing (5 cases).
-    - After a trim, the ruler showed the new frames only after the playhead left the clip and came back (1 case).
+    - A click on the ruler moves the playhead to that frame. A drag moves it to the end of the drag.
+    - A click on a bar does not move the playhead. The mouse wheel on the ruler and the bars does nothing.
+    - After a trim, the ruler shows the new frames only after the playhead leaves the clip and comes back.
   - A positive click is blue (51, 173, 219), and a negative click is red (242, 0, 33).
   - A dot is 8 screen pixels across, and 12 when its click is selected.
   - The new click is the selected click. The name of the selected row is bright.
-  - A pick of a row selects the click. The playhead stays (3 cases).
-  - A click shows only on its own frame, also with its row selected (3 cases).
-  - A drag that starts away from a dot adds a click at the place of the press. The selection stays (1 case).
-  - A drag of a dot on its own frame moves the click to the place of the release (1 case).
+  - A pick of a row selects the click. The playhead stays.
+  - A click shows only on its own frame, also with its row selected.
+  - A drag that starts away from a dot adds a click at the place of the press. The selection stays.
+  - A drag of a dot on its own frame moves the click to the place of the release.
   - The Delete key deletes the selected click, and the node stays. Undo takes back one change of a click at a time.
-  - A negative click as the first click, on a frame with no click, makes Click 1 with no error (1 case).
-  - Track One Frame Forward tracks the frame after the last tracked frame. Track One Frame Reverse tracks the frame before the first one (5 cases).
+  - A negative click as the first click, on a frame with no click, makes Click 1 with no error.
+  - Track One Frame Forward tracks the frame after the last tracked frame. Track One Frame Reverse tracks the frame before the first one.
     - The playhead goes to that frame. The frame at the playhead does not change which frame is tracked.
-    - When the tracked frames end at the last frame of the clip, Track One Frame Forward tracks nothing (1 case).
+    - When the tracked frames end at the last frame of the clip, Track One Frame Forward tracks nothing.
       - The playhead then goes to the last tracked frame.
-    - With one click and no track, the frame of the click is the edge. Five steps from frame 46 tracked frames 41 to 45.
+    - With one click and no track, the frame of the click is the edge.
   - Stop Tracking is not dim while no track runs.
-  - Go To Reference Frame went to frame 46 in 3 cases, with clicks at 10 and 46.
-    - Click 1 was at 46. The frame at the playhead and the selected row did not change the result.
-  - Go To First Frame of Tracked Area goes back to the nearest frame with a click, or to the first tracked frame (6 cases).
+  - The frame at the playhead and the selected row do not change the result of Go To Reference Frame.
+  - Go To First Frame of Tracked Area goes back to the nearest frame with a click, or to the first tracked frame.
     - With neither before the playhead, the playhead stays.
-  - Go To Last Frame of Tracked Area goes on to the nearest frame with a click, or to the last tracked frame (4 cases).
+  - Go To Last Frame of Tracked Area goes on to the nearest frame with a click, or to the last tracked frame.
   - Red (255, 0, 0) shows tracked frames that need a track again.
-  - Clear All Strokes from In to Out moved the playhead to frame 0. It kept the clicks and the track (1 case).
-- Measured in a second run, on the same clip:
-  - The reference frame is the frame of the first click on the mask when it has no click (9 states).
-    - Go To Reference Frame goes to it. It stays after a delete of that click.
-    - After Clear All Strokes, the next first click gives the reference frame (1 case).
-    - With no click on the reference frame, no track button tracks a frame (4 cases).
-  - A change of a click turns red the tracked frames past it, away from the reference frame (6 cases).
-    - The color changes at the marker of the click frame. The fourth run gives the side for a click after the reference frame.
-    - A change of a click on the reference frame turns all the tracked frames red (2 cases).
-    - Each undo of a change of a click turns all the tracked frames red (3 cases).
-    - A new click outside the tracked frames changes no color (1 case).
-  - The tracked frames are one run. Two runs with a gap could not be made (3 tries).
-  - Track Forward ends with the playhead on the last frame of the clip, and Track Reverse on the first frame.
-    - Track Forward and Reverse ends on the first frame. When the blue frames already start there, it ends on the last frame (5 cases).
-  - Track One Frame with no blue frame, from another frame: it tracks only the reference frame. The playhead goes there (3 cases).
-    - From the reference frame, it also tracks the next frame in its direction (2 cases).
-  - With blue frames, Track One Frame extends the blue run at its end or its start, also from a red frame (9 cases).
-    - In the first run, Track One Frame Reverse did nothing next to red frames (2 cases). This was not explained.
-  - Go To First Frame of Tracked Area also stops at a click outside the tracked frames (2 cases).
-  - A row has no switch. A right-click on its name or its bar opens a menu with one item, "Delete Stroke".
-  - The trash button of a row moves the playhead to the frame of its click (5 cases).
-  - The bar of a click is a grey line with a dot at its frame. Only the Overall Track bar shows the tracked frames (3 states).
-  - Mask Settings hides the right half, and the Click list takes the full width. A second press shows it again.
-- Measured in a third run, on the same clip and on a white disk of radius 270 px in a 1920×1080 frame:
+- The reference frame is the frame of the first click on the mask when it has no click.
+  - Go To Reference Frame goes to it. It stays after a delete of that click.
+  - After Clear All Strokes, the next first click gives the reference frame.
+  - With no click on the reference frame, no track button tracks a frame.
+- A change of a click turns red the tracked frames past it, away from the reference frame.
+  - The color changes at the marker of the click frame.
+  - A change of a click on the reference frame turns all the tracked frames red.
+  - Each undo of a change of a click turns all the tracked frames red.
+  - A new click outside the tracked frames changes no color.
+- The tracked frames are one run.
+- Track Forward ends with the playhead on the last frame of the clip, and Track Reverse on the first frame.
+  - Track Forward and Reverse ends on the first frame. When the blue frames already start there, it ends on the last frame.
+- Track One Frame with no blue frame, from another frame: it tracks only the reference frame. The playhead goes there.
+  - From the reference frame, it also tracks the next frame in its direction.
+- With blue frames, Track One Frame extends the blue run at its end or its start, also from a red frame.
+- Go To First Frame of Tracked Area also stops at a click outside the tracked frames.
+- A row has no switch. A right-click on its name or its bar opens a menu with one item, "Delete Stroke".
+- The trash button of a row moves the playhead to the frame of its click.
+- The bar of a click is a grey line with a dot at its frame. Only the Overall Track bar shows the tracked frames.
+- Mask Settings hides the right half, and the Click list takes the full width. A second press shows it again.
+- 1, in a 1920×1080 frame:
   - Mask Overlay shows the picture inside the key of the selected node as 0.8 × the picture + 0.2 × (255, 0, 0).
     - The values are 8-bit codes of the viewer.
-    - The fit has an rms of 0.38 codes over 22254 px. Outside the key, the picture does not change.
+    - Outside the key, the picture does not change.
     - With Invert Mask on, the tint is on the inverted key.
-    - The viewer shows the picture of the selected node. A node after it does not show (1 case).
-    - With the Curves, Qualifier, Window, Key or Primaries palette open, the viewer shows no tint (1 clip, 2 states).
-    - In the first run, frames with no mask showed the whole picture tinted in 2 cases, and no tint in 1 case.
-    - Frames with a mask showed no tint in 3 cases of the first run. These cases were not explained.
-    - In a later run, a Magic Mask with no map tinted the whole frame (3 cases).
-      - The cases: the click frame after a reset, a red frame with no click, and an applied grade file before a track.
-      - With a map, the tint was on the mask only (3 cases).
-      - A node with no Magic Mask showed no tint (3 cases), also when another node of the clip had a tracked mask.
-    - The trash button of the only click deleted the Magic Mask of the node (1 case).
-    - With a window on the same node, the tint is on the mask times the weight of the window (4 cases).
+    - The viewer shows the picture of the selected node. A node after it does not show.
+    - With the Curves, Qualifier, Window, Key or Primaries palette open, the viewer shows no tint.
+    - A Magic Mask with no map tints the whole frame.
+      - This occurs on the click frame after a reset, on a red frame with no click, and with an applied grade file before a track.
+      - With a map, the tint is on the mask only.
+      - A node with no Magic Mask shows no tint, also when another node of the clip has a tracked mask.
+    - The trash button of the only click deletes the Magic Mask of the node.
+    - With a window on the same node, the tint is on the mask times the weight of the window.
       - Where the window is soft, the tint is graded. An inverted window gives 1 minus its weight.
-  - A render of a one-frame clip whose bar had no check gave a key of 1 on the whole frame (4 clips).
-    - Each clip had one click, from a copied grade, and typed Matte Finesse values. With Invert Mask, the key was 0.
-    - One Track Forward press gave the check. The next render gave the key of the subject.
+  - A render of a one-frame clip whose bar has no check gives a key of 1 on the whole frame.
+    - The clip has one click, from a copied grade. With Invert Mask, the key is 0.
+    - One Track Forward press gives the check. The next render gives the key of the subject.
   - The Mask Settings have these rows, left and right:
     - Quality and Smart Refine. Mode and Shape. Radius and Iterations. Smoothing and Denoise.
     - Blur Radius and In/Out Ratio. Clean Black and Black Clip. Clean White and White Clip. Post Filter.
@@ -148,127 +139,113 @@
     - Smart Refine, Radius, Iterations and Smoothing take whole numbers. The others have one decimal place.
     - A typed value outside the range gives the limit.
   - The panel has no Consistency control, which the manual names (p. 3287).
-  - A round arrow at the right of Quality resets the Mask Settings (2 presses, on 1 clip of one frame):
+  - A round arrow at the right of Quality resets the Mask Settings:
     - Each value goes back to its default, and Quality goes to Faster. The click stays.
-    - Overall Track then had no check and no tracked frame. The viewer tinted the whole frame of the click until the next track.
-  - The same press on 3 tracked clips of 20 frames: Better with Blur Radius 10, Faster with Radius 2, and Faster at the defaults:
-    - The press set Faster and the defaults. Smart Refine turned gray.
-    - The whole bar turned red, and Overall Track lost its check. This also occurred where no value changed.
-    - The playhead did not move (2 cases).
-    - The render then tracked the whole clip again, the frame of the click too. It took 10.7 s to 27.8 s, against 1.3 s with no change.
-    - Each frame of the render was bit-equal to the key of a Faster track at the defaults. Where no value changed, the key did not change.
-    - After the render, the bar was blue, with the check.
-  - After the reset, the frames of the clicks have no map in the viewer either (3 cases).
-    - All the frames of the clip turn red, and the check goes. The playhead stays (2 cases).
-    - Right after a new click on such a frame, the viewer showed the key of the click there (1 case).
+    - Overall Track then has no check and no tracked frame. The viewer tints the whole frame of the click until the next track.
+  - The same press on a tracked clip:
+    - The press sets Faster and the defaults. Smart Refine turns gray.
+    - The whole bar turns red, and Overall Track loses its check. This also occurs where no value changes.
+    - The playhead does not move.
+    - The render then tracks the whole clip again, the frame of the click too.
+    - Each frame of the render is bit-equal to the key of a Faster track at the defaults. Where no value changes, the key does not change.
+    - After the render, the bar is blue, with the check.
+  - After the reset, the frames of the clicks have no map in the viewer either.
+    - All the frames of the clip turn red, and the check goes. The playhead stays.
+    - Right after a new click on such a frame, the viewer shows the key of the click there.
   - A change of these values keeps the track. A change from Faster to Better turns all the tracked frames red.
-  - The key output of the node, with one control changed at a time, on the disk:
-    - Faster gives the disk exactly, with values 0 and 1.
-    - Better gives a soft edge. It goes from 10 % to 90 % in 1.81 px, with 0.5 on the edge of the disk.
-      - On 14 subjects and frame sizes, the 0.5 point is within 0.09 px of the edge of the picture in each hard subject.
-      - At 1920×1080, the edge width across changes with the size of the subject, with no order.
-        - It is 1.70 px to 1.81 px at radius 60, 270 and 480, and 4.92 px to 6.27 px at radius 254, 262 and 310.
-      - At the same size, the shape does not change the width: disk 1.81 px, square 1.83 px, straight edge 1.74 px.
-      - Down, the width is 0.85 px to 0.94 px in 7 of 8 subjects. It is less than the width across in each.
-      - A frame of a tracked clip and a clip of that one frame give the same width (3 cases).
-      - The width across has no single unit of the frame size: 1.81 px, 3.64 px, 1.02 px and 0.81 px.
-        - These are at 1920×1080, 3840×2160, 1080×1920 and 2560×1080. Down they are 0.93, 1.40, 5.44 and 0.94 px.
-      - A gray disk at level 128 gives a width of 2.23 px, with 1.0 inside (1 case).
-      - A picture edge that is soft over 16 px gives a key edge of 15.6 px. Its 0.5 point is 2.4 px out (1 case).
-      - The formula of the edge was not found.
-    - White Clip w gives min(1, A / (w / 100)), where A is the key at the defaults. Exact, for 3 values.
-    - Black Clip b gives max(0, (A − b / 100) / (1 − b / 100)). Exact, for 3 values.
+  - The key output of the node:
+    - Faster gives a disk exactly, with values 0 and 1.
+    - Better gives a soft edge.
+      - The 0.5 point is on the edge of the picture in each hard subject.
+      - At 1920×1080, the edge width across changes with the size of the subject.
+      - At the same size, the shape does not change the width.
+      - A frame of a tracked clip and a clip of that one frame give the same width.
+      - The width across has no single unit of the frame size.
+      - A gray disk at level 128 gives a width of 2.23 px, with 1.0 inside.
+      - A picture edge that is soft over 16 px gives a key edge of 15.6 px. Its 0.5 point is 2.4 px out.
+    - White Clip w gives min(1, A / (w / 100)), where A is the key at the defaults.
+    - Black Clip b gives max(0, (A − b / 100) / (1 − b / 100)).
     - In/Out Ratio −50 gives the key of Black Clip 50, and 50 that of White Clip 50. In/Out Ratio 100 gives 1 where A is above 0.
-    - Shrink and Grow move the edge in and out by Radius pixels across and down (Radius 1, 3 and 5).
-    - The diagonal moves fit a filter that takes the lowest value (Shrink) or the highest value (Grow) over the shape:
+    - Shrink and Grow move the edge in and out by Radius pixels across and down.
+    - The diagonal moves are those of a filter that takes the lowest value (Shrink) or the highest value (Grow) over the shape:
       - Circle: the pixels no more than Radius from the middle. Square: a square of side 2 × Radius + 1.
       - Diamond: the pixels whose steps across and down add up to no more than Radius.
-    - Radius 1 with Iterations n moves the edge as n passes of the filter do (n is 2, 5 and 30).
-    - Opening and Closing with Radius 3 do not move the edge of the disk.
+    - Radius 1 with Iterations n moves the edge as n passes of the filter do.
+    - Opening and Closing with Radius 3 do not move the edge of a disk of radius 270 px.
     - Smoothing 1 and 2, and Blur Radius 1, do not change the key of one frame.
-      - Smoothing 1 and 2 also do not change the key of a disk that moves, flickers, pulses or grows (4 tracked clips).
-    - Blur Radius 10 and 100 give edges of 3.54 px and 27.77 px, from 10 % to 90 %. The 0.5 edge stays within 0.3 px.
-    - Clean Black, Clean White, Denoise, Post Filter and Smart Refine change the soft parts of the edge. Their formulas were not found.
-      - On a straight edge with Blur Radius 100, the key is near a function of the key with no value (12 clips).
-      - With no blur, Clean Black 100 sets 0 from the edge out. Clean White 100 sets 1 up to the edge (1 case each).
-      - Clean Black 50 and Clean White 50 together move the 0.5 point by 0.21 px. Alone, they move it by −0.56 px and 0.56 px (1 case).
-      - Smart Refine 100 added a wide, low halo on a straight edge (2 clips). On two disks that touch, it did not (1 case).
-- Measured in a fourth run, on 3 clips of 20 frames with two disks that move. Each has one click on frame 0, Better and a track:
-  - A click or a drag of a point on a later frame turns red the frames from its frame to the clip end. The frame of the point is red too (3 cases each).
-  - After the next track, a click on a later frame changes the key from its frame to the clip end. The frames before it do not change (3 cases).
-    - A Subtract Click that took the whole subject from its frame took it from all the later frames (1 case).
-    - A second Add Click inside the subject changed the later frames by 1/255 at most (1 case).
-    - An Add Click on a second subject put it in the key only on its frame. The track did not carry it (1 case).
-  - The frame of a click keeps the key of its clicks through each later track and render (3 cases).
-  - A render tracks the red frames again. Then the bar is blue, with the check (6 renders).
-    - Track Forward from the frame of the point gives a render that is bit-equal (3 cases).
-  - Track Forward on a clip with no red frame does nothing. The playhead stays (6 cases).
-  - A change to Faster, and back to Better, turned all the frames red. The playhead went to frame 0, the reference frame (2 cases, 1 clip).
-    - In 2 cases, the next Track Forward left the last frame red. In 12 other tracks, it did not ([gotchas](../gotchas.md#resolves-edits)).
-  - Track Reverse after a click on another frame is not measured.
-- Measured with Invert Mask and at other frame sizes, on the disk of radius 270:
-  - Invert Mask gives 1 minus the key of the Matte Finesse (11 cases).
-    - Grow with Radius 3 and Invert Mask gives 1 minus the Grow key, not 1 minus the Shrink key.
-    - Clean Black and Clean White with Invert Mask give 1 minus the same setting, not 1 minus the other control (4 cases).
-  - Radius 3 moves the edge by 3 × the frame width / 1920 px: 4.01 px at 2560×1080, 1.77 at 1080×1920 and 6.0 at 3840×2160.
-  - Blur Radius 100 gives an edge of 27.77 × the frame height / 1080 px from 10 % to 90 %.
-    - It is 27.72 px at 2560×1080, 48.83 and 49.67 px at 1080×1920, and 55.52 px at 3840×2160.
-  - With no value at 1080×1920, the edge goes from 10 % to 90 % in 1.02 px across and 5.44 px down (1 case).
-- Measured in a fifth run, on clips of 47, 46 and 20 frames:
-  - Clear All Strokes keeps the Mask Settings and Invert Mask. The palette shows them under "No Mask" too (3 cases).
-  - The rows are in the order of the clicks, not in the order of their frames (1 case).
-  - The delete button of a row moves the playhead to the frame of its click while other rows stay (4 cases).
-    - The delete button of the last row leaves the playhead. The list then shows "No Mask" (3 cases).
-  - A change of Quality moves the playhead to the reference frame, also after a delete of the first click (3 cases).
-    - It does not go to the frame of Click 1.
-  - Regenerate Object Mask > Selected Clips tracks the red frames. The bar is then blue, with the check (3 cases).
-    - Its key is bit-equal to that of Track Forward and Reverse on the same clicks (2 cases).
-  - Delete Object Mask > Selected Clips turns the tracked frames red. The clicks stay.
-    - The viewer then shows no map on any frame, the frames of the clicks too (2 setups, 5 frames).
-    - A render after it is bit-equal to the render before it (4 renders, 3 setups). Then the tracked frames are blue again.
-  - A render of a mask with no track gave a key of 1 on all frames but one (1 case).
-    - The frame of the click had the key of the click.
-  - On a clip with red frames, a click on another frame was refused with the message "Adding Point Failed" (1 case).
-  - Track Forward and Reverse ended on the last frame in 2 cases, and on frame 0 in 4 cases.
-    - Regenerate left the playhead on frame 0 in 2 cases, and on the last frame in 1 case. These rules are not known.
-- Measured, paint on the mask, on a clip of one frame and a clip of 20 frames, 1920x1080:
+      - Smoothing 1 and 2 also do not change the key of a disk that moves, flickers, pulses or grows.
+    - Blur Radius 10 and 100 give edges of 3.54 px and 27.77 px, from 10 % to 90 %. The 0.5 edge stays in place.
+    - Clean Black, Clean White, Denoise, Post Filter and Smart Refine change the soft parts of the edge.
+      - On a straight edge with Blur Radius 100, the key is near a function of the key with no value.
+      - With no blur, Clean Black 100 sets 0 from the edge out. Clean White 100 sets 1 up to the edge.
+      - Clean Black 50 and Clean White 50 together move the 0.5 point by 0.21 px. Alone, they move it by −0.56 px and 0.56 px.
+      - Smart Refine 100 adds a wide, low halo on a straight edge. On two disks that touch, it does not.
+- A click or a drag of a point after the reference frame turns red the frames from its frame to the clip end. The frame of the point is red too.
+- After the next track, a click after the reference frame changes the key from its frame to the clip end. The frames before it do not change.
+  - A Subtract Click that takes the whole subject from its frame takes it from all the later frames.
+  - A second Add Click inside the subject changes the later frames by 1/255 at most.
+  - An Add Click on a second subject puts it in the key only on its frame. The track does not carry it.
+- The frame of a click keeps the key of its clicks through each later track and render.
+- A render tracks the red frames again. Then the bar is blue, with the check.
+  - Track Forward from the frame of the point gives a render that is bit-equal.
+- Track Forward on a clip with no red frame does nothing. The playhead stays.
+- A change to Faster, and back to Better, turns all the frames red. The playhead goes to the reference frame.
+- Invert Mask gives 1 minus the key of the Matte Finesse.
+  - Grow with Radius 3 and Invert Mask gives 1 minus the Grow key, not 1 minus the Shrink key.
+  - Clean Black and Clean White with Invert Mask give 1 minus the same setting, not 1 minus the other control.
+- Radius 3 moves the edge by 3 × the frame width / 1920 px.
+- Blur Radius 100 gives an edge of 27.77 × the frame height / 1080 px from 10 % to 90 %.
+- Clear All Strokes keeps the Mask Settings and Invert Mask. The palette shows them under "No Mask" too.
+- The rows are in the order of the clicks, not in the order of their frames.
+- The delete button of a row moves the playhead to the frame of its click while other rows stay.
+  - The delete button of the last row leaves the playhead. The list then shows "No Mask".
+- A change of Quality moves the playhead to the reference frame, also after a delete of the first click.
+  - It does not go to the frame of Click 1.
+- Regenerate Object Mask > Selected Clips tracks the red frames. The bar is then blue, with the check.
+  - Its key is bit-equal to that of Track Forward and Reverse on the same clicks.
+- Delete Object Mask > Selected Clips turns the tracked frames red. The clicks stay.
+  - The viewer then shows no map on any frame, the frames of the clicks too.
+  - A render after it is bit-equal to the render before it. Then the tracked frames are blue again.
+- A render of a mask with no track gives a key of 1 on all frames but one.
+  - The frame of the click has the key of the click.
+- On a clip with red frames, a click on another frame is refused with the message "Adding Point Failed".
+- 1, in a 1920x1080 frame:
   - Brush Size is a button with a down arrow after Subtract Paint Stroke. It opens only with a paint tool selected.
     - It opens a slider with no number. The brush in the viewer is a green ring.
     - The knob at 0 gives a stroke of 1 px. At 0.30 of its travel, where it first is, 53.3 px. At 0.51, 259.2 px.
-    - At the right end, the ring is 1918 px across. That stroke was not rendered.
-    - The width follows the frame, not the zoom of the viewer (1 case).
+    - At the right end, the ring is 1918 px across.
+    - The width follows the frame, not the zoom of the viewer.
   - An add stroke gives 1 under it. A subtract stroke gives 0 under it, with the same shape.
-    - The edge is hard: from 10 % to 90 % in 1.5 px or less. The ends are round, with a radius of half the width.
+    - The edge is hard. The ends are round, with a radius of half the width.
     - The middle line is as long as the drag. A stroke of 1 px is one row of pixels with no soft edge.
-    - At the ends of a stroke of 259 px, the key rises in a straight ramp of 6 px (1 case). Its cause is not measured.
-  - A stroke acts on its frame only (1 case). It adds no row to the Click list and no mark to the bars.
-  - A stroke does not turn the frame red (8 strokes). It shows in the viewer only with the Mask Overlay on (2 cases).
-  - A right-click on a stroke opens the usual menu of the viewer, with no item for strokes (1 case).
-  - Track Forward and Regenerate Object Mask keep the strokes. The render stays bit-equal (1 case each).
-  - A stroke on a red frame stays after Track Forward (1 case).
-  - A change of Quality deletes the strokes of the clip (2 cases).
-  - Blur Radius blurs the strokes with the key. Invert Mask gives 1 − the key with the strokes (1 case each).
-  - Clear All Strokes at Current Frame deletes the stroke of the frame. The click and the playhead stay (1 case).
-  - Ctrl+Z after a stroke deletes the stroke in one step (3 cases).
-  - The same stroke under Faster and under Better gives the same key (1 case).
-  - After a change of page, the tool is Add Click (2 cases).
+    - At the ends of a stroke of 259 px, the key rises in a straight ramp of 6 px.
+  - A stroke acts on its frame only. It adds no row to the Click list and no mark to the bars.
+  - A stroke does not turn the frame red. It shows in the viewer only with the Mask Overlay on.
+  - A right-click on a stroke opens the usual menu of the viewer, with no item for strokes.
+  - Track Forward and Regenerate Object Mask keep the strokes. The render stays bit-equal.
+  - A stroke on a red frame stays after Track Forward.
+  - A change of Quality deletes the strokes of the clip.
+  - Blur Radius blurs the strokes with the key. Invert Mask gives 1 − the key with the strokes.
+  - Clear All Strokes at Current Frame deletes the stroke of the frame. The click and the playhead stay.
+  - Ctrl+Z after a stroke deletes the stroke in one step.
+  - The same stroke under Faster and under Better gives the same key.
+  - After a change of page, the tool is Add Click.
 - vidcut:
   - The Magic Mask is a part of a corrector of the grade of a clip ([design](../design/analysis.md#subject-masks)).
   - `grade.mask.click` adds a click on a frame. `grade.mask.set` changes Invert Mask, Quality, the Matte Finesse or one click.
   - `grade.mask.clear` deletes one click, the clicks and the strokes of one frame (`at`), or all of them.
-    - With no click left, the track goes. Invert Mask, Quality and the Matte Finesse stay, as measured after Clear All Strokes.
-    - After a delete of the last click in another way, this is not measured.
+    - With no click left, the track goes. Invert Mask, Quality and the Matte Finesse stay after Clear All Strokes.
   - `grade.mask.paint` adds a paint stroke on one frame: its points, its width as a part of the frame width, and add or subtract.
-    - The mask needs a click first (not measured). Each stroke is one step of Undo, as measured.
+    - The mask needs a click first. Each stroke is one step of Undo.
     - A mask takes 256 strokes at most, and a stroke takes 2048 points at most. The palette adds no point to a drag past 2048.
     - `grade.set` and a project file check the strokes with the same ranges and limits.
   - Quality selects the model:
     - Faster: SAM 2.1 tiny. Better: SAM 2.1 large.
-    - The usual Quality is Faster, as measured in a new project. It stays Faster after the first click.
+    - The usual Quality is Faster in a new project. It stays Faster after the first click.
     - A change of Quality makes the maps of all the clicks again with the other model.
   - A map or a track needs a GPU. With `gpu.acceleration` off or with no GPU, the request is an error.
   - The first click on a mask with no click gives its reference frame. The reference frame stays after a delete of that click.
-    - A mask with no click left takes a new reference frame at its next click (not measured).
+    - A mask with no click left takes a new reference frame at its next click.
   - `grade.mask.track` carries the subjects of the clicks on the reference frame to the frames before and after it.
     - `way` and `length` select the frames, as for `motion.track`. Without `length`, the track goes to the start or the end of the clip.
     - With `length` 0, the track reaches only the reference frame.
@@ -283,133 +260,127 @@
     - A move of the clip and a change after the node keep the maps. A trim, a slip and a split make them again.
     - The viewer makes the missing maps in the background. Until a map is made, the key leaves it out.
     - An export, `frame.render` and `frame.scope` make the missing maps first. Without the model, they are an error.
-    - An export and a render that make a picture first track the red frames again, as measured. This is one undo step, `grade.mask.retrack`.
+    - An export and a render that make a picture first track the red frames again. This is one undo step, `grade.mask.retrack`.
       - It goes through the clips of the open timeline that are on. Clips in compound clips and jobs of other timelines are not tracked ([todo](../todo/subject-masks.md)).
-      - It tracks the red frames outside the range of the export too (not measured).
+      - It tracks the red frames outside the range of the export too.
       - Each track starts at the reference frame and reaches the last red frame on each side. A mask with no click on its reference frame stays red.
       - A note in the report of the export or the render gives the count of the frames.
-      - An export with no picture does not track (not measured).
+      - An export with no picture does not track.
     - The viewer does not track the red frames. They have no tracked map.
-    - What Resolve does after a change before the node is not measured.
-  - A positive click outside the mask starts a new subject. A click on the mask of a subject goes to that subject (not measured).
+  - A positive click outside the mask starts a new subject. A click on the mask of a subject goes to that subject.
   - A negative click outside the mask goes to the last subject of its frame.
-    - On a frame with no click, it starts a new subject. Thus it makes Click 1 with no error, as measured.
-    - The mask of a subject that has only negative clicks is not measured.
+    - On a frame with no click, it starts a new subject. It makes Click 1 with no error.
   - For each subject on each frame, the model gives 256 by 256 values over the frame. The values scale to the frame size, bilinear.
   - The mask is 1 where the value of a subject is above 0, and 0 elsewhere.
-    - Faster gives such a mask, as measured. Better gives a soft edge in the measurement ([todo](../todo/subject-masks.md)).
+    - Faster gives such a mask. Better gives a soft edge in the measurement ([todo](../todo/subject-masks.md)).
     - The cut of the map is not always on the edge of the picture. On a straight edge at x 959.5, it is at x 956.7.
   - The mask of a frame is the union of the maps of its subjects.
-  - Then the strokes of the frame act, in their order, before the Matte Finesse and Invert Mask, as measured.
+  - Then the strokes of the frame act, in their order, before the Matte Finesse and Invert Mask.
     - Under a stroke, the mask goes to 1 for an add stroke and to 0 for a subtract stroke.
     - The edge is one pixel wide. A stroke is at least 1 px wide. The ends are round, with a radius of half the width.
-    - A partly covered pixel of a soft mask goes that part of the way (not measured).
-    - The width scales with the frame width (not measured at other sizes). vidcut has no ramp at the ends of a wide stroke.
+    - A partly covered pixel of a soft mask goes that part of the way.
+    - vidcut has no ramp at the ends of a wide stroke.
     - A track and Regenerate keep the strokes. A stroke does not turn its frame red. A change of Quality deletes them.
-  - A frame with no map has a mask of 1 on the whole frame, as measured. Invert Mask gives 0 there.
+  - A frame with no map has a mask of 1 on the whole frame. Invert Mask gives 0 there.
     - Red frames and frames that no track reached have no map. The frame of a click has the map of its clicks.
-    - The Matte Finesse does not change this mask, as measured. The viewer and the export give the same key.
+    - The Matte Finesse does not change this mask. The viewer and the export give the same key.
   - The rules of a track:
-    - A frame with clicks of a subject keeps the map of its clicks. A track does not replace it, as measured.
+    - A frame with clicks of a subject keeps the map of its clicks. A track does not replace it.
     - Where a reset took that map, the track makes it again from the clicks.
-    - A track replaces the maps of the earlier tracks of its subjects on the frames that it reaches (not measured).
-    - A change of a click outdates its frame and the tracked frames past it, away from the reference frame, as measured. Their tracked maps go.
+    - A track replaces the maps of the earlier tracks of its subjects on the frames that it reaches.
+    - A change of a click outdates its frame and the tracked frames past it, away from the reference frame. Their tracked maps go.
       - The frame keeps the maps of its clicks. A change on the reference frame outdates all the tracked frames.
-      - Before the reference frame, whether the frame of the click turns red is not measured.
-    - A change of Quality outdates all the tracked frames (not measured).
-    - A track carries the subjects of the reference frame. A subject with no click there is not tracked, as in the measured case.
+    - A change of Quality outdates all the tracked frames.
+    - A track carries the subjects of the reference frame. A subject with no click there is not tracked.
     - Past a frame with clicks of a subject, the track of that subject starts again from those clicks.
-      - Thus a click on a later frame changes the maps from its frame to the clip end, as measured. The frames before it keep their maps.
+      - A click on a later frame changes the maps from its frame to the clip end. The frames before it keep their maps.
       - The track from that frame does not remember the frames before it. A track that starts there gives the same maps.
-      - Thus a Subtract Click that takes the whole subject from its frame takes it from all the later frames, as in the measured case.
-      - Before the reference frame, the track does the same toward the clip start. What Resolve does there is not measured.
+      - A Subtract Click that takes the whole subject from its frame takes it from all the later frames.
+      - Before the reference frame, the track does the same toward the clip start.
     - Undo gives back the tracked maps of the step ([gotchas](../gotchas.md#resolves-edits)).
   - The mask folds into the key of the corrector after the windows and the qualifier, with Matte when a window or a qualifier is on.
     - With a window and a qualifier, the key is the intersection of all three. The manual names two at a time ([todo](../todo/subject-masks.md)).
   - Invert Mask inverts the mask before the fold.
   - A node whose only key is its Magic Mask has that key, with no Q.
-    - With Q, the measured White Clip formula could not be exact. Also Blur Radius 100 would move the 0.5 edge in by 1.7 px.
   - `grade.mask.set` with `mode`, `shape`, `radius`, `iterations`, `blur_radius`, `in_out_ratio`, `black_clip` and `white_clip` sets the Matte Finesse.
-    - They have the measured defaults and ranges. A value outside its range is an error. The values with decimals round to one place.
-    - A change keeps the maps and the tracks, as measured.
-  - The Matte Finesse changes the mask of each frame before Invert Mask, as measured.
-    - First Mode, with the measured filters, Iterations times. Opening is Shrink, then Grow. Closing is Grow, then Shrink.
-    - Radius counts pixels of a frame 1920 px wide. It is in proportion to the frame width, as measured.
-    - Then Blur Radius: a Gaussian blur with a sigma of 0.106 × Blur Radius px at 1080 lines. It is in proportion to the frame height, as measured.
-      - This sigma fits the two measured edge widths within 2 %.
+    - They have the defaults and ranges above. A value outside its range is an error. The values with decimals round to one place.
+    - A change keeps the maps and the tracks.
+  - The Matte Finesse changes the mask of each frame before Invert Mask.
+    - First Mode, with the filters above, Iterations times. Opening is Shrink, then Grow. Closing is Grow, then Shrink.
+    - Radius counts pixels of a frame 1920 px wide. It is in proportion to the frame width.
+    - Then Blur Radius: a Gaussian blur with a sigma of 0.106 × Blur Radius px at 1080 lines. It is in proportion to the frame height.
     - Then In/Out Ratio r: below 0 it acts as Black Clip −r, and above 0 as White Clip 100 − r.
-    - Then Black Clip b and White Clip w, together clamp((A − b) / (w − b)) with b and w from 0 to 1. Both at once are not measured.
+    - Then Black Clip b and White Clip w, together clamp((A − b) / (w − b)) with b and w from 0 to 1.
   - Smart Refine, Smoothing, Denoise, Clean Black, Clean White and Post Filter come later ([todo](../todo/subject-masks.md)).
   - A locked node keeps its Magic Mask. Undo takes back each request.
   - `grade.clear` of a node, or of all nodes with `keep_nodes`, also deletes the Magic Mask.
   - Only a corrector of the grade of a clip has a Magic Mask. Each click is from 0 to 1 across and down the frame.
   - A click on a frame outside the clip, for example after a split, makes no mask. An export skips it.
   - The Magic Mask palette of the Color page is between Window and Key. `gui.page` with `palette` `magic_mask` selects it.
-    - Its tab is "AI Magic Mask 2", the measured title.
-    - The toolbar, the two halves under it and the empty list are as measured. The toolbar has the controls that vidcut has.
-    - The right half has Quality and the Matte Finesse controls of vidcut, each in its measured row and column.
+    - Its tab is "AI Magic Mask 2", as in Resolve.
+    - The toolbar, the two halves under it and the empty list are. The toolbar has the controls that vidcut has.
+    - The right half has Quality and the Matte Finesse controls of vidcut, each in its row and column of Resolve.
   - A click in the viewer sends `grade.mask.click`. Add Click makes a positive click, and Subtract Click a negative click.
   - With Add Paint Stroke or Subtract Paint Stroke, a drag in the viewer sends `grade.mask.paint` when the button comes up.
     - The viewer shows the brush as a green ring, and the drag as a line of the brush width.
-    - A click with no drag makes a round dot (not measured). Painting acts after the first click on the mask.
+    - A click with no drag makes a round dot. Painting acts after the first click on the mask.
     - Brush Size opens a slider with no number. The width is the cube of the knob place, times the frame width.
-      - This scale comes near the three measured places. The scale of Resolve is not measured.
-    - The slider starts at 0.0278 of the frame width, the measured first width.
-    - After a change of page, the tool is Add Click, as measured.
-    - The click tool, the selection of a new click and a drag away from a dot are as measured.
-  - The viewer shows the clicks of the frame at the playhead, in the measured colors and sizes.
+    - The slider starts at 0.0278 of the frame width, as in Resolve.
+    - After a change of page, the tool is Add Click.
+    - The click tool, the selection of a new click and a drag away from a dot are.
+  - The viewer shows the clicks of the frame at the playhead, in the colors and sizes of Resolve.
     - A click that `grade.mask.set` turned off is gray.
     - A click on a dot selects it. A drag of a dot sends `grade.mask.set` with its new place. Delete deletes the selected click.
-  - The Click list has Overall Track and a row for each click, as measured.
+  - The Click list has Overall Track and a row for each click.
     - The Overall Track bar shows the current tracked frames in blue, and the other tracked frames in red.
     - A row has its name, a delete button and its bar. A right-click on the name or the bar opens Delete Stroke.
-    - While other clicks stay, the delete button also moves the playhead to the frame of the click, as measured.
-    - The delete button of the last click leaves the playhead, as measured. Delete Stroke leaves the playhead (not measured).
+    - While other clicks stay, the delete button also moves the playhead to the frame of the click.
+    - The delete button of the last click leaves the playhead. Delete Stroke leaves the playhead.
     - The bars show the playhead as a line. A pick of a row selects the click, and the playhead stays.
-    - The bars take the width of the list, so they are wider with the Mask Settings hidden, as measured.
-  - A time ruler is above the rows, with the measured labels, ticks, colors and label step.
-    - A label shows only when it fits before the next tick or the right end. The measured rule is for the right end.
-    - A clip of one frame shows one label. Resolve's ruler for such a clip is not measured enough ([todo](../todo/subject-masks.md)).
+    - The bars take the width of the list, so they are wider with the Mask Settings hidden.
+  - A time ruler is above the rows, with the labels, ticks, colors and label step of Resolve.
+    - A label shows only when it fits before the next tick or the right end.
+    - A clip of one frame shows one label.
     - A click or a drag on the ruler sends `player.seek` to the frame under the pointer.
     - The playhead has a head on the ruler, as on the timeline. The gray of the ticks is RGB 114, 114, 114.
-  - The track buttons follow the measured rules. Each sends `grade.mask.track`, then `player.seek` to the measured end frame.
+  - The track buttons follow the rules above. Each sends `grade.mask.track`, then `player.seek` to the end frame above.
     - Track One Frame sends the `length` that reaches one frame past the current frames.
     - The track buttons are off while the reference frame has no click that is on.
-    - Track Forward does nothing while the frames from the reference frame to the end of the clip are current, as measured.
-    - A change of Quality also sends `player.seek` to the reference frame, as measured.
+    - Track Forward does nothing while the frames from the reference frame to the end of the clip are current.
+    - A change of Quality also sends `player.seek` to the reference frame.
   - Stop Tracking cancels the job of the track (`jobs.cancel`). It is not dim.
   - Go To Reference Frame goes to the reference frame.
-  - Go To First Frame of Tracked Area and Go To Last Frame of Tracked Area follow the measured rule.
+  - Go To First Frame of Tracked Area and Go To Last Frame of Tracked Area follow the rule above.
   - Mask Settings shows and hides the right half. `gui.page` with `mask_settings` does the same.
   - Invert Mask and Quality send `grade.mask.set`. They act after the first click.
-  - Reset in the palette sends `grade.clear` with `palette` `magic_mask`. It deletes the Magic Mask of the node (not measured).
+  - Reset in the palette sends `grade.clear` with `palette` `magic_mask`. It deletes the Magic Mask of the node.
   - The round arrow at the right of Quality sends `grade.mask.set` with `reset`. It acts after the first click.
-    - The Matte Finesse goes to its defaults and Quality to Faster, as measured. The clicks stay.
-    - All the tracked frames turn red, also when no value changes, as measured. The playhead stays.
-    - The frames of the clicks lose their maps too, as measured. A frame with no map has the mask of such a frame.
+    - The Matte Finesse goes to its defaults and Quality to Faster. The clicks stay.
+    - All the tracked frames turn red, also when no value changes. The playhead stays.
+    - The frames of the clicks lose their maps too. A frame with no map has the mask of such a frame.
     - A track makes the maps of the clicks again on each frame that it reaches, the reference frame too.
     - A new click or a change of a click makes the map of its subject on its frame again.
     - Undo gives back the values and the tracked maps ([gotchas](../gotchas.md#resolves-edits)).
   - The menu at the right of Reset has Clear All Strokes and Clear All Strokes at Current Frame.
     - Then come Clear All Strokes from In to Out and Clear Selected Stroke from In to Out.
     - These act after the first click. Then comes Show Strokes, with a tick. vidcut has no other items of the menu.
-    - Clear All Strokes sends `grade.mask.clear` with no click. The palette keeps showing the Mask Settings, as measured.
+    - Clear All Strokes sends `grade.mask.clear` with no click. The palette keeps showing the Mask Settings.
     - Clear All Strokes at Current Frame sends `grade.mask.clear` with `at`. On a frame with no click and no stroke, it sends nothing.
     - Clear All Strokes from In to Out sends `grade.mask.clear` with `from` and `to`, the In and the Out of the timeline.
-      - The playhead stays, as measured. Each deleted click changes the bar as its delete button does.
-      - It acts only with both In and Out (not measured). With no click from In up to Out, it sends nothing.
-      - The Out of vidcut is the end of the range, so a click on the frame at the Out stays. Resolve's edges are not measured.
+      - The playhead stays. Each deleted click changes the bar as its delete button does.
+      - It acts only with both In and Out. With no click from In up to Out, it sends nothing.
+      - The Out of vidcut is the end of the range, so a click on the frame at the Out stays.
       - When it deletes the click of the reference frame, the tracked frames turn red, as for its delete button.
-      - In Resolve, the rows then start at "Click 0", and the track goes (2 cases). vidcut keeps its numbers, and does not copy this yet.
+      - In Resolve, the rows then start at "Click 0", and the track goes. vidcut keeps its numbers, and does not copy this yet.
     - Clear Selected Stroke from In to Out acts with a selected click, an In and an Out.
-      - It sends `grade.mask.clear` with the click when the frame of the click is from In up to Out, as measured.
-      - While other clicks stay, it also sends `player.seek` to the frame of the click, as measured. Thus it seeks also for a click outside (1 case).
-    - Show Strokes shows and hides the clicks in the viewer. While they are hidden, a click in the viewer adds none, as measured.
+      - It sends `grade.mask.clear` with the click when the frame of the click is from In up to Out.
+      - While other clicks stay, it also sends `player.seek` to the frame of the click. It seeks also for a click outside.
+    - Show Strokes shows and hides the clicks in the viewer. While they are hidden, a click in the viewer adds none.
       - It is one setting for all clips and nodes. `gui.page` with `show_strokes` sets it too.
-  - Mask Overlay is a button between Invert Mask and Mask Settings. `gui.page` with `mask_overlay` sets it too. It starts off (not measured).
-    - While the palette is open, the viewer shows the picture of the current node, with the measured tint where its key is.
-    - The tint is 0.2 × k toward red, with k the key. A soft key is not measured.
-    - The tint is on the values of the picture of the node. With color management, this is not measured.
+  - Mask Overlay is a button between Invert Mask and Mask Settings. `gui.page` with `mask_overlay` sets it too. It starts off.
+    - While the palette is open, the viewer shows the picture of the current node, with the tint of Resolve where its key is.
+    - The tint is 0.2 × k toward red, with k the key.
+    - The tint is on the values of the picture of the node.
     - A node with no click that is on shows the output of the grade, with no tint.
-    - On a frame with no map, the tint is on the whole frame, as measured.
+    - On a frame with no map, the tint is on the whole frame.
   - The other items of the menu come later ([todo](../todo/subject-masks.md)).

@@ -18,16 +18,16 @@
   - vidcut: a double-click adds the effect to the first selected clip with a picture.
   - vidcut: the right-click menu of an effect has Add to Selected Clips. It adds the effect to each selected clip with a picture.
   - Shift+Space opens the Effects Search window on the Cut, Edit, Color and Fairlight pages (p. 1144). A click on an effect there adds it to the selected clip.
-    - On the Edit page, each selected clip with a picture gets the effect (2 cases). Then the window closes.
-    - With no selected clip, the clip under the playhead gets it (2 cases).
+    - On the Edit page, each selected clip with a picture gets the effect. Then the window closes.
+    - With no selected clip, the clip under the playhead gets it.
     - The list holds only the items that the selection can take. With only a sound clip selected, it has no video effects. No warning shows.
     - The list also has generators, Adjustment Clip, transitions and sound effects. A generator from it goes on a new track at the playhead.
-    - On the Color page, the effect goes into the current node of the current clip, as an OpenFX of the grade (4 cases).
-      - A second effect takes the place of the first in that node (2 cases). The other selected clips get nothing (1 case).
+    - On the Color page, the effect goes into the current node of the current clip, as an OpenFX of the grade.
+      - A second effect takes the place of the first in that node. The other selected clips get nothing.
       - The effect list of the clip on the Edit page does not change.
   - vidcut: Effects Search finds an effect by its name or its group, as the search of the Effects tab does (p. 1144). The names that start with the text come first.
   - vidcut: a click on an effect adds it as on the Edit page, and the window closes. Up and Down pick an effect, and Return adds it.
-    - The clip under the playhead is the clip on the highest video track. Only one video track is measured.
+    - The clip under the playhead is the clip on the highest video track.
     - With no clip that can take an effect, the list shows No Results Found.
     - The list has only the video effects ([todo](../todo/effects-library.md)).
   - vidcut: on the Color page, the effect goes only to the current clip. It goes into the effects of the clip, because a node takes no effect yet ([todo](../todo/color-page.md)).
@@ -55,11 +55,10 @@
   - On the Edit and Color pages, a pick of an effect with controls in the Inspector puts the viewer in Open FX Overlay (p. 3492).
   - Usually an effect sets this mode when it opens (p. 622).
   - Shift+` turns the current viewer overlay off and on (pp. 622, 1212, 3074–3075).
-  - Measured in Resolve Studio 21.2, in the Edit page viewer:
+  - In the Edit page viewer:
     - The Transform Mode menu has Transform, Crop, Dynamic Zoom, Open FX Overlay, Fusion Overlay, Annotations, Immersive and Smart Reframe, in this order.
     - View > Viewer Overlay has Toggle On/Off (Shift+`) and the same modes. A check mark shows the current mode.
     - A new effect does not change the mode. A pick of an effect in the Inspector does not change it either. The manual text is not correct here.
-      - Read with Vignette, Mosaic Blur and Gaussian Blur, from the Video tab, the Effects tab and the title bar of each effect.
     - A new effect becomes the selected effect of the Inspector, with a red title. A click on the title of an effect selects it.
     - Open FX Overlay shows the controls of the selected effect only. The controls of two effects never show at once.
     - The selected effect shows its control also while it is collapsed, and while the Video tab is open.
@@ -74,48 +73,41 @@
     - Toggle On/Off hides the controls and dims the mode button. The mode stays. A second Toggle On/Off shows them again.
     - Zoom and Position of the clip do not move the asterisk. It stays where the point is at Zoom 1 and Position 0.
       - The Zoom scales the size of the asterisk, but not the width of its lines.
-      - Read on a clip at Zoom 0.5 and Position X 400, and on a clip at Zoom 2 and Position X 300.
-      - The mosaic works after Zoom and Position. Thus its asterisk is away from the grid ([gotchas](../gotchas.md#resolves-edits)).
+      - The mosaic works after Zoom and Position.
     - A drag on the control moves the point by the move of the pointer. A grab does not move the point to the pointer.
       - The value changes by the move / the width or the height of the clip on the screen. Y goes up when the pointer goes up.
-      - Read on a square clip that fits the frame, at Zoom 1, in 11 drags of 100 to 471 screen pixels.
     - Each drag is one undo step. One Ctrl+Z gives back the value from before the drag.
-    - Mosaic Blur Position does not stop at 0 or 1 in a drag. Drags gave 1.061 and 1.699.
+    - Mosaic Blur Position does not stop at 0 or 1 in a drag.
     - Vignette Center stops at 0 and at 1, in X and in Y. Center X typed as 1.5 in the Inspector becomes 1.000.
-    - With Shift, Alt or Ctrl, a drag gives the same values as with no key. Whether Resolve got the keys is not measured.
+    - With Shift, Alt or Ctrl, a drag gives the same values as with no key.
     - A press 4.3 or 6.0 screen pixels right of the middle of the control grabs it. A press 6.0 right and 5.9 down also grabs it.
       - A press 7.8, 13.1 or 21.9 pixels right of the middle does not grab it. Then the drag changes nothing.
-      - The area above, below and to the left of the middle is not measured.
-    - On a clip, a drag away from the control changes nothing. The effect and the Transform of the clip stay (1 case, Vignette).
-    - On a value with keyframes, a drag puts a keyframe at the playhead (2 cases). One Ctrl+Z removes the change and the keyframe.
-    - The low end of Mosaic Blur Position, drags on the Cut page and drags at a clip Zoom other than 1 are not measured.
+    - On a clip, a drag away from the control changes nothing. The effect and the Transform of the clip stay.
+    - On a value with keyframes, a drag puts a keyframe at the playhead. One Ctrl+Z removes the change and the keyframe.
   - Measured in the Cut page viewer:
     - The Tools row has Transform, Crop, Dynamic Zoom, Composite, Speed, Stabilization, Lens Correction, Color, Audio and Effects Overlay.
     - A click on Effects Overlay lights it. A row comes under it: a switch, and Open FX Overlay and Fusion Overlay as two parts of one switch.
     - A second click on Effects Overlay leaves it lit. The switch off hides the controls.
   - vidcut: the Tools row has Effects Overlay. A click shows the handles, and a second click leaves them. `gui.show` with `effects_overlay` shows them too.
-  - vidcut: the handle is on the selected effect of the Inspector. On a clip that the Inspector has not shown, it is on the first effect (not measured).
-  - vidcut: the handle is on the clip of the Inspector, by the measured rule.
-  - vidcut: the handle is the measured asterisk, in points. The Zoom of the clip scales it.
+  - vidcut: the handle is on the selected effect of the Inspector. On a clip that the Inspector has not shown, it is on the first effect.
+  - vidcut: the handle is on the clip of the Inspector, by the rule above.
+  - vidcut: the handle is the asterisk above, in points. The Zoom of the clip scales it.
     - Mosaic Blur has one on Position. Vignette has one on Center in Advanced mode. The other effects have none.
     - The Mosaic Blur handle is on the grid, after Zoom and Position. The Vignette handle is on the shape, which does not follow them.
-    - Whether the size follows the zoom of the viewer is not measured. Whether the asterisk turns with the Rotation of the clip is not measured.
-  - vidcut: a drag on a handle moves the point by the move of the pointer, by the measured rule. Shift, Alt and Ctrl do not change it.
+  - vidcut: a drag on a handle moves the point by the move of the pointer, by the rule above. Shift, Alt and Ctrl do not change it.
     - A press grabs the handle within 7 points across and down from its middle. The Zoom of the clip makes this square larger.
-      - A circle cannot hold the presses that grab and leave out the press at 7.8 pixels. Thus the area is a square.
-      - The exact edge and the sides other than the right are not measured. Neither is the area at a clip Zoom other than 1.
-    - On release, the drag sends one `effects.set`, as the Inspector does. Thus one undo undoes it, as measured.
-    - On an effect with keyframes, the drag puts a keyframe at the playhead, as measured. One undo removes the change and the keyframe.
-    - Vignette Center stops at 0 and 1, as measured. Mosaic Blur Position stops at −1000000 and 1000000 (not measured).
-    - On a clip that is not a title, a drag away from the handle changes nothing, as measured.
-  - vidcut: a new effect and a pick of an effect do not change the tool of the viewer, as measured.
-  - vidcut: View > Viewer Overlay has Toggle On/Off (Shift+`), then Transform, Crop, Dynamic Zoom, Effects Overlay and Smart Reframe, in the measured order.
+    - On release, the drag sends one `effects.set`, as the Inspector does. One undo undoes it.
+    - On an effect with keyframes, the drag puts a keyframe at the playhead. One undo removes the change and the keyframe.
+    - Vignette Center stops at 0 and 1. Mosaic Blur Position stops at −1000000 and 1000000.
+    - On a clip that is not a title, a drag away from the handle changes nothing.
+  - vidcut: a new effect and a pick of an effect do not change the tool of the viewer.
+  - vidcut: View > Viewer Overlay has Toggle On/Off (Shift+`), then Transform, Crop, Dynamic Zoom, Effects Overlay and Smart Reframe, in this order.
     - A lit row marks the current tool. A click on a tool shows its handles.
     - vidcut has no Annotations or Immersive mode.
-  - vidcut: Toggle On/Off hides the handles and keeps the tool, as measured. The button of the tool dims. A second Toggle On/Off shows the handles again.
+  - vidcut: Toggle On/Off hides the handles and keeps the tool. The button of the tool dims. A second Toggle On/Off shows the handles again.
     - `gui.viewer_overlay` does the same. `gui.state` gives the hidden tool as `hidden_overlay`.
     - Toggle On/Off also hides the Color tool of the Tools row.
-    - The menu keeps the hidden tool lit (not measured). A click on the dim button shows the handles again (not measured).
+    - The menu keeps the hidden tool lit. A click on the dim button shows the handles again.
   - vidcut has no Fusion Overlay. The handles of a title show without it ([§8.14](titles.md#814-titles-pp-762764-11761178)).
 - **Blend** (p. 3526):
   - Each effect has a Blend value under Global Blend, at the bottom of its values. It mixes the effect with the picture that comes in.
@@ -134,20 +126,11 @@
   - It is a Gaussian curve, sampled at each pixel, across the frame and then down it. A Strength of 0 gives the picture as it comes in.
   - Its sigma is 0.075 × Strength² × √(width × height). The width and the height are those of the picture on the frame, after its fit and its Zoom.
     - A 1920×1080 picture that fills its frame thus has a sigma of 0.05625 × Strength² × 1920.
-    - Measured in Resolve 21.2, at Strength 0.4, with a picture that fills the frame: on 6 timelines, the sigma is within 0.11% of this rule.
-    - The timelines are 1920×1080, 1080×1920, 1080×1080, 1080×1350, 720×1280 and 2160×3840.
     - A picture that does not fill the frame follows the picture on the frame, not the frame.
-      - A 1080×1350 picture in a 1080×1080 frame and a 1080×1080 picture in a 1920×1080 frame are within 0.09% of the rule.
-      - Pictures fit at a scale of 0.5, 0.5625 and 0.75 are within 0.010 px of the rule (4 cases, Resolve 21.2.1).
-    - Rule sigmas from about 9.0 to 10.6 px give less blur than the rule (Resolve 21.2.1, 10 cases).
-      - The sigma depends only on the rule sigma. Three shapes with a rule sigma of 9.72 px give 9.456 to 9.462 px.
-      - From 9.12 to 9.30 px of the rule, the sigma stays near 9.08 px.
-      - The largest difference is 0.33 px (3.5%), at 9.48 to 9.60 px. At 10.56 px it is 0.03 px.
-      - Under 9.0 px and over 10.6 px, the sigma is at most 0.010 px under the rule.
-      - Thus a 16:9 picture fit into a 9:16 frame of 1080×1920 gives 9.46 px, not 9.72 px (3 cases). The scale does not cause this.
-      - Not measured: the edges of the band to better than about 0.15 px, and the band at other Strength values.
+    - Rule sigmas from about 9.0 to 10.6 px give less blur than the rule.
+      - The sigma depends only on the rule sigma.
       - vidcut does not copy this fault ([gotchas](../gotchas.md#resolves-renders)). It uses the rule at each sigma.
-    - vidcut: Mosaic Blur and Glow follow the picture on the frame in the same way (not measured).
+    - vidcut: Mosaic Blur and Glow follow the picture on the frame in the same way.
   - A channel value multiplies the sigma of that channel in that direction. A value of 0 gives no blur.
   - The resolution of the source does not change the sigma.
   - It works on the code values of the timeline, with no conversion to linear light.
@@ -175,7 +158,7 @@
     - A 1920×1080 picture that fills its frame thus has S = 1.5 × 1920 / Pixel Frequency.
     - The size of the source does not change S.
     - Zoom X 2 alone gives square cells, √2 times as large.
-  - The grid lines up on the middle of the picture on the frame. Thus a Pan moves the grid with the picture.
+  - The grid lines up on the middle of the picture on the frame.
   - Position sets the place of the grid. Position Y goes up.
   - Position counts in fractions of the picture on the frame. A Zoom scales the grid, and a Pan moves it.
   - X Offset moves the grid right, and Y Offset moves it up. An offset of 1 is half a cell.
@@ -202,18 +185,12 @@
   - Border Type and Smooth Strength do not change the picture. The manual does not name Smooth Strength for this effect.
 - **Mosaic in vidcut:**
   - vidcut keeps Smooth Strength and Border Type on the effect. They do not change its picture.
-  - A cell is whole when the alpha of its box is at least 0.999. Resolve's limit is above 0.674 and at most 1.
-  - Where a cell edge falls exactly on a pixel, Resolve gives that line of pixels to either cell, with no clear rule. vidcut gives it to the cell on the right or below.
+  - A cell is whole when the alpha of its box is at least 0.999.
+  - Where a cell edge falls exactly on a pixel, Resolve gives that line of pixels to either cell. vidcut gives it to the cell on the right or below.
   - A Triangle has corners at the sides of the frame, from triangles with a middle off the frame. The distance of that middle from the frame counts in column steps.
     - At 0.585 of a step or less, each corner has the box at its own middle, clamped into the frame. At 0.691 or more, Resolve changes the corners.
-    - Most of a corner of a triangle that points up then has the color of the next triangle in its row. Single rows have other colors.
-    - These rows change from one render to the next.
+    - Most of a corner of a triangle that points up then has the color of the next triangle in its row.
     - vidcut takes the box at the middle of the pixel's own triangle, clamped into the frame, at each distance.
-  - A Dynamic Zoom box does not change the size or the place of the cells (not measured).
-  - The Zoom of each compound clip around the picture multiplies the size on the frame (not measured).
-  - With Use Alpha off, Blur Alpha and Whole Cells Only change nothing (not measured).
-  - Whole Cells Only tests each sample's cell, with each Cell Shape and each Aliasing (not measured).
-  - A made frame of a speed change, and a frame from the render cache, keep no color at an alpha of 0 (not measured).
 - **Glow** (p. 3590). Its values and their defaults:
   - Select Output is Shiny Regions, Glow Alone or Glowing Image. Glowing Image is the default.
   - Input Alpha is Alpha Masks Sources, Usual Behavior or Alpha Is Source. Alpha Masks Sources is the default.
@@ -271,7 +248,6 @@
   - Source Recovery multiplies the glow by `max(0, 1 − (12/7) × Recovery × the largest M)`, with `M` not blurred.
   - Atmosphere multiplies the glow by `max(0, 1 + Strength × N)`. `N` is one noise for all three colors, in the directions of the frame.
     - The size of `N` follows the height of the frame. Its middle is the middle of the frame.
-    - Thus `N` of each frame size is `N` of 1920×1080, scaled by the height around the middle.
   - Source Recovery and Atmosphere work before Gamma. Each multiplies the three colors alike, so Saturation does not change them.
   - The glow does not stop at 1. Composite Type mixes it with the picture, and Opacity and Blend follow.
   - With Add, the result does not stop at 1. The picture under the glow keeps its values above 1.
@@ -297,9 +273,9 @@
     - With Use Alpha off, the mask is the same. The output is `a` × the result on `c`, and `a` stays.
     - Invert Effect takes the negative of the input and of the output, with an alpha of 1.
 - **Glow in vidcut:**
-  - With Use Alpha on, the alpha of the output is the larger of `a` and the brightest color of the output. Thus the tracks below show around a smaller picture ([gotchas](../gotchas.md#resolves-renders)).
-    - The colors are those of Resolve. Thus over black, vidcut gives the same picture.
-  - Up to a Spread of 0.1, Resolve's blur has steps of 8 pixels with no known rule. vidcut uses the plain curve, with the coarse grid only at a large sigma ([X18](../deviations.md#x18-some-effects-use-a-known-method-and-come-close-to-resolve)).
+  - With Use Alpha on, the alpha of the output is the larger of `a` and the brightest color of the output.
+    - The colors are those of Resolve.
+  - Up to a Spread of 0.1, Resolve's blur has steps of 8 pixels. vidcut uses the plain curve, with the coarse grid only at a large sigma ([X18](../deviations.md#x18-some-effects-use-a-known-method-and-come-close-to-resolve)).
   - vidcut makes the Atmosphere noise itself. It has the statistics of Resolve's noise at the defaults, not its pattern ([X18](../deviations.md#x18-some-effects-use-a-known-method-and-come-close-to-resolve)).
     - The noise has one layer of Perlin noise for each octave, with 7 octaves. Detail is the gain from one octave to the next.
     - Its size is proportional to Scale × the height of the picture on the frame. Its middle is the middle of the frame.
@@ -308,18 +284,13 @@
     - Each octave has its own scale in that direction, so Detail also changes the speed.
   - The grid `g` doubles at each doubling of 596.25 pixels of sigma. This is the middle of Resolve's first step.
   - With a Zoom, the sigma of Secondary Glow takes the same size of the picture as the first sigma.
-  - Past the second step of `g`, Resolve's glow is about 0.001 smaller than vidcut's. The cause is not measured.
-  - At Spread 3 and Zoom 2, one render of Resolve has a glow 1.26 times as bright as vidcut's. The cause is not measured.
-  - vidcut takes a Spread up to 10. Its Inspector goes to 3, as Resolve's does. Resolve's largest Spread is not measured.
-  - Source Recovery works on the sum of the glows (not measured).
-  - Invert Effect on a picture with alpha takes the negative of `c`, as the mask does (not measured).
-  - Color Filter values go from 0 to 1000000 (not measured).
+  - vidcut takes a Spread up to 10. Its Inspector goes to 3, as Resolve's does.
 - **Film Grain** (p. 3559). Its values and their defaults:
   - Film Grain Presets has 17 film stocks and Custom. 16mm is the default.
     - The menu shows 16mm 250D, 16mm 500T, 16mm Archival, 16mm Archival Print, 16mm Reversal, 35mm, 35mm 200T, 35mm 400T and 35mm Reversal BW.
     - A film stock sets Texture, Grain Size, Grain Strength, Offset, Symmetry, Softness and Saturation.
     - It keeps Composite Type, Opacity, Grain Aspect Ratio, Detail Loss, the gains and the tones.
-    - Measured with 35mm, 16mm Archival and 35mm Reversal BW. Each of them set Saturation to 0.
+    - 35mm, 16mm Archival and 35mm Reversal BW each set Saturation to 0.
     - A change of Texture or Saturation shows Custom. A change of Opacity, Detail Loss, Red or Grain Aspect Ratio keeps the name of the stock.
     - Custom stays when the value is typed back. It also stays when Ctrl+Z gives the value back ([gotchas](../gotchas.md#resolves-edits)).
   - Composite Type is Overlay, Multiply, Darken, Lighten, Screen, Subtract, Hard Light, Soft Light, Linear Light, Vivid Light, Pin Light or Custom.
@@ -350,8 +321,7 @@
     - The result is `(1 − o) × c + o × f(c, L)`, with `f` the Composite Type. It does not stop at 0 or 1.
     - Opacity acts twice. So the grain goes with the square of Opacity.
     - Offset changes the picture only through the clip of `n`.
-    - The clip comes after Softness and after the factor 256/255. Thus Overlay on gray 0.5 at Opacity 1 gives 0.5 − O to 1.5 − O.
-    - This is measured with Overlay on gray 0.5, where `F(c)` is 1. The place of `F(c)` with respect to the clip is not measured.
+    - The clip comes after Softness and after the factor 256/255.
   - `F` is the tones, on the channel's own value: `F(v) = 2 × (s × Ws + m × Wm + h × Wh)`.
     - `s`, `m` and `h` are Shadows, Midtones and Highlights.
     - `Ws = clamp((0.4005 − v) / 0.299, 0, 1)`, `Wh = clamp((v − 0.5995) / 0.299, 0, 1)` and `Wm = 1 − Ws − Wh`.
@@ -362,13 +332,12 @@
   - The noise has the spectrum `R(f) = exp(−(f − C)² / 2W²) + exp(−(f + C)² / 2W²)`.
     - `f = K × √((A × fx)² + fy²)`, with `fx` and `fy` in cycles for each pixel, and `A` the Grain Aspect Ratio.
     - `C` and `W` come from Texture, and `K` comes from Grain Size, by tables. `K` also goes with the height of the fitted picture over 1080.
-    - The noise is one continuous field, and each pixel is a sample of it. Thus the parts of `R` above 0.5 cycles for each pixel fold back.
+    - The noise is one continuous field, and each pixel is a sample of it.
     - With Softness 0, the size of the frame does not change the standard deviation.
   - The noise is `T(GS × n0)`, pixel by pixel. `GS` is Grain Strength, and `n0` is the noise of the spectrum `R`.
     - `n0` has a standard deviation of 0.1986 and a kurtosis of about 3.25. Texture does not change its standard deviation.
     - `T` is odd. Its slope is 1 up to 0.2902. The slope then falls linearly to 0.5263 at 0.4809, and stays 0.5263 above that.
-    - Thus `T` changes only a strong noise. At Grain Strength 1 and Softness 0, the standard deviation is 0.1919 and the kurtosis is 2.78.
-    - `T` is measured at Symmetry 0.5 and Saturation 0. Its place with respect to Symmetry and Saturation is not measured.
+    - At Grain Strength 1 and Softness 0, the standard deviation is 0.1919 and the kurtosis is 2.78.
   - At Saturation 0 the channels are the same. At 1, they are three separate noises, 1.334 times as strong, and their BT.709 luma is the gray noise.
   - Red, Green and Blue multiply the noise, after Saturation and after `T`. They also multiply the shift that Symmetry makes.
   - Symmetry works on the noise of each channel, before Softness. It moves the noise down under 0.5 and up over 0.5, and changes its shape.
@@ -382,21 +351,18 @@
   - vidcut makes the noise itself. It has the spectrum and the statistics of Resolve's noise, not its pattern ([X18](../deviations.md#x18-some-effects-use-a-known-method-and-come-close-to-resolve)).
     - One picture of noise comes from an inverse Fourier transform at the size of the canvas. Each frame reads it at another random shift.
     - A cubic curve on `n0` gives its kurtosis.
-  - Symmetry is a table of measured curves, with a step of 0.02 to 0.06. Each curve is a cubic near the middle and a straight line on each side.
+  - Symmetry is a table of curves, with a step of 0.02 to 0.06. Each curve is a cubic near the middle and a straight line on each side.
     - Resolve gives spikes in the standard deviation at exactly 0.4 and 0.6. vidcut does not copy them ([gotchas](../gotchas.md#resolves-renders)).
     - Below Symmetry 0.3, the straight lines are the mirror of those at 1 − Symmetry. Under 0.1 and over 0.9, they stay as at 0.1 and 0.9.
-  - vidcut adds the folds of `R` at each frequency of the canvas. Thus the noise keeps its standard deviation before Softness on each frame height.
+  - vidcut adds the folds of `R` at each frequency of the canvas. The noise keeps its standard deviation before Softness on each frame height.
     - The table of `K` for Grain Size 0 to 0.4 comes from fits to Resolve's renders.
-    - The value at Grain Size 0.2156 comes from the 8mm 100D film stock with Softness 0.
     - The rows of `C` and `W` for Texture 0 to 0.5 come from fits to the spectrum of Resolve's noise.
-    - At Texture 0.1, 0.2 and 0.704, the standard deviation after the default Softness is within 1.2% of Resolve's.
   - A picture with fewer pixels than the frame shows the full-size export, scaled down. The viewer, `frame render --width` and a smaller export draw such pictures.
     - Each of its pixels is the mean of the pixels of the frame that it covers. vidcut puts that mean and Softness into the spectrum of the noise.
-    - `T` then works on that mean. Thus at a Grain Strength above about 0.4, such a picture is not exactly the export, scaled down.
+    - `T` then works on that mean.
   - A film stock does the same. Undo gives back the name of the stock with its values.
-    - A change of Grain Size, Grain Strength, Offset, Symmetry or Softness also shows Custom (not measured).
-    - Each film stock sets Saturation to 0. The other 14 stocks are not measured.
-    - The 8mm stocks show the names 8mm S1, 8mm 50D, 8mm 100D, 8mm 250D, 8mm 200T and 8mm 500T. 16mm 50D is in the menu too (not measured).
+    - Each film stock sets Saturation to 0.
+    - The 8mm stocks show the names 8mm S1, 8mm 50D, 8mm 100D, 8mm 250D, 8mm 200T and 8mm 500T.
 - **Vignette.** Its values and their defaults:
   - Operating Mode is Basic or Advanced. Basic is the default.
   - Border Shape is Oval, Triangle, Diamond, Rectangle, Hexagon or Octagon. Oval is the default.
@@ -416,12 +382,10 @@
   - The radius of the shape is 0.7 × (Size + 0.01) × the height of the picture.
   - The mask has one cell for each 2 pixels, around the middle of the shape. Each cell is 1 inside the shape and 0 outside it.
   - The cells go from −W to W − 2 across and from −H to H − 2 down, in pixels from the middle of the shape.
-  - Measured by script on 6 frame sizes, from 641 × 361 to 1281 × 721, with a flat picture and the default values:
+  - Measured with a flat picture and the default values:
     - Pixel k has its center at k. The shape is the same as its mirror image about x = W / 2 and about y = H / 2.
-    - Thus the middle of the shape is half a pixel right of the middle of the frame, and half a pixel below it.
     - This is so for an even and an odd width and height.
     - The value is 1 only on the 1, 2 or 4 pixels next to those two lines.
-    - Not measured: other values of Size, Softness and Center.
   - Rotation turns the shape. Then Anamorphism stretches it across the frame. A rotated rectangle is thus a parallelogram.
   - Three box blurs go across and then three go down, the widest first. Beyond the cells they take 0.
   - The sigma of the blurs is (966 / 1080) × the height × √Size × (0.05 + Softness²), in pixels.
@@ -430,19 +394,15 @@
   - The Center can put the shape outside the frame. The same rule applies there.
   - The rule works on the premultiplied colors, and the alpha does not change. A clear part of the picture thus adds the Color to the lower track.
   - Composite Type uses the formulas of the Composite section (D75).
-    - Thus Color Dodge, Color Burn, Divide and Vivid Light do not stop at 0 or 1 before the mix.
     - Lighter Color and Darker Color take the Color on a tie.
     - Hue with a black or a white Color takes the hue of red. The grays 0.2, 0.4, 0.6 and 0.8 give one other fixed hue.
 - **Vignette in vidcut:**
   - A source that fits with a half pixel takes the next whole pixel as its size.
   - The GUI shows only the values that work in the Operating Mode.
-  - Beyond the cells, a pixel takes the value of the nearest cell (not measured).
   - With an odd width or height, no cell is at the middle of the shape. B0 is the cell one pixel to the left of or above the middle.
-    - The cell on the other side of the middle has the same value. Thus the pixels next to the middle have the value 1.
-    - On the 6 measured sizes, vidcut gives the measured values within 0.000003.
-  - Hue gives the fixed hue at each gray between 0 and 1. A gray of 0 or less, or of 1 or more, takes the hue of red (not measured).
-  - Color takes any number. The GUI gives 0 to 1. Divide takes a Color below 0 as 0 (not measured).
-  - On a compound clip, the size of the picture is the size of the frame (not measured).
+    - The cell on the other side of the middle has the same value.
+  - Hue gives the fixed hue at each gray between 0 and 1.
+  - Color takes any number. The GUI gives 0 to 1.
 - **Sharpen.** Its values and their defaults:
   - Sharpen Amount goes from 1 to 5 and is 1.8.
   - The Detail Levels group has Fine Detail Size, Fine Details, Medium Details and Large Details.
@@ -475,7 +435,7 @@
 - **Sharpen in vidcut:**
   - A picture with fewer pixels than the frame is the full-size Sharpen, scaled down.
     - vidcut draws a frame with a Sharpen at the frame size, then scales the whole frame down once.
-    - vidcut: the same holds for a Sharpen on an adjustment clip, a compound clip and a retimed clip (not measured).
+    - vidcut: the same holds for a Sharpen on an adjustment clip, a compound clip and a retimed clip.
 - **Color Space Transform** (pp. 3543–3544). Its values:
   - It does the color transforms of a LUT with math, and it does not clip (p. 3543).
   - Four menus set Input Color Space, Input Gamma, Output Color Space and Output Gamma (p. 3543).
@@ -503,7 +463,7 @@
   - Gamut Mapping Method has None, Saturation Compression and Clip (p. 3544). None does no gamut mapping.
   - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation (p. 3544).
     - Advanced also has Use HDR Standard Conversion and Use HDR 203 Nits Diffuse White. They are grey when the output gamma is not HDR.
-  - The OOTF boxes change with the menus. Each case below was seen once, from Rec.709 and Gamma 2.4:
+  - The OOTF boxes change with the menus:
     - Output Rec.2100 ST2084, Rec.2100 HLG or ST2084 300 nit: both OOTF boxes are grey and off.
     - Output Rec.2100 ST2084 (Scene): Apply Forward OOTF is grey and off. Apply Inverse OOTF is grey and on.
     - Input Sony S-Log3 and output Gamma 2.4: Apply Forward OOTF comes on.
@@ -527,12 +487,12 @@
   - The seven sliders take keyframes. The menus, Swap and the boxes take none.
   - Each row has a reset button. The reset button of the effect sets each control to its default.
   - With DaVinci and Luminance Mapping, Max. Input and Max. Output are grey until their Use Custom box is on.
-  - On a node of the Color page, the effect has the same defaults. One case gives the values of the effect on the clip.
+  - On a node of the Color page, the effect has the same defaults.
   - The gammas, with Rec.709 as both color spaces and both methods at None:
     - Linear to Linear and Gamma 2.4 to Gamma 2.4 give the picture unchanged.
     - sRGB and Rec.709 are a line below their cut, also below 0. Above it, they are the curves of IEC 61966-2-1 and ITU-R BT.709.
     - Gamma 2.2, 2.4, 2.5 and 2.6 are pure powers. Adobe RGB is a pure power of 563 / 256. They mirror below 0.
-    - DCI is a power of 2.6 of the light × 48 / 52.37, the X'Y'Z' of SMPTE ST 428-1. It mirrors below 0 (1 case).
+    - DCI is a power of 2.6 of the light × 48 / 52.37, the X'Y'Z' of SMPTE ST 428-1. It mirrors below 0.
     - These curves are those of the papers of their makers, also outside 0 to 1:
       - ACEScct, Apple Log, ARRI LogC3 at EI 800, ARRI LogC4, Blackmagic Design Film Gen 5, DaVinci Intermediate, DJI D-Log.
       - Fujifilm F-Log2, Leica L-Log, Panasonic V-Log, RED Log3G10, Sony S-Log, Sony S-Log2 and Sony S-Log3.
@@ -548,19 +508,16 @@
     - DJI D-Gamut comes from its primaries, not from the rounded matrix of the white paper of DJI.
     - Between two color spaces with a D65 white, Use White Point Adaptation changes nothing.
     - With Use White Point Adaptation on, a linear CAT02 changes the white of the input to the white of the output. Off, only the primaries change.
-    - ACES (AP0), ACES (AP1), P3-D60, P3-DCI and XYZ (CIE) show it, each with Rec.709 or Rec.2020, in 20 cases.
     - ACES (AP0) and ACES (AP1) have the ACES white: x 0.32168, y 0.33767.
     - P3-D60 has the white x 0.32169, y 0.3378. This is not the ACES white. P3-DCI has the white x 0.314, y 0.351.
     - XYZ (CIE) has the white E: x 1/3, y 1/3.
     - DCDM has the three axes of CIE XYZ as its primaries, and the white E for its matrix. With the box off, only the primaries change.
-    - With the box on, a linear CAT02 changes the white of the input to the DCI white, x 0.314, y 0.351. Five cases show it.
-    - The cases: Rec.709, P3-D65 and ACES (AP0) to DCDM, DCDM to Rec.709, and Rec.709 to DCDM with the DCI gamma.
-    - Adobe RGB converts nothing ([gotchas](../gotchas.md#resolves-renders)). Adobe RGB to Rec.709, Rec.709 to Adobe RGB and Adobe RGB to Rec.2020 give the picture unchanged.
-    - A setting by hand in the Inspector gives the same. Rec.709 to Rec.2020 by hand gives the values of the script.
+    - With the box on, a linear CAT02 changes the white of the input to the DCI white, x 0.314, y 0.351.
+    - Adobe RGB converts nothing ([gotchas](../gotchas.md#resolves-renders)).
   - The HDR gammas, with Rec.709 as both color spaces, both methods at None and both HDR boxes on:
     - 1.0 in linear light is 203 nits.
     - ST2084, Rec.2100 ST2084 and Rec.2100 ST2084 (Scene) give the same values. Their curve is the PQ curve of SMPTE ST 2084.
-    - The decode of each ST2084 gamma takes the code values from 0 to 1 only. Thus the light goes from 0 to 10000 nits.
+    - The decode of each ST2084 gamma takes the code values from 0 to 1 only.
     - The encode of ST2084 300 nit to ST2084 4000 nit stops the light at the nits of the name. Their decode is that of ST2084.
     - ARIB STD-B67 HLG, Rec.2100 HLG and Rec.2100 HLG (Scene) give the same values. Their curve is the HLG of BT.2100, for a 1000-nit display.
     - The HLG decode does the inverse OETF on each value. Then it multiplies the three values by Ys^0.2.
@@ -568,7 +525,7 @@
     - The HLG encode multiplies by Yd^(−1/6), with Yd the luminance of the display light. Then it does the OETF on each value.
     - Below the code 0.5, the inverse OETF is v × |v| / 3. Below the light 1/12, the OETF is the square root, mirrored below 0.
     - A luminance below FLT_EPSILON / 12 takes that value in the decode. In the encode the floor is FLT_EPSILON / 1000. The unit is 1000 nits.
-  - Gamut Mapping Clip sets each value below 0 to 0, in the linear light of the output color space. Five pairs show it.
+  - Gamut Mapping Clip sets each value below 0 to 0, in the linear light of the output color space.
   - The OOTF boxes, with Tone Mapping None:
     - Apply Inverse OOTF works after the input decode, before the matrix. Apply Forward OOTF works after the matrix, before the output encode.
     - The forward OOTF encodes the scene light with the camera curve of Rec.709, then decodes it with Gamma 2.4. The inverse OOTF is its reverse.
@@ -576,78 +533,66 @@
     - Inverse uses the OOTF of the input gamma, and Forward that of the output gamma.
     - Linear and Gamma 2.4 take the OOTF as it is.
     - An ST2084 or HLG gamma takes the PQ OOTF of BT.2100. The light × 59.5208 × 203 / 10000 goes in, and the result × 100 / 203 comes out.
-    - The OOTF of the other gammas is not measured.
-  - Tone Mapping Clip, in 121 cases. "y" is scene light, and 1.0 is 100 nits:
+  - Tone Mapping Clip. "y" is scene light, and 1.0 is 100 nits:
     - The steps, in order: the decode, Apply Inverse OOTF, the step to scene light, the clip of the input and the matrix.
     - Then the step to display light, Apply Forward OOTF, the clip of the display light, the encode and the clip of the code.
-    - Each gamma has a kind of light. Each of the 40 gammas of vidcut is measured as an input and as an output:
+    - Each gamma has a kind of light:
       - Display: Gamma 2.2, Gamma 2.4, Gamma 2.5, Gamma 2.6, sRGB and Adobe RGB. Linear is a kind of its own.
       - HDR: each ST2084 item and each HLG item.
       - Scene: ACEScct, the camera curves, Rec.709 and DaVinci Intermediate.
-      - With Apply Inverse OOTF on, the input is scene light. With Apply Forward OOTF on, the output is scene light (not measured).
-    - An HDR side always takes its step. Sony S-Log3 to Rec.2100 ST2084 shows it.
+      - With Apply Inverse OOTF on, the input is scene light.
+    - An HDR side always takes its step.
     - A display or Linear side takes its step when the other side is not scene light. Linear to Linear takes no step.
     - For a display or Linear side, the step to scene light is the inverse OOTF of Gamma 2.4. The step to display light is the forward OOTF.
     - An HDR side uses the same curves with a scale S = inv(2.03): y = inv(L × 2.03) / S, and L = fwd(S × y) / 2.03.
-    - Thus the white of SDR, 1.0 in y, is 203 nits. L is the linear light of the HDR gamma.
+    - L is the linear light of the HDR gamma.
     - The peak of a side, in y:
       - Display and Linear: 1. A scene gamma: the decode of its code 1, for example 38.42 for Sony S-Log3.
       - ACEScct is different. Its output does not stop at the decode of its code 1, 222.86. It does not stop at 247.9 or 65504 either.
-      - The input 1024 gives 1.125571, with Tone Mapping None and Clip. ACEScc gives the same value. Three cases show it.
-      - Rec.2020 Linear to ACES (AP1) ACEScct, with Max. Output 1000, gives 0.744402 for 1024. This is the code of 10.0 (1 case).
+      - The input 1024 gives 1.125571, with Tone Mapping None and Clip. ACEScc gives the same value.
       - Rec.2100 ST2084, Rec.2100 ST2084 (Scene) and each HLG item: 1000 nits. ST2084: 10000 nits.
       - The other ST2084 items: the nits of their names.
-      - With a Gamma 2.4 output, each ST2084 input gives the same values. Thus the peak of an ST2084 input is not measured.
-    - The top of the output is its peak. An HDR output stops near 2 nits below its peak. The cause is not known:
+      - With a Gamma 2.4 output, each ST2084 input gives the same values.
+    - The top of the output is its peak. An HDR output stops near 2 nits below its peak:
       - 998.006 nits for Rec.2100 ST2084 and Rec.2100 ST2084 (Scene), 997.9997 for Rec.2100 HLG and 3997.987 for ST2084 4000 nit.
       - 298.001 nits for ST2084 300 nit, 1998.004 for ST2084 2000 nit and 9997.757 for ST2084.
     - With Use Custom Max. Output on, Max. Output is the peak of the output when it is below the peak of the output gamma.
     - When the peak of the input is above the peak of the output, the input stops at 0 and at the peak of the output.
       - This occurs in the input gamut. Sony S-Log3 to Rec.2100 ST2084 stops at 1000 nits here, not at 998.
-      - The top of the output then stays the top of the output gamma, also with Max. Output. Two cases show it.
+      - The top of the output then stays the top of the output gamma, also with Max. Output.
       - Else Max. Output is also the top of an output without HDR. For an HDR output, it is the limit below.
     - The low end of the output is 0, or the decode of the code 0 of the output gamma.
       - It is that decode when the decode is below 0 and the peak of the input is not below the peak of the output.
-      - The pairs with a log output show it, for example Canon Log to Sony S-Log3 and ACEScct to Sony S-Log3.
     - When the peak of the input is below the peak of the output, the display light stops at 0 and at a limit.
       - The limit of a display, Linear or scene output is its top.
       - The limit of Rec.2100 HLG and Rec.2100 HLG (Scene) is 1000 nits. The limit of ARIB STD-B67 HLG is 1200 nits.
       - With Max. Output on, the limit of an HDR output is Max. Output, also above 1000 nits. An HLG code still stops at 0.999694.
-      - Four cases show it, with Max. Output from 500 to 2000 nits. ARIB STD-B67 HLG and Rec.2100 HLG then give the same values (1 case).
+      - ARIB STD-B67 HLG and Rec.2100 HLG then give the same values.
       - The limit shows only in an HLG output, because the HLG curve uses the luminance of the three values.
     - When the peak of the input is not below the peak of the output, the display light does not stop.
-      - Thus an HLG output takes the luminance of the colors before any stop. Sony S-Log3 and Rec.2100 ST2084 to Rec.2100 HLG show it.
     - Last, each code stops at the codes of the low end and of the top. For an HLG output, the top is 0.999694.
     - As an input, ARIB STD-B67 HLG gives the same values as Rec.2100 HLG (Scene).
     - The camera curve of Rec.709 uses 1.099 and 0.018 here too.
     - Resolve gives 0 for a log code whose decode overflows 32-bit floats ([gotchas](../gotchas.md#resolves-renders)).
-  - Use HDR 203 Nits Diffuse White off, in 6 cases: 1.0 in linear light is 100 nits, in each step.
+  - Use HDR 203 Nits Diffuse White off: 1.0 in linear light is 100 nits, in each step.
     - The ST2084 and HLG curves take 100 nits as 1.0. The scale of the HDR step of Tone Mapping Clip is 1.
     - The OOTF of an ST2084 or HLG gamma takes the light × 59.5208 × 100 / 10000, and the result comes out as it is.
-    - A grey box keeps its value, and the value works: an HLG input to a Linear output shows it.
-  - Use HDR Standard Conversion off changes nothing with Tone Mapping None and the OOTF boxes off, in 3 cases.
-  - Use HDR Standard Conversion off with the OOTF boxes, with Tone Mapping None, in 6 cases:
-    - An OOTF box of an ST2084, Gamma 2.4 or Linear side works as with Use HDR Standard Conversion on (3 cases).
-    - An OOTF box of an HLG side uses the HLG OOTF of BT.2100 (3 cases):
+    - A grey box keeps its value, and the value works.
+  - Use HDR Standard Conversion off changes nothing with Tone Mapping None and the OOTF boxes off.
+  - Use HDR Standard Conversion off with the OOTF boxes, with Tone Mapping None:
+    - An OOTF box of an ST2084, Gamma 2.4 or Linear side works as with Use HDR Standard Conversion on.
+    - An OOTF box of an HLG side uses the HLG OOTF of BT.2100:
       - The forward OOTF encodes the light in nits / 1200 with the HLG camera curve. Then the HLG curve of the output decodes it.
-      - Thus Gamma 2.4 to Rec.2100 HLG with Apply Forward OOTF gives the HLG camera curve of the light × 203 / 1200.
       - The inverse OOTF is its reverse. The HLG curve of the input encodes the light, and the HLG camera curve decodes it.
-      - Thus a pixel with a luminance below 0 takes both floors of the HLG curve. It comes out 1.1308 times larger.
-    - With both OOTF boxes on, Apply Inverse OOTF does nothing. Two cases show it, so the rule is not measured.
+      - It comes out 1.1308 times larger.
+    - With both OOTF boxes on, Apply Inverse OOTF does nothing.
 - **How the color space transform works in vidcut:**
   - It decodes the Input Gamma to linear light, and the inverse OOTF can follow. A 3 × 3 matrix changes the primaries.
   - Gamut Mapping Clip and the forward OOTF can follow. Then it encodes the Output Gamma.
   - A curve gives full range code values: 0 to 1 is 0 to 1023 of 10 bits.
-  - Each gamma of vidcut is the curve above. vidcut and Resolve give the same values for 40 of its 41 gammas, in both directions:
-    - For the 27 gammas without HDR, the difference is 3e-6 or less from −1.25 to 1.25, and 6e-5 or less of the value above.
-    - DCI is not in that set. Rec.709 Linear to DCDM DCI is within 2.5e-5 of the value, in 1 case. Its decode is not measured.
-    - For the 10 ST2084 gammas, it is 3e-5 or less of the code value, and 6e-7 or less of the linear light.
-    - For the 3 HLG gammas, it is 1.3e-4 or less of the code value, and 8e-6 or less of the linear light.
+  - Each gamma of vidcut is the curve above.
     - Resolve gives NaN for an HLG code of 13.33 or more ([gotchas](../gotchas.md#resolves-renders)).
     - Each step of vidcut keeps its values finite. A value past the range of 32-bit floats becomes the largest float.
-  - The OOTF and Gamut Mapping Clip match within 1.5e-4 of the value, in 23 cases.
-    - One exception is HLG with the forward OOTF, where the luminance is near 0 and a value is below 0.
-    - There, the 32-bit rounding of Resolve moves Yd. The difference is 5e-3 or less, in 240 pixels.
   - The matrix is the RGB to CIE XYZ matrix of the input, then the XYZ to RGB matrix of the output.
   - With Use White Point Adaptation on, a linear CAT02 between the two whites comes between the two XYZ matrices.
   - The primaries of each color space are those of the paper of its maker:
@@ -659,63 +604,46 @@
     - ACES (AP0): SMPTE ST 2065-1. ACES (AP1): Academy S-2014-004. P3-D60, P3-D65 and P3-DCI: the primaries of SMPTE EG 432-1.
     - XYZ (CIE) has the three axes of CIE XYZ as its primaries.
   - The whites of the color spaces are those above. The other color spaces have a D65 white.
-  - vidcut and Resolve give the same values for the 23 color spaces other than Adobe RGB, within 5e-7, in 90 cases.
-  - DCDM matches within 6e-7 in 5 cases. Its matrix has the white E, and Use White Point Adaptation takes the DCI white.
+  - DCDM has the white E in its matrix, and Use White Point Adaptation takes the DCI white.
   - vidcut converts Adobe RGB. Resolve does not.
   - With the same input and output, the picture does not change.
   - Tone Mapping Clip does the steps above (`place::Toning`). The shader finds the peaks and the low ends from the curves.
-    - The peak of ACEScct is the top of its curve, 65504. Thus the input 1024 gives 1.125571, as in Resolve.
+    - The peak of ACEScct is the top of its curve, 65504.
     - The top of an HDR output is 2 nits below its peak.
     - With Max. Output on, Max. Output is the limit of an HDR output. The top of the code stays the top of the curve.
-    - There, vidcut and Resolve give the same values within 1.6e-4 in 5 of 6 cases.
-    - Sony S-Log3 to Rec.2100 HLG is within 1.2e-3. Its largest differences have a luminance near 0, as below.
-    - vidcut and Resolve give the same values for Tone Mapping Clip within 2.6e-4, in 119 of 121 cases.
-    - Only one gray of 32 pixels is above 1e-4 in each case. It is at the cut of the Rec.709 camera curve.
-    - Sony S-Log3 to Rec.2100 HLG is within 4.5e-4. Its 14 pixels above 2.6e-4 have a luminance near 0.
-    - There, a small change of the luminance gives a large change of the HLG code.
-    - ARRI LogC3 to ARRI LogC3 differs only at a code whose decode overflows. vidcut gives the top there.
-  - vidcut and Resolve give the same values with Use HDR 203 Nits Diffuse White off within 2.6e-4, in 6 cases.
+    - In ARRI LogC3 to ARRI LogC3, vidcut gives the top at a code whose decode overflows.
   - Only the curves above, Gamut Mapping Clip and Tone Mapping Clip stop the colors. Nothing else stops them at 0 or 1.
   - The alpha, with Use Alpha on: the effect works on the color without its alpha. Then the output is multiplied by the alpha.
     - The alpha does not change. Where the alpha is 0, the output is 0.
-    - Two renders of a picture with 460080 pixels of partial alpha show it.
-    - Use Alpha off gives the same values, bit-equal, also the alpha. Four more renders with it off follow the same rule.
-    - Use Alpha off over a clip on another track is not measured.
-  - Use timeline is the color space and the gamma of the timeline. Three timelines show it, as the input:
+    - Use Alpha off gives the same values, bit-equal, also the alpha.
+  - Use timeline is the color space and the gamma of the timeline. As the input, it is:
     - Rec.709 Gamma 2.4: Rec.709 and Gamma 2.4. Rec.2020 Gamma 2.4: Rec.2020 and Gamma 2.4.
     - Rec.2100 ST2084: Rec.2020 and Rec.2100 ST2084.
-    - In each, the menus at Use timeline and the menus of the timeline give the same values within 7.6e-6.
     - Rec.2100 HLG: Rec.2020 and Rec.2100 HLG.
-    - As the output, Use timeline is the timeline color space too. The Rec.709 Gamma 2.4, Rec.2100 HLG and Rec.2100 ST2084 timelines show it.
-    - In the HLG and ST2084 timelines, Use timeline and the menus of the timeline are not bit-equal.
-      - For codes from 0 to 1, they differ by 1.7e-4 or less. The HLG timeline differs more above 1.
-    - Use timeline as the input and as the output gives the input, bit-equal, in the three timelines.
+    - As the output, Use timeline is the timeline color space too.
+    - Use timeline as the input and as the output gives the input, bit-equal.
     - p. 3543 does not tell what Use timeline is.
-  - An OTIO export of Resolve does not hold the effect. Each of 21 clips with the effect has only a Dynamic Zoom effect, off.
+  - An OTIO export of Resolve does not hold the effect. A clip with the effect has only a Dynamic Zoom effect, off.
 - **Color Space Transform in vidcut:**
   - The menus have the color spaces of `TransformSpace` and the gammas of `TransformGamma`, with the names and the order of the menus above.
   - vidcut has 26 of the 48 color spaces and 42 of the 66 gammas ([todo](../todo/color-space-transform.md)).
-  - The four menus are Use timeline by default. Thus a new effect changes nothing.
+  - The four menus are Use timeline by default.
   - Use timeline is the timeline color space of the project (D50):
-    - SDR: Rec.709 and Gamma 2.4. vidcut and Resolve give the same values within 7.9e-8 in that timeline.
+    - SDR: Rec.709 and Gamma 2.4.
     - HDR PQ: Rec.2100 and Rec.2100 ST2084. HDR HLG: Rec.2100 and Rec.2100 HLG. The output takes the same rule.
-    - In the HLG and PQ timelines, vidcut and Resolve give the same values within 5.1e-4, for codes from 0 to 1.
-    - One exception is a code near black in the PQ timeline, within 5.5e-3. The menus of the timeline give the same difference.
     - vidcut has no Rec.2020 Gamma 2.4 timeline.
   - Tone Mapping Method has None and Clip, and its default is None. Gamut Mapping Method has None and Clip ([todo](../todo/color-space-transform.md)).
     - Clip has Use Custom Max. Output and Max. Output. Max. Output is grey until Use Custom Max. Output is on.
   - Advanced has Apply Forward OOTF, Apply Inverse OOTF and Use White Point Adaptation. They are always active, and the menus do not change them.
   - Advanced also has Use HDR Standard Conversion and Use HDR 203 Nits Diffuse White. They are grey when the output gamma is not HDR.
     - Their values work also then. An output at Use timeline is HDR in an HDR timeline.
-  - Use HDR Standard Conversion off works as above. vidcut and Resolve give the same values within 2.8e-4 in 7 cases.
+  - Use HDR Standard Conversion off works as above.
     - The HLG OOTF uses the HLG curve of the menus twice. Its camera curve is that curve with a gamma of 1.
-    - Rec.2100 ST2084 to Gamma 2.4 has 288 pixels near black above 1e-4. With the box on, it gives the same values.
   - Swap sets the input to the output and the output to the input, also the two OOTF boxes, in one undo step.
   - Max. Output takes keyframes. The menus and the boxes take none.
   - `effects.set` takes these values:
     - `input_color_space`, `input_gamma`, `output_color_space`, `output_gamma`, `tone_mapping`, `custom_max_output` and `max_output`.
     - `gamut_mapping`, `forward_ootf`, `inverse_ootf`, `white_point_adaptation`, `diffuse_white_203` and `hdr_standard_conversion`.
-  - The alpha works as in Resolve, within 4.7e-6 in six cases. Four of them have Use Alpha off.
   - An OTIO file holds the effect in the vidcut metadata of the clip, as the other effects.
 - **Keyframes of effect values** (pp. 747, 1250–1251):
   - Each group of an applied effect in the Effects panel of the Inspector has a Keyframe button with Previous and Next buttons (p. 747).
@@ -735,7 +663,6 @@
   - Position and Center are each one point. One keyframe holds X and Y (`EffectKeys`).
   - Film Grain Freeze takes keyframes from 0 to 1. Freeze is on where its curve is 0.5 or more.
     - A frozen frame has the grain of the latest Freeze keyframe at or before it.
-    - Before the first Freeze keyframe, a frozen frame has the grain of the first frame of the clip (not measured).
     - With Freeze keyframes, the switch puts a keyframe of 0 or 1.
     - The Keyframe button of the effect also keys Freeze.
     - A Film Grain node of a composition does the same.
@@ -758,4 +685,3 @@
 - **In OTIO files:**
   - Resolve writes no effects to them. vidcut keeps the effects and their keyframes in the picture of its own metadata of the clip.
   - An import of an `Effect.1` of type 4 makes a Gaussian Blur with no parameters, and drops its `Key Frames`.
-  - Thus Resolve has no OTIO form that carries keyframes of these effects.

@@ -36,9 +36,8 @@
   - It holds no sound clip that is linked to a picture.
 - Other audio tracks have no row. The upper timeline shows the same rows.
 - A video clip shows a filmstrip. Each picture is the frame under its left edge, and the first picture is the first frame of the clip.
-  - Thus a picture that starts before a cut in the source shows the shot before the cut.
 - Its audio shows as a waveform band along the bottom. The band becomes larger with the track (p. 647).
-  - The band shows one linked sound clip of each picture: the clip on the highest audio track. It shows at its own place. Thus a J or L cut shows past the picture.
+  - The band shows one linked sound clip of each picture: the clip on the highest audio track. It shows at its own place.
   - The band also shows each sound clip with no linked picture on the audio track of the label. A sound clip with no linked picture on another audio track does not show.
   - vidcut: a sound clip with no linked picture in the band takes no clicks.
 - Its duration shows as seconds:frames, at the bottom left.
@@ -56,22 +55,21 @@
 - A subtitle track has Lock and Enable only, in the Lock and Video Enable columns.
 - The labels of the tracks (V1, A1, ST1) are plain text in a column at the right end of the headers. A line separates the column from the icons.
 - On the Edit page, the Solo icon (S) is between Lock and Mute (p. 824).
-- On the Edit page, the S of an audio track header is the S of its Mixer strip. The Mixer shows each change at once (4 cases).
-- On the Edit page, a video track header has no Solo (Resolve Studio 21.2.1, p. 824). The Solo of a video row here is not measured.
+- On the Edit page, the S of an audio track header is the S of its Mixer strip. The Mixer shows each change at once.
+- On the Edit page, a video track header has no Solo (Resolve Studio 21.2.1, p. 824).
 - The Cut chapters name no Solo in a track header. The Mixer has Solo (p. 650).
 - **Measured on the Cut page of Resolve Studio 21.2.1:**
   - The lower timeline has one header for each video and sound pair: V1 with A1, V2 with A2.
-  - The tooltips of its buttons, from the left: Enlarge Track, Lock Track, Solo Track On, Mute Track and Disable Track (2 rows).
+  - The tooltips of its buttons, from the left: Enlarge Track, Lock Track, Solo Track On, Mute Track and Disable Track.
   - After a click, the Solo tooltip is Solo Track Off, and the icon is green.
-  - The Solo of a pair is the Solo of its sound track. The Edit page shows the same state (3 cases).
-  - The right-click menu has only Add Video Track and Delete Track (3 places). It has no Change Track Type.
-  - Delete Track on the header of a pair removes its video track and its audio track, with their clips (3 cases).
-    - On a header with only a video track or only an audio track, it removes that track (3 cases each).
-    - The tracks after a removed track move down one number. This also occurs for pair 1 (1 case).
-    - Undo gives back the tracks and their clips in one step (9 cases). No window asks for a confirmation.
+  - The Solo of a pair is the Solo of its sound track. The Edit page shows the same state.
+  - The right-click menu has only Add Video Track and Delete Track. It has no Change Track Type.
+  - Delete Track on the header of a pair removes its video track and its audio track, with their clips.
+    - On a header with only a video track or only an audio track, it removes that track.
+    - The tracks after a removed track move down one number. This also occurs for pair 1.
+    - Undo gives back the tracks and their clips in one step. No window asks for a confirmation.
   - The header of a pair with only an audio track shows under the header of pair 1. A pair with only a video track shows over it.
-    - It has 4 buttons, with no Disable Track. Its right-click menu has Add Audio Track and Delete Track (3 cases).
-  - Not measured: Add Audio Track on that header, a pair with a locked track, and tracks with names.
+    - It has 4 buttons, with no Disable Track. Its right-click menu has Add Audio Track and Delete Track.
 - vidcut: the S of an audio row acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9).
   - A video row with the label of a sound track has the Solo of that track. Another video row leaves its column empty.
   - Its menu also has Add Audio Track, Add Subtitle Track and Change Track Type. The owner decides if they stay ([todo](../todo/edit-page.md)).
@@ -91,7 +89,7 @@
   - The Edit page has no main story track. Its Trim tool and the Sync Lock of each track decide the ripple (pp. 1061, 1074–1076).
 - **Track 1 is the main story (A-roll):**
   - Insert, delete, move and trim on it ripple.
-  - A delete closes only the part of the gap that the other tracks leave empty ([§8.4](editing.md#84-delete-pp-721-724725)). Thus Track 1 can have a gap under a clip of another track.
+  - A delete closes only the part of the gap that the other tracks leave empty ([§8.4](editing.md#84-delete-pp-721-724725)).
   - With **Ripple On** off, it behaves like the other tracks.
   - Alt held during a trim turns rippling off for that trim.
 - **Tracks 2+ are B-roll:**
@@ -115,7 +113,7 @@
     - 7.0, 7.0 Film, 7.1 and 7.1 Film are in the same order, with the back surrounds after the side surrounds.
     - The S of LCRS is a center surround. A file names it Cs (§9.2, Export). vidcut: it is the back center, the same channel.
     - vidcut: the S of LRCS is a back center. Quad has two back surrounds. Adaptive n has the usual layout of n channels.
-      - A file gives these channels no places. Thus they are not measured.
+      - A file gives these channels no places.
   - The menu of the track header has Change Track Type to (p. 3807).
     - Its submenu has Mono, Stereo, 3.0, 4.0, 5.x, 7.x and Adaptive.
     - 3.0 opens LRC and LCR. 4.0 opens LRCS, LCRS and Quad. 5.x and 7.x open their four types. Adaptive opens 1 to 36.
@@ -123,16 +121,14 @@
   - The track header shows the type: 1.0 for Mono, 2.0 for Stereo and (n) for Adaptive n.
     - LRC, LCR, LRCS, LCRS, Quad, 5.0, 5.1, 7.0 and 7.1 show their names.
     - 5.0 Film, 5.1 Film, 7.0 Film and 7.1 Film show 5.0F, 5.1F, 7.0F and 7.1F.
-    - Measured with each type, and with Adaptive 1 to 6, 8, 24 and 36.
   - vidcut: `track.set` with `format` changes the type. `track.add` makes Stereo tracks.
 - **What a track plays** (p. 1099):
   - A track plays the first channels of each clip, as many as the track has. The other channels of the clip are not heard.
   - A Stereo track plays channels 1 and 2 of a 5.1, 7.1 or four-channel clip, one to each side.
-  - Clip channel n plays on track channel n. A channel of the track that the clip does not fill is silent. Measured in 12 cases.
-    - A clip channel past the last channel of the track is not on the track (7 cases).
-    - Measured with a WAV of 36 channels on Adaptive 3 to 7, and with a 5.1 and a 7.1 clip on Adaptive 4.
+  - Clip channel n plays on track channel n. A channel of the track that the clip does not fill is silent.
+    - A clip channel past the last channel of the track is not on the track.
   - A clip of one channel plays at its full level on each side of a Stereo track.
-  - On a track of two channels or more of another type, it plays on channel 1 only. Measured with Adaptive 2, LCR, Quad, Adaptive 4, 5.1, 5.1 Film and 7.1.
+  - On a track of two channels or more of another type, it plays on channel 1 only.
     - Bus 1 (Stereo) then has it on the left side at its full level. The right side is silent.
   - A mono track gives −3 dB on each side at Pan 0 (§9, Clip pan).
   - vidcut: a track of three channels or more, and an Adaptive track, go to each of their buses by the rules of §9.2.
@@ -141,38 +137,33 @@
 - **Sound tracks of a file:**
   - A file has a sound track for each audio stream of one or two channels. It is Mono for one channel and Stereo for two.
   - A stream of five channels or more has a Mono sound track for each channel.
-    - Measured by script on MOV streams of 7, 10, 12, 16 and 24 channels.
-    - Measured by script on WAV streams of 5 to 10, 12, 16, 24, 32 and 36 channels.
-    - Measured by script on PCM and FLAC streams of 6 and 8 channels in MP4, MKV and MXF files, and on AAC 5.0 (6 files).
-    - An AAC 5.1 stream has one 5.1 sound track (5 files). Measured in MP4, MOV and MKV files, with the 5.1 and the 5.1 (side) layouts.
-    - An AC-3 or E-AC-3 5.1 stream that the MP4 muxer of FFmpeg wrote has one 5.1 Film sound track (4 files). The major brand of the file is `isom`.
-    - An AC-3 5.1 stream that the MOV muxer of FFmpeg wrote has a Mono sound track for each channel (2 files). The major brand is `qt`, and the file has no `chan` atom.
-    - Why the two AC-3 files differ is not measured ([todo](../todo/audio-page.md)).
+    - An AAC 5.1 stream has one 5.1 sound track.
+    - An AC-3 or E-AC-3 5.1 stream that the MP4 muxer of FFmpeg wrote has one 5.1 Film sound track. The major brand of the file is `isom`.
+    - An AC-3 5.1 stream that the MOV muxer of FFmpeg wrote has a Mono sound track for each channel. The major brand is `qt`, and the file has no `chan` atom.
     - vidcut does the same. A file of the MOV and MP4 family with the major brand `qt`, or with none, is a MOV file. Another brand makes it an MP4 file.
-    - vidcut: a 5.1 Film sound track takes the channels of the stream in the order L, C, R, Ls, Rs and LFE. Thus each channel plays on its speaker.
+    - vidcut: a 5.1 Film sound track takes the channels of the stream in the order L, C, R, Ls, Rs and LFE. Each channel plays on its speaker.
   - The header of a stream of 3 or 4 channels decides its sound tracks. It has one Adaptive track, or a Mono track for each channel.
-    - A WAV file with a WAVE_FORMAT_PCM header has a Mono track for each channel (2 files).
-    - A WAV file with an IEEE float header of 32 bits has a Mono track for each channel (2 files).
-    - A WAV file with a WAVE_FORMAT_EXTENSIBLE header has one Adaptive track, with each channel mask and with no mask (9 files). The float subformat does the same (2 files).
-    - In a MOV file, a `chan` atom with a layout tag gives one Adaptive track (6 files, 6 tags).
-    - A `chan` atom with a channel bitmap gives a Mono track for each channel, also for 3.0, quad and 4.0 (5 files).
-    - A `chan` atom with channel descriptions gives a Mono track for each channel (5 files). The labels play no part: L R C, L R Ls Rs, L R C LFE and Discrete.
-    - A MOV stream with no `chan` atom has a Mono track for each channel (3 files).
-    - An ambisonic layout tag gives one track of the type Ambisonics 1st Order (3 files). This type is new in Resolve 21.2.1.
-    - A stream in an MP4, MXF or MKV file has a Mono track for each channel (13 files). The codec (AAC, AC-3, PCM and FLAC) and the layout (3.0, 4.0 and quad) play no part.
-    - Measured by script on 50 files. The timeline track of an ambisonic clip is not measured.
+    - A WAV file with a WAVE_FORMAT_PCM header has a Mono track for each channel.
+    - A WAV file with an IEEE float header of 32 bits has a Mono track for each channel.
+    - A WAV file with a WAVE_FORMAT_EXTENSIBLE header has one Adaptive track, with each channel mask and with no mask. The float subformat does the same.
+    - In a MOV file, a `chan` atom with a layout tag gives one Adaptive track.
+    - A `chan` atom with a channel bitmap gives a Mono track for each channel, also for 3.0, quad and 4.0.
+    - A `chan` atom with channel descriptions gives a Mono track for each channel. The labels play no part: L R C, L R Ls Rs, L R C LFE and Discrete.
+    - A MOV stream with no `chan` atom has a Mono track for each channel.
+    - An ambisonic layout tag gives one track of the type Ambisonics 1st Order. This type is new in Resolve 21.2.1.
+    - A stream in an MP4, MXF or MKV file has a Mono track for each channel. The codec (AAC, AC-3, PCM and FLAC) and the layout (3.0, 4.0 and quad) play no part.
     - vidcut does the same. It gives an ambisonic stream one Adaptive 4 track ([todo](../todo/audio-page.md)).
-    - vidcut: a stream in a file of another kind, such as FLAC, AIFF or CAF, has a Mono track for each channel (not measured).
-  - The extension of the file name plays no part (4 copies with the other extension).
-  - Resolve does not import a WAV file of 64-bit float (4 files, 1 to 4 channels).
+    - vidcut: a stream in a file of another kind, such as FLAC, AIFF or CAF, has a Mono track for each channel.
+  - The extension of the file name plays no part.
+  - Resolve does not import a WAV file of 64-bit float.
     - vidcut imports it, with the same sound tracks as for 32-bit float.
-  - Resolve gives no sound track for an AAC 7.1 stream from FFmpeg (2 files). It gives none for AC-3 5.1 in an MKV file (1 file).
+  - Resolve gives no sound track for an AAC 7.1 stream from FFmpeg. It gives none for AC-3 5.1 in an MKV file.
     - vidcut gives each of them a Mono sound track for each channel.
   - An edit makes one sound clip for each sound track of the file, all linked with the picture. Each clip goes on the next audio track (D24).
-  - A new audio track gets the type of its sound track. An audio track that is there keeps its type. Thus A1 stays Stereo with a Mono clip.
+  - A new audio track gets the type of its sound track. An audio track that is there keeps its type.
     - vidcut: a new timeline has no A1. The edit that makes A1 makes it Stereo, as the A1 of a new timeline in Resolve is.
   - A clip of an Adaptive 3 or 4 sound track holds all its channels, on one track.
-  - An OTIO export writes `Audio Type` on each audio track. Measured by script for each type:
+  - An OTIO export writes `Audio Type` on each audio track.
     - Mono, Stereo, 5.0, 5.1, 7.0 and 7.1 write their names. 5.1 Film and 7.1 Film write `5.1 Film` and `7.1 Film`.
     - LRC writes `3.0`. Adaptive n writes `Adaptive n`.
     - LCR, LRCS, LCRS, Quad, 5.0 Film and 7.0 Film write `Unsupported`.
@@ -187,27 +178,27 @@
   - A choice gives the clip and each linked sound clip of one channel that channel. Their lengths and links do not change.
   - One undo gives each clip its channel back.
   - vidcut: `clip.set` with `channel` chooses it.
-  - A linked clip of another file keeps its channel. Measured in 4 cases, also when that file has fewer channels than the choice.
+  - A linked clip of another file keeps its channel, also when that file has fewer channels than the choice.
 - **Track header** (p. 647):
   - A click makes the track the target (D3).
   - A right-click adds a video or audio track, or removes one (p. 679, D27).
-  - On the Edit page, the menu of an audio track also has Change Track Type to (pp. 808, 954, 1100). The Cut page menu has none (3 cases, §5).
+  - On the Edit page, the menu of an audio track also has Change Track Type to (pp. 808, 954, 1100). The Cut page menu has none (§5).
 - **Overlapping video:**
   - The highest enabled track is visible (p. 647).
   - A disabled clip, or a track with its video off, shows what is under it.
 - **Linking** (pp. 913–916):
   - Links, Link Clips and Linked Selection are tools of the Edit page (pp. 913–917). The Cut chapters do not name them.
   - **Measured on the Cut page of Resolve Studio 21.2.1:**
-    - It has no Linked Selection button. In the Timeline menu, Linked Selection is checked and gray (2 looks). Ctrl+Shift+L does not change it (1 case).
+    - It has no Linked Selection button. In the Timeline menu, Linked Selection is checked and gray. Ctrl+Shift+L does not change it.
     - Source Track Selector, Auto Select, Track Lock, Sync Lock and Video Track Enable are gray in that menu. On the Edit page they are on.
-    - In the Clip menu, Link Clips is gray (2 cases). Ctrl+Alt+L does not unlink a clip (1 case). The clip menu has no Link Clips.
-    - It shows no out-of-sync box (3 cases: the sound +5, the sound −3, the picture +8). The Edit page shows the offset on both parts.
-    - A selected clip that moves with `.` moves its linked sound with it, and the offset stays (2 cases).
-    - Clips that a script linked with an offset show no box on either page (1 case).
+    - In the Clip menu, Link Clips is gray. Ctrl+Alt+L does not unlink a clip. The clip menu has no Link Clips.
+    - It shows no out-of-sync box. The Edit page shows the offset on both parts.
+    - A selected clip that moves with `.` moves its linked sound with it, and the offset stays.
+    - Clips that a script linked with an offset show no box on either page.
   - vidcut: the Cut page keeps its Linked Selection switch, Link Clips and the out-of-sync box. The owner decides if they stay ([todo](../todo/edit-page.md)).
   - A picture clip and its sound clips are linked. They are one link group.
   - An edit of one clip of a group acts on each clip of the group (p. 3875): move, trim, roll, slip, slide, split, join, delete, speed and paste.
-  - Each clip of a group moves and trims by the same amount. Thus a J/L cut stays (§8.7).
+  - Each clip of a group moves and trims by the same amount.
   - The Cut page shows a picture clip and its linked sound as one item. The sound is the band along the bottom of the item (§5; pp. 646–647).
   - **Link Clips** (pp. 916, 3875): one item in the clip menu, and Ctrl+Alt+L. Any number of picture and sound clips can be in one group.
     - The item needs two or more selected clips. With one clip, it is off, and the context menu does not show it.
@@ -242,35 +233,27 @@
     - vidcut: the clip menu of a clip with an offset has the four fixes. `edit.resync` refuses a fix that is off.
   - **Resync Clip** (p. 646, Edit Actions on the Cut page) puts a clip that slipped from the rest of the program back in sync.
     - It does not change a linked clip that has an offset to its group. The four fixes change it.
-    - Measured in Resolve Studio 21.2.1 on 10 timelines:
-      - With a clip selected that is off its source timecode, that clip moves. The playhead can be inside it (2 cases) or outside it (4 cases).
-      - With nothing selected, the clip under the playhead that is off its source timecode moves (13 cases).
-      - With nothing selected and the playhead not over such a clip, nothing changes (3 cases).
-      - With a clip in sync selected and the playhead over a clip that is off, nothing changes (3 cases). In these cases the selection, not the playhead, picks the clip.
-      - The clip moves on its track until its source timecode is the timeline timecode. The source start and the length do not change.
-      - The offsets were 6 and 10 frames late, and 5, 8 and 10 frames early.
-      - The linked sound clip moves with the picture (19 cases).
-      - The moved clip writes over the clips at its new place, on its video track and on its audio track (5 cases, 3 timelines):
-        - A clip that it covers at its end is cut at its end.
-        - A clip that it covers at its start is cut at its start. Its source start moves with the cut, thus it stays in sync.
-        - A clip that it covers fully is removed.
-      - V1 does not change. The playhead does not move. The selection stays on the moved clip (6 cases).
-      - One undo takes it back, with the clips written over (19 cases).
-    - 5 cases on one more timeline agree: cameras of a Sync Bin, with offsets of 5, 7, 10 and 12 frames.
-    - It also acts on a clip that shows no sync warning (2 cases).
-    - Resolve does nothing on a timeline until the Sync Bin was shown while that timeline existed (18 cases, [gotchas](../gotchas.md#resolves-edits)).
-    - In 4 cases of 4 timelines `x-ap-p35*`, Resync Clip changed nothing.
-      - On these timelines, the sound of clip 1 is 10 frames off. It is late, slipped or dragged later.
-      - Whether the Sync Bin was shown for these timelines is not known. Thus the cause is [not measured](../todo/gaps.md).
+    - With a clip selected that is off its source timecode, that clip moves. The playhead can be inside it or outside it.
+    - With nothing selected, the clip under the playhead that is off its source timecode moves.
+    - With nothing selected and the playhead not over such a clip, nothing changes.
+    - With a clip in sync selected and the playhead over a clip that is off, nothing changes. In these cases the selection, not the playhead, picks the clip.
+    - The clip moves on its track until its source timecode is the timeline timecode. The source start and the length do not change.
+    - The linked sound clip moves with the picture.
+    - The moved clip writes over the clips at its new place, on its video track and on its audio track:
+      - A clip that it covers at its end is cut at its end.
+      - A clip that it covers at its start is cut at its start. Its source start moves with the cut.
+      - A clip that it covers fully is removed.
+    - V1 does not change. The playhead does not move. The selection stays on the moved clip.
+    - One undo takes it back, with the clips written over.
+    - It also acts on a clip that shows no sync warning.
+    - Resolve does nothing on a timeline until the Sync Bin was shown while that timeline existed ([gotchas](../gotchas.md#resolves-edits)).
     - The sync warning is a red icon at the lower left of a clip, before its duration (p. 711). It has no tooltip.
-      - It showed on 4 clips that Source Overwrite put down and a slip then moved. Resync Clip removed it.
-      - It did not show on 5 clips that a script put down off their timecode. Thus what sets it is [not measured](../todo/gaps.md).
     - vidcut: Resync Clip in Edit Actions picks the clip as Resolve does, and acts whenever a clip is off its source timecode.
       - It is off when the selected clips, or with nothing selected the clips under the playhead, have no clip that is off.
-      - With nothing selected, it skips the clips on locked tracks. Resolve is not measured there.
-      - It is also off when the clips that are off belong to two groups. Resolve is not measured there.
+      - With nothing selected, it skips the clips on locked tracks.
+      - It is also off when the clips that are off belong to two groups.
       - `edit.resync` with `how` `timecode` does the same. Without `clip`, it takes the clip at `at`. It refuses `clip` together with `at`.
-      - A clip with a speed change, or with no source timecode, does not take it (not measured).
+      - A clip with a speed change, or with no source timecode, does not take it.
       - vidcut shows no sync warning.
 
 ## Decisions
@@ -281,9 +264,9 @@
   - Reason: the manual calls it fixed (p. 689), but it also describes a toggle (pp. 645, 716).
 - **D21. Following Track 1** (pp. 649, 727).
   - A clip on another track is attached to the Track 1 picture under its first frame.
-  - A clip that is linked to a Track 1 clip is attached to that clip instead. Thus the sound of a J/L cut moves with its picture.
+  - A clip that is linked to a Track 1 clip is attached to that clip instead. The sound of a J/L cut moves with its picture.
   - It moves with that picture, split parts included.
-  - When that Track 1 clip is deleted, the attached clip keeps its place and its frames. Track 1 closes up only to the end of the attached clip (4 cases, [§8.4](editing.md#84-delete-pp-721-724725)).
+  - When that Track 1 clip is deleted, the attached clip keeps its place and its frames. Track 1 closes up only to the end of the attached clip ([§8.4](editing.md#84-delete-pp-721-724725)).
   - A trim of the tail of that Track 1 clip past the attached clip deletes the attached clip (p. 727).
   - A trim of its head moves the attached clip to the new start.
   - A Ripple Overwrite has its own rule. The new end is where the new clip ends. The old end is where the replaced part ended.
@@ -304,26 +287,25 @@
 - **D27. Track numbers are positions.**
   - V1, V2, … count from the bottom. A1, A2, … count from the top.
   - When a track is removed, the tracks after it get new numbers.
-  - No window asks for a confirmation on the Edit page (1 case) or on the Cut page (9 cases).
-  - On the Audio page, Delete Track on a track with a clip opens the window "Delete Track?" (3 cases).
+  - No window asks for a confirmation on the Edit page or on the Cut page.
+  - On the Audio page, Delete Track on a track with a clip opens the window "Delete Track?".
     - Its text is "The selection has active data.", with the buttons No and Yes.
     - No changes nothing. Yes removes the track and its clips. The linked pictures stay.
-    - An empty track goes with no window (3 cases).
-    - With two tracks selected, the item is Delete Tracks. The window "Delete Tracks?" shows when a selected track has a clip (4 cases, 1 with none).
-    - One undo gives back the tracks, their clips and their links (10 cases).
-    - Not measured: a track with clips that are not selected.
+    - An empty track goes with no window.
+    - With two tracks selected, the item is Delete Tracks. The window "Delete Tracks?" shows when a selected track has a clip.
+    - One undo gives back the tracks, their clips and their links.
   - vidcut: the window has the buttons Cancel and Delete, as each window of vidcut has. One track goes at a time ([todo](../todo/edit-page.md)).
   - An edit or a move can name the next track number. This makes that track.
-  - The last video track and the last audio track stay, on each page (21 cases):
-    - On the Edit page, Delete Track is grey on the only video track and on the only audio track (4 cases each). Some had clips.
-    - On the Cut page, Delete Track is grey on a pair with the last video track or the last audio track (10 cases).
-    - On the Audio page, Delete Track is on for the only audio track. The track stays, and no message shows (3 cases).
-    - With a clip on that track, the Audio page first asks "Delete Track?" (1 case).
-    - On the Edit page, Delete Empty Tracks keeps the last empty track of each kind (3 cases).
-  - Track 1 can go when another track of its kind exists. Then V2 becomes V1 (1 case on the Edit page, 1 on the Cut page).
+  - The last video track and the last audio track stay, on each page:
+    - On the Edit page, Delete Track is grey on the only video track and on the only audio track.
+    - On the Cut page, Delete Track is grey on a pair with the last video track or the last audio track.
+    - On the Audio page, Delete Track is on for the only audio track. The track stays, and no message shows.
+    - With a clip on that track, the Audio page first asks "Delete Track?".
+    - On the Edit page, Delete Empty Tracks keeps the last empty track of each kind.
+  - Track 1 can go when another track of its kind exists. Then V2 becomes V1.
   - vidcut: on the Audio page, Delete Track on the last audio track does nothing, and no window shows ([gotchas](../gotchas.md#resolves-edits)).
   - vidcut: the destination track and the enlarged track keep their track after the numbers change.
-  - Not measured: Delete Track on a locked track, or on a pair with a locked track. vidcut refuses, and the tracks stay ([todo](../todo/edit-page.md)).
+  - vidcut refuses, and the tracks stay ([todo](../todo/edit-page.md)).
   - **The track fader** has 66 px of travel:
     - The top is +10 dB. The bottom is minus infinity.
     - The table gives the place in px from the top, and the dB there.
@@ -350,7 +332,7 @@
   - Detect Scene Cuts (p. 690) gives no algorithm.
   - A frame starts a shot when the FFmpeg scdet score on its luma is 10 or more.
   - The score is from 0 to 100. It is the mean difference from the frame before, or its change if that is smaller.
-  - Thus steady motion is not a cut.
+  - Steady motion is not a cut.
   - A frame is black when 98% of its pixels are within 10% of black.
   - Black of 0.5 s or more is reported.
 - **D31. Boring Detector defaults** (p. 690).

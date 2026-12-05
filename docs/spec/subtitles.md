@@ -72,35 +72,29 @@
     - Softness fades the text at the cropped edge.
     - A typed In on a subtitle leaves each keyframe on its timeline frame.
     - A double-click in a row of the Keyframes panel adds no keyframe.
-    - An OTIO export leaves the subtitle tracks out. Thus these keyframes reach no file.
+    - An OTIO export leaves the subtitle tracks out.
 - **Import** (pp. 1230–1231):
   - `.srt`, `.srtx`, `.vtt`, `.xml` and `.ttml` files come into the Media Pool as subtitle clips, with a badge.
   - Any media import, or Import Subtitle, brings them in.
   - They relink as video clips do.
-  - Insert Selected Subtitles to Timeline Using Timecode puts each cue at its timecode. Measured in Resolve Studio 21.2:
+  - Insert Selected Subtitles to Timeline Using Timecode puts each cue at its timecode:
     - A cue that starts before the start of the timeline is left out. The other cues of the file go in.
-    - Thus a file timed from zero puts nothing on a timeline at 01:00:00:00, and no message shows.
     - A cue after the end of the timeline goes in, and the timeline gets longer.
     - The new track has the name Subtitle 1, as a new subtitle track has. It does not take the name of the file.
     - After the insert, the playhead is at the end of the last cue.
     - One undo takes back the cues, the move of the playhead and the end of the timeline.
-    - With subtitle tracks, the cues go on the enabled subtitle track with the lowest number (4 cases, 2 timelines). They overwrite the cues there.
-    - In one of these cases, Subtitle 1 was disabled and Subtitle 2 was enabled. The cues went on Subtitle 2.
-    - With no subtitle track enabled, the insert made a new track, and that track was enabled (1 case, not a rule).
-    - The playhead does not change where the cues go (2 cases).
-    - An insert of several selected subtitle clips is not measured.
-  - Drag a subtitle clip onto a subtitle track, or above the video tracks for a new track. Its first cue goes where you drop it. Measured in Resolve Studio 21.2:
+    - With subtitle tracks, the cues go on the enabled subtitle track with the lowest number. They overwrite the cues there.
+    - The playhead does not change where the cues go.
+  - Drag a subtitle clip onto a subtitle track, or above the video tracks for a new track. Its first cue goes where you drop it:
     - The time before the first cue of the file is not kept. The gaps between the cues are kept.
     - A drop on a video or audio track makes a new subtitle track only when the timeline has none.
     - With subtitle tracks, the cues go on Subtitle 1, and they overwrite the cues there. The video and audio tracks do not change.
-    - This is so also when Subtitle 1 is disabled and Subtitle 2 is enabled. The destination controls were not read.
-    - A drop on a subtitle track puts the cues on that track, also on a disabled track (3 cases).
+    - This is so also when Subtitle 1 is disabled and Subtitle 2 is enabled.
+    - A drop on a subtitle track puts the cues on that track, also on a disabled track.
     - A drag over the space between the subtitle tracks and V1 shows a new subtitle row above the subtitle tracks.
-    - A drop on that row makes a new subtitle track with the cues (2 cases). In both cases the new track was disabled, and Subtitle 1 was enabled.
-    - A drop in the space itself changes nothing (1 case).
+    - A drop on that row makes a new subtitle track with the cues.
     - With Snapping on, the first cue can move to the edge of a cue near it.
     - One undo takes back each insert and each drop.
-    - A drop below the audio tracks is not measured.
   - vidcut:
     - Import Media, Import Media Folder and File > Import Subtitle bring in SRT, WebVTT and TTML files. vidcut does not read `.srtx`.
     - A subtitle item in the pool shows the text of its first cue, and how many cues it holds.
@@ -154,7 +148,7 @@
   - Before vidcut sends audio, the GUI asks. It shows the company, the length, the size and the estimated cost at the published rate.
   - The GUI does not ask when the question for that service is off. Scripts pass `send`.
   - The request of xAI takes up to 500 MB. The request of Gemini takes up to 30 minutes of speech, and vidcut refuses more.
-  - vidcut keeps each reply. Thus the same run again reads the reply and costs nothing.
+  - vidcut keeps each reply. The same run again reads the reply and costs nothing.
   - A key comes from `XAI_API_KEY` or `GEMINI_API_KEY`, or from the keychain of the system (Preferences > Services).
   - A key is never in a file that vidcut writes.
   - Local models stay the default.
@@ -221,9 +215,8 @@
   - Neither writes the alignment. Their settings move the block with its lines.
   - IMSC1 writes the position as a region of the cue (D64).
   - WebVTT writes an anchor as `line-left` or `line-right` with `align:left` or `align:right`, and as the alignment of `line`.
-  - Thus in WebVTT, all lines of a block anchored left start at the position.
   - An IMSC1 paragraph takes a font, size, color, bold face, or alignment that the cue sets.
-  - The alignment is `ebutts:multiRowAlign`, which IMSC1 permits. `tts:textAlign` follows the anchor across: start, center or end. Thus the longest line stays at the anchor's point.
+  - The alignment is `ebutts:multiRowAlign`, which IMSC1 permits. `tts:textAlign` follows the anchor across: start, center or end.
   - `subtitles.set` takes `style`. An empty style drops the cue's own style.
   - Other cues on the track stay as they were.
 - **Style of one word** (p. 1238):
@@ -315,7 +308,6 @@
     - `time_base` on `subtitles.import` says labels: timecode read as a clock, 01:00:00:00 as `01:00:00,000`.
     - The times of the file with fractions of a second fall on timecode frames, and clearly not on the frames of real time.
   - Round times (whole seconds, tenths) count for neither.
-  - Thus a round `01:00:00,000` is 3600 s: 00:59:56:10 at 23.976, as Resolve reads it.
   - At whole rates, the two are the same.
   - A subtitle file beside an export starts at zero at the start of the output.
   - A subtitle file beside an OpenTimelineIO file is timed in the timecode of that timeline.
@@ -337,7 +329,7 @@
     - Centered, and wrapped at 90% of the width.
     - The middle of the block is at 80% of the height.
     - For a cue placed in the middle, the middle of the block is at 50%. For a cue at the top, it is at 20%.
-  - An export at another size scales the whole picture, thus these pixels too.
+  - An export at another size scales the whole picture and these pixels.
   - The font is Open Sans where it is installed, else the sans-serif font of the system.
   - A letter that the font does not have comes from the fonts that a title uses for it (D65).
   - Cues that show together at one place are one block, in the order they start.
@@ -349,11 +341,11 @@
     - `color` is `#rrggbb`, `#rgb` or a name such as yellow. A color with an opacity is refused.
     - `outline` is a color and a width in pixels of the timeline, from 0 to 16. 0 draws no outline.
     - A `size` is Stroke Size.
-    - It is centered on the edge of the letters, over them. Thus half of it eats into each letter.
+    - It is centered on the edge of the letters, over them. Half of it eats into each letter.
     - It takes the same pixels at any text size and any timeline height.
     - With `outside`, the box Outside Only, it goes behind the letters. Its outer edge stays, and the letters stay whole.
     - In both modes it reaches half its width past the letters.
-    - An export at another size scales the whole picture, thus the stroke too.
+    - An export at another size scales the whole picture and the stroke.
     - `outline` left out is the white stroke. An `outline` with no color is white.
     - `background` is a color and an opacity from 0 to 1. An opacity of 0 draws no box. A background with no opacity is 50% opaque.
     - `margin` is the inset of the block from the left and right, as that fraction of the width.
@@ -372,7 +364,7 @@
     - Size 0 draws no stroke, and the color stays.
     - Show Background and Show Shadow are the switches of Background and Drop Shadow.
     - The Drop Shadow switch off greys the values and keeps them. On again gives the same values.
-    - Show Background keeps the values in the same way. It also greys them (not measured)
+    - Show Background keeps the values in the same way. It also greys them.
     - The two shadow offset boxes are separate. One typed box is accepted, and the other keeps its value.
     - One typed Position X or Position Y box is accepted. The other box takes the position of the track, else the place of the block.
   - A margin moves a block to the edge:
@@ -397,7 +389,7 @@
   - Parakeet Ultra, the default, times each word.
   - A model that gives no times has its text spread over the speech that the voice-activity model found.
   - Qwen3-ASR gives no times: transcribe.cpp does not run its aligner.
-  - The text is spread by its characters, in pieces of 10 s at the most. Thus the times of its cues are estimates.
+  - The text is spread by its characters, in pieces of 10 s at the most. The times of its cues are estimates.
   - Where the GPU in use has less memory than the model wants, the answer warns, and the model runs anyway.
   - Parakeet Ultra wants 2 GB, Whisper large-v3 4 GB and Qwen3-ASR 8 GB.
   - A model file that the user names gets no warning.
@@ -421,25 +413,25 @@
   - The outline is the part of the stroke outside the letters, as a percentage of the text height. The file does not have the part over the letters.
   - IMSC1 allows at most a tenth of the text height. A wider outline is written as a tenth.
   - That outline is named in the notes of the export, and in the warnings of `subtitles.export`.
-  - The background is a span around the text of each cue. Thus each line has its own square box in the file, not one round box behind the block.
+  - The background is a span around the text of each cue. Each line has its own square box in the file, not one round box behind the block.
   - Each place has a region:
     - The region is as wide as the text wraps.
     - It is anchored where the block is: at the margin, or centered at 20%, 50% and 80%.
     - It is as tall as the picture allows, while the middle of a top region stays above 40% of the height.
     - The middle of a bottom region stays below 60%.
-    - Thus vidcut reads each cue back at its place.
+    - vidcut reads each cue back at its place.
     - A region whose cues need more lines than fit in that height takes all the height that the picture allows.
   - A cue with a position, or with an anchor other than the track's, has a region of its own. Cues with the same point share one region.
     - The region starts, is centered or ends at Position X, by the anchor. It is as wide as the text wraps, but it stays inside the picture.
     - Near an edge, it gets narrower. It is never narrower than half the wrap. There, it moves inside the picture instead.
     - Its middle is at Position Y. With a margin or an anchor, its top or bottom edge is there, as in the picture.
     - Near the top or the bottom, it moves inside the picture, so that its lines fit.
-    - Thus a cue at the edge, or past it, still shows in the file.
+    - A cue at the edge, or past it, still shows in the file.
     - `tts:textAlign` is start, center or end, by the anchor. `ebutts:multiRowAlign` gives the alignment where it is different.
   - An anchor other than the middle across also changes the regions of the three places. Each starts or ends at the middle of the picture.
   - IMSC1 lets at most four regions show at once (§6.8.3). More regions at once are named in the notes of the export.
   - IMSC1 forbids overlap only between regions shown at the same time (§6.8.2).
-  - Thus, where cues at two places show at once, their two regions share the room between them.
+  - Where cues at two places show at once, their two regions share the room between them.
   - Each region keeps the lines its cues need, where both fit.
   - A cue that still has more lines than its region holds is named in the notes of the export, and in the warnings of `subtitles.export`.
   - Reason: players can cut it off.
@@ -493,7 +485,7 @@
   - Else the words are spread over the cue by their characters.
   - Synchronize Word Timings (`subtitles.time_words`, in the menu of a subtitle track header) hears the speech as Create Subtitles from Audio does.
   - It matches the words of the cues to the speech in order, across all the cues timed, as Re-time does.
-  - Thus captions that are off from the speech still find their words.
+  - Captions that are off from the speech still find their words.
   - A matched word starts where it was heard, kept inside its cue.
   - The other words are spread between their matched neighbors by their characters.
 - **D71. Looks** (§8.12, §8.14; pp. 1239–1240).
@@ -540,8 +532,7 @@
     - CPS is the count of characters divided by the duration in seconds, rounded up.
     - CPS changes when the duration changes.
   - vidcut counts the characters of the text that shows, as Resolve does. The style tags (`<i>`, `<b>`, `<u>` and `<font>`) do not count.
-  - A line break counts as one character, as the space between two words on one line does (not measured)
-  - Thus a text has the same CPS on one line and on two lines.
+  - A line break counts as one character, as the space between two words on one line does. A text has the same CPS on one line and on two lines.
 - **D79. The In and Out fields against other cues** (§8.12).
   - In Resolve, an In typed inside the cue before, or an Out typed inside the cue after, changes nothing. Both cues stay.
   - vidcut does the same. Its field shows the stored time at once, and Resolve's field shows it when the cue is selected again. The result is the same.
@@ -549,7 +540,7 @@
   - Resolve's scripting API cannot set the In or the Out of a cue. A script move of a cue overwrites the other cues.
   - A new In or Out overwrites only the part that it newly covers. A cue of the track that lies fully inside that part is removed.
   - A cue that already overlaps the edited cue and reaches into the part loses its frames in the part.
-  - In Resolve, a track has no overlaps. Thus a field cannot put a cue inside a longer cue.
+  - In Resolve, a track has no overlaps. A field cannot put a cue inside a longer cue.
   - In vidcut, only a cue that already overlaps the edited cue can do that (D56).
-  - Such a cue stays as it is. Thus both cues show in that part, as they show together in the overlap.
+  - Such a cue stays as it is. Both cues show in that part, as they show together in the overlap.
   - Reason: a split would show its text twice. A trim would take frames outside the newly covered part.

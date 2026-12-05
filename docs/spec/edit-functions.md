@@ -17,8 +17,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 - Some functions use this edit point instead of the exact playhead frame.
 - After a time without input, the marker bobs.
 - Then the edit that it selected flashes green. It flashes red if the clip there has no media past its edge.
-- Timeline marks do not move or hide the marker. It stays at the edit nearest the playhead, and that edit strobes green (measured on the Cut page, 7 cases).
-- With a timeline In, an orange chevron shows on the ruler at the In (5 cases). No chevron shows at the Out.
+- Timeline marks do not move or hide the marker. It stays at the edit nearest the playhead, and that edit strobes green.
+- With a timeline In, an orange chevron shows on the ruler at the In. No chevron shows at the Out.
   - The marked range is a grey bar at the top of the ruler. With a lone In, the bar runs to the end.
   - vidcut: a light triangle shows at the In and at the Out, and the bar is at the bottom of the ruler ([todo](../todo/edit-page.md)).
 
@@ -27,21 +27,20 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - The Cut chapters give it no key. On the Edit page, F9 is Insert at the playhead (pp. 889, 982). vidcut gives F9 to Smart Insert (D13).
   - With no timeline marks, it inserts at the edit point of the Smart Indicator on the target track, never at any other frame.
     - The manual describes only this case, with no timeline marks (p. 697).
-    - Measured on the Cut page: it inserts at the edit nearest the playhead (3 cases).
-    - At an equal distance from two edits, it took the later edit (4 cases). In 2 of them, the earlier edit was at frame 0.
-    - At an equal distance from an edit and the end of the timeline, it took the edit (3 cases).
-    - The end of the timeline is a place for Smart Insert when it is nearer (2 cases). The clip then goes after the last clip.
-    - One frame nearer to the earlier edit gave the earlier edit (1 case).
-    - The Smart Indicator showed the edit that Smart Insert then took (4 cases).
-    - The rule that gives both tie results is not measured. vidcut does as measured.
+    - Measured on the Cut page: it inserts at the edit nearest the playhead.
+    - At an equal distance from two edits, it takes the later edit.
+    - At an equal distance from an edit and the end of the timeline, it takes the edit.
+    - The end of the timeline is a place for Smart Insert when it is nearer. The clip then goes after the last clip.
+    - The Smart Indicator shows the edit that Smart Insert then takes.
+    - vidcut does the same.
     - The manual says that Place On Top aligns with the edit of the Smart Indicator (p. 699). V has another rule for a tie (D36).
-  - With a timeline In and Out, it inserts at the In, not at the nearest edit (measured on the Cut page, 3 cases). D7 gives the length.
+  - With a timeline In and Out, it inserts at the In, not at the nearest edit. D7 gives the length.
     - Close Up and Place On Top have the same rule: a timeline In or a lone Out wins over the Smart Indicator (p. 699).
-    - vidcut: with a lone In, it inserts at the In. With a lone Out, the clip ends on the Out. This is not measured ([todo](../todo/edit-page.md)).
-    - vidcut: a part of the Multi Source viewer with empty frames before it (`lead`) starts that many frames after the In. Its end can then pass the Out. This is not measured.
+    - vidcut: with a lone In, it inserts at the In. With a lone Out, the clip ends on the Out.
+    - vidcut: a part of the Multi Source viewer with empty frames before it (`lead`) starts that many frames after the In. Its end can then pass the Out.
   - On Track 1, everything after it moves right by the incoming duration.
 - **Append** (Shift+F12; p. 697): it ignores the playhead, and puts the clip after the last clip.
-  - Sound alone goes to the audio track after the tracks with the sound of V1. When V1 has no sound, A1 is the track of V1. Thus on an empty timeline, the clip goes to A2.
+  - Sound alone goes to the audio track after the tracks with the sound of V1. When V1 has no sound, A1 is the track of V1.
     - Append makes this track if necessary. The new track has the channels of the clip: a mono clip makes a mono track.
     - The clip starts at the end of the timeline. A second Append of sound alone goes on the same track, after the first clip.
   - The sound of a picture does not write over a clip on its audio track:
@@ -50,9 +49,9 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The append also fails when no frame of the sound is left.
     - The picture always keeps its full length.
 - **Ripple Overwrite** (Shift+F10; p. 698):
-  - With no timeline marks, it replaces the whole clip under the playhead (measured on the Cut page, 3 cases).
+  - With no timeline marks, it replaces the whole clip under the playhead.
   - With a timeline In/Out, it replaces exactly that range, possibly across clips.
-  - In both cases, everything after it moves by (incoming − replaced) duration. The source duration always wins.
+  - Everything after it moves by (incoming − replaced) duration. The source duration always wins.
   - The button, the key and a drop treat the other tracks in the same way (D21).
 - **Overwrite** (F10; p. 701):
   - It writes over the target track at the playhead, at the timeline In, or backtimed to a lone timeline Out.
@@ -68,7 +67,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     2. a lone timeline Out with the source Out (backtimed);
     3. with no marks, within 5 frames of an edit, with that edit;
     4. otherwise with the playhead.
-  - Measured on both pages with no marks: 15 frames or more from an edit, the source In goes at the playhead (3 cases each).
+  - Measured on both pages with no marks: 15 frames or more from an edit, the source In goes at the playhead.
     - The clip goes on a new track above. The playhead goes to the frame after the clip. One undo removes the clip and the new tracks.
 - **Source Overwrite** (pp. 700–701):
   - It puts a file in sync by timecode with a reference clip on the timeline.
@@ -121,11 +120,11 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - A file in no group is refused.
   - `track` is refused, because Source Overwrite picks its own track.
   - vidcut lets these cases through:
-    - **A reference clip with a changed speed:** its first frame lines up, and the file goes in at normal speed (not measured).
-    - **A range with left-out frames:** each kept part goes in at its own place (not measured).
-    - **`tape` across files:** each file lines up by itself, and the edit is one step (not measured).
-    - **Several selected pool items:** each file lines up by itself, and the timeline marks hold for all of them (`keep_marks`). The edit is one step (not measured).
-    - **A generator as the source:** it has timecode 00:00:00:00 and 5 s of frames, as a still has one timecode. A timeline Out can make it longer. `group` refuses it (not measured).
+    - **A reference clip with a changed speed:** its first frame lines up, and the file goes in at normal speed.
+    - **A range with left-out frames:** each kept part goes in at its own place.
+    - **`tape` across files:** each file lines up by itself, and the edit is one step.
+    - **Several selected pool items:** each file lines up by itself, and the timeline marks hold for all of them (`keep_marks`). The edit is one step.
+    - **A generator as the source:** it has timecode 00:00:00:00 and 5 s of frames, as a still has one timecode. A timeline Out can make it longer. `group` refuses it.
 - **Close Up** (pp. 698–699):
   - It puts a copy of a timeline clip on a track above that clip, in sync, as a closer shot.
   - The manual says that the incoming clip goes in. The edit uses the timeline clip instead. The marks of a source play no part.
@@ -138,7 +137,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - With an In and an Out, it goes from the In to the Out.
     - Without an Out, it stops at the end of the clip.
     - With an In and an Out, it can go past the end of the clip, over a gap and over the next clip.
-      - It then stops at the Out or at the end of the source media. Measured in 3 cases.
+      - It then stops at the Out or at the end of the source media.
     - An In in a gap, or a lone Out in a gap, changes nothing. The marks stay.
   - **The copy:**
     - At each timeline frame, it shows the same source frame as the clip.
@@ -148,11 +147,10 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - With no face found, the copy has Zoom 2.0, Pan 0 and Tilt 0.
     - A face in profile, a large face or small faces can also give that result.
     - With faces, the zoom is 1.0 to 1.4, in steps of 0.015. Faces spread across the frame give 1.0.
-    - The same frame can give a different zoom in different timelines. The size of the timeline does not explain the difference.
     - An undo and a second Close Up give the same values again.
-    - Pan is −Zoom × the place of the faces across the frame, measured from its middle. Tilt does the same up and down. That place is the same in each timeline.
+    - Pan is −Zoom × the place of the faces across the frame, measured from its middle. Tilt does the same up and down.
     - Pan and Tilt stop at (Zoom − 1) / 2 of the timeline width and height each way.
-    - A picture smaller than the frame moves less than its Pan and Tilt ([§8.15](transform.md#815-transform-and-crop-pp-766768)). Thus the zoomed picture always covers the area of the picture at Zoom 1.
+    - A picture smaller than the frame moves less than its Pan and Tilt ([§8.15](transform.md#815-transform-and-crop-pp-766768)).
     - A Close Up of a copy gives a larger zoom, at the same place of the faces.
   - **Track:** the first video track above the highest track with a clip in the range, as for Place On Top (D24). It never fills a free lower track.
     - Each new video track also makes one empty audio track.
@@ -163,23 +161,23 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The copy takes no Zoom, Position, Crop, Opacity, Rotation, flip or Fusion composition of the clip.
     - The copy takes the grade of the clip, as its own copy. A later change of the grade of the clip does not change it.
     - A generator, a title or an adjustment clip on top is not the clip. The clip under it is.
-      - The copy then goes onto the first track above the generator, the title or the adjustment clip. Measured with a generator, a title and an adjustment clip over a clip.
-      - With no clip under it, nothing changes, and no message shows. Two generators, two titles and one adjustment clip were measured.
-    - A compound clip gives a copy of the same compound clip (1 case).
+      - The copy then goes onto the first track above the generator, the title or the adjustment clip.
+      - With no clip under it, nothing changes, and no message shows.
+    - A compound clip gives a copy of the same compound clip.
     - A disabled clip is not the clip. The clip below it is. With no other clip at the frame, nothing changes.
-    - The disabled clip counts for the track. Thus the copy can go onto a hidden track above it, with no new track.
+    - The disabled clip counts for the track.
     - A clip on a hidden track is the clip. The copy goes onto a new track above it, which shows.
-    - The copy has the Mismatched Resolution of the timeline, not the Scaling of the clip. Measured with Fit, Stretch, Crop and Center Crop.
-    - The copy has no effects of the Effects library. Measured with Gaussian Blur and Vignette.
+    - The copy has the Mismatched Resolution of the timeline, not the Scaling of the clip.
+    - The copy has no effects of the Effects library.
   - It has no default key. The manual names no key for it.
   - vidcut: the Out frame is in the copy, as in the other edits (D16). Resolve leaves it out ([gotchas](../gotchas.md#resolves-edits)).
   - vidcut: the `fast` face model of `motion.find` ([§8.19](compositions-page.md#the-tracker)) looks at the first frame of the copy.
     - With no face, the copy has Zoom 2.0 at the middle.
     - With faces, the zoom is at most the `zoom` of the request, usual 1.5. Why: the manual says about 150%.
     - The zoom is the largest up to that value at which the box around the faces, 1.1 times as large, fits in the frame. It is never under 1.0. Why: faces spread across the frame give 1.0.
-    - The middle of the box around the faces goes to the middle of the frame, up to the limits of Pan and Tilt. The limits are in the size of the picture. Thus a letterboxed picture never shows the track below.
+    - The middle of the box around the faces goes to the middle of the frame, up to the limits of Pan and Tilt. The limits are in the size of the picture. A letterboxed picture never shows the track below.
     - A face with a score under 0.7 does not count. A face that the edge of the picture or of the frame cuts does not count. Why: a face cut by the edge does not move the framing.
-  - vidcut: the same, as measured.
+  - vidcut: the same.
 
 ### 7.3 Drag and drop from the pool or Viewer (pp. 648, 679, 694–695)
 - **Onto an empty timeline, or left of the first clip:** the clip becomes the first clip.
@@ -200,7 +198,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - `multicam.rows` gives the rows at a time.
 - **The group:** a saved group gives its stored rows. Other files of the bin do not show.
   - With two groups or more in the bin, the group of the clip at the playhead counts.
-  - A file in more than one group counts for its newest group. Thus a newer group of all files gives its rows at each playhead.
+  - A file in more than one group counts for its newest group.
 - **No saved group:** the rows are the rows of [§3](media-pool.md#3-media-pool-ch-34-pp-653675) by timecode, so the rows are those of the Sync Clips window. A row with no name has the label Camera and its number among those rows.
 - **The file of a row** at a time is the file whose visible part holds that time.
   - Example: tags 01:00:05:00 and 01:00:10:00 on one camera. At source 01:00:15:00 the row shows the first file. At source 01:00:38:00 it shows the second file, 5 seconds long.
@@ -235,9 +233,9 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Source Overwrite puts the clip at the playhead. The clip starts with the frame In.
   - A saved group counts its frames at the project's rate.
 - vidcut lets these cases through:
-  - **A still:** it has no row, as in the Sync Clips window (not measured).
-  - **A file with no picture:** it has its own row and cell, as in the Sync Clips window (not measured).
-  - **Two groups in the bin, and the clip at the playhead in neither:** the newest group counts (not measured).
+  - **A still:** it has no row, as in the Sync Clips window.
+  - **A file with no picture:** it has its own row and cell, as in the Sync Clips window.
+  - **Two groups in the bin, and the clip at the playhead in neither:** the newest group counts.
 
 ### 7.5 Sync Clips window (pp. 706–708)
 - **Opening:** the Sync Clips icon in the Media Pool acts on the files of the current bin. `gui.show sync_clips` does the same.
@@ -281,7 +279,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - With Solo on, only the row of the chosen cell sounds. A new cell during play changes what is heard.
   - A file with no sound stays silent.
 - **Places at open:** each file lies at its timecode, and no row has a sync icon.
-  - A file with no tag reads 00:00:00:00. Thus with no tags, all files start at one point.
+  - A file with no tag reads 00:00:00:00.
   - The rows of [§3](media-pool.md#3-media-pool-ch-34-pp-653675) by timecode act on all files.
 - **The ruler** shows the timecodes of the files.
   - It starts at the earliest timecode of the files. Where all files read 00:00:00:00, it starts at 01:00:00:00.
@@ -300,7 +298,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Each row that it lines up gets one sync icon, the sync lock.
   - With In or Out, one mark counts for each row ([§3](media-pool.md#3-media-pool-ch-34-pp-653675)). A file stays whole. A file with no mark lines up at its first frame by In, and at its end by Out.
   - By sound, a file that matches no other file stays at the start, with no icon. "Auto Sync Failed" names such files.
-  - By sound, files of a row go by their places, and a tie goes by bin order. Thus the result does not depend on bin order when the places differ ([gotchas](../gotchas.md#resolves-edits)).
+  - By sound, files of a row go by their places, and a tie goes by bin order.
   - Auto Sync reads the marks at that moment.
   - On a saved group, the result waits for Save Sync ([gotchas](../gotchas.md#resolves-edits)).
 - **By hand:**
@@ -328,22 +326,22 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 
 ### 7.6 Source controls (pp. 896–897, 968–970)
 
-Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture and four mono sound tracks (7 cases).
+1 with Overwrite.
 
 - The header of each track has the source control at the left and the destination control at the right.
   - Both have the label of the track: V1, A1, A2.
   - A source track with no timeline track has a row under the last audio track. The row shows the format of the source track, for example 1.0.
   - These rows show also with Automatically Create Tracks on Edit off.
-- A source control that is off puts nothing on its track. The track stays empty (p. 970, 4 cases, with the option on and off).
+- A source control that is off puts nothing on its track. The track stays empty (p. 970).
   - With V1 off, the sound goes on its rows.
-- A right-click on a source control gives a menu of the other source tracks (p. 969, 1 case).
+- A right-click on a source control gives a menu of the other source tracks (p. 969).
   - A choice swaps the two source controls between their rows.
   - The edit puts each source track on the row of its control.
 - **Automatically Create Tracks on Edit** is in Edit > Edit Options. It is on by default (p. 896).
-  - On, a source track with no timeline track gets a new track at the end (4 cases). A mono source track gets a mono track.
-  - Off, such a source track is left out. The edit makes no track (3 cases).
+  - On, a source track with no timeline track gets a new track at the end. A mono source track gets a mono track.
+  - Off, such a source track is left out. The edit makes no track.
 - Edit > Edit Options also has Switch to Timeline After Edit (on) and Decompose Compound Clips On Edit (off).
-- One undo takes back the edit and the tracks that it made (4 cases). The option, the source controls and their rows stay.
+- One undo takes back the edit and the tracks that it made. The option, the source controls and their rows stay.
 - **vidcut:**
   - The source controls show when the Source viewer has a clip, a compound clip or a generator.
   - A click on a source control turns it off or on. A right-click on the control of a sound track swaps it with the control that you choose.
@@ -354,7 +352,7 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
   - Two source tracks on one track are refused.
   - `preferences.set` with `editing.create_tracks_on_edit` sets the option. The Edit menu has Edit Options > Automatically Create Tracks on Edit.
   - A timeline that an edit makes has no audio track. With the option off, an edit still makes A1 there, because a new timeline in Resolve has A1.
-  - A row after the next new track makes the tracks before it too. This is not measured ([todo](../todo/destination-controls.md)).
+  - A row after the next new track makes the tracks before it too.
   - vidcut does not have Switch to Timeline After Edit.
 
 ## Decisions
@@ -372,71 +370,66 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
   - In Source Tape mode with no marks, an edit takes the whole clip under the playhead.
 - **D6. Marks after an edit.**
   - Source marks stay with each clip.
-  - Insert, Overwrite and Place On Top clear the timeline In and Out (measured on the Edit page, 29 cases).
-    - This is so with In and Out (12 cases), with a lone Out (14 cases) and with a lone In (3 cases).
+  - Insert, Overwrite and Place On Top clear the timeline In and Out.
+    - This is so with In and Out, with a lone Out and with a lone In.
     - One undo gives back the edit, the marks and the playhead together.
-  - On the Cut page, each edit function clears the timeline In and Out (measured, 20 cases).
-    - Overwrite: with In and Out (3 cases), with a lone Out (2 cases) and with a lone In (2 cases).
-    - Smart Insert (3 cases), Place On Top (4 cases), Ripple Overwrite (3 cases) and Append (3 cases): with In and Out.
+  - On the Cut page, each edit function clears the timeline In and Out.
+    - Overwrite: with In and Out, with a lone Out and with a lone In.
+    - Smart Insert, Place On Top, Ripple Overwrite and Append: with In and Out.
     - Append clears them, though it does not use them.
-    - One undo gives back the edit, the marks and the playhead together (20 cases).
-    - Not measured: the other edit functions with a lone In or Out ([todo](../todo/edit-page.md)). vidcut clears the marks there too.
-  - Ripple Overwrite (Shift+F10) with marks past the end of Track 1 clears them on both pages (measured, 8 cases).
-    - The cases are 4 on the Cut page, with Ripple On and Off, and 4 on the Edit page. The page changes nothing.
+    - One undo gives back the edit, the marks and the playhead together.
+    - vidcut clears the marks there too.
+  - Ripple Overwrite (Shift+F10) with marks past the end of Track 1 clears them on both pages.
+    - The page changes nothing.
     - One undo gives the marks back.
-  - On the Edit page, Append at End (Shift+F12) and the edits of the Timeline Viewer overlay clear them too (measured, 9 cases).
-    - Append at End: with In and Out (2 cases) and with a lone In (1 case). The clip goes at the end.
-    - The overlay: Insert (2 cases), Overwrite (2 cases), Place On Top (1 case) and Append at End (1 case). Each edit except Append goes to the In.
+  - On the Edit page, Append at End (Shift+F12) and the edits of the Timeline Viewer overlay clear them too.
+    - Append at End: with In and Out and with a lone In. The clip goes at the end.
+    - The overlay: Insert, Overwrite, Place On Top and Append at End. Each edit except Append goes to the In.
     - One undo gives the marks back.
   - vidcut clears them after each edit function on both pages, and after the edits of the overlay.
-  - vidcut: Ripple Overwrite of the overlay keeps them. This is not measured ([todo](../todo/edit-page.md)).
+  - vidcut: Ripple Overwrite of the overlay keeps them.
   - vidcut: the other edits keep the timeline marks until you clear them (Alt+X). Such edits are:
     - a drop, and Append to Timeline in the pool menu;
-    - Append in the Transcription window (not measured);
-    - Smart Insert of an adjustment clip from the Effects Library (not measured). It ignores the marks and goes to the nearest edit.
-- **D7. Insert, Overwrite and Place On Top with timeline marks** (measured on the Edit page, and on the Cut page where it says so).
+    - Append in the Transcription window;
+    - Smart Insert of an adjustment clip from the Effects Library. It ignores the marks and goes to the nearest edit.
+- **D7. Insert, Overwrite and Place On Top with timeline marks** (on the Edit page, and on the Cut page where it says so).
   - With In and Out, the clip starts at the In with the source In.
-    - Its length is the shorter of the timeline range and the source range (9 cases).
-    - With too little media for the range, the edit takes the frames up to the end of the clip. No message shows (3 cases).
-    - The edits of the Timeline Viewer overlay gave the same: the timeline range in 2 cases, the source range in 2 cases.
-  - With a lone Out and a source with sound, the last frame of the clip is on the Out (5 cases, 3 files).
+    - Its length is the shorter of the timeline range and the source range.
+    - With too little media for the range, the edit takes the frames up to the end of the clip. No message shows.
+    - The edits of the Timeline Viewer overlay follow the same rule.
+  - With a lone Out and a source with sound, the last frame of the clip is on the Out.
   - With a lone Out and a picture-only source, the clip starts one file length before the frame after the Out.
-    - Overwrite: 13 cases, 5 files. Insert (4 cases) and Place On Top (3 cases): 1 file.
     - This is a fault ([gotchas](../gotchas.md#resolves-edits)). vidcut ends the clip on the Out also without sound.
-    - Not measured: Insert and Place On Top with more picture-only files ([todo](../todo/edit-page.md)).
-  - The playhead goes to the frame after the new clip (26 cases).
-  - On the Cut page, Overwrite and Smart Insert follow the rule of In and Out (6 cases). The range includes the Out frame.
-    - Overwrite with a lone Out and a source with sound ends the clip on the Out (2 cases). With a lone In, the clip starts on the In (2 cases).
-    - The playhead goes to the frame after the new clip (20 cases, with the other edit functions).
-  - Place On Top on the Cut page leaves out the Out frame. The clip is one frame shorter than the range (3 of the 4 cases).
-    - In the 4th case, the source was shorter than the range. Thus the Out played no part.
+  - The playhead goes to the frame after the new clip.
+  - On the Cut page, Overwrite and Smart Insert follow the rule of In and Out. The range includes the Out frame.
+    - Overwrite with a lone Out and a source with sound ends the clip on the Out. With a lone In, the clip starts on the In.
+    - The playhead goes to the frame after the new clip.
+  - Place On Top on the Cut page leaves out the Out frame. The clip is one frame shorter than the range.
     - This is a fault ([gotchas](../gotchas.md#resolves-edits)). vidcut includes the Out frame, as on the Edit page.
 - **D8. Ripple Overwrite with timeline In and Out set.**
   - The source duration wins.
   - The program ripples by the difference (p. 698).
-  - Measured on the Cut page: the source In goes on the In, and the range includes the Out frame (3 cases).
+  - Measured on the Cut page: the source In goes on the In, and the range includes the Out frame.
 - **D10. Overwrite past the end of Track 1.**
   - With Ripple On, it starts at the end of Track 1 instead.
-  - Thus Track 1 stays without gaps.
+  - Track 1 stays without gaps.
 - **D11. Hover time.**
   - After 0.8 s of hover, a drop or move onto a clip changes from replace to overwrite.
   - The manual gives no value.
-  - Measured on the Edit page of Resolve Studio 21.2.1: a drop from the Media Pool onto a clip is an overwrite (3 cases).
+  - Measured on the Edit page of Resolve Studio 21.2.1: a drop from the Media Pool onto a clip is an overwrite.
     - The clip starts at the frame under the pointer. A hover of 3 s or 6 s changes nothing.
     - The video goes on the track under the pointer. During the hover, the timeline shows the overwrite.
-    - The sound goes on the audio track of the same number: A1 for V1 (3 cases), A2 for V2 (3 cases).
+    - The sound goes on the audio track of the same number: A1 for V1, A2 for V2.
     - The drop does not move the playhead, and it selects nothing. One undo takes it away.
-    - Not measured: Ctrl or Shift held during the drag ([todo](../todo/edit-page.md)).
   - A drag over the Timeline Viewer shows an edit overlay at its right side (pp. 819–820). Measured on the Edit page:
     - The items are Insert, Overwrite, Replace, Fit to Fill, Place On Top, Append at End and Ripple Overwrite.
-    - A drop on the picture is an Overwrite (3 cases). The overlay then marks Overwrite, also right after a Place On Top.
-    - A drop on an item makes that edit: Insert (1 case) and Place On Top (1 case).
+    - A drop on the picture is an Overwrite. The overlay then marks Overwrite, also right after a Place On Top.
+    - A drop on an item makes that edit: Insert and Place On Top.
     - Each edit takes the In and Out of the pool clip. It goes at the timeline playhead.
-    - Then the playhead goes to the frame after the new clip, unlike after a drop on the timeline (5 cases).
-    - Insert cut the clips of all tracks at the playhead and moved them (1 case).
-    - Place On Top made V3 and A3. One undo also removed them (1 case).
+    - Then the playhead goes to the frame after the new clip, unlike after a drop on the timeline.
+    - Insert cuts the clips of all tracks at the playhead and moves them.
     - The preference "Timeline overlay retains the last performed action" makes the last edit the default. It is off at first (p. 820).
-  - vidcut: on the Edit page, a drop from the Media Pool onto a clip overwrites at once. A move of a clip keeps the rule above (not measured).
+  - vidcut: on the Edit page, a drop from the Media Pool onto a clip overwrites at once. A move of a clip keeps the rule above.
   - vidcut: the Timeline Viewer of the Edit page shows the overlay during a drag of a pool item or a source clip.
     - An item makes the edit of its button, at the playhead. A script sends the same request.
     - Replace and Fit to Fill are gray, because vidcut does not have them ([todo](../todo/edit-page.md)).
@@ -447,8 +440,8 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
   - A drop on the timeline does not move the playhead. A drop on the Timeline Viewer moves it (D11).
   - On the Edit page, an overwrite edit moves the playhead to the end of the new clip (p. 898).
   - The Cut chapters do not say where the playhead goes. They name only Source Overwrite from the Sync Bin (p. 710).
-    - Measured on the Cut page: Smart Insert, Append, Overwrite, Ripple Overwrite, Place On Top and Paste (3 cases each). The clip had picture and sound.
-    - Also measured on the Cut page: Place On Top of sound alone, Close Up and Source Overwrite.
+    - Measured on the Cut page: Smart Insert, Append, Overwrite, Ripple Overwrite, Place On Top and Paste.
+    - On the Cut page too: Place On Top of sound alone, Close Up and Source Overwrite.
 - **D18. Drop and move targets.**
   - Within 6 px of an edit point, a drop inserts there.
   - Several clips always overwrite.

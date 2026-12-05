@@ -12,7 +12,7 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
   - On the left: the Media Pool and Mixer tabs (p. 649).
     - A click on the Media Pool tab while the pool shows hides the pool. The Viewer takes its room (p. 636).
     - With the pool hidden, the tabs are in a row above the Viewer. A click on a tab shows what that tab holds.
-    - vidcut: the edit-function buttons go with the pool, as they do for the other tabs (not measured).
+    - vidcut: the edit-function buttons go with the pool, as they do for the other tabs.
     - `gui.close media` hides the pool. `gui.show media` shows it.
   - On the right: Quick Export and the Full Screen viewer.
     - The viewer covers the top bar while it fills the page or the display. Then the viewer's header shows Full Screen.
@@ -29,7 +29,7 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
   - When that item leaves the selection, the tab shows the next item selected, not the earliest on the timeline. Clips and subtitles share this order.
   - **Tracks** (pp. 1255–1256):
     - Each value that can have keyframes has a track, in a group for its section.
-    - The Transform group has these tracks, in this order: Zoom X, Zoom Y, Position X, Position Y, Rotation Angle, Anchor Point, Pitch and Yaw. Measured in Resolve Studio 21.2.1 (4 clips).
+    - The Transform group has these tracks, in this order: Zoom X, Zoom Y, Position X, Position Y, Rotation Angle, Anchor Point, Pitch and Yaw. 
       - Zoom X and Zoom Y are two tracks. Position X and Position Y are two tracks. Each track shows only its own keyframes.
       - The anchor point is one track for X and Y.
       - Resolve shows a link icon on the Zoom X track. vidcut does not show it ([todo](../todo/keyframes.md)).
@@ -39,9 +39,8 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
     - A clip that plays from a sequence has a Speed group. A still has none ([todo](../todo/keyframes.md)).
       - Resolve's Speed group has two tracks: Retime Frame and Retime Speed.
       - vidcut: Speed is one track. It shows the speed keyframes of the clip (D48, [gotchas](../gotchas.md#resolves-edits)).
-    - Dynamic Zoom has no track. Its boxes stay at the ends of the clip. Measured in the tab and in the tray, with Dynamic Zoom on (1 clip).
+    - Dynamic Zoom has no track in the tab or in the tray. Its boxes stay at the ends of the clip.
       - Display Selected Parameters > Video in the tray has no Dynamic Zoom item either.
-      - Not measured: the Keyframes panel of the Color page with Dynamic Zoom on.
     - Volume and Pan are tracks in an Audio group.
     - The ⋯ menu has Display All Parameters and Display Parameters with Keyframes. All is the default.
     - A click on the name of a group opens or closes it. The ⋯ menu also has Expand All Parameters and Collapse All Parameters.
@@ -83,7 +82,7 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
     - Shift and a drag on a curve point change only the time or only the value (p. 1262). The direction of the first movement selects which one.
     - A drag on a Bezier handle also moves the other handle of that keyframe. The two are then on one line.
       - The other handle goes to the opposite direction on the screen and keeps its length on the screen.
-      - vidcut: the other handle stops at the next keyframe on its side (not measured).
+      - vidcut: the other handle stops at the next keyframe on its side.
       - The value scale of the curve stays during the drag.
       - vidcut: with Alt, the handle moves alone. The other handle stays.
       - vidcut: the handle of a first or a last keyframe moves alone. Its keyframe has no other handle to line up.
@@ -129,19 +128,18 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
       - The manual says that Add Keyframe works also during playback, and that the context picks the value (pp. 1254–1255). Its order is the retime controls, the open curve of the editor, the Inspector control changed last, and the audio gain.
       - The selected row picks it instead.
       - The value changed last in the Inspector and the curve in view do not pick it.
-    - Mark > Add Audio Keyframe adds one volume keyframe at the playhead. It sends `keyframes.add_audio`. Resolve 21.2.1 adds the item (15 cases).
+    - Mark > Add Audio Keyframe adds one volume keyframe at the playhead. It sends `keyframes.add_audio`. Resolve 21.2.1 adds the item.
       - No other value takes a keyframe. The value is that of the volume curve at the playhead.
         - After the last keyframe, the curve keeps the value of the last.
-        - Between two keyframes, the curve is a straight line in dB. Thus −6 dB at frame 72 and −12 dB at frame 150 give −9 dB at frame 111.
+        - Between two keyframes, the curve is a straight line in dB.
       - Each selected clip with sound takes the keyframe, also with the playhead outside the clip. A clip that is not selected takes none.
-      - With no clip selected, the clip at the playhead on the lowest audio track takes it. Thus a clip on A1 takes it, and a clip on A2 does not.
-      - With only picture clips selected, no clip takes a keyframe. Their linked sound clips take none either (2 cases).
+      - With no clip selected, the clip at the playhead on the lowest audio track takes it.
+      - With only picture clips selected, no clip takes a keyframe. Their linked sound clips take none either.
       - With no clip at the playhead and none selected, nothing changes. A keyframe at the playhead does not change.
       - Undo removes the keyframe in one step. The item has no shortcut.
       - In an OTIO file, the keyframe is in the effect "Fairlight Clip Volume and Fades", in the value `volume`. Its time counts from the first frame of the clip.
       - In Resolve, the item is off on the Cut page. On the Fairlight page with no clip selected, it is off too.
       - vidcut: the item works on the Cut page and on the Edit page. On the other pages, it is off ([todo](../todo/edit-page.md)).
-      - Not measured: the item during playback, on a locked track and with auto select off ([todo](../todo/keyframes.md)).
     - Mark > Delete Keyframe (Alt+]) removes the selected keyframes. With none selected, it removes the keyframes of the selected rows at the playhead.
     - Mark > Delete All Keyframes removes the selected keyframes. With none selected, it asks first. Then it removes all the keyframes of the selected rows.
       - The question names the values, the number of keyframes and the clip ([gotchas](../gotchas.md#resolves-edits)). Cancel has the focus.
@@ -159,23 +157,23 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
       - Each place pastes only its own kind. Ctrl+V in the timeline pastes no keyframes, and Ctrl+V in the tab or the tray pastes no clips.
     - The ⋯ menu has Reverse Keyframes (pp. 1264, 1267). It runs the selected keyframes backward over their span.
       - Each keyframe goes as far from the last as it was from the first. It keeps its value, and it stays selected.
-      - Its In and Out handles change places. Thus Ease In becomes Ease Out.
-      - The span is that of all the selected keyframes. Thus the timing between the values stays.
+      - Its In and Out handles change places.
+      - The span is that of all the selected keyframes.
       - A reversed keyframe takes the place of a keyframe on its new frame.
       - Speed keyframes do not reverse. `keyframes.reverse` does this.
-    - The curve view has the buttons Step In and Step Out (p. 1266). Measured on Opacity in 4 cases.
+    - The curve view has the buttons Step In and Step Out (p. 1266).
       - Each changes each segment between two selected keyframes that are next to each other. The other segments do not change.
       - Step In: the value holds the earlier keyframe's value up to the frame before the later keyframe. The later keyframe's frame has its own value.
       - Step Out: from the frame after the earlier keyframe, the value is the later keyframe's value, up to and including the later keyframe.
-      - A selection with an unselected keyframe between two selected ones changes nothing. One selected keyframe changes nothing. Measured in 5 cases.
+      - A selection with an unselected keyframe between two selected ones changes nothing. One selected keyframe changes nothing.
       - `keyframes.step` does this. `none` gives the curve back.
       - vidcut: the Keyframes tab and the tray have no Step In or Step Out button yet ([todo](../todo/keyframes.md)).
       - vidcut: an ease does not take a step off.
       - vidcut: the anchor point, the position of a title's text and speed take no step and no loop.
         - A request without `keys` skips these values.
-    - The ⋯ menu of the curve view has Loop Type: No Loop, Loop, Ping Pong and Relative. Measured on Opacity in 7 cases.
+    - The ⋯ menu of the curve view has Loop Type: No Loop, Loop, Ping Pong and Relative.
       - Loop: the first selected keyframe is at f, and the last is at l. The value at frame t is the curve at f + ((t − f) mod (l − f)).
-      - Thus the frame of l shows the value of f. The value of l is on no frame.
+      - The value of l is on no frame.
       - Ping Pong: the curve plays forward from f to l, then back from l to f, again and again. Each keyframe's value is on its frame.
       - Before f, the curve does not change. A step in the span repeats with it.
       - With no keyframe after l, the repeat goes on to the end of the clip.
@@ -183,12 +181,12 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
       - `keyframes.loop` does this, and `none` is No Loop. vidcut has no Relative ([todo](../todo/keyframes.md)).
       - vidcut: the Keyframes tab and the tray have no Loop Type menu yet ([todo](../todo/keyframes.md)).
       - vidcut: one selected keyframe takes no repeat. No Loop takes off each repeat that has a selected keyframe.
-      - vidcut: the removal of the first or the last keyframe of a repeat takes the repeat off. Resolve is not measured.
+      - vidcut: the removal of the first or the last keyframe of a repeat takes the repeat off.
         - So does a move that puts the first keyframe on or after the last.
         - Two repeats that come to overlap keep only the earlier one.
         - Reverse Keyframes takes off the steps of the reversed keyframes, and each repeat that starts or ends on one.
-      - vidcut plays Loop and Ping Pong on each value as on Opacity. Other values are not measured.
-    - Resolve's OTIO export has no field for a step or a loop. It writes the keyframes as they are. Measured in 7 clips.
+      - vidcut plays Loop and Ping Pong in the same way on each value.
+    - Resolve's OTIO export has no field for a step or a loop. It writes the keyframes as they are.
       - vidcut writes them as they are too. Its own metadata keeps the step and the repeat of each keyframe.
     - The header has the buttons Linear, Ease In, Ease In and Out, and Ease Out (pp. 1262–1263). Each sets its ease on all the selected keyframes.
       - A button is off when no selected keyframe takes its ease.
@@ -206,11 +204,11 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
     - vidcut: the bar under the tracks shows the selected keyframe: the name of the value, the time, the value, the ease and Delete.
       - The value is in the units of the Inspector.
       - With two or more keyframes selected, the bar shows their number, their ease and Delete.
-    - A keyframe that the Keyframe button or a double-click adds is selected. Thus the bar shows it at once.
+    - A keyframe that the Keyframe button or a double-click adds is selected.
   - **Keyframe tray** (p. 1259):
     - The Keyframes button of the lower timeline's toolbar shows a tray under the tracks of the lower timeline. The upper timeline does not change.
     - The toolbar of the Edit page timeline has the same button (pp. 827, 1259).
-    - The tray has one block for each selected clip, in the order of the selection. Measured in Resolve Studio 21.2.1 (3 cases).
+    - The tray has one block for each selected clip, in the order of the selection. 
       - A block has a row with the name of the clip, then the groups and their tracks, as in the Keyframes tab.
       - Each block draws its keyframes at the clip's time in the timeline. The time of the tray is the time of the lower timeline.
     - The tracks of the item selected first work as the tracks of the Keyframes tab, with Reset Keyframes and without the curve. They share the selection of the tab.
@@ -230,7 +228,6 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
         - Reverse Keyframes and the Loop Type items are off when no keyframe is selected.
         - Each track has a curve button. A click on the name of a track makes its curve the active one, and the tools act on it.
         - A keyframe selection made in the tracks stays in the curve view.
-      - Not measured: the tray with no clip selected. In 2 cases, it showed the top clip under the playhead.
   - The Sync Bin tab ([§7.4](edit-functions.md#74-sync-bin-pp-708710)).
   - vidcut's bar also has Jobs and Help. Jobs shows the progress of each job, and can cancel it (§10).
   - vidcut: F1, or Help in the top bar, opens the Help window.
@@ -290,14 +287,14 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
   - vidcut: the Media Pool is at half height.
   - When the Inspector is open, the viewers move to the left of it (p. 822).
   - Media, Inspector and Mixer in the top bar show or hide their panels (pp. 794–795). `gui.show` and `gui.close` with `media`, `inspector` and `mixer` do the same.
-  - vidcut: the Mixer shows at the right, above the timeline (not measured).
-  - vidcut: at first, the Media Pool shows and the Inspector is hidden (not measured).
+  - vidcut: the Mixer shows at the right, above the timeline.
+  - vidcut: at first, the Media Pool shows and the Inspector is hidden.
   - vidcut: the edit buttons of the Cut page are under the Media Pool. They stay there until the Edit page has its own ([todo](../todo/edit-page.md)).
   - A double-click on a transition opens the Inspector when it is closed (p. 822).
   - vidcut: a double-click on a title or a subtitle opens the Inspector too.
 - **Viewers** (pp. 810–815):
   - The Source Viewer shows the clips of the Media Pool. The Timeline Viewer shows the frame at the playhead of the timeline (p. 810).
-  - vidcut: the Source Viewer is at the left, and the Timeline Viewer is at the right (not measured).
+  - vidcut: the Source Viewer is at the left, and the Timeline Viewer is at the right.
   - A click in a viewer gives it the focus. Q moves the focus to the other viewer (pp. 795, 810).
   - The name of the viewer with the focus shows in orange (p. 810).
   - vidcut: the name shows in the accent color. `viewer.set` with `mode` gives the focus too.

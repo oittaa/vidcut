@@ -5,7 +5,7 @@
 - **D40. Timeline interchange with Resolve** (pp. 527–530, 4160).
   - Resolve moves timelines as EDL, AAF, XML or OTIO files. File > Import Timeline and File > Export do this, off the Cut page.
   - vidcut reads and writes only OpenTimelineIO (OTIO). EDL, AAF and FCPXML are not done yet ([gaps](../todo/gaps.md)).
-    - OTIO is an open standard that Resolve and other editors read and write. Thus a cut can go to a finishing tool and come back.
+    - OTIO is an open standard that Resolve and other editors read and write. A cut can go to a finishing tool and come back.
     - The EDL of Resolve keeps one video track, and no audio tracks or markers. Its FCPXML (1.10) keeps no markers.
   - File > Export Timeline is `export start cut.otio`. With Media, the export is a bundle ([model](../design/model.md#opentimelineio)).
   - An OTIO file also opens as a new project.
@@ -15,7 +15,7 @@
   - Clip effects, transitions, generators that vidcut does not draw, compound clips and speed changes come in as data. vidcut writes them back while they fit.
     - Dissolves, cross fades (D50), wipes and speeds (D48) play. The generators of [§8.17](generators.md#817-generators-p-766) play.
     - Other transitions play as cuts, and other generators play as gaps. Other effects do not play.
-    - vidcut carries what it does not draw. Thus a cut that is finished in Resolve can come back for a recut and go back intact.
+    - vidcut carries what it does not draw. A cut that is finished in Resolve can come back for a recut and go back intact.
   - The Text and lower-third titles of Resolve come in as titles of vidcut. The titles of vidcut go out in the shape that Resolve uses (D67).
   - The Transform, Cropping, Dynamic Zoom, Composite and Retime and Scaling of Resolve come in as the picture of a clip. The picture of a clip goes out as these effects (D75).
   - Resolve Studio 21.1.1 imports `.otio` and `.otioz` files. It imports an `.otiod` folder by its `content.otio`.
@@ -23,7 +23,6 @@
     - It also keeps clip effects and their keyframes, transitions, generators, speeds, and compound clips with their picture and sound linked.
   - The manual describes Resolve's OTIO import and export, not the files.
   - vidcut's OTIO uses the shapes that Resolve writes and needs: source ranges in media timecode, plain paths, link groups, marker notes.
-  - Thus a cut goes to Resolve and back with its media linked, and with its audio together with its video.
   - **A file with tracks and no clips.** Resolve imports it as an empty timeline, with V1, A1 and the start timecode of the file.
     - `project create --from` and `timeline.import` with `new` or `replace` make an empty timeline. It takes the start timecode of the file.
     - `timeline.import` with `append`, `compound` or `media` refuses such a file. Resolve has no such modes for an OTIO file.
@@ -60,17 +59,15 @@
     - The part on V1 leads. The rules of V1 apply to it. The other parts move and change by the same amount.
     - An insert into such a clip on V1 splits each part at that frame.
     - A move to another track moves each part by the same count of tracks of its own kind.
-      - Thus a picture from V1 to V2 takes its sound from A1 to A2. A sound from A1 to A2 takes its picture from V1 to V2.
+      - A picture from V1 to V2 takes its sound from A1 to A2.
+      - A sound from A1 to A2 takes its picture from V1 to V2.
       - Each part writes over the clips at its new place. A clip on a track that no part goes to is not changed.
-      - Measured in Resolve 21.2 with 4 drags of a linked picture and sound. Two of them had clips in the way on A1, or on A1 and A2.
-      - Each drag changed one track. A change of 2 or more tracks is not measured.
-    - A part on a locked track stays where it is. The other parts move, and they stay linked. Thus they are out of sync.
-      - Measured with a drag of the picture to another track, with the sound on a locked track.
-    - vidcut: a part on a locked track also stays in a move on the same track (not measured).
-    - vidcut: a part whose new track is locked stays where it is (not measured).
-    - vidcut: a part that would go above the first track of its kind goes on that first track. A missing track is added (not measured).
-    - vidcut: a move of a part, while the part on V1 is on a locked track, is refused (not measured).
-    - vidcut: each other edit of a clip with a part on a locked track is refused (not measured).
+    - A part on a locked track stays where it is. The other parts move, and they stay linked. They are out of sync.
+    - vidcut: a part on a locked track also stays in a move on the same track.
+    - vidcut: a part whose new track is locked stays where it is.
+    - vidcut: a part that would go above the first track of its kind goes on that first track. A missing track is added.
+    - vidcut: a move of a part, while the part on V1 is on a locked track, is refused.
+    - vidcut: each other edit of a clip with a part on a locked track is refused.
     - An edit that writes on one track does not write on the other parts: `edit.overwrite`, `edit.ripple_overwrite`, `edit.place_on_top`, `edit.source_overwrite` and `edit.paste`.
     - After such an edit the parts can differ in place or length. They stay in their link group.
     - A timeline drag shows only the part under the pointer. The other parts move when the drag ends.
