@@ -293,7 +293,8 @@
   - Several selected clips slide together. Contiguous clips slide as one (p. 1083).
     - vidcut: each block of touching clips slides by the same amount. The block with the least room stops the slide.
   - The Trim tool ripples the start and the end of a gap. The gap grows or shrinks, and the clips after the gap move (p. 1062).
-    - vidcut: a drag near either edge of a gap ripples it. The tracks with Sync Lock on follow, as in a ripple trim.
+    - The tracks with Sync Lock on move with it, as with each ripple (p. 910).
+    - vidcut: a drag near either edge of a gap ripples it. A gap can shrink to no frames.
   - With the Trim tool, a marquee selects the edit points that join clips, not the clips (p. 1061).
     - vidcut: it selects both sides of each edit between two clips that touch. Shift or Ctrl adds to the selected edits.
   - A held A or T changes the tool. When the key comes up, the earlier tool comes back (p. 1063).
@@ -385,7 +386,8 @@
   - On the Edit page, Trim Start/End ripples with the Trim tool, and not with Selection (p. 1062).
   - On the Edit page, Shift+[ is Trim Start and Shift+] is Trim End (pp. 945, 1070).
   - They act on the clips under the playhead on the tracks with Auto Select on (pp. 1070, 1087–1088).
-  - Ctrl+Shift+[ and Ctrl+Shift+] ripple the start or the end with each tool (Command on a Mac, pp. 1070, 1088).
+  - Of all clips under the playhead, Auto Select decides which clips they trim. A selection does not limit them (p. 1088).
+  - Ripple Start to Playhead (Ctrl+Shift+[) and Ripple End to Playhead (Ctrl+Shift+]) are Trim Start and Trim End with Trim mode (Command on a Mac, pp. 1070, 1088).
   - vidcut: with the Trim tool, the lowest video track with Auto Select sets the ripple. The clips on the other tracks first resize to the playhead.
   - vidcut: the ripple moves the tracks with Sync Lock on, as a drag of the Trim tool does. Blade does not ripple.
 - **Extend Edit** (E, on the Edit page, pp. 1088–1090): moves the selected edit points to the playhead.
@@ -393,8 +395,7 @@
   - Selection resizes, and the Trim tool ripples (pp. 1062, 1089).
   - With both sides of an edit selected, E rolls the edit to the playhead (p. 945).
   - With the Trim tool, the lowest video track with Auto Select sets the ripple. The selected edits on the other tracks resize to the playhead (p. 1089).
-  - With a clip selected, E slips the frame at the playhead to the start of the clip (p. 1090).
-  - vidcut: with the Trim tool, the ripple occurs first. Then the other edits resize to the playhead.
+  - With a clip selected, E slips the frame at the playhead to the start of the clip, with Selection or the Trim tool (p. 1090).
   - vidcut: a selected edit goes before a selected clip. With the playhead outside the selected clip, E does nothing.
 - **Change Clip Speed** (R†): a speed, reversed or not, or a freeze frame, for each selected clip (D48).
   - The Speed Change controls of the Inspector set the same (pp. 736–737).

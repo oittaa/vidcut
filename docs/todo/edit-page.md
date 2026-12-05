@@ -19,10 +19,10 @@
 - Drag and drop of the Edit page: overwrite, Alt or Shift for picture or sound only, new tracks (pp. 890–896).
 - The 2-up and 4-up display of a ripple, a roll, a slip and a slide (pp. 1063–1066).
 - Measure the slide of several selected clips: a block and a clip apart on one track, and clips on two tracks.
-- Measure the gap ripple with a clip across the gap on a track with Sync Lock off, and a gap at the timeline start.
-- Measure the Trim tool marquee: the sides of each edit, edits next to a gap, and Shift or Ctrl.
-- Measure Trim Start and Trim End in Trim mode with clips at different frames, and with one clip selected.
-- Measure Extend in Trim mode with edits at different frames, and E with the playhead outside the selected clip.
+- Measure the gap ripple of a gap at the timeline start.
+- Measure the Trim tool marquee: the sides of each edit, and edits next to a gap.
+- Measure Trim Start and Trim End in Trim mode with clips at different frames, and where the playhead goes.
+- Measure E with the playhead outside the selected clip, and with an edit and a clip both selected.
 - With the Trim tool, Change Clip Duration and the Retime controls ripple each unlocked track, as a Trim tool drag does (pp. 910, 946, 1062, 1219).
 - Measure a title, a generator and an adjustment clip dropped past the end of Track 1 on the Edit page.
 - Measure the first state of Ripple Timeline in the Inspector of the Edit page.
