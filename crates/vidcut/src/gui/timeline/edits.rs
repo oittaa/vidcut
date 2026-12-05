@@ -4,6 +4,54 @@ use vidcut_core::ops::{self, Edge};
 
 use super::{EditSel, Side, audio_edge, audio_edit_at, ripples};
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Ripple {
+    #[default]
+    Setting,
+    Off,
+    Across,
+}
+
+impl Ripple {
+    pub fn rippling(self, p: &Project, clip: &str) -> bool {
+        match self {
+            Self::Setting => p.settings.ripple_on && ripples(p, clip),
+            Self::Off => false,
+            Self::Across => true,
+        }
+    }
+
+    pub fn param(self, params: &mut Value) {
+        match self {
+            Self::Setting => {}
+            Self::Off => params["ripple"] = json!(false),
+            Self::Across => params["across"] = json!(true),
+        }
+    }
+
+    fn trim(self, p: &mut Project, id: &str, edge: Edge, by: i64) -> vidcut_core::Result<()> {
+        match self {
+            Self::Setting => ops::trim(p, id, edge, by, None),
+            Self::Off => ops::trim(p, id, edge, by, Some(false)),
+            Self::Across => ops::trim_across(p, &[(id.to_string(), edge)], shift(edge, by)),
+        }
+    }
+}
+
+fn shift(edge: Edge, by: i64) -> i64 {
+    match edge {
+        Edge::Tail => by,
+        Edge::Head => -by,
+    }
+}
+
+fn edge_name(edge: Edge) -> &'static str {
+    match edge {
+        Edge::Tail => "tail",
+        Edge::Head => "head",
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cut {
     Roll(String),
@@ -46,12 +94,20 @@ impl Cut {
         matches!(self, Self::Roll(_) | Self::Audio(_) | Self::AudioHead(_))
     }
 
+    fn edge(&self) -> Option<Edge> {
+        match self {
+            Self::Tail(_) => Some(Edge::Tail),
+            Self::Head(_) => Some(Edge::Head),
+            _ => None,
+        }
+    }
+
     pub fn apply(
         &self,
         p: &mut Project,
         by: i64,
         alone: bool,
-        ripple: Option<bool>,
+        ripple: Ripple,
     ) -> vidcut_core::Result<()> {
         let freed = match self {
             Self::Roll(id) => ops::linked::touching(p, id),
@@ -62,12 +118,12 @@ impl Cut {
             Self::Roll(id) => ops::roll(p, id, Edge::Tail, by),
             Self::Audio(id) => ops::audio_roll(p, id, Edge::Tail, by),
             Self::AudioHead(id) => ops::audio_roll(p, id, Edge::Head, by),
-            Self::Tail(id) => ops::trim(p, id, Edge::Tail, by, ripple),
-            Self::Head(id) => ops::trim(p, id, Edge::Head, by, ripple),
+            Self::Tail(id) => ripple.trim(p, id, Edge::Tail, by),
+            Self::Head(id) => ripple.trim(p, id, Edge::Head, by),
         })
     }
 
-    pub fn command(&self, by: i64, ripple: Option<bool>) -> Value {
+    pub fn command(&self, by: i64, ripple: Ripple) -> Value {
         let (method, edge) = match self {
             Self::Roll(_) => ("edit.roll", "tail"),
             Self::Audio(_) => ("edit.audio_roll", "tail"),
@@ -76,8 +132,8 @@ impl Cut {
             Self::Head(_) => ("edit.trim", "head"),
         };
         let mut params = json!({ "clip": self.clip(), "edge": edge, "by": by });
-        if let (Some(r), false) = (ripple, self.rolls()) {
-            params["ripple"] = json!(r);
+        if !self.rolls() {
+            ripple.param(&mut params);
         }
         json!({ "method": method, "params": params })
     }
@@ -92,8 +148,8 @@ impl Cut {
         })
     }
 
-    fn ripples(&self, p: &Project) -> bool {
-        !self.rolls() && p.settings.ripple_on && ripples(p, self.clip())
+    fn ripples(&self, p: &Project, ripple: Ripple) -> bool {
+        !self.rolls() && ripple.rippling(p, self.clip())
     }
 }
 
@@ -144,8 +200,13 @@ impl Plan {
             .collect()
     }
 
-    pub fn shared(&self, p: &Project, by: i64) -> Vec<Trim> {
-        let rippling: Vec<bool> = self.cuts.iter().map(|(_, c, _)| c.ripples(p)).collect();
+    pub fn shared(&self, p: &Project, by: i64, ripple: Ripple) -> Vec<Trim> {
+        let rippling: Vec<bool> = self
+            .cuts
+            .iter()
+            .map(|(_, c, _)| c.ripples(p, ripple))
+            .collect();
+        let across = ripple == Ripple::Across;
         self.cuts
             .iter()
             .enumerate()
@@ -153,14 +214,20 @@ impl Plan {
                 if !rippling[i] {
                     return (*e, c.clone(), sign * by);
                 }
-                let mates =
-                    |(j, (x, ..)): (usize, &(EditSel, Cut, i64))| rippling[j] && x.track == e.track;
-                let n = self.cuts.iter().enumerate().filter(|&m| mates(m)).count() as i64;
-                let k = self.cuts[..i]
-                    .iter()
-                    .enumerate()
-                    .filter(|&m| mates(m))
-                    .count() as i64;
+                let (n, k) = if across {
+                    let mut frames: Vec<i64> = (0..self.cuts.len())
+                        .filter(|&j| rippling[j])
+                        .map(|j| self.cuts[j].0.at)
+                        .collect();
+                    frames.sort_unstable();
+                    frames.dedup();
+                    let k = frames.iter().filter(|&&f| f < e.at).count();
+                    (frames.len() as i64, k as i64)
+                } else {
+                    let mates = |j: &usize| rippling[*j] && self.cuts[*j].0.track == e.track;
+                    let n = (0..self.cuts.len()).filter(mates).count();
+                    (n as i64, (0..i).filter(mates).count() as i64)
+                };
                 let extra = i64::from(k < (by % n).abs()) * by.signum();
                 (*e, c.clone(), sign * (by / n + extra))
             })
@@ -193,25 +260,90 @@ pub fn applied(
     p: &Project,
     trims: &[Trim],
     alone: bool,
-    ripple: Option<bool>,
+    ripple: Ripple,
 ) -> vidcut_core::Result<Project> {
     let mut q = p.clone();
-    for (_, c, by) in trims {
-        c.apply(&mut q, *by, alone, ripple)?;
-    }
+    apply_all(&mut q, trims, alone, ripple)?;
     Ok(q)
 }
 
-pub fn request(trims: &[Trim], ripple: Option<bool>) -> Option<Value> {
-    let command = |(_, c, by): &Trim| c.command(*by, ripple);
-    match trims {
-        [] => None,
-        [one] => Some(command(one)),
-        many => Some(json!({
+fn frames(trims: &[Trim], ripple: Ripple) -> Option<Vec<Vec<&Trim>>> {
+    if ripple != Ripple::Across || trims.iter().any(|(_, c, _)| c.rolls()) {
+        return None;
+    }
+    let mut sorted: Vec<&Trim> = trims.iter().filter(|(.., by)| *by != 0).collect();
+    sorted.sort_by_key(|(e, ..)| std::cmp::Reverse(e.at));
+    let mut out: Vec<Vec<&Trim>> = Vec::new();
+    for t in sorted {
+        match out.last_mut() {
+            Some(g) if g[0].0.at == t.0.at => g.push(t),
+            _ => out.push(vec![t]),
+        }
+    }
+    Some(out)
+}
+
+fn edges(group: &[&Trim]) -> Vec<(String, Edge)> {
+    group
+        .iter()
+        .filter_map(|(_, c, _)| Some((c.clip().to_string(), c.edge()?)))
+        .collect()
+}
+
+pub fn apply_all(
+    p: &mut Project,
+    trims: &[Trim],
+    alone: bool,
+    ripple: Ripple,
+) -> vidcut_core::Result<()> {
+    let Some(groups) = frames(trims, ripple) else {
+        for (_, c, by) in trims {
+            c.apply(p, *by, alone, ripple)?;
+        }
+        return Ok(());
+    };
+    for g in groups {
+        let edges = edges(&g);
+        let ids: Vec<String> = edges.iter().map(|(x, _)| x.clone()).collect();
+        let (_, c, by) = g[0];
+        let by = shift(c.edge().unwrap_or(Edge::Tail), *by);
+        ops::linked::apart(p, alone, &ids, |p| ops::trim_across(p, &edges, by))?;
+    }
+    Ok(())
+}
+
+pub fn request(trims: &[Trim], ripple: Ripple) -> Option<Value> {
+    let commands: Vec<Value> = match frames(trims, ripple) {
+        Some(groups) => groups
+            .iter()
+            .map(|g| {
+                let (_, c, by) = g[0];
+                let mut command = c.command(*by, ripple);
+                let with: Vec<Value> = edges(&g[1..])
+                    .into_iter()
+                    .map(|(clip, edge)| json!({ "clip": clip, "edge": edge_name(edge) }))
+                    .collect();
+                if !with.is_empty() {
+                    command["params"]["with"] = json!(with);
+                }
+                command
+            })
+            .collect(),
+        None => trims
+            .iter()
+            .filter(|(.., by)| *by != 0)
+            .map(|(_, c, by)| c.command(*by, ripple))
+            .collect(),
+    };
+    let edits = trims.iter().filter(|(.., by)| *by != 0).count();
+    match commands.len() {
+        0 => None,
+        1 => commands.into_iter().next(),
+        _ => Some(json!({
             "method": "apply",
             "params": {
-                "commands": many.iter().map(command).collect::<Vec<_>>(),
-                "label": format!("Trim {} edits", many.len()),
+                "commands": commands,
+                "label": format!("Trim {edits} edits"),
             },
         })),
     }

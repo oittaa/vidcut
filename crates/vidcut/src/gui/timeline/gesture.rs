@@ -13,7 +13,7 @@ use vidcut_core::request::GeneratorSettings;
 use vidcut_core::validate::GAIN;
 
 use super::EditSel;
-use super::edits::{Plan, Trim, applied};
+use super::edits::{Plan, Ripple, Trim, applied};
 use super::geometry::{
     Hit, Rows, SNAP_PX, Scale, Snap, clip_edge_near, clips_in, edit_near, fade_gain, fade_span,
     hit_rows, is_subtitle, level_at, sound_band, transition_over, transition_span, volume_gain,
@@ -58,7 +58,7 @@ pub enum Gesture {
         clip: String,
         edge: Edge,
         from: i64,
-        ripple: bool,
+        ripple: Ripple,
     },
     Roll {
         outgoing: String,
@@ -71,6 +71,9 @@ pub enum Gesture {
     },
     Slip {
         clips: Vec<String>,
+    },
+    Slide {
+        clip: String,
     },
     Fade {
         track: String,
@@ -201,6 +204,7 @@ pub struct Preview {
     pub gains: Option<Gains>,
     pub trims: Vec<Trim>,
     pub alone: bool,
+    pub ripple: Ripple,
     pub fades: Option<Fades>,
 }
 
@@ -223,7 +227,7 @@ pub struct Gains {
 impl Preview {
     pub fn moved(&self, p: &Project) -> Option<Project> {
         if !self.trims.is_empty() {
-            return applied(p, &self.trims, self.alone, None).ok();
+            return applied(p, &self.trims, self.alone, self.ripple).ok();
         }
         if self.marks.is_none()
             && self.marker.is_none()
@@ -274,6 +278,7 @@ pub struct Ctx<'a> {
     pub safe_edit: bool,
     pub alone: bool,
     pub replace: bool,
+    pub ripple: Ripple,
     pub selected: &'a [String],
 }
 
@@ -478,6 +483,7 @@ impl Drag {
                 edits_preview(ctx, lead.at + moved(ctx, self.press, pos), edits, *lead)
             }
             Gesture::Slip { clips } => slip_preview(ctx, pos, self.press, clips),
+            Gesture::Slide { clip } => slide_preview(ctx, pos, self.press, clip),
             Gesture::Fade {
                 track,
                 at,
@@ -573,11 +579,12 @@ impl Drag {
         id: &str,
         edge: Edge,
         from: i64,
-        ripple: bool,
+        how: Ripple,
     ) -> Preview {
         let (Some(c), Some(t)) = (ctx.clip(id), ctx.track_of(id)) else {
             return Preview::default();
         };
+        let ripple = how.rippling(ctx.project, id);
         let row = Some(t.id.clone());
         let (target, snapped) = ctx.snapped(from + moved(ctx, self.press, pos));
         let mut delta = target - from;
@@ -629,8 +636,11 @@ impl Drag {
             "edge": if edge == Edge::Head { "head" } else { "tail" },
             "by": delta,
         });
-        if !ripple && ctx.project.settings.ripple_on {
-            params["ripple"] = json!(false);
+        match how {
+            Ripple::Setting if ctx.project.settings.ripple_on && !ripple => {
+                params["ripple"] = json!(false);
+            }
+            _ => how.param(&mut params),
         }
         Preview {
             request: (delta != 0).then(|| request("edit.trim", params)).flatten(),
@@ -1502,7 +1512,13 @@ fn edits_preview(ctx: &Ctx, target: i64, edits: &[EditSel], lead: EditSel) -> Pr
     let want = target - lead.at;
     let fits = |by: i64| {
         by.abs() <= want.abs()
-            && applied(ctx.project, &plan.shared(ctx.project, by), ctx.alone, None).is_ok()
+            && applied(
+                ctx.project,
+                &plan.shared(ctx.project, by, ctx.ripple),
+                ctx.alone,
+                ctx.ripple,
+            )
+            .is_ok()
     };
     let by = match want {
         0 => 0,
@@ -1511,15 +1527,16 @@ fn edits_preview(ctx: &Ctx, target: i64, edits: &[EditSel], lead: EditSel) -> Pr
     };
     let trims = match by {
         0 => Vec::new(),
-        _ => plan.shared(ctx.project, by),
+        _ => plan.shared(ctx.project, by, ctx.ripple),
     };
     Preview {
-        request: super::edits::request(&trims, None),
+        request: super::edits::request(&trims, ctx.ripple),
         snapped,
         delta: Some((by, None)),
         row: Some(lead.track.id()),
         trims,
         alone: ctx.alone,
+        ripple: ctx.ripple,
         ..Preview::default()
     }
 }
@@ -1553,6 +1570,26 @@ fn slip_preview(ctx: &Ctx, pos: Pos2, press: Pos2, clips: &[String]) -> Preview 
     Preview {
         request: req,
         delta: Some((by, None)),
+        ..Preview::default()
+    }
+}
+
+fn slide_preview(ctx: &Ctx, pos: Pos2, press: Pos2, clip: &str) -> Preview {
+    let (Some(c), Some(t)) = (ctx.clip(clip), ctx.track_of(clip)) else {
+        return Preview::default();
+    };
+    let Some((least, most)) = vidcut_core::ops::slide_room(ctx.project, clip) else {
+        return Preview::default();
+    };
+    let moved = (f64::from(pos.x - press.x) / ctx.scale.ppf).round() as i64;
+    let by = moved.clamp(least, most);
+    Preview {
+        request: (by != 0)
+            .then(|| request("edit.slide", json!({ "clip": clip, "by": by })))
+            .flatten(),
+        ghost: Some((c.start + by, c.end() + by)),
+        delta: Some((by, None)),
+        row: Some(t.id.clone()),
         ..Preview::default()
     }
 }
@@ -1887,6 +1924,7 @@ mod tests {
                 safe_edit: self.safe_edit,
                 alone: false,
                 replace: true,
+                ripple: Ripple::Setting,
                 selected: &[],
             }
         }
@@ -2097,7 +2135,7 @@ mod tests {
             clip: "c2".into(),
             edge: Edge::Tail,
             from: 150,
-            ripple: false,
+            ripple: Ripple::Off,
         };
         let ctx = w.ctx();
         let t0 = Instant::now();

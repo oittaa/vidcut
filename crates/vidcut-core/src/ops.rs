@@ -1283,20 +1283,8 @@ pub fn slide(p: &mut Project, id: &str, by: i64) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
     let t = &p.tracks[ti];
     let mut moved = t.clips[ci].clone();
-    let earlier = ci.checked_sub(1);
-    let later = Some(ci + 1).filter(|&i| i < t.clips.len());
-    let left = earlier.filter(|&i| t.clips[i].end() == moved.start);
-    let right = later.filter(|&i| t.clips[i].start == moved.end());
-    let least = match (left, earlier) {
-        (Some(_), _) => i64::MIN,
-        (None, Some(i)) => t.clips[i].end() + 1 - moved.start,
-        (None, None) => -moved.start,
-    };
-    let most = match (right, later) {
-        (Some(_), _) => i64::MAX,
-        (None, Some(i)) => t.clips[i].start - 1 - moved.end(),
-        (None, None) => i64::MAX,
-    };
+    let (left, right) = slide_sides(t, ci);
+    let (least, most) = slide_gaps(t, ci);
     let by = by.clamp(least, most);
     if by == 0 {
         return Ok(());
@@ -1345,6 +1333,49 @@ pub fn slide(p: &mut Project, id: &str, by: i64) -> Result<()> {
         linked::put(p, &part.track, part.clip);
     }
     Ok(())
+}
+
+fn slide_sides(t: &Track, ci: usize) -> (Option<usize>, Option<usize>) {
+    let c = &t.clips[ci];
+    let left = ci.checked_sub(1).filter(|&i| t.clips[i].end() == c.start);
+    let right = Some(ci + 1).filter(|&i| t.clips.get(i).is_some_and(|x| x.start == c.end()));
+    (left, right)
+}
+
+fn slide_gaps(t: &Track, ci: usize) -> (i64, i64) {
+    let c = &t.clips[ci];
+    let least = match ci.checked_sub(1).map(|i| &t.clips[i]) {
+        Some(e) if e.end() == c.start => i64::MIN,
+        Some(e) => e.end() + 1 - c.start,
+        None => -c.start,
+    };
+    let most = match t.clips.get(ci + 1) {
+        Some(l) if l.start == c.end() => i64::MAX,
+        Some(l) => l.start - 1 - c.end(),
+        None => i64::MAX,
+    };
+    (least, most)
+}
+
+pub fn slide_room(p: &Project, id: &str) -> Option<(i64, i64)> {
+    let lead = linked::leads(p, &[id.to_string()]);
+    let (ti, ci) = p.find_clip(lead.first().map_or(id, String::as_str))?;
+    let t = &p.tracks[ti];
+    let (mut least, mut most) = slide_gaps(t, ci);
+    let have = |x: &Clip| {
+        p.media(&x.media)
+            .map_or(0..i64::MAX / 4, |m| p.media_range(m, x))
+    };
+    let (left, right) = slide_sides(t, ci);
+    if let Some(l) = left.map(|i| &t.clips[i]) {
+        most = most.min(l.room(true, have(l)));
+        least = least.max(1 - l.duration);
+    }
+    if let Some(r) = right.map(|i| &t.clips[i]) {
+        least = least.max(-r.room(false, have(r)));
+        most = most.min(r.duration - 1);
+    }
+    Some((least, most.max(least)))
 }
 
 pub fn cut_ranges(p: &mut Project, spans: &[(i64, i64)], lift: bool) -> Result<Vec<(i64, i64)>> {
@@ -1978,6 +2009,68 @@ fn trim_one(p: &mut Project, id: &str, edge: Edge, delta: i64, ripple: Option<bo
                 ..Edit::default()
             },
         );
+    }
+    Ok(())
+}
+
+pub fn trim_across(p: &mut Project, edges: &[(String, Edge)], by: i64) -> Result<()> {
+    if by == 0 {
+        return Ok(());
+    }
+    let mut taken: Vec<(String, Clip, Edge)> = Vec::new();
+    for (id, edge) in edges {
+        if taken.iter().any(|(_, c, _)| c.id == *id) {
+            continue;
+        }
+        let parts = linked::parts(p, std::slice::from_ref(id));
+        let lead = parts.leads.first().unwrap_or(id).clone();
+        let (ti, ci) = locate(p, &lead)?;
+        let c = p.tracks[ti].clips.remove(ci);
+        taken.push((p.tracks[ti].id.clone(), c, *edge));
+        for t in linked::take(p, &parts.rest)? {
+            taken.push((t.track, t.clip, *edge));
+        }
+    }
+    let from = |c: &Clip, edge: Edge| match edge {
+        Edge::Tail => c.end(),
+        Edge::Head => c.start + (-by).max(0),
+    };
+    let Some(first) = edges
+        .first()
+        .and_then(|(id, _)| taken.iter().find(|(_, c, _)| c.id == *id))
+        .map(|(_, c, e)| from(c, *e))
+    else {
+        return Ok(());
+    };
+    for ti in 0..p.tracks.len() {
+        if p.tracks[ti].locked {
+            continue;
+        }
+        let at = taken
+            .iter()
+            .find(|(t, ..)| *t == p.tracks[ti].id)
+            .map_or(first, |(_, c, e)| from(c, *e));
+        if by < 0 {
+            clear_range(p, ti, at + by, at);
+        } else {
+            split_at(p, ti, at);
+        }
+        shift_from(p, ti, at, by);
+    }
+    subtitles::remap(p, |x| match x {
+        x if x >= first => Some(x + by),
+        x if x >= first + by => None,
+        x => Some(x),
+    });
+    for (track, mut x, edge) in taken {
+        let start = x.start;
+        match edge {
+            Edge::Tail => x.duration += by,
+            Edge::Head => x.move_head(-by),
+        }
+        x.start = start;
+        check_source(p, &x)?;
+        linked::put(p, &track, x);
     }
     Ok(())
 }

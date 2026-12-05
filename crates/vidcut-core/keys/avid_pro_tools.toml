@@ -2,6 +2,7 @@
 jump_forward = []
 jump_back = []
 split = ["Ctrl+B", "B", "Ctrl+\\"]
+blade_tool = []
 picture_off = ["Ctrl+M"]
 change_speed = []
 select_at_playhead = []

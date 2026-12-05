@@ -109,7 +109,7 @@
     - The marks follow the clip after each change, also after an undo.
     - The marks of the file do not change.
     - A clear of the marks in the GUI changes nothing. `viewer.marks.clear` answers with an error.
-  - vidcut: the Edit page has no Trim tool yet. `viewer.marks.set` with `ripple` ripples as `edit.trim` with `ripple` does ([todo](../todo/edit-page.md)).
+  - vidcut: a new In or Out in the Source Viewer does not follow the Trim tool yet. `viewer.marks.set` with `ripple` ripples as `edit.trim` with `ripple` does ([todo](../todo/edit-page.md)).
   - vidcut: the viewer of a clip at another speed steps by frames of the file. A new In or Out of such a clip is refused ([todo](../todo/edit-page.md)).
   - vidcut: Shift-V and Enter do not open the clip yet. Option and a double-click do not open a match frame yet ([todo](../todo/edit-page.md)).
   - vidcut: `viewer.load` with `clip` opens a timeline clip in the same way.
@@ -262,7 +262,23 @@
 ### 8.6 Trimming (pp. 693, 716, 718, 726–732)
 - These rules are for the Cut page.
   - On the Edit page, the tool decides the trim: Selection (A), Trim (T), Dynamic Trim (W) or Blade (B) (pp. 827–828, 950, 1061–1063, 1085).
-  - The Trim tool also slides a clip, and Selection resizes with no ripple (p. 1061).
+  - Selection resizes a clip. The Trim tool ripples in the place of a resize, and slips or slides in the place of a move (p. 1061).
+  - With the Trim tool, a drag of the middle top region of a clip slips it (p. 1063). A drag of the bottom-middle name bar slides it (p. 1064).
+  - A drag of an edit point between two clips rolls it, also with Selection (p. 1065).
+  - In Blade mode, a click on a clip splits it (p. 950).
+    - The cut is at the frame under the pointer. With Snap on, the cut snaps to the playhead.
+    - A line and its timecode show the frame of the cut before the click.
+    - With Linked Selection on, the click also cuts the clips linked to the clicked clip. With it off, only that clip is cut.
+    - The click cuts no other clip at that frame.
+    - The playhead stays, and the click does not select the clip. One undo takes the cut back.
+  - After a Blade cut of a selected clip, the first half stays selected (p. 950).
+  - A ripple moves the clips on all tracks with Sync Lock on (p. 910).
+  - With Sync Lock on, a ripple trim cuts a clip on another track at the edit point, and trims it by the same amount (pp. 1075–1076).
+  - An insert trim can cut the clips on other tracks (p. 1074).
+  - vidcut: the toolbar of the Edit page has Selection, Trim, Dynamic Trim and Blade in the place of Ripple On and Split. `gui.edit_tool` sets the tool.
+  - vidcut: each unlocked track acts as a track with Sync Lock on. The Trim tool takes the trimmed frames out of each track, or opens the same room.
+    - On a track with a clip linked to the trimmed clip, this occurs at the edge of the linked clip. The other tracks use the edge of the trimmed clip.
+  - vidcut: with the Trim tool, the upper half of a clip slips it, and the lower half slides it.
 - **The pointer position selects the operation:**
   - **Clip edge: resize.**
     - A tooltip shows the frame delta and the new duration.
@@ -542,7 +558,8 @@
       - vidcut: on each page, Ctrl+click adds an edit to the selection, and `,` and `.` trim all the selected edits in one step.
     - On the Cut page, one side of an edit ripples: the later clips move.
     - On the Edit page in Selection mode, one side does not ripple. It cuts into the next clip, or it leaves a gap. The manual says the same (p. 945).
-    - vidcut: on the Edit page, `,` and `.` send `edit.trim` with `ripple` off. vidcut has no Trim mode yet ([todo](../todo/edit-page.md)).
+    - The nudge keys work differently with the Selection tool and the Trim tool (p. 1062).
+    - vidcut: on the Edit page, `,` and `.` trim with no ripple with Selection and Blade. With the Trim tool, they ripple each unlocked track.
   - With a clip selected and no edit, on both pages:
     - `,` moves the clip 1 frame earlier, and `.` 1 frame later. Shift+`.` moves it 5 frames.
     - Trim > Nudge > Multiframe Left moves it 5 frames earlier.
