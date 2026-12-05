@@ -3290,9 +3290,8 @@ impl Workspace {
         if hover.is_some_and(|p| picture.contains(p)) {
             ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
         }
-        let press = ui.input(|i| i.pointer.press_origin());
         if resp.clicked_by(egui::PointerButton::Primary)
-            && let Some(p) = press.filter(|p| picture.contains(*p))
+            && let Some(p) = resp.interact_pointer_pos().filter(|p| picture.contains(*p))
         {
             let at = (p - picture.left_top()) / picture.size();
             let mut params = of.fields("clip");
