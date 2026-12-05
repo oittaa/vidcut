@@ -348,6 +348,24 @@ pub fn tilt(keys: &mut [Keyframe], i: usize) {
     }
 }
 
+pub fn smooth(keys: &mut [Keyframe], i: usize) {
+    let k = keys[i];
+    let before = i.checked_sub(1).map(|j| keys[j]);
+    let after = keys.get(i + 1).copied();
+    let gap = |o: Option<Keyframe>| o.map_or(f64::INFINITY, |o| (k.frame - o.frame).abs() as f64);
+    let reach = gap(before).min(gap(after)) / 4.0;
+    let handle = |frames: f64, value: f64| Some(Handle { frames, value });
+    (keys[i].in_handle, keys[i].out_handle) = match (before, after) {
+        (Some(a), Some(b)) => {
+            let change = (b.value - a.value) / 8.0;
+            (handle(-reach, -change), handle(reach, change))
+        }
+        (None, Some(b)) => (None, handle(reach, (b.value - k.value) / 4.0)),
+        (Some(a), None) => (handle(-reach, -(k.value - a.value) / 4.0), None),
+        (None, None) => (None, None),
+    };
+}
+
 pub fn ease_of(keys: &[Keyframe], i: usize) -> Option<Ease> {
     let near = |a: Option<Handle>, b: Option<Handle>| match (a, b) {
         (None, None) => true,
@@ -1228,6 +1246,20 @@ impl Picture {
         for keys in lists_mut(self, v) {
             ease_mark(keys, frame, ease);
         }
+    }
+
+    pub fn smooth_mark(&mut self, v: PictureValue, frame: i64) {
+        for keys in lists_mut(self, v) {
+            if let Some(i) = keys.iter().position(|k| k.frame == frame) {
+                smooth(keys, i);
+            }
+        }
+    }
+
+    pub fn smoothed(&self, v: PictureValue, frame: i64) -> bool {
+        let (x, y) = parts(self)[v as usize];
+        (x.iter().chain(y.into_iter().flatten()))
+            .any(|k| k.frame == frame && (k.in_handle.is_some() || k.out_handle.is_some()))
     }
 
     pub fn tilt_ease(&mut self, v: PictureValue, frame: i64) {

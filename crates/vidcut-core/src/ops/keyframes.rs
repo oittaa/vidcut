@@ -18,6 +18,7 @@ use crate::request::{CopiedKey, EffectParam, KeyParam, KeyPicks, KeyValue};
 use crate::validate::{GAIN, PAN};
 
 const ANCHOR_LINEAR: &str = "the anchor point's keyframes are linear: they take no ease or handles";
+const SMOOTH_POSITION: &str = "`smooth` takes the position of a clip";
 const SPEED_SET: &str =
     "a speed keyframe takes no value or handles: speed.set sets the speed of a section";
 const SPEED_ADD: &str = "a new speed keyframe takes no value or ease: speed.set sets the speed \
@@ -35,6 +36,7 @@ pub struct KeyChange {
     pub by: Option<KeyValue>,
     pub ease: Option<Ease>,
     pub tilt: bool,
+    pub smooth: bool,
     pub in_handle: Option<Option<Handle>>,
     pub out_handle: Option<Option<Handle>>,
 }
@@ -492,6 +494,13 @@ pub fn set(
     change: &KeyChange,
 ) -> Result<()> {
     picture_only(p, ids, param)?;
+    let position = matches!(
+        picture_param(param),
+        Some(PictureValue::Position | PictureValue::PositionX | PictureValue::PositionY)
+    );
+    if change.smooth && !position {
+        return Err(Error::invalid(SMOOTH_POSITION));
+    }
     if param == KeyParam::Speed {
         let shaped = change.value.is_some()
             || change.by.is_some()
@@ -1464,6 +1473,12 @@ fn set_picture(
     if change.ease.is_some() && handles {
         return Err(Error::usage("give `ease` or handles, not both"));
     }
+    if change.smooth && (change.ease.is_some() || handles) {
+        return Err(Error::usage("give `smooth`, `ease` or handles, only one"));
+    }
+    if change.smooth && text {
+        return Err(Error::invalid(SMOOTH_POSITION));
+    }
     let curved = change.ease.is_some_and(|e| !e.is_linear())
         || change.in_handle.flatten().is_some()
         || change.out_handle.flatten().is_some();
@@ -1508,6 +1523,9 @@ fn set_picture(
             }
             if let Some(h) = out_handle {
                 picture.set_handle(v, *frame, false, h);
+            }
+            if change.smooth {
+                picture.smooth_mark(v, *frame);
             }
         }
         save(p, id, text, &picture)?;

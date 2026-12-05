@@ -914,10 +914,25 @@ impl Workspace {
         let Some((clip, frame)) = self.timeline.picture_grab.path_menu.clone() else {
             return false;
         };
+        let smoothed = (self.project())
+            .and_then(|p| p.clip(&clip)?.picture.clone())
+            .is_some_and(|pic| pic.smoothed(PictureValue::Position, frame));
+        let param = PictureValue::Position.name();
+        let mut params = json!({ "clips": [clip], "param": param, "frames": [frame] });
+        let mut method = None;
+        if ui.radio(!smoothed, "Linear").clicked() {
+            params["ease"] = json!("linear");
+            method = Some("keyframes.set");
+        }
+        if ui.radio(smoothed, "Smooth").clicked() {
+            params["smooth"] = json!(true);
+            method = Some("keyframes.set");
+        }
         if ui.button("Delete Keyframe").clicked() {
-            let param = PictureValue::Position.name();
-            let params = json!({ "clips": [clip], "param": param, "frames": [frame] });
-            self.send("keyframes.remove", params);
+            method = Some("keyframes.remove");
+        }
+        if let Some(method) = method {
+            self.send(method, params);
             self.timeline.picture_grab.path_menu = None;
             ui.close();
         }
