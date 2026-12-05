@@ -58,6 +58,7 @@ mod reframe;
 mod relink;
 mod retime;
 mod retime_process;
+mod reverb;
 mod row;
 mod scopes;
 pub(crate) mod shortcuts;

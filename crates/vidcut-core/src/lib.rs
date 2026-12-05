@@ -48,6 +48,7 @@ pub mod render;
 pub mod render_cache;
 pub mod request;
 pub mod retime;
+pub mod reverb;
 pub mod rich;
 pub mod sequence;
 pub mod shared;

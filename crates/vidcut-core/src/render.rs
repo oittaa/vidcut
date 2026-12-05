@@ -1507,7 +1507,7 @@ impl Heard {
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum AudioPiece {
     Source {
-        media: String,
+        media: Box<str>,
         path: PathBuf,
         /// Which of the media's audio streams.
         stream: u32,
@@ -1570,6 +1570,9 @@ pub enum AudioPiece {
         /// Its clip's Noise Reduction, left out when it changes nothing.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         noise_reduction: Option<Box<crate::model::NoiseReduction>>,
+        /// Its clip's Reverb, left out when it changes nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reverb: Option<Box<crate::model::Reverb>>,
     },
     Silence {
         samples: i64,
@@ -2541,6 +2544,7 @@ fn push_audio(out: &mut Vec<AudioPiece>, piece: AudioPiece) {
                 leveler,
                 compressor,
                 noise_reduction,
+                reverb,
                 ..
             }),
             AudioPiece::Source {
@@ -2561,6 +2565,7 @@ fn push_audio(out: &mut Vec<AudioPiece>, piece: AudioPiece) {
                 leveler: l2,
                 compressor: c2,
                 noise_reduction: nr2,
+                reverb: rv2,
                 ..
             },
         ) if media == m2
@@ -2573,6 +2578,7 @@ fn push_audio(out: &mut Vec<AudioPiece>, piece: AudioPiece) {
             && leveler == l2
             && compressor == c2
             && noise_reduction == nr2
+            && reverb == rv2
             && keyed
                 .as_ref()
                 .map(|k| (&k.keys, k.per_frame, k.at + *samples as f64))
@@ -4835,7 +4841,7 @@ fn source_audio(
         })
     });
     AudioPiece::Source {
-        media: c.media.clone(),
+        media: c.media.as_str().into(),
         path,
         stream: audio.stream,
         heard,
@@ -4872,6 +4878,10 @@ fn source_audio(
         noise_reduction: audio
             .noise_reduction
             .filter(crate::model::NoiseReduction::heard)
+            .map(Box::new),
+        reverb: audio
+            .reverb
+            .filter(crate::model::Reverb::heard)
             .map(Box::new),
     }
 }
@@ -5143,6 +5153,7 @@ pub fn sound_alone(p: &Project, clip: &str) -> Result<RenderPlan> {
                 s.dialogue_leveler = None;
                 s.compressor = None;
                 s.noise_reduction = None;
+                s.reverb = None;
                 s.voice_isolation = None;
             }
         }
@@ -5410,7 +5421,7 @@ fn sound_of(p: &Project, m: &Media, head: i64, fps: Rational, samples: i64) -> A
     AudioPiece::Source {
         speed: 1.0,
         joined: false,
-        media: m.id.clone(),
+        media: m.id.as_str().into(),
         path,
         stream: 0,
         heard: None,
@@ -5429,6 +5440,7 @@ fn sound_of(p: &Project, m: &Media, head: i64, fps: Rational, samples: i64) -> A
         leveler: None,
         compressor: None,
         noise_reduction: None,
+        reverb: None,
     }
 }
 

@@ -4478,6 +4478,7 @@ enum Act {
     Release(Key),
     Compress(bool),
     Denoise(bool),
+    Reverb(bool),
     Direction(Direction),
     SpeedEase(Ease),
     Ripple(bool),
@@ -7573,6 +7574,7 @@ impl Workspace {
         };
         let mut edit_compressor = false;
         let mut edit_noise = false;
+        let mut edit_reverb = false;
         let normalize = group(ui, "Audio", header, |ui| {
             let first = &sounds[0];
             let off = count > 1 && sounds.iter().any(|s| s.keyed);
@@ -7662,6 +7664,23 @@ impl Workspace {
                 edit_noise = ui.button("Edit…").clicked();
             });
             ui.end_row();
+            let reverb = |id: &str| {
+                p.clip(id)
+                    .and_then(|c| c.audio.as_ref())
+                    .and_then(|a| a.reverb)
+            };
+            let reverbed = sounds
+                .iter()
+                .any(|s| reverb(&s.id).is_some_and(|r| r.heard()));
+            label(ui, "Reverb", reverbed);
+            ui.horizontal(|ui| {
+                let mut on = reverb(&first.id).is_some_and(|r| r.on);
+                if ui.checkbox(&mut on, "").clicked() {
+                    acts.push(Act::Reverb(on));
+                }
+                edit_reverb = ui.button("Edit…").clicked();
+            });
+            ui.end_row();
             let isolated = sounds.iter().any(|s| heard(p, &s.id).flatten().is_some());
             label(ui, "Voice Isolation", isolated);
             ui.horizontal(|ui| {
@@ -7678,6 +7697,9 @@ impl Workspace {
         }
         if edit_noise {
             self.open_noise(sounds.iter().map(|s| s.id.clone()).collect());
+        }
+        if edit_reverb {
+            self.open_reverb(sounds.iter().map(|s| s.id.clone()).collect());
         }
     }
 
@@ -7706,6 +7728,10 @@ impl Workspace {
                     "clip.set",
                     json!({ "clips": ids, "noise_reduction": { "on": on } }),
                 );
+            }
+            Act::Reverb(on) => {
+                let ids: Vec<&str> = sounds.iter().map(|s| s.id.as_str()).collect();
+                self.send("clip.set", json!({ "clips": ids, "reverb": { "on": on } }));
             }
             Act::Compress(on) => {
                 let ids: Vec<&str> = sounds.iter().map(|s| s.id.as_str()).collect();

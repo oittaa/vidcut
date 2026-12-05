@@ -349,6 +349,9 @@ pub fn violations(p: &Project) -> Vec<String> {
                         {
                             v.push(format!("{}: {why}", c.id));
                         }
+                        if let Some(why) = a.reverb.as_ref().and_then(crate::reverb::problem) {
+                            v.push(format!("{}: {why}", c.id));
+                        }
                         if let Some(why) = crate::keyframes::problem(&a.gain_keys) {
                             v.push(format!("{}: {why}", c.id));
                         }

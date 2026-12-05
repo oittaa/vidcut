@@ -1,6 +1,10 @@
 # Effects library
 
-- Reverb.
+- Reverb: the late path, with Reverb Time, Brightness, Reverb Tone and the Reverb level. Wait for the rules of the owner.
+- Reverb: the start of the late path after the first tap. Its rule against the room is not found.
+- Reverb: the split of each tap on two samples. Its rule is not found.
+- Reverb: measure the output of a Reverb on a 5.1 track, then take tracks of more than 2 channels.
+- Reverb: measure Room Size and Room Ratio set in the Inspector, then let the window set them.
 - Generators, Adjustment Clip, transitions and sound effects in the Effects Search window.
 - Favorites.
 - Hover Scrub Preview of transitions, effects and generators.

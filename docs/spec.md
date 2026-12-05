@@ -2731,14 +2731,14 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
     - With several clips, the accent color and the Reset show when one of the clips has such a value. A value that is off has no accent color, and its Reset does nothing.
     - The link button of Zoom shows the Zoom link of the clip, `zoom_link` of `picture.set`. The link stays on when Zoom X and Zoom Y differ.
     - A click that turns the link on makes Zoom Y equal to Zoom X. The Reset of Zoom turns the link on.
-  - vidcut: its Audio section has Volume, Pan, Mute, Compressor, Noise Reduction and Voice Isolation for the selected clips with sound.
+  - vidcut: its Audio section has Volume, Pan, Mute, Compressor, Noise Reduction, Reverb and Voice Isolation for the selected clips with sound.
     - Mute does what Mute and Unmute in the right-click menu of the clip do.
     - A drag on Volume sends one change on release. The sound does not change during the drag.
     - The Audio section has no Reset of the whole section.
     - Normalize in the header opens Normalize Audio Levels for the clips of the section ([§9](#9-audio-pp-642-649650-743744-771-773-778779)).
     - Voice Isolation and its Amount do what Voice Isolation in the right-click menu does, with the same download question (§9).
     - Pan sets the pan of the selected clips (§9).
-    - The Compressor row and the Noise Reduction row each have a switch and a button that opens the window of the effect (§9).
+    - The Compressor, Noise Reduction and Reverb rows each have a switch and a button that opens the window of the effect (§9).
     - The Audio section has no Pitch or Music Remixer ([todo](todo/audio-page.md)).
   - vidcut: an Equalizer section and then a Dialogue Leveler section follow the Audio section ([§9](#9-audio-pp-642-649650-743744-771-773-778779)).
   - vidcut: its Crop section has Softness, and its Composite section has Composite Mode and Opacity.
@@ -6895,10 +6895,11 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The GUI sends the first copied clip. A script gives `from` or `copied`.
   - The window has the same groups. vidcut has no clip Flags, clip Markers, Retain Image Position, Motion Estimation or Music Remixer.
   - Plugins is Effects, and Fusion Effects is Effects Page. Retime Effects is Speed, with Ripple Timeline.
-  - Effects of the audio are the compressor and Noise Reduction.
+  - Effects of the audio are the compressor, Noise Reduction and the Reverb.
   - Each keyframe goes to the same distance, not one frame early.
   - A composition keeps its keyframes at their distance from the start with both Keyframes choices.
   - A clip takes only what it can have. A clip with no sound takes no volume, and a clip with no source takes no speed.
+  - A clip on a track of more than 2 channels takes no Reverb.
   - A generator takes no effects, grade or composition.
   - A copied speed with keyframes does not paste. The request gives an error.
   - Clip Color gives the color that the copied clip shows.
@@ -8797,6 +8798,59 @@ Requests: `grade.sizing.set`, `grade.clear` with `palette` `sizing`, and `grade.
   - At its default values, the effect lowers dialogue by 0.3 to 6.0 dB. Quiet dialogue loses the most.
   - At its default values, it lowers the noise between lines by about 0.4 dB.
   - vidcut: the Noise Reduction row of the Audio section and `clip.set` set `noise_reduction` ([X18](deviations.md#x18-some-effects-use-a-known-method-and-come-close-to-resolve)).
+- **Reverb** (pp. 4043–4045):
+  - Reverb is a Fairlight FX. It makes a dry recording sound as if it is in a room, for example a cathedral or a bathroom (p. 4043).
+  - The sound follows three paths: a direct path, an early reflection path (ER) and a late reverberation path (Reverb) (p. 4044).
+  - The ER path simulates the first reflections on the walls, from the source to the listener (p. 4044).
+  - The controls (pp. 4043–4045):
+    - Room: Height, Length and Width, in meters. Room Size is Width × Length.
+    - Reverb: Pre-Delay, Reverb Time, Distance, Brightness and Modulation. Distance changes only the ER path.
+    - Early Reflection Tone and Reverb Tone: Low Gain, Low Freq from 150 to 500 Hz, High Gain and High Freq from 1k to 16k Hz.
+    - Output: Dry/Wet, Direct, ER and Reverb. Dry/Wet 0 is all dry, and 100 is all wet (p. 4045).
+  - Measured in Resolve Studio 21.2.1 at 48 kHz. The input is one sample of 0.5 in a clip of 12 s.
+  - The ranges and the defaults:
+    - Height goes from 2 to 10 m, Length from 3 to 30 m and Width from 4 to 40 m. The defaults are 4, 20.11 and 12.43 m.
+    - At the defaults, Room Size is 250 m² and Room Ratio is 1.62. Room Ratio is Length / Width.
+    - Pre-Delay goes from −200 to 200 ms, default 0. Reverb Time goes from 100 to 4000 ms, default 950.
+    - Distance goes from 0.01 to 30 m, default 4. Brightness goes from 6 to 100, default 50. Modulation goes from 0 to 100, default 2.
+    - Low Freq is 300 Hz and High Freq is 10 kHz by default. The tone gains go from −18 to 6 dB, default 0.
+    - Dry/Wet goes from 0 to 100, default 100. Direct, ER and Reverb go from −inf to 6 dB, default 0.
+  - Room Size and Room Ratio follow Length and Width. A value set on them alone changes nothing.
+  - The output is the sum of the three paths.
+  - The direct path is the input with the gain (G / (1 + d))^m, with no delay.
+    - G is the Direct level. d is the distance from the source to the listener. m is Dry/Wet / 100.
+  - The listener is at the center of the room.
+  - The source is at Distance from the listener, at the azimuth 54° and the elevation −18°.
+    - Each coordinate of the source stays 2.5% of the room size away from the walls.
+  - The ER path has 16 taps. Each tap comes from an image of the source in the walls.
+    - x is the Length, y the Width and z the Height. The images: x+, x−, y+, z+, z−, x+y−, x−y+, x−y−, x+z+, x+z−, x−z+, x−z−, y+z+, y+z−, y−z+ and y−z−.
+    - An image coordinate is −s for a − wall and 2D − s for a + wall. s is the source coordinate, and D is the room size.
+    - The delay of a tap is (r − d) × 48000 / 340 samples, to the nearest sample. r is the distance from the image to the listener.
+    - The delay of a tap is 14 samples at least.
+    - The gain of a tap is 1 / (1 + r). The sum of the taps gets the ER level × m.
+    - Pre-Delay moves all taps. The first tap comes 4 samples after the input at the earliest.
+    - On a stereo track, each channel gets the taps of its own channel and of the other channel. The other channel has a sign.
+    - The stereo signs, in the order of the delays: + + + − + + − − + − + − − − − +.
+    - On a mono track, each tap has a sign. The mono signs, in the order of the delays: + + + + − − − + − − + + − + − +.
+    - A tap is on two samples, n − 1 and n. The part on n − 1 is 5 to 21% of the tap. Its rule is not found.
+  - Early Reflection Tone is a low shelf and a high shelf with Q 1/3 on the ER path. A gain of 0 dB gives no shelf.
+    - The frequency of a shelf is f0: tan(π f0 / 48000) = tan(π f / 48000) × 10^(∓|g| / 80). f is the shown frequency, and g the gain.
+    - The sign is minus for the low shelf and plus for the high shelf.
+  - The late path starts Δ after the first tap. Δ changes with the room, from 9.75 to 28.79 ms in the cases measured. Its rule is not found.
+  - The window shows −18.1 dB for a level that gives −18.20 dB. At its top, a level shows 6.0 dB and gives 6.02 dB.
+  - Modulation does not change the render (4 values).
+  - The sound stops at the last sample of the clip. The tail does not continue after the clip.
+  - The OTIO export and the FCPXML export do not write the Reverb. An OTIO import gives the clips with no effect.
+  - vidcut: the Reverb row of the Audio section and `clip.set` set `reverb`. The button of the row opens the Reverb window.
+  - vidcut: a level is the gain that it shows. Its top is 6.02 dB.
+  - vidcut: the Reverb has the direct path and the ER path. The late path is not built ([todo](todo/effects-library.md)).
+    - Thus Reverb Time, Brightness, Reverb Tone and the Reverb level do not change the sound.
+  - vidcut: each tap is on the sample n alone ([todo](todo/effects-library.md)).
+  - vidcut: at another sample rate, the delays are the delays at 48 kHz, scaled to that rate. Other rates are not measured.
+  - vidcut: the Reverb comes after Noise Reduction and before the Dialogue Leveler, the equalizer and the clip gain. This order is not measured.
+  - vidcut: a clip on a track of more than 2 channels takes no Reverb. A Reverb that a clip keeps on such a track is not heard ([todo](todo/effects-library.md)).
+  - vidcut: Room Size and Room Ratio show the values that Length and Width give. They cannot be set ([todo](todo/effects-library.md)).
+  - vidcut: an OTIO file keeps the Reverb in the metadata of vidcut. Its export tells that other editors do not hear it.
 - **Volume keyframes** (pp. 1109, 1111–1113, 1251, 1255):
   - An Alt-click on the overlay makes a keyframe (pp. 1109, 1112). Two keyframes or more change the level over time (p. 1112).
   - Keyframes of the Inspector's Volume also show on the overlay (p. 1111).

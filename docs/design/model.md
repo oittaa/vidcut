@@ -65,7 +65,7 @@ classDiagram
   }
   class ClipAudio {
     stream, channels
-    gain_db, muted, pan, equalizer, dialogue_leveler, compressor, noise_reduction, voice_isolation
+    gain_db, muted, pan, equalizer, dialogue_leveler, compressor, noise_reduction, reverb, voice_isolation
     fade_in, fade_out
   }
   class Keyframe {
@@ -982,6 +982,16 @@ Writing:
 - An OTIO file carries the `DialogueLeveler` in the `vidcut` metadata of its track. `otio::unheard_track_leveler` gives the note of the export.
 - [export](export.md#sound) tells how it plays.
 
+## Clip Reverb
+
+- The sound of a clip can carry a `Reverb`. A clip with none has no Reverb.
+- `clip.set` takes a `ReverbSet`. Its fields replace their own (`reverb::patched`). With no Reverb before, they replace those of `reverb::first`.
+- `reverb::check` refuses a value outside its range. `reverb::problem` is the check that `validate::violations` and the import of an OTIO file share.
+- `clip.set` refuses a Reverb for a clip on a track of more than `MOST_CHANNELS` channels. Paste Attributes does not give it one.
+- `reverb::room_size` and `reverb::room_ratio` give the values that the window shows.
+- An OTIO file carries the `Reverb` in the `vidcut` metadata of its clip. Its export tells that other editors do not hear it (`otio::unheard_reverb`).
+- [export](export.md#sound) tells how it plays.
+
 ## Looks
 
 - Looks are named styles ([spec D71](../spec.md#12-decisions-on-gaps-and-contradictions)). They are not in the project.
@@ -1040,7 +1050,7 @@ The metadata:
 
 | Metadata | Holds |
 |---|---|
-| `vidcut` on clips, for the sound | `stream`, `channels`, `gain_db`, `muted`, `pan`, `pan_on`, `equalizer`, `dialogue_leveler`, `compressor`, `noise_reduction`; `gain_keys` and `pan_keys` from the item's first source frame |
+| `vidcut` on clips, for the sound | `stream`, `channels`, `gain_db`, `muted`, `pan`, `pan_on`, `equalizer`, `dialogue_leveler`, `compressor`, `noise_reduction`, `reverb`; `gain_keys` and `pan_keys` from the item's first source frame |
 | `vidcut` on clips | `clip`, `media`, `color`; `source_in`, `phase`, `skip` and `sections` of stills and speeds; a title's `Title`; a placed or compound clip's `Picture`, with the motion paths of its composition, read before Resolve's effects |
 | `vidcut` elsewhere | track settings and `name`; marker id and `color`; the timeline's `fps`, `marks` and, when whole, `project` (`ProjectMeta`, with the subtitle tracks) |
 | `Resolve_OTIO` on clips | `Link Group ID`, `Channels`; volume with `Key Frames` and the fades (`effects::sound`), pan with `Enabled` and `Key Frames`, and equalizer (`effects::sound`); `Media In` on reversed clips |

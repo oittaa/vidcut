@@ -204,6 +204,31 @@ impl Biquad {
         Self::normalized(z(top), z(bottom))
     }
 
+    fn shelf_terms(high: bool, boost: f64, cos: f64, shelf: f64) -> ([f64; 3], [f64; 3]) {
+        let (up, down) = (boost + 1.0, boost - 1.0);
+        let side = if high { -1.0 } else { 1.0 };
+        (
+            [
+                boost * (up - side * down * cos + shelf),
+                2.0 * side * boost * (down - side * up * cos),
+                boost * (up - side * down * cos - shelf),
+            ],
+            [
+                up + side * down * cos + shelf,
+                -2.0 * side * (down + side * up * cos),
+                up + side * down * cos - shelf,
+            ],
+        )
+    }
+
+    pub fn shelf(high: bool, gain_db: f64, freq: f64, q: f64, rate: f64) -> Self {
+        let boost = 10f64.powf(gain_db / 40.0);
+        let w = 2.0 * PI * freq.min(rate * 0.49) / rate;
+        let (sin, cos) = w.sin_cos();
+        let (b, a) = Self::shelf_terms(high, boost, cos, sin * boost.sqrt() / q);
+        Self::normalized(b, a)
+    }
+
     fn of(band: &EqBand, rate: f64) -> Self {
         let boost = 10f64.powf(band.gain / 40.0);
         let corner = 10f64.powf(band.gain.abs() / 80.0);
@@ -225,36 +250,8 @@ impl Biquad {
                     [1.0 + alpha / boost, -2.0 * cos, 1.0 - alpha / boost],
                 )
             }
-            EqKind::LoShelf => {
-                let (up, down) = (boost + 1.0, boost - 1.0);
-                (
-                    [
-                        boost * (up - down * cos + shelf),
-                        2.0 * boost * (down - up * cos),
-                        boost * (up - down * cos - shelf),
-                    ],
-                    [
-                        up + down * cos + shelf,
-                        -2.0 * (down + up * cos),
-                        up + down * cos - shelf,
-                    ],
-                )
-            }
-            EqKind::HiShelf => {
-                let (up, down) = (boost + 1.0, boost - 1.0);
-                (
-                    [
-                        boost * (up + down * cos + shelf),
-                        -2.0 * boost * (down + up * cos),
-                        boost * (up + down * cos - shelf),
-                    ],
-                    [
-                        up - down * cos + shelf,
-                        2.0 * (down - up * cos),
-                        up - down * cos - shelf,
-                    ],
-                )
-            }
+            EqKind::LoShelf => Self::shelf_terms(false, boost, cos, shelf),
+            EqKind::HiShelf => Self::shelf_terms(true, boost, cos, shelf),
             EqKind::Notch => {
                 let alpha = sin / (2.0 * NOTCH_Q);
                 (

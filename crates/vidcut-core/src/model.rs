@@ -12375,6 +12375,9 @@ pub struct ClipAudio {
     /// Noise Reduction. Left out when the clip has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub noise_reduction: Option<NoiseReduction>,
+    /// The Reverb. Left out when the clip has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverb: Option<Reverb>,
     /// Effects on its sound, carried from another editor. The clip volume
     /// is `gain_db` and `gain_keys`, and the pan is `pan`, `pan_on` and
     /// `pan_keys`.
@@ -12711,6 +12714,66 @@ pub struct NoiseReduction {
     pub level_db: f64,
 }
 
+/// The Reverb: the sound in a room. Its output is the sum of three paths:
+/// the direct sound, the early reflections from the walls, and the late
+/// reverberation. The room is a box. The listener is at its center.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Reverb {
+    /// The switch. Off keeps the settings.
+    pub on: bool,
+    /// The height of the room in m, from 2 to 10.
+    pub room_height_m: f64,
+    /// The length of the room in m, from 3 to 30.
+    pub room_length_m: f64,
+    /// The width of the room in m, from 4 to 40.
+    pub room_width_m: f64,
+    /// The time added before the reflections and the reverberation, in
+    /// ms, from -200 to 200. The direct sound does not move.
+    pub pre_delay_ms: f64,
+    /// The decay time of the late reverberation, in ms, from 100 to 4000.
+    pub reverb_time_ms: f64,
+    /// The distance from the source to the listener, in m, from 0.01 to
+    /// 30.
+    pub distance_m: f64,
+    /// How the decay time changes with the frequency, from 6 to 100. At
+    /// 100 it is the same at all frequencies.
+    pub brightness: f64,
+    /// From 0 to 100. It does not change the sound.
+    pub modulation: f64,
+    /// The low shelf of the early reflections, in Hz, from 150 to 500.
+    pub early_low_freq_hz: f64,
+    /// The high shelf of the early reflections, in Hz, from 1000 to 16000.
+    pub early_high_freq_hz: f64,
+    /// The gain of the low shelf of the early reflections, in dB, from -18
+    /// to 6.
+    pub early_low_gain_db: f64,
+    /// The gain of the high shelf of the early reflections, in dB, from -18
+    /// to 6.
+    pub early_high_gain_db: f64,
+    /// The low shelf of the late reverberation, in Hz, from 150 to 500.
+    pub late_low_freq_hz: f64,
+    /// The high shelf of the late reverberation, in Hz, from 1000 to 16000.
+    pub late_high_freq_hz: f64,
+    /// The gain of the low shelf of the late reverberation, in dB, from -18
+    /// to 6.
+    pub late_low_gain_db: f64,
+    /// The gain of the high shelf of the late reverberation, in dB, from
+    /// -18 to 6.
+    pub late_high_gain_db: f64,
+    /// The share of the processed sound, in percent, from 0 to 100. At 0
+    /// the sound does not change.
+    pub dry_wet: f64,
+    /// The level of the direct sound, in dB, from -42.4 to 6.02. -42.4 stands
+    /// for minus infinity: the path is off.
+    pub direct_db: f64,
+    /// The level of the early reflections, in dB, from -42.4 to 6.02. -42.4
+    /// stands for minus infinity: the path is off.
+    pub early_db: f64,
+    /// The level of the late reverberation, in dB, from -42.4 to 6.02. -42.4
+    /// stands for minus infinity: the path is off.
+    pub late_db: f64,
+}
+
 /// Voice Isolation: a switch and an Amount.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct VoiceIsolation {
@@ -12751,6 +12814,7 @@ impl ClipAudio {
             dialogue_leveler: None,
             compressor: None,
             noise_reduction: None,
+            reverb: None,
             effects: None,
             voice_isolation: None,
             fade_in: None,
