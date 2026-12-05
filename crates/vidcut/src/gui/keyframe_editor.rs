@@ -15,11 +15,12 @@ use vidcut_core::keyframes::{
     PictureValue, ease_of, eases, handle_point, value_mapped, value_paired,
 };
 use vidcut_core::model::{
-    Clip, Ease, EffectValue, Generator, Handle, Keyframe, LowerThirdLine, Picture, Project, Speed,
-    Title, TitleShadow,
+    Clip, Ease, EffectValue, Generator, Handle, KeyRepeat, KeyStep, Keyframe, LowerThirdLine,
+    Picture, Project, Speed, Title, TitleShadow,
 };
+use vidcut_core::ops::keyframes::takes_shape;
 use vidcut_core::ops::picture::has_picture;
-use vidcut_core::request::{EffectParam, KeyParam};
+use vidcut_core::request::{EffectParam, KeyParam, LoopType, StepType};
 use vidcut_core::validate::{GAIN, PAN};
 
 use super::inspector::{Shape as Frame, key_diamond, shape};
@@ -1145,6 +1146,53 @@ fn marks_eases(clip: &Clip, lanes: &[Lane], marks: &[Mark]) -> (Option<Ease>, Ve
         .filter(|&e| keys.iter().any(|(lane, i)| takes_ease(clip, lane, *i, e)))
         .collect();
     (now, options)
+}
+
+fn shaped_picks(marks: &[Mark]) -> Vec<Value> {
+    unique_params(marks)
+        .into_iter()
+        .filter(|&param| takes_shape(param))
+        .map(|param| json!({ "param": param, "frames": frames_of(marks, param) }))
+        .collect()
+}
+
+fn shaped_lanes<'a>(lanes: &'a [Lane], marks: &[Mark]) -> Vec<(&'a Lane, Vec<i64>)> {
+    unique_params(marks)
+        .into_iter()
+        .filter(|&param| takes_shape(param))
+        .filter_map(|param| {
+            let lane = lanes.iter().find(|l| l.param == param)?;
+            Some((lane, frames_of(marks, param)))
+        })
+        .collect()
+}
+
+fn picked_steps(lanes: &[Lane], marks: &[Mark]) -> Vec<Option<KeyStep>> {
+    shaped_lanes(lanes, marks)
+        .into_iter()
+        .flat_map(|(lane, frames)| {
+            lane.keys
+                .windows(2)
+                .filter(|w| frames.contains(&w[0].frame) && frames.contains(&w[1].frame))
+                .map(|w| w[0].step)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn picked_loop(lanes: &[Lane], marks: &[Mark]) -> Option<LoopType> {
+    let mut kinds = shaped_lanes(lanes, marks)
+        .into_iter()
+        .filter_map(|(lane, frames)| {
+            let first = lane.keys.iter().find(|k| frames.contains(&k.frame))?;
+            Some(match first.repeat {
+                Some(KeyRepeat::Loop) => LoopType::Loop,
+                Some(KeyRepeat::PingPong) => LoopType::PingPong,
+                _ => LoopType::None,
+            })
+        });
+    let first = kinds.next()?;
+    kinds.all(|k| k == first).then_some(first)
 }
 
 fn ease_parts(
@@ -2536,6 +2584,11 @@ impl Workspace {
         let mut eased = None;
         let turns = marks.iter().filter(|m| !fixed(m.param)).count() > 1;
         let mut reverse = false;
+        let steps = picked_steps(lanes, &marks);
+        let looped = picked_loop(lanes, &marks);
+        let loops = marks.iter().any(|m| takes_shape(m.param));
+        let mut stepped = None;
+        let mut looping = None;
         let editor = &mut self.key_editor;
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -2575,6 +2628,20 @@ impl Workspace {
                         reverse = true;
                         ui.close();
                     }
+                    ui.add_enabled_ui(loops, |ui| {
+                        ui.menu_button("Loop Type", |ui| {
+                            for (kind, label) in [
+                                (LoopType::None, "No Loop"),
+                                (LoopType::Loop, "Loop"),
+                                (LoopType::PingPong, "Ping Pong"),
+                            ] {
+                                if ui.radio(looped == Some(kind), label).clicked() {
+                                    looping = Some(kind);
+                                    ui.close();
+                                }
+                            }
+                        });
+                    });
                 });
                 if most > 1.0 {
                     ui.spacing_mut().slider_width = ZOOM_W;
@@ -2602,6 +2669,12 @@ impl Workspace {
                     .clicked()
                 {
                     detail = true;
+                }
+                for (kind, step) in [(StepType::Out, KeyStep::Out), (StepType::In, KeyStep::In)] {
+                    let lit = !steps.is_empty() && steps.iter().all(|s| *s == Some(step));
+                    if step_button(ui, step, !steps.is_empty(), lit).clicked() {
+                        stepped = Some(if lit { StepType::None } else { kind });
+                    }
                 }
                 for e in [Ease::EaseOut, Ease::EaseInOut, Ease::EaseIn, Ease::Linear] {
                     if ease_button(ui, e, takes.contains(&e)).clicked() {
@@ -2665,6 +2738,20 @@ impl Workspace {
         }
         if reverse {
             self.reverse_editor_keys(clip);
+        }
+        if let Some(step) = stepped {
+            let keys = shaped_picks(&marks);
+            self.send(
+                "keyframes.step",
+                json!({ "clip": clip.id, "keys": keys, "step": step }),
+            );
+        }
+        if let Some(loop_type) = looping {
+            let keys = shaped_picks(&marks);
+            self.send(
+                "keyframes.loop",
+                json!({ "clip": clip.id, "keys": keys, "loop_type": loop_type }),
+            );
         }
     }
 
@@ -4055,23 +4142,56 @@ impl Workspace {
 }
 
 fn ease_button(ui: &mut egui::Ui, e: Ease, on: bool) -> egui::Response {
+    let path: Vec<(f32, f32)> = (0..=12)
+        .map(|i| {
+            let t = f64::from(i) / 12.0;
+            (t as f32, e.of(t) as f32)
+        })
+        .collect();
+    glyph_button(ui, ease_label(e), (on, false), &path)
+}
+
+fn step_button(ui: &mut egui::Ui, step: KeyStep, on: bool, lit: bool) -> egui::Response {
+    let (label, x) = match step {
+        KeyStep::In => ("Step In", 0.8),
+        KeyStep::Out => ("Step Out", 0.2),
+    };
+    glyph_button(
+        ui,
+        label,
+        (on, lit),
+        &[(0.0, 0.0), (x, 0.0), (x, 1.0), (1.0, 1.0)],
+    )
+}
+
+fn glyph_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    (on, lit): (bool, bool),
+    path: &[(f32, f32)],
+) -> egui::Response {
     let side = ui.spacing().interact_size.y;
     let r = ui
-        .add_enabled(on, egui::Button::new("").min_size(vec2(side, side)))
-        .on_hover_text(ease_label(e))
-        .on_disabled_hover_text(ease_label(e));
+        .add_enabled(
+            on,
+            egui::Button::new("")
+                .selected(lit)
+                .min_size(vec2(side, side)),
+        )
+        .on_hover_text(label)
+        .on_disabled_hover_text(label);
     let color = if on {
-        ui.style().interact(&r).fg_stroke.color
+        ui.style().interact_selectable(&r, lit).fg_stroke.color
     } else {
         ui.visuals().weak_text_color()
     };
     let area = r.rect.shrink(side * 0.25);
-    let points = (0..=12)
-        .map(|i| {
-            let t = f64::from(i) / 12.0;
+    let points = path
+        .iter()
+        .map(|&(x, y)| {
             pos2(
-                area.left() + area.width() * t as f32,
-                area.bottom() - area.height() * e.of(t) as f32,
+                area.left() + area.width() * x,
+                area.bottom() - area.height() * y,
             )
         })
         .collect();
