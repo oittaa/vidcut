@@ -5389,6 +5389,7 @@ fn edited(
             by,
             ease,
             flat,
+            smooth,
             in_handle,
             out_handle,
         } => {
@@ -5399,6 +5400,7 @@ fn edited(
                 by: *by,
                 ease: *ease,
                 tilt: *flat == Some(false),
+                smooth: *smooth,
                 in_handle: *in_handle,
                 out_handle: *out_handle,
             };

@@ -7,7 +7,8 @@
 - The menu items of the Keyframes tab: time ruler units and parameter filters.
 - The link icon on the Zoom X track.
 - The Speed group: Retime Frame and Retime Speed tracks, and no Speed group on a still.
-- Smooth points on the motion path.
+- Measure the motion path between smoothed keyframes.
+- The Bezier handles and the acceleration handles of a motion path point in the viewer (p. 1253).
 - Measure a loop on a part of the keyframes of a value, and Loop and Ping Pong on a Transform value and an effect value.
 - Draw the repeats of a loop with a broken line in the curve view.
 - Measure a removal, a move and Reverse Keyframes on keyframes with a step or a repeat.

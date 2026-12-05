@@ -2753,6 +2753,16 @@ pub enum Request {
         /// a title's position keep flat handles. Usual: `true`.
         #[serde(default)]
         flat: Option<bool>,
+        /// Smooth handles on a position keyframe of a clip, on X and on Y,
+        /// as on a motion path. Each reaches a quarter of the shorter gap
+        /// to a keyframe beside it. Between two keyframes, Out changes the
+        /// value by an eighth of the change from the one before to the one
+        /// after, and In the opposite. A first keyframe takes only Out, a
+        /// quarter of the change to the next. A last keyframe takes only
+        /// In, a quarter of the change from the one before. `ease: linear`
+        /// takes them off.
+        #[serde(default)]
+        smooth: bool,
         /// The In handle: `frames` (at most 0) and `value` (dB) from the
         /// keyframe. Null takes it off.
         #[serde(
