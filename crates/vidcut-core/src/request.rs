@@ -2832,8 +2832,9 @@ pub enum Request {
         /// A subtitle item in the pool, instead of `path`.
         #[serde(default)]
         media: Option<String>,
-        /// The subtitle track to add them to. They overwrite the cues there.
-        /// Default: a new one, in the file's language when it names one, and
+        /// The subtitle track to add them to, or the next new one. They
+        /// overwrite the cues there. Default: the shown track, else a new one.
+        /// A new track takes the file's language when it names one, and is
         /// shown. With no cue to put, no track is made.
         #[serde(default)]
         track: Option<String>,
