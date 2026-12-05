@@ -50,6 +50,9 @@
       - The playhead has no effect, and the keys do not move it.
       - With two clips selected, Ctrl+Up starts from the upper clip on the screen, and Ctrl+Down from the lower clip.
         - On the audio tracks, the lower clip is on the track with the higher number.
+      - With a video clip and an audio clip selected, both keys start from the video clip.
+        - When the video clip has no clip in that direction, they start from the audio clip. With none from either, the selection stays.
+        - The order of the clicks, the starts of the clips and the track numbers have no effect.
     - Clips of the same start go in the order V1, A1, V2, A2, V3. Ctrl+Left goes in the reverse order.
       - The track number comes first. For one number, the video track comes before the audio track.
       - The order in which the tracks were made has no effect.
@@ -60,7 +63,7 @@
       - Of clips at the same distance, it takes the earlier clip, then the track of that order.
     - vidcut does the same. After the key, only the new clip is selected.
       - Among the selected clips, Ctrl+Right starts from the latest start, and Ctrl+Left from the earliest. For the same start, the order of the tracks above decides.
-      - With a video clip and an audio clip selected, Ctrl+Up starts from the video clip, and Ctrl+Down from the audio clip.
+      - With a video clip and an audio clip selected, Ctrl+Up and Ctrl+Down start from the video clip, and then from the audio clip.
       - With Linked Selection on, the linked clips of the selection count as selected.
 - **A double-click on a clip** (p. 947):
   - On the Edit page, a double-click opens the clip in the Source Viewer. The Source Viewer then has the focus (p. 947).
@@ -165,8 +168,28 @@
     - A clip on V2 after the playhead moves with V1. A clip on V2 over the playhead keeps its place, and it is not cut.
   - On the Cut page, a clip from V2 is pasted on V2 as an overwrite. V1 does not move.
   - Auto Select on or off does not change the paste on either page.
-  - After each paste, the playhead is at the end of the pasted clip, and the pasted clip is selected.
+  - After each paste, the playhead is at the latest end of the pasted clips, also when that clip is on V2. The pasted clips are selected, and the clips selected before are not.
+  - With a clip selected, Paste does what it does with nothing selected.
+  - On the Edit page, a paste past the end of the timeline leaves a gap before the pasted clips.
+  - On the Cut page, a paste past the end of Track 1 goes to its end, with Ripple On and off (D10).
+    - Its first V1 clip starts at the end of Track 1. The other clips keep their distance to it.
+    - When that puts a clip before frame 0, the paste starts at frame 0.
+  - Several copied clips paste as one group:
+    - The start of the first clip goes to the playhead. Each clip keeps its track and its distance from that start.
+    - On the Edit page, each clip overwrites its own frames. The frames between the copied clips do not change.
+    - On the Cut page, a group with a V1 clip inserts frames. They run from the start of its first clip to the end of its last V1 clip.
+    - A V2 clip of the group that ends later does not make the insert longer.
+    - The frames between the copied clips become a gap on Track 1. A V2 clip of the group goes into the inserted frames.
+    - A V2 clip over the playhead keeps its place. A pasted clip overwrites its end.
+  - A paste into another timeline does what a paste in the same timeline does.
+    - A clip from V2 into a timeline with no V2 makes V2 and A2. Undo removes them.
+    - The new A2 is stereo, also when the copied clip came from a mono A2.
   - vidcut: Ctrl+V on the Cut page sends `edit.paste` with `insert`. With a clip from V1, it inserts as an edit on Track 1 does (D21). Else it overwrites.
+  - With `insert`, a paste at the end of Track 1 or past it opens nothing on Track 1.
+    - The paste then moves back as one group. Its first Track 1 clip starts at the end of Track 1, with Ripple On and off (D10).
+    - When a clip of the group would start before frame 0, the group starts at frame 0.
+  - A new audio track is stereo.
+  - The clipboard stays when another timeline opens.
   - On the other pages, the paste overwrites.
 
 ### 8.4 Delete (pp. 721, 724–725)
@@ -242,17 +265,35 @@
     - A tooltip shows the frame delta and the new duration.
     - On Track 1 with Ripple On, it ripples. On other tracks, only that clip changes.
   - **Edit center: roll.**
-    - Trim > Roll > Start to Playhead next to a gap moves only the picture edge. The sound stays.
-    - `edit.roll` and `edit.roll_to_playhead` do this.
+    - A drag on an edit between two clips rolls the edit. The duration of the timeline stays the same (p. 727).
+    - During the drag, a white overlay shows the available handle media (p. 727).
     - The Trim menu has Roll > Start to Playhead and End to Playhead (Edit page, p. 1088).
-    - **On the Cut page:**
-      - With nothing selected, Start to Playhead rolls the start of the Track 1 clip under the playhead to the playhead. End to Playhead rolls its end.
-      - The picture and the sound roll together, and the playhead stays.
-      - With a clip selected, only that clip rolls, without its linked sound. The sound goes out of sync, and the link stays.
-      - With a clip selected and the playhead outside it, nothing changes.
-    - vidcut: `edit.roll_to_playhead` rolls only the given clips that the playhead is in. On the Cut page, the menu sends the selected clips with `alone`.
-    - The total duration stays the same.
-    - A white overlay shows the available handle media.
+    - **On both pages:**
+      - With nothing selected, Start to Playhead rolls the start of the clip under the playhead to the playhead. End to Playhead rolls its end.
+        - With a clip on V2 too, the item acts on the clip under the playhead on each track. A track with no clip there does not change.
+        - Where a gap is next to that clip, the edge of the clip moves and the gap changes.
+      - The picture and the sound roll together, and the playhead stays. Each undo gives back the timeline.
+      - Start to Playhead on the first clip moves its start and leaves a gap before it, on V1 and A1.
+      - End to Playhead on the last clip moves its end, and the timeline gets shorter.
+      - With a clip selected, the item rolls the start or the end of that clip. The playhead can be outside it.
+        - The clip of another track under the playhead does not change.
+        - Start to Playhead with the playhead after the end of the selected clip changes nothing.
+        - With the playhead in a gap beside the clip, Start puts the first frame of the clip on the playhead. End puts the end edit at the playhead.
+        - With the playhead at the end of the clip before the gap, or at the start of the clip after it, the gap closes. That clip does not change.
+        - With the playhead on a frame of that clip, the edit goes there, and that clip gets shorter.
+      - A locked track does not change. The other tracks change as with no lock.
+        - With a lock on one part of a linked clip, the other part rolls alone. The picture and the sound go out of sync.
+        - When each clip under the playhead is on a locked track, nothing changes, and no message shows.
+      - On the Cut page, only the selected picture rolls, without its linked sound. The sound goes out of sync, and the link stays.
+      - On the Edit page, a click selects the picture and the sound, and both roll.
+      - A roll that needs more source frames than the clip has does nothing, and no message shows.
+        - A roll that needs exactly the frames of the clip goes through.
+    - vidcut: `edit.roll_to_playhead` rolls the given clips, or the clip under the playhead on each unlocked track. On the Cut page, the menu sends the selected clips with `alone`.
+      - With the playhead on an edit, End to Playhead takes the clip that ends there, and that clip does not change.
+      - Another roll that cannot go gives an error, for example a clip that gets shorter than one frame.
+      - With the playhead more than 1 frame into the clip beside a gap, or past it, vidcut cuts that clip short or removes it.
+      - `edit.roll` next to a gap stops 1 frame short of the next clip.
+    - With `alone`, the clips at the edit roll without their linked sound, as in `edit.roll`.
   - **Slip handle at the clip center: slip.** Several selected clips slip together.
   - **The edge of a linked sound clip on an audio track: audio-only roll**, a J/L cut (§8.7).
 - **Safe Edit** (option, p. 732):
@@ -547,7 +588,7 @@
   - `,`/`.` trim as usual (D20).
   - While no run occurs, Space plays from 2 s before the playhead to 2 s after it. Then it puts the playhead back.
 - **D36. Which track an edit point is on** (pp. 696, 720, 729–732).
-  - The Smart Indicator, Smart Insert and the alignment of Place On Top use the edits of Track 1, the main story.
+  - The Smart Indicator, Smart Insert and the alignment of Place On Top on the Cut page use the edits of Track 1, the main story.
   - V, Up and Down use the edits of all tracks. On both pages:
     - V selects the edit nearest the playhead, and moves the playhead to it.
     - Up and Down move the playhead to the previous or the next edit.

@@ -47,8 +47,6 @@
 - Measure a lift and a delete with Ripple On off of a clip with a part on a locked track.
 - Select several tracks on the Audio page with Ctrl+click, and remove them with Delete Tracks.
 - Measure Delete Track on a locked track and on a pair with a locked track, on each page.
-- Measure Trim > Roll > Start to Playhead with a clip selected and the playhead outside it. 1 case changed nothing.
-- Measure Paste with a clip selected, with several clips copied together, and into another timeline.
 - The Trim Editor of the Edit page over both viewers, with a close button at the top left and trim buttons under it.
 - Measure a double-click on a clip on the Edit page, with the lined-up source frame after the end of the media.
 - Shift-V and then Return or Enter opens the selected clip in the Source Viewer (p. 947). Enter now edits a selected subtitle.
@@ -64,3 +62,5 @@
 - Measure the timeline marks after Ripple Overwrite of the Timeline Viewer overlay. vidcut keeps them.
 - Cut page ruler: an orange chevron at the timeline In, no mark at the Out, and the range bar at the top (spec §7.1).
 - Measure Insert and Place On Top with a lone timeline Out and more picture-only files.
+- Measure Place On Top on the Cut page with another timeline zoom, and with two edits within 5 frames of the playhead.
+- Measure Ctrl+Up and Ctrl+Down with two video clips and one audio clip selected, with linked clips, and on the Cut page.

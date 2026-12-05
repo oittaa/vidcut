@@ -69,6 +69,7 @@
   - Paste puts them in at the first selected word, else at the playhead (`edit.paste`).
     - With Ripple On, the later clips move to make room (`insert` with `all_tracks`). With it off, Paste covers what is there.
       - With a clip from V1, V1 opens and the other tracks follow it, as Paste on the Cut page does. Else every unlocked track opens.
+      - V1 opens only to the end of the last V1 part. A part of another track after that end overwrites what is there.
     - With words selected, only as many frames as the words are pasted (`duration`).
   - On the timeline, each gap between clips shows as (...), whatever its length. Delete can close it.
   - Remove Silent Portions deletes every pause. Each cut is at the quiet points around the pause.
