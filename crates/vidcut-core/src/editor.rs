@@ -1408,7 +1408,8 @@ pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
         | Request::EditDelete { .. }
         | Request::EditDeleteRange { .. }
         | Request::EditCut { .. }
-        | Request::EditCloseGap { .. } => result.get("playhead").is_some(),
+        | Request::EditCloseGap { .. }
+        | Request::EditDeleteGaps {} => result.get("playhead").is_some(),
         Request::EditAppend { .. }
         | Request::EditPlaceOnTop { .. }
         | Request::EditSmartInsert { .. }
@@ -4846,6 +4847,10 @@ fn mutate(
             let at = resolve(p, at, playhead)?;
             let gap = ops::close_gap(p, at)?;
             past_cuts(playhead, &[gap])
+        }
+        Request::EditDeleteGaps {} => {
+            let gaps = ops::delete_gaps(p)?;
+            past_cuts(playhead, &gaps)
         }
         Request::EditMove {
             clips,

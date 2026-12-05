@@ -172,6 +172,7 @@ pub fn describe_at(
         "edit.delete" => format!("Delete {}{}", d.clips("clips"), d.place("clips", None)),
         "edit.delete_range" => format!("Delete {}", d.range("range")),
         "edit.close_gap" => format!("Close the gap at {}", d.time("at")),
+        "edit.delete_gaps" => "Delete Gaps".into(),
         "edit.move" => format!(
             "Move {} to {}{}",
             d.clips("clips"),

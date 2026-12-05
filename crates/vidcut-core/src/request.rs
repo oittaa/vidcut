@@ -1462,6 +1462,12 @@ pub enum Request {
     /// the gap move back with V1. A clip that starts in the gap stays.
     #[serde(rename = "edit.close_gap")]
     EditCloseGap { at: TimeSpec },
+    /// Delete Gaps: close each gap that is empty on every video and audio
+    /// track, from the first clip to the last. Each unlocked track with
+    /// Sync Lock on moves back. A track with Sync Lock off stays. When it
+    /// moves the playhead, returns the new `playhead`.
+    #[serde(rename = "edit.delete_gaps")]
+    EditDeleteGaps {},
     /// Move clips to an edit point (`insert`) or over whatever is there
     /// (`overwrite`). `to` is where the first clip starts, in the timeline as
     /// it is before the move; `track` moves them to another track (the next

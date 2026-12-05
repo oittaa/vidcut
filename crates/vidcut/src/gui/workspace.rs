@@ -1462,6 +1462,16 @@ impl Workspace {
                 {
                     self.open_remove_attributes(clips);
                 }
+                let edit = self.effects_page.page == Page::Edit;
+                if ui
+                    .add_enabled(
+                        edit && self.snap.project.is_some(),
+                        egui::Button::new("Delete Gaps"),
+                    )
+                    .clicked()
+                {
+                    self.send("edit.delete_gaps", json!({}));
+                }
                 self.edit_multicam_menu(ui);
                 ui.menu_button("Edit Options", |ui| {
                     let mut on = self.snap.decompose_on_edit;

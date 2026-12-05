@@ -1611,6 +1611,22 @@ fn take_out(p: &mut Project, a: i64, b: i64, ripple: bool, joins: impl Fn(&Track
     });
 }
 
+pub fn delete_gaps(p: &mut Project) -> Result<Vec<(i64, i64)>> {
+    let filled = merged(
+        (p.tracks.iter())
+            .flat_map(|t| t.clips.iter().map(|c| (c.start, c.end())))
+            .collect(),
+    );
+    let gaps: Vec<(i64, i64)> = filled.windows(2).map(|w| (w[0].1, w[1].0)).collect();
+    if gaps.is_empty() {
+        return Err(Error::invalid("the timeline has no gap between its clips"));
+    }
+    for &(a, b) in gaps.iter().rev() {
+        take_out(p, a, b, true, |t| t.sync_lock);
+    }
+    Ok(gaps)
+}
+
 pub fn close_gap(p: &mut Project, at: i64) -> Result<(i64, i64)> {
     let ti = main_index(p);
     unlocked(p, ti)?;

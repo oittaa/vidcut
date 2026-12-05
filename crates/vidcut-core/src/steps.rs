@@ -311,6 +311,7 @@ pub fn category(kind: &str) -> &'static str {
         "edit.delete"
         | "edit.delete_range"
         | "edit.close_gap"
+        | "edit.delete_gaps"
         | "edit.ripple_delete_silence"
         | "edit.cut"
         | "edit.ripple_delete_words" => "Deletes",

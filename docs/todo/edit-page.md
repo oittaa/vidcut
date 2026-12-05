@@ -15,7 +15,6 @@
 - Measure a drop from the Media Pool with Ctrl or Shift held.
 - Split marks and preview marks (pp. 973–974, 977).
 - The gap delete of the Edit page ripples only the tracks with Sync Lock on (p. 912). Today each unlocked track ripples.
-- Edit > Delete Gaps (p. 912).
 - Measure the Trim tool ripple with Sync Lock off and Auto Select on, and the reverse, on more timelines.
 - Measure an Insert of the Edit page with both controls off on V1 and A1, on more timelines: whether V2 and A2 stay.
 - Drag and drop of the Edit page: overwrite, Alt or Shift for picture or sound only, new tracks (pp. 890–896).

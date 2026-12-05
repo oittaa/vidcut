@@ -232,7 +232,7 @@
     - Delete moves the playhead the same way, but not before the start of the first removed clip in the timeline.
     - A clip of another track over the gap makes the closed range shorter. The playhead moves by the length of the closed range.
     - Where no frames go out, the playhead stays. An example is a clip over Track 1.
-  - vidcut: `edit.delete` with `across`, `edit.delete_range` and `edit.close_gap` move the playhead by the rule of the Edit page.
+  - vidcut: `edit.delete` with `across`, `edit.delete_range`, `edit.close_gap` and `edit.delete_gaps` move the playhead by the rule of the Edit page.
     - `edit.delete` without `across` and `edit.cut` move it by the rule of the Cut page, also on the other pages.
 - **With a locked track, two tracks, a gap or an edit:**
   - A ripple Delete does not move or cut a locked track.
@@ -249,7 +249,7 @@
     - A track with Sync Lock on loses the frames of the gap and ripples. A track with Sync Lock off keeps its clips and does not ripple (p. 912).
     - vidcut: each unlocked track acts as a track with Sync Lock on, whatever its Sync Lock is ([todo](../todo/edit-page.md)).
   - Edit > Delete Gaps closes the gaps that span all tracks. It ripples each track with Sync Lock on (p. 912). Auto Select does not change it.
-    - vidcut: it has no Delete Gaps ([todo](../todo/edit-page.md)).
+    - vidcut: the Edit menu of the Edit page has Delete Gaps. It sends `edit.delete_gaps`. A locked track does not move.
   - On the Cut page, a click selects only a gap on Track 1. Delete closes all of the gap, also under a clip of another track.
     - The clips of other tracks over the gap keep their place and their frames. The clips after the gap move back with Track 1.
     - This is not the rule for a deleted clip, which closes only the part that is empty on all tracks.
