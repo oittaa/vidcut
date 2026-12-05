@@ -4776,6 +4776,10 @@ fn mutate(
             let (a, b) = ctx(p, playhead).range(range)?;
             let ripple = !*lift && p.settings.ripple_on;
             ops::delete_range(p, a, b, *lift)?;
+            if (p.marks.mark_in, p.marks.mark_out) == (Some(a), Some(b)) {
+                p.marks.mark_in = None;
+                p.marks.mark_out = None;
+            }
             match ripple {
                 true => past_cuts(playhead, &[(a, b)]),
                 false => Value::Null,

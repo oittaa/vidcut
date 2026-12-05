@@ -255,7 +255,11 @@
   - A lift, or a delete with Ripple On off, gives an error when a part of a clip is on a locked track.
   - With Track 1 locked, a Delete of a gap or a range takes the frames out of the other tracks.
   - The other pages use the rule of the Cut page. For Ctrl+X, see §8.3.
-- With a timeline In/Out set, it removes that range (D68).
+- With a timeline In and Out set and no clip selected, Delete takes out the range, with the Out frame, on both pages (D68).
+  - The playhead moves by the rule of the Edit page above, on both pages.
+  - The timeline In and Out are cleared after the delete, on both pages.
+  - One undo gives back the clips, the marks and the playhead.
+  - vidcut: `edit.delete_range` clears the timeline In and Out when they mark the range. A lift of the range clears them too.
 - D disables or enables the video of a clip.
 - Right-click > Mute silences the audio of a clip.
 
