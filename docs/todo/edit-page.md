@@ -39,8 +39,11 @@
 - Measure Paste on each page: which track takes the clips, with Auto Select on and off.
 - Measure Split on the Edit page with Auto Select on and off, against D2.
 - Measure V and Up and Down on each page: the track of the edit, and whether the playhead moves.
+- Measure V and the alignment of Place On Top at an equal distance from two edits.
 - Measure when the Trim Editor shows on the Edit page: after a click on an edit, after V and after a double-click.
 - Measure Q, T and A on the Cut page.
 - Measure a Ctrl+click on a second edit on the Cut page again. 8 tries replaced the selection, and 1 case trimmed both edits.
 - Measure the compound clip commands on the Cut page: New Compound Clip, Open in Timeline and Decompose in Place.
 - Measure a drop from the Media Pool onto a clip on the Edit page, at once and after a hover.
+- Measure the timeline marks after Insert, Overwrite and Place On Top on the Cut page.
+- Measure Insert and Place On Top with a lone timeline Out and more picture-only files.

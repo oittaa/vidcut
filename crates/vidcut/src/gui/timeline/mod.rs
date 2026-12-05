@@ -1556,20 +1556,6 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn lower_shows(&self, from: i64, to: i64) -> bool {
-        let Some(l) = &self.timeline.layout else {
-            return true;
-        };
-        let ppf = self.timeline.options.ppf;
-        let visible = f64::from(l.lower_ruler.width()) / ppf;
-        let first = if self.timeline.options.fixed_playhead {
-            self.drawn_playhead() as f64 - visible / 2.0
-        } else {
-            self.timeline.scroll
-        };
-        (from as f64) < first + visible && (to as f64) > first
-    }
-
     fn lower_scale(&mut self, content: Rect, playhead: f64) -> Scale {
         let ppf = self.timeline.options.ppf;
         if self.timeline.options.fixed_playhead {

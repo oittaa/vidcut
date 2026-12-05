@@ -1392,9 +1392,9 @@ impl Editor {
 
 pub fn moved_to(request: &Request, result: &Value, p: &Project) -> Option<i64> {
     let moves = match request {
-        Request::SubtitlesImport { .. } | Request::EditDelete { .. } => {
-            result.get("playhead").is_some()
-        }
+        Request::SubtitlesImport { .. }
+        | Request::EditDelete { .. }
+        | Request::EditCloseGap { .. } => result.get("playhead").is_some(),
         Request::EditAppend(_)
         | Request::EditPlaceOnTop { .. }
         | Request::EditSmartInsert { .. }
@@ -3701,6 +3701,13 @@ fn source(p: &Project, params: &SourceParams) -> Result<Source> {
     })
 }
 
+fn past_cuts(playhead: Option<i64>, taken: &[(i64, i64)]) -> Value {
+    match playhead.map(|t| (t, ops::past_cuts(t, taken))) {
+        Some((t, to)) if to != t => json!({ "playhead": to }),
+        _ => Value::Null,
+    }
+}
+
 fn without_marks<T>(
     p: &mut Project,
     hide: bool,
@@ -4428,10 +4435,22 @@ fn mutate(
             v["at"] = json!(edit);
             v
         }
-        Request::EditInsert { source: src, at } => {
+        Request::EditInsert {
+            source: src,
+            at,
+            use_marks,
+        } => {
             let at = resolve(p, at, playhead)?;
             let sources = resolve_sources(p, src, env)?;
-            clip_ids(&ops::insert_at_block(p, &sources, at, 0)?)
+            let (at, sources) = match use_marks {
+                true => ops::marked_start(p, &sources, at, None),
+                false => (at, sources),
+            };
+            let ids = ops::insert_at_block(p, &sources, at, 0)?;
+            if *use_marks {
+                p.marks = Default::default();
+            }
+            clip_ids(&ids)
         }
         Request::EditOverwrite {
             source: src,
@@ -4450,6 +4469,9 @@ fn mutate(
                 need(at, "at")?
             };
             let ids = without_marks(p, !use_marks, |p| ops::overwrite_block(p, &sources, at))?;
+            if *use_marks {
+                p.marks = Default::default();
+            }
             clip_ids(&ids)
         }
         Request::EditPlaceOnTop {
@@ -4476,6 +4498,9 @@ fn mutate(
             let (ids, track) = without_marks(p, !use_marks, |p| {
                 ops::place_on_top_block(p, &sources, at, src.lead)
             })?;
+            if *use_marks {
+                p.marks = Default::default();
+            }
             let mut v = clip_ids(&ids);
             v["track"] = json!(track);
             v
@@ -4704,22 +4729,9 @@ fn mutate(
             across,
         } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
-            let under = playhead.and_then(|t| {
-                let c = p
-                    .track(ops::MAIN)?
-                    .clips
-                    .iter()
-                    .find(|c| c.start <= t && t < c.end())?;
-                Some((c.id.clone(), c.start))
-            });
-            let ripple = !*lift && p.settings.ripple_on;
-            ops::linked::apart(p, *alone, &ids, |p| ops::delete(p, &ids, *lift, *across))?;
-            match under {
-                Some((id, start)) if ripple && p.clip(&id).is_none() => {
-                    json!({ "playhead": start })
-                }
-                _ => Value::Null,
-            }
+            let taken =
+                ops::linked::apart(p, *alone, &ids, |p| ops::delete(p, &ids, *lift, *across))?;
+            past_cuts(playhead, &taken)
         }
         Request::EditDeleteRange { range, lift } => {
             let (a, b) = ctx(p, playhead).range(range)?;
@@ -4728,8 +4740,8 @@ fn mutate(
         }
         Request::EditCloseGap { at } => {
             let at = resolve(p, at, playhead)?;
-            ops::close_gap(p, at)?;
-            Value::Null
+            let gap = ops::close_gap(p, at)?;
+            past_cuts(playhead, &[gap])
         }
         Request::EditMove {
             clips,
