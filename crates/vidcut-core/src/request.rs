@@ -1382,8 +1382,9 @@ pub enum Request {
         #[serde(default)]
         across: bool,
     },
-    /// Delete a range on every unlocked track; ripples unless `lift`. When
-    /// the ripple moves the playhead, returns the new `playhead`.
+    /// Delete a range on every unlocked track; ripples unless `lift` or
+    /// Ripple On is off. When the ripple moves the playhead, returns the
+    /// new `playhead`.
     #[serde(rename = "edit.delete_range")]
     EditDeleteRange {
         range: RangeSpec,
