@@ -747,53 +747,6 @@ fn track_title(t: &Track) -> String {
     })
 }
 
-fn paired(p: &Project, t: &Track) -> Vec<String> {
-    let mut ids = geometry::heard_on(p, t);
-    ids.extend(geometry::over(p, t));
-    ids.sort_unstable();
-    ids.dedup();
-    ids
-}
-
-fn with_paired(p: &Project, linked: bool, change: &[(&str, bool)]) -> Vec<(String, bool)> {
-    let mut out: Vec<(String, bool)> = change
-        .iter()
-        .map(|(id, on)| (id.to_string(), *on))
-        .collect();
-    if !linked {
-        return out;
-    }
-    let mut order: Vec<&(&str, bool)> = change.iter().collect();
-    order.sort_by_key(|(_, on)| !on);
-    for (id, on) in order {
-        for a in p.track(id).map(|t| paired(p, t)).unwrap_or_default() {
-            if !out.iter().any(|(x, _)| *x == a) {
-                out.push((a, *on));
-            }
-        }
-    }
-    out
-}
-
-fn track_change(change: &[(String, bool)], field: &str, label: &str) -> Value {
-    let params = |id: &str, on: bool| {
-        let mut params = json!({ "track": id });
-        params[field] = json!(on);
-        params
-    };
-    match change {
-        [] => Value::Null,
-        [(id, on)] => params(id, *on),
-        _ => {
-            let commands: Vec<Value> = change
-                .iter()
-                .map(|(id, on)| json!({ "method": "track.set", "params": params(id, *on) }))
-                .collect();
-            json!({ "commands": commands, "label": label })
-        }
-    }
-}
-
 fn every_track(p: &Project, kind: Option<TrackKind>, field: &str, on: bool, label: &str) -> Value {
     let commands: Vec<Value> = (p.tracks.iter())
         .filter(|x| kind.is_none_or(|k| x.kind == k))
@@ -918,6 +871,10 @@ impl Workspace {
 
     pub(crate) fn linked_selection(&self) -> bool {
         self.timeline.options.linked_selection || self.effects_page.page == Page::Cut
+    }
+
+    fn paired_rows(&self) -> bool {
+        self.linked_selection() && self.effects_page.page != Page::Edit
     }
 
     fn volume_shown(&self) -> bool {
@@ -1162,7 +1119,7 @@ impl Workspace {
                 0.0,
                 None,
                 0.0,
-                self.linked_selection(),
+                self.paired_rows(),
             ),
         };
         let lower_ruler = Rect::from_min_size(content.min, vec2(content.width(), LOWER_RULER));
@@ -1193,7 +1150,7 @@ impl Workspace {
                 (self.timeline.enlarged.as_deref())
                     .filter(|_| self.effects_page.page != Page::Edit),
                 self.timeline.rows_lift,
-                self.linked_selection(),
+                self.paired_rows(),
             ),
         };
         self.timeline.rows_lift = self.timeline.rows_lift.min(lower.overflow(NEW_TRACK_STRIP));
@@ -2742,7 +2699,7 @@ impl Workspace {
         let font = egui::TextStyle::Small.resolve(ui.style());
         let under = p
             .track(track)
-            .filter(|_| self.linked_selection())
+            .filter(|_| self.paired_rows())
             .and_then(|t| geometry::over(p, t));
         let lines = |s: String| ui.painter().layout_no_wrap(s, font.clone(), color);
         let mut galley = lines(match &under {
@@ -2796,23 +2753,30 @@ impl Workspace {
             let change = vec![(t.id.as_str(), !t.auto_select)];
             (change, format!("Auto Select {}", t.id))
         };
-        let change: Vec<(String, bool)> = with_paired(p, self.linked_selection(), &change)
+        let change: Vec<(&str, bool)> = change
             .into_iter()
             .filter(|(id, on)| p.track(id).is_some_and(|x| x.auto_select != *on))
             .collect();
-        self.send_change(track_change(&change, "auto_select", &label));
+        self.set_tracks(&change, "auto_select", label);
     }
 
-    fn send_change(&self, change: Value) {
-        if change.is_null() {
-            return;
-        }
-        let method = if change.get("commands").is_some() {
-            "apply"
-        } else {
-            "track.set"
+    fn set_tracks(&mut self, change: &[(&str, bool)], field: &str, label: String) {
+        let params = |id: &str, on: bool| {
+            let mut params = json!({ "track": id });
+            params[field] = json!(on);
+            params
         };
-        self.send(method, change);
+        match change {
+            [] => {}
+            [(id, on)] => self.send("track.set", params(id, *on)),
+            _ => {
+                let commands: Vec<Value> = change
+                    .iter()
+                    .map(|(id, on)| json!({ "method": "track.set", "params": params(id, *on) }))
+                    .collect();
+                self.send("apply", json!({ "commands": commands, "label": label }));
+            }
+        }
     }
 
     fn track_headers(&mut self, ui: &mut egui::Ui, lower_rect: Rect, rows: &Rows, p: &Project) {
@@ -3005,21 +2969,12 @@ impl Workspace {
             };
             let command = edit && child.input(|i| i.modifiers.command);
             let held = edit && (p.settings.position_lock || t.position_lock);
-            let linked = edit && self.linked_selection();
-            let one = |field: &str, on: bool, label: String| {
-                track_change(&with_paired(p, linked, &[(&t.id, on)]), field, &label)
-            };
             let locks = match (shift, t.locked) {
-                _ if command => one("position_lock", true, format!("Position Lock {}", t.id)),
-                _ if edit && t.position_lock => one(
-                    "position_lock",
-                    false,
-                    format!("Position Lock Off {}", t.id),
-                ),
+                _ if command => json!({ "track": t.id, "position_lock": true }),
+                _ if edit && t.position_lock => json!({ "track": t.id, "position_lock": false }),
                 (true, false) => every_track(p, None, "locked", true, "Lock All Tracks"),
                 (true, true) => every_track(p, None, "locked", false, "Unlock All Tracks"),
-                (false, false) => one("locked", true, format!("Lock {}", t.id)),
-                (false, true) => one("locked", false, format!("Unlock {}", t.id)),
+                (false, _) => json!({ "track": t.id, "locked": !t.locked }),
             };
             let tip = if held { "Position Lock" } else { "Lock Track" };
             let mut buttons = vec![("Lock", tip, t.locked, lock, locks, lock_at)];
@@ -3027,13 +2982,9 @@ impl Workspace {
                 let syncs = match shift {
                     true => {
                         let label = format!("Sync Lock {}", kind_title(t.kind));
-                        let all: Vec<(&str, bool)> = (p.tracks.iter())
-                            .filter(|x| x.kind == t.kind)
-                            .map(|x| (x.id.as_str(), !t.sync_lock))
-                            .collect();
-                        track_change(&with_paired(p, linked, &all), "sync_lock", &label)
+                        every_track(p, Some(t.kind), "sync_lock", !t.sync_lock, &label)
                     }
-                    false => one("sync_lock", !t.sync_lock, format!("Sync Lock {}", t.id)),
+                    false => json!({ "track": t.id, "sync_lock": !t.sync_lock }),
                 };
                 let tip = "Sync Lock";
                 buttons.push((
@@ -3045,7 +2996,7 @@ impl Workspace {
                     second,
                 ));
             }
-            if t.has_sound() || self.linked_selection() {
+            if t.has_sound() || self.paired_rows() {
                 let (shown, heard) = if t.has_sound() {
                     (Some(t.id.clone()), vec![t.id.clone()])
                 } else {
@@ -3101,12 +3052,18 @@ impl Workspace {
                 if colored_header_button(&mut child, at, glyph, &name, (lit, red))
                     .on_hover_text(tip)
                     .clicked()
+                    && !change.is_null()
                 {
-                    self.send_change(change);
+                    let method = if change.get("commands").is_some() {
+                        "apply"
+                    } else {
+                        "track.set"
+                    };
+                    self.send(method, change);
                 }
             }
             let paired = geometry::over(p, t)
-                .filter(|_| self.linked_selection())
+                .filter(|_| self.paired_rows())
                 .and_then(|id| p.track(&id));
             let solo = if t.kind == TrackKind::Audio {
                 Some(t)
