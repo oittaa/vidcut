@@ -2750,6 +2750,7 @@ impl Workspace {
             snap: snap.filter(|_| self.snapping()),
             safe_edit: self.timeline.options.safe_edit,
             alone: !self.timeline.options.linked_selection,
+            replace: self.effects_page.page != Page::Edit,
             selected,
         }
     }

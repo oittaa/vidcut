@@ -369,6 +369,12 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
 - **D11. Hover time.**
   - After 0.8 s of hover, a drop or move onto a clip changes from replace to overwrite.
   - The manual gives no value.
+  - Measured on the Edit page of Resolve Studio 21.2.1: a drop from the Media Pool onto a clip is an overwrite (3 cases).
+    - The clip starts at the frame under the pointer. A hover of 3 s or 6 s changes nothing.
+    - The video goes on the track under the pointer, and the sound on A1. During the hover, the timeline shows the overwrite.
+    - The drop does not move the playhead, and it selects nothing. One undo takes it away.
+    - Not measured: Ctrl or Shift held, a drop on V2, and a drop on the Timeline Viewer.
+  - vidcut: on the Edit page, a drop from the Media Pool onto a clip overwrites at once. A move of a clip keeps the rule above (not measured).
 - **D15. Playhead after an edit function.**
   - After Smart Insert, Append, Overwrite, Ripple Overwrite, Place On Top, Close Up or Paste, the playhead moves to the frame after the new clips.
   - The Viewer keeps its mode, so Q reviews the result (p. 696).

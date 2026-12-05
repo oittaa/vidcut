@@ -273,6 +273,7 @@ pub struct Ctx<'a> {
     pub snap: Option<&'a Snap>,
     pub safe_edit: bool,
     pub alone: bool,
+    pub replace: bool,
     pub selected: &'a [String],
 }
 
@@ -1074,7 +1075,7 @@ fn source_preview(
             .clip(id)
             .filter(|_| ctx.track_of(id).is_some_and(|t| t.id == MAIN))
     {
-        if hovered(id) < HOVER {
+        if ctx.replace && hovered(id) < HOVER {
             return Preview {
                 request: request(
                     "edit.ripple_overwrite",
@@ -1878,6 +1879,7 @@ mod tests {
                 snap: self.snapping.then_some(&self.snap),
                 safe_edit: self.safe_edit,
                 alone: false,
+                replace: true,
                 selected: &[],
             }
         }
