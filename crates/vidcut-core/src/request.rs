@@ -224,6 +224,39 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bin: Option<String>,
     },
+    /// Cut to an angle at a frame, as a click on an angle in the Multicam
+    /// viewer does. Each part of a multicam clip at `at` on an unlocked track
+    /// is cut there. The part from `at` to the next cut shows `angle`, and
+    /// the parts after it keep their angles. A part that starts at `at` gets
+    /// no new cut. The source time does not move. Returns the `clips` that
+    /// now show the angle.
+    #[serde(rename = "multicam.cut")]
+    MulticamCut {
+        /// The angle, from 1.
+        angle: u32,
+        /// Default: the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+        /// `both` cuts the picture and the sound, `video` the parts on video
+        /// tracks only, and `audio` the parts on audio tracks only.
+        #[serde(default)]
+        tracks: crate::model::AngleTracks,
+    },
+    /// Show another angle in parts of multicam clips, with no cut: the parts
+    /// in `clips` and the parts linked to them, else the parts at `at`. Parts
+    /// on locked tracks do not change. Returns the `clips` that changed.
+    #[serde(rename = "multicam.switch")]
+    MulticamSwitch {
+        angle: crate::model::AngleChoice,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        clips: Vec<ClipRef>,
+        /// Without `clips`. Default: the playhead.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+        /// `both`, `video` or `audio`, as in `multicam.cut`.
+        #[serde(default)]
+        tracks: crate::model::AngleTracks,
+    },
     /// Set the rows of a synced group. A row has its `camera`, `locked`, the
     /// sync lock, and its `clips`. A clip has its `media`, the frame `at` of
     /// its first visible frame, and `head` and `tail`, the frames that it loses
@@ -6023,8 +6056,8 @@ pub enum Request {
     /// `reset_timer1` stores the playhead on screen as Timer 1's zero for that player.
     /// The zero lasts for this session.
     /// `paste` seeks that playhead to a copied count, read in the display this call leaves.
-    /// Give one of `mode`, `display`, `reset_timer1`, `paste`, `angle`, or
-    /// `alone`.
+    /// Give one of `mode`, `display`, `reset_timer1`, `paste`, `angle`,
+    /// `alone`, `multicam` or `tracks`.
     #[serde(rename = "viewer.set")]
     ViewerSet {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6043,6 +6076,15 @@ pub enum Request {
         /// the grid. Opening a camera gives its file the viewer's marks.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         alone: Option<bool>,
+        /// `true` shows the angles of the multicam clip at the playhead in
+        /// the Timeline viewer, and a click on one cuts to it. `false` shows
+        /// the timeline again.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        multicam: Option<bool>,
+        /// What the cuts and switches of angle in the GUI change: `both`,
+        /// `video` or `audio`, as in `multicam.cut`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tracks: Option<crate::model::AngleTracks>,
     },
     /// Set the In and/or Out of the Multi Source viewer, of a generator open
     /// as the source, or of a compound clip open in the Source viewer. `out`
@@ -11884,6 +11926,8 @@ mod tests {
                 paste: None,
                 angle: None,
                 alone: None,
+                multicam: None,
+                tracks: None,
             }
         );
     }

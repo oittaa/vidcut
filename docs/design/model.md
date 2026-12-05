@@ -368,6 +368,10 @@ Multicam clips:
   - `played_tracks`, `render::expanded`, the pictures and dissolves inside, and `spread` use it.
   - `render::compound_tape` plays V1 and A1 of a multicam clip in the Source viewer.
 - `Project::clip_name` adds the name of the angle's track to the name of the multicam clip.
+- `multicam::cut` cuts each part at a frame with `ops::split_clip`, and gives the new part the angle. `multicam::switch` changes only `Clip::angle`.
+  - `multicam::parts_at` gives the parts of multicam clips at a frame, on the unlocked tracks that `AngleTracks` takes.
+  - `multicam::switch` skips a given part on a locked track, or on a track that `AngleTracks` does not take.
+  - `angle_count` gives the number of angles: the most video or audio tracks of the multicam clip.
 - The OTIO export writes the `Sequence Type` "Multicam Clip" and the angle of each clip (`compound_item`).
   - The import reads such a `Stack` with an angle as a multicam clip (`angle_of`). `multicam_name` takes the angle's name off the name of the clip.
 

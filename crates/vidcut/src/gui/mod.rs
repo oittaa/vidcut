@@ -47,6 +47,7 @@ mod loudness;
 mod luts;
 mod magic_mask;
 mod mixer;
+mod multicam;
 mod node_editor;
 mod noise;
 mod normalize;

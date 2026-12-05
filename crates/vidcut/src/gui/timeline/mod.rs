@@ -3757,6 +3757,7 @@ impl Workspace {
                 "edit.decompose",
                 json!({ "clips": [c.id] }),
             );
+            self.clip_angle_menu(ui, c);
         }
         match attributes {
             Some(true) => self.open_paste_attributes(clips.clone()),
