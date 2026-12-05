@@ -1,8 +1,6 @@
 # Effects library
 
-- Reverb: the late path, with Reverb Time, Brightness, Reverb Tone and the Reverb level. Wait for the rules of the owner.
-- Reverb: the start of the late path after the first tap. Its rule against the room is not found.
-- Reverb: the split of each tap on two samples. Its rule and the clock that it follows are not found.
+- Reverb: find the exact rules of the late path, of its start and of the split of each tap. Then remove [X25](../deviations.md#x25-the-late-path-and-the-taps-of-the-reverb-come-close-to-resolve).
 - Reverb: Noise Reduction and the Reverb run in the order of the clip FX list. vidcut always has Noise Reduction first.
 - Reverb: measure the path from each input channel to each output channel of a 5.1 track. Then take tracks of more than 2 channels.
 - Generators, Adjustment Clip, transitions and sound effects in the Effects Search window.

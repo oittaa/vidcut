@@ -8849,6 +8849,16 @@ Requests: `grade.sizing.set`, `grade.clear` with `palette` `sizing`, and `grade.
     - Each channel has its own late output. Their energies are within 0.33 dB of each other.
     - The path from each input channel to each output channel is not measured.
   - The late path starts Δ after the first tap. Δ changes with the room, from 9.75 to 28.79 ms in the cases measured. Its rule is not found.
+  - Reverb Time is the decay time of the late path to −60 dB.
+    - From 302 to 4000 ms at Brightness 50, the decay from 500 Hz to 2 kHz is within 8% of Reverb Time.
+    - A lower Brightness shortens the decay of the high bands most. At Brightness 100, the decay is about the same in all bands.
+    - The rule of the decay in each band is not found.
+  - The late energy changes by 2.1 dB or less from 500 to 2500 ms, at Brightness 50 and 100.
+    - A low Brightness with a long Reverb Time raises the late energy, by up to 5.19 dB.
+  - The room and Distance do not set the decay. They change the late energy by 0.83 dB or less.
+  - The two late outputs of a stereo track have a correlation of 0.02 to 0.15.
+  - The late path of a mono track has the energy of the left output for a left-only input.
+  - Reverb Tone is the same pair of shelves on the late path.
   - The window shows −18.1 dB for a level that gives −18.20 dB. At its top, a level shows 6.0 dB and gives 6.02 dB.
   - Modulation does not change the render (4 values).
   - The sound stops at the last sample of the clip. The tail does not continue after the clip.
@@ -8863,9 +8873,7 @@ Requests: `grade.sizing.set`, `grade.clear` with `palette` `sizing`, and `grade.
   - A timeline at another sample rate is not measured.
   - vidcut: the Reverb row of the Audio section and `clip.set` set `reverb`. The button of the row opens the Reverb window.
   - vidcut: a level is the gain that it shows. Its top is 6.02 dB.
-  - vidcut: the Reverb has the direct path and the ER path. The late path is not built ([todo](todo/effects-library.md)).
-    - Thus Reverb Time, Brightness, Reverb Tone and the Reverb level do not change the sound.
-  - vidcut: each tap is on the sample n alone ([todo](todo/effects-library.md)).
+  - vidcut: the late path, its start and the ER taps come close to Resolve ([X25](deviations.md#x25-the-late-path-and-the-taps-of-the-reverb-come-close-to-resolve)).
   - vidcut: a clip goes to the sample rate of the export before the Reverb.
     - At an export rate other than 48 kHz, the delays are scaled from 48 kHz. These rates are not measured.
   - vidcut: the order is Voice Isolation, Noise Reduction, the Dialogue Leveler, the Reverb, the equalizer, the Compressor and the clip gain.

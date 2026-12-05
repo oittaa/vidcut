@@ -5,6 +5,7 @@ use crate::error::{Error, Result};
 use crate::model::{EqBand, EqKind, Equalizer};
 use crate::request::{EqBandSet, EqualizerSet};
 
+pub mod graphic;
 pub mod track;
 
 pub const FREQUENCY: RangeInclusive<f64> = 20.0..=22000.0;
@@ -229,6 +230,17 @@ impl Biquad {
         Self::normalized(b, a)
     }
 
+    pub fn peak(gain_db: f64, freq: f64, q: f64, rate: f64) -> Self {
+        let boost = 10f64.powf(gain_db / 40.0);
+        let w = 2.0 * PI * freq.min(rate * 0.49) / rate;
+        let (sin, cos) = w.sin_cos();
+        let alpha = sin / (2.0 * q);
+        Self::normalized(
+            [1.0 + alpha * boost, -2.0 * cos, 1.0 - alpha * boost],
+            [1.0 + alpha / boost, -2.0 * cos, 1.0 - alpha / boost],
+        )
+    }
+
     fn of(band: &EqBand, rate: f64) -> Self {
         let boost = 10f64.powf(band.gain / 40.0);
         let corner = 10f64.powf(band.gain.abs() / 80.0);
@@ -287,7 +299,7 @@ impl Biquad {
         top / bottom
     }
 
-    fn step(&self, x: f64, memory: &mut [f64; 2]) -> f64 {
+    pub fn step(&self, x: f64, memory: &mut [f64; 2]) -> f64 {
         let y = self.b[0] * x + memory[0];
         memory[0] = self.b[1] * x - self.a[0] * y + memory[1];
         memory[1] = self.b[2] * x - self.a[1] * y;

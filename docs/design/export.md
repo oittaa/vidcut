@@ -532,8 +532,13 @@ The size of the file ([spec §10](../spec.md#10-quick-export-ch-39-pp-788790-409
   - `reverb::echoes` gives the echoes of the early reflections: a delay, a gain and the signs of each echo.
   - On two channels, an echo adds the other channel with its sign (`cross`). On one channel, it has its own sign (`mono`).
   - `Tone` is the shelves of the early reflections. A `Filter` runs it on the sum of the echoes.
-  - The output is the sound with the gain of `reverb::direct_gain`, plus the sum with the gain of `reverb::early_gain`.
-  - A piece that continues the one before keeps the echoes that it holds. The echoes stop at the end of the piece.
+  - `reverb::tail` gives the late path as a `Tail`: the delay lines (`Line`), the `Graphic` of the output and the delay of the input.
+  - Each `Line` has a length, a gain, the filters of its decay, and the signs of its input and output.
+  - The decay of each band comes from Reverb Time and Brightness. `graphic::graphic` makes the filters for the levels of the bands.
+  - `Late` runs the lines. A Hadamard mix sends the output of each line into all the lines.
+  - `Late` sends its sum through the `Graphic` of the output, which sets the energy of the bands, and then through `Tone::late`.
+  - The output adds three parts: the sound with `reverb::direct_gain`, the echoes with `reverb::early_gain`, and the late sum with `reverb::late_gain`.
+  - A piece that continues the one before keeps the echoes and the late sound that it holds. They stop at the end of the piece.
   - A lane of more than `MOST_CHANNELS` channels gets no `Reverberator`.
 - A piece has the `compressor` of its clip when it changes the sound.
   - `Dynamics::clip` runs after the equalizer and before the gain and the Pan. It adds no delay.
