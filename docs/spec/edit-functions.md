@@ -474,7 +474,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - An item makes the edit of its button, at the playhead. A script sends the same request.
     - Replace is gray ([todo](../todo/gaps.md)). vidcut does not have the preference for the last edit.
 - **D15. Playhead after an edit function.**
-  - After Smart Insert, Insert, Append, Overwrite, Ripple Overwrite, Fit to Fill, Place On Top, Close Up or Paste, the playhead moves to the frame after the new clips.
+  - After an edit function, the playhead moves to the frame after the new clips.
+    - The edit functions are Smart Insert, Insert, Append, Overwrite, Ripple Overwrite, Fit to Fill, Place On Top, Close Up and Paste.
   - The Viewer keeps its mode, so Q reviews the result (p. 696).
   - A drop on the timeline does not move the playhead. A drop on the Timeline Viewer moves it (D11).
   - On the Edit page, an overwrite edit moves the playhead to the end of the new clip (p. 898).
