@@ -38,6 +38,10 @@ pub fn checked(p: &Picture) -> Result<Option<Shared<Picture>>> {
         Some(s) => stabilization_checked(s)?,
         None => None,
     };
+    let input_sizing = match &p.input_sizing {
+        Some(s) => super::input_sizing::checked(s)?,
+        None => None,
+    };
     if let Some(why) = crate::keyframes::picture_problem(p) {
         return Err(Error::invalid(why));
     }
@@ -71,6 +75,7 @@ pub fn checked(p: &Picture) -> Result<Option<Shared<Picture>>> {
             .map(composition_checked)
             .transpose()?,
         stabilization,
+        input_sizing,
         ..p.clone()
     };
     Ok((!out.is_usual()).then(|| Shared::new(out)))
@@ -2086,6 +2091,7 @@ pub fn clear(p: &mut Project, ids: &[String], tool: Option<PictureTool>) -> Resu
                 composition: old.composition.clone(),
                 grade: old.grade.clone(),
                 scaling: old.scaling,
+                input_sizing: old.input_sizing.clone(),
                 ..Picture::default()
             },
         };
@@ -2116,6 +2122,7 @@ pub fn cleared(old: &Picture, tool: PictureTool) -> Picture {
             grade: old.grade,
             scaling: old.scaling,
             stabilization: old.stabilization,
+            input_sizing: old.input_sizing,
             ..Picture::default()
         },
         PictureTool::Crop => {
@@ -2193,6 +2200,7 @@ pub fn shown(c: &Clip) -> Value {
         "opacity": p.opaque(),
         "scaling": p.scaling,
         "stabilization": stabilization_shown(p.stabilization.as_ref()),
+        "input_sizing": super::input_sizing::shown(p.input_sizing.as_ref()),
         "effects": p.effects.iter().map(effect_shown).collect::<Vec<_>>(),
     })
 }

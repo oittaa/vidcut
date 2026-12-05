@@ -497,6 +497,22 @@ pub fn describe_at(
             group_grade(&d).unwrap_or_default(),
             d.clips("clips")
         ),
+        "grade.sizing.set" => format!("Change the Input Sizing of {}", d.clips("clip")),
+        "grade.keys.add" if d.flag("sizing") => {
+            format!("Add an Input Sizing keyframe to {}", d.clips("clip"))
+        }
+        "grade.keys.set" if d.flag("sizing") => {
+            format!("Change Input Sizing keyframes of {}", d.clips("clip"))
+        }
+        "grade.keys.move" if d.flag("sizing") => {
+            format!("Move Input Sizing keyframes of {}", d.clips("clip"))
+        }
+        "grade.keys.remove" if d.flag("sizing") => {
+            format!("Remove Input Sizing keyframes of {}", d.clips("clip"))
+        }
+        "grade.clear" if d.params["palette"] == "sizing" => {
+            format!("Reset the Input Sizing of {}", d.clips("clips"))
+        }
         "grade.set" => format!("Change the grade of {}", d.clips("clips")),
         "grade.clear" if d.flag("auto_color") => {
             format!("Reset the Auto Color of {}", d.clips("clips"))

@@ -2968,6 +2968,25 @@ fn grade_of(
     }
 }
 
+type SizingTarget = (bool, Option<usize>, Option<u32>, Option<usize>);
+
+fn sizing_clip(
+    p: &Project,
+    clip: &Option<ClipRef>,
+    (timeline, layer, node, window): SizingTarget,
+    playhead: Option<i64>,
+) -> Result<String> {
+    if timeline || layer.is_some() || node.is_some() || window.is_some() {
+        return Err(Error::usage(
+            "the Input Sizing takes no `timeline`, `layer`, `node` or `window`",
+        ));
+    }
+    let Some(r) = clip else {
+        return Err(Error::usage("give the `clip` of the Input Sizing"));
+    };
+    resolve_clip(p, r, playhead)
+}
+
 fn shaped_keys(
     p: &mut Project,
     id: String,
@@ -5955,6 +5974,22 @@ fn mutate(
             auto_color,
             at,
         } => {
+            if *palette == Some(crate::request::GradePalette::Sizing) {
+                let others = *timeline || *keep_nodes || *all_layers || *auto_color;
+                if others || layer.is_some() || group.is_some() || node.is_some() {
+                    return Err(Error::usage(
+                        "the `sizing` palette takes only `clips` and `at`",
+                    ));
+                }
+                let of = grades_of(p, clips, (false, None, None), playhead)?;
+                let at = time_or_playhead(p, at.as_ref(), playhead)?;
+                for one in &of {
+                    if let ops::grade::GradeOf::Clip(id, _) = one {
+                        ops::input_sizing::reset(p, id, at)?;
+                    }
+                }
+                return Ok(Value::Null);
+            }
             if *all_layers {
                 let others = *timeline || node.is_some() || *keep_nodes || *auto_color;
                 if others || layer.is_some() || group.is_some() {
@@ -6388,16 +6423,53 @@ fn mutate(
             ops::grade::swap(p, &of, *node, *with)?;
             Value::Null
         }
+        Request::GradeSizingSet {
+            clip,
+            at,
+            pan,
+            tilt,
+            zoom,
+            rotate,
+            width,
+            height,
+            flip_horizontal,
+            flip_vertical,
+        } => {
+            let id = sizing_clip(p, clip, (false, None, None, None), playhead)?;
+            let at = time_or_playhead(p, at.as_ref(), playhead)?;
+            let change = ops::input_sizing::SizingChange {
+                pan: *pan,
+                tilt: *tilt,
+                zoom: *zoom,
+                rotate: *rotate,
+                width: *width,
+                height: *height,
+                flip_horizontal: *flip_horizontal,
+                flip_vertical: *flip_vertical,
+            };
+            ops::input_sizing::set(p, &id, at, &change)?;
+            Value::Null
+        }
         Request::GradeKeysAdd {
             clip,
             timeline,
             layer,
             node,
             window,
+            sizing,
             at,
             kind,
             edl,
         } => {
+            if *sizing {
+                let id = sizing_clip(p, clip, (*timeline, *layer, *node, *window), playhead)?;
+                if *edl {
+                    return Err(Error::usage("`edl` takes no `sizing`"));
+                }
+                let at = time_or_playhead(p, at.as_ref(), playhead)?
+                    .ok_or_else(|| Error::usage("give `at`: there is no playhead"))?;
+                return ops::input_sizing::add_key(p, &id, at, *kind);
+            }
             let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
             if *edl && window.is_some() {
                 return Err(Error::usage("`edl` takes no `window`"));
@@ -6423,20 +6495,29 @@ fn mutate(
             layer,
             node,
             window,
+            sizing,
             frames,
             at,
             kind,
             start,
             end,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
             let pick = key_pick(p, frames, at, playhead)?;
             let change = ops::grade_keys::KindChange {
                 kind: *kind,
                 start: *start,
                 end: *end,
             };
-            ops::grade_keys::set(p, &of, (*node, *window), &pick, &change)?;
+            match sizing {
+                true => {
+                    let id = sizing_clip(p, clip, (*timeline, *layer, *node, *window), playhead)?;
+                    ops::input_sizing::set_keys(p, &id, &pick, &change)?;
+                }
+                false => {
+                    let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
+                    ops::grade_keys::set(p, &of, (*node, *window), &pick, &change)?;
+                }
+            }
             Value::Null
         }
         Request::GradeKeysMove {
@@ -6445,15 +6526,24 @@ fn mutate(
             layer,
             node,
             window,
+            sizing,
             frames,
             at,
             by,
             to,
         } => {
-            let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
             let pick = key_pick(p, frames, at, playhead)?;
             let to = to.as_ref().map(|t| resolve(p, t, playhead)).transpose()?;
-            ops::grade_keys::shift(p, &of, (*node, *window), &pick, (*by, to))?;
+            match sizing {
+                true => {
+                    let id = sizing_clip(p, clip, (*timeline, *layer, *node, *window), playhead)?;
+                    ops::input_sizing::shift_keys(p, &id, &pick, (*by, to))?;
+                }
+                false => {
+                    let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
+                    ops::grade_keys::shift(p, &of, (*node, *window), &pick, (*by, to))?;
+                }
+            }
             Value::Null
         }
         Request::GradeKeysRemove {
@@ -6462,10 +6552,20 @@ fn mutate(
             layer,
             node,
             window,
+            sizing,
             frames,
             at,
             edl,
         } => {
+            if *sizing {
+                let id = sizing_clip(p, clip, (*timeline, *layer, *node, *window), playhead)?;
+                if *edl {
+                    return Err(Error::usage("`edl` takes no `sizing`"));
+                }
+                let pick = key_pick(p, frames, at, playhead)?;
+                ops::input_sizing::remove_keys(p, &id, &pick)?;
+                return Ok(Value::Null);
+            }
             let of = grade_of(p, clip, (*timeline, *layer, None), playhead)?;
             if *edl {
                 if frames.is_some() || at.is_some() || window.is_some() {
