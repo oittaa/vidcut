@@ -4797,7 +4797,7 @@ impl Live {
         if changed
             && matches!(
                 request,
-                Request::EditAppend(..)
+                Request::EditAppend { .. }
                     | Request::EditSmartInsert { .. }
                     | Request::EditInsert { .. }
                     | Request::EditOverwrite { .. }

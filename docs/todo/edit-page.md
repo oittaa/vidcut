@@ -44,5 +44,7 @@
 - Measure which clip Source Clip shows after Source Tape on the Cut page. 1 case showed the first clip of the tape.
 - Measure Open in Timeline on the Edit page, and what the Cut page then shows. 1 case is not sufficient.
 - Measure a plain click on a clip or an edit of a selection of several, on each page. 1 Cut page case of each kept the selection.
-- Measure the timeline marks after Insert, Overwrite and Place On Top on the Cut page.
+- Measure Smart Insert, Place On Top, Ripple Overwrite and Append with a lone timeline In or Out on the Cut page.
+- Measure the timeline marks after Ripple Overwrite of the Timeline Viewer overlay. vidcut keeps them.
+- Cut page ruler: an orange chevron at the timeline In, no mark at the Out, and the range bar at the top (spec §7.1).
 - Measure Insert and Place On Top with a lone timeline Out and more picture-only files.
