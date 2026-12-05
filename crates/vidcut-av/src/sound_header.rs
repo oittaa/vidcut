@@ -2,41 +2,75 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
+use crate::ffmpeg::ffi;
+use vidcut_core::model::StreamTracks;
+
 const EXTENSIBLE: u16 = 0xFFFE;
+const USE_DESCRIPTIONS: u32 = 0;
 const USE_BITMAP: u32 = 1 << 16;
 const MOOV_MOST: u64 = 1 << 28;
 
-pub(crate) enum Splits {
-    Unknown,
-    All(bool),
-    ByTrack(Vec<(i32, bool)>),
+enum Named {
+    None,
+    All,
+    Tracks(Vec<i32>),
 }
 
-impl Splits {
-    pub(crate) fn of(path: &Path, format: &str, brand: Option<&str>) -> Self {
-        let Ok(mut file) = File::open(path) else {
-            return Self::Unknown;
+pub(crate) struct Header {
+    named: Named,
+    iso: bool,
+}
+
+impl Header {
+    pub(crate) fn of(path: Option<&Path>, format: &str, brand: Option<&str>) -> Self {
+        let mov = format.starts_with("mov,");
+        let quicktime = mov && brand.is_none_or(|b| b.trim_end() == "qt");
+        let named = path
+            .and_then(|p| File::open(p).ok())
+            .and_then(|mut file| match format {
+                "wav" => wav_extensible(&mut file).map(|e| match e {
+                    true => Named::All,
+                    false => Named::None,
+                }),
+                _ if quicktime => moov(&mut file).map(|m| Named::Tracks(named_traks(&m))),
+                _ => None,
+            })
+            .unwrap_or(Named::None);
+        Self {
+            named,
+            iso: mov && !quicktime,
+        }
+    }
+
+    pub(crate) fn tracks(
+        &self,
+        track: i32,
+        codec: &str,
+        layout: &ffi::AVChannelLayout,
+    ) -> StreamTracks {
+        let named = match &self.named {
+            Named::None => false,
+            Named::All => true,
+            Named::Tracks(t) => t.contains(&track),
         };
-        let quicktime = brand.is_none_or(|b| b.trim_end() == "qt");
-        match format {
-            "wav" => wav_split(&mut file).map_or(Self::Unknown, Self::All),
-            f if f.starts_with("mov,") && quicktime => {
-                moov(&mut file).map_or(Self::Unknown, |m| Self::ByTrack(sound_traks(&m)))
+        let native = layout.order == ffi::AVChannelOrder::AV_CHANNEL_ORDER_NATIVE;
+        // SAFETY: `mask` is an integer, so each value of the union reads as one.
+        let mask = native.then_some(unsafe { layout.u.mask });
+        let five_one = mask
+            .is_some_and(|m| m == ffi::AV_CH_LAYOUT_5POINT1 || m == ffi::AV_CH_LAYOUT_5POINT1_BACK);
+        match layout.nb_channels {
+            ..=2 => StreamTracks::One,
+            3 | 4 if named => StreamTracks::One,
+            _ if five_one && codec == "aac" => StreamTracks::FiveOne,
+            _ if five_one && self.iso && matches!(codec, "ac3" | "eac3") => {
+                StreamTracks::FiveOneFilm
             }
-            _ => Self::Unknown,
-        }
-    }
-
-    pub(crate) fn split(&self, track: i32) -> bool {
-        match self {
-            Self::Unknown => false,
-            Self::All(split) => *split,
-            Self::ByTrack(traks) => traks.iter().any(|&(id, split)| id == track && split),
+            _ => StreamTracks::Each,
         }
     }
 }
 
-fn wav_split(file: &mut File) -> Option<bool> {
+fn wav_extensible(file: &mut File) -> Option<bool> {
     let mut head = [0u8; 12];
     file.read_exact(&mut head).ok()?;
     let riff = matches!(&head[..4], b"RIFF" | b"RF64" | b"BW64");
@@ -50,7 +84,7 @@ fn wav_split(file: &mut File) -> Option<bool> {
         if &chunk[..4] == b"fmt " {
             let mut tag = [0u8; 2];
             file.read_exact(&mut tag).ok()?;
-            return Some(u16::from_le_bytes(tag) != EXTENSIBLE);
+            return Some(u16::from_le_bytes(tag) == EXTENSIBLE);
         }
         file.seek(SeekFrom::Current(i64::from(size) + i64::from(size & 1)))
             .ok()?;
@@ -110,7 +144,7 @@ fn be32(data: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?))
 }
 
-fn sound_traks(moov: &[u8]) -> Vec<(i32, bool)> {
+fn named_traks(moov: &[u8]) -> Vec<i32> {
     boxes(moov)
         .filter(|(kind, _)| *kind == b"trak")
         .filter_map(|(_, trak)| {
@@ -122,12 +156,12 @@ fn sound_traks(moov: &[u8]) -> Vec<(i32, bool)> {
             }
             let stsd = child(child(child(mdia, b"minf")?, b"stbl")?, b"stsd")?;
             let (_, entry) = boxes(stsd.get(8..)?).next()?;
-            Some((i32::try_from(id).ok()?, entry_split(entry)?))
+            entry_named(entry)?.then_some(i32::try_from(id).ok()?)
         })
         .collect()
 }
 
-fn entry_split(entry: &[u8]) -> Option<bool> {
+fn entry_named(entry: &[u8]) -> Option<bool> {
     let version = u16::from_be_bytes(entry.get(8..10)?.try_into().ok()?);
     let children = match version {
         0 => 28,
@@ -136,8 +170,8 @@ fn entry_split(entry: &[u8]) -> Option<bool> {
         _ => return None,
     };
     Some(match chan(entry.get(children..)?) {
-        Some(chan) => be32(chan, 4)? == USE_BITMAP,
-        None => true,
+        Some(chan) => !matches!(be32(chan, 4)?, USE_DESCRIPTIONS | USE_BITMAP),
+        None => false,
     })
 }
 

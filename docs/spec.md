@@ -1131,18 +1131,31 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
   - A stream of five channels or more has a Mono sound track for each channel.
     - Measured by script on MOV streams of 7, 10, 12, 16 and 24 channels.
     - Measured by script on WAV streams of 5 to 10, 12, 16, 24, 32 and 36 channels.
-    - vidcut does the same.
+    - Measured by script on PCM and FLAC streams of 6 and 8 channels in MP4, MKV and MXF files, and on AAC 5.0 (6 files).
+    - An AAC 5.1 stream has one 5.1 sound track (5 files). Measured in MP4, MOV and MKV files, with the 5.1 and the 5.1 (side) layouts.
+    - An AC-3 or E-AC-3 5.1 stream that the MP4 muxer of FFmpeg wrote has one 5.1 Film sound track (4 files). The major brand of the file is `isom`.
+    - An AC-3 5.1 stream that the MOV muxer of FFmpeg wrote has a Mono sound track for each channel (2 files). The major brand is `qt`, and the file has no `chan` atom.
+    - Why the two AC-3 files differ is not measured ([todo](todo/audio-page.md)).
+    - vidcut does the same. A file of the MOV and MP4 family with the major brand `qt`, or with none, is a MOV file. Another brand makes it an MP4 file.
+    - vidcut: a 5.1 Film sound track takes the channels of the stream in the order L, C, R, Ls, Rs and LFE. Thus each channel plays on its speaker.
   - The header of a stream of 3 or 4 channels decides its sound tracks. It has one Adaptive track, or a Mono track for each channel.
     - A WAV file with a WAVE_FORMAT_PCM header has a Mono track for each channel (2 files).
-    - A WAV file with a WAVE_FORMAT_EXTENSIBLE header has one Adaptive track, with each channel mask and with no mask (9 files).
+    - A WAV file with an IEEE float header of 32 bits has a Mono track for each channel (2 files).
+    - A WAV file with a WAVE_FORMAT_EXTENSIBLE header has one Adaptive track, with each channel mask and with no mask (9 files). The float subformat does the same (2 files).
     - In a MOV file, a `chan` atom with a layout tag gives one Adaptive track (6 files, 6 tags).
     - A `chan` atom with a channel bitmap gives a Mono track for each channel, also for 3.0, quad and 4.0 (5 files).
+    - A `chan` atom with channel descriptions gives a Mono track for each channel (5 files). The labels play no part: L R C, L R Ls Rs, L R C LFE and Discrete.
     - A MOV stream with no `chan` atom has a Mono track for each channel (3 files).
     - An ambisonic layout tag gives one track of the type Ambisonics 1st Order (3 files). This type is new in Resolve 21.2.1.
-    - Measured by script on 28 files. The timeline track of an ambisonic clip is not measured.
+    - A stream in an MP4, MXF or MKV file has a Mono track for each channel (13 files). The codec (AAC, AC-3, PCM and FLAC) and the layout (3.0, 4.0 and quad) play no part.
+    - Measured by script on 50 files. The timeline track of an ambisonic clip is not measured.
     - vidcut does the same. It gives an ambisonic stream one Adaptive 4 track ([todo](todo/audio-page.md)).
-    - vidcut: a WAV header of another kind, such as IEEE float, gives a Mono track for each channel (not measured).
-    - vidcut: a `chan` atom with channel descriptions, and the files of other kinds such as MP4 and MXF, give one Adaptive track (not measured).
+    - vidcut: a stream in a file of another kind, such as FLAC, AIFF or CAF, has a Mono track for each channel (not measured).
+  - The extension of the file name plays no part (4 copies with the other extension).
+  - Resolve does not import a WAV file of 64-bit float (4 files, 1 to 4 channels).
+    - vidcut imports it, with the same sound tracks as for 32-bit float.
+  - Resolve gives no sound track for an AAC 7.1 stream from FFmpeg (2 files). It gives none for AC-3 5.1 in an MKV file (1 file).
+    - vidcut gives each of them a Mono sound track for each channel.
   - An edit makes one sound clip for each sound track of the file, all linked with the picture. Each clip goes on the next audio track (D24).
   - A new audio track gets the type of its sound track. An audio track that is there keeps its type. Thus A1 stays Stereo with a Mono clip.
     - vidcut: a new timeline has no A1. The edit that makes A1 makes it Stereo, as the A1 of a new timeline in Resolve is.
