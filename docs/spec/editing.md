@@ -59,7 +59,13 @@
       - Among the selected clips, Ctrl+Right starts from the latest start, and Ctrl+Left from the earliest. For the same start, the order of the tracks above decides.
       - With a video clip and an audio clip selected, Ctrl+Up starts from the video clip, and Ctrl+Down from the audio clip (not measured).
       - With Linked Selection on, the linked clips of the selection count as selected.
-- **A double-click on a clip:**
+- **A double-click on a clip** (p. 947):
+  - On the Edit page, a double-click opens the clip in the Source Viewer. The Source Viewer then has the focus (p. 947).
+  - The manual gives a second way: Shift-V selects the clip under the playhead, and Return or Enter opens it (p. 947).
+  - In the Source Viewer, a change of the In or the Out trims the clip in the timeline (pp. 947–948):
+    - With the Selection tool, the clip changes its length and leaves a gap.
+    - With the Trim tool, the clip changes its length and the timeline ripples.
+    - A Shift-drag of the In or the Out slips the clip.
   - Measured on the Edit page of Resolve Studio 21.2.1: it opens the clip in the Source Viewer (6 cases).
     - The name in the Source Viewer is "<clip> - <timeline>". The In and Out are the source range of the clip.
     - The source playhead goes to the source frame in line with the timeline playhead (4 cases).
@@ -70,6 +76,7 @@
     - A sound clip opens with its waveform (1 case).
   - Measured on the Cut page: a double-click on a clip only selects the clip. The viewer stays on the timeline (3 cases).
   - vidcut: the In and Out of the open clip are marks of the viewer, as for a generator. The marks of the file do not change.
+  - vidcut: a change of these marks does not trim the clip yet. Shift-V and Enter do not open the clip yet ([todo](../todo/edit-page.md)).
   - vidcut: `viewer.load` with `clip` opens a timeline clip in the same way.
   - vidcut: a sound clip opens as its file. The Audio Track mode of the Source Viewer is still to do ([todo](../todo/edit-page.md)).
   - Not measured: a lined-up frame after the end of the media ([todo](../todo/edit-page.md)).

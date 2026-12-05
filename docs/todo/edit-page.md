@@ -39,6 +39,8 @@
 - Measure Paste with a clip selected, with several clips copied together, and into another timeline.
 - The Trim Editor of the Edit page over both viewers, with a close button at the top left and trim buttons under it.
 - Measure a double-click on a clip on the Edit page, with the lined-up source frame after the end of the media.
+- Shift-V and then Return or Enter opens the selected clip in the Source Viewer (p. 947). Enter now edits a selected subtitle.
+- Trims through the Source Viewer (pp. 947–948). A new In or Out of an open timeline clip resizes the clip, or ripples with the Trim tool. Shift slips it.
 - Owner to decide: keep T for the Transform handles on the Cut page. T does nothing on the Cut page of Resolve.
 - Owner to decide: keep Open in Timeline, Decompose in Place and the double-click on a compound clip on the Cut page. Resolve has them only on the Edit page.
 - Owner to decide: keep Ctrl+click and Shift+click for several clips on the Cut page. There, Resolve selects only the clicked clip.

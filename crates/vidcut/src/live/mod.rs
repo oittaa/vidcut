@@ -940,6 +940,7 @@ fn start_previews(
 #[derive(Debug, Clone, PartialEq)]
 enum SourceContent {
     Clip(String),
+    TimelineClip(String),
     Tape,
     Multi(String),
     Generator,
@@ -5594,17 +5595,24 @@ impl Live {
                 &self.source_compound,
                 &self.source_generator,
             ) {
+                (Some(m), _, _) if self.source_timeline.as_ref().is_some_and(|t| t.media == *m) => {
+                    SourceContent::TimelineClip(m.clone())
+                }
                 (Some(m), _, _) => SourceContent::Clip(m.clone()),
                 (None, Some(k), _) => SourceContent::Compound(k.clone()),
                 (None, None, Some(_)) => SourceContent::Generator,
                 (None, None, None) => {
                     self.stash_source_position();
+                    self.source_timeline = None;
                     self.source_content = None;
                     self.player.unload(SOURCE);
                     return None;
                 }
             },
         };
+        if !matches!(want, SourceContent::TimelineClip(_)) {
+            self.source_timeline = None;
+        }
         if matches!(want, SourceContent::Multi(_))
             && self
                 .source_media
@@ -5619,7 +5627,7 @@ impl Live {
         }
         let made = match &want {
             SourceContent::Tape => render::tape(&p, &all),
-            SourceContent::Clip(m) => render::clip_tape(&p, m),
+            SourceContent::Clip(m) | SourceContent::TimelineClip(m) => render::clip_tape(&p, m),
             SourceContent::Multi(_) => self
                 .source_media
                 .as_deref()
@@ -5654,6 +5662,9 @@ impl Live {
                 SourceContent::Clip(m) | SourceContent::Compound(m) => {
                     self.source_positions.peek(m).copied().unwrap_or(0)
                 }
+                SourceContent::TimelineClip(_) => {
+                    self.source_timeline.as_ref().map_or(0, |t| t.position)
+                }
                 SourceContent::Generator => self.generator_position,
             })
         };
@@ -5667,6 +5678,11 @@ impl Live {
         match &self.source_content {
             Some(SourceContent::Clip(m) | SourceContent::Compound(m)) => {
                 self.source_positions.insert(m.clone(), pos);
+            }
+            Some(SourceContent::TimelineClip(m)) => {
+                if let Some(t) = self.source_timeline.as_mut().filter(|t| t.media == *m) {
+                    t.position = pos;
+                }
             }
             Some(SourceContent::Tape) => self.tape_position = pos,
             Some(SourceContent::Multi(bin)) if *bin == self.pool.bin => self.multi_position = pos,
@@ -5996,25 +6012,45 @@ impl Live {
             }
             None => None,
         };
-        Ok(self.open_source(media, position))
+        self.stash_source_position();
+        self.source_timeline = None;
+        if let Some(pos) = position {
+            self.source_positions.insert(media.to_string(), pos);
+        }
+        self.source_media = Some(media.to_string());
+        self.source_generator = None;
+        self.source_compound = None;
+        self.viewer = ViewerMode::SourceClip;
+        self.last_source = ViewerMode::SourceClip;
+        let loaded = self.refresh_source();
+        let motion = self.player.show(SOURCE).or(loaded);
+        Ok(match (motion, position) {
+            (Some(m), _) => Some(m),
+            (None, Some(pos)) => self.seek(SOURCE, pos, true),
+            (None, None) => None,
+        })
     }
 
-    fn load_timeline_clip(&mut self, id: &str, at: Option<&TimeSpec>) -> Result<Option<u64>> {
+    fn load_timeline_clip(&mut self, clip: &str, at: Option<&TimeSpec>) -> Result<Option<u64>> {
         let open = self.project.as_ref().ok_or_else(no_project)?;
         let p = open.project();
+        let playhead = self.player.position(TIMELINE);
+        let id = resolve_clip(p, &clip.to_string(), Some(playhead))?;
         let c = p
-            .clip(id)
+            .clip(&id)
             .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
         let m = p
             .pooled(&c.media)
             .filter(|_| c.compound.is_none() && !c.is_generator() && c.title.is_none())
             .ok_or_else(|| Error::invalid(format!("{id} plays no file")))?;
-        let (mark_in, mark_out) = p.clip_span(m, c.shown());
+        let end = p.clip_frames(m).max(1);
+        let (lo, hi) = p.clip_span(m, c.shown());
+        let mark_in = lo.clamp(0, end - 1);
+        let mark_out = hi.clamp(mark_in + 1, end);
         let marks = Marks {
             mark_in: Some(mark_in),
             mark_out: Some(mark_out),
         };
-        let playhead = self.player.position(TIMELINE);
         let lined = p.clip_frame_at(m, c.source_at(playhead) as f64);
         let position = match at {
             Some(t) => {
@@ -6029,36 +6065,30 @@ impl Live {
             None => lined,
         };
         let timeline = p.timeline().map_or("", |t| t.name.as_str());
-        let source = snapshot::TimelineSource {
-            media: c.media.clone(),
-            name: format!("{} - {timeline}", p.clip_name(c).unwrap_or_default()),
-            marks,
-        };
-        let motion = self.open_source(&source.media, Some(position));
-        self.source_timeline = Some(source);
-        self.sync_loop();
-        self.dirty = true;
-        Ok(motion)
-    }
-
-    fn open_source(&mut self, media: &str, position: Option<i64>) -> Option<u64> {
+        let media = c.media.clone();
+        let name = format!("{} - {timeline}", p.clip_name(c).unwrap_or_default());
         self.stash_source_position();
-        self.source_timeline = None;
-        if let Some(pos) = position {
-            self.source_positions.insert(media.to_string(), pos);
-        }
-        self.source_media = Some(media.to_string());
+        self.source_timeline = Some(snapshot::TimelineSource {
+            clip: id,
+            media: media.clone(),
+            name,
+            marks,
+            position,
+        });
+        self.source_media = Some(media);
         self.source_generator = None;
         self.source_compound = None;
         self.viewer = ViewerMode::SourceClip;
         self.last_source = ViewerMode::SourceClip;
         let loaded = self.refresh_source();
-        let motion = self.player.show(SOURCE).or(loaded);
-        match (motion, position) {
-            (Some(m), _) => Some(m),
-            (None, Some(pos)) => self.seek(SOURCE, pos, true),
-            (None, None) => None,
-        }
+        let shown = self.player.show(SOURCE);
+        let motion = match loaded {
+            Some(m) => Some(m),
+            None => self.seek(SOURCE, position, true).or(shown),
+        };
+        self.sync_loop();
+        self.dirty = true;
+        Ok(motion)
     }
 
     fn viewer_load(
@@ -6275,7 +6305,10 @@ impl Live {
     fn source_frame_of(&self, media: &str) -> Option<i64> {
         let position = self.player.position(SOURCE);
         match (&self.source_content, self.viewer) {
-            (Some(SourceContent::Clip(m)), ViewerMode::SourceClip) if m == media => Some(position),
+            (
+                Some(SourceContent::Clip(m) | SourceContent::TimelineClip(m)),
+                ViewerMode::SourceClip,
+            ) if m == media => Some(position),
             (Some(SourceContent::Tape), ViewerMode::SourceTape)
             | (Some(SourceContent::Multi(_)), ViewerMode::MultiSource) => {
                 let p = self.project.as_ref()?.project();
@@ -6491,7 +6524,7 @@ impl Live {
             })
         };
         let clip = match (&self.source_content, p) {
-            (Some(SourceContent::Clip(m)), Some(p)) => p.media(m),
+            (Some(SourceContent::Clip(m) | SourceContent::TimelineClip(m)), Some(p)) => p.media(m),
             _ => None,
         };
         let shown_compound = match (&self.source_content, p) {
@@ -6514,6 +6547,14 @@ impl Live {
         };
         let under = match &self.source_content {
             Some(SourceContent::Clip(m)) => Some((m.clone(), position)),
+            Some(SourceContent::TimelineClip(m)) => {
+                if let Some(t) = &self.source_timeline {
+                    source["clip"] = json!(t.clip);
+                    source["name"] = json!(t.name);
+                    source["marks"] = json!(t.marks);
+                }
+                Some((m.clone(), position))
+            }
             Some(SourceContent::Tape) => tape_at(&self.tape, position)
                 .map(|e| (e.media.clone(), in_clip(&e.media, position - e.start))),
             Some(SourceContent::Multi(bin)) => {
@@ -6547,6 +6588,7 @@ impl Live {
         }
         source["content"] = json!(match &self.source_content {
             Some(SourceContent::Clip(_)) => "source_clip",
+            Some(SourceContent::TimelineClip(_)) => "timeline_clip",
             Some(SourceContent::Tape) => "source_tape",
             Some(SourceContent::Multi(_)) => "multi_source",
             Some(SourceContent::Generator) => "generator",

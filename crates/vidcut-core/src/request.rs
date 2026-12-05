@@ -6226,8 +6226,9 @@ pub enum Request {
         /// Media id (`m1`). Omitted when `generator`, `compound` or `clip` is set.
         #[serde(default)]
         media: String,
-        /// A timeline clip, by id. Its file opens with the source range of the
-        /// clip as In and Out. These marks are the viewer's: the file's own
+        /// A timeline clip: an id (`c3`), or the clip under a frame of a track
+        /// (`V1@1m`). Its file opens with the source range of the clip as In
+        /// and Out. These marks are the viewer's: the file's own
         /// marks do not change. Without `at`, the playhead goes to the source
         /// frame in line with the timeline playhead. When that frame is before
         /// the start of the file, it goes to the In.

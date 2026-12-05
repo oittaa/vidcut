@@ -2334,8 +2334,7 @@ impl Workspace {
                     if let Some(marks) = self.snap.viewer_marks() {
                         v.extend(marks.mark_in);
                         v.extend(marks.mark_out);
-                    }
-                    if let Some((m, _)) = self.snap.source_at()
+                    } else if let Some((m, _)) = self.snap.source_at()
                         && let Some(media) = self.project().and_then(|p| p.media(m))
                     {
                         v.extend(media.marks.mark_in);

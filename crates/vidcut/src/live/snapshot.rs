@@ -221,9 +221,11 @@ pub struct Notice {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TimelineSource {
+    pub clip: String,
     pub media: String,
     pub name: String,
     pub marks: Marks,
+    pub position: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
