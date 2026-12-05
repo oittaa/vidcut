@@ -41,6 +41,8 @@ struct State {
     scopes: Vec<(Scope, [i32; 2])>,
     scope_prefs: Scopes,
     target: Option<Target>,
+    other_want: Option<[i32; 2]>,
+    other: Option<Target>,
     scope_targets: Vec<(Scope, Target)>,
     shots: Option<ShotsWanted>,
     shots_shown: Option<ShotsShown>,
@@ -79,6 +81,7 @@ pub struct Viewer {
     gpu_pictures: vidcut_av::hw::GpuPictures,
     thread: Option<JoinHandle<()>>,
     texture: Option<(u64, egui::TextureId)>,
+    other_texture: Option<(u64, egui::TextureId)>,
     scope_textures: Vec<(Scope, (u64, egui::TextureId))>,
     shots_texture: Option<(u64, egui::TextureId)>,
 }
@@ -146,6 +149,7 @@ impl Viewer {
             gpu_pictures,
             thread,
             texture: None,
+            other_texture: None,
             scope_textures: Vec::new(),
             shots_texture: None,
         }
@@ -225,6 +229,31 @@ impl Viewer {
             self.texture = Some(native_texture(render, t, self.texture, Nearest));
         }
         (self.texture.map(|(_, t)| t), has_frame)
+    }
+
+    pub fn sync_other(
+        &mut self,
+        render: &RenderState,
+        want: Option<[i32; 2]>,
+    ) -> Option<egui::TextureId> {
+        let target = {
+            let mut s = self.shared.lock();
+            if s.other_want != want {
+                s.other_want = want;
+                s.woken = true;
+                self.shared.wake.notify_all();
+            }
+            s.other.clone().filter(|_| want.is_some())
+        };
+        let Some(t) = target else {
+            if let Some((_, tex)) = self.other_texture.take() {
+                render.renderer.write().free_texture(&tex);
+            }
+            return None;
+        };
+        let held = native_texture(render, &t, self.other_texture, Nearest);
+        self.other_texture = Some(held);
+        Some(held.1)
     }
 
     pub fn show_luts(&self, (display, scopes): (Option<&Path>, Option<&Path>), checked: u64) {
@@ -438,11 +467,14 @@ impl MonitorLuts {
 
 fn run(shared: &Shared, gpu: &Gpu, repaint: &dyn Fn()) {
     let mut screen = Screen::new();
+    let mut other = Screen::new();
     let mut luts = MonitorLuts::default();
     let mut generation = 0u64;
+    let mut other_generation = 0u64;
+    let mut other_shown = false;
     let mut next: Option<Instant> = None;
     loop {
-        let (tasks, engine, want, upscale, scopes, prefs, shots, asked, overlay) = {
+        let (tasks, engine, want, other_want, upscale, scopes, prefs, shots, asked, overlay) = {
             let mut s = shared.lock();
             while !s.woken && !s.stop {
                 let wait = next.map_or(IDLE, |n| n.saturating_duration_since(Instant::now()));
@@ -463,6 +495,7 @@ fn run(shared: &Shared, gpu: &Gpu, repaint: &dyn Fn()) {
                 std::mem::take(&mut s.tasks),
                 s.engine.clone(),
                 s.want,
+                s.other_want,
                 s.upscale,
                 s.scopes.clone(),
                 s.scope_prefs,
@@ -523,6 +556,22 @@ fn run(shared: &Shared, gpu: &Gpu, repaint: &dyn Fn()) {
             h.max(2) as u32,
         );
         drop(counting);
+        let other_drawn = match (other_want, &engine) {
+            (Some(size), Some(e)) if e.prepares() => {
+                draw_prepared(&mut other, gpu, e, upscale, &luts, size)
+            }
+            _ => None,
+        };
+        if other_drawn == Some(Drawn::Target) {
+            other_generation += 1;
+        }
+        let other_target = other_drawn.and_then(|_| other.view()).map(|view| Target {
+            generation: other_generation,
+            view: view.clone(),
+        });
+        let other_changed =
+            other_drawn.is_some_and(|d| d != Drawn::Same) || other_target.is_some() != other_shown;
+        other_shown = other_target.is_some();
         let wanted: Vec<(Scope, (u32, u32))> = scopes
             .iter()
             .map(|&(scope, [w, h])| (scope, (w.max(2) as u32, h.max(2) as u32)))
@@ -556,6 +605,7 @@ fn run(shared: &Shared, gpu: &Gpu, repaint: &dyn Fn()) {
         {
             let mut s = shared.lock();
             s.target = target;
+            s.other = other_target;
             s.scope_targets = scope_targets;
             s.shots_shown = shots_shown;
             s.colors = colors;
@@ -577,10 +627,39 @@ fn run(shared: &Shared, gpu: &Gpu, repaint: &dyn Fn()) {
                 }
             }
         }
-        if changed || plotted {
+        if changed || other_changed || plotted {
             repaint();
         }
     }
+}
+
+fn draw_prepared(
+    screen: &mut Screen,
+    gpu: &Gpu,
+    engine: &Engine,
+    upscale: bool,
+    luts: &MonitorLuts,
+    [w, h]: [i32; 2],
+) -> Option<Drawn> {
+    let shown = engine.present_prepared()?;
+    let kernels: Vec<u32> = match upscale {
+        true => (shown.scales.iter())
+            .map(|&k| vidcut_av::screen::kernel(k))
+            .collect(),
+        false => Vec::new(),
+    };
+    screen.set_output_lut(shown.output_lut.clone());
+    screen.set_display_lut(luts.shown[0].clone());
+    screen.set_timeline_grade(shown.timeline_grade.as_ref());
+    screen.set_frame_size(Some(shown.size));
+    Some(screen.draw(
+        gpu,
+        Some(&shown.picture),
+        &shown.titles,
+        (&shown.placed, &kernels, shown.colors),
+        w.max(2) as u32,
+        h.max(2) as u32,
+    ))
 }
 
 fn how(shown: &vidcut_av::player::Shown, screen: &Screen) -> &'static str {

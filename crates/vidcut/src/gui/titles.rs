@@ -13,7 +13,6 @@ use super::export::Ask;
 use super::inspector::{KeyClick, key_buttons, link_toggle, mark, next_key};
 use super::looks::{Parts, Picker, ShapeFields, TextFields, Usual, kept_plain, plain};
 use super::subtitles::{filled, font_list, kept_number, percent, swatch};
-use super::title_browser::LeftTab;
 use super::workspace::{Workspace, dim};
 use crate::live::PlayerId;
 
@@ -568,7 +567,7 @@ impl Workspace {
     }
 
     pub(super) fn show_title(&mut self, id: &str, focus: bool) {
-        self.left = LeftTab::Inspector;
+        self.open_inspector();
         self.inspect_title(id, focus);
     }
 

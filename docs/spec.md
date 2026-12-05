@@ -66,21 +66,22 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - The Cut page is for fast edits (Ch. 33–39, pp. 635–790). It has one viewer, an upper and a lower timeline, and the smart edit buttons.
   - The Edit page has the precise tools (Ch. 40–53, pp. 792–1141). It has a source viewer, a timeline viewer and one timeline with full track headers.
   - The chapters on effects, transitions, titles, speed, subtitles and keyframes are for both pages (Ch. 54–60, pp. 1143–1269).
-- vidcut has one editing page, the Cut page. It also has some tools of the Edit page. The Edit page is still to do ([todo](todo/edit-page.md)).
+- vidcut has both pages ([§2.1](#21-the-edit-page-pp-794795-810815-822823)). The Cut page also has some tools of the Edit page. The [todo](todo/edit-page.md) lists the parts of the Edit page that are still to do.
 - A rule with its pages in pp. 635–790 is for the Cut page. A rule from other pages names its page where the two pages differ.
 - The table sorts the editing features of vidcut by page. "Not named" means that the chapters of that page do not name the feature.
 - The vidcut column tells where vidcut has the feature now.
+  - The Edit page of vidcut shows the lower timeline of the Cut page. Thus each feature of that timeline is on both pages, also where the column says "Cut page".
   - "Moves" marks a feature of the Edit page only. It leaves the Cut page when vidcut has an Edit page.
   - "Keep asked" marks a feature of the Edit page that can stay on the Cut page too, if the owner agrees.
   - Where the Cut chapters only do not name a feature, its move waits for a measurement of the Cut page.
 
 | Feature | Cut page | Edit page | Spec | vidcut |
 |---|---|---|---|---|
-| Viewer | one viewer: Source Clip, Source Tape, Timeline (pp. 679–681) | a Source Viewer and a Timeline Viewer (pp. 810–820); Source Tape in the Source Viewer (p. 876) | §4.1 | Cut page |
-| Multi Source | yes (pp. 679, 682) | the Multicam mode of the Source Viewer (pp. 815, 1035–1048) | §4.1 | Cut page |
-| Transport, J/K/L, marks, timecode | yes (pp. 640, 687–693, 696, 716) | yes (pp. 816, 864, 869–872) | §4.2–§4.4 | Cut page |
-| Safe areas, Fast Review, full screen | yes (pp. 640, 682–688) | yes (pp. 817–819) | §4.5 | Cut page |
-| Timelines | an upper and a lower timeline (pp. 643–644) | one timeline (pp. 822–828) | §5 | Cut page |
+| Viewer | one viewer: Source Clip, Source Tape, Timeline (pp. 679–681) | a Source Viewer and a Timeline Viewer (pp. 810–820); Source Tape in the Source Viewer (p. 876) | §4.1 | both pages |
+| Multi Source | yes (pp. 679, 682) | the Multicam mode of the Source Viewer (pp. 815, 1035–1048) | §4.1 | both pages |
+| Transport, J/K/L, marks, timecode | yes (pp. 640, 687–693, 696, 716) | yes (pp. 816, 864, 869–872) | §4.2–§4.4 | both pages |
+| Safe areas, Fast Review, full screen | yes (pp. 640, 682–688) | yes (pp. 817–819) | §4.5 | both pages |
+| Timelines | an upper and a lower timeline (pp. 643–644) | one timeline (pp. 822–828) | §5 | both pages |
 | Fixed playhead | yes, on at first (pp. 689, 716) | an option of the view (pp. 824, 846–848) | D1 | Cut page |
 | Track headers | Enlarge, Lock, Mute, Video Enable (pp. 647, 678–679, 717) | color, Source Track Selector, Lock, Sync Lock, Solo, Enable or Mute, type, name (pp. 823–824, 849) | §5 | Cut page |
 | Solo in a track header | not named; the Mixer has Solo (p. 650) | yes (p. 824; measured) | §5 | Cut page; [moves](todo/edit-page.md) |
@@ -128,14 +129,14 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Text-based editing | yes (p. 714) | yes (pp. 994–1009) | §8.13 | Cut page |
 | Titles, generators, effects | yes (pp. 762–766) | yes (pp. 1143–1156, 1175–1197) | §8.14, §8.16, §8.17 | Cut page |
 | Compound clips | not named | yes (pp. 1051–1055) | §8.18 | Cut page; [moves](todo/edit-page.md) |
-| The Inspector | yes (pp. 733–755) | yes (pp. 918–940) | §8.15 | Cut page |
-| The Tools of the viewer | yes (pp. 766–771) | the overlay menu of the Timeline Viewer (p. 815) | §8.15, §8.16 | Cut page |
+| The Inspector | yes (pp. 733–755) | yes (pp. 918–940) | §8.15 | both pages |
+| The Tools of the viewer | yes (pp. 766–771) | the overlay menu of the Timeline Viewer (p. 815) | §8.15, §8.16 | both pages |
 | The Keyframes tab | yes (pp. 636, 1255) | yes, also in a window of its own (pp. 795, 1255, 1260) | §2 | Cut page |
-| The keyframe tray | yes (p. 1259) | yes (pp. 827, 1259) | §2 | Cut page |
-| Mark > Add Audio Keyframe | off (measured) | yes (measured) | §2 | Cut page; [moves](todo/edit-page.md) |
+| The keyframe tray | yes (p. 1259) | yes (pp. 827, 1259) | §2 | both pages |
+| Mark > Add Audio Keyframe | off (measured) | yes (measured) | §2 | both pages; [moves](todo/edit-page.md) |
 | The volume line on clips, its keyframes | no; measured | yes (pp. 1109, 1112–1113) | §9, D77, D81 | Cut page; the line: [keep asked](todo/edit-page.md); the keyframes: [moves](todo/edit-page.md) |
 | Fade handles on clips | no; measured | yes (pp. 1113–1114) | §9 | the Audio page |
-| The Mixer | yes (pp. 649–650) | yes (pp. 1125–1126) | §9 | Cut page |
+| The Mixer | yes (pp. 649–650) | yes (pp. 1125–1126) | §9 | both pages |
 | Ripple Delete Silence, Detect Scene Cuts | yes (pp. 690, 773) | yes (pp. 963, 1124) | §5, D29 | Cut page |
 | Boring Detector | yes (p. 690) | not named | §5 | Cut page |
 | Paste Attributes | yes (p. 702) | yes (pp. 1155–1156) | §8.26 | Cut page |
@@ -281,7 +282,7 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
       - Undo removes the keyframe in one step. The item has no shortcut.
       - In an OTIO file, the keyframe is in the effect "Fairlight Clip Volume and Fades", in the value `volume`. Its time counts from the first frame of the clip.
       - In Resolve, the item is off on the Cut page. On the Fairlight page with no clip selected, it is off too.
-      - vidcut: the item works on the Cut page. On the other pages, it is off ([todo](todo/edit-page.md)).
+      - vidcut: the item works on the Cut page and on the Edit page. On the other pages, it is off ([todo](todo/edit-page.md)).
       - Not measured: the item during playback, on a locked track and with auto select off ([todo](todo/keyframes.md)).
     - Mark > Delete Keyframe (Alt+]) removes the selected keyframes. With none selected, it removes the keyframes of the selected rows at the playhead.
     - Mark > Delete All Keyframes removes the selected keyframes. With none selected, it asks first. Then it removes all the keyframes of the selected rows.
@@ -421,6 +422,41 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
   - They are two icons at the left end of the row of edit buttons, above the upper timeline. Video Only is first.
   - The two cannot both be on.
   - `gui.only` sets them. The choice lasts for this session.
+
+### 2.1 The Edit page (pp. 794–795, 810–815, 822–823)
+
+- `gui.page edit` shows the Edit page. Its button is between Cut and Effects in the page bar.
+- **Main areas** (p. 794):
+  - The Edit page has three regions: the browsers at the left, the viewers at the top and the timeline at the bottom.
+  - With the browsers at half height, the Media Pool is at the top left, and the timeline has the full width.
+  - vidcut: the Media Pool is at half height.
+  - When the Inspector is open, the viewers move to the left of it (p. 822).
+  - Media, Inspector and Mixer in the top bar show or hide their panels (pp. 794–795). `gui.show` and `gui.close` with `media`, `inspector` and `mixer` do the same.
+  - vidcut: the Mixer shows at the right, above the timeline (not measured).
+  - vidcut: at first, the Media Pool shows and the Inspector is hidden (not measured).
+  - vidcut: the edit buttons of the Cut page are under the Media Pool. They stay there until the Edit page has its own ([todo](todo/edit-page.md)).
+  - A double-click on a transition opens the Inspector when it is closed (p. 822).
+  - vidcut: a double-click on a title or a subtitle opens the Inspector too.
+- **Viewers** (pp. 810–815):
+  - The Source Viewer shows the clips of the Media Pool. The Timeline Viewer shows the frame at the playhead of the timeline (p. 810).
+  - vidcut: the Source Viewer is at the left, and the Timeline Viewer is at the right (not measured).
+  - A click in a viewer gives it the focus. Q moves the focus to the other viewer (pp. 795, 810).
+  - The name of the viewer with the focus shows in orange (p. 810).
+  - vidcut: the name shows in the accent color. `viewer.set` with `mode` gives the focus too.
+  - The title bar of the Timeline Viewer shows the name of the timeline (p. 813).
+  - The Source Viewer Mode menu has Source, Offline, Audio Track and Multicam (p. 815).
+  - vidcut: the Source Viewer has the modes of the Cut page viewer: Source Clip, Source Tape and Multi Source. The other modes are still to do ([todo](todo/edit-page.md)).
+  - vidcut: the viewer without the focus shows the frame at its own playhead.
+  - vidcut: a click on that viewer only gives it the focus. The next click acts on its controls.
+  - vidcut: the Timeline Viewer shows no subtitles while the Source Viewer has the focus ([todo](todo/edit-page.md)).
+  - Workspace > Single Viewer Mode hides the Source Viewer (p. 812). The one viewer shows the selected source clip or the frame of the timeline.
+  - vidcut: the one viewer shows the source or the timeline, as the focus picks.
+  - vidcut: `gui.close source_viewer` turns Single Viewer Mode on. `gui.show source_viewer` turns it off.
+  - vidcut: Full Screen shows the viewer with the focus.
+- **Timeline** (pp. 822–823):
+  - The timeline shows the timeline that is open (p. 822). Each track has a header at its left (p. 823).
+  - vidcut: the timeline is the lower timeline of the Cut page, with its track headers. The keyframe tray is under the tracks.
+  - vidcut: the Timeline Options, Timeline Actions and Edit Actions menus and the tools of the Cut page are at the top left of the timeline.
 
 ## 3. Media Pool (Ch. 34, pp. 653–675)
 
@@ -1201,18 +1237,31 @@ This is the layout of the Cut page. §1.1 tells where the Edit page is different
   - A stream of five channels or more has a Mono sound track for each channel.
     - Measured by script on MOV streams of 7, 10, 12, 16 and 24 channels.
     - Measured by script on WAV streams of 5 to 10, 12, 16, 24, 32 and 36 channels.
-    - vidcut does the same.
+    - Measured by script on PCM and FLAC streams of 6 and 8 channels in MP4, MKV and MXF files, and on AAC 5.0 (6 files).
+    - An AAC 5.1 stream has one 5.1 sound track (5 files). Measured in MP4, MOV and MKV files, with the 5.1 and the 5.1 (side) layouts.
+    - An AC-3 or E-AC-3 5.1 stream that the MP4 muxer of FFmpeg wrote has one 5.1 Film sound track (4 files). The major brand of the file is `isom`.
+    - An AC-3 5.1 stream that the MOV muxer of FFmpeg wrote has a Mono sound track for each channel (2 files). The major brand is `qt`, and the file has no `chan` atom.
+    - Why the two AC-3 files differ is not measured ([todo](todo/audio-page.md)).
+    - vidcut does the same. A file of the MOV and MP4 family with the major brand `qt`, or with none, is a MOV file. Another brand makes it an MP4 file.
+    - vidcut: a 5.1 Film sound track takes the channels of the stream in the order L, C, R, Ls, Rs and LFE. Thus each channel plays on its speaker.
   - The header of a stream of 3 or 4 channels decides its sound tracks. It has one Adaptive track, or a Mono track for each channel.
     - A WAV file with a WAVE_FORMAT_PCM header has a Mono track for each channel (2 files).
-    - A WAV file with a WAVE_FORMAT_EXTENSIBLE header has one Adaptive track, with each channel mask and with no mask (9 files).
+    - A WAV file with an IEEE float header of 32 bits has a Mono track for each channel (2 files).
+    - A WAV file with a WAVE_FORMAT_EXTENSIBLE header has one Adaptive track, with each channel mask and with no mask (9 files). The float subformat does the same (2 files).
     - In a MOV file, a `chan` atom with a layout tag gives one Adaptive track (6 files, 6 tags).
     - A `chan` atom with a channel bitmap gives a Mono track for each channel, also for 3.0, quad and 4.0 (5 files).
+    - A `chan` atom with channel descriptions gives a Mono track for each channel (5 files). The labels play no part: L R C, L R Ls Rs, L R C LFE and Discrete.
     - A MOV stream with no `chan` atom has a Mono track for each channel (3 files).
     - An ambisonic layout tag gives one track of the type Ambisonics 1st Order (3 files). This type is new in Resolve 21.2.1.
-    - Measured by script on 28 files. The timeline track of an ambisonic clip is not measured.
+    - A stream in an MP4, MXF or MKV file has a Mono track for each channel (13 files). The codec (AAC, AC-3, PCM and FLAC) and the layout (3.0, 4.0 and quad) play no part.
+    - Measured by script on 50 files. The timeline track of an ambisonic clip is not measured.
     - vidcut does the same. It gives an ambisonic stream one Adaptive 4 track ([todo](todo/audio-page.md)).
-    - vidcut: a WAV header of another kind, such as IEEE float, gives a Mono track for each channel (not measured).
-    - vidcut: a `chan` atom with channel descriptions, and the files of other kinds such as MP4 and MXF, give one Adaptive track (not measured).
+    - vidcut: a stream in a file of another kind, such as FLAC, AIFF or CAF, has a Mono track for each channel (not measured).
+  - The extension of the file name plays no part (4 copies with the other extension).
+  - Resolve does not import a WAV file of 64-bit float (4 files, 1 to 4 channels).
+    - vidcut imports it, with the same sound tracks as for 32-bit float.
+  - Resolve gives no sound track for an AAC 7.1 stream from FFmpeg (2 files). It gives none for AC-3 5.1 in an MKV file (1 file).
+    - vidcut gives each of them a Mono sound track for each channel.
   - An edit makes one sound clip for each sound track of the file, all linked with the picture. Each clip goes on the next audio track (D24).
   - A new audio track gets the type of its sound track. An audio track that is there keeps its type. Thus A1 stays Stereo with a Mono clip.
     - vidcut: a new timeline has no A1. The edit that makes A1 makes it Stereo, as the A1 of a new timeline in Resolve is.

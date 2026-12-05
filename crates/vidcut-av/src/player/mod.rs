@@ -1183,6 +1183,33 @@ impl Player {
         }
     }
 
+    pub fn prepares(&self) -> bool {
+        self.shared.control().prepared.is_some()
+    }
+
+    pub fn present_prepared(&self) -> Option<Shown> {
+        let (plan, pos) = self.shared.control().prepared.clone()?;
+        let picture = self.shared.store.get(&plan.id(pos))?;
+        let placing = lock(&self.shared.placing).clone();
+        let (titles, _) = self.shared.subtitles.shown(&plan, pos);
+        let timeline_grade = (plan.plan.timeline_grade.clone()).map(|g| match g.is_keyed() {
+            true => g.at(pos as f64).into_owned(),
+            false => g,
+        });
+        Some(Shown {
+            frame: pos,
+            picture,
+            exact: true,
+            titles,
+            placed: plan.placed_at(pos, &placing),
+            scales: plan.scales_at(pos),
+            colors: plan.plan.colors,
+            output_lut: plan.output_lut().as_ref().ok().cloned().flatten(),
+            timeline_grade,
+            size: plan.size(),
+        })
+    }
+
     pub fn stats(&self) -> Stats {
         let (plan, position) = {
             let mut ctl = self.shared.control();
