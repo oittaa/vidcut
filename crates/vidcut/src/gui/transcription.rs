@@ -9,7 +9,7 @@ use eframe::egui::{
 use serde_json::{Value, json};
 use vidcut_core::lru::Lru;
 use vidcut_core::model::Project;
-use vidcut_core::request::ViewerMode;
+use vidcut_core::request::{Page, ViewerMode};
 use vidcut_core::shortcuts::{Action, Bindings, Panel};
 
 use super::export::Ask;
@@ -1748,7 +1748,8 @@ impl Workspace {
                         let marked = self.project().is_some_and(|p| {
                             p.marks.mark_in == Some(a) && p.marks.mark_out == Some(b)
                         });
-                        let ripple = self.project().is_some_and(|p| p.settings.ripple_on);
+                        let ripple = self.effects_page.page == Page::Edit
+                            || self.project().is_some_and(|p| p.settings.ripple_on);
                         self.send(
                             "edit.ripple_delete_words",
                             json!({

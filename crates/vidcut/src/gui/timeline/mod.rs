@@ -2141,7 +2141,7 @@ impl Workspace {
 
     fn options_menu(&mut self, ui: &mut egui::Ui, p: &Project) {
         let mut ripple = p.settings.ripple_on;
-        if ui.checkbox(&mut ripple, "Ripple On").changed() {
+        if self.edit_tool().is_none() && ui.checkbox(&mut ripple, "Ripple On").changed() {
             self.send("project.set", json!({ "ripple_on": ripple }));
         }
         let snap = self.snap.bindings.named("Snap", Action::Snapping);
@@ -2302,10 +2302,12 @@ impl Workspace {
             ("Trim End to Playhead", "tail"),
         ] {
             if ui.button(label).clicked() {
-                self.send(
-                    "edit.trim_to_playhead",
-                    json!({ "edge": edge, "at": at, "clips": self.snap.selection.clips }),
-                );
+                let mut params =
+                    json!({ "edge": edge, "at": at, "clips": self.snap.selection.clips });
+                if let Some(tool) = self.edit_tool() {
+                    params["ripple"] = json!(tool == EditTool::Trim);
+                }
+                self.send("edit.trim_to_playhead", params);
                 ui.close();
             }
         }
@@ -3928,13 +3930,14 @@ impl Workspace {
         let Some((_, a, b)) = self.selected_gap(p) else {
             return false;
         };
-        if lift || !p.settings.ripple_on {
+        let edit = self.effects_page.page == Page::Edit;
+        if lift || !(edit || p.settings.ripple_on) {
             return true;
         }
         match self.effects_page.page {
             Page::Edit => self.send(
                 "edit.delete_range",
-                json!({ "range": format!("{a}f..{b}f") }),
+                json!({ "range": format!("{a}f..{b}f"), "across": true }),
             ),
             _ => self.send("edit.close_gap", json!({ "at": format!("{a}f") })),
         }
@@ -4889,12 +4892,14 @@ impl Workspace {
         let mut open = !clips.is_empty();
         let mut done = false;
         let mut extend = self.timeline.options.extend_beyond;
+        let tool = self.edit_tool();
         super::dialog::window(ctx, "Change Clip Duration", &mut open, |ui| {
             let set = |d: Value, extend: bool| {
-                self.send(
-                    "edit.change_duration",
-                    json!({ "clips": clips, "duration": d, "extend": extend }),
-                );
+                let mut params = json!({ "clips": clips, "duration": d, "extend": extend });
+                if let Some(tool) = tool {
+                    params["ripple"] = json!(tool == EditTool::Trim);
+                }
+                self.send("edit.change_duration", params);
             };
             let typed =
                 crate::gui::viewer::timecode_input(&text, "", self.dropped(), self.frame_digits());
@@ -5010,7 +5015,10 @@ impl Workspace {
     }
 
     fn set_section(&mut self, s: &SectionSpeed, percent: f64) {
-        let params = json!({ "clips": [s.clip], "at": s.at, "speed": percent / 100.0 });
+        let mut params = json!({ "clips": [s.clip], "at": s.at, "speed": percent / 100.0 });
+        if let Some(tool) = self.edit_tool() {
+            params["ripple"] = json!(tool == EditTool::Trim);
+        }
         self.send_asking("speed.set", params);
     }
 

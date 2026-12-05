@@ -1158,6 +1158,11 @@ pub enum Request {
         /// marks clear after the edit.
         #[serde(default)]
         use_marks: bool,
+        /// Past the end of V1, the clip goes in at `at`, and the gap before
+        /// it stays, as on the Edit page. Without it, Ripple On puts the
+        /// clip at the end of V1.
+        #[serde(default)]
+        gap: bool,
     },
     /// Overwrite (F10): at the timeline In, backtimed to a lone Out, or at
     /// `at`. In and Out cut the clip to their length. Past the end of V1, it
@@ -1406,9 +1411,10 @@ pub enum Request {
         /// (Linked Selection off). The clips stay in their link groups.
         #[serde(default)]
         alone: bool,
-        /// Ripple every unlocked track: take the frames of the clips out
-        /// of all tracks, as Delete on the Edit page does. A clip on a
-        /// locked track stays.
+        /// Ripple every unlocked track, whatever Ripple On is: take the
+        /// frames of the clips out of all tracks, as Delete on the Edit
+        /// page does. A clip on a locked track stays. With `lift`, the
+        /// clips go and leave a gap.
         #[serde(default)]
         across: bool,
     },
@@ -1421,6 +1427,10 @@ pub enum Request {
         range: RangeSpec,
         #[serde(default)]
         lift: bool,
+        /// Ripple whatever Ripple On is, as Delete on the Edit page does.
+        /// With `lift`, a gap is left.
+        #[serde(default)]
+        across: bool,
     },
     /// Close the V1 gap containing `at`. The clips of other tracks after
     /// the gap move back with V1. A clip that starts in the gap stays.
@@ -1765,6 +1775,8 @@ pub enum Request {
     /// Change Clip Duration (Ctrl+D). `end` runs each clip to the end of its
     /// media, and a longer duration stops there. It ripples as a trim with
     /// Ripple On does, whatever Ripple On is, unless `ripple` is false.
+    /// Without ripple, a longer clip writes over the next clip, and a
+    /// shorter one leaves a gap.
     #[serde(rename = "edit.change_duration")]
     EditChangeDuration {
         clips: OneOrMany<ClipRef>,

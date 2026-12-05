@@ -19,6 +19,7 @@
     - With Ripple On, Paste inserts and Delete closes the gap at the word edges.
     - With Ripple On off, Paste overwrites and Delete leaves a gap.
     - Paste over selected words takes only as many frames as the words.
+  - On the Edit page, Cut leaves silence where the words were (p. 1007). Delete of that silence closes the gap (p. 1008).
 - **vidcut:**
   - Transcribe Audio, in the right-click menu of a pool item (`media.transcribe`), keeps its words.
   - Transcribed media show a speech mark, in the pool and on their clips with sound.
@@ -63,6 +64,7 @@
     - `markers.list` with `media` lists them. `markers.move`, `markers.set` and `markers.remove` take their ids.
   - On the timeline, Delete takes the words out of every unlocked track (`edit.ripple_delete_words`, D63).
     - With Ripple On, the gap closes. With it off, a gap is left (`lift`).
+    - On the Edit page, the gap closes whatever Ripple On is.
     - The edges move to the quiet points around the words (`quiet`, X14).
   - On the timeline, Cut takes the selected words out of every unlocked track and leaves a gap (`edit.cut` with `range`).
   - Copy on the timeline also keeps the selected words for Paste (`edit.copy` with `range`).

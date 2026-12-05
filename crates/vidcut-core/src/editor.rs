@@ -4457,7 +4457,10 @@ fn mutate(
             let marked = *use_marks && (p.marks.mark_in.is_some() || p.marks.mark_out.is_some());
             let (start, ids) = if marked {
                 let (start, sources) = ops::marked_start(p, &sources, at, None);
-                (start, ops::insert_at_block(p, &sources, start, lead)?)
+                (
+                    start,
+                    ops::insert_at_block(p, &sources, start, lead, false)?,
+                )
             } else {
                 let edit = ops::nearest_edit(p, at);
                 (edit, ops::smart_insert_block(p, &sources, at, lead)?)
@@ -4479,6 +4482,7 @@ fn mutate(
             source: src,
             at,
             use_marks,
+            gap,
         } => {
             let at = resolve(p, at, playhead)?;
             let sources = resolve_sources(p, src, env)?;
@@ -4486,7 +4490,7 @@ fn mutate(
                 true => ops::marked_start(p, &sources, at, None),
                 false => (at, sources),
             };
-            let ids = ops::insert_at_block(p, &sources, at, 0)?;
+            let ids = ops::insert_at_block(p, &sources, at, 0, *gap)?;
             if *use_marks {
                 p.marks = Default::default();
             }
@@ -4782,10 +4786,14 @@ fn mutate(
                 false => moved(playhead, |t| ops::back_by(t, &taken, first)),
             }
         }
-        Request::EditDeleteRange { range, lift } => {
+        Request::EditDeleteRange {
+            range,
+            lift,
+            across,
+        } => {
             let (a, b) = ctx(p, playhead).range(range)?;
-            let ripple = !*lift && p.settings.ripple_on;
-            ops::delete_range(p, a, b, *lift)?;
+            let ripple = !*lift && (*across || p.settings.ripple_on);
+            ops::delete_range(p, a, b, ripple)?;
             if (p.marks.mark_in, p.marks.mark_out) == (Some(a), Some(b)) {
                 p.marks.mark_in = None;
                 p.marks.mark_out = None;
@@ -5462,7 +5470,7 @@ fn mutate(
                 let (a, b) = ctx(p, playhead).range(range)?;
                 let copied = ops::copy_range(p, a, b)?;
                 let compounds = ops::compound::copied_compounds(p, &copied);
-                ops::delete_range(p, a, b, true)?;
+                ops::delete_range(p, a, b, false)?;
                 copied_json(p, copied, compounds)
             }
             (None, None, Some(cues)) => {

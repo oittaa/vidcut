@@ -682,11 +682,11 @@ pub fn smart_insert_block(
     lead: i64,
 ) -> Result<Vec<String>> {
     let at = nearest_edit(p, playhead);
-    insert_at_block(p, srcs, at, lead)
+    insert_at_block(p, srcs, at, lead, false)
 }
 
 pub fn insert_at(p: &mut Project, src: &Source, at: i64) -> Result<String> {
-    insert_at_block(p, std::slice::from_ref(src), at, 0).map(only)
+    insert_at_block(p, std::slice::from_ref(src), at, 0, false).map(only)
 }
 
 pub fn insert_at_block(
@@ -694,6 +694,7 @@ pub fn insert_at_block(
     srcs: &[Source],
     at: i64,
     lead: i64,
+    gap: bool,
 ) -> Result<Vec<String>> {
     if at < 0 {
         return Err(Error::invalid("insert position before 0"));
@@ -707,7 +708,7 @@ pub fn insert_at_block(
     }
     linked::split_main(p, at, &[]);
     let before = Before::of(p);
-    let at = if p.settings.ripple_on {
+    let at = if p.settings.ripple_on && !gap {
         at.min(p.tracks[ti].end())
     } else {
         at
@@ -1046,7 +1047,7 @@ pub fn delete(
     lift: bool,
     across: bool,
 ) -> Result<Vec<(i64, i64)>> {
-    let ripple = !lift && p.settings.ripple_on;
+    let ripple = !lift && (across || p.settings.ripple_on);
     let ids = linked::with_ties(p, ids);
     let mut on = Vec::new();
     for id in &ids {
@@ -1421,25 +1422,21 @@ pub fn cut_ranges(p: &mut Project, spans: &[(i64, i64)], lift: bool) -> Result<V
             merged.push((s, e));
         }
     }
-    let saved = p.settings.ripple_on;
-    p.settings.ripple_on = true;
-    let cut = merged
+    merged
         .iter()
         .rev()
-        .try_for_each(|&(s, e)| delete_range(p, s, e, lift));
-    p.settings.ripple_on = saved;
-    cut?;
+        .try_for_each(|&(s, e)| delete_range(p, s, e, !lift))?;
     Ok(merged)
 }
 
-pub fn delete_range(p: &mut Project, a: i64, b: i64, lift: bool) -> Result<()> {
+pub fn delete_range(p: &mut Project, a: i64, b: i64, ripple: bool) -> Result<()> {
     if a >= b {
         return Err(Error::usage(format!("empty range {a}..{b}")));
     }
     if p.tracks.iter().all(|t| t.locked) {
         unlocked(p, main_index(p))?;
     }
-    take_out(p, a, b, !lift && p.settings.ripple_on);
+    take_out(p, a, b, ripple);
     Ok(())
 }
 

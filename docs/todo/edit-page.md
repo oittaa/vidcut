@@ -17,7 +17,9 @@
 - A slide of several selected clips with the Trim tool: contiguous clips slide as one (p. 1083).
 - A ripple of a gap with the Trim tool (p. 1062).
 - A marquee of the Trim tool selects edit points (p. 1061).
-- Retime, Extend, and Trim Start and End ripple with the Trim tool (p. 1062).
+- Extend ripples with the Trim tool (p. 1062).
+- With the Trim tool, Change Clip Duration, Trim Start/End and the Retime controls ripple each unlocked track, as a Trim tool drag does (pp. 910, 946, 1062, 1219).
+- Measure a change of a speed keyframe value in the Retime Curve of the Edit page, with the Trim tool and with Selection.
 - A held A or T changes the tool until the key comes up (p. 1063).
 - The Trim Editor in the place of the Source Viewer (pp. 1067–1068).
 - Keyboard trims: the length of the fast nudge in the preferences, Shift+[ and Shift+], and E to extend (pp. 945, 1069–1070, 1088–1090).

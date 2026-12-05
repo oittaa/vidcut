@@ -20,7 +20,7 @@ use vidcut_core::model::{
 };
 use vidcut_core::ops::keyframes::takes_shape;
 use vidcut_core::ops::picture::has_picture;
-use vidcut_core::request::{EffectParam, KeyParam, LoopType, StepType};
+use vidcut_core::request::{EffectParam, KeyParam, LoopType, Page, StepType};
 use vidcut_core::validate::{GAIN, PAN};
 
 use super::inspector::{Shape as Frame, key_diamond, shape};
@@ -3848,10 +3848,11 @@ impl Workspace {
         if let Some(value) = value {
             if fixed(mark.param) {
                 let at = clip.key_time(key.frame).round() as i64;
-                self.send_asking(
-                    "speed.set",
-                    json!({ "clips": [clip.id], "at": at, "speed": value }),
-                );
+                let mut params = json!({ "clips": [clip.id], "at": at, "speed": value });
+                if self.effects_page.page == Page::Edit {
+                    params["ripple"] = json!(false);
+                }
+                self.send_asking("speed.set", params);
             } else {
                 self.send(
                     "keyframes.set",

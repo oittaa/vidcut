@@ -407,6 +407,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 - **D10. Edits past the end of Track 1.**
   - Ripple On and Ripple Off give the same result, except where a line names the setting.
   - F10 puts the clip at the playhead and leaves a gap. Clips of other tracks do not change.
+  - On the Edit page with no timeline In or Out, Insert puts the clip at the playhead, also past the end. The gap before it stays (pp. 976, 981–982).
+    - vidcut: the Insert of the edit overlay on the Edit page sends `edit.insert` with `gap`.
   - Ctrl+V:
     - On the Edit page, the paste goes to the playhead and leaves a gap ([§8.3](editing.md#83-copy-cut-paste-p-723)).
     - On the Cut page, the first V1 clip of the paste starts at the end of Track 1. The other clips keep their distance to it.

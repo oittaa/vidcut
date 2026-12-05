@@ -251,8 +251,8 @@
 - vidcut: Delete with both sides of an edit selected sends `edit.join` with the two clips of the edit. The error tells why they do not join.
   - With a gap selected, Delete on the Edit page sends `edit.delete_range` with the gap. The other pages send `edit.close_gap`.
   - Backspace on the Edit page lifts the selected clips. It does nothing on an edit. Alt+Delete lifts on each page, and it does nothing on an edit or a gap.
-  - With Ripple On off, Delete does nothing on a gap.
-- vidcut: `edit.delete` does the rule of the Cut page. With `across`, it does the rule of the Edit page.
+  - On the other pages with Ripple On off, Delete does nothing on a gap. On the Edit page, Delete closes the gap whatever Ripple On is.
+- vidcut: `edit.delete` does the rule of the Cut page. With `across`, it does the rule of the Edit page, whatever Ripple On is.
   - The Edit page sends `across` for Delete and Shift+Backspace. Its Backspace sends `lift`.
   - With `across`, a ripple keeps the part of a clip on a locked track.
   - A lift, or a delete with Ripple On off, gives an error when a part of a clip is on a locked track.
@@ -260,6 +260,9 @@
   - The other pages use the rule of the Cut page. For Ctrl+X, see §8.3.
 - With a timeline In and Out set and no clip selected, Delete takes out the range, with the Out frame, on both pages (D68).
   - The playhead moves by the rule of the Edit page above, on both pages.
+  - On the Edit page, Delete lifts the range on the tracks with Destination on and leaves a gap (p. 909).
+  - On the Edit page, Forward Delete takes out the range and ripples the tracks with Sync Lock on (p. 910).
+  - vidcut: on the Edit page, Backspace lifts the range. Delete and Shift+Backspace ripple it whatever Ripple On is (`edit.delete_range` with `across`).
   - The timeline In and Out are cleared after the delete, on both pages.
   - One undo gives back the clips, the marks and the playhead.
   - vidcut: `edit.delete_range` clears the timeline In and Out when they mark the range. A lift of the range clears them too.
@@ -358,6 +361,8 @@
   - A drag on either end of the dissolve makes it longer or shorter about the edit.
   - Esc or Close deselects the edit.
 - **Trim Start/End to Playhead** (Edit Actions, p. 729): moves the head or the tail of a clip to the playhead.
+  - On the Edit page, Trim Start/End ripples with the Trim tool, and not with Selection (p. 1062).
+  - vidcut: on the Edit page, the Trim tool ripples as Ripple On does on the Cut page. Blade does not ripple.
 - **Change Clip Speed** (R†): a speed, reversed or not, or a freeze frame, for each selected clip (D48).
   - The Speed Change controls of the Inspector set the same (pp. 736–737).
   - vidcut: the Speed section of the Inspector tab.
@@ -376,6 +381,8 @@
   - End runs to the end of the media.
   - A duration longer than the media stops at the end of the media. No error shows.
   - On Track 1 it ripples, also with Ripple On off.
+  - On the Edit page, the tool decides. The Trim tool ripples. Selection writes over the next clip or leaves a gap (p. 946).
+  - vidcut: on the Edit page, the Trim tool ripples as on the Cut page. Blade does not ripple.
   - **Extend Beyond Clip Length** (checkbox):
     - It is off at first. The dialog keeps its state, also after Cancel.
     - On Track 1, the rest of the duration becomes a gap after the clip. The later clips move by the full amount.
@@ -685,6 +692,8 @@
     - The strip shows the speed of each section, and a line at each speed keyframe.
     - A click on a speed opens a list: 20%, 30%, 40%, 50%, 60%, 70%, 100% and Set.
     - Set opens the Set Speed Change window, with a Speed field.
+    - On the Edit page, a speed change there ripples with the Trim tool, and not with Selection (pp. 1219, 1221).
+    - vidcut: Blade does not ripple there.
     - Add Speed Point in the clip's right-click menu adds a speed keyframe.
     - With the Keyframes tab and the keyframe tray closed, the keyframe items of the Mark menu act on speed keyframes.
   - **Inspector:**
@@ -720,6 +729,7 @@
       - Its ease menu has Linear and Ease In and Out ([gotchas](../gotchas.md#resolves-edits)).
       - Ctrl+X leaves the selected speed keyframes in place, and they stay selected.
       - A change of its value in the tab sends `speed.set`. The field takes 0.01% to 100000%.
+      - vidcut: on the Edit page, the change does not ripple, with each tool.
       - The field is off when the section is frozen or plays backward.
     - With the tab and the tray closed, Mark > Add Keyframe (Ctrl+[) adds a speed keyframe at the playhead to each selected clip under it.
       - With the tray open, the tab closed, and no row or keyframe selected, it does the same.
