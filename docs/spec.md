@@ -60,7 +60,90 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - Mixer FX other than the Ducker and the Dialogue Leveler, guides
 - interchange formats: DRT, AAF, XML
 
+### 1.1 The Cut page and the Edit page
+
+- Resolve has two editing pages. They show the same timelines (p. 643).
+  - The Cut page is for fast edits (Ch. 33–39, pp. 635–790). It has one viewer, an upper and a lower timeline, and the smart edit buttons.
+  - The Edit page has the precise tools (Ch. 40–53, pp. 792–1141). It has a source viewer, a timeline viewer and one timeline with full track headers.
+  - The chapters on effects, transitions, titles, speed, subtitles and keyframes are for both pages (Ch. 54–60, pp. 1143–1269).
+- vidcut has one editing page, the Cut page. It also has some tools of the Edit page. The Edit page is still to do ([todo](todo/edit-page.md)).
+- A rule with its pages in pp. 635–790 is for the Cut page. A rule from other pages names its page where the two pages differ.
+- The table sorts the editing features of vidcut by page. "Not named" means that the chapters of that page do not name the feature.
+- The vidcut column tells where vidcut has the feature now.
+  - "Moves" marks a feature of the Edit page only. It leaves the Cut page when vidcut has an Edit page.
+  - "Keep asked" marks a feature of the Edit page that can stay on the Cut page too, if the owner agrees.
+  - Where the Cut chapters only do not name a feature, its move waits for a measurement of the Cut page.
+
+| Feature | Cut page | Edit page | Spec | vidcut |
+|---|---|---|---|---|
+| Viewer | one viewer: Source Clip, Source Tape, Timeline (pp. 679–681) | a Source Viewer and a Timeline Viewer (pp. 810–820); Source Tape in the Source Viewer (p. 876) | §4.1 | Cut page |
+| Multi Source | yes (pp. 679, 682) | the Multicam mode of the Source Viewer (pp. 815, 1035–1048) | §4.1 | Cut page |
+| Transport, J/K/L, marks, timecode | yes (pp. 640, 687–693, 696, 716) | yes (pp. 816, 864, 869–872) | §4.2–§4.4 | Cut page |
+| Safe areas, Fast Review, full screen | yes (pp. 640, 682–688) | yes (pp. 817–819) | §4.5 | Cut page |
+| Timelines | an upper and a lower timeline (pp. 643–644) | one timeline (pp. 822–828) | §5 | Cut page |
+| Fixed playhead | yes, on at first (pp. 689, 716) | an option of the view (pp. 824, 846–848) | D1 | Cut page |
+| Track headers | Enlarge, Lock, Mute, Video Enable (pp. 647, 678–679, 717) | color, Source Track Selector, Lock, Sync Lock, Solo, Enable or Mute, type, name (pp. 823–824, 849) | §5 | Cut page |
+| Solo in a track header | not named; the Mixer has Solo (p. 650) | yes (p. 824; measured) | §5 | Cut page; [moves](todo/edit-page.md) |
+| Track 1 as the main story | yes (pp. 647, 649, 716, 721, 727) | no; the Trim tool and Sync Lock ripple (pp. 1061, 1074–1076) | §6, D21–D25 | Cut page |
+| Track types | not named | yes (pp. 808, 848, 850, 954, 1099–1100) | §6 | Change Track Type on the Cut page; [moves](todo/edit-page.md) |
+| Links, Link Clips, Linked Selection | not named | yes (pp. 913–917) | §6 | Cut page, with the out-of-sync box; [moves](todo/edit-page.md) |
+| Resync Clip | yes (pp. 646, 711) | not named | §6 | Cut page; [open cases](todo/gaps.md) |
+| Smart Indicator, Smart Insert | yes (pp. 696–697) | no; Insert edits at the playhead (pp. 889, 982) | §7.1, §7.2 | Cut page |
+| Append | a button (pp. 696–697) | Append at End, Shift+F12 (pp. 820, 890) | §7.2 | Cut page |
+| Ripple Overwrite | a button (pp. 696, 698) | the edit overlay, Shift+F10 (pp. 819–820, 890) | §7.2 | Cut page |
+| Overwrite | F10 (p. 701) | the edit overlay, F10 (pp. 819–820, 889) | §7.2 | Cut page |
+| Place On Top | a button (pp. 696, 699–700) | the edit overlay, F12 (pp. 819–820, 890) | §7.2 | Cut page |
+| Close Up | yes (pp. 698–699) | not named | §7.2 | Cut page |
+| Source Overwrite | yes (pp. 700–701) | Insert Selected Clips Using Timecode (pp. 895, 991) | §7.2 | Cut page |
+| Replace, Fit to Fill | no | yes (pp. 820, 983–988) | — | no |
+| Drag and drop from the pool | its own rules (pp. 694–695) | other rules (pp. 890–896) | §7.3 | Cut page |
+| Video Only, Audio Only | yes (p. 694) | Alt-drag, Shift-drag and the overlays of the Source Viewer (pp. 893–894) | §2 | Cut page |
+| Sync Bin, Sync Clips window | yes (pp. 706–711) | not named | §7.4, §7.5 | Cut page |
+| Source controls, Automatically Create Tracks on Edit | not named | the Source Track Selector (pp. 896–897, 968–970) | §7.6 | Cut page; [moves](todo/edit-page.md) |
+| Select clips, Alt+Shift+V | yes (p. 719) | yes (pp. 899–900) | §8.1 | Cut page |
+| Shift+V, Ctrl and the arrow keys | not named | yes (p. 900) | §8.1 | Cut page; [moves](todo/edit-page.md) |
+| Select edits, V and U | yes (p. 720) | yes (pp. 900–902) | §8.1 | Cut page |
+| Several selected edits | Ctrl+click selects them (p. 720); a trim of several is not named | yes (pp. 1078–1082) | §8.1 | Cut page; the trim of several: [moves](todo/edit-page.md) |
+| Move clips | the rules of Track 1 (pp. 720–723) | the Selection tool overwrites (pp. 943–945) | §8.2 | Cut page |
+| Copy, cut, paste | yes (p. 723) | yes, with other rules for the track (pp. 953–954) | §8.3 | Cut page |
+| Delete | ripples on Track 1 (p. 725) | Delete lifts, Forward Delete ripples (p. 909) | §8.4, D9 | Cut page |
+| Split | the Split button, Ctrl+\ (pp. 646, 723) | the Blade tool, Ctrl+\ (p. 950) | §8.5, D2 | Cut page |
+| Join Match Edit Clips | yes (p. 646) | Delete on a through edit (p. 951) | D49 | Cut page |
+| Resize, roll, slip with the pointer | yes (pp. 726–727) | yes (pp. 943–944, 1063–1066) | §8.6 | Cut page |
+| Slide with the pointer | no; slide only in Dynamic Trim (p. 731) | the Trim tool (p. 1064) | §8.6 | Cut page, in Dynamic Trim only |
+| Trim Editor | in the viewer (pp. 729–730) | in the place of the Source Viewer (pp. 1067–1068) | §8.6, D52 | Cut page |
+| Safe Edit, Trim to Audio | yes (pp. 718, 732) | not named | §8.6 | Cut page |
+| Trim Start and End to Playhead | Edit Actions (p. 729) | the Trim menu (pp. 1086–1088) | §8.6, D4 | Cut page |
+| Roll Start and End to Playhead | not named | the Trim menu (p. 1088) | §8.6 | Cut page; [moves](todo/edit-page.md) |
+| Change Clip Duration | yes, with Extend Beyond Clip Length (p. 693) | yes (p. 946) | §8.6 | Cut page |
+| Change Clip Speed | the Inspector and the Speed tool (pp. 737, 769) | the Inspector and the speed controls (pp. 922, 1216–1218) | §8.6, D48 | Cut page |
+| Dynamic Trim | yes (pp. 730–732) | yes (pp. 1085–1086) | §8.6, D32 | Cut page |
+| Trim with `,` and `.` | not named | yes (pp. 945, 1069–1070) | D20 | Cut page; [moves](todo/edit-page.md) |
+| J/L cuts | in the band of a main track (p. 728) | Alt-click selects one part of a linked edit (p. 914) | §8.7 | Cut page |
+| Snapping | yes (pp. 716–717) | yes (p. 852) | §8.8 | Cut page |
+| Markers | yes (p. 718) | yes, and flags (pp. 1012–1025) | §8.9 | Cut page, with no flags |
+| Undo and History | yes (pp. 651–652) | yes (pp. 834–835) | §8.10 | Cut page |
+| Transitions | the Cut, Dissolve and Smooth Cut buttons (p. 758) | the Effects Library (pp. 802–804, 1157–1174) | §8.11 | Cut page |
+| Subtitles | yes (p. 702) | yes (pp. 1227–1248) | §8.12 | Cut page |
+| Text-based editing | yes (p. 714) | yes (pp. 994–1009) | §8.13 | Cut page |
+| Titles, generators, effects | yes (pp. 762–766) | yes (pp. 1143–1156, 1175–1197) | §8.14, §8.16, §8.17 | Cut page |
+| Compound clips | not named | yes (pp. 1051–1055) | §8.18 | Cut page; [moves](todo/edit-page.md) |
+| The Inspector | yes (pp. 733–755) | yes (pp. 918–940) | §8.15 | Cut page |
+| The Tools of the viewer | yes (pp. 766–771) | the overlay menu of the Timeline Viewer (p. 815) | §8.15, §8.16 | Cut page |
+| The Keyframes tab | yes (pp. 636, 1255) | yes, also in a window of its own (pp. 795, 1255, 1260) | §2 | Cut page |
+| The keyframe tray | yes (p. 1259) | yes (pp. 827, 1259) | §2 | Cut page |
+| Mark > Add Audio Keyframe | off (measured) | yes (measured) | §2 | Cut page; [moves](todo/edit-page.md) |
+| The volume line on clips, its keyframes | no; measured | yes (pp. 1109, 1112–1113) | §9, D77, D81 | Cut page; the line: [keep asked](todo/edit-page.md); the keyframes: [moves](todo/edit-page.md) |
+| Fade handles on clips | no; measured | yes (pp. 1113–1114) | §9 | the Audio page |
+| The Mixer | yes (pp. 649–650) | yes (pp. 1125–1126) | §9 | Cut page |
+| Ripple Delete Silence, Detect Scene Cuts | yes (pp. 690, 773) | yes (pp. 963, 1124) | §5, D29 | Cut page |
+| Boring Detector | yes (p. 690) | not named | §5 | Cut page |
+| Paste Attributes | yes (p. 702) | yes (pp. 1155–1156) | §8.26 | Cut page |
+| Keys with † in §11 | not measured | yes (pp. 864, 870–871, 889–890, 1069–1070) | §11, D13 | Cut page; F9 to F12 and the transport keys: [keep asked](todo/edit-page.md); the others: [moves](todo/edit-page.md) |
+
 ## 2. Layout (pp. 636–637)
+
+This is the layout of the Cut page. §1.1 tells where the Edit page is different.
 
 - **Main areas:**
   - The Media Pool is on the left. A single Viewer is on the right.
@@ -79,7 +162,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - An Effects tab shows the video effects in the place of the Media Pool (p. 765, §8.16).
   - The Effects tab also has a Generators page (p. 766, §8.17).
   - The Inspector button is at the top right of the UI toolbar (§8.15). vidcut has an Inspector tab beside the Titles tab instead (deviation X12).
-  - A Keyframes tab sits beside the Inspector.
+  - A Keyframes tab sits beside the Inspector. Both pages have it (pp. 636, 795, 1255).
   - The Timeline menu opens that tab.
   - `gui.show keyframes` opens that tab.
   - Resolve opens the editor in a window of its own only on the Edit page (p. 1260).
@@ -198,7 +281,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
       - Undo removes the keyframe in one step. The item has no shortcut.
       - In an OTIO file, the keyframe is in the effect "Fairlight Clip Volume and Fades", in the value `volume`. Its time counts from the first frame of the clip.
       - In Resolve, the item is off on the Cut page. On the Fairlight page with no clip selected, it is off too.
-      - vidcut: the item works on the Cut page. On the other pages, it is off.
+      - vidcut: the item works on the Cut page. On the other pages, it is off ([todo](todo/edit-page.md)).
       - Not measured: the item during playback, on a locked track and with auto select off ([todo](todo/keyframes.md)).
     - Mark > Delete Keyframe (Alt+]) removes the selected keyframes. With none selected, it removes the keyframes of the selected rows at the playhead.
     - Mark > Delete All Keyframes removes the selected keyframes. With none selected, it asks first. Then it removes all the keyframes of the selected rows.
@@ -267,6 +350,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
     - A keyframe that the Keyframe button or a double-click adds is selected. Thus the bar shows it at once.
   - **Keyframe tray** (p. 1259):
     - The Keyframes button of the lower timeline's toolbar shows a tray under the tracks of the lower timeline. The upper timeline does not change.
+    - The toolbar of the Edit page timeline has the same button (pp. 827, 1259).
     - The tray has one block for each selected clip, in the order of the selection. Measured in Resolve Studio 21.2.1 (3 cases).
       - A block has a row with the name of the clip, then the groups and their tracks, as in the Keyframes tab.
       - Each block draws its keyframes at the clip's time in the timeline. The time of the tray is the time of the lower timeline.
@@ -1008,7 +1092,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - The clips of a locked track are stippled. The clips of a disabled track are dimmed.
 - A disabled clip is dull. A muted clip shows a mute icon.
 
-**Track headers** (pp. 647, 678, 717): Enlarge (one track at a time), Lock, Mute (audio) and Video Enable icons (D43).
+**Track headers** (pp. 647, 678–679, 717): Enlarge (one track at a time), Lock, Mute (audio) and Video Enable icons (D43). vidcut also has Solo (audio).
 - The Mute of a video row shows the state of the audio track of its label.
   - A click sets each audio track that holds the linked sound of its clips to the other state. Other audio tracks do not change.
   - The tooltip is Mute Track or Unmute Track.
@@ -1018,9 +1102,10 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - Each icon has its own column from the left, the same on each track. A track without an icon leaves its column empty.
 - A subtitle track has Lock and Enable only, in the Lock and Video Enable columns.
 - The labels of the tracks (V1, A1, ST1) are plain text in a column at the right end of the headers. A line separates the column from the icons.
-- A Solo icon (S) is between Lock and Mute.
+- On the Edit page, the Solo icon (S) is between Lock and Mute (p. 824).
 - On the Edit page, the S of an audio track header is the S of its Mixer strip. The Mixer shows each change at once (4 cases).
 - On the Edit page, a video track header has no Solo (Resolve Studio 21.2.1, p. 824). The Solo of a video row here is not measured.
+- The Cut chapters name no Solo in a track header. The Mixer has Solo (p. 650). The Cut page header is not measured ([todo](todo/edit-page.md)).
 - vidcut: the S of an audio row acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9). A video row leaves its column empty.
 - vidcut: the name of a track shows between the icons and the label, when the track has a name. A subtitle track always shows its name.
 
@@ -1033,6 +1118,8 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 
 ## 6. Track model (pp. 647, 649, 716, 721, 727)
 
+- The rules of Track 1 and of the other tracks are for the Cut page.
+  - The Edit page has no main story track. Its Trim tool and the Sync Lock of each track decide the ripple (pp. 1061, 1074–1076).
 - **Track 1 is the main story (A-roll):**
   - Insert, delete, move and trim on it ripple. Thus it never has gaps.
   - With **Ripple On** off, it behaves like the other tracks.
@@ -1047,6 +1134,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - The sound of a picture on Vn goes on An. Each next sound track of the file goes on the next audio track (D24).
   - Media without video go there by default (D26).
 - **Track types** (pp. 1099–1100, 3804–3805, 3807):
+  - The Edit page and the Fairlight page have them (pp. 808, 848, 850, 3752, 3807). The Cut chapters do not name them.
   - An audio track has a type:
     - Mono, Stereo, LRC, LCR, LRCS, LCRS and Quad.
     - 5.0, 5.0 Film, 5.1, 5.1 Film, 7.0, 7.0 Film, 7.1 and 7.1 Film.
@@ -1119,11 +1207,13 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
   - A linked clip of another file keeps its channel. Measured in 4 cases, also when that file has fewer channels than the choice.
 - **Track header** (p. 647):
   - A click makes the track the target (D3).
-  - A right-click adds a video or audio track, or removes one (D27). On an audio track it also has Change Track Type to.
+  - A right-click adds a video or audio track, or removes one (p. 679, D27).
+  - On the Edit page, the menu of an audio track also has Change Track Type to (pp. 808, 954, 1100). vidcut has it on the Cut page (not measured there).
 - **Overlapping video:**
   - The highest enabled track is visible (p. 647).
   - A disabled clip, or a track with its video off, shows what is under it.
 - **Linking** (pp. 913–916):
+  - Links, Link Clips and Linked Selection are tools of the Edit page (pp. 913–917). The Cut chapters do not name them.
   - A picture clip and its sound clips are linked. They are one link group.
   - An edit of one clip of a group acts on each clip of the group (p. 3875): move, trim, roll, slip, slide, split, join, delete, speed and paste.
   - Each clip of a group moves and trims by the same amount. Thus a J/L cut stays (§8.7).
@@ -1206,7 +1296,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 - Then the edit that it selected flashes green. It flashes red if the clip there has no media past its edge.
 
 ### 7.2 Edit functions
-- **Smart Insert** (F9 in the Edit page; p. 697):
+- **Smart Insert** (p. 697):
+  - The Cut chapters give it no key. On the Edit page, F9 is Insert at the playhead (pp. 889, 982). vidcut gives F9 to Smart Insert (D13).
   - It inserts at the edit point of the Smart Indicator on the target track, never at any other frame.
   - On Track 1, everything after it moves right by the incoming duration.
 - **Append** (Shift+F12; p. 697): it ignores the playhead, and puts the clip after the last clip.
@@ -1531,10 +1622,10 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
   - A marquee from empty space selects what it touches.
   - A click on empty space, or Ctrl+Shift+A, deselects.
   - Alt+Shift+V selects all clips under the playhead.
-  - Shift+V selects one clip under the playhead (pp. 889, 900, 942).
+  - Shift+V selects one clip under the playhead (Edit page, pp. 889, 900, 942).
     - It takes the lowest track that has a clip there.
     - The manual ties this key to the Source Track Selector of the Edit page. vidcut does not tie it to the source controls ([§7.6](#76-source-controls-pp-896897-968970)).
-  - Ctrl+Left and Ctrl+Right select the previous or the next clip. Ctrl+Up and Ctrl+Down select a clip on another track (pp. 825, 900).
+  - Ctrl+Left and Ctrl+Right select the previous or the next clip. Ctrl+Up and Ctrl+Down select a clip on another track (Edit page, pp. 825, 900).
     - Measured in Resolve 21.2 on one timeline of 3 video and 2 audio tracks, with gaps, a locked track and linked pairs:
       - Ctrl+Right selects the next clip on the same track, also across a gap. Ctrl+Left selects the previous clip.
       - After the last clip of a track, Ctrl+Right selects the clip with the next start on another track.
@@ -1605,6 +1696,7 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
 ### 8.4 Delete (pp. 721, 724–725)
 - Delete removes the selected clips.
 - On Track 1 with Ripple On, it ripples, and the attached clips follow.
+- On the Edit page, the Delete key of a Mac lifts the clips and leaves a gap. Forward Delete ripples (p. 909).
 - With a timeline In/Out set, it removes that range (D68).
 - D disables or enables the video of a clip.
 - Right-click > Mute silences the audio of a clip.
@@ -1614,6 +1706,9 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
 - Join Match Edit Clips (Timeline Actions) joins the parts of a split clip back into one clip (D49).
 
 ### 8.6 Trimming (pp. 693, 716, 718, 726–732)
+- These rules are for the Cut page.
+  - On the Edit page, the tool decides the trim: Selection (A), Trim (T), Dynamic Trim (W) or Blade (B) (pp. 827–828, 950, 1061–1063, 1085).
+  - The Trim tool also slides a clip, and Selection resizes with no ripple (p. 1061).
 - **The pointer position selects the operation:**
   - **Clip edge: resize.**
     - A tooltip shows the frame delta and the new duration.
@@ -1621,7 +1716,7 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
   - **Edit center: roll.**
     - Trim > Roll > Start to Playhead next to a gap moves only the picture edge. The sound stays.
     - `edit.roll` and `edit.roll_to_playhead` do this.
-    - The Trim menu has Roll > Start to Playhead and End to Playhead (p. 1087). These commands choose clips as D4 does.
+    - The Trim menu has Roll > Start to Playhead and End to Playhead (Edit page, p. 1088). These commands choose clips as D4 does.
     - The total duration stays the same.
     - A white overlay shows the available handle media.
   - **Slip handle at the clip center: slip.** Several selected clips slip together.
@@ -1637,6 +1732,7 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
   - The track height does not change. The view goes back at the end of the drag.
   - The audio-only roll (§8.7) and Dynamic Trim do not change the view.
 - **Trim Editor** (pp. 729–730; D52):
+  - On the Edit page, a double-click on an edit opens it in the place of the Source Viewer (pp. 1067–1068).
   - It shows while an edit is selected and the player is stopped.
   - The Viewer shows the last frame of the outgoing clip beside the first frame of the incoming clip.
   - Under these two frames are two filmstrips: the outgoing filmstrip on top, and the incoming filmstrip below it.
@@ -1676,6 +1772,7 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
     - On Track 1, the rest of the duration becomes a gap after the clip. The later clips move by the full amount.
     - On other tracks, the clip runs to the end of its media and overwrites the start of the next clip. No gap is added.
 - **Dynamic Trim** (W, pp. 730–732):
+  - The Edit page has it too (pp. 1085–1086). There, S switches between slip and slide.
   - W toggles the mode, and shows the timeline.
   - The playhead turns yellow.
   - It goes to the selected edit (Out, In or both by U), else to the edit nearest the playhead. The Trim Editor shows that edit.
@@ -2915,6 +3012,7 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
   - Shine Threshold goes from 0 to 1 and is 0.75. Alpha Level Threshold goes from 0 to 1 and is 0.5.
   - Shape And Spread:
     - Spread goes from 0 to 3 and is 0.5.
+    - A timeline file can give a Spread above 3. The glow uses it as it is, with no clamp.
     - H vs V Ratio goes from −1 to 1 and is 0.
     - Relative Spread has Red, Green and Blue. Each goes from 0 to 2 and is 1.
   - Color and Composite:
@@ -2945,6 +3043,7 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
     - Source Recovery goes from 0 to 5 and is 0.
 - **How the glow works:**
   - It works after Zoom and Position, on the pixels of the frame. The mask takes the colors clipped to 0..1.
+  - The picture beyond the frame does not enter the glow.
   - The mask of each color is `m = max(0, c − t) / (1 − t + 0.001)`, with `t` the Shine Threshold.
   - The mask is `M = (1 − t) × m + t × (the mean of the three m)`. Shiny Regions shows `M`.
   - The blur is a Gaussian curve across the frame and then down it, for each color.
@@ -2977,6 +3076,7 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
     - The mirror points are `−g / 2` and the last grid point, from the grid `g × i + g / 2`.
     - The grid across and the grid down are separate. Each follows the largest sigma of the three colors in its direction.
     - `g` becomes 16 at a sigma between 595 and 597.5 pixels. It becomes 32 at a sigma between 1190 and 1200.
+    - It becomes 64 at a sigma between 2350 and 2400.
     - The size of the frame does not change these steps.
     - Only As Seen has no mirror. It multiplies the glow near each frame edge by a soft window.
   - Input Alpha, with the values of a Glow added in the GUI:
@@ -3000,7 +3100,9 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
     - Each octave has its own scale in that direction, so Detail also changes the speed.
   - The grid `g` doubles at each doubling of 596.25 pixels of sigma. This is the middle of Resolve's first step.
   - With a Zoom, the sigma of Secondary Glow takes the same size of the picture as the first sigma.
-  - Resolve's glow differs from vidcut's near the left edge of the frame at Zoom 2, and just past the second step of `g`.
+  - Past the second step of `g`, Resolve's glow is about 0.001 smaller than vidcut's. The cause is not measured.
+  - At Spread 3 and Zoom 2, one render of Resolve has a glow 1.26 times as bright as vidcut's. The cause is not measured.
+  - vidcut takes a Spread up to 10. Its Inspector goes to 3, as Resolve's does. Resolve's largest Spread is not measured.
   - Source Recovery works on the sum of the glows (not measured).
   - Invert Effect on a picture with alpha takes the negative of `c`, as the mask does (not measured).
   - Color Filter values go from 0 to 1000000 (not measured).
@@ -3033,12 +3135,15 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
     - Animate On Every Refresh is off.
     - The Inspector has no Optimized Mode row. The manual (p. 3559) names an Optimized Mode checkbox, on by default.
 - **How the film grain works:**
-  - `n` is the noise of a channel. `O` is Offset. Grain Only shows `G = clip(O + n)`, which does not depend on the picture.
+  - `n` is the noise of a channel. `O` is Offset. Grain Only shows `G = O + n`, which does not depend on the picture.
+    - `G` does not stop at 0 or 1. At Grain Strength 1 and Softness 0, it goes from about −0.36 to 1.27.
   - `c` is the picture's color without its alpha, after Detail Loss. `o` is Opacity. For each channel:
-    - `L = 0.5 + o × (256/255) × F(c) × (G − O)`.
-    - The result is `clip((1 − o) × c + o × f(c, L))`, with `f` the Composite Type.
+    - `L = 0.5 + o × F(c) × clip((256/255) × n, −O, 1 − O)`.
+    - The result is `(1 − o) × c + o × f(c, L)`, with `f` the Composite Type. It does not stop at 0 or 1.
     - Opacity acts twice. So the grain goes with the square of Opacity.
-    - Offset changes the picture only where `G` stops at 0 or 1.
+    - Offset changes the picture only through the clip of `n`.
+    - The clip comes after Softness and after the factor 256/255. Thus Overlay on gray 0.5 at Opacity 1 gives 0.5 − O to 1.5 − O.
+    - This is measured with Overlay on gray 0.5, where `F(c)` is 1. The place of `F(c)` with respect to the clip is not measured.
   - `F` is the tones, on the channel's own value: `F(v) = 2 × (s × Ws + m × Wm + h × Wh)`.
     - `s`, `m` and `h` are Shadows, Midtones and Highlights.
     - `Ws = clamp((0.4005 − v) / 0.299, 0, 1)`, `Wh = clamp((v − 0.5995) / 0.299, 0, 1)` and `Wm = 1 − Ws − Wh`.
@@ -3051,11 +3156,16 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
     - `C` and `W` come from Texture, and `K` comes from Grain Size, by tables. `K` also goes with the height of the fitted picture over 1080.
     - The noise is one continuous field, and each pixel is a sample of it. Thus the parts of `R` above 0.5 cycles for each pixel fold back.
     - With Softness 0, the size of the frame does not change the standard deviation.
-    - Before Softness, its standard deviation is 0.1986 × Grain Strength. Its kurtosis is about 3.25.
+  - The noise is `T(GS × n0)`, pixel by pixel. `GS` is Grain Strength, and `n0` is the noise of the spectrum `R`.
+    - `n0` has a standard deviation of 0.1986 and a kurtosis of about 3.25. Texture does not change its standard deviation.
+    - `T` is odd. Its slope is 1 up to 0.2902. The slope then falls linearly to 0.5263 at 0.4809, and stays 0.5263 above that.
+    - Thus `T` changes only a strong noise. At Grain Strength 1 and Softness 0, the standard deviation is 0.1919 and the kurtosis is 2.78.
+    - `T` is measured at Symmetry 0.5 and Saturation 0. Its place with respect to Symmetry and Saturation is not measured.
   - At Saturation 0 the channels are the same. At 1, they are three separate noises, 1.334 times as strong, and their BT.709 luma is the gray noise.
-  - Red, Green and Blue multiply the noise, after Saturation. They also multiply the shift that Symmetry makes.
+  - Red, Green and Blue multiply the noise, after Saturation and after `T`. They also multiply the shift that Symmetry makes.
   - Symmetry works on the noise of each channel, before Softness. It moves the noise down under 0.5 and up over 0.5, and changes its shape.
   - Softness is a Gaussian curve with a sigma of 5 × Softness^1.5 × the height of the frame / 1080. The edge is a half-sample mirror.
+    - It works after `T`, and before the sum with Offset.
   - The grain stays in the pixels of the frame. Zoom and Position do not move it.
   - Each frame of a clip has its own pattern, from the clip's first frame. A trim does not change it. Freeze keeps the first frame's pattern.
   - A change of Texture, Grain Size, Grain Aspect Ratio or Animate On Every Refresh gives a new pattern.
@@ -3063,20 +3173,22 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
   - vidcut has no Optimized Mode, as the Inspector of Resolve has none.
   - vidcut makes the noise itself. It has the spectrum and the statistics of Resolve's noise, not its pattern ([X18](deviations.md#x18-some-effects-use-a-known-method-and-come-close-to-resolve)).
     - One picture of noise comes from an inverse Fourier transform at the size of the canvas. Each frame reads it at another random shift.
-    - A cubic curve on the noise gives the kurtosis.
+    - A cubic curve on `n0` gives its kurtosis.
   - Symmetry is a table of measured curves, with a step of 0.02 to 0.06. Each curve is a cubic near the middle and a straight line on each side.
     - Resolve gives spikes in the standard deviation at exactly 0.4 and 0.6. vidcut does not copy them ([gotchas](gotchas.md#resolves-renders)).
     - Below Symmetry 0.3, the straight lines are the mirror of those at 1 − Symmetry. Under 0.1 and over 0.9, they stay as at 0.1 and 0.9.
   - vidcut adds the folds of `R` at each frequency of the canvas. Thus the noise keeps its standard deviation before Softness on each frame height.
     - The table of `K` for Grain Size 0 to 0.4 comes from fits to Resolve's renders.
     - The value at Grain Size 0.2156 comes from the 8mm 100D film stock with Softness 0.
+    - The rows of `C` and `W` for Texture 0 to 0.5 come from fits to the spectrum of Resolve's noise.
+    - At Texture 0.1, 0.2 and 0.704, the standard deviation after the default Softness is within 1.2% of Resolve's.
   - A picture with fewer pixels than the frame shows the full-size export, scaled down. The viewer, `frame render --width` and a smaller export draw such pictures.
     - Each of its pixels is the mean of the pixels of the frame that it covers. vidcut puts that mean and Softness into the spectrum of the noise.
+    - `T` then works on that mean. Thus at a Grain Strength above about 0.4, such a picture is not exactly the export, scaled down.
   - A film stock does the same. Undo gives back the name of the stock with its values.
     - A change of Grain Size, Grain Strength, Offset, Symmetry or Softness also shows Custom (not measured).
     - Each film stock sets Saturation to 0. The other 14 stocks are not measured.
     - The 8mm stocks show the names 8mm S1, 8mm 50D, 8mm 100D, 8mm 250D, 8mm 200T and 8mm 500T. 16mm 50D is in the menu too (not measured).
-  - At Grain Strength 1, vidcut's grain has a standard deviation up to 9% larger than Resolve's. At Texture 0.1 and 0.2, it is up to 5% larger.
 - **Vignette.** Its values and their defaults:
   - Operating Mode is Basic or Advanced. Basic is the default.
   - Border Shape is Oval, Triangle, Diamond, Rectangle, Hexagon or Octagon. Oval is the default.
@@ -6198,8 +6310,8 @@ The `key_input_` and `mix_` fields of `grade.set` change the Key Input and a Key
   - Color adds a keyframe to the current node only. A green bar marks its track.
   - vidcut: the Keyframes panel is at the right of the palette. It has a ruler, a Master track and a track for each corrector and each Key Mixer.
   - vidcut: a Parallel Mixer and a Layer Mixer have no track, and they take no keyframes.
-  - vidcut: an All and Color switch at the top of the panel sets the mode. All is the default.
-  - vidcut: the panel has no Sizing mode and no Sizing track. vidcut has no Sizing palette ([todo](todo/color-page.md)).
+  - vidcut: an All, Color and Sizing switch at the top of the panel sets the mode. All is the default.
+  - vidcut: the Sizing track holds the Input Sizing keyframes of the clip ([§8.35](#835-input-sizing-pp-295-3455-3460-34983500)).
   - The header of a node track has an Enable/Disable button, a Lock button and an Auto-Keyframe button (p. 3454).
   - Enable/Disable turns the node off or on. A locked node takes no changes, and the Node Editor shows a lock on it (p. 3454).
   - With Auto-Keyframe on, each change to a value of the node adds a Dynamic keyframe (pp. 3454, 3461).
@@ -6915,6 +7027,11 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - The Qualifier Invert of the Key palette also inverts the key of the palette. The Output Invert inverts the key of the whole node (p. 3263).
   - A qualifier key and a window give the intersection of the two keys (p. 3263).
   - The Key palette has the Qualifier controls (p. 3436).
+  - One click of the picker samples one pixel. A drag samples a range of pixels (p. 3247).
+  - The RGB mode keys a range and a softness of the red, the green and the blue channel (p. 3254).
+  - Each channel has Low, High, Low Soft and High Soft (p. 3255).
+  - The Luma mode keys the luma alone. It is the HSL mode with Hue and Sat off, and it turns off their controls (p. 3255).
+  - The Luma mode has Lum Low, High, Low Soft and High Soft (p. 3256).
 - With YRGB, a Rec.709 timeline and no color management:
   - The usual values are Hue Center 50, Width 100, Soft 0 and Sym 50. Sat and Lum have Low 0, High 100, L.Soft 0 and H.Soft 0. The three switches are on.
   - A new node with HSL and the usual values gives the key 1 at each pixel.
@@ -6938,8 +7055,40 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - Thus a switch that changes nothing, such as Lum off at Low 0 and High 100, changes the soft shape.
   - With a window w in the node, the qualifier key x folds as a key input does ([§8.21](#821-color-page-nodes-pp-33853399-34093415)). x is the key after the Gain, the Offset and the Invert of the row.
     - Matte gives clamp(1 − U(1 − Q(w), 1 − x)). Mask gives clamp(U(Q(w), x)).
+- The RGB and LUM modes, measured on a chart of ramps and flat patches, with the key on the Alpha Output:
+  - The mode buttons at the top right of the palette are HSL, RGB, LUM and 3D, from left to right.
+  - A channel value c of RGB has the place 50 + 25 c on the 0 to 100 scale. Thus 0 to 100 is c −2 to 2, as for Lum.
+  - Each channel has the edges of Sat and Lum (4 cases, max error 5.6e-7).
+  - The RGB key is the smallest key of the channels. It is not the product (3 cases with two or three soft channels on one pixel).
+  - With the three switches on, the RGB key has no Q.
+  - A switch off makes the fields of its channel gray. The key does not use that channel (1 case, with hard edges).
+  - A channel value exactly on a hard edge gave the key 1 in one case and 0 in another. The cause is not measured.
+  - The LUM key is the HSL key with Hue and Sat off. It is Q of the Lum key (3 cases, max error 1.2e-6).
+    - Y has the exact Rec. 601 weights. An HSL key with Hue and Sat off and the same Lum gave the same render (1 case).
+  - One click of the picker on a flat patch:
+    - In RGB, each channel gets Low q − 2, High q + 2, L.Soft 1 and H.Soft 1. q is the place of the channel value (3 cases).
+    - In LUM, Lum gets Low L − 5, High L + 5, L.Soft 2.5 and H.Soft 2.5. L = 50 + 25 Y of the pixel (5 cases).
+    - The LUM values are not rounded. For Y = 0.5835, the key fits Low 59.587.
+    - In LUM, the picker also sets the gray Hue and Sat values. Their rule is not measured.
+  - The Lum fields show 0.1 more than the typed value ([gotchas](gotchas.md#resolves-edits)).
+  - Blur Radius 20 of Matte Finesse blurs an RGB key of a 1920×1080 frame. The blur is a Gaussian with an sd of 2.14 px (1 case).
 - vidcut:
-  - Qualifier at the top of the palette selects the Qualifier palette. It has the HSL mode, with the same key.
+  - Qualifier at the top of the palette selects the Qualifier palette. A switch selects HSL, RGB or LUM. Each mode has the measured key.
+  - RGB shows a Red, a Green and a Blue row. LUM shows the HSL rows with Hue and Sat gray.
+  - `grade.set` with `qualifier_mode` sets the mode. The `qualifier_red_`, `qualifier_green_` and `qualifier_blue_` values set the RGB ranges.
+  - In RGB, the usual values are Low 0, High 100 and soft 0, with the three switches on (not measured).
+  - In RGB with a switch off, the key goes through Q, as in HSL (not measured). With the three switches off, the key is 1.
+  - LUM uses the Lum values of HSL. A change of mode keeps the values of the other modes (not measured).
+  - The picker works in RGB and LUM. A click on the viewer, or `grade.qualifier.pick`, reads one pixel of the picture that comes into the corrector.
+    - The pixel is at the place of the click on the frame. Which picture Resolve reads is not measured: the input or the output of the node.
+    - It sets the ranges as measured, with a value past an end at that end (not measured). It is one undo step.
+    - It leaves the switches. In LUM, it leaves the Hue and Sat values.
+    - A locked node refuses it, as it refuses `grade.set`. The viewer then shows no picker.
+  - Measured against the renders of the RGB and LUM cases above, on the same chart:
+    - The typed RGB and LUM cases give the key within 2.6e-6. The RGB picker cases give it within 1.3e-5.
+    - The LUM picker cases give it within 5.2e-4. In 3 of 5 cases, the Lum values of vidcut are up to 0.001 lower ([todo](todo/color-page.md)).
+    - A channel value exactly on a hard edge gives the key 1. Thus 3 patches of 2 cases differ from Resolve.
+  - The HSL picker, a drag of the picker, the 3D mode and Matte Finesse come later ([todo](todo/color-page.md)).
   - The palette has Invert, and the switch and the four values of each part.
   - The Key palette has the Qualifier row after the Key Output: Invert, Matte, Gain and Offset.
   - `grade.set` with the `qualifier_` values. It refuses a value past an end, and a Soft above 2 times Width.
@@ -6947,10 +7096,9 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
   - A typed Soft stays as it is.
   - The qualifier reads the picture that comes into the corrector. A gray pixel has the hue 0.
   - A qualifier at its usual values gives no key.
-  - Each keyframe of a corrector holds its qualifier. The values blend as the values of the corrector do. The switches and the buttons change on the frame of the next keyframe.
-  - Reset in the Qualifier palette resets the HSL values. Reset in the Key palette also resets the Qualifier row.
-  - The node shows a Qualifier badge when the HSL values are not at their usual values. The Qualifier row counts for the Key badge.
-  - The 3D, RGB and Luma modes, the pickers and Matte Finesse come later ([todo](todo/color-page.md)).
+  - Each keyframe of a corrector holds its qualifier. The values blend as the values of the corrector do. The mode, the switches and the buttons change on the frame of the next keyframe.
+  - Reset in the Qualifier palette resets the mode and the values. Reset in the Key palette also resets the Qualifier row.
+  - The node shows a Qualifier badge when the mode or the values are not at their usual values. The Qualifier row counts for the Key badge.
 
 ### 8.29 Magic Mask (pp. 3281–3289, 3292, 3296–3297)
 
@@ -7968,6 +8116,53 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
 Requests: `grade.set` with `curves`, `curve_intensity`, `hue_vs_hue`, `hue_vs_sat`, `hue_vs_lum`, `lum_vs_sat`, `sat_vs_sat` and `sat_vs_lum`. `grade.clear` with `palette` `curves`.
 
 `gui.page` with `curve_mode` selects the shown curve, and with `curve` the Custom curve that the palette changes. `gui.state` gives both.
+
+### 8.35 Input Sizing (pp. 295, 3455, 3460, 3498–3500)
+
+- The Sizing palette of the Color page has five modes: Edit, Input, Output, Node and Reference Sizing (p. 3498).
+- Input Sizing transforms each clip on its own, for pan and scan (p. 3498).
+  - It is apart from the transform of the Inspector (p. 295).
+  - It comes before the node graph (p. 3498).
+- **The palette** (measured in Resolve Studio 21.2.1):
+  - The header shows "Sizing - Input Sizing". The second of the five mode buttons is on.
+  - The fields and their usual values: Pan 0.000, Tilt 0.000, Zoom 1.000, Rotate 0.000, Width 1.000, Height 1.000, Pitch 0.000, Yaw 0.000.
+  - Two buttons flip the picture: Flip Horizontal and Flip Vertical (p. 3499).
+  - The Blanking group is gray in this mode.
+  - Zoom, Width and Height go from 0.250 to 4.000 (p. 3499).
+  - The reset button at the top right resets every control of the palette (p. 3500).
+- **The transform** (measured, 1920x1080 timeline, 16 renders):
+  - Pan and Tilt are in pixels of the timeline. Plus Pan moves the picture to the right, and plus Tilt moves it up (p. 3498).
+  - Plus Rotate turns the picture clockwise on the screen (p. 3499). Plus Rotation Angle of Edit Sizing turns it counterclockwise.
+  - Zoom, Rotate and the flips act about the middle of the frame.
+  - Pan and Tilt come after them. Zoom, Rotate and the flips do not scale, turn or flip the move.
+  - Width and Height scale the picture across and down, each on its own.
+- **With Edit Sizing:**
+  - Input Sizing acts on the result of Edit Sizing (4 cases).
+  - The two make one transform of the source (p. 295). The picture that Edit Sizing puts outside the frame is not lost.
+  - Thus an Input Sizing that undoes the Edit Sizing gives the source back on each pixel (3 cases: Pan, Rotate and Zoom).
+- **Keyframes:**
+  - The Sizing track of the Keyframe Editor animates pan and scan apart from the color controls (pp. 3455, 3460).
+  - Its Input Sizing track holds the Input Sizing values (p. 3460).
+  - In Sizing mode, a new keyframe goes on the Sizing track only. A blue bar marks the track (p. 3455).
+  - All mode adds a keyframe to every track, also the Sizing track (p. 3455).
+  - The Keyframes panel shows the tracks Master, Corrector 1 and Sizing. Sizing has Edge Blend, Input Sizing, Convergence, Float Window and Auto Align.
+  - The Input Sizing track has no expand arrow. Thus one keyframe holds all the Input Sizing values, and Pan has no track of its own.
+- **vidcut:**
+  - The Sizing palette shows Input Sizing only. It has no mode buttons and no Pitch or Yaw ([todo](todo/color-page.md)).
+  - The palette shows Pan and Tilt in pixels of the timeline. A request gives them in widths and heights of the frame, as Edit Sizing does.
+  - Flip Horizontal and Flip Vertical are the two buttons of the Flip row.
+  - The order is the flips, then Width and Height, then Zoom, then Rotate, then Pan and Tilt (not measured).
+  - The transform goes into the map from the frame to the source, after the Edit Sizing. Thus the picture is sampled once.
+  - A window of the grade moves with the Input Sizing, as it moves with the Edit Sizing (not measured).
+  - The Keyframes panel has a Sizing track under the node tracks, on the grade of a clip. A group grade has no Sizing track.
+  - The switch at the top of the Keyframes panel has All, Color and Sizing.
+  - A keyframe of the Sizing track holds every Input Sizing value. Between two keyframes, the numbers blend as the values of a corrector do (not measured). The flips change on the frame of the next keyframe.
+  - In All mode, the panel adds, moves and deletes the keyframes of the nodes and of the Sizing track in one undo step.
+  - A request with `sizing` acts on the Sizing track only. A request without it acts on the nodes only.
+  - The timeline filter Input Sizing shows the clips with a changed Input Sizing.
+  - The resets of the Inspector (`picture.clear`) keep the Input Sizing and its keyframes.
+
+Requests: `grade.sizing.set`, `grade.clear` with `palette` `sizing`, and `grade.keys.add`, `grade.keys.set`, `grade.keys.move` and `grade.keys.remove` with `sizing`. `picture.get` gives `input_sizing`.
 
 ## 9. Audio (pp. 642, 649–650, 743–744, 771, 773, 778–779)
 
@@ -9590,7 +9785,7 @@ The Audio page follows the Fairlight page of the manual.
   - `clip_filter` of `timeline.set` sets the filter of a timeline. A pick of a filter is an undo step.
   - The Thumbnail timeline of both pages shows only the clips that meet the filter. It numbers them from 1.
   - With a filter on, a red line is under Clips.
-  - vidcut has Graded, Ungraded, Clips with Composition, Clip Color, Marked Clips, Video Effects, Different Frame Rate and Edit Sizing.
+  - vidcut has Graded, Ungraded, Clips with Composition, Clip Color, Marked Clips, Video Effects, Different Frame Rate, Edit Sizing and Input Sizing.
   - A graded clip has a grade that changes its picture, or a grade with keyframes. A clip with a composition has a node other than MediaIn and MediaOut.
   - Marked Clips looks at the markers of the media in the part that the clip shows. Edit Sizing looks at the transform and the crop.
   - The other filters are greyed. Those of features that vidcut does not have are in [gaps](todo/gaps.md).
@@ -9600,7 +9795,8 @@ The Audio page follows the Fairlight page of the manual.
 
 ## 11. Keyboard shortcuts
 
-- The keys come from the Cut chapters (pages in §4–§10). Edit-page keys fill the gaps (†; D13).
+- The table gives the keys of vidcut's Cut page. They come from the Cut chapters (pages in §4–§10). Edit-page keys fill the gaps (†; D13).
+- D13 names the keys that do another thing on the Edit page.
 - The manual's Mac keys have their Linux and Windows names here: Command is Ctrl, and Option is Alt.
 - macOS keeps the keys of the manual.
 - Shortcuts do nothing while a text field has focus, or while a modal question shows.
@@ -9787,7 +9983,8 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
 - **D2. What Split cuts.**
   - Split cuts the selected clips under the playhead, if there are any.
   - Else it cuts every clip under the playhead on every unlocked track.
-  - This is a simplification of Auto Select on the Edit page (p. 950).
+  - This is the rule of the Cut page. The Cut chapters say only that Split cuts at the playhead (p. 723).
+  - On the Edit page, Split cuts the clips of each track with Auto Select on (p. 950). The rule above is a simple form of it.
   - The left halves stay selected.
 - **D3. Target track.**
   - Smart Insert, Ripple Overwrite and Overwrite use the target track.
@@ -9795,6 +9992,8 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - The manual does not say which track Append uses. Append uses Track 1, and its own audio track for sound alone ([§7.2](#72-edit-functions)).
   - Place On Top selects its own track (D24).
   - Source Overwrite selects its own track ([§7.2](#72-edit-functions)).
+  - These are rules of the Cut page. There, a click on the label of a track makes it the target (pp. 643, 696).
+  - On the Edit page, the destination controls of the track headers choose the tracks (pp. 968–970). vidcut has them as the source controls of the Cut page ([§7.6](#76-source-controls-pp-896897-968970)).
 - **D4. Trim Start/End to Playhead.**
   - It applies to the selected clips.
   - With no clip selected, it applies to the Track 1 clip under the playhead.
@@ -9814,6 +10013,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
 - **D9. Lift on Track 1.**
   - Alt+Delete lifts, and leaves the gap, as Alt stops the ripple during a trim.
   - With Ripple On off, Delete also lifts.
+  - The Cut chapters give no lift. On the Edit page, the Delete key of a Mac lifts, and Forward Delete ripples (p. 909).
 - **D10. Overwrite past the end of Track 1.**
   - With Ripple On, it starts at the end of Track 1 instead.
   - Thus Track 1 stays without gaps.
@@ -9825,8 +10025,15 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - The manual gives no range.
   - The volume line of a clip shows this range on its own scale (D77).
 - **D13. Keys.**
-  - Keys that the Cut chapters do not give come from the Edit page.
-  - §11 marks them with †.
+  - **Cut page:** keys that the Cut chapters do not give come from the Edit page. §11 marks them with †.
+    - Not measured: which of these keys the Cut page of Resolve takes ([todo](todo/edit-page.md)).
+  - **Edit page:** the keys of the Edit chapters (pp. 795, 889–890, 967–968, 1069–1070). Some keys of §11 do another thing there:
+    - F9 is Insert at the playhead, not Smart Insert (pp. 889, 982).
+    - A, T and B choose the Selection, Trim and Blade tools (pp. 950, 1069). In vidcut, T shows the Transform handles.
+    - Q goes between the Source Viewer and the Timeline Viewer (p. 795).
+    - V selects the nearest edit on the lowest track with its Source Track Selector on (p. 902). In vidcut, V uses the edits of Track 1 (D36).
+    - The Delete key of a Mac lifts, and Forward Delete ripples (p. 909).
+    - Shift with `,` or `.` moves by a fast nudge, 5 frames at first (pp. 945, 1069–1070). In vidcut, Shift moves 1 second.
 - **D14. J/L cuts at an edit point.**
   - A J/L cut (§8.7) is a roll of the edit between two sound clips on an audio track. The picture cut stays.
   - With a gap on one side, the sound clip on the other side moves its edge alone. It stops at the nearest sound on the track.
@@ -9836,7 +10043,10 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - After Place On Top of sound alone, the playhead moves to the frame after the new clip. After Place On Top of a picture, the playhead stays.
   - The Viewer keeps its mode, so Q reviews the result (p. 696).
   - A drop does not move the playhead.
-  - This is the behavior of the Edit page.
+  - On the Edit page, an overwrite edit moves the playhead to the end of the new clip (p. 898).
+  - The Cut chapters do not say where the playhead goes. They name only Source Overwrite from the Sync Bin (p. 710).
+    - Measured on the Cut page: Place On Top of sound alone, Close Up and Source Overwrite.
+    - Not measured on the Cut page: Smart Insert, Append, Overwrite, Ripple Overwrite, Place On Top of a picture and Paste ([todo](todo/edit-page.md)).
 - **D16. Mark Out includes the frame under the playhead,** as in Resolve.
   - Ranges are stored half-open: O at frame `f` stores `out = f + 1`.
 - **D17. Source Tape In/Out** (p. 692).
@@ -9859,7 +10069,8 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
 - **D20. Keyboard trimming.**
   - With an edit selected (V, U or a click), `,` and `.` trim it by a frame, or with Shift by a second.
   - They trim the Out, the In or both.
-  - They are the nudge keys of the Edit page. The keyboard trimming of the Cut page is Dynamic Trim (D32).
+  - They are the nudge keys of the Edit page (pp. 945, 1069–1070). There, Shift moves 5 frames at first.
+  - The Cut chapters give no such keys. The keyboard trimming of the Cut page is Dynamic Trim (D32). Not measured on the Cut page ([todo](todo/edit-page.md)).
   - On a J/L handle, they move the audio edit, and leave the picture cut (D36).
 - **D21. Following Track 1** (pp. 649, 727).
   - A clip on another track is attached to the Track 1 picture under its first frame.
@@ -10413,6 +10624,7 @@ Each decision applies until the manual or a test shows that Resolve behaves diff
   - The sound continues without a break.
   - Loop is off at the start, and it is not in the project.
 - **D52. When the Trim Editor shows** (§8.6; pp. 729–731).
+  - These are rules of the Cut page. On the Edit page, the Timeline Viewer shows two or four frames during a trim (pp. 1063–1067).
   - The manual opens it with a double-click.
   - Resolve shows it whenever an edit is selected and the player is stopped.
   - A click on the edit, V or a double-click selects an edit.

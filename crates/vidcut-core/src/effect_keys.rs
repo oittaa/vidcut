@@ -109,7 +109,7 @@ fn glow_slot(g: &mut Glow, value: EffectValue) -> Slot<'_> {
             g.alpha_threshold.get_or_insert(Glow::ALPHA_THRESHOLD),
             Glow::UNIT,
         ),
-        V::Spread => (g.spread.get_or_insert(Glow::SPREAD), Glow::SPREADS),
+        V::Spread => (g.spread.get_or_insert(Glow::SPREAD), Glow::MOST_SPREADS),
         V::HvRatio => (g.hv_ratio.get_or_insert(0.0), Glow::RATIOS),
         V::Gain => (g.gain.get_or_insert(Glow::GAIN), Glow::GAINS),
         V::Gamma => (g.gamma.get_or_insert(1.0), Glow::GAMMAS),

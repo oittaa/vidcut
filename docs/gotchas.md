@@ -799,6 +799,12 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - Grade copies and Gallery stills show the same values. A typed Width shows as typed.
   - The renders use the typed value. A render with a typed Soft 20 at Width 10 matches Soft 20 within 2e-4.
   - vidcut does not copy this fault. A typed Soft stays as typed ([spec §8.28](spec.md#828-qualifier-pp-32383256-3263-3436)).
+- **The Lum fields of the qualifier show 0.1 more.**
+  - In the HSL and LUM modes, a typed Lum value shows 0.1 more after the clip is selected again. Typed 20, 80, 10 and 20 showed 20.1, 80.1, 10.1 and 20.1.
+  - A typed Low 55 showed 55.1 at once. A typed High 70 showed 70.0.
+  - The renders use the typed value. With 0.05 or 0.1 more on the four values, the errors are 3.2e-3 or more (3 cases).
+  - The RGB fields show the typed value (2 cases).
+  - vidcut does not copy this fault. A typed value stays as typed ([spec §8.28](spec.md#828-qualifier-pp-32383256-3263-3436)).
 - **Two eases do not stay on the Center and the Offset of a title.**
   - The Center of the Background and the Offset of the Drop Shadow are `POINTF` values.
   - On them, Ease Out on the first key and Ease In on the last key do not stay set.

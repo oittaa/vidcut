@@ -333,6 +333,8 @@ pub enum ClipFilter {
     OtherRate,
     /// The clips with a changed transform or crop.
     Sizing,
+    /// The clips with a changed Input Sizing, on a keyframe or not.
+    InputSizing,
 }
 
 impl ClipFilter {
@@ -5101,6 +5103,11 @@ pub struct Picture {
     /// values with no correction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stabilization: Option<Stabilization>,
+    /// The Input Sizing of the Color page: a transform of the picture
+    /// after its transform and its stabilization, before its effects and
+    /// its grade. Left out at the usual values with no keyframes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_sizing: Option<InputSizing>,
     /// The Pre-Clip grade of the color group of the clip, before its
     /// effects. Only a render plan has it, from the group: a clip leaves it
     /// out.
@@ -5303,6 +5310,121 @@ impl Stabilization {
         self.made
             .as_ref()
             .is_some_and(|m| m.with.normal() == self.values.normal())
+    }
+}
+
+/// The Input Sizing of a clip's picture: its values and its keyframes.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct InputSizing {
+    /// The values before the first keyframe, and with no keyframes.
+    #[serde(flatten)]
+    pub values: Sizing,
+    /// The keyframes of the Sizing track, sorted, one on a frame at most.
+    /// Each holds every value. Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<SizingKey>,
+}
+
+/// The values of an Input Sizing. Each is left out at its usual value.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Sizing {
+    /// How far the picture moves to the right, in widths of the frame,
+    /// after the zoom, the rotation and the flips. Usual: 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pan: f64,
+    /// How far the picture moves up, in heights of the frame, after the
+    /// zoom, the rotation and the flips. Usual: 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub tilt: f64,
+    /// How much larger the picture is drawn about the middle of the frame,
+    /// from 0.25 to 4. Usual: 1.
+    #[serde(default = "Sizing::unit", skip_serializing_if = "Sizing::is_unit")]
+    pub zoom: f64,
+    /// Degrees the picture turns clockwise about the middle of the frame.
+    /// Usual: 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rotate: f64,
+    /// How much wider the picture is drawn, from 0.25 to 4. Usual: 1.
+    #[serde(default = "Sizing::unit", skip_serializing_if = "Sizing::is_unit")]
+    pub width: f64,
+    /// How much taller the picture is drawn, from 0.25 to 4. Usual: 1.
+    #[serde(default = "Sizing::unit", skip_serializing_if = "Sizing::is_unit")]
+    pub height: f64,
+    /// The picture is mirrored left to right. Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flip_horizontal: bool,
+    /// The picture is turned upside down. Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flip_vertical: bool,
+}
+
+impl Default for Sizing {
+    fn default() -> Self {
+        Self {
+            pan: 0.0,
+            tilt: 0.0,
+            zoom: 1.0,
+            rotate: 0.0,
+            width: 1.0,
+            height: 1.0,
+            flip_horizontal: false,
+            flip_vertical: false,
+        }
+    }
+}
+
+impl Sizing {
+    pub const SCALE: (f64, f64) = (0.25, 4.0);
+    pub const REACH: f64 = 4.0;
+
+    fn unit() -> f64 {
+        1.0
+    }
+
+    fn is_unit(v: &f64) -> bool {
+        *v == 1.0
+    }
+
+    pub fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn largest_scale(&self) -> f64 {
+        self.zoom * self.width.max(self.height)
+    }
+}
+
+/// A keyframe of the Input Sizing: every value on one frame.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SizingKey {
+    /// The source frame, counted as the `frame` of a `Keyframe` is.
+    pub frame: i64,
+    pub kind: GradeKeyKind,
+    /// How the blend to the next keyframe starts, from 0 to 10, as the
+    /// `start` of a grade keyframe.
+    pub start: u8,
+    /// How the blend to the next keyframe ends, from 0 to 10, as the `end`
+    /// of a grade keyframe.
+    pub end: u8,
+    /// The values on this frame. The numbers blend into those of the next
+    /// keyframe. The flips change on the frame of the next keyframe.
+    #[serde(default, skip_serializing_if = "Sizing::is_usual")]
+    pub values: Sizing,
+}
+
+impl InputSizing {
+    pub fn is_usual(&self) -> bool {
+        self.values.is_usual() && self.keys.is_empty()
+    }
+
+    pub fn changes(&self) -> bool {
+        !self.values.is_usual() || self.keys.iter().any(|k| !k.values.is_usual())
+    }
+
+    pub fn largest_scale(&self) -> f64 {
+        (self.keys.iter().map(|k| &k.values))
+            .chain(std::iter::once(&self.values))
+            .fold(0.0_f64, |m, v| m.max(v.largest_scale()))
     }
 }
 
@@ -5658,7 +5780,7 @@ pub struct GradeNode {
     /// out at its usual value.
     #[serde(default, skip_serializing_if = "KeyInput::is_usual")]
     pub key_input: KeyInput,
-    /// The HSL qualifier of a corrector. Left out at its usual value.
+    /// The qualifier of a corrector. Left out at its usual value.
     #[serde(default, skip_serializing_if = "Qualifier::is_usual")]
     pub qualifier: Qualifier,
     /// A locked node keeps its grade: the values, the keyframes and the
@@ -6360,17 +6482,37 @@ pub const QUALIFIER_LUMA: [f64; 3] = [0.299, 0.587, 0.114];
 pub const QUALIFIER_CHROMA: [f64; 2] = [1.402, 1.772];
 pub const QUALIFIER_SYM_HARD: [f64; 2] = [30.0, 70.0];
 pub const QUALIFIER_SYM_SPAN: f64 = 20.0;
+pub const QUALIFIER_RGB_PICK: [f64; 2] = [2.0, 1.0];
+pub const QUALIFIER_LUM_PICK: [f64; 2] = [5.0, 2.5];
 
-/// The HSL qualifier of a corrector: a key from the hue, the saturation
-/// and the luminance of the picture that comes into the corrector. The
-/// hue is the angle of the Rec. 601 chroma, the saturation 0.4115 times
-/// its length, and the luminance 0.5 plus a quarter of the Rec. 601 luma.
-/// The values of the ranges are from 0 to 100. The key is the product of
-/// the parts that are on, and 1 with no part on. Each soft edge falls as
-/// a smoothstep. With a window on, in Matte the key is where the qualifier
-/// and the windows both are, and with `mask` where either is.
+/// What a qualifier reads from the picture.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum QualifierMode {
+    /// The hue, the saturation and the luminance.
+    #[default]
+    Hsl,
+    /// The red, the green and the blue. The key is the smallest key of the
+    /// channels that are on.
+    Rgb,
+    /// The luminance alone: `hsl` with the hue and the saturation off.
+    Lum,
+}
+
+/// The qualifier of a corrector: a key from the colors of the picture that
+/// comes into the corrector. In `hsl`, the hue is the angle of the Rec. 601
+/// chroma, the saturation 0.4115 times its length, and the luminance 0.5
+/// plus a quarter of the Rec. 601 luma. In `rgb`, each channel is 0.5 plus
+/// a quarter of its value. The values of the ranges are from 0 to 100. In
+/// `hsl` and `lum`, the key is the product of the parts that are on. In
+/// `rgb`, it is the smallest key of the channels that are on. It is 1 with
+/// no part on. Each soft edge falls as a smoothstep. With a window on, in
+/// Matte the key is where the qualifier and the windows both are, and with
+/// `mask` where either is.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Qualifier {
+    /// What the qualifier reads. Usual: `hsl`.
+    pub mode: QualifierMode,
     /// The middle of the hue range. 3.6 times it is the angle in degrees.
     /// Usual: 50.
     pub hue_center: f64,
@@ -6401,12 +6543,45 @@ pub struct Qualifier {
     pub lum_low_soft: f64,
     /// The soft edge at `lum_high`. Usual: 0.
     pub lum_high_soft: f64,
+    /// The lowest red of the range of `rgb`. Usual: 0.
+    pub red_low: f64,
+    /// The highest red of the range of `rgb`. Usual: 100.
+    pub red_high: f64,
+    /// The soft edge at `red_low`, half below it and half above it.
+    /// Usual: 0.
+    pub red_low_soft: f64,
+    /// The soft edge at `red_high`. Usual: 0.
+    pub red_high_soft: f64,
+    /// The lowest green of the range of `rgb`. Usual: 0.
+    pub green_low: f64,
+    /// The highest green of the range of `rgb`. Usual: 100.
+    pub green_high: f64,
+    /// The soft edge at `green_low`, half below it and half above it.
+    /// Usual: 0.
+    pub green_low_soft: f64,
+    /// The soft edge at `green_high`. Usual: 0.
+    pub green_high_soft: f64,
+    /// The lowest blue of the range of `rgb`. Usual: 0.
+    pub blue_low: f64,
+    /// The highest blue of the range of `rgb`. Usual: 100.
+    pub blue_high: f64,
+    /// The soft edge at `blue_low`, half below it and half above it.
+    /// Usual: 0.
+    pub blue_low_soft: f64,
+    /// The soft edge at `blue_high`. Usual: 0.
+    pub blue_high_soft: f64,
     /// The hue part is on. Usual: on.
     pub hue: bool,
     /// The saturation part is on. Usual: on.
     pub sat: bool,
     /// The luminance part is on. Usual: on.
     pub lum: bool,
+    /// The red part of `rgb` is on. Usual: on.
+    pub red: bool,
+    /// The green part of `rgb` is on. Usual: on.
+    pub green: bool,
+    /// The blue part of `rgb` is on. Usual: on.
+    pub blue: bool,
     /// The key of the qualifier is turned over: 1 minus it. Usual: off.
     pub invert: bool,
     /// The gain of the key of the qualifier in the key of the corrector,
@@ -6426,6 +6601,7 @@ pub struct Qualifier {
 impl Default for Qualifier {
     fn default() -> Self {
         Self {
+            mode: QualifierMode::Hsl,
             hue_center: 50.0,
             hue_width: 100.0,
             hue_soft: 0.0,
@@ -6438,9 +6614,24 @@ impl Default for Qualifier {
             lum_high: 100.0,
             lum_low_soft: 0.0,
             lum_high_soft: 0.0,
+            red_low: 0.0,
+            red_high: 100.0,
+            red_low_soft: 0.0,
+            red_high_soft: 0.0,
+            green_low: 0.0,
+            green_high: 100.0,
+            green_low_soft: 0.0,
+            green_high_soft: 0.0,
+            blue_low: 0.0,
+            blue_high: 100.0,
+            blue_low_soft: 0.0,
+            blue_high_soft: 0.0,
             hue: true,
             sat: true,
             lum: true,
+            red: true,
+            green: true,
+            blue: true,
             invert: false,
             gain: 1.0,
             offset: 0.0,
@@ -6463,7 +6654,7 @@ impl Qualifier {
             && self.mask == usual.mask
     }
 
-    pub fn hsl_usual(&self) -> bool {
+    pub fn palette_usual(&self) -> bool {
         let usual = Self::default();
         Self {
             gain: usual.gain,
@@ -6474,8 +6665,60 @@ impl Qualifier {
         } == usual
     }
 
+    pub fn parts(&self) -> [bool; 3] {
+        match self.mode {
+            QualifierMode::Hsl => [self.hue, self.sat, self.lum],
+            QualifierMode::Lum => [false, false, self.lum],
+            QualifierMode::Rgb => [self.red, self.green, self.blue],
+        }
+    }
+
     pub fn all_on(&self) -> bool {
-        self.hue && self.sat && self.lum
+        self.mode != QualifierMode::Lum && self.parts().iter().all(|on| *on)
+    }
+
+    pub fn place(value: f64) -> f64 {
+        100.0 * (QUALIFIER_LUM_MIDDLE + QUALIFIER_LUM_SCALE * value)
+    }
+
+    pub fn picked(self, rgb: [f64; 3]) -> Option<Self> {
+        let range = |v: f64, [half, soft]: [f64; 2]| {
+            let at = |e: f64| e.clamp(0.0, 100.0);
+            [at(v - half), at(v + half), soft, soft]
+        };
+        match self.mode {
+            QualifierMode::Hsl => None,
+            QualifierMode::Lum => {
+                let [r, g, b] = QUALIFIER_LUMA;
+                let y = r * rgb[0] + g * rgb[1] + b * rgb[2];
+                let [low, high, low_soft, high_soft] = range(Self::place(y), QUALIFIER_LUM_PICK);
+                Some(Self {
+                    lum_low: low,
+                    lum_high: high,
+                    lum_low_soft: low_soft,
+                    lum_high_soft: high_soft,
+                    ..self
+                })
+            }
+            QualifierMode::Rgb => {
+                let [red, green, blue] = rgb.map(|v| range(Self::place(v), QUALIFIER_RGB_PICK));
+                Some(Self {
+                    red_low: red[0],
+                    red_high: red[1],
+                    red_low_soft: red[2],
+                    red_high_soft: red[3],
+                    green_low: green[0],
+                    green_high: green[1],
+                    green_low_soft: green[2],
+                    green_high_soft: green[3],
+                    blue_low: blue[0],
+                    blue_high: blue[1],
+                    blue_low_soft: blue[2],
+                    blue_high_soft: blue[3],
+                    ..self
+                })
+            }
+        }
     }
 
     pub fn with_hue_width(self, width: f64) -> Self {
@@ -6535,6 +6778,29 @@ impl Qualifier {
             self.lum_low_soft,
             self.lum_high_soft,
         )
+    }
+
+    pub fn rgb_edges(&self) -> [[f64; 4]; 3] {
+        [
+            Self::range_edges(
+                self.red_low,
+                self.red_high,
+                self.red_low_soft,
+                self.red_high_soft,
+            ),
+            Self::range_edges(
+                self.green_low,
+                self.green_high,
+                self.green_low_soft,
+                self.green_high_soft,
+            ),
+            Self::range_edges(
+                self.blue_low,
+                self.blue_high,
+                self.blue_low_soft,
+                self.blue_high_soft,
+            ),
+        ]
     }
 }
 
@@ -6600,8 +6866,8 @@ pub struct GradeKey {
     /// the next keyframe. Left out at its usual value, and on a key mixer.
     #[serde(default, skip_serializing_if = "KeyInput::is_usual")]
     pub key_input: KeyInput,
-    /// The HSL qualifier of a corrector on this frame. The numbers blend as
-    /// the values do. The switches, `invert`, `key_invert` and `mask`
+    /// The qualifier of a corrector on this frame. The numbers blend as the
+    /// values do. The mode, the switches, `invert`, `key_invert` and `mask`
     /// change on the frame of the next keyframe. Left out at its usual
     /// value, and on a key mixer.
     #[serde(default, skip_serializing_if = "Qualifier::is_usual")]
@@ -10300,7 +10566,7 @@ pub struct Glow {
     /// shine, from 0 to 1. Usual: 0.5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alpha_threshold: Option<f64>,
-    /// How wide the glow is, from 0 to 3. Usual: 0.5.
+    /// How wide the glow is, from 0 to 10. The Inspector goes to 3. Usual: 0.5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spread: Option<f64>,
     /// Multiplies the spread across by 1 + this and down by 1 − this, from
@@ -10955,6 +11221,7 @@ impl Glow {
     pub const UNIT: (f64, f64) = (0.0, 1.0);
     pub const SPREAD: f64 = 0.5;
     pub const SPREADS: (f64, f64) = (0.0, 3.0);
+    pub const MOST_SPREADS: (f64, f64) = (0.0, 10.0);
     pub const RATIOS: (f64, f64) = (-1.0, 1.0);
     pub const WHITE: [f64; 3] = [1.0; 3];
     pub const RELATIVES: (f64, f64) = (0.0, 2.0);
