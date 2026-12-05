@@ -36,7 +36,6 @@
 - Owner to decide: keep F9, Shift+F10, F12 and Shift+F12 for the edit buttons of the Cut page. Reason: a key is faster than a click.
 - Owner to decide: keep the transport keys with † on the Cut page: Home, End, the arrows, Shift+I and Shift+O. Reason: fast cuts move by key.
 - Owner to decide: keep the volume line on the Cut page, with a drag that sets the clip gain. Reason: it sets levels faster than the Inspector.
-- Measure the playhead on the Cut page after Smart Insert, Append, Overwrite, Ripple Overwrite, Place On Top of a picture and Paste.
 - Measure which keys with † in spec §11 the Cut page takes: F9 to F12, Shift+V, Ctrl and the arrows, R, Home, End, Shift+I and Shift+O.
 - Measure `,` and `.` with an edit selected on the Cut page, and Shift with them on each page.
 - Measure Delete, Backspace, Shift+Backspace and Alt+Delete on the Cut page and on the Edit page.

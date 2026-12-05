@@ -1913,7 +1913,8 @@ impl Workspace {
             }
         }
         if fired.pressed(Action::Paste) && !self.paste_editor_keys() {
-            self.send("edit.paste", json!({}));
+            let insert = self.effects_page.page == Page::Cut && self.snap.clipboard > 0;
+            self.send("edit.paste", json!({ "insert": insert }));
         }
         self.multicam_keys(&fired);
         if fired.pressed(Action::PasteAttributes)
