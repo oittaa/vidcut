@@ -2171,10 +2171,6 @@ impl Workspace {
                     let held = action != Action::BladeTool;
                     self.timeline.tool_hold = held.then_some((action, self.timeline.tool, false));
                     self.timeline.tool = tool;
-                } else if fired.pressed(action)
-                    && let Some(h) = self.timeline.tool_hold.as_mut().filter(|h| h.0 == action)
-                {
-                    h.2 = true;
                 }
             }
         }

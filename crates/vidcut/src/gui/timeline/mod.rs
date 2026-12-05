@@ -137,6 +137,37 @@ fn blade_at(p: &Project, id: &str, scale: &Scale, x: f32, playhead: Option<i64>)
         .map(|_| at)
 }
 
+fn linked_edits(p: &Project, found: Vec<EditSel>) -> Vec<EditSel> {
+    let mut out = found.clone();
+    for e in &found {
+        let Some(t) = p.track(&e.track.id()) else {
+            continue;
+        };
+        for c in t
+            .clips
+            .iter()
+            .filter(|c| c.start == e.at || c.end() == e.at)
+        {
+            let head = c.start == e.at;
+            for id in p.tied(&c.id) {
+                let (Some(x), Some(track)) = (p.clip(&id), TrackRef::of_clip(p, &id)) else {
+                    continue;
+                };
+                let at = if head { x.start } else { x.end() };
+                let s = EditSel {
+                    at,
+                    side: Side::Both,
+                    track,
+                };
+                if !out.iter().any(|y| y.same(&s)) {
+                    out.push(s);
+                }
+            }
+        }
+    }
+    out
+}
+
 fn hit_edit(p: &Project, what: &Hit) -> Option<EditSel> {
     let (id, at, side) = match what {
         Hit::Edge(id, Edge::Head) => (id, p.clip(id)?.start, Side::In),
@@ -4142,6 +4173,9 @@ impl Workspace {
                 Hit::Clip(id) | Hit::Slip(id) => self.click_clip(id, mods, p),
                 Hit::Edge(..) | Hit::Roll { .. } | Hit::AudioEdit { .. } => {
                     if let Some(e) = hit_edit(p, &what) {
+                        if !self.snap.selection.clips.is_empty() {
+                            self.send("selection.set", json!({ "clips": [] }));
+                        }
                         if mods.command {
                             self.timeline.toggle_edit(e);
                         } else {
@@ -5258,8 +5292,12 @@ impl Workspace {
     fn marquee_edits(&mut self, found: Vec<EditSel>, additive: bool) {
         if !additive {
             self.timeline.set_edit(None);
-            self.send("selection.set", json!({ "clips": [], "cues": [] }));
         }
+        self.send("selection.set", json!({ "clips": [], "cues": [] }));
+        let found = match self.shown_project() {
+            Some(p) if self.linked_selection() => linked_edits(&p, found),
+            _ => found,
+        };
         for e in found {
             if !self.timeline.selected_edits().iter().any(|x| x.same(&e)) {
                 self.timeline.toggle_edit(e);

@@ -296,9 +296,14 @@
     - The tracks with Sync Lock on move with it, as with each ripple (p. 910).
     - vidcut: a drag near either edge of a gap ripples it. A gap can shrink to no frames.
   - With the Trim tool, a marquee selects the edit points that join clips, not the clips (p. 1061).
-    - vidcut: it selects both sides of each edit between two clips that touch. Shift or Ctrl adds to the selected edits.
-  - A held A or T changes the tool. When the key comes up, the earlier tool comes back (p. 1063).
-    - vidcut: a key repeat or a drag while the key is down makes a hold. A tap keeps the new tool.
+    - An edit between two clips is selected on both sides, as a roll.
+    - An edit between a clip and a gap is selected too. A nudge moves only the edge of the clip. The gap changes, and nothing after it moves.
+    - The tail of the last clip is selected too.
+    - It also selects the edits of the linked clips, also on a track outside the box.
+    - vidcut: the head of a clip at frame 0 is selected too. Shift or Ctrl adds to the selected edits. With Linked Selection off, the linked edits are not selected.
+  - Edits and clips are not selected together. A click on a clip clears the selected edits, and a click on an edit clears the selected clips. Ctrl and Shift do not change this.
+  - A hold of A or T during a drag switches the tool for that drag. Release goes back to the old tool (p. 1063).
+  - A hold with no drag is a tap.
   - A drag of an edit point between two clips rolls it, also with Selection (p. 1065).
   - In Blade mode, a click on a clip splits it (p. 950).
     - The cut is at the frame under the pointer. With Snap on, the cut snaps to the playhead.
@@ -396,7 +401,7 @@
   - With both sides of an edit selected, E rolls the edit to the playhead (p. 945).
   - With the Trim tool, the lowest video track with Auto Select sets the ripple. The selected edits on the other tracks resize to the playhead (p. 1089).
   - With a clip selected, E slips the frame at the playhead to the start of the clip, with Selection or the Trim tool (p. 1090).
-  - vidcut: a selected edit goes before a selected clip. With the playhead outside the selected clip, E does nothing.
+  - With the playhead outside the selected clip, E does nothing.
 - **Change Clip Speed** (R†): a speed, reversed or not, or a freeze frame, for each selected clip (D48).
   - The Speed Change controls of the Inspector set the same (pp. 736–737).
   - On the Edit page, the window has a Ripple Timeline box. It is off at the first open.

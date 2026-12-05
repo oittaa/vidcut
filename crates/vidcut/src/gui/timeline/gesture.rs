@@ -1786,8 +1786,10 @@ fn edits_marquee(ctx: &Ctx, press: Pos2, pos: Pos2) -> Preview {
         if !rect.intersects(row.rect.rect) {
             continue;
         }
-        for w in t.clips.windows(2).filter(|w| w[0].end() == w[1].start) {
-            let at = w[1].start;
+        let mut cuts: Vec<i64> = t.clips.iter().flat_map(|c| [c.start, c.end()]).collect();
+        cuts.sort_unstable();
+        cuts.dedup();
+        for at in cuts {
             let x = ctx.scale.xf(at);
             if rect.left() <= x && x <= rect.right() {
                 found.push(EditSel {
