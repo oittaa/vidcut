@@ -960,6 +960,7 @@ impl Picture {
         }
         p.effects = self.effects.iter().map(|e| e.sampled(frame)).collect();
         p.grade = self.grade.as_ref().map(|g| g.at(frame).into_owned());
+        p.input_sizing = self.input_sizing.as_ref().map(|s| s.sampled(frame));
         p.clear_keys();
         p
     }
@@ -982,6 +983,9 @@ impl Picture {
         }
         if let Some(g) = &mut self.grade {
             g.clear_keys();
+        }
+        if let Some(s) = &mut self.input_sizing {
+            s.keys.clear();
         }
     }
 
@@ -1111,6 +1115,9 @@ impl Picture {
         if let Some(g) = &mut self.grade {
             g.map_key_frames(conv);
         }
+        if let Some(s) = &mut self.input_sizing {
+            s.map_key_frames(conv);
+        }
     }
 
     pub fn scale_value_times(&mut self, conv: &impl Fn(i64) -> i64, ratio: &impl Fn(i64) -> f64) {
@@ -1133,6 +1140,9 @@ impl Picture {
         if let Some(g) = &mut self.grade {
             g.map_key_frames(|f| new.key_at(old.key_time(f)).round() as i64);
         }
+        if let Some(s) = &mut self.input_sizing {
+            s.map_key_frames(|f| new.key_at(old.key_time(f)).round() as i64);
+        }
     }
 
     pub fn retarget(&mut self, map: impl Fn(i64) -> i64) {
@@ -1146,6 +1156,9 @@ impl Picture {
         }
         if let Some(g) = &mut self.grade {
             g.map_key_frames(&map);
+        }
+        if let Some(s) = &mut self.input_sizing {
+            s.map_key_frames(&map);
         }
     }
 

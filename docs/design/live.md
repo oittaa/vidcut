@@ -633,8 +633,10 @@ The bar and the Jobs button:
 **The Color page** (`Workspace::primaries_panel`).
 
 - The palette shows the current node of the grade of the clip at the playhead. During a drag, it shows the dragged grade (`Graded`).
-  - Primaries, Curves, Qualifier, Window, AI Magic Mask 2 and Key at the top select the palette (`GradePalette`). The Key palette draws the Key Input (`key_input`), the Key Output (`key_output`) and the Qualifier row (`qualifier_key`) of the node.
+  - Primaries, Curves, Qualifier, Window, AI Magic Mask 2, Key and Sizing at the top select the palette (`GradePalette`, `palette_bar`). The Key palette draws the Key Input (`key_input`), the Key Output (`key_output`) and the Qualifier row (`qualifier_key`) of the node.
   - The Qualifier palette draws the HSL values of the node (`qualifier_body`).
+  - The Sizing palette (`Workspace::sizing_palette`) draws the Input Sizing of the clip at the playhead, with no node (`input_sizing::body`).
+    - A field sends `grade.sizing.set` at the end of a drag, or after a typed value, as the Inspector does. Reset sends `grade.clear` with `palette` `sizing`.
   - The Curves palette draws a row of modes (`grade_curves::modes`). The shown mode (`CurveMode`) is in `EffectsPage`, and a click sends `gui.page` with `curve_mode`.
   - In the Custom mode, the palette draws the Custom curves and their Intensity values (`grade_curves::custom`).
     - The curve editor (`grade_curves::editor`) changes the anchors of the shown curve: `curves::added` adds one, and `curves::moved` keeps it between its neighbors.
@@ -769,9 +771,10 @@ The bar and the Jobs button:
   - `Live::measuring` renders the frame on a worker thread first. The edit then reads the result from `BALANCES`.
   - A dragged grade of the same clip gets the same move. Thus the palette does not jump back.
 - The Keyframes panel is at the right of the palette (`Workspace::grade_keys_panel`). Its height follows the palette, and it scrolls by itself. `GradeKeys` holds its mode, the selected keyframes, a drag and a box.
-  - It has a ruler, a Master track and a track for each corrector and each Key Mixer. A click or a drag in the ruler moves the playhead.
+  - It has a ruler, a Master track and a track for each corrector and each Key Mixer. A clip grade also has a Sizing track. A click or a drag in the ruler moves the playhead.
   - A Dynamic keyframe is a diamond, and a Static keyframe is a dot. On the Master track, a frame is a diamond when one of its keyframes is Dynamic.
-  - The All and Color switch (`KeyMode`) sets the nodes that get a new keyframe: each one with a track, or the current node. A bar at the left marks that track.
+  - The All, Color and Sizing switch (`KeyMode`) sets the tracks that get a new keyframe: each track, the current node, or the Sizing track. A bar at the left marks that track.
+  - An act on the Master track sends a request for the nodes and a request with `sizing` (`key_commands`). Each takes only the frames of its own keyframes.
   - Each node track has three buttons at the right of its name: Enable/Disable, Lock and Auto-Keyframe (`Flag`). A click sends `grade.set` with `on`, `locked` or `auto_key`.
   - A drag of a keyframe sends `grade.keys.move` with `by`. The drag picks the keyframe at the press, and `by` is the move of the pointer from the press.
   - A drag from an empty place draws a box in that track. The keyframes in the box become the selection, in red. A drag of a selected keyframe moves the selection of its track.

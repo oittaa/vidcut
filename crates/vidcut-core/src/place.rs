@@ -11,9 +11,9 @@ use crate::model::{
     GradientType, InterpolationSpace, JoinStyle, Mandelbrot, MandelbrotGradient, MappingType, Mask,
     MaskChannel, Media, Merge, MergeEdges, MergeOperator, MosaicBlur, Node, NoiseColoring,
     NumberOutput, PaintMode, Pattern, Picture, PivotType, Plasma, PlasmaOperation, PointOutput,
-    ReferenceTime, Scaling, ShadingElement, Sharpen, SortBy, TextPlus, Tool, Tracker, TrackerMerge,
-    TrackerOperation, TransformGamutMapping, TransformToneMapping, VideoInfo, Vignette,
-    VignetteMode, VignetteShape, WindowMethod,
+    ReferenceTime, Scaling, ShadingElement, Sharpen, Sizing, SortBy, TextPlus, Tool, Tracker,
+    TrackerMerge, TrackerOperation, TransformGamutMapping, TransformToneMapping, VideoInfo,
+    Vignette, VignetteMode, VignetteShape, WindowMethod,
 };
 use crate::motion::Area;
 use crate::render::{Moving, Placed};
@@ -2897,6 +2897,10 @@ fn level(placed: &Placed, frame: (f64, f64), fitted: [f64; 4], extent: Extent) -
     ];
     let (pitch, yaw) = (felt(p.pitch()), felt(p.yaw()));
     let back = leaned(affine, [u0, v0], [k * sx, k * sy], pitch, yaw);
+    let back = match &p.input_sizing {
+        Some(s) => chain(&sized_back(&s.values, frame), &back),
+        None => back,
+    };
     let steadied = placed.steadied();
     Level {
         back: steadied.map_or(back, |s| chain(&back, &s)),
@@ -2916,6 +2920,26 @@ fn level(placed: &Placed, frame: (f64, f64), fitted: [f64; 4], extent: Extent) -
             }
         },
     }
+}
+
+pub fn sized_back(s: &Sizing, (w, h): (f64, f64)) -> [f64; 8] {
+    let flip = |on: bool| if on { -1.0 } else { 1.0 };
+    let zx = flip(s.flip_horizontal) * s.zoom * s.width;
+    let zy = flip(s.flip_vertical) * s.zoom * s.height;
+    let (sin, cos) = s.rotate.to_radians().sin_cos();
+    let (a, b, c, d) = (cos / zx, sin / zx, -sin / zy, cos / zy);
+    let (cx, cy) = (w / 2.0, h / 2.0);
+    let (ox, oy) = (cx + s.pan * w, cy - s.tilt * h);
+    [
+        a,
+        b,
+        cx - a * ox - b * oy,
+        c,
+        d,
+        cy - c * ox - d * oy,
+        0.0,
+        0.0,
+    ]
 }
 
 fn turn_of((sin, cos): (f64, f64), p: f64) -> ((f64, f64), [f64; 2]) {

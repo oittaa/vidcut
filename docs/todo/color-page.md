@@ -1,7 +1,12 @@
 # Color page
 
 - The 3D, RGB and Luma modes of the Qualifier, its pickers, and Matte Finesse.
-- Input Sizing, with its mode and track in the Keyframe Editor.
+- Pitch and Yaw of Input Sizing. Measure their result first.
+- The other modes of the Sizing palette: Edit, Output, Node and Reference Sizing, and the Input Sizing presets.
+- Measure the order of Width, Height and the flips against Rotate in Input Sizing.
+- Measure the filter of Input Sizing, and the place of a stabilization between Edit Sizing and Input Sizing.
+- Measure the blend between two Input Sizing keyframes.
+- Measure whether a window of the grade moves with the Input Sizing.
 - The picker of the Hue and Sat curves: a click or a drag in the viewer adds three points.
 - Find why Resolve reads the hue curves 0.0017 lower and turns Hue vs Hue 0.27° more.
 - Find why two Custom curves of the keyframe cases differ from Resolve by up to 0.04.

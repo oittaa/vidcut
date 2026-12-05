@@ -3547,7 +3547,9 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         all_layers: bool,
         /// With `node`: only the values of this palette go back. Left out:
-        /// all of them.
+        /// all of them. `sizing` takes no `node`: the Input Sizing of the
+        /// clips goes back to its usual values, at the keyframe on or before
+        /// `at` when it has keyframes.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         palette: Option<GradePalette>,
         /// With `node`, in place of `palette`: only the Auto Color tool of
@@ -3997,6 +3999,43 @@ pub enum Request {
         node: u32,
         with: u32,
     },
+    /// Change the Input Sizing of a clip: a transform of its picture after
+    /// its transform and its stabilization, before its effects and its
+    /// grade. With keyframes, the change goes to the keyframe on or before
+    /// `at`. Before the first keyframe, it goes to the values of the clip.
+    /// Without keyframes, `at` changes nothing.
+    #[serde(rename = "grade.sizing.set")]
+    GradeSizingSet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        clip: Option<ClipRef>,
+        /// Left out: the playhead. Needed with keyframes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at: Option<TimeSpec>,
+        /// How far the picture moves to the right, in widths of the frame,
+        /// from -4 to 4.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pan: Option<f64>,
+        /// How far the picture moves up, in heights of the frame, from -4 to
+        /// 4.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tilt: Option<f64>,
+        /// From 0.25 to 4, about the middle of the frame.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        zoom: Option<f64>,
+        /// Degrees clockwise about the middle of the frame.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rotate: Option<f64>,
+        /// From 0.25 to 4.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        width: Option<f64>,
+        /// From 0.25 to 4.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        height: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flip_horizontal: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flip_vertical: Option<bool>,
+    },
     /// Add a keyframe at `at` to a corrector or a key mixer of the grade of
     /// a clip, or with `timeline` of the timeline grade. On a clip, it goes
     /// on the source frame of the clip at `at`. Without `node`, each
@@ -4027,6 +4066,11 @@ pub enum Request {
         /// its windows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<usize>,
+        /// The Input Sizing keyframes of the clip, in the Sizing track, in
+        /// place of the keyframes of the nodes. Not with `timeline`, `layer`,
+        /// `node` or `window`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sizing: bool,
         /// Left out: the playhead.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<TimeSpec>,
@@ -4063,6 +4107,11 @@ pub enum Request {
         /// its windows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<usize>,
+        /// The Input Sizing keyframes of the clip, in the Sizing track, in
+        /// place of the keyframes of the nodes. Not with `timeline`, `layer`,
+        /// `node` or `window`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sizing: bool,
         /// The frames of the keyframes: source frames on a clip, timeline
         /// frames on the timeline grade.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4102,6 +4151,11 @@ pub enum Request {
         /// its windows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<usize>,
+        /// The Input Sizing keyframes of the clip, in the Sizing track, in
+        /// place of the keyframes of the nodes. Not with `timeline`, `layer`,
+        /// `node` or `window`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sizing: bool,
         /// The frames of the keyframes: source frames on a clip, timeline
         /// frames on the timeline grade.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4137,6 +4191,11 @@ pub enum Request {
         /// its windows.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<usize>,
+        /// The Input Sizing keyframes of the clip, in the Sizing track, in
+        /// place of the keyframes of the nodes. Not with `timeline`, `layer`,
+        /// `node` or `window`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sizing: bool,
         /// The frames of the keyframes: source frames on a clip, timeline
         /// frames on the timeline grade.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -6953,6 +7012,8 @@ pub enum GradePalette {
     /// The Magic Mask of the corrector: its clicks, their tracks, Invert
     /// Mask and Quality.
     MagicMask,
+    /// The Input Sizing of the clip.
+    Sizing,
 }
 
 /// The Custom curve that the Curves palette shows, and its link.

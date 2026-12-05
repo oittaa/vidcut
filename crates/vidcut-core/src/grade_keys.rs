@@ -4,7 +4,8 @@ use crate::curves;
 use crate::grade::{CURVE_STEPS, HSL_STEPS};
 use crate::model::{
     Corrector, DynamicsProfile, Grade, GradeKey, GradeKeyKind, GradeNode, GradeTool, GradeWindow,
-    HslCurve, KeyInput, KeyMix, KeyOutput, Qualifier, WindowKey, WindowMove, WindowShape,
+    HslCurve, InputSizing, KeyInput, KeyMix, KeyOutput, Qualifier, Sizing, SizingKey, WindowKey,
+    WindowMove, WindowShape,
 };
 use crate::window_key::{circle_scale, circle_size, linear_scale, linear_size};
 
@@ -858,6 +859,93 @@ impl Keyed for WindowKey {
     }
     fn ease(&self) -> (u8, u8) {
         (self.start, self.end)
+    }
+}
+
+impl Keyed for SizingKey {
+    fn frame(&self) -> i64 {
+        self.frame
+    }
+    fn kind(&self) -> GradeKeyKind {
+        self.kind
+    }
+    fn ease(&self) -> (u8, u8) {
+        (self.start, self.end)
+    }
+}
+
+impl Sizing {
+    pub fn blended(&self, to: &Self, w: f64) -> Self {
+        let mix = |a: f64, b: f64| a + (b - a) * w;
+        Self {
+            pan: mix(self.pan, to.pan),
+            tilt: mix(self.tilt, to.tilt),
+            zoom: mix(self.zoom, to.zoom),
+            rotate: mix(self.rotate, to.rotate),
+            width: mix(self.width, to.width),
+            height: mix(self.height, to.height),
+            ..*self
+        }
+    }
+}
+
+impl InputSizing {
+    pub fn at(&self, frame: f64) -> Sizing {
+        match span(&self.keys, frame) {
+            None => self.values,
+            Some((k, None)) => k.values,
+            Some((k, Some((n, w)))) => k.values.blended(&n.values, w),
+        }
+    }
+
+    pub fn sampled(&self, frame: f64) -> Self {
+        Self {
+            values: self.at(frame),
+            keys: Vec::new(),
+        }
+    }
+
+    pub fn changed_key(&self, frame: i64) -> Option<usize> {
+        changed_key(&self.keys, frame)
+    }
+
+    pub fn values_at_mut(&mut self, frame: i64) -> &mut Sizing {
+        match self.changed_key(frame) {
+            Some(i) => &mut self.keys[i].values,
+            None => &mut self.values,
+        }
+    }
+
+    pub fn key_here(&self, frame: i64, kind: GradeKeyKind, profile: DynamicsProfile) -> SizingKey {
+        SizingKey {
+            frame,
+            kind,
+            start: profile.start,
+            end: profile.end,
+            values: self.at(frame as f64),
+        }
+    }
+
+    pub fn put_key(&mut self, key: SizingKey) {
+        let i = self.keys.partition_point(|k| k.frame < key.frame);
+        match self.keys.get_mut(i).filter(|k| k.frame == key.frame) {
+            Some(k) => *k = key,
+            None => self.keys.insert(i, key),
+        }
+    }
+
+    pub fn marks(&self) -> Vec<(i64, bool)> {
+        (self.keys.iter())
+            .map(|k| (k.frame, k.kind == GradeKeyKind::Dynamic))
+            .collect()
+    }
+
+    pub fn map_key_frames(&mut self, map: impl Fn(i64) -> i64) {
+        for k in &mut self.keys {
+            k.frame = map(k.frame);
+        }
+        self.keys.sort_by_key(|k| k.frame);
+        self.keys.dedup_by_key(|k| k.frame);
     }
 }
 

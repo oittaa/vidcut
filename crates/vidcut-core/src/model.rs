@@ -333,6 +333,8 @@ pub enum ClipFilter {
     OtherRate,
     /// The clips with a changed transform or crop.
     Sizing,
+    /// The clips with a changed Input Sizing, on a keyframe or not.
+    InputSizing,
 }
 
 impl ClipFilter {
@@ -5093,6 +5095,11 @@ pub struct Picture {
     /// values with no correction.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stabilization: Option<Stabilization>,
+    /// The Input Sizing of the Color page: a transform of the picture
+    /// after its transform and its stabilization, before its effects and
+    /// its grade. Left out at the usual values with no keyframes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_sizing: Option<InputSizing>,
     /// The Pre-Clip grade of the color group of the clip, before its
     /// effects. Only a render plan has it, from the group: a clip leaves it
     /// out.
@@ -5295,6 +5302,111 @@ impl Stabilization {
         self.made
             .as_ref()
             .is_some_and(|m| m.with.normal() == self.values.normal())
+    }
+}
+
+/// The Input Sizing of a clip's picture: its values and its keyframes.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct InputSizing {
+    /// The values before the first keyframe, and with no keyframes.
+    #[serde(flatten)]
+    pub values: Sizing,
+    /// The keyframes of the Sizing track, sorted, one on a frame at most.
+    /// Each holds every value. Left out when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<SizingKey>,
+}
+
+/// The values of an Input Sizing. Each is left out at its usual value.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Sizing {
+    /// How far the picture moves to the right, in widths of the frame,
+    /// after the zoom, the rotation and the flips. Usual: 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pan: f64,
+    /// How far the picture moves up, in heights of the frame, after the
+    /// zoom, the rotation and the flips. Usual: 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub tilt: f64,
+    /// How much larger the picture is drawn about the middle of the frame,
+    /// from 0.25 to 4. Usual: 1.
+    #[serde(default = "Sizing::unit", skip_serializing_if = "Sizing::is_unit")]
+    pub zoom: f64,
+    /// Degrees the picture turns clockwise about the middle of the frame.
+    /// Usual: 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rotate: f64,
+    /// How much wider the picture is drawn, from 0.25 to 4. Usual: 1.
+    #[serde(default = "Sizing::unit", skip_serializing_if = "Sizing::is_unit")]
+    pub width: f64,
+    /// How much taller the picture is drawn, from 0.25 to 4. Usual: 1.
+    #[serde(default = "Sizing::unit", skip_serializing_if = "Sizing::is_unit")]
+    pub height: f64,
+    /// The picture is mirrored left to right. Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flip_horizontal: bool,
+    /// The picture is turned upside down. Usual: off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flip_vertical: bool,
+}
+
+impl Default for Sizing {
+    fn default() -> Self {
+        Self {
+            pan: 0.0,
+            tilt: 0.0,
+            zoom: 1.0,
+            rotate: 0.0,
+            width: 1.0,
+            height: 1.0,
+            flip_horizontal: false,
+            flip_vertical: false,
+        }
+    }
+}
+
+impl Sizing {
+    pub const SCALE: (f64, f64) = (0.25, 4.0);
+    pub const REACH: f64 = 4.0;
+
+    fn unit() -> f64 {
+        1.0
+    }
+
+    fn is_unit(v: &f64) -> bool {
+        *v == 1.0
+    }
+
+    pub fn is_usual(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// A keyframe of the Input Sizing: every value on one frame.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct SizingKey {
+    /// The source frame, counted as the `frame` of a `Keyframe` is.
+    pub frame: i64,
+    pub kind: GradeKeyKind,
+    /// How the blend to the next keyframe starts, from 0 to 10, as the
+    /// `start` of a grade keyframe.
+    pub start: u8,
+    /// How the blend to the next keyframe ends, from 0 to 10, as the `end`
+    /// of a grade keyframe.
+    pub end: u8,
+    /// The values on this frame. The numbers blend into those of the next
+    /// keyframe. The flips change on the frame of the next keyframe.
+    #[serde(default, skip_serializing_if = "Sizing::is_usual")]
+    pub values: Sizing,
+}
+
+impl InputSizing {
+    pub fn is_usual(&self) -> bool {
+        self.values.is_usual() && self.keys.is_empty()
+    }
+
+    pub fn changes(&self) -> bool {
+        !self.values.is_usual() || self.keys.iter().any(|k| !k.values.is_usual())
     }
 }
 

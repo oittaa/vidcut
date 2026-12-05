@@ -144,6 +144,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("grade.keys.set", &["clip"]),
     ("grade.keys.move", &["clip"]),
     ("grade.keys.remove", &["clip"]),
+    ("grade.sizing.set", &["clip"]),
     ("grade.window.add", &["shape", "clip"]),
     ("grade.window.set", &["window", "clip"]),
     ("grade.window.remove", &["window", "clip"]),
@@ -327,7 +328,7 @@ const GROUPS: &[(&str, &str)] = &[
     ("grade.input", "Inputs of the mixers of a grade"),
     (
         "grade.keys",
-        "Keyframes of the correctors and key mixers of a grade",
+        "Keyframes of the correctors and key mixers of a grade, and of the Input Sizing",
     ),
     (
         "grade.mask",
@@ -336,6 +337,10 @@ const GROUPS: &[(&str, &str)] = &[
     (
         "grade.shared",
         "Shared nodes: correctors with copies in clip grades",
+    ),
+    (
+        "grade.sizing",
+        "The Input Sizing of a clip: its pan, tilt, zoom and rotation",
     ),
     ("grade.window", "Windows of the correctors of a grade"),
     (

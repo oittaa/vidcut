@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use vidcut_av::screen::{ShotsOf, ShotsWanted};
 use vidcut_core::model::{
     BlendMode, Corrector, Grade, GradeLink, GradeNode, GradeTool, GradeWindow, KeyInput, KeyMix,
-    KeyOutput, MATTE_KEYS, Picture, Project, Qualifier, Settings, SharedNode, WindowKind,
+    KeyOutput, MATTE_KEYS, Picture, Project, Qualifier, Settings, SharedNode, Sizing, WindowKind,
 };
 use vidcut_core::ops::color_groups;
 use vidcut_core::ops::grade::{GradeOf, checked, corrector_checked, printed, taken_out};
@@ -1626,6 +1626,24 @@ fn layer_dots(ui: &mut Ui, room: Rect, choice: &GradeChoice) -> Option<(GradeLev
     picked
 }
 
+fn palette_bar(ui: &mut Ui, palette: GradePalette) -> Option<GradePalette> {
+    let mut picked = None;
+    for (p, text) in [
+        (GradePalette::Primaries, "Primaries"),
+        (GradePalette::Curves, "Curves"),
+        (GradePalette::Qualifier, "Qualifier"),
+        (GradePalette::Window, "Window"),
+        (GradePalette::MagicMask, "AI Magic Mask 2"),
+        (GradePalette::Key, "Key"),
+        (GradePalette::Sizing, "Sizing"),
+    ] {
+        if ui.selectable_label(palette == p, text).clicked() && palette != p {
+            picked = Some(p);
+        }
+    }
+    picked
+}
+
 fn grade_switch(ui: &mut Ui, choice: &GradeChoice) -> Option<(GradeLevel, usize)> {
     let levels = levels(choice);
     let mut picked = None;
@@ -2302,7 +2320,52 @@ impl Workspace {
         vidcut_core::ops::gallery::color_clip(p, self.snap.timeline.position)
     }
 
+    fn sizing_palette(&mut self, ui: &mut Ui) {
+        let id = self.color_clip();
+        let shown = (self.project()).zip(id.as_deref()).and_then(|(p, id)| {
+            let c = p.clip(id)?;
+            let s = c.picture.as_ref().and_then(|pic| pic.input_sizing.as_ref());
+            let at = c.content_at(self.snap.timeline.position) as f64;
+            let [w, h] = p.frame_size();
+            Some((s.map_or_else(Sizing::default, |s| s.at(at)), (w, h)))
+        });
+        let mut picked = None;
+        let mut reset = false;
+        ui.horizontal(|ui| {
+            ui.strong("Input Sizing");
+            ui.separator();
+            picked = palette_bar(ui, GradePalette::Sizing);
+            ui.separator();
+            if shown.is_some() {
+                reset = ui.button("Reset").clicked();
+            }
+        });
+        if let Some(p) = picked {
+            self.send("gui.page", json!({"page": Page::Color, "palette": p}));
+        }
+        let (Some(id), Some((values, size))) = (id, shown) else {
+            ui.label("No Clip at the Playhead");
+            return;
+        };
+        let at = self.snap.timeline.position;
+        if reset {
+            let params = json!({"clips": [id], "palette": GradePalette::Sizing, "at": at});
+            self.send("grade.clear", params);
+            return;
+        }
+        let mut change = super::input_sizing::body(ui, &values, size);
+        if !change.is_empty() {
+            change.insert("clip".into(), json!(id));
+            change.insert("at".into(), json!(at));
+            self.send("grade.sizing.set", Value::Object(change));
+        }
+    }
+
     fn palette(&mut self, ui: &mut Ui) -> bool {
+        if self.effects_page.palette == GradePalette::Sizing {
+            self.sizing_palette(ui);
+            return false;
+        }
         let level = self.shown_level();
         let choice = self.grade_choice();
         let mut picked = None;
@@ -2371,18 +2434,7 @@ impl Workspace {
             ui.strong(name);
             ui.label(format!("Node {n:02}"));
             ui.separator();
-            for (p, text) in [
-                (GradePalette::Primaries, "Primaries"),
-                (GradePalette::Curves, "Curves"),
-                (GradePalette::Qualifier, "Qualifier"),
-                (GradePalette::Window, "Window"),
-                (GradePalette::MagicMask, "AI Magic Mask 2"),
-                (GradePalette::Key, "Key"),
-            ] {
-                if ui.selectable_label(palette == p, text).clicked() && palette != p {
-                    palette_picked = Some(p);
-                }
-            }
+            palette_picked = palette_bar(ui, palette);
             ui.separator();
             if palette != GradePalette::Primaries {
                 reset = ui.button("Reset").clicked();
@@ -2532,7 +2584,9 @@ impl Workspace {
                 }
                 None
             }
-            GradePalette::Primaries => primaries_body(ui, (&g, mode), &mut changes),
+            GradePalette::Primaries | GradePalette::Sizing => {
+                primaries_body(ui, (&g, mode), &mut changes)
+            }
         };
         if let Some(e) = curve_edit {
             self.send("gui.page", json!({"page": Page::Color, "curve": e}));

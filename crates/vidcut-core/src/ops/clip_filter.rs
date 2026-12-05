@@ -77,6 +77,9 @@ pub fn admits(p: &Project, c: &Clip, f: &ClipFilter) -> bool {
         ClipFilter::Effects => picture.is_some_and(|x| !x.effects.is_empty()),
         ClipFilter::OtherRate => media.is_some_and(|m| m.rate(p.fps()) != p.fps()),
         ClipFilter::Sizing => picture.is_some_and(|p| sizing(p)),
+        ClipFilter::InputSizing => {
+            (picture.and_then(|x| x.input_sizing.as_ref())).is_some_and(|s| s.changes())
+        }
     }
 }
 

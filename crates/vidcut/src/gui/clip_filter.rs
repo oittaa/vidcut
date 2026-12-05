@@ -52,8 +52,8 @@ pub(super) fn menu(ui: &mut egui::Ui, now: &ClipFilter) -> Option<ClipFilter> {
     item(ui, now, ClipFilter::OtherRate, "Different Frame Rate", p);
     ui.separator();
     item(ui, now, ClipFilter::Sizing, "Edit Sizing", p);
+    item(ui, now, ClipFilter::InputSizing, "Input Sizing", p);
     for name in [
-        "Input Sizing",
         "Common Media Pool Source",
         "Clips in Bin",
         "Matte Nodes",
