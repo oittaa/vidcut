@@ -6872,6 +6872,7 @@ Requests: `grade.window.add`, `grade.window.set`, `grade.window.remove`, `grade.
     - The pixel is at the place of the click on the frame. Which picture Resolve reads is not measured: the input or the output of the node.
     - It sets the ranges as measured, with a value past an end at that end (not measured). It is one undo step.
     - It leaves the switches. In LUM, it leaves the Hue and Sat values.
+    - A locked node refuses it, as it refuses `grade.set`. The viewer then shows no picker.
   - Measured against the renders of the RGB and LUM cases above, on the same chart:
     - The typed RGB and LUM cases give the key within 2.6e-6. The RGB picker cases give it within 1.3e-5.
     - The LUM picker cases give it within 5.2e-4. In 3 of 5 cases, the Lum values of vidcut are up to 0.001 lower ([todo](todo/color-page.md)).

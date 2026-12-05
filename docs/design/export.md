@@ -1234,7 +1234,7 @@ The grade of a clip (`model::Grade`, the `grade.set` request, the Color page):
   - Legacy mode runs `auto_color::balance` in `vidcut-core` to give Lift and Gain (`AutoResult::Legacy`).
   - `ops::grade::auto_color` writes the `AutoColor` tool in neural mode, or Lift and Gain in legacy mode.
 - `grade.qualifier.pick` is the picker of the RGB and LUM modes ([spec §8.28](../spec.md#828-qualifier-pp-32383256-3263-3436)):
-  - `editor::qualifier_pick_looks` makes the `RenderPlan` of one frame, as for Auto Color in neural mode (`node_input_plan`). The corrector is at its usual values, and the plan stops at the node.
+  - `editor::qualifier_pick_looks` makes the `RenderPlan` of one frame, as for Auto Color in neural mode (`node_input_plan`). The corrector is at its usual values, and the plan stops at the node. A locked node gets an error before the render.
   - `Env::picked_color` renders that frame in float and reads the pixel at `place`. `PICKS` keeps recent results keyed by plan and place.
   - `Qualifier::picked` sets the ranges around the place of the pixel (`Qualifier::place`), with `QUALIFIER_RGB_PICK` or `QUALIFIER_LUM_PICK`. `ops::grade::qualifier_pick` writes them as `grade.set` does.
 - The Auto Color tool (`Corrector::auto_color`) holds `exposure` and `white` numbers (`grade_auto`).

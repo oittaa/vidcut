@@ -3276,7 +3276,9 @@ impl Workspace {
         };
         let frame = self.grade_frame(&of);
         let grade = self.held_grade(&of, n).unwrap_or(&stored);
-        let corrector = grade.node(n).is_some_and(|d| !d.tool.is_mixer());
+        let corrector = grade
+            .node(n)
+            .is_some_and(|d| !d.tool.is_mixer() && !d.locked);
         let mode = qualifier_held(grade, n, frame).map(|q| q.mode);
         if of.clip().is_none()
             || !corrector

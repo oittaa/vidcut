@@ -905,7 +905,7 @@ pub(super) fn node(g: &mut Grade, n: u32) -> Result<&mut GradeNode> {
     g.node_mut(n).ok_or_else(|| no_node(n))
 }
 
-pub(super) fn locked(n: u32) -> Error {
+pub(crate) fn locked(n: u32) -> Error {
     Error::invalid(format!("node {n} is locked"))
 }
 

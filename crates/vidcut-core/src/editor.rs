@@ -9945,6 +9945,9 @@ fn node_input_plan(
     let frame = ops::grade::frame_of(p, of, t)?;
     let mut g = ops::grade::stored(p, of)?.at(frame as f64).into_owned();
     let d = g.node_mut(n).ok_or_else(|| ops::grade::no_node(n))?;
+    if d.locked {
+        return Err(ops::grade::locked(n));
+    }
     let q = d.qualifier;
     match &mut d.tool {
         crate::model::GradeTool::Corrector(c) => reset(c, &q)?,

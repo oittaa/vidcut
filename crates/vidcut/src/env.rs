@@ -534,8 +534,10 @@ impl Env for AvEnv {
         let (w, h, pixels) =
             vidcut_av::export::still::floats_sized(piece, plan.fps, size, colors, decoder.as_ref())
                 .map_err(av_error)?;
-        let at =
-            |v: f64, n: u32| ((v * f64::from(n)).floor().max(0.0) as usize).min(n as usize - 1);
+        if w == 0 || h == 0 {
+            return Err(Error::invalid("the picture has no pixels"));
+        }
+        let at = |v: f64, n: u32| ((v * f64::from(n)) as usize).min(n as usize - 1);
         let (x, y) = (at(place[0], w), at(place[1], h));
         let color = (pixels.get(y * w as usize + x))
             .map(|c| c.map(f64::from))
