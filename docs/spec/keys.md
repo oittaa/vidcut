@@ -153,6 +153,8 @@
 | Ctrl+Alt+G | Color page: Grab Still ([§8.31](color-grades.md#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405)) |
 | Alt+1 to Alt+8 | Color page: Save Memory A to H ([§8.31](color-grades.md#831-gallery-and-apply-grade-pp-3050-33323348-33613366-3400-3405)) |
 | = / − | Color page: Apply Grade From One Clip Prior / Two Clips Prior ([§8.32](color-grades.md#832-copying-grades-between-clips-pp-33613364-3464)) |
+| Ctrl+T / Alt+T / Ctrl+Alt+T | Color page: Track Forward / Track Reverse / Track Stop of the current window ([§8.23](color-windows.md#823-windows-pp-32653279)) |
+| Alt+Right / Alt+Left | Color page: track the current window one frame forward / in reverse ([§8.23](color-windows.md#823-windows-pp-32653279)) |
 | Ctrl+A / Ctrl+Shift+A | Select all / deselect all |
 | Alt+Shift+V | Select clips under the playhead |
 | Shift+V† | Select one clip under the playhead (§8.1) |

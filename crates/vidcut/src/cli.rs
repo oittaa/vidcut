@@ -162,6 +162,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("grade.window.paste", &["clip"]),
     ("grade.window.track.set", &["window", "clip"]),
     ("grade.window.track.clear", &["window", "clip"]),
+    ("grade.window.track.run", &["window", "clip"]),
     ("grade.window.move.add", &["window", "clip"]),
     ("grade.window.move.remove", &["window", "clip"]),
     ("gallery.remove", &["stills"]),

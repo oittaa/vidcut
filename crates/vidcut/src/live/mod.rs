@@ -39,7 +39,7 @@ pub use player::MakeOutput;
 pub use snapshot::*;
 pub use vidcut_av::thumbs::Image;
 
-use crate::env::{AvEnv, Handed};
+use crate::env::{AvEnv, Hand, Handed};
 use crate::ipc::{self, Instance};
 use crate::paths;
 use crate::threads::Work;
@@ -107,6 +107,8 @@ pub enum GuiChange {
     Curve(vidcut_core::request::CurveEdit),
     CurveMode(vidcut_core::request::CurveMode),
     Window(usize),
+    TrackerFinds(Vec<vidcut_core::model::WindowFind>),
+    TrackerFrame(bool),
     MaskSettings(bool),
     MaskOverlay(bool),
     ShowStrokes(bool),
@@ -205,6 +207,8 @@ pub struct GuiState {
     pub curve: vidcut_core::request::CurveEdit,
     pub curve_mode: vidcut_core::request::CurveMode,
     pub window: usize,
+    pub tracker_finds: Vec<vidcut_core::model::WindowFind>,
+    pub tracker_frame: bool,
     pub mask_settings: bool,
     pub mask_overlay: bool,
     pub show_strokes: bool,
@@ -2399,7 +2403,8 @@ impl Live {
                         }
                         ReframeLook::Track(t) => {
                             let (media, plan, follow, download) = t.as_ref();
-                            handed.push(env.track(media, plan, follow.clone(), *download)?);
+                            let (key, track) = env.track(media, plan, follow.clone(), *download)?;
+                            handed.push((key, Hand::Track(track)));
                         }
                     }
                 }
@@ -2411,7 +2416,22 @@ impl Live {
             return Some(Box::new(move || {
                 let env = AvEnv::new();
                 let found = looks.iter().map(|(media, plan, follow, download)| {
-                    env.track(media, plan, follow.clone(), *download)
+                    let (key, track) = env.track(media, plan, follow.clone(), *download)?;
+                    Ok((key, Hand::Track(track)))
+                });
+                found.collect()
+            }));
+        }
+        if let Request::GradeWindowTrackRun { .. } = &envelope.request {
+            let looks = vidcut_core::editor::window_track_looks(p, &envelope.request, playhead);
+            if looks.is_empty() {
+                return None;
+            }
+            return Some(Box::new(move || {
+                let env = AvEnv::new();
+                let found = looks.iter().map(|(media, plan, look)| {
+                    let (key, flow) = env.window_flow(media, plan, look.clone())?;
+                    Ok((key, Hand::Flow(flow)))
                 });
                 found.collect()
             }));
@@ -4065,6 +4085,8 @@ impl Live {
                 curve,
                 curve_mode,
                 window,
+                tracker_finds,
+                tracker_frame,
                 mask_settings,
                 mask_overlay,
                 show_strokes,
@@ -4082,6 +4104,8 @@ impl Live {
                     .chain(curve.map(GuiChange::Curve))
                     .chain(curve_mode.map(GuiChange::CurveMode))
                     .chain(window.map(GuiChange::Window))
+                    .chain(tracker_finds.map(GuiChange::TrackerFinds))
+                    .chain(tracker_frame.map(GuiChange::TrackerFrame))
                     .chain(mask_settings.map(GuiChange::MaskSettings))
                     .chain(mask_overlay.map(GuiChange::MaskOverlay))
                     .chain(show_strokes.map(GuiChange::ShowStrokes))
@@ -4427,6 +4451,16 @@ impl Live {
                     None => Step::Now(self.edit(envelope, job.origin)),
                 }
             }
+            Request::GradeWindowTrackRun { .. } if !envelope.dry_run => {
+                let envelope = self.tracker_bound(envelope);
+                match self.measuring(&envelope) {
+                    Some(measure) => {
+                        let title = "Track Window".into();
+                        Step::Encode(measure, Box::new(envelope), title, "window_track")
+                    }
+                    None => Step::Now(self.edit(envelope, job.origin)),
+                }
+            }
             Request::PictureStabilize { .. } if !envelope.dry_run => {
                 match self.measuring(&envelope) {
                     Some(measure) => {
@@ -4462,6 +4496,7 @@ impl Live {
             | Request::GradeMaskClear { .. }
             | Request::GradeMaskTrack { .. }
             | Request::GradeMaskRetrack { .. }
+            | Request::GradeWindowTrackRun { .. }
             | Request::MotionFind { .. }
             | Request::MotionTrack { .. }
             | Request::PictureStabilize { .. }
@@ -4678,6 +4713,35 @@ impl Live {
             picked: vidcut_core::ops::attributes::picked_at_open(&source),
             copy: self.copies,
         }))
+    }
+
+    fn tracker_bound(&self, mut envelope: Envelope) -> Envelope {
+        let Request::GradeWindowTrackRun {
+            clip, at, finds, ..
+        } = &mut envelope.request
+        else {
+            return envelope;
+        };
+        if finds.is_none() {
+            *finds = self.renderer.gui_state().map(|s| s.tracker_finds);
+        }
+        let Some(p) = self.project.as_ref().map(|o| o.project()) else {
+            return envelope;
+        };
+        let playhead = Some(self.player.position(TIMELINE));
+        if let Some(r) = clip
+            && let Ok(id) = vidcut_core::editor::resolve_clip(p, r, playhead)
+        {
+            *r = id;
+        }
+        let frame = match at {
+            Some(spec) => p.time_context(playhead).resolve(spec).ok(),
+            None => playhead,
+        };
+        if let Some(f) = frame {
+            *at = Some(TimeSpec::Frames(f));
+        }
+        envelope
     }
 
     fn edit_at(
@@ -6963,6 +7027,7 @@ fn runs_long(r: &Request) -> bool {
         | Request::GradeMaskClear { .. }
         | Request::GradeMaskTrack { .. }
         | Request::GradeMaskRetrack { .. }
+        | Request::GradeWindowTrackRun { .. }
         | Request::MotionTrack { .. }
         | Request::PictureStabilize { .. }
         | Request::PictureReframe { .. }

@@ -1,14 +1,15 @@
 use std::f64::consts::TAU;
 
 use eframe::egui::{self, Color32, CursorIcon, PointerButton, Pos2, Response, Shape, Stroke, Vec2};
-use vidcut_core::model::{CurvePoint, Grade, GradeWindow, WindowShape};
+use vidcut_core::model::{CurvePoint, Grade, GradeNode, GradeWindow, WindowMove, WindowShape};
 use vidcut_core::ops::grade::GradeOf;
 use vidcut_core::ops::grade_windows::{POLYGON_LEAST, POLYGON_MOST};
 use vidcut_core::place::{ahead, apply};
 use vidcut_core::request::{GradePalette, Page};
+use vidcut_core::stabilize::{Matrix, SAME, inverse};
 use vidcut_core::window_key::{
     CIRCLE_RADIUS, GRADIENT_SOFT_STEP, Outline, PAN_STEP, SOFT_STEP, Shaped, circle_scale,
-    circle_size, linear_scale, origin, shaped, traced,
+    circle_size, linear_scale, on_pixels, origin, shaped, traced,
 };
 
 use super::grade_windows::{PERCENT, TURN};
@@ -45,16 +46,38 @@ const OTHER_HANDLE: Color32 = Color32::from_rgb(80, 80, 80);
 const OTHER_SOFT: Color32 = Color32::from_rgb(140, 140, 140);
 const GUIDE: Color32 = Color32::from_rgb(150, 150, 150);
 
+#[derive(Clone)]
 pub(super) struct Framing {
     pub(super) windows: [f64; 8],
     pub(super) frame: [f64; 2],
     pub(super) origin: Pos2,
     pub(super) scale: Vec2,
+    pub(super) track: Matrix,
+    pub(super) back: Matrix,
+}
+
+fn through(m: &Matrix, [x, y]: [f64; 2]) -> [f64; 2] {
+    let z = m[6] * x + m[7] * y + m[8];
+    let z = if z.abs() < 1e-9 { 1e-9 } else { z };
+    [
+        (m[0] * x + m[1] * y + m[2]) / z,
+        (m[3] * x + m[4] * y + m[5]) / z,
+    ]
 }
 
 impl Framing {
-    pub(super) fn screen(&self, [qx, qy]: [f64; 2]) -> Pos2 {
+    fn tracked(&self, track: Option<Matrix>) -> Self {
+        let track = track.map_or(SAME, |m| on_pixels(&m, self.frame));
+        Self {
+            track,
+            back: inverse(&track),
+            ..self.clone()
+        }
+    }
+
+    pub(super) fn screen(&self, q: [f64; 2]) -> Pos2 {
         let [w, h] = self.frame;
+        let [qx, qy] = through(&self.track, q);
         let [x, y] = ahead(&self.windows, [qx / w, qy / h]);
         let at = egui::vec2(
             (x + 0.5) as f32 * self.scale.x,
@@ -67,7 +90,7 @@ impl Framing {
         let x = f64::from((p.x - self.origin.x) / self.scale.x) - 0.5;
         let y = f64::from((p.y - self.origin.y) / self.scale.y) - 0.5;
         let [u, v] = apply(&self.windows, [x, y]);
-        [u * self.frame[0], v * self.frame[1]]
+        through(&self.back, [u * self.frame[0], v * self.frame[1]])
     }
 
     fn per_screen(&self, at: [f64; 2]) -> f64 {
@@ -873,35 +896,32 @@ struct Seen {
     index: usize,
     shaped: Shaped,
     drawn: Drawn,
+    framing: Framing,
 }
 
-fn grips_at<'a>(
-    seen: impl Iterator<Item = &'a Seen>,
-    framing: &Framing,
-    p: Pos2,
-) -> Option<(usize, Grip)> {
+fn grips_at<'a>(seen: impl Iterator<Item = &'a Seen>, p: Pos2) -> Option<(usize, Grip)> {
     seen.flat_map(|s| {
-        (s.drawn.grips.iter()).map(move |(g, _, q)| (s.index, *g, framing.screen(*q).distance(p)))
+        (s.drawn.grips.iter()).map(move |(g, _, q)| (s.index, *g, s.framing.screen(*q).distance(p)))
     })
     .filter(|(_, _, d)| *d <= GRIP)
     .min_by(|a, b| a.2.total_cmp(&b.2))
     .map(|(i, g, _)| (i, g))
 }
 
-fn target(seen: &[Seen], current: usize, framing: &Framing, p: Pos2) -> Option<(usize, Grip)> {
+fn target(seen: &[Seen], current: usize, p: Pos2) -> Option<(usize, Grip)> {
     let order = (seen.iter().filter(|s| s.index == current))
         .chain(seen.iter().rev().filter(|s| s.index != current));
-    let grip = grips_at(order.clone(), framing, p);
-    let q = framing.window(p);
+    let grip = grips_at(order.clone(), p);
     grip.or_else(|| {
         order
             .into_iter()
-            .find(|s| holds(&s.shaped, q))
+            .find(|s| holds(&s.shaped, s.framing.window(p)))
             .map(|s| (s.index, Grip::Move))
     })
 }
 
-fn paint(painter: &egui::Painter, framing: &Framing, seen: &Seen, current: bool) {
+fn paint(painter: &egui::Painter, seen: &Seen, current: bool) {
+    let framing = &seen.framing;
     let screen = |q: &[f64; 2]| framing.screen(*q);
     let line = match current {
         true => Stroke::new(1.5, SELECTED),
@@ -956,6 +976,45 @@ fn paint(painter: &egui::Painter, framing: &Framing, seen: &Seen, current: bool)
     }
 }
 
+fn on_palette(palette: GradePalette) -> bool {
+    matches!(palette, GradePalette::Window | GradePalette::Tracker)
+}
+
+fn placed_windows(node: &GradeNode, keyed: i64) -> Vec<(GradeWindow, Option<WindowMove>)> {
+    (node
+        .windows_changed_at(keyed)
+        .into_iter()
+        .zip(&node.windows))
+    .map(|(held, full)| {
+        let off = (!full.moves.is_empty()).then(|| {
+            let p = full.placed_at(keyed as f64);
+            WindowMove {
+                frame: keyed,
+                size: p.size - held.size,
+                pan: p.pan - held.pan,
+                tilt: p.tilt - held.tilt,
+                rotate: p.rotate - held.rotate,
+            }
+        });
+        let shown = off.as_ref().map_or_else(|| held.clone(), |m| held.moved(m));
+        (shown, off)
+    })
+    .collect()
+}
+
+fn unplaced(w: GradeWindow, off: Option<&WindowMove>) -> GradeWindow {
+    match off {
+        None => w,
+        Some(m) => GradeWindow {
+            size: (w.size - m.size).max(0.0),
+            pan: w.pan - m.pan,
+            tilt: w.tilt - m.tilt,
+            rotate: w.rotate - m.rotate,
+            ..w
+        },
+    }
+}
+
 fn with_window(
     grade: &Grade,
     n: u32,
@@ -995,9 +1054,7 @@ impl Workspace {
         if !ui.input(|i| i.pointer.primary_down()) {
             self.effects_page.window_grab = None;
         }
-        if self.effects_page.page != Page::Color
-            || self.effects_page.palette != GradePalette::Window
-        {
+        if self.effects_page.page != Page::Color || !on_palette(self.effects_page.palette) {
             self.effects_page.window_drawing = None;
             self.effects_page.window_points = None;
             return false;
@@ -1012,16 +1069,18 @@ impl Workspace {
         let Some(node) = grade.node(n) else {
             return true;
         };
-        let Some(framing) = self.window_framing(&of, picture) else {
+        let Some(base) = self.window_framing(&of, picture) else {
             return true;
         };
         let keyed = self.grade_frame(&of);
-        let (windows, locked) = (node.windows_changed_at(keyed), node.locked);
+        let placed = placed_windows(node, keyed);
+        let windows: Vec<GradeWindow> = placed.iter().map(|(w, _)| w.clone()).collect();
+        let locked = node.locked;
         let current = self
             .effects_page
             .window
             .min(windows.len().saturating_sub(1));
-        let frame = framing.frame;
+        let frame = base.frame;
         let curve = windows
             .get(current)
             .filter(|w| w.on)
@@ -1039,6 +1098,7 @@ impl Workspace {
         let mut seen: Vec<Seen> = (windows.iter().enumerate())
             .filter(|(_, w)| w.on)
             .map(|(index, w)| {
+                let framing = base.tracked(w.track.as_ref().and_then(|t| t.at(keyed)));
                 let shaped = shaped(w, frame);
                 let gap = SOFT_GAP * framing.per_screen(shaped.middle);
                 let open = drawing && index == current;
@@ -1047,13 +1107,16 @@ impl Workspace {
                     index,
                     shaped,
                     drawn,
+                    framing,
                 }
             })
             .collect();
         seen.sort_by_key(|s| s.index == current);
+        let framing = (seen.iter().find(|s| s.index == current))
+            .map_or_else(|| base.clone(), |s| s.framing.clone());
         let painter = ui.painter_at(resp.rect);
         for s in &seen {
-            paint(&painter, &framing, s, s.index == current);
+            paint(&painter, s, s.index == current);
         }
         let controls: Vec<CurvePoint> = match seen.iter().find(|s| s.index == current) {
             Some(Seen {
@@ -1085,7 +1148,10 @@ impl Workspace {
             .map(|s| s.drawn.grips.as_slice())
             .unwrap_or_default();
         paint_picks(&painter, &framing, (&controls, grips), (&picks, bound));
-        let own = |p: Pos2| grips_at(seen.iter().filter(|s| s.index == current), &framing, p);
+        let own = |p: Pos2| grips_at(seen.iter().filter(|s| s.index == current), p);
+        let framing_of = |index: usize| {
+            (seen.iter().find(|s| s.index == index)).map_or(&framing, |s| &s.framing)
+        };
         let hover = ui
             .input(|i| i.pointer.hover_pos())
             .filter(|p| resp.rect.contains(*p));
@@ -1108,8 +1174,7 @@ impl Workspace {
             true => hover.map(|p| own(p).map(|(_, g)| g)),
             false => hover
                 .and_then(|p| {
-                    (on_picks(p).map(|g| (current, g)))
-                        .or_else(|| target(&seen, current, &framing, p))
+                    (on_picks(p).map(|g| (current, g))).or_else(|| target(&seen, current, p))
                 })
                 .map(|(_, g)| Some(g)),
         };
@@ -1154,7 +1219,7 @@ impl Workspace {
             self.effects_page.window_points = None;
             let hit = match adding {
                 true => own(p),
-                false => target(&seen, current, &framing, p),
+                false => target(&seen, current, p),
             };
             let corner = |index: usize, i: usize| {
                 matches!(windows.get(index).map(|w| &w.shape),
@@ -1201,7 +1266,7 @@ impl Workspace {
                     index,
                     grip,
                     grade: start,
-                    from: framing.window(p),
+                    from: framing_of(index).window(p),
                 });
             }
         }
@@ -1210,8 +1275,8 @@ impl Workspace {
             && let Some(g) = &self.effects_page.window_grab
             && g.of == of
             && g.node == n
-            && let Some(start) =
-                (g.grade.node(n)).and_then(|d| d.windows_changed_at(keyed).get(g.index).cloned())
+            && let Some((start, off)) =
+                (g.grade.node(n)).and_then(|d| placed_windows(d, keyed).into_iter().nth(g.index))
         {
             let moved = (g.from, framing.window(to));
             let held = (self.effects_page.window_points.as_ref()).and_then(|k| k.held);
@@ -1230,8 +1295,11 @@ impl Workspace {
             };
             let band = (g.grip == Grip::Band)
                 .then(|| egui::Rect::from_two_pos(framing.screen(g.from), to));
-            let next =
-                next_window.map(|next| with_window(&g.grade, n, (keyed, g.index), |w| *w = next));
+            let next = next_window.map(|next| {
+                with_window(&g.grade, n, (keyed, g.index), |w| {
+                    *w = unplaced(next, off.as_ref());
+                })
+            });
             if let Some(next) = next {
                 self.hold_grade(&of, n, next);
             }
@@ -1266,7 +1334,7 @@ impl Workspace {
         if !adding
             && !controls.is_empty()
             && let Some(p) = clicked.filter(|p| on_picks(*p).is_none())
-            && let Some((index, Grip::Point(i))) = target(&seen, current, &framing, p)
+            && let Some((index, Grip::Point(i))) = target(&seen, current, p)
             && index == current
         {
             self.effects_page.window_points = Some(PointPick {
@@ -1282,7 +1350,7 @@ impl Workspace {
             && alt
             && !locked
             && let Some(p) = pointer
-            && let Some((index, Grip::Point(i))) = target(&seen, current, &framing, p)
+            && let Some((index, Grip::Point(i))) = target(&seen, current, p)
             && let Some(WindowShape::Curve { points, .. }) = windows.get(index).map(|w| &w.shape)
             && let Some(t) = points.get(i)
         {
@@ -1294,7 +1362,7 @@ impl Workspace {
         if resp.clicked_by(PointerButton::Middle)
             && !locked
             && let Some(p) = pointer
-            && let Some((index, Grip::Point(i))) = target(&seen, current, &framing, p)
+            && let Some((index, Grip::Point(i))) = target(&seen, current, p)
         {
             let mut removed = false;
             let next = with_window(&grade, n, (keyed, index), |w| {
@@ -1336,7 +1404,7 @@ impl Workspace {
     }
 
     pub(super) fn delete_window_points(&mut self) -> bool {
-        if self.effects_page.palette != GradePalette::Window {
+        if !on_palette(self.effects_page.palette) {
             return false;
         }
         let Some(pick) = self.effects_page.window_points.take() else {
@@ -1395,9 +1463,8 @@ impl Workspace {
         (hit, p, framing): (Option<(usize, Grip)>, Pos2, &Framing),
     ) {
         let keyed = self.grade_frame(of);
-        let Some(w) = grade
-            .node(n)
-            .and_then(|d| d.windows_changed_at(keyed).get(current).cloned())
+        let Some((w, _)) =
+            (grade.node(n)).and_then(|d| placed_windows(d, keyed).into_iter().nth(current))
         else {
             return;
         };
@@ -1433,8 +1500,12 @@ impl Workspace {
     ) {
         let frame = framing.frame;
         let keyed = self.grade_frame(of);
-        let windows = (grade.node(n)).map_or_else(Vec::new, |d| d.windows_changed_at(keyed));
-        let on_grip = target(seen, current, framing, p).filter(|(_, g)| *g != Grip::Move);
+        let windows: Vec<GradeWindow> = (grade.node(n))
+            .map_or_else(Vec::new, |d| placed_windows(d, keyed))
+            .into_iter()
+            .map(|(w, _)| w)
+            .collect();
+        let on_grip = target(seen, current, p).filter(|(_, g)| *g != Grip::Move);
         let mine = seen
             .iter()
             .find(|s| s.index == current)
@@ -1470,7 +1541,7 @@ impl Workspace {
                 _ => {}
             }
         }
-        if let Some((index, _)) = target(seen, current, framing, p) {
+        if let Some((index, _)) = target(seen, current, p) {
             self.effects_page.window = index;
         }
     }

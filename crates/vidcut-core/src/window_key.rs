@@ -26,6 +26,7 @@ pub const FLAT_DEPTH: u32 = 8;
 pub const MITER_MOST: f64 = 4.0;
 pub const SAME_POINT: f64 = 1e-9;
 pub const HORIZON: f64 = 1e-6;
+pub const REGION_ROUND: usize = 64;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outline {
@@ -348,11 +349,53 @@ impl WindowTrack {
     }
 }
 
-fn track_on(window: &GradeWindow, [w, h]: [f64; 2]) -> Option<Matrix> {
+fn track_on(window: &GradeWindow, frame: [f64; 2]) -> Option<Matrix> {
     let m = window.track.as_ref().and_then(|t| t.at(t.first))?;
-    let from = [1.0, 0.0, -w / 2.0, 0.0, -1.0, h / 2.0, 0.0, 0.0, 1.0];
-    let to = [1.0, 0.0, w / 2.0, 0.0, -1.0, h / 2.0, 0.0, 0.0, 1.0];
-    Some(times(&times(&to, &m), &from))
+    Some(on_pixels(&m, frame))
+}
+
+fn to_middle([w, h]: [f64; 2]) -> Matrix {
+    [1.0, 0.0, -w / 2.0, 0.0, -1.0, h / 2.0, 0.0, 0.0, 1.0]
+}
+
+fn to_pixels([w, h]: [f64; 2]) -> Matrix {
+    [1.0, 0.0, w / 2.0, 0.0, -1.0, h / 2.0, 0.0, 0.0, 1.0]
+}
+
+pub fn on_pixels(m: &Matrix, frame: [f64; 2]) -> Matrix {
+    times(&times(&to_pixels(frame), m), &to_middle(frame))
+}
+
+pub fn on_middle(m: &Matrix, frame: [f64; 2]) -> Matrix {
+    times(&times(&to_middle(frame), m), &to_pixels(frame))
+}
+
+pub fn middle(window: &GradeWindow, frame: [f64; 2]) -> [f64; 2] {
+    let middle = shaped(window, frame).middle;
+    track_on(window, frame).map_or(middle, |m| moved(&m, middle))
+}
+
+pub fn region(window: &GradeWindow, frame: [f64; 2]) -> Vec<[f64; 2]> {
+    let tracked = track_on(window, frame);
+    let s = shaped_on(window, frame, tracked);
+    let on = |at: [f64; 2]| tracked.map_or(at, |m| moved(&m, at));
+    let ([mx, my], [c, sn]) = (s.middle, s.turn);
+    let local = |[u, v]: [f64; 2]| [mx + u * c + v * sn, my + u * sn - v * c];
+    match &s.outline {
+        Outline::Circle { radius, shrink, .. } => {
+            let [sx, sy] = shrink.map(|v| v.max(1.0 / FAR_OUTSIDE));
+            (0..REGION_ROUND)
+                .map(|i| {
+                    let t = std::f64::consts::TAU * i as f64 / REGION_ROUND as f64;
+                    on(local([radius / sx * t.cos(), radius / sy * t.sin()]))
+                })
+                .collect()
+        }
+        Outline::Linear { quad, .. } => quad.to_vec(),
+        Outline::Polygon { points, .. } => points.clone(),
+        Outline::Curve { path, .. } => path.iter().map(|q| on(*q)).collect(),
+        Outline::Gradient { .. } => Vec::new(),
+    }
 }
 
 fn moved(m: &Matrix, [x, y]: [f64; 2]) -> [f64; 2] {

@@ -1306,6 +1306,8 @@ impl Workspace {
             frame: [w, h],
             origin: picture.min,
             scale: vec2(picture.width() / w as f32, picture.height() / h as f32),
+            track: vidcut_core::stabilize::SAME,
+            back: vidcut_core::stabilize::SAME,
         })
     }
 

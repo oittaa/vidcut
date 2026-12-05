@@ -928,6 +928,35 @@ fn window_sets(
         .collect()
 }
 
+fn frame_split(
+    mut set: Map<String, Value>,
+    (stored, n, i, frame): (&Grade, u32, usize, i64),
+) -> Vec<(Map<String, Value>, bool)> {
+    let full = stored.node(n).and_then(|d| d.windows.get(i));
+    let held = stored
+        .node(n)
+        .and_then(|d| d.windows_changed_at(frame).into_iter().nth(i));
+    let (Some(full), Some(held)) = (full, held) else {
+        return vec![(set, false)];
+    };
+    let placed = full.placed_at(frame as f64);
+    let mut moved = Map::new();
+    for (field, was, now) in [
+        ("size", held.size, placed.size),
+        ("pan", held.pan, placed.pan),
+        ("tilt", held.tilt, placed.tilt),
+        ("rotate", held.rotate, placed.rotate),
+    ] {
+        if let Some(v) = set.remove(field).and_then(|v| v.as_f64()) {
+            moved.insert(field.into(), json!(now + v - was));
+        }
+    }
+    [(set, false), (moved, true)]
+        .into_iter()
+        .filter(|(m, _)| !m.is_empty())
+        .collect()
+}
+
 fn key_changes(from: KeyOutput, to: KeyOutput) -> Map<String, Value> {
     let mut out = Map::new();
     if from.gain != to.gain {
@@ -1706,6 +1735,7 @@ fn palette_bar(ui: &mut Ui, palette: GradePalette) -> Option<GradePalette> {
         (GradePalette::Curves, "Curves"),
         (GradePalette::Qualifier, "Qualifier"),
         (GradePalette::Window, "Window"),
+        (GradePalette::Tracker, "Tracker"),
         (GradePalette::MagicMask, "AI Magic Mask 2"),
         (GradePalette::Key, "Key"),
         (GradePalette::Sizing, "Sizing"),
@@ -2510,7 +2540,9 @@ impl Workspace {
             palette_picked = palette_bar(ui, palette);
             ui.separator();
             if palette != GradePalette::Primaries {
-                reset = ui.button("Reset").clicked();
+                if palette != GradePalette::Tracker {
+                    reset = ui.button("Reset").clicked();
+                }
                 if palette == GradePalette::MagicMask && of.clip().is_some() {
                     let state = (marked, chosen, strokes);
                     mask_menu = super::magic_mask::mask_menu(ui, (&grade, n), state);
@@ -2618,6 +2650,10 @@ impl Workspace {
             }
             GradePalette::MagicMask => {
                 self.magic_mask_body(ui, &grade, (&of, n, frame));
+                None
+            }
+            GradePalette::Tracker => {
+                self.tracker_body(ui, &grade, (&of, n));
                 None
             }
             GradePalette::Curves => {
@@ -2759,12 +2795,23 @@ impl Workspace {
             }
             Some((mut params, sets)) => {
                 let clip = window_target(&of);
-                for (i, mut set) in sets {
-                    set.extend(clip.clone());
-                    set.insert("node".into(), json!(n));
-                    set.insert("window".into(), json!(i));
-                    set.insert("at".into(), json!(at));
-                    self.send("grade.window.set", Value::Object(set));
+                let frame_mode =
+                    self.effects_page.tracker.frame_mode && !matches!(of, GradeOf::Group(..));
+                for (i, set) in sets {
+                    let split = match frame_mode {
+                        true => frame_split(set, (&stored, n, i, frame)),
+                        false => vec![(set, false)],
+                    };
+                    for (mut set, framed) in split {
+                        set.extend(clip.clone());
+                        set.insert("node".into(), json!(n));
+                        set.insert("window".into(), json!(i));
+                        set.insert("at".into(), json!(at));
+                        if framed {
+                            set.insert("frame_mode".into(), json!(true));
+                        }
+                        self.send("grade.window.set", Value::Object(set));
+                    }
                 }
                 if !params.is_empty() {
                     params.extend(target);
@@ -3089,6 +3136,7 @@ impl Workspace {
         }
         ui.add_enabled_ui(page, |ui| {
             ui.menu_button("Memories", |ui| self.memories_menu(ui));
+            ui.menu_button("Tracker", |ui| self.tracker_menu(ui));
         });
         ui.separator();
         for (action, text) in [
@@ -3450,6 +3498,11 @@ impl Workspace {
         ] {
             if struck(action) {
                 self.send("grade.apply", json!({ "prior": prior }));
+            }
+        }
+        for (action, go, _) in super::window_tracker::TRACK_KEYS {
+            if struck(action) {
+                self.window_track_go(go);
             }
         }
         let whole = self.strip_grades();

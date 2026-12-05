@@ -1,9 +1,7 @@
 # Window tracking
 
-- The Tracker palette of the Color page in Window mode: the five boxes, the track buttons, the graph and its numbers.
-- The tracker run that makes the matrices of the windows of a node, forward and in reverse.
-- The outline of a window in the viewer at its place on the frame, with its track and its Frame mode keyframes.
-- The Clip and Frame switch of the palette, and the Frame mode keyframes in the ruler of the graph.
+- The graph of the Tracker palette and its numbers, with the Frame mode keyframes in its ruler.
+- Measure if Input Sizing or a grade before the clip grade changes the picture that the window tracker reads.
 - A row for the keyframe track of each window in the Keyframes panel, under the row of its node.
 - The Point Tracker and the FX mode of the palette.
 - Measure a gap in a track with Zoom and Rotate.

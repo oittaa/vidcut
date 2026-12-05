@@ -1,0 +1,211 @@
+use eframe::egui::{self, Ui};
+use egui_phosphor::regular as icon;
+use serde_json::{Value, json};
+use vidcut_core::model::{Grade, WindowFind, WindowShape};
+use vidcut_core::ops::grade::GradeOf;
+
+use super::workspace::Workspace;
+use vidcut_core::shortcuts::Action;
+
+const WINDOW_TRACK: &str = "window_track";
+const FINDS: [&str; 5] = ["Pan", "Tilt", "Zoom", "Rotate", "Perspective 3D"];
+
+pub(super) struct TrackerPalette {
+    pub(super) finds: [bool; 5],
+    pub(super) frame_mode: bool,
+}
+
+impl Default for TrackerPalette {
+    fn default() -> Self {
+        Self {
+            finds: [true; 5],
+            frame_mode: false,
+        }
+    }
+}
+
+impl TrackerPalette {
+    pub(super) fn chosen(&self) -> Vec<WindowFind> {
+        (WindowFind::ALL.iter().zip(self.finds))
+            .filter(|(_, on)| *on)
+            .map(|(f, _)| *f)
+            .collect()
+    }
+}
+
+pub(super) const TRACK_KEYS: [(Action, TrackGo, &str); 5] = [
+    (Action::TrackForward, TrackGo::Forward, "Track Forward"),
+    (Action::TrackReverse, TrackGo::Reverse, "Track Reverse"),
+    (Action::TrackStop, TrackGo::Stop, "Track Stop"),
+    (
+        Action::TrackOneForward,
+        TrackGo::OneForward,
+        "One Frame Forward",
+    ),
+    (
+        Action::TrackOneReverse,
+        TrackGo::OneReverse,
+        "One Frame Reverse",
+    ),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TrackGo {
+    Forward,
+    Reverse,
+    Both,
+    OneForward,
+    OneReverse,
+    Stop,
+}
+
+fn trackable(grade: &Grade, n: u32, i: usize) -> bool {
+    let d = grade.node(n);
+    let w = d.and_then(|d| d.windows.get(i));
+    !d.is_some_and(|d| d.locked)
+        && w.is_some_and(|w| w.on && !matches!(w.shape, WindowShape::Gradient { .. }))
+}
+
+impl Workspace {
+    fn window_tracks_running(&self) -> Vec<String> {
+        let jobs = self.snap.jobs.iter();
+        let tracks = jobs.filter(|j| j.unfinished() && j.kind == WINDOW_TRACK);
+        tracks.map(|j| j.id.clone()).collect()
+    }
+
+    pub(super) fn tracker_body(&mut self, ui: &mut Ui, grade: &Grade, (of, n): (&GradeOf, u32)) {
+        if !matches!(of, GradeOf::Clip(..)) {
+            ui.label("Clip Grades Only");
+            return;
+        }
+        let running = !self.window_tracks_running().is_empty();
+        let tracker = &mut self.effects_page.tracker;
+        let can = !running
+            && tracker.finds.contains(&true)
+            && trackable(grade, n, self.effects_page.window);
+        let mut go = None;
+        ui.horizontal(|ui| {
+            for (face, name, act, on) in [
+                (
+                    icon::CARET_LEFT,
+                    "Track One Frame Reverse",
+                    TrackGo::OneReverse,
+                    can,
+                ),
+                (
+                    icon::CARET_LINE_LEFT,
+                    "Track Reverse",
+                    TrackGo::Reverse,
+                    can,
+                ),
+                (icon::PAUSE, "Pause", TrackGo::Stop, running),
+                (
+                    icon::CARET_LINE_RIGHT,
+                    "Track Forward",
+                    TrackGo::Forward,
+                    can,
+                ),
+                (
+                    icon::ARROWS_LEFT_RIGHT,
+                    "Track Forward and Back",
+                    TrackGo::Both,
+                    can,
+                ),
+                (
+                    icon::CARET_RIGHT,
+                    "Track One Frame Forward",
+                    TrackGo::OneForward,
+                    can,
+                ),
+            ] {
+                let b = egui::Button::new(face).frame(false);
+                if ui.add_enabled(on, b).on_hover_text(name).clicked() {
+                    go = Some(act);
+                }
+            }
+            ui.separator();
+            for (on, name) in tracker.finds.iter_mut().zip(FINDS) {
+                ui.checkbox(on, name);
+            }
+            ui.separator();
+            super::dialog::switch(ui, |ui| {
+                for (frame, text) in [(false, "Clip"), (true, "Frame")] {
+                    let on = tracker.frame_mode == frame;
+                    if ui.selectable_label(on, text).clicked() {
+                        tracker.frame_mode = frame;
+                    }
+                }
+            });
+        });
+        if let Some(g) = go {
+            self.window_track_go(g);
+        }
+    }
+
+    pub(super) fn tracker_menu(&mut self, ui: &mut Ui) {
+        for (action, go, text) in TRACK_KEYS {
+            let key = self.snap.bindings.first(action).unwrap_or_default();
+            if ui.add(egui::Button::new(text).shortcut_text(key)).clicked() {
+                self.window_track_go(go);
+                ui.close();
+            }
+        }
+    }
+
+    pub(super) fn window_track_go(&mut self, go: TrackGo) {
+        if go == TrackGo::Stop {
+            for id in self.window_tracks_running() {
+                self.send("jobs.cancel", json!({ "job": id }));
+            }
+            return;
+        }
+        if !self.window_tracks_running().is_empty() {
+            return;
+        }
+        let Some((of, _, stored)) = self.grade_shown() else {
+            return;
+        };
+        let Some(n) = self.current_grade_node(&stored) else {
+            return;
+        };
+        let GradeOf::Clip(id, _) = &of else {
+            return;
+        };
+        let i = self.effects_page.window;
+        if !trackable(&stored, n, i) {
+            self.say("Turn On a Window of the Current Node First");
+            return;
+        }
+        let finds = self.effects_page.tracker.chosen();
+        if finds.is_empty() {
+            self.say("Choose What the Track Finds");
+            return;
+        }
+        let Some((start, end)) = self
+            .project()
+            .and_then(|p| p.clip(id))
+            .map(|c| (c.start, c.end() - 1))
+        else {
+            return;
+        };
+        let at = self.snap.timeline.position.clamp(start, end);
+        let (way, length, then) = match go {
+            TrackGo::Forward => ("forward", None, end),
+            TrackGo::Reverse => ("backward", None, start),
+            TrackGo::Both => ("both", None, at),
+            TrackGo::OneForward => ("forward", Some(1), (at + 1).min(end)),
+            TrackGo::OneReverse | TrackGo::Stop => ("backward", Some(1), (at - 1).max(start)),
+        };
+        let mut params = of.fields("clip");
+        params.insert("node".into(), json!(n));
+        params.insert("window".into(), json!(i));
+        params.insert("at".into(), json!(at));
+        params.insert("way".into(), json!(way));
+        params.insert("finds".into(), json!(finds));
+        if let Some(l) = length {
+            params.insert("length".into(), json!(l));
+        }
+        self.send("grade.window.track.run", Value::Object(params));
+        self.send("player.seek", json!({ "at": then }));
+    }
+}

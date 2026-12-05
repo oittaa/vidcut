@@ -263,6 +263,11 @@ actions! {
     SaveMemoryF "save_memory_f",
     SaveMemoryG "save_memory_g",
     SaveMemoryH "save_memory_h",
+    TrackForward "track_forward",
+    TrackReverse "track_reverse",
+    TrackStop "track_stop",
+    TrackOneForward "track_one_forward",
+    TrackOneReverse "track_one_reverse",
     SourceStart "source_start",
     SourceEnd "source_end",
     ClipIn "clip_in",
@@ -331,7 +336,12 @@ impl Action {
             | Action::SaveMemoryE
             | Action::SaveMemoryF
             | Action::SaveMemoryG
-            | Action::SaveMemoryH => Panel::Color,
+            | Action::SaveMemoryH
+            | Action::TrackForward
+            | Action::TrackReverse
+            | Action::TrackStop
+            | Action::TrackOneForward
+            | Action::TrackOneReverse => Panel::Color,
             _ => Panel::App,
         }
     }
@@ -2286,6 +2296,41 @@ pub const SHORTCUTS: &[Shortcut] = &[
         Action::SaveMemoryH,
         &["Alt+8"],
         "Save memory H",
+        None,
+    ),
+    own(
+        Color,
+        Action::TrackForward,
+        &["Ctrl+T"],
+        "Track forward",
+        Some("The current window follows the picture."),
+    ),
+    own(
+        Color,
+        Action::TrackReverse,
+        &["Alt+T"],
+        "Track in reverse",
+        None,
+    ),
+    own(
+        Color,
+        Action::TrackStop,
+        &["Ctrl+Alt+T"],
+        "Stop the track",
+        None,
+    ),
+    own(
+        Color,
+        Action::TrackOneForward,
+        &["Alt+Right"],
+        "Track one frame forward",
+        None,
+    ),
+    own(
+        Color,
+        Action::TrackOneReverse,
+        &["Alt+Left"],
+        "Track one frame in reverse",
         None,
     ),
     own(App, Action::NewBin, &["Ctrl+Shift+N"], "New bin", None),

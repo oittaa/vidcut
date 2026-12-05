@@ -328,6 +328,56 @@ impl Shake {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowLook {
+    pub at: i64,
+    pub frames: (i64, i64),
+    pub way: crate::model::TrackWay,
+    pub finds: Vec<crate::model::WindowFind>,
+    pub region: Vec<[f64; 2]>,
+    pub middle: [f64; 2],
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct WindowFlow {
+    pub first: i64,
+    pub matrices: Vec<[f64; 9]>,
+    pub whole: bool,
+}
+
+impl WindowFlow {
+    const TAG: &'static [u8; 4] = b"vcw1";
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Self::TAG.to_vec();
+        out.extend_from_slice(&(self.first as u64).to_le_bytes());
+        out.extend_from_slice(&(self.matrices.len() as u64).to_le_bytes());
+        for v in self.matrices.iter().flatten() {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out
+    }
+
+    pub fn from_bytes(b: &[u8]) -> Option<Self> {
+        let mut r = Bytes(b.strip_prefix(Self::TAG)?);
+        let first = r.u64()? as i64;
+        let n = usize::try_from(r.u64()?).ok()?;
+        let mut matrices = Vec::new();
+        for _ in 0..n {
+            let mut m = [0.0; 9];
+            for v in &mut m {
+                *v = r.f64()?;
+            }
+            matrices.push(m);
+        }
+        Some(Self {
+            first,
+            matrices,
+            whole: true,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Tracked {
     pub first: i64,

@@ -267,6 +267,16 @@ pub trait Env {
         ))
     }
 
+    fn window_flow(
+        &self,
+        media: &[Media],
+        plan: &RenderPlan,
+        look: crate::analysis::WindowLook,
+    ) -> Result<Arc<crate::analysis::WindowFlow>> {
+        let _ = (media, plan, look);
+        Err(Error::usage("a window is tracked by the vidcut program"))
+    }
+
     fn ai_upscaler(&self, upscaler: crate::model::Upscaler, download: bool) -> Result<()> {
         let _ = (upscaler, download);
         Err(Error::usage("the AI upscalers run in the vidcut program"))
@@ -6156,6 +6166,11 @@ fn mutate(
             auto_color,
             at,
         } => {
+            if *palette == Some(crate::request::GradePalette::Tracker) {
+                return Err(Error::usage(
+                    "the `tracker` palette has no values to clear: grade.window.track.clear takes off a track",
+                ));
+            }
             if *palette == Some(crate::request::GradePalette::Sizing) {
                 let others = *timeline || *keep_nodes || *all_layers || *auto_color;
                 if others || layer.is_some() || group.is_some() || node.is_some() {
@@ -6891,6 +6906,13 @@ fn mutate(
             }
             Value::Null
         }
+        Request::GradeWindowTrackRun { .. } => match dry_run {
+            true => {
+                window_run(p, request, playhead)?;
+                Value::Null
+            }
+            false => window_tracked(p, request, env, playhead)?,
+        },
         Request::GradeWindowConvert {
             clip,
             timeline,
@@ -10275,6 +10297,23 @@ fn solo_plan(
         ),
     };
     let first = matches!(of, GradeOf::Group(_, GroupGrade::Pre));
+    solo_render(p, id, (pre, g, first), (t0, t1))
+}
+
+fn ungraded_plan(p: &Project, id: &str, frames: (i64, i64)) -> Result<RenderPlan> {
+    solo_render(p, id, (None, None, true), frames)
+}
+
+fn solo_render(
+    p: &Project,
+    id: &str,
+    (pre, g, first): (
+        Option<crate::model::Grade>,
+        Option<crate::model::Grade>,
+        bool,
+    ),
+    (t0, t1): (i64, i64),
+) -> Result<RenderPlan> {
     let mut solo = p.clone();
     solo.subtitles.clear();
     for track in &mut solo.tracks {
@@ -11545,6 +11584,155 @@ fn stabilize_plan(p: &Project, request: &Request, playhead: Option<i64>) -> Resu
 }
 
 pub type StabilizeLook = (Vec<Media>, RenderPlan, crate::analysis::Shaky);
+
+struct WindowRun {
+    of: ops::grade::GradeOf,
+    n: u32,
+    i: usize,
+    start: i64,
+    media: Vec<Media>,
+    plan: RenderPlan,
+    look: crate::analysis::WindowLook,
+}
+
+fn window_run(p: &Project, request: &Request, playhead: Option<i64>) -> Result<WindowRun> {
+    let Request::GradeWindowTrackRun {
+        clip,
+        layer,
+        node,
+        window,
+        at,
+        way,
+        length,
+        finds,
+    } = request
+    else {
+        return Err(Error::invalid("not a grade.window.track.run request"));
+    };
+    let finds = (finds.clone()).unwrap_or_else(|| crate::model::WindowFind::ALL.to_vec());
+    if finds.is_empty() {
+        return Err(Error::usage(
+            "give at least one move in `finds`: pan, tilt, zoom, rotate or perspective",
+        ));
+    }
+    let of = grade_of(p, clip, (false, *layer, None), playhead)?;
+    let ops::grade::GradeOf::Clip(id, _) = &of else {
+        return Err(Error::invalid("the tracker works on the grade of a clip"));
+    };
+    let c = p
+        .clip(id)
+        .ok_or_else(|| Error::not_found(format!("no clip {id}")))?;
+    let t = time_or_playhead(p, at.as_ref(), playhead)?
+        .ok_or_else(|| Error::usage("give `at`, the frame where the run starts"))?;
+    if t < c.start || t >= c.end() {
+        return Err(Error::invalid(format!(
+            "{id} is not at frame {t}: the run starts on a frame of the clip"
+        )));
+    }
+    let g = ops::grade::stored(p, &of)?;
+    let d = g.node(*node).ok_or_else(|| ops::grade::no_node(*node))?;
+    if d.locked {
+        return Err(ops::grade::locked(*node));
+    }
+    let w = d.windows.get(*window).ok_or_else(|| {
+        Error::not_found(format!(
+            "node {node} has {} windows: there is no window {window}",
+            d.windows.len()
+        ))
+    })?;
+    if matches!(w.shape, crate::model::WindowShape::Gradient { .. }) {
+        return Err(Error::invalid("a gradient window takes no track"));
+    }
+    let reach = length.map_or(i64::MAX, i64::from);
+    let t0 = match way.backward() {
+        true => t.saturating_sub(reach).max(c.start),
+        false => t,
+    };
+    let t1 = match way.forward() {
+        true => t.saturating_add(reach).min(c.end() - 1) + 1,
+        false => t + 1,
+    };
+    if t1 - t0 < 2 {
+        return Err(Error::invalid(format!(
+            "the run from frame {t} reaches no other frame of {id}"
+        )));
+    }
+    let start = ops::grade::frame_of(p, &of, t)?;
+    let shown = crate::model::GradeWindow {
+        track: w.track.as_ref().and_then(|k| k.held(start)),
+        ..w.placed_at(start as f64)
+    };
+    let region = crate::window_key::region(&shown, p.frame_size());
+    if region.len() < 3 {
+        return Err(Error::invalid(format!(
+            "window {window} of node {node} has no area to track"
+        )));
+    }
+    let plan = ungraded_plan(p, id, (t0, t1))?;
+    let media = p.media(&c.media).cloned().into_iter().collect();
+    let look = crate::analysis::WindowLook {
+        at: t - t0,
+        frames: (0, t1 - t0),
+        way: *way,
+        finds,
+        region,
+        middle: crate::window_key::middle(&shown, p.frame_size()),
+    };
+    Ok(WindowRun {
+        of,
+        n: *node,
+        i: *window,
+        start: t0,
+        media,
+        plan,
+        look,
+    })
+}
+
+pub type WindowTrackLook = (Vec<Media>, RenderPlan, crate::analysis::WindowLook);
+
+pub fn window_track_looks(
+    p: &Project,
+    request: &Request,
+    playhead: Option<i64>,
+) -> Vec<WindowTrackLook> {
+    let run = window_run(p, request, playhead).ok();
+    run.map(|r| (r.media, r.plan, r.look)).into_iter().collect()
+}
+
+fn window_tracked(
+    p: &mut Project,
+    request: &Request,
+    env: &dyn Env,
+    playhead: Option<i64>,
+) -> Result<Value> {
+    let run = window_run(p, request, playhead)?;
+    let flow = env.window_flow(&run.media, &run.plan, run.look.clone())?;
+    let size = p.frame_size();
+    let at = run.start + run.look.at;
+    let first = ops::grade::frame_of(p, &run.of, at)?;
+    let g = ops::grade::stored(p, &run.of)?;
+    let held = (g.node(run.n).and_then(|d| d.windows.get(run.i)))
+        .and_then(|w| w.track.as_ref())
+        .and_then(|k| k.at(first))
+        .unwrap_or(crate::stabilize::SAME);
+    let ahead = (run.look.at..flow.first + flow.matrices.len() as i64).map(|k| k - flow.first);
+    let behind = (flow.first..run.look.at).rev().map(|k| k - flow.first);
+    let mut put: Vec<(i64, [f64; 9])> = Vec::new();
+    for k in ahead.chain(behind) {
+        let Some(m) = flow.matrices.get(k as usize) else {
+            continue;
+        };
+        let f = ops::grade::frame_of(p, &run.of, run.start + flow.first + k)?;
+        if put.iter().any(|v| v.0 == f) {
+            continue;
+        }
+        let moved = crate::window_key::on_middle(m, size);
+        put.push((f, crate::stabilize::times(&moved, &held)));
+    }
+    let [lo, hi] = ops::grade_windows::track_run(p, &run.of, (run.n, run.i), (first, &put))?;
+    Ok(json!({ "first": lo, "last": hi, "whole": flow.whole }))
+}
 
 pub fn stabilize_looks(
     p: &Project,

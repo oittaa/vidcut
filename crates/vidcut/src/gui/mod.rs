@@ -93,6 +93,7 @@ mod video;
 mod viewer;
 mod window;
 mod window_overlay;
+mod window_tracker;
 pub mod workspace;
 
 use std::path::PathBuf;

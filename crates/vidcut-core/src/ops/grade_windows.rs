@@ -690,6 +690,56 @@ pub fn track(
     })
 }
 
+pub fn track_run(
+    p: &mut Project,
+    of: &GradeOf,
+    (n, i): (u32, usize),
+    (start, put): (i64, &[(i64, [f64; 9])]),
+) -> Result<[i64; 2]> {
+    let head = head(p, of)?;
+    let frames = put.iter().map(|v| v.0);
+    let reached = [
+        frames.clone().min().unwrap_or(start),
+        frames.max().unwrap_or(start),
+    ];
+    edited(p, of, |g| {
+        let d = corrector(g, n)?;
+        let w = window(d, n, i)?;
+        if matches!(w.shape, WindowShape::Gradient { .. }) {
+            return Err(Error::invalid(GRADIENT_UNTRACKED));
+        }
+        let old = w.track.as_ref();
+        let old_ends = old.map(|t| [t.first, t.first + t.matrices.len() as i64 - 1]);
+        let [lo, hi] = old_ends.map_or(reached, |[a, b]| [a.min(reached[0]), b.max(reached[1])]);
+        let span = usize::try_from(hi - lo + 1).unwrap_or(usize::MAX);
+        if span > MATRICES_KEPT {
+            return Err(Error::invalid(format!(
+                "a track has {MATRICES_KEPT} matrices at most, not {span}"
+            )));
+        }
+        let mut all = vec![None; span];
+        if let Some(t) = old {
+            let at = (t.first - lo) as usize;
+            all[at..at + t.matrices.len()].copy_from_slice(&t.matrices);
+        }
+        for (f, m) in put {
+            all[(f - lo) as usize] = Some(*m);
+        }
+        let made = WindowTrack {
+            first: lo,
+            matrices: Arc::new(all),
+        };
+        track_checked(&made)?;
+        w.track = Some(made);
+        started(w, head);
+        for f in [start, reached[0], reached[1]] {
+            keyed_move(w, f)?;
+        }
+        Ok(())
+    })?;
+    Ok(reached)
+}
+
 pub fn track_cut(
     p: &mut Project,
     of: &GradeOf,
