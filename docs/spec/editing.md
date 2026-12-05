@@ -98,7 +98,7 @@
 
 ### 8.3 Copy, cut, paste (p. 723)
 - Ctrl+C copies.
-- Ctrl+X cuts. The manual says that it closes the gap with a ripple (p. 723).
+- Ctrl+X cuts. On the Cut page, it closes the gap with a ripple (p. 723). On the Edit page, it lifts (measured).
   - **Measured in Resolve Studio 21.2.1:** on the Edit page, Ctrl+X lifts. The clip goes, a gap stays, and the playhead stays (3 cases).
   - On the Cut page, Ctrl+X ripples as Delete does (§8.4), also for the playhead (3 cases). In 1 case, Delete gave the same result frame for frame.
   - Not measured: Ctrl+X of the last clip with the playhead in it. The playhead went to the new end of the timeline, not to the cut start (1 case).
