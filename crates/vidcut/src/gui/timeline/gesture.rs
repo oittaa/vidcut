@@ -1722,7 +1722,7 @@ mod tests {
                     codec: "aac".into(),
                     sample_rate: 48_000,
                     channels: 2,
-                    split: false,
+                    tracks: Default::default(),
                     first_pts: 0.0,
                     duration: frames as f64 / 25.0,
                 }],

@@ -55,4 +55,7 @@
 - Recording and ADR.
 - The Sound Library.
 - Dolby Atmos, Ambisonics and MPEG-H.
+- Measure why AC-3 5.1 is one 5.1 Film track in an MP4 file, and a Mono track for each channel in a MOV file.
+- Measure the channel order of a 5.1 Film clip on a timeline.
+- Measure the sound tracks of 5.1 streams from cameras and phones, and of AAC 7.1 from another encoder.
 - The Pitch and the Music Remixer of a clip in the Inspector.

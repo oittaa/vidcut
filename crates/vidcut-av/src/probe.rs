@@ -65,7 +65,7 @@ pub struct AudioStreamInfo {
     pub padding: u32,
     pub first_secs: Option<f64>,
     pub duration_secs: Option<f64>,
-    pub split: bool,
+    pub tracks: vidcut_core::model::StreamTracks,
 }
 
 fn stream_duration(stream: &ffmpeg::format::stream::Stream) -> Option<f64> {
@@ -399,10 +399,11 @@ fn probe_input(source: &Input, decoder: Option<&crate::hw::GpuDecoder>) -> Resul
     let skips = start_skips(&mut input);
     let format = input.format().name().to_string();
     let file = matches!(source, Input::File { .. });
-    let splits = match file {
-        true => crate::sound_header::Splits::of(path, &format, input.metadata().get("major_brand")),
-        false => crate::sound_header::Splits::Unknown,
-    };
+    let header = crate::sound_header::Header::of(
+        file.then_some(path),
+        &format,
+        input.metadata().get("major_brand"),
+    );
     if file && format == "webp_pipe" && animated_webp(path) {
         return Err(Error::Invalid(format!(
             "{}: an animated WebP needs FFmpeg 9.0",
@@ -530,6 +531,7 @@ fn probe_input(source: &Input, decoder: Option<&crate::hw::GpuDecoder>) -> Resul
                     let first = t as f64 * tick + f64::from(padding) / rate;
                     (first / tick).round() * tick
                 });
+                let tracks = header.tracks(stream.id(), &codec, &raw.ch_layout);
                 audio.push(AudioStreamInfo {
                     index: stream.index(),
                     codec,
@@ -541,7 +543,7 @@ fn probe_input(source: &Input, decoder: Option<&crate::hw::GpuDecoder>) -> Resul
                     padding,
                     first_secs,
                     duration_secs: stream_duration(&stream).or(duration),
-                    split: matches!(raw.ch_layout.nb_channels, 3 | 4) && splits.split(stream.id()),
+                    tracks,
                 });
             }
             _ => {}
