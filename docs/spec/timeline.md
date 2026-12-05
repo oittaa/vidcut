@@ -71,7 +71,9 @@
     - It has 4 buttons, with no Disable Track. Its right-click menu has Add Audio Track and Delete Track.
 - vidcut: the S of an audio row acts as the Solo button of the Mixer, with Solo Safe and Exclusive Solo (§9).
   - A video row with the label of a sound track has the Solo of that track. Another video row leaves its column empty.
-  - Its menu also has Add Audio Track, Add Subtitle Track and Change Track Type ([todo](../todo/edit-page.md)).
+  - On the Cut page, its menu has Add Video Track and Delete Track, as in Resolve. On the Edit page, it also has Add Audio Track, Add Subtitle Track and Change Track Type.
+  - On the Cut page, a pair with only an audio track has Add Audio Track, not Add Video Track, as in Resolve.
+  - On each page, the menu of a video track also has Exclude Track from Caching.
   - Delete Track on a video row also removes the audio track of the same number that its label shows. One undo step gives both back.
 - vidcut: the name of a track shows between the icons and the label, when the track has a name. A subtitle track always shows its name.
 
@@ -180,7 +182,8 @@
   - A linked clip of another file keeps its channel, also when that file has fewer channels than the choice.
 - **Track header** (p. 647):
   - A click makes the track the target (D3).
-  - A right-click adds a video or audio track, or removes one (p. 679, D27).
+  - In the manual, a right-click in the timeline chooses Add Track. A right-click in a track header chooses Delete Track or Delete Empty Tracks (p. 679, D27).
+  - On the Cut page, the right-click menu of a track header has Add Video Track and Delete Track. On a pair with only an audio track, it has Add Audio Track and Delete Track (§5).
   - On the Edit page, the menu of an audio track also has Change Track Type to (pp. 808, 954, 1100). The Cut page menu has none (§5).
 - **Overlapping video:**
   - The highest enabled track is visible (p. 647).
@@ -194,7 +197,8 @@
     - It shows no out-of-sync box. The Edit page shows the offset on both parts.
     - A selected clip that moves with `.` moves its linked sound with it, and the offset stays.
     - Clips that a script linked with an offset show no box on either page.
-  - vidcut: the Cut page keeps its Linked Selection switch, Link Clips and the out-of-sync box ([todo](../todo/edit-page.md)).
+  - vidcut does the same on the Cut page. It has no Linked Selection switch, no Link Clips, no out-of-sync box and no fixes. Ctrl+Shift+L and Ctrl+Alt+L do nothing.
+    - The Cut page acts as if Linked Selection is on. The switch keeps its value for the Edit page and the Audio page.
   - A picture clip and its sound clips are linked. They are one link group.
   - An edit of one clip of a group acts on each clip of the group (p. 3875): move, trim, roll, slip, slide, split, join, delete, speed and paste.
   - Each clip of a group moves and trims by the same amount.
@@ -210,7 +214,7 @@
     - Off, a clip is selected and edited alone. The clips stay in their group.
     - The switch is the same for each timeline. It is not an undo step.
     - A split with the switch off cuts the clip alone. The part before the cut stays in the group. The part after the cut has no link.
-    - vidcut: the switch is in the timeline options. Off, the picture and the sound of an item show apart, each on its own track, as on the Edit page.
+    - vidcut: the switch is in the timeline options of the Edit page and the Audio page. Off, the picture and the sound of an item show apart, each on its own track, as on the Edit page.
     - vidcut: each edit request that acts on clips by id takes `alone`, the same switch for one request.
     - vidcut: the selection holds the clicked clip. With the switch on, the timeline draws its linked clips as selected too.
     - vidcut: off, the linked clips of an edited clip stay where they are. They do not follow Track 1 (D21).

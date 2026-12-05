@@ -4,13 +4,20 @@
 
 ### 8.1 Selection (pp. 719–720)
 - **Clips:**
-  - A click selects. Ctrl+click toggles. Shift+click selects a range.
+  - A click selects (p. 719).
+  - Command-click (Ctrl+click on Windows and Linux) adds a clip anywhere on the timeline, and takes a selected clip out (p. 719).
+  - Shift-click (Shift+click on each system) selects a range (p. 719).
+    - The range goes from the selected clip to the clicked clip.
+    - Across tracks, the range covers the tracks from the one clip to the other, and the time from the earlier start to the later end.
+    - On the Cut page, each clip that overlaps that time is in the range.
+    - On the Edit page, each clip that starts in that time is in the range. A clip that starts before that time is not in it.
   - A marquee from empty space selects what it touches.
   - A click on empty space, or Ctrl+Shift+A, deselects.
   - Each page keeps its own clip selection. A clip selected on the Cut page is not selected on the Edit page, and the reverse.
     - vidcut: the Cut page and the Edit page each keep their own clip selection. The other pages show the selection of the page before them.
-  - On the Cut page, Ctrl+click and Shift+click on a second clip select only that clip. A box drag from an empty area selects both.
-    - vidcut: on each page, Ctrl+click adds the clip to the selection, and Shift+click selects a range on its track ([todo](../todo/edit-page.md)).
+  - vidcut: on each page, Ctrl+click adds the clip to the selection, and takes a selected clip out.
+  - vidcut: Shift+click selects a range on the track of the clicked clip. A Shift+click on another track does not change the selection ([todo](../todo/gaps.md)).
+  - vidcut: a plain click on a clip selects only that clip ([todo](../todo/edit-page.md)).
   - Alt+Shift+V selects all clips under the playhead.
   - Shift+V selects one clip under the playhead (Edit page, pp. 889, 900, 942).
     - It takes the lowest track that has a clip there.
@@ -108,7 +115,10 @@
 - **Edit points:**
   - The pointer at the center of an edit selects both sides (a roll).
   - The pointer just left or right of the edit selects one side (a resize).
-  - Ctrl+click on an edit adds it to the selection. Ctrl+click on a selected edit takes it out.
+  - Command-click (Ctrl+click on Windows and Linux) on an edit adds it to the selection. On a selected edit, it takes it out (p. 720).
+  - On the Cut page, Shift+click on a second edit replaces the selection.
+    - The edit selection stays after a trim and its undo. A click in the empty area of the timeline clears it.
+  - vidcut: on each page, Ctrl+click adds an edit or takes it out. Shift+click and a plain click select only the clicked edit.
   - V selects the edit nearest the playhead. U cycles through both, incoming and outgoing.
   - In both timelines, each selected side of an edit has a bracket on the cut: ] on the outgoing side, [ on the incoming side.
   - A glow is behind each bracket. The glow pulses about once a second.
@@ -482,8 +492,10 @@
     - The playhead does not move.
     - A roll moves the edit and nothing else.
     - On the Edit page, two rolls selected with Ctrl+click trim together.
-    - On the Cut page, a Ctrl+click or a Shift+click on a second edit replaces the selection. `.` then rolls only that edit.
-      - vidcut: on each page, Ctrl+click adds an edit to the selection, and `,` and `.` trim all the selected edits.
+    - On the Cut page, `,` and `.` roll each edit selected with Ctrl+click by 1 frame, in one undo step.
+      - The manual says that Command-click (Ctrl+click on Windows and Linux) selects several edit points (p. 720).
+      - After a Shift+click on a second edit, `,` and `.` roll only that edit.
+      - vidcut: on each page, Ctrl+click adds an edit to the selection, and `,` and `.` trim all the selected edits in one step.
     - On the Cut page, one side of an edit ripples: the later clips move.
     - On the Edit page in Selection mode, one side does not ripple. It cuts into the next clip, or it leaves a gap. The manual says the same (p. 945).
     - vidcut: on the Edit page, `,` and `.` send `edit.trim` with `ripple` off. vidcut has no Trim mode yet ([todo](../todo/edit-page.md)).

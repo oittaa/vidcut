@@ -525,11 +525,15 @@ The bar and the Jobs button:
   - `edit.audio_roll` on a picture clip rolls each of its linked sound clips. Thus the band acts on the whole item.
   - `audio_edge`, `audio_edit_at` and `audio_points` find the sound edge of a picture clip. Thus the selected audio edit and the comma and period keys work on the band.
 - `Assets::sync` holds `linked::offsets` for each frame that is drawn. A clip that is out of sync shows its offset in a red badge before its name, as a sign and seconds:frames (`sync_text`).
+  - On the Cut page, `Assets::sync` is empty, and no badge shows.
 - The clip menu gives Link Clips (`link_action`) for two or more clips. With Linked Selection on, it takes the linked clips of the selection too.
   - On one whole group, the item has a check mark and sends `clip.unlink`. Else it sends `clip.link`.
   - It gives the four fixes when the clip has an offset. `linked::fixes` turns off the fixes that the clip does not take.
+  - On the Cut page, the clip menu has no Link Clips and no fixes, and Ctrl+Alt+L does nothing.
 - With Linked Selection off, `edit.split` is in `ALONE` too. Thus the blade and Split cut the selected clip alone.
-- `Options::linked_selection` is the Linked Selection switch.
+- `Options::linked_selection` is the Linked Selection switch. The timeline reads it through `Workspace::linked_selection`.
+  - On the Cut page, `Workspace::linked_selection` is always on. The switch keeps its value for the other pages, and `gui.timeline` still sets it.
+  - The Cut page hides the switch in the timeline options, and Ctrl+Shift+L does not change it there.
   - On, the timeline draws the linked clips of each selected clip as selected (`linked::with_ties`). The selection itself holds the clicked clip.
   - Off, `Rows::layout` makes no `Bands`, each audio track has a row, and a video row has no band. Thus each sound clip shows on its audio row.
   - `Workspace::send` and `Workspace::send_drag` then add `alone` to the clip edits in `ALONE`, also inside an `apply`.
@@ -544,6 +548,8 @@ The bar and the Jobs button:
 **Clip volume** ([spec D77](../spec/audio.md#decisions)).
 
 - `paint::volume_line` draws the volume line of each clip with sound. With volume keyframes, the line is the curve (`geometry::curve_y`), with a mark on each keyframe.
+- `Look::volume` and `Workspace::volume_shown` are off on the Cut page. There, no line shows, and no click, drag or menu finds it.
+  - On the Cut page, `step_keys` and `chosen_keys` take no volume keyframes. [ and ] and Delete do not act on them.
 - `geometry::volume_target` finds the handle, keyframe or line under the pointer (`OnVolume`).
 - The drags are `Gesture::Volume`, `Gesture::Key` and `Gesture::KeyHandle`. They send `keyframes.set` and `keyframes.move`, in one `apply`.
 - `Preview::gains` draws the dragged gains. On release, `Workspace::trim_sent` shows them until the project has them.
@@ -634,7 +640,7 @@ The bar and the Jobs button:
 
 **Pictures.**
 
-- T, Shift+T, Alt+T, the clip menu, the Tools row (`Workspace::picture_tools_row`) and `gui.show` set the viewer's tool (`placing::Grab`).
+- T, Shift+T, Alt+T, the clip menu, the Tools row (`Workspace::picture_tools_row`) and `gui.show` set the viewer's tool (`placing::Grab`). T does nothing on the Cut page.
   - The Tools row has Transform, Crop, Dynamic Zoom, Color, Effects Overlay and Smart Reframe.
   - `Grab::show` sets the tool. Only one tool shows at a time.
   - Shift+`, View > Viewer Overlay > Toggle On/Off and `gui.viewer_overlay` call `Workspace::viewer_overlay`.

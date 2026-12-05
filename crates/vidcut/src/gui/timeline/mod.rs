@@ -7,7 +7,7 @@ pub mod paint;
 pub mod smart;
 pub mod tools;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -768,6 +768,14 @@ impl Workspace {
         self.timeline.options.snapping != self.timeline.snap_flipped
     }
 
+    pub(crate) fn linked_selection(&self) -> bool {
+        self.timeline.options.linked_selection || self.effects_page.page == Page::Cut
+    }
+
+    fn volume_shown(&self) -> bool {
+        self.effects_page.page != Page::Cut
+    }
+
     fn look(&self) -> Look {
         let o = &self.timeline.options;
         Look {
@@ -779,6 +787,7 @@ impl Workspace {
             target: false,
             fades: self.effects_page.page == Page::Audio,
             lanes: self.effects_page.page == Page::Audio,
+            volume: self.volume_shown(),
         }
     }
 
@@ -974,7 +983,7 @@ impl Workspace {
                 0.0,
                 None,
                 0.0,
-                self.timeline.options.linked_selection,
+                self.linked_selection(),
             ),
         };
         let lower_ruler = Rect::from_min_size(content.min, vec2(content.width(), LOWER_RULER));
@@ -1004,7 +1013,7 @@ impl Workspace {
                 NEW_TRACK_STRIP,
                 self.timeline.enlarged.as_deref(),
                 self.timeline.rows_lift,
-                self.timeline.options.linked_selection,
+                self.linked_selection(),
             ),
         };
         self.timeline.rows_lift = self.timeline.rows_lift.min(lower.overflow(NEW_TRACK_STRIP));
@@ -1054,7 +1063,10 @@ impl Workspace {
         let title_thumbs = self.title_thumbs.prepare(ui.ctx(), drawn).clone();
         let chosen_keys = self.timeline.keys.clone();
         let audio_trim = self.audio_trim(drawn);
-        let sync = ops::linked::offsets(drawn);
+        let sync = match self.effects_page.page {
+            Page::Cut => HashMap::new(),
+            _ => ops::linked::offsets(drawn),
+        };
         let assets = Assets {
             waveforms: &waveforms,
             tiles: tiles.as_ref(),
@@ -1075,7 +1087,7 @@ impl Workspace {
             let at = ops::nearest_edit(drawn, playhead);
             self.timeline.smart.smart(ui.ctx(), drawn, at, playhead)
         });
-        let chosen = match self.timeline.options.linked_selection {
+        let chosen = match self.linked_selection() {
             true => ops::linked::with_ties(drawn, &self.snap.selection.clips),
             false => self.snap.selection.clips.clone(),
         };
@@ -1401,10 +1413,13 @@ impl Workspace {
                     continue;
                 }
                 let (track, what) = hit_rows(&p, rows, scale, pos);
-                let on_volume = rows.at(pos.y).and_then(|r| {
-                    let t = p.track(&r.track)?;
-                    geometry::volume_target(t, scale, &r.rect, pos, &self.timeline.keys)
-                });
+                let on_volume = rows
+                    .at(pos.y)
+                    .filter(|_| self.volume_shown())
+                    .and_then(|r| {
+                        let t = p.track(&r.track)?;
+                        geometry::volume_target(t, scale, &r.rect, pos, &self.timeline.keys)
+                    });
                 let on_key = on_volume
                     .as_ref()
                     .is_some_and(|(_, _, on)| *on != geometry::OnVolume::Line);
@@ -2005,12 +2020,15 @@ impl Workspace {
             .snap
             .bindings
             .named("Linked Selection", Action::LinkedSelection);
+        let cut = self.effects_page.page == Page::Cut;
         let o = &mut self.timeline.options;
         let before = *o;
         ui.checkbox(&mut o.snapping, snap);
         ui.checkbox(&mut o.fixed_playhead, "Fixed Playhead");
         ui.checkbox(&mut o.trim_to_audio, "Trim to Audio");
-        ui.checkbox(&mut o.linked_selection, linked);
+        if !cut {
+            ui.checkbox(&mut o.linked_selection, linked);
+        }
         ui.checkbox(&mut o.safe_edit, "Trim with Safe Edit");
         ui.separator();
         ui.checkbox(&mut o.names, "Display Clip Names");
@@ -2301,7 +2319,7 @@ impl Workspace {
         let font = egui::TextStyle::Small.resolve(ui.style());
         let under = p
             .track(track)
-            .filter(|_| self.timeline.options.linked_selection)
+            .filter(|_| self.linked_selection())
             .and_then(|t| geometry::over(p, t));
         let lines = |s: String| ui.painter().layout_no_wrap(s, font.clone(), color);
         let mut galley = lines(match &under {
@@ -2379,16 +2397,18 @@ impl Workspace {
                 format_label(&child, parts.name, t);
             }
             let pick = self.track_label(&mut child, parts.label, &t.id, p, false);
+            let cut = self.effects_page.page == Page::Cut;
+            let sound_row = cut && t.kind == vidcut_core::model::TrackKind::Audio;
             area.union(pick).context_menu(|ui| {
-                if ui.button("Add Video Track").clicked() {
+                if !sound_row && ui.button("Add Video Track").clicked() {
                     self.send("track.add", json!({ "kind": "video" }));
                     ui.close();
                 }
-                if ui.button("Add Audio Track").clicked() {
+                if (!cut || sound_row) && ui.button("Add Audio Track").clicked() {
                     self.send("track.add", json!({ "kind": "audio" }));
                     ui.close();
                 }
-                if ui.button("Add Subtitle Track").clicked() {
+                if !cut && ui.button("Add Subtitle Track").clicked() {
                     self.send("track.add", json!({ "kind": "subtitle" }));
                     ui.close();
                 }
@@ -2424,7 +2444,7 @@ impl Workspace {
                     }
                     ui.close();
                 }
-                if t.has_sound() {
+                if !cut && t.has_sound() {
                     self.track_type_menu(ui, t);
                 }
                 if t.kind == vidcut_core::model::TrackKind::Video {
@@ -2468,7 +2488,7 @@ impl Workspace {
                 json!({ "track": t.id, "locked": !t.locked }),
                 parts.icons[1],
             )];
-            if t.has_sound() || self.timeline.options.linked_selection {
+            if t.has_sound() || self.linked_selection() {
                 let (shown, heard) = if t.has_sound() {
                     (Some(t.id.clone()), vec![t.id.clone()])
                 } else {
@@ -2534,7 +2554,7 @@ impl Workspace {
                 }
             }
             let paired = geometry::over(p, t)
-                .filter(|_| self.timeline.options.linked_selection)
+                .filter(|_| self.linked_selection())
                 .and_then(|id| p.track(&id));
             let solo = if t.kind == vidcut_core::model::TrackKind::Audio {
                 Some(t)
@@ -2811,7 +2831,7 @@ impl Workspace {
             rows: if upper { &layout.upper } else { &layout.lower },
             snap: snap.filter(|_| self.snapping()),
             safe_edit: self.timeline.options.safe_edit,
-            alone: !self.timeline.options.linked_selection,
+            alone: !self.linked_selection(),
             replace: self.effects_page.page != Page::Edit,
             selected,
         }
@@ -2864,10 +2884,14 @@ impl Workspace {
                 geometry::OnFade::Length(falling) => Gesture::FadeLength { clip, falling },
                 geometry::OnFade::Curve(falling) => Gesture::FadeCurve { clip, falling },
             }
-        } else if let Some((clip, band, on)) = rows.at(press.y).and_then(|r| {
-            let t = p.track(&r.track)?;
-            geometry::volume_target(t, &scale, &r.rect, press, &self.timeline.keys)
-        }) {
+        } else if let Some((clip, band, on)) = rows
+            .at(press.y)
+            .filter(|_| self.volume_shown())
+            .and_then(|r| {
+                let t = p.track(&r.track)?;
+                geometry::volume_target(t, &scale, &r.rect, press, &self.timeline.keys)
+            })
+        {
             match on {
                 geometry::OnVolume::Line => {
                     self.volume_gesture(p, clip, band, press, scale.frame(press.x))
@@ -3037,7 +3061,7 @@ impl Workspace {
             self.timeline.set_edit(None);
             return None;
         };
-        let alone = !self.timeline.options.linked_selection;
+        let alone = !self.linked_selection();
         let plan = edits::Plan::new(p, &edits, lead, alone);
         let clips = plan.map_or_else(|_| Vec::new(), |x| x.clips(p));
         Some(Gesture::Edits { edits, lead, clips })
@@ -3300,8 +3324,9 @@ impl Workspace {
             (layout.lower_ruler, &layout.lower, layout.lower_scale)
         };
         let keys = self.timeline.keys.clone();
+        let volume = self.volume_shown();
         let on_volume = |pos: Pos2| {
-            rows.at(pos.y).and_then(|r| {
+            rows.at(pos.y).filter(|_| volume).and_then(|r| {
                 let t = p.track(&r.track)?;
                 geometry::volume_target(t, &scale, &r.rect, pos, &keys)
                     .map(|(clip, _, on)| (clip, on))
@@ -3559,7 +3584,7 @@ impl Workspace {
 
     fn chosen_keys(&self, p: &Project) -> Vec<(String, Vec<i64>)> {
         let mut out: Vec<(String, Vec<i64>)> = Vec::new();
-        for (id, f) in &self.timeline.keys {
+        for (id, f) in self.timeline.keys.iter().filter(|_| self.volume_shown()) {
             let there = p
                 .clip(id)
                 .and_then(|c| c.audio.as_ref())
@@ -3662,6 +3687,7 @@ impl Workspace {
         let at = self.drawn_playhead();
         let times = self.grade_key_times().unwrap_or_else(|| {
             let mut times: Vec<i64> = (self.snap.selection.clips.iter())
+                .filter(|_| self.volume_shown())
                 .filter_map(|id| p.clip(id))
                 .flat_map(|c| {
                     let keys = c.audio.as_ref().map_or(&[][..], |a| &a.gain_keys[..]);
@@ -3812,7 +3838,7 @@ impl Workspace {
         p: &Project,
         clips: &[String],
     ) -> Option<(bool, &'static str, Vec<String>)> {
-        let ids = if self.timeline.options.linked_selection {
+        let ids = if self.linked_selection() {
             ops::linked::with_ties(p, clips)
         } else {
             clips.to_vec()
@@ -3935,8 +3961,11 @@ impl Workspace {
             "edit.delete",
             json!({ "clips": clips, "lift": true }),
         );
-        let linking = self.project().and_then(|p| self.link_action(p, &clips));
-        let fixes = self.project().and_then(|p| ops::linked::fixes(p, &c.id));
+        let linkable = self
+            .project()
+            .filter(|_| self.effects_page.page != Page::Cut);
+        let linking = linkable.and_then(|p| self.link_action(p, &clips));
+        let fixes = linkable.and_then(|p| ops::linked::fixes(p, &c.id));
         if linking.is_some() || fixes.is_some() {
             ui.separator();
         }
@@ -3963,18 +3992,20 @@ impl Workspace {
         }
         if c.compound.is_some() {
             ui.separator();
-            item(
-                ui,
-                "Open in Timeline",
-                "compound.open",
-                json!({ "clip": c.id }),
-            );
-            item(
-                ui,
-                "Decompose in Place",
-                "edit.decompose",
-                json!({ "clips": [c.id] }),
-            );
+            let cut_page = self.effects_page.page == Page::Cut;
+            if !cut_page {
+                item(
+                    ui,
+                    "Open in Timeline",
+                    "compound.open",
+                    json!({ "clip": c.id }),
+                );
+            }
+            let decompose = egui::Button::new("Decompose in Place");
+            if ui.add_enabled(!cut_page, decompose).clicked() {
+                self.send("edit.decompose", json!({ "clips": [c.id] }));
+                ui.close();
+            }
             self.clip_angle_menu(ui, c);
         }
         match attributes {
@@ -4006,7 +4037,11 @@ impl Workspace {
                     PictureTool::DynamicZoom,
                 ),
             ] {
-                if ui.button(bindings.named(label, action)).clicked() {
+                let label = match (action, self.effects_page.page) {
+                    (Action::Transform, Page::Cut) => label.to_string(),
+                    _ => bindings.named(label, action),
+                };
+                if ui.button(label).clicked() {
                     self.send("selection.set", json!({ "clips": [c.id] }));
                     if !(c.start..c.end()).contains(&at) {
                         self.send("player.seek", json!({ "at": c.start }));
@@ -4494,11 +4529,13 @@ impl Workspace {
             self.timeline.options.snapping = !self.timeline.options.snapping;
             self.timeline.options.save();
         }
-        if fired.pressed(Action::LinkedSelection) && self.timeline.drag.is_none() {
+        let cut = self.effects_page.page == Page::Cut;
+        if fired.pressed(Action::LinkedSelection) && self.timeline.drag.is_none() && !cut {
             self.timeline.options.linked_selection = !self.timeline.options.linked_selection;
             self.timeline.options.save();
         }
         if fired.pressed(Action::LinkClips)
+            && !cut
             && let Some((_, method, ids)) = self.link_action(&p, &self.snap.selection.clips)
         {
             self.send(method, json!({ "clips": ids }));
@@ -4611,7 +4648,7 @@ impl Workspace {
         let (Some(&lead), Some(p)) = (all.last(), self.shown_project()) else {
             return;
         };
-        let alone = !self.timeline.options.linked_selection;
+        let alone = !self.linked_selection();
         let Ok(plan) = edits::Plan::new(&p, all, lead, alone) else {
             return;
         };

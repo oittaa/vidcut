@@ -808,7 +808,7 @@ impl Workspace {
     }
 
     fn linked(&self, method: &str, mut params: Value) -> Value {
-        if !self.timeline.options.linked_selection {
+        if !self.linked_selection() {
             alone(method, &mut params);
         }
         params
@@ -893,7 +893,7 @@ impl Workspace {
     }
 
     pub(super) fn set_viewer_marks(&self, mut params: Value) {
-        if self.snap.open_timeline_clip().is_some() && !self.timeline.options.linked_selection {
+        if self.snap.open_timeline_clip().is_some() && !self.linked_selection() {
             params["alone"] = json!(true);
         }
         self.send("viewer.marks.set", params);
@@ -2108,11 +2108,12 @@ impl Workspace {
         if fired.pressed(Action::Dissolve) {
             self.send("edit.dissolve", self.dissolve_target());
         }
-        for (action, tool) in [
-            (Action::Transform, PictureTool::Transform),
+        let transform = (self.effects_page.page != Page::Cut)
+            .then_some((Action::Transform, PictureTool::Transform));
+        for (action, tool) in transform.into_iter().chain([
             (Action::Crop, PictureTool::Crop),
             (Action::DynamicZoom, PictureTool::DynamicZoom),
-        ] {
+        ]) {
             if fired.pressed(action) {
                 self.picture_tool(tool);
             }
@@ -2277,7 +2278,7 @@ impl Workspace {
             }
             let at = self.snap.timeline.position;
             let picked = &self.snap.selection.clips;
-            let linked = self.timeline.options.linked_selection;
+            let linked = self.linked_selection();
             let across = self.effects_page.page != Page::Cut;
             let clip = self.project().and_then(|p| {
                 let chosen = match linked {

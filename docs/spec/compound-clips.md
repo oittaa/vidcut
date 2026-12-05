@@ -12,7 +12,11 @@ The Edit page has them (p. 1052).
   - A double-click on a compound clip does nothing.
 - **On the Edit page:** Decompose in Place puts the clips back on their tracks and frames, linked. A clip keeps its source offset.
   - The playhead stays, and nothing is selected. The compound clip stays in the Media Pool.
-- vidcut: the Cut page keeps Open in Timeline, Decompose in Place and the double-click ([todo](../todo/edit-page.md)).
+- vidcut on the Cut page:
+  - The clip menu has a gray Decompose in Place and no Open in Timeline, as the right-click menu of Resolve.
+  - The clip menu also has New Compound Clip. Resolve has it in the Clip menu, not in the right-click menu. The Clip menu of vidcut has no compound items.
+  - A double-click on a compound clip selects it and opens nothing.
+  - The Edit page and the Audio page have Open in Timeline and Decompose in Place in the clip menu.
 
 - **Shape in the file:**
   - A selection with picture and sound gives two clips: a `Stack` on a video track and a `Stack` on an audio track.
