@@ -119,6 +119,7 @@ pub enum GuiChange {
     Element(u8),
     Path(u32),
     PathTool(vidcut_core::request::PathTool),
+    EditTool(vidcut_core::request::EditTool),
     GradeNodes(Vec<u32>, Option<u32>),
     NodeView {
         zoom: Option<vidcut_core::request::NodeZoom>,
@@ -213,6 +214,7 @@ pub struct GuiState {
     pub element: u8,
     pub path: Option<u32>,
     pub path_tool: vidcut_core::request::PathTool,
+    pub edit_tool: vidcut_core::request::EditTool,
     pub grade_nodes: Vec<u32>,
     pub grade_node: Option<u32>,
     pub node_zoom: f64,
@@ -4257,6 +4259,9 @@ impl Live {
                     step,
                 });
                 Step::Now(Ok(answer(Value::Null)))
+            }
+            Request::GuiEditTool { tool } => {
+                self.gui_change(vec![GuiChange::EditTool(tool)], |s| json!(s))
             }
             Request::JobsList {} => Step::Now(Ok(answer(json!(
                 self.jobs.iter().map(JobInfo::to_json).collect::<Vec<_>>()

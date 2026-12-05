@@ -6,7 +6,6 @@
 - The Multicam grid in the Source Viewer, while the Timeline Viewer shows the timeline (p. 1041).
 - Track heights and the timeline view options of the Edit page (pp. 824–827, 846–849, 853).
 - Full track headers: color, Source Track Selector, Lock, Sync Lock, Auto Select, Solo, Enable or Mute, type, name and clip count (pp. 823–824, 849–850, 903–908).
-- The tools Selection (A), Trim (T), Dynamic Trim (W) and Blade (B) (pp. 827–828, 950, 1061–1063, 1085–1086).
 - The edit buttons of the toolbar (p. 828).
 - The preference "Timeline overlay retains the last performed action" (p. 820).
 - Insert on the Edit page cuts and moves the clips of all tracks (1 case). vidcut moves only Track 1.
@@ -14,7 +13,11 @@
 - Insert, Overwrite, Replace, Fit to Fill, Place On Top, Ripple Overwrite and Append at End, with F9 to F12 (pp. 889–890, 981–992).
 - Three- and four-point edits, split marks and preview marks (pp. 973–977).
 - Drag and drop of the Edit page: overwrite, Alt or Shift for picture or sound only, new tracks (pp. 890–896).
-- Trims with the Trim tool: ripple, roll, slip and slide, with the 2-up and 4-up display (pp. 1061–1067).
+- The 2-up and 4-up display of a ripple, a roll, a slip and a slide (pp. 1063–1066).
+- A ripple of a gap with the Trim tool (p. 1062).
+- A marquee of the Trim tool selects edit points (p. 1061).
+- Retime, Extend, Trim Start and End, and the nudge keys ripple with the Trim tool (p. 1062).
+- A held A or T changes the tool until the key comes up (p. 1063).
 - The Trim Editor in the place of the Source Viewer (pp. 1067–1068).
 - Keyboard trims: the length of the fast nudge in the preferences, Shift+[ and Shift+], and E to extend (pp. 945, 1069–1070, 1088–1090).
 - Delete that lifts, Forward Delete that ripples, and gaps that you can select and delete (pp. 909–913).

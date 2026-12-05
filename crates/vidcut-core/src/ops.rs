@@ -1283,20 +1283,8 @@ pub fn slide(p: &mut Project, id: &str, by: i64) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
     let t = &p.tracks[ti];
     let mut moved = t.clips[ci].clone();
-    let earlier = ci.checked_sub(1);
-    let later = Some(ci + 1).filter(|&i| i < t.clips.len());
-    let left = earlier.filter(|&i| t.clips[i].end() == moved.start);
-    let right = later.filter(|&i| t.clips[i].start == moved.end());
-    let least = match (left, earlier) {
-        (Some(_), _) => i64::MIN,
-        (None, Some(i)) => t.clips[i].end() + 1 - moved.start,
-        (None, None) => -moved.start,
-    };
-    let most = match (right, later) {
-        (Some(_), _) => i64::MAX,
-        (None, Some(i)) => t.clips[i].start - 1 - moved.end(),
-        (None, None) => i64::MAX,
-    };
+    let (left, right) = slide_sides(t, ci);
+    let (least, most) = slide_gaps(t, ci);
     let by = by.clamp(least, most);
     if by == 0 {
         return Ok(());
@@ -1345,6 +1333,49 @@ pub fn slide(p: &mut Project, id: &str, by: i64) -> Result<()> {
         linked::put(p, &part.track, part.clip);
     }
     Ok(())
+}
+
+fn slide_sides(t: &Track, ci: usize) -> (Option<usize>, Option<usize>) {
+    let c = &t.clips[ci];
+    let left = ci.checked_sub(1).filter(|&i| t.clips[i].end() == c.start);
+    let right = Some(ci + 1).filter(|&i| t.clips.get(i).is_some_and(|x| x.start == c.end()));
+    (left, right)
+}
+
+fn slide_gaps(t: &Track, ci: usize) -> (i64, i64) {
+    let c = &t.clips[ci];
+    let least = match ci.checked_sub(1).map(|i| &t.clips[i]) {
+        Some(e) if e.end() == c.start => i64::MIN,
+        Some(e) => e.end() + 1 - c.start,
+        None => -c.start,
+    };
+    let most = match t.clips.get(ci + 1) {
+        Some(l) if l.start == c.end() => i64::MAX,
+        Some(l) => l.start - 1 - c.end(),
+        None => i64::MAX,
+    };
+    (least, most)
+}
+
+pub fn slide_room(p: &Project, id: &str) -> Option<(i64, i64)> {
+    let lead = linked::leads(p, &[id.to_string()]);
+    let (ti, ci) = p.find_clip(lead.first().map_or(id, String::as_str))?;
+    let t = &p.tracks[ti];
+    let (mut least, mut most) = slide_gaps(t, ci);
+    let have = |x: &Clip| {
+        p.media(&x.media)
+            .map_or(0..i64::MAX / 4, |m| p.media_range(m, x))
+    };
+    let (left, right) = slide_sides(t, ci);
+    if let Some(l) = left.map(|i| &t.clips[i]) {
+        most = most.min(l.room(true, have(l)));
+        least = least.max(1 - l.duration);
+    }
+    if let Some(r) = right.map(|i| &t.clips[i]) {
+        least = least.max(-r.room(false, have(r)));
+        most = most.min(r.duration - 1);
+    }
+    Some((least, most.max(least)))
 }
 
 pub fn cut_ranges(p: &mut Project, spans: &[(i64, i64)], lift: bool) -> Result<Vec<(i64, i64)>> {

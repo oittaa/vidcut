@@ -490,6 +490,15 @@ The bar and the Jobs button:
 - The Trim Editor shows the selected edit while the player is stopped (`Workspace::trim_editor_edit`). A drag of its handles holds the trim (`TimelineView::strip_drag`), shows it (`Workspace::strip_drawn`), and sends it on release.
   - On the Edit page, it shows only after a double-click on an edit or a `gui.trim_editor` request (`TimelineView::trim_open`).
 
+**Edit page tools** ([spec §8.6](../spec/editing.md#86-trimming-pp-693-716-718-726732)).
+
+- `TimelineView::tool` holds the tool of the Edit page (`EditTool`). The toolbar, the A, T and B keys and `gui.edit_tool` set it. It is not kept between runs.
+- `Workspace::edit_tool` gives the tool on the Edit page only. `Workspace::tool_hit` changes the hit under the pointer by the tool.
+  - With the Trim tool, the upper half of a clip gives `Hit::Slip`. With Blade, an edge or the slip handle of a clip gives `Hit::Clip`.
+- `start_drag` sets the `ripple` of `Gesture::Trim` by the tool: off with Selection, on with Trim. On the other pages, Ripple On sets it.
+- A drag of the lower half of a clip with the Trim tool is `Gesture::Slide`. It sends `edit.slide` in the limits of `ops::slide_room`.
+- A click with Blade sends `edit.split` with the clip and the frame under the pointer.
+
 **Trims of the selected edits.**
 
 - `edits::Cut` is the trim of one edit: a roll, an audio roll, or a trim of one side. `edits::Plan` holds the cuts of the selected edits, and refuses a mix of rolls and trims.

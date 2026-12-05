@@ -72,6 +72,9 @@ pub enum Gesture {
     Slip {
         clips: Vec<String>,
     },
+    Slide {
+        clip: String,
+    },
     Fade {
         track: String,
         at: i64,
@@ -478,6 +481,7 @@ impl Drag {
                 edits_preview(ctx, lead.at + moved(ctx, self.press, pos), edits, *lead)
             }
             Gesture::Slip { clips } => slip_preview(ctx, pos, self.press, clips),
+            Gesture::Slide { clip } => slide_preview(ctx, pos, self.press, clip),
             Gesture::Fade {
                 track,
                 at,
@@ -629,8 +633,8 @@ impl Drag {
             "edge": if edge == Edge::Head { "head" } else { "tail" },
             "by": delta,
         });
-        if !ripple && ctx.project.settings.ripple_on {
-            params["ripple"] = json!(false);
+        if ripple != ctx.project.settings.ripple_on {
+            params["ripple"] = json!(ripple);
         }
         Preview {
             request: (delta != 0).then(|| request("edit.trim", params)).flatten(),
@@ -1553,6 +1557,26 @@ fn slip_preview(ctx: &Ctx, pos: Pos2, press: Pos2, clips: &[String]) -> Preview 
     Preview {
         request: req,
         delta: Some((by, None)),
+        ..Preview::default()
+    }
+}
+
+fn slide_preview(ctx: &Ctx, pos: Pos2, press: Pos2, clip: &str) -> Preview {
+    let (Some(c), Some(t)) = (ctx.clip(clip), ctx.track_of(clip)) else {
+        return Preview::default();
+    };
+    let Some((least, most)) = vidcut_core::ops::slide_room(ctx.project, clip) else {
+        return Preview::default();
+    };
+    let moved = (f64::from(pos.x - press.x) / ctx.scale.ppf).round() as i64;
+    let by = moved.clamp(least, most);
+    Preview {
+        request: (by != 0)
+            .then(|| request("edit.slide", json!({ "clip": clip, "by": by })))
+            .flatten(),
+        ghost: Some((c.start + by, c.end() + by)),
+        delta: Some((by, None)),
+        row: Some(t.id.clone()),
         ..Preview::default()
     }
 }

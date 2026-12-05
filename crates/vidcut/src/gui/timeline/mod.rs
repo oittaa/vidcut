@@ -20,7 +20,7 @@ use vidcut_core::model::{
 };
 use vidcut_core::ops::{self, Edge, MAIN};
 use vidcut_core::render_cache::Part;
-use vidcut_core::request::{Page, ViewerMode};
+use vidcut_core::request::{EditTool, Page, ViewerMode};
 use vidcut_core::shortcuts::Action;
 
 use crate::gui::compound::NewCompound;
@@ -104,6 +104,13 @@ pub(crate) fn ripples(p: &Project, clip: &str) -> bool {
             || p.track(MAIN)
                 .is_none_or(|v1| v1.clips.iter().all(|x| x.end() <= start))
     })
+}
+
+fn blade_at(p: &Project, id: &str, scale: &Scale, x: f32) -> Option<i64> {
+    let at = scale.under(x);
+    p.clip(id)
+        .filter(|c| c.start < at && at < c.end())
+        .map(|_| at)
 }
 
 fn hit_edit(p: &Project, what: &Hit) -> Option<EditSel> {
@@ -367,6 +374,7 @@ pub struct TimelineView {
     pub paste_last: Option<super::attributes::PasteChoice>,
     pub boring_dialog: Option<(f64, i64)>,
     pub dynamic: Option<tools::Dynamic>,
+    pub tool: EditTool,
     pub strip_drag: Option<(EditSel, i64)>,
     pub landing: Option<(i64, Instant, i64)>,
     pub heard: bool,
@@ -442,6 +450,7 @@ impl Default for TimelineView {
             batch_last: None,
             boring_dialog: None,
             dynamic: None,
+            tool: EditTool::Selection,
             strip_drag: None,
             landing: None,
             heard: false,
@@ -622,8 +631,9 @@ mod icon {
     pub use egui_phosphor::regular::{
         ARROWS_IN_LINE_HORIZONTAL as DYNAMIC_TRIM, ARROWS_IN_LINE_VERTICAL as SHRINK,
         ARROWS_LEFT_RIGHT as RIPPLE, ARROWS_OUT_LINE_VERTICAL as ENLARGE,
-        BOOKMARK_SIMPLE as MARKER, CARET_DOWN as CLIP_FILTER, DIAMONDS_FOUR as KEYFRAMES,
-        EYE as VIDEO_ON, EYE_SLASH as VIDEO_OFF, FILM_STRIP as VIDEO_ONLY,
+        BOOKMARK_SIMPLE as MARKER, BRACKETS_SQUARE as TRIM_TOOL, CARET_DOWN as CLIP_FILTER,
+        CURSOR as SELECTION_TOOL, DIAMONDS_FOUR as KEYFRAMES, EYE as VIDEO_ON,
+        EYE_SLASH as VIDEO_OFF, FILM_STRIP as VIDEO_ONLY, KNIFE as BLADE_TOOL,
         LIST_PLUS as TIMELINE_ACTIONS, LOCK_SIMPLE as LOCKED, LOCK_SIMPLE_OPEN as UNLOCKED,
         MAGNET as SNAP, MUSIC_NOTES as AUDIO_ONLY, PENCIL_SIMPLE as EDIT_ACTIONS,
         SCISSORS as SPLIT, SLIDERS_HORIZONTAL as TIMELINE_OPTIONS, SPEAKER_HIGH as AUDIO_ON,
@@ -842,6 +852,29 @@ impl Workspace {
 
     fn one_timeline(&self) -> bool {
         matches!(self.effects_page.page, Page::Audio | Page::Edit)
+    }
+
+    fn edit_tool(&self) -> Option<EditTool> {
+        (self.effects_page.page == Page::Edit).then_some(self.timeline.tool)
+    }
+
+    fn tool_hit(&self, rows: &Rows, pos: Pos2, what: Hit) -> Hit {
+        let upper_half = || {
+            rows.at(pos.y)
+                .is_some_and(|r| pos.y < r.rect.rect.center().y)
+        };
+        match (self.edit_tool(), what) {
+            (Some(EditTool::Blade), Hit::Edge(id, _) | Hit::Slip(id)) => Hit::Clip(id),
+            (Some(EditTool::Trim), Hit::Clip(id)) if upper_half() => Hit::Slip(id),
+            (_, what) => what,
+        }
+    }
+
+    fn tool_count(&self) -> usize {
+        match self.edit_tool() {
+            Some(_) => 7,
+            None => 6,
+        }
     }
 
     pub(crate) fn timeline_least(&mut self, spacing: &egui::style::Spacing) -> Option<f32> {
@@ -1344,6 +1377,10 @@ impl Workspace {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                     None
                 }
+                Gesture::Slide { .. } => {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
+                    None
+                }
                 Gesture::Mark { .. } | Gesture::Marker { .. } => {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
                     None
@@ -1413,6 +1450,8 @@ impl Workspace {
                     continue;
                 }
                 let (track, what) = hit_rows(&p, rows, scale, pos);
+                let what = self.tool_hit(rows, pos, what);
+                let tool = self.edit_tool();
                 let on_volume = rows
                     .at(pos.y)
                     .filter(|_| self.volume_shown())
@@ -1437,6 +1476,20 @@ impl Workspace {
                         1.0,
                         Color32::from_rgb(255, 210, 60),
                     );
+                }
+                if tool == Some(EditTool::Blade)
+                    && let Hit::Clip(id) = &what
+                    && let Some(row) = track.as_deref().and_then(|t| rows.get(t))
+                {
+                    let Some(at) = blade_at(&p, id, scale, pos.x) else {
+                        continue;
+                    };
+                    let x = scale.xf(at);
+                    let red = Color32::from_rgb(235, 70, 70);
+                    ui.painter()
+                        .vline(x, row.rect.rect.y_range(), egui::Stroke::new(1.5, red));
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+                    continue;
                 }
                 if let Hit::Clip(id) | Hit::Slip(id) = &what
                     && let Some(row) = track.as_deref().and_then(|t| rows.get(t))
@@ -1515,6 +1568,8 @@ impl Workspace {
                     paint::trim_pointer(&painter, pos, kind);
                 } else if let Hit::Slip(_) = what {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                } else if let (Some(EditTool::Trim), Hit::Clip(_)) = (tool, &what) {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
                 }
             }
         }
@@ -1734,7 +1789,7 @@ impl Workspace {
     ) {
         if self.one_timeline() {
             let area = lower.shrink2(vec2(3.0, 0.0));
-            let split = area.left() + area.width() / 3.0;
+            let split = area.left() + area.width() * 3.0 / (3 + self.tool_count()) as f32;
             let menus = Rect::from_min_max(area.min, pos2(split, area.bottom()));
             self.timeline_menus(ui, menus, p);
             let tools = Rect::from_min_max(pos2(split, area.top()), area.max);
@@ -1945,19 +2000,37 @@ impl Workspace {
     }
 
     fn timeline_tools(&mut self, ui: &mut egui::Ui, area: Rect, p: &Project) {
-        let mut slots = spread(area, 6).into_iter();
+        let mut slots = spread(area, self.tool_count()).into_iter();
         let mut tool = |ui: &mut egui::Ui| {
             let mut child = slot(ui, slots.next().unwrap_or(area));
             child.spacing_mut().button_padding = vec2(2.0, 0.0);
             child.spacing_mut().interact_size.y = BOX_CONTROL;
             child
         };
-        let ripple = p.settings.ripple_on;
-        if icon_toggle(&mut tool(ui), icon::RIPPLE, "Ripple On", ripple)
-            .on_hover_text("Ripple On")
-            .clicked()
-        {
-            self.send("project.set", json!({ "ripple_on": !ripple }));
+        match self.edit_tool() {
+            Some(_) => {
+                self.tool_button(
+                    &mut tool(ui),
+                    (icon::SELECTION_TOOL, "Selection Mode"),
+                    Action::SelectionTool,
+                    EditTool::Selection,
+                );
+                self.tool_button(
+                    &mut tool(ui),
+                    (icon::TRIM_TOOL, "Trim Edit Mode"),
+                    Action::TrimTool,
+                    EditTool::Trim,
+                );
+            }
+            None => {
+                let ripple = p.settings.ripple_on;
+                if icon_toggle(&mut tool(ui), icon::RIPPLE, "Ripple On", ripple)
+                    .on_hover_text("Ripple On")
+                    .clicked()
+                {
+                    self.send("project.set", json!({ "ripple_on": !ripple }));
+                }
+            }
         }
         let mode = match self.timeline.options.dynamic_mode {
             tools::DynamicMode::Slip => "Dynamic Trim Mode (Slip)",
@@ -1983,11 +2056,21 @@ impl Workspace {
                 ui.close();
             }
         });
-        if icon_toggle(&mut tool(ui), icon::SPLIT, "Split", false)
-            .on_hover_text("Split")
-            .clicked()
-        {
-            self.split_at_playhead();
+        match self.edit_tool() {
+            Some(_) => self.tool_button(
+                &mut tool(ui),
+                (icon::BLADE_TOOL, "Blade Edit Mode"),
+                Action::BladeTool,
+                EditTool::Blade,
+            ),
+            None => {
+                if icon_toggle(&mut tool(ui), icon::SPLIT, "Split", false)
+                    .on_hover_text("Split")
+                    .clicked()
+                {
+                    self.split_at_playhead();
+                }
+            }
         }
         if icon_toggle(&mut tool(ui), icon::MARKER, "Marker", false)
             .on_hover_text("Add Marker")
@@ -2007,6 +2090,22 @@ impl Workspace {
             .clicked()
         {
             self.key_tray = !self.key_tray;
+        }
+    }
+
+    fn tool_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        (glyph, name): (&str, &str),
+        action: Action,
+        which: EditTool,
+    ) {
+        let label = self.snap.bindings.named(name, action);
+        if icon_toggle(ui, glyph, name, self.timeline.tool == which)
+            .on_hover_text(label)
+            .clicked()
+        {
+            self.timeline.tool = which;
         }
     }
 
@@ -2903,12 +3002,17 @@ impl Workspace {
             g
         } else {
             let track = track.unwrap_or_else(|| MAIN.to_string());
-            match what {
+            let tool = self.edit_tool();
+            let rippling = match tool {
+                None => p.settings.ripple_on,
+                Some(t) => t == EditTool::Trim,
+            };
+            match self.tool_hit(rows, press, what) {
                 Hit::Edge(clip, edge) => Gesture::Trim {
                     from: p
                         .clip(&clip)
                         .map_or(0, |c| if edge == Edge::Head { c.start } else { c.end() }),
-                    ripple: p.settings.ripple_on && !mods.alt && ripples(p, &clip),
+                    ripple: rippling && !mods.alt && ripples(p, &clip),
                     clip,
                     edge,
                 },
@@ -2928,6 +3032,8 @@ impl Workspace {
                     clip,
                     edge,
                 },
+                Hit::Clip(_) if tool == Some(EditTool::Blade) => return,
+                Hit::Clip(clip) if tool == Some(EditTool::Trim) => Gesture::Slide { clip },
                 Hit::Clip(id) => {
                     let mut clips = if self.snap.selection.clips.contains(&id) {
                         self.snap.selection.clips.clone()
@@ -3529,6 +3635,14 @@ impl Workspace {
                 }
                 Some((_, geometry::OnVolume::Handle(..))) => return,
                 _ => self.timeline.keys.clear(),
+            }
+            if self.edit_tool() == Some(EditTool::Blade)
+                && let Hit::Clip(id) | Hit::Slip(id) | Hit::Edge(id, _) = &what
+            {
+                if let Some(at) = blade_at(p, id, &scale, pos.x) {
+                    self.send("edit.split", json!({ "at": at, "clips": [id] }));
+                }
+                return;
             }
             match &what {
                 Hit::Clip(id) | Hit::Slip(id) => self.click_clip(id, mods, p),

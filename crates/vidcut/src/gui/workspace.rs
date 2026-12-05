@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use vidcut_core::model::{FindModel, Marker, PictureTool, Project, RenderCache, Subject};
 use vidcut_core::ops::beside::{Toward, clip_beside};
 use vidcut_core::preferences::Scope;
-use vidcut_core::request::{GradeLevel, Page, Request, ViewerMode};
+use vidcut_core::request::{EditTool, GradeLevel, Page, Request, ViewerMode};
 use vidcut_core::shortcuts::{Action, Panel};
 use vidcut_core::time::{Rational, format_timecode};
 
@@ -490,6 +490,7 @@ impl Workspace {
                 live::GuiChange::Element(e) => self.effects_page.element = e,
                 live::GuiChange::Path(k) => self.pick_path(k)?,
                 live::GuiChange::PathTool(tool) => self.effects_page.path_tool = tool,
+                live::GuiChange::EditTool(tool) => self.timeline.tool = tool,
                 live::GuiChange::GradeNodes(nodes, current) => {
                     self.pick_grade_nodes(nodes, current)?
                 }
@@ -690,6 +691,7 @@ impl Workspace {
             element: self.effects_page.element,
             path: self.picked_path(),
             path_tool: self.effects_page.path_tool,
+            edit_tool: self.timeline.tool,
             grade_nodes: match page {
                 Page::Color => self.effects_page.picked_grade().to_vec(),
                 Page::Effects | Page::Cut | Page::Edit | Page::Export | Page::Audio => Vec::new(),
@@ -2110,6 +2112,17 @@ impl Workspace {
         }
         if fired.pressed(Action::Dissolve) {
             self.send("edit.dissolve", self.dissolve_target());
+        }
+        if self.effects_page.page == Page::Edit {
+            for (action, tool) in [
+                (Action::SelectionTool, EditTool::Selection),
+                (Action::TrimTool, EditTool::Trim),
+                (Action::BladeTool, EditTool::Blade),
+            ] {
+                if fired.pressed(action) {
+                    self.timeline.tool = tool;
+                }
+            }
         }
         let transform = (self.effects_page.page != Page::Cut)
             .then_some((Action::Transform, PictureTool::Transform));

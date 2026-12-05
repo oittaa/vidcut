@@ -1581,8 +1581,9 @@ pub enum Request {
     /// goes to the clips it holds.
     #[serde(rename = "edit.decompose")]
     EditDecompose { clips: OneOrMany<ClipRef> },
-    /// Slide a clip (Dynamic Trim's Slide mode): it keeps its media and moves,
-    /// the clip before it getting longer and the one after it shorter (or the
+    /// Slide a clip (Dynamic Trim's Slide mode, or a drag of the lower half
+    /// of a clip with the Trim tool): it keeps its media and moves, the clip
+    /// before it getting longer and the one after it shorter (or the
     /// reverse). On a side with a gap, the gap changes in place of a clip. The
     /// slide stops one frame short of a clip that does not touch it, and at
     /// the timeline's start.
@@ -6913,6 +6914,10 @@ pub enum Request {
         #[serde(default)]
         step: Option<i64>,
     },
+    /// The tool of the Edit page's timeline (A, T, B): what a drag or a
+    /// click on a clip does there. Answers what `gui.state` does.
+    #[serde(rename = "gui.edit_tool")]
+    GuiEditTool { tool: EditTool },
     /// The GUI's export jobs, oldest first: state, progress, ETA, result.
     #[serde(rename = "jobs.list")]
     JobsList {},
@@ -8599,6 +8604,25 @@ pub enum DynamicTrimMode {
     Slip,
     /// The clip keeps its media and moves between its neighbors.
     Slide,
+}
+
+/// The tool of the Edit page's timeline. A drag of the middle of an edit
+/// rolls it with each tool.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EditTool {
+    /// A drag of a clip's edge trims it with no ripple. A drag of a clip
+    /// moves it.
+    #[default]
+    Selection,
+    /// A drag of a clip's edge ripples, or with Alt trims with no ripple.
+    /// Above Track 1, it ripples only past the end of Track 1's clips. A
+    /// drag of a clip's upper half slips it, and of its lower half slides
+    /// it.
+    Trim,
+    /// A click on a clip cuts it at the frame under the pointer. With
+    /// Linked Selection on, the clips linked to it are cut too.
+    Blade,
 }
 
 /// A page of the window.
@@ -11518,6 +11542,7 @@ impl Request {
                 | Self::GuiTimeline(_)
                 | Self::GuiTrimEditor { .. }
                 | Self::GuiDynamicTrim { .. }
+                | Self::GuiEditTool { .. }
                 | Self::JobsList {}
                 | Self::JobsGet { .. }
                 | Self::JobsCancel { .. }

@@ -212,6 +212,9 @@ actions! {
     TrimMultiRight "trim_multi_right",
     SelectSentence "select_sentence",
     DynamicTrim "dynamic_trim",
+    SelectionTool "selection_tool",
+    TrimTool "trim_tool",
+    BladeTool "blade_tool",
     FadeInToPlayhead "fade_in_to_playhead",
     FadeOutToPlayhead "fade_out_to_playhead",
     Snapping "snapping",
@@ -1518,12 +1521,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
     own(
         Clips,
         Action::Transform,
-        &["T"],
+        &[],
         "Transform",
         Some(
             "Shows the selected clip's handles in the viewer: drag inside to move it, a corner \
              to zoom, a side to stretch, the handle above or just outside a corner to turn it. \
-             {transform} again hides them.",
+             Transform again hides them.",
         ),
     ),
     own(
@@ -1556,14 +1559,14 @@ pub const SHORTCUTS: &[Shortcut] = &[
         &["Wheel"],
         "Zoom the clip's picture",
         Some(
-            "While {transform}'s handles show, over the viewer's picture. A trackpad pinch zooms it too.",
+            "While Transform's handles show, over the viewer's picture. A trackpad pinch zooms it too.",
         ),
     ),
     pointer(
         Clips,
         &["Alt", "Wheel"],
         "Turn the clip's picture",
-        Some("While {transform}'s handles show, 1° a notch; with Shift too, 15°."),
+        Some("While Transform's handles show, 1° a notch; with Shift too, 15°."),
     ),
     own(
         Clips,
@@ -1802,6 +1805,29 @@ pub const SHORTCUTS: &[Shortcut] = &[
         &["Alt+Shift+G"],
         "Fade Out to Playhead",
         Some("The sound of the selected clips fades out from the playhead to their end."),
+    ),
+    own(
+        Trim,
+        Action::SelectionTool,
+        &["A"],
+        "Selection Mode",
+        Some("On the Edit page, a drag of a clip's edge trims it with no ripple."),
+    ),
+    own(
+        Trim,
+        Action::TrimTool,
+        &["T"],
+        "Trim Edit Mode",
+        Some(
+            "On the Edit page, a drag of a clip's edge ripples. A drag of its upper half              slips it, and of its lower half slides it.",
+        ),
+    ),
+    own(
+        Trim,
+        Action::BladeTool,
+        &["B"],
+        "Blade Edit Mode",
+        Some("On the Edit page, a click on a clip cuts it at the frame under the pointer."),
     ),
     own(
         Trim,

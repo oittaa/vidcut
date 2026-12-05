@@ -7,7 +7,7 @@
   - Each effect has a toggle that turns it off and keeps its settings.
   - Each effect has a Reset of all its values (p. 767).
   - vidcut: the Tools button under the viewer shows a row:
-    - Transform and Crop show and hide their handles on the selected clip, as T and Shift+T do.
+    - Transform and Crop show and hide their handles on the selected clip. Shift+T does the same for Crop.
     - Each of these two buttons is lit while its handles show.
     - With Transform come its switch, Flip Horizontal, Flip Vertical and Reset. With Crop come its switch and Reset.
     - A switch that is off keeps the values of the tool, and they do nothing. The Inspector has the same switch.
