@@ -135,6 +135,13 @@
     - For each video clip, the export reads its fresh proxy when that file is on disk, else the original.
     - Sound stays on the originals.
     - The plan and the export report emit a `proxy_media` note with the media that read proxies, or a fallback notice when none did.
+- **Enable flat pass** (Deliver page, p. 4121):
+  - Off renders each clip with its grade.
+  - With clip settings turns the color correction off for a version of a clip that has Enable Flat Pass.
+  - Always On turns the grade off for each clip.
+  - **In vidcut:**
+    - `video.flat_pass` is the setting: `off`, `clip` or `always`. It is `off` by default. The Export page shows it under Advanced.
+    - The export renders the clip with no clip grade. The group grades, the timeline grade and the sizing stay ([todo](../todo/versions.md)).
 - **TIFF and OpenEXR** (Deliver page):
   - Both are image sequence formats (pp. 4115-4116).
   - OpenEXR has RGB Half and RGB Float settings, and RGB Half with DWAA or DWAB and a Compression level (p. 4115).

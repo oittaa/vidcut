@@ -432,6 +432,8 @@
     - A local version shows (L). A version with no name shows "Version" and its number (p. 3111).
   - The outline around the number of a graded clip is double when the clip has more versions (p. 3054).
   - The Deliver page renders the version in use of each clip (p. 3360).
+  - Render Disabled leaves a version out of a Commercial Workflow render (p. 3360).
+  - Enable Flat Pass renders a version with the grade off ([export](export.md#101-export-page-pp-41034132), p. 3360).
 - **Resolve:**
   - The name of a new version is "Version" and a number. The number is the count of the versions of its kind and 1.
     - When a version of that kind already has that name, the number goes up until no version has it.
@@ -464,7 +466,7 @@
   - The `versions` of a clip list its local versions, the default version first. `current` is the number of the version in use, from 1.
     - With `remote`, the version in use is a remote version of the media of the clip.
     - The grade of the version in use is the grade of the clip. The other versions hold their own grades.
-    - A clip leaves `versions` out while it has one local version, named "Version 1" or with no name, and uses it.
+    - A clip leaves `versions` out while it has one local version, named "Version 1" or with no name, and uses it. That version has no flag on.
   - The `remote_versions` of a media item hold its remote versions and their grades.
     - After each request, a change of the grade of a clip goes into the remote version that the clip uses.
     - Each clip in each timeline that uses that remote version then gets the grade.
@@ -479,8 +481,10 @@
   - `grade.version.remove_unused` is Delete Unused Versions.
     - On a clip with a remote version in use, it deletes the remote versions that no clip uses, as p. 3360 says ([gotcha](../gotchas.md#resolves-edits)).
   - `grade.version.to_local` is Copy to Local.
+  - `grade.version.set` sets Render Disabled and Enable Flat Pass of a version (`render_disabled`, `flat_pass`).
+    - The submenu of a version shows a tick at each one that is on.
   - `grade.version.use` is Use Local Grades and Use Remote Grades. `grade.version.copy` is Copy Remote Grades to Local and Copy Local Grades to Remote.
-  - Color > Grade Version and the menu of each thumbnail have the items above, but Render Disabled and Enable Flat Pass ([todo](../todo/versions.md)).
+  - Color > Grade Version and the menu of each thumbnail have the items above.
     - Each key acts on the selected thumbnails and the clip at the playhead.
     - An item in the menu of one of these thumbnails acts on all of them. In the menu of another thumbnail, it acts on that clip.
   - The New Version dialog has Name, Preset with the names of the project settings, and Options. Rename opens the Version Name dialog.

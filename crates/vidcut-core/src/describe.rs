@@ -645,6 +645,12 @@ pub fn describe_at(
             d.text("version"),
             d.clips("clips")
         ),
+        "grade.version.set" => format!(
+            "Set the render flags of {}grade version {} of {}",
+            kind_word(&d),
+            d.text("version"),
+            d.clips("clips")
+        ),
         "grade.version.remove" => match d.params["version"].as_u64() {
             None => format!(
                 "Delete the other {}grade versions of {}",

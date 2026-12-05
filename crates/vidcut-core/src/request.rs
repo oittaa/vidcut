@@ -5540,6 +5540,26 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<VersionKind>,
     },
+    /// Render Disabled and Enable Flat Pass of a version of the grade of
+    /// each clip. A remote version has them for each clip of its media.
+    #[serde(rename = "grade.version.set")]
+    GradeVersionSet {
+        clips: OneOrMany<ClipRef>,
+        /// The number of the version, from 1.
+        version: usize,
+        /// The kind of the version. Left out: the kind of the version in
+        /// use.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<VersionKind>,
+        /// Render Disabled: Commercial Workflow leaves the version out.
+        /// Left out: as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        render_disabled: Option<bool>,
+        /// Enable Flat Pass: with `video.flat_pass` `clip`, the version
+        /// renders with no grade. Left out: as it is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flat_pass: Option<bool>,
+    },
     /// Delete versions of the grade of each clip. The version in use stays,
     /// and so does a remote version that another clip uses.
     #[serde(rename = "grade.version.remove")]

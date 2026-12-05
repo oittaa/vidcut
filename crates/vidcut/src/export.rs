@@ -1073,6 +1073,9 @@ pub fn prepare(
     }
 
     let mut proj = p.clone();
+    if let Some(v) = &settings.video {
+        vidcut_core::ops::grade_versions::flat_passed(&mut proj, v.flat_pass);
+    }
     let mut bus = 0;
     if let Some(audio) = &settings.audio {
         let buses = p.buses();

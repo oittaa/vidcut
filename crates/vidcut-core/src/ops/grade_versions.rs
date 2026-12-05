@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::error::{Error, Result};
+use crate::export::FlatPass;
 use crate::model::{Clip, Grade, GradeVersion, GradeVersions, Project, Track, VersionKind};
 use crate::shared::SharedVec;
 
@@ -47,7 +48,8 @@ fn listed(p: &Project, id: &str) -> Result<GradeVersions> {
 
 fn put(p: &mut Project, id: &str, v: GradeVersions) -> Result<()> {
     let (ti, ci) = locate(p, id)?;
-    let first = |x: &GradeVersion| x.name.is_empty() || x.name == "Version 1";
+    let named = |x: &GradeVersion| x.name.is_empty() || x.name == "Version 1";
+    let first = |x: &GradeVersion| named(x) && !x.render_disabled && !x.flat_pass;
     let alone = !v.remote && v.local.len() == 1 && first(&v.local[0]);
     p.tracks[ti].clips[ci].versions = (!alone).then_some(v);
     Ok(())
@@ -187,7 +189,11 @@ pub fn add(
                 let number = v.local.len() + 1;
                 let live = first_marks(whole(p, id)?, first_mark_only);
                 let name = (name.clone()).unwrap_or_else(|| fresh_name(&v.local));
-                v.local.push(GradeVersion { name, grade: live });
+                v.local.push(GradeVersion {
+                    name,
+                    grade: live,
+                    ..Default::default()
+                });
                 enter(p, id, &mut v, kind, number - 1)?;
             }
             VersionKind::Remote => {
@@ -202,6 +208,7 @@ pub fn add(
                         p.media[m].remote_versions.push(GradeVersion {
                             name: (name.clone()).unwrap_or(fresh),
                             grade,
+                            ..Default::default()
                         });
                         made.insert(m, number);
                         number
@@ -248,6 +255,77 @@ pub fn rename(
         put(p, id, v)?;
     }
     Ok(())
+}
+
+pub fn flag(
+    p: &mut Project,
+    clips: &[String],
+    (n, kind): (usize, Option<VersionKind>),
+    (render_disabled, flat_pass): (Option<bool>, Option<bool>),
+) -> Result<()> {
+    for id in unique(clips)? {
+        let mut v = listed(p, id)?;
+        let kind = kind.unwrap_or(kind_of(&v));
+        let i = index(p, id, &v, kind, n)?;
+        let x = match kind {
+            VersionKind::Local => &mut v.local[i],
+            VersionKind::Remote => {
+                let m = source(p, id)?;
+                &mut p.media[m].remote_versions[i]
+            }
+        };
+        if let Some(on) = render_disabled {
+            x.render_disabled = on;
+        }
+        if let Some(on) = flat_pass {
+            x.flat_pass = on;
+        }
+        put(p, id, v)?;
+    }
+    Ok(())
+}
+
+pub fn in_use<'a>(p: &'a Project, c: &'a Clip) -> Option<&'a GradeVersion> {
+    let v = c.versions.as_ref()?;
+    let i = v.current.wrapping_sub(1);
+    match v.remote {
+        false => v.local.get(i),
+        true => p.media(&c.media)?.remote_versions.get(i),
+    }
+}
+
+pub fn flat_passed(p: &mut Project, how: FlatPass) {
+    let mut flat: HashSet<String> = HashSet::new();
+    each_set(p, |tracks| {
+        for c in tracks.iter().flat_map(|t| t.clips.iter()) {
+            let on = match how {
+                FlatPass::Off => false,
+                FlatPass::Clip => in_use(p, c).is_some_and(|v| v.flat_pass),
+                FlatPass::Always => true,
+            };
+            if on && c.picture.as_ref().is_some_and(|x| x.grade.is_some()) {
+                flat.insert(c.id.clone());
+            }
+        }
+    });
+    if flat.is_empty() {
+        return;
+    }
+    each_set_mut(p, |tracks| {
+        for i in 0..tracks.len() {
+            if !tracks[i].clips.iter().any(|c| flat.contains(&c.id)) {
+                continue;
+            }
+            for c in tracks[i].clips.iter_mut() {
+                if flat.contains(&c.id)
+                    && let Some(mut picture) = c.picture.take()
+                {
+                    picture.grade = None;
+                    c.picture = (!picture.is_usual()).then_some(picture);
+                }
+            }
+        }
+    });
 }
 
 pub fn remove(
@@ -621,7 +699,10 @@ pub fn imported(
         return v;
     }
     let name = fresh_name(&v.local);
-    v.local.push(GradeVersion { name, grade: None });
+    v.local.push(GradeVersion {
+        name,
+        ..Default::default()
+    });
     v.current = v.local.len();
     v.remote = false;
     v
@@ -758,8 +839,9 @@ pub fn local_problem(v: &GradeVersions) -> Option<String> {
         if v.local[v.current - 1].grade.is_some() {
             return Some("the version in use holds a grade of its own".into());
         }
-        if v.local.len() == 1 && v.local[0].name.is_empty() {
-            return Some("it lists one version with no name".into());
+        let bare = |x: &GradeVersion| x.name.is_empty() && !x.render_disabled && !x.flat_pass;
+        if v.local.len() == 1 && bare(&v.local[0]) {
+            return Some("it lists one version with no name and no flag".into());
         }
     }
     let bad = v.local.iter().filter_map(|x| x.grade.as_ref());

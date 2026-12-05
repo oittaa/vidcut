@@ -26,6 +26,7 @@ pub(super) enum VersionAct {
     Load(VersionKind, usize),
     Rename(VersionKind, usize),
     Delete(VersionKind, usize),
+    Flag(VersionKind, usize, &'static str, bool),
     ToLocal(usize),
     DeleteAll(Option<VersionKind>),
     DeleteUnused,
@@ -130,6 +131,14 @@ fn kind_items(ui: &mut egui::Ui, l: &Listed, kind: VersionKind, act: &mut Option
             item(ui, true, "Load", VersionAct::Load(kind, n), act);
             item(ui, true, "Rename", VersionAct::Rename(kind, n), act);
             item(ui, !used, "Delete", VersionAct::Delete(kind, n), act);
+            for (key, text, on) in [
+                ("render_disabled", "Render Disabled", v.render_disabled),
+                ("flat_pass", "Enable Flat Pass", v.flat_pass),
+            ] {
+                let mark = if on { CHECK } else { "   " };
+                let flag = VersionAct::Flag(kind, n, key, !on);
+                item(ui, true, &format!("{mark}  {text}"), flag, act);
+            }
             if kind == VersionKind::Remote {
                 item(ui, true, "Copy to Local", VersionAct::ToLocal(n), act);
             }
@@ -204,6 +213,11 @@ impl Workspace {
                 "grade.version.remove",
                 json!({ "clips": clips, "version": n, "kind": kind }),
             ),
+            VersionAct::Flag(kind, n, key, on) => {
+                let mut params = json!({ "clips": clips, "version": n, "kind": kind });
+                params[key] = json!(on);
+                self.send("grade.version.set", params);
+            }
             VersionAct::ToLocal(n) => self.send(
                 "grade.version.to_local",
                 json!({ "clips": clips, "version": n }),

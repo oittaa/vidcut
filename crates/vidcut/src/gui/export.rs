@@ -2912,6 +2912,7 @@ fn new_video(c: Container) -> VideoSettings {
         compression_level: None,
         bypass_reencode: false,
         use_proxy_media: false,
+        flat_pass: Default::default(),
     }
 }
 
@@ -3460,6 +3461,14 @@ fn video_advanced(
     }
     super::dialog::row(ui, "", |ui| {
         ui.checkbox(&mut v.use_proxy_media, "Use Proxy Media")
+    });
+    super::dialog::row(ui, "Enable Flat Pass", |ui| {
+        use vidcut_core::export::FlatPass;
+        super::dialog::switch(ui, |ui| {
+            ui.selectable_value(&mut v.flat_pass, FlatPass::Off, "Off");
+            ui.selectable_value(&mut v.flat_pass, FlatPass::Clip, "With Clip Settings");
+            ui.selectable_value(&mut v.flat_pass, FlatPass::Always, "Always On");
+        });
     });
 }
 
