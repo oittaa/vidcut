@@ -4812,9 +4812,15 @@ fn mutate(
         } => {
             let ids = resolve_clips(p, &clips.to_vec(), playhead)?;
             let first = ops::first_start(p, &ids, *alone);
+            let held = *across && ops::position_held(p);
             let taken =
                 ops::linked::apart(p, *alone, &ids, |p| ops::delete(p, &ids, *lift, *across))?;
             match across {
+                true if held => moved(playhead, |t| {
+                    (taken.iter())
+                        .find(|&&(a, b)| a <= t && t < b)
+                        .map_or(t, |&(a, _)| a)
+                }),
                 true => past_cuts(playhead, &taken),
                 false => moved(playhead, |t| ops::back_by(t, &taken, first)),
             }

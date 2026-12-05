@@ -157,7 +157,7 @@ pub fn set_track(p: &mut Project, id: &str, props: &TrackProps) -> Result<()> {
     }
     let pan = props.pan.map(crate::keyframes::clamped_pan).transpose()?;
     if let Some(Some(c)) = &props.color {
-        super::check_clip_color(c)?;
+        super::check_track_color(c)?;
     }
     if let Some(Some(d)) = &props.duck {
         crate::duck::checked(p, id, d)?;

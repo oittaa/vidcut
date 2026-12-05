@@ -687,8 +687,8 @@ pub struct Settings {
     pub channels: u16,
     /// Track 1 ripples on insert, delete, move and trim (Ripple On).
     pub ripple_on: bool,
-    /// Position Lock of all tracks: no edit moves a clip left or right, and
-    /// nothing ripples. Left out when off.
+    /// Position Lock of all tracks: no edit moves a clip left, right or to
+    /// another track, and nothing ripples. Left out when off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub position_lock: bool,
     /// Record timecode counts drop-frame (decision D47): at 29.97, 59.94 and
@@ -2835,12 +2835,12 @@ pub struct Track {
     /// Auto Select: the edits of the timeline take the track in. Usual: on.
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub auto_select: bool,
-    /// The color of the track header, one of the 16 clip colors. Left out
-    /// when the track has none.
+    /// The color of the track header. Left out for the default color: blue
+    /// for a video track, green for an audio track.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
-    /// Position Lock of this track: no edit moves its clips left or right,
-    /// and nothing ripples it. Left out when off.
+    /// Position Lock of this track: no edit moves its clips left, right or
+    /// to another track, and nothing ripples it. Left out when off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub position_lock: bool,
     /// Transitions on its edit points, carried from another editor: picture

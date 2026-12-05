@@ -41,7 +41,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - A clip of another track that overlaps to the left of the insert point is cut. Its second part moves right, and a gap stays.
     - The manual says that such a clip stays in place (p. 982).
   - The Insert item of the Timeline Viewer overlay does the same.
-  - Sync Lock is on for all tracks at first (p. 1075). A track stays as it is only when its Sync Lock and its Auto Select are both off.
+  - Sync Lock is on for all tracks at first (p. 1075). A track with Sync Lock and Auto Select both off stays as it is.
+  - A destination track opens also with both controls off. The new clip does not write over its clips.
   - vidcut: `edit.insert` with `across` opens each unlocked track with Sync Lock or Auto Select on. A track that takes a part of the new clip opens too.
 - **Fit to Fill** (Shift+F11; p. 987):
   - The source In–Out fills the timeline In–Out. The speed of the clip changes to fit (pp. 986, 988).
@@ -486,7 +487,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
   - Further away from the tracks, or with Esc, the drop or move is cancelled.
 - **D23. Edit functions on other tracks.**
   - On other tracks, Smart Insert and insert overwrite.
-  - vidcut: on the Edit page, Insert on any track opens every unlocked track (§7.2).
+  - vidcut: on the Edit page, Insert on any track opens the tracks by the rules of §7.2.
   - On other tracks, Ripple Overwrite replaces, and does not move other clips.
   - Paste puts each clip back on its own track (p. 723). It makes the missing tracks.
   - Split follows D2.

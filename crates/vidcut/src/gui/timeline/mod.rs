@@ -714,6 +714,32 @@ fn format_label(ui: &egui::Ui, at: Rect, t: &Track) {
         );
 }
 
+fn track_color_menu(ui: &mut egui::Ui, current: Option<&str>) -> Option<String> {
+    let mut picked = None;
+    if ui
+        .add(egui::Button::selectable(current.is_none(), "Default Color"))
+        .clicked()
+    {
+        picked = Some(String::new());
+    }
+    for (name, [r, g, b]) in ops::track_colors() {
+        let title = theme::color_title(name);
+        let clicked = ui
+            .horizontal(|ui| {
+                let (swatch, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
+                let color = egui::Color32::from_rgb(*r, *g, *b);
+                ui.painter().rect_filled(swatch, 2.0, color);
+                ui.add(egui::Button::selectable(current == Some(*name), title))
+                    .clicked()
+            })
+            .inner;
+        if clicked {
+            picked = Some(name.to_string());
+        }
+    }
+    picked
+}
+
 fn track_title(t: &Track) -> String {
     t.name.clone().unwrap_or_else(|| match t.kind {
         TrackKind::Video => format!("Video {}", t.number()),
@@ -2771,7 +2797,7 @@ impl Workspace {
             child.set_clip_rect(rect.intersect(child.clip_rect()));
             child.spacing_mut().button_padding.x = 3.0;
             let edit = self.effects_page.page == Page::Edit;
-            if let Some(color) = t.color.as_deref().and_then(theme::clip_color) {
+            if let Some(color) = theme::clip_color(ops::track_color(t)).filter(|_| edit) {
                 let bar = Rect::from_min_max(
                     pos2(lower_rect.left(), r.top()),
                     pos2(lower_rect.left() + 2.0, r.bottom()),
@@ -2891,7 +2917,7 @@ impl Workspace {
                 }
                 if edit {
                     ui.menu_button("Change Track Color", |ui| {
-                        if let Some(color) = theme::clip_color_menu(ui, t.color.as_deref()) {
+                        if let Some(color) = track_color_menu(ui, t.color.as_deref()) {
                             self.send("track.set", json!({ "track": t.id, "color": color }));
                             ui.close();
                         }

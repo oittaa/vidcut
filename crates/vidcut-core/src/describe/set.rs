@@ -772,6 +772,10 @@ impl Words<'_> {
                     "pan_on": t.pan_on,
                     "format": t.format,
                     "outputs": t.outputs,
+                    "sync_lock": t.sync_lock,
+                    "auto_select": t.auto_select,
+                    "color": crate::ops::track_color(t),
+                    "position_lock": t.position_lock,
                 })),
                 (None, Some(t)) => Some(json!({
                     "locked": t.locked,
@@ -785,6 +789,17 @@ impl Words<'_> {
             });
         let mut s = Set::new(Fields::new(id.clone(), "Track"), old.iter().collect(), p);
         s.put("locked", "Lock", &raw, |t| t["locked"].clone());
+        s.put("position_lock", "Position Lock", &raw, |t| {
+            t["position_lock"].clone()
+        });
+        s.put("sync_lock", "Sync Lock", &raw, |t| t["sync_lock"].clone());
+        s.put("auto_select", "Auto Select", &raw, |t| {
+            t["auto_select"].clone()
+        });
+        let usual = (self.project.and_then(|pr| pr.track(&id))).map_or(Value::Null, |t| {
+            json!(crate::ops::usual_track_color(t.kind))
+        });
+        s.usual("color", "Color", &raw, usual, |t| t["color"].clone());
         s.put("muted", "Mute", &raw, |t| t["muted"].clone());
         s.put("solo", "Solo", &raw, |t| t["solo"].clone());
         s.put("solo_safe", "Solo Safe", &raw, |t| t["solo_safe"].clone());
@@ -1052,6 +1067,9 @@ impl Words<'_> {
         s.put("sample_rate", "Sample Rate", &hz, |x| json!(x.sample_rate));
         s.put("channels", "Channels", &raw, |x| json!(x.channels));
         s.put("ripple_on", "Ripple", &raw, |x| json!(x.ripple_on));
+        s.put("position_lock", "Position Lock", &raw, |x| {
+            json!(x.position_lock)
+        });
         s.put("drop_frame", "Drop Frame", &raw, |x| json!(x.drop_frame));
         s.put("use_proxies", "Proxies", &raw, |x| json!(x.use_proxies));
         let colors = |v: &Value| match v.as_str() {

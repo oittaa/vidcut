@@ -1436,10 +1436,11 @@ pub enum Request {
         /// (Linked Selection off). The clips stay in their link groups.
         #[serde(default)]
         alone: bool,
-        /// Ripple every unlocked track, whatever Ripple On is: take the
-        /// frames of the clips out of all tracks, as Delete on the Edit
-        /// page does. A clip on a locked track stays. With `lift`, the
-        /// clips go and leave a gap.
+        /// Ripple the tracks, whatever Ripple On is: take the frames of the
+        /// clips out of each unlocked track that has one of the clips, Sync
+        /// Lock or Auto Select, as Delete on the Edit page does. A clip on
+        /// a locked track stays. With `lift`, or with Position Lock on a
+        /// track, the clips go and leave a gap.
         #[serde(default)]
         across: bool,
     },
@@ -1523,8 +1524,8 @@ pub enum Request {
         /// (Linked Selection off). The clips stay in their link groups.
         #[serde(default)]
         alone: bool,
-        /// Ripple every unlocked track, whatever Ripple On is. Each track
-        /// loses the frames that the trim takes out, or gets the room that
+        /// Ripple each unlocked track that has a trimmed clip or Sync Lock,
+        /// whatever Ripple On is. Each track loses the frames that the trim takes out, or gets the room that
         /// it adds, at the edge of its own trimmed clip, else at the edge of
         /// `clip`. A clip across those frames is cut. Not with `ripple`
         /// false.
@@ -2152,17 +2153,20 @@ pub enum Request {
         #[serde(default)]
         sync_lock: Option<bool>,
         /// Auto Select: the edits of the timeline take the track in. An
-        /// insert with `across` leaves a track as it is when its Sync Lock
-        /// and its Auto Select are both off and it takes no part of the clip.
+        /// insert or a delete with `across` leaves a track as it is when its
+        /// Sync Lock and its Auto Select are both off and the edit has no
+        /// clip on it.
         #[serde(default)]
         auto_select: Option<bool>,
         /// The color of the track header: orange, apricot, yellow, lime,
-        /// olive, green, teal, navy, blue, purple, violet, pink, tan, beige,
-        /// brown or chocolate. Empty string clears it.
+        /// olive, green, teal, navy, blue, purple, violet, pink, tan or
+        /// beige. Empty string gives the default color back: blue for a
+        /// video track, green for an audio track.
         #[serde(default)]
         color: Option<String>,
-        /// Position Lock of this track: an edit that moves its clips left or
-        /// right, or that ripples it, is refused.
+        /// Position Lock of this track: an edit that moves its clips left,
+        /// right or to another track, or that ripples it, is refused. A
+        /// delete with `across` lifts.
         #[serde(default)]
         position_lock: Option<bool>,
         /// A subtitle track's cues show in the viewer. Showing one hides the
@@ -9675,8 +9679,10 @@ pub struct ProjectSet {
     pub channels: Option<u16>,
     #[serde(default)]
     pub ripple_on: Option<bool>,
-    /// Position Lock of all tracks: an edit that moves a clip left or right,
-    /// or that ripples, is refused. Replace, slip and roll still work.
+    /// Position Lock of all tracks: an edit that moves a clip left, right or
+    /// to another track, or that ripples, is refused. A delete with `across`
+    /// lifts. Replace, slip, roll, Overwrite, a lift and a trim that leaves
+    /// a gap still work.
     #[serde(default)]
     pub position_lock: Option<bool>,
     /// Count record timecode drop-frame: at 29.97, 59.94 and 119.88 (decision D47).

@@ -9,7 +9,7 @@ pub fn check(before: &Project, after: &Project) -> Result<()> {
     }
     let all = before.settings.position_lock;
     for old in before.tracks.iter().filter(|t| all || t.position_lock) {
-        if old.clips.iter().any(|o| moved(o, before, after)) {
+        if old.clips.iter().any(|o| moved(o, &old.id, before, after)) {
             return Err(Error::invalid(format!(
                 "Position Lock is on for {}: the edit would move its clips",
                 old.id
@@ -19,11 +19,12 @@ pub fn check(before: &Project, after: &Project) -> Result<()> {
     Ok(())
 }
 
-fn moved(o: &Clip, before: &Project, after: &Project) -> bool {
-    let Some(n) = after.clip(&o.id) else {
+fn moved(o: &Clip, track: &str, before: &Project, after: &Project) -> bool {
+    let Some((ti, ci)) = after.find_clip(&o.id) else {
         return false;
     };
-    if n.start != o.start && n.end() != o.end() {
+    let n = &after.tracks[ti].clips[ci];
+    if after.tracks[ti].id != track || (n.start != o.start && n.end() != o.end()) {
         return true;
     }
     if n.start != o.start || n.end() >= o.end() {

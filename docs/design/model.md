@@ -653,7 +653,8 @@ Relinking:
 - `ops::delete` of a Track 1 clip closes the last part of the gap that is empty on all tracks (`empty_run`) ([spec §8.4](../spec/editing.md#84-delete-pp-721-724725)).
   - The clips of other tracks from the end of that part move back with Track 1. `follow::follow` skips them (`placed`).
   - `follow::Edit::kept` holds the spans of the deleted clips. The other clips of other tracks that start there stay where they are.
-  - With `across`, `ops::delete` takes each span of the clips out of every unlocked track (`take_out`).
+  - With `across`, `ops::delete` takes each span of the clips out of the unlocked tracks (`take_out`). A track takes part when it has one of the clips, Sync Lock or Auto Select.
+  - Under `ops::position_held`, `ops::delete` with `across` lifts.
   - `ops::delete` and `ops::close_gap` return the spans that they take out. `edit.delete`, `edit.cut` and `edit.close_gap` return the new `playhead`. `editor::moved_to` gives it to the GUI.
     - `ops::past_cuts` moves the playhead for `edit.delete` with `across` and for `edit.close_gap` ([spec §8.4](../spec/editing.md#84-delete-pp-721-724725)).
     - `ops::back_by` moves it for `edit.delete` without `across` and for `edit.cut`. For `edit.delete`, `ops::first_start` gives the frame that it does not go before.

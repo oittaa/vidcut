@@ -1193,7 +1193,7 @@ pub fn delete(
     lift: bool,
     across: bool,
 ) -> Result<Vec<(i64, i64)>> {
-    let ripple = !lift && (across || p.settings.ripple_on);
+    let ripple = !lift && (across || p.settings.ripple_on) && !(across && position_held(p));
     let ids = linked::with_ties(p, ids);
     let mut on = Vec::new();
     for id in &ids {
@@ -1219,10 +1219,11 @@ pub fn delete(
             .collect();
         return delete_clips(p, &ids, ripple);
     }
-    let spans: Vec<(i64, i64)> = on
-        .into_iter()
+    let on: Vec<(usize, usize)> = (on.into_iter())
         .filter(|&(ti, _)| !p.tracks[ti].locked)
-        .map(|(ti, ci)| {
+        .collect();
+    let spans: Vec<(i64, i64)> = (on.iter())
+        .map(|&(ti, ci)| {
             let c = &p.tracks[ti].clips[ci];
             (c.start, c.end())
         })
@@ -1231,10 +1232,17 @@ pub fn delete(
         return Err(Error::usage("no clips to delete"));
     }
     let spans = merged(spans);
+    let homes: Vec<String> = on.iter().map(|&(ti, _)| p.tracks[ti].id.clone()).collect();
     for &(a, b) in spans.iter().rev() {
-        take_out(p, a, b, true);
+        take_out(p, a, b, true, |t| {
+            homes.contains(&t.id) || t.sync_lock || t.auto_select
+        });
     }
     Ok(spans)
+}
+
+pub fn position_held(p: &Project) -> bool {
+    p.settings.position_lock || p.tracks.iter().any(|t| t.position_lock && !t.locked)
 }
 
 pub fn past_cuts(at: i64, spans: &[(i64, i64)]) -> i64 {
@@ -1417,7 +1425,7 @@ pub fn remove_parts(p: &mut Project, parts: &[ClipSpans]) -> Result<Vec<(usize, 
     }
     let gone = merged(owned.iter().map(|o| o.3).filter(|(a, b)| a < b).collect());
     for &(a, b) in gone.iter().rev() {
-        take_out(p, a, b, true);
+        take_out(p, a, b, true, |_| true);
     }
     let after = |x: i64| {
         x - gone
@@ -1582,13 +1590,13 @@ pub fn delete_range(p: &mut Project, a: i64, b: i64, ripple: bool) -> Result<()>
     if p.tracks.iter().all(|t| t.locked) {
         unlocked(p, main_index(p))?;
     }
-    take_out(p, a, b, ripple);
+    take_out(p, a, b, ripple, |_| true);
     Ok(())
 }
 
-fn take_out(p: &mut Project, a: i64, b: i64, ripple: bool) {
+fn take_out(p: &mut Project, a: i64, b: i64, ripple: bool, joins: impl Fn(&Track) -> bool) {
     for ti in 0..p.tracks.len() {
-        if p.tracks[ti].locked {
+        if p.tracks[ti].locked || !joins(&p.tracks[ti]) {
             continue;
         }
         clear_range(p, ti, a, b);
@@ -2212,13 +2220,11 @@ pub fn trim_across(p: &mut Project, edges: &[(String, Edge)], by: i64) -> Result
         return Ok(());
     };
     for ti in 0..p.tracks.len() {
-        if p.tracks[ti].locked {
+        let home = taken.iter().find(|(t, ..)| *t == p.tracks[ti].id);
+        if p.tracks[ti].locked || (home.is_none() && !p.tracks[ti].sync_lock) {
             continue;
         }
-        let at = taken
-            .iter()
-            .find(|(t, ..)| *t == p.tracks[ti].id)
-            .map_or(first, |(_, c, e)| from(c, *e));
+        let at = home.map_or(first, |(_, c, e)| from(c, *e));
         if by < 0 {
             clear_range(p, ti, at + by, at);
         } else {
@@ -3176,6 +3182,32 @@ pub const CLIP_COLORS: &[(&str, [u8; 3])] = &[
     ("brown", [150, 100, 20]),
     ("chocolate", [130, 85, 60]),
 ];
+
+pub fn track_colors() -> &'static [(&'static str, [u8; 3])] {
+    &CLIP_COLORS[..14]
+}
+
+pub fn track_color(t: &Track) -> &str {
+    t.color.as_deref().unwrap_or(usual_track_color(t.kind))
+}
+
+pub fn usual_track_color(kind: TrackKind) -> &'static str {
+    match kind {
+        TrackKind::Video => "blue",
+        TrackKind::Audio => "green",
+    }
+}
+
+fn check_track_color(color: &str) -> Result<()> {
+    if track_colors().iter().any(|(c, _)| *c == color) {
+        return Ok(());
+    }
+    let names: Vec<&str> = track_colors().iter().map(|(c, _)| *c).collect();
+    Err(Error::invalid(format!(
+        "\"{color}\" isn't a track color. Use one of these: {}",
+        names.join(", ")
+    )))
+}
 
 fn check_clip_color(color: &str) -> Result<()> {
     if CLIP_COLORS.iter().any(|(c, _)| *c == color) {
