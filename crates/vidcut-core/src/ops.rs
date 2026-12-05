@@ -2023,13 +2023,10 @@ pub fn trim_across(p: &mut Project, id: &str, edge: Edge, delta: i64) -> Result<
         Edge::Tail => (c.end(), delta),
         Edge::Head => (c.start + delta.max(0), -delta),
     };
-    for t in p.tracks.iter_mut().filter(|t| !t.locked) {
-        for x in &mut t.clips {
-            if x.start >= from {
-                x.start += by;
-            }
-        }
-        t.sort();
+    if by < 0 {
+        take_out(p, from + by, from, true);
+    } else {
+        open_all(p, from, by);
     }
     let own = (p.tracks[ti].id.clone(), c);
     for (track, mut x) in std::iter::once(own).chain(taken.into_iter().map(|t| (t.track, t.clip))) {
@@ -2042,22 +2039,6 @@ pub fn trim_across(p: &mut Project, id: &str, edge: Edge, delta: i64) -> Result<
         check_source(p, &x)?;
         linked::put(p, &track, x);
     }
-    if let Some(w) = p
-        .tracks
-        .iter()
-        .flat_map(|t| t.clips.windows(2))
-        .find(|w| w[0].end() > w[1].start)
-    {
-        return Err(Error::invalid(format!(
-            "{} would run into {}",
-            w[1].id, w[0].id
-        )));
-    }
-    subtitles::remap(p, |x| match x {
-        x if x >= from => Some(x + by),
-        x if x >= from + by => None,
-        x => Some(x),
-    });
     Ok(())
 }
 
@@ -3812,6 +3793,11 @@ fn paste_room(p: &Project, clips: &[TrackClip], at: i64) -> Result<i64> {
 
 pub fn paste_open_all(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String>> {
     let len = paste_room(p, clips, at)?;
+    open_all(p, at, len);
+    paste(p, clips, at)
+}
+
+fn open_all(p: &mut Project, at: i64, len: i64) {
     for ti in 0..p.tracks.len() {
         if p.tracks[ti].locked {
             continue;
@@ -3820,7 +3806,6 @@ pub fn paste_open_all(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<V
         shift_from(p, ti, at, len);
     }
     subtitles::remap(p, |x| Some(if x >= at { x + len } else { x }));
-    paste(p, clips, at)
 }
 
 pub fn paste_insert(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String>> {

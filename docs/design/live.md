@@ -498,8 +498,7 @@ The bar and the Jobs button:
 - `Workspace::trim_ripple` gives the ripple of the trims (`edits::Ripple`) by the tool.
   - `Ripple::Off` with Selection and Blade, and `Ripple::Across` with Trim. On the other pages, `Ripple::Setting` lets Ripple On decide.
   - `Gesture::Trim`, `Ctx` and `Preview` carry it. On the other pages, Alt sets `Ripple::Off`.
-  - `Ripple::Across` sends `edit.trim` with `across`. `ops::trim_across` moves the clips on each unlocked track, and refuses a clip that runs into another one.
-  - The drag preview tries `ops::trim_across` on a copy of the project. `ops::furthest` finds the last frame where it fits.
+  - `Ripple::Across` sends `edit.trim` with `across`. `ops::trim_across` takes the trimmed frames out of each unlocked track, as `edit.delete_range` does. A longer clip opens the same room at the edit, as a paste that keeps gaps does.
 - A drag of the lower half of a clip with the Trim tool is `Gesture::Slide`. It sends `edit.slide` in the limits of `ops::slide_room`.
 - A click with Blade sends `edit.split` with the clip and the frame under the pointer.
 

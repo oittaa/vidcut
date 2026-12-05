@@ -597,23 +597,6 @@ impl Drag {
         if edge == Edge::Head && !ripple {
             delta = delta.max(-c.start);
         }
-        if how == Ripple::Across {
-            let one = [id.to_string()];
-            let want = delta;
-            let fits = |k: i64| {
-                k.abs() <= want.abs()
-                    && vidcut_core::ops::linked::apart(
-                        &mut ctx.project.clone(),
-                        ctx.alone,
-                        &one,
-                        |q| vidcut_core::ops::trim_across(q, id, edge, k),
-                    )
-                    .is_ok()
-            };
-            if want != 0 && !fits(want) {
-                delta = vidcut_core::ops::furthest(0, want.signum(), fits);
-            }
-        }
         let mut blocked = false;
         if !ripple && ctx.safe_edit {
             let i = t.clips.iter().position(|x| x.id == c.id).unwrap_or(0);

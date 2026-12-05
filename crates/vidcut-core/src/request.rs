@@ -1481,10 +1481,10 @@ pub enum Request {
         /// (Linked Selection off). The clips stay in their link groups.
         #[serde(default)]
         alone: bool,
-        /// Ripple every unlocked track, whatever Ripple On is. The clips
-        /// that start at or after the frames that the trim adds or takes
-        /// out move with them. A clip that runs into another clip gives an
-        /// error. Not with `ripple` false.
+        /// Ripple every unlocked track, whatever Ripple On is. Each track
+        /// loses the frames that the trim takes out, or gets the room that
+        /// it adds at the edit. A clip across those frames is cut. Not with
+        /// `ripple` false.
         #[serde(default)]
         across: bool,
     },

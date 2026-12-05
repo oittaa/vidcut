@@ -265,9 +265,10 @@
   - In Blade mode, a click on a clip splits it (p. 950).
   - After a Blade cut of a selected clip, the first half stays selected (p. 950).
   - A ripple moves the clips on all tracks with Sync Lock on (p. 910).
+  - With Sync Lock on, a ripple trim cuts a clip on another track at the edit point, and trims it by the same amount (pp. 1075–1076).
+  - An insert trim can cut the clips on other tracks (p. 1074).
   - vidcut: the toolbar of the Edit page has Selection, Trim, Dynamic Trim and Blade in the place of Ripple On and Split. `gui.edit_tool` sets the tool.
-  - vidcut: each unlocked track acts as a track with Sync Lock on. A trim with the Trim tool moves the clips that start at or after the frames it adds or takes out.
-  - vidcut: a Trim tool trim stops where a clip that moves runs into a clip that stays.
+  - vidcut: each unlocked track acts as a track with Sync Lock on. The Trim tool takes the trimmed frames out of each track, or opens the same room at the edit.
   - vidcut: with the Trim tool, the upper half of a clip slips it, and the lower half slides it.
   - vidcut: Blade splits the clip at the frame under the pointer. Linked Selection decides whether the linked clips split too.
 - **The pointer position selects the operation:**
