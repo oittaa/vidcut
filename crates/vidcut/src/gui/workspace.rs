@@ -2523,10 +2523,11 @@ impl Workspace {
             return;
         }
         let edit = self.effects_page.page == Page::Edit;
-        let lift = lift || (gap && edit);
-        if self.delete_edit(lift) || self.delete_gap(lift) {
+        let leaves = lift || (gap && edit);
+        if self.delete_edit(leaves) || self.delete_gap(lift) {
             return;
         }
+        let lift = leaves;
         let Some(p) = self.project() else { return };
         if let (Some(a), Some(b)) = (p.marks.mark_in, p.marks.mark_out)
             && a < p.end()
