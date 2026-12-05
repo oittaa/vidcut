@@ -3808,6 +3808,24 @@ fn mutate(
     playhead: Option<i64>,
     dry_run: bool,
 ) -> Result<Value> {
+    let before = match request {
+        Request::EditPaste { .. } => None,
+        _ => ops::automation::Before::of(p),
+    };
+    let out = edited(p, request, env, playhead, dry_run)?;
+    if let Some(before) = before {
+        ops::automation::follow(&before, p);
+    }
+    Ok(out)
+}
+
+fn edited(
+    p: &mut Project,
+    request: &Request,
+    env: &dyn Env,
+    playhead: Option<i64>,
+    dry_run: bool,
+) -> Result<Value> {
     if !p.compound_path.is_empty() && subtitle_mutation(request) {
         return Err(Error::invalid("compound clips do not hold subtitles"));
     }
@@ -5158,6 +5176,7 @@ fn mutate(
             enabled,
             muted,
             gain_db,
+            gain_by,
             pan,
             pan_on,
             equalizer,
@@ -5192,6 +5211,7 @@ fn mutate(
                 enabled: *enabled,
                 muted: *muted,
                 gain_db: *gain_db,
+                gain_by: *gain_by,
                 pan: *pan,
                 pan_on: *pan_on,
                 equalizer: equalizer.clone(),
@@ -5369,6 +5389,7 @@ fn mutate(
             by,
             ease,
             flat,
+            smooth,
             in_handle,
             out_handle,
         } => {
@@ -5379,6 +5400,7 @@ fn mutate(
                 by: *by,
                 ease: *ease,
                 tilt: *flat == Some(false),
+                smooth: *smooth,
                 in_handle: *in_handle,
                 out_handle: *out_handle,
             };
@@ -5436,6 +5458,17 @@ fn mutate(
             let id = resolve_holder(p, clip, playhead)?;
             let picks = ops::keyframes::chosen(p, &id, keys.as_deref())?;
             json!({ "clip": id, "keyframes": ops::keyframes::reverse(p, &id, &picks)? })
+        }
+        Request::KeyframesScale {
+            clip,
+            keys,
+            time,
+            value,
+        } => {
+            let id = resolve_holder(p, clip, playhead)?;
+            let picks = ops::keyframes::chosen(p, &id, keys.as_deref())?;
+            let scaled = ops::keyframes::scale(p, &id, &picks, *time, *value)?;
+            json!({ "clip": id, "keyframes": scaled })
         }
         Request::KeyframesStep { clip, keys, step } => {
             let shape = ops::keyframes::Shape::Step(step.step());
@@ -5552,11 +5585,16 @@ fn mutate(
                 None => clips,
             };
             let from_main = clips.iter().any(|c| c.track == ops::MAIN);
+            let before = ops::automation::Before::of(p);
             let ids = match (*insert, from_main, *all_tracks) {
                 (true, true, _) => ops::paste_insert(p, &clips, at)?,
                 (true, false, true) => ops::paste_open_all(p, &clips, at)?,
                 _ => ops::paste(p, &clips, at)?,
             };
+            if let Some(before) = before {
+                ops::automation::follow(&before, p);
+                ops::automation::pasted(p, &clips, &ids);
+            }
             json!({ "clips": ids })
         }
         Request::MarksSet {
@@ -12329,6 +12367,9 @@ fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> Result<()> {
     }
     if let Some(r) = set.ripple_on {
         p.settings.ripple_on = r;
+    }
+    if let Some(on) = set.automation_follows_edit {
+        p.settings.automation_follows_edit = on;
     }
     if let Some(d) = set.drop_frame.filter(|&d| d != p.settings.drop_frame) {
         if !p.compound_path.is_empty() {

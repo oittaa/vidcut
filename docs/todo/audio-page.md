@@ -50,7 +50,8 @@
 - Automation: Ctrl+A on the line, a move of the keyframes of a range, and cut, copy, paste and nudge.
 - Focus mode and Range mode on the Audio page. A range selection sets the In and Out marks.
 - Measure the range trim and the Pencil: where the bounding keyframes go, and which keyframes a drawn line makes and removes.
-- Automation: Automation Follows Edit, Preview, Active Range, the Mix List and the Automation menu.
+- Automation: Preview, Active Range, the Mix List and the Automation menu.
+- Measure whether Resolve keeps the Automation Follows Edit setting for each project or for each user.
 - Automation: the sends, the Dynamics, the EQ, the effects, the buses and the VCAs.
 - Automation: a right-click on a control of the Mixer picks the control of the row.
 - Automation: points between two frames.

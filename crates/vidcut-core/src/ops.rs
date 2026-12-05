@@ -2706,6 +2706,7 @@ pub struct ClipProps {
     pub enabled: Option<bool>,
     pub muted: Option<bool>,
     pub gain_db: Option<f64>,
+    pub gain_by: Option<f64>,
     pub pan: Option<f64>,
     pub pan_on: Option<bool>,
     pub equalizer: Option<Option<crate::request::EqualizerSet>>,
@@ -2816,6 +2817,9 @@ pub fn isolation_runs(on: Option<bool>, amount: Option<f64>) -> bool {
 pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<()> {
     if let Some(g) = props.gain_db {
         crate::keyframes::checked(g)?;
+    }
+    if props.gain_by.is_some() && props.gain_db.is_some() {
+        return Err(Error::usage("give `gain_db` or `gain_by`, not both"));
     }
     let pan = props.pan.map(crate::keyframes::clamped_pan).transpose()?;
     if let Some(Some(set)) = &props.equalizer {
@@ -2976,6 +2980,19 @@ pub fn set_clips(p: &mut Project, ids: &[String], props: &ClipProps) -> Result<(
             if props.fade_in.is_some() || props.fade_out.is_some() {
                 crate::fades::fitted(id, a, duration)?;
             }
+        }
+    }
+    if let Some(by) = props.gain_by {
+        let mut raised = false;
+        for id in linked::sounds(p, ids) {
+            let (ti, ci) = locate(p, &id)?;
+            if let Some(a) = p.tracks[ti].clips[ci].audio.as_mut() {
+                a.raise(by);
+                raised = true;
+            }
+        }
+        if !raised {
+            return Err(Error::invalid("none of these clips has sound"));
         }
     }
     Ok(())
@@ -3828,6 +3845,7 @@ pub fn copy_clips(p: &Project, ids: &[String]) -> Result<Vec<TrackClip>> {
                 .map(|(ti, ci)| TrackClip {
                     track: p.tracks[ti].id.clone(),
                     clip: p.tracks[ti].clips[ci].clone(),
+                    automation: automation::of_clip(&p.tracks[ti], &p.tracks[ti].clips[ci]),
                 })
                 .ok_or_else(|| Error::not_found(format!("no clip {id}")))
         })
@@ -3857,6 +3875,7 @@ pub fn copy_range(p: &Project, a: i64, b: i64) -> Result<Vec<TrackClip>> {
                 .map(|c| TrackClip {
                     track: t.id.clone(),
                     clip: c.clone(),
+                    automation: automation::of_clip(t, c),
                 }),
         );
     }
@@ -3879,6 +3898,7 @@ pub fn cut_to(clips: &[TrackClip], len: i64) -> Vec<TrackClip> {
         .map(|mut c| {
             if c.clip.end() > end {
                 c.clip.duration = end - c.clip.start;
+                c.automation = c.automation.cut((0, c.clip.duration - 1));
                 if let Some(a) = c.clip.audio.as_mut() {
                     a.cut(false, true);
                 }
@@ -3953,7 +3973,7 @@ pub fn paste(p: &mut Project, clips: &[TrackClip], at: i64) -> Result<Vec<String
     let first = clips[0].clip.start;
     let mut ids = Vec::new();
     let mut links = linked::Relink::new(p);
-    for TrackClip { track, clip: c } in clips {
+    for TrackClip { track, clip: c, .. } in clips {
         let has_video = if c.is_block() {
             let (lo, hi) = c.shown();
             let outside = c.compound.as_deref().is_some_and(|cid| {

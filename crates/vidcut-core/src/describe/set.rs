@@ -882,6 +882,9 @@ impl Words<'_> {
             (Some(a), Some(t)) if a.is_keyed() => json!(c.gain_at(t as f64)),
             _ => audio(c, |a| json!(a.gain_db)),
         });
+        if let Some(by) = self.params.get("gain_by").filter(|v| !v.is_null()) {
+            s.f.shown("Volume Change", Vec::new(), Shown::of(decibels(by)));
+        }
         s.put("pan", "Pan", &number, |c| match (&c.audio, at) {
             (Some(a), Some(t)) if a.is_pan_keyed() => json!(c.pan_at(t as f64)),
             _ => audio(c, |a| json!(a.pan)),
@@ -1052,6 +1055,12 @@ impl Words<'_> {
         s.put("sample_rate", "Sample Rate", &hz, |x| json!(x.sample_rate));
         s.put("channels", "Channels", &raw, |x| json!(x.channels));
         s.put("ripple_on", "Ripple", &raw, |x| json!(x.ripple_on));
+        s.put(
+            "automation_follows_edit",
+            "Automation Follows Edit",
+            &raw,
+            |x| json!(x.automation_follows_edit),
+        );
         s.put("drop_frame", "Drop Frame", &raw, |x| json!(x.drop_frame));
         s.put("use_proxies", "Proxies", &raw, |x| json!(x.use_proxies));
         let colors = |v: &Value| match v.as_str() {

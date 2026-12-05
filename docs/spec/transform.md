@@ -398,8 +398,19 @@
       - A dot marks each frame. Close dots show slow motion.
       - A square marks each keyframe. A drag on it moves the position of that keyframe, and the path and the picture follow.
       - One `keyframes.set` with the `frames` of the keyframe follows on release.
-      - The right-click menu of a square has Delete Keyframe. It sends `keyframes.remove`.
-      - Smooth points are not in vidcut yet ([todo](../todo/keyframes.md)).
+      - The right-click menu of a square has Linear, Smooth and Delete Keyframe (p. 1254). Linear has the check mark at first.
+      - Smooth gives Bezier handles to the X keyframe and the Y keyframe of that frame (p. 1252). The times, the values and the other keyframes do not change.
+        - Each handle reaches a quarter of the shorter gap to a keyframe beside it. A first or a last keyframe uses its one gap.
+        - Between two keyframes, the Out handle changes the value by an eighth of the change from the keyframe before to the one after. The In handle is the opposite.
+        - A first keyframe takes only an Out handle, of a quarter of the change to the next keyframe.
+        - A last keyframe takes only an In handle, of a quarter of the change from the keyframe before.
+        - In an OTIO file, the handles are `InBez` and `OutBez` beside `Value`. Each is a POINTF of frames and value change, on the normalized scale.
+      - Linear takes the handles off.
+      - Delete Keyframe sends `keyframes.remove`.
+      - `keyframes.set` with `smooth` does what Smooth does. `ease: linear` does what Linear does.
+      - vidcut: Smooth has the check mark when the X or the Y keyframe of the square has a handle.
+      - vidcut: between two keyframes, X and Y each play their own curve. The path follows from the two curves ([todo](../todo/keyframes.md)).
+      - vidcut: the viewer does not show the Bezier handles of a square or their acceleration handles (p. 1253, [todo](../todo/keyframes.md)).
     - While the Transform handles show, the wheel or a pinch over the picture zooms it as a corner does, 10% for each notch.
     - Alt+wheel turns it, 1° for each notch, counterclockwise for wheel up.
     - With Shift too, Alt+wheel turns it to the next multiple of 15°.

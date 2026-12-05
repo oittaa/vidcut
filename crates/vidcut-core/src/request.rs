@@ -2451,6 +2451,12 @@ pub enum Request {
         /// at `at`, also outside the clip (decision D82).
         #[serde(default)]
         gain_db: Option<f64>,
+        /// Added to the volume, in dB (Increase and Decrease Audio Level).
+        /// The volume stops at -100 and +30 dB. On a clip with volume
+        /// keyframes, each keyframe goes up or down by it. A clip with no
+        /// sound is left as it is. Not with `gain_db`.
+        #[serde(default)]
+        gain_by: Option<f64>,
         /// The pan, from -100 (all the way left) to 100 (all the way right).
         /// 0 is the middle. A value past an end is set to that end. A clip
         /// with pan keyframes gets it as a keyframe at `at`, also outside
@@ -2782,6 +2788,16 @@ pub enum Request {
         /// a title's position keep flat handles. Usual: `true`.
         #[serde(default)]
         flat: Option<bool>,
+        /// Smooth handles on a position keyframe of a clip, on X and on Y,
+        /// as on a motion path. Each reaches a quarter of the shorter gap
+        /// to a keyframe beside it. Between two keyframes, Out changes the
+        /// value by an eighth of the change from the one before to the one
+        /// after, and In the opposite. A first keyframe takes only Out, a
+        /// quarter of the change to the next. A last keyframe takes only
+        /// In, a quarter of the change from the one before. `ease: linear`
+        /// takes them off.
+        #[serde(default)]
+        smooth: bool,
         /// The In handle: `frames` (at most 0) and `value` (dB) from the
         /// keyframe. Null takes it off.
         #[serde(
@@ -2862,6 +2878,27 @@ pub enum Request {
         clip: ClipRef,
         #[serde(default)]
         keys: Option<Vec<KeyPicks>>,
+    },
+    /// Shape Box: stretch keyframes of `clip`. `time` moves each one away
+    /// from the timeline frame `about` by the factor `by`, to the nearest
+    /// frame. `value` moves each value away from `about` by `by`, within
+    /// the limits of the value. The handles stretch with them. One of
+    /// them needs a `by` other than 1. Two keyframes of a value cannot land
+    /// on one frame. A keyframe takes the place of a keyframe on its new
+    /// frame. A value with two numbers takes no `value`. A stretched
+    /// keyframe loses its step, and a repeat that starts or ends on one
+    /// goes. `keys` picks as in `keyframes.copy`. Without `keys`, every
+    /// keyframe of the clip. Returns the `keyframes` with their clip, value
+    /// and source frame.
+    #[serde(rename = "keyframes.scale")]
+    KeyframesScale {
+        clip: ClipRef,
+        #[serde(default)]
+        keys: Option<Vec<KeyPicks>>,
+        #[serde(default)]
+        time: Option<KeyScale>,
+        #[serde(default)]
+        value: Option<KeyScale>,
     },
     /// Step In or Step Out: each change between two keyframes of `clip`
     /// that are next to each other and both picked becomes a step. The
@@ -8617,6 +8654,16 @@ impl LoopType {
     }
 }
 
+/// A stretch of keyframes: `about` stays, and each distance from it
+/// grows by the factor `by`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct KeyScale {
+    /// A timeline frame for `time`, a value for `value`.
+    pub about: f64,
+    /// More than 0.
+    pub by: f64,
+}
+
 /// The keyframes of one value to copy or cut.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct KeyPicks {
@@ -9669,6 +9716,10 @@ pub struct ProjectSet {
     pub channels: Option<u16>,
     #[serde(default)]
     pub ripple_on: Option<bool>,
+    /// Automation Follows Edit: the automation of an audio track goes with
+    /// the clips under it when they move, are copied or are deleted.
+    #[serde(default)]
+    pub automation_follows_edit: Option<bool>,
     /// Count record timecode drop-frame: at 29.97, 59.94 and 119.88 (decision D47).
     /// It changes only while the project has no timelines.
     #[serde(default)]

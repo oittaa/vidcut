@@ -5,14 +5,15 @@ use eframe::egui::{
     Vec2, pos2, vec2,
 };
 use egui_phosphor::regular::{
-    ARROW_COUNTER_CLOCKWISE, ARROWS_OUT_LINE_HORIZONTAL, CARET_DOWN, CARET_LEFT, CARET_RIGHT,
-    CHART_LINE, CURSOR, DOTS_THREE, HAND, MAGNIFYING_GLASS_PLUS, PLUS, SIDEBAR_SIMPLE, WAVE_SINE,
+    ARROW_COUNTER_CLOCKWISE, ARROWS_OUT_LINE_HORIZONTAL, BOUNDING_BOX, CARET_DOWN, CARET_LEFT,
+    CARET_RIGHT, CHART_LINE, CURSOR, DOTS_THREE, HAND, MAGNIFYING_GLASS_PLUS, PLUS, SIDEBAR_SIMPLE,
+    WAVE_SINE,
 };
 use serde_json::{Value, json};
 use vidcut_core::effect_keys::Keyed;
 use vidcut_core::generators::{self, CENTER};
 use vidcut_core::keyframes::{
-    PictureValue, ease_of, eases, handle_point, value_mapped, value_paired,
+    PictureValue, ease_of, eases, handle_point, keep_repeats, value_mapped, value_paired,
 };
 use vidcut_core::model::{
     Clip, Ease, EffectValue, Generator, Handle, KeyRepeat, KeyStep, Keyframe, LowerThirdLine,
@@ -55,6 +56,7 @@ const LEAST_FRAMES: f64 = 4.0;
 const DETAIL: f64 = 4.0;
 const HIT: f32 = 8.0;
 const LINE_HIT: f32 = 6.0;
+const LEAST_SCALE: f64 = 0.01;
 const TICK_GAP: f32 = 96.0;
 const FIELD_W: f32 = 72.0;
 const TRAY_ROWS: usize = 7;
@@ -104,6 +106,7 @@ enum Kind {
     Group,
     Handle,
     Line,
+    Shape,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -121,6 +124,36 @@ struct Shift {
     axis: Axis,
     handles: Vec<HandleEdit>,
     snap: Option<i64>,
+    scaled: Option<Scaled>,
+}
+
+#[derive(Clone, Debug)]
+struct Scaled {
+    param: KeyParam,
+    frames: Vec<i64>,
+    time: Option<(f64, f64)>,
+    value: Option<(f64, f64)>,
+    t: (f64, f64),
+    v: (f64, f64),
+    placed: Vec<(i64, Keyframe)>,
+}
+
+#[derive(Clone, Debug)]
+struct ShapeFix {
+    param: KeyParam,
+    side: (i8, i8),
+    t: (f64, f64),
+    v: (f64, f64),
+    frames: Vec<i64>,
+}
+
+#[derive(Clone)]
+struct ShapeBox {
+    clip: String,
+    param: KeyParam,
+    t: (f64, f64),
+    v: (f64, f64),
+    keys: Vec<(i64, f64)>,
 }
 
 #[derive(Clone, Debug)]
@@ -134,6 +167,7 @@ struct Drag {
     marks: Vec<Mark>,
     axis: Axis,
     fix: Option<HandleFix>,
+    shape: Option<ShapeFix>,
     frozen: Option<(KeyParam, f64, f64)>,
     apart: bool,
     lock: Option<Lock>,
@@ -152,6 +186,7 @@ impl Drag {
             marks,
             axis: Axis::None,
             fix: None,
+            shape: None,
             frozen: None,
             apart: false,
             lock: None,
@@ -414,6 +449,7 @@ enum GraphScale {
 enum Tool {
     #[default]
     Pointer,
+    Shape,
     Hand,
     Add,
 }
@@ -424,6 +460,8 @@ pub struct Editor {
     selected: Vec<Mark>,
     anchor: Option<Mark>,
     tool: Tool,
+    shape_box: Option<ShapeBox>,
+    shaping: Option<Pos2>,
     handles_all: bool,
     tips_off: bool,
     strength: Option<(Mark, bool, f64)>,
@@ -1409,6 +1447,10 @@ impl ValueMap {
     fn span(&self) -> f64 {
         self.hi - self.lo
     }
+
+    fn value(&self, y: f32) -> f64 {
+        self.hi - f64::from((y - self.top) / self.height) * self.span()
+    }
 }
 
 fn curve_ends(rows: &[Shown], clip: &Clip) -> (f64, f64) {
@@ -1657,6 +1699,22 @@ fn shown_lane(lane: &Lane, shift: Option<&Shift>) -> Vec<Shown> {
             row.key.frame += shift.dt;
         }
     }
+    if let Some(s) = shift.scaled.as_ref().filter(|s| s.param == lane.param) {
+        let was: Vec<Keyframe> = (rows.iter())
+            .map(|r| Keyframe {
+                frame: r.from,
+                ..r.key
+            })
+            .collect();
+        let mut kept = was.clone();
+        keep_repeats(&was, &mut kept, |f| (!s.frames.contains(&f)).then_some(f));
+        for (row, k) in rows.iter_mut().zip(kept) {
+            row.key.repeat = k.repeat;
+            if let Some((_, k)) = s.placed.iter().find(|(from, _)| *from == row.from) {
+                row.key = *k;
+            }
+        }
+    }
     rows.sort_by_key(|r| r.key.frame);
     rows
 }
@@ -1751,6 +1809,8 @@ impl Workspace {
             self.key_editor.selected.clear();
             self.key_editor.anchor = None;
             self.key_editor.strength = None;
+            self.key_editor.shape_box = None;
+            self.key_editor.shaping = None;
             self.key_editor.rows.clear();
             self.key_editor.boxing = None;
             self.key_editor.drag = None;
@@ -1967,6 +2027,7 @@ impl Workspace {
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.key_editor.drag = None;
             self.key_editor.boxing = None;
+            self.key_editor.shaping = None;
         }
         self.expire_pending(&clip, rev);
         let play = self.snap.timeline.position;
@@ -2150,12 +2211,13 @@ impl Workspace {
             "keyframes.copy"
         };
         self.send(method, json!({ "clip": id, "keys": keys }));
+        self.timeline.keys_copied = None;
         true
     }
 
     pub(super) fn paste_editor_keys(&mut self) -> bool {
         if !self.key_editor.focused {
-            return self.snap.key_clipboard > 0;
+            return self.paste_line_keys() || self.snap.key_clipboard > 0;
         }
         if self.snap.key_clipboard == 0 {
             return true;
@@ -2212,6 +2274,7 @@ impl Workspace {
                     axis: Axis::None,
                     handles: Vec::new(),
                     snap: None,
+                    scaled: None,
                 };
                 self.commit(&clip, p.rev, &shift);
             }
@@ -2766,6 +2829,7 @@ impl Workspace {
                     for (tool, glyph, label) in [
                         (Tool::Add, PLUS, "Add Keyframes"),
                         (Tool::Hand, HAND, "Hand Mode"),
+                        (Tool::Shape, BOUNDING_BOX, "Shape Box"),
                         (Tool::Pointer, CURSOR, "Pointer Mode"),
                     ] {
                         if ui
@@ -2774,6 +2838,8 @@ impl Workspace {
                             .clicked()
                         {
                             editor.tool = tool;
+                            editor.shape_box = None;
+                            editor.shaping = None;
                         }
                     }
                 }
@@ -3011,6 +3077,15 @@ impl Workspace {
                 &pending.shift.marks,
                 pending.shift.dt,
             );
+            if let Some(s) = &pending.shift.scaled {
+                for m in self.key_editor.selected.iter_mut() {
+                    if let Some((_, k)) =
+                        (s.placed.iter()).find(|(from, _)| m.param == s.param && *from == m.frame)
+                    {
+                        m.frame = k.frame;
+                    }
+                }
+            }
             if let Some(menu) = self.key_editor.menu.as_mut() {
                 let mut one = [*menu];
                 retarget(&mut one, &pending.shift.marks, pending.shift.dt);
@@ -3041,6 +3116,10 @@ impl Workspace {
     }
 
     fn commit(&mut self, clip: &Clip, rev: u64, shift: &Shift) {
+        if let Some(s) = &shift.scaled {
+            self.commit_shape(clip, rev, shift, s);
+            return;
+        }
         let mut parts = Vec::new();
         if shift.dv != 0.0 && shift.axis != Axis::None {
             for param in unique_params(&shift.marks) {
@@ -3514,6 +3593,182 @@ impl Workspace {
         }
     }
 
+    fn shape_tool(
+        &mut self,
+        ui: &egui::Ui,
+        area: &CurveArea<'_>,
+        lane: &Lane,
+        at: &CurveSpots,
+        shift: Option<&Shift>,
+    ) {
+        let CurveArea { resp, clip, .. } = *area;
+        self.keep_shape(clip, lane);
+        let painter = ui.painter_at(area.rect);
+        let accent = theme::colors().accent;
+        let dragged = shift
+            .and_then(|s| s.scaled.as_ref())
+            .filter(|s| s.param == lane.param)
+            .map(|s| (s.t, s.v));
+        let held = self.key_editor.shape_box.as_ref().map(|b| (b.t, b.v));
+        let sides = dragged.or(held).map_or_else(Vec::new, |(t, v)| {
+            let r = shape_rect(at, t, v);
+            painter.rect_stroke(r, 0.0, Stroke::new(1.0, accent), egui::StrokeKind::Inside);
+            let sides = shape_sides(r);
+            for (_, p) in &sides {
+                painter.rect_filled(Rect::from_center_size(*p, vec2(7.0, 7.0)), 1.0, accent);
+            }
+            sides
+        });
+        let side_at = |p: Pos2| closest(&sides, p, |(_, at)| *at).map(|(side, _)| *side);
+        if let Some(side) = resp.hover_pos().and_then(side_at) {
+            ui.ctx().set_cursor_icon(side_cursor(side));
+        }
+        if resp.drag_started()
+            && let Some(pos) = resp.interact_pointer_pos()
+        {
+            let from = pressed_at(ui, resp, pos);
+            match (side_at(from), self.key_editor.shape_box.clone()) {
+                (Some(side), Some(b)) => {
+                    let frames: Vec<i64> = b.keys.iter().map(|(f, _)| *f).collect();
+                    let marks = (frames.iter())
+                        .map(|f| Mark {
+                            param: lane.param,
+                            frame: *f,
+                        })
+                        .collect();
+                    self.key_editor.drag = Some(Drag {
+                        v_span: at.values.span(),
+                        v_height: at.values.height,
+                        frozen: Some((lane.param, at.values.lo, at.values.hi)),
+                        shape: Some(ShapeFix {
+                            param: lane.param,
+                            side: match at.values.span() < 0.0 {
+                                true => (side.0, -side.1),
+                                false => side,
+                            },
+                            t: b.t,
+                            v: b.v,
+                            frames,
+                        }),
+                        ..Drag::new(clip, Kind::Shape, from, at.map, marks)
+                    });
+                }
+                _ => self.key_editor.shaping = Some(from),
+            }
+        } else if resp.clicked() {
+            self.key_editor.shape_box = None;
+            self.key_editor.selected.clear();
+        }
+        self.draw_shape(ui, &painter, clip, lane, at);
+    }
+
+    fn draw_shape(
+        &mut self,
+        ui: &egui::Ui,
+        painter: &egui::Painter,
+        clip: &Clip,
+        lane: &Lane,
+        at: &CurveSpots,
+    ) {
+        let Some(origin) = self.key_editor.shaping else {
+            return;
+        };
+        let (latest, down) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.any_down()));
+        let Some(pos) = latest else {
+            return;
+        };
+        let r = Rect::from_two_pos(origin, pos);
+        if down {
+            let accent = theme::colors().accent;
+            painter.rect_filled(r, 0.0, accent.gamma_multiply(0.15));
+            painter.rect_stroke(r, 0.0, Stroke::new(1.0, accent), egui::StrokeKind::Inside);
+            ui.ctx().request_repaint();
+            return;
+        }
+        self.key_editor.shaping = None;
+        let mut frames: Vec<i64> = (at.keys.iter())
+            .filter(|(p, ..)| r.contains(*p))
+            .map(|(_, f, _)| *f)
+            .collect();
+        frames.sort_unstable();
+        frames.dedup();
+        self.key_editor.selected = (frames.iter())
+            .map(|f| Mark {
+                param: lane.param,
+                frame: *f,
+            })
+            .collect();
+        let (bottom, top) = (at.values.value(r.bottom()), at.values.value(r.top()));
+        self.key_editor.shape_box = (!frames.is_empty()).then(|| ShapeBox {
+            clip: clip.id.clone(),
+            param: lane.param,
+            t: (at.map.time(r.left()), at.map.time(r.right())),
+            v: (bottom.min(top), bottom.max(top)),
+            keys: (lane.keys.iter())
+                .filter(|k| frames.contains(&k.frame))
+                .map(|k| (k.frame, k.value))
+                .collect(),
+        });
+    }
+
+    fn keep_shape(&mut self, clip: &Clip, lane: &Lane) {
+        let editor = &self.key_editor;
+        let busy =
+            editor.drag.is_some() || editor.pending.as_ref().is_some_and(|p| p.clip == clip.id);
+        let Some(b) = editor.shape_box.as_ref() else {
+            return;
+        };
+        if b.clip != clip.id || b.param != lane.param {
+            self.key_editor.shape_box = None;
+            return;
+        }
+        let same = b.keys.iter().all(|(frame, v)| {
+            (lane.keys.iter()).any(|k| k.frame == *frame && (k.value - v).abs() < 1e-6)
+        });
+        if busy || same {
+            return;
+        }
+        let (t, v) = (b.t, b.v);
+        let inside: Vec<(i64, f64)> = (lane.keys.iter())
+            .filter(|k| {
+                (t.0..=t.1).contains(&clip.key_time(k.frame)) && (v.0..=v.1).contains(&k.value)
+            })
+            .map(|k| (k.frame, k.value))
+            .collect();
+        match self.key_editor.shape_box.as_mut() {
+            Some(b) if !inside.is_empty() => b.keys = inside,
+            _ => self.key_editor.shape_box = None,
+        }
+    }
+
+    fn commit_shape(&mut self, clip: &Clip, rev: u64, shift: &Shift, s: &Scaled) {
+        if s.time.is_none() && s.value.is_none() {
+            return;
+        }
+        let mut body =
+            json!({ "clip": clip.id, "keys": [{ "param": s.param, "frames": s.frames }] });
+        if let Some((about, by)) = s.time {
+            body["time"] = json!({ "about": about, "by": by });
+        }
+        if let Some((about, by)) = s.value {
+            body["value"] = json!({ "about": about, "by": by });
+        }
+        send_parts(self, vec![("keyframes.scale", body)]);
+        self.key_editor.shape_box = Some(ShapeBox {
+            clip: clip.id.clone(),
+            param: s.param,
+            t: s.t,
+            v: s.v,
+            keys: s.placed.iter().map(|(_, k)| (k.frame, k.value)).collect(),
+        });
+        self.key_editor.pending = Some(Pending {
+            clip: clip.id.clone(),
+            rev,
+            since: Instant::now(),
+            shift: shift.clone(),
+        });
+    }
+
     fn hand_drag(&mut self, ui: &egui::Ui, resp: &egui::Response, plot: Plot, rect: Rect) {
         let grabbing = resp.dragged();
         if resp.hovered() || grabbing {
@@ -3587,6 +3842,14 @@ impl Workspace {
         };
         if tool == Tool::Hand {
             self.hand_drag(ui, &resp, plot, rect);
+            self.graph_pan(ui, rect);
+            return visible(self.key_editor.graph_active);
+        }
+        if tool == Tool::Shape {
+            match &spots {
+                Some((lane, s)) => self.shape_tool(ui, &area, lane, s, shift),
+                None => self.key_editor.shape_box = None,
+            }
             self.graph_pan(ui, rect);
             return visible(self.key_editor.graph_active);
         }
@@ -4816,6 +5079,21 @@ fn dim_at(dims: &[(KeyParam, Vec<Pos2>)], pos: Pos2) -> Option<KeyParam> {
 fn shift_of(clip: &Clip, lanes: &[Lane], drag: &Drag, pos: Pos2) -> Shift {
     let dx = pos.x - drag.origin.x;
     let dy = pos.y - drag.origin.y;
+    if drag.kind == Kind::Shape
+        && let Some(fix) = &drag.shape
+    {
+        let dt = f64::from(dx / drag.ppf.max(0.001));
+        let dv = d_value(drag.v_span, drag.v_height, dy);
+        return Shift {
+            marks: drag.marks.clone(),
+            dt: 0,
+            dv: 0.0,
+            axis: Axis::None,
+            handles: Vec::new(),
+            snap: None,
+            scaled: Some(scaled_of(clip, lanes, fix, dt, dv)),
+        };
+    }
     let px = [
         f64::from(drag.ppf),
         f64::from(drag.v_height) / drag.v_span.max(f64::MIN_POSITIVE),
@@ -4838,6 +5116,7 @@ fn shift_of(clip: &Clip, lanes: &[Lane], drag: &Drag, pos: Pos2) -> Shift {
             axis: Axis::None,
             handles,
             snap: None,
+            scaled: None,
         };
     }
     let (dx, dy) = match (drag.kind, drag.lock) {
@@ -4875,6 +5154,124 @@ fn shift_of(clip: &Clip, lanes: &[Lane], drag: &Drag, pos: Pos2) -> Shift {
         axis: drag.axis,
         handles: Vec::new(),
         snap: near.filter(|_| dt == by).map(|(_, at)| at),
+        scaled: None,
+    }
+}
+
+fn scaled_of(clip: &Clip, lanes: &[Lane], fix: &ShapeFix, dt: f64, dv: f64) -> Scaled {
+    let lane = lanes.iter().find(|l| l.param == fix.param);
+    let keys: Vec<Keyframe> = lane
+        .map(|l| {
+            (l.keys.iter())
+                .filter(|k| fix.frames.contains(&k.frame))
+                .copied()
+                .collect()
+        })
+        .unwrap_or_default();
+    let pair = lane.is_some_and(|l| paired(l.param) && l.extra.len() == l.keys.len());
+    let times: Vec<f64> = keys
+        .iter()
+        .map(|k| clip.key_time(k.frame).round())
+        .collect();
+    let least = (times.windows(2))
+        .map(|w| w[1] - w[0])
+        .fold(f64::INFINITY, f64::min);
+    let (time, t) = stretched(fix.t, fix.side.0, dt, (1.0 / least).max(LEAST_SCALE));
+    let side = if pair { 0 } else { fix.side.1 };
+    let (value, v) = stretched(fix.v, side, dv, LEAST_SCALE);
+    let (lo, hi) = limits_of(clip, fix.param, Axis::X);
+    let (tx, vx) = (time.map_or(1.0, |s| s.1), value.map_or(1.0, |s| s.1));
+    let stretch = |h: Option<Handle>| {
+        h.map(|h| Handle {
+            frames: h.frames * tx,
+            value: h.value * vx,
+        })
+    };
+    let placed = keys
+        .iter()
+        .zip(&times)
+        .map(|(k, &at)| {
+            let at = time.map_or(at, |(a, s)| (a + (at - a) * s).round());
+            let key = Keyframe {
+                frame: clip.key_at(at).round() as i64,
+                value: value.map_or(k.value, |(a, s)| (a + (k.value - a) * s).clamp(lo, hi)),
+                in_handle: stretch(k.in_handle),
+                out_handle: stretch(k.out_handle),
+                step: None,
+                repeat: None,
+            };
+            (k.frame, key)
+        })
+        .collect();
+    Scaled {
+        param: fix.param,
+        frames: fix.frames.clone(),
+        time,
+        value,
+        t,
+        v,
+        placed,
+    }
+}
+
+fn stretched(
+    (lo, hi): (f64, f64),
+    side: i8,
+    by: f64,
+    least: f64,
+) -> (Option<(f64, f64)>, (f64, f64)) {
+    let width = hi - lo;
+    if side == 0 || width <= 0.0 {
+        return (None, (lo, hi));
+    }
+    let wide = if side > 0 { width + by } else { width - by };
+    let scale = (wide / width).max(least);
+    if (scale - 1.0).abs() < 1e-9 {
+        return (None, (lo, hi));
+    }
+    if side > 0 {
+        (Some((lo, scale)), (lo, lo + width * scale))
+    } else {
+        (Some((hi, scale)), (hi - width * scale, hi))
+    }
+}
+
+fn shape_rect(at: &CurveSpots, t: (f64, f64), v: (f64, f64)) -> Rect {
+    Rect::from_two_pos(
+        pos2(at.map.x(t.0), at.values.y(v.1)),
+        pos2(at.map.x(t.1), at.values.y(v.0)),
+    )
+}
+
+fn shape_sides(r: Rect) -> Vec<((i8, i8), Pos2)> {
+    let mut out = Vec::new();
+    for sx in [-1i8, 0, 1] {
+        for sy in [-1i8, 0, 1] {
+            if (sx, sy) == (0, 0) {
+                continue;
+            }
+            let x = match sx {
+                -1 => r.left(),
+                0 => r.center().x,
+                _ => r.right(),
+            };
+            let y = match sy {
+                1 => r.top(),
+                0 => r.center().y,
+                _ => r.bottom(),
+            };
+            out.push(((sx, sy), pos2(x, y)));
+        }
+    }
+    out
+}
+
+fn side_cursor((sx, sy): (i8, i8)) -> egui::CursorIcon {
+    match (sx, sy) {
+        (0, _) => egui::CursorIcon::ResizeVertical,
+        (_, 0) => egui::CursorIcon::ResizeHorizontal,
+        _ if sx == sy => egui::CursorIcon::ResizeNeSw,
+        _ => egui::CursorIcon::ResizeNwSe,
     }
 }
 
