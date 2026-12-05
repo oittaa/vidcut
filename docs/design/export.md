@@ -1569,6 +1569,9 @@ The versions of the grade of a clip ([spec §8.36](../spec/color-grades.md#836-g
   - The grade of the version in use is `Picture::grade`. A local version in use holds no grade.
   - The render, the stills, the copies and each grade request read and write `Picture::grade`. A version adds no case to them.
   - `Clip::grades` and `Clip::grades_mut` give the grade of the clip and the grades of its other local versions.
+  - A speed change, a new frame rate and a source move map the keyframes of the stored versions as those of `Picture::grade` (`Clip::kept_grades_mut`).
+  - A speed change, a paste at another rate and a source move leave the grade of a clip on a remote version as it is. `Clip::shares_grade` and `Picture::keeping_grade` do this.
+  - New subclip limits and an OTIO import at another frame rate map the keyframes of the remote versions too.
 - `Media::remote_versions` holds the remote versions of a media item, each with its grade. The clips that use one share it.
   - `ops::grade_versions::linked` runs after each request, after the shared nodes and the masks. It compares each clip that uses a remote version with the clip before the request.
   - A clip whose grade changed and whose version did not change gives its grade to the remote version. Then each clip that uses a remote version gets its grade.
@@ -1582,7 +1585,7 @@ The versions of the grade of a clip ([spec §8.36](../spec/color-grades.md#836-g
   - `validate` refuses a wrong `current` and a grade in the local version in use (`ops::grade_versions::problem`). It also refuses a remote clip with a grade that is not its remote grade.
 - OTIO keeps `Clip::versions`, and the remote versions of the media of the clip, in the metadata of vidcut. The import unlinks the shared nodes in each version (`Grade::unshared`).
 - The GUI:
-  - `version_items` draws the version items in the menu of the thumbnail at the playhead. `Workspace::version_act` sends their requests.
+  - `version_items` draws the version items in the menu of each thumbnail. `Workspace::version_act` sends their requests.
   - `Versions` holds the New Version and the Version Name dialogs (`version_name_window`).
   - `Workspace::grade_version_menu` is Color > Grade Version. `strip_targets` gives the selected thumbnails and the clip at the playhead.
   - While two clips or more use the remote version of the clip at the playhead, their thumbnails show a link badge (`theme::REMOTE_LINK`).

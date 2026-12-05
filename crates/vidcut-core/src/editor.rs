@@ -8733,6 +8733,20 @@ fn to_rate(p: &Project, t: &mut otio::Imported, ids: &MediaIds, keep: bool) {
             if let Some(picture) = c.picture.as_mut() {
                 picture.scale_times(&conv, &|_| ratio);
             }
+            for g in c
+                .versions
+                .iter_mut()
+                .flat_map(crate::model::GradeVersions::grades_mut)
+            {
+                g.map_key_frames(conv);
+            }
+            for g in c
+                .remote_versions
+                .iter_mut()
+                .filter_map(|v| v.grade.as_mut())
+            {
+                g.map_key_frames(conv);
+            }
             if let Some(title) = c.title.as_mut().filter(|t| t.is_keyed()) {
                 title.each_line(|line| {
                     let mut picture = line.as_picture();

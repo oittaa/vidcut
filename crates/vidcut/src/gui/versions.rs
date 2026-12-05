@@ -106,14 +106,22 @@ fn item(ui: &mut egui::Ui, on: bool, text: &str, a: VersionAct, act: &mut Option
 
 fn kind_items(ui: &mut egui::Ui, l: &Listed, kind: VersionKind, act: &mut Option<VersionAct>) {
     let list = l.of(kind);
-    item(
-        ui,
-        true,
-        "Create New Version",
-        VersionAct::Create(kind),
-        act,
-    );
-    ui.separator();
+    let title = match kind {
+        VersionKind::Local => "Local Versions",
+        VersionKind::Remote => "Remote Versions",
+    };
+    let kept = usize::from(l.kind() == kind);
+    ui.menu_button(title, |ui| {
+        item(
+            ui,
+            true,
+            "Create New Version",
+            VersionAct::Create(kind),
+            act,
+        );
+        let all = VersionAct::DeleteAll(Some(kind));
+        item(ui, list.len() > kept, "Delete All Versions", all, act);
+    });
     for (i, v) in list.iter().enumerate() {
         let n = i + 1;
         let used = l.uses(kind, n);
@@ -127,10 +135,6 @@ fn kind_items(ui: &mut egui::Ui, l: &Listed, kind: VersionKind, act: &mut Option
             }
         });
     }
-    ui.separator();
-    let kept = usize::from(l.kind() == kind);
-    let all = VersionAct::DeleteAll(Some(kind));
-    item(ui, list.len() > kept, "Delete All Versions", all, act);
 }
 
 pub(super) fn version_items(
@@ -143,49 +147,25 @@ pub(super) fn version_items(
         return;
     };
     let l = listed(p, c);
-    ui.menu_button("Local Versions", |ui| {
-        kind_items(ui, &l, VersionKind::Local, act);
-    });
+    kind_items(ui, &l, VersionKind::Local, act);
     if l.pooled {
-        ui.menu_button("Remote Versions", |ui| {
-            kind_items(ui, &l, VersionKind::Remote, act);
-        });
+        kind_items(ui, &l, VersionKind::Remote, act);
     }
     ui.separator();
+    let more = l.local.len() + l.remote.len() > 1;
+    let all = VersionAct::DeleteAll(None);
+    item(ui, more, "Delete All Versions", all, act);
+    let unused = l.of(l.kind()).len() > 1;
+    let tidy = VersionAct::DeleteUnused;
+    item(ui, unused, "Delete Unused Versions", tidy, act);
+    ui.separator();
     let (local, remote) = (VersionKind::Local, VersionKind::Remote);
+    let to_local = VersionAct::Copy(local);
+    item(ui, true, "Copy Remote Grades to Local", to_local, act);
+    let to_remote = VersionAct::Copy(remote);
+    item(ui, true, "Copy Local Grades to Remote", to_remote, act);
     item(ui, true, "Use Local Grades", VersionAct::Use(local), act);
     item(ui, true, "Use Remote Grades", VersionAct::Use(remote), act);
-    item(
-        ui,
-        true,
-        "Copy Remote Grades to Local",
-        VersionAct::Copy(local),
-        act,
-    );
-    item(
-        ui,
-        true,
-        "Copy Local Grades to Remote",
-        VersionAct::Copy(remote),
-        act,
-    );
-    ui.separator();
-    let unused = l.of(l.kind()).len() > 1;
-    item(
-        ui,
-        unused,
-        "Delete Unused Versions",
-        VersionAct::DeleteUnused,
-        act,
-    );
-    let more = l.local.len() + l.remote.len() > 1;
-    item(
-        ui,
-        more,
-        "Delete All Versions",
-        VersionAct::DeleteAll(None),
-        act,
-    );
 }
 
 impl Workspace {
@@ -336,10 +316,10 @@ impl Workspace {
     pub(super) fn grade_version_menu(&mut self, ui: &mut egui::Ui) {
         use vidcut_core::shortcuts::Action;
         for (action, text) in [
-            (Action::GradeVersionPrevious, "Previous"),
-            (Action::GradeVersionNext, "Next"),
-            (Action::GradeVersionAdd, "Add"),
-            (Action::GradeVersionDefault, "Default"),
+            (Action::GradeVersionPrevious, "Previous Version"),
+            (Action::GradeVersionNext, "Next Version"),
+            (Action::GradeVersionAdd, "Add Version"),
+            (Action::GradeVersionDefault, "Default Version"),
         ] {
             let key = self.snap.bindings.first(action).unwrap_or_default();
             let button = egui::Button::new(text).shortcut_text(key);

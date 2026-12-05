@@ -3428,6 +3428,12 @@ pub enum VersionKind {
     Remote,
 }
 
+impl GradeVersions {
+    pub fn grades_mut(&mut self) -> impl Iterator<Item = &mut Grade> {
+        self.local.iter_mut().filter_map(|v| v.grade.as_mut())
+    }
+}
+
 /// A version of the grade of a clip.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct GradeVersion {
@@ -13045,6 +13051,14 @@ impl Clip {
         let kept = (self.versions.iter_mut()).flat_map(|v| v.local.iter_mut());
         live.into_iter()
             .chain(kept.filter_map(|v| v.grade.as_mut()))
+    }
+
+    pub fn kept_grades_mut(&mut self) -> impl Iterator<Item = &mut Grade> {
+        self.versions.iter_mut().flat_map(GradeVersions::grades_mut)
+    }
+
+    pub fn shares_grade(&self) -> bool {
+        self.versions.as_ref().is_some_and(|v| v.remote)
     }
 
     pub fn tied_with(&self, o: &Clip) -> bool {

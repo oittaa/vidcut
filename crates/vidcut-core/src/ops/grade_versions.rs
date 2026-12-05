@@ -491,13 +491,11 @@ pub fn step(p: &mut Project, clips: &[String], forward: bool) -> Result<()> {
         let kind = kind_of(&v);
         let len = count(p, id, &v, kind)?;
         let to = match forward {
-            true => (v.current < len).then_some(v.current),
-            false => (v.current > 1).then(|| v.current - 2),
+            true => v.current % len,
+            false => (v.current + len - 2) % len,
         };
-        if let Some(i) = to {
-            switched(p, id, &mut v, kind, i)?;
-            put(p, id, v)?;
-        }
+        switched(p, id, &mut v, kind, to)?;
+        put(p, id, v)?;
     }
     Ok(())
 }
