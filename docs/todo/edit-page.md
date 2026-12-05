@@ -49,4 +49,6 @@
 - Measure a Ctrl+click on a second edit on the Cut page again. 8 tries replaced the selection, and 1 case trimmed both edits.
 - Measure Open in Timeline on the Edit page, and what the Cut page then shows. 1 case is not sufficient.
 - Measure Smart Insert, Place On Top, Ripple Overwrite and Append with a lone timeline In or Out on the Cut page.
+- Measure the timeline marks after Append at End and Ripple Overwrite on the Edit page. vidcut keeps them there.
+- Measure what the Smart Indicator shows on the Cut page while the timeline has an In or an Out. vidcut hides it.
 - Measure Insert and Place On Top with a lone timeline Out and more picture-only files.

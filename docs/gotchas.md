@@ -991,7 +991,8 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - Insert and Place On Top did the same with one file of 24 frames (7 cases). With more files, they are not measured.
   - vidcut does not copy this fault. The clip ends on the Out also without sound ([D7](spec/edit-functions.md#decisions)).
 - **Place On Top on the Cut page leaves out the Out frame of the timeline marks.**
-  - In Resolve Studio 21.2.1, an In at 20 and an Out at 40 give a clip of 20 frames, from 20 to 39 (3 cases).
+  - In Resolve Studio 21.2.1, an In at 20 and an Out at 40 give 20 frames, from 20 to 39 (3 of 4 cases).
+  - In the 4th case, the source was shorter than the range. Thus the Out played no part.
   - Place On Top on the Edit page and the other edit functions of the Cut page include the Out frame.
   - The marks clear, and the playhead goes to the Out frame. One undo gives back all of it.
   - vidcut does not copy this fault. Place On Top includes the Out frame on both pages ([D7](spec/edit-functions.md#decisions)).

@@ -1125,18 +1125,22 @@ pub enum Request {
     EditAppend {
         #[serde(flatten)]
         source: SourceParams,
-        /// `true` keeps the timeline In and Out (a drop, the pool menu).
+        /// `true` keeps the timeline In and Out.
         #[serde(default)]
         keep_marks: bool,
     },
     /// Smart Insert (F9): at the edit point nearest `playhead`. With timeline
     /// marks, at the timeline In, or backtimed to a lone Out; In and Out cut
-    /// the clip to their length. The marks clear after the edit.
+    /// the clip to their length. The marks clear after the edit. Returns
+    /// the frame where the clip went in as `at`.
     #[serde(rename = "edit.smart_insert")]
     EditSmartInsert {
         #[serde(flatten)]
         source: SourceParams,
         playhead: TimeSpec,
+        /// `false` ignores the timeline In/Out and keeps them.
+        #[serde(default = "yes")]
+        use_marks: bool,
     },
     /// Insert at an exact frame, splitting a clip there.
     #[serde(rename = "edit.insert")]
@@ -1175,6 +1179,9 @@ pub enum Request {
         /// `false` ignores the timeline In/Out and replaces the clip at `at`.
         #[serde(default = "yes")]
         use_marks: bool,
+        /// `true` keeps the timeline In and Out after the edit.
+        #[serde(default)]
+        keep_marks: bool,
     },
 
     /// Place On Top (F12): on the first track above every clip in its span

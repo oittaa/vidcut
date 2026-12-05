@@ -4433,19 +4433,28 @@ fn mutate(
         Request::EditSmartInsert {
             source: src,
             playhead: at,
+            use_marks,
         } => {
             let at = resolve(p, at, playhead)?;
             let sources = resolve_sources(p, src, env)?;
             let lead = src.lead.unwrap_or(0);
-            let marked = p.marks.mark_in.is_some() || p.marks.mark_out.is_some();
-            let (edit, ids) = if marked {
+            let marked = *use_marks && (p.marks.mark_in.is_some() || p.marks.mark_out.is_some());
+            let (start, ids) = if marked {
                 let (start, sources) = ops::marked_start(p, &sources, at, None);
                 (start, ops::insert_at_block(p, &sources, start, lead)?)
             } else {
                 let edit = ops::nearest_edit(p, at);
                 (edit, ops::smart_insert_block(p, &sources, at, lead)?)
             };
-            p.marks = Default::default();
+            if *use_marks {
+                p.marks = Default::default();
+            }
+            let edit = ids
+                .iter()
+                .filter_map(|id| p.clip(id))
+                .map(|c| c.start - lead.max(0))
+                .min()
+                .unwrap_or(start);
             let mut v = clip_ids(&ids);
             v["at"] = json!(edit);
             v
@@ -4606,6 +4615,7 @@ fn mutate(
             source: src,
             at,
             use_marks,
+            keep_marks,
         } => {
             let at = match at {
                 Some(t) => Some(resolve(p, t, playhead)?),
@@ -4622,7 +4632,7 @@ fn mutate(
             let ids = without_marks(p, !use_marks, |p| {
                 ops::ripple_overwrite_block(p, &sources, at, lead)
             })?;
-            if *use_marks {
+            if *use_marks && !keep_marks {
                 p.marks = Default::default();
             }
             clip_ids(&ids)

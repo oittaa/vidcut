@@ -1055,7 +1055,8 @@ impl Workspace {
             ..assets
         };
         let look = self.look();
-        let smart = (end > 0).then(|| {
+        let marked = drawn.marks.mark_in.is_some() || drawn.marks.mark_out.is_some();
+        let smart = (end > 0 && !marked).then(|| {
             let at = ops::nearest_edit(drawn, playhead);
             self.timeline.smart.smart(ui.ctx(), drawn, at, playhead)
         });
