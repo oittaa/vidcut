@@ -141,12 +141,15 @@
 | Backspace | Delete Selected: as Delete; on the Edit page, it lifts the selected clips and leaves their gap (§8.4) |
 | [ / ] | Previous / next volume keyframe of the selected clips (D85) |
 | Alt+click on the volume line | Add a volume keyframe (§9) |
+| Alt+drag on the volume line | Add a volume keyframe and move it (§9) |
 | Alt+click on an angle of the multicam grid | Switch the part at the playhead to that angle, with no cut (§3) |
 | Alt+Delete | Lift the selection (D9) |
-| Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste; after a click in the Keyframes tab or the keyframe tray, the keyframes (§2) |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste; after a click in the Keyframes tab or the keyframe tray, the keyframes (§2); the selected volume keyframes of the timeline (§9) |
 | Alt+V | Paste Attributes (§8.26) |
 | Alt+A | Voice Isolation of the selected clips on or off (§9) |
 | Alt+Shift+D / Alt+Shift+G | Fade In / Fade Out to Playhead on the selected clips (§9) |
+| Ctrl+Alt+= / Ctrl+Alt+−† | Increase / Decrease Audio Level 1dB of the selected clips (§9) |
+| Alt+Shift+= / Alt+Shift+−† | Increase / Decrease Audio Level 3dB of the selected clips (§9) |
 | Ctrl+[ / Alt+] | Add / delete a keyframe on the selected rows of the Keyframes tab or the keyframe tray (§2) |
 | Ctrl+] | Color page: add a Static keyframe to the grade ([§8.22](color-nodes.md#822-color-page-keyframes-pp-34533465)) |
 | Alt+Shift+C | Color page: Auto Color on the current node ([§8.25](color-correction.md#825-auto-color-pp-117-771-31283129)) |
@@ -169,8 +172,8 @@
 | A / T / B (Edit page) | Selection / Trim / Blade tool (§8.6) |
 | Shift+T | Crop handles on the selected clip, on or off (§8.15) |
 | Shift+` | The handles of the viewer's tool, off or on (§8.16) |
-| F4 | Audio page: the Automation button on or off ([§9.4](audio-page.md#94-automation-pp-39733979-39903991-3994)) |
-| Alt+click / Ctrl+Alt+click on an automation line | Add a point / remove the point ([§9.4](audio-page.md#94-automation-pp-39733979-39903991-3994)) |
+| F4 | Audio page: the Automation button on or off ([§9.4](audio-page.md#94-automation-pp-3896-39733979-39893991-3994)) |
+| Alt+click / Ctrl+Alt+click on an automation line | Add a point / remove the point ([§9.4](audio-page.md#94-automation-pp-3896-39733979-39893991-3994)) |
 | Wheel / Alt+wheel over the picture, with the Transform handles | Zoom / turn it (§8.15) |
 | Enter | Edit the selected subtitle (§8.12) |
 | N | Snapping on/off |

@@ -76,11 +76,17 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("send.add", &["track", "bus"]),
     ("send.set", &["track", "bus"]),
     ("send.remove", &["track", "bus"]),
+    ("insert.add", &["track", "effect"]),
+    ("insert.set", &["track", "insert"]),
+    ("insert.remove", &["track", "insert"]),
+    ("insert.move", &["track", "insert"]),
     ("automation.list", &["track"]),
     ("automation.button", &["on"]),
     ("automation.add", &["track", "param"]),
     ("automation.set", &["track", "param"]),
     ("automation.remove", &["track", "param"]),
+    ("automation.trim", &["track", "param"]),
+    ("automation.draw", &["track", "param"]),
     ("automation.clear", &["track", "mode"]),
     ("vca.assign", &["strip", "vca"]),
     ("vca.set", &["vca"]),
@@ -96,6 +102,7 @@ pub const POSITIONAL: &[(&str, &[&str])] = &[
     ("keyframes.copy", &["clip"]),
     ("keyframes.cut", &["clip"]),
     ("keyframes.reverse", &["clip"]),
+    ("keyframes.scale", &["clip"]),
     ("keyframes.step", &["clip"]),
     ("keyframes.loop", &["clip"]),
     ("keyframes.paste", &["clips"]),
@@ -484,6 +491,10 @@ const GROUPS: &[(&str, &str)] = &[
         "Bus Sends: the sound of an audio track to more buses, each at its own level and pan",
     ),
     (
+        "insert",
+        "Effect inserts: Noise Reduction and Reverb on the Mixer strip of an audio track",
+    ),
+    (
         "vca",
         "VCAs: one fader, mute and solo for many tracks, buses and VCAs",
     ),
@@ -640,6 +651,16 @@ const EXAMPLES: &[(&str, &str)] = &[
          vidcut send set A1 B2 --mute true\n  vidcut send remove A1 B2",
     ),
     (
+        "insert.add",
+        "vidcut insert add A1 reverb\n  \
+         vidcut insert add A1 noise_reduction --at 1\n  \
+         vidcut insert set A1 2 --reverb '{\"dry_wet\":40}'\n  \
+         vidcut insert set A1 1 --on false\n  \
+         vidcut insert move A1 2 --to-track A2 --copy\n  \
+         vidcut insert remove A1 1\n  \
+         vidcut track set A1 --effects-in false",
+    ),
+    (
         "automation.add",
         "vidcut automation button true\n  \
          vidcut automation add A1 fader --at 2s --value -12\n  \
@@ -647,6 +668,9 @@ const EXAMPLES: &[(&str, &str)] = &[
          vidcut automation add A2 mute --at 6s --value 1\n  \
          vidcut automation set A1 fader --at 2s --to 3s\n  \
          vidcut automation remove A1 fader --at 3s\n  \
+         vidcut automation trim A1 fader --range 4s..8s --by -6\n  \
+         vidcut automation remove A1 fader --range 4s..8s\n  \
+         vidcut automation draw A1 pan --points '[{\"frame\":0,\"value\":-100},{\"frame\":48,\"value\":100}]'\n  \
          vidcut automation clear A1 hold --at 5s\n  \
          vidcut automation button false --at 5s",
     ),

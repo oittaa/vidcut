@@ -10,7 +10,7 @@ use super::workspace::Workspace;
 const WIDTH: f32 = 340.0;
 const SLIDER_WIDTH: f32 = 150.0;
 const SLOT: &str = "Dial Lev";
-const ON: Color32 = Color32::from_rgb(235, 140, 40);
+pub(super) const ON: Color32 = Color32::from_rgb(235, 140, 40);
 const RESET_GAIN_DB: f64 = 2.0;
 
 #[derive(Debug, Clone, Default)]

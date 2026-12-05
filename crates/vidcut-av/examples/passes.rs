@@ -78,6 +78,7 @@ fn main() {
         buses: Vec::new(),
         bus: 0,
         range: (0, frames),
+        lead: 0,
         name: "passes".into(),
         colors: None,
     };

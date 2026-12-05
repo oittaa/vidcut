@@ -5,7 +5,9 @@ use vidcut_core::automation::Curve;
 use vidcut_core::dynamics::Dynamics;
 use vidcut_core::equalizer::Filter;
 use vidcut_core::leveler::Leveler;
-use vidcut_core::model::{ClipCompressor, Equalizer, TrackDynamics, TrackEqualizer, TrackFormat};
+use vidcut_core::model::{
+    ClipCompressor, Equalizer, Insert, TrackDynamics, TrackEqualizer, TrackFormat,
+};
 use vidcut_core::render::{
     AudioPiece, BusMix, Dip, Ducking, Fade, Heard, PanLaw, RenderPlan, SidechainMix, Strip,
 };
@@ -188,23 +190,27 @@ fn strip_mask(strip: &Strip, routed: bool, mix: u64) -> u64 {
 
 pub fn unheard_reverbs(plan: &RenderPlan) -> Vec<&str> {
     let mix = channel_layout(plan.channels).bits();
-    let mut masks = vec![mix; plan.audio.len()];
+    let mut wide = vec![false; plan.audio.len()];
+    let mut inserted = vec![false; plan.audio.len()];
     for s in &plan.strips {
+        let mask = strip_mask(s, !plan.buses.is_empty(), mix);
+        let over = mask.count_ones() as usize > vidcut_core::reverb::MOST_CHANNELS;
+        let reverb = s.inserts.iter().any(|i| matches!(i, Insert::Reverb(_)));
         for &lane in &s.lanes {
-            if let Some(m) = masks.get_mut(lane) {
-                *m = strip_mask(s, !plan.buses.is_empty(), mix);
+            if let Some(w) = wide.get_mut(lane) {
+                *w = over;
+            }
+            if let Some(r) = inserted.get_mut(lane) {
+                *r = over && reverb;
             }
         }
     }
-    (plan.audio.iter().zip(masks))
-        .filter(|(_, m)| m.count_ones() as usize > vidcut_core::reverb::MOST_CHANNELS)
-        .flat_map(|(lane, _)| lane)
-        .filter_map(|piece| match piece {
-            AudioPiece::Source {
-                media,
-                reverb: Some(_),
-                ..
-            } => Some(&**media),
+    (plan.audio.iter().zip(wide).zip(inserted))
+        .flat_map(|((lane, w), r)| lane.iter().map(move |piece| (piece, w, r)))
+        .filter_map(|(piece, wide, inserted)| match piece {
+            AudioPiece::Source { media, reverb, .. } if inserted || (wide && reverb.is_some()) => {
+                Some(&**media)
+            }
             _ => None,
         })
         .collect()
@@ -936,6 +942,8 @@ pub(crate) fn discard_others(input: &format::context::Input, keep: usize) {
 
 const PREROLL_SECS: f64 = 0.02;
 
+const LEAD_READ: i64 = 4096;
+
 const BACK_SECS: f64 = 0.5;
 
 struct Paced {
@@ -1627,6 +1635,45 @@ impl Sent {
     }
 }
 
+enum Fx {
+    Denoise(Box<Denoiser>),
+    Reverb(Box<Reverberator>),
+}
+
+struct Inserted {
+    settings: Insert,
+    rate: u32,
+    channels: u16,
+    run: Option<Fx>,
+}
+
+impl Inserted {
+    fn new(settings: Insert, rate: u32, channels: u16) -> Self {
+        let run = match settings {
+            Insert::NoiseReduction(n) => {
+                Some(Fx::Denoise(Box::new(Denoiser::new(n, rate, channels))))
+            }
+            Insert::Reverb(r) => {
+                Reverberator::new(r, rate, channels).map(|r| Fx::Reverb(Box::new(r)))
+            }
+        };
+        Self {
+            settings,
+            rate,
+            channels,
+            run,
+        }
+    }
+
+    fn restart(&mut self) {
+        *self = Self::new(self.settings, self.rate, self.channels);
+    }
+
+    fn reads_ahead(&self) -> bool {
+        matches!(self.run, Some(Fx::Denoise(_)))
+    }
+}
+
 struct Mixed {
     lanes: Vec<usize>,
     into: Option<usize>,
@@ -1639,6 +1686,7 @@ struct Mixed {
     at: i64,
     top: usize,
     leveler: Option<Leveler>,
+    inserts: Vec<Inserted>,
     dynamics: Option<(TrackDynamics, Dynamics)>,
     key: Option<(SidechainMix, AudioMix)>,
     filter: Option<Filter<TrackEqualizer>>,
@@ -1667,6 +1715,9 @@ impl Mixed {
             at: 0,
             top: 0,
             leveler: bus.leveler.map(|l| Leveler::track(l, rate, channels)),
+            inserts: (bus.inserts.iter())
+                .map(|&i| Inserted::new(i, rate, channels))
+                .collect(),
             dynamics: bus.dynamics.clone().map(|d| {
                 let run = Dynamics::track(&d, rate, channels);
                 (d, run)
@@ -1731,6 +1782,11 @@ impl Mixed {
             && self.lanes == bus.lanes
             && self.into == bus.into
             && self.leveler.as_ref().map(Leveler::settings) == bus.leveler
+            && self
+                .inserts
+                .iter()
+                .map(|i| i.settings)
+                .eq(bus.inserts.iter().copied())
             && self.dynamics.as_ref().map(|d| &d.0) == bus.dynamics.as_ref()
             && self.key.as_ref().map(|k| &k.0) == bus.key.as_ref()
             && self.filter.as_ref().map(Filter::settings) == bus.equalizer.as_ref()
@@ -1742,14 +1798,20 @@ impl Mixed {
         }
     }
 
-    fn restart_leveler(&mut self) {
+    fn restart_look_ahead(&mut self) {
         if let Some(leveler) = self.leveler.as_mut() {
             leveler.restart();
+        }
+        for i in self.inserts.iter_mut().filter(|i| i.reads_ahead()) {
+            i.restart();
         }
     }
 
     fn clear(&mut self, rate: u32) {
-        self.restart_leveler();
+        self.restart_look_ahead();
+        for i in &mut self.inserts {
+            i.restart();
+        }
         if let Some((settings, dynamics)) = self.dynamics.as_mut() {
             *dynamics = Dynamics::track(settings, rate, self.channels as u16);
         }
@@ -1906,18 +1968,48 @@ impl Feed<'_> {
             .collect()
     }
 
+    fn levelled(&mut self, b: usize, n: usize, sum: &mut Vec<f32>) -> Result<()> {
+        match self.strips[b].leveler.take() {
+            Some(mut leveler) => {
+                let read = leveler.read(n, sum, |hop, part| self.gather(b, hop, part));
+                self.strips[b].leveler = Some(leveler);
+                read
+            }
+            None => self.gather(b, n, sum),
+        }
+    }
+
+    fn inserted(
+        &mut self,
+        b: usize,
+        fx: &mut [Inserted],
+        n: usize,
+        out: &mut Vec<f32>,
+    ) -> Result<()> {
+        let Some((last, rest)) = fx.split_last_mut() else {
+            return self.levelled(b, n, out);
+        };
+        match last.run.as_mut() {
+            Some(Fx::Denoise(d)) => d.read(n, out, |hop, part| self.inserted(b, rest, hop, part)),
+            Some(Fx::Reverb(r)) => {
+                let mut part = Vec::new();
+                self.inserted(b, rest, n, &mut part)?;
+                r.run(&mut part);
+                out.extend(part);
+                Ok(())
+            }
+            None => self.inserted(b, rest, n, out),
+        }
+    }
+
     fn pull(&mut self, b: usize, n: usize) -> Result<(Vec<f32>, Vec<f64>, f32)> {
         let pans = self.pans(b, n);
         self.strips[b].at += n as i64;
         let mut sum = Vec::new();
-        match self.strips[b].leveler.take() {
-            Some(mut leveler) => {
-                let read = leveler.read(n, &mut sum, |hop, part| self.gather(b, hop, part));
-                self.strips[b].leveler = Some(leveler);
-                read?;
-            }
-            None => self.gather(b, n, &mut sum)?,
-        }
+        let mut inserts = std::mem::take(&mut self.strips[b].inserts);
+        let read = self.inserted(b, &mut inserts, n, &mut sum);
+        self.strips[b].inserts = inserts;
+        read?;
         let trim = if self.strips[b].top == b {
             self.trims[b]
         } else {
@@ -2004,6 +2096,16 @@ impl AudioMix {
         mix.duck(&plan.ducking);
         mix.arrange(&plan.strips, &plan.buses, plan.bus);
         mix
+    }
+
+    pub fn skip_lead(&mut self, plan: &RenderPlan) -> Result<()> {
+        let mut left = plan.fps.frame_to_sample(plan.lead, self.rate);
+        while left > 0 {
+            let n = left.min(LEAD_READ);
+            self.read_tracks(n as usize)?;
+            left -= n;
+        }
+        Ok(())
     }
 
     pub fn bused(mut self, strips: &[Strip]) -> Self {
@@ -2286,7 +2388,7 @@ impl AudioMix {
             self.clear_strips();
         }
         for bus in &mut self.strips {
-            bus.restart_leveler();
+            bus.restart_look_ahead();
         }
     }
 
@@ -2494,6 +2596,7 @@ mod tests {
             lanes: vec![0],
             into: None,
             leveler: None,
+            inserts: Vec::new(),
             dynamics: Some(dynamics),
             key: Some(SidechainMix::of_lanes(vec![vec![piece(&key)]])),
             equalizer: None,
@@ -2519,6 +2622,7 @@ mod tests {
             lanes: vec![0],
             into: None,
             leveler: None,
+            inserts: Vec::new(),
             dynamics: None,
             key: None,
             equalizer: None,

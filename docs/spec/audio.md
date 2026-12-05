@@ -27,7 +27,7 @@
   - vidcut: an OTIO export keeps Solo Safe in vidcut's own track metadata. While a track is soloed, the export gives the note `solo_safe_kept`.
   - An OTIO export of Resolve has no track fader. An OTIO import into Resolve sets each track fader to 0 dB.
   - vidcut: an OTIO export keeps the fader in vidcut's own track metadata. A fader that is not at 0 dB gives the note `track_fader_kept`.
-  - FX other than the Ducker and the Dialogue Leveler: out.
+  - FX other than the Ducker, the Dialogue Leveler and the effect inserts: out.
 - **Voice Isolation** (p. 774):
   - It has a switch and an Amount from 0 to 100.
   - The first switch-on of a clip gives Amount 100.
@@ -64,6 +64,40 @@
     - The line is what the ducking takes from the track.
     - Both use one dB scale, from 0 dB at the top.
     - With Detect at Sound level, a second line shows the threshold.
+- **Track effect inserts** (pp. 3938, 3940–3943):
+  - Each effect on a channel strip of the Mixer is an insert. The sound goes from each insert to the next (p. 3938).
+  - A strip has six inserts, and also the Dynamics and the EQ (p. 3938).
+  - The effects of a strip act on the whole track, not only on its clips (p. 3941).
+  - The "+" button opens a menu of the effects, in groups by the type of processing (p. 3941).
+  - On hover, an insert shows its controls: enable or disable, replace, delete, and open the controls of the effect (p. 3942).
+  - A drag moves an insert to another insert on its strip, or to another strip (p. 3942).
+  - An Option-drag of an insert puts a copy at the new place and keeps the insert (p. 3943).
+  - Copy in the right-click menu of a track header, then Paste on another track header, copies the effect chain with its settings (p. 3943).
+  - The Effects In button of a strip bypasses all its effects. It is orange while the effects are on (p. 3943).
+  - Effects In does not act on the Track FX, the Dynamics or the EQ (p. 3943).
+  - The Insert switch of the Path Settings window and the Effects In button are one switch (p. 3940).
+  - The Effects Order menu changes the order of the effects, the Dynamics and the EQ. The default order is the effects, the Dynamics, the EQ (p. 3942).
+  - A drag to an insert that holds an effect puts the dragged effect there. The effect of that insert and the effects after it move down by one.
+  - A drag to another strip takes the effect off its own strip.
+  - Paste puts the copied effects in the place of the effects of the track. The track keeps its name.
+  - A render of In to Out starts with the reverb of the sound before In, at the level of a render of the whole timeline.
+  - vidcut: an insert takes Noise Reduction or the Reverb, with the controls of the clip effect.
+  - vidcut: `insert.add`, `insert.set`, `insert.remove` and `insert.move` change the inserts of a track. Each change is one undo step.
+  - vidcut: `track.set` sets `effects_in`, and `inserts` in the place of all the inserts of the track. `track.list` gives both.
+  - vidcut: the Effects row of a Mixer strip has the In button, a slot for each insert and a "+" menu.
+    - A slot shows the name of its effect. The name is orange while the effect is heard, and gray and italic while it is not.
+    - On hover, a slot shows a dot (Enable or Disable), Controls, Replace and Delete.
+    - A drop on "+" puts the insert after the last.
+    - Alt during the drop puts a copy there.
+  - vidcut: Copy and Paste are in the right-click menu of the name of a Mixer strip.
+    - Paste also gives the track the fader, the pan, the EQ and the Dynamics of the copied track.
+    - Effects In stays as it was.
+  - vidcut: a track of more than 2 channels takes no Reverb insert that is on. A track that changes to more channels keeps its Reverb insert, but it is not heard.
+    - An export with such a Reverb tells that it is not heard. It names the media of the track.
+  - vidcut: the inserts run on the mix of the clips of the track, across clip edges and gaps. A Reverb keeps its tail after the end of a clip.
+  - vidcut: a render of In to Out starts the inserts before In, for the time that they keep the sound.
+  - vidcut: the order is the inserts, the Dynamics, the EQ. The Effects Order menu is not in vidcut ([todo](../todo/audio-page.md)).
+  - vidcut: an OTIO file keeps the inserts and Effects In in the metadata of vidcut. Its export tells that other editors do not hear them.
 - **Track Dynamics** (pp. 3938, 3944–3948):
   - Each channel strip of the Mixer has a Dynamics processor. A small graph on the strip shows its curve (p. 3944).
   - A double click on the small graph opens the Dynamics window. A single click turns the Dynamics on or off (pp. 3944–3945).
@@ -365,9 +399,17 @@
   - On the Edit page, each clip with sound has a volume overlay. A drag up or down on it sets the level of the clip (p. 1109).
   - Shift gives finer steps (p. 1109). The overlay is flat at first (p. 1112).
   - The volume commands of the Edit page change several selected clips together. The clips keep the differences between their levels (p. 1110).
+  - Clip > Audio has Increase Audio Level 1dB and Decrease Audio Level 1dB, with Alt+Ctrl+= and Alt+Ctrl+− (p. 1110).
+  - It has Increase Audio Level 3dB and Decrease Audio Level 3dB, with Alt+Shift+= and Alt+Shift+− (p. 1110).
+  - The commands act on the selected clips, also during playback (p. 1110).
+  - With Timeline > Selection Follows Playhead, the clip at the playhead on the highest track is selected (p. 1110).
   - vidcut: Volume and Mute in the Audio section of the Inspector. `clip.set` sets `gain_db` and `muted`. D12 gives the range.
   - vidcut: a line on each clip with sound that is tall enough. A drag on it sets `gain_db` with `clip.set` (D77).
   - The scale of the line and the step of Shift are in D77.
+  - vidcut: Clip > Audio has the four commands, with the same keys. Each sends `clip.set` with `gain_by` for the selected clips.
+    - `gain_by` adds its dB to each clip, up to the ends of the range (D12). On a clip with volume keyframes, it raises or lowers each keyframe.
+    - A selected clip with no sound does not change. When no selected clip has sound, the request fails.
+    - vidcut has no Selection Follows Playhead ([todo](../todo/edit-page.md)).
 - **Clip fades** (pp. 3875–3876, 3892–3894):
   - Each clip with sound has a fade in and a fade out. A fade has a length in frames and a curve point [X-Point, X-Level].
   - The default curve is linear. The gain is t / T. It goes from 0 at the clip edge to 1 after T frames.
@@ -379,7 +421,10 @@
   - At X-Point 50, the gain is t to the power of −X-Level/60.
   - At another X-Point, the curve goes near the point (X-Point/100, 0.5^(−X-Level/60)).
   - The fade out uses the mirror point.
-  - The Edit page shows the fade ramps and the handles. The Cut page shows no fades and no handles.
+  - The Edit page shows the fade ramps. The Cut page shows no fades and no handles.
+  - On the Edit page, a clip under the pointer shows a fade handle at its In and at its Out (p. 1113).
+  - A drag of a handle toward the center of the clip makes a fade in or a fade out (p. 1113).
+  - A drag of the curve handle up and down changes the angle of the curve. A drag left and right changes its shape (p. 1114).
   - The Fairlight page shows the handles under the pointer. The length handle is at the top of the fade end. The round curve handle is on the fade line.
   - A drag on one lane of a clip changes all its lanes.
   - **Fade In to Playhead** (Alt+Shift+D) makes a linear fade in from the clip start to the playhead.
@@ -406,7 +451,9 @@
   - vidcut: a split keeps the fade in on the left part and the fade out on the right part.
   - vidcut: a join of two parts needs no fade where they meet.
   - vidcut: the player and the export play the same curve.
-  - vidcut: the Audio page (§9.1) shows the fade ramps and the handles. The Cut page shows no fades and no handles.
+  - vidcut: the Edit page and the Audio page (§9.1) show the fade ramps. The Cut page shows no fades and no handles.
+    - The handles show on the clip under the pointer, and on the clip of a fade drag.
+    - The ramps and the handles are on the clips of a sound row. The band of a main track has none, as it has no volume line (D77).
     - A drag on a length handle sets the length in whole frames. A drag on the curve handle sets X-Point and X-Level.
     - A double-click on a length handle removes the fade. A double-click on the curve handle makes the curve linear.
 - **Clip pan** (pp. 743, 3909):
@@ -735,13 +782,18 @@
   - A drag on the line between two keyframes raises or lowers that part (p. 1112).
   - A drag on a keyframe changes its level and its time. Shift keeps one direction (p. 1113).
   - A right-click on keyframes sets Linear, Ease In, Ease Out or Ease In and Out (p. 1113).
-  - Cut, copy and paste work on keyframes. Backspace deletes them (p. 1113).
+  - A click selects a keyframe. Command-click (Ctrl+click on Windows and Linux) selects several (p. 1112).
+  - A click on a keyframe and a Shift-click on another select the two and all the keyframes between them (p. 1112).
+  - Alt, a press on the overlay and a drag add a keyframe and move it. The release ends the action (p. 1113).
+  - Cut and copy take the selected keyframes. Paste puts the first at the playhead. Backspace deletes them (p. 1113).
   - Audio keyframes can be between frames (p. 1113).
   - The Cut page has a Keyframe Editor (p. 1255). Its timeline has no volume overlay.
   - vidcut does the same. On the Cut page, the Inspector's Volume and the Keyframe Editor set the volume and its keyframes.
   - vidcut: the volume line is on the clips of the Edit page and the Audio page. It takes the keyframe controls of the Edit page. Its eases are Bezier handles that drag ([gotchas](../gotchas.md#resolves-renders)).
     - A new keyframe from an Alt-click on the volume line is selected.
-    - A click on a keyframe selects only that keyframe. Shift adds it to the selection. Ctrl adds it or takes it out.
+    - A click on a keyframe selects only that keyframe. Ctrl adds it or takes it out.
+    - Shift+click selects the keyframes of the clip from the keyframe clicked last to this one. On another clip, Shift+click adds the keyframe.
+    - An Alt+drag on the line adds a keyframe at the press, and moves it in time and level. Shift keeps one direction. It is one undo step.
     - A click on another part of a clip takes the keyframes out of the selection.
     - A dragged keyframe does not pass its neighbors.
     - Before the first or after the last keyframe, a drag on the line moves that keyframe.
@@ -749,7 +801,11 @@
     - During a drag, the timeline shows the new curve and the volume beside the pointer.
     - A selected keyframe with an ease shows its handles.
   - vidcut: `keyframes.list`, `keyframes.add`, `keyframes.set`, `keyframes.move`, `keyframes.remove`, `keyframes.copy`, `keyframes.cut` and `keyframes.paste` (D81).
-  - A keyframe is on a whole source frame (D81). The Keyframes tab copies and pastes keyframes alone (§2). On the volume line, Ctrl+C copies the clips.
+  - A keyframe is on a whole source frame (D81). The Keyframes tab copies and pastes keyframes alone (§2).
+  - vidcut: with volume keyframes selected on the line, Ctrl+C and Ctrl+X copy and cut those of the clip of the keyframe clicked last.
+    - After that, Ctrl+V pastes them at the playhead, on the clip of the keyframe clicked last.
+    - With no keyframe of the line selected, Ctrl+V pastes them on the clip that they came from.
+    - The requests are `keyframes.copy`, `keyframes.cut` and `keyframes.paste`.
   - A volume change on a clip with keyframes is in D82. Normalize Audio Levels with keyframes is in D83.
   - Ducking, Ripple Delete Silence and the meters follow the keyframes (D84). The keys are in D85.
 - **Ripple Delete Silence** (p. 773):

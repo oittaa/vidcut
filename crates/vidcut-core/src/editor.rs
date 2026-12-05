@@ -3809,6 +3809,24 @@ fn mutate(
     playhead: Option<i64>,
     dry_run: bool,
 ) -> Result<Value> {
+    let before = match request {
+        Request::EditPaste { .. } => None,
+        _ => ops::automation::Before::of(p),
+    };
+    let out = edited(p, request, env, playhead, dry_run)?;
+    if let Some(before) = before {
+        ops::automation::follow(&before, p);
+    }
+    Ok(out)
+}
+
+fn edited(
+    p: &mut Project,
+    request: &Request,
+    env: &dyn Env,
+    playhead: Option<i64>,
+    dry_run: bool,
+) -> Result<Value> {
     if !p.compound_path.is_empty() && subtitle_mutation(request) {
         return Err(Error::invalid("compound clips do not hold subtitles"));
     }
@@ -5159,6 +5177,7 @@ fn mutate(
             enabled,
             muted,
             gain_db,
+            gain_by,
             pan,
             pan_on,
             equalizer,
@@ -5193,6 +5212,7 @@ fn mutate(
                 enabled: *enabled,
                 muted: *muted,
                 gain_db: *gain_db,
+                gain_by: *gain_by,
                 pan: *pan,
                 pan_on: *pan_on,
                 equalizer: equalizer.clone(),
@@ -5370,6 +5390,7 @@ fn mutate(
             by,
             ease,
             flat,
+            smooth,
             in_handle,
             out_handle,
         } => {
@@ -5380,6 +5401,7 @@ fn mutate(
                 by: *by,
                 ease: *ease,
                 tilt: *flat == Some(false),
+                smooth: *smooth,
                 in_handle: *in_handle,
                 out_handle: *out_handle,
             };
@@ -5437,6 +5459,17 @@ fn mutate(
             let id = resolve_holder(p, clip, playhead)?;
             let picks = ops::keyframes::chosen(p, &id, keys.as_deref())?;
             json!({ "clip": id, "keyframes": ops::keyframes::reverse(p, &id, &picks)? })
+        }
+        Request::KeyframesScale {
+            clip,
+            keys,
+            time,
+            value,
+        } => {
+            let id = resolve_holder(p, clip, playhead)?;
+            let picks = ops::keyframes::chosen(p, &id, keys.as_deref())?;
+            let scaled = ops::keyframes::scale(p, &id, &picks, *time, *value)?;
+            json!({ "clip": id, "keyframes": scaled })
         }
         Request::KeyframesStep { clip, keys, step } => {
             let shape = ops::keyframes::Shape::Step(step.step());
@@ -5553,11 +5586,16 @@ fn mutate(
                 None => clips,
             };
             let from_main = clips.iter().any(|c| c.track == ops::MAIN);
+            let before = ops::automation::Before::of(p);
             let ids = match (*insert, from_main, *all_tracks) {
                 (true, true, _) => ops::paste_insert(p, &clips, at)?,
                 (true, false, true) => ops::paste_open_all(p, &clips, at)?,
                 _ => ops::paste(p, &clips, at)?,
             };
+            if let Some(before) = before {
+                ops::automation::follow(&before, p);
+                ops::automation::pasted(p, &clips, &ids);
+            }
             json!({ "clips": ids })
         }
         Request::MarksSet {
@@ -5690,6 +5728,8 @@ fn mutate(
             pan_on: None,
             format: None,
             outputs: None,
+            effects_in: None,
+            inserts: None,
             video_enabled: None,
             render_cache: None,
             ..
@@ -5752,6 +5792,8 @@ fn mutate(
             pan_on,
             format,
             outputs,
+            effects_in,
+            inserts,
             download,
             video_enabled,
             render_cache,
@@ -5789,6 +5831,8 @@ fn mutate(
                 pan: *pan,
                 pan_on: *pan_on,
                 format: *format,
+                effects_in: *effects_in,
+                inserts: inserts.clone(),
                 video_enabled: *video_enabled,
                 render_cache: *render_cache,
                 name: name.as_ref().map(|n| (!n.is_empty()).then(|| n.clone())),
@@ -5863,6 +5907,41 @@ fn mutate(
             ops::buses::remove_send(p, track, bus)?;
             Value::Null
         }
+        Request::InsertAdd { track, effect, at } => {
+            ops::inserts::add(p, track, *effect, *at)?;
+            Value::Null
+        }
+        Request::InsertSet {
+            track,
+            insert,
+            on,
+            effect,
+            noise_reduction,
+            reverb,
+        } => {
+            let change = ops::inserts::InsertChange {
+                on: *on,
+                effect: *effect,
+                noise_reduction: noise_reduction.clone(),
+                reverb: reverb.clone(),
+            };
+            ops::inserts::set(p, track, *insert, &change)?;
+            Value::Null
+        }
+        Request::InsertRemove { track, insert } => {
+            ops::inserts::remove(p, track, *insert)?;
+            Value::Null
+        }
+        Request::InsertMove {
+            track,
+            insert,
+            to_track,
+            to,
+            copy,
+        } => {
+            ops::inserts::moved(p, track, *insert, (to_track.as_deref(), *to), *copy)?;
+            Value::Null
+        }
         Request::AutomationButton { on, at } => {
             let on = on.unwrap_or(!p.automation_on());
             let held =
@@ -5903,7 +5982,20 @@ fn mutate(
             ops::automation::set(p, track, *param, &at, &change)?;
             Value::Null
         }
-        Request::AutomationRemove { track, param, at } => {
+        Request::AutomationRemove {
+            track,
+            param,
+            at,
+            range,
+        } => {
+            if let Some(range) = range {
+                if at.is_some() {
+                    return Err(Error::usage("give `at` or `range`, not both"));
+                }
+                let span = ctx(p, playhead).range(range)?;
+                ops::automation::erase(p, track, *param, span)?;
+                return Ok(Value::Null);
+            }
             let at = (at.as_ref())
                 .map(|a| {
                     (a.to_vec().iter())
@@ -5912,6 +6004,24 @@ fn mutate(
                 })
                 .transpose()?;
             ops::automation::remove(p, track, *param, at.as_deref())?;
+            Value::Null
+        }
+        Request::AutomationTrim {
+            track,
+            param,
+            range,
+            by,
+        } => {
+            let span = marked_span(p, playhead, range.as_ref())?;
+            ops::automation::trim(p, track, *param, span, *by)?;
+            Value::Null
+        }
+        Request::AutomationDraw {
+            track,
+            param,
+            points,
+        } => {
+            ops::automation::draw(p, track, *param, points)?;
             Value::Null
         }
         Request::AutomationClear { track, mode, at } => {
@@ -10018,6 +10128,8 @@ fn add_tracks(p: &mut Project, t: &otio::Imported, settings: bool) -> Result<()>
                 track.name = s.name.clone();
                 track.dialogue_leveler = s.dialogue_leveler;
                 track.duck = s.duck.clone();
+                track.inserts.clone_from(&s.inserts);
+                track.effects_in = s.effects_in;
                 track.dynamics = s.dynamics.clone();
                 track.equalizer = s.equalizer.clone();
                 track.pan = s.pan;
@@ -11871,7 +11983,7 @@ fn window_run(p: &Project, request: &Request, playhead: Option<i64>) -> Result<W
     let start = ops::grade::frame_of(p, &of, t)?;
     let shown = crate::model::GradeWindow {
         track: w.track.as_ref().and_then(|k| k.held(start)),
-        ..w.placed_at(start as f64)
+        ..w.placed_at(start as f64).bounded()
     };
     let region = crate::window_key::region(&shown, p.frame_size());
     if region.len() < 3 {
@@ -12394,6 +12506,9 @@ fn project_set(p: &mut Project, set: &ProjectSet, env: &dyn Env) -> Result<()> {
     if let Some(r) = set.ripple_on {
         p.settings.ripple_on = r;
     }
+    if let Some(on) = set.automation_follows_edit {
+        p.settings.automation_follows_edit = on;
+    }
     if let Some(d) = set.drop_frame.filter(|&d| d != p.settings.drop_frame) {
         if !p.compound_path.is_empty() {
             return Err(Error::invalid(
@@ -12858,6 +12973,8 @@ pub fn query(
                         v["format"] = json!(t.format);
                         v["pan"] = json!(t.pan);
                         v["pan_on"] = json!(t.pan_on);
+                        v["inserts"] = json!(t.inserts);
+                        v["effects_in"] = json!(t.effects_in);
                         if p.compound_path.is_empty() {
                             v["outputs"] = json!(t.outputs);
                             v["sends"] = json!(t.sends);
@@ -14632,6 +14749,12 @@ fn timeline_json(p: &Project, a: i64, b: i64) -> Value {
             }
             if !t.pan_on {
                 v["pan_on"] = json!(false);
+            }
+            if !t.inserts.is_empty() {
+                v["inserts"] = json!(t.inserts);
+            }
+            if !t.effects_in {
+                v["effects_in"] = json!(false);
             }
             if t.kind == crate::model::TrackKind::Video && !t.video_enabled {
                 v["video_enabled"] = json!(false);

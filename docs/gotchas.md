@@ -1074,6 +1074,11 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - Two reads agree: a clip at Zoom 0.5 and Position X 400, and a clip at Zoom 2 and Position X 300.
   - vidcut does not copy this fault. The handle is on the point of the grid on the frame (`OnFrame::point_of`).
   - A Vignette Center does not follow Zoom and Position. Its handle is thus at the same place in the two apps.
+- **After an undo, the next drag of the Shape Box brings back the undone keyframes.**
+  - A drag of the right edge of a box moved keyframes 60 and 120 to 63 and 137. Ctrl+Z put them back at 60 and 120.
+  - The box kept its dragged size. A drag of its left edge then gave keyframes at 0, 46, 60, 120, 134 and 180.
+  - The undone keyframes came back, scaled. The keyframes at 60 and 120 stayed.
+  - vidcut does not copy this fault. The next drag scales only the keyframes inside the box ([spec §2](spec/layout.md#2-layout-pp-636637)).
 
 ## Resolve's scopes
 

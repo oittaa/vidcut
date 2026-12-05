@@ -673,6 +673,12 @@ fn bands(r: &Reverb) -> ([f64; BANDS], [f64; BANDS]) {
     )
 }
 
+pub fn memory_secs(r: &Reverb, db: f64) -> f64 {
+    let longest = bands(r).0.into_iter().fold(0.0, f64::max);
+    let start = late_start(r, MEASURED_RATE as u32) as f64 / MEASURED_RATE;
+    start + longest * db / 60.0
+}
+
 fn late_start(r: &Reverb, rate: u32) -> usize {
     let first = echoes(r, rate).iter().map(|e| e.delay).min().unwrap_or(0);
     let axes = [

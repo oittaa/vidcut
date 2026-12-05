@@ -26,6 +26,7 @@ impl Rates {
 pub fn clips(p: &Project, list: &mut [TrackClip], r: Rates) {
     for c in list {
         clip(p, &mut c.clip, r);
+        c.automation.retimed(|f| r.frame(f));
     }
 }
 
