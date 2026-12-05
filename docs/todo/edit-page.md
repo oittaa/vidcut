@@ -12,7 +12,7 @@
 - Drag and drop of the Edit page: overwrite, Alt or Shift for picture or sound only, new tracks (pp. 890–896).
 - Trims with the Trim tool: ripple, roll, slip and slide, with the 2-up and 4-up display (pp. 1061–1067).
 - The Trim Editor in the place of the Source Viewer (pp. 1067–1068).
-- Keyboard trims: `,` and `.` with a fast nudge of 5 frames, Shift+[ and Shift+], and E to extend (pp. 945, 1069–1070, 1088–1090).
+- Keyboard trims: the length of the fast nudge in the preferences, Shift+[ and Shift+], and E to extend (pp. 945, 1069–1070, 1088–1090).
 - Delete that lifts, Forward Delete that ripples, and gaps that you can select and delete (pp. 909–913).
 - Clip moves with the Selection tool: overwrite, Shift for a track change only, Alt+Up and Alt+Down, and nudge (pp. 943–945).
 - Linked Selection on the toolbar, Position Lock and Sync Lock (pp. 828, 907–908, 913–917, 1074–1076).
@@ -31,12 +31,11 @@
 - The Speed tool in the Tools row of the viewer: Add Speed Point, Speed and Duration (p. 769). R on the Cut page opens it (3 cases).
 - Move the trim of several selected edits to the Edit page, if the Cut page of Resolve has none.
 - Move Trim > Roll > Start to Playhead and End to Playhead to the Edit page, if the Cut page of Resolve has none.
-- Move the trim with `,` and `.` to the Edit page, if the Cut page of Resolve has none.
 - Move the compound clip commands to the Edit page, if the Cut page of Resolve has none.
 - Owner to decide: keep the volume line on the Cut page, with a drag that sets the clip gain. Reason: it sets levels faster than the Inspector.
 - Measure what Home does on the Cut page. It is not Timeline Start: the viewer plays from an earlier frame to the frame where Home was pressed (4 cases).
 - Measure [ and ] with keyframes, Alt+F, Shift+F, Esc and a tap of J or L on the Cut page.
-- Measure `,` and `.` with an edit selected on the Cut page, and Shift with them on each page.
+- Measure Shift+`,` as a key, one side with a Ctrl+clicked edit, and `.` with a clip selected, on each page.
 - Measure Delete, Backspace, Shift+Backspace and Alt+Delete on the Cut page and on the Edit page.
 - Measure the track header of the Cut page: a Solo icon, source controls, and the items of its menu, Change Track Type among them.
 - Measure Linked Selection, Link Clips and the out-of-sync box on the Cut page.

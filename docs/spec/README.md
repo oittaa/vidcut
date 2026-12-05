@@ -151,7 +151,7 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 | Change Clip Duration | yes, with Extend Beyond Clip Length (p. 693) | yes (p. 946) | §8.6 | Cut page |
 | Change Clip Speed | the Inspector and the Speed tool (pp. 737, 769) | the Inspector and the speed controls (pp. 922, 1216–1218) | §8.6, D48 | Cut page |
 | Dynamic Trim | yes (pp. 730–732) | yes (pp. 1085–1086) | §8.6, D32 | Cut page |
-| Trim with `,` and `.` | not named | yes (pp. 945, 1069–1070) | D20 | Cut page; [moves](../todo/edit-page.md) |
+| Trim with `,` and `.` | not named; the keys act (measured) | yes (pp. 945, 1069–1070) | D20 | both pages |
 | J/L cuts | in the band of a main track (p. 728) | Alt-click selects one part of a linked edit (p. 914) | §8.7 | Cut page |
 | Snapping | yes (pp. 716–717) | yes (p. 852) | §8.8 | Cut page |
 | Markers | yes (p. 718) | yes, and flags (pp. 1012–1025) | §8.9 | Cut page, with no flags |

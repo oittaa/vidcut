@@ -156,7 +156,7 @@
 | Shift+V† | Select one clip under the playhead (§8.1) |
 | Ctrl+Left / Ctrl+Right / Ctrl+Up / Ctrl+Down | Select the previous / next clip, or a clip above / below (§8.1) |
 | V / U | Select nearest edit / cycle edit side |
-| , / . (Shift: 1 s)† | Trim the selected edits a frame |
+| , / . (Shift: 5 frames)† | Trim the selected edits a frame (D20) |
 | D | Disable / enable clip video |
 | Alt+D | Ducking of the selected clip's track on or off (X11) |
 | Ctrl+D | Change clip or dissolve duration |
@@ -203,7 +203,7 @@
     - Q goes between the Source Viewer and the Timeline Viewer (p. 795).
     - V selects the nearest edit on the lowest track with its Source Track Selector on (p. 902). In vidcut, V uses the edits of Track 1 (D36).
     - The Delete key of a Mac lifts, and Forward Delete ripples (p. 909).
-    - Shift with `,` or `.` moves by a fast nudge, 5 frames at first (pp. 945, 1069–1070). In vidcut, Shift moves 1 second.
+    - Shift with `,` or `.` moves by a fast nudge, 5 frames at first (pp. 945, 1069–1070). The Cut page does the same (D20).
 - **D85. Keyframe keys** (§11; pp. 1113, 1251).
   - In the manual, [ and ] go from keyframe to keyframe (p. 1251). Backspace deletes the selected keyframes (p. 1113).
   - vidcut: [ and ] go to the previous and the next volume keyframe of the selected clips. Only keyframes inside the clips count.

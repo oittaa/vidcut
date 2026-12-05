@@ -73,13 +73,10 @@ const COMMANDS: &[(&str, Action)] = &[
     ("editToggleEditPointType", Action::CutSide),
     ("editNudgeTrimStepNudgeReverse", Action::TrimLeft),
     ("editNudgeTrimStepNudgeForward", Action::TrimRight),
-    (
-        "editNudgeTrimStepTrimMultiFrameLeft",
-        Action::TrimSecondLeft,
-    ),
+    ("editNudgeTrimStepTrimMultiFrameLeft", Action::TrimMultiLeft),
     (
         "editNudgeTrimStepTrimMultiFrameRight",
-        Action::TrimSecondRight,
+        Action::TrimMultiRight,
     ),
     ("editToggleDynamicTrimMode", Action::DynamicTrim),
     ("trimFadeInToPlayhead", Action::FadeInToPlayhead),

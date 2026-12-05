@@ -488,7 +488,10 @@ The bar and the Jobs button:
 
 - `edits::Cut` is the trim of one edit: a roll, an audio roll, or a trim of one side. `edits::Plan` holds the cuts of the selected edits, and refuses a mix of rolls and trims.
 - A side that faces the side of the edit clicked last gets the opposite amount.
-- `Plan::each` gives each edit the same amount, for the comma and period keys (`Workspace::nudge_edits`) and Dynamic Trim (`DynamicTarget::Edits`).
+- `Plan::each` gives each edit the same amount, for the comma and period keys and Dynamic Trim (`DynamicTarget::Edits`).
+  - Shift with the comma and period keys trims `FAST_NUDGE` frames. The Sync Clips window uses the same length.
+- `edits::request` and `edits::applied` take a `ripple` for the trims of one side.
+  - On the Edit page, the comma and period keys set it off, as the Selection mode of the page does. The other trims leave it out, and Ripple On decides.
 - `Plan::shared` is for a drag (`Gesture::Edits`). The ripple trims on one track share the amount, and the other trims get all of it.
 - Several trims go as one `apply`. Thus one undo step takes them back.
 

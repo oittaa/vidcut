@@ -336,10 +336,19 @@
   - Safe Edit (p. 732) holds an edge at the neighbor for 0.6 s. Continue to push to override it.
   - A drag on empty space scrubs in the upper timeline, and draws a marquee in the lower timeline.
 - **D20. Keyboard trimming.**
-  - With an edit selected (V, U or a click), `,` and `.` trim it by a frame, or with Shift by a second.
+  - With an edit selected (V, U or a click), `,` and `.` trim it by a frame, or with Shift by 5 frames.
   - They trim the Out, the In or both.
-  - They are the nudge keys of the Edit page (pp. 945, 1069–1070). There, Shift moves 5 frames at first.
-  - The Cut chapters give no such keys. The keyboard trimming of the Cut page is Dynamic Trim (D32). Not measured on the Cut page ([todo](../todo/edit-page.md)).
+  - They are the nudge keys of the Edit page (pp. 945, 1069–1070). There, Shift moves 5 frames at first. A preference sets this length.
+  - The Cut chapters give no such keys. The keyboard trimming of the Cut page is Dynamic Trim (D32).
+  - Measured in Resolve Studio 21.2.1 with an edit selected, on the Cut page and on the Edit page:
+    - `,` and `.` trim 1 frame. Shift+`.` and Trim > Nudge > Multiframe trim 5 frames (4 cases on each page).
+    - The playhead does not move.
+    - A roll moves the edit and nothing else (3 timelines on each page).
+    - Two rolls selected with Ctrl+click trim together (1 timeline on each page).
+    - On the Cut page, one side of an edit ripples: the later clips move (3 cases).
+    - On the Edit page in Selection mode, one side does not ripple. It cuts into the next clip, or it leaves a gap (3 cases). The manual says the same (p. 945).
+    - vidcut: on the Edit page, `,` and `.` send `edit.trim` with `ripple` off. vidcut has no Trim mode yet ([todo](../todo/edit-page.md)).
+    - Not measured: Shift+`,` as a key, one side with a Ctrl+clicked edit, and `.` with a clip selected ([todo](../todo/edit-page.md)).
   - On a J/L handle, they move the audio edit, and leave the picture cut (D36).
 - **D25. Moving clips between tracks.**
   - A move gives positions as they are before the move.

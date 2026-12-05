@@ -188,6 +188,7 @@ fn closest_cut(points: Vec<(i64, i64)>, near: i64) -> Option<i64> {
 
 pub const ZOOM: std::ops::RangeInclusive<f64> = 0.01..=40.0;
 const WHEEL_ZOOM_POINTS: f32 = 200.0;
+pub(crate) const FAST_NUDGE: i64 = 5;
 pub const BORING_SECS: std::ops::RangeInclusive<f64> = 1.0..=300.0;
 pub const JUMP_FRAMES: std::ops::RangeInclusive<i64> = 1..=120;
 
@@ -4311,12 +4312,11 @@ impl Workspace {
         if fired.pressed(Action::SelectNothing) {
             self.timeline.set_edit(None);
         }
-        let second = p.fps().as_f64().round() as i64;
         let nudge = [
             (Action::TrimLeft, -1),
             (Action::TrimRight, 1),
-            (Action::TrimSecondLeft, -second),
-            (Action::TrimSecondRight, second),
+            (Action::TrimMultiLeft, -FAST_NUDGE),
+            (Action::TrimMultiRight, FAST_NUDGE),
         ]
         .into_iter()
         .find_map(|(action, by)| fired.pressed(action).then_some(by))
@@ -4330,7 +4330,9 @@ impl Workspace {
             {
                 self.dynamic_stop();
             }
-            self.nudge_edits(nudge);
+            let ripple = (self.effects_page.page == Page::Edit).then_some(false);
+            let all = self.timeline.selected_edits();
+            self.trim_edits(&all, nudge, ripple);
         }
         if fired.pressed(Action::ChangeDuration) {
             if !self.snap.selection.clips.is_empty() {
@@ -4358,16 +4360,16 @@ impl Workspace {
 
     pub(crate) fn nudge_edit(&mut self, side: Side, by: i64) {
         if let Some(e) = self.timeline.edit {
-            self.trim_edits(&[EditSel { side, ..e }], by);
+            self.trim_edits(&[EditSel { side, ..e }], by, None);
         }
     }
 
     pub(crate) fn nudge_edits(&mut self, by: i64) {
         let all = self.timeline.selected_edits();
-        self.trim_edits(&all, by);
+        self.trim_edits(&all, by, None);
     }
 
-    fn trim_edits(&mut self, all: &[EditSel], by: i64) {
+    fn trim_edits(&mut self, all: &[EditSel], by: i64, ripple: Option<bool>) {
         let (Some(&lead), Some(p)) = (all.last(), self.shown_project()) else {
             return;
         };
@@ -4376,10 +4378,10 @@ impl Workspace {
             return;
         };
         let trims = plan.each(by);
-        let Some(r) = edits::request(&trims) else {
+        let Some(r) = edits::request(&trims, ripple) else {
             return;
         };
-        let tried = edits::applied(&p, &trims, alone);
+        let tried = edits::applied(&p, &trims, alone, ripple);
         self.send(
             r["method"].as_str().unwrap_or_default(),
             r["params"].clone(),
