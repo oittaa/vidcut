@@ -10,13 +10,13 @@ It gives the page numbers of the *DaVinci Resolve 21.1 Reference Manual*. The pr
 - **(later)** is not built yet, and comes after the work in progress.
 - A page number, for example (p. 774), tells where the manual gives the rule.
 - A line that starts with "vidcut:" tells what vidcut does.
+- [todo/gaps.md](../todo/gaps.md) lists the Resolve behavior that vidcut does not have.
 
 **Sources:**
 - The manual is the default source. A measurement in Resolve checks only a case that the manual leaves unclear, or where two sources conflict.
 - The commit message and the PR description hold the measurement, with the version of Resolve.
 - The spec holds only the fact. Example: "THE THING: 0.0 to 100.0, step 0.1, default 50.0".
 - Do not copy the text of the manual into the repository.
-- [todo/gaps.md](../todo/gaps.md) lists the Resolve behavior that vidcut does not have.
 
 ## Files
 
