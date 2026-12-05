@@ -21,7 +21,7 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
 ### 7.2 Edit functions
 - **Smart Insert** (p. 697):
   - The Cut chapters give it no key. On the Edit page, F9 is Insert at the playhead (pp. 889, 982). vidcut gives F9 to Smart Insert (D13).
-  - It inserts at the edit point of the Smart Indicator on the target track, never at any other frame.
+  - With no timeline marks, it inserts at the edit point of the Smart Indicator on the target track, never at any other frame.
     - Measured on the Cut page: it inserts at the edit nearest the playhead (3 cases).
     - At an equal distance from two edits, it took the later edit (4 cases). In 2 of them, the earlier edit was at frame 0.
     - At an equal distance from an edit and the end of the timeline, it took the edit (3 cases).
@@ -30,6 +30,8 @@ The edit buttons are one row of icons at the bottom of the Media Pool (p. 696). 
     - The Smart Indicator showed the edit that Smart Insert then took (4 cases).
     - The rule that gives both tie results is not measured. vidcut does as measured.
     - The manual says that Place On Top aligns with the edit of the Smart Indicator (p. 699). V has another rule for a tie (D36).
+  - With a timeline In and Out, it inserts at the In, not at the nearest edit (measured on the Cut page, 3 cases). D7 gives the length.
+    - vidcut: with a lone In, it inserts at the In. With a lone Out, the clip ends on the Out. This is not measured ([todo](../todo/edit-page.md)).
   - On Track 1, everything after it moves right by the incoming duration.
 - **Append** (Shift+F12; p. 697): it ignores the playhead, and puts the clip after the last clip.
   - Sound alone goes to the audio track after the tracks with the sound of V1. When V1 has no sound, A1 is the track of V1. Thus on an empty timeline, the clip goes to A2.
@@ -366,9 +368,15 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
   - Insert, Overwrite and Place On Top clear the timeline In and Out (measured on the Edit page, 29 cases).
     - This is so with In and Out (12 cases), with a lone Out (14 cases) and with a lone In (3 cases).
     - One undo gives back the edit, the marks and the playhead together.
-    - Not measured: the Cut page ([todo](../todo/edit-page.md)). vidcut clears them on both pages.
-  - vidcut: the other edits keep the timeline marks until you clear them (Alt+X).
-- **D7. Insert, Overwrite and Place On Top with timeline marks** (measured on the Edit page).
+  - On the Cut page, each edit function clears the timeline In and Out (measured, 20 cases).
+    - Overwrite: with In and Out (3 cases), with a lone Out (2 cases) and with a lone In (2 cases).
+    - Smart Insert (3 cases), Place On Top (4 cases), Ripple Overwrite (3 cases) and Append (3 cases): with In and Out.
+    - Append clears them, though it does not use them.
+    - One undo gives back the edit, the marks and the playhead together (20 cases).
+    - Not measured: the other edit functions with a lone In or Out ([todo](../todo/edit-page.md)). vidcut clears the marks there too.
+  - vidcut clears them on both pages.
+  - vidcut: the other edits keep the timeline marks until you clear them (Alt+X). A drop and Append to Timeline in the pool menu are such edits.
+- **D7. Insert, Overwrite and Place On Top with timeline marks** (measured on the Edit page, and on the Cut page where it says so).
   - With In and Out, the clip starts at the In with the source In.
     - Its length is the shorter of the timeline range and the source range (9 cases).
     - With too little media for the range, the edit takes the frames up to the end of the clip. No message shows (3 cases).
@@ -378,9 +386,15 @@ Measured in Resolve Studio 21.2.1 with Overwrite, from a MOV with one picture an
     - This is a fault ([gotchas](../gotchas.md#resolves-edits)). vidcut ends the clip on the Out also without sound.
     - Not measured: Insert and Place On Top with more picture-only files ([todo](../todo/edit-page.md)).
   - The playhead goes to the frame after the new clip (26 cases).
+  - On the Cut page, Overwrite and Smart Insert follow the rule of In and Out (6 cases). The range includes the Out frame.
+    - Overwrite with a lone Out and a source with sound ends the clip on the Out (2 cases). With a lone In, the clip starts on the In (2 cases).
+    - The playhead goes to the frame after the new clip (20 cases, with the other edit functions).
+  - Place On Top on the Cut page leaves out the Out frame. The clip is one frame shorter than the range (3 cases).
+    - This is a fault ([gotchas](../gotchas.md#resolves-edits)). vidcut includes the Out frame, as on the Edit page.
 - **D8. Ripple Overwrite with timeline In and Out set.**
   - The source duration wins.
   - The program ripples by the difference (p. 698).
+  - Measured on the Cut page: the source In goes on the In, and the range includes the Out frame (3 cases).
 - **D10. Overwrite past the end of Track 1.**
   - With Ripple On, it starts at the end of Track 1 instead.
   - Thus Track 1 stays without gaps.

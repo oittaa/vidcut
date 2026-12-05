@@ -990,6 +990,11 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - In all 11 cases the marks clear, and the playhead goes to the frame after the clip. One undo gives back all of it.
   - Insert and Place On Top did the same with one file of 24 frames (7 cases). With more files, they are not measured.
   - vidcut does not copy this fault. The clip ends on the Out also without sound ([D7](spec/edit-functions.md#decisions)).
+- **Place On Top on the Cut page leaves out the Out frame of the timeline marks.**
+  - In Resolve Studio 21.2.1, an In at 20 and an Out at 40 give a clip of 20 frames, from 20 to 39 (3 cases).
+  - Place On Top on the Edit page and the other edit functions of the Cut page include the Out frame.
+  - The marks clear, and the playhead goes to the Out frame. One undo gives back all of it.
+  - vidcut does not copy this fault. Place On Top includes the Out frame on both pages ([D7](spec/edit-functions.md#decisions)).
 - **A file deleted from the Media Pool stays in its group.**
   - In Resolve Studio 21.1.2, the group keeps its 3 angles.
   - vidcut does not copy this fault. `media.remove` also takes the file out of its groups. A group with no file left goes too.
