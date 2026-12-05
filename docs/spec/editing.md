@@ -77,7 +77,12 @@
 ### 8.3 Copy, cut, paste (p. 723)
 - Ctrl+C copies.
 - Ctrl+X cuts, and closes the gap with a ripple.
-- Ctrl+V pastes at the playhead on the original track, and overwrites.
+- Ctrl+V pastes at the playhead on the original track.
+  - The manual says that the paste overwrites (p. 723).
+  - On the Cut page, Resolve inserts. It cuts the clip at the playhead, and the later clips move by the length of the paste (3 cases, nothing selected).
+  - The cases had clips on V1 and A1 only. Clips on other tracks are not measured.
+  - With a clip selected, the paste is not measured ([todo](../todo/edit-page.md)).
+  - vidcut: Ctrl+V on the Cut page sends `edit.paste` with `insert`. On the other pages, the paste overwrites, as on the Edit page (p. 953).
 
 ### 8.4 Delete (pp. 721, 724–725)
 - Delete removes the selected clips.

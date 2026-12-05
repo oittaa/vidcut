@@ -1123,8 +1123,7 @@ pub enum Request {
     /// (made if needed), never rippling. Sound alone goes on a new audio
     /// track after the last one. Lines up with the timeline In, a lone Out,
     /// the edit nearest `at` (within 5 frames), or `at`. Returns the clip
-    /// and its track. For sound alone, it also returns the `playhead` after
-    /// the edit, at the end of the new clips.
+    /// and its track.
     #[serde(rename = "edit.place_on_top")]
     EditPlaceOnTop {
         #[serde(flatten)]
@@ -1764,7 +1763,8 @@ pub enum Request {
     /// Paste clips (Ctrl+V) at `at`, each over its own track, keeping their
     /// spacing. Defaults: the GUI's clipboard and playhead. With `insert`,
     /// the clips at and after `at` on every unlocked track move later to
-    /// make room, so nothing is covered (Paste in the Transcription window).
+    /// make room, so nothing is covered (Paste on the Cut page and in the
+    /// Transcription window).
     /// With `cues` instead of `clips`: each cue goes on its own subtitle
     /// track when its destination is on, else on the first subtitle track
     /// whose destination is on, else on a new subtitle track. A pasted cue
