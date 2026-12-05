@@ -624,12 +624,11 @@ The bar and the Jobs button:
   - `SourceContent::TimelineClip` shows it. `Live::refresh_source` drops it when another source shows.
   - Its source playhead is not in `Live.source_positions`. Why: the file keeps the playhead that it had in the Media Pool.
   - `player.state` gives its clip, name and marks under `source`, with the content `timeline_clip`.
-  - The marks are the ends of the clip: its source range (`Clip::shown`, `Project::clip_span`). `Live::project_changed` sets them again after each change, also after an undo.
+  - The marks are the ends of the clip: its source range (`Clip::shown`, `Project::clip_span`). `Live::project_changed` sets them again after each change, also after an undo. `Media.marks` does not change.
   - `Live::trim_timeline_clip` makes a new In or Out into `edit.trim`, or into `edit.slip` with `slip`. Two trims go as one `apply`.
   - A linked clip on a locked track gets no request. The other clips get one each, with `alone`.
-  - A new mark goes to the first timeline frame that shows it or a later frame of the file (`Project::clip_frame_at`). Why: with a mixed frame rate, the clip shows no frame before the In and no frame after the Out.
+  - A new mark goes to the first timeline frame that shows it or a later frame of the file (`Project::clip_frame_at`). With a mixed frame rate, the clip then shows no frame before the In and no frame after the Out.
   - The answer gives the marks after the trim, also when nothing changes.
-  - Why: in the manual, a new In or Out of a timeline clip in the Source Viewer trims the clip. The marks of the file do not change.
   - `Workspace::set_viewer_marks` adds `alone` when Linked Selection is off.
   - `Snapshot::viewer_marks` also gives these marks, while the file of the clip is open. `Workspace::marked_range` gives them to an edit and to a drag from the viewer.
 

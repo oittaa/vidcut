@@ -721,6 +721,10 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
 - **The field "HDR mastering is for" drops a decimal point.**
   - 123.4, then Tab, shows 1234.
   - vidcut does not copy this fault. A typed 123.4 gives 123 cd/m².
+- **Delete Track on the last audio track of the Fairlight page asks, and then does nothing.**
+  - With a clip on the track, the window "Delete Track?" shows. After Yes, the track and its clip stay (1 case).
+  - An empty last track stays, with no window (2 cases).
+  - vidcut does not copy this fault. Delete Track there does nothing, and no window shows ([spec D27](spec/timeline.md#decisions)).
 - **Reset of the track equalizer puts band 2 at 119 Hz.**
   - A new track has band 2 at 118 Hz. Reset gives the other values of a new track.
   - vidcut does not copy this fault. Reset gives the values of a new track.
@@ -999,6 +1003,12 @@ These facts come from measurements in Resolve Studio 21.2, by hand and through i
   - In all 11 cases the marks clear, and the playhead goes to the frame after the clip. One undo gives back all of it.
   - Insert and Place On Top did the same with one file of 24 frames (7 cases). With more files, they are not measured.
   - vidcut does not copy this fault. The clip ends on the Out also without sound ([D7](spec/edit-functions.md#decisions)).
+- **Place On Top on the Cut page leaves out the Out frame of the timeline marks.**
+  - In Resolve Studio 21.2.1, an In at 20 and an Out at 40 give 20 frames, from 20 to 39 (3 of 4 cases).
+  - In the 4th case, the source was shorter than the range. Thus the Out played no part.
+  - Place On Top on the Edit page and the other edit functions of the Cut page include the Out frame.
+  - The marks clear, and the playhead goes to the Out frame. One undo gives back all of it.
+  - vidcut does not copy this fault. Place On Top includes the Out frame on both pages ([D7](spec/edit-functions.md#decisions)).
 - **A file deleted from the Media Pool stays in its group.**
   - In Resolve Studio 21.1.2, the group keeps its 3 angles.
   - vidcut does not copy this fault. `media.remove` also takes the file out of its groups. A group with no file left goes too.

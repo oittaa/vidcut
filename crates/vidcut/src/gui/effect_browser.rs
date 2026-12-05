@@ -331,7 +331,8 @@ impl Workspace {
             self.start_adjustment_drag(len, press);
         }
         if adj_smart {
-            self.send("edit.smart_insert", json!({ "adjustment": true }));
+            let insert = json!({ "adjustment": true, "use_marks": false });
+            self.send("edit.smart_insert", insert);
         }
         if adj_top {
             self.send("edit.place_on_top", json!({ "adjustment": true }));
