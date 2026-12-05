@@ -172,9 +172,10 @@ pub enum Request {
         /// Use each whole file. Its marks only line it up.
         #[serde(default)]
         full_extents: bool,
-        /// Line up as `multicam.create` does: by sound, each sound stream of
-        /// a file with each stream of the other file, and the best match
-        /// counts. Without it, as `multicam.clip` does.
+        /// Line up as `multicam.create` does: by sound, each channel of each
+        /// sound stream of a file with each channel of the other file. The
+        /// loudest match counts; at about the same level, the larger shift.
+        /// Without it, as `multicam.clip` does.
         #[serde(default)]
         group: bool,
     },

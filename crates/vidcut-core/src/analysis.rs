@@ -23,13 +23,14 @@ pub struct SoundEnvelope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Listen {
     FirstChannel,
-    EveryStream,
+    EveryChannel,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SoundMatch {
     pub shift: f64,
     pub score: f32,
+    pub level: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -75,13 +76,14 @@ impl Bytes<'_> {
 }
 
 impl SoundMatch {
-    const TAG: &'static [u8; 4] = b"vcm2";
+    const TAG: &'static [u8; 4] = b"vcm3";
 
     pub fn to_bytes(found: Option<Self>) -> Vec<u8> {
         let mut out = Self::TAG.to_vec();
         if let Some(m) = found {
             out.extend_from_slice(&m.shift.to_le_bytes());
             out.extend_from_slice(&m.score.to_le_bytes());
+            out.extend_from_slice(&m.level.to_le_bytes());
         }
         out
     }
@@ -95,6 +97,7 @@ impl SoundMatch {
         Some(Some(Self {
             shift: r.f64()?,
             score: r.f32()?,
+            level: r.f32()?,
         }))
     }
 }
@@ -137,19 +140,35 @@ fn series_from(tag: &[u8; 4], b: &[u8]) -> Option<(u32, f64, Vec<f32>)> {
 }
 
 impl SoundEnvelope {
-    const TAG: &'static [u8; 4] = b"vce1";
+    const TAG: &'static [u8; 4] = b"vce2";
 
-    pub fn to_bytes(&self) -> Vec<u8> {
-        series_bytes(Self::TAG, self.per_second, self.start, &self.rms)
+    pub fn list_to_bytes(list: &[Self]) -> Vec<u8> {
+        let mut out = Self::TAG.to_vec();
+        out.extend_from_slice(&(list.len() as u64).to_le_bytes());
+        for e in list {
+            let one = series_bytes(Self::TAG, e.per_second, e.start, &e.rms);
+            out.extend_from_slice(&(one.len() as u64).to_le_bytes());
+            out.extend_from_slice(&one);
+        }
+        out
     }
 
-    pub fn from_bytes(b: &[u8]) -> Option<Self> {
-        let (per_second, start, rms) = series_from(Self::TAG, b)?;
-        Some(Self {
-            per_second,
-            start,
-            rms,
-        })
+    pub fn list_from_bytes(b: &[u8]) -> Option<Vec<Self>> {
+        let mut r = Bytes(b.strip_prefix(Self::TAG)?);
+        let n = usize::try_from(r.u64()?).ok()?;
+        (0..n)
+            .map(|_| {
+                let len = usize::try_from(r.u64()?).ok()?;
+                let (one, rest) = r.0.split_at_checked(len)?;
+                r.0 = rest;
+                let (per_second, start, rms) = series_from(Self::TAG, one)?;
+                Some(Self {
+                    per_second,
+                    start,
+                    rms,
+                })
+            })
+            .collect()
     }
 }
 

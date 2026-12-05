@@ -214,9 +214,19 @@
     - In 1 case Resolve put such a file at a wrong place ([gotchas](../gotchas.md#resolves-edits)). vidcut does not copy this fault.
     - Not measured: a first file whose match is only in its R or in its stream 2.
   - `multicam.clip` and `multicam.layout` use this rule. A file that does not match stays at the start, and `unmatched` names it.
-  - The Sync Clips window found a match that is only in stream 2, and one that is only in R (1 case each).
-    - `multicam.create` and `multicam.layout` with `group` compare each sound stream of one file with each sound stream of the other. The best match counts.
-    - Not measured enough: whether this window also hears only the first channel when two streams match at different places ([todo](../todo/sync-bin.md)).
+  - The Sync Clips window hears each channel of each sound stream.
+    - Measured in Resolve Studio 21.2.1, in 19 pairs of files.
+    - A match that is only in stream 2, or only in R, is found at its place (6 cases).
+    - When two streams or two channels match at two places, one place is taken. The order of the streams and channels plays no part.
+    - At the same level, the larger shift is taken (7 cases: 4 with two streams, 3 with L and R). The levels were less than 0.1 dB apart.
+    - At different levels, the louder match is taken (3 cases, 6 dB and 14 dB apart).
+      - In 2 cases the louder match had steady noise added. In 1 case the quieter match had it, and the louder match had the smaller shift.
+  - `multicam.create` and `multicam.layout` with `group` use this rule.
+    - The level of a match is the level of the sound that the two files share. Steady noise does not add to it.
+    - vidcut takes two levels less than 3 dB apart as the same level. This boundary is not measured ([todo](../todo/sync-bin.md)).
+      - Measured: less than 0.1 dB apart is the same level, and 6 dB apart is a different level.
+    - Not measured: a second file that starts before the first.
+    - Not measured: why Resolve found no match under steady noise in stream 2 or in R (2 cases). Stream 1 or L had other sound. vidcut finds these matches.
   - Each file is placed by its own sound. The row rule then acts in the order of the places ([gotchas](../gotchas.md#resolves-edits)).
     - Thus of two files that overlap on a row, the earlier file stays whole. The later file loses its head.
     - A file that starts after the other file ends keeps all its frames.
