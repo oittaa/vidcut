@@ -986,6 +986,9 @@ The bar and the Jobs button:
 - With the keys, Ctrl+C and Ctrl+X send `keyframes.copy` or `keyframes.cut`. The core keeps the keyframes that come back as its clipboard, in place of the clips.
 - Reverse Keyframes sends `keyframes.reverse` with the selected keyframes. The selection moves to their new frames at once (`reverse_editor_keys`).
   - `ops::keyframes::reverse` copies the keyframes, removes them and pastes them back in the opposite order, with each handle on the other side.
+- Step In and Step Out send `keyframes.step`, and Loop Type sends `keyframes.loop`, with the selected keyframes of the values that take them (`ops::keyframes::takes_shape`).
+  - `picked_steps` gives the step of each segment between two selected keyframes. It sets the state of the two buttons.
+  - `picked_loop` gives the repeat of the first selected keyframe of each value. It sets the check mark.
 - With the keys, Ctrl+V sends `keyframes.paste` with the selected clips while the clipboard holds keyframes (`Snapshot::key_clipboard`). It never pastes clips there.
 - Without the keys, Ctrl+V pastes no keyframes.
 - With the keys, Select All and Select Nothing change the selected marks, not the clips (`Workspace::select_editor_keys`).

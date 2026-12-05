@@ -165,7 +165,9 @@
       - Step Out: from the frame after the earlier keyframe, the value is the later keyframe's value, up to and including the later keyframe.
       - A selection with an unselected keyframe between two selected ones changes nothing. One selected keyframe changes nothing.
       - `keyframes.step` does this. `none` gives the curve back.
-      - vidcut: the Keyframes tab and the tray have no Step In or Step Out button yet ([todo](../todo/keyframes.md)).
+      - vidcut: the Keyframes tab has the two buttons after the four eases. The tray has none yet ([todo](../todo/keyframes.md)).
+      - vidcut: a button is on when two selected keyframes of a value are next to each other.
+      - vidcut: a button is lit when each segment between such keyframes has its step. A click on a lit button sends `none`.
       - vidcut: an ease does not take a step off.
       - vidcut: the anchor point, the position of a title's text and speed take no step and no loop.
         - A request without `keys` skips these values.
@@ -177,7 +179,9 @@
       - With no keyframe after l, the repeat goes on to the end of the clip.
       - A keyframe after l stops the repeat. That keyframe has its own value, and the curve from it on does not change.
       - `keyframes.loop` does this, and `none` is No Loop. vidcut has no Relative ([todo](../todo/keyframes.md)).
-      - vidcut: the Keyframes tab and the tray have no Loop Type menu yet ([todo](../todo/keyframes.md)).
+      - vidcut: Loop Type is in the ⋯ menu of the Keyframes tab, with No Loop, Loop and Ping Pong. The tray has none yet ([todo](../todo/keyframes.md)).
+      - vidcut: Loop Type is off when no selected keyframe takes a loop.
+      - vidcut: the check mark shows the repeat of the first selected keyframe of each value, when all of them are the same.
       - vidcut: one selected keyframe takes no repeat. No Loop takes off each repeat that has a selected keyframe.
       - vidcut: the removal of the first or the last keyframe of a repeat takes the repeat off.
         - So does a move that puts the first keyframe on or after the last.
