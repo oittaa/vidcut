@@ -2401,11 +2401,10 @@ impl Workspace {
                         .collect();
                     let label = format!("Delete Track {}", t.id);
                     self.send("apply", json!({ "commands": commands, "label": label }));
-                    if pair
-                        .iter()
-                        .any(|x| self.target.as_deref() == Some(x.id.as_str()))
-                    {
-                        self.target = None;
+                    if pair.iter().all(|x| !x.locked) {
+                        for x in &pair {
+                            self.renumber_after(&x.id);
+                        }
                     }
                     ui.close();
                 }
@@ -2729,16 +2728,11 @@ impl Workspace {
             0 => "Delete Track".to_string(),
             n => format!("Delete Track and Its {n} Clip(s)"),
         };
-        let kept = ops::last_of_kind(p, t);
-        let audio = self.effects_page.page == Page::Audio;
-        if ui
-            .add_enabled(!kept || audio, egui::Button::new(text))
-            .clicked()
-        {
-            match (kept, audio && !t.clips.is_empty()) {
+        if ui.button(text).clicked() {
+            match (ops::last_of_kind(p, t), t.clips.is_empty()) {
                 (true, _) => {}
-                (false, true) => self.timeline.delete_track = Some(t.id.clone()),
-                (false, false) => self.remove_track(&t.id),
+                (false, false) => self.timeline.delete_track = Some(t.id.clone()),
+                (false, true) => self.remove_track(&t.id),
             }
             ui.close();
         }
@@ -2746,9 +2740,22 @@ impl Workspace {
 
     fn remove_track(&mut self, id: &str) {
         self.send("track.remove", json!({ "track": id, "force": true }));
-        if self.target.as_deref() == Some(id) {
-            self.target = None;
+        let locked = self
+            .project()
+            .and_then(|p| p.track(id))
+            .is_some_and(|t| t.locked);
+        if !locked {
+            self.renumber_after(id);
         }
+    }
+
+    fn renumber_after(&mut self, removed: &str) {
+        self.target = self.target.as_deref().and_then(|x| renumbered(x, removed));
+        self.timeline.enlarged = self
+            .timeline
+            .enlarged
+            .as_deref()
+            .and_then(|x| renumbered(x, removed));
     }
 
     fn delete_track_window(&mut self, ctx: &egui::Context) {
@@ -5336,6 +5343,21 @@ fn resync_target(p: &Project, ids: &[String]) -> Option<String> {
     off.iter()
         .all(|c| group(c) == group(first))
         .then(|| off.iter().find(|c| c.video).unwrap_or(first).id.clone())
+}
+
+fn renumbered(id: &str, removed: &str) -> Option<String> {
+    let split = |x: &str| {
+        let n: usize = x.get(1..)?.parse().ok()?;
+        Some((x.get(..1)?.to_string(), n))
+    };
+    let (Some((k, n)), Some((rk, rn))) = (split(id), split(removed)) else {
+        return Some(id.to_string());
+    };
+    match (k == rk, n.cmp(&rn)) {
+        (true, std::cmp::Ordering::Equal) => None,
+        (true, std::cmp::Ordering::Greater) => Some(format!("{k}{}", n - 1)),
+        _ => Some(id.to_string()),
+    }
 }
 
 #[cfg(test)]
