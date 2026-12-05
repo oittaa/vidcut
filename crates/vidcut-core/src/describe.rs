@@ -1006,6 +1006,7 @@ pub fn describe_at(
         "gui.page_time" => format!("Effects page playhead: {}", compact(params)),
         "gui.target" => format!("Target track {}", d.text("track")),
         "gui.timeline" => format!("Timeline view: {}", compact(params)),
+        "gui.audio_zoom" => format!("Audio Track zoom: {} s", d.text("seconds")),
         "gui.screenshot" => "Screenshot".into(),
         "jobs.cancel" => format!("Cancel job {}", d.text("job")),
         "render.add" => format!("Add {} to the render queue", d.file("output")),

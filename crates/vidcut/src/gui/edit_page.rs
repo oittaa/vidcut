@@ -58,6 +58,8 @@ pub struct EditPage {
     pub media: bool,
     pub inspector: bool,
     pub source: bool,
+    pub audio_track: bool,
+    pub audio_zoom: usize,
 }
 
 impl Default for EditPage {
@@ -66,6 +68,8 @@ impl Default for EditPage {
             media: true,
             inspector: false,
             source: true,
+            audio_track: false,
+            audio_zoom: super::audio_track::USUAL_SPAN,
         }
     }
 }
@@ -76,6 +80,7 @@ impl EditPage {
             GuiPanel::Media => Some(&mut self.media),
             GuiPanel::Inspector => Some(&mut self.inspector),
             GuiPanel::SourceViewer => Some(&mut self.source),
+            GuiPanel::AudioTrack => Some(&mut self.audio_track),
             _ => None,
         }
     }

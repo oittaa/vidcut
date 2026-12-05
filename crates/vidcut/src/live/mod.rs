@@ -92,6 +92,7 @@ pub enum GuiChange {
     Deselect,
     Target(String),
     Timeline(TimelineOptions),
+    AudioZoom(f64),
     Show(GuiPanel),
     Equalizer(String),
     Dynamics(String),
@@ -244,6 +245,7 @@ pub struct GuiState {
     pub edits: Vec<EditPoint>,
     pub target: String,
     pub timeline: TimelineState,
+    pub audio_zoom: f64,
     pub windows: Vec<GuiPanel>,
     pub hidden_overlay: Option<GuiPanel>,
     pub jobs: Vec<String>,
@@ -4266,6 +4268,9 @@ impl Live {
                 self.gui_change(vec![GuiChange::Target(track)], |s| json!(s))
             }
             Request::GuiTimeline(o) => self.gui_change(vec![GuiChange::Timeline(o)], |s| json!(s)),
+            Request::GuiAudioZoom { seconds } => {
+                self.gui_change(vec![GuiChange::AudioZoom(seconds)], |s| json!(s))
+            }
             Request::GuiTrimEditor {
                 at,
                 track,

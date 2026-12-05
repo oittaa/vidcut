@@ -426,7 +426,8 @@ impl Workspace {
             | GuiPanel::DialogueLeveler
             | GuiPanel::Insert
             | GuiPanel::Meters
-            | GuiPanel::SourceViewer => {}
+            | GuiPanel::SourceViewer
+            | GuiPanel::AudioTrack => {}
         }
     }
 
@@ -461,12 +462,13 @@ impl Workspace {
                 {
                     return Err("The meters are on the Audio page".into());
                 }
-                live::GuiChange::Show(GuiPanel::SourceViewer)
-                | live::GuiChange::Close(GuiPanel::SourceViewer)
+                live::GuiChange::Show(GuiPanel::SourceViewer | GuiPanel::AudioTrack)
+                | live::GuiChange::Close(GuiPanel::SourceViewer | GuiPanel::AudioTrack)
                     if self.effects_page.page != Page::Edit =>
                 {
                     return Err("The Source Viewer is on the Edit page".into());
                 }
+                live::GuiChange::AudioZoom(seconds) => self.set_audio_zoom(seconds)?,
                 live::GuiChange::Show(GuiPanel::TitleText) => self.type_title_text()?,
                 live::GuiChange::Show(GuiPanel::TextPlusText) => self.type_text_plus_text()?,
                 live::GuiChange::Show(panel) => self.show_panel(panel, ctx),
@@ -618,7 +620,7 @@ impl Workspace {
             GuiPanel::Pan => self.close_track_pan(),
             GuiPanel::DialogueLeveler => self.close_track_leveler(),
             GuiPanel::Insert => self.close_insert(),
-            GuiPanel::Meters | GuiPanel::SourceViewer => {}
+            GuiPanel::Meters | GuiPanel::SourceViewer | GuiPanel::AudioTrack => {}
         }
     }
 
@@ -691,6 +693,7 @@ impl Workspace {
             (GuiPanel::Insert, self.insert_open()),
             (GuiPanel::Meters, audio.is_some_and(|a| a.meters)),
             (GuiPanel::SourceViewer, edit.is_some_and(|e| e.source)),
+            (GuiPanel::AudioTrack, edit.is_some_and(|e| e.audio_track)),
         ];
         let (edit, edits) = self.selected_edit_points();
         let page = self.effects_page.page;
@@ -746,6 +749,7 @@ impl Workspace {
                 .clone()
                 .unwrap_or_else(|| vidcut_core::ops::MAIN.into()),
             timeline: self.timeline_state(),
+            audio_zoom: self.audio_zoom(),
             windows: open
                 .into_iter()
                 .filter_map(|(panel, open)| open.then_some(panel))
